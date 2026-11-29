@@ -4,20 +4,28 @@ import argparse
 import json
 from pathlib import Path
 from shutil import copyfile
+import struct
+import sys
 from tempfile import TemporaryDirectory
 import xml.etree.ElementTree as ET
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
+import numpy as np
 from PIL import Image
 
 from build_french_d301_sign_faces import build as build_faces
 from build_french_d301_sign_meshes import COLLADA_NS, PREFIX, VFS, build as build_meshes
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "server"))
+from bc7 import DXGI_BC7_UNORM_SRGB, dds as encode_bc7_dds
+
 ADDON = ROOT / "addons/french-road-signs"
 BASE_MOD = ROOT / "mod/beamng_earth"
 ASSET_PATH = Path(VFS.lstrip("/"))
 COLLADA = {"c": COLLADA_NS}
+DDS_DX10_HEADER_BYTES = 148
+BC7_BLOCK_BYTES = 16
 
 
 def material_ids(records):
@@ -30,11 +38,47 @@ def material_ids(records):
     return ids
 
 
+def validate_dds(data, size, source):
+    if len(data) < DDS_DX10_HEADER_BYTES:
+        raise ValueError(f"Incomplete cooked texture header: {source}")
+
+    magic, header_size = struct.unpack_from("<4sI", data)
+    height, width = struct.unpack_from("<2I", data, 12)
+    mip_levels = struct.unpack_from("<I", data, 28)[0]
+    pixel_format_size, pixel_format_flags, fourcc = struct.unpack_from("<II4s", data, 76)
+    dxgi_format, resource_type, _, array_size = struct.unpack_from("<4I", data, 128)
+    if (magic, header_size, pixel_format_size, pixel_format_flags, fourcc) != (b"DDS ", 124, 32, 4, b"DX10"):
+        raise ValueError(f"Invalid DDS format header: {source}")
+    if (dxgi_format, resource_type, array_size) != (DXGI_BC7_UNORM_SRGB, 3, 1) or (width, height) != size:
+        raise ValueError(f"Cooked texture must be BC7 sRGB and match its source dimensions: {source}")
+
+    expected_levels = max(width, height).bit_length()
+    expected_bytes = DDS_DX10_HEADER_BYTES + sum(
+        max(1, ((width >> level) + 3) // 4) * max(1, ((height >> level) + 3) // 4) * BC7_BLOCK_BYTES
+        for level in range(expected_levels)
+    )
+    if mip_levels != expected_levels or len(data) != expected_bytes:
+        raise ValueError(f"Cooked texture must include its full mip chain: {source}")
+
+
+def cook_textures(staged):
+    for source in sorted(staged.rglob("*.color.png")):
+        with Image.open(source) as image:
+            if image.mode != "RGB" or any(side < 16 or side & (side - 1) for side in image.size):
+                raise ValueError(f"Texture must be RGB and power-of-two with sides of at least 16 px: {source}")
+            data = encode_bc7_dds(np.asarray(image, dtype=np.uint8))
+            validate_dds(data, image.size, source)
+        source.with_suffix(".dds").write_bytes(data)
+        source.unlink()
+
+
 def validate_assets(staged, base_mod, manifest):
     """Check both file paths and names that BeamNG resolves across mounted mods."""
     asset_dir = staged / ASSET_PATH
     paths = {file.relative_to(staged).as_posix().casefold()
              for file in staged.rglob("*") if file.is_file()}
+    # BeamNG resolves the cooked file through the matching virtual PNG path.
+    paths |= {path.removesuffix(".dds") + ".png" for path in paths if path.endswith(".color.dds")}
     base_paths = {file.relative_to(base_mod).as_posix().casefold()
                   for file in base_mod.rglob("*") if file.is_file()}
     if overlap := paths & base_paths:
@@ -67,10 +111,9 @@ def validate_assets(staged, base_mod, manifest):
             if texture := stage.get("baseColorMap"):
                 if not texture.startswith(f"/{ASSET_PATH.as_posix()}/") or not texture.endswith(".color.png"):
                     raise ValueError(f"Texture is outside the add-on or cannot be cooked: {texture}")
-                with Image.open(staged / texture.lstrip("/")) as image:
-                    image.load()
-                    if image.mode != "RGB" or any(side & (side - 1) for side in image.size):
-                        raise ValueError(f"Texture must be RGB and power-of-two: {texture}")
+                cooked = (staged / texture.lstrip("/")).with_suffix(".dds")
+                if not cooked.is_file():
+                    raise ValueError(f"Missing cooked texture for {texture}")
     return len(models), len(materials)
 
 
@@ -100,6 +143,7 @@ def main():
         build_faces(manifest, font, work, args.preview)
         staged = work / "mod"
         build_meshes(manifest, staged / ASSET_PATH)
+        cook_textures(staged)
         models, materials = validate_assets(staged, BASE_MOD, json.loads(manifest.read_text(encoding="utf-8")))
         package(staged, args.output)
     print(f"{args.output} ({models} models, {materials} materials, no conflicts with the base mod)")

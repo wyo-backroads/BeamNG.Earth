@@ -38,8 +38,11 @@ drawn from the layout references and the fork’s Typoroute L1 and D-DIN fonts.
    on a regular map.
 
 The ZIP contains only namespaced assets under `art/shapes/bne_fr_d301_signs/`.
-The props appear through manual placement. BeamNG.Earth continues to
-generate its existing signs, including in France.
+The reference coordinates are places to test the props. If you teleport or
+drive there, you’ll see the fork’s streamed signs. To compare with the preview,
+place `bne_fr_d301_signs_d941_exit` and look at the front of the cantilever.
+The face has a yellow D941 route tab, a green BÉTHUNE panel, and white
+destination panels below it.
 
 Place the three *corridor de sécurité* boards in order along the same approach
 for an in-game test. For a later automatic rollout, the boards are intended as
@@ -49,8 +52,9 @@ occasional roadside sequences on suitable French motorway stretches. The
 ## Build and verify
 
 From the repository root, run `python tools/package_french_road_signs.py`
-with Pillow and NumPy installed. The builder checks virtual paths and
-material identifiers against the fork, then writes the installable ZIP above.
+with Pillow, NumPy, and the fork’s bundled `earthfast` extension. The builder
+checks virtual paths and material identifiers against the fork and packs the
+sign faces as mipmapped BC7 sRGB DDS textures. [BeamNG texture cooker documentation](https://documentation.beamng.com/modding/materials/texture_cooker/)
 
 Base revision checked against the add-on was
 [`8852909`](https://github.com/exencendre/BeamNG.Earth/commit/885290949b7fc910ada19b9f0e93a758cc058a16).
