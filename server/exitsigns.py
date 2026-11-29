@@ -56,7 +56,7 @@ def support_offsets(label, kind):
     return (-.32, .32)
 
 
-def labels(node, ramp, backwards=False):
+def labels(node, ramp, backwards=False, *, name_limit=3):
     """Keep real posted labels; an interchange name is a last resort, never a city guess."""
     suffix = ':backward' if backwards else ':forward'
     def get(key):
@@ -74,7 +74,7 @@ def labels(node, ramp, backwards=False):
     names = values(get('destination')) or values(get('destination:street'))
     names = names or values(get('destination:lanes')) or values(node.get('exit_to')) or values(node.get('name'))
     routes = values(get('destination:ref')) or values(get('destination:ref:to')) or values(get('destination:ref:lanes'))
-    return dict(ref=ref, names=names[:3], routes=routes[:3]) if ref or names or routes else None
+    return dict(ref=ref, names=names[:name_limit], routes=routes[:3]) if ref or names or routes else None
 
 
 def _direction(tags):

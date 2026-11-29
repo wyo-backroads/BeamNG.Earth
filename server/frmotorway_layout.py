@@ -69,6 +69,7 @@ class MainlineTags:
         self.retry = 0.
 
     def enrich(self, objects):
+        import frhighwaysigns
         import osmtags
         result = []
         with self.lock:
@@ -106,9 +107,11 @@ class MainlineTags:
                                                           highway='motorway', ref=refs.pop()))
                         posted = {}
                         for row in rows:
-                            label = throughsigns.label(row)
+                            label = frhighwaysigns.full_label(throughsigns.label(row))
                             if label:
-                                posted[repr((label['names'], label['routes']))] = label
+                                signature = (tuple(label['names']), tuple(label['routes']),
+                                             tuple(label.get('distances', ())))
+                                posted[signature] = label
                         if len(posted) == 1:
                             extra['through_label'] = next(iter(posted.values()))
                         obj = dict(obj, exit=extra)
@@ -133,6 +136,30 @@ def through_content(extra):
     if not any(re.fullmatch(r'A\s*\d+[A-Z]?', ref, re.I) for ref in refs):
         return None
     return dict(ref='', names=refs[:3], routes=refs[:3], direction='', route_only=True)
+
+
+def full_exit_destinations(obj):
+    """Recover additional explicit ramp legends from the existing sign shard."""
+    import exitsigns
+    extra = obj.get('exit')
+    if not extra or extra.get('fr_reference') or not (tags := extra.get('ramp_tags')):
+        return obj
+    label = extra['label']
+    if label.get('fr_blocks') or label.get('fr_full_names') or len(label['names']) != 3:
+        return obj
+    backwards = exitsigns._direction(tags) < 0
+    suffix = ':backward' if backwards else ':forward'
+    # Extra names must come from the ramp's explicit directional legend, not
+    # the lane union or the interchange name used by the general fallback.
+    keys = ('destination', 'destination:street')
+    explicit = {key: tags.get(key+suffix, tags.get(key, '')) for key in keys}
+    legend = explicit['destination'] or explicit['destination:street']
+    if not isinstance(legend, str) or not legend or '|' in legend:
+        return obj
+    expanded = exitsigns.labels({}, explicit, name_limit=6)
+    if not expanded or len(expanded['names']) <= 3 or expanded['names'][:3] != label['names']:
+        return obj
+    return dict(obj, exit=dict(extra, label=dict(label, names=expanded['names'])))
 
 
 def roadside_size(label, kind, state=None):

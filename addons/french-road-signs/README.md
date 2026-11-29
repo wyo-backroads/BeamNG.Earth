@@ -60,6 +60,7 @@ folder. Keep **Trees** enabled for their roadside streaming layer.
 | A26 Exit 13 | `49.61057, 3.65141` | Reims, southeastbound |
 | Calais A16 / A26 split | `50.9349, 1.8965` | Dunkerque, eastbound |
 | Bordeaux A630 / A62 | `44.77822, -0.56630` | Exit 19, eastbound |
+| Bordeaux A630 procedural stack | `44.780618, -0.578787` | Exit 18, east-southeast |
 | A5 distance board | `48.22920, 4.17964` | Langres, eastbound |
 | A11 safety corridor | `48.51085, 1.75607` | Chartres, westbound |
 
@@ -68,6 +69,12 @@ destination text. BeamNG.Earth fits each support to the loaded road. The two
 Calais decisions may appear on separate supports as you drive through the
 mapped A16/A26 fork and then Exit 47. The A5 face uses the photographed
 distances at a test station on the road segment with the same destinations.
+
+The fork also uses the Calais and A5 layouts for procedural signs elsewhere in
+France. It takes destination names and distances from the road index and builds
+the plates and supports for that road. These generated signs are part of the
+fork's France mode. The drop-in ZIP provides the authored props at the test
+sites above.
 
 The *corridor de sécurité* boards are planned at 300 m intervals on the A11
 toward Chartres and A62 toward Toulouse. The 130/110 board is eligible at sparse

@@ -68,6 +68,17 @@ class MainlineMetadataTest(unittest.TestCase):
                 100: dict(highway='motorway', ref='A4'), 101: dict(highway='motorway', ref='A35')}):
             self.assertEqual(source.enrich(objects), objects)
 
+    def test_mainline_metadata_compares_the_full_destination_list(self):
+        source = frmotorway_layout.MainlineTags('unused', None)
+        source.tags.version = lambda: ('test', None)
+        objects, _, _ = french_fixture({})
+        first = dict(highway='motorway', ref='A4', destination='Paris;Meaux;Reims;Épernay')
+        second = dict(first, destination='Paris;Meaux;Reims;Soissons')
+        with mock.patch.object(frmotorway_layout, 'read_main_tags', return_value={100: first, 101: second}):
+            enriched, = source.enrich(objects)
+        self.assertEqual(enriched['exit']['main_tags']['ref'], 'A4')
+        self.assertNotIn('through_label', enriched['exit'])
+
     def test_offline_metadata_preserves_existing_signs_and_throttles_retries(self):
         source = frmotorway_layout.MainlineTags('unused', None)
         source.tags.version = mock.Mock(side_effect=OSError('offline'))

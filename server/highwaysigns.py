@@ -103,6 +103,9 @@ def tile_objects(source, frame, tx, ty, french=False):
 
 def guide_layout(frame, objects, context, box, elev, chunks=(), left_hand=False, mph=True, french=False):
     """Plan neighbouring panels together, then give each final assembly one owner."""
+    if french:
+        import frmotorway_layout
+        objects = [frmotorway_layout.full_exit_destinations(obj) for obj in objects]
     pad = signlayout.MARGIN
     area = (box[0]-pad, box[1]-pad, box[2]+pad, box[3]+pad)
     exits, overheads, contexts, by_id = [], [], {}, {}
@@ -114,7 +117,6 @@ def guide_layout(frame, objects, context, box, elev, chunks=(), left_hand=False,
             contexts[obj['id']] = pavements
             kwargs = {}
             if french:
-                import frmotorway_layout
                 kwargs = dict(profile=frmotorway_layout.roadside_size,
                               advance_stations=((1000., '1000 m'), (500., '500 m')),
                               roadside_side=1, ground_clearance=.45)
@@ -128,7 +130,6 @@ def guide_layout(frame, objects, context, box, elev, chunks=(), left_hand=False,
                                                  allow_outside=replaces))
         replaced = set()
         if french:
-            import frmotorway_layout
             overheads.extend(frmotorway_layout.add_overheads(
                 frame, roadside, {o['id']: o for o in group}, contexts, area, elev, chunks, replaced))
         stations = [] if french else sorted({(s['kind'], s['distance']) for s in roadside if s['kind'] != 'ramp' and s['style'] == 'exit'})
@@ -152,7 +153,6 @@ def guide_layout(frame, objects, context, box, elev, chunks=(), left_hand=False,
         pavements = throughsigns.source_pavements(frame, obj, context, left_hand)
         contexts[obj['id']], by_id[obj['id']] = pavements, obj
         if french:
-            import frmotorway_layout
             sides, raised = frmotorway_layout.place_through(frame, obj, pavements, area, elev, chunks)
             exits.extend(sides)
             overheads.extend(raised)

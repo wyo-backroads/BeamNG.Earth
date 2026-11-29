@@ -108,7 +108,9 @@ def registers(content, exit=False, directional=False):
     supplied = content.get('fr_blocks')
     if supplied:
         return [b for source in supplied if (b := reviewed_register(source))['names']]
-    names = [sm.clean(n) for n in content.get('names', ()) if sm.clean(n)]
+    raw_names = content.get('names', ())
+    destinations = [(i, name) for i, value in enumerate(raw_names) if (name := sm.clean(value))][:6]
+    names = [name for _, name in destinations]
     if content.get('route_only'):
         return []                 # a current route number is not a city destination
     if not names:
@@ -117,13 +119,33 @@ def registers(content, exit=False, directional=False):
     if colour not in ('blue', 'green', 'white', 'yellow'):
         routes = refs(content)
         if directional or (exit and not any(r.startswith('A') for r in routes)):
-            greens = [n for n in names[:6] if frdestinations.is_green(n)]
-            whites = [n for n in names[:6] if not frdestinations.is_green(n)]
+            greens = [n for n in names if frdestinations.is_green(n)]
+            whites = [n for n in names if not frdestinations.is_green(n)]
             return [dict(names=group, colour=colour, italic=False, distances=())
                     for group, colour in ((greens, 'green'), (whites, 'white')) if group]
         colour = 'blue'
-    return [dict(names=names[:6], colour=colour, italic=False,
-                 distances=content.get('distances', ()))]
+    distances = content.get('distances', ())
+    if distances and len(distances) == len(raw_names):
+        distances = [distances[i] for i, _ in destinations]
+    return [dict(names=names, colour=colour, italic=False, distances=distances)]
+
+
+def prop_registers(blocks, *, exit, overhead, confirmation):
+    """Apply the Calais and A5 prop layouts to long lists of mapped destinations."""
+    registers = []
+    for block in blocks:
+        count = len(block['names'])
+        colour = block['colour']
+        if confirmation and colour == 'blue' and count >= 5 and len(block['distances']) == count:
+            plates = [(0, 3)] + [(i, i+1) for i in range(3, count)]
+        elif count > 3 and ((overhead and colour == 'blue') or (exit and colour in ('blue', 'green', 'white'))):
+            plates = [(0, 3), (3, count)]
+        else:
+            registers.append(block)
+            continue
+        registers.extend(dict(block, names=block['names'][a:b], distances=block['distances'][a:b])
+                         for a, b in plates)
+    return registers
 
 
 def compose(content, exit=False, distance='', lanes=2, roadside=False, confirmation=False, side=1):
@@ -138,15 +160,22 @@ def compose(content, exit=False, distance='', lanes=2, roadside=False, confirmat
     blocks = registers(content, exit, directional)
     if not blocks and not (exit and (numbered or route_ref)):
         return None
+    reviewed = bool(content.get('fr_blocks'))
+    if not reviewed:
+        blocks = prop_registers(blocks, exit=exit, overhead=not (exit or roadside or confirmation),
+                                confirmation=confirmation)
     lanes = max(1, min(5, int(lanes)))
     cap = .36 if exit or roadside else .40
     margin = .24
+    distance_widths = [max((legend_width(str(d), face_font(b['colour']))*cap for d in b['distances']),
+                           default=0.) if confirmation else 0. for b in blocks]
+    if confirmation and not reviewed and distance_widths:
+        distance_widths = [max(distance_widths)]*len(blocks)
     widths = []
-    for b in blocks:
+    for b, distance_width in zip(blocks, distance_widths):
         font = face_font(b['colour'])
         text = max(legend_width(n, font)*cap for n in b['names'])
-        distance_width = max((legend_width(str(d), font)*cap for d in b['distances']), default=0.)
-        b['distance_width'] = distance_width+.26 if confirmation and distance_width else 0.
+        b['distance_width'] = distance_width+.26 if distance_width else 0.
         badges = [inset_route_width(badge) for badge in b.get('route_badges', ()) if badge]
         b['badge_column'] = max(badges)+.14 if badges else 0.
         widths.append(text + margin*2 + b['distance_width'] + b['badge_column'])
@@ -217,6 +246,7 @@ def planned_panels(content, exit_label, lanes, distance, side):
     for label, is_exit in ((content, False), (exit_label, True)):
         if not label:
             continue
+        label = full_label(label)
         panel_lanes = lanes if is_exit else main_lanes
         plan = compose(label, is_exit, distance if is_exit else '', lanes=panel_lanes, side=side)
         if plan:
@@ -244,11 +274,16 @@ def finalize(sign):
     if len(main) > 1:
         names, routes = [], []
         for p in main:
-            names.extend(n for n in p['label'].get('names', ()) if n not in names)
-            routes.extend(r for r in p['label'].get('routes', ()) if r not in routes)
+            label = full_label(p['label'])
+            names.extend(n for n in label.get('names', ()) if n not in names)
+            routes.extend(r for r in label.get('routes', ()) if r not in routes)
         first = main[0]
-        first['label'] = dict(first['label'], names=names[:6], routes=routes)
-        first['label'].pop('fr_blocks', None)
+        label = dict(first['label'], names=names[:6], routes=routes)
+        if label['names'] != list(full_label(first['label']).get('names', ())):
+            label.pop('fr_blocks', None)
+        for field in ('fr_full_names', 'fr_full_distances', 'distances'):
+            label.pop(field, None)
+        first['label'] = label
         plan = compose(first['label'], lanes=first.get('fr_lanes', 2))
         first.update(fr_plan=plan, width=plan['width'], height=plan['height'])
         main = [first]

@@ -161,3 +161,16 @@ Bordeaux and the A5 near Verrières are bundled for when the weekly destination
 index is unavailable. The sites match directed roads and live pavement before
 placing a sign. The safety boards use the add-on ZIP's textures and spawn through
 the roadside prop stream. The add-on guide lists the launch commands and test pins.
+
+The Calais gantry and A5 distance board also provide layouts for other French
+roads. A motorway through board with four to six mapped destinations uses
+separate blue plates, with arrows for the through lanes on the bottom plate.
+Busy exits can retain up to six explicit ramp destinations from the road index
+and split long colour groups across plates. The existing directional matching
+and clearance checks still select the station and supports.
+
+A blue confirmation board with five or six mapped distances follows the A5
+layout. Three destinations go on the upper plate and each remaining destination
+gets its own plate. The kilometer figures share a right-aligned column. The
+road index must supply a matching distance for each destination. The original
+reviewed signs continue to use their own panel groupings.

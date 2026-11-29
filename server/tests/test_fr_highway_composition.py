@@ -85,6 +85,17 @@ class CompositionTest(unittest.TestCase):
                 self.assertLess(m['bottom'], 6.+p['fr_plan']['body_height'])
                 self.assertGreater(m['top'], beam)
 
+    def test_merged_gantry_keeps_all_six_mapped_mainline_destinations(self):
+        names = ['Dieppe', 'Rouen', 'Amiens', 'Abbeville', 'Fécamp', 'Yvetot']
+        panels = []
+        for group in (names[:4], names[4:]):
+            label = throughsigns.label(dict(highway='motorway', ref='A29', destination=';'.join(group)))
+            panels.extend(fr.planned_panels(label, None, 2, '', 1))
+        board, = fr.finalize({'panels': panels})['panels']
+        self.assertEqual(board['label']['names'], names)
+        self.assertEqual([p['names'] for p in board['fr_plan']['panels']],
+                         [[sm.clean(n) for n in names[:3]], [sm.clean(n) for n in names[3:]]])
+
     def test_exit_badge_outline_is_in_front_of_the_header_not_coplanar(self):
         mesh = sm.Mesh()
         fr.exit_badge(mesh, '26', 0., 1.)
@@ -201,6 +212,96 @@ class PlacementTest(unittest.TestCase):
                 self.assertEqual(p['height'], p['fr_plan']['height'])
                 self.assertLess(sign['poles'][0], p['offset']-p['width']/2)
                 self.assertGreater(sign['poles'][1], p['offset']+p['width']/2)
+
+    def test_unreviewed_motorway_uses_stacked_guide_panels_from_osm(self):
+        _, rows, context = self.objects()
+        through_names = ['La Ciotat', 'Toulon', 'Hyères', 'Le Luc', 'Fréjus', 'Saint-Raphaël']
+        exit_names = ['Gémenos', 'Cuges-les-Pins', 'Roquevaire', 'Auriol', 'Cadolive', 'Peypin']
+        main_tags = dict(highway='motorway', oneway='yes', lanes='3', ref='A50',
+                         destination=';'.join(through_names))
+        ramp_tags = dict(highway='motorway_link', destination=';'.join(exit_names))
+        coordinates = {1: ll(-1900., 0.), 2: ll(0., 0.), 3: ll(100., -120.), 4: ll(200., -200.)}
+        records = exitsigns.index_records([(100, [1, 2], main_tags)], [(202, [2, 3, 4], ramp_tags)],
+                                          coordinates, {2: {'ref': '35'}})
+        throughsigns.annotate_exits(records)
+        obj, = records
+        obj['exit'] = obj.pop('ways')[0]
+        self.assertNotIn('fr_reference', obj['exit'])
+        self.assertEqual(obj['exit']['label']['names'], exit_names[:3])
+
+        _, raised = highwaysigns.guide_layout(FRAME, [obj], context, BOX, flat, mph=False, french=True)
+        sign, = raised
+        main, ramp = sign['panels']
+        panels = main['fr_plan']['panels']
+        self.assertEqual([(p['colour'], p['names'], p['arrow_lanes']) for p in panels], [
+            ('blue', [sm.clean(n) for n in through_names[:3]], 0),
+            ('blue', [sm.clean(n) for n in through_names[3:]], 3),
+        ])
+        header, *exit_panels = ramp['fr_plan']['panels']
+        self.assertEqual(header['ref'], '35')
+        self.assertTrue(header['exit_arrow'])
+        self.assertEqual([p['names'] for p in exit_panels], [
+            [sm.clean(n) for n in exit_names[:3]], [sm.clean(n) for n in exit_names[3:]],
+        ])
+        self.assertGreaterEqual(panels[0]['bottom'] - panels[1]['top'], fr.GAP - 1e-9)
+        axis = np.array([sign['travel'][1], -sign['travel'][0]])
+        for pole in sign['poles']:
+            self.assertTrue(exitsigns._clear(np.asarray(sign['centre'][:2])+axis*pole, .65,
+                                            exitsigns._outlines(rows)))
+        with mock.patch.object(fr, 'arrow', wraps=fr.arrow) as draw_arrow:
+            mesh = fr.build([], raised, (0., 0., 0.))
+        self.assertTrue(np.any(mesh[4] == fr.BLUE))
+        self.assertEqual(sum(call.kwargs.get('colour') == 'blue' for call in draw_arrow.call_args_list), 3)
+
+        _, international = highwaysigns.guide_layout(FRAME, [obj], context, BOX, flat, mph=False)
+        sign, = international
+        self.assertTrue(all('fr_plan' not in p for p in sign['panels']))
+        self.assertEqual([p['label']['names'] for p in sign['panels']], [through_names[:3], exit_names[:3]])
+
+    def test_mapped_motorway_kilometres_create_aligned_roadside_stacks(self):
+        _, rows, context = self.objects()
+        names = ['Clermont-Ferrand', 'Bourges', 'Vierzon', 'Issoudun', 'Châteauroux', 'Le Blanc']
+        distances = ['122', '73', '51', '36', '21', '9,5']
+        for count in (5, 6):
+            tags = dict(highway='motorway', oneway='yes', ref='A20', int_ref='E9',
+                        destination=';'.join(names[:count]), **{'destination:distance':
+                            ';'.join(f'{km} km' for km in distances[:count])})
+            for distance_tags in (tags, dict(tags, **{'destination:distance': ''})):
+                has_distance = bool(distance_tags['destination:distance'])
+                with self.subTest(destinations=count, mapped_km=has_distance):
+                    obj, = throughsigns.index_records([(100, [1, 2], distance_tags)],
+                                                     {1: ll(-900., 0.), 2: ll(-280., 0.)})
+                    obj['through'] = obj.pop('ways')[0]
+                    sides, raised = highwaysigns.guide_layout(FRAME, [obj], context, BOX, flat,
+                                                               mph=False, french=True)
+                    if not has_distance:
+                        self.assertFalse(sides)
+                        self.assertTrue(raised)
+                        self.assertFalse(any(p['distances'] for board in raised[0]['panels']
+                                             for p in board['fr_plan']['panels']))
+                        continue
+
+                    self.assertFalse(raised)
+                    sign, = sides
+                    self.assertEqual(sign['kind'], 'confirmation')
+                    self.assertTrue(exitsigns._clear(np.asarray(sign['centre'][:2]), sign['width']/2+.5,
+                                                    exitsigns._outlines(rows)))
+                    plan = fr.compose(sign['label'], roadside=True, confirmation=True)
+                    panels = plan['panels']
+                    self.assertEqual([len(p['names']) for p in panels], [3] + [1]*(count-3))
+                    self.assertTrue(all(p['colour'] == 'blue' and not p['arrow_lanes'] for p in panels))
+                    self.assertEqual([name for p in panels for name in p['names']],
+                                     [sm.clean(n) for n in names[:count]])
+                    self.assertEqual([km for p in panels for km in p['distances']], distances[:count])
+                    self.assertEqual((sign['width'], sign['height']), (plan['width'], plan['height']))
+                    with mock.patch.object(fr, 'text', wraps=fr.text) as draw_text:
+                        mesh = fr.build(sides, [], (0., 0., 0.))
+                    legends = [c.args for c in draw_text.call_args_list if c.kwargs.get('left')]
+                    kilometre_columns = [c.args for c in draw_text.call_args_list if c.kwargs.get('right')]
+                    self.assertEqual([c[1] for c in kilometre_columns], distances[:count])
+                    self.assertEqual([c[3] for c in legends], [c[3] for c in kilometre_columns])
+                    self.assertEqual(len({(c[2], c[5]) for c in kilometre_columns}), 1)
+                    self.assertTrue(np.any(mesh[4] == fr.BLUE))
 
     def test_blocked_decision_station_tries_upstream_without_losing_the_gantry(self):
         objs, _, context = self.objects()
