@@ -17,10 +17,12 @@ import railtags
 import roads
 import signroads
 import signlayout
+import signmesh
 import throughsigns
 import travelboards
 
 log = logging.getLogger('earthd.highwaysigns')
+FRANCE_LAYOUT_VERSION = 2
 
 
 class Source:
@@ -49,6 +51,9 @@ class Source:
         legacy = self.shields.version()
         version = self.tags.version()
         result = (version, legacy) if legacy else version
+        import euguardrails
+        if euguardrails.enabled():
+            result = (result, FRANCE_LAYOUT_VERSION)
         return (result,travelboards.version()) if self.boards is not None else result
 
     def context(self, urban, widths):
@@ -126,7 +131,16 @@ def guide_layout(frame, objects, context, box, elev, chunks=(), left_hand=False,
     """Plan neighbouring panels together, then give each final assembly one owner."""
     if french:
         import frmotorway_layout
-        objects = [frmotorway_layout.full_exit_destinations(obj) for obj in objects]
+        prepared = []
+        for obj in objects:
+            extra = obj.get('exit', {})
+            if extra.get('fr_through_label') and not extra.get('fr_reference'):
+                obj = dict(obj, exit=dict(extra, through_label=extra['fr_through_label']))
+            prepared.append(frmotorway_layout.full_exit_destinations(obj))
+        objects = prepared
+        through_labels = frmotorway_layout.index_through_labels(objects)
+    else:
+        objects = [obj for obj in objects if not obj.get('exit', {}).get('fr_only')]
     pad = signlayout.MARGIN
     area = (box[0]-pad, box[1]-pad, box[2]+pad, box[3]+pad)
     exits, overheads, contexts, by_id, forks = [], [], {}, {}, {}
@@ -141,11 +155,14 @@ def guide_layout(frame, objects, context, box, elev, chunks=(), left_hand=False,
             contexts[obj['id']] = pavements
             kwargs = {}
             if french:
-                advance = obj['exit'].get('fr_advance_only_m')
+                extra = obj['exit']
+                advance = extra.get('fr_advance_only_m')
                 stations = ((1000., '1000 m'), (500., '500 m')) if advance is None else ((advance, f'{advance:g} m'),)
                 kwargs = dict(profile=frmotorway_layout.roadside_size,
                               advance_stations=stations, roadside_side=1, ground_clearance=.45,
                               advance_only=advance is not None)
+                if exitsigns.is_expressway(extra.get('main_tags', {})):
+                    kwargs['main_classes'] = (*exitsigns.MAIN_CLASSES, *exitsigns.EXPRESSWAY_CLASSES)
             placed = exitsigns.place(frame, [obj], (), area, elev, chunks, left_hand, mph,
                                       pavements=pavements, ramp_mains=mains, **kwargs)
             roadside.extend(placed)
@@ -157,7 +174,8 @@ def guide_layout(frame, objects, context, box, elev, chunks=(), left_hand=False,
         replaced = set()
         if french:
             overheads.extend(frmotorway_layout.add_overheads(
-                frame, roadside, {o['id']: o for o in group}, contexts, area, elev, chunks, replaced))
+                frame, roadside, {o['id']: o for o in group}, contexts, area, elev, chunks, replaced,
+                through_labels=through_labels))
         stations = [] if french else sorted({(s['kind'], s['distance']) for s in roadside if s['kind'] != 'ramp' and s['style'] == 'exit'})
         for kind, distance in stations:
             panels = [s for s in roadside if s['kind'] == kind and s['distance'] == distance
@@ -194,6 +212,27 @@ def guide_layout(frame, objects, context, box, elev, chunks=(), left_hand=False,
     return ([s for s in exits if signlayout.owns(box, s)], [s for s in overheads if signlayout.owns(box, s)])
 
 
+def _toll_mesh(md, frame, box, elev, context, chunks, left_hand, origin):
+    """Batch French toll scenery in the optional sign tile, outside road collision and readiness."""
+    import frtolls
+    import frtollsites
+
+    sites, advances = frtollsites.tile_layout(md, frame, box, elev, context, chunks, left_hand)
+    if not (sites or advances):
+        return None
+    mesh = signmesh.Mesh(origin)
+    for site in sites:
+        frtolls.draw(mesh, site.centre, site.travel, site.lanes, site.pads, width=site.width,
+                     depth=site.depth, style=site.style, name=site.name, supports=site.supports,
+                     existing_roof=site.roof_id is not None)
+    for sign in advances:
+        frtolls.draw_advance(mesh, sign.centre, sign.travel, sign.lanes, width=sign.width,
+                             name=sign.name, supports=sign.supports)
+    if not mesh.t:
+        return None
+    return np.asarray(mesh.p), np.asarray(mesh.t), np.asarray(mesh.uv), mesh.materials, np.asarray(mesh.tm)
+
+
 def build_tile(md, frame, tx, ty, elev, chunks=(), left_hand=False, mph=True, urban=None, widths=None, french=False,
                out_dir=None, vfs_dir=None, faces=None):
     """Return (exit mesh, mile-marker mesh); optional scenery cannot stop road generation."""
@@ -204,14 +243,31 @@ def build_tile(md, frame, tx, ty, elev, chunks=(), left_hand=False, mph=True, ur
         box = roads.tile_bbox(tx, ty)
         objects = tile_objects(source, frame, tx, ty, french=french)
         objects = list({obj['id']: obj for obj in objects}.values())
-        if not objects:
+        if not objects and not french:
             return None, None
+        context = source.context(urban, widths)
+        origin = (box[0], box[1], 0.)
         if french:
+            import euguardrails
             import frhighway_refs
+            import frroadmesh
+
             objects = frhighway_refs.enrich(objects)
             if getattr(source, 'french_mainlines', None) is not None:
                 objects = source.french_mainlines.enrich(objects)
-        context = source.context(urban, widths)
+            exits, overheads = guide_layout(frame, objects, context, box, elev, chunks, left_hand, mph, french=True)
+            exits = [s for s in exits if euguardrails.country_at(frame, s['centre']) == 'FR']
+            overheads = [s for s in overheads if euguardrails.country_at(frame, s['centre']) == 'FR']
+            tolls = None
+            try:
+                tolls = _toll_mesh(md, frame, box, elev, context, chunks, left_hand, origin)
+            except CancelledError:
+                raise
+            except Exception as error:
+                import revisit
+                revisit.fault(here=True)
+                log.warning('French toll scenery unavailable; highway signs continue: %s', error)
+            return plazas.merge(frroadmesh.build_highways(exits, overheads, origin), tolls), None
         exits, overheads = guide_layout(frame, objects, context, box, elev, chunks, left_hand, mph, french=french)
         miles = []
         for obj in milemarkers.unique_objects(objects):
@@ -225,13 +281,6 @@ def build_tile(md, frame, tx, ty, elev, chunks=(), left_hand=False, mph=True, ur
             placed = routemarkers.place(frame, obj, pavements, box, elev, chunks, left_hand)
             if placed is not None:
                 shields.append(placed)
-        origin = (box[0], box[1], 0.)
-        if french:
-            import frroadmesh
-            import euguardrails
-            exits=[s for s in exits if euguardrails.country_at(frame,s['centre'])=='FR']
-            overheads=[s for s in overheads if euguardrails.country_at(frame,s['centre'])=='FR']
-            return frroadmesh.build_highways(exits,overheads,origin),None
         boards=None
         try:
             boards=travelboards.build_tile(md,frame,objects,context,box,elev,chunks,out_dir,vfs_dir,

@@ -48,6 +48,8 @@ import throughsigns  # noqa: E402
 WAY_KEYS = tuple(dict.fromkeys(throughsigns.WAY_KEYS + milemarkers.WAY_KEYS))
 NODE_KEYS = tuple(dict.fromkeys(exitsigns.EXIT_KEYS + milemarkers.TAG_KEYS + ("highway",)))
 MAIN, LINKS = set(exitsigns.MAIN_CLASSES), set(exitsigns.LINK_CLASSES)
+# A cheap build-time prefilter. The client applies the exact French border to every assembly.
+FR_BOX = (-5.3, 41.2, 8.35, 51.25)
 MARGIN_DEG = 0.05           # mainline ways this far round an exit tile (latitude degrees: ~5.5 km > APPROACH_M)
 RAMP_KEEP_M = 320.0         # of a ramp: the gore search reads its first exitsigns.GORE_SEARCH_M
 SIMPLIFY_M = 0.5            # the paths' Douglas-Peucker tolerance
@@ -121,15 +123,17 @@ def _first_pass(src, de_tags=None):
                 milestones[o.id] = (o.location.lon, o.location.lat, t)
         elif o.is_way():
             hw = tags.get("highway")
-            if hw not in MAIN and hw not in LINKS or len(o.nodes) < 2:
+            mainline = hw in MAIN or exitsigns.is_expressway(tags)
+            link = hw in LINKS or (hw in exitsigns.EXPRESSWAY_LINKS and exitsigns._direction(tags))
+            if not (mainline or link) or len(o.nodes) < 2:
                 continue
             row = (o.id, np.array([n.ref for n in o.nodes], np.int64),
                    _intern(cache, {key: tags[key] for key in WAY_KEYS if key in tags}))
-            if de_tags is not None:
+            if de_tags is not None and hw in MAIN | LINKS:
                 extra = {key: tags[key] for key in DE_WAY_KEYS if key in tags}
                 if extra:
                     de_tags[o.id] = _intern(de_cache, extra)
-            if hw in MAIN:
+            if mainline:
                 main.append(row)
                 main_ids.add(o.id)
             else:
@@ -243,26 +247,30 @@ def exits(main, links, junctions, relations, places, de_tags=None):
         refs = row[1]
         start = refs[-1] if exitsigns._direction(row[2]) == -1 else refs[0]
         at = places.point(int(start))
-        if at is not None:
+        if at is not None and (row[2]['highway'] in LINKS or
+                               FR_BOX[0] <= at[0] <= FR_BOX[2] and FR_BOX[1] <= at[1] <= FR_BOX[3]):
             groups[signshards.tile(at[1], at[0])].append(row)
     boxes = places.bboxes(main)
     link_boxes = None
     out, t0 = [], time.time()
     for i, (key, part) in enumerate(sorted(groups.items())):
         lon0, lat0, lon1, lat1 = signshards.tile_bounds(*key)
+        french = lon0 <= FR_BOX[2] and lon1 >= FR_BOX[0] and lat0 <= FR_BOX[3] and lat1 >= FR_BOX[1]
         pad_lon = MARGIN_DEG / max(0.05, math.cos(math.radians(max(abs(lat0), abs(lat1)))))
         near = np.flatnonzero((boxes[:, 2] >= lon0 - pad_lon) & (boxes[:, 0] <= lon1 + pad_lon)
                               & (boxes[:, 3] >= lat0 - MARGIN_DEG) & (boxes[:, 1] <= lat1 + MARGIN_DEG))
-        ways = [(main[j][0], main[j][1].tolist(), main[j][2]) for j in near]
+        ways = [(main[j][0], main[j][1].tolist(), main[j][2]) for j in near
+                if french or main[j][2]['highway'] in MAIN]
         part = [(w, r.tolist(), t) for w, r, t in part]
         refs = np.concatenate([np.asarray(r, np.int64) for _, r, _ in ways + part])
         coords = places.coords(refs)
-        found = exitsigns.index_records(ways, part, coords, junctions)
+        found = exitsigns.index_records(ways, part, coords, junctions, french=french)
         throughsigns.annotate_exits(found, relations)
         if found and _touches_germany(lon0, lat0, lon1, lat1):
             if link_boxes is None:
                 link_boxes = places.bboxes(links)
-            _german(found, key, main, links, junctions, places, boxes, link_boxes, de_tags)
+            _german([o for o in found if not o['ways'][0].get('fr_only')], key, main, links,
+                    junctions, places, boxes, link_boxes, de_tags)
         out += found
         if (i + 1) % 200 == 0:
             print(f"  exits: {i + 1:,} of {len(groups):,} tiles, {len(out):,} exits, {time.time() - t0:.0f} s",
@@ -473,8 +481,16 @@ def exit_records(found):
              "through_label": e.get("through_label")}
         # Keep the current mainline identity even without destination names.
         # French portiques can then show A4 without borrowing an exit's cities.
-        d["main_tags"] = {k: e.get("main_tags", {})[k] for k in ("highway", "ref", "lanes", "int_ref")
+        d["main_tags"] = {k: e.get("main_tags", {})[k] for k in
+                          ("highway", "ref", "lanes", "int_ref", "oneway", "motorroad", "expressway")
                           if k in e.get("main_tags", {})}
+        if e.get('fr_only'):
+            d['fr_only'] = True
+        continuation = throughsigns.label(e.get('fr_continuation_tags', {}))
+        if continuation:
+            d['fr_through_label'] = continuation
+        if continuation or e.get('fr_only'):
+            d['main_id'] = e['main_id']
         names = exitsigns.extended_destination_names(e["label"], e.get("ramp_tags", {}))
         if names:
             d["label"] = dict(e["label"], fr_full_names=names)
@@ -490,7 +506,8 @@ def exit_records(found):
 
 def through(main, found, relations, places):
     """throughsigns.index_records over the mainline ways with a destination block (few: a planet in one go)."""
-    ways = [(w, r.tolist(), t) for w, r, t in main if throughsigns.label(t, relations.get(w, ())) is not None]
+    ways = [(w, r.tolist(), t) for w, r, t in main if t['highway'] in MAIN
+            and throughsigns.label(t, relations.get(w, ())) is not None]
     if not ways:
         return []
     coords = places.coords(np.concatenate([np.asarray(r, np.int64) for _, r, _ in ways]))

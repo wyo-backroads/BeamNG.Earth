@@ -124,7 +124,7 @@ def registers(content, exit=False, directional=False):
     colour = content.get('colour')
     if colour not in ('blue', 'green', 'white', 'yellow'):
         routes = refs(content)
-        if directional or (exit and not any(r.startswith('A') for r in routes)):
+        if directional or content.get('fr_expressway') or (exit and not any(r.startswith('A') for r in routes)):
             greens = [n for n in names if frdestinations.is_green(n)]
             whites = [n for n in names if not frdestinations.is_green(n)]
             return [dict(names=group, colour=colour, italic=False, distances=())
@@ -154,6 +154,10 @@ def prop_registers(blocks, *, exit, overhead, confirmation):
     return registers
 
 
+def cartouche_width(ref):
+    return max(.70, sm.measure(ref, 'l1')[0]*.22+.18)
+
+
 def compose(content, exit=False, distance='', lanes=2, roadside=False, confirmation=False, side=1):
     content = full_label(content)
     route_refs = refs(content)
@@ -164,7 +168,8 @@ def compose(content, exit=False, distance='', lanes=2, roadside=False, confirmat
     branch_lanes = (branch_lane_count(content)
                     if exit and not (numbered or route_ref or roadside or distance) else 0)
     blocks = registers(content, exit, directional)
-    if not blocks and not (exit and (numbered or route_ref)):
+    route_only = bool(not exit and content.get('fr_expressway') and content.get('route_only') and route_refs)
+    if not blocks and not route_only and not (exit and (numbered or route_ref)):
         return None
     reviewed = bool(content.get('fr_blocks'))
     if not reviewed:
@@ -185,10 +190,12 @@ def compose(content, exit=False, distance='', lanes=2, roadside=False, confirmat
         badges = [inset_route_width(badge) for badge in b.get('route_badges', ()) if badge]
         b['badge_column'] = max(badges)+.14 if badges else 0.
         widths.append(text + margin*2 + b['distance_width'] + b['badge_column'])
-    arrow_lanes = branch_lanes or (lanes if not (exit or confirmation or roadside) else 0)
+    arrow_lanes = branch_lanes or (lanes if not (exit or confirmation or roadside or route_only) else 0)
     face_lanes = branch_lanes or (lanes if not (exit or roadside) else 0)
     width = max(2.8, max(widths, default=0.), face_lanes*3.25)
     width = min(7.2 if (exit and not branch_lanes) or roadside else 16., width)
+    if route_only:
+        width = sum(cartouche_width(ref) for ref in route_refs)+.04*(len(route_refs)-1)
     if max(widths, default=0.) > width:
         scale = max(.70, (width-margin*2)/(max(widths)-margin*2))
         cap *= scale
@@ -233,12 +240,13 @@ def compose(content, exit=False, distance='', lanes=2, roadside=False, confirmat
                 lanes=lanes, branch_lanes=branch_lanes)
 
 
-def lane_count(pavements, q, travel, main_ids, tags=None):
+def lane_count(pavements, q, travel, main_ids, tags=None, *, candidate=None):
     import throughsigns
     raw = str((tags or {}).get('lanes', ''))
     if re.fullmatch(r'[1-5]', raw):
         return int(raw)
-    candidate = throughsigns._candidate(pavements, q, travel, main_ids)
+    if candidate is None:
+        candidate = throughsigns._candidate(pavements, q, travel, main_ids)
     if candidate is None:
         return 2
     # Fallback from the rendered full ribbon (paved shoulders included).
@@ -288,9 +296,10 @@ def finalize(sign):
         names, routes = [], []
         for p in main:
             label = full_label(p['label'])
-            names.extend(n for n in label.get('names', ()) if n not in names)
+            if not label.get('route_only'):
+                names.extend(n for n in label.get('names', ()) if n not in names)
             routes.extend(r for r in label.get('routes', ()) if r not in routes)
-        first = main[0]
+        first = next((p for p in main if not p['label'].get('route_only')), main[0])
         label = dict(first['label'], names=names[:6], routes=routes)
         if label['names'] != list(full_label(first['label']).get('names', ())):
             label.pop('fr_blocks', None)
@@ -442,7 +451,7 @@ def toll_inset(mesh, z):
 def route_cartouches(mesh, rows, z):
     import frroadmesh as fr
     for i, row in enumerate(rows):
-        sizes = [max(.70, sm.measure(ref, 'l1')[0]*.22+.18) for ref in row]
+        sizes = [cartouche_width(ref) for ref in row]
         cursor = -(sum(sizes)+.04*(len(sizes)-1))/2
         for ref, width in zip(row, sizes):
             local = mesh.offset.copy()

@@ -1,11 +1,83 @@
 {
   "format": 1,
-  "source": "Approach paths, ramp IDs and road destinations from November 2026 OpenStreetMap extracts. Register colors, lettering, and subsets transcribed from the Rocade Minière, Laon, Calais, and Bordeaux reference images. Positions are planned against the loaded road network. The A5 distance face uses the photographed values and route tabs at a test station on OSM way 413385630, which has the same five destinations. The photographed post was not surveyed.",
+  "source": "Approach paths, ramp IDs and road destinations from November 2026 OpenStreetMap extracts. Register colors, lettering, and subsets transcribed from the Rocade Minière, Laon, Calais, Bordeaux, and Thérouanne reference images. Positions are planned against the loaded road network. The A5 distance face uses the photographed values and route tabs at a test station on OSM way 413385630, which has the same five destinations. The photographed post was not surveyed.",
   "license": "Road data © OpenStreetMap contributors, ODbL 1.0. https://www.openstreetmap.org/copyright",
   "shared_gantries": [
     {"split": "a16-a26-calais-split", "advance": "a16-calais-port-east", "advance_m": 500}
   ],
   "exits": [
+    {
+      "review": {
+        "id": "a26-therouanne-southbound",
+        "ramp_id": 724555351,
+        "exit_ref": "4",
+        "junction": [2.2476668, 50.6746772],
+        "travel": [0.507517, -0.861642],
+        "main": {
+          "routes": ["A26", "E15"],
+          "names": ["PARIS", "REIMS", "LILLE", "ARRAS"],
+          "fr_blocks": [
+            {
+              "colour": "blue",
+              "names": ["PARIS", "REIMS", "LILLE", "ARRAS"]
+            }
+          ]
+        },
+        "exit": {
+          "routes": [],
+          "names": ["HESDIN", "AIRE S/ LA LYS"],
+          "fr_blocks": [
+            {
+              "colour": "white",
+              "names": ["HESDIN", "AIRE ˢ/ ˡᵃ LYS"]
+            }
+          ]
+        }
+      },
+      "source": {
+        "label": {
+          "ref": "4",
+          "names": ["Aire s/ la Lys", "Hesdin"],
+          "routes": []
+        },
+        "main_ids": [112670760],
+        "ramp_id": 724555351,
+        "side": 1,
+        "approach": [
+          [2.2340287, 50.6885203], [2.2341259, 50.688436], [2.2343445, 50.688244],
+          [2.234599, 50.6880182], [2.2348595, 50.687786], [2.2352028, 50.6874734],
+          [2.2356172, 50.6870919], [2.2360276, 50.6867027], [2.2364339, 50.6863136],
+          [2.2366391, 50.6861139], [2.2369152, 50.6858456], [2.2375372, 50.6852197],
+          [2.238021, 50.684733], [2.2383286, 50.6844249], [2.2387189, 50.6840324],
+          [2.239203, 50.6835427], [2.2396978, 50.6830409], [2.2405711, 50.6821486],
+          [2.241159, 50.6815444], [2.2416324, 50.6810576], [2.2423214, 50.6803451],
+          [2.2427881, 50.6798581], [2.2432768, 50.6793476], [2.2437464, 50.6788552],
+          [2.2440352, 50.6785518], [2.2449229, 50.6776097], [2.245779, 50.6767083],
+          [2.2476668, 50.6746772]
+        ],
+        "ramp": [
+          [2.2476668, 50.6746772], [2.2484203, 50.6737709], [2.2488414, 50.6732869],
+          [2.2490842, 50.6729504], [2.249153, 50.6728136], [2.2492172, 50.672667],
+          [2.2492495, 50.6725434], [2.2492761, 50.6724237], [2.2492812, 50.6721948],
+          [2.2492822, 50.6720743]
+        ],
+        "main_tags": {
+          "highway": "motorway",
+          "int_ref": "E 15",
+          "lanes": "2",
+          "oneway": "yes",
+          "ref": "A 26"
+        },
+        "ramp_tags": {
+          "destination": "Aire s/ la Lys;Hesdin",
+          "highway": "motorway_link",
+          "lanes": "1",
+          "maxspeed": "70",
+          "oneway": "yes",
+          "toll": "yes"
+        }
+      }
+    },
     {
       "review": {
         "ramp_id": 4133387,

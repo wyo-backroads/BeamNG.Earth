@@ -20,6 +20,8 @@ import routeshields
 
 MAIN_CLASSES = ('motorway', 'trunk')
 LINK_CLASSES = ('motorway_link', 'trunk_link')
+EXPRESSWAY_CLASSES = ('primary', 'secondary')
+EXPRESSWAY_LINKS = ('primary_link', 'secondary_link')
 APPROACH_M = 1800.
 QUERY_MARGIN = 1900.
 ADVANCE_MPH = 402.336
@@ -34,7 +36,7 @@ EXIT_KEYS = ('ref', 'name', 'noref', 'exit_to', 'junction:ref', 'destination',
              'destination:street:backward', 'destination:ref:forward', 'destination:ref:backward',
              'destination:lanes', 'destination:ref:lanes')
 WAY_KEYS = EXIT_KEYS + ('highway', 'oneway', 'lanes', 'lanes:forward', 'lanes:backward',
-                       'width', 'bridge', 'layer', 'tunnel', 'access', 'service')
+                       'width', 'bridge', 'layer', 'tunnel', 'access', 'service', 'motorroad', 'expressway')
 MATERIALS = ['bne_exit_green', 'bne_exit_white', 'bne_exit_metal', 'bne_exit_letters', 'bne_exit_blue']
 GUIDE_MATERIALS = MATERIALS + ['bne_guide_red', 'bne_guide_black', 'bne_guide_letters', 'bne_guide_letters_black']
 GUIDE_ASPECT = .88       # compact guide lettering, retaining the glyph cap height
@@ -86,6 +88,16 @@ def _direction(tags):
     return 1 if value in ('yes', '1', 'true') or tags.get('highway') in ('motorway', 'motorway_link') else 0
 
 
+def is_expressway(tags):
+    """Lower-class expressways require a mapped restriction as well as a directed carriageway."""
+    return (tags.get('highway') in EXPRESSWAY_CLASSES and bool(_direction(tags))
+            and (tags.get('motorroad') == 'yes' or tags.get('expressway') == 'yes'))
+
+
+def _refs(tags):
+    return {''.join(ref.upper().split()) for ref in str(tags.get('ref') or '').split(';') if ref.strip()}
+
+
 def extended_destination_names(label, tags):
     """Recover up to six explicit directional legends with the same mapped prefix."""
     if len(label['names']) != 3:
@@ -101,21 +113,26 @@ def extended_destination_names(label, tags):
         return expanded['names']
 
 
-def index_records(main_ways, links, coords, node_tags):
+def index_records(main_ways, links, coords, node_tags, *, french=False):
     """Join shared OSM nodes, excluding entries and private median/service connections.
 
     Coordinates are lon/lat. Only motorway/trunk vertices are retained by the
     caller, not the regional PBF's complete node population. Paths stop at an
     ambiguous upstream fork instead of jumping onto another carriageway.
     """
-    incoming = defaultdict(list)
+    incoming, outgoing = defaultdict(list), defaultdict(list)
     for wid, refs, tags in main_ways:
-        directions = (1, -1) if _direction(tags) == 0 else (_direction(tags),)
+        if tags.get('highway') in EXPRESSWAY_CLASSES and not (french and is_expressway(tags)):
+            continue
+        direction = _direction(tags)
+        directions = (1, -1) if not direction else (direction,)
         for direction in directions:
             path = refs if direction == 1 else refs[::-1]
             for a, b in zip(path[:-1], path[1:]):
                 if a in coords and b in coords and a != b:
                     incoming[b].append((a, wid, tags))
+                    if french and len(directions) == 1:
+                        outgoing[a].append((b, wid, tags))
     def delta(a, b):
         p, q = np.asarray(coords[a]), np.asarray(coords[b])
         return (q-p)*[111320.*dmath.cos(math.radians(float((p[1]+q[1])/2))), 111320.]
@@ -141,6 +158,10 @@ def index_records(main_ways, links, coords, node_tags):
         if not candidates or candidates[0][0] < .15:
             continue
         _, previous, mid, mtags = candidates[0]
+        lower_link = tags.get('highway') in EXPRESSWAY_LINKS
+        if lower_link and not (french and _direction(tags) and (is_expressway(mtags) or
+                               node_tags.get(nid, {}).get('highway') == 'motorway_junction')):
+            continue
         approach, visited, length = [nid, previous], {nid, previous}, float(dnp.norm(delta(previous, nid)))
         main_ids = {mid}
         while length < APPROACH_M:
@@ -170,6 +191,18 @@ def index_records(main_ways, links, coords, node_tags):
         extra = dict(label=label, approach=[coords[n] for n in approach[::-1]],
                      ramp=[coords[n] for n in ramp], main_ids=sorted(main_ids), ramp_id=rid,
                      main_id=mid, main_tags=mtags, ramp_tags=tags, side=side)
+        if french and _direction(mtags):
+            main_refs = _refs(mtags)
+            continuations = [(float(dnp.matmul(main_travel, unit(delta(nid, b)))), wid, tags)
+                             for b, wid, tags in outgoing[nid]
+                             if not main_refs or not (refs := _refs(tags)) or main_refs & refs]
+            continuations.sort(key=lambda c: (-c[0], c[1]))
+            if (continuations and continuations[0][0] > .85
+                    and (len(continuations) == 1 or continuations[0][0] - continuations[1][0] > .05)):
+                _, wid, continuation_tags = continuations[0]
+                extra.update(fr_continuation_id=wid, fr_continuation_tags=continuation_tags)
+            if lower_link or is_expressway(mtags):
+                extra['fr_only'] = True
         # One row per outgoing ramp, including separately labelled branches at one junction.
         lo, la = coords[nid]
         out.append(dict(id=-rid, lon=lo, lat=la, tags=node_tags.get(nid, {}), ways=[extra], kind='exit'))
@@ -325,6 +358,7 @@ def _gore(extra, approach, ramp, pavements, ramp_mains, width_panel):
 def _compute_gore(extra, approach, ramp, pavements, ramp_mains, width_panel, max_distance=GORE_SEARCH_M,
                   *, clearance=GORE_CLEAR_M, candidate_clear=None):
     import signroads as roadlanes
+    classes = (*MAIN_CLASSES, *EXPRESSWAY_CLASSES) if is_expressway(extra.get('main_tags', {})) else MAIN_CLASSES
     ramp_ids = set(extra.get('ramp_ids', [extra['ramp_id']]))
     ramp_rows = [r for r in pavements if r[1].link and _way_id(r[0]) in ramp_ids]
     if not ramp_rows:
@@ -333,7 +367,7 @@ def _compute_gore(extra, approach, ramp, pavements, ramp_mains, width_panel, max
         q, direction, _ = _station(ramp, min(45., _station(ramp, 1e12)[2]*.35))
         choices = []
         for fid, sp, line, _ in pavements:
-            if not sp.link or sp.cls not in MAIN_CLASSES:
+            if not sp.link or sp.cls not in classes:
                 continue
             near = _nearest(q, [(fid, sp, line, 0.)])
             if near[0] <= 35. and dnp.matmul(near[7]*(sp.dir or 1), direction) >= .5:
@@ -342,7 +376,7 @@ def _compute_gore(extra, approach, ramp, pavements, ramp_mains, width_panel, max
             fid = min(choices)[1]
             ramp_rows = [r for r in pavements if r[0] == fid]
     connected = {mid for r in ramp_rows for mid in ramp_mains.get(r[0], ())}
-    main_rows = [r for r in pavements if not r[1].link and r[1].cls in MAIN_CLASSES
+    main_rows = [r for r in pavements if not r[1].link and r[1].cls in classes
                  and (_way_id(r[0]) in extra['main_ids'] or r[0] in connected
                       or _way_id(r[0]) is None and not connected)]
     if not ramp_rows or not main_rows:
@@ -451,7 +485,7 @@ def _make_sign(obj, kind, centre, travel, road_point, frame, elev, side, width, 
 
 def place(frame, objects, roads, box, elev, chunks=(), left_hand=False, mph=True, link_ids=(),
           pavements=None, ramp_mains=None, profile=None, advance_stations=None,
-          roadside_side=None, ground_clearance=2.4, advance_only=False):
+          roadside_side=None, ground_clearance=2.4, advance_only=False, main_classes=MAIN_CLASSES):
     """Place OSM destination signs along the generated mainline and in clear exit gores.
 
     Choose one clear gore on the full generated pavement, then test tile ownership.
@@ -465,10 +499,11 @@ def place(frame, objects, roads, box, elev, chunks=(), left_hand=False, mph=True
     if pavements is None:
         pavements = []
         for fid, sp, line, _ in roads:
-            sp = roadlanes.spec(sp, link=getattr(sp, 'link', False) or fid in links or sp.cls in LINK_CLASSES)
+            sp = roadlanes.spec(sp, link=(getattr(sp, 'link', False) or fid in links
+                                         or sp.cls in (*LINK_CLASSES, *EXPRESSWAY_LINKS)))
             p, width = roadlanes.pavement(sp, line, frame, left_hand)
             pavements.append((fid, sp, p, width))
-    is_main = [sp.cls in MAIN_CLASSES and not sp.link for _, sp, _, _ in pavements]
+    is_main = [sp.cls in main_classes and not sp.link for _, sp, _, _ in pavements]
     ramp_mains = ramp_mains or {}
     out, seen = [], set()
 
@@ -500,7 +535,7 @@ def place(frame, objects, roads, box, elev, chunks=(), left_hand=False, mph=True
         if full is None or ramp_end is None:
             continue
         label, side = extra['label'], int(extra['side'])
-        way_ids = set(extra['main_ids']) if extra.get('fr_bundled') else ()
+        way_ids = set(extra['main_ids']) if extra.get('fr_bundled') or extra.get('fr_only') else ()
         mount_side = side if roadside_side is None else int(roadside_side)
         stations = ((ADVANCE_MPH_STATIONS if mph else ((ADVANCE_METRIC, '500 m'),))
                     if advance_stations is None else advance_stations)

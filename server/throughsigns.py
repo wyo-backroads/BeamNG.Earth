@@ -53,7 +53,7 @@ def label(tags, relations=()):
     wait for a dedicated lane-assignment implementation.
     """
     direction = signs._direction(tags)
-    if not direction or tags.get('highway') not in signs.MAIN_CLASSES:
+    if not direction or (tags.get('highway') not in signs.MAIN_CLASSES and not signs.is_expressway(tags)):
         return None
     suffix = ':backward' if direction < 0 else ':forward'
     def get(key):
@@ -195,12 +195,12 @@ def source_pavements(frame, obj, context, left_hand=False):
     return context.pavements(frame, np.asarray(extra['approach']), left_hand)
 
 
-def _candidate(pavements, q, direction, ids, *, exact=False):
+def _candidate(pavements, q, direction, ids, *, exact=False, classes=signs.MAIN_CLASSES):
     choices = []
     for i in signs._near_rows(pavements, q, 30.):
         row = pavements[i]
         fid, sp, line, width = row
-        if sp.link or not sp.oneway or sp.cls not in signs.MAIN_CLASSES:
+        if sp.link or not sp.oneway or sp.cls not in classes:
             continue
         wid = signs._way_id(fid)
         if (exact or wid is not None) and wid not in ids:
@@ -243,12 +243,21 @@ def _span_road_z(frame, pavements, at_xy, travel, offsets, elev, chunks):
 
 
 def _assembly(frame, obj, pavements, q, direction, box, elev, chunks, content,
-              exit_label=None, side=1, distance='', allow_outside=False, branch_panels=None, check_span=False):
+              exit_label=None, side=1, distance='', allow_outside=False, branch_panels=None, check_span=False,
+              match=None):
     import signroads
     extra = obj.get('through', obj.get('exit'))
-    found = _candidate(pavements, q, direction, extra['main_ids'], exact=extra.get('fr_bundled', False))
+    expressway = any(panel.get('fr_expressway') for panel in branch_panels or ())
+    classes = signs.MAIN_CLASSES + signs.EXPRESSWAY_CLASSES if expressway else signs.MAIN_CLASSES
+    found = match if match is not None else _candidate(pavements, q, direction, extra['main_ids'],
+            exact=expressway or extra.get('fr_bundled', False), classes=classes)
     if found is None:
         return None
+    if expressway:
+        import frmotorway_layout
+        if not frmotorway_layout.divided_expressway(pavements, found):
+            return None
+        check_span = True
     _, fid, near, travel, width = found
     _, _, sp, line, k, t, at_xy, _ = near
     x0, y0, x1, y1 = box

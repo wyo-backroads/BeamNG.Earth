@@ -18,7 +18,7 @@ import highwaysigns
 import roads
 import signlayout
 import throughsigns
-from test_sign_layout import FRAME, BOX, fixture, flat
+from test_sign_layout import FRAME, BOX, fixture, flat, ll
 
 
 class MainlineMetadataTest(unittest.TestCase):
@@ -180,6 +180,64 @@ class FrenchMotorwayTest(unittest.TestCase):
         self.assertIsNone(frmotorway_layout.through_content(dict(
             main_tags={'destination:ref': 'A35'}, ramp_tags={'ref': 'A355'},
             label={'names': ['Paris'], 'routes': ['A4']})))
+
+    def test_divided_trunks_and_mapped_secondary_expressways_pair_the_stacks(self):
+        for cls, flags, qualifies in (
+            ('trunk', {}, True),
+            ('secondary', {'motorroad': 'yes'}, True),
+            ('primary', {'expressway': 'yes'}, True),
+            ('secondary', {}, False),
+        ):
+            with self.subTest(cls=cls, flags=flags):
+                objects, rows, _ = french_fixture()
+                extra = objects[0]['exit']
+                extra['main_tags'] = dict(highway=cls, oneway='yes', ref='D 700', lanes='2', **flags)
+                extra['through_label'] = dict(names=['Amiens', 'Les Hameaux'], routes=['D 700'])
+                rows = [(fid, spec._replace(cls=cls), line, width) for fid, spec, line, width in rows]
+                _, spec, line, width = rows[0]
+                rows.append(('osm:w101:0', spec._replace(dir=-1), line+np.array([0., 16., 0.]), width))
+                context = SimpleNamespace(pavements=lambda *_: rows)
+                sides, gantries = self.layout(objects, context)
+                if not qualifies:
+                    self.assertFalse(gantries)
+                    continue
+                sign, = gantries
+                main, exit_panel = sign['panels']
+                self.assertNotIn('fr_support', sign, 'a full frame has two uprights')
+                self.assertEqual(main['fr_plan']['routes'], ['D700'])
+                self.assertEqual([p['colour'] for p in main['fr_plan']['panels']], ['green', 'white'])
+                self.assertEqual(main['fr_plan']['panels'][-1]['arrow_lanes'], 2)
+                self.assertEqual(exit_panel['fr_plan']['panels'][0]['ref'], '18')
+                self.assertGreater(exit_panel['offset'], main['offset'])
+                self.assertFalse(any(s['kind'] == 'decision' for s in sides))
+                right = np.array([sign['travel'][1], -sign['travel'][0]])
+                for pole in sign['poles']:
+                    self.assertTrue(exitsigns._clear(np.asarray(sign['centre'][:2])+right*pole,
+                                                    .65, exitsigns._outlines(rows)))
+                self.assertIsNotNone(frroadmesh.build_highways([], [sign], (0., 0., 0.)))
+                extra.pop('through_label')
+                _, gantries = self.layout(objects, context)
+                route, exit_panel = gantries[0]['panels']
+                self.assertEqual(route['fr_plan']['route_rows'], [['D700']])
+                self.assertFalse(route['fr_plan']['panels'], 'a mapped cartouche does not invent destinations')
+                self.assertLess(route['width'], 2.)
+                self.assertTrue(exit_panel['exit'])
+
+    def test_mainline_fallback_reads_only_a_posted_same_direction_label(self):
+        objects, rows, context = french_fixture(dict(highway='motorway', oneway='yes', ref='A4', lanes='2'))
+        label = dict(names=['Paris', 'Reims'], routes=['A4'])
+        source = dict(id=-999, through=dict(point=ll(-250., 0.), approach=[ll(-330., 0.), ll(-170., 0.)],
+                                            main_ids=[100], label=label))
+        for valid, posted in (
+            (True, source),
+            (False, dict(source, through=dict(source['through'], main_ids=[999]))),
+            (False, dict(source, through=dict(source['through'], approach=source['through']['approach'][::-1]))),
+        ):
+            with self.subTest(valid=valid, posted=posted):
+                _, overheads = self.layout(objects+[posted], context)
+                decision = next(sign for sign in overheads if sign['id'] == objects[0]['id'])
+                main = [panel for panel in decision['panels'] if not panel['exit']]
+                self.assertEqual([panel['label'] for panel in main], [label] if valid else [])
 
     def test_no_mainline_names_keep_exit_information_without_inventing_cities(self):
         objects, _, context = french_fixture({})

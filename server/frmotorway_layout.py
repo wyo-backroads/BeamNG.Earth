@@ -41,7 +41,8 @@ def read_main_tags(tags, remote, bounds, ids):
         available = set.intersection(*(set(groups[g]['cols']) for g in candidates))
         optional = [c for c in ('oneway', 'lanes', 'int_ref', 'destination', 'destination:forward',
                     'destination:backward', 'destination:lanes', 'destination:lanes:forward',
-                    'destination:lanes:backward', 'destination:ref', 'destination:distance') if c in available]
+                    'destination:lanes:backward', 'destination:ref', 'destination:distance',
+                    'motorroad', 'expressway') if c in available]
         rd._fetch(files, {osmtags.PATH: [p for g in candidates for c in (*columns, *optional)
                                        for p in groups[g]['cols'][c]]}, 'demand')
         x0, y0, x1, y1 = map(float, bounds)
@@ -74,6 +75,7 @@ class MainlineTags:
         self.retry = 0.
 
     def enrich(self, objects):
+        import exitsigns
         import frhighwaysigns
         import osmtags
         result = []
@@ -81,9 +83,8 @@ class MainlineTags:
             for obj in objects:
                 extra = obj.get('exit')
                 known = through_content(extra) if extra else None
-                if (not extra or 'fr_advance_only_m' in extra or (known and not known.get('route_only'))
-                        or time.monotonic() < self.retry
-                        or extra.get('main_tags', {}).get('highway') not in (None, 'motorway')):
+                if (not extra or 'fr_advance_only_m' in extra or extra.get('fr_through_label')
+                        or (known and not known.get('route_only')) or time.monotonic() < self.retry):
                     result.append(obj)
                     continue
                 ids = tuple(sorted(set(extra['main_ids'])))
@@ -105,12 +106,19 @@ class MainlineTags:
                             continue
                         break
                     rows = list(self.cache[key].values())
-                    # A motorway number is only used when every available exact
-                    # mainline match agrees; ambiguous transitions stay unlabelled.
+                    # All available exact matches must agree on the route class/number.
                     refs = {row['ref'] for row in rows if row['ref']}
-                    if rows and all(row['highway'] == 'motorway' for row in rows) and len(refs) == 1:
-                        extra = dict(extra, main_tags=dict(extra.get('main_tags', {}),
-                                                          highway='motorway', ref=refs.pop()))
+                    classes = {row['highway'] for row in rows}
+                    if len(classes) == 1 and len(refs) <= 1 and all(
+                            row['highway'] in exitsigns.MAIN_CLASSES or exitsigns.is_expressway(row) for row in rows):
+                        tag = dict(extra.get('main_tags', {}), highway=next(iter(classes)))
+                        if refs:
+                            tag['ref'] = next(iter(refs))
+                        for k in ('int_ref', 'oneway', 'expressway', 'motorroad', 'lanes'):
+                            values = {row[k] for row in rows if k in row}
+                            if len(values) == 1:
+                                tag.setdefault(k, next(iter(values)))
+                        extra = dict(extra, main_tags=tag)
                         posted = {}
                         for row in rows:
                             label = frhighwaysigns.full_label(throughsigns.label(row))
@@ -142,6 +150,57 @@ def through_content(extra):
     if not any(re.fullmatch(r'A\s*\d+[A-Z]?', ref, re.I) for ref in refs):
         return None
     return dict(ref='', names=refs[:3], routes=refs[:3], direction='', route_only=True)
+
+
+def _has_destinations(label):
+    return bool(label and not label.get('route_only')
+                and (label.get('names') or label.get('fr_full_names') or label.get('fr_blocks')))
+
+
+def index_through_labels(objects):
+    """Posted mainline legends by their mapped OSM way, without using ramp destinations."""
+    labels = {}
+    for obj in objects:
+        if extra := obj.get('through'):
+            ids, label, point = extra['main_ids'], extra['label'], extra['point']
+        elif (extra := obj.get('exit')) and extra.get('main_id') is not None:
+            ids, label, point = (extra['main_id'],), through_content(extra), extra['approach'][-1]
+        else:
+            continue
+        if _has_destinations(label):
+            for wid in ids:
+                labels.setdefault(wid, []).append((obj['id'], point, extra['approach'], label))
+    return labels
+
+
+def mapped_through_label(frame, pavements, match, labels_by_way):
+    """Use a nearby posted legend only on the same directed rendered approach."""
+    import exitsigns
+    import frhighwaysigns
+    import signmesh
+
+    _, fid, near, travel, _ = match
+    way = exitsigns._way_id(fid)
+    records = labels_by_way.get(way, ())
+    labels, nearest = set(), None
+    for oid, point, path, label in records:
+        q, = exitsigns._xy(frame, [point])
+        distance = dnp.norm(q-near[6])
+        if distance > 1500.:
+            continue
+        direction = exitsigns._nearest(q, [('', None, exitsigns._xy(frame, path), 0.)])
+        if direction is None:
+            continue
+        source = throughsigns._candidate(pavements, q, direction[7], (way,), exact=True, classes=(match[2][2].cls,))
+        if source is None or source[0] > 8. or dnp.dot(source[3], travel) < .85:
+            continue
+        label = frhighwaysigns.full_label(label)
+        names = tuple(signmesh.clean(name) for name in label.get('names', ()))
+        labels.add(names)
+        found = (distance, oid, label)
+        if nearest is None or found[:2] < nearest[:2]:
+            nearest = found
+    return nearest[2] if len(labels) == 1 else None
 
 
 def full_exit_destinations(obj):
@@ -177,11 +236,8 @@ def _advance_cantilever(frame, sign, obj, pavements, elev, chunks):
     import frhighwaysigns
 
     extra = obj['exit']
-    if extra.get('main_tags', {}).get('highway') not in (None, 'motorway'):
-        return None
-    match = throughsigns._candidate(pavements, np.asarray(sign['road_point']), np.asarray(sign['travel']),
-                                    extra['main_ids'], exact=extra.get('fr_bundled', False))
-    if match is None or match[2][2].cls != 'motorway':
+    match = _advance_approach(extra, pavements, np.asarray(sign['road_point']), np.asarray(sign['travel']))
+    if match is None:
         return None
     stacks = frhighwaysigns.roadside_stacks(sign)
     if not stacks:
@@ -229,6 +285,28 @@ def _advance_cantilever(frame, sign, obj, pavements, elev, chunks):
         return dict(sign, centre=[*map(float, centre), surface], travel=travel.tolist(), bottom=bottom,
                     width=width, height=height,
                     fr_advance_arm=dict(post=post-board, base=base, left=arm_left, beam=beam))
+    return None
+
+
+def _advance_approach(extra, pavements, q, travel, *, exact=False):
+    """Use one-sided arms on a motorway or a verified divided expressway."""
+    import exitsigns
+
+    tags = extra.get('main_tags', {})
+    cls = tags.get('highway')
+    if cls is None or cls == 'motorway':
+        classes = ('motorway',)
+    elif (cls == 'trunk' and extra.get('fr_support') != 'cantilever') or exitsigns.is_expressway(tags):
+        classes = (cls,)
+        exact = True
+    else:
+        return None
+    match = throughsigns._candidate(pavements, q, travel, extra['main_ids'],
+                                     exact=exact or extra.get('fr_bundled', False), classes=classes)
+    if match is None and cls is None:
+        match = throughsigns._candidate(pavements, q, travel, extra['main_ids'], exact=True, classes=('trunk',))
+    if match is not None and (match[2][2].cls == 'motorway' or divided_expressway(pavements, match)):
+        return match
     return None
 
 
@@ -295,8 +373,6 @@ def _close_advance_stations(frame, roadside, objects, contexts):
     paths = {}
     for i, sign in advances:
         extra = objects[sign['id']]['exit']
-        if extra.get('main_tags', {}).get('highway') not in (None, 'motorway'):
-            continue
         if sign['id'] not in paths:
             path = exitsigns._xy(frame, extra['approach'])
             paths[sign['id']] = path, exitsigns._station(path, 1e12)
@@ -304,8 +380,8 @@ def _close_advance_stations(frame, roadside, objects, contexts):
         if end is None or end[2] < sign['advance_m']+20.:
             continue
         q, travel, _ = exitsigns._station(path, end[2]-sign['advance_m'])
-        match = throughsigns._candidate(contexts[sign['id']], q, travel, extra['main_ids'], exact=True)
-        if match is not None and match[0] <= 6. and match[2][2].cls == 'motorway':
+        match = _advance_approach(extra, contexts[sign['id']], q, travel, exact=True)
+        if match is not None and match[0] <= 6.:
             by_way.setdefault(match[1], []).append((i, match[2][6], match[3]))
     candidates = (group for stations in by_way.values() for group in _advance_groups(stations, roadside))
     # Try the full span first. Every eligible pair remains available on failure.
@@ -355,11 +431,11 @@ def advance_cantilevers(frame, roadside, overheads, objects, contexts, elev, chu
     return result
 
 
-def add_overheads(frame, roadside, objects, contexts, area, elev, chunks, replaced):
+def add_overheads(frame, roadside, objects, contexts, area, elev, chunks, replaced, *, through_labels=None):
     """One motorway decision assembly; try upstream ground if a deck blocks it.
 
     Planning is independent of whether a roadside decision panel could be placed.
-    Advance boards remain on the shoulder. Ownership is resolved after grouping.
+    Advance mounts are handled separately. Ownership is resolved after grouping.
     """
     import exitsigns
     import frhighwaysigns
@@ -368,13 +444,15 @@ def add_overheads(frame, roadside, objects, contexts, area, elev, chunks, replac
         extra = obj['exit']
         if 'fr_advance_only_m' in extra or exitsigns.sign_style(extra['label']) != 'exit':
             continue
-        main_class = extra.get('main_tags', {}).get('highway')
+        tags = extra.get('main_tags', {})
+        main_class = tags.get('highway')
         reviewed_cantilever = (main_class == 'trunk' and extra.get('fr_reference')
                                and extra.get('fr_support') == 'cantilever')
-        if not reviewed_cantilever and main_class not in (None, 'motorway'):
+        lower_expressway = exitsigns.is_expressway(tags)
+        if main_class not in (None, 'motorway', 'trunk') and not lower_expressway:
             continue
-        if not extra['label'].get('names') and not extra['label'].get('fr_blocks'):
-            continue
+        classes = (main_class,) if main_class is not None else ('motorway', 'trunk')
+        exact = extra.get('fr_bundled', False) or ((main_class == 'trunk' or lower_expressway) and not reviewed_cantilever)
         pavements = contexts[oid]
         approach = exitsigns._xy(frame, extra['approach'])
         end = exitsigns._station(approach, 1e12)
@@ -389,19 +467,35 @@ def add_overheads(frame, roadside, objects, contexts, area, elev, chunks, replac
             q, travel, _ = exitsigns._station(approach, end[2]-distance)
             if not (area[0] <= q[0] < area[2] and area[1] <= q[1] < area[3]):
                 continue
-            candidate = throughsigns._candidate(pavements, q, travel, extra['main_ids'],
-                                                exact=extra.get('fr_bundled', False))
-            if candidate is None or candidate[2][2].cls != ('trunk' if reviewed_cantilever else 'motorway'):
+            candidate = throughsigns._candidate(pavements, q, travel, extra['main_ids'], classes=classes, exact=exact)
+            if candidate is None:
                 continue
-            lanes = frhighwaysigns.lane_count(pavements, q, travel, extra['main_ids'], extra.get('main_tags'))
-            boards = frhighwaysigns.planned_panels(through_content(extra), extra['label'], lanes, '', extra['side'])
-            if not boards:
+            expressway = candidate[2][2].cls != 'motorway' and not reviewed_cantilever
+            if expressway and exitsigns._way_id(candidate[1]) not in extra['main_ids']:
+                continue
+            content = through_content(extra)
+            if through_labels and not reviewed_cantilever and not _has_destinations(content):
+                content = mapped_through_label(frame, pavements, candidate, through_labels) or content
+            if expressway:
+                if not _has_destinations(content):
+                    # Draw just the mapped current-road cartouches when the
+                    # index has no through names. Never reuse the ramp's refs.
+                    refs = throughsigns.values(tags.get('ref'))+throughsigns.values(tags.get('int_ref'))
+                    refs = frhighwaysigns.refs({'routes': refs})
+                    content = dict(routes=refs, route_only=True) if refs else None
+                if content:
+                    content = dict(content, fr_expressway=True)
+            lanes = frhighwaysigns.lane_count(pavements, q, travel, extra['main_ids'], tags, candidate=candidate)
+            boards = frhighwaysigns.planned_panels(content, extra['label'], lanes, '', extra['side'])
+            if not any(panel['exit'] for panel in boards):
                 continue
             for panel in boards:
                 panel['kind'] = 'decision'
-                panel['fr_support'] = extra.get('fr_support', 'gantry')
+                if expressway:
+                    panel['fr_expressway'] = True
+                panel['fr_support'] = 'gantry' if expressway else extra.get('fr_support', 'gantry')
             assembly = throughsigns._assembly(frame, obj, pavements, q, travel, area, elev, chunks,
-                None, side=extra['side'], allow_outside=True, branch_panels=boards)
+                None, side=extra['side'], allow_outside=True, branch_panels=boards, match=candidate)
             if assembly is not None:
                 assemblies.append(assembly)
                 replaced.add((oid, 'decision', ''))
@@ -454,19 +548,18 @@ def surface_z(match):
     return (line[segment, 2]*(1.-t)+line[segment+1, 2]*t) if line.shape[1] >= 3 else 0.
 
 
-def opposing_trunk(pavements, found):
-    """The nearest distinct opposing trunk carriageway at the sign station."""
+def opposing_carriageway(pavements, found):
+    """The nearest distinct opposing carriageway of the same class at the station."""
     import exitsigns
-    if found is None or found[2][2].cls != 'trunk':
-        return None
     _, fid, near, travel, width = found
+    cls = near[2].cls
     point = near[6]
     right = np.array([travel[1], -travel[0]])
     matches = []
     for i in exitsigns._near_rows(pavements, point, 36.):
         row = pavements[i]
         other_id, spec, _, other_width = row
-        if other_id == fid or spec.cls != 'trunk' or not spec.oneway or spec.link or not spec.dir:
+        if other_id == fid or spec.cls != cls or not spec.oneway or spec.link or not spec.dir:
             continue
         other = exitsigns._nearest(point, [row])
         if other is None or float(dnp.matmul(other[7], travel))*spec.dir > -.88:
@@ -477,6 +570,21 @@ def opposing_trunk(pavements, found):
                 and abs(float(dnp.matmul(offset, travel))) < 8. and abs(surface_z(near)-surface_z(other)) < 2.):
             matches.append((separation, other_id, other, other_width))
     return min(matches, default=None, key=lambda match: (match[0], match[1]))
+
+
+def opposing_trunk(pavements, found):
+    if found is not None and found[2][2].cls == 'trunk':
+        return opposing_carriageway(pavements, found)
+
+
+def divided_expressway(pavements, found):
+    """Keep full gantries on divided approaches and off roads with sidewalks."""
+    opposite = opposing_carriageway(pavements, found)
+    if opposite is None:
+        return False
+    main, other = found[2][2], opposite[2][2]
+    return (found[4] >= 7. and opposite[3] >= 7. and not (main.sides or other.sides)
+            and all(spec.kmh is None or spec.kmh >= 70. for spec in (main, other)))
 
 
 def lane_edge(match, width, right):

@@ -286,5 +286,238 @@
     "alphaTest": true,
     "alphaRef": 80,
     "castShadows": false
+  },
+  "bne_fr_toll_roof": {
+    "name": "bne_fr_toll_roof",
+    "mapTo": "bne_fr_toll_roof",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.38,
+          0.43,
+          0.48,
+          1
+        ],
+        "metallicFactor": 0.58,
+        "roughnessFactor": 0.47
+      }
+    ],
+    "persistentId": "45c5020c-5c48-5f51-b2c5-6c5d5672bb22",
+    "doubleSided": false,
+    "translucent": false
+  },
+  "bne_fr_toll_fascia": {
+    "name": "bne_fr_toll_fascia",
+    "mapTo": "bne_fr_toll_fascia",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.062,
+          0.111,
+          0.152,
+          1
+        ],
+        "metallicFactor": 0.34,
+        "roughnessFactor": 0.43
+      }
+    ],
+    "persistentId": "64a287a7-9ee7-5cb3-9d67-d15bc9268eff",
+    "doubleSided": false,
+    "translucent": false
+  },
+  "bne_fr_toll_booth": {
+    "name": "bne_fr_toll_booth",
+    "mapTo": "bne_fr_toll_booth",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.79,
+          0.8,
+          0.77,
+          1
+        ],
+        "metallicFactor": 0.16,
+        "roughnessFactor": 0.5
+      }
+    ],
+    "persistentId": "886a251d-7c00-5e3b-810f-ad023dfffbfb",
+    "doubleSided": false,
+    "translucent": false
+  },
+  "bne_fr_toll_glass": {
+    "name": "bne_fr_toll_glass",
+    "mapTo": "bne_fr_toll_glass",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.05,
+          0.124,
+          0.165,
+          1
+        ],
+        "metallicFactor": 0.35,
+        "roughnessFactor": 0.24
+      }
+    ],
+    "persistentId": "2a9be2d3-e7ea-5370-a19b-ebb25215a53d",
+    "doubleSided": false,
+    "translucent": false
+  },
+  "bne_fr_toll_concrete": {
+    "name": "bne_fr_toll_concrete",
+    "mapTo": "bne_fr_toll_concrete",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.46,
+          0.45,
+          0.42,
+          1
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.82
+      }
+    ],
+    "persistentId": "5f286a5f-91fd-57ec-a8f3-5f372737b10e",
+    "doubleSided": false,
+    "translucent": false
+  },
+  "bne_fr_toll_amber": {
+    "name": "bne_fr_toll_amber",
+    "mapTo": "bne_fr_toll_amber",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.96,
+          0.37,
+          0.02,
+          1
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.45,
+        "emissive": true,
+        "emissiveFactor": [
+          0.84,
+          0.24,
+          0.008
+        ]
+      }
+    ],
+    "persistentId": "8b2a8c89-0409-5cf9-97a7-9de3fe1ceae7",
+    "doubleSided": false,
+    "translucent": false,
+    "castShadows": false
+  },
+  "bne_fr_toll_green": {
+    "name": "bne_fr_toll_green",
+    "mapTo": "bne_fr_toll_green",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.071,
+          0.78,
+          0.3,
+          1
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.45,
+        "emissive": true,
+        "emissiveFactor": [
+          0.015,
+          0.74,
+          0.19
+        ]
+      }
+    ],
+    "persistentId": "172f1249-6dad-52c9-b60a-65ba20014b68",
+    "doubleSided": false,
+    "translucent": false,
+    "castShadows": false
+  },
+  "bne_fr_toll_red": {
+    "name": "bne_fr_toll_red",
+    "mapTo": "bne_fr_toll_red",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.91,
+          0.034,
+          0.025,
+          1
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.45,
+        "emissive": true,
+        "emissiveFactor": [
+          0.81,
+          0.017,
+          0.012
+        ]
+      }
+    ],
+    "persistentId": "d6054fc5-3b5c-5843-a439-d2b1d4168e72",
+    "doubleSided": false,
+    "translucent": false,
+    "castShadows": false
+  },
+  "bne_fr_toll_white_mark": {
+    "name": "bne_fr_toll_white_mark",
+    "mapTo": "bne_fr_toll_white_mark",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.95,
+          0.95,
+          0.92,
+          1
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.46
+      }
+    ],
+    "persistentId": "b9f191a1-2fe5-5b7a-aaf0-3cc2c7797511",
+    "doubleSided": false,
+    "translucent": false,
+    "castShadows": false
+  },
+  "bne_fr_toll_black_mark": {
+    "name": "bne_fr_toll_black_mark",
+    "mapTo": "bne_fr_toll_black_mark",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.012,
+          0.015,
+          0.016,
+          1
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.46
+      }
+    ],
+    "persistentId": "09967a7e-6e3f-5073-ad44-2f0fb5389ff5",
+    "doubleSided": false,
+    "translucent": false,
+    "castShadows": false
   }
 }

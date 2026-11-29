@@ -2,7 +2,7 @@
 
 On Windows, launch the fork with `tester_france.bat`. On Linux, run
 `BNE_EU_ROAD_DETAILS=on ./run_server.sh -- --regional-poles europe`.
-Keep **Highway signs** enabled for the guide boards and **Trees** enabled
+Keep **Highway signs** enabled for the guide boards and toll scenery and **Trees** enabled
 for the roadside safety boards. They all appear automatically as you drive.
 
 If the earlier French road signs ZIP is still installed, deactivate it in
@@ -15,6 +15,9 @@ BeamNG.drive’s Mod Manager to avoid duplicate signs at the test sites.
 | D301 / D941 | `50.452833, 2.563944` | Béthune exit, eastbound |
 | D301 / D57 | `50.46210, 2.53701` | Houdain exit, southeastbound |
 | A26 Exit 13 | `49.61057, 3.65141` | Reims, southeastbound |
+| A26 Exit 4 paired gantry | `50.678528, 2.244020` | Arras, southeastbound |
+| A26 Exit 4 ramp toll | `50.66824, 2.25616` | Thérouanne, off Exit 4 |
+| A26 Setques toll plaza | `50.71905, 2.17249` | Setques, toward the canopy |
 | Calais A16 / A26 split | `50.9349, 1.8965` | Dunkerque, eastbound |
 | Calais A216 shared advance signs | `50.9455024, 1.9047803` | A16, southbound |
 | Bordeaux A630 / A62 | `44.77822, -0.56630` | Exit 19, eastbound |
@@ -38,6 +41,18 @@ right-side cantilevers where the road and shoulder can accommodate them.
 On the A5, the photographed distances are shown at a reviewed test station.
 Elsewhere, generated boards take destinations and kilometer values from the
 road index.
+
+French autoroutes and divided expressways use a shared decision gantry when
+the road and shoulders have clearance. The through board uses mapped destinations
+or the current route number. Divided national and departmental roads indexed as
+`trunk` work with the existing sign feed. Roads indexed as `primary` or `secondary`
+require an explicit expressway tag and a sign shard built with this fork's
+updated `tools/build_sign_tags.py`.
+
+Toll scenery follows mapped toll lanes. The same canopy and booth modules fit
+ramp-scale toll stations and wider plazas. Payment icons are lane-specific when
+the map identifies the payment method. Other lanes show directional arrows.
+The booths are scenery and vehicles can drive through the open lanes.
 
 The *corridor de sécurité* boards are planned at 300 m intervals on the A7,
 A10, A11 and A62. The 130/110 rain reminder needs an explicitly mapped 130 km/h

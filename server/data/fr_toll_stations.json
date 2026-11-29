@@ -1,0 +1,189 @@
+{
+  "license": "OpenStreetMap contributors, ODbL 1.0",
+  "stations": [
+    {
+      "id": "a26-aire-sur-la-lys",
+      "roof_way": "230754604",
+      "roof": [
+        [
+          2.256266,
+          50.668349
+        ],
+        [
+          2.2559693,
+          50.6682311
+        ],
+        [
+          2.2559898,
+          50.6681711
+        ],
+        [
+          2.2560527,
+          50.6681237
+        ],
+        [
+          2.256373,
+          50.668243
+        ],
+        [
+          2.256332,
+          50.668307
+        ],
+        [
+          2.256266,
+          50.668349
+        ]
+      ],
+      "nodes": [
+        {
+          "id": "242826082",
+          "point": [
+            2.2560846,
+            50.6682117
+          ],
+          "tags": {
+            "barrier": "toll_booth",
+            "highway:ref": "A 26",
+            "name": "Aire-sur-la-Lys",
+            "operator": "SANEF",
+            "operator:ref": "4"
+          },
+          "lanes": 2
+        },
+        {
+          "id": "8951761695",
+          "point": [
+            2.2562348,
+            50.6682746
+          ],
+          "tags": {
+            "barrier": "toll_booth",
+            "highway:ref": "A 26",
+            "name": "Aire-sur-la-Lys",
+            "operator": "SANEF",
+            "operator:ref": "4"
+          },
+          "lanes": 2
+        }
+      ]
+    },
+    {
+      "id": "a26-setques",
+      "roof_way": "239316362",
+      "roof": [
+        [
+          2.172323,
+          50.719006
+        ],
+        [
+          2.172478,
+          50.718917
+        ],
+        [
+          2.1725106,
+          50.7189412
+        ],
+        [
+          2.1725904,
+          50.7190004
+        ],
+        [
+          2.1728503,
+          50.7191934
+        ],
+        [
+          2.1729947,
+          50.7193006
+        ],
+        [
+          2.173072,
+          50.719358
+        ],
+        [
+          2.17292,
+          50.719441
+        ],
+        [
+          2.1728454,
+          50.7193866
+        ],
+        [
+          2.1726977,
+          50.719279
+        ],
+        [
+          2.172435,
+          50.7190876
+        ],
+        [
+          2.1723503,
+          50.7190259
+        ],
+        [
+          2.172323,
+          50.719006
+        ]
+      ],
+      "nodes": [
+        {
+          "id": "23059466",
+          "point": [
+            2.1724938,
+            50.7190534
+          ],
+          "tags": {
+            "barrier": "toll_booth",
+            "highway:ref": "A 26",
+            "name": "Péage de Setques",
+            "operator": "SANEF",
+            "operator:ref": "Péage de Setques"
+          },
+          "lanes": 2
+        },
+        {
+          "id": "23059471",
+          "point": [
+            2.1727563,
+            50.7192463
+          ],
+          "tags": {
+            "barrier": "toll_booth",
+            "highway:ref": "A 26",
+            "name": "Péage de Setques",
+            "operator": "SANEF",
+            "operator:ref": "Péage de Setques"
+          },
+          "lanes": 2
+        },
+        {
+          "id": "300447375",
+          "point": [
+            2.1729032,
+            50.7193533
+          ],
+          "tags": {
+            "barrier": "toll_booth",
+            "highway:ref": "A 26",
+            "name": "Saint-Omer",
+            "operator": "SANEF",
+            "operator:ref": "3"
+          }
+        },
+        {
+          "id": "1241259673",
+          "point": [
+            2.1724179,
+            50.7189891
+          ],
+          "tags": {
+            "barrier": "toll_booth",
+            "highway:ref": "A 26",
+            "name": "Saint-Omer",
+            "operator": "SANEF",
+            "operator:ref": "3"
+          }
+        }
+      ]
+    }
+  ]
+}
