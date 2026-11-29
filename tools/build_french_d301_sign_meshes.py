@@ -16,6 +16,12 @@ POST = f"{PREFIX}_painted_steel"
 BACK = f"{PREFIX}_aluminium"
 CONCRETE = f"{PREFIX}_concrete"
 GALVANIZED = f"{PREFIX}_galvanized_steel"
+SUPPORT_STAGES = {
+    POST: {"baseColorFactor": [0.064, 0.118, 0.091, 1], "metallicFactor": 0.18, "roughnessFactor": 0.53},
+    BACK: {"baseColorFactor": [0.36, 0.38, 0.38, 1], "metallicFactor": 0.65, "roughnessFactor": 0.58},
+    CONCRETE: {"baseColorFactor": [0.38, 0.37, 0.33, 1], "metallicFactor": 0, "roughnessFactor": 0.90},
+    GALVANIZED: {"baseColorFactor": [0.42, 0.45, 0.47, 1], "metallicFactor": 0.58, "roughnessFactor": 0.55},
+}
 PANEL_FRONT_Y = -0.30
 PANEL_BACK_Y = -0.23
 COLLADA_NS = "http://www.collada.org/2005/11/COLLADASchema"
@@ -197,6 +203,10 @@ def material(name, stage):
     }
 
 
+def face_stage(texture):
+    return {"baseColorMap": texture, "metallicFactor": 0, "roughnessFactor": 0.45, "retroreflectivity": 0.70}
+
+
 def collada_materials(path, materials, textures):
     """Bind portable relative textures in addition to BeamNG's VFS materials."""
     ET.register_namespace("", COLLADA_NS)
@@ -262,15 +272,9 @@ def write_assembly(assembly, name, output, materials, textures):
 def build(manifest_path, output, *, include_streaming_variants=False):
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     (output / "faces").mkdir(parents=True, exist_ok=True)
-    materials = {
-        POST: material(POST, {"baseColorFactor": [0.064, 0.118, 0.091, 1], "metallicFactor": 0.18, "roughnessFactor": 0.53}),
-        BACK: material(BACK, {"baseColorFactor": [0.36, 0.38, 0.38, 1], "metallicFactor": 0.65, "roughnessFactor": 0.58}),
-        CONCRETE: material(CONCRETE, {"baseColorFactor": [0.38, 0.37, 0.33, 1], "metallicFactor": 0, "roughnessFactor": 0.90}),
-    }
+    materials = {name: material(name, SUPPORT_STAGES[name]) for name in (POST, BACK, CONCRETE)}
     if any(assembly["mount"] in ("gantry", "twin_post") for assembly in manifest["assemblies"]):
-        materials[GALVANIZED] = material(GALVANIZED, {
-            "baseColorFactor": [0.42, 0.45, 0.47, 1], "metallicFactor": 0.58, "roughnessFactor": 0.55,
-        })
+        materials[GALVANIZED] = material(GALVANIZED, SUPPORT_STAGES[GALVANIZED])
     for assembly in manifest["assemblies"]:
         name = f"{PREFIX}_{assembly['id']}"
         textures = {}
@@ -279,12 +283,7 @@ def build(manifest_path, output, *, include_streaming_variants=False):
             texture = f"faces/{face}.color.png"
             textures[face] = texture
             copyfile(manifest_path.parent / panel["texture"], output / texture)
-            materials[face] = material(face, {
-                "baseColorMap": f"{VFS}/{texture}",
-                "metallicFactor": 0,
-                "roughnessFactor": 0.45,
-                "retroreflectivity": 0.70,
-            })
+            materials[face] = material(face, face_stage(f"{VFS}/{texture}"))
 
         write_assembly(assembly, name, output, materials, textures)
         if include_streaming_variants:

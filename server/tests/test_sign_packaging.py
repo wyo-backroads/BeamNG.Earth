@@ -4,6 +4,7 @@ import json
 import sys
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from unittest import mock
 
@@ -17,6 +18,7 @@ import exitsigns
 import signstates
 import milemarkers
 import medianbarriers
+import modtextures
 from tools import build_app, package
 
 
@@ -124,6 +126,42 @@ class PackagedRadarSignsTest(unittest.TestCase):
                     self.assertIn(image.mode, ('RGB', 'RGBA'))
                     for side in image.size:
                         self.assertEqual(side & (side - 1), 0)
+
+
+class PackagedFrenchSafetySignsTest(unittest.TestCase):
+    def test_builtin_models_and_install_time_dds_ship_with_the_client(self):
+        client = set(package.client_files())
+        release = set(package.collect())
+        manifest = modtextures.manifest()
+        mod = ROOT / 'mod/beamng_earth'
+        scenery = 'levels/beamng_earth/art/shapes/beamngEarth/fr_motorway_safety/'
+        materials_path = scenery + 'main.materials.json'
+        self.assertIn(materials_path, client)
+        self.assertIn(f'mod/beamng_earth/{materials_path}', release)
+        materials = json.loads((mod / materials_path).read_text())
+        collada = {'c': 'http://www.collada.org/2005/11/COLLADASchema'}
+        for name in ('rain_speed_reminder', 'corridor_slow', 'corridor_move', 'corridor_change_lane'):
+            with self.subTest(sign=name):
+                model = scenery + f'bne_fr_motorway_safety_{name}.dae'
+                self.assertIn(model, client)
+                self.assertIn(f'mod/beamng_earth/{model}', release)
+                dae = ET.parse(mod / model)
+                ids = {mat.attrib['name'] for mat in dae.findall('c:library_materials/c:material', collada)}
+                self.assertTrue(ids <= materials.keys())
+                textures = [materials[key]['Stages'][0]['baseColorMap'] for key in ids
+                            if 'baseColorMap' in materials[key]['Stages'][0]]
+                (texture,) = textures
+                self.assertTrue(texture.startswith('/' + scenery) and texture.endswith('.color.dds'))
+                texture = texture.lstrip('/')
+                self.assertIn(texture, client)
+                self.assertEqual(manifest[texture]['format'], 'BC7_SRGB')
+                self.assertIn('mod/texture_sources/' + manifest[texture]['source'], release)
+
+    def test_player_release_excludes_the_retired_fixed_site_pack(self):
+        retired = {'beamng-earth-french-road-signs.zip', 'bneFrenchRoadSigns.lua', 'reviewed_placements.json'}
+        files = set(package.collect()) | set(package.client_files())
+        self.assertFalse(retired & {path.rsplit('/', 1)[-1] for path in files})
+        self.assertFalse(any('scripts/bne_french_road_signs/' in path for path in files))
 
 
 if __name__ == "__main__":

@@ -11,7 +11,7 @@ import frmotorwaymarkers
 import geotiles
 import signplacement
 
-SIGNATURE = "fr-safety-boards-1"
+SIGNATURE = "fr-safety-boards-2"
 CORRIDOR_MODELS = (
     "fr_safety_corridor_slow", "fr_safety_corridor_move", "fr_safety_corridor_change_lane",
 )
@@ -31,7 +31,14 @@ CORRIDORS = (
     # A62 PR 12, toward Toulouse, OSM way 1198081630.
     ((44.6778706, -0.4847859, 139.68), (44.6759125, -0.4821786, 134.67),
      (44.6741410, -0.4793187, 129.49)),
+    # A7 PR 9, southbound at Vienne.
+    ((45.4491529, 4.8285790, 192.20), (45.4465161, 4.8277583, 192.43),
+     (45.4438796, 4.8269361, 192.32)),
+    # A10 PR 523, northbound at Virsac.
+    ((45.0429695, -0.4480162, 336.41), (45.0454675, -0.4494589, 337.93),
+     (45.0479924, -0.4508063, 339.37)),
 )
+RAIN_SITES = ((48.5114375, 1.7616878, 259.16),)  # A11 westbound, toward Chartres.
 
 
 def explicit_130(table, i):
@@ -47,20 +54,25 @@ def explicit_130(table, i):
     return edge >= 1.0 - 1e-6
 
 
+def _reviewed_sites(frame, box, series, models):
+    east, north, _ = frame.geodetic_to_enu(*np.array(series)[:, :2].T, 0.0)
+    for x, y, (lat, lon, bearing), model in zip(east, north, series, models):
+        if not geotiles.box_owns(box, x, y):
+            continue
+        ang = math.radians(bearing)
+        here = np.array([x, y])
+        # Resolve true bearing in the current tile frame, including after rebases.
+        north_pt = np.asarray(frame.geodetic_to_enu(lat + .0001, lon, 0.))[:2]
+        local_north = north_pt - here
+        local_north /= dnp.norm(local_north)
+        local_east = np.array([local_north[1], -local_north[0]])
+        yield model, here, local_east * dmath.sin(ang) + local_north * dmath.cos(ang), None
+
+
 def _sites(frame, box, roads):
     for series in CORRIDORS:
-        east, north, _ = frame.geodetic_to_enu(*np.array(series)[:, :2].T, 0.0)
-        for x, y, (lat, lon, bearing), model in zip(east, north, series, CORRIDOR_MODELS):
-            if not geotiles.box_owns(box, x, y):
-                continue
-            ang = math.radians(bearing)
-            here = np.array([x, y])
-            # Resolve true bearing in the current tile frame, including after rebases.
-            north_pt = np.asarray(frame.geodetic_to_enu(lat + .0001, lon, 0.))[:2]
-            local_north = north_pt - here
-            local_north /= dnp.norm(local_north)
-            local_east = np.array([local_north[1], -local_north[0]])
-            yield model, here, local_east * dmath.sin(ang) + local_north * dmath.cos(ang), None
+        yield from _reviewed_sites(frame, box, series, CORRIDOR_MODELS)
+    yield from _reviewed_sites(frame, box, RAIN_SITES, (RAIN_MODEL,))
 
     if len(roads) < 2:
         return

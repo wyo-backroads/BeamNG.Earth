@@ -985,6 +985,26 @@
    "format": "BC5",
    "role": "normal"
   },
+  "levels/beamng_earth/art/shapes/beamngEarth/fr_motorway_safety/bne_fr_motorway_safety_corridor_change_lane.color.dds": {
+   "source": "levels/beamng_earth/art/shapes/beamngEarth/fr_motorway_safety/bne_fr_motorway_safety_corridor_change_lane.color.webp",
+   "format": "BC7_SRGB",
+   "role": "color"
+  },
+  "levels/beamng_earth/art/shapes/beamngEarth/fr_motorway_safety/bne_fr_motorway_safety_corridor_move.color.dds": {
+   "source": "levels/beamng_earth/art/shapes/beamngEarth/fr_motorway_safety/bne_fr_motorway_safety_corridor_move.color.webp",
+   "format": "BC7_SRGB",
+   "role": "color"
+  },
+  "levels/beamng_earth/art/shapes/beamngEarth/fr_motorway_safety/bne_fr_motorway_safety_corridor_slow.color.dds": {
+   "source": "levels/beamng_earth/art/shapes/beamngEarth/fr_motorway_safety/bne_fr_motorway_safety_corridor_slow.color.webp",
+   "format": "BC7_SRGB",
+   "role": "color"
+  },
+  "levels/beamng_earth/art/shapes/beamngEarth/fr_motorway_safety/bne_fr_motorway_safety_rain_speed_reminder.color.dds": {
+   "source": "levels/beamng_earth/art/shapes/beamngEarth/fr_motorway_safety/bne_fr_motorway_safety_rain_speed_reminder.color.webp",
+   "format": "BC7_SRGB",
+   "role": "color"
+  },
   "levels/beamng_earth/art/shapes/beamngEarth/fr_radars/sr3a_512.color.dds": {
    "source": "levels/beamng_earth/art/shapes/beamngEarth/fr_radars/sr3a_512.color.webp",
    "format": "BC7_SRGB",

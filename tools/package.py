@@ -30,7 +30,7 @@ FILES = ["install.py", "modtextures.py", "cliffstock.py", "clifftextures.py", "s
          "docs/research/2026-11-02-range-cache.md", "docs/research/2026-11-02-world-bundle.md",
          "docs/research/2026-11-02-world-bundle.json", "docs/research/2026-11-02-release-1.8.1-world-bundle.json",
          "tester_france.bat", "docs/FRANCE_EUROPE_ROAD_DETAILS.md", "addons/french-road-signs/README.md",
-         "addons/french-road-signs/beamng-earth-french-road-signs.zip", "beammp/MODERNIZATION.md"]
+         "beammp/MODERNIZATION.md"]
 TREES = ["mod/beamng_earth", "mod/texture_sources", "server"]     # (the DDS made from texture_sources at install)
 TOOLS = ["tools/reports.py", "tools/sketchfab_assets.py"]  # no stored credentials
 SKIP_DIRS = {"__pycache__", "tests", ".git", "backups", "probes", "research", ".venv", "dist"}

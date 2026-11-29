@@ -1148,54 +1148,39 @@ do
   T.check(calls == 2, 'present support is shared within the pass too')
   ground.groundReady, ground.ENABLED, roads.cliffPiecesReady = ready, enabled, pieces
 end
--- French safety-sign rows can arrive without the optional add-on mounted. The exact assets resolve after a level reload.
+-- French safety-sign rows use the models and materials bundled in BeamNG.Earth.
 do
-  local root = '/art/shapes/bne_fr_d301_signs/'
+  local root = '/levels/beamng_earth/art/shapes/beamngEarth/fr_motorway_safety/'
   local materials = root .. 'main.materials.json'
-  local groupNames = { 'fr_safety_rain_speed_reminder', 'fr_safety_corridor_slow',
-    'fr_safety_corridor_move', 'fr_safety_corridor_change_lane' }
-  local paths = { root .. 'bne_fr_d301_signs_rain_speed_reminder.dae', root .. 'bne_fr_d301_signs_corridor_slow.dae',
-    root .. 'bne_fr_d301_signs_corridor_move.dae', root .. 'bne_fr_d301_signs_corridor_change_lane.dae' }
-  local rows, expected = {}, {}
-  for i, path in ipairs(paths) do
+  local groupNames, rows, expected = {}, {}, {}
+  for i, suffix in ipairs({ 'rain_speed_reminder', 'corridor_slow', 'corridor_move', 'corridor_change_lane' }) do
+    groupNames[i] = 'fr_safety_' .. suffix
     rows[i] = { i - 1, 300 + i, 20, 4, 90, 1, i == 1 and 3.77 or 2.63, 0 }
-    expected[path] = true
+    expected[root .. 'bne_fr_motorway_safety_' .. suffix .. '.dae'] = true
   end
-  local mounted, loads = false, 0
+  local loads = 0
   local exists, loadMaterials = FS.fileExists, loadJsonMaterialsFile
   FS.fileExists = function(self, p)
-    if p:sub(1, #root) == root then return mounted and (p == materials or expected[p]) end
+    if p == materials then return true end
+    if p:find('bne_fr_d301_signs', 1, true) then return false end
     return exists(self, p)
   end
   loadJsonMaterialsFile = function(p)
     if p == materials then loads = loads + 1 else loadMaterials(p) end
   end
-  local function deliver()
-    trees.clear()
-    trees.reset()
-    trees.onRows(33, 'p1_0', rows, groupNames)
-    for _ = 1, 4 do trees.update(33, { x = 300, y = 20 }) end
-  end
   local errors = trees.status().errors
-  deliver()
-  T.check(count() == 0 and trees.status().errors == errors and loads == 0,
-    'unmounted French safety signs neither load materials nor make fallback items')
-  for _, g in ipairs(groupNames) do
-    T.check(not trees.unknownGroups[g], 'unmounted optional group is known: ' .. g)
-  end
-  mounted = true
-  deliver()
-  T.check(count() == 4 and loads == 1, 'mounted French safety boards appear after loading their material file')
+  trees.clear()
+  trees.reset()
+  trees.onRows(33, 'p1_0', rows, groupNames)
+  for _ = 1, 4 do trees.update(33, { x = 300, y = 20 }) end
+  T.check(count() == 4 and loads == 1 and trees.status().errors == errors,
+    'French safety signs and their materials load from the main mod')
   for it in pairs(items) do
     local path = it.d:getField('shapeFile')
     T.check(expected[path] and it.d:getField('collidable') == '0' and it.sc == 1,
       'each exact French safety board appears at 1:1 with no collision')
     T.near(it.m.e.z, -math.pi / 2, 1e-9, 'French safety board faces approaching traffic')
   end
-  expected[paths[4]] = nil
-  deliver()
-  T.check(count() == 3 and loads == 2 and trees.status().errors == errors,
-    'missing French safety DAE is skipped while the other mounted shapes remain')
   trees.clear()
   trees.reset()
   FS.fileExists, loadJsonMaterialsFile = exists, loadMaterials

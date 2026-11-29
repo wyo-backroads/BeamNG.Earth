@@ -154,16 +154,14 @@ still be verified in game; they cannot be established by these offline tests.
 
 ## Rocade Minière and motorway sign styles
 
-The [French road signs add-on](../addons/french-road-signs/README.md) supplies
-placeable D57 and D941 exit signs, two D301 through-direction assemblies,
-Calais and Bordeaux motorway gantries, an A5 kilometer-distance board, and
-motorway rain-speed and safety-corridor reminders.
 In France mode the guide styles are streamed using the live road geometry and
 destination records. Reviewed layouts at the Rocade Minière, Laon, Calais,
 Bordeaux and the A5 near Verrières are bundled for when the weekly destination
 index is unavailable. The sites match directed roads and live pavement before
-placing a sign. The safety boards use the add-on ZIP's textures and spawn through
-the roadside prop stream. The add-on guide lists the launch commands and test pins.
+placing a sign. The motorway rain-speed and safety-corridor boards use the main
+mod's built-in models and spawn through the roadside prop stream. The French
+sign guide lists the launch commands and test pins.
+[French road signs guide](../addons/french-road-signs/README.md)
 
 The Calais gantry and A5 distance board also provide layouts for other French
 roads. A motorway through board with four to six mapped destinations uses

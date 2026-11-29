@@ -38,6 +38,28 @@ class SafetyBoardsTest(unittest.TestCase):
         self.spec.dir = -1
         self.assertEqual(safety.place(self.frame, road, (-1000., -1000., 1000., 1000.), country), [])
 
+    def test_a7_and_a10_reviewed_corridors_use_native_placement(self):
+        for route, sites in zip(('A7', 'A10'), safety.CORRIDORS[-2:]):
+            with self.subTest(route=route):
+                frame = geodesy.EnuFrame(*sites[0][:2])
+                x, y, z = frame.geodetic_to_enu(*np.array(sites)[:, :2].T, 0.0)
+                road = [(route, self.spec, np.c_[x, y, z], 1.75)]
+                rows = safety.place(frame, road, (-1000., -1000., 1000., 1000.), country)
+                self.assertEqual([row[0] for row in rows], list(safety.CORRIDOR_MODELS))
+                np.testing.assert_allclose(np.linalg.norm(np.diff(np.array([r[1:3] for r in rows]), axis=0), axis=1),
+                                           300, atol=1.5)
+
+    def test_reviewed_a11_rain_station_still_requires_explicit_speed(self):
+        lat, lon, bearing = safety.RAIN_SITES[0]
+        frame = geodesy.EnuFrame(lat, lon)
+        angle = np.deg2rad(bearing)
+        endpoints = np.outer([-100., 100.], [np.sin(angle), np.cos(angle), 0.])
+        roads = [('A11', self.spec, endpoints, lon)]
+        box = (-150., -150., 150., 150.)
+        self.assertEqual(safety.place(frame, roads, box, country), [])
+        rows = safety.place(frame, roads, box, country, speed_130=lambda fid: fid == 'A11')
+        self.assertEqual([row[0] for row in rows], [safety.RAIN_MODEL])
+
     def test_board_yields_to_an_occupied_shoulder_and_requires_explicit_speed(self):
         rows = [("mainline", self.spec, np.array([[-100., 100., 0.], [100., 100., 0.]]), 1.75)]
         area = (-150., 50., 150., 150.)

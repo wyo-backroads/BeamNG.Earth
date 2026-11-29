@@ -680,15 +680,12 @@ for group, a in pairs(require('beamngEarth/europeStopAssets')) do
   M.GROUP_MAX_M[group] = a[3]
   M.ONE_SPELLING[group] = true
 end
--- The optional French signs ZIP provides these exact motorway reminder props.
-local FR_SAFETY_ROOT = '/art/shapes/bne_fr_d301_signs/'
-local FR_SAFETY_HEIGHTS = {
-  fr_safety_rain_speed_reminder = 3.77,
-  fr_safety_corridor_slow = 2.63,
-  fr_safety_corridor_move = 2.63,
-  fr_safety_corridor_change_lane = 2.63,
-}
-for group in pairs(FR_SAFETY_HEIGHTS) do
+-- French motorway safety boards. Their sign faces look along -local Y.
+local FR_SAFETY_ROOT = '/levels/beamng_earth/art/shapes/beamngEarth/fr_motorway_safety'
+for suffix, height in pairs({ rain_speed_reminder = 3.77, corridor_slow = 2.63,
+                              corridor_move = 2.63, corridor_change_lane = 2.63 }) do
+  local group = 'fr_safety_' .. suffix
+  M.CATALOG[group] = { { FR_SAFETY_ROOT .. '/bne_fr_motorway_safety_' .. suffix, height } }
   M.GROUP_MAX_M[group] = 500
   M.ONE_SPELLING[group] = true
   M.NO_COLLIDE[group] = true
@@ -699,6 +696,7 @@ local MATERIALS = {
   '/levels/beamng_earth/art/shapes/beamngEarth/europe_stops',
   '/levels/beamng_earth/art/shapes/beamngEarth/europe_road_details',
   '/levels/beamng_earth/art/shapes/beamngEarth/fr_traffic',
+  FR_SAFETY_ROOT,
   '/levels/beamng_earth/art/shapes/beamngEarth/europe_infrastructure',
   '/levels/beamng_earth/art/shapes/beamngEarth/regional_poles',
   '/levels/beamng_earth/art/shapes/beamngEarth/city_lamps',
@@ -962,19 +960,6 @@ function M.applySeason(month)
   end
 end
 
-local function loadFrenchSafetySigns()
-  local materials = FR_SAFETY_ROOT .. 'main.materials.json'
-  local loaded = false
-  if FS and FS:fileExists(materials) then
-    local ok, result = pcall(loadJsonMaterialsFile, materials)
-    loaded = ok and result ~= false
-  end
-  for group, height in pairs(FR_SAFETY_HEIGHTS) do
-    local shape = FR_SAFETY_ROOT .. 'bne_fr_d301_signs_' .. group:match('^fr_safety_(.+)$')
-    M.CATALOG[group] = loaded and FS:fileExists(shape .. '.dae') and { { shape, height } } or nil
-  end
-end
-
 local function setup()
   if ready then return true end
   M.applySeason()
@@ -983,7 +968,6 @@ local function setup()
     if not FS or FS:fileExists(p) then pcall(loadJsonMaterialsFile, p) end
   end
   pcall(loadJsonMaterialsFile, '/levels/beamng_earth/art/shapes/beamngEarth/golf_flag.materials.json')
-  loadFrenchSafetySigns()
   if FS and readFile and writeFile then
     local ok, made = pcall(staticSignal)
     if ok and made then M.CATALOG.signal[1][1] = M.STATIC_SIGNAL
@@ -2090,7 +2074,7 @@ function M.update(anchorId, player, view, frameMs, fill)
         -- a group this mod has no shapes for (a newer server's): left out, not drawn as a tree
         if g and not M.CATALOG[g] and not (clifftalus.enabled and clifftalus.isGroup(g)) then
           r = 2
-          if not FR_SAFETY_HEIGHTS[g] and not M.unknownGroups[g] then
+          if not M.unknownGroups[g] then
             M.unknownGroups[g] = true
             log('W', 'beamngEarth.trees', 'no shapes for group ' .. g)
           end

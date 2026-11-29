@@ -1,0 +1,106 @@
+{
+  "bne_fr_motorway_safety_aluminium": {
+    "name": "bne_fr_motorway_safety_aluminium",
+    "mapTo": "bne_fr_motorway_safety_aluminium",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "fa9dbee8-78a5-58b8-a6f1-9b96304fd587",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.36,
+          0.38,
+          0.38,
+          1
+        ],
+        "metallicFactor": 0.65,
+        "roughnessFactor": 0.58
+      }
+    ],
+    "doubleSided": false
+  },
+  "bne_fr_motorway_safety_galvanized_steel": {
+    "name": "bne_fr_motorway_safety_galvanized_steel",
+    "mapTo": "bne_fr_motorway_safety_galvanized_steel",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "f104f50a-471e-52a7-8fe4-f36480cbf55c",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.42,
+          0.45,
+          0.47,
+          1
+        ],
+        "metallicFactor": 0.58,
+        "roughnessFactor": 0.55
+      }
+    ],
+    "doubleSided": false
+  },
+  "bne_fr_motorway_safety_rain_speed_reminder_face": {
+    "name": "bne_fr_motorway_safety_rain_speed_reminder_face",
+    "mapTo": "bne_fr_motorway_safety_rain_speed_reminder_face",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "1d81968c-ead0-577d-a206-e6a8ef08d32e",
+    "Stages": [
+      {
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_motorway_safety/bne_fr_motorway_safety_rain_speed_reminder.color.dds",
+        "metallicFactor": 0,
+        "roughnessFactor": 0.45,
+        "retroreflectivity": 0.7
+      }
+    ],
+    "doubleSided": false
+  },
+  "bne_fr_motorway_safety_corridor_slow_face": {
+    "name": "bne_fr_motorway_safety_corridor_slow_face",
+    "mapTo": "bne_fr_motorway_safety_corridor_slow_face",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "95e3e3c6-6c51-5a9c-8749-5f2d38ae215c",
+    "Stages": [
+      {
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_motorway_safety/bne_fr_motorway_safety_corridor_slow.color.dds",
+        "metallicFactor": 0,
+        "roughnessFactor": 0.45,
+        "retroreflectivity": 0.7
+      }
+    ],
+    "doubleSided": false
+  },
+  "bne_fr_motorway_safety_corridor_move_face": {
+    "name": "bne_fr_motorway_safety_corridor_move_face",
+    "mapTo": "bne_fr_motorway_safety_corridor_move_face",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "6f6f9f74-92b0-5718-8418-6110d75c03f6",
+    "Stages": [
+      {
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_motorway_safety/bne_fr_motorway_safety_corridor_move.color.dds",
+        "metallicFactor": 0,
+        "roughnessFactor": 0.45,
+        "retroreflectivity": 0.7
+      }
+    ],
+    "doubleSided": false
+  },
+  "bne_fr_motorway_safety_corridor_change_lane_face": {
+    "name": "bne_fr_motorway_safety_corridor_change_lane_face",
+    "mapTo": "bne_fr_motorway_safety_corridor_change_lane_face",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "ced8b991-4e1a-514e-87e3-ebdf325020aa",
+    "Stages": [
+      {
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_motorway_safety/bne_fr_motorway_safety_corridor_change_lane.color.dds",
+        "metallicFactor": 0,
+        "roughnessFactor": 0.45,
+        "retroreflectivity": 0.7
+      }
+    ],
+    "doubleSided": false
+  }
+}
