@@ -17,6 +17,16 @@ RING_JOIN_M = .6
 BRIDGE_JOIN_M = .8
 
 
+def _near_tile(point, box):
+    return box[0]-40 <= point[0] <= box[2]+40 and box[1]-40 <= point[1] <= box[3]+40
+
+
+def has_terminal_near(roads, box):
+    """Could a motorway terminate where its board might lie in this tile?"""
+    return any(spec.cls == 'motorway' and spec.kind == 'paved' and spec.oneway and spec.dir and len(line) >= 2
+               and _near_tile(line[-1] if spec.dir > 0 else line[0], box) for _, spec, line, _ in roads)
+
+
 def _stripe(mesh, a, b, width, y, material):
     a, b = np.asarray(a), np.asarray(b)
     dx, dz = b - a
@@ -46,7 +56,7 @@ def add(roads, box, country_at, mesh, *, ground=None, obstacles=None, decks=(),
     Roundabout IDs allow a connection at a mapped interior vertex. Bridge
     ends are directed onward abutments, never approaches on which to place signs.
     """
-    if not any(spec.cls == 'motorway' for _, spec, _, _ in roads):
+    if not has_terminal_near(roads, box):
         return []
     indexed = [(i, spec, np.asarray(line), lon) for i, (_, spec, line, lon) in enumerate(roads)
                if spec.kind == 'paved' and len(line) >= 2]
@@ -66,7 +76,7 @@ def add(roads, box, country_at, mesh, *, ground=None, obstacles=None, decks=(),
             fid, spec, _, junction, starts, length = arm
             if spec.cls != 'motorway' or not spec.oneway or not spec.dir or furniture._outbound(arm) or length < 12.:
                 continue
-            if not (box[0]-40 <= junction[0] <= box[2]+40 and box[1]-40 <= junction[1] <= box[3]+40):
+            if not _near_tile(junction, box):
                 continue
             outgoing = {other[1].cls for other in arms if other[0] != fid and abs(other[3][2]-junction[2]) <= 1.2
                         and (not other[1].oneway or furniture._outbound(other))}

@@ -6,7 +6,9 @@ not a survey of the actual gantries. No through-city name is inferred from an ex
 import re
 from collections import OrderedDict
 from concurrent.futures import CancelledError
+from functools import lru_cache
 from itertools import combinations
+import json
 import logging
 import threading
 import time
@@ -154,10 +156,16 @@ def full_exit_destinations(obj):
 
 
 def roadside_size(label, kind, state=None):
-    import frhighwaysigns
     if kind == 'ramp':
         return 1.55, .65
-    plan = frhighwaysigns.compose(label, True, '500 m' if kind == 'advance' else '', roadside=True)
+    # The same exit survives across neighboring tiles with identical legend data.
+    return _roadside_size(json.dumps(label, sort_keys=True, ensure_ascii=False), kind == 'advance')
+
+
+@lru_cache(maxsize=1024)
+def _roadside_size(encoded_label, advance):
+    import frhighwaysigns
+    plan = frhighwaysigns.compose(json.loads(encoded_label), True, '500 m' if advance else '', roadside=True)
     return (plan['width'], plan['height']) if plan else (2.8, .65)
 
 
@@ -246,36 +254,58 @@ def _support_clear(candidate, existing):
                    for source in existing for other in _cantilever_extents(source))
 
 
+def _advance_groups(stations, roadside):
+    """Only inspect neighbors within the possible 15 m shared support span."""
+    if len(stations) < 2:
+        return
+    axis = int(np.argmax(np.ptp([point for _, point, _ in stations], axis=0)))
+    ordered = sorted(stations, key=lambda station: station[1][axis])
+    for start, (i, a, da) in enumerate(ordered):
+        nearby = []
+        for index in range(start+1, len(ordered)):
+            j, b, db = ordered[index]
+            if b[axis]-a[axis] > 15.+1e-9:
+                break
+            if roadside[i]['id'] == roadside[j]['id']:
+                continue
+            gap = dnp.norm(a-b)
+            if gap <= 15. and dnp.dot(da, db) >= .985:
+                nearby.append((j, b, db, gap))
+                yield -2, gap, tuple(sorted((i, j))), np.mean([a, b], axis=0)
+        for (j, b, db, first), (k, c, dc, second) in combinations(nearby, 2):
+            if roadside[j]['id'] == roadside[k]['id']:
+                continue
+            gap = max(first, second, dnp.norm(b-c))
+            if gap <= 15. and dnp.dot(db, dc) >= .985:
+                indices, points = zip(*sorted(((i, a), (j, b), (k, c)), key=lambda station: station[0]))
+                yield -3, gap, indices, np.mean(points, axis=0)
+
+
 def _close_advance_stations(frame, roadside, objects, contexts):
     """Find independently measured advance stations on the same rendered pavement."""
     import exitsigns
 
+    advances = [(i, sign) for i, sign in enumerate(roadside)
+                if sign['kind'] == 'advance' and sign['style'] == 'exit']
+    if len({sign['id'] for _, sign in advances}) < 2:
+        return []
     by_way = {}
-    for i, sign in enumerate(roadside):
-        if sign['kind'] != 'advance' or sign['style'] != 'exit':
-            continue
+    paths = {}
+    for i, sign in advances:
         extra = objects[sign['id']]['exit']
         if extra.get('main_tags', {}).get('highway') not in (None, 'motorway'):
             continue
-        path = exitsigns._xy(frame, extra['approach'])
-        end = exitsigns._station(path, 1e12)
+        if sign['id'] not in paths:
+            path = exitsigns._xy(frame, extra['approach'])
+            paths[sign['id']] = path, exitsigns._station(path, 1e12)
+        path, end = paths[sign['id']]
         if end is None or end[2] < sign['advance_m']+20.:
             continue
         q, travel, _ = exitsigns._station(path, end[2]-sign['advance_m'])
         match = throughsigns._candidate(contexts[sign['id']], q, travel, extra['main_ids'], exact=True)
         if match is not None and match[0] <= 6. and match[2][2].cls == 'motorway':
             by_way.setdefault(match[1], []).append((i, match[2][6], match[3]))
-    candidates = []
-    for stations in by_way.values():
-        for count in (3, 2):
-            for group in combinations(stations, count):
-                indices, points, _ = zip(*group)
-                if len({roadside[i]['id'] for i in indices}) != count:
-                    continue
-                pairs = list(combinations(group, 2))
-                gap = max(dnp.norm(a-b) for (_, a, _), (_, b, _) in pairs)
-                if gap <= 15. and all(dnp.dot(da, db) >= .985 for (_, _, da), (_, _, db) in pairs):
-                    candidates.append((-count, gap, indices, np.mean(points, axis=0)))
+    candidates = (group for stations in by_way.values() for group in _advance_groups(stations, roadside))
     # Try the full span first. Every eligible pair remains available on failure.
     return sorted(candidates, key=lambda group: group[:3])
 

@@ -223,6 +223,29 @@ class GoreTest(unittest.TestCase):
         (later,) = frgore.place(FRAME, rr, box, FR, guardrails=[mapped])
         self.assertGreater(later[1], marker[1] + 2.)
 
+    def test_gore_projection_batches_keep_folded_way_slots_and_positions(self):
+        main = road("main", [(-40., 10.), (0., 0.), (26., 0.), (56., 16.), (30., 4.),
+                             (27., -2.), (66., -18.), (170., -18.)], "motorway", 7., True)
+        key = euguardrails.road_key(main[0], main[2])
+        marker = ("fr_j14a", 27., -5., 0., -90., 1., 1.7, 0.)
+        plan = frgore.GorePlan((0., 0.), marker, frozenset((key,)), main[2][1:], 33.)
+        elev = lambda lat, lon: np.zeros_like(lat)
+
+        def estimates():
+            return euguardrails.extend(FRAME, [main], (-50., -50., 200., 50.), elev, [], gore_plans=[plan])
+
+        with (patch.dict(os.environ, {"BNE_EU_ROAD_DETAILS": "on"}),
+              patch.object(euguardrails, "country_at", return_value="FR"),
+              patch("roadphones.on_highways", return_value=[])):
+            single_batch = euguardrails._gore_verge_slots([main], [plan])
+            before = estimates()
+            with patch.object(euguardrails, "GORE_PROJECTION_PAIR_LIMIT", 8):
+                self.assertEqual(euguardrails._gore_verge_slots([main], [plan]), single_batch)
+                self.assertEqual(estimates(), before)
+        self.assertTrue(single_batch[0][key])
+        self.assertEqual(len(single_batch[1][key]), 1)
+        self.assertTrue(before)
+
     def test_drawn_pavement_widening_can_cover_the_first_gap(self):
         box = (0, -256, 180, 256)
         rr = self.fork()
@@ -259,6 +282,27 @@ class GoreTest(unittest.TestCase):
         self.assertLess(plans[0].junction[0], roads.TILE - 77.)
         self.assertGreater(plans[0].row[1], roads.TILE)
         self.assertEqual([r for r in props if r[0] == "fr_j14a"], [list(plans[0].row)])
+
+    def test_motorway_merge_uses_only_regular_mapped_guardrail_context(self):
+        from test_roads import FRAME as road_frame, features, rules
+
+        source = features(
+            [[(0., 75.), (132., 140.)], [(0., 140.), (132., 140.)], [(132., 140.), (360., 140.)]],
+            ["motorway"] * 3, subclasses=[(0, "link")], ids=["merge", "in", "out"],
+        )
+        source.rules["oneway"] = rules([(i, 1.) for i in range(3)], "float")
+        box = roads.tile_bbox(0, 0)
+        normal, planners = [], []
+        elev = lambda lat, lon: np.zeros_like(lat)
+        with (patch.dict(os.environ, {"BNE_EU_ROAD_DETAILS": "on"}),
+              patch.object(guardrails, "_mapped_forest_rows", return_value=[]) as mapped,
+              patch.object(euguardrails, "extend", return_value=[])):
+            roads.build_tile(road_frame, 0, 0, [source], elev, walks=[], props=[],
+                             pole_profile=poleprofiles.FR_KIT, roads_out=normal, gore_planners=planners)
+            self.assertFalse(planners)
+            guardrails.forest_rows(road_frame, None, box, elev, roads=normal, gore_planners=planners)
+        pad = euguardrails.VERGE_CONTEXT_M
+        self.assertEqual(mapped.call_args.args[2], (box[0]-pad, box[1]-pad, box[2]+pad, box[3]+pad))
 
 
 class ModelTest(unittest.TestCase):

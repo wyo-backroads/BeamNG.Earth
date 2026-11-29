@@ -335,6 +335,16 @@ class LocalDirectionsTest(unittest.TestCase):
             (source,) = directions.nearby(FRAME, BOX)
         self.assertEqual(source['panels'], [checked, north])
 
+    def test_cell_index_preserves_source_order_and_uses_replaced_rows(self):
+        key = ('fixture', 0, 0)
+        first = {'at': [6, 12], 'id': 'first'}
+        second = {'at': [6, 9], 'id': 'second'}
+        outside = {'at': [12, 9], 'id': 'outside'}
+        rows = (first, outside, second)
+        bounds = ((0, 8), (8, 11))
+        self.assertEqual(list(directions._plans_in_box(key, rows, *bounds)), [first, second])
+        self.assertEqual(list(directions._plans_in_box(key, (second,), *bounds)), [second])
+
     def test_roundabout_completes_other_incoming_branches_but_never_an_exit_only(self):
         plan, rows = self.roundabout_case(exit_direction=0)
         rows[2] = road('s', [(190.0, 113.0), (190.0, 60.0)], direction=1)

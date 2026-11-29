@@ -16,6 +16,19 @@ MIN_SEPARATION_M = 1.5
 SHARED_VERTEX_M = .6
 
 
+def has_island_in_tile(found, box):
+    if not roundabouts.enabled():
+        return False
+    lo, hi = np.asarray(box[:2]), np.asarray(box[2:4])
+    for island in found:
+        ring = island.get('ring')
+        if island.get('round') and ring is not None:
+            xy = ring[:, :2]
+            if np.all(xy.min(0) <= hi) and np.all(xy.max(0) >= lo):
+                return True
+    return False
+
+
 def _first_crossing(origin, direction, ring):
     """First boundary hit ahead of the entry; None for a tangent that misses."""
     edge = np.roll(ring, -1, axis=0) - ring
@@ -118,17 +131,19 @@ def placements(entries, found, roads, box, *, occupied=(), obstacles=None, pavem
     entries = [*entries, *_interior_entries(entries, rings, roads)]
     if not entries:
         return []
-    pavement = signplacement.pavement(
-        [(spec.width / 2, line) for _, spec, line, _ in roads] + [(half, line) for line, half in decks],
-        rings=pavement_rings,
-    )
+    pavement = None
     placed = []
     taken = [np.asarray(p)[:2] for p in occupied]
     for fid, spec, line, _ in sorted(entries, key=lambda a: (str(a[0]), *a[2][0, :2])):
-        candidates = [f for f in rings if fid not in f['inner']]
-        found_ring = min(candidates, key=lambda f: signplacement.distance(line[0, :2], f['poly']), default=None)
-        if found_ring is None or signplacement.distance(line[0, :2], found_ring['poly']) > islands.JOIN_APPROACH_M:
+        candidates = ((signplacement.distance(line[0, :2], f['poly']), f) for f in rings if fid not in f['inner'])
+        distance, found_ring = min(candidates, key=lambda candidate: candidate[0], default=(np.inf, None))
+        if distance > islands.JOIN_APPROACH_M:
             continue
+        if pavement is None:
+            pavement = signplacement.pavement(
+                [(spec.width / 2, line) for _, spec, line, _ in roads] + [(half, line) for line, half in decks],
+                rings=pavement_rings,
+            )
         result = _candidate(line, spec, found_ring, pavement, obstacles, taken)
         if result is not None and all(dnp.norm(result[0] - q) >= MIN_SEPARATION_M for q, _ in placed):
             placed.append(result)

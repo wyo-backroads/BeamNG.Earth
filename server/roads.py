@@ -14514,6 +14514,7 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
     zebras = []                                 # ... and its crossings, which a road's lines stop at (secrossings.place)
     crosswalk_look = junctions.CROSSWALK
     trams = []                                  # ... and what no raised sidewalk or median runs over (rails.tram_lines)
+    roundabout_entries = None
     rail_cuts = []                              # ... nor over a railway crossing the road at grade (GitHub #579)
     if walks is not None:
         import railways
@@ -14552,7 +14553,10 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
             zebras = zebras + [(np.array([cw["a"], cw["b"]])[:, :2], cw["w"] / 2) for cw in mz]
         # every other country: a give-way line across each roundabout entry (roundabouts.entry_marks)
         import roundabouts as _rb
-        rb_marks, rb_cuts = _rb.entry_marks(roads, signals, country, priority, crosswalks, left_hand)
+        if signs is not None and european_walks and str(country or "").upper() == "FR":
+            roundabout_entries = []
+        rb_marks, rb_cuts = _rb.entry_marks(roads, signals, country, priority, crosswalks, left_hand,
+                                           entries_out=roundabout_entries)
         teeth = teeth + rb_marks
         for fid_, cut_ in rb_cuts.items():
             jlines.setdefault(fid_, []).extend(cut_)
@@ -15183,12 +15187,16 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
             if detailed_signs and isl:
                 import frroundabouts
 
-                entries = roundabouts.entry_arms(roads, signals, 'FR', priority)
-                arrows = frroundabouts.placements(
-                    entries, isl, roads, own_box, occupied=[r['xy'] for r in sign_records if 'xy' in r],
-                    obstacles=sign_obstacles, decks=sign_decks,
-                    pavement_rings=(np.asarray(ch['poly'])[:, :2] for ch in chunks if len(ch.get('poly', ())) >= 3),
-                )
+                arrows = []
+                if frroundabouts.has_island_in_tile(isl, own_box):
+                    entries = roundabout_entries
+                    if entries is None:
+                        entries = roundabouts.entry_arms(roads, signals, 'FR', priority)
+                    arrows = frroundabouts.placements(
+                        entries, isl, roads, own_box, occupied=[r['xy'] for r in sign_records if 'xy' in r],
+                        obstacles=sign_obstacles, decks=sign_decks,
+                        pavement_rings=(np.asarray(ch['poly'])[:, :2] for ch in chunks if len(ch.get('poly', ())) >= 3),
+                    )
                 for point, into in arrows:
                     la, lo, _ = frame.enu_to_geodetic(*point, 0.)
                     if europewalks.country_for(float(lo), float(la)) != 'FR':
@@ -15209,20 +15217,24 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
 
         country_at = poleprofiles.country_selector(pole_profile, frame)
         gore_box = _gore_context_box(roads, own_box, country_at) if walks is not None else None
+        gore_input = None
+        if gore_box is not None:
+            gore_roads = _gore_road_context(frame, roads, gore_box, near, seen, placement, elev)
+            gore_input = frgore.prepare(gore_roads, own_box, country_at)
         gore_plans = None
 
         def plan_gores(mapped_rows):
             nonlocal gore_plans
             bed = fast.Others(list(rail_beds)) if rail_beds else None
             clear = (lambda point: bed.clear(point, None, furniture.CLEAR_OTHER_M)) if bed is not None else None
-            gore_roads = _gore_road_context(frame, roads, gore_box, near, seen, placement, elev)
-            gore_plans = frgore.plan(frame, gore_roads, own_box, country_at, ground, sign_decks,
+            gore_plans = frgore.plan(frame, roads, own_box, country_at, ground, sign_decks,
                                     guardrails=mapped_rows, obstacles=sign_obstacles,
                                     candidate_clear=clear,
-                                    pavement_rings=(ch['poly'] for ch in chunks if len(ch.get('poly', ())) >= 3))
+                                    pavement_rings=(ch['poly'] for ch in chunks if len(ch.get('poly', ())) >= 3),
+                                    prepared=gore_input)
             return gore_plans
 
-        if gore_box is not None and gore_planners is not None:
+        if gore_input is not None and gore_planners is not None:
             gore_planners.append(plan_gores)
 
         def finish_roadside(guardrail_rows, extra_pavement=()):
@@ -15235,7 +15247,7 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                 import delineators
 
                 # (deferred: off the tracks' beds as furniture.place's own rows; Codex's review)
-                if gore_box is not None:
+                if gore_input is not None:
                     if gore_plans is None:
                         plan_gores(guardrail_rows)
                     props.extend(furniture.off_rail_beds(frgore.owned_rows(gore_plans, own_box), rail_beds))
@@ -15251,8 +15263,8 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                     urban_fn=urban_fn, data=local_plans, context_roads=advance_context,
                     pavement_rings=pavement_rings)
                 bridge_ends = []
-                if bseen and any(sp.cls == 'motorway' for _, sp, _, _ in roads):
-                    # Include actual abutments so the class change at the start of a bridge is visible.
+                if bseen and frendmotorway.has_terminal_near(roads, own_box):
+                    # Include actual abutments so a class change at the start of a bridge is visible.
                     for f, i, sp in bseen.values():
                         if sp.kind != 'paved' or (sp.oneway and not sp.dir):
                             continue

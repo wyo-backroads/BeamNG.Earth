@@ -13,6 +13,7 @@ import geotiles
 
 VERSION='eu-road-details-2026-11-v6-french-gore'
 VERGE_CONTEXT_M = 32.0
+GORE_PROJECTION_PAIR_LIMIT = 65_536
 PROFILES={c:('a','red') for c in
           'AD AL AM AT AX AZ BA BE BG BY CH CY CZ DE DK EE ES FI FO FR GB GE GG GI GR HR HU IE IM IS IT JE LI LT LU LV MC MD ME MK MT NL NO PL PT RO RS RU SE SI SK SM TR UA VA XK'.split()}
 for c in 'DE IE ME TR'.split():PROFILES[c]=('mixed','red')
@@ -118,7 +119,12 @@ def _gore_verge_slots(roads, plans):
                 continue
             count = int(math.ceil(length / 2.8))
             points, _ = f._at(line, (np.arange(count) + .5) * (length / count))
-            projected = f._project(plan.rail_line, points[:, :2])
+            # Keep the full path for nearest-segment ties and folds, while bounding the point-by-segment temporary.
+            batch_size = max(1, GORE_PROJECTION_PAIR_LIMIT // (len(plan.rail_line) - 1))
+            projected = np.empty(count)
+            for start_at in range(0, count, batch_size):
+                batch = slice(start_at, start_at + batch_size)
+                projected[batch] = f._project(plan.rail_line, points[batch, :2])
             outbound = (projected > .01) | (dnp.matmul(points[:, :2] - start, axis) >= 0.)
             cutoff = plan.rail_start_m + 1.5  # keep the full module, or terminal toe, downstream of the setback
             omit.setdefault(key, set()).update(np.flatnonzero(outbound & (projected < cutoff)))

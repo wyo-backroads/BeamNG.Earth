@@ -1,6 +1,7 @@
 """One-sided French exit-advance supports and the clear-ground fallback."""
 import unittest
 from types import SimpleNamespace
+from unittest import mock
 
 import numpy as np
 
@@ -8,6 +9,7 @@ from test_sign_layout import BOX, FRAME, fixture, flat, ll
 import exitsigns
 import frhighway_refs
 import frhighwaysigns
+import frmotorway_layout
 import geodesy
 import highwaysigns
 import signmesh
@@ -188,6 +190,14 @@ class SharedAdvanceTest(unittest.TestCase):
         for separate in (layout(chunks=[bridge]), layout(last=16.)):
             self.assertEqual(sorted(len(s.get('fr_advance_partners', ())) for s in separate), [0, 1])
             self.assertEqual(headers(separate), expected)
+
+    def test_distant_advance_stations_do_not_search_every_pair_or_triple(self):
+        heading = np.array([0., 1.])
+        stations = [(i, np.array([0., 20.*i]), heading) for i in reversed(range(150))]
+        signs = [{'id': i} for i in range(150)]
+        with mock.patch.object(frmotorway_layout.dnp, 'norm', wraps=frmotorway_layout.dnp.norm) as distance:
+            self.assertEqual(list(frmotorway_layout._advance_groups(stations, signs)), [])
+        distance.assert_not_called()
 
 
 if __name__ == '__main__':

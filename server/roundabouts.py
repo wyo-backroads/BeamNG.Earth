@@ -229,12 +229,15 @@ def entry_arms(roads_list, signals=None, country=None, priority=None):
     return [a for a in furniture.give_way_arms(roads_list, signals, country, priority) if a[0] in app]
 
 
-def entry_marks(roads_list, signals, country, priority, crosswalks, left_hand=False):
+def entry_marks(roads_list, signals, country, priority, crosswalks, left_hand=False, *, entries_out=None):
     """(mark polygons [(4, 3) quads or (3, 3) triangles], line cuts {fid: [...]}) of the entries' give-way lines outside
-    Sweden and Germany (their own paint is markings.give_way_lines' and designs'). Nothing when switched off."""
+    Sweden and Germany (their own paint is markings.give_way_lines' and designs'). Nothing when switched off.
+    The island sign planner can reuse these directed entries through entries_out."""
     if not enabled():
         return [], {}
     arms = entry_arms(roads_list, signals, country, priority)
+    if entries_out is not None:
+        entries_out.extend(arms)
     if not arms:
         return [], {}
     import markings

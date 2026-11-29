@@ -1,7 +1,8 @@
 """French local direction signs tied to the roads and shoulders drawn in a tile."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import math
+from threading import Lock
 import unicodedata
 
 import numpy as np
@@ -29,6 +30,9 @@ CONTINUATION_M = 170.0
 THROUGH = LOCAL - {'residential', 'living_street'}
 RING_THROUGH = THROUGH | {'trunk', 'motorway'}
 PLACE_REACH = {'city': 3600.0, 'town': 2200.0, 'village': 1300.0, 'hamlet': 420.0}
+_CELL_INDEX_LIMIT = 8
+_cell_indices = {}
+_cell_index_lock = Lock()
 
 # Photo reference, northbound off-ramp from A216 to the N216/Calais-Centre
 # roundabout. Way IDs and the junction geometry still have to match in-game.
@@ -45,6 +49,27 @@ REVIEWED_ROUNDABOUTS = ({
          'exit': [19063495, 509558730], 'out': [19066394, 509559277]},
     ],
 },)
+
+
+def _plans_in_box(key, rows, lo, hi):
+    """Search the cached source cell, retaining its existing presentation order."""
+    if not rows:
+        return ()
+    with _cell_index_lock:
+        cached = _cell_indices.get(key)
+        if cached is None or cached[0] is not rows:
+            points = np.asarray([row['at'] for row in rows], dtype=np.int32)
+            order = np.argsort(points[:, 1], kind='stable')
+            cached = rows, points[:, 0], order, points[order, 1]
+            if key not in _cell_indices and len(_cell_indices) >= _CELL_INDEX_LIMIT:
+                _cell_indices.pop(next(iter(_cell_indices)))
+            _cell_indices[key] = cached
+    _, longitude, order, latitude = cached
+    start = latitude.searchsorted(lo[1])
+    stop = latitude.searchsorted(hi[1] + 1, side='right')
+    candidates = order[start:stop]
+    x = longitude[candidates]
+    return (rows[i] for i in np.sort(candidates[(lo[0] <= x) & (x <= hi[0] + 1)]))
 
 
 def nearby(frame, box, margin=0.0):
@@ -70,10 +95,7 @@ def nearby(frame, box, margin=0.0):
         cell_size = info['cell']
         for x in range(lo[0] // cell_size, hi[0] // cell_size + 1):
             for y in range(lo[1] // cell_size, hi[1] // cell_size + 1):
-                for row in (regionaldata.cell(ds, x, y) or ()):
-                    px, py = row['at']
-                    if not (lo[0] <= px <= hi[0] + 1 and lo[1] <= py <= hi[1] + 1):
-                        continue
+                for row in _plans_in_box((ds, x, y), regionaldata.cell(ds, x, y), lo, hi):
                     panels = _catalogue_panels(ds, row, allow_legacy_priority=not checked)
                     if panels:
                         result.append(dict(row, panels=panels))
@@ -158,8 +180,18 @@ class RoadGraph:
         self.bounds = np.asarray(
             [(p[:, :2].min(0), p[:, :2].max(0)) for _, p, _, _ in self.parts]
         ).reshape(-1, 2, 2)
+        self._arm_queries = {}
 
     def arms(self, point, reach):
+        # The same ring vertices are inspected for several approaches/exits.
+        key = (float(point[0]), float(point[1]), reach)
+        result = self._arm_queries.get(key)
+        if result is None:
+            result = tuple(self._find_arms(point, reach))
+            self._arm_queries[key] = result
+        return result
+
+    def _find_arms(self, point, reach):
         near = np.flatnonzero(
             np.all(point + reach >= self.bounds[:, 0], axis=1)
             & np.all(point - reach <= self.bounds[:, 1], axis=1)
@@ -665,12 +697,30 @@ class Clearance:
     obstacles: signplacement.Context
     rails: signplacement.Context
     occupied: list
+    _occupied_count: int = field(default=-1, init=False, repr=False)
+    _occupied_centres: np.ndarray = field(init=False, repr=False)
+    _occupied_radii: np.ndarray = field(init=False, repr=False)
+
+    def _overlaps(self, q, share):
+        if not self.occupied:
+            return False
+        # The list grows as boards are accepted. Rebuild the broad-phase
+        # arrays only then, and retain the exact distance check for hits.
+        if self._occupied_count != len(self.occupied):
+            self._occupied_centres = np.asarray([p for p, _, _ in self.occupied])
+            self._occupied_radii = np.asarray([radius for _, radius, _ in self.occupied])
+            self._occupied_count = len(self.occupied)
+        nearby = np.flatnonzero(np.all(np.abs(q - self._occupied_centres) < self._occupied_radii[:, None], axis=1))
+        for i in nearby:
+            point, radius, owner = self.occupied[i]
+            if (share is None or owner != share) and _length(q - point) < radius:
+                return True
+        return False
 
     def face(self, q, z, facing, width, eyes, share=None):
         if not geotiles.box_owns(self.box, *q) or not self.french(*q, z):
             return False
-        if any((share is None or owner != share) and _length(q - p) < distance
-               for p, distance, owner in self.occupied):
+        if self._overlaps(q, share):
             return False
         a, _, b = signplacement.span(q, facing, width)
         return (self.pavement.visible(a, b, .38) and self.rails.visible(a, b, .42)
@@ -941,6 +991,9 @@ def add(
     if not data and not roundabouts:
         return []
     graph = RoadGraph([*roads, *context_roads], way_ids or {}, roundabouts)
+    sites, rings = _sites(frame, graph, data, box, french)
+    if not sites and not any(known for _, known in rings):
+        return []
     pavement = signplacement.pavement(
         [(sp.width / 2, line) for _, sp, line, _ in roads] + [(half, line) for line, half in decks],
         rings=pavement_rings,
@@ -952,7 +1005,6 @@ def add(
     mounts = [(i, r) for i, r in enumerate(props) if r[0] == 'fr_giveway_m9c']
     clearance = Clearance(box, french, pavement, obstacles, rails, occupied)
     places = _settlements(frame, box)
-    sites, rings = _sites(frame, graph, data, box, french)
     result = _exit_boards(frame, graph, rings, places, urban_fn, mesh, clearance)
     candidates = []
     for site in sites:
