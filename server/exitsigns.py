@@ -451,11 +451,12 @@ def _make_sign(obj, kind, centre, travel, road_point, frame, elev, side, width, 
 
 def place(frame, objects, roads, box, elev, chunks=(), left_hand=False, mph=True, link_ids=(),
           pavements=None, ramp_mains=None, profile=None, advance_stations=None,
-          roadside_side=None, ground_clearance=2.4):
+          roadside_side=None, ground_clearance=2.4, advance_only=False):
     """Place OSM destination signs along the generated mainline and in clear exit gores.
 
     Choose one clear gore on the full generated pavement, then test tile ownership.
     Searching farther along the ramp for each tile produces duplicate small panels.
+    A reviewed advance-only source does not add signs at the decision point or in the gore.
     """
     import signroads as roadlanes
     size = dimensions if profile is None else profile
@@ -502,7 +503,9 @@ def place(frame, objects, roads, box, elev, chunks=(), left_hand=False, mph=True
         way_ids = set(extra['main_ids']) if extra.get('fr_bundled') else ()
         mount_side = side if roadside_side is None else int(roadside_side)
         stations = ((ADVANCE_MPH_STATIONS if mph else ((ADVANCE_METRIC, '500 m'),))
-                    if advance_stations is None else advance_stations) + ((DECISION_M, ''),)
+                    if advance_stations is None else advance_stations)
+        if not advance_only:
+            stations = (*stations, (DECISION_M, ''))
         for distance, text in stations:
             if full[2] < distance + 20.:
                 continue
@@ -542,6 +545,8 @@ def place(frame, objects, roads, box, elev, chunks=(), left_hand=False, mph=True
                 sign['mount_side'] = mount_side
             out.append(sign)
 
+        if advance_only:
+            continue
         width, height = size(label, 'ramp')
         candidate = _gore(extra, approach, ramp, pavements, ramp_mains, width)
         if candidate is None:

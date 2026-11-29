@@ -16,6 +16,7 @@ BeamNG.drive’s Mod Manager to avoid duplicate signs at the test sites.
 | D301 / D57 | `50.46210, 2.53701` | Houdain exit, southeastbound |
 | A26 Exit 13 | `49.61057, 3.65141` | Reims, southeastbound |
 | Calais A16 / A26 split | `50.9349, 1.8965` | Dunkerque, eastbound |
+| Calais A216 shared advance signs | `50.9455024, 1.9047803` | A16, southbound |
 | Bordeaux A630 / A62 | `44.77822, -0.56630` | Exit 19, eastbound |
 | Bordeaux A630 procedural stack | `44.780618, -0.578787` | Exit 18, east-southeast |
 | Bordeaux A630 Exit 18 cantilever | `44.7832967, -0.5880527` | Exit 18, eastbound |
@@ -29,7 +30,10 @@ BeamNG.drive’s Mod Manager to avoid duplicate signs at the test sites.
 
 BeamNG.Earth fits supports to the loaded road. At Calais, the Exit 47 advance
 stack sits above the two blue stacks on the A16/A26 split gantry. The actual
-Exit 47 decision is farther ahead. At Bordeaux, the advance boards use
+Exit 47 decision is farther ahead. Up to three advance boards on the same
+carriageway can share a one-sided gantry when all are within 50 m of one another
+and the support has clearance. The Calais A216 pair shows 500 m for Tunnel sous
+la Manche and 1,000 m for Dunkerque and Lille. At Bordeaux, the advance boards use
 right-side cantilevers where the road and shoulder can accommodate them.
 On the A5, the photographed distances are shown at a reviewed test station.
 Elsewhere, generated boards take destinations and kilometer values from the

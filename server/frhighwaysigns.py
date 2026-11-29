@@ -567,7 +567,25 @@ def support_plan(sign):
     return dict(beam=beam, left=left, right=right, posts=posts)
 
 
-def draw_advance_support(mesh, sign, plan, bottom):
+def roadside_stacks(sign):
+    """Compose the independent destination faces on one roadside support."""
+    confirmation = sign['kind'] == 'confirmation'
+    base = compose(sign['label'], not confirmation, sign.get('distance', ''), roadside=True,
+                   confirmation=confirmation, side=sign.get('side', 1))
+    if base is None:
+        return ()
+    stacks = [(base, 0.)]
+    height = base['height']
+    for partner in sign.get('fr_advance_partners', ()):
+        upper = compose(partner['label'], True, partner['distance'], roadside=True, side=partner['side'])
+        if upper is None:
+            return ()
+        stacks.append((upper, height+.10))
+        height += .10+upper['height']
+    return stacks
+
+
+def draw_advance_support(mesh, sign, stacks, bottom):
     """Connect every register to the arm extending from the shoulder post."""
     arm = sign['fr_advance_arm']
     x, left = arm['post'], arm['left']
@@ -577,14 +595,17 @@ def draw_advance_support(mesh, sign, plan, bottom):
     mesh.box(sm.METAL, (x, .39, (base+top)/2), (.18, .18, (top-base)/2))
     mesh.box(sm.METAL, (x, .39, base+.23), (.30, .29, .12))
     mesh.box(sm.METAL, ((x+left)/2, .39, beam), ((x-left)/2, .20, .21))
-    bottom_rail, top_rail = bottom+.04, bottom+plan['body_height']-.04
-    for rail in (-plan['width']*.30, plan['width']*.30):
+    bottom_rail = bottom+.04
+    top_rail = bottom+max(offset+plan['body_height'] for plan, offset in stacks)-.04
+    spacing = min(plan['width'] for plan, _ in stacks)*.30
+    for rail in (-spacing, spacing):
         mesh.box(sm.METAL, (rail, .09, (bottom_rail+top_rail)/2),
                  (.040, .050, (top_rail-bottom_rail)/2))
         mesh.box(sm.METAL, (rail, .20, beam), (.065, .13, .070))
-        for panel in plan['panels']:
-            z = bottom+(panel['top']+panel['bottom'])/2
-            mesh.box(sm.METAL, (rail, .046, z), (.080, .041, .032))
+        for plan, offset in stacks:
+            for panel in plan['panels']:
+                z = bottom+offset+(panel['top']+panel['bottom'])/2
+                mesh.box(sm.METAL, (rail, .046, z), (.080, .041, .032))
 
 
 def draw_gantry_panels(mesh, sign, beam):
@@ -621,17 +642,16 @@ def build(exits, overheads, origin):
                 z = float(base-sign['centre'][2])-.22
                 mesh.box(sm.METAL, (off*1.55, .075, (bottom+.6+z)/2), (.035, .055, (bottom+.6-z)/2))
             continue
-        else:
-            confirm = sign['kind'] == 'confirmation'
-            plan = compose(sign['label'], not confirm, sign.get('distance', ''), roadside=True, confirmation=confirm,
-                           side=sign.get('side', 1))
-        if not plan:
+        stacks = roadside_stacks(sign)
+        if not stacks:
             continue
         bottom = float(sign.get('bottom', sign['centre'][2]+2.2)-sign['centre'][2])
-        draw(mesh, plan, bottom=bottom)
+        for plan, offset in stacks:
+            draw(mesh, plan, bottom=bottom+offset)
         if 'fr_advance_arm' in sign:
-            draw_advance_support(mesh, sign, plan, bottom)
+            draw_advance_support(mesh, sign, stacks, bottom)
             continue
+        plan, _ = stacks[0]
         # Posts stand at the planner's actual ground samples, not a fixed road Z.
         bases = sign.get('bases', [sign['centre'][2]]*2)
         offsets = sign.get('post_offsets', (-.32, .32))
