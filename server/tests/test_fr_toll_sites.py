@@ -32,13 +32,14 @@ def station(offset=7., paved_width=9.):
         ('west', road._replace(dir=-1), np.array([[-220., offset, 0.], [0., offset, 0.], [220., offset, 0.]]), paved_width),
     ])
     nodes = [(0., -offset, 'toll_booth', {'name': 'Aire-sur-la-Lys'}, 'east'),
-             (0., offset, 'toll_booth', {'name': 'Aire-sur-la-Lys', 'payment:telepeage': 'yes'}, 'west')]
+             (0., offset, 'toll_booth', {'name': 'Aire-sur-la-Lys', 'payment:telepeage': 'yes',
+                                         'payment:telepeage:lanes': 'yes|no'}, 'west')]
     roof = frtollsites.Roof(np.array([[-6., -14.], [6., -14.], [6., 14.], [-6., 14.]]), '230754604', 'mapped-roof')
     return pavement, nodes, [roof]
 
 
 class TollSiteTest(unittest.TestCase):
-    def test_compact_mapped_canopy_can_use_a_clear_outside_booth_island(self):
+    def test_compact_mapped_canopy_booths_abut_the_paved_shoulder_and_keep_lanes_open(self):
         roads, nodes, roofs = station(5., 9.8)
         (site,) = frtollsites.plans(FRAME, BOX, flat, roads, nodes, roofs)
         self.assertEqual(site.roof_id, 'mapped-roof')
@@ -46,17 +47,50 @@ class TollSiteTest(unittest.TestCase):
         self.assertEqual(site.style, 'flat')
         self.assertEqual(len(site.lanes), 4)
         self.assertEqual(sum(ln.direction == 1 for ln in site.lanes), 2)
-        self.assertEqual(sum('telepeage' in ln.options for ln in site.lanes), 2)
-        self.assertEqual(sum(ln.options == ('arrow',) for ln in site.lanes), 2)
-        self.assertTrue(any(p.booth and abs(p.x) > 9. for p in site.pads))
-        safe = signplacement.pavement([(sp.width / 2., line) for _, sp, line, _ in roads])
+        self.assertEqual(sum('telepeage' in ln.options for ln in site.lanes), 1)
+        self.assertEqual(sum(ln.options == ('arrow',) for ln in site.lanes), 3)
+        self.assertEqual(len(site.pads), 2)
+        paved = signplacement.pavement([(sp.width / 2., line) for _, sp, line, _ in roads])
+        drive = signplacement.pavement([(sp.drive_width / 2., line) for _, sp, line, _ in roads])
         centre, travel = np.array(site.centre[:2]), np.array(site.travel)
         right = np.array([travel[1], -travel[0]])
         for foot in site.supports:
-            self.assertTrue(safe.clear(centre + right * foot.x + travel * foot.y, .52))
+            self.assertTrue(paved.clear(centre + right * foot.x + travel * foot.y, .52))
         for pad in site.pads:
+            self.assertTrue(pad.booth)
             for dy in (-pad.length / 2., 0., pad.length / 2.):
-                self.assertTrue(safe.clear(centre + right * pad.x + travel * (pad.y + dy), pad.width / 2. + .15))
+                at = centre + right * pad.x + travel * (pad.y + dy)
+                self.assertTrue(drive.clear(at, pad.width / 2. + .09))
+                self.assertFalse(paved.clear(at + right * pad.side * pad.width / 2.))
+
+    def test_booth_access_is_rejected_when_mapped_barriers_separate_the_shoulder(self):
+        roads, nodes, roofs = station(5., 9.8)
+        roads, nodes = roads[:1], nodes[:1]
+        barriers = signplacement.pavement([(0.08, np.array([[-55., y], [55., y]])) for y in (-9.4, -.61)])
+        (safe_site,) = frtollsites.plans(FRAME, BOX, flat, roads, nodes, roofs)
+        (blocked_site,) = frtollsites.plans(FRAME, BOX, flat, roads, nodes, roofs, barriers=barriers)
+        self.assertTrue(safe_site.pads)
+        self.assertEqual(blocked_site.pads, ())
+
+    def test_lane_signs_follow_the_generated_lane_grid_and_crossing_skew(self):
+        road = signroads.Spec(13., 'motorway', True, 1, True, 30., drive_width=11.6, lanes=2, drive_offset=.875)
+        roads = signroads.Pavements([
+            ('east', road, np.array([[-120., 2.], [0., 2.], [120., 2.]]), road.width),
+            ('west', road._replace(dir=-1, drive_offset=-.875),
+             np.array([[-120., 29.], [0., 18.], [120., 7.]]), road.width),
+        ])
+        nodes = [(0., 2., 'toll_booth', {'lanes': '3'}, 'east'),
+                 (0., 18., 'toll_booth', {'payment:telepeage': 'yes'}, 'west')]
+        roof = frtollsites.Roof(np.array([[-7., -7.], [7., -7.], [7., 27.], [-7., 27.]]), 'paired')
+        (site,) = frtollsites.plans(FRAME, BOX, flat, roads, nodes, [roof])
+        east = sorted((lane for lane in site.lanes if lane.direction == 1), key=lambda lane: lane.x)
+        west = [lane for lane in site.lanes if lane.direction == -1]
+        self.assertEqual(len(east), 2, 'source lanes stay aligned with the generated pair')
+        self.assertEqual(len(west), 2)
+        self.assertTrue(all(lane.options == ('arrow',) for lane in site.lanes))
+        self.assertAlmostEqual(east[1].x - east[0].x, 5.8)
+        self.assertAlmostEqual((east[0].x + east[1].x) / 2., site.centre[1] - 2. - .875)
+        self.assertTrue(all(abs(lane.front_x - lane.x) > .5 for lane in west))
 
     def test_advance_span_uses_one_clear_owner_in_each_direction(self):
         roads, nodes, roofs = station()
@@ -79,6 +113,26 @@ class TollSiteTest(unittest.TestCase):
             for f in a.supports:
                 q = np.array(a.centre[:2]) + f.x * np.array([a.travel[1], -a.travel[0]])
                 self.assertTrue(safe.clear(q, .52))
+
+    def test_crowded_advance_moves_upstream_across_a_tile_seam(self):
+        roads, nodes, roofs = station()
+        context = SimpleNamespace(pavements=lambda *_: roads)
+        guide = {'centre': (-111., -7., 0.), 'travel': (1., 0.), 'poles': (-6., 6.)}
+        separate = {'centre': (101., 70., 0.), 'travel': (-1., 0.), 'poles': (-9., 9.)}
+        tiles = [(-256., -100., -140., 100.), (-140., -100., 256., 100.)]
+        with (patch.object(frtollsites, '_source', return_value=(nodes, roofs)),
+              patch.object(euguardrails, 'country_at', return_value='FR')):
+            advances = [frtollsites.tile_layout(None, FRAME, tile, flat, context,
+                                               guide_gantries=lambda: [guide, separate])[1] for tile in tiles]
+        first, second = advances
+        self.assertEqual(len(first), 1)
+        self.assertEqual(len(second), 1)
+        moved, = first
+        unchanged, = second
+        self.assertAlmostEqual(moved.centre[0], -180.)
+        self.assertAlmostEqual(unchanged.centre[0], 105.)
+        self.assertGreaterEqual(guide['centre'][0] - moved.centre[0], frtollsites.ADVANCE_GAP_M)
+        self.assertEqual({a.id for group in advances for a in group}, {'way:230754604:-1', 'way:230754604:1'})
 
     def test_no_infrastructure_query_for_tiles_without_a_matching_road(self):
         md = SimpleNamespace(cell=lambda *_: None)

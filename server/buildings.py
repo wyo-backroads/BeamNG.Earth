@@ -5078,12 +5078,18 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
         tunnels_xy = RoadLines(tunnels_xy)          # (a plain list of lines: no widths, ROAD_PASSAGE_W)
     # (the mapped chimneys: those OSM maps as buildings by their way, the others drawn after the loop)
     pp_records, pp_free = _power_structures(frame, x0, y0, x1, y1, structures)
+    import frtollsites
+
+    toll_roofs = frtollsites.replacement_roofs(frame, (x0, y0, x1, y1))
+    if toll_roofs:
+        import railtags
     rings, attrs, looks, mins = [], [], [], []
     for f in layers:
         if f is None or len(f.kind) == 0:
             continue
         a = f.attrs
         ids = getattr(f, "ids", None)
+        source_ways = a.get("src_record") if toll_roofs else None
         rows = range(len(f.kind))
         ml_c = None
         if isinstance(f, mapgeom.Features):     # only the buildings whose centre may be in the tile (the exact test below)
@@ -5119,6 +5125,8 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
             key = ids[i] if ids is not None else None
             if key is not None and (key in seen or key in skip):
                 continue
+            if source_ways is not None and railtags.way_id(str(source_ways[i])) in toll_roofs:
+                continue  # the toll kit owns the roof, including on the far building mesh
             parts = f.parts(i)
             if not parts or not parts[0]:
                 continue

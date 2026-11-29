@@ -15,14 +15,22 @@ import geotiles
 import mapcells
 import mapgeom
 import railtags
+import roads
 import signplacement
 
 HALO_M = 105.
 ADVANCE_STATIONS = (105., 90., 120., 75., 135., 60., 150.)
-ADVANCE_MAX_M = max(ADVANCE_STATIONS)
+ADVANCE_SPARE_STATIONS = (180., 210., 240.)
+ADVANCE_GAP_M = 50.
+ADVANCE_MAX_M = max(ADVANCE_SPARE_STATIONS)
+# Every candidate stays in view of the tile owning any one of them, even when
+# the chosen advance and the obstructing guide are on opposite sides of a seam.
+ADVANCE_GUIDE_HALO_M = ADVANCE_MAX_M - min(ADVANCE_STATIONS) + ADVANCE_GAP_M + 20.
 LANE_MIN_M = 2.6
-LANE_MAX_M = 4.1  # a broad rendered motorway shoulder does not become part of the booth opening
 AXIS_DOT = .96
+ACCESS_MAX_M = .72
+BOOTH_CLEAR_M = .12
+VERGE_RAIL_OFFSET_M = 1.
 PAYMENTS = {
     'telepeage': ('payment:telepeage', 'payment:electronic_toll', 'payment:etc'),
     'card': ('payment:cards', 'payment:credit_cards', 'payment:debit_cards'),
@@ -77,10 +85,40 @@ class Crossing:
     segment: int
 
 
+@dataclass(frozen=True)
+class ApproachBand:
+    crossing: Crossing
+    road: np.ndarray
+    drive: np.ndarray
+    direction: int
+    paved_width: float
+    lanes: tuple
+
+
 @lru_cache(maxsize=1)
 def _references():
     path = Path(__file__).with_name('data') / 'fr_toll_stations.json'
     return json.loads(path.read_text(encoding='utf-8'))['stations']
+
+
+def replaces_roof(way):
+    """Whether this reviewed OSM roof is drawn by the modular toll kit."""
+    return way is not None and any(way == str(site['roof_way']) for site in _references())
+
+
+def replacement_roofs(frame, box):
+    """Identities of stock building roofs to remove in the vicinity of this tile."""
+    import euguardrails
+
+    if not (railtags.SIGNS_ON and euguardrails.enabled()):
+        return frozenset()
+    try:
+        sites = _references()
+    except (OSError, ValueError, KeyError):
+        return frozenset()
+    halo = np.asarray(box) + [-25., -25., 25., 25.]
+    return frozenset(str(site['roof_way']) for site in sites
+                     if _overlaps(_xy(frame, site['roof']), halo))
 
 
 def _xy(frame, lon_lat):
@@ -198,6 +236,57 @@ def _options(tags, speed):
     return values or ('arrow',)
 
 
+def _lane_options(tags, speed, count):
+    if count == 1:
+        return (_options(tags, speed),)
+    options = [[] for _ in range(count)]
+    for name, keys in PAYMENTS.items():
+        for key in keys:
+            values = str(tags.get(f'{key}:lanes', '')).lower().split('|')
+            if len(values) == count:
+                for i, value in enumerate(values):
+                    if value.strip() in ('yes', 'designated', 'only') and name not in options[i]:
+                        options[i].append(name)
+    return tuple(tuple(v + (['30'] if speed == 30 and 'telepeage' in v else [])) or ('arrow',) for v in options)
+
+
+def _mapped_barriers(md, frame, nodes):
+    """Only toll neighbourhoods need an unobstructed access path to the road."""
+    import guardrails
+
+    if not nodes or not hasattr(md, 'cell'):
+        return signplacement.Context()
+    points = np.asarray([row[:2] for row in nodes])
+    lo = points.min(0) - ADVANCE_MAX_M - 25.
+    hi = points.max(0) + ADVANCE_MAX_M + 25.
+    lat, lon, _ = frame.enu_to_geodetic(np.array([lo[0], hi[0], lo[0], hi[0]]),
+                                        np.array([lo[1], lo[1], hi[1], hi[1]]), 0.)
+    seen, lines = set(), []
+    for key in mapcells.cells_for_points(lat, lon):
+        try:
+            layer = md.cell(key, layers=('infrastructure',), kind='demand').layers.get('infrastructure')
+        except CancelledError:
+            raise
+        except Exception:
+            continue
+        if layer is None or not len(layer):
+            continue
+        bounds = layer.boxes(frame)
+        near = (layer.kind == mapgeom.LINE) & np.all(bounds[:, :2] <= hi, axis=1) & np.all(bounds[:, 2:] >= lo, axis=1)
+        for i in np.flatnonzero(near):
+            ident = str(layer.ids[i])
+            if ident in seen:
+                continue
+            seen.add(ident)
+            kind = guardrails._barrier_kind(layer, i) or guardrails._osm_tags(layer, i).get('barrier')
+            if kind not in (*guardrails.KINDS, 'fence', 'wall', 'retaining_wall', 'hedge'):
+                continue
+            for part in layer.parts(i):
+                if part and len(part[0]) >= 2:
+                    lines.append((.45, _xy(frame, part[0])))
+    return signplacement.pavement(lines)
+
+
 def _crossings(nodes, pavements):
     outlines = exitsigns._outlines(pavements)
     result = []
@@ -240,8 +329,119 @@ def _groups(crossings, roofs):
         left = [c for c in left if c.id not in used]
 
 
-def _plan(frame, box, elev, chunks, group, roof, pavement):
-    from frtolls import Foot, Lane, Pad
+def _drive_line(line, spec):
+    return roads.offset_polyline(line, spec.drive_offset) if spec.drive_offset else line
+
+
+def _lateral_at(line, y, near):
+    starts, ends = line[:-1, 1], line[1:, 1]
+    dy = ends - starts
+    hits = np.flatnonzero((np.abs(dy) > 1e-6) & (np.minimum(starts, ends) <= y) & (np.maximum(starts, ends) >= y))
+    if not len(hits):
+        return None
+    i = int(hits[np.argmin(abs(hits - near))])
+    t = (y - starts[i]) / dy[i]
+    return float(line[i, 0] + t * (line[i+1, 0] - line[i, 0]))
+
+
+def _band(crossing, centre, axes, depth, chunks):
+    from frtolls import Lane
+
+    spec = crossing.spec
+    dot = float(dnp.matmul(crossing.travel, axes[:, 1]))
+    if abs(dot) < AXIS_DOT or exitsigns._on_deck(crossing.point, chunks, .8):
+        return None
+    count = spec.lanes or 1
+    width = (spec.drive_width or spec.width) / (abs(dot) * count)
+    if not 1 <= count <= 12 or width < LANE_MIN_M:
+        return None
+    direction = 1 if dot > 0 else -1
+    road = dnp.matmul(crossing.line[:, :2] - centre, axes)
+    drive = dnp.matmul(_drive_line(crossing.line, spec)[:, :2] - centre, axes)
+    lane_x = _lateral_at(drive, 0., crossing.segment)
+    front_x = _lateral_at(drive, -direction * (depth / 2. + .07), crossing.segment)
+    if lane_x is None:
+        return None
+    lanes = []
+    for i, options in enumerate(_lane_options(crossing.tags, spec.kmh, count)):
+        x = (i - (count - 1) / 2.) * width * direction
+        lanes.append(Lane(lane_x + x, width, direction, options if front_x is not None else (),
+                          front_x=None if front_x is None else front_x + x))
+    return ApproachBand(crossing, road, drive, direction, spec.width / abs(dot), tuple(lanes))
+
+
+def _estimated_rail(band, y):
+    """The optional outer motorway verge rail lies one metre beyond this ribbon."""
+    spec = band.crossing.spec
+    if spec.cls != 'motorway' or spec.link:
+        return None
+    centre = _lateral_at(band.road, y, band.crossing.segment)
+    if centre is None:
+        return None
+    return centre + band.direction * (band.paved_width / 2. + VERGE_RAIL_OFFSET_M)
+
+
+def _booth_pad(band, side, depth, at, z, drive, barriers, chunks):
+    from frtolls import Pad
+
+    half_drive = sum(lane.width for lane in band.lanes) / 2.
+    segment = band.crossing.segment
+    for length in (min(depth * .64, 6.), 4.5):
+        ys = np.linspace(-length / 2., length / 2., 5)
+        axes = [_lateral_at(band.drive, y, segment) for y in ys]
+        pavement = [_lateral_at(band.road, y, segment) for y in ys]
+        if None in axes or None in pavement:
+            continue
+        edges = [x + side * half_drive for x in axes]
+        near = side * (max(side * x for x in edges) + BOOTH_CLEAR_M)
+        if any(side * (near - edge) > ACCESS_MAX_M or abs(near - centre) > band.paved_width / 2. - .12
+               for edge, centre in zip(edges, pavement)):
+            continue
+        for width in (1.50, 1.30):
+            x, far = near + side * width / 2., near + side * width
+            rail = [_estimated_rail(band, y) for y in ys] if side == band.direction else [None] * len(ys)
+            if any(r is not None and side * (r - far) < .28 for r in rail):
+                continue
+            for y, edge in zip(ys, edges):
+                q = at(x, y)
+                if (not drive.clear(q, width / 2. + .09) or exitsigns._on_deck(q, chunks, width / 2.)
+                        or not barriers.visible(at(edge - side * .15, y), at(far, y), .12)):
+                    break
+            else:
+                heights = [z(x, y) for y in ys]
+                if not np.isfinite(heights).all() or max(heights) - min(heights) > .55:
+                    continue
+                if abs(heights[2] - z(edges[2] - side * .35, 0.)) > .33:
+                    continue
+                return Pad(x, 0., heights[2], length, width, direction=band.direction, side=-side)
+    return None
+
+
+def _inner_supports(bands, ys, outside, clear):
+    """Intermediate columns of a wide canopy can stand on clear medians between roadway groups."""
+    if outside[1] - outside[0] < 32.:
+        return []
+    spans = []
+    for band in bands:
+        xs = [_lateral_at(band.road, y, band.crossing.segment) for y in ys]
+        if None not in xs:
+            spans.append((min(xs) - band.paved_width / 2., max(xs) + band.paved_width / 2.))
+    ordered = sorted(spans)
+    supports = list(outside)
+    for (_, a), (b, _) in zip(ordered, ordered[1:]):
+        lo, hi = a + .55, b - .55
+        if hi < lo:
+            continue
+        for portion in (.5, .25, .75, 0., 1.):
+            x = lo + portion * (hi - lo)
+            if all(abs(x - other) > 6. for other in supports) and all(clear(x, y, .52) for y in ys):
+                supports.append(x)
+                break
+    return supports[len(outside):]
+
+
+def _plan(frame, box, elev, chunks, group, roof, pavement, pavements, barriers):
+    from frtolls import Foot
 
     major = min(group, key=lambda c: (c.spec.link, -(c.spec.lanes or 1), c.id))
     travel = major.travel
@@ -253,24 +453,12 @@ def _plan(frame, box, elev, chunks, group, roof, pavement):
     mid = major.point + dnp.matmul(axes, (low + high) / 2.)
     if not geotiles.box_owns(box, *mid) or exitsigns._on_deck(mid, chunks, .8):
         return None
-    lanes = []
-    for c in group:
-        axis_dot = float(dnp.matmul(c.travel, travel))
-        if abs(axis_dot) < AXIS_DOT:
-            return None
-        count = str(c.tags.get('lanes', ''))
-        n = int(count) if count.isdecimal() and len(count) <= 2 else c.spec.lanes or 1
-        if not 1 <= n <= 12 or exitsigns._on_deck(c.point, chunks, .8):
-            return None
-        width = min((c.spec.drive_width or c.spec.width) / n, LANE_MAX_M)
-        if width < LANE_MIN_M:
-            return None
-        lane_x = float(dnp.matmul(c.point - mid, right))
-        for j in range(n):
-            x = lane_x + (j - (n - 1) / 2.) * width * (1 if axis_dot > 0 else -1)
-            lanes.append(Lane(x, width, 1 if axis_dot > 0 else -1, _options(c.tags, c.spec.kmh)))
-    lanes.sort(key=lambda ln: ln.x)
-    if any(a.x + a.width / 2. > b.x - b.width / 2. + .3 for a, b in zip(lanes, lanes[1:])):
+    depth = float(np.clip(high[1] - low[1], 7., 24.))
+    bands = [_band(c, mid, axes, depth, chunks) for c in group]
+    if any(b is None for b in bands):
+        return None
+    lanes = sorted((ln for band in bands for ln in band.lanes), key=lambda ln: ln.x)
+    if any(b.x - a.x < LANE_MIN_M for a, b in zip(lanes, lanes[1:])):
         return None
 
     def at(x, y):
@@ -278,35 +466,31 @@ def _plan(frame, box, elev, chunks, group, roof, pavement):
 
     def clear(x, y, radius):
         q = at(x, y)
-        return pavement.clear(q, radius) and not exitsigns._on_deck(q, chunks, radius)
+        if not (pavement.clear(q, radius) and drive.clear(q, radius) and barriers.clear(q, radius)):
+            return False
+        if exitsigns._on_deck(q, chunks, radius):
+            return False
+        rails = [_estimated_rail(band, y) for band in bands]
+        return all(r is None or abs(r - x) >= radius + .25 for r in rails)
 
     def z(x, y):
         return exitsigns._ground_z(frame, elev, at(x, y))
 
-    depth = float(np.clip(high[1] - low[1], 7., 24.))
+    radius = max(25., (high[0] - low[0]) / 2. + 15., max(abs(ln.x) + ln.width / 2. for ln in lanes) + 15.)
+    close = exitsigns._near_rows(pavements, mid, radius)
+    drive = signplacement.pavement([((sp.drive_width or w) / 2., _drive_line(line, sp))
+                                    for i in close for _, sp, line, w in [pavements[i]]])
     outer = min(lanes[0].x - lanes[0].width / 2., -5.), max(lanes[-1].x + lanes[-1].width / 2., 5.)
     roof_half = (high[0] - low[0]) / 2.
     edges = [min(outer[0] - 1., -roof_half + .5), max(outer[1] + 1., roof_half - .5)]
-    gaps = [(a.x + a.width / 2., b.x - b.width / 2.) for a, b in zip(lanes, lanes[1:])]
     pads = []
-    for a, b in gaps:
-        if b - a < 1.2:
-            continue
-        x = (a + b) / 2.
-        for w in (1.7, 1.3, .8):
-            length = min(depth * .78, 9.)
-            if b - a >= w + .25 and all(clear(x, d, w / 2. + .15) for d in (-length / 2., 0., length / 2.)):
-                pads.append(Pad(x, 0., z(x, 0.), length, w, w >= 1.3))
+    for band in bands:
+        # An attached median or verge can serve a lane; a freestanding booth on grass cannot.
+        for side in (-band.direction, band.direction):
+            pad = _booth_pad(band, side, depth, at, z, drive, barriers, chunks)
+            if pad is not None and all(abs(pad.x - other.x) > (pad.width + other.width) / 2. + .25 for other in pads):
+                pads.append(pad)
                 break
-    if not any(p.booth for p in pads):
-        # A compact plaza can have one continuous paved strip. Place a service island by an outside lane
-        # only if its entire length fits beside the rendered road.
-        length, w = min(depth * .70, 7.), 1.5
-        outer_pad = next((x for reach in (1.10, 1.8, 2.5, 3.2, 4.0, 4.8)
-                          for x in (outer[0] - reach, outer[1] + reach)
-                          if all(clear(x, y, w / 2. + .15) for y in (-length / 2., 0., length / 2.))), None)
-        if outer_pad is not None:
-            pads.append(Pad(outer_pad, 0., z(outer_pad, 0.), length, w))
     supports = []
     near_y = depth / 3.
     for edge, side in zip(edges, (-1., 1.)):
@@ -317,14 +501,18 @@ def _plan(frame, box, elev, chunks, group, roof, pavement):
                 break
     if len(supports) != 4:
         return None
+    outside = supports[0].x, supports[2].x
+    for x in _inner_supports(bands, (-near_y, near_y), outside, clear):
+        supports.extend(Foot(x, y, z(x, y)) for y in (-near_y, near_y))
     for pad in pads:
-        if pad.width >= 1.3:
-            for y in (-near_y, near_y):
-                if clear(pad.x, y, .52):
-                    supports.append(Foot(pad.x, y, z(pad.x, y)))
+        for y in (-near_y, near_y):
+            if (abs(y) - pad.length / 2. > .4 and clear(pad.x, y, .52)
+                    and all(abs(pad.x - other.x) >= .8 for other in supports if abs(y - other.y) < .72)):
+                supports.append(Foot(pad.x, y, z(pad.x, y)))
     extent = [abs(foot.x) + .5 for foot in supports] + [abs(pad.x) + pad.width / 2. + .4 for pad in pads]
     width = float(2. * max(extent))
     ground = [z(ln.x, 0.) for ln in lanes]
+    ground.extend(z(ln.front_x, -ln.direction * depth / 2.) for ln in lanes if ln.front_x is not None)
     heights = ground + [f.z for f in supports] + [p.z for p in pads]
     if width > 120. or not np.isfinite(heights).all() or max(heights) - min(heights) > 1.6:
         return None
@@ -339,13 +527,15 @@ def _plan(frame, box, elev, chunks, group, roof, pavement):
                 roof.id if roof is not None else None, roof.way if roof is not None else None, footprint)
 
 
-def plans(frame, box, elev, pavements, nodes, roofs=(), chunks=()):
+def plans(frame, box, elev, pavements, nodes, roofs=(), chunks=(), barriers=None):
     if not nodes or not pavements:
         return []
     crossings = _crossings(nodes, pavements)
     pavement = signplacement.Context(exitsigns._outlines(pavements))
+    if barriers is None:
+        barriers = signplacement.Context()
     return [site for group, roof in _groups(crossings, roofs)
-            if (site := _plan(frame, box, elev, chunks, group, roof, pavement)) is not None]
+            if (site := _plan(frame, box, elev, chunks, group, roof, pavement, pavements, barriers)) is not None]
 
 
 def tile_plans(md, frame, box, elev, context, chunks=(), left_hand=False):
@@ -358,11 +548,12 @@ def tile_plans(md, frame, box, elev, context, chunks=(), left_hand=False):
     x, y = np.array([v[:2] for v in nodes]).T
     lat, lon, _ = frame.enu_to_geodetic(x, y, 0.)
     roads = context.pavements(frame, np.column_stack((lon, lat)), left_hand)
-    return [s for s in plans(frame, box, elev, roads, nodes, roofs, chunks)
+    barriers = _mapped_barriers(md, frame, nodes)
+    return [s for s in plans(frame, box, elev, roads, nodes, roofs, chunks, barriers)
             if euguardrails.country_at(frame, s.centre) == 'FR']
 
 
-def _upstream(crossing, pavements):
+def _upstream(crossing, pavements, limit):
     """Walk the directed approach through its original ground roads, stopping at an ambiguous join."""
     import furniture
 
@@ -380,7 +571,7 @@ def _upstream(crossing, pavements):
             distance += arc[-1]
             head = line[-1] - line[-2]
             head /= max(dnp.norm(head), 1e-9)
-        if distance >= ADVANCE_MAX_M:
+        if distance >= limit:
             return
         end = line[-1]
         candidates = []
@@ -401,12 +592,38 @@ def _upstream(crossing, pavements):
         used.add(key)
 
 
-def _advance(frame, box, elev, site, crossing, side, pavements, pavement, chunks):
+def _guide_conflict(sign, gantries):
+    """Leave a clear stretch of approach between supports spanning the same pavement."""
+    travel = np.asarray(sign.travel)
+    right = np.array([travel[1], -travel[0]])
+    half_width = sign.width / 2.
+    for guide in gantries:
+        axis = np.asarray(guide['travel'])
+        across = np.array([axis[1], -axis[0]])
+        ends = np.asarray(guide['centre'][:2]) - sign.centre[:2] + np.asarray(guide['poles'])[:, None] * across
+        along, lateral = dnp.matmul(ends, travel), dnp.matmul(ends, right)
+        # Across a junction, check the physical crossing instead of spacing
+        # separate approaches as if they were one continuous carriageway.
+        gap = ADVANCE_GAP_M if abs(dnp.dot(travel, axis)) >= AXIS_DOT else 12.
+        if (along.min() < gap and along.max() > -gap and
+                lateral.min() < half_width + .65 and lateral.max() > -half_width - .65):
+            return True
+    return False
+
+
+def _advance(frame, box, elev, site, crossing, side, pavements, pavement, barriers, chunks, blocked):
     import furniture
     from frtolls import Foot, Lane
 
-    chain = list(_upstream(crossing, pavements))
-    for distance in ADVANCE_STATIONS:
+    distances = ADVANCE_STATIONS + ADVANCE_SPARE_STATIONS if blocked else ADVANCE_STATIONS
+    chain = list(_upstream(crossing, pavements, max(distances)))
+    crossing_count = str(crossing.tags.get('lanes', crossing.spec.lanes or 1))
+    blocked_at = None
+    for distance in distances:
+        if blocked_at is not None and distance <= blocked_at:
+            continue
+        if blocked_at is None and distance in ADVANCE_SPARE_STATIONS:
+            break
         part = next((item for item in chain if item[0] <= distance <= item[0] + item[1][-1]), None)
         if part is None:
             continue
@@ -417,39 +634,47 @@ def _advance(frame, box, elev, site, crossing, side, pavements, pavement, chunks
         right = np.array([travel[1], -travel[0]])
         if exitsigns._on_deck(q, chunks, spec.width / 2.):
             continue
-        n = min(12, spec.lanes or 1)
-        lane_width = min((spec.drive_width or spec.width) / n, LANE_MAX_M)
-        if lane_width < LANE_MIN_M:
+        n = spec.lanes or 1
+        lane_width = (spec.drive_width or spec.width) / n
+        if not 1 <= n <= 12 or lane_width < LANE_MIN_M:
             continue
         feet = []
         for lateral in (-1., 1.):
             for reach in (.85, 1.5, 2.5, 4.0):
                 x = lateral * (spec.width / 2. + reach)
                 p = q + x * right
-                if pavement.clear(p, .52) and not exitsigns._on_deck(p, chunks, .52):
+                if pavement.clear(p, .52) and barriers.clear(p, .52) and not exitsigns._on_deck(p, chunks, .52):
                     feet.append(Foot(x, 0., exitsigns._ground_z(frame, elev, p)))
                     break
         if len(feet) != 2:
             continue
-        options = _options(crossing.tags, spec.kmh)
-        lanes = tuple(Lane((j - (n - 1) / 2.) * lane_width, lane_width, 1, options) for j in range(n))
+        options = _lane_options(crossing.tags, spec.kmh, n) if crossing_count == str(n) else [('arrow',)] * n
+        driving_centre = -spec.dir * spec.drive_offset
+        lanes = tuple(Lane(driving_centre + (j - (n - 1) / 2.) * lane_width, lane_width, 1, payment)
+                      for j, payment in enumerate(options))
         ground = [exitsigns._ground_z(frame, elev, q + ln.x * right) for ln in lanes]
         heights = ground + [f.z for f in feet]
         if not np.isfinite(heights).all() or max(heights) - min(heights) > 1.6:
             continue
-        if not geotiles.box_owns(box, *q):
-            return None  # the first safe station is canonical even if the next tile owns it
         width = max(abs(f.x) + .5 for f in feet) * 2.
-        return Advance(f'{site.id}:{side}', (*map(float, q), float(max(ground))), tuple(map(float, travel)), lanes,
-                       tuple(feet), width, 'PÉAGE')
+        candidate = Advance(f'{site.id}:{side}', (*map(float, q), float(max(ground))), tuple(map(float, travel)),
+                            lanes, tuple(feet), width, 'PÉAGE')
+        if blocked and blocked(candidate):
+            blocked_at = distance
+            continue
+        # The first clear station is canonical even when the next tile owns it.
+        return candidate if geotiles.box_owns(box, *q) else None
     return None
 
 
-def tile_layout(md, frame, box, elev, context, chunks=(), left_hand=False):
-    """Owned mapped shelters and one independently cleared advance span per directed approach."""
+def tile_layout(md, frame, box, elev, context, chunks=(), left_hand=False, *, guide_gantries=None):
+    """Owned shelters and a safely spaced advance span on each directed approach."""
+    from dem import DemUnavailable
     import euguardrails
+    import revisit
 
-    nodes, roofs = _source(md, frame, box, context, margin=HALO_M + ADVANCE_MAX_M)
+    limit = ADVANCE_MAX_M if guide_gantries else max(ADVANCE_STATIONS)
+    nodes, roofs = _source(md, frame, box, context, margin=HALO_M + limit)
     if not nodes:
         return [], []
     x, y = np.array([v[:2] for v in nodes]).T
@@ -458,10 +683,23 @@ def tile_layout(md, frame, box, elev, context, chunks=(), left_hand=False):
     if not roads:
         return [], []
     pavement = signplacement.Context(exitsigns._outlines(roads))
-    halo = tuple(v + d * ADVANCE_MAX_M for v, d in zip(box, (-1., -1., 1., 1.)))
+    barriers = _mapped_barriers(md, frame, nodes)
+    halo = tuple(v + d * limit for v, d in zip(box, (-1., -1., 1., 1.)))
+    nearby = None
+
+    def blocked(sign):
+        nonlocal nearby
+        if nearby is None:
+            nearby = tuple(guide_gantries())
+        return _guide_conflict(sign, nearby)
+
     sites, advances = [], []
     for group, roof in _groups(_crossings(nodes, roads), roofs):
-        site = _plan(frame, halo, elev, chunks, group, roof, pavement)
+        try:
+            site = _plan(frame, halo, elev, chunks, group, roof, pavement, roads, barriers=barriers)
+        except DemUnavailable:
+            revisit.fault(here=True)
+            continue
         if site is None or euguardrails.country_at(frame, site.centre) != 'FR':
             continue
         if geotiles.box_owns(box, *site.centre[:2]):
@@ -471,7 +709,12 @@ def tile_layout(md, frame, box, elev, context, chunks=(), left_hand=False):
             if not own:
                 continue
             crossing = min(own, key=lambda c: (c.spec.link, -(c.spec.lanes or 1), c.id))
-            advance = _advance(frame, box, elev, site, crossing, side, roads, pavement, chunks)
+            try:
+                advance = _advance(frame, box, elev, site, crossing, side, roads, pavement, barriers, chunks,
+                                   blocked if guide_gantries else None)
+            except DemUnavailable:
+                revisit.fault(here=True)
+                continue
             if advance is not None and euguardrails.country_at(frame, advance.centre) == 'FR':
                 advances.append(advance)
     return sites, advances

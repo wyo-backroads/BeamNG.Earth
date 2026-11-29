@@ -54,7 +54,10 @@ destinations alongside the weekly sign feed. Roads indexed as `primary` or
 have a divided carriageway in the generated map.
 
 Toll scenery follows mapped toll lanes. The same canopy and booth modules fit
-ramp-scale toll stations and wider plazas. Payment icons are lane-specific when
+ramp-scale toll stations and wider plazas. Setques and Thérouanne use dedicated
+canopies with grounded supports on their mapped footprints. The booth planner
+checks for direct access from the paved lanes, and advance signs leave space
+from nearby direction gantries. Payment icons are lane-specific when
 the map identifies the payment method. Other lanes show directional arrows.
 The booths are scenery and vehicles can drive through the open lanes.
 
