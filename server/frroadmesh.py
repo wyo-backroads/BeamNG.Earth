@@ -218,12 +218,12 @@ def roundabout_layout(panels):
     return exits, min(3.65, max(2.78, 1.62 + longest * .16)), 1.92
 
 
-def roundabout(mesh, position, travel, layout):
+def roundabout(mesh, position, travel, layout, swiss=False):
     """A diagrammatic advance board, built with the same lettering and metal as local signs."""
     exits, w, h = layout
     bottom = 1.48
     mesh.transform(position, travel)
-    board(mesh, w, h, bottom + h / 2, sm.WHITE, r=.035)
+    board(mesh, w, h, bottom + h / 2, sm.BLUE if swiss else sm.WHITE, r=.035)
     cx = .31 if 'left' in exits and 'right' not in exits else -.31 if 'right' in exits and 'left' not in exits else 0.
     cz = bottom + .68
     ring = np.array([cx, cz])
@@ -233,7 +233,7 @@ def roundabout(mesh, position, travel, layout):
         area = np.sum(p[:, 0] * np.roll(p[:, 1], -1) - p[:, 1] * np.roll(p[:, 0], -1))
         if area < 0.:
             p = p[::-1]
-        mesh.face(sm.BLACK, [(x, -.035, z) for x, z in p])
+        mesh.face(sm.WHITE if swiss else sm.BLACK, [(x, -.035, z) for x, z in p])
 
     def stroke(a, b, half):
         n = b - a
@@ -271,7 +271,7 @@ def roundabout(mesh, position, travel, layout):
             if bg is not None:
                 mesh.face(bg, [(label_x-limit/2,-.033,zz-.088),(label_x+limit/2,-.033,zz-.088),
                                (label_x+limit/2,-.033,zz+.088),(label_x-limit/2,-.033,zz+.088)])
-            lettering(mesh, name, zz, .138, limit-.09, white=bg is not None,
+            lettering(mesh, name, zz, .138, limit-.09, white=swiss or bg is not None,
                       x=label_x, mixed=panel.get('local', False))
     for x in (-w*.29, w*.29):
         top = bottom + h - .09

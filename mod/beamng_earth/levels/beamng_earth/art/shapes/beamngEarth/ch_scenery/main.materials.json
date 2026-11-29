@@ -1,0 +1,751 @@
+{
+  "bne_swiss_chalet_collision": {
+    "name": "bne_swiss_chalet_collision",
+    "mapTo": "bne_swiss_chalet_collision",
+    "class": "Material",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.4,
+          0.4,
+          0.4,
+          1
+        ],
+        "roughnessFactor": 1,
+        "metallicFactor": 0
+      },
+      {},
+      {},
+      {}
+    ],
+    "activeLayers": 1,
+    "version": 1.5
+  },
+  "bne_swiss_chalet_flashing": {
+    "name": "bne_swiss_chalet_flashing",
+    "mapTo": "bne_swiss_chalet_flashing",
+    "class": "Material",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.09305896610021591,
+          0.10224173218011856,
+          0.09084171056747437,
+          1
+        ],
+        "roughnessFactor": 0.6399999856948853,
+        "metallicFactor": 0.36000001430511475
+      },
+      {},
+      {},
+      {}
+    ],
+    "activeLayers": 1,
+    "version": 1.5
+  },
+  "bne_swiss_chalet_foliage": {
+    "name": "bne_swiss_chalet_foliage",
+    "mapTo": "bne_swiss_chalet_foliage",
+    "class": "Material",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.0666259378194809,
+          0.12477181851863861,
+          0.045186202973127365,
+          1
+        ],
+        "roughnessFactor": 0.8399999737739563,
+        "metallicFactor": 0
+      },
+      {},
+      {},
+      {}
+    ],
+    "activeLayers": 1,
+    "version": 1.5
+  },
+  "bne_swiss_chalet_foliage_light": {
+    "name": "bne_swiss_chalet_foliage_light",
+    "mapTo": "bne_swiss_chalet_foliage_light",
+    "class": "Material",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.12477181851863861,
+          0.18116424977779388,
+          0.06847816705703735,
+          1
+        ],
+        "roughnessFactor": 0.8500000238418579,
+        "metallicFactor": 0
+      },
+      {},
+      {},
+      {}
+    ],
+    "activeLayers": 1,
+    "version": 1.5
+  },
+  "bne_swiss_chalet_geranium_pink": {
+    "name": "bne_swiss_chalet_geranium_pink",
+    "mapTo": "bne_swiss_chalet_geranium_pink",
+    "class": "Material",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.7083757519721985,
+          0.1946178376674652,
+          0.19806931912899017,
+          1
+        ],
+        "roughnessFactor": 0.6200000047683716,
+        "metallicFactor": 0
+      },
+      {},
+      {},
+      {}
+    ],
+    "activeLayers": 1,
+    "version": 1.5
+  },
+  "bne_swiss_chalet_geranium_red": {
+    "name": "bne_swiss_chalet_geranium_red",
+    "mapTo": "bne_swiss_chalet_geranium_red",
+    "class": "Material",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.42869049310684204,
+          0.05126945674419403,
+          0.04970656707882881,
+          1
+        ],
+        "roughnessFactor": 0.6700000166893005,
+        "metallicFactor": 0
+      },
+      {},
+      {},
+      {}
+    ],
+    "activeLayers": 1,
+    "version": 1.5
+  },
+  "bne_swiss_chalet_geranium_white": {
+    "name": "bne_swiss_chalet_geranium_white",
+    "mapTo": "bne_swiss_chalet_geranium_white",
+    "class": "Material",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.8148465752601624,
+          0.672443151473999,
+          0.5457244515419006,
+          1
+        ],
+        "roughnessFactor": 0.6899999976158142,
+        "metallicFactor": 0
+      },
+      {},
+      {},
+      {}
+    ],
+    "activeLayers": 1,
+    "version": 1.5
+  },
+  "bne_swiss_chalet_glass_blue": {
+    "name": "bne_swiss_chalet_glass_blue",
+    "mapTo": "bne_swiss_chalet_glass_blue",
+    "class": "Material",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.0802198201417923,
+          0.13563333451747894,
+          0.15292614698410034,
+          1
+        ],
+        "roughnessFactor": 0.23999999463558197,
+        "metallicFactor": 0.1899999976158142
+      },
+      {},
+      {},
+      {}
+    ],
+    "activeLayers": 1,
+    "version": 1.5
+  },
+  "bne_swiss_chalet_glass_deep": {
+    "name": "bne_swiss_chalet_glass_deep",
+    "mapTo": "bne_swiss_chalet_glass_deep",
+    "class": "Material",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.040915198624134064,
+          0.0666259378194809,
+          0.06480326503515244,
+          1
+        ],
+        "roughnessFactor": 0.2800000011920929,
+        "metallicFactor": 0.1899999976158142
+      },
+      {},
+      {},
+      {}
+    ],
+    "activeLayers": 1,
+    "version": 1.5
+  },
+  "bne_swiss_chalet_iron": {
+    "name": "bne_swiss_chalet_iron",
+    "mapTo": "bne_swiss_chalet_iron",
+    "class": "Material",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.03433980792760849,
+          0.03560131415724754,
+          0.028426039963960648,
+          1
+        ],
+        "roughnessFactor": 0.6299999952316284,
+        "metallicFactor": 0.36000001430511475
+      },
+      {},
+      {},
+      {}
+    ],
+    "activeLayers": 1,
+    "version": 1.5
+  },
+  "bne_swiss_chalet_larch_honey": {
+    "name": "bne_swiss_chalet_larch_honey",
+    "mapTo": "bne_swiss_chalet_larch_honey",
+    "class": "Material",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "roughnessFactor": 1,
+        "metallicFactor": 0,
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/ch_scenery/chalets/textures/larch_honey.color.png",
+        "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/ch_scenery/chalets/textures/larch_honey.normal.png",
+        "roughnessMap": "/levels/beamng_earth/art/shapes/beamngEarth/ch_scenery/chalets/textures/larch_honey.data.png"
+      },
+      {},
+      {},
+      {}
+    ],
+    "activeLayers": 1,
+    "version": 1.5
+  },
+  "bne_swiss_chalet_larch_smoked": {
+    "name": "bne_swiss_chalet_larch_smoked",
+    "mapTo": "bne_swiss_chalet_larch_smoked",
+    "class": "Material",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "roughnessFactor": 1,
+        "metallicFactor": 0,
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/ch_scenery/chalets/textures/larch_smoked.color.png",
+        "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/ch_scenery/chalets/textures/larch_smoked.normal.png",
+        "roughnessMap": "/levels/beamng_earth/art/shapes/beamngEarth/ch_scenery/chalets/textures/larch_smoked.data.png"
+      },
+      {},
+      {},
+      {}
+    ],
+    "activeLayers": 1,
+    "version": 1.5
+  },
+  "bne_swiss_chalet_larch_weathered": {
+    "name": "bne_swiss_chalet_larch_weathered",
+    "mapTo": "bne_swiss_chalet_larch_weathered",
+    "class": "Material",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "roughnessFactor": 1,
+        "metallicFactor": 0,
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/ch_scenery/chalets/textures/larch_weathered.color.png",
+        "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/ch_scenery/chalets/textures/larch_weathered.normal.png",
+        "roughnessMap": "/levels/beamng_earth/art/shapes/beamngEarth/ch_scenery/chalets/textures/larch_weathered.data.png"
+      },
+      {},
+      {},
+      {}
+    ],
+    "activeLayers": 1,
+    "version": 1.5
+  },
+  "bne_swiss_chalet_limewash_cream": {
+    "name": "bne_swiss_chalet_limewash_cream",
+    "mapTo": "bne_swiss_chalet_limewash_cream",
+    "class": "Material",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "roughnessFactor": 1,
+        "metallicFactor": 0,
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/ch_scenery/chalets/textures/limewash_cream.color.png",
+        "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/ch_scenery/chalets/textures/limewash_cream.normal.png",
+        "roughnessMap": "/levels/beamng_earth/art/shapes/beamngEarth/ch_scenery/chalets/textures/limewash_cream.data.png"
+      },
+      {},
+      {},
+      {}
+    ],
+    "activeLayers": 1,
+    "version": 1.5
+  },
+  "bne_swiss_chalet_limewash_white": {
+    "name": "bne_swiss_chalet_limewash_white",
+    "mapTo": "bne_swiss_chalet_limewash_white",
+    "class": "Material",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "roughnessFactor": 1,
+        "metallicFactor": 0,
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/ch_scenery/chalets/textures/limewash_white.color.png",
+        "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/ch_scenery/chalets/textures/limewash_white.normal.png",
+        "roughnessMap": "/levels/beamng_earth/art/shapes/beamngEarth/ch_scenery/chalets/textures/limewash_white.data.png"
+      },
+      {},
+      {},
+      {}
+    ],
+    "activeLayers": 1,
+    "version": 1.5
+  },
+  "bne_swiss_chalet_plaster_trim": {
+    "name": "bne_swiss_chalet_plaster_trim",
+    "mapTo": "bne_swiss_chalet_plaster_trim",
+    "class": "Material",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.7835378050804138,
+          0.6653872728347778,
+          0.48514994978904724,
+          1
+        ],
+        "roughnessFactor": 0.8799999952316284,
+        "metallicFactor": 0
+      },
+      {},
+      {},
+      {}
+    ],
+    "activeLayers": 1,
+    "version": 1.5
+  },
+  "bne_swiss_chalet_roof_clay": {
+    "name": "bne_swiss_chalet_roof_clay",
+    "mapTo": "bne_swiss_chalet_roof_clay",
+    "class": "Material",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "roughnessFactor": 1,
+        "metallicFactor": 0,
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/ch_scenery/chalets/textures/roof_clay.color.png",
+        "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/ch_scenery/chalets/textures/roof_clay.normal.png",
+        "roughnessMap": "/levels/beamng_earth/art/shapes/beamngEarth/ch_scenery/chalets/textures/roof_clay.data.png"
+      },
+      {},
+      {},
+      {}
+    ],
+    "activeLayers": 1,
+    "version": 1.5
+  },
+  "bne_swiss_chalet_roof_slate": {
+    "name": "bne_swiss_chalet_roof_slate",
+    "mapTo": "bne_swiss_chalet_roof_slate",
+    "class": "Material",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "roughnessFactor": 1,
+        "metallicFactor": 0,
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/ch_scenery/chalets/textures/roof_slate.color.png",
+        "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/ch_scenery/chalets/textures/roof_slate.normal.png",
+        "roughnessMap": "/levels/beamng_earth/art/shapes/beamngEarth/ch_scenery/chalets/textures/roof_slate.data.png"
+      },
+      {},
+      {},
+      {}
+    ],
+    "activeLayers": 1,
+    "version": 1.5
+  },
+  "bne_swiss_chalet_shutter_blue": {
+    "name": "bne_swiss_chalet_shutter_blue",
+    "mapTo": "bne_swiss_chalet_shutter_blue",
+    "class": "Material",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "roughnessFactor": 1,
+        "metallicFactor": 0,
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/ch_scenery/chalets/textures/shutter_blue.color.png",
+        "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/ch_scenery/chalets/textures/shutter_blue.normal.png",
+        "roughnessMap": "/levels/beamng_earth/art/shapes/beamngEarth/ch_scenery/chalets/textures/shutter_blue.data.png"
+      },
+      {},
+      {},
+      {}
+    ],
+    "activeLayers": 1,
+    "version": 1.5
+  },
+  "bne_swiss_chalet_shutter_forest": {
+    "name": "bne_swiss_chalet_shutter_forest",
+    "mapTo": "bne_swiss_chalet_shutter_forest",
+    "class": "Material",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "roughnessFactor": 1,
+        "metallicFactor": 0,
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/ch_scenery/chalets/textures/shutter_forest.color.png",
+        "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/ch_scenery/chalets/textures/shutter_forest.normal.png",
+        "roughnessMap": "/levels/beamng_earth/art/shapes/beamngEarth/ch_scenery/chalets/textures/shutter_forest.data.png"
+      },
+      {},
+      {},
+      {}
+    ],
+    "activeLayers": 1,
+    "version": 1.5
+  },
+  "bne_swiss_chalet_shutter_oxblood": {
+    "name": "bne_swiss_chalet_shutter_oxblood",
+    "mapTo": "bne_swiss_chalet_shutter_oxblood",
+    "class": "Material",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "roughnessFactor": 1,
+        "metallicFactor": 0,
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/ch_scenery/chalets/textures/shutter_oxblood.color.png",
+        "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/ch_scenery/chalets/textures/shutter_oxblood.normal.png",
+        "roughnessMap": "/levels/beamng_earth/art/shapes/beamngEarth/ch_scenery/chalets/textures/shutter_oxblood.data.png"
+      },
+      {},
+      {},
+      {}
+    ],
+    "activeLayers": 1,
+    "version": 1.5
+  },
+  "bne_swiss_chalet_soil": {
+    "name": "bne_swiss_chalet_soil",
+    "mapTo": "bne_swiss_chalet_soil",
+    "class": "Material",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.04373503103852272,
+          0.02955683507025242,
+          0.01599629409611225,
+          1
+        ],
+        "roughnessFactor": 0.9300000071525574,
+        "metallicFactor": 0
+      },
+      {},
+      {},
+      {}
+    ],
+    "activeLayers": 1,
+    "version": 1.5
+  },
+  "bne_swiss_chalet_stained_trim": {
+    "name": "bne_swiss_chalet_stained_trim",
+    "mapTo": "bne_swiss_chalet_stained_trim",
+    "class": "Material",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.09084171056747437,
+          0.03433980792760849,
+          0.01850022003054619,
+          1
+        ],
+        "roughnessFactor": 0.7599999904632568,
+        "metallicFactor": 0
+      },
+      {},
+      {},
+      {}
+    ],
+    "activeLayers": 1,
+    "version": 1.5
+  },
+  "bne_swiss_chalet_stone_rubble": {
+    "name": "bne_swiss_chalet_stone_rubble",
+    "mapTo": "bne_swiss_chalet_stone_rubble",
+    "class": "Material",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "roughnessFactor": 1,
+        "metallicFactor": 0,
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/ch_scenery/chalets/textures/stone_rubble.color.png",
+        "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/ch_scenery/chalets/textures/stone_rubble.normal.png",
+        "roughnessMap": "/levels/beamng_earth/art/shapes/beamngEarth/ch_scenery/chalets/textures/stone_rubble.data.png"
+      },
+      {},
+      {},
+      {}
+    ],
+    "activeLayers": 1,
+    "version": 1.5
+  },
+  "bne_swiss_chalet_stone_sill": {
+    "name": "bne_swiss_chalet_stone_sill",
+    "mapTo": "bne_swiss_chalet_stone_sill",
+    "class": "Material",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.38132601976394653,
+          0.35153260827064514,
+          0.27049779891967773,
+          1
+        ],
+        "roughnessFactor": 0.9100000262260437,
+        "metallicFactor": 0
+      },
+      {},
+      {},
+      {}
+    ],
+    "activeLayers": 1,
+    "version": 1.5
+  },
+  "bne_swiss_chalet_terracotta": {
+    "name": "bne_swiss_chalet_terracotta",
+    "mapTo": "bne_swiss_chalet_terracotta",
+    "class": "Material",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.24228112399578094,
+          0.08650045841932297,
+          0.05612849071621895,
+          1
+        ],
+        "roughnessFactor": 0.8799999952316284,
+        "metallicFactor": 0
+      },
+      {},
+      {},
+      {}
+    ],
+    "activeLayers": 1,
+    "version": 1.5
+  },
+  "bne_swiss_valais_noise_wall_steel": {
+    "name": "bne_swiss_valais_noise_wall_steel",
+    "mapTo": "bne_swiss_valais_noise_wall_steel",
+    "class": "Material",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.56,
+          0.59,
+          0.61,
+          1.0
+        ],
+        "metallicFactor": 0.55,
+        "roughnessFactor": 0.45
+      },
+      {},
+      {},
+      {}
+    ],
+    "activeLayers": 1,
+    "version": 1.5
+  },
+  "bne_swiss_valais_noise_wall_sill": {
+    "name": "bne_swiss_valais_noise_wall_sill",
+    "mapTo": "bne_swiss_valais_noise_wall_sill",
+    "class": "Material",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.55,
+          0.55,
+          0.51,
+          1.0
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.83
+      },
+      {},
+      {},
+      {}
+    ],
+    "activeLayers": 1,
+    "version": 1.5
+  },
+  "bne_swiss_valais_noise_wall_gasket": {
+    "name": "bne_swiss_valais_noise_wall_gasket",
+    "mapTo": "bne_swiss_valais_noise_wall_gasket",
+    "class": "Material",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.13,
+          0.17,
+          0.17,
+          1.0
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.62
+      },
+      {},
+      {},
+      {}
+    ],
+    "activeLayers": 1,
+    "version": 1.5
+  },
+  "bne_swiss_valais_noise_wall_acrylic": {
+    "name": "bne_swiss_valais_noise_wall_acrylic",
+    "mapTo": "bne_swiss_valais_noise_wall_acrylic",
+    "class": "Material",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "metallicFactor": 0.15,
+        "roughnessFactor": 0.19,
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/ch_scenery/valais_walls/acrylic.color.png",
+        "opacityMap": "/levels/beamng_earth/art/shapes/beamngEarth/ch_scenery/valais_walls/acrylic_opacity.data.png"
+      },
+      {},
+      {},
+      {}
+    ],
+    "activeLayers": 1,
+    "version": 1.5,
+    "castShadows": false,
+    "doubleSided": true,
+    "dynamicCubemap": true,
+    "translucent": true,
+    "translucentBlendOp": "PreMulAlpha",
+    "translucentRecvShadows": true,
+    "translucentZWrite": false
+  },
+  "bne_swiss_crans_logistics_light_panel": {
+    "name": "bne_swiss_crans_logistics_light_panel",
+    "mapTo": "bne_swiss_crans_logistics_light_panel",
+    "class": "Material",
+    "version": 1.5,
+    "activeLayers": 1,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.82,
+          0.85,
+          0.86,
+          1
+        ],
+        "metallicFactor": 0.28,
+        "roughnessFactor": 0.53,
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/ch_scenery/crans_civil/crans_ribbed.color.png",
+        "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/ch_scenery/crans_civil/crans_ribbed.normal.png"
+      },
+      {},
+      {},
+      {}
+    ]
+  },
+  "bne_swiss_crans_logistics_dock_shutter": {
+    "name": "bne_swiss_crans_logistics_dock_shutter",
+    "mapTo": "bne_swiss_crans_logistics_dock_shutter",
+    "class": "Material",
+    "version": 1.5,
+    "activeLayers": 1,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.59,
+          0.62,
+          0.65,
+          1
+        ],
+        "metallicFactor": 0.31,
+        "roughnessFactor": 0.63,
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/ch_scenery/crans_civil/crans_shutter.color.png"
+      },
+      {},
+      {},
+      {}
+    ]
+  }
+}

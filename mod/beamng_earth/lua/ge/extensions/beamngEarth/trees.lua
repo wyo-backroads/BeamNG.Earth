@@ -526,6 +526,9 @@ M.CATALOG.chainlink = { { '/art/shapes/objects/s_chainlink_old', 1.76 } }
 M.CATALOG.noisewall = { { WCA .. 'objects/s_concrete_noiseblocker', 2.4 } }
 M.GROUP_MAX_M.chainlink = 800
 M.GROUP_MAX_M.noisewall = 2000
+M.CATALOG.ch_noisewall = { { "/levels/beamng_earth/art/shapes/beamngEarth/ch_scenery/ch_noisewall", 2.4 } }
+M.GROUP_MAX_M.ch_noisewall = 2000
+M.ONE_SPELLING.ch_noisewall = true
 for group, asset in pairs(require('beamngEarth/frFenceAssets')) do
   M.CATALOG[group] = { asset }
   M.GROUP_MAX_M[group] = 320
@@ -680,7 +683,7 @@ for group, a in pairs(require('beamngEarth/europeStopAssets')) do
   M.GROUP_MAX_M[group] = a[3]
   M.ONE_SPELLING[group] = true
 end
-local MATERIALS = {
+local MATERIALS = { "/levels/beamng_earth/art/shapes/beamngEarth/ch_scenery",
   '/levels/beamng_earth/art/shapes/beamngEarth/fr_radars',
   '/levels/beamng_earth/art/shapes/beamngEarth/fr_fences',
   '/levels/beamng_earth/art/shapes/beamngEarth/europe_stops',

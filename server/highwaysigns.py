@@ -114,7 +114,7 @@ def tile_objects(source, frame, tx, ty):
                           board_box=(x0-b,y0-b,x1+b,y1+b))
 
 
-def guide_layout(frame, objects, context, box, elev, chunks=(), left_hand=False, mph=True):
+def guide_layout(frame, objects, context, box, elev, chunks=(), left_hand=False, mph=True, swiss=False):
     """Plan neighbouring panels together, then give each final assembly one owner."""
     pad = signlayout.MARGIN
     area = (box[0]-pad, box[1]-pad, box[2]+pad, box[3]+pad)
@@ -130,8 +130,12 @@ def guide_layout(frame, objects, context, box, elev, chunks=(), left_hand=False,
             roadside.extend(placed)
             distance = '1/2 MILE' if mph else '500 m'
             replaces = any(s['kind'] == 'advance' and s['distance'] == distance for s in placed)
-            paired.extend(throughsigns.place(frame, [obj], pavements, area, elev, chunks, mph,
-                                             allow_outside=replaces))
+            assemblies = throughsigns.place(frame, [obj], pavements, area, elev, chunks, mph, allow_outside=replaces)
+            if swiss and not assemblies:
+                import swisssigns
+                gantry = swisssigns.gantry(frame, obj, placed, pavements, area, elev, chunks)
+                if gantry is not None: assemblies.append(gantry)
+            paired.extend(assemblies)
         replaced = set()
         stations = sorted({(s['kind'], s['distance']) for s in roadside if s['kind'] != 'ramp' and s['style'] == 'exit'})
         for kind, distance in stations:
@@ -158,7 +162,7 @@ def guide_layout(frame, objects, context, box, elev, chunks=(), left_hand=False,
 
 
 def build_tile(md, frame, tx, ty, elev, chunks=(), left_hand=False, mph=True, urban=None, widths=None, french=False,
-               out_dir=None, vfs_dir=None, faces=None):
+               out_dir=None, vfs_dir=None, faces=None, swiss=False):
     """Return (exit mesh, mile-marker mesh); optional scenery cannot stop road generation."""
     source = getattr(md, 'highway_signs', None)
     if source is None:
@@ -166,11 +170,24 @@ def build_tile(md, frame, tx, ty, elev, chunks=(), left_hand=False, mph=True, ur
     try:
         box = roads.tile_bbox(tx, ty)
         objects = tile_objects(source, frame, tx, ty)
+        if swiss:
+            import swisssigns
+            x0,y0,x1,y1 = box
+            objects = swisssigns.exit_records(frame, (x0-2000,y0-2000,x1+2000,y1+2000), objects)
         objects = list({obj['id']: obj for obj in objects}.values())
         if not objects:
             return None, None
         context = source.context(urban, widths)
-        exits, overheads = guide_layout(frame, objects, context, box, elev, chunks, left_hand, mph)
+        exits, overheads = guide_layout(frame, objects, context, box, elev, chunks, left_hand, False if swiss else mph, swiss=swiss)
+        if swiss:
+            import swissnational
+            exits = [o for o in exits if swissnational.contains(frame, *o["centre"][:2])]
+            overheads = [o for o in overheads if swissnational.contains(frame, *o["centre"][:2])]
+            fallback_id = swisssigns.corridors()["exit"]["id"]
+            for o in exits:
+                if o["id"] == fallback_id:
+                    o["language"] = "fr"
+            return swisssigns.highways(exits, overheads, (box[0], box[1], 0.)), None
         miles = []
         for obj in milemarkers.unique_objects(objects):
             pavements = milemarkers.source_pavements(frame, obj, context, left_hand)

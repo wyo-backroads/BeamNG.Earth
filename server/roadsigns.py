@@ -58,6 +58,10 @@ def tables():
 
 def system(country):
     """The country's sign system (sign_systems.json), or None: no road signs there yet."""
+    if (country or "").upper() == "CH":
+        import swissnational
+        if not swissnational.ON:
+            return None
     if (country or "").upper() == "NL" and not NL_ON:
         return None
     return tables()[1]["countries"].get((country or "").upper())
@@ -426,13 +430,18 @@ def table(signs, z_ground, z_road, sys_row):
 
 def build_tile(md, frame, tx, ty, elev, context, decks=(), left_hand=False, mph=True, country=None):
     """The mesh (signstream.write_tile's) of road tile (tx, ty)'s road signs, or None (none)."""
+    import swissnational
+    box = roads.tile_bbox(tx, ty)
+    x0, y0, x1, y1 = box
+    if swissnational.contains(frame, (x0 + x1) / 2, (y0 + y1) / 2):
+        country = "CH"
     sys_row = system(country)
     if sys_row is None:
         return None
-    box = roads.tile_bbox(tx, ty)
     signs = place(md, frame, box, context, left_hand, mph, sys_row)
     signs = supported(signs, sys_row)
-    keep = [k for k in range(len(signs)) if not exitsigns._on_deck(signs[k, :2], decks, 1.5)]
+    keep = [k for k in range(len(signs)) if (country != "CH" or swissnational.contains(frame, *signs[k, :2]))
+            and not exitsigns._on_deck(signs[k, :2], decks, 1.5)]
     if not keep:
         return None
     signs = signs[keep]

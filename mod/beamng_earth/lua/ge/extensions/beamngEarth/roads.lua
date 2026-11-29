@@ -48,7 +48,7 @@ local function withCliffs(list)
 end
 
 
-M.MATERIAL_FILES = { '/levels/west_coast_usa/art/road/main.materials.json',
+M.MATERIAL_FILES = { "/levels/beamng_earth/art/shapes/beamngEarth/ch_scenery/main.materials.json", '/levels/west_coast_usa/art/road/main.materials.json',
   '/levels/beamng_earth/art/shapes/beamngEarth/fr_traffic/main.materials.json',
   '/levels/beamng_earth/art/shapes/beamngEarth/de_autobahn/de_autobahn.materials.json',   -- the German Autobahn signs (deautobahn)
   '/levels/east_coast_usa/art/road/main.materials.json',         -- ECA_road_edge_dirt (the asphalt's edge, roads.EDGE_DECAL)

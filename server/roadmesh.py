@@ -3113,7 +3113,7 @@ def _retaining_walls(walls, origin, P, T, UV, M, nv):
             continue
         s = np.concatenate(([0.0], np.cumsum(dnp.hypot(*np.diff(b, axis=0).T))))
         thick = np.asarray(w.get("thick", np.full(k, WALL_THICK_M)), np.float64)    # (roads.retaining_walls)
-        face_m, face_uv = (0, CONCRETE_UV_M) if w.get("concrete") else (2, STONE_UV_M)  # (a major road's: concrete)
+        face_m, face_uv = (0, CONCRETE_UV_M) if w.get("concrete") else (8 if w.get("swiss_stone") else 2, STONE_UV_M)  # (a major road's: concrete)
         back = b - tw * thick[:, None]
         # (its top behind the coping up to the ground at its back edge: roads.retaining_walls' back_top)
         btop = np.maximum(np.asarray(w.get("back_top", top), np.float64), top)
@@ -3356,7 +3356,7 @@ def tunnel(chunks, origin, walls=()):
                 nv = _arch_cap(P, T, UV, M, nv, mid, u, z, at, k, float(np.max(o[:, 0])), float(o[:, 1].max()), th, origin,
                                LOW_CAP_M if cap_m is None else min(LOW_CAP_M, float(cap_m)), 2 if stone else 0)
     allm = [TUNNEL_SIDE, TUNNEL_LIGHT, TUNNEL_STONE, TUNNEL_STONE_IN, TUNNEL_SOIL, TUNNEL_INNER, WALL_SCREE,
-            PORTAL_COLLAR]
+            PORTAL_COLLAR, "bne_swiss_chalet_stone_rubble"]
     Tall = np.concatenate(T)
     Mall = np.concatenate([np.full(len(t), m, np.int64) for t, m in zip(T, M)]) if M else np.zeros(len(Tall), np.int64)
     used = sorted(set(int(v) for v in np.unique(Mall)) | {0, 1})     # (concrete and lamps first, as before)

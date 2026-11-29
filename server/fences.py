@@ -985,6 +985,10 @@ def rows(frame, infra_fn, box, elev, decks=(), roads=(), french=False, carriagew
         group, px, py, yaw = p[0], p[1], p[2], p[3]
         lift = CHAIN_LIFT if group == G_CHAIN else 0.0
         height = CHAIN_H if group == G_CHAIN else WALL_H
+        if group == G_WALL:
+            import swissnational
+            if swissnational.contains(frame, p[4], p[5]):
+                group = "ch_noisewall"
         out.append([group, round(px, 2), round(py, 2), round(float(zz) + lift, 2), round(yaw, 1) % 360.0,
                     1.0, height, 0.0])
     return out
@@ -1009,12 +1013,13 @@ STONE_STEP_M = 1.0
 STONE_ROAD_GAP_M = 0.6
 
 
-def stone_height(feats, i):
+def stone_height(feats, i, swiss=False):
     """The height (m) of mapped stone wall i, or None when it is not one (STONE_TYPES / STONE_MATERIALS)."""
     classes = feats.attrs.get("class")
     cls = str(classes[i]).strip().lower() if classes is not None else ""
     tags = _tags(feats, i)
-    if tags.get("barrier", cls) != "wall" and cls != "wall":
+    kinds = {"wall", "retaining_wall"} if swiss else {"wall"}
+    if tags.get("barrier", cls) not in kinds and cls not in kinds:
         return None
     wall = tags.get("wall", "")
     if not (wall in STONE_TYPES or (not wall and tags.get("material", "") in STONE_MATERIALS)):
@@ -1092,7 +1097,8 @@ def stone_walls(frame, infra_fn, box, elev, roads=()):
             b = boxes[i]
             if b[2] < x0 - BBOX_PAD_M or b[0] > x1 + BBOX_PAD_M or b[3] < y0 - BBOX_PAD_M or b[1] > y1 + BBOX_PAD_M:
                 continue
-            h = stone_height(feats, i)
+            import swissnational
+            h = stone_height(feats, i, swiss=swissnational.contains(frame, (b[0] + b[2]) / 2, (b[1] + b[3]) / 2))
             if h is None:
                 continue
             seen.add(fid)

@@ -31,6 +31,8 @@ import osmyears
 import ships
 import staging
 import francehouses
+import swissstyles
+import sys
 
 FLOOR_M = 3.0               # m per storey (residential)
 GROUND_FLOOR_SHOP_M = 4.2   # m, a shop's ground floor
@@ -144,6 +146,7 @@ MATERIALS = (FACADE, SHOP, OFFICE, ROOF_FLAT, ROOF_SLATE, ROOF_SHINGLE, SIDING, 
              LANDMARK_FLOODLIT, LANDMARK_DIAL) + francehouses.MATERIALS + (GLASSHOUSE, ROOF_TILES, LOBBY, ROOF_SLATE_ROUND,
                                                                   ROOF_SLATE_DARK, ROOF_WOOD, STONE_RUBBLE, CINDER,
                                                                   SKY_WALL_DAY)
+MATERIALS += swissstyles.MATERIALS
 LOOKS = {
     "bne_bridge_steel": (METALWALL, (0.50, 0.52, 0.54)),
     "bne_marble": (MARBLE, (1.0, 1.0, 1.0)),
@@ -849,7 +852,7 @@ def oriented_box(p):
 class Spec:
     """What is built for one footprint (decided by plan())."""
     __slots__ = ("ring", "floors", "floor_h", "height", "roof", "roof_mat", "facade", "band", "shop", "plain", "min_h", "wall", "door", "windows", "front", "steeple", "stoop",
-                 "sign", "porch", "cls", "seed", "deck", "pitch", "portal", "gring", "ship", "fr_house", "across", "hi",
+                 "sign", "porch", "cls", "seed", "deck", "pitch", "portal", "gring", "ship", "fr_house", "swiss_style", "across", "hi",
                  "roof_h", "hf", "holes", "skel", "skel_cap", "tank", "street", "slope_dir", "ml", "pp")
 
     def __init__(self, **kw):
@@ -1608,7 +1611,8 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
                 skel_cap=skel_cap, slope_dir=_slope_dir(roof, attrs.get("roof_direction")))
     if skel:
         spec.pitch = skel_pitch
-    return francehouses.adapt(spec, attrs, lat, lon)
+    spec = francehouses.adapt(spec, attrs, lat, lon)
+    return swissstyles.adapt(sys.modules[__name__], spec, attrs, neighbours) if swissstyles.ON else spec
 
 
 _BLDMESH_V = 519             # earthfast's bldmesh (BldMesh and the bld_* pieces: the full Rust port's r2a19)
@@ -2197,7 +2201,8 @@ def _roof_kit_kind(spec):
 
 
 def _clutter(m, spec, ring, z_eave, mat_idx):
-    if spec.roof != "flat" or spec.plain or spec.cls in CHURCH_CLASSES or len(ring) < 3 \
+    storage = spec.swiss_style and spec.swiss_style[0] == "warehouse"
+    if spec.roof != "flat" or (spec.plain and not storage) or spec.cls in CHURCH_CLASSES or len(ring) < 3 \
             or spec.cls in ("mast", "tank", "greenhouse"):
         return
     import fast
@@ -3060,6 +3065,9 @@ def build(specs_and_ground, lite=False):
         if mh > 0.5:                                  # a part standing on another / over a street: its underside
             _bld.bld_lid(m, np.asarray(ring, np.float64), float(z0), None, True, mat_idx[spec.facade])
         _roof(m, spec, ring, z_eave, mat_idx, lite)
+        if spec.swiss_style:
+            swissstyles.details(sys.modules[__name__], m, spec, ring,
+                                base_z(spec, gmin, gmax) + mh, z_eave, mat_idx, lite)
         if spec.roof == "flat" and not spec.plain and spec.floors <= 6 and not lite:
             _cornice(m, spec, ring, z_eave, mat_idx)
         if not lite and not spec.holes:               # (roof clutter scattered over a yard would float)
@@ -5522,6 +5530,9 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
                                                      abs(_area2(ring)) / 2, at.get("bag_id")))
         if mh > 0.5 and at.get("height") is not None and np.isfinite(at["height"]) and look is None:
             at = dict(at, height=max(2.5, float(at["height"]) - mh))     # a building's own height range
+        if swissstyles.ON and swissstyles.in_box(clat, clon) and ok[i0:i1].all():
+            at = dict(at, _ch_site=(float(la_all[i0:i1].mean()), float(lo_all[i0:i1].mean()),
+                                   float(g_all[i0:i1].mean())))
         if francehouses.ON:
             if not ok[i0:i1].all():
                 continue
@@ -5871,7 +5882,7 @@ def doors(items, lines, x0, y0, drives=None, infer_fences=True):
                 no_door = True
         # shops and big boxes: their sign faces the street, not the alley or the parking aisle behind
         storefront = (spec.shop or spec.windows is False) and not spec.plain and spec.roof == "flat"
-        if no_door and not storefront:
+        if no_door and not storefront and not spec.swiss_style:
             continue
         ring = drawn_ring(spec) + np.array([x0, y0])
         best = None
@@ -5915,6 +5926,9 @@ def doors(items, lines, x0, y0, drives=None, infer_fences=True):
         if best is None:
             continue
         _, a, d, Le, out, edge, on_main, kseg = best
+        if spec.swiss_style:
+            spec.front = edge
+            continue
         if spec.windows is False:
             spec.front = edge                   # a big box: its storefront faces the road
             if storefront:
@@ -6623,7 +6637,7 @@ def road_tile_items(
     return items, custom
 
 
-def near_rings(frame, tx, ty, md, margin=2.0, skip=frozenset(), city_classes=None):
+def near_rings(frame, tx, ty, md, margin=2.0, skip=frozenset(), city_classes=None, classes=None):
     """The outer rings (k, 2) in the anchor frame of every building of the map within margin m of road tile (tx, ty):
     its own and its neighbours' (road_tile_items has only the ones whose centre is in it). skip: ids left out.
     city_classes selects mapped urban facades on both sides of a geotile boundary."""
@@ -6647,6 +6661,10 @@ def near_rings(frame, tx, ty, md, margin=2.0, skip=frozenset(), city_classes=Non
             min_height = f.attrs.get("min_height")
             if min_height is not None:
                 eligible &= ~(min_height > .5)
+        if classes is not None:
+            residential = np.isin(f.attrs.get('class', np.full(len(f), '')), tuple(classes))
+            residential |= np.isin(f.attrs.get('subtype', np.full(len(f), '')), tuple(classes))
+            eligible = residential if eligible is None else (eligible & residential)
         bx = f.boxes(frame)
         rings = []          # (the cell's outer rings converted in one call)
         for i in range(len(f)):
@@ -7439,7 +7457,8 @@ def pack_meshes(items, style=None):
         # and the dome's / gable's / skillion's rise came off the walls' height in plan(), so every sloped form needed
         # its own height rule (nine review rounds, each a new form 2-350 m off: mapped skillions, skeleton pyramids,
         # greenhouses, steeples ...): sloped, domed and steepled buildings keep the lite mesh, flat ones lose nothing.
-        return (s.cls != landmarks.LANDMARK and not s.fr_house and s.cls not in BRIDGE_CLASSES and s.cls != "ship"
+        return (s.cls != landmarks.LANDMARK and not s.fr_house and not s.swiss_style
+                and s.cls not in BRIDGE_CLASSES and s.cls != "ship"
                 and s.cls not in CANOPY_CLASSES and s.cls != "toll_booth" and s.roof in (None, "flat")
                 and not s.steeple)
     sky = [it for it in items if boxy(it[0]) and (style == "sky" or int(it[0].floors or 0) > PACK_SKY_FLOORS)]

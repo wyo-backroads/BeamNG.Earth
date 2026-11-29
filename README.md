@@ -532,6 +532,9 @@ double-click `run_server.bat` (Windows) or run `python3 install.py` (Linux). The
 `run_server.bat` / `./run_server.sh`, keep its window open, and start the game yourself. Or run
 `python3 launcher.py`, which also starts the game like the downloads do.
 
+**Swiss scenery on Windows** is built into this branch. Double-click `Swiss-scenery.bat` in the extracted
+folder to start it. [Setup and places to visit](docs/SWISS_SCENERY.md)
+
 **Updating:** the mod tells you in game when a newer version is on GitHub. Download the new file and run it (from
 the source: unzip it over the old folder and run the installer again).
 

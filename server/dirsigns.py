@@ -75,6 +75,10 @@ def places():
     # so no two neighbouring boards read different lists; a town founded or renamed since waits for the next build)
     if doc.get("release") != overture.effective():
         log.info("dirsigns: place snapshot of Overture %s (the map data: %s)", doc.get("release"), overture.effective())
+    import swissnational
+    if swissnational.ON:
+        with gzip.open(os.path.join(DATA, "swiss_places.json.gz"), "rt", encoding="utf-8") as swiss:
+            doc["places"].extend(json.load(swiss))
     return Places(doc)
 
 
@@ -328,11 +332,23 @@ def build_tile(md, frame, tx, ty, elev, context, decks, left_hand, mph, out_dir,
     m = max(speedsigns.MARGIN_M, st["placement"]["repeat_m"] + REPEAT_MARGIN_M)
     la, lo, _ = frame.enu_to_geodetic(np.array([x0 - m, x1 + m]), np.array([y0 - m, y1 + m]), 0.0)
     rows, seen, keys = {}, set(), []
+    ring_points = []
+    import swissnational, swisssigns, signmesh, plazas
+    is_swiss = swissnational.contains(frame, (x0+x1)/2, (y0+y1)/2)
+    swiss_mesh = signmesh.Mesh((x0,y0,0.))
     for key in mapcells.cells_for_bbox(float(la.min()), float(lo.min()), float(la.max()), float(lo.max())):
         feats = context.cell(key)
         if feats is None or not len(feats):
             continue
         keys.append(key)
+        if is_swiss:
+            for i in range(len(feats)):
+                if roads.is_ring(feats, i):
+                    for part in feats.parts(i):
+                        if len(part) and len(part[0]):
+                            ll = np.asarray(part[0])
+                            e, n, _ = frame.geodetic_to_enu(ll[:,1], ll[:,0], 0.)
+                            ring_points.extend(np.c_[e,n])
         for fid, row in speedsigns._cell_rows(feats, frame, context.urban, context.widths, left_hand, mph).items():
             if fid not in seen:
                 seen.add(fid)
@@ -360,7 +376,8 @@ def build_tile(md, frame, tx, ty, elev, context, decks, left_hand, mph, out_dir,
         mine = krows[first:first + n]
         # the country's style: where the board's first place is
         cc = next((pl.cc[int(r[i])] for r in mine for i in (5, 7) if r[i] >= 0), None)
-        style = st["countries"].get(cc)
+        swiss_board = is_swiss and swissnational.contains(frame, b[0], b[1])
+        style = st["countries"].get("CH" if swiss_board else cc)
         if style is None:
             continue
         town = is_town(b)       # (a small board: the local name only, no plates, on a pole or a stand of its own)
@@ -368,6 +385,12 @@ def build_tile(md, frame, tx, ty, elev, context, decks, left_hand, mph, out_dir,
                                for r in mine) if c]
         if not content:
             continue
+        if swiss_board and int(b[7]) != 2:
+            jx,jy,_ = frame.geodetic_to_enu(b[9], b[8], 0.)
+            is_ring = bool(ring_points) and np.min(np.linalg.norm(np.asarray(ring_points)-[jx,jy],axis=1)) < 24.
+            zz = exitsigns._ground_z(frame, elev, b[:2])
+            if np.isfinite(zz) and swisssigns.local(swiss_mesh, (b[0], b[1], zz), b[2:4], content, is_ring):
+                continue
         plate_keys = sorted({k for _, marks, _ in content for _, k, _ in marks})
         flat = [(t, [(k, txt) for _, k, txt in marks], dests) for t, marks, dests in content]
         if len(faces) >= MAX_FACES:
@@ -380,7 +403,7 @@ def build_tile(md, frame, tx, ty, elev, context, decks, left_hand, mph, out_dir,
             faces[name] = tex
         keep.append((b, mats_of[name], w, h))
     if not keep:
-        return None, {}
+        return swisssigns.result(swiss_mesh), faces
     pts = np.vstack([np.array([k[0][0:2] for k in keep]), np.array([k[0][4:6] for k in keep])])
     la, lo, _ = frame.enu_to_geodetic(pts[:, 0], pts[:, 1], 0.0)
     hz = np.asarray(elev(la, lo), np.float64).ravel()
@@ -406,6 +429,4 @@ def build_tile(md, frame, tx, ty, elev, context, decks, left_hand, mph, out_dir,
                 zr, mode = zg, 0.0
         signs.append([x, y, zg, zr, b[2], b[3], w, h, mat, mount, mode, side])
     p, t, uv, mi = fast._ef.dirsign_mesh(np.ascontiguousarray(signs, np.float64), [float(box[0]), float(box[1]), 0.0])
-    if not len(t):
-        return None, {}
-    return (p, t, uv, materials, mi), faces
+    return plazas.merge((p, t, uv, materials, mi) if len(t) else None, swisssigns.result(swiss_mesh)), faces

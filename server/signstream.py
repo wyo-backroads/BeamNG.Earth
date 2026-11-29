@@ -118,12 +118,14 @@ def build_tile(md, frame, aid, tx, ty, elev, out_dir, vfs_dir, urban=None, width
         samples = [frame.enu_to_geodetic(x, y, 0.) for x, y in
                    ((x0, y0), (x0, y1), (x1, y0), (x1, y1), ((x0 + x1) / 2, (y0 + y1) / 2))]
         french = 'FR' in countrybounds.bundled().codes_at([(la, lo) for la, lo, _ in samples])
-    if not (WORLD or us or french):
+    import swissnational
+    swiss = swissnational.contains(frame, (x0+x1)/2, (y0+y1)/2)
+    if not (WORLD or us or french or swiss):
         # (not the US: no guide signs)
         return write_tile(out_dir, vfs_dir, aid, tx, ty, (None, None, None, speeds, dir_mesh, rsign_mesh, autobahn), dir_faces)
     exits, miles = highwaysigns.build_tile(md, frame, tx, ty, elev, decks, left_hand, mph, urban, widths, french=french,
-                                         out_dir=out_dir, vfs_dir=vfs_dir, faces=dir_faces)
-    merges = None if french else mergesigns.build_tile(frame, tx, ty, [feats], elev, decks, urban, widths, left_hand, context)
+                                         out_dir=out_dir, vfs_dir=vfs_dir, faces=dir_faces, swiss=swiss)
+    merges = None if french or swiss else mergesigns.build_tile(frame, tx, ty, [feats], elev, decks, urban, widths, left_hand, context)
     return write_tile(out_dir, vfs_dir, aid, tx, ty, (exits, miles, merges, speeds, dir_mesh, rsign_mesh, autobahn), dir_faces)
 
 

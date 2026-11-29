@@ -1787,11 +1787,19 @@ def mapped_signs(lines, changes, communes, frame, mapped, urban=None, mlines=Non
             [sg for sg, k in zip(signs, keep_s.tolist()) if k])
 
 
+def _main_road_plate(country, group, main):
+    if not main and country == "CH" and group == G_ENTRY:
+        import swissnational
+        return swissnational.ON
+    return main
+
+
 def face_group(name, group, local="", country="FR", nxt="", km=0, sub="", main=False):
     """The prop group (and file name) of a commune's sign face: 'townin_<hash>' (G_ENTRY) or 'townout_<hash>', the
     hash of its name, regional name and country (the same names, the same face, whatever the anchor or tile; a name in
     two countries, two signs). A country with its own plate (PLATES) has its code after the prefix, 'townin_be_<hash>':
     the mod gives it that country's body."""
+    main = _main_road_plate(country, group, main)
     key = name if not local else name + "\n" + local
     if country != "FR":
         key = country + "\n" + key
@@ -2072,7 +2080,8 @@ def face_image(name, group, local="", country="FR", nxt="", km=0, sub="", main=F
     """A commune's sign face (PIL RGB image, plate_w x PLATE_H at FACE_PX_PER_M), as its country's signs are (FACES:
     the French one unless another is written there; nxt, km: the next place an exit face names and how far, NEXT_PLACE;
     sub: the small line, village_sub; main: the sign of a main road, MAIN_SIGNS). Pure."""
-    return FACES.get(country, _face_fr)(name, group, local, nxt=nxt, km=km, sub=sub, main=main)
+    return FACES.get(country, _face_fr)(name, group, local, nxt=nxt, km=km, sub=sub,
+                                         main=_main_road_plate(country, group, main))
 
 
 def _face_fr(name, group, local="", **_):

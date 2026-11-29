@@ -17,6 +17,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import blockworker
 import earthd
+import geodesy
 import geotiles
 import highwaysigns
 import milemarkers
@@ -25,6 +26,7 @@ import signshards
 import roads
 import revisit
 import signstream
+import swisssigns
 from test_blockworker import FakeDem, FakeMapData
 from test_roads import FRAME, LAT, LON, FakeConn, features, rules
 
@@ -86,6 +88,16 @@ def init_sign_worker(raw_dir):
 
 
 class PipelineTest(unittest.TestCase):
+    def test_swiss_fallback_and_indexed_exits_can_share_a_tile(self):
+        fallback = swisssigns.corridors()['exit']
+        frame = geodesy.EnuFrame(fallback['lat'], fallback['lon'])
+        box = (-1000., -1000., 1000., 1000.)
+        indexed = {'id': -10, 'exit': {'ramp_id': 10}}
+        combined = swisssigns.exit_records(frame, box, [indexed])
+        self.assertEqual(sorted(row['id'] for row in combined), [-fallback['exit']['ramp_id'], indexed['id']])
+        mapped = {'id': fallback['id'], 'exit': {'ramp_id': fallback['exit']['ramp_id']}}
+        self.assertEqual(swisssigns.exit_records(frame, box, [mapped]), [mapped])
+
     def test_spawned_sign_pool_matches_thread_fallback(self):
         with tempfile.TemporaryDirectory() as root:
             md = fixture(root)

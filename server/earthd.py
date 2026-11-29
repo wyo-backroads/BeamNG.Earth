@@ -127,6 +127,7 @@ import serverlog  # noqa: E402
 import srvrestart as srvrestartmod  # noqa: E402
 import plancache as plancachemod  # noqa: E402
 import grading as gradingmod  # noqa: E402
+import swissnational  # noqa: E402
 import roadmesh as roadmeshmod  # noqa: E402
 import roadwear  # noqa: E402
 import roadwidth as roadwidthmod  # noqa: E402
@@ -3705,7 +3706,7 @@ class Server:
             rwalls = rwalls + fences.stone_walls(anchor.frame, infra_fn, box, elev, roads=near_roads)
         except Exception as ex:
             log.warning("stone walls: tile %s_%s: %s: %s", tx, ty, type(ex).__name__, ex)
-        tmesh = roadmeshmod.tunnel(chunks, (x0, y0, 0.0), rwalls)
+        tmesh = roadmeshmod.tunnel(chunks, (x0, y0, 0.0), swissnational.walls(anchor.frame, rwalls))
         import railways
         rail_props = []                 # (buffer stops and the walk signs at footway crossings: railways.tile_mesh's furniture)
         if rail_early is not None:      # (made above, before the decks: BNE_RAIL_ROAD_FIT)
@@ -3749,6 +3750,8 @@ class Server:
                 props.extend(fences.rows(anchor.frame, infra_fn, box, elev, decks=[
                     {"n": np.column_stack((xy, z)), "w": spec.width} for _f, spec, xy, z, _l in deck_parts] + rail_decks,
                     roads=near_roads, french=frontage_country == "FR"))
+                import swissnoise
+                props.extend(swissnoise.rows(anchor.frame, tx, ty, self.mapdata, box, elev, near_roads, guardrail_decks + rail_decks, props))
             except Exception as ex:
                 log.warning("fences: tile %s_%s: %s: %s", tx, ty, type(ex).__name__, ex)
             import picnic

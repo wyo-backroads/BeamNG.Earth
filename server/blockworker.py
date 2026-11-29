@@ -2128,7 +2128,8 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
         rwalls = rwalls + fences.stone_walls(frame, infra_fn, box, elev, roads=near_roads)
     except Exception as ex:
         log.warning("stone walls: tile %s_%s: %s: %s", tx, ty, type(ex).__name__, ex)
-    P.tmesh = roadmeshmod.tunnel(chunks, (x0, y0, 0.0), rwalls)
+    import swissnational
+    P.tmesh = roadmeshmod.tunnel(chunks, (x0, y0, 0.0), swissnational.walls(frame, rwalls))
     mark("tunnel_mesh")
     from cliffsettings import SETTINGS as cliff_settings
     P.cliff = None
@@ -2211,6 +2212,8 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
             props.extend(fences.rows(frame, infra_fn, box, elev, decks=[{"n": np.column_stack((xy, z)), "w": spec.width}
                                                                         for _f, spec, xy, z, _l in deck_parts] + rail_decks,
                                      roads=near_roads, french=frontage_country == "FR"))
+            import swissnoise
+            props.extend(swissnoise.rows(frame, tx, ty, _s.md, box, elev, near_roads, guardrail_decks + rail_decks, props))
         except Exception as ex:
             log.warning("fences: tile %s_%s: %s: %s", tx, ty, type(ex).__name__, ex)
         import picnic
