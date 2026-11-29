@@ -149,9 +149,11 @@ LF/CRLF, branch additions, dry runs, backups, idempotence and rollback.
 BeamNG's Windows importer, collision behaviour, visual transitions and FPS must
 still be verified in game; they cannot be established by these offline tests.
 
-## Optional Rocade Minière sign props
+## Optional French motorway and Rocade Minière sign props
 
 The [French road signs add-on](../addons/french-road-signs/README.md) supplies
-placeable D57 and D941 exit signs and two D301 through-direction assemblies.
+placeable D57 and D941 exit signs, two D301 through-direction assemblies,
+Calais and Bordeaux motorway gantries, an A5 kilometer-distance board, and
+motorway rain-speed and safety-corridor reminders.
 Its separate mod ZIP keeps the fork’s French sign catalogue and streaming
 placement intact.

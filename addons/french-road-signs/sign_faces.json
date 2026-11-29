@@ -49,6 +49,194 @@
         {"id": "houdain_divion", "label": "HOUDAIN / DIVION", "lines": ["HOUDAIN", "DIVION"], "color": "white", "width_m": 2.2, "height_m": 0.86, "gap_after_m": 0.08, "texture": "faces/d301_roadside_houdain_divion.color.png"},
         {"id": "st_pol", "label": "ST POL S/ T.", "color": "white", "width_m": 2.2, "height_m": 0.52, "gap_after_m": 0, "texture": "faces/d301_roadside_st_pol.color.png"}
       ]
+    },
+    {
+      "id": "calais_gantry",
+      "label": "Calais motorway gantry",
+      "mount": "gantry",
+      "support_span_m": 17.3,
+      "bottom_z_m": 5.55,
+      "beam_offsets_m": [0.39, 3.97],
+      "panels": [
+        {"id": "exit_47", "label": "N°47 / 300 m", "color": "white", "width_m": 4.46, "height_m": 0.87, "gap_after_m": 0, "center_x_m": -3.63, "bottom_offset_m": 7.2, "texture": "faces/calais_gantry_exit_47.color.png", "layout": [
+          {"type": "badge", "box": [0.045, 0.19, 0.39, 0.81], "text": "N°47", "cap_height": 0.68, "shape": "pill"},
+          {"type": "text", "box": [0.55, 0.16, 0.965, 0.84], "text": "300 m", "align": "right", "italic": true, "cap_height": 0.69}
+        ]},
+        {"id": "port", "label": "CALAIS-PORT / CAR FERRY", "color": "green", "width_m": 4.46, "height_m": 1.21, "gap_after_m": 0, "center_x_m": -3.63, "bottom_offset_m": 5.89, "texture": "faces/calais_gantry_port.color.png", "layout": [
+          {"type": "text", "box": [0.065, 0.08, 0.95, 0.48], "text": "CALAIS-PORT", "cap_height": 0.72},
+          {"type": "ferry", "box": [0.065, 0.55, 0.2, 0.91]},
+          {"type": "text", "box": [0.235, 0.53, 0.95, 0.93], "text": "CAR FERRY", "italic": true, "cap_height": 0.72}
+        ]},
+        {"id": "industrial", "label": "CALAIS-Z.I. EST", "color": "white", "width_m": 4.46, "height_m": 0.61, "gap_after_m": 0, "center_x_m": -3.63, "bottom_offset_m": 5.18, "texture": "faces/calais_gantry_industrial.color.png", "layout": [
+          {"type": "text", "box": [0.065, 0.07, 0.96, 0.92], "text": "CALAIS-Z.I. EST", "cap_height": 0.69}
+        ]},
+        {"id": "university", "label": "CENTRE UNIVERSITAIRE", "color": "white", "width_m": 4.46, "height_m": 1.04, "gap_after_m": 0, "center_x_m": -3.63, "bottom_offset_m": 4.04, "texture": "faces/calais_gantry_university.color.png", "layout": [
+          {"type": "text", "box": [0.065, 0.065, 0.96, 0.5], "text": "CENTRE", "italic": true, "cap_height": 0.73},
+          {"type": "text", "box": [0.065, 0.5, 0.96, 0.94], "text": "UNIVERSITAIRE", "italic": true, "cap_height": 0.73}
+        ]},
+        {"id": "a16", "label": "A 16", "color": "red", "width_m": 1.04, "height_m": 0.4, "gap_after_m": 0, "center_x_m": -6.52, "bottom_offset_m": 4.51, "texture": "faces/calais_gantry_a16.color.png", "layout": [
+          {"type": "text", "box": [0.06, 0.08, 0.94, 0.92], "text": "A 16", "align": "center", "cap_height": 0.79}
+        ]},
+        {"id": "e40", "label": "E 40", "color": "green", "width_m": 1.04, "height_m": 0.4, "gap_after_m": 0, "center_x_m": -6.52, "bottom_offset_m": 4.04, "texture": "faces/calais_gantry_e40.color.png", "layout": [
+          {"type": "text", "box": [0.06, 0.08, 0.94, 0.92], "text": "E 40", "align": "center", "cap_height": 0.79}
+        ]},
+        {"id": "dunkerque", "label": "DUNKERQUE", "color": "blue", "width_m": 6.04, "height_m": 0.75, "gap_after_m": 0, "center_x_m": -4.42, "bottom_offset_m": 3.19, "texture": "faces/calais_gantry_dunkerque.color.png", "layout": [
+          {"type": "text", "box": [0.06, 0.08, 0.94, 0.92], "text": "DUNKERQUE", "align": "center", "cap_height": 0.72}
+        ]},
+        {"id": "lille_bruxelles", "label": "LILLE / BRUXELLES", "color": "blue", "width_m": 6.04, "height_m": 1.23, "gap_after_m": 0, "center_x_m": -4.42, "bottom_offset_m": 1.86, "texture": "faces/calais_gantry_lille_bruxelles.color.png", "layout": [
+          {"type": "text", "box": [0.06, 0.08, 0.94, 0.48], "text": "LILLE", "align": "center", "cap_height": 0.76},
+          {"type": "text", "box": [0.06, 0.51, 0.94, 0.92], "text": "BRUXELLES", "align": "center", "cap_height": 0.76}
+        ]},
+        {"id": "marck", "label": "MARCK", "color": "blue", "width_m": 6.04, "height_m": 1.76, "gap_after_m": 0, "center_x_m": -4.42, "bottom_offset_m": 0, "texture": "faces/calais_gantry_marck.color.png", "layout": [
+          {"type": "text", "box": [0.06, 0.07, 0.94, 0.43], "text": "MARCK", "align": "center", "cap_height": 0.78},
+          {"type": "arrow", "box": [0.105, 0.52, 0.235, 0.93], "direction": "down"},
+          {"type": "arrow", "box": [0.765, 0.52, 0.895, 0.93], "direction": "down"}
+        ]},
+        {"id": "a26", "label": "A 26", "color": "red", "width_m": 1.04, "height_m": 0.4, "gap_after_m": 0, "center_x_m": 2.85, "bottom_offset_m": 5.12, "texture": "faces/calais_gantry_a26.color.png", "layout": [
+          {"type": "text", "box": [0.06, 0.08, 0.94, 0.92], "text": "A 26", "align": "center", "cap_height": 0.79}
+        ]},
+        {"id": "e15", "label": "E 15", "color": "green", "width_m": 1.04, "height_m": 0.4, "gap_after_m": 0, "center_x_m": 3.95, "bottom_offset_m": 5.12, "texture": "faces/calais_gantry_e15.color.png", "layout": [
+          {"type": "text", "box": [0.06, 0.08, 0.94, 0.92], "text": "E 15", "align": "center", "cap_height": 0.79}
+        ]},
+        {"id": "saint_omer", "label": "Sᵀ OMER / péage", "color": "blue", "width_m": 6.04, "height_m": 1.54, "gap_after_m": 0, "center_x_m": 3.4, "bottom_offset_m": 3.48, "texture": "faces/calais_gantry_saint_omer.color.png", "layout": [
+          {"type": "text", "box": [0.06, 0.08, 0.94, 0.51], "text": "Sᵀ OMER", "align": "center", "cap_height": 0.71, "font": "typoroute"},
+          {"type": "badge", "box": [0.369, 0.58, 0.631, 0.9], "text": "péage", "cap_height": 0.68, "italic": true, "font": "din"}
+        ]},
+        {"id": "arras", "label": "ARRAS / péage", "color": "blue", "width_m": 6.04, "height_m": 1.54, "gap_after_m": 0, "center_x_m": 3.4, "bottom_offset_m": 1.84, "texture": "faces/calais_gantry_arras.color.png", "layout": [
+          {"type": "text", "box": [0.06, 0.08, 0.94, 0.51], "text": "ARRAS", "align": "center", "cap_height": 0.71},
+          {"type": "badge", "box": [0.369, 0.58, 0.631, 0.9], "text": "péage", "cap_height": 0.68, "italic": true, "font": "din"}
+        ]},
+        {"id": "reims_paris", "label": "REIMS-PARIS / péage", "color": "blue", "width_m": 6.04, "height_m": 1.74, "gap_after_m": 0, "center_x_m": 3.4, "bottom_offset_m": 0, "texture": "faces/calais_gantry_reims_paris.color.png", "layout": [
+          {"type": "text", "box": [0.06, 0.055, 0.94, 0.39], "text": "REIMS-PARIS", "align": "center", "cap_height": 0.74},
+          {"type": "badge", "box": [0.369, 0.42, 0.631, 0.7], "text": "péage", "cap_height": 0.68, "italic": true, "font": "din"},
+          {"type": "arrow", "box": [0.105, 0.55, 0.235, 0.94], "direction": "down"},
+          {"type": "arrow", "box": [0.765, 0.55, 0.895, 0.94], "direction": "down"}
+        ]}
+      ]
+    },
+    {
+      "id": "bordeaux_gantry",
+      "label": "Bordeaux motorway gantry",
+      "mount": "gantry",
+      "support_span_m": 17.4,
+      "bottom_z_m": 5.57,
+      "beam_offsets_m": [1.58],
+      "panels": [
+        {"id": "rocade", "label": "rocade extérieure", "color": "white", "width_m": 4.04, "height_m": 0.58, "gap_after_m": 0, "center_x_m": -3.36, "bottom_offset_m": 3.32, "texture": "faces/bordeaux_gantry_rocade.color.png", "layout": [
+          {"type": "ring_road", "box": [0.05, 0.16, 0.21, 0.84]},
+          {"type": "text", "box": [0.23, 0.08, 0.96, 0.93], "text": "rocade extérieure", "italic": true, "cap_height": 0.62, "tracking": 0.07}
+        ]},
+        {"id": "paris_lyon", "label": "A 10 PARIS / A 89 LYON", "color": "green", "width_m": 10.18, "height_m": 1.43, "gap_after_m": 0, "center_x_m": -3.1, "bottom_offset_m": 1.79, "texture": "faces/bordeaux_gantry_paris_lyon.color.png", "layout": [
+          {"type": "cartouche", "box": [0.205, 0.09, 0.39, 0.45], "text": "A 10", "color": "blue"},
+          {"type": "cartouche", "box": [0.205, 0.55, 0.39, 0.91], "text": "A 89", "color": "blue"},
+          {"type": "text", "box": [0.415, 0.07, 0.95, 0.46], "text": "PARIS", "cap_height": 0.73},
+          {"type": "text", "box": [0.415, 0.53, 0.95, 0.92], "text": "LYON", "cap_height": 0.73}
+        ]},
+        {"id": "centre", "label": "BORDEAUX CENTRE", "color": "green", "width_m": 10.18, "height_m": 0.59, "gap_after_m": 0, "center_x_m": -3.1, "bottom_offset_m": 1.1, "texture": "faces/bordeaux_gantry_centre.color.png", "layout": [
+          {"type": "text", "box": [0.06, 0.08, 0.94, 0.92], "text": "BORDEAUX CENTRE", "align": "center", "cap_height": 0.77}
+        ]},
+        {"id": "through_arrows", "label": "Three through lanes", "color": "white", "width_m": 10.18, "height_m": 1.0, "gap_after_m": 0, "center_x_m": -3.1, "bottom_offset_m": 0, "texture": "faces/bordeaux_gantry_through_arrows.color.png", "layout": [
+          {"type": "arrow", "box": [0.02, 0.15, 0.15, 0.91], "direction": "down"},
+          {"type": "arrow", "box": [0.435, 0.15, 0.565, 0.91], "direction": "down"},
+          {"type": "arrow", "box": [0.85, 0.15, 0.98, 0.91], "direction": "down"}
+        ]},
+        {"id": "a62", "label": "A 62", "color": "red", "width_m": 1.08, "height_m": 0.45, "gap_after_m": 0, "center_x_m": 3.98, "bottom_offset_m": 4.11, "texture": "faces/bordeaux_gantry_a62.color.png", "layout": [
+          {"type": "text", "box": [0.06, 0.08, 0.94, 0.92], "text": "A 62", "align": "center", "cap_height": 0.79}
+        ]},
+        {"id": "e72", "label": "E 72", "color": "green", "width_m": 1.08, "height_m": 0.45, "gap_after_m": 0, "center_x_m": 6.33, "bottom_offset_m": 4.11, "texture": "faces/bordeaux_gantry_e72.color.png", "layout": [
+          {"type": "text", "box": [0.06, 0.08, 0.94, 0.92], "text": "E 72", "align": "center", "cap_height": 0.79}
+        ]},
+        {"id": "toulouse_agen", "label": "TOULOUSE / AGEN", "color": "blue", "width_m": 5.74, "height_m": 1.27, "gap_after_m": 0, "center_x_m": 5.08, "bottom_offset_m": 2.74, "texture": "faces/bordeaux_gantry_toulouse_agen.color.png", "layout": [
+          {"type": "text", "box": [0.06, 0.08, 0.94, 0.48], "text": "TOULOUSE", "cap_height": 0.75},
+          {"type": "text", "box": [0.06, 0.52, 0.94, 0.92], "text": "AGEN", "cap_height": 0.75}
+        ]},
+        {"id": "pau", "label": "PAU", "color": "blue", "width_m": 5.74, "height_m": 0.65, "gap_after_m": 0, "center_x_m": 5.08, "bottom_offset_m": 1.99, "texture": "faces/bordeaux_gantry_pau.color.png", "layout": [
+          {"type": "text", "box": [0.06, 0.08, 0.94, 0.92], "text": "PAU", "cap_height": 0.75}
+        ]},
+        {"id": "mont_de_marsan", "label": "A 65 MONT DE MARSAN / péage", "color": "blue", "width_m": 5.74, "height_m": 0.79, "gap_after_m": 0, "center_x_m": 5.08, "bottom_offset_m": 1.1, "texture": "faces/bordeaux_gantry_mont_de_marsan.color.png", "layout": [
+          {"type": "cartouche", "box": [0.045, 0.26, 0.27, 0.81], "text": "A 65", "color": "blue"},
+          {"type": "text", "box": [0.31, 0.065, 0.96, 0.51], "text": "MONT DE MARSAN", "cap_height": 0.77},
+          {"type": "badge", "box": [0.31, 0.53, 0.584, 0.93], "text": "péage", "cap_height": 0.68, "italic": true, "font": "din"}
+        ]},
+        {"id": "exit_19", "label": "N°19 / down arrow", "color": "white", "width_m": 5.74, "height_m": 1.0, "gap_after_m": 0, "center_x_m": 5.08, "bottom_offset_m": 0, "texture": "faces/bordeaux_gantry_exit_19.color.png", "layout": [
+          {"type": "badge", "box": [0.055, 0.24, 0.271, 0.78], "text": "N°19", "cap_height": 0.68, "shape": "pill"},
+          {"type": "arrow", "box": [0.451, 0.15, 0.581, 0.91], "direction": "down"}
+        ]}
+      ]
+    },
+    {
+      "id": "a5_distance",
+      "label": "A5 motorway distance sign",
+      "mount": "twin_post",
+      "support_span_m": 2.68,
+      "bottom_z_m": 2.28,
+      "panels": [
+        {"id": "a5", "label": "A 5", "color": "red", "width_m": 1.04, "height_m": 0.44, "gap_after_m": 0, "center_x_m": 0, "bottom_offset_m": 4.13, "texture": "faces/a5_distance_a5.color.png", "layout": [
+          {"type": "text", "box": [0.06, 0.08, 0.94, 0.92], "text": "A 5", "align": "center", "cap_height": 0.79}
+        ]},
+        {"id": "e54", "label": "E 54", "color": "green", "width_m": 1.13, "height_m": 0.44, "gap_after_m": 0, "center_x_m": -0.6, "bottom_offset_m": 3.62, "texture": "faces/a5_distance_e54.color.png", "layout": [
+          {"type": "text", "box": [0.06, 0.08, 0.94, 0.92], "text": "E 54", "align": "center", "cap_height": 0.79}
+        ]},
+        {"id": "e17", "label": "E 17", "color": "green", "width_m": 1.13, "height_m": 0.44, "gap_after_m": 0, "center_x_m": 0.6, "bottom_offset_m": 3.62, "texture": "faces/a5_distance_e17.color.png", "layout": [
+          {"type": "text", "box": [0.06, 0.08, 0.94, 0.92], "text": "E 17", "align": "center", "cap_height": 0.79}
+        ]},
+        {"id": "mulhouse_lyon_dijon", "label": "MULHOUSE 370 / LYON 355 / DIJON 165", "color": "blue", "width_m": 4.83, "height_m": 1.92, "gap_after_m": 0, "center_x_m": 0, "bottom_offset_m": 1.63, "texture": "faces/a5_distance_mulhouse_lyon_dijon.color.png", "layout": [
+          {"type": "text", "box": [0.055, 0.05, 0.675, 0.35], "text": "MULHOUSE", "cap_height": 0.71},
+          {"type": "text", "box": [0.75, 0.05, 0.949, 0.35], "text": "370", "cap_height": 0.71, "align": "right"},
+          {"type": "text", "box": [0.055, 0.35, 0.675, 0.65], "text": "LYON", "cap_height": 0.71},
+          {"type": "text", "box": [0.75, 0.35, 0.949, 0.65], "text": "355", "cap_height": 0.71, "align": "right"},
+          {"type": "text", "box": [0.055, 0.65, 0.675, 0.95], "text": "DIJON", "cap_height": 0.71},
+          {"type": "text", "box": [0.75, 0.65, 0.949, 0.95], "text": "165", "cap_height": 0.71, "align": "right"}
+        ]},
+        {"id": "nancy", "label": "NANCY 225", "color": "blue", "width_m": 4.83, "height_m": 0.72, "gap_after_m": 0, "center_x_m": 0, "bottom_offset_m": 0.81, "texture": "faces/a5_distance_nancy.color.png", "layout": [
+          {"type": "text", "box": [0.055, 0.05, 0.675, 0.95], "text": "NANCY", "cap_height": 0.71},
+          {"type": "text", "box": [0.75, 0.05, 0.949, 0.95], "text": "225", "cap_height": 0.71, "align": "right"}
+        ]},
+        {"id": "chaumont", "label": "CHAUMONT 85", "color": "blue", "width_m": 4.83, "height_m": 0.71, "gap_after_m": 0, "center_x_m": 0, "bottom_offset_m": 0, "texture": "faces/a5_distance_chaumont.color.png", "layout": [
+          {"type": "text", "box": [0.055, 0.05, 0.675, 0.95], "text": "CHAUMONT", "cap_height": 0.71},
+          {"type": "text", "box": [0.75, 0.05, 0.949, 0.95], "text": "85", "cap_height": 0.71, "align": "right"}
+        ]}
+      ]
+    },
+    {
+      "id": "rain_speed_reminder",
+      "label": "130 / 110 rain speed reminder",
+      "mount": "twin_post",
+      "support_span_m": 1.1,
+      "bottom_z_m": 1.15,
+      "panels": [
+        {"id": "face", "label": "130 / 110 rain speed reminder", "color": "white", "width_m": 1.74, "height_m": 2.62, "gap_after_m": 0, "center_x_m": 0, "bottom_offset_m": 0, "role": "speed_safety", "texture": "faces/rain_speed_reminder.color.png"}
+      ]
+    },
+    {
+      "id": "corridor_slow",
+      "label": "Corridor de sécurité – je ralentis",
+      "mount": "twin_post",
+      "support_span_m": 0.99,
+      "bottom_z_m": 1.15,
+      "panels": [
+        {"id": "face", "label": "Corridor de sécurité – je ralentis", "color": "blue", "width_m": 1.55, "height_m": 1.48, "gap_after_m": 0, "center_x_m": 0, "bottom_offset_m": 0, "role": "corridor_safety", "texture": "faces/corridor_slow.color.png", "variant": "slow"}
+      ]
+    },
+    {
+      "id": "corridor_move",
+      "label": "Corridor de sécurité – je m’éloigne",
+      "mount": "twin_post",
+      "support_span_m": 0.99,
+      "bottom_z_m": 1.15,
+      "panels": [
+        {"id": "face", "label": "Corridor de sécurité – je m’éloigne", "color": "blue", "width_m": 1.55, "height_m": 1.48, "gap_after_m": 0, "center_x_m": 0, "bottom_offset_m": 0, "role": "corridor_safety", "texture": "faces/corridor_move.color.png", "variant": "move"}
+      ]
+    },
+    {
+      "id": "corridor_change_lane",
+      "label": "Corridor de sécurité – je change de voie si possible",
+      "mount": "twin_post",
+      "support_span_m": 0.99,
+      "bottom_z_m": 1.15,
+      "panels": [
+        {"id": "face", "label": "Corridor de sécurité – je change de voie si possible", "color": "blue", "width_m": 1.55, "height_m": 1.48, "gap_after_m": 0, "center_x_m": 0, "bottom_offset_m": 0, "role": "corridor_safety", "texture": "faces/corridor_change_lane.color.png", "variant": "change_lane"}
+      ]
     }
   ]
 }

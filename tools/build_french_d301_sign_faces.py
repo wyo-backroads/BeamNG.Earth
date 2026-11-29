@@ -9,11 +9,14 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
+from build_french_motorway_safety_faces import draw_corridor_face, draw_speed_face
+
 PALETTE = {
     "white": ("#f2f0e7", "#232923"),
     "green": ("#13674e", "#f6f5eb"),
     "blue": ("#075195", "#f6f5eb"),
     "yellow": ("#f6bc43", "#27271e"),
+    "red": ("#b72d30", "#f6f5eb"),
 }
 
 # The abbreviated words keep the reduced lettering seen in the references.
@@ -22,6 +25,18 @@ SPECIAL_TEXT = {
     "Z.I. DE RUITZ": [("Z.I. ", 1, 0), ("DE", 0.72, 0), (" RUITZ", 1, 0)],
     "ST POL S/ T.": [("S", 1, 0), ("T", 0.58, 0.4), (" POL ", 1, 0),
                      ("S/", 0.62, 0.20), (" T.", 1, 0)],
+    "Sᵀ OMER": [("S", 1, 0), ("T", 0.58, 0.4), (" OMER", 1, 0)],
+}
+
+ARROW_ANGLES = {
+    "down": 0,
+    "down_left": 45,
+    "left": 90,
+    "up_left": 135,
+    "up": 180,
+    "up_right": 225,
+    "right": 270,
+    "down_right": 315,
 }
 
 
@@ -56,14 +71,18 @@ def lettering(label, font_path, cap_height, tracking=0.12, italic=False):
 
 
 def paint_lettering(image, label, font_path, ink, cap_height, window, *,
-                    centered=False, tracking=0.12, italic=False):
+                    centered=False, right_aligned=False, tracking=0.12, italic=False):
     left, top, right, bottom = window
     mask = lettering(label, font_path, cap_height, tracking, italic)
     shrink = min(1, (right - left) / mask.width, (bottom - top) / mask.height)
     if shrink < 1:
         mask = mask.resize((round(mask.width * shrink), round(mask.height * shrink)),
                            Image.Resampling.LANCZOS)
-    x = left + (right - left - mask.width) / 2 if centered else left
+    x = left
+    if centered:
+        x += (right - left - mask.width) / 2
+    elif right_aligned:
+        x = right - mask.width
     y = top + (bottom - top - mask.height) / 2
     image.paste(ink, (round(x), round(y)), mask)
 
@@ -101,15 +120,129 @@ def motorway_symbol(draw, x, y, size, same_background):
     polygon([(0.70, 0.44), (0.76, 0.44), (0.76, 0.60), (0.70, 0.60)])
 
 
+def draw_direction_arrow(draw, box, ink, direction):
+    left, top, right, bottom = box
+    center_x, center_y = (left + right) / 2, (top + bottom) / 2
+    angle = math.radians(ARROW_ANGLES[direction])
+    sine, cosine = math.sin(angle), math.cos(angle)
+    outline = [(-0.12, -0.47), (0.12, -0.47), (0.12, 0.04), (0.35, 0.04),
+               (0, 0.47), (-0.35, 0.04), (-0.12, 0.04)]
+    points = [(x * cosine - y * sine, x * sine + y * cosine) for x, y in outline]
+    max_x = max(abs(x) for x, _ in points)
+    max_y = max(abs(y) for _, y in points)
+    scale = min((right - left) / (2 * max_x), (bottom - top) / (2 * max_y))
+    draw.polygon([(center_x + x * scale, center_y + y * scale) for x, y in points], fill=ink)
+
+
+def centered_square(box):
+    left, top, right, bottom = box
+    size = min(right - left, bottom - top)
+    return (left + right - size) / 2, (top + bottom - size) / 2, size
+
+
+def draw_ferry(draw, box, ink):
+    left, top, right, bottom = box
+    width, height = right - left, bottom - top
+
+    def point(x, y):
+        return left + x * width, top + y * height
+
+    draw.polygon([point(x, y) for x, y in
+                  [(0.02, 0.59), (0.98, 0.59), (0.84, 0.78), (0.16, 0.78)]], fill=ink)
+    draw.polygon([point(x, y) for x, y in
+                  [(0.26, 0.56), (0.29, 0.36), (0.36, 0.36), (0.43, 0.22),
+                   (0.61, 0.22), (0.72, 0.36), (0.81, 0.40), (0.85, 0.56)]], fill=ink)
+    wheel_radius = min(width, height) * 0.067
+    for wheel_x in (0.40, 0.75):
+        x, y = point(wheel_x, 0.54)
+        draw.ellipse((x - wheel_radius, y - wheel_radius, x + wheel_radius,
+                      y + wheel_radius), fill=ink)
+    wave = [point(index / 12, 0.88 + math.sin(index * math.pi / 2) * 0.045)
+            for index in range(1, 12)]
+    draw.line(wave, fill=ink, width=max(1, round(height * 0.055)), joint="curve")
+
+
+def draw_ring_road(draw, box, ink):
+    x, y, size = centered_square(box)
+    weight = max(1, round(size * 0.09))
+    for inset in (0.11, 0.24):
+        draw.arc((x + size * inset, y + size * inset, x + size * (1 - inset),
+                  y + size * (1 - inset)), 50, 305, fill=ink, width=weight)
+    draw.line((x + size * 0.64, y + size * 0.78, x + size * 0.87, y + size * 0.96),
+              fill=ink, width=weight)
+    draw.line((x + size * 0.73, y + size * 0.67, x + size * 0.96, y + size * 0.83),
+              fill=ink, width=weight)
+
+
+def layout_font(item, font):
+    label = item["text"]
+    needs_din = label not in SPECIAL_TEXT and any(c.islower() or c == "°" for c in label)
+    if item.get("font", "din" if needs_din else "typoroute") == "typoroute":
+        return font
+    return Path(__file__).with_name("fonts") / "town" / "D-DIN.ttf"
+
+
+def draw_layout_item(image, draw, item, font, ink):
+    width, height = image.size
+    left, top, right, bottom = item["box"]
+    box = (left * width, top * height, right * width, bottom * height)
+    left, top, right, bottom = box
+    item_height = bottom - top
+    item_type = item["type"]
+    if item_type == "arrow":
+        draw_direction_arrow(draw, box, ink, item.get("direction", "down"))
+        return
+    if item_type == "motorway":
+        motorway_symbol(draw, *centered_square(box), item.get("same_background", False))
+        return
+    if item_type in ("ferry", "ring_road"):
+        if "color" in item:
+            background, ink = PALETTE[item["color"]]
+            draw.rectangle(box, fill=background)
+        pictogram = draw_ferry if item_type == "ferry" else draw_ring_road
+        pictogram(draw, box, ink)
+        return
+
+    default_align, default_height = "left", 0.65
+    if item_type in ("badge", "cartouche"):
+        fill = None
+        if item_type == "cartouche":
+            fill, ink = PALETTE[item["color"]]
+        radius = item_height * (0.5 if item.get("shape") == "pill" else 0.08)
+        draw.rounded_rectangle(box, radius=round(radius), fill=fill, outline=ink,
+                               width=max(1, round(item_height * 0.035)))
+        padding = item_height * 0.14
+        box = (left + padding, top, right - padding, bottom)
+        default_align, default_height = "center", 0.56
+    elif item_type != "text":
+        raise ValueError(f"Unknown sign layout item {item_type!r}")
+
+    align = item.get("align", default_align)
+    paint_lettering(image, item["text"], layout_font(item, font), ink,
+                    item_height * item.get("cap_height", default_height), box,
+                    centered=align == "center", right_aligned=align == "right",
+                    tracking=item.get("tracking", 0.12), italic=item.get("italic", False))
+
+
 def render_face(panel, font_path):
     width = 1536
     height = round(width * panel["height_m"] / panel["width_m"])
+    role = panel.get("role")
+    if role == "speed_safety":
+        return draw_speed_face(width, height, font_path)
+    if role == "corridor_safety":
+        return draw_corridor_face(width, height, panel["variant"])
+
     background, ink = PALETTE[panel["color"]]
     image = Image.new("RGB", (width, height), background)
     draw = ImageDraw.Draw(image)
-    role = panel.get("role")
     listel(draw, (0, 0, width - 1, height - 1), ink, offset=round(height * 0.037),
            radius=round(height * 0.075), weight=max(3, round(height * 0.022)))
+
+    if "layout" in panel:
+        for item in panel["layout"]:
+            draw_layout_item(image, draw, item, font_path, ink)
+        return image
 
     if role == "exit_header":
         label_left = width * 0.060
@@ -158,7 +291,7 @@ def render_face(panel, font_path):
     return image
 
 
-def render_preview(assemblies, rendered, font_path, destination):
+def render_rocade_preview(assemblies, rendered, font_path):
     scale = 120
     card_width = 450
     top = 150
@@ -191,6 +324,73 @@ def render_preview(assemblies, rendered, font_path, destination):
         if assembly["id"].startswith("d301"):
             label += " / " + assembly["id"].split("_", 1)[1]
         draw.text((center, 752), label.upper(), fill="#20282b", font=label_font, anchor="mt")
+    return preview
+
+
+def render_mounted_preview(assembly, rendered, font, width):
+    panels = []
+    stack_height = sum(panel["height_m"] + panel["gap_after_m"] for panel in assembly["panels"])
+    left, right = 0, 0
+    for panel in assembly["panels"]:
+        stack_height -= panel["height_m"]
+        x = panel.get("center_x_m", 0)
+        z = assembly["bottom_z_m"] + panel.get("bottom_offset_m", stack_height)
+        panels.append((panel, x, z))
+        stack_height -= panel["gap_after_m"]
+        left = min(left, x - panel["width_m"] / 2)
+        right = max(right, x + panel["width_m"] / 2)
+
+    span = assembly.get("support_span_m", (right - left) * 0.56)
+    left = min(left, -span / 2 - 0.2)
+    right = max(right, span / 2 + 0.2)
+    roof = max(z + panel["height_m"] for panel, _, z in panels)
+    beams = [assembly["bottom_z_m"] + offset for offset in assembly.get("beam_offsets_m", [])]
+    scale = min(105, (width - 110) / (right - left), 610 / roof)
+    ground_y = round(94 + roof * scale)
+    image = Image.new("RGB", (width, ground_y + 26), "#d6dee3")
+    draw = ImageDraw.Draw(image)
+    x_center = (width - (left + right) * scale) / 2
+    title = ImageFont.truetype(str(font), 34)
+    draw.text((32, 22), assembly["label"], fill="#20282b", font=title)
+
+    steel = "#53636b"
+    posts = (round(x_center - span * scale / 2), round(x_center + span * scale / 2))
+    post_width = max(3, round(scale * 0.25))
+    if beams:
+        beam_y = [round(ground_y - z * scale) for z in sorted(beams, reverse=True)]
+        post_top = beam_y[0] - post_width // 2
+        for y in beam_y:
+            draw.line((posts[0], y, posts[1], y), fill=steel, width=post_width)
+    else:
+        post_top = round(ground_y - (roof - 0.12) * scale)
+    for x in posts:
+        draw.line((x, post_top, x, ground_y), fill=steel, width=post_width)
+    draw.line((posts[0] - 20, ground_y, posts[1] + 20, ground_y), fill="#8a9ba3", width=2)
+
+    for panel, x, z in panels:
+        size = (round(panel["width_m"] * scale), round(panel["height_m"] * scale))
+        image.paste(rendered[panel["texture"]].resize(size, Image.Resampling.LANCZOS),
+                    (round(x_center + x * scale - size[0] / 2),
+                     round(ground_y - (z + panel["height_m"]) * scale)))
+    return image
+
+
+def render_preview(assemblies, rendered, font, destination):
+    rocade = [a for a in assemblies if a["mount"] in ("post", "cantilever")]
+    mounted = [a for a in assemblies if a["mount"] in ("gantry", "twin_post")]
+    galleries = []
+    if rocade:
+        galleries.append(render_rocade_preview(rocade, rendered, font))
+    if mounted:
+        caption_font = Path(__file__).with_name("fonts") / "town" / "D-DIN.ttf"
+        galleries.extend(render_mounted_preview(a, rendered, caption_font, 1764) for a in mounted)
+    width = max(gallery.width for gallery in galleries)
+    height = sum(gallery.height for gallery in galleries) + 18 * (len(galleries) - 1)
+    preview = Image.new("RGB", (width, height), "#e1e7eb")
+    y = 0
+    for gallery in galleries:
+        preview.paste(gallery, ((width - gallery.width) // 2, y))
+        y += gallery.height + 18
     preview.save(destination, optimize=True)
 
 
