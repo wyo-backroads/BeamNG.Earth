@@ -15,7 +15,7 @@ tools/lod2_classify.py reads the shape from the roof faces into the same AdV cod
 folder of their own: lod2/ Germany, lod2-ch/, lod2-ee/, lod2-wien/ (server/lod2roofs.SOURCES).
 
 The root is BNE_LOD2_ROOT. Niedersachsen's tile list is its index GeoJSON, saved as <root>/ni.geojson.
-Needs lxml and pyproj; CH also pyogrio (for the GDAL its wheel bundles). Licences and credits: CREDITS.md.
+Needs lxml and pyproj; CH also pyogrio (for its bundled GDAL) and Shapely 2. Licences and credits: CREDITS.md.
 """
 import csv
 import ctypes
@@ -425,25 +425,60 @@ def _point_in(r):
     return (float(xi[2 * k] + xi[2 * k + 1]) / 2, c[1], c[2])
 
 
+def _match_legacy_swiss_roofs(floors, roofs):
+    """Match surfaces from sheets without building-unit IDs by their plan-view overlap."""
+    from shapely import Polygon, STRtree, make_valid, union_all
+
+    def outline(rings):
+        polygons = []
+        for ring in rings:
+            polygon = Polygon(ring[:, :2])
+            if not polygon.is_valid:
+                polygon = make_valid(polygon)
+            if polygon.area > 0:
+                polygons.append(polygon)
+        return union_all(polygons)
+
+    footprints = [outline(floor["rings"]) for floor in floors]
+    index = STRtree(footprints)
+    for rings in roofs:
+        roof = outline(rings)
+        best, best_overlap = None, 0.0
+        for i in sorted(index.query(roof, predicate="intersects")):
+            footprint = footprints[i]
+            overlap = roof.intersection(footprint).area
+            # An overhang touching a neighbouring building is not enough to assign its roof.
+            if overlap > best_overlap and overlap > 0.5 * min(roof.area, footprint.area):
+                best, best_overlap = i, overlap
+        if best is not None:
+            floors[best]["roofs"].extend(rings)
+
+
 def swiss_rows(gdb):
     """Rows of a swissBUILDINGS3D File Geodatabase: one per footprint (layer Floor: a building's solid), with the roof
     elements (layer Roof, top faces with their overhangs) of its building unit that stand over it. The roof shape is
     read from the faces (lod2_classify); the height is from the ground point to the top of the roof."""
     import lod2_ogr
     floors, roofs = {}, {}
+    legacy_floors, legacy_roofs = [], []
     with lod2_ogr.Dataset(gdb) as ds:
-        for at, wkb in ds.features("Floor", {"GEBAEUDEEINHEIT", "UUID", "GELAENDEPUNKT", "GESAMTHOEHE"}):
+        for at, wkb in ds.features("Floor", {"GEBAEUDEEINHEIT", "GELAENDEPUNKT", "GESAMTHOEHE"}):
             rs = [np.asarray(r, np.float64) for r in lod2_ogr.rings(wkb) if len(r) >= 3]
             if not rs:
                 continue
             big = max(rs, key=lambda r: (centroid([[tuple(p) for p in r]]) or (0, 0, 0))[2])
-            floors.setdefault(at.get("GEBAEUDEEINHEIT") or at.get("UUID"), []).append(
-                {"ring": big, "rings": rs, "ground": _num(at.get("GELAENDEPUNKT")), "total": _num(at.get("GESAMTHOEHE")),
-                 "roofs": []})
-        for at, wkb in ds.features("Roof", {"GEBAEUDEEINHEIT", "UUID"}):
+            floor = {"ring": big, "rings": rs, "ground": _num(at.get("GELAENDEPUNKT")),
+                     "total": _num(at.get("GESAMTHOEHE")), "roofs": []}
+            unit = at.get("GEBAEUDEEINHEIT")
+            (floors.setdefault(unit, []) if unit else legacy_floors).append(floor)
+        for at, wkb in ds.features("Roof", {"GEBAEUDEEINHEIT"}):
             rs = [np.asarray(r, np.float64) for r in lod2_ogr.rings(wkb) if len(r) >= 3]
             if rs:
-                roofs.setdefault(at.get("GEBAEUDEEINHEIT") or at.get("UUID"), []).append(rs)
+                unit = at.get("GEBAEUDEEINHEIT")
+                (roofs.setdefault(unit, []) if unit else legacy_roofs).append(rs)
+    # Older sheets can reuse a footprint's UUID for a roof kilometres away.
+    if legacy_floors and legacy_roofs:
+        _match_legacy_swiss_roofs(legacy_floors, legacy_roofs)
     for unit, fl in floors.items():
         for rs in roofs.get(unit, ()):
             pts = np.concatenate(rs)
@@ -452,6 +487,8 @@ def swiss_rows(gdb):
             if k is None:
                 k = int(np.argmin([np.hypot(*(f["ring"][:, :2].mean(0) - (x, y))) for f in fl]))
             fl[k]["roofs"] += rs
+    floor_groups = list(floors.values()) + [[floor] for floor in legacy_floors]
+    for fl in floor_groups:
         for f in fl:
             c = _point_in(f["ring"])
             if c is None:

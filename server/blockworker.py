@@ -1484,23 +1484,26 @@ def _radar_key():
 
 def _roads_tile_cached(aid, lat, lon, zoom, tx, ty, out_dir, vfs_dir, sidewalks, lift, buildings, left_hand, mph, q,
                        gas_stations, buried, lamp_region, country=None, pole_profile=None, de_junctions=False, towns_on=False, wear=None):
+    import lod2roofs
     import revisit
     import roads as roadsmod      # (ROADS_IN_GROUND: a helper's per-client setting, init())
     import threedmr
     from cliffsettings import SETTINGS as cliff_settings
+    frame = geodesy.EnuFrame(lat, lon)
+    box = roadsmod_tile_bbox(tx, ty)
     de = ()                         # (the German junction signs on near Germany: the border data in use too)
     if de_junctions:
         import designs
-        de = designs.cache_parts(True, geodesy.EnuFrame(lat, lon), designs.tile_reach(roadsmod_tile_bbox(tx, ty)))
+        de = designs.cache_parts(True, frame, designs.tile_reach(box))
     k = revisit.key("roads", *revisit.frame_parts(lat, lon), zoom, tx, ty, bool(sidewalks), float(lift),
                     bool(buildings), bool(left_hand), bool(mph), None if q is None else float(q), bool(gas_stations),
                     _md_versions(bool(buildings)), float(buried), lamp_region, country, *cliff_settings.cache_parts,
                     pole_profile, threedmr.FEATURE_VERSION, threedmr.local_signature(os.path.dirname(out_dir)),
                     *_radar_key(), bool(towns_on), roadwear.wear_key(wear, lat), bool(roadsmod.ROADS_IN_GROUND),
-                    *_surf_tags(geodesy.EnuFrame(lat, lon), *roadsmod_tile_bbox(tx, ty)),
-                    _nyc_key(geodesy.EnuFrame(lat, lon), roadsmod_tile_bbox(tx, ty)) if buildings else None,
+                    *_surf_tags(frame, *box), _nyc_key(frame, box) if buildings else None,
+                    *(lod2roofs.cache_parts(frame, box) if buildings else ()),
                     bool(de_junctions), *de)     # (the German junction parts last)
-    wh = _where_enu(lat, lon, *roadsmod_tile_bbox(tx, ty),
+    wh = _where_enu(lat, lon, *box,
                     sidewalks=bool(sidewalks), lift=float(lift), buildings=bool(buildings),
                     **cliff_settings.cache_options,
                     gas_stations=bool(gas_stations), de_junctions=bool(de_junctions), towns_on=bool(towns_on), road_wear=roadwear.tier_of(wear),
@@ -2584,6 +2587,7 @@ def _geo_content_key(key, zoom, buildings, left_hand, mph, gas_stations, buried,
     check, earthd.Server.geo_prebuilt; models_dir: the folder of the 3dmr.eu models' cache, whose local models are
     built in: threedmr.local_signature; de_junctions: the German junction signs, near Germany with the border data
     in use, designs.cache_parts over the content's reach in its own frame)."""
+    import lod2roofs
     import revisit
     import threedmr
     import geotiles
@@ -2605,6 +2609,7 @@ def _geo_content_key(key, zoom, buildings, left_hand, mph, gas_stations, buried,
                        # (the ground rules: rules, the server's own when it asks, earthd.Server.geo_content_key)
                        ("rules", _ground_rules() if rules is None else rules),
                        _nyc_key(tile.frame, tile.box, cache_dir) if buildings else None,
+                       *(lod2roofs.cache_parts(tile.frame, tile.box) if buildings else ()),
                        *deck_key, bool(de_junctions), *de)     # (the German junction parts last)
 
 
@@ -3834,10 +3839,13 @@ def far_buildings_tile(aid, lat, lon, zoom, tx, ty, out_dir, vfs_dir, lamp_regio
     """earthd.Server.build_far_bld_tile here (road-tile pool): buildings.far_tile (from the revisit cache when built in
     this anchor's place before)."""
     import buildings as buildingsmod
+    import lod2roofs
     import revisit
     frame = geodesy.EnuFrame(lat, lon)
+    box = roadsmod_tile_bbox(tx, ty)
     k = revisit.key("bldfar", *revisit.frame_parts(lat, lon), zoom, tx, ty,
-                    _md_versions(True), lamp_region, bool(left_hand), _nyc_key(frame, roadsmod_tile_bbox(tx, ty)))
+                    _md_versions(True), lamp_region, bool(left_hand), _nyc_key(frame, box),
+                    *lod2roofs.cache_parts(frame, box))
     return _revisit_tile("bldfar", k, aid, tx, ty, out_dir, vfs_dir, f"bldfar_{aid}_{tx}_{ty}.json",
                          lambda: buildingsmod.far_tile(frame, tx, ty, _s.md,
                                                        lambda la, lo: ground(frame, la, lo, _s.dem.sample(la, lo, zoom)),
@@ -3845,7 +3853,7 @@ def far_buildings_tile(aid, lat, lon, zoom, tx, ty, out_dir, vfs_dir, lamp_regio
                                                        left_hand),
                          lambda res: {"n": int(res[1])},
                          lambda path, extra: (path, int(extra.get("n", 0))),
-                         _where_enu(lat, lon, *roadsmod_tile_bbox(tx, ty), md=_md_versions()))
+                         _where_enu(lat, lon, *box, md=_md_versions()))
 
 
 def skyline_tile(aid, lat, lon, zoom, ux, uy, out_dir, vfs_dir, lamp_region=None):
@@ -4105,13 +4113,16 @@ def far_geo(kind, gx, gy, gzoom, out_dir, vfs_dir, lamp_region=None):
     import json
     import buildings as buildingsmod
     import geotiles
+    import lod2roofs
     import revisit
     z = far_geo_zoom(kind)
     tile = geotiles.geobox(gx, gy, z)
     names = far_geo_names(kind, tile.key)
     style = buildingsmod.PACK_STYLE if kind == "bldpack" else "lite"
+    measured = kind in ("bldfar", "bldpack")
     k = revisit.key(kind, "g", tile.key, int(gzoom), _md_versions(kind != "brfar"), lamp_region,
-                    _nyc_key(tile.frame, tile.box) if kind in ("bldfar", "bldpack") else None,
+                    _nyc_key(tile.frame, tile.box) if measured else None,
+                    *(lod2roofs.cache_parts(tile.frame, tile.box) if measured else ()),
                     *((f"style={style}",) if style != "lite" else ()),     # (the lite packs' keys as before)
                     *(_bldhz_key(gx, gy) if kind == "bldhz" else ()))
     frame_ll = (float(tile.frame.lat0), float(tile.frame.lon0))

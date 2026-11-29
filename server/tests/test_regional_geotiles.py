@@ -162,6 +162,29 @@ class RegionalGeoTest(unittest.TestCase):
             self.assertNotEqual(Server.geo_content_key(server, self.gx, self.gy), expected)
             self.assertIsNone(Server.world_signature(server)['pole_profile'])
 
+    def test_old_swiss_building_meshes_are_not_stale_fallbacks(self):
+        import lod2roofs
+
+        suisse = geotiles.geobox(*geotiles.tile_of(46.20375, 7.01267))
+
+        def road_key(tile):
+            return bw._geo_content_key(tile.key, 15, True, False, False, False, 0., None, None)
+
+        cache = bw._s.cache_dir
+        before = {"id": "before-swiss-roofs", "code": "old-code",
+                  "read": dict(revisit.READ_FORMAT, mod=revisit.mod_version())}
+        with patch.object(revisit, 'code_key', return_value=before['code']), \
+                patch.object(lod2roofs, 'cache_parts', return_value=()):
+            for tile in (suisse, self.tile):
+                self.assertTrue(revisit.store(cache, 'roadsg', road_key(tile), {'mesh': b'old'}))
+
+        with patch.object(revisit, 'code_key', return_value='new-code'), \
+                patch.object(lod2roofs, 'ON', True), patch.object(lod2roofs, 'local_dir', return_value=None), \
+                revisit.stale([before], only=True):
+            with self.assertRaises(revisit.StaleMiss):
+                revisit.load(cache, 'roadsg', road_key(suisse))
+            self.assertEqual(revisit.load(cache, 'roadsg', road_key(self.tile))[0], {'mesh': b'old'})
+
 
 class NativePaletteTest(unittest.TestCase):
     def test_overlapping_acute_approach_yields_to_the_mapped_walk(self):

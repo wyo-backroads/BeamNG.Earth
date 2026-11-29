@@ -6,6 +6,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 
@@ -173,10 +174,6 @@ class ShardTest(Base):
         self.assertEqual(lr.decode(b"not a shard"), {})
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class CreditTest(unittest.TestCase):
     def test_credited_only_with_a_shard_on_disk(self):
         import tempfile, credits
@@ -208,8 +205,8 @@ class CountriesTest(unittest.TestCase):
 
     def test_each_place_asks_only_the_countries_whose_box_it_is_in(self):
         self.assertEqual(self.folders(59.437, 24.7536), {"lod2-ee"})                 # (Tallinn)
-        self.assertEqual(self.folders(46.948, 7.4474), {"lod2-ch"})                  # (Bern)
-        self.assertEqual(self.folders(47.3769, 8.5417), {"lod2", "lod2-ch"})         # (Zurich: in both boxes)
+        self.assertEqual(self.folders(46.948, 7.4474), set())                       # (Bern: bundled)
+        self.assertEqual(self.folders(47.3769, 8.5417), {"lod2"})                   # (Zurich: in both boxes)
         self.assertEqual(self.folders(52.52, 13.405), {"lod2"})                      # (Berlin)
         self.assertEqual(self.folders(48.2082, 16.3738), {"lod2-wien"})              # (Vienna)
         self.assertEqual(self.folders(47.07, 15.44), set())                          # (Graz: Austria, not Vienna)
@@ -255,3 +252,82 @@ class CountriesTest(unittest.TestCase):
             self.assertIn(c.credit, credits.ORDER)
         self.assertIn("swisstopo", credits.full_label("roof:lod2-ch"))
         self.assertIn("Land and Spatial Development Board", credits.full_label("roof:lod2-ee"))
+
+
+class SwissShardsTest(unittest.TestCase):
+    LAT, LON = 46.20375, 7.01267
+    BOX = (-200, -200, 200, 200)
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        self.cache = root / "cache"
+        self.local = root / "local"
+        x, y = lr.tile_of(self.LAT, self.LON)
+        self.bundled = root / "swiss_roofs" / f"{x}_{y}.npz"
+        self.bundled.parent.mkdir()
+        self.old = self.cache / "pagesdata" / "lod2-ch" / self.bundled.name
+        self.old.parent.mkdir(parents=True)
+        self.old.write_bytes(self.record(399.0))
+        self.local_shard = self.local / "lod2-ch" / str(x) / f"{y}.npz"
+        self.local_shard.parent.mkdir(parents=True)
+        self.frame = geodesy.EnuFrame(self.LAT, self.LON)
+        self.fetcher = Fetcher(error=netfetch.NotFound("none"))
+        swiss_shards = patch.object(lr, "SWISS_SHARDS", self.bundled.parent)
+        swiss_shards.start()
+        self.addCleanup(swiss_shards.stop)
+
+    def record(self, height):
+        return shard([(self.LAT, self.LON, 3100, height, 2.0)])
+
+    def assert_height(self, source, height):
+        records = source.tile(self.frame, *self.BOX)
+        self.assertIsNotNone(records)
+        self.assertEqual(records.fill({}, *ring(0, 0))["height"], height)
+        self.assertEqual(self.fetcher.urls, [])
+
+    def test_bundle_overrides_old_cached_swiss_heights_and_is_credited(self):
+        self.bundled.write_bytes(self.record(9.0))
+        self.assert_height(lr.Source(self.cache, self.fetcher), 9.0)
+        self.assertEqual(lr.credited_near(None, self.LAT, self.LON, 500.0), {"roof:lod2-ch"})
+
+    def test_missing_bundle_uses_predicted_roofs_without_old_swiss_data(self):
+        source = lr.Source(self.cache, self.fetcher)
+        self.assertIsNone(source.tile(self.frame, *self.BOX))
+        self.assertEqual(self.fetcher.urls, [])
+        self.assertEqual(lr.credited_near(self.cache, self.LAT, self.LON, 500.0), set())
+
+    def test_local_directory_overrides_the_bundle(self):
+        self.bundled.write_bytes(self.record(9.0))
+        self.local_shard.write_bytes(self.record(12.0))
+        self.assert_height(lr.Source(self.cache, self.fetcher, local=self.local), 12.0)
+        with patch.dict(os.environ, {"BNE_LOD2_DIR": str(self.local)}):
+            self.assert_height(lr.Source(self.cache, self.fetcher), 12.0)
+            self.local_shard.unlink()
+            self.assertIsNone(lr.Source(self.cache, self.fetcher).tile(self.frame, *self.BOX))
+            self.assertEqual(lr.credited_near(self.cache, self.LAT, self.LON, 500.0), set())
+        self.assertEqual(self.fetcher.urls, [])
+
+
+class BundledDataTest(unittest.TestCase):
+    def test_lavey_has_corrected_measured_buildings(self):
+        frame = geodesy.EnuFrame(46.20375, 7.01267)
+        records = lr.Source(None, None).tile(frame, -500, -500, 500, 500)
+        self.assertIsNotNone(records)
+        self.assertGreater(records.height.size, 0)
+        self.assertLess(float(records.height.max()), 100.0)
+
+    def test_cache_revision_only_applies_in_the_swiss_feed_area(self):
+        box = (-200, -200, 200, 200)
+        frame = geodesy.EnuFrame(46.20375, 7.01267)
+        self.assertTrue(lr.cache_parts(frame, box))
+        self.assertTrue(lr.cache_parts(geodesy.EnuFrame(46.948, 7.4474), box))    # (Bern: no bundled shard)
+        self.assertEqual(lr.cache_parts(geodesy.EnuFrame(LAT, LON), box), ())
+        self.assertEqual(lr.cache_parts(geodesy.EnuFrame(48.85, 2.35), box), ())
+        with patch.dict(os.environ, {"BNE_LOD2_DIR": "/local-roofs"}):
+            self.assertEqual(lr.cache_parts(frame, box), ())
+
+
+if __name__ == "__main__":
+    unittest.main()

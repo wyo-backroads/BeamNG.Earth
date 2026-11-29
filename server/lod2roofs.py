@@ -10,19 +10,24 @@ BeamNG.Earth-data (railtags.py). Nothing is parsed while playing.
 A record joins the footprint it stands in, so the footprints stay the map's. What the map says itself wins: a mapped
 roof:shape or height is kept. Outside the countries' boxes, where a shard is missing, or offline: no records, today's
 predicted roofs. The sources and their licences are in CREDITS.md; each country's credit shows near its shards.
+The Swiss feed uses rebuilt shards bundled with this branch. Where a bundled shard has no record, the map's own
+attributes and the same predicted roofs apply.
 
   BNE_LOD2_ROOFS=off   no measured roofs
   BNE_LOD2_DIR         a local folder with <dir>/<folder>/<x>/<y>.npz instead of the site (testing a build before it
                        is published); nothing is fetched then
 """
+import hashlib
 import io
 import logging
 import math
 import os
+import pathlib
 import threading
 import time
 import zipfile
 from collections import namedtuple
+from functools import lru_cache
 
 import numpy as np
 import dmath
@@ -38,14 +43,17 @@ ON = os.environ.get("BNE_LOD2_ROOFS", "on") != "off"
 ZOOM = 10
 RETRY_S = 3600                  # unreachable: asked again after this long
 CELL_M = 32.0                   # the grid a tile's records are looked up in
+SHARD_MARGIN_M = 100.0
+SWISS_SHARDS = pathlib.Path(__file__).resolve().with_name("data") / "swiss_roofs"
 
 # A country's shards: its folder on the site (and in the cache), the box nothing outside of asks for one (south, west,
 # north, east), and its credit (credits.FEATURES). A folder per country: each is built and published on its own, and
 # the z10 tiles on a border (Basel, Konstanz) hold each country's records in its own shard.
 Country = namedtuple("Country", "key folder box credit")
+SWISS = Country("ch", "lod2-ch", (45.8, 5.9, 47.85, 10.55), "roof:lod2-ch")  # Switzerland and Liechtenstein
 SOURCES = (
     Country("de", "lod2", (47.2, 5.8, 55.1, 15.1), "roof:lod2-de"),            # the German states (AdV)
-    Country("ch", "lod2-ch", (45.8, 5.9, 47.85, 10.55), "roof:lod2-ch"),      # swissBUILDINGS3D: CH and Liechtenstein
+    SWISS,
     Country("ee", "lod2-ee", (57.45, 21.6, 59.85, 28.25), "roof:lod2-ee"),    # Estonia
     Country("wien", "lod2-wien", (48.11, 16.17, 48.33, 16.58), "roof:lod2-wien"),   # Vienna (the city's roof model)
 )
@@ -77,22 +85,56 @@ def local_dir():
     return os.environ.get("BNE_LOD2_DIR") or None
 
 
+def _local_shard(local, folder, x, y):
+    if local:
+        return pathlib.Path(local) / folder / str(x) / f"{y}.npz"
+    if folder == SWISS.folder:
+        return SWISS_SHARDS / f"{x}_{y}.npz"
+    return None
+
+
+def _shard_bounds(frame, x0, y0, x1, y1):
+    m = SHARD_MARGIN_M
+    lat, lon, _ = frame.enu_to_geodetic(np.array([x0 - m, x1 + m, x0 - m, x1 + m]),
+                                       np.array([y0 - m, y0 - m, y1 + m, y1 + m]), 0.0)
+    return float(np.min(lat)), float(np.min(lon)), float(np.max(lat)), float(np.max(lon))
+
+
+@lru_cache(maxsize=1)
+def _swiss_revision():
+    digest = hashlib.sha256()
+    for path in sorted(SWISS_SHARDS.glob("*.npz")):
+        digest.update(path.name.encode("utf-8"))
+        digest.update(path.read_bytes())
+    return digest.hexdigest()[:16]
+
+
+def cache_parts(frame, box):
+    """The bundled Swiss roof data identity for mesh tiles that read it."""
+    if ON and not local_dir() and tiles_over(*_shard_bounds(frame, *box), box=SWISS.box):
+        return ("bundled-swiss-roofs", _swiss_revision())
+    return ()
+
+
 def credited_near(cache_dir, lat, lon, near_m, local=None):
     """The credits (credits.FEATURES ids) of the countries whose measured roof shards with records are on this
     computer for the z10 tiles within near_m of lat, lon (the LoD2 licences ask for attribution); an empty set: none.
     On-disk shards only, never a download (the road tiles are built in the workers, which share the cache)."""
     local = local or local_dir()
-    if not ON or not (cache_dir or local):
+    if not ON:
         return set()
     dlat = near_m / 110540.0
     dlon = near_m / (111320.0 * max(0.1, dmath.cos(math.radians(lat))))
     got = set()
     for c in SOURCES:
         for x, y in tiles_over(lat - dlat, lon - dlon, lat + dlat, lon + dlon, c.box):
-            path = (os.path.join(local, c.folder, str(x), f"{y}.npz") if local else
-                    os.path.join(cache_dir, "pagesdata", c.folder, f"{x}_{y}.npz"))
+            path = _local_shard(local, c.folder, x, y)
+            if path is None:
+                if cache_dir is None:
+                    continue
+                path = pathlib.Path(cache_dir) / "pagesdata" / c.folder / f"{x}_{y}.npz"
             try:
-                if os.path.getsize(path) > 0:
+                if path.stat().st_size > 0:
                     got.add(c.credit)
                     break
             except OSError:
@@ -105,7 +147,7 @@ MISS_TTL_S = 7 * 86400     # s: a shard the site did not have (404) asked again 
 
 class Source:
     """The shards of every country: each fetched once, kept on disk, and held in memory for the tiles around it (or
-    read from the local folder, BNE_LOD2_DIR)."""
+    read from the Swiss bundle or the explicit local folder, BNE_LOD2_DIR)."""
 
     def __init__(self, cache_dir, fetcher, local=None):
         self.cache_dir = cache_dir
@@ -132,10 +174,10 @@ class Source:
             got = self.shards.get((folder, x, y))
         if got is not None:
             return got
-        if self.local:
+        path = _local_shard(self.local, folder, x, y)
+        if path is not None:
             try:
-                with open(os.path.join(self.local, folder, str(x), f"{y}.npz"), "rb") as fh:
-                    body = fh.read()
+                body = path.read_bytes()
             except OSError:
                 body = b""
         else:
@@ -189,10 +231,8 @@ class Source:
         nothing."""
         if not ON:
             return None
-        m = 100.0
-        lats, lons, _ = frame.enu_to_geodetic(np.array([x0 - m, x1 + m, x0 - m, x1 + m]),
-                                              np.array([y0 - m, y0 - m, y1 + m, y1 + m]), 0.0)
-        s, w, n, e = float(np.min(lats)), float(np.min(lons)), float(np.max(lats)), float(np.max(lons))
+        m = SHARD_MARGIN_M
+        s, w, n, e = _shard_bounds(frame, x0, y0, x1, y1)
         shards = [self.shard(x, y, c.folder) for c in SOURCES for x, y in tiles_over(s, w, n, e, c.box)]
         shards = [sh for sh in shards if sh]
         if not shards:

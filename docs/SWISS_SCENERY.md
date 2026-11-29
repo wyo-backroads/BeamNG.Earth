@@ -7,6 +7,14 @@ This BeamNG.Earth development branch includes the Swiss scenery from the nationa
 3. Let the first-run setup finish and accept the prompt to replace the existing BeamNG.Earth mod if it appears. Setup uses 64-bit Python 3.10 or newer. If Windows needs Python, install Python 3.12 for Windows (64-bit), select **Add python.exe to PATH**, and run the batch file again. [Download Python](https://www.python.org/downloads/windows/)
 4. Leave the server window open. Start BeamNG.drive and open **Freeroam → BeamNG.Earth**. In the BeamNG.Earth settings, make sure **World → Highway signs** is enabled.
 
+## Building heights
+
+The server loads rebuilt swisstopo roof and height data near Lavey-les-Bains and Sierre as part of a normal launch. Elsewhere in Switzerland it uses mapped heights and its usual estimates. The bundle retains the published Liechtenstein records from the shared feed.
+
+Pull or re-extract the updated branch and start `Swiss-scenery.bat` as usual. The server regenerates Swiss building meshes when it first needs them, including when stale cache reuse is enabled. It can use your existing download cache.
+
+Try the A9 at `46.20375, 7.01267` near Lavey-les-Bains. The bundled data derives from swissBUILDINGS3D 3.0 Beta and uses the January 2026 swissBOUNDARIES3D border for Liechtenstein. © swisstopo. [Building data](https://www.swisstopo.admin.ch/en/landscape-model-swissbuildings3d-3-0-beta) · [Boundary data](https://www.swisstopo.admin.ch/en/landscape-model-swissboundaries3d) · [Terms of use](https://www.swisstopo.admin.ch/en/terms-of-use-free-geodata-and-geoservices)
+
 ## Places to visit
 
 Open the world map with **M** to navigate to these areas.
