@@ -1,0 +1,54 @@
+{
+  "assemblies": [
+    {
+      "id": "d57_exit",
+      "label": "D57 Exit – Bruay and Houdain",
+      "mount": "cantilever",
+      "bottom_z_m": 5.1,
+      "panels": [
+        {"id": "route", "label": "D 57", "color": "white", "width_m": 3.2, "height_m": 1.1, "gap_after_m": 0.08, "role": "exit_header", "texture": "faces/d57_exit_route.color.png"},
+        {"id": "bruay", "label": "BRUAY LA B.", "color": "green", "width_m": 3.2, "height_m": 0.9, "gap_after_m": 0.08, "texture": "faces/d57_exit_bruay.color.png"},
+        {"id": "houdain", "label": "HOUDAIN", "color": "white", "width_m": 3.2, "height_m": 0.76, "gap_after_m": 0, "texture": "faces/d57_exit_houdain.color.png"}
+      ]
+    },
+    {
+      "id": "d941_exit",
+      "label": "D941 Exit – Béthune and Ruitz",
+      "mount": "cantilever",
+      "bottom_z_m": 5.1,
+      "panels": [
+        {"id": "route", "label": "D 941", "color": "white", "width_m": 3.35, "height_m": 1.2, "gap_after_m": 0.08, "role": "exit_header", "texture": "faces/d941_exit_route.color.png"},
+        {"id": "bethune", "label": "BÉTHUNE", "color": "green", "width_m": 3.35, "height_m": 0.96, "gap_after_m": 0.08, "texture": "faces/d941_exit_bethune.color.png"},
+        {"id": "ruitz_haillicourt", "label": "RUITZ / HAILLICOURT", "lines": ["RUITZ", "HAILLICOURT"], "color": "white", "width_m": 3.35, "height_m": 1.16, "gap_after_m": 0.08, "texture": "faces/d941_exit_ruitz_haillicourt.color.png"},
+        {"id": "zi_ruitz", "label": "Z.I. DE RUITZ", "color": "white", "width_m": 3.35, "height_m": 0.78, "gap_after_m": 0, "italic": true, "texture": "faces/d941_exit_zi_ruitz.color.png"}
+      ]
+    },
+    {
+      "id": "d301_median",
+      "label": "D301 Through – A26, Lens, Liévin and Barlin",
+      "mount": "post",
+      "bottom_z_m": 4.55,
+      "panels": [
+        {"id": "route", "label": "D 301", "color": "yellow", "width_m": 1.19, "height_m": 0.47, "gap_after_m": 0.06, "role": "route_cap", "texture": "faces/d301_median_route.color.png"},
+        {"id": "a26", "label": "A 26", "color": "blue", "width_m": 3.0, "height_m": 0.96, "gap_after_m": 0.08, "motorway": true, "italic": true, "texture": "faces/d301_median_a26.color.png"},
+        {"id": "lens", "label": "LENS", "color": "green", "width_m": 3.0, "height_m": 0.96, "gap_after_m": 0.08, "motorway": true, "texture": "faces/d301_median_lens.color.png"},
+        {"id": "lievin", "label": "LIÉVIN", "color": "white", "width_m": 3.0, "height_m": 0.75, "gap_after_m": 0.08, "motorway": true, "texture": "faces/d301_median_lievin.color.png"},
+        {"id": "barlin", "label": "BARLIN", "color": "white", "width_m": 3.0, "height_m": 0.72, "gap_after_m": 0, "texture": "faces/d301_median_barlin.color.png"}
+      ]
+    },
+    {
+      "id": "d301_roadside",
+      "label": "D301 Through – Bruay, Berck and Amiens",
+      "mount": "post",
+      "bottom_z_m": 2.2,
+      "panels": [
+        {"id": "route", "label": "D 301", "color": "yellow", "width_m": 0.82, "height_m": 0.31, "gap_after_m": 0.10, "role": "route_cap", "texture": "faces/d301_roadside_route.color.png"},
+        {"id": "bruay", "label": "BRUAY LA B.", "color": "green", "width_m": 2.2, "height_m": 0.69, "gap_after_m": 0.08, "texture": "faces/d301_roadside_bruay.color.png"},
+        {"id": "berck_le_touquet", "label": "BERCK / LE TOUQUET", "lines": ["BERCK", "LE TOUQUET"], "color": "green", "width_m": 2.2, "height_m": 1.05, "gap_after_m": 0.08, "texture": "faces/d301_roadside_berck_le_touquet.color.png"},
+        {"id": "amiens", "label": "AMIENS", "color": "green", "width_m": 2.2, "height_m": 0.68, "gap_after_m": 0.08, "texture": "faces/d301_roadside_amiens.color.png"},
+        {"id": "houdain_divion", "label": "HOUDAIN / DIVION", "lines": ["HOUDAIN", "DIVION"], "color": "white", "width_m": 2.2, "height_m": 0.86, "gap_after_m": 0.08, "texture": "faces/d301_roadside_houdain_divion.color.png"},
+        {"id": "st_pol", "label": "ST POL S/ T.", "color": "white", "width_m": 2.2, "height_m": 0.52, "gap_after_m": 0, "texture": "faces/d301_roadside_st_pol.color.png"}
+      ]
+    }
+  ]
+}
