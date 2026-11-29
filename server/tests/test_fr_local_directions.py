@@ -373,6 +373,45 @@ class LocalDirectionsTest(unittest.TestCase):
         _, records = self.place(rows, plan=plan, roundabouts={'ring'})
         self.assertFalse(any(r['id'].startswith('exit/e/') for r in records))
 
+    def test_mapped_relation_can_seed_a_diagram_without_a_catalogue_plan(self):
+        _, rows = self.roundabout_case(exit_direction=1)
+        origin = np.array(coordinate(190., 143.)) * 1e-7
+        towards = np.array(coordinate(190., 163.)) * 1e-7
+        relation = {'origin': origin, 'towards': towards, 'labels': ['Épinal'], 'colour': 'green'}
+        mesh = signmesh.Mesh((BOX[0], BOX[1], 0.0))
+        with patch('directionsigns.bundled') as dataset:
+            dataset.return_value.nearby.return_value = [relation]
+            records = directions.add(FRAME, rows, BOX, fr, mesh, data=[], roundabouts={'ring'})
+        diagram, = [record for record in records if record['kind'] == 'roundabout-advance']
+        self.assertEqual([name for p in diagram['panels'] for name in p['names']], ['Épinal'])
+        self.assertTrue(mesh.t)
+        self.assertEqual(diagram['distance_to_entry_m'], 100)
+
+    def test_reviewed_roundabout_can_take_a_motorway_link_approach(self):
+        plan, rows = self.roundabout_case(exit_direction=1)
+        self.ways.update({'s': 4, 'e': 3, 'n': 2})
+        plan.update(reviewed=True, junction='roundabout')
+        for panel, way in zip(plan['panels'], (2, 3, 4)):
+            panel.update(way=way, source='reviewed')
+        old = rows[0]
+        rows[0] = (old[0], old[1]._replace(cls='motorway', oneway=True, dir=1, link=True), *old[2:])
+        _, records = self.place(rows, plan=plan, roundabouts={'ring'})
+        board, = [record for record in records if record['kind'] == 'roundabout-advance']
+        self.assertEqual({p['turn'] for p in board['panels']}, {'left', 'right', 'straight'})
+        self.assertEqual(board['source'], 'reviewed')
+        self.ways['in'] = None
+        self.assertFalse(self.place(rows, plan=plan, roundabouts={'ring'})[1])
+
+    def test_diagram_retains_distinct_exits_on_the_same_side(self):
+        exits = [dict(names=[name], exit=[i, 0], angle=angle, turn='left')
+                 for i, (name, angle) in enumerate((('Épinal', 55.), ('Éloyes', 108.)))]
+        topology = [dict(names=[], exit=[2, 0], angle=0., turn='straight')]
+        layout = frroadmesh.roundabout_layout(exits, topology)
+        self.assertEqual([p['names'] for p in layout[0]], [[], ['Épinal'], ['Éloyes']])
+        mesh = signmesh.Mesh((0., 0., 0.))
+        frroadmesh.roundabout(mesh, (5., 15., 0.), (1., 0.), layout)
+        self.assertTrue(mesh.t)
+
 
 class SplitExitTest(unittest.TestCase):
     def test_follows_split_parts_and_continues_after_obstructed_gore(self):

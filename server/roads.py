@@ -14160,6 +14160,50 @@ def _cornered(jcuts, roads):
     return out
 
 
+def _gore_context_box(roads, box, country_at):
+    import frgore
+
+    if not any(sp.kind == 'paved' and frgore._mainline(sp) for _, sp, _, _ in roads):
+        return None
+    x0, y0, x1, y1 = box
+    pad = frgore.CONTEXT_M
+    halo = x0 - pad, y0 - pad, x1 + pad, y1 + pad
+    if any(country_at(x, y, 0.) == 'FR' for x in (halo[0], (x0 + x1) / 2., halo[2])
+           for y in (halo[1], (y0 + y1) / 2., halo[3])):
+        return halo
+    return None
+
+
+def _gore_road_context(frame, roads, halo, near, seen, placement, elev):
+    """Supplement the beacon planner's source arms without changing the drawn road context."""
+    def overlaps(a, b):
+        return a[0] <= b[2] and a[2] >= b[0] and a[1] <= b[3] and a[3] >= b[1]
+
+    rings = []
+    for fid, (feats, i, sp) in sorted(seen.items()):
+        if sp.kind != 'paved':
+            continue
+        bounds = feats.boxes(frame)[i]
+        if not overlaps(bounds, halo) or (near[0] <= bounds[0] <= bounds[2] <= near[2]
+                                         and near[1] <= bounds[1] <= bounds[3] <= near[3]):
+            continue
+        for ring in ground_parts(feats, i):
+            e, n = mapgeom.enu_xy(feats, frame, ring)
+            part = e.min(), n.min(), e.max(), n.max()
+            if overlaps(part, halo) and not overlaps(part, near):
+                rings.append((fid, sp, placement.ring(frame, feats, i, ring, sp, fid)))
+    if not rings:
+        return roads
+
+    lon, lat = np.concatenate([ring for _, _, ring in rings]).T
+    h = np.asarray(elev(lat, lon), np.float64)
+    e, n, _ = frame.geodetic_to_enu(lat, lon, 0.)
+    z = frame.geodetic_to_enu(lat, lon, h)[2]
+    split_at = np.cumsum([len(ring) for _, _, ring in rings])[:-1]
+    parts = np.split(np.column_stack((e, n, z)), split_at)
+    return roads + [(fid, sp, line, float(np.mean(ring[:, 0]))) for (fid, sp, ring), line in zip(rings, parts)]
+
+
 def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=None, widths=None, props=None,
                lines=None, wires=None, town=None, park=None, left_hand=False, structures=(), mph=True, tunnels=None,
                buried=0.0, lamp_region=None, country=None,
@@ -14168,7 +14212,7 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                clearance_out=None, development=None, pole_profile=None, signs=None,
                sign_obstacles=None, roadside_jobs=None, towns=None, mapped_poles=None, de_on=False, de_routes=(),
                driveways_out=None, mapped_lamps=None, wear=None, cover_fn=None, sheet_marks=None, v3=None,
-               drive=None):
+               drive=None, gore_planners=None):
     """The chunks of one tile. cells: the mapgeom.Features of the "roads" layer of every cell touching
     the tile; elev(lat, lon) -> metres (the DEM); urban_fn: as road_specs. Features in several cells are
     taken once (by id). The carriageways, then each road's sidewalks / gutters / markings (extras), cut
@@ -14200,6 +14244,7 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
     is the grassy one where grass grows to it, and its fallen leaves (roadwear.verges). v3: {"cell_fn": cell -> its
     roads features} with BNE_ROADSURF_V3=surface (roadsurf3.py): the motorway / trunk ground surface as one mesh, read
     from the cells round the tile (not their carriageway chunks: its mesh instead).
+    gore_planners: callbacks to locate French motorway beacons against mapped guardrails before inferring rails.
     Pure given its inputs (sorted by feature id)."""
     own_box = tile_bbox(tx, ty)                 # (a geotile's knows its own points: box_owns)
     x0, y0, x1, y1 = own_box
@@ -15056,12 +15101,19 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
         local_plans = []
         advance_context = []
         direction_margin = 0.0
+        guide_rings = dict(ring_dir)
         if detailed_signs and roads:
             import frlocaldirections
             reach = frlocaldirections.ADVANCE_REACH_M
             local_plans = frlocaldirections.nearby(frame, own_box, reach)
-            if local_plans:
-                ring_data = ring_dir or any("exit" in p for plan in local_plans for p in plan["panels"])
+            for fid, (f, i, sp) in seen.items():
+                if not is_ring(f, i) or sp.kind != 'paved':
+                    continue
+                a, b, c, d = f.boxes(frame)[i]
+                if c >= x0-reach and a <= x1+reach and d >= y0-reach and b <= y1+reach:
+                    guide_rings[fid] = sp.dir or 1
+            if guide_rings or local_plans:
+                ring_data = guide_rings or any("exit" in p for plan in local_plans for p in plan["panels"])
                 direction_margin = 200.0 if ring_data else 48.0
         # Short features need their neighbours to test a sustained town approach.
         # Context only: these lines never add carriageways, poles or junctions.
@@ -15069,7 +15121,7 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
         own_fids = {r[0] for r in roads}
         for fid, (f, i, sp) in sorted(seen.items()):
             town_approach = sp.cls in townsigns.CLASSES and not sp.link
-            advance_road = direction_margin > 0 and sp.cls in frlocaldirections.LOCAL and sp.kind == 'paved'
+            advance_road = direction_margin > 0 and sp.cls in frlocaldirections.RING_ROADS and sp.kind == 'paved'
             if fid in own_fids or not (town_approach or advance_road):
                 continue
             fb = f.boxes(frame)[i]
@@ -15098,11 +15150,9 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                 end = start + len(xy)
                 extra.append((fid, sp, np.c_[xy, heights[start:end]], lon))
                 start = end
-            roundabouts = {**ring_dir, **islands.ring_directions([*roads, *extra], left_hand)}
-            advance_context = [(fid, sp._replace(oneway=True, dir=roundabouts[fid]) if fid in roundabouts else sp,
+            guide_rings = {**islands.ring_directions([*roads, *extra], left_hand), **guide_rings}
+            advance_context = [(fid, sp._replace(oneway=True, dir=guide_rings[fid]) if fid in guide_rings else sp,
                                 line, lon) for fid, sp, line, lon in extra]
-        else:
-            roundabouts = ring_dir
         # (PR #597's town signs on, BNE_TOWNSIGNS: theirs, everywhere, instead of these boards)
         sign_mesh, sign_posts, sign_records = (None, [], []) if towns is not None else townsigns.place(frame, roads, own_box, pole_profile,
                                                            ground=ground, urban=urban_fn, way_ids=way_ids,
@@ -15130,32 +15180,93 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                     signs.append((sign_mesh, sign_records))
                 sign_mesh.island_marker((*point, z), into)
                 sign_records.append({"kind": "island_keep_right", "xy": point.tolist(), "into": into.tolist()})
+            if detailed_signs and isl:
+                import frroundabouts
+
+                entries = roundabouts.entry_arms(roads, signals, 'FR', priority)
+                arrows = frroundabouts.placements(
+                    entries, isl, roads, own_box, occupied=[r['xy'] for r in sign_records if 'xy' in r],
+                    obstacles=sign_obstacles, decks=sign_decks,
+                    pavement_rings=(np.asarray(ch['poly'])[:, :2] for ch in chunks if len(ch.get('poly', ())) >= 3),
+                )
+                for point, into in arrows:
+                    la, lo, _ = frame.enu_to_geodetic(*point, 0.)
+                    if europewalks.country_for(float(lo), float(la)) != 'FR':
+                        continue
+                    z = (np.asarray(ground(*point)).item() if ground is not None
+                         else frame.geodetic_to_enu(la, lo, elev(la, lo))[2])
+                    if not np.isfinite(z):
+                        continue
+                    if sign_mesh is None:
+                        sign_mesh = signmesh.Mesh((x0, y0, 0.))
+                        signs.append((sign_mesh, sign_records))
+                    sign_mesh.roundabout_arrow((*point, z), into)
+                    sign_records.append({'kind': 'fr_roundabout_right', 'xy': point.tolist(),
+                                         'pos': [float(point[0]), float(point[1]), float(z)], 'into': into.tolist()})
     if detailed_signs:
+        import frgore
+        import furniture
+
+        country_at = poleprofiles.country_selector(pole_profile, frame)
+        gore_box = _gore_context_box(roads, own_box, country_at) if walks is not None else None
+        gore_plans = None
+
+        def plan_gores(mapped_rows):
+            nonlocal gore_plans
+            bed = fast.Others(list(rail_beds)) if rail_beds else None
+            clear = (lambda point: bed.clear(point, None, furniture.CLEAR_OTHER_M)) if bed is not None else None
+            gore_roads = _gore_road_context(frame, roads, gore_box, near, seen, placement, elev)
+            gore_plans = frgore.plan(frame, gore_roads, own_box, country_at, ground, sign_decks,
+                                    guardrails=mapped_rows, obstacles=sign_obstacles,
+                                    candidate_clear=clear,
+                                    pavement_rings=(ch['poly'] for ch in chunks if len(ch.get('poly', ())) >= 3))
+            return gore_plans
+
+        if gore_box is not None and gore_planners is not None:
+            gore_planners.append(plan_gores)
+
         def finish_roadside(guardrail_rows, extra_pavement=()):
-            import frgore
-            import furniture
+            import frendmotorway
             import frlocaldirections
             import frsafetyboards
             import signmesh
 
-            country_at = poleprofiles.country_selector(pole_profile, frame)
             if walks is not None:
                 import delineators
 
                 # (deferred: off the tracks' beds as furniture.place's own rows; Codex's review)
-                props.extend(furniture.off_rail_beds(frgore.place(frame, roads, own_box, country_at, ground, sign_decks,
-                                                                  guardrails=guardrail_rows, obstacles=sign_obstacles),
-                                                     rail_beds))
+                if gore_box is not None:
+                    if gore_plans is None:
+                        plan_gores(guardrail_rows)
+                    props.extend(furniture.off_rail_beds(frgore.owned_rows(gore_plans, own_box), rail_beds))
                 props.extend(furniture.off_rail_beds(delineators.motorway_verges(
                     roads, own_box, country_at, guardrail_rows, [*sign_decks, *extra_pavement]), rail_beds))
+            pavement_rings = [np.asarray(ch['poly'])[:, :2] for ch in chunks if len(ch.get('poly', ())) >= 3]
             if signs is not None:
                 mesh = sign_mesh if sign_mesh is not None else signmesh.Mesh((x0, y0, 0.))
                 added = frlocaldirections.add(
                     frame, roads, own_box, poleprofiles.kit_selector(pole_profile, frame), mesh,
                     way_ids=way_ids, ground=ground, obstacles=sign_obstacles, decks=[*sign_decks, *extra_pavement],
-                    guardrails=guardrail_rows, roundabouts=roundabouts, props=props, records=sign_records,
+                    guardrails=guardrail_rows, roundabouts=guide_rings, props=props, records=sign_records,
                     urban_fn=urban_fn, data=local_plans, context_roads=advance_context,
-                    pavement_rings=[np.asarray(ch['poly'])[:, :2] for ch in chunks if len(ch.get('poly', ())) >= 3])
+                    pavement_rings=pavement_rings)
+                bridge_ends = []
+                if bseen and any(sp.cls == 'motorway' for _, sp, _, _ in roads):
+                    # Include actual abutments so the class change at the start of a bridge is visible.
+                    for f, i, sp in bseen.values():
+                        if sp.kind != 'paved' or (sp.oneway and not sp.dir):
+                            continue
+                        for ring in bridge_parts(f, i):
+                            if len(ring) < 2:
+                                continue
+                            for start, vertex in ((True, ring[:1]), (False, ring[-1:])):
+                                if not sp.oneway or (sp.dir > 0) == start:
+                                    ex, ny = mapgeom.enu_xy(f, frame, vertex)
+                                    bridge_ends.append(((ex[0], ny[0]), sp))
+                added.extend(frendmotorway.add(
+                    roads, own_box, country_at, mesh, ground=ground, obstacles=sign_obstacles,
+                    decks=[*sign_decks, *extra_pavement], guardrails=guardrail_rows, pavement_rings=pavement_rings,
+                    roundabouts=guide_rings, bridge_ends=bridge_ends))
                 if sum(sp.cls == "motorway" and sp.oneway and not sp.link for _, sp, _, _ in roads) >= 2:
                     import frmotorwaymarkers
                     import signplacement
@@ -15181,7 +15292,7 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                 frame, roads, own_box, country_at, ground=ground,
                 decks=[*sign_decks, *extra_pavement], guardrails=guardrail_rows,
                 obstacles=sign_obstacles, occupied=props, speed_130=explicit_130,
-                pavement_rings=(np.asarray(ch['poly'])[:, :2] for ch in chunks if len(ch.get('poly', ())) >= 3),
+                pavement_rings=pavement_rings,
             ), rail_beds))
 
         if roadside_jobs is None:

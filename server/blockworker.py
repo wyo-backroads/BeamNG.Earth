@@ -1920,6 +1920,7 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
     drive = drivefeat.tile_inputs(_s.md, frame, near_cells, nodes)
     clearance = [] if buildings else None      # (build_tile's RoadClearance, PR #629: the powerlines' too)
     roadside_jobs = []                  # sign placement after the rendered barriers and driveways
+    gore_planners = []                  # the mapped rails constrain the marker before estimated rails are added
     drives = []
     mapped_drives = [] if frontage_country else None
     import euguardrails
@@ -1956,6 +1957,7 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
                                  terrain_paint=getattr(_s, "surface", None) is not None, cover_out=cover, marks=marks,
                                  roads_out=near_roads, skin_margin=skin_margin, walks_raw=walks_raw,
                                  pole_profile=pole_profile, signs=signs, roadside_jobs=roadside_jobs,
+                                 gore_planners=gore_planners,
                                  driveways_out=mapped_drives,
                                  signals=furniture.signals_for(_s.md, frame, near_cells), nodes=nodes, drive=drive,
                                  development=developmentmod.for_tile(_s.md, frame, tx, ty),
@@ -2095,7 +2097,8 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
         guardrail_rows = guardrailsmod.forest_rows(frame, infra_fn, box, elev,
                                                    decks=guardrail_decks, parapets=parapets,
                                                    bridge_rails=roadmeshmod.BRIDGE_RAILS,
-                                                   supported_decks_out=low_parapet_decks, roads=near_roads)
+                                                   supported_decks_out=low_parapet_decks, roads=near_roads,
+                                                   gore_planners=gore_planners)
     except Exception as ex:
         log.warning("mapped guardrails: tile %s_%s: %s: %s", tx, ty, type(ex).__name__, ex)
         low_parapet_decks.clear()

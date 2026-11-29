@@ -23,6 +23,7 @@ import frroadmesh
 import frstreets
 import furniture
 import geodesy
+import guardrails
 import poleprofiles
 import regionalstops
 import roads
@@ -163,6 +164,101 @@ class GoreTest(unittest.TestCase):
         self.assertEqual(len(frgore.place(FRAME, [main, ramp], (0, -256, 256, 256), FR)), 1)
         elevated = (*main[:2], main[2] + [0.0, 0.0, 5.0], main[3])
         self.assertEqual(frgore.place(FRAME, [elevated, ramp], (0, -256, 256, 256), FR), [])
+
+    def test_mainline_fork_and_merge_are_distinct_from_surface_crossings(self):
+        box = (0, -256, 256, 256)
+        main = road("main", [(-90, 0), (20, 0), (180, 0)], "motorway", 7.0, True)
+        branch = road("branch", [(20, 0), (95, -26), (140, -65)], "motorway", 7.0, True)
+        (marker,) = frgore.place(FRAME, [main, branch], box, FR)
+        self.assertEqual(marker[0], "fr_j14a")
+        self.assertGreater(marker[1], 20.)
+        self.assertLess(marker[2], 0.)
+        merging = (branch[0], branch[1], branch[2][::-1], branch[3])
+        crossing = road("crossing", [(20, 0), (20, 60)])
+        self.assertFalse(frgore.place(FRAME, [main, merging], box, FR))
+        self.assertFalse(frgore.place(FRAME, [main, branch, crossing], box, FR))
+
+    def test_rail_reservation_is_shared_across_the_tile_seam(self):
+        roads_at_fork = self.fork()
+        full_box = (0, -256, 180, 256)
+        left = (0, -256, 55, 256)
+        right = (55, -256, 180, 256)
+        elev = lambda lat, lon: np.zeros_like(lat)
+        mapped = [6, 72., 10., 0., 0., 0., .9, 0., 1., 0., 0., 0., 1., 0., 0., 0., 1.]
+        (full_plan,) = frgore.plan(FRAME, roads_at_fork, full_box, FR, guardrails=[mapped])
+
+        def local_plan(box):
+            def planner(context):
+                self.assertEqual(context, [mapped])
+                (plan,) = frgore.plan(FRAME, roads_at_fork, box, FR, guardrails=context)
+                self.assertEqual(plan.row, full_plan.row)
+                return [plan]
+            return planner
+
+        with (patch.dict(os.environ, {"BNE_EU_ROAD_DETAILS": "on"}),
+              patch.object(euguardrails, "country_at", return_value="FR"),
+              patch("roadphones.on_highways", return_value=[]),
+              patch.object(guardrails, "_mapped_forest_rows", return_value=[mapped])):
+            full = guardrails.forest_rows(FRAME, None, full_box, elev, roads=roads_at_fork,
+                                         gore_planners=[local_plan(full_box)])
+            split = [r for box in (left, right) for r in guardrails.forest_rows(
+                FRAME, None, box, elev, roads=roads_at_fork, gore_planners=[local_plan(box)])]
+            before = guardrails.forest_rows(FRAME, None, full_box, elev, roads=roads_at_fork)
+        self.assertEqual(sorted(full), sorted(split))
+        self.assertIn(mapped, split)
+        marker_x = full_plan.row[1]
+        self.assertTrue(any(20. < r[1] < marker_x and r[2] < 0. for r in before))
+        self.assertFalse(any(20. < r[1] < marker_x + frgore.RAIL_SETBACK_M and r[2] < 0. for r in split))
+        terminal_id = euguardrails.group_index("FR", part="end")  # the model's +X faces back along this verge
+        (terminal,) = [r for r in split if r[0] == terminal_id]
+        self.assertGreater(terminal[1] - 3., marker_x + frgore.RAIL_SETBACK_M)
+        self.assertEqual(len(frgore.owned_rows([full_plan], left)), 1)
+        self.assertFalse(frgore.owned_rows([full_plan], right))
+
+    def test_real_mapped_barrier_blocks_the_candidate_before_estimation(self):
+        box = (0, -256, 180, 256)
+        rr = self.fork()
+        (marker,) = frgore.place(FRAME, rr, box, FR)
+        mapped = [0, marker[1], marker[2], 0., 0., 0., .9, 0., 1., 0., 0., 0., 1., 0., 0., 0., 1.]
+        (later,) = frgore.place(FRAME, rr, box, FR, guardrails=[mapped])
+        self.assertGreater(later[1], marker[1] + 2.)
+
+    def test_drawn_pavement_widening_can_cover_the_first_gap(self):
+        box = (0, -256, 180, 256)
+        rr = self.fork()
+        (first,) = frgore.plan(FRAME, rr, box, FR)
+        x, y = first.row[1:3]
+        widen = rect(x - 1., y - 1., x + 4., y + 2.)
+        (later,) = frgore.plan(FRAME, rr, box, FR, pavement_rings=[widen])
+        self.assertGreater(later.row[1], x + 4.)
+
+    def test_production_gore_context_sees_a_fork_past_the_drivable_tile_halo(self):
+        from test_roads import FRAME as road_frame, features, rules
+
+        source = features(
+            [[(132., 140.), (360., 112.), (490., 70.)], [(132., 140.), (490., 140.)], [(0., 140.), (132., 140.)]],
+            ["motorway"] * 3, subclasses=[(0, "link")], ids=["branch", "down", "in"],
+        )
+        source.rules["oneway"] = rules([(0, 1.), (1, 1.), (2, 1.)], "float")
+        elev = lambda lat, lon: np.zeros_like(lat)
+        plans, props = [], []
+        with patch.dict(os.environ, {"BNE_EU_ROAD_DETAILS": "on"}):
+            for tx in (0, 1):
+                normal, jobs, planners = [], [], []
+                box = roads.tile_bbox(tx, 0)
+                roads.build_tile(road_frame, tx, 0, [source], elev, walks=[], props=props,
+                                 pole_profile=poleprofiles.FR_KIT, roads_out=normal,
+                                 roadside_jobs=jobs, gore_planners=planners)
+                if tx == 1:
+                    self.assertNotIn("in", [r[0] for r in normal])
+                    self.assertFalse(frgore.plan(road_frame, normal, box, FR))
+                (plan,) = planners[0]([])
+                plans.append(plan)
+                jobs[0]([])
+        self.assertEqual(plans[0].row, plans[1].row)
+        self.assertLess(plans[0].junction[0], roads.TILE - 77.)
+        self.assertGreater(plans[0].row[1], roads.TILE)
+        self.assertEqual([r for r in props if r[0] == "fr_j14a"], [list(plans[0].row)])
 
 
 class ModelTest(unittest.TestCase):

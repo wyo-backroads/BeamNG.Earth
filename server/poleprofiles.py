@@ -108,12 +108,14 @@ def geographic_profile(mode):
         fingerprint += ':'+townsigns.VERSION+':'+signmesh.font_signature()
         import euguardrails
         if euguardrails.enabled():
+            import frendmotorway
             import frlocaldirections
             import frmotorwaymarkers
             import frsafetyboards
             import roadphones
             fingerprint += ':'.join(('', euguardrails.VERSION, roadphones.signature(), directionsigns.ROAD_DATA_SHA256,
-                                     frlocaldirections.SIGNATURE, frmotorwaymarkers.SIGNATURE, frsafetyboards.SIGNATURE))
+                                     frlocaldirections.SIGNATURE, frmotorwaymarkers.SIGNATURE,
+                                     frsafetyboards.SIGNATURE, frendmotorway.SIGNATURE))
         if mode=='europe':
             import regionalstops
             import delineatorprofiles
