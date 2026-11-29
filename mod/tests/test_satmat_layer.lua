@@ -47,6 +47,33 @@ T.check(satmat.isSrgb('/temp/s/far_3_2_0_0.dds') and not satmat.isSrgb('/temp/s/
   and not satmat.isSrgb('/temp/s/none.dds'), 'isSrgb from the DDS header (DX10), a missing file: no')
 satmat._setTexture(s, '/temp/s/far_3_3_0_0.dds')
 T.check(s.f['version/0'] == '1' and s.f['colorMap/0'] == '/temp/s/far_3_3_0_0.dds', 'then a plain one: 1.0 again')
+
+local direct = '/temp/beamngEarth/session/far_3_4_0_0.dds'
+local fallback = '/temp/beamngEarth/session/far_3_5_0_0.dds'
+local reads, opens, closed, fullReads = {}, 0, 0, {}
+local oldOpen = io.open
+io.open = function(path, mode)
+  T.check(mode == 'rb', 'opens generated DDS files in binary mode')
+  opens = opens + 1
+  if path == fallback then error('binary VFS access unavailable') end
+  T.check(path == direct, 'opens the requested generated DDS')
+  return {
+    read = function(_, count)
+      reads[#reads + 1] = count
+      return head['/temp/s/far_3_2_0_0.dds']:sub(1, count)
+    end,
+    close = function() closed = closed + 1 end,
+  }
+end
+readFile = function(path)
+  fullReads[#fullReads + 1] = path
+  return head['/temp/s/far_3_3_0_0.dds']
+end
+T.check(satmat.isSrgb(direct) and satmat.isSrgb(direct), 'binary path detects DX10 and caches the result')
+T.check(#reads == 1 and reads[1] == 88 and closed == 1, 'reads exactly one DDS header and closes the file')
+T.check(not satmat.isSrgb(fallback) and not satmat.isSrgb(fallback), 'keeps VFS fallback for unavailable binary access')
+T.check(opens == 2 and #fullReads == 1 and fullReads[1] == fallback, 'only the unavailable path reads the full file')
+io.open = oldOpen
 readFile = nil
 
 T.done('test_satmat_layer')

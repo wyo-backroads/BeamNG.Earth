@@ -90,10 +90,26 @@ end
 -- from before) keeps the 1.0 Material it always had.
 M.SRGB_V15 = true
 local srgbOf, nSrgb = {}, 0     -- texture path -> its DDS header says sRGB (read once a path)
+
+local function ddsHeader(texture)
+  -- Streamed DDS files live in the game's writable VFS. As in baretrees.lua,
+  -- binary io.open can open them without creating a full-file Lua string.
+  if io and io.open and texture:find('/temp/beamngEarth/', 1, true) == 1 then
+    local ok, file = pcall(io.open, texture, 'rb')
+    if ok and file then
+      local data = file:read(88)   -- the FourCC occupies bytes 85–88
+      file:close()
+      if data and #data == 88 then return data end
+    end
+  end
+  return readFile and readFile(texture)
+end
+
 function M.isSrgb(texture)
+  if type(texture) ~= 'string' then return false end
   local v = srgbOf[texture]
   if v ~= nil then return v end
-  local data = type(texture) == 'string' and readFile and readFile(texture)
+  local data = ddsHeader(texture)
   v = type(data) == 'string' and data:sub(85, 88) == 'DX10'
   if nSrgb >= 8192 then srgbOf, nSrgb = {}, 0 end
   srgbOf[texture], nSrgb = v, nSrgb + 1
