@@ -96,7 +96,8 @@ class OutsideGermanyTest(unittest.TestCase):
                 plain_records, plain_bodies = build(neutraubling(origin), german=False)
                 self.assertEqual(len(records), 1)
                 self.assertEqual(set(records[0]["d"]), BASE_KEYS)
-                self.assertEqual(records[0]['d']['main_tags'], {'highway': 'motorway', 'ref': 'A 3', 'int_ref': 'E 56'})
+                self.assertEqual(records[0]['d']['main_tags'],
+                                 {'highway': 'motorway', 'ref': 'A 3', 'lanes': '4', 'int_ref': 'E 56'})
                 self.assertEqual(bodies, plain_bodies)
                 self.assertTrue(all("de" not in b for b in bodies.values()))
 
