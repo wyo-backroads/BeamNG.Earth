@@ -1,8 +1,18 @@
 """Directed source records for French expressway exits and legacy motorway labels."""
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 
+import numpy as np
+
+import countrybounds
 import exitsigns
+from railtags import SignTags
 from tools import build_sign_tags
+
+
+COUNTRY_BANDS = Path(__file__).resolve().parent / 'fixtures' / 'regional' / 'country_bands.bin'
 
 
 class ExpresswaySourceTest(unittest.TestCase):
@@ -84,6 +94,48 @@ class ExpresswaySourceTest(unittest.TestCase):
                                       'main_ids': [10], 'main_id': 10, 'ramp_id': 20,
                                       'main_tags': highway, 'ramp_tags': ramp,
                                   }]})
+
+    def test_france_overlay_keeps_corsican_sources_and_filters_across_the_border(self):
+        countries = countrybounds.BandIndex(COUNTRY_BANDS)
+        lon, lat = 9.437, 42.6685
+        points = {node: (round(x - 2.55 + lon, 6), round(y - 50.45 + lat, 6))
+                  for node, (x, y) in self.coords.items()}
+        ids = np.array(sorted(points), np.int64)
+        xs, ys = np.array([points[node] for node in ids]).T
+        places = build_sign_tags.Places(ids, xs, ys)
+        approach, opposite, continuation, ramp = self.expressway('secondary', 'expressway')
+        main = [(way, np.array(nodes, np.int64), tags) for way, nodes, tags in (approach, opposite, continuation)]
+        links = [(ramp[0], np.array(ramp[1], np.int64), ramp[2])]
+        french, = build_sign_tags.exits(main, links, self.junctions, {}, places, include_german=False)
+        italy = dict(french, lon=9.389, lat=41.185)
+        row, = french['ways']
+        two_way = {**french, 'ways': [{**row, 'ramp_tags': {**row['ramp_tags'], 'oneway': 'no'}}]}
+        found = build_sign_tags.france_exits([french, italy, two_way], countries)
+        self.assertEqual(found, [french])
+        standard = build_sign_tags.through(main, found, {}, places)
+        through = build_sign_tags.through(main, found, {}, places, overlay=True)
+        self.assertEqual(standard, [])
+        self.assertIn(['Béthune'], [source['d']['label']['names'] for source in through])
+        through = build_sign_tags.inside_france(through, countries)
+        records = build_sign_tags.exit_records(found, overlay=True) + through
+        stats = {'exits': len(found), 'through': len(through), 'miles': 0}
+        with TemporaryDirectory() as temp:
+            output, repeat = [Path(temp) / part for part in ('first', 'repeat')]
+            build_sign_tags.write(output, records, stats, overlay=True)
+            build_sign_tags.write(repeat, records[::-1], stats, overlay=True)
+            manifest = json.loads((output / 'manifest.json').read_text())
+            self.assertEqual(manifest, json.loads((repeat / 'manifest.json').read_text()))
+            self.assertEqual((manifest['overlay'], manifest['format'], manifest['zoom']), ('france', 1, 7))
+            self.assertRegex(manifest['built'], r'^sha256:[0-9a-f]{64}$')
+            tags = SignTags(None, None, local=output)
+            exit_, = tags.query(lon-.01, lat-.01, lon+.01, lat+.01, kinds={'exit'})
+            self.assertEqual(tags.query(9.38, 41.17, 9.40, 41.20), [])
+        payload = exit_['exit']
+        self.assertEqual((payload['main_id'], payload['fr_continuation_id'], payload['ramp_id']), (10, 12, 20))
+        self.assertEqual(payload['fr_through_label']['names'], ['Béthune'])
+        self.assertTrue(payload['fr_only'])
+        np.testing.assert_allclose(payload['approach'], [points[n] for n in (1, 3)], atol=1e-6)
+        np.testing.assert_allclose(payload['ramp'], [points[n] for n in (3, 6, 7)], atol=1e-6)
 
 
 if __name__ == '__main__':

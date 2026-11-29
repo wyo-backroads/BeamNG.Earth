@@ -1,0 +1,23 @@
+{
+  "format": 1,
+  "zoom": 7,
+  "built": "sha256:f5c9e18d826b3eb1c90bd85ec2be239690cc5f66419525e298c192fb176e60e8",
+  "shards": 23,
+  "exits": 7936,
+  "through": 3060,
+  "miles": 0,
+  "license": "ODbL 1.0, (c) OpenStreetMap contributors",
+  "overlay": "france",
+  "source": {
+    "provider": "Geofabrik",
+    "url": "https://download.geofabrik.de/europe/france/france-261128.osm.pbf",
+    "replication_timestamp": "2026-11-28T21:20:38Z",
+    "country_bands_sha256": "9649e7dc1a951b2351a6f52e7a69ea3f9875e2a2306c2ad4bee5f56c72035b93"
+  },
+  "mainline_classes": {
+    "motorway": 4066,
+    "primary": 26,
+    "secondary": 5,
+    "trunk": 3839
+  }
+}

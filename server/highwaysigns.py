@@ -1,11 +1,16 @@
 """Exit, overhead destination and mile-marker signs of a road tile (from cody196's PR #363), from the weekly sign
 shards (railtags.SignTags: tools/build_sign_tags.py over the OSM planet) and the tile's generated road geometry."""
+import json
 import logging
+import math
+from pathlib import Path
 import threading
 import time
 from concurrent.futures import CancelledError
 
 import numpy as np
+import dmath
+import dnp
 
 import exitsigns
 import milemarkers
@@ -18,18 +23,166 @@ import roads
 import signroads
 import signlayout
 import signmesh
+import signshards
 import throughsigns
 import travelboards
 
 log = logging.getLogger('earthd.highwaysigns')
 FRANCE_LAYOUT_VERSION = 2
+FRANCE_OVERLAY_DIR = Path(__file__).with_name('data') / 'fr_signs'
+FRANCE_MATCH_M = 150.
+FRANCE_MAIN_TAGS = ('highway', 'ref', 'lanes', 'int_ref', 'oneway', 'motorroad', 'expressway')
+
+
+def french_here(frame, box):
+    """French layout membership at the tile's own position, even across an anchor's border."""
+    import euguardrails
+
+    if not euguardrails.enabled():
+        return False
+    import countrybounds
+
+    x0, y0, x1, y1 = box
+    samples = [frame.enu_to_geodetic(x, y, 0.) for x, y in
+               ((x0, y0), (x0, y1), (x1, y0), (x1, y1), ((x0 + x1) / 2, (y0 + y1) / 2))]
+    return 'FR' in countrybounds.bundled().codes_at([(la, lo) for la, lo, _ in samples])
+
+
+def _open_french_overlay(path):
+    if path is None:
+        return None, frozenset()
+    path = Path(path)
+    try:
+        manifest = json.loads((path / 'manifest.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return None, frozenset()
+    if not isinstance(manifest, dict) or manifest.get('format') != signshards.FORMAT or (
+            manifest.get('zoom') != signshards.ZOOM or manifest.get('overlay', 'france') != 'france'):
+        return None, frozenset()
+    built = manifest.get('built')
+    if not isinstance(built, str) or not built:
+        return None, frozenset()
+    cells = frozenset((int(p.parent.name), int(p.name[:-8])) for p in path.glob('*/*.json.gz')
+                      if p.parent.name.isdecimal() and p.name[:-8].isdecimal())
+    if not cells:
+        return None, cells
+    index = railtags.SignTags(None, None, local=str(path))
+    index.built = 'local:' + built
+    return index, cells
+
+
+def _guide_search_box(box):
+    x0, y0, x1, y1 = box
+    m = max(exitsigns.QUERY_MARGIN + signlayout.MARGIN, routerepeaters.HALO_M)
+    return x0 - m, y0 - m, x1 + m, y1 + m
+
+
+def _query_bounds(frame, box):
+    x0, y0, x1, y1 = box
+    lat, lon, _ = frame.enu_to_geodetic(np.array([x0, x1, x0, x1]), np.array([y0, y0, y1, y1]), 0.)
+    return float(lon.min()), float(lat.min()), float(lon.max()), float(lat.max())
+
+
+def _same_directed_station(a, b, kind):
+    """The exact source way can cover more than one station. Match its position and travel, too."""
+    scale = np.array([111320. * dmath.cos(math.radians(b['lat'])), 110540.])
+    delta = (np.array([a['lon'], a['lat']]) - [b['lon'], b['lat']]) * scale
+    if dnp.norm(delta) > FRANCE_MATCH_M:
+        return False
+    headings = []
+    for obj in (a, b):
+        path = np.asarray(obj[kind].get('approach', ()), dtype=float)
+        if path.ndim != 2 or path.shape[0] < 2 or path.shape[1] != 2:
+            return False
+        start = path[-2] if kind == 'exit' else path[0]
+        step = (path[-1] - start) * scale
+        length = dnp.norm(step)
+        if not length > 0.01:
+            return False
+        headings.append(step / length)
+    return dnp.matmul(*headings) >= .85
+
+
+def _supplement_french_exit(official, local, country):
+    current, supplemental = official['exit'], local['exit']
+    if current.get('fr_bundled') or current.get('fr_reference'):
+        return official
+    main_ids = set(current.get('main_ids', ()))
+    if not main_ids.intersection(supplemental.get('main_ids', ())):
+        return official
+    fields = {}
+    tags = current.get('main_tags') or {}
+    known = supplemental.get('main_tags') or {}
+    missing_tags = {k: known[k] for k in FRANCE_MAIN_TAGS if known.get(k) and not tags.get(k)}
+    if missing_tags:
+        fields['main_tags'] = dict(tags, **missing_tags)
+    main_id = supplemental.get('main_id')
+    if not current.get('main_id') and main_id in main_ids:
+        fields['main_id'] = main_id
+    if not current.get('through_label') and not current.get('fr_through_label') and supplemental.get('fr_through_label'):
+        fields['fr_through_label'] = supplemental['fr_through_label']
+        if not current.get('fr_continuation_id') and supplemental.get('fr_continuation_id'):
+            fields['fr_continuation_id'] = supplemental['fr_continuation_id']
+    if not fields:
+        return official
+    if not _same_directed_station(official, local, 'exit') or country.at(official['lat'], official['lon']) != 'FR':
+        return official
+    return dict(official, exit=dict(current, **fields))
+
+
+def _merge_french(live, local, country):
+    """Add French source records without displacing official or reviewed content."""
+    keep = list(live)
+    by_id = {obj['id'] for obj in live}
+    ramps, ways = {}, {}
+    for i, obj in enumerate(live):
+        if extra := obj.get('exit'):
+            ramps.setdefault(extra.get('ramp_id'), []).append(i)
+        elif extra := obj.get('through'):
+            for way in extra.get('main_ids', ()):
+                ways.setdefault(way, []).append(i)
+    countries = country.codes_at([(r['lat'], r['lon']) for r in local])
+    for obj, code in zip(local, countries):
+        if code != 'FR':
+            continue
+        if extra := obj.get('exit'):
+            ramp = extra.get('ramp_id')
+            if not ramp:
+                continue
+            same_ramp = ramps.setdefault(ramp, [])
+            if same_ramp:
+                for i in same_ramp:
+                    merged = _supplement_french_exit(keep[i], obj, country)
+                    if merged is not keep[i]:
+                        keep[i] = merged
+                        break
+                continue
+            if obj['id'] in by_id:
+                continue
+            same_ramp.append(len(keep))
+        elif extra := obj.get('through'):
+            main = extra.get('main_ids', ())
+            if not main or obj['id'] in by_id:
+                continue
+            same_way = {i for way in main for i in ways.get(way, ())}
+            if any(_same_directed_station(keep[i], obj, 'through')
+                   and country.at(keep[i]['lat'], keep[i]['lon']) == 'FR' for i in same_way):
+                continue
+            for way in main:
+                ways.setdefault(way, []).append(len(keep))
+        else:
+            continue
+        keep.append(obj)
+        by_id.add(obj['id'])
+    return keep
 
 
 class Source:
     """The sign records (SignTags) and the stable road neighbourhoods signs are placed in (signroads.Context)."""
 
-    def __init__(self, md, tags=None):
+    def __init__(self, md, tags=None, french_dir=FRANCE_OVERLAY_DIR):
         self.tags = tags if tags is not None else railtags.SignTags(md.cache_dir, md.fetcher)
+        self.french_overlay, self._french_cells = _open_french_overlay(french_dir)
         self.md = md
         self.shields = legacyshields.Source(getattr(md, 'cache_dir', None))
         self.repeaters = routerepeaters.Source(md.raw_dir, md.fetcher) if hasattr(md, 'raw_dir') else None
@@ -55,6 +208,25 @@ class Source:
         if euguardrails.enabled():
             result = (result, FRANCE_LAYOUT_VERSION)
         return (result,travelboards.version()) if self.boards is not None else result
+
+    def french_overlay_version(self, frame, box):
+        """A cache stamp only for sign tiles that can actually use the local index."""
+        if self.french_overlay is None or not self._french_cells or not (railtags.ON and railtags.SIGNS_ON):
+            return ()
+        import euguardrails
+
+        if not euguardrails.enabled():
+            return ()
+        lon0, lat0, lon1, lat1 = _query_bounds(frame, _guide_search_box(box))
+        xa, ya = signshards.tile(lat1, lon0)
+        xb, yb = signshards.tile(lat0, lon1)
+        if not any((x, y) in self._french_cells for x in range(xa, xb + 1) for y in range(ya, yb + 1)):
+            return ()
+        if not french_here(frame, box):
+            return ()
+        import countrybounds
+
+        return ('fr-sign-overlay', self.french_overlay.version(), countrybounds.signature())
 
     def context(self, urban, widths):
         key = (urban, widths)
@@ -115,15 +287,27 @@ def tile_objects(source, frame, tx, ty, french=False):
     """Guide-sign and mile-reference sources that may place a sign in this tile (an exit's signs stand up to
     exitsigns.APPROACH_M before its junction)."""
     x0, y0, x1, y1 = roads.tile_bbox(tx, ty)
-    m = max(exitsigns.QUERY_MARGIN + signlayout.MARGIN, routerepeaters.HALO_M)
-    box = x0 - m, y0 - m, x1 + m, y1 + m
+    box = _guide_search_box((x0, y0, x1, y1))
     # Travel boards already own a placement cell, so they use the smaller
     # search instead of scanning forest data across the full exit margin.
     b = signlayout.MARGIN
     live = source.objects(frame, box, board_box=(x0-b, y0-b, x1+b, y1+b))
     if french:
         import frhighway_refs
-        return frhighway_refs.supplement(live, frame, box)
+
+        live = frhighway_refs.supplement(live, frame, box)
+        overlay = getattr(source, 'french_overlay', None)
+        if overlay is not None:
+            import countrybounds
+
+            try:
+                local = overlay.query(*_query_bounds(frame, box), kinds=('exit', 'through'))
+                if local:
+                    return _merge_french(live, local, countrybounds.bundled())
+            except CancelledError:
+                raise
+            except (OSError, EOFError, ValueError, KeyError, TypeError) as error:
+                log.debug('Bundled French sign index unavailable: %s', error)
     return live
 
 

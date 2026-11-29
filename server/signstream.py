@@ -109,15 +109,7 @@ def build_tile(md, frame, aid, tx, ty, elev, out_dir, vfs_dir, urban=None, width
                                           vfs_dir, context, decks, country, left_hand)
         if stop_mesh is not None:
             dir_mesh, dir_faces = busstationsign.merge(dir_mesh, stop_mesh), {**dir_faces, **stop_faces}
-    import euguardrails
-    french = False
-    if euguardrails.enabled():
-        import countrybounds
-        # The anchor may be across the border: select the tile, then filter
-        # every French assembly at its actual position in highwaysigns.
-        samples = [frame.enu_to_geodetic(x, y, 0.) for x, y in
-                   ((x0, y0), (x0, y1), (x1, y0), (x1, y1), ((x0 + x1) / 2, (y0 + y1) / 2))]
-        french = 'FR' in countrybounds.bundled().codes_at([(la, lo) for la, lo, _ in samples])
+    french = highwaysigns.french_here(frame, (x0, y0, x1, y1))
     if not (WORLD or us or french):
         # (not the US: no guide signs)
         return write_tile(out_dir, vfs_dir, aid, tx, ty, (None, None, None, speeds, dir_mesh, rsign_mesh, autobahn), dir_faces)

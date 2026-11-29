@@ -1,0 +1,187 @@
+"""The packaged France guide-sign overlay uses the weekly shard format and source identities."""
+import gzip
+import json
+from pathlib import Path
+import sys
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import countrybounds
+import euguardrails
+import frhighway_refs
+import geodesy
+import highwaysigns
+import railtags
+import roads
+import signshards
+
+
+LAT, LON = 50.45, 2.55
+
+
+class FrenchBoundary:
+    """A straight fixture boundary so neighbouring sign rows can be on different sides."""
+
+    def at(self, lat, lon):
+        return 'FR' if lat < LAT + .005 else 'BE'
+
+    def codes_at(self, points):
+        return [self.at(*point) for point in points]
+
+
+def guide(obj_id, source_id, name, *, kind='exit', lon=LON, lat=LAT, reverse=False, **fields):
+    label = {'ref': '7', 'names': [name], 'routes': []}
+    step = -.003 if reverse else .003
+    data = dict(label=label, approach=[[round(lon-step, 6), lat], [lon, lat]], main_ids=[source_id], **fields)
+    if kind == 'exit':
+        data['ramp_id'] = data.get('ramp_id', -obj_id)
+    else:
+        data['point'] = [lon, lat]
+    return {'id': obj_id, 'lon': lon, 'lat': lat, 'tags': {}, 'ways': [], kind: data}
+
+
+def write(folder, rows, *, built='sha256:test', overlay=True):
+    cells = {}
+    for obj in rows:
+        key = next(k for k in signshards.KINDS.values() if k in obj)
+        kind = next(k for k, value in signshards.KINDS.items() if value == key)
+        lon, lat = obj['lon'], obj['lat']
+        data = dict(obj[key])
+        for p in signshards.PATHS:
+            if p in data:
+                data[p] = signshards.encode_path(data[p], lon, lat)
+        x, y = signshards.tile(lat, lon)
+        cells.setdefault((x, y), []).append(dict(id=obj['id'], k=kind, lon=lon, lat=lat, d=data))
+    for (x, y), records in cells.items():
+        dest = folder / str(x) / f'{y}.json.gz'
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        with gzip.open(dest, 'wt', encoding='utf-8') as gz:
+            json.dump({'objects': records}, gz)
+    folder.mkdir(parents=True, exist_ok=True)
+    manifest = dict(format=signshards.FORMAT, zoom=signshards.ZOOM, built=built)
+    if overlay:
+        manifest['overlay'] = 'france'
+    (folder / 'manifest.json').write_text(json.dumps(manifest), encoding='utf-8')
+
+
+class FrenchOverlayTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.folder = Path(temp.name)
+        self.frame = geodesy.EnuFrame(LAT, LON)
+        self.country = FrenchBoundary()
+
+    def source(self):
+        return highwaysigns.Source(SimpleNamespace(cache_dir=None, fetcher=None), french_dir=self.folder / 'fr')
+
+    def test_regional_runtime_preserves_the_global_local_override_and_adds_only_french_guides(self):
+        current = guide(-20, 10, 'Current', main_tags={'ref': 'A26', 'lanes': ''})
+        older = guide(-20, 10, 'Older', main_tags={'ref': 'A1', 'lanes': '2', 'highway': 'motorway'}, main_id=10,
+                      fr_through_label={'routes': [], 'names': ['Vers Lens']}, fr_continuation_id=11)
+        recovered = guide(-21, 30, 'Recovered')
+        foreign = guide(-22, 30, 'Belgium', lat=LAT + .009)
+        write(self.folder / 'weekly', [current], built='weekly', overlay=False)
+        write(self.folder / 'fr', [older, recovered, foreign])
+        with mock.patch.object(railtags, 'SIGNS_DIR', str(self.folder / 'weekly')):
+            source = self.source()
+        with mock.patch.object(countrybounds, 'bundled', return_value=self.country), \
+                mock.patch.object(frhighway_refs, 'supplement', side_effect=lambda live, *args: live):
+            weekly = {r['id']: r for r in highwaysigns.tile_objects(source, self.frame, 0, 0) if 'exit' in r}
+            french = {r['id']: r for r in highwaysigns.tile_objects(source, self.frame, 0, 0, french=True) if 'exit' in r}
+        self.assertEqual(weekly, {-20: current})
+        self.assertEqual(set(french), {-20, -21})
+        self.assertEqual(french[-21], recovered)
+        self.assertEqual(french[-20]['exit'], dict(current['exit'], main_id=10, fr_continuation_id=11,
+                                                   main_tags={'ref': 'A26', 'lanes': '2', 'highway': 'motorway'},
+                                                   fr_through_label=older['exit']['fr_through_label']))
+        with mock.patch.object(euguardrails, 'enabled', return_value=False):
+            self.assertEqual(source.version(), 'local:weekly')
+
+    def test_metadata_uses_directed_source_identity_and_respects_current_continuation(self):
+        continuing = {'routes': ['A26'], 'names': ['Current']}
+        current = guide(-20, 10, 'Current exit', through_label=continuing, main_tags={'ref': 'A26'})
+        topup = {'fr_through_label': {'routes': [], 'names': ['Stale']}, 'main_tags': {'highway': 'motorway'}}
+        wrong_way = guide(-20, 11, 'Older', main_id=11, **topup)
+        wrong_heading = guide(-20, 10, 'Older', reverse=True, **topup)
+        distant = guide(-20, 10, 'Older', lon=LON+.01, **topup)
+        current_in_belgium = guide(-20, 10, 'Current exit', lat=LAT+.0051)
+        local_in_france = guide(-20, 10, 'Older', lat=LAT+.0049, **topup)
+        for old, local in ((current, wrong_way), (current, wrong_heading), (current, distant),
+                           (current_in_belgium, local_in_france)):
+            self.assertEqual(highwaysigns._merge_french([old], [local], self.country), [old])
+
+        compatible = guide(-20, 10, 'Older', main_id=11, **topup)
+        new, = highwaysigns._merge_french([current], [compatible], self.country)
+        self.assertEqual(new['exit'], dict(current['exit'], main_tags={'ref': 'A26', 'highway': 'motorway'}))
+
+    def test_same_mapped_way_preserves_other_through_stations_and_foreign_guide_ids(self):
+        current = guide(1, 10, 'Current', kind='through')
+        same_place = guide(2, 10, 'Older', kind='through', lon=LON+.0001)
+        opposite = guide(3, 10, 'Opposite', kind='through', reverse=True)
+        distinct_station = guide(4, 10, 'Another station', kind='through', lon=LON+.006)
+        distinct_way = guide(5, 11, 'Another way', kind='through')
+        milestone = dict(id=-20, mile_marker={'mile': 34})
+        collision = guide(-20, 10, 'Exit ID collision')
+        result = highwaysigns._merge_french([current, milestone],
+                                          [same_place, opposite, distinct_station, distinct_way, collision], self.country)
+        self.assertEqual(result, [current, milestone, opposite, distinct_station, distinct_way])
+
+    def test_reviewed_site_is_retained_with_local_copy_of_the_exact_ramp(self):
+        site = next(s for s in frhighway_refs.addon_catalogue()['exits'] if s['review'].get('fallback_only'))
+        lo, la = site['review']['junction']
+        ramp = site['review']['ramp_id']
+        frame = geodesy.EnuFrame(la, lo)
+        source_data = dict(site['source'], label={'ref': '9', 'names': ['Different'], 'routes': []})
+        source_data['fr_through_label'] = source_data['label']
+        local = dict(id=-ramp, lon=lo, lat=la, exit=source_data)
+        write(self.folder / 'fr', [local])
+        with mock.patch.object(countrybounds, 'bundled', return_value=SimpleNamespace(
+                codes_at=lambda pts: ['FR'] * len(pts), at=lambda *pt: 'FR')):
+            found = highwaysigns.tile_objects(self.source(), frame, 0, 0, french=True)
+        actual, = [row for row in found if row.get('exit', {}).get('ramp_id') == ramp]
+        self.assertEqual(actual['exit'], dict(site['source'], fr_bundled=True))
+
+    def test_revisit_stamp_requires_coverage_and_exact_french_membership(self):
+        write(self.folder / 'fr', [guide(-20, 10, 'Nearby')])
+        source = self.source()
+        box = roads.tile_bbox(0, 0)
+        with mock.patch.object(euguardrails, 'enabled', return_value=True), \
+                mock.patch.object(countrybounds, 'bundled', return_value=self.country) as borders, \
+                mock.patch.object(countrybounds, 'signature', return_value='borders'):
+            self.assertEqual(source.french_overlay_version(geodesy.EnuFrame(40., -77.), box), ())
+            borders.assert_not_called()
+            self.assertEqual(source.french_overlay_version(geodesy.EnuFrame(LAT+.025, LON), box), ())
+            borders.assert_called_once()
+            self.assertEqual(source.french_overlay_version(self.frame, box),
+                             ('fr-sign-overlay', 'local:sha256:test', 'borders'))
+
+    def test_missing_or_invalid_overlay_does_not_fetch_country_or_change_the_stamp(self):
+        box = roads.tile_bbox(0, 0)
+        with mock.patch.object(countrybounds, 'bundled') as borders:
+            self.assertEqual(self.source().french_overlay_version(self.frame, box), ())
+            write(self.folder / 'fr', [guide(-20, 10, 'Ignored')])
+            (self.folder / 'fr' / 'manifest.json').write_text('{"format":999}', encoding='utf-8')
+            self.assertIsNone(self.source().french_overlay)
+            self.assertEqual(self.source().french_overlay_version(self.frame, box), ())
+            borders.assert_not_called()
+
+    def test_revisit_stamp_covers_the_guide_search_across_a_shard_seam(self):
+        seam = signshards.tile_bounds(*signshards.tile(LAT, LON))[2]
+        frame = geodesy.EnuFrame(LAT, seam-.005)
+        write(self.folder / 'fr', [guide(-20, 10, 'Next shard', lon=seam+.005)])
+        source = self.source()
+        box = roads.tile_bbox(0, 0)
+        with mock.patch.object(euguardrails, 'enabled', return_value=True), \
+                mock.patch.object(countrybounds, 'bundled', return_value=self.country), \
+                mock.patch.object(countrybounds, 'signature', return_value='borders'):
+            self.assertEqual(source.french_overlay_version(frame, box),
+                             ('fr-sign-overlay', 'local:sha256:test', 'borders'))
+
+
+if __name__ == '__main__':
+    unittest.main()

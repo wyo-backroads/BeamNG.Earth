@@ -294,9 +294,10 @@ def _advance_approach(extra, pavements, q, travel, *, exact=False):
 
     tags = extra.get('main_tags', {})
     cls = tags.get('highway')
+    mapped = exitsigns.is_expressway(tags)
     if cls is None or cls == 'motorway':
         classes = ('motorway',)
-    elif (cls == 'trunk' and extra.get('fr_support') != 'cantilever') or exitsigns.is_expressway(tags):
+    elif (cls == 'trunk' and extra.get('fr_support') != 'cantilever') or mapped:
         classes = (cls,)
         exact = True
     else:
@@ -305,7 +306,7 @@ def _advance_approach(extra, pavements, q, travel, *, exact=False):
                                      exact=exact or extra.get('fr_bundled', False), classes=classes)
     if match is None and cls is None:
         match = throughsigns._candidate(pavements, q, travel, extra['main_ids'], exact=True, classes=('trunk',))
-    if match is not None and (match[2][2].cls == 'motorway' or divided_expressway(pavements, match)):
+    if match is not None and (match[2][2].cls == 'motorway' or divided_expressway(pavements, match, mapped=mapped)):
         return match
     return None
 
@@ -577,14 +578,16 @@ def opposing_trunk(pavements, found):
         return opposing_carriageway(pavements, found)
 
 
-def divided_expressway(pavements, found):
+def divided_expressway(pavements, found, *, mapped=False):
     """Keep full gantries on divided approaches and off roads with sidewalks."""
     opposite = opposing_carriageway(pavements, found)
     if opposite is None:
         return False
     main, other = found[2][2], opposite[2][2]
+    # Speed helps identify an expressway from the trunk class alone. An
+    # explicitly mapped expressway can slow near a split.
     return (found[4] >= 7. and opposite[3] >= 7. and not (main.sides or other.sides)
-            and all(spec.kmh is None or spec.kmh >= 70. for spec in (main, other)))
+            and (mapped or all(spec.kmh is None or spec.kmh >= 70. for spec in (main, other))))
 
 
 def lane_edge(match, width, right):

@@ -255,7 +255,8 @@ def _assembly(frame, obj, pavements, q, direction, box, elev, chunks, content,
         return None
     if expressway:
         import frmotorway_layout
-        if not frmotorway_layout.divided_expressway(pavements, found):
+        if not frmotorway_layout.divided_expressway(
+                pavements, found, mapped=signs.is_expressway(extra.get('main_tags', {}))):
             return None
         check_span = True
     _, fid, near, travel, width = found

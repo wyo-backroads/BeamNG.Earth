@@ -20,6 +20,9 @@ BeamNG.drive’s Mod Manager to avoid duplicate signs at the test sites.
 | A26 Setques toll plaza | `50.71905, 2.17249` | Setques, toward the canopy |
 | Calais A16 / A26 split | `50.9349, 1.8965` | Dunkerque, eastbound |
 | Calais A216 shared advance signs | `50.9455024, 1.9047803` | A16, southbound |
+| N89/E70 Artigues-près-Bordeaux | `44.8687823, -0.5004103` | Bordeaux, westbound |
+| N118 Saclay | `48.7227358, 2.1679996` | Paris, northbound |
+| D751 Port-Saint-Père | `47.1302072, -1.7466757` | D758 exit, westbound |
 | Bordeaux A630 / A62 | `44.77822, -0.56630` | Exit 19, eastbound |
 | Bordeaux A630 procedural stack | `44.780618, -0.578787` | Exit 18, east-southeast |
 | Bordeaux A630 Exit 18 cantilever | `44.7832967, -0.5880527` | Exit 18, eastbound |
@@ -44,10 +47,11 @@ road index.
 
 French autoroutes and divided expressways use a shared decision gantry when
 the road and shoulders have clearance. The through board uses mapped destinations
-or the current route number. Divided national and departmental roads indexed as
-`trunk` work with the existing sign feed. Roads indexed as `primary` or `secondary`
-require an explicit expressway tag and a sign shard built with this fork's
-updated `tools/build_sign_tags.py`.
+or the current route number. The fork ships an OpenStreetMap sign index for
+metropolitan France, including Corsica. It supplies mapped exits and through
+destinations alongside the weekly sign feed. Roads indexed as `primary` or
+`secondary` qualify when they are tagged `motorroad=yes` or `expressway=yes` and
+have a divided carriageway in the generated map.
 
 Toll scenery follows mapped toll lanes. The same canopy and booth modules fit
 ramp-scale toll stations and wider plazas. Payment icons are lane-specific when
@@ -64,6 +68,16 @@ clearance. [French trial sites](https://www.legifrance.gouv.fr/jorf/id/JORFSCTA0
 The procedural signs are part of the fork’s world server. When merging a
 later upstream `dev` build into `french-road-sign-addon`, run the French sign
 checks in the quality gate before packaging the fork.
+
+The source extract is recorded in `server/data/fr_signs/manifest.json`. To refresh
+it, install `osmium==4.3.2` into the project's Python environment and run the
+builder with a Geofabrik France PBF and the regional `country_bands.bin` file.
+Build into a fresh directory, then replace the bundled index as a unit.
+
+```sh
+python tools/build_sign_tags.py france-latest.osm.pbf build/signs-fr-next \
+  --france-overlay --country-bands /path/to/country_bands.bin
+```
 
 Run `python tools/build_french_motorway_safety.py` from the repository root to
 rebuild the four safety models and lossless face sources. The regular installer

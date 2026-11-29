@@ -182,18 +182,19 @@ class FrenchMotorwayTest(unittest.TestCase):
             label={'names': ['Paris'], 'routes': ['A4']})))
 
     def test_divided_trunks_and_mapped_secondary_expressways_pair_the_stacks(self):
-        for cls, flags, qualifies in (
-            ('trunk', {}, True),
-            ('secondary', {'motorroad': 'yes'}, True),
-            ('primary', {'expressway': 'yes'}, True),
-            ('secondary', {}, False),
+        for cls, flags, kmh, qualifies in (
+            ('trunk', {}, 90., True),
+            ('trunk', {}, 50., False),
+            ('secondary', {'motorroad': 'yes'}, 90., True),
+            ('primary', {'expressway': 'yes'}, 50., True),
+            ('secondary', {}, 90., False),
         ):
-            with self.subTest(cls=cls, flags=flags):
+            with self.subTest(cls=cls, flags=flags, kmh=kmh):
                 objects, rows, _ = french_fixture()
                 extra = objects[0]['exit']
                 extra['main_tags'] = dict(highway=cls, oneway='yes', ref='D 700', lanes='2', **flags)
                 extra['through_label'] = dict(names=['Amiens', 'Les Hameaux'], routes=['D 700'])
-                rows = [(fid, spec._replace(cls=cls), line, width) for fid, spec, line, width in rows]
+                rows = [(fid, spec._replace(cls=cls, kmh=kmh), line, width) for fid, spec, line, width in rows]
                 _, spec, line, width = rows[0]
                 rows.append(('osm:w101:0', spec._replace(dir=-1), line+np.array([0., 16., 0.]), width))
                 context = SimpleNamespace(pavements=lambda *_: rows)

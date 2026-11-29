@@ -23,6 +23,7 @@ network never sits in one dict. Data: (c) OpenStreetMap contributors, ODbL 1.0.
 """
 import argparse
 import gzip
+import hashlib
 import json
 import math
 import os
@@ -48,8 +49,11 @@ import throughsigns  # noqa: E402
 WAY_KEYS = tuple(dict.fromkeys(throughsigns.WAY_KEYS + milemarkers.WAY_KEYS))
 NODE_KEYS = tuple(dict.fromkeys(exitsigns.EXIT_KEYS + milemarkers.TAG_KEYS + ("highway",)))
 MAIN, LINKS = set(exitsigns.MAIN_CLASSES), set(exitsigns.LINK_CLASSES)
-# A cheap build-time prefilter. The client applies the exact French border to every assembly.
+# A cheap build-time prefilter for the mainland and Corsica. The dedicated
+# overlay also checks the exact French country bands before publishing.
 FR_BOX = (-5.3, 41.2, 8.35, 51.25)
+CORSICA_BOX = (8.45, 41.25, 9.65, 43.15)
+FR_BOXES = (FR_BOX, CORSICA_BOX)
 MARGIN_DEG = 0.05           # mainline ways this far round an exit tile (latitude degrees: ~5.5 km > APPROACH_M)
 RAMP_KEEP_M = 320.0         # of a ramp: the gore search reads its first exitsigns.GORE_SEARCH_M
 SIMPLIFY_M = 0.5            # the paths' Douglas-Peucker tolerance
@@ -239,7 +243,12 @@ def _record(kind, oid, lon, lat, d):
     return {"id": int(oid), "k": kind, "lon": lon, "lat": lat, "d": d}
 
 
-def exits(main, links, junctions, relations, places, de_tags=None):
+def _near_france(west, south, east, north):
+    return any(west <= x1 and east >= x0 and south <= y1 and north >= y0
+               for x0, y0, x1, y1 in FR_BOXES)
+
+
+def exits(main, links, junctions, relations, places, de_tags=None, *, include_german=True):
     """exitsigns.index_records per z7 tile of the links' first nodes, with the mainline ways near it; the exits inside
     Germany get the German block (_german). de_tags: first_pass's extra keys (None: the ways' own tags have them)."""
     groups = defaultdict(list)
@@ -247,15 +256,14 @@ def exits(main, links, junctions, relations, places, de_tags=None):
         refs = row[1]
         start = refs[-1] if exitsigns._direction(row[2]) == -1 else refs[0]
         at = places.point(int(start))
-        if at is not None and (row[2]['highway'] in LINKS or
-                               FR_BOX[0] <= at[0] <= FR_BOX[2] and FR_BOX[1] <= at[1] <= FR_BOX[3]):
+        if at is not None and (row[2]['highway'] in LINKS or _near_france(at[0], at[1], at[0], at[1])):
             groups[signshards.tile(at[1], at[0])].append(row)
     boxes = places.bboxes(main)
     link_boxes = None
     out, t0 = [], time.time()
     for i, (key, part) in enumerate(sorted(groups.items())):
         lon0, lat0, lon1, lat1 = signshards.tile_bounds(*key)
-        french = lon0 <= FR_BOX[2] and lon1 >= FR_BOX[0] and lat0 <= FR_BOX[3] and lat1 >= FR_BOX[1]
+        french = _near_france(lon0, lat0, lon1, lat1)
         pad_lon = MARGIN_DEG / max(0.05, math.cos(math.radians(max(abs(lat0), abs(lat1)))))
         near = np.flatnonzero((boxes[:, 2] >= lon0 - pad_lon) & (boxes[:, 0] <= lon1 + pad_lon)
                               & (boxes[:, 3] >= lat0 - MARGIN_DEG) & (boxes[:, 1] <= lat1 + MARGIN_DEG))
@@ -266,7 +274,7 @@ def exits(main, links, junctions, relations, places, de_tags=None):
         coords = places.coords(refs)
         found = exitsigns.index_records(ways, part, coords, junctions, french=french)
         throughsigns.annotate_exits(found, relations)
-        if found and _touches_germany(lon0, lat0, lon1, lat1):
+        if include_german and found and _touches_germany(lon0, lat0, lon1, lat1):
             if link_boxes is None:
                 link_boxes = places.bboxes(links)
             _german([o for o in found if not o['ways'][0].get('fr_only')], key, main, links,
@@ -471,7 +479,7 @@ def _german_block(e, g, junctions):
     return {"de": de, "de_approach": [coords[n] for n in nodes[::-1]],
             "de_ramp": _head([coords[n] for n in ramp_nodes], DE_RAMP_M).tolist()}
 
-def exit_records(found):
+def exit_records(found, *, overlay=False):
     """The shard records of the exits, with compact French and German data where available."""
     out = []
     for obj in found:
@@ -491,8 +499,10 @@ def exit_records(found):
         continuation = throughsigns.label(e.get('fr_continuation_tags', {}))
         if continuation:
             d['fr_through_label'] = continuation
-        if continuation or e.get('fr_only'):
+        if continuation or e.get('fr_only') or overlay:
             d['main_id'] = e['main_id']
+        if continuation and overlay:
+            d['fr_continuation_id'] = e['fr_continuation_id']
         names = exitsigns.extended_destination_names(e["label"], e.get("ramp_tags", {}))
         if names:
             d["label"] = dict(e["label"], fr_full_names=names)
@@ -506,9 +516,9 @@ def exit_records(found):
     return out
 
 
-def through(main, found, relations, places):
+def through(main, found, relations, places, *, overlay=False):
     """throughsigns.index_records over the mainline ways with a destination block (few: a planet in one go)."""
-    ways = [(w, r.tolist(), t) for w, r, t in main if t['highway'] in MAIN
+    ways = [(w, r.tolist(), t) for w, r, t in main if (t['highway'] in MAIN or overlay and exitsigns.is_expressway(t))
             and throughsigns.label(t, relations.get(w, ())) is not None]
     if not ways:
         return []
@@ -555,11 +565,28 @@ def miles(main, milestones, route_rows, places):
     return [out[k] for k in sorted(out)]
 
 
-def write(out, records, stats):
+def inside_france(records, countries):
+    """Limit a regional extract to French points, including at its land borders."""
+    if not records:
+        return []
+    codes = countries.codes_at([(record['lat'], record['lon']) for record in records])
+    return [record for record, code in zip(records, codes) if code == 'FR']
+
+
+def france_exits(found, countries):
+    """The regional overlay only adds known directed approaches and exit links."""
+    return inside_france([obj for obj in found
+                          if exitsigns._direction(obj['ways'][0]['main_tags'])
+                          and exitsigns._direction(obj['ways'][0]['ramp_tags'])], countries)
+
+
+def write(out, records, stats, *, overlay=False):
+    os.makedirs(out, exist_ok=True)
     shards = defaultdict(list)
     for r in records:
         shards[signshards.tile(r["lat"], r["lon"])].append(r)
     total = 0
+    digest = hashlib.sha256() if overlay else None
     for (sx, sy), recs in sorted(shards.items()):
         d = os.path.join(out, str(sx))
         os.makedirs(d, exist_ok=True)
@@ -569,15 +596,21 @@ def write(out, records, stats):
         if any("de" in r["d"] for r in recs):
             shard["de"] = signshards.DE_VERSION           # (the server's direction boards step back here)
         body = json.dumps(shard, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        if digest is not None:
+            digest.update(f"{sx}/{sy}\n".encode("ascii"))
+            digest.update(body)
         with open(path + ".part", "wb") as fh:          # (mtime 0: the same planet gives the same bytes)
             with gzip.GzipFile(fileobj=fh, mode="wb", compresslevel=9, mtime=0) as gz:
                 gz.write(body)
         os.replace(path + ".part", path)
         total += os.path.getsize(path)
+    manifest = {"format": signshards.FORMAT, "zoom": signshards.ZOOM,
+                "built": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "shards": len(shards), **stats,
+                "license": "ODbL 1.0, (c) OpenStreetMap contributors"}
+    if digest is not None:
+        manifest.update(overlay="france", built="sha256:" + digest.hexdigest())
     with open(os.path.join(out, "manifest.json"), "w", encoding="utf-8") as fh:
-        json.dump({"format": signshards.FORMAT, "zoom": signshards.ZOOM,
-                   "built": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "shards": len(shards), **stats,
-                   "license": "ODbL 1.0, (c) OpenStreetMap contributors"}, fh)
+        json.dump(manifest, fh)
     print(f"{stats}, {len(shards):,} shards, {total / 1e6:.1f} MB", flush=True)
 
 
@@ -586,9 +619,18 @@ def main():
     ap.add_argument("planet", help="the planet (or an extract): a .osm.pbf path, an http(s) URL (streamed), '-'")
     ap.add_argument("out")
     ap.add_argument("--second-pass", help="the planet again for the second pass (a path, or '-' stdin: streaming)")
+    ap.add_argument("--france-overlay", action="store_true",
+                    help="build an additive France-only exit and destination index from a French OSM extract")
+    ap.add_argument("--country-bands", help="country_bands.bin to apply the exact French border in overlay mode")
     a = ap.parse_args()
+    countries = None
+    if a.france_overlay:
+        if not a.country_bands:
+            ap.error("--france-overlay requires --country-bands")
+        from countrybounds import BandIndex
+        countries = BandIndex(a.country_bands)
     t0 = time.time()
-    de_tags = {}
+    de_tags = None if a.france_overlay else {}
     main_ways, links, junctions, milestones, relations, route_rows = first_pass(a.planet, de_tags)
     print(f"pass 1: {len(main_ways):,} mainline ways, {len(links):,} links, {len(junctions):,} junctions, "
           f"{len(milestones):,} milestones, {len(route_rows):,} Interstate members, {time.time() - t0:.0f} s",
@@ -597,14 +639,18 @@ def main():
            else np.zeros(0, np.int64))
     places = Places(*_rail().second_pass(a.second_pass or a.planet, ids))
     print(f"pass 2: {len(places.nid):,} node places, {time.time() - t0:.0f} s", flush=True)
-    found = exits(main_ways, links, junctions, relations, places, de_tags)
+    found = exits(main_ways, links, junctions, relations, places, de_tags, include_german=not a.france_overlay)
+    if countries is not None:
+        found = france_exits(found, countries)
     print(f"exits: {len(found):,}, {time.time() - t0:.0f} s", flush=True)
-    over = through(main_ways, found, relations, places)
+    over = through(main_ways, found, relations, places, overlay=a.france_overlay)
+    if countries is not None:
+        over = inside_france(over, countries)
     print(f"overhead stations: {len(over):,}, {time.time() - t0:.0f} s", flush=True)
-    mile = miles(main_ways, milestones, route_rows, places)
+    mile = [] if a.france_overlay else miles(main_ways, milestones, route_rows, places)
     print(f"mile references: {len(mile):,}, {time.time() - t0:.0f} s", flush=True)
-    write(a.out, exit_records(found) + over + mile,
-          {"exits": len(found), "through": len(over), "miles": len(mile)})
+    write(a.out, exit_records(found, overlay=a.france_overlay) + over + mile,
+          {"exits": len(found), "through": len(over), "miles": len(mile)}, overlay=a.france_overlay)
     print(f"done in {time.time() - t0:.0f} s")
 
 
