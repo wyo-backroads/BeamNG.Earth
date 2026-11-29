@@ -481,9 +481,11 @@ def exit_records(found):
              "through_label": e.get("through_label")}
         # Keep the current mainline identity even without destination names.
         # French portiques can then show A4 without borrowing an exit's cities.
-        d["main_tags"] = {k: e.get("main_tags", {})[k] for k in
-                          ("highway", "ref", "lanes", "int_ref", "oneway", "motorroad", "expressway")
-                          if k in e.get("main_tags", {})}
+        tags = e.get('main_tags', {})
+        identity = ('highway', 'ref', 'lanes', 'int_ref')
+        if exitsigns.is_expressway(tags):
+            identity += ('oneway', 'motorroad', 'expressway')
+        d['main_tags'] = {k: tags[k] for k in identity if k in tags}
         if e.get('fr_only'):
             d['fr_only'] = True
         continuation = throughsigns.label(e.get('fr_continuation_tags', {}))

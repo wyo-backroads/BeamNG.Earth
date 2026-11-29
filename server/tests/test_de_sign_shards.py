@@ -22,7 +22,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 import signshards  # noqa: E402
 import build_sign_tags as builder  # noqa: E402
 
-BASE_KEYS = {"label", "approach", "ramp", "main_ids", "ramp_id", "side", "through_label"}
+BASE_KEYS = {"label", "approach", "ramp", "main_ids", "ramp_id", "side", "through_label", "main_tags"}
 DE = (49.02, 12.16)          # Barbing (lat, lon)
 CZ = (49.74, 13.37)          # Pilsen: Czech and well away from the border (the outline carries a buffer)
 US = (39.0, -76.95)
@@ -96,6 +96,7 @@ class OutsideGermanyTest(unittest.TestCase):
                 plain_records, plain_bodies = build(neutraubling(origin), german=False)
                 self.assertEqual(len(records), 1)
                 self.assertEqual(set(records[0]["d"]), BASE_KEYS)
+                self.assertEqual(records[0]['d']['main_tags'], {'highway': 'motorway', 'ref': 'A 3', 'int_ref': 'E 56'})
                 self.assertEqual(bodies, plain_bodies)
                 self.assertTrue(all("de" not in b for b in bodies.values()))
 
