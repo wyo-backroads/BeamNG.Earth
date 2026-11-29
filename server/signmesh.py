@@ -119,13 +119,14 @@ class Mesh:
             for a in np.linspace(start,start+90,5):
                 rad=math.radians(a);pts.append((cx+r*math.cos(rad),y,cz+r*math.sin(rad)))
         self.face(mat,pts)
-    def panel_body(self,w,h,z,r):
+    def panel_body(self,w,h,z,r,*,face_y=-.025,back_y=.025,close_front=True):
         points=[];r=min(r,w/2,h/2)
         for cx,cz,start in ((w/2-r,z-h/2+r,-90),(w/2-r,z+h/2-r,0),(-w/2+r,z+h/2-r,90),(-w/2+r,z-h/2+r,180)):
             for a in np.linspace(start,start+90,5):
                 a=math.radians(a);points.append((cx+r*math.cos(a),cz+r*math.sin(a)))
-        front=[(x,-.025,zz)for x,zz in points];back=[(x,.025,zz)for x,zz in points]
-        self.face(METAL,front);self.face(METAL,list(reversed(back)))
+        front=[(x,face_y,zz)for x,zz in points];back=[(x,back_y,zz)for x,zz in points]
+        if close_front:self.face(METAL,front)
+        self.face(METAL,list(reversed(back)))
         for i,a in enumerate(front):
             j=(i+1)%len(front);self.face(METAL,[a,back[i],back[j],front[j]])
     def german_frame(self,w,h,z):

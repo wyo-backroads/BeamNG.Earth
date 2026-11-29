@@ -170,6 +170,101 @@ def roadside_size(label, kind, state=None):
     return (plan['width'], plan['height']) if plan else (2.8, .65)
 
 
+def _advance_cantilever(frame, sign, obj, pavements, elev, chunks):
+    """Keep the existing advance station and fit one right shoulder column."""
+    import exitsigns
+    import frhighwaysigns
+
+    extra = obj['exit']
+    if extra.get('main_tags', {}).get('highway') not in (None, 'motorway'):
+        return None
+    match = throughsigns._candidate(pavements, np.asarray(sign['road_point']), np.asarray(sign['travel']),
+                                    extra['main_ids'], exact=extra.get('fr_bundled', False))
+    if match is None or match[2][2].cls != 'motorway':
+        return None
+    _, _, near, travel, paved_width = match
+    at = near[6]
+    right = np.array([travel[1], -travel[0]])
+    edge = lane_edge(near, paved_width, right)
+    # The face covers the right side of the approach, while the post stays out
+    # of the whole rendered ribbon including its paved shoulder.
+    board = edge - min(3.2, edge*.65)
+    width = sign['width']
+    start = max(edge+1.25, board+width/2+.70)
+    arm_left = -width/2 + .15
+    outlines = exitsigns._outlines(pavements)
+    for offset in (0., .75, 1.5, 2.25, 3.):
+        post = start+offset
+        span = post-board-arm_left
+        if span > 10.0:
+            return None
+        foot = at+right*post
+        if not exitsigns._clear(foot, .80, outlines):
+            continue
+        # The post and every part of the projected panel/beam must clear decks.
+        samples = at+np.linspace(board-width/2, post+.35, int(np.ceil(span))+2)[:, None]*right
+        if any(exitsigns._on_deck(point, chunks, 1.1) for point in samples):
+            continue
+        feet = at+(post+np.array([-.32, .32]))[:, None]*right
+        samples = np.vstack((samples, feet))
+        lat, lon, _ = frame.enu_to_geodetic(samples[:, 0], samples[:, 1], 0.)
+        height = np.asarray(elev(lat, lon), dtype=float)
+        ground = np.asarray(frame.geodetic_to_enu(lat, lon, height)[2])
+        if not np.isfinite(ground).all() or abs(ground[-2]-ground[-1]) > .30:
+            continue
+        centre = at+right*board
+        surface = exitsigns._ground_z(frame, elev, centre)
+        base = exitsigns._ground_z(frame, elev, foot)
+        if not np.isfinite([surface, base]).all():
+            continue
+        bottom = max(float(ground.max()), surface, base)+6.
+        if bottom-base > 9.:
+            continue  # descending shoulder would need an unusually tall support
+        plan = frhighwaysigns.compose(sign['label'], True, sign['distance'], roadside=True, side=sign['side'])
+        if plan is None:
+            return None
+        beam = bottom+plan['body_height']*.48
+        return dict(sign, centre=[*map(float, centre), surface], travel=travel.tolist(), bottom=bottom,
+                    fr_advance_arm=dict(post=post-board, base=base, left=arm_left, beam=beam))
+    return None
+
+
+def _cantilever_extents(sign):
+    """Face, arm and upright as separate envelopes for sign conflict checks."""
+    arm = sign.get('fr_advance_arm')
+    if arm is None:
+        return [sign]
+    travel = np.asarray(sign['travel'])
+    right = np.array([travel[1], -travel[0], 0.])
+    centre = np.asarray(sign['centre'])
+    reach = arm['post']-arm['left']
+    arm_centre = centre+right*(arm['left']+reach/2)
+    post_centre = centre+right*arm['post']
+    return [sign,
+            dict(sign, centre=arm_centre, width=reach, bottom=arm['beam']-.25, height=.5),
+            dict(sign, centre=post_centre, width=.64, bottom=arm['base'], height=arm['beam']-arm['base']+.35)]
+
+
+def advance_cantilevers(frame, roadside, overheads, objects, contexts, elev, chunks):
+    """Promote advance boards after normal station conflict resolution."""
+    import signlayout
+
+    result = list(roadside)
+    for i, sign in enumerate(result):
+        if sign['kind'] != 'advance':
+            continue
+        oid = sign['id']
+        candidate = _advance_cantilever(frame, sign, objects[oid], contexts[oid], elev, chunks)
+        if candidate is None:
+            continue
+        existing = (*overheads, *result[:i], *result[i+1:])
+        if not any(signlayout.overlap(envelope, other)
+                   for envelope in _cantilever_extents(candidate)
+                   for source in existing for other in _cantilever_extents(source)):
+            result[i] = candidate
+    return result
+
+
 def add_overheads(frame, roadside, objects, contexts, area, elev, chunks, replaced):
     """One motorway decision assembly; try upstream ground if a deck blocks it.
 

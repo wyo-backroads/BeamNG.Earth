@@ -2,6 +2,9 @@
   "format": 1,
   "source": "Approach paths, ramp IDs and road destinations from November 2026 OpenStreetMap extracts. Register colors, lettering, and subsets transcribed from the Rocade Minière, Laon, Calais, and Bordeaux reference images. Positions are planned against the loaded road network. The A5 distance face uses the photographed values and route tabs at a test station on OSM way 413385630, which has the same five destinations. The photographed post was not surveyed.",
   "license": "Road data © OpenStreetMap contributors, ODbL 1.0. https://www.openstreetmap.org/copyright",
+  "shared_gantries": [
+    {"split": "a16-a26-calais-split", "advance": "a16-calais-port-east", "advance_m": 500}
+  ],
   "exits": [
     {
       "review": {
@@ -467,6 +470,105 @@
         "main_tags": {
           "highway": "trunk",
           "ref": "D 301",
+          "oneway": "yes"
+        }
+      }
+    },
+    {
+      "review": {
+        "id": "a630-exit18-east-advance",
+        "ramp_id": 157261380,
+        "exit_ref": "18",
+        "junction": [-0.5755215, 44.7799149],
+        "travel": [0.962145, -0.272538],
+        "fallback_only": true,
+        "exit": {
+
+        }
+      },
+      "source": {
+        "label": {
+          "ref": "18",
+          "names": ["Léognan", "Cadaujac", "Villenave d’Ornon"],
+          "routes": []
+        },
+        "main_ids": [382754319, 1442853571, 1442853782],
+        "ramp_id": 157261380,
+        "side": 1,
+        "approach": [
+          [-0.5968555, 44.7867333], [-0.5961268, 44.7864311], [-0.593305, 44.7852722],
+          [-0.59309, 44.7851876], [-0.5915627, 44.784579], [-0.5903438, 44.7841191],
+          [-0.589177, 44.7836894], [-0.5889514, 44.7836132], [-0.5880527, 44.7832967],
+          [-0.5878908, 44.7832386], [-0.5863483, 44.7827346], [-0.5851289, 44.7823462],
+          [-0.583462, 44.7818408], [-0.5829241, 44.7816955], [-0.5808767, 44.7811475],
+          [-0.580355, 44.7810095], [-0.5796164, 44.7808172], [-0.578874, 44.7806377],
+          [-0.5777699, 44.7803863], [-0.577133, 44.7802412], [-0.5755215, 44.7799149]
+        ],
+        "ramp": [
+          [-0.5755215, 44.7799149], [-0.5747772, 44.7797074], [-0.5740947, 44.7795566],
+          [-0.5713009, 44.778741], [-0.5709351, 44.7786593], [-0.5708671, 44.7786336],
+          [-0.5708067, 44.7785831], [-0.5707747, 44.7785382], [-0.5707639, 44.7784652]
+        ],
+        "ramp_tags": {
+          "destination": "Léognan;Cadaujac;Villenave d’Ornon;Pont de la Maye",
+          "highway": "motorway_link",
+          "lane_markings": "yes",
+          "maxspeed": "50",
+          "oneway": "yes",
+          "surface": "asphalt"
+        },
+        "main_tags": {
+          "highway": "motorway",
+          "ref": "A 630",
+          "lanes": "3",
+          "oneway": "yes"
+        }
+      }
+    },
+    {
+      "review": {
+        "id": "a630-thouars-nord-advance",
+        "ramp_id": 1249930850,
+        "exit_ref": "",
+        "junction": [-0.5926461, 44.7851597],
+        "travel": [-0.87567, 0.482911],
+        "fallback_only": true,
+        "exit": {
+
+        }
+      },
+      "source": {
+        "label": {
+          "ref": "",
+          "names": ["Aire de Thouars Nord"],
+          "routes": []
+        },
+        "main_ids": [172359386, 481024957, 481024958, 1367641862, 1367641863],
+        "ramp_id": 1249930850,
+        "side": 1,
+        "approach": [
+          [-0.5703404, 44.7790932], [-0.5738379, 44.779717], [-0.5757291, 44.7800879],
+          [-0.5772593, 44.7804071], [-0.5788515, 44.7807694], [-0.5795758, 44.7809448],
+          [-0.5816527, 44.7814743], [-0.5827874, 44.7817886], [-0.5836711, 44.7820419],
+          [-0.5850705, 44.7824606], [-0.5862752, 44.7828525], [-0.587801, 44.783345],
+          [-0.5886245, 44.7836387], [-0.589096, 44.7838076], [-0.5902685, 44.7842392],
+          [-0.5914691, 44.7846957], [-0.5914824, 44.784701], [-0.5926461, 44.7851597]
+        ],
+        "ramp": [
+          [-0.5926461, 44.7851597], [-0.5931843, 44.7854496], [-0.5935783, 44.7856182],
+          [-0.5938722, 44.785759], [-0.5940107, 44.7858429]
+        ],
+        "ramp_tags": {
+          "destination": "Aire de Thouars Nord",
+          "highway": "motorway_link",
+          "lanes": "1",
+          "oneway": "yes",
+          "surface": "asphalt"
+        },
+        "main_tags": {
+          "highway": "motorway",
+          "ref": "A 630",
+          "lanes": "3",
           "oneway": "yes"
         }
       }

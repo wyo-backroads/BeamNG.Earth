@@ -14,6 +14,10 @@ import frdestinations
 
 GAP = .065
 TOLL_BAND = .36
+# Textured glyphs need a stable depth separation from opaque paint as the camera pulls back.
+LEGEND_Y = -.100
+INSET_FACE_Y = -.115
+INSET_LEGEND_Y = -.187
 MATERIALS = sm.MATERIALS + ['bne_fr_highway_blue', 'bne_fr_highway_green', 'bne_fr_highway_glyph_yellow']
 BLUE, GREEN, YELLOW_GLYPH = len(sm.MATERIALS), len(sm.MATERIALS)+1, len(sm.MATERIALS)+2
 
@@ -264,6 +268,13 @@ def finalize(sign):
             lanes=p.get('fr_lanes', sign.get('fr_lanes', 2)), side=p.get('side', sign.get('side', 1)))
         if p['fr_plan']:
             p['width'], p['height'] = p['fr_plan']['width'], p['fr_plan']['height']
+            if advance := p.get('fr_advance'):
+                upper = compose(advance['label'], exit=True, distance=advance['distance'])
+                if upper is not None:
+                    p['fr_advance_plan'] = upper
+                    p['fr_advance_raise'] = p['height']+.10
+                    p['width'] = max(p['width'], upper['width'])
+                    p['height'] = p['fr_advance_raise']+upper['height']
             panels.append(p)
     sign['panels'] = panels
     if not panels:
@@ -319,7 +330,8 @@ def colour_index(colour):
     return {'blue': BLUE, 'green': GREEN, 'white': sm.WHITE, 'yellow': sm.YELLOW}.get(colour, sm.WHITE)
 
 
-def text(mesh, value, x, z, cap, width, colour='white', left=False, italic=False, right=False, font=None):
+def text(mesh, value, x, z, cap, width, colour='white', left=False, italic=False, right=False, font=None,
+         y=LEGEND_Y):
     font = font or face_font(colour)
     shaped = legend_shape(value, font)
     ink = legend_width(value, font)*cap
@@ -341,11 +353,11 @@ def text(mesh, value, x, z, cap, width, colour='white', left=False, italic=False
             left_x = origin+(cursor+l*stretch*scale)*height
             right_x = origin+(cursor+r*stretch*scale)*height
             low_z, high_z = baseline+b*height*scale, baseline+t*height*scale
-            mesh.face(material, [(left_x,-.045,low_z),(right_x,-.045,low_z),
-                                 (right_x,-.045,high_z),(left_x,-.045,high_z)],
+            mesh.face(material, [(left_x,y,low_z),(right_x,y,low_z),
+                                 (right_x,y,high_z),(left_x,y,high_z)],
                       [(u0,v0),(u1,v0),(u1,v1),(u0,v1)])
     else:
-        mesh.text(value, z, -.045, cap, width, white=colour in ('blue', 'green'),
+        mesh.text(value, z, y, cap, width, white=colour in ('blue', 'green'),
                   font_key=font, x_offset=x, centre_ink=True, uppercase=False)
     if italic:
         # A geometric slant is an illustration of L4, not a supplied L4 font.
@@ -358,7 +370,7 @@ def text(mesh, value, x, z, cap, width, colour='white', left=False, italic=False
 def arrow(mesh, x, z, height=.68, side=0, colour='blue'):
     """Broad French lane arrow; side=0 points down, ±1 points to an exit."""
     scale = height/.8
-    shaft = [(-.085, .32), (.085, .32), (.085, .78), (-.085, .78)]
+    shaft = [(-.085, .38), (.085, .38), (.085, .78), (-.085, .78)]
     head = [(-.34, .38), (0., 0.), (.34, .38)]
     angle = side*np.pi/4 if side else 0.
     rot = np.array([[np.cos(angle), -np.sin(angle)], [np.sin(angle), np.cos(angle)]])
@@ -369,34 +381,38 @@ def arrow(mesh, x, z, height=.68, side=0, colour='blue'):
             p -= [0., .4*scale]
             p = p@rot.T
             p += [0., .4*scale]
-        mesh.face(mat, [(x+a, -.050, z+b) for a, b in p])
+        mesh.face(mat, [(x+a, LEGEND_Y, z+b) for a, b in p])
+
+
+def inset_board(mesh, width, height, z, colour, edge, radius):
+    import frroadmesh as fr
+    fr.board(mesh, width, height, z, colour, edge=edge, r=radius,
+             face_y=INSET_FACE_Y, back_y=fr.BOARD_FACE_Y+.005)
 
 
 def exit_badge(mesh, ref, x, z):
-    import frroadmesh as fr
     width = max(.88, .55+sm.measure(ref, 'l1')[0]*.23)
     anchor = mesh.offset.copy()
-    mesh.offset = anchor+np.array([x, -.012, 0.])@mesh.axes
-    fr.board(mesh, width, .38, z, sm.WHITE, edge=sm.BLACK, r=.18)
+    mesh.offset = anchor+np.array([x, 0., 0.])@mesh.axes
+    inset_board(mesh, width, .38, z, sm.WHITE, sm.BLACK, .18)
     # Original fork pictogram, kept separate from its number.
     left = -width/2+.13
     for pts in ([(0., -.12), (.04, -.12), (.04, .11), (0., .11)],
                 [(.065, -.12), (.105, -.12), (.105, -.01), (.21, .10), (.18, .14), (.065, .015)],
                 [(.15, .14), (.26, .14), (.26, .035)]):
-        mesh.face(sm.BLACK, [(left+a, -.049, z+b) for a, b in pts])
-    text(mesh, ref, .14, z, .23, width-.46)
+        mesh.face(sm.BLACK, [(left+a, INSET_LEGEND_Y, z+b) for a, b in pts])
+    text(mesh, ref, .14, z, .23, width-.46, y=INSET_LEGEND_Y)
     mesh.offset = anchor
 
 
 def departmental_inset(mesh, ref, board_width, z, side):
-    import frroadmesh as fr
     label = ref[0]+' '+ref[1:]
     width = max(.88, sm.measure(label, 'l1')[0]*.23+.22)
     anchor = mesh.offset.copy()
     x = -side*(board_width/2-.16-width/2)
-    mesh.offset = anchor+np.array([x, -.012, 0.])@mesh.axes
-    fr.board(mesh, width, .36, z, sm.YELLOW, edge=sm.BLACK, r=.035, body=False)
-    text(mesh, label, 0., z, .23, width-.14)
+    mesh.offset = anchor+np.array([x, 0., 0.])@mesh.axes
+    inset_board(mesh, width, .36, z, sm.YELLOW, sm.BLACK, .035)
+    text(mesh, label, 0., z, .23, width-.14, y=INSET_LEGEND_Y)
     mesh.offset = anchor
 
 
@@ -405,24 +421,19 @@ def inset_route_width(ref):
 
 
 def motorway_inset(mesh, ref, centre, z):
-    import frroadmesh as fr
     width = inset_route_width(ref)
     anchor = mesh.offset.copy()
-    mesh.offset = anchor+np.array([centre, -.012, 0.])@mesh.axes
-    fr.board(mesh, width, .34, z, BLUE, edge=sm.WHITE, r=.025, body=False)
-    text(mesh, ref[0]+' '+ref[1:], 0., z, .23, width-.14, 'blue')
+    mesh.offset = anchor+np.array([centre, 0., 0.])@mesh.axes
+    inset_board(mesh, width, .34, z, BLUE, sm.WHITE, .025)
+    text(mesh, ref[0]+' '+ref[1:], 0., z, .23, width-.14, 'blue', y=INSET_LEGEND_Y)
     mesh.offset = anchor
 
 
 def toll_inset(mesh, z):
-    import frroadmesh as fr
     cap = .17
     width = sm.measure('péage', 'din')[0]*cap+.23
-    anchor = mesh.offset.copy()
-    mesh.offset = anchor+np.array([0., -.012, 0.])@mesh.axes
-    fr.board(mesh, width, .27, z, BLUE, edge=sm.WHITE, r=.020, body=False)
-    text(mesh, 'péage', 0., z, cap, width-.14, 'blue', italic=True, font='din')
-    mesh.offset = anchor
+    inset_board(mesh, width, .27, z, BLUE, sm.WHITE, .020)
+    text(mesh, 'péage', 0., z, cap, width-.14, 'blue', italic=True, font='din', y=INSET_LEGEND_Y)
 
 
 def route_cartouches(mesh, rows, z):
@@ -436,7 +447,7 @@ def route_cartouches(mesh, rows, z):
             material = {'E': GREEN, 'D': sm.YELLOW, 'M': BLUE}.get(ref[0], sm.RED)
             dark = material == sm.YELLOW
             fr.board(mesh, width, .36, z, material, edge=sm.BLACK if dark else sm.WHITE, r=.014)
-            mesh.text(ref, z, -.045, .23, width-.12, white=not dark,
+            mesh.text(ref, z, LEGEND_Y, .23, width-.12, white=not dark,
                       font_key='l1' if dark else 'fr_motorway', centre_ink=True)
             for x in (-width*.28, width*.28):
                 mesh.box(sm.METAL, (x, .05, z-.23), (.018, .035, .10))
@@ -474,10 +485,10 @@ def draw(mesh, plan, x=0., bottom=0.):
             cap = p['cap']
             chip = max(1.1, sm.measure(p['names'][0], 'fr_motorway')[0]*cap+.22)
             local = mesh.offset.copy()
-            mesh.offset = local+np.array([-width/2+.10+chip/2, -.010, 0.])@mesh.axes
-            fr.board(mesh, chip, p['height']-.18, z, sm.BLACK, edge=sm.BLACK, r=.012)
+            mesh.offset = local+np.array([-width/2+.10+chip/2, 0., 0.])@mesh.axes
+            inset_board(mesh, chip, p['height']-.18, z, sm.BLACK, sm.BLACK, .012)
             start = len(mesh.tm)
-            mesh.text(p['names'][0], z, -.045, cap, chip-.12, white=True,
+            mesh.text(p['names'][0], z, INSET_LEGEND_Y, cap, chip-.12, white=True,
                       font_key='fr_motorway', centre_ink=True)
             mesh.tm[start:] = [YELLOW_GLYPH if m == sm.GLYPH_WHITE else m for m in mesh.tm[start:]]
             mesh.offset = local
@@ -518,17 +529,29 @@ def draw(mesh, plan, x=0., bottom=0.):
     mesh.offset = anchor
 
 
-def mounts(sign):
+def mounts(sign, beam=None):
     """All panels, including shorter stacks, connect physically to one beam."""
     bottom = float(sign['bottom']-sign['centre'][2])
-    beam = bottom+max(p['height'] for p in sign['panels'])*.43
+    if beam is None:
+        beam = bottom+max(p['height'] for p in sign['panels'])*.43
     rows = []
     for p in sign['panels']:
-        top = bottom+p['fr_plan']['body_height']
+        top = bottom+max(raise_z+plan['body_height'] for plan, raise_z in panel_stacks(p))
         lo, hi = bottom+.08, max(top-.06, beam+.18)
-        for xx in (-p['width']*.30, p['width']*.30):
+        half_spacing = panel_mount_spacing(p)
+        for xx in (-half_spacing, half_spacing):
             rows.append(dict(x=p['offset']+xx, bottom=lo, top=hi, beam=beam))
     return beam, rows
+
+
+def panel_stacks(panel):
+    yield panel['fr_plan'], 0.
+    if upper := panel.get('fr_advance_plan'):
+        yield upper, panel['fr_advance_raise']
+
+
+def panel_mount_spacing(panel):
+    return min(plan['width'] for plan, _ in panel_stacks(panel))*.30
 
 
 def support_plan(sign):
@@ -541,7 +564,47 @@ def support_plan(sign):
     return dict(beam=beam, left=left, right=right, posts=posts)
 
 
+def draw_advance_support(mesh, sign, plan, bottom):
+    """Connect every register to the arm extending from the shoulder post."""
+    arm = sign['fr_advance_arm']
+    x, left = arm['post'], arm['left']
+    base = arm['base']-sign['centre'][2]-.18
+    beam = arm['beam']-sign['centre'][2]
+    top = beam+.27
+    mesh.box(sm.METAL, (x, .39, (base+top)/2), (.18, .18, (top-base)/2))
+    mesh.box(sm.METAL, (x, .39, base+.23), (.30, .29, .12))
+    mesh.box(sm.METAL, ((x+left)/2, .39, beam), ((x-left)/2, .20, .21))
+    bottom_rail, top_rail = bottom+.04, bottom+plan['body_height']-.04
+    for rail in (-plan['width']*.30, plan['width']*.30):
+        mesh.box(sm.METAL, (rail, .09, (bottom_rail+top_rail)/2),
+                 (.040, .050, (top_rail-bottom_rail)/2))
+        mesh.box(sm.METAL, (rail, .20, beam), (.065, .13, .070))
+        for panel in plan['panels']:
+            z = bottom+(panel['top']+panel['bottom'])/2
+            mesh.box(sm.METAL, (rail, .046, z), (.080, .041, .032))
+
+
+def draw_gantry_panels(mesh, sign, beam):
+    mesh.transform(sign['centre'], sign['travel'])
+    bottom = float(sign['bottom']-sign['centre'][2])
+    _, rails = mounts(sign, beam)
+    for rail in rails:
+        lo, hi = rail['bottom'], rail['top']
+        mesh.box(sm.METAL, (rail['x'], .10, (lo+hi)/2), (.035, .045, (hi-lo)/2))
+        mesh.box(sm.METAL, (rail['x'], .32, beam), (.045, .24, .065))
+    for panel in sign['panels']:
+        half_spacing = panel_mount_spacing(panel)
+        for plan, raise_z in panel_stacks(panel):
+            for register in plan['panels']:
+                z = bottom+raise_z+(register['top']+register['bottom'])/2
+                for off in (-half_spacing, half_spacing):
+                    mesh.box(sm.METAL, (panel['offset']+off, .05, z), (.07, .045, .045))
+            draw(mesh, plan, panel['offset'], bottom+raise_z)
+
+
 def build(exits, overheads, origin):
+    from frgantries import BEAM_DEPTH
+
     mesh = sm.Mesh(origin)
     mesh.materials = MATERIALS
     for sign in exits:
@@ -563,6 +626,9 @@ def build(exits, overheads, origin):
             continue
         bottom = float(sign.get('bottom', sign['centre'][2]+2.2)-sign['centre'][2])
         draw(mesh, plan, bottom=bottom)
+        if 'fr_advance_arm' in sign:
+            draw_advance_support(mesh, sign, plan, bottom)
+            continue
         # Posts stand at the planner's actual ground samples, not a fixed road Z.
         bases = sign.get('bases', [sign['centre'][2]]*2)
         offsets = sign.get('post_offsets', (-.32, .32))
@@ -577,27 +643,23 @@ def build(exits, overheads, origin):
         if sign is None:
             continue
         mesh.transform(sign['centre'], sign['travel'])
-        bottom = float(sign['bottom']-sign['centre'][2])
-        beam, rails = mounts(sign)
         structure = support_plan(sign)
         left, right = structure['left'], structure['right']
+        beam = structure['beam']
+        reverse = finalize(source['fr_reverse']) if 'fr_reverse' in source else None
+        if reverse:
+            reverse_offset = sign['centre'][2]-reverse['centre'][2]
+            beam = max(beam, mounts(reverse)[0]-reverse_offset)
         # Box-section gantry: continuous columns and a crossbeam behind the faces.
         for x, base in structure['posts']:
             start = float(base-sign['centre'][2])
             top = beam+.29
-            mesh.box(sm.METAL, (x, .56, (start+top)/2), (.18, .24, (top-start)/2))
-            mesh.box(sm.METAL, (x, .56, start+.055), (.30, .35, .055))
-        mesh.box(sm.METAL, ((left+right)/2, .56, beam), ((right-left)/2, .23, .22))
-        for rail in rails:
-            lo, hi = rail['bottom'], rail['top']
-            mesh.box(sm.METAL, (rail['x'], .10, (lo+hi)/2), (.035, .045, (hi-lo)/2))
-            mesh.box(sm.METAL, (rail['x'], .32, beam), (.045, .24, .065))
-        for p in sign['panels']:
-            for register in p['fr_plan']['panels']:
-                z = bottom+(register['top']+register['bottom'])/2
-                for off in (-p['width']*.30, p['width']*.30):
-                    mesh.box(sm.METAL, (p['offset']+off, .05, z), (.07, .045, .045))
-            draw(mesh, p['fr_plan'], p['offset'], bottom)
+            mesh.box(sm.METAL, (x, BEAM_DEPTH, (start+top)/2), (.18, .24, (top-start)/2))
+            mesh.box(sm.METAL, (x, BEAM_DEPTH, start+.055), (.30, .35, .055))
+        mesh.box(sm.METAL, ((left+right)/2, BEAM_DEPTH, beam), ((right-left)/2, .23, .22))
+        draw_gantry_panels(mesh, sign, beam)
+        if reverse:
+            draw_gantry_panels(mesh, reverse, beam+reverse_offset)
     if not mesh.t:
         return None
     return (np.asarray(mesh.p), np.asarray(mesh.t), np.asarray(mesh.uv), MATERIALS, np.asarray(mesh.tm))

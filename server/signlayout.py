@@ -78,7 +78,28 @@ def overlap(a, b, clearance=.5):
     return True
 
 
-def arrange(frame, roadside, overheads, contexts, objects, elev, chunks):
+def _compatible_branch_lanes(a, b):
+    branches = {(label_key(panel['label']), panel.get('side', sign.get('side', 1)), panel['fr_plan']['branch_lanes'])
+                for sign in (a, b) for panel in sign['panels'] if panel['exit']}
+    # Independent arrow groups require separately known lane assignments.
+    return len(branches) < 2 or not any(lanes for _, _, lanes in branches)
+
+
+def _nearby_fork(a, b, forks):
+    """A common decision can share a support before its faces overlap."""
+    if (a['id'] not in forks or forks[a['id']] != forks.get(b['id'])
+            or not a.get('fr_pavement') or a['fr_pavement'] != b.get('fr_pavement')
+            or any(s.get('fr_support') == 'cantilever' for s in (a, b))):
+        return False
+    travel = np.asarray(a['travel'])
+    lateral = np.array([travel[1], -travel[0]])
+    delta = np.asarray(a['centre'][:2])-b['centre'][:2]
+    if np.dot(b['travel'], travel) <= .98 or abs(delta@lateral) >= 3. or abs(delta@travel) > 25.:
+        return False
+    return _compatible_branch_lanes(a, b)
+
+
+def arrange(frame, roadside, overheads, contexts, objects, elev, chunks, *, forks=None):
     """One assembly per station; stagger residual roadside conflicts on clear ground.
 
     Input covers the tile plus MARGIN; ownership is deliberately tested afterwards.
@@ -93,9 +114,14 @@ def arrange(frame, roadside, overheads, contexts, objects, elev, chunks):
     for sign in overheads:
         signature = sign['distance'], tuple(board_key(p, sign) for p in sign['panels'])
         if any(signature == key and np.linalg.norm(np.asarray(sign['centre'])-other['centre']) < 25.
-               and np.dot(sign['travel'], other['travel']) > .98 for key, other in gantries):
+               and np.dot(sign['travel'], other['travel']) > .98
+               and sign.get('fr_pavement') == other.get('fr_pavement') for key, other in gantries):
             continue
         collided = next((i for i, (_, other) in enumerate(gantries) if overlap(sign, other)), None)
+        close = False
+        if collided is None and forks:
+            collided = next((i for i, (_, other) in enumerate(gantries) if _nearby_fork(sign, other, forks)), None)
+            close = collided is not None
         if collided is not None:
             _, other = gantries[collided]
             travel = np.asarray(other['travel'])
@@ -105,8 +131,11 @@ def arrange(frame, roadside, overheads, contexts, objects, elev, chunks):
             compatible_distance = (sign['distance'] == other['distance'] or
                 not any(p['exit'] for p in sign['panels']) or not any(p['exit'] for p in other['panels']))
             distance = other['distance'] if any(p['exit'] for p in other['panels']) else sign['distance']
+            french_boards = bool(sign.get('fr_pavement') and other.get('fr_pavement'))
+            same_pavement = (not french_boards or (sign['fr_pavement'] == other['fr_pavement']
+                             and _compatible_branch_lanes(sign, other)))
             if (np.dot(sign['travel'], travel) > .98 and abs(delta@lateral) < 3.
-                    and compatible_distance):
+                    and compatible_distance and same_pavement):
                 for assembly in (other, sign):
                     for p in assembly['panels']:
                         key = board_key(p, assembly)
@@ -117,14 +146,15 @@ def arrange(frame, roadside, overheads, contexts, objects, elev, chunks):
             # Try combining compatible boards; otherwise move the assembly along
             # its approach and recheck both support locations and height.
             result = None
-            for shift in ([0.] if panels else []) + list(np.arange(8., 65., 8.)):
+            shifts = [] if close else list(np.arange(8., 65., 8.))
+            for shift in ([0.] if panels else []) + shifts:
                 base = other if shift == 0 else sign
                 q = np.asarray(base['centre'][:2])-np.asarray(base['travel'])*shift
                 result = throughsigns._assembly(frame, objects[base['id']], contexts[base['id']], q,
                     np.asarray(base['travel']), (0., 0., 0., 0.), elev, chunks, None,
                     side=base.get('side', 1), distance=distance if shift == 0 else base['distance'], allow_outside=True,
                     branch_panels=panels if shift == 0 else [dict(p, side=p.get('side', sign.get('side', 1)))
-                                                          for p in sign['panels']])
+                                                          for p in sign['panels']], check_span=french_boards and shift == 0)
                 if result and not any(overlap(result, existing) for i, (_, existing) in enumerate(gantries)
                                       if not (shift == 0 and i == collided)):
                     if shift == 0:
@@ -132,9 +162,11 @@ def arrange(frame, roadside, overheads, contexts, objects, elev, chunks):
                     break
                 result = None
             if result is None:
-                continue
-            sign = result
-            signature = sign['distance'], tuple(board_key(p, sign) for p in sign['panels'])
+                if not close:
+                    continue
+            else:
+                sign = result
+                signature = sign['distance'], tuple(board_key(p, sign) for p in sign['panels'])
         gantries.append((signature, sign))
     fixed = [s for _, s in gantries]
     out = []

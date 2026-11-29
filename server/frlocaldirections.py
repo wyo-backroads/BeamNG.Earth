@@ -12,7 +12,7 @@ import geotiles
 import signplacement
 import townsigns
 
-SIGNATURE = 'fr-local-directions-5'      # 4: the cells from the regional data (regionaldata fr_local / fr_priority)
+SIGNATURE = 'fr-local-directions-6'      # Restore fallback estimates from the published priority catalogue.
 SOURCE_ORDER = {'relation': 0, 'road': 1, 'route': 2}
 LOCAL = frozenset(
     ('primary', 'secondary', 'tertiary', 'unclassified', 'residential', 'living_street')
@@ -47,10 +47,36 @@ def nearby(frame, box, margin=0.0):
             for x in range(lo[0] // cell_size, hi[0] // cell_size + 1)
             for y in range(lo[1] // cell_size, hi[1] // cell_size + 1)
             for row in (regionaldata.cell(ds, x, y) or ())
-            if (panels := [p for p in row['panels'] if p['source'] != 'route' or p.get('checked_route')])
-            and lo[0] <= row['at'][0] <= hi[0] + 1 and lo[1] <= row['at'][1] <= hi[1] + 1
+            if lo[0] <= row['at'][0] <= hi[0] + 1 and lo[1] <= row['at'][1] <= hi[1] + 1
+            and (panels := _catalogue_panels(ds, row))
         )
     return result
+
+
+def _catalogue_panels(dataset, row):
+    panels = []
+    for panel in row['panels']:
+        if panel['source'] != 'route' or panel.get('checked_route'):
+            panels.append(panel)
+        elif dataset == 'fr_priority' and row.get('way') and panel.get('way'):
+            # The published priority catalogue predates checked_route. Require
+            # matching live ways below and leave its old estimates of km off the face.
+            clean = {key: value for key, value in panel.items()
+                     if key not in ('distance', 'route_m', 'route_distances')}
+            panels.append(dict(clean, legacy_priority=True))
+    return panels
+
+
+def _source_priority(panel):
+    if panel.get('legacy_priority'):
+        return len(SOURCE_ORDER)
+    return SOURCE_ORDER[panel['source']]
+
+
+def _prefer_current(outlets):
+    confirmed = {arm.key for arm, panel in outlets if not panel.get('legacy_priority')}
+    return [(arm, panel) for arm, panel in outlets
+            if not panel.get('legacy_priority') or arm.key not in confirmed]
 
 
 def _xy(frame, coordinate):
@@ -120,7 +146,7 @@ class RoadGraph:
                         yield Arm(part, spec, outward, way, sense, ring, i in (0, len(line) - 1))
 
 
-def _match(arms, at, hint, way, outbound, ring=False):
+def _match(arms, at, hint, way, outbound, ring=False, exact=False):
     target = hint - at
     length = _length(target)
     if length < 1.0:
@@ -130,12 +156,14 @@ def _match(arms, at, hint, way, outbound, ring=False):
     for arm in arms:
         if arm.ring != ring or not arm.allows(outbound):
             continue
+        same = way is not None and arm.way == way
+        if exact and not same:
+            continue
         sample, _ = furniture._at(arm.line, np.array([min(length, 18.0)]))
         ray = sample[0, :2] - arm.vertex[:2]
         alignment = float(ray @ aim) / max(_length(ray), 0.01)
         if alignment < 0.81:
             continue
-        same = way is not None and arm.way == way
         # A matching OSM id helps, but the live geometry is still required.
         score = _length(arm.vertex[:2] - at) + 12.0 * (1.0 - alignment) - (4.0 if same else 0.0)
         ranked.append((score, arm))
@@ -226,6 +254,9 @@ def _outlets(frame, graph, plan, at, arms, approach, ring_path):
     """Yield the catalogue labels whose outgoing branches exist in the live graph."""
     priority_ring = plan.get('junction') in ('roundabout', 'mini') and bool(ring_path)
     for panel in plan['panels']:
+        exact = panel.get('legacy_priority', False)
+        if exact and approach.way != plan['way']:
+            continue
         hint = _xy(frame, panel['out'])
         if 'exit' in panel:
             fork = _xy(frame, panel['exit'])
@@ -237,17 +268,17 @@ def _outlets(frame, graph, plan, at, arms, approach, ring_path):
                 arm for arm in graph.arms(fork, 2 * MATCH_M if priority_ring else MATCH_M)
                 if not arm.ring and _ring_reaches(ring_path, arm)
             ]
-            leave = _match(options, fork, hint, panel.get('way'), True)
+            leave = _match(options, fork, hint, panel.get('way'), True, exact=exact)
             if leave is not None:
                 yield leave, panel
         elif priority_ring:
             options = [arm for arm in arms if not arm.ring and _ring_reaches(ring_path, arm)]
-            leave = _match(options, at, hint, panel.get('way'), True)
+            leave = _match(options, at, hint, panel.get('way'), True, exact=exact)
             if leave is not None:
                 lat, lon, _ = frame.enu_to_geodetic(*leave.vertex)
                 yield leave, dict(panel, exit=[round(lon * 1e7), round(lat * 1e7)])
         else:
-            leave = _match(arms, at, hint, panel.get('way'), True)
+            leave = _match(arms, at, hint, panel.get('way'), True, exact=exact)
             if leave is not None and _connected(approach, leave):
                 yield leave, panel
 
@@ -335,7 +366,7 @@ def _sites(frame, graph, data, box, french):
     rings = {}
     margin = ADVANCE_REACH_M + CONTINUATION_M
     ordered = sorted(data, key=lambda p: (
-        min(SOURCE_ORDER[d['source']] for d in p['panels']), 'junction' not in p, p['id'],
+        min(_source_priority(d) for d in p['panels']), 'junction' not in p, p['id'],
     ))
     for plan in ordered:
         at = _xy(frame, plan['at'])
@@ -498,7 +529,7 @@ def _panels(at, approach, outlets, urban, locality):
     seen = set()
     signed_names = {_name(name) for _, panel in outlets if panel['source'] != 'route' for name in panel['names']}
     inferred_names = set()
-    for leave, panel in sorted(outlets, key=lambda row: SOURCE_ORDER[row[1]['source']]):
+    for leave, panel in sorted(_prefer_current(outlets), key=lambda row: _source_priority(row[1])):
         if approach.key == leave.key:
             continue
         if 'exit' in panel:
@@ -741,6 +772,7 @@ def _exit_position(graph, leave, width, clearance):
 def _exit_boards(frame, graph, rings, places, urban_fn, mesh, clearance):
     exits = {}
     for _, known in rings:
+        known = _prefer_current(known)
         # Each inferred place belongs to its strongest documented exit. A
         # surveyed destination can legitimately occur on more than one face.
         votes = {}
@@ -748,7 +780,7 @@ def _exit_boards(frame, graph, rings, places, urban_fn, mesh, clearance):
             for name in panel['names']:
                 by_exit = votes.setdefault(_name(name), {})
                 strength, count = by_exit.get(leave.key, (len(SOURCE_ORDER), 0))
-                by_exit[leave.key] = (min(strength, SOURCE_ORDER[panel['source']]), count - 1)
+                by_exit[leave.key] = (min(strength, _source_priority(panel)), count - 1)
         preferred = {
             name: min(by_exit, key=lambda key: (*by_exit[key], key[2], str(graph.ids[key[0]]), key[1]))
             for name, by_exit in votes.items()
@@ -776,7 +808,7 @@ def _exit_boards(frame, graph, rings, places, urban_fn, mesh, clearance):
         locality = _settlement(leave.vertex[:2], urban, places)
         seen = set()
         panels = []
-        for panel in sorted(choices, key=lambda p: (SOURCE_ORDER[p['source']], p.get('local', False))):
+        for panel in sorted(choices, key=lambda p: (_source_priority(p), p.get('local', False))):
             row = _display(panel, urban, locality)
             labels = [(name, distance) for name, distance in zip(row['names'], row['display_distance'])
                       if _name(name) not in seen]
@@ -851,7 +883,7 @@ def add(
         if 'at' not in site.plan and not site.ring and turns == {'straight'}:
             continue
         priority = (not (site.ring or site.plan.get('junction') == 'mini'),
-                    min(SOURCE_ORDER[panel['source']] for panel in panels), -len(turns),
+                    min(_source_priority(panel) for panel in panels), -len(turns),
                     'junction' not in site.plan, site.plan['id'])
         candidates.append((priority, site, panels))
     local_count = advances = 0

@@ -113,6 +113,68 @@ class FrenchAddonReferenceTest(unittest.TestCase):
         self.assertEqual(right['fr_plan']['panels'][-1]['arrow_lanes'], 2)
         self.assertTrue(all(block['toll'] for block in right['fr_plan']['panels']))
 
+    def calais_geometry(self):
+        split, port = (exit_site(ramp) for ramp in (4133387, 529047049))
+        lon, lat = split['review']['junction']
+        frame = geodesy.EnuFrame(lat, lon)
+        a, b = split['source'], port['source']
+        i = b['approach'].index(split['review']['junction'])
+
+        def row(wid, path, width, link=False):
+            points = exitsigns._xy(frame, path)
+            spec = signroads.Spec(width, 'motorway', True, 1, link)
+            return f'osm:w{wid}:0', spec, np.c_[points, np.zeros(len(points))], width
+
+        rows = [row(322160222, a['approach'], 19.), row(238852059, b['approach'][i:], 12.),
+                row(4133387, a['ramp'], 12., True), row(529047049, b['ramp'], 6., True)]
+        context = SimpleNamespace(pavements=lambda *_: rows)
+        objects = frhighway_refs.enrich(frhighway_refs.supplement([], frame, SIZE))
+        approach = exitsigns._xy(frame, b['approach'])
+        length = exitsigns._station(approach, 1e12)[2]
+        point, direction, _ = exitsigns._station(approach, length-500.)
+        return frame, objects, context, point, direction
+
+    def test_calais_advance_and_both_lane_stacks_share_the_measured_support(self):
+        frame, objects, context, point, direction = self.calais_geometry()
+        across = np.array([direction[1], -direction[0]])
+
+        def bank(lat, lon):
+            x, y, _ = frame.geodetic_to_enu(lat, lon, 0.)
+            offset = (np.c_[x, y]-point) @ across
+            return np.where((offset > 2.5) & (offset < 5.5), 4., 0.)
+
+        roadside, gantries = highwaysigns.guide_layout(frame, objects, context, SIZE, bank, mph=False, french=True)
+        shared = next(sign for sign in gantries if sign['id'] == -4133387)
+        self.assertEqual(shared['fr_pavement'], 'osm:w322160222:0')
+        np.testing.assert_allclose(shared['centre'][:2], point, atol=.03)
+        self.assertGreater(shared['bottom']-shared['centre'][2], 9.9)
+        left, right = shared['panels']
+        self.assertEqual([panel['fr_plan']['panels'][-1]['arrow_lanes'] for panel in (left, right)], [2, 2])
+        self.assertEqual(left['fr_advance_plan']['panels'][0]['ref'], '47')
+        self.assertEqual(left['fr_advance_plan']['panels'][0]['distance'], '500 m')
+        self.assertFalse(left['fr_advance_plan']['panels'][0]['exit_arrow'])
+        self.assertGreater(left['fr_advance_raise'], left['fr_plan']['height'])
+        self.assertTrue(any(sign['id'] == -529047049 for sign in gantries))
+        self.assertFalse(any(sign['id'] == -529047049 and sign['distance'] == '500 m' for sign in roadside))
+
+        west = (-1400., -1400., point[0], 1400.)
+        east = (point[0], -1400., 1400., 1400.)
+        tiles = [highwaysigns.guide_layout(frame, list(reversed(objects)), context, box, bank, mph=False, french=True)
+                 for box in (west, east)]
+        self.assertEqual(sum('fr_advance_plan' in s['panels'][0] for tile in tiles for s in tile[1]), 1)
+        self.assertFalse(any(sign['id'] == -529047049 and sign['distance'] == '500 m' for tile in tiles for sign in tile[0]))
+
+    def test_calais_span_blockage_keeps_separate_advance_and_lane_supports(self):
+        frame, objects, context, point, direction = self.calais_geometry()
+        across = np.array([direction[1], -direction[0]])
+        a, b = point+across*7.-direction*6., point+across*7.+direction*6.
+        deck = {'deck': True, 'n': [[*a, 8.], [*b, 8.]], 'w': 1.}
+        roadside, gantries = highwaysigns.guide_layout(frame, objects, context, SIZE, flat,
+                                                       chunks=[deck], mph=False, french=True)
+        self.assertFalse(any('fr_advance_plan' in panel for sign in gantries for panel in sign['panels']))
+        self.assertTrue(any(sign['id'] == -4133387 for sign in gantries))
+        self.assertTrue(any(sign['id'] == -529047049 and sign['distance'] == '500 m' for sign in roadside))
+
 
 if __name__ == '__main__':
     unittest.main()

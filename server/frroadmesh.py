@@ -9,6 +9,9 @@ import numpy as np
 import signmesh as sm
 
 
+BOARD_FACE_Y = -.028
+
+
 def _outline(w,h,z,r):
     out=[]
     for x,zz,start in ((w/2-r,z-h/2+r,-90),(w/2-r,z+h/2-r,0),(-w/2+r,z+h/2-r,90),(-w/2+r,z-h/2+r,180)):
@@ -17,17 +20,17 @@ def _outline(w,h,z,r):
     return out
 
 
-def board(mesh,w,h,z,bg,edge=None,r=.055,body=True):
-    """Single tessellated face; no overlapping white/background sheets."""
+def board(mesh,w,h,z,bg,edge=None,r=.055,body=True,*,face_y=BOARD_FACE_Y,back_y=.025):
+    """The tessellated paint closes the shell; a second cap would fight it at distance."""
     edge=(sm.BLACK if bg==sm.WHITE else sm.WHITE) if edge is None else edge
-    if body:mesh.panel_body(w,h,z,r)
+    if body:mesh.panel_body(w,h,z,r,face_y=face_y,back_y=back_y,close_front=False)
     rings=[_outline(w-2*m,h-2*m,z,max(.004,r-m)) for m in (0.,.018,.038)]
     for outer,inner,mat in zip(rings,rings[1:],(bg,edge)):
         for i in range(len(outer)):
             j=(i+1)%len(outer)
-            mesh.face(mat,[(outer[i][0],-.028,outer[i][1]),(outer[j][0],-.028,outer[j][1]),
-                           (inner[j][0],-.028,inner[j][1]),(inner[i][0],-.028,inner[i][1])])
-    mesh.face(bg,[(x,-.028,zz) for x,zz in rings[-1]])
+            mesh.face(mat,[(outer[i][0],face_y,outer[i][1]),(outer[j][0],face_y,outer[j][1]),
+                           (inner[j][0],face_y,inner[j][1]),(inner[i][0],face_y,inner[i][1])])
+    mesh.face(bg,[(x,face_y,zz) for x,zz in rings[-1]])
 
 
 def lettering(mesh,text,z,height,width,white=False,x=0.,mixed=False):

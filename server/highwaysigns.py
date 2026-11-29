@@ -108,8 +108,11 @@ def guide_layout(frame, objects, context, box, elev, chunks=(), left_hand=False,
         objects = [frmotorway_layout.full_exit_destinations(obj) for obj in objects]
     pad = signlayout.MARGIN
     area = (box[0]-pad, box[1]-pad, box[2]+pad, box[3]+pad)
-    exits, overheads, contexts, by_id = [], [], {}, {}
+    exits, overheads, contexts, by_id, forks = [], [], {}, {}, {}
     for group in signlayout.groups(frame, objects):
+        if french and len(group) > 1:
+            fork = min(obj['id'] for obj in group)
+            forks.update((obj['id'], fork) for obj in group)
         roadside, paired = [], []
         for obj in group:
             by_id[obj['id']] = obj
@@ -158,7 +161,13 @@ def guide_layout(frame, objects, context, box, elev, chunks=(), left_hand=False,
             overheads.extend(raised)
         else:
             overheads.extend(throughsigns.place(frame, [obj], pavements, area, elev, chunks, mph))
-    exits, overheads = signlayout.arrange(frame, exits, overheads, contexts, by_id, elev, chunks)
+    exits, overheads = signlayout.arrange(frame, exits, overheads, contexts, by_id, elev, chunks, forks=forks)
+    if french:
+        import frgantries
+        import frhighway_refs
+        exits, overheads = frhighway_refs.share_gantries(frame, exits, overheads, by_id, contexts, area, elev, chunks)
+        overheads = frgantries.share_opposite(frame, overheads, by_id, contexts, elev, chunks)
+        exits = frmotorway_layout.advance_cantilevers(frame, exits, overheads, by_id, contexts, elev, chunks)
     return ([s for s in exits if signlayout.owns(box, s)], [s for s in overheads if signlayout.owns(box, s)])
 
 

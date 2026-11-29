@@ -16,6 +16,7 @@ import frroadmesh
 import frhighwaysigns
 import highwaysigns
 import roads
+import signlayout
 import throughsigns
 from test_sign_layout import FRAME, BOX, fixture, flat
 
@@ -112,6 +113,33 @@ def french_fixture(tags=None):
 class FrenchMotorwayTest(unittest.TestCase):
     def layout(self, objects, context, **kw):
         return highwaysigns.guide_layout(FRAME, objects, context, BOX, flat, mph=False, french=True, **kw)
+
+    def test_nearby_same_fork_decisions_join_only_on_the_same_pavement(self):
+        objects, rows, _ = fixture()
+        signs = []
+        for i, obj in enumerate(objects):
+            extra = obj['exit']
+            panels = frhighwaysigns.planned_panels(None, extra['label'], 2, '', extra['side'])
+            for panel in panels:
+                panel['kind'] = 'decision'
+            signs.append(throughsigns._assembly(FRAME, obj, rows, np.array([-35.+i*20., 0.]),
+                         np.array([1., 0.]), BOX, flat, (), None, side=extra['side'], branch_panels=panels))
+        self.assertFalse(signlayout.overlap(*signs))
+        by_id = {obj['id']: obj for obj in objects}
+        contexts = dict.fromkeys(by_id, rows)
+        forks = dict.fromkeys(by_id, -201)
+
+        def arranged():
+            return signlayout.arrange(FRAME, [], signs, contexts, by_id, flat, (), forks=forks)[1]
+
+        common, = arranged()
+        self.assertEqual({tuple(panel['label']['names']) for panel in common['panels']},
+                         {('Lansing', 'Grand Rapids'), ('Detroit',)})
+        signs[0]['fr_pavement'] = 'osm:w101:0'
+        self.assertEqual(len(arranged()), 2)
+        signs[0]['fr_pavement'] = 'osm:w100:0'
+        forks[objects[0]['id']] = -202
+        self.assertEqual(len(arranged()), 2)
 
     def test_advance_stays_roadside_and_decision_shares_boards_with_clear_columns(self):
         objects, rows, context = french_fixture()

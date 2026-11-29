@@ -90,6 +90,7 @@ def enrich(objects):
         delta = (path[-1]-path[-2])*scale
         travel = delta/max(np.linalg.norm(delta), 1e-9)
         matches = [r for r in references if ('ramp_id' not in r or r['ramp_id'] == extra.get('ramp_id'))
+                   and (not r.get('fallback_only') or extra.get('fr_bundled'))
                    and str(r['exit_ref']) == extra['label'].get('ref', '')
                    and np.linalg.norm((p-r['junction'])*scale) <= r.get('radius_m', 140.)
                    and travel@np.asarray(r['travel']) > .85]
@@ -111,3 +112,72 @@ def enrich(objects):
             obj = dict(obj, exit=extra)
         out.append(obj)
     return out
+
+
+def shared_advance(frame, split, port, pavements, area, elev, chunks, distance):
+    """Place both lane stacks and the later exit advance above their common approach."""
+    import exitsigns
+    import frhighwaysigns as fr
+    import frmotorway_layout
+    import throughsigns
+
+    branch, advance = split['exit'], port['exit']
+    path = exitsigns._xy(frame, advance['approach'])
+    end = exitsigns._station(path, 1e12)
+    if end is None or end[2] < distance:
+        return None
+    q, travel, _ = exitsigns._station(path, end[2]-distance)
+    if not (area[0] <= q[0] < area[2] and area[1] <= q[1] < area[3]):
+        return None
+    split_path = exitsigns._xy(frame, branch['approach'])
+    near = exitsigns._nearest(q, [('', None, split_path, 0.)])
+    if near is None or near[0] > 3. or float(near[7] @ travel) < .98:
+        return None
+    split_tail = split_path[near[4]+1:]
+    remaining = np.linalg.norm(split_tail[0]-near[6]) + np.linalg.norm(np.diff(split_tail, axis=0), axis=1).sum()
+    if not 10. <= remaining <= 75.:
+        return None
+    # Both destinations must really use the same directed mainline at this station.
+    main = throughsigns._candidate(pavements, q, travel, branch['main_ids'], exact=True)
+    forward = throughsigns._candidate(pavements, q, travel, advance['main_ids'], exact=True)
+    if main is None or forward is None or main[1] != forward[1] or main[0] > 6. or main[2][2].cls != 'motorway':
+        return None
+    lanes = fr.lane_count(pavements, q, travel, branch['main_ids'], branch.get('main_tags'))
+    branch_lanes = fr.branch_lane_count(branch['label'])
+    if not 0 < branch_lanes < lanes:
+        return None
+    panels = fr.planned_panels(frmotorway_layout.through_content(branch), branch['label'], lanes, '', branch['side'])
+    if len(panels) != 2 or panels[0]['exit']:
+        return None
+    panels[0]['fr_advance'] = dict(label=advance['label'], distance=f'{distance} m')
+    for panel in panels:
+        panel['kind'] = 'decision'
+    return throughsigns._assembly(frame, split, pavements, q, travel, area, elev, chunks, None,
+                                 side=branch['side'], branch_panels=panels, check_span=True)
+
+
+def share_gantries(frame, exits, overheads, objects, contexts, area, elev, chunks):
+    """Replace matching separate supports only when the reviewed combo fits."""
+    import signlayout
+
+    references = {obj['exit']['fr_reference']: obj for obj in objects.values()
+                  if obj.get('exit', {}).get('fr_reference')}
+    for spec in addon_catalogue().get('shared_gantries', ()):
+        split, port = references.get(spec['split']), references.get(spec['advance'])
+        if split is None or port is None:
+            continue
+        distance = spec['advance_m']
+        shared = shared_advance(frame, split, port, contexts[split['id']], area, elev, chunks, distance)
+        if shared is None:
+            continue
+        expected = {(p['exit'], signlayout.label_key(p['label'])) for p in shared['panels']}
+        if any((p['exit'], signlayout.label_key(p['label'])) not in expected
+               for s in overheads if s['id'] == split['id'] for p in s['panels']):
+            continue
+        keep_overhead = [sign for sign in overheads if sign['id'] != split['id']]
+        replaced = {(split['id'], 'decision', ''), (port['id'], 'advance', f'{distance} m')}
+        keep_roadsides = [sign for sign in exits if (sign['id'], sign['kind'], sign['distance']) not in replaced]
+        if any(signlayout.overlap(shared, other) for other in (*keep_overhead, *keep_roadsides)):
+            continue
+        exits, overheads = keep_roadsides, [*keep_overhead, shared]
+    return exits, overheads

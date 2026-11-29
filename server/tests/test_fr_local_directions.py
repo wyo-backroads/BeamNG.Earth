@@ -14,6 +14,7 @@ import frroadmesh
 import geodesy
 import mapgeom
 import poleprofiles
+import regionaldata
 import roads
 import signmesh
 import signplacement
@@ -288,6 +289,47 @@ class LocalDirectionsTest(unittest.TestCase):
             [],
         )
         self.assertIsNone(frroadmesh.roundabout_layout([dict(plan['panels'][0], turn='left')]))
+
+    def test_public_priority_catalogue_restores_a_connected_roundabout(self):
+        plan, rows = self.roundabout_case(exit_direction=1)
+        self.ways.update({'s': 4, 'e': 3, 'n': 2})
+        plan['junction'] = 'roundabout'
+        for panel, way in zip(plan['panels'], (2, 3, 4)):
+            panel.update(way=way, route_m=1850)
+        local = dict(plan, panels=[dict(plan['panels'][0], names=['Old local model'])])
+        with patch.object(regionaldata, 'dataset', return_value={'cell': 2500000}), patch.object(
+            regionaldata, 'cell', side_effect=lambda ds, *_: [plan] if ds == 'fr_priority' else [local]
+        ):
+            (source,) = directions.nearby(FRAME, BOX)
+        self.assertEqual(len(source['panels']), 3)
+        self.assertTrue(all(p['legacy_priority'] and 'route_m' not in p for p in source['panels']))
+        self.assertTrue(all('route_m' in p for p in plan['panels']))
+
+        mesh, records = self.place(rows, plan=source, roundabouts={'ring'})
+        diagram, = [record for record in records if record['kind'] == 'roundabout-advance']
+        self.assertEqual(diagram['distance_to_entry_m'], 100)
+        self.assertEqual({n for p in diagram['panels'] for n in p['names']}, {'Épinal', 'Éloyes', 'Gare'})
+        self.assertTrue(mesh.t)
+        self.assertFalse(any('distance_km' in p for r in records for p in r['panels']))
+
+        self.ways['n'] = 20  # a real geometric fork, but the mapped outgoing way differs
+        _, records = self.place(rows, plan=source, roundabouts={'ring'})
+        self.assertTrue(records)
+        self.assertNotIn('ÉPINAL', {n.upper() for r in records for p in r['panels'] for n in p['names']})
+        self.ways['in'] = 21
+        self.assertEqual(self.place(rows, plan=source, roundabouts={'ring'})[1], [])
+
+    def test_current_road_destination_wins_on_a_matching_country_road_outlet(self):
+        self.plan['junction'] = 'intersection'
+        north, east = self.plan['panels']
+        legacy = dict(north, source='route', names=['Old estimate'])
+        primary = dict(self.plan, panels=[north, east, legacy])
+        self.plan['panels'] = directions._catalogue_panels('fr_priority', primary)
+        mesh, records = self.place()
+        self.assertTrue(mesh.t)
+        labels = {n for r in records for p in r['panels'] for n in p['names']}
+        self.assertIn('MONTGON', labels)
+        self.assertNotIn('OLD ESTIMATE', labels)
 
     def test_roundabout_completes_other_incoming_branches_but_never_an_exit_only(self):
         plan, rows = self.roundabout_case(exit_direction=0)

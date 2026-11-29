@@ -220,14 +220,34 @@ def dimensions(content):
     return min(10., max(5.8, longest+.9, header+.8)), 3.7+max(0, len(content['names'])-1)*.88
 
 
+def _span_road_z(frame, pavements, at_xy, travel, offsets, elev, chunks):
+    """Highest pavement under a proposed shared beam, or None over a deck."""
+    left, right = offsets
+    across = np.array([travel[1], -travel[0]])
+    if chunks:
+        crossbeam = np.linspace(left, right, int(np.ceil(right-left))+1)
+        if any(signs._on_deck(at_xy+across*x, chunks, .65) for x in crossbeam):
+            return None
+    samples = [0.]
+    outlines = signs._outlines(pavements)
+    for i in signs._near_rows(pavements, at_xy, max(abs(left), abs(right))):
+        for lo, hi in signs._spans(outlines[i], at_xy, travel, across):
+            lo, hi = max(lo, left), min(hi, right)
+            if hi > lo:
+                samples.extend(np.linspace(lo, hi, int(np.ceil(hi-lo))+1))
+    points = at_xy+np.asarray(samples)[:, None]*across
+    lat, lon, _ = frame.enu_to_geodetic(points[:, 0], points[:, 1], 0.)
+    return float(np.max(frame.geodetic_to_enu(lat, lon, elev(lat, lon))[2]))
+
+
 def _assembly(frame, obj, pavements, q, direction, box, elev, chunks, content,
-              exit_label=None, side=1, distance='', allow_outside=False, branch_panels=None):
+              exit_label=None, side=1, distance='', allow_outside=False, branch_panels=None, check_span=False):
     import signroads
     extra = obj.get('through', obj.get('exit'))
     found = _candidate(pavements, q, direction, extra['main_ids'], exact=extra.get('fr_bundled', False))
     if found is None:
         return None
-    _, _, near, travel, width = found
+    _, fid, near, travel, width = found
     _, _, sp, line, k, t, at_xy, _ = near
     x0, y0, x1, y1 = box
     if not allow_outside and not (x0 <= at_xy[0] < x1 and y0 <= at_xy[1] < y1):
@@ -285,11 +305,18 @@ def _assembly(frame, obj, pavements, q, direction, box, elev, chunks, content,
     road_z = signs._ground_z(frame, elev, at_xy)
     bases = [signs._ground_z(frame, elev, point) for _, point in poles]
     # Entire underside clears the rendered carriageway; columns stand off pavement.
-    bottom = max(road_z+6., max(bases)+.6)
+    pavement_z = road_z
+    if check_span:
+        pavement_z = _span_road_z(frame, pavements, at_xy, travel, [pole[0] for pole in poles], elev, chunks)
+        if pavement_z is None:
+            return None
+    bottom = max(pavement_z+6., max(bases)+.6)
     result = dict(id=obj['id'], kind='through', centre=[*map(float, at_xy), road_z],
                 travel=travel.tolist(), panels=panels, bottom=bottom, bases=bases,
                 poles=[v[0] for v in poles], side=side, distance=distance,
                 state=state)
+    if all(p.get('fr_plan') for p in panels):
+        result['fr_pavement'] = fid
     if any(p.get('fr_support') == 'cantilever' for p in panels):
         result['fr_support'] = 'cantilever'
     return result

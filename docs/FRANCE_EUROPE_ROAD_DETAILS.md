@@ -31,6 +31,9 @@ are sparse, it compares legal turns at the same junction and can pair a
 nearby village with a town or city farther along the route. These estimates
 are specific to the approach and use distance along the road. The existing
 checks for visible, unobstructed sign positions still apply.
+Older priority entries can supply country-road arrows and roundabout diagrams
+when the approach and outgoing OSM ways match the rendered roads. Their
+destination text is used without the old estimated distances.
 
 Street plaques use actual road names at suitable urban junctions. Both wall
 mounts and dedicated posts are supported, with up to 24 plaques per tile. The
@@ -174,3 +177,9 @@ layout. Three destinations go on the upper plate and each remaining destination
 gets its own plate. The kilometer figures share a right-aligned column. The
 road index must supply a matching distance for each destination. The original
 reviewed signs continue to use their own panel groupings.
+
+Motorway and service-area advance boards can overhang the approach from a
+single right-side column. Steep verges or restricted clearances use the
+shoulder-post layout. Nearby compatible motorway signs can share one gantry
+when the foundations and the full span clear the road. At Calais, the
+Exit 47 advance stack shares the A16/A26 split gantry at its 500 m station.
