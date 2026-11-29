@@ -36,7 +36,9 @@ the directed graph using tagged access and supported turn restrictions. The
 catalogue separates nearby places from regional destinations and tests each
 inferred name against the junction's competing exits. The `checked_route` flag
 identifies these estimates. The manifest lists the SHA-256 of the full archive
-and of each distributed part.
+and of each distributed part. Once a catalogue built this way (its index's
+`routing` 6) is the published one, `frlocaldirections.nearby` keeps only the
+checked route estimates of both catalogues; an older catalogue keeps every face.
 
 Rebuild offline (developer dependency: pyosmium; players do not need it):
 
@@ -55,11 +57,10 @@ python3 tools/build_fr_priority_directions.py build/fr_priority_network build/fr
 python3 tools/split_fr_priority_directions.py build/fr_priority_directions.zip server/data
 ```
 
-Set `directionsigns.ROAD_DATA_SHA256`, `frlocaldirections.DATA_SHA256` and
-`frlocaldirections.PRIORITY_SHA256` to their respective printed checksums.
-The road profile fingerprints these archives and the SOS data. Compressed JSON
-retains IDs, coordinates and source
-provenance and is distributed under ODbL.
+Set `directionsigns.ROAD_DATA_SHA256` to its printed checksum; the local and
+priority archives go to BeamNG.Earth-data through `tools/build_regional_data.py`
+(below), whose manifest holds their checksums. Compressed JSON retains IDs,
+coordinates and source provenance and is distributed under ODbL.
 No public Overpass query is performed during gameplay. Motorway destinations
 come separately from the mod's existing worldwide highway-sign index.
 

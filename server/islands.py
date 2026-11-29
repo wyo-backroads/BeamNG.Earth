@@ -14,6 +14,7 @@ import math
 import numpy as np
 
 import fast
+import dnp
 
 JOIN_M = 1.5            # road ends this close are one graph node
 MAX_EDGES = 10          # roads in a loop (a ring split at every entry; matches RING_MAX_EDGES)
@@ -31,7 +32,7 @@ MIN_INSET_AREA_M2 = 6.0  # an inset loop smaller than this (a thin median): no i
 
 def _area(xy):
     x, y = xy[:, 0], xy[:, 1]
-    return 0.5 * float(np.dot(x, np.roll(y, -1)) - np.dot(y, np.roll(x, -1)))
+    return 0.5 * float(dnp.dot(x, np.roll(y, -1)) - dnp.dot(y, np.roll(x, -1)))
 
 
 def _inside(xy, p):
@@ -40,7 +41,7 @@ def _inside(xy, p):
 
 
 def _length(pts):
-    return float(np.sum(np.hypot(*np.diff(pts[:, :2], axis=0).T)))
+    return float(np.sum(dnp.hypot(*np.diff(pts[:, :2], axis=0).T)))
 
 
 def _offset(pts, d):
@@ -174,7 +175,7 @@ def ring_approaches(roads_list, ring=None):
         if fid in ring or len(pts) < 2:
             continue
         for p in (pts[0, :2], pts[-1, :2]):
-            if float(np.min(np.hypot(*(ends - p).T))) < JOIN_APPROACH_M:
+            if float(np.min(dnp.hypot(*(ends - p).T))) < JOIN_APPROACH_M:
                 out.add(fid)
                 break
     return out
@@ -223,13 +224,23 @@ def find(roads_list, is_oneway=lambda spec: bool(getattr(spec, "oneway", False))
         if not ccw:
             poly = poly[::-1]
         z = float(np.mean(np.concatenate([edges[k][2][:, 2] for k, _ in cyc])))
-        ring = _island_ring(poly, [(edges[k][2][:, :2], edges[k][1].width / 2.0) for k, _ in cyc], z)
+        sides = [(edges[k][2][:, :2], edges[k][1].width / 2.0) for k, _ in cyc]
+        slip_triangle = len(cyc) == 3 and any(getattr(edges[k][1], "link", False) for k, _ in cyc)
+        ring = _island_ring(poly, sides, z, plain=not is_roundabout, slip_triangle=slip_triangle)
         found.append({"poly": poly, "inner": inner, "ring": ring, "round": is_roundabout})
     # A roundabout's island wins over entry teardrops that reuse its ring edges (those left four short curb
     # scraps and no central island at Chavagnes-en-Paillers).
     ring_roads = {fid for f in found if f.get("round") for fid in f["inner"]}
     if ring_roads:
         found = [f for f in found if f.get("round") or not (set(f["inner"]) & ring_roads)]
+    import sidewalks
+    if sidewalks.V2:
+        bands = sorted((f for f in found if not f["round"] and f["ring"] is not None), key=lambda f: len(f["inner"]))
+        if len(bands) > 1:
+            fast.require(570, "duplicate_island_bands")
+            for i in fast._ef.duplicate_island_bands([f["ring"] for f in bands], ISLAND_BAND_M / 2):
+                # Retain the original cycle's facing-road exclusions.
+                bands[i]["ring"] = None
     return found
 
 
@@ -274,24 +285,45 @@ def _seg_dist(pts, p):
     L2 = np.maximum((d * d).sum(1), 1e-12)
     t = np.clip(((p - a) * d).sum(1) / L2, 0.0, 1.0)
     q = a + d * t[:, None]
-    return float(np.min(np.hypot(*(q - p).T)))
+    return float(np.min(dnp.hypot(*(q - p).T)))
 
 
-def _island_ring(poly, roads_hw, z):
+def _island_ring(poly, roads_hw, z, plain=True, slip_triangle=False):
     """The island's curb line (k, 3) counter-clockwise: from the loop's centre along RAYS rays, the last point
     still clear of every bounding road's carriageway (its centreline +- half width). None for a sliver.
     Ray-traced instead of offsetting each road (offsets spiked where roads meet at sharp angles)."""
+    import sidewalks
     c = poly.mean(0)
-    if not _inside(poly, c) or any(_seg_dist(pts, c) <= hw for pts, hw in roads_hw):
+    # On a three-arm slip island an unevenly sampled centreline can put this
+    # starting point on the far side of its curved slip road. The band search
+    # finds the clear interior before tracing the kerb.
+    if plain and sidewalks.V2 and slip_triangle:
+        # Give a densely sampled curve the same weight as a straight boundary.
+        fast.require(235, "ring_centroid")
+        centroid = fast._ef.ring_centroid(np.ascontiguousarray(poly))
+        if centroid is not None:
+            c = np.asarray(centroid)
+    elif not _inside(poly, c) or any(_seg_dist(pts, c) <= hw for pts, hw in roads_hw):
         return None
-    rmax = float(np.max(np.hypot(*(poly - c).T)))
-    import fast
-    return _ring_finish(fast.island_ring_rays(poly, roads_hw, c, RAYS, RAY_STEP_M, rmax), z)
+    rmax = float(np.max(dnp.hypot(*(poly - c).T)))
+    if plain and sidewalks.V2:
+        fast.require(570, "island_band_ring")
+        segments, widths = fast.segments(roads_hw)
+        # Leave a quarter metre inside the band at a rounded nose so the inner
+        # edge still has a radius after the 8 cm line simplification.
+        ring = fast._ef.island_band_ring(np.ascontiguousarray(poly), segments, widths, *c, RAYS, RAY_STEP_M,
+                                         rmax, ISLAND_BAND_M + .25)
+        return _lift_ring(ring, z)
+    return _ring_finish(fast.island_ring_rays(poly, roads_hw, c, RAYS, RAY_STEP_M, rmax, refine=sidewalks.V2), z)
 
 
 def _ring_finish(ring, z):
     # a light smoothing (the rays' steps), the curb keeps its shape
     ring = (np.roll(ring, 1, 0) + 2 * ring + np.roll(ring, -1, 0)) / 4.0
+    return _lift_ring(ring, z)
+
+
+def _lift_ring(ring, z):
     if abs(_area(ring)) < MIN_INSET_AREA_M2:
         return None
     return np.column_stack([ring, np.full(len(ring), z)])
@@ -316,12 +348,12 @@ def _splitter_flow(point, into, lanes):
     for spec, line in lanes:
         q, tangent = furniture._at(line, furniture._project(line, point[None]))
         delta = q[0, :2] - point
-        gap = np.linalg.norm(delta) - spec.width / 2
-        across = float(delta @ left)
+        gap = dnp.norm(delta) - spec.width / 2
+        across = float(dnp.matmul(delta, left))
         if not .32 <= gap <= 7. or abs(across) <= .6:
             continue
         side = 1 if across > 0 else -1
-        forward = float(tangent[0] @ into)
+        forward = float(dnp.matmul(tangent[0], into))
         if (spec.oneway and -side * forward * (spec.dir or 1) >= .48
                 or not spec.oneway and abs(forward) >= .65):
             sides.add(side)
@@ -331,8 +363,9 @@ def _splitter_flow(point, into, lanes):
 def _splitter_noses(ring):
     """A point inside each end of the raised curb and its inward approach axis."""
     xy = ring[:, :2]
-    _, _, axes = np.linalg.svd(xy - xy.mean(axis=0), full_matrices=False)
-    along, across = (xy @ axes.T).T
+    d = xy - xy.mean(axis=0)
+    axes = dnp.eigh(dnp.matmul(d.T, d))[1][:, ::-1].T      # rows: the principal axis, then the other (no LAPACK SVD)
+    along, across = (dnp.matmul(xy, axes.T)).T
     if not 4. <= np.ptp(along) <= 115. or not .85 <= np.ptp(across) <= 16.:
         return
     for sign in (1, -1):
@@ -344,7 +377,7 @@ def _splitter_noses(ring):
             u = (level - signed[cross]) / (next_s[cross] - signed[cross])
             meets = across[cross] + u * (np.roll(across, -1)[cross] - across[cross])
             if len(meets) == 2 and np.ptp(meets) >= .82:
-                yield np.array([sign * level, meets.mean()]) @ axes, sign * axes[0]
+                yield dnp.matmul(np.array([sign * level, meets.mean()]), axes), sign * axes[0]
                 break
 
 
@@ -385,12 +418,12 @@ def splitter_heads(found, runs, roads_list, box):
         # Both raised bands must start at this physical opening, rather than at a split in the map data.
         for other in medians:
             if walk["fid"] == other["fid"] or not any(
-                    not is_open and np.linalg.norm(end[:2] - run[0, :2]) <= 5.
+                    not is_open and dnp.norm(end[:2] - run[0, :2]) <= 5.
                     for end, is_open in zip(other["pts"][[0, -1]], other["open"])):
                 continue
             q, _ = furniture._at(other["pts"], furniture._project(other["pts"], p[None]))
             q = q[0, :2]
-            if .35 <= np.linalg.norm(p - q) <= 5.:
+            if .35 <= dnp.norm(p - q) <= 5.:
                 middle = (p + q) / 2
                 if _splitter_flow(middle, into, [streets[walk["fid"]], streets[other["fid"]]]):
                     candidates.append((middle, into))
@@ -398,7 +431,7 @@ def splitter_heads(found, runs, roads_list, box):
     for point, into in candidates:
         if not geotiles.box_owns(box, *point):
             continue
-        if any(np.linalg.norm(point - q) < 3. and float(into @ d) > .5 for q, d in placed):
+        if any(dnp.norm(point - q) < 3. and float(dnp.matmul(into, d)) > .5 for q, d in placed):
             continue
         across = .29 * np.array([into[1], -into[0]])
         if not _road_overlap(np.array([[point - across, point + across]]), bounds)[0]:

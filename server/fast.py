@@ -16,7 +16,35 @@ except ImportError:         # no binary for this platform / Python: require() sa
     _ef = None
 
 AVAILABLE = _ef is not None
-MIN_VERSION = 170 # the newest kernel signature the server calls (earthd checks it at start)
+
+# --- the exit: no thread on top of the kernels' Rust frames while the interpreter finalizes -------------------------
+# CPython before 3.14 (the packaged app's 3.12) ends every other thread that takes the GIL during finalization with
+# pthread_exit(), on Linux a forced unwind through all the thread's frames. A background thread in a kernel then (the
+# de-shadow worker's horizon march, an imagery fetch thread's decode, a paced analysis sleeping in pacer.pace under
+# sun_scores, a DEM fetch called back from dem.sample) was unwound through Rust frames: undefined behaviour that crashed
+# (SIGSEGV in the final garbage collection) or hung the process at exit (2026-11-24, test_deshadow under 3.12; earthd
+# and its pool processes exit the same way). The vendored PyO3's exit_guard (earthfast 622, begin_exit) parks those
+# threads instead, as 3.14 does itself. Registered at the module's first import: atexit runs its hooks last-in
+# first-out, so every hook registered after this one (protocol's host shutdown, the caches' closes) runs before it,
+# with the threads still free to finish what they wait for.
+EXIT_WAIT_S = 3.0       # at most this long for the threads still running Python on top of a kernel (a fetch callback)
+
+
+def _exit_hook():
+    import pacer
+    pacer.exiting(EXIT_WAIT_S)          # (its sleepers woken: back into their kernels, which then park)
+    if getattr(_ef, "VERSION", 0) >= 622:
+        _ef.begin_exit(EXIT_WAIT_S)
+
+
+if _ef is not None and sys.version_info < (3, 14):
+    import atexit
+    atexit.register(_exit_hook)
+MIN_VERSION = 664 # (664: the road paint-list decode, roads.regional_unpaved / merged_surface / osm_surface_column / _regional_rows, mapgeom.RuleTable.rows rule_row_index, roads._cell_ranges range_snapshot / range_todo, roadlayercache.decode road_cache_items, gradesep._layer_rows gradesep_styles (Codex port 9); 663: powerplants.rs, the power plants' index, kit and tower shells, the host's plant tracker; 662: rail_profile's TUNNEL_NEED_M (rail tunnels under the ground) and FarState.forget_shown (far tiles the mod never had, sent again); 656: snow.rs road water film and evaporation, black ice from a thin film, grip pass 2 (was 642); 655: snowobs / snowfield, local weather S1 (was 645); 652: paintpar.rs, the ground photos' tone paint on several threads and paint_step_ms; 651: the terrain block's elementwise kernels threaded, the same bits; 650: the GPU service, gpu_info / gpu_last / gpu_stats / gpu_allowed, and RGBA integer mips for bc7.mips; 649: roadsys_kept_ends / approach_run / ramp_dz and embank_lift / along, M5 round 8 (first numbered 643); 647: airtraffic adsb_compact / adsbdb_route, the live air traffic; 648: phenology leaf_calendar, the trees' leaf cycle, and texdds' coverage derive; 644: snow_band_table_relief, the snow bands cut to the cell's relief; 641: roadwear puddle_spots, the aquaplaning's puddles; 640: winter W3, snowroad.rs and SnowLook's 15 road slots; 639: roadwear puddle_plan) the newest kernel signature the server calls (earthd checks it at start) ...
+if os.environ.get("BNE_BATTER", "off") == "vanilla":
+    # ... with the vanilla slopes on (grading.BATTER_ON: batter_apply_vw, 503) too: never below the default (it was
+    # set to 503 outright, which let a 505 binary start in that mode and fail at the first sidewalk, Codex r2a18)
+    MIN_VERSION = max(MIN_VERSION, 531)     # (522: batter.rs cap_loosen; 531: its explicit continuation links)
 
 
 class NativeMissing(RuntimeError):
@@ -33,6 +61,28 @@ def require(version, what):
                             "python3 tools/build_native.py, or use a release build")
 
 
+class _Missing:
+    """In place of the module when it is missing or too old: every function raises NativeMissing when called (so that
+    importing a module that binds kernels at import time still works, e.g. in the launcher)."""
+
+    def __init__(self, version, what):
+        self.version, self.what = version, what
+
+    def __getattr__(self, name):
+        def missing(*_a, **_k):
+            require(self.version, f"{self.what} ({name})")
+        return missing
+
+
+def native(version, what):
+    """The native module when it is loaded at VERSION >= version, else a stand-in whose functions raise NativeMissing."""
+    try:
+        require(version, what)
+        return _ef
+    except NativeMissing:
+        return _Missing(version, what)
+
+
 def segments(lines_hw):
     """(segs (m, 4) ax ay bx by, hw (m,)) of [(polyline (k, 2), half width)]."""
     segs, hws = [], []
@@ -47,12 +97,12 @@ def segments(lines_hw):
     return np.ascontiguousarray(np.vstack(segs)), np.ascontiguousarray(np.concatenate(hws))
 
 
-def island_ring_rays(poly, lines_hw, c, rays, step, rmax):
+def island_ring_rays(poly, lines_hw, c, rays, step, rmax, refine=False):
     """(rays, 2): the island's curb ring by rays from c, stopped by the polygon and the roads."""
-    require(1, "island_ring_rays")
+    require(570, "island_ring_rays")
     segs, hw = segments(lines_hw)
     return _ef.island_ring_rays(np.ascontiguousarray(poly[:, :2], np.float64), segs, hw, float(c[0]), float(c[1]),
-                                int(rays), float(step), float(rmax))
+                                int(rays), float(step), float(rmax), bool(refine))
 
 
 class Others:
@@ -99,7 +149,91 @@ def gpu():
             _GPU = _ef.gpu_name() or "" if getattr(_ef, "VERSION", 0) >= 58 else ""
         except Exception:
             _GPU = ""
+        if _GPU and getattr(_ef, "VERSION", 0) >= 650:
+            try:            # (once a process; in the server only its main process has a device: gpu_owner)
+                _log().info("gpu: %s", _ef.gpu_info()["describe"])
+            except Exception:
+                pass
     return _GPU or None
+
+
+# --- the GPU service's glue (earthfast gpu.rs; research report move 1, 2026-11-27) -----------------------------------
+# One device in the server: its main process's (gpu_owner(), before the pools start: the block, far-tile and road
+# processes inherit BNGE_GPU_OWNER and keep the CPU paths). Before each call gpu_now() asks the Deck's gate (a Steam
+# Deck only while parked or loading); after it gpu_note() logs its time (DEBUG, INFO with BNGE_GPU_LOG=1) and every
+# GPU_SUMMARY_S one INFO line of the calls and the CPU fallbacks since the last one.
+GPU_LOG = os.environ.get("BNGE_GPU_LOG") == "1"
+GPU_SUMMARY_S = 300.0
+_gpu_sum = {"t0": None, "fallbacks": {}}
+_gpu_gate_was = [None]      # the gate's last answer (its changes are logged)
+
+
+def _log():
+    import logging
+    return logging.getLogger("earthd")
+
+
+def gpu_owner():
+    """This process alone makes a GPU device from now on (earthd's main, before it starts its worker processes)."""
+    os.environ["BNGE_GPU_OWNER"] = str(os.getpid())
+
+
+def gpu_now(kind, count=True):
+    """May kind's kernel run on the GPU now (fast.gpu() and the Deck's gate, earthfast gpu_allowed)? A refusal is a
+    CPU fallback (gpu_fallback) unless count is False (a caller choosing where to run it)."""
+    if not gpu():
+        return False
+    if getattr(_ef, "VERSION", 0) < 650:
+        return True
+    ok = bool(_ef.gpu_allowed())
+    if ok != _gpu_gate_was[0]:
+        if _gpu_gate_was[0] is not None:      # (a Steam Deck: driving <-> parked / loading)
+            _log().info("gpu: %s", "on the GPU again (parked or loading)" if ok else
+                        "the CPU paths while driving (Steam Deck)")
+        _gpu_gate_was[0] = ok
+    if not ok and count:
+        gpu_fallback(kind, "driving")
+    return ok
+
+
+def gpu_fallback(kind, reason):
+    """kind's kernel ran on the CPU instead (reason: "driving", "failed", ...): counted for the summary, DEBUG."""
+    f = _gpu_sum["fallbacks"]
+    f[(kind, reason)] = f.get((kind, reason), 0) + 1
+    _log().debug("gpu: %s on the CPU (%s)", kind, reason)
+    _gpu_summary()
+
+
+def gpu_note(kind, wall, cpu):
+    """After a GPU call of kind on this thread (wall, cpu: its seconds as the caller timed them; the GPU side from
+    earthfast gpu_last): one line (DEBUG, INFO with BNGE_GPU_LOG=1), and the summary when due."""
+    st = _ef.gpu_last() if getattr(_ef, "VERSION", 0) >= 650 else None
+    if st:
+        _log().log(20 if GPU_LOG else 10,
+                   "gpu: %s %.0f ms (CPU %.0f ms): %d submissions waited %.0f ms, longest %.1f ms, %.1f MB up, "
+                   "%.1f MB back", kind, wall * 1e3, cpu * 1e3, st["submits"], st["wait_s"] * 1e3,
+                   st["max_submit_s"] * 1e3, st["up_bytes"] / 1e6, st["down_bytes"] / 1e6)
+    _gpu_summary()
+
+
+def _gpu_summary(now=None):
+    import time
+    now = time.monotonic() if now is None else now
+    if _gpu_sum["t0"] is None:
+        _gpu_sum["t0"] = now
+        return
+    if now - _gpu_sum["t0"] < GPU_SUMMARY_S:
+        return
+    span, _gpu_sum["t0"] = now - _gpu_sum["t0"], now
+    tot = _ef.gpu_stats(True) if getattr(_ef, "VERSION", 0) >= 650 else {}
+    fb, _gpu_sum["fallbacks"] = _gpu_sum["fallbacks"], {}
+    if not tot and not fb:
+        return
+    parts = [f"{k} {t['calls']} calls ({t['fails']} failed) {t['wall_s']:.1f} s, waited {t['wait_s']:.1f} s in "
+             f"{t['submits']} submissions (longest {t['max_submit_s'] * 1e3:.1f} ms)" for k, t in sorted(tot.items())]
+    if fb:
+        parts.append("CPU fallbacks " + ", ".join(f"{k} {r} {n}" for (k, r), n in sorted(fb.items())))
+    _log().info("gpu: the last %.0f s: %s", span, "; ".join(parts))
 
 
 def perf_clean(v, strings=False, allowed=None):
@@ -126,6 +260,45 @@ def proc_tree(root):
     """(CPU seconds, resident MB) of process root and every process under it, or None (not Linux)."""
     require(167, "proc_tree")
     return _ef.proc_tree(int(root))
+
+
+def ram_limit_mb(setting_gb, total_mb):
+    """The server's RAM limit in MB (2^20 bytes): the settings page's Max RAM in GB (0: Auto) on a machine with
+    total_mb of RAM (0: unknown); native membudget.rs."""
+    require(257, "ram_limit_mb")
+    return _ef.ram_limit_mb(float(setting_gb or 0.0), float(total_mb or 0.0))
+
+
+def ram_auto_mb(total_mb):
+    require(257, "ram_auto_mb")
+    return _ef.ram_auto_mb(float(total_mb or 0.0))
+
+
+def ram_tier(limit_mb):
+    """'emergency', 'lean', 'small' or 'desktop' for a limit (MB)."""
+    require(257, "ram_tier")
+    return _ef.ram_tier(float(limit_mb))
+
+
+def ram_desktop_sizes(limit_mb):
+    """(DEM tiles, map data MB, shed MB, rotate MB, road processes at most, far processes at most) of the desktop tier
+    for a limit (MB)."""
+    require(257, "ram_desktop_sizes")
+    return _ef.ram_desktop_sizes(float(limit_mb))
+
+
+def ram_effective_mb(limit_mb, total_mb, avail_mb, reserve_mb):
+    """The limit in force (MB): lowered while the system has less than reserve_mb available (avail < 0: unknown)."""
+    require(257, "ram_effective_mb")
+    return _ef.ram_effective_mb(float(limit_mb), float(total_mb), float(avail_mb), float(reserve_mb))
+
+
+def ram_watch(limit_mb, total_mb, avail_mb, reserve_mb, over_s, since_shed_s, since_rotate_s, pools):
+    """The memory watchdog's step: (action 'ok' / 'shed' / 'rotate' / 'wait', pool index, the limit in force MB);
+    pools: [(its largest process's MB, has a backlog)]."""
+    require(257, "ram_watch")
+    return _ef.ram_watch(float(limit_mb), float(total_mb), float(avail_mb), float(reserve_mb), float(over_s),
+                         float(since_shed_s), float(since_rotate_s), [(float(a), bool(b)) for a, b in pools])
 
 
 def md_html(text, base, fold_details=False):
@@ -202,6 +375,53 @@ def lane_parts(codes, feature, start, end, ids, idx, tags, ask):
                           np.ascontiguousarray(idx, np.int32), tags, ask)
 
 
+def rail_seam_couple(xy, z, half, rxy, rz, off, rh, reach, slope, tol, max_move, grade):
+    """railroadseam.couple's native work (railseam.rs): the moved bed heights (n,), or None when nothing moved. The
+    roads flattened: their points rxy (m, 2), heights rz (m,), road r = rows off[r]:off[r + 1], half widths rh."""
+    require(283, "rail_seam_couple")     # (283: a vertex keeps to its own band after the run-out)
+    return _ef.rail_seam_couple(np.ascontiguousarray(xy, np.float64), np.ascontiguousarray(z, np.float64), float(half),
+                                np.ascontiguousarray(rxy, np.float64), np.ascontiguousarray(rz, np.float64),
+                                np.ascontiguousarray(off, np.int64), np.ascontiguousarray(rh, np.float64), float(reach),
+                                float(slope), float(tol), float(max_move), float(grade))
+
+
+def _lines_flat(lines):
+    """(off (n + 1,) int64, xy (m, 2), half (n,)) of [(line (k, 2+), half width)]."""
+    xy = [np.asarray(ln, np.float64)[:, :2] for ln, _h in lines]
+    off = np.r_[0, np.cumsum([len(a) for a in xy])].astype(np.int64)
+    return (off, np.ascontiguousarray(np.concatenate(xy) if xy else np.zeros((0, 2)), np.float64),
+            np.array([float(h) for _ln, h in lines], np.float64))
+
+
+def deck_ground_probe(lines, step, offs, fix, dirs, reach):
+    """grading's bridges-in-the-elevation probe (deckground.rs): the sample points (m, 2) of lines [(line, half)]."""
+    require(190, "deck_ground_probe")
+    off, xy, half = _lines_flat(lines)
+    return _ef.deck_ground_probe(off, xy, half, float(step), np.asarray(offs, np.float64), np.asarray(fix, np.float64),
+                                 np.asarray(dirs, np.float64), float(reach))
+
+
+def deck_ground_fit(lines, step, offs, fix, dirs, reach, z, masks, mask_of, slope, t0, t1, mask_m):
+    """deckground.rs: (active (n,) bool, station offsets of the active decks (a + 1,), their rows (m, 6)) from the
+    probe's heights z; masks [(line, half)], deck i's being masks[j] for j in mask_of[i]."""
+    require(190, "deck_ground_fit")
+    off, xy, half = _lines_flat(lines)
+    moff, mxy, mhalf = _lines_flat(masks)
+    mo = np.r_[0, np.cumsum([len(m) for m in mask_of])].astype(np.int64)
+    mi = np.array([j for m in mask_of for j in m], np.int64)
+    return _ef.deck_ground_fit(off, xy, half, float(step), np.asarray(offs, np.float64), np.asarray(fix, np.float64),
+                               np.asarray(dirs, np.float64), float(reach), np.ascontiguousarray(z, np.float64),
+                               moff, mxy, mhalf, mo, mi, float(slope), float(t0), float(t1), float(mask_m))
+
+
+def deck_ground_apply(e, n, base, off, xy, half, soff, rows, blend, end):
+    """deckground.rs: base (n,) lowered under the corrected decks, or None when nothing changes."""
+    require(190, "deck_ground_apply")
+    return _ef.deck_ground_apply(np.ascontiguousarray(e, np.float64), np.ascontiguousarray(n, np.float64),
+                                 np.ascontiguousarray(base, np.float64), off, xy, half, soff, rows, float(blend),
+                                 float(end))
+
+
 def deck_capped(pts, z, la, box, test_box, flat, max_m, side_m, min_cross):
     """grading.deck_capped's native work (underdeck.rs): (code, out) with code 0 z as it is, 1 z as float64, 2 out."""
     require(169, "deck_capped")
@@ -209,3 +429,9 @@ def deck_capped(pts, z, la, box, test_box, flat, max_m, side_m, min_cross):
     return _ef.deck_capped(pts, np.ascontiguousarray(z, np.float64), np.ascontiguousarray(la, np.float64),
                            np.ascontiguousarray(box, np.float64), bool(test_box), off, q, sv,
                            np.ascontiguousarray(lb, np.float64), half, float(max_m), float(side_m), float(min_cross))
+
+
+def photo_jpeg(rgb, quality, full_chroma):
+    """RGB JPEG bytes for stored photos and previews."""
+    require(563, "photo_jpeg")
+    return _ef.photo_jpeg(np.asarray(rgb, np.uint8), quality, full_chroma)

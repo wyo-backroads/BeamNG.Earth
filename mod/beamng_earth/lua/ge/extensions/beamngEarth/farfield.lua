@@ -16,9 +16,11 @@
 --   far_swap {anchorId, id, add = [keys], remove = [keys], dIn?, dOut?}
 --     One LOD change. It runs once every add is loaded, never earlier ("no removal before the
 --     replacement is loaded", so never a hole), and groups that share a key run in arrival order.
---     It runs as a C2 vertical crossover (crossover.lua) whenever any of it is in view, at any
---     distance (v1.3 D: no "beyond 30 km instant" rule), else as an instant swap (C1). At the
---     transition cap a group in view within NEAR_POP_M waits for a free slot instead of popping.
+--     It runs as an instant swap (C1): the removed tiles hide in the frame the added ones show, so
+--     two LODs of the same ground are never drawn together (crossover.CROSS = 0, 2026-11-21). With
+--     CROSS = 1 it runs as a C2 vertical crossover (crossover.lua) whenever any of it is in view, at
+--     any distance (v1.3 D), and at the transition cap a group in view within NEAR_POP_M waits for
+--     a free slot instead of popping.
 --     dIn >= max(new - old), dOut >= max(old - new) are the server's measured amplitudes; without
 --     them (or for a one-sided group) the bound 1.2 * (err_new + err_old) + 0.2 m is used.
 --   far_remove {anchorId, key}  a prefetch eviction, or a previous anchor's tile after a rebase:
@@ -47,13 +49,17 @@
 -- Near visual (server hello.nearVisual, setNearVisual):
 --   'terrain' (v1.2): the TerrainBlock is the visible near ground. The server keeps the 8 x 8 L0
 --     tiles under the committed block loaded, and this module decides their state locally from the
---     block's [cx-1024, cx+1024]^2 ("covered", design 2.3):
---       edge ring (touching the block boundary): lowered by the server's `sink` (>= max(tile -
---         terrain) + 0.3 m), so it is under the terrain everywhere; it acts as an under-floor and
---         covers the 2 m N/E strip past the block's collidable width (lattice.lua);
---       interior: hidden.
+--     block's [cx-1024, cx+1024]^2 ("covered", design 2.3; coverOf):
+--       N/E edge ring (touching the block's N or E boundary): the under-floor of the 1-2 m N/E strip past the
+--         block's collidable width (lattice.lua), its top sunk under the block's floor (the terrain message's zBase)
+--         and at least by the server's `sink`, so no part of it reaches the block's surface;
+--       every other covered tile: hidden (2026-11-21: the server's `sink` is measured against the tile's own lattice,
+--         and a sunk edge tile stood through a provisional or re-graded block's road cuts);
+--       across the block's edge ('partial', a hard commit's coarse tile): sunk by the server's exact cover sink
+--         against this block (terrain message `cover`), else by its error bound.
 --     onBlockCommit runs in the commit frame (the governor's heavy slot): newly uncovered tiles come
---     back at their true height at once; newly covered ones sink over 0.3 s (then hide if interior).
+--     back at their true height at once; newly covered ones drop to their cover state at once too
+--     (crossover.COVER_SINK_S = 0; with a positive value they sink over it, then hide if interior).
 --   'detail' (2026-10-12): the mesh layout ('mesh' below) with the TerrainBlock drawn as the near ground
 --     (aerial photo base colour, terrain.lua): tiles under it are covered as in 'terrain' mode, against
 --     the 512² block (the server forces L-1 under it, so tile edges meet its 128 m-grid edges). The dev
@@ -107,7 +113,6 @@ local sqrt, deg, rad, atan, tan = math.sqrt, math.deg, math.rad, math.atan, math
 
 M.MATERIAL = 'bngEarthFar_v3' -- the material name inside the server's shapes (design 6.2)
 M.MATERIALS_FILE = '/levels/beamng_earth/art/shapes/beamngEarth/main.materials.json'
-M.EDGE_BAND = 128       -- a covered tile nearer than this to the block boundary is in the edge ring
 M.HIDE_DEPTH = 2.0      -- covered tile without a server `sink`: how far it sinks before it hides
 M.DELETE_PRESSURE = 64  -- deletes wait for the import queue unless this many objects are doomed
 -- Lazy unloading (the user, 2026-10-12: "maybe a more lazy unloading system would be better"): a tile
@@ -118,6 +123,9 @@ M.DELETE_PRESSURE = 64  -- deletes wait for the import queue unless this many ob
 M.VIEW_PENALTY = 3      -- import order: outside the camera's view cone a tile counts this many times as far
 M.VIEW_MARGIN_DEG = 15  -- the cone: half the horizontal field of view plus this ...
 M.VIEW_MAX_DEG = 80     -- ... at most this far off the camera's heading
+M.SCREEN_ORDER = true   -- import order by size on screen (distance / edge), not distance (peekImport; false: the old),
+                        -- where the block is the near ground ('terrain' / 'detail')
+M.COVERED_PENALTY = 4   -- ... a tile under the shown block counts this many times as far
 M.SPARE_MAX = 400
 M.SPARE_S = 120
 M.MAX_DT = 0.1          -- s; longest step of the transition clock per frame
@@ -164,10 +172,12 @@ local nSpares = 0
 local switching = false -- inside switchAnchor: the old anchor's tiles are not parked
 local moving = {}       -- instance -> true while its z offset changes over time
 local lossy = {}        -- anchorId -> true: one of its adds was dropped, ignore its removes
-local block = nil       -- committed terrain block { cx, cy, x0, y0, x1, y1 } (cover box)
+local block = nil       -- committed terrain block { cx, cy, x0, y0, x1, y1, floor?, cover? } (cover box; setBlock)
 local anchorId = nil    -- current (committed) anchor
 local session = nil     -- server session of the current anchor (switchAnchor; nil = not told)
 local doneReceived = false
+local missingAsked = {} -- key -> clock when far_missing asked for it again (current anchor; groupReady)
+local missingOut = nil  -- keys to ask for (takeMissing: core.lua sends far_missing), nil when none
 local seqN = 0          -- arrival counter of far_tile messages
 local serial = 0        -- object name counter
 local clock = 0         -- s, transition clock (advanced by update)
@@ -184,7 +194,7 @@ local function blockShown() return nearVisual == 'terrain' or (nearVisual == 'de
 local function forcedLevel() return nearVisual == 'detail' and -1 or 0 end
 local counters = { imports = 0, failed = 0, crossovers = 0, instant = 0, pops = 0, textured = 0, materials = 0,
   capWaits = 0, oldCovered = 0, exactFrames = 0, exactMiss = 0, retex = 0, retexStale = 0, retexFailed = 0,
-  parked = 0, revived = 0 }
+  parked = 0, revived = 0, partialExact = 0, partialBound = 0, stripNoTop = 0 }
 local exactLevel = M.EXACT_LEVEL
 local under = { level = nil, old = false, miss = false } -- the tile under the player, last update
 -- Previous anchors whose tiles may still be shown, newest first: { anchor, invs = inverse transforms
@@ -436,6 +446,7 @@ local function spawn(inst)
   end
   -- TSStatic setup as in probes/p5_tsstatic.lua / util/procTrack.lua:1278-1291. collisionType 'None'
   -- keeps it out of the static collision rebuild. Created hidden (P6), placed at its true height.
+  require('beamngEarth/texdbg').log('farShape', inst.shape, inst.material)
   local o = createObject('TSStatic')
   o:setField('shapeName', 0, inst.shape)
   o:setField('collisionType', 0, 'None')
@@ -464,33 +475,79 @@ local function spawn(inst)
   if watcher then watcher.onAdd(inst) end
 end
 
--- Cover state of a footprint against the committed block: 'none', 'edge' or 'interior'. In mesh
+-- Cover state of a footprint against the committed block: 'none', 'partial', 'edge' or 'interior'. In mesh
 -- mode the block is invisible, so nothing is covered.
-M.PARTIAL_SINK_K = 1.2     -- a 'partial' tile sinks this many times its error (the crossover bound's factor) ...
+-- Inside the drawn block no far geometry may stand above the block's surface (the user, 2026-11-21: "im driving through
+-- the old lod terrain sometimes with the solid ground being under it"). The server's `sink` is measured against the far
+-- tile's own 2 m lattice, not against the block in use: a provisional block (no road grading, its L0 roads flattened),
+-- a block graded since the tile was made and the block's 1 m samples between lattice points all lie lower in places,
+-- so a sunk edge-ring tile stood through road cuts. Now:
+--   'interior': every covered tile but those along the N/E boundary, hidden (the block draws all of their ground);
+--   'edge': a covered tile along the block's N or E boundary, the under-floor of the 1-2 m strip past the block's
+--     collidable width (lattice.lua): its top (the object's box) sunk under the block's floor (the terrain message's
+--     zBase, <= every sample of the block), so no part of it can reach the block's surface (without a floor or a box:
+--     the server's sink, as before; without that either, hidden);
+--   'partial': a coarse tile across the block's edge (below): sunk by the server's exact cover sink against this block
+--     (the terrain message's `cover`, server Connection.far_cover) when it sent one, else by the error bound.
+M.PARTIAL_SINK_K = 1.2     -- a 'partial' tile sinks at least this many times its error (the crossover bound's factor) ...
 M.PARTIAL_SINK_M = 0.3     -- ... plus this (m)
+M.FLOOR_MARGIN = 0.5       -- m: an 'edge' tile's top this far under the block's floor
 local function visibleCover(c) return c == 'none' or c == 'partial' end
 local function coverOf(inst)
   local b = block
   if not b or not blockShown() then return 'none' end
   local e = 0.01
   if inst.x0 < b.x0 - e or inst.y0 < b.y0 - e or inst.x1 > b.x1 + e or inst.y1 > b.y1 + e then
-    -- across the block's edge: 'partial' (sunk under the terrain by its error, still seen outside the block). A hard
+    -- across the block's edge: 'partial' (sunk under the terrain, still seen outside the block). A hard
     -- commit (follow.HARD_COMMIT_DIST: the ground under the car first) does not wait for the far field to split
     -- these, and on a Steam Deck at 80 mph one straddled the block most of the time, its coarse hills standing
     -- through the near terrain round the car (GitHub #46)
     if inst.x0 < b.x1 - e and b.x0 + e < inst.x1 and inst.y0 < b.y1 - e and b.y0 + e < inst.y1 then return 'partial' end
     return 'none'
   end
-  local d = min(inst.x0 - b.x0, inst.y0 - b.y0, b.x1 - inst.x1, b.y1 - inst.y1)
-  return d < M.EDGE_BAND and 'edge' or 'interior'
+  -- (the strip past the collidable width is on the N and E sides only: the S/W edge ring is all block ground)
+  return (inst.x1 > b.x1 - e or inst.y1 > b.y1 - e) and 'edge' or 'interior'
+end
+
+-- The highest point of a loaded tile's mesh at offset 0 (its object's world box), nil when unknown. Kept once known, over
+-- its position (a rebase moves both; its tilt over 10 km changes a 128 m tile's top by < 0.2 m, inside FLOOR_MARGIN):
+-- the shape never changes under an instance (a new shape is a new instance).
+local function tileTop(inst)
+  local t = inst.topRel
+  if t == nil then
+    local o = inst.loaded and not inst.failed and getObj(inst)
+    if o and o.getWorldBox then
+      local ok, wb = pcall(o.getWorldBox, o)
+      local z = ok and wb and wb.maxExtents and tonumber(wb.maxExtents.z)
+      if z and z == z and abs(z) < 1e7 then t = z - (inst.off or 0) - inst.z end
+    end
+    inst.topRel = t
+  end
+  return t and inst.z + t
+end
+
+-- The server's exact sink of a partial tile against the block in use (nil: none sent for it).
+local function exactSink(inst)
+  local c = block and block.cover
+  if not c or inst.anchor ~= anchorId or inst.session ~= session or live[inst.key] ~= inst then return nil end
+  return tonumber(c[inst.key])
 end
 
 -- Target z offset and hidden flag for a cover state.
 local function coverTarget(inst, cover)
   if cover == 'none' then return 0, false end
-  if cover == 'partial' then return -(M.PARTIAL_SINK_K * (inst.err or 0) + M.PARTIAL_SINK_M), false end
-  if inst.sink then return -inst.sink, cover == 'interior' end
-  return -M.HIDE_DEPTH, true -- no sink from the server: hide rather than risk poking through
+  if cover == 'partial' then
+    local bound = M.PARTIAL_SINK_K * (inst.err or 0) + M.PARTIAL_SINK_M
+    local x = exactSink(inst)
+    return -(x and max(x, M.PARTIAL_SINK_M) or bound), false
+  end
+  if cover == 'interior' then return -(inst.sink or M.HIDE_DEPTH), true end
+  local fl, top = block and block.floor, nil
+  if fl then top = tileTop(inst) end
+  if top then return min(-(inst.sink or 0), fl - M.FLOOR_MARGIN - top), false end
+  -- (no floor, no box: the server's sink as before; without one either, hidden rather than risk poking through)
+  if inst.sink then return -inst.sink, false end
+  return -M.HIDE_DEPTH, true
 end
 
 -- Current cover offset (ends a finished cover animation).
@@ -518,7 +575,7 @@ local function refresh(inst)
   if inst.doomed then return end
   local o = getObj(inst)
   if not o then return end
-  local off = coverOffNow(inst) + groupOffNow(inst)
+  local off = coverOffNow(inst) + groupOffNow(inst) + (inst.standInOff or 0)
   local hide = (not inst.shown) or (inst.coverHide and not inst.coverAnim)
   if abs(off - inst.off) > 1e-4 then
     writePos(o, inst, off)
@@ -622,11 +679,19 @@ end
 -- every other change is instant (a newly uncovered tile must be there in the commit frame).
 local function applyCover(inst, animate)
   local c = coverOf(inst)
-  if c == inst.cover then return false end
+  local off, hide = coverTarget(inst, c)
+  if c == inst.cover and off == inst.coverOff and hide == inst.coverHide then return false end
   local fromOff, wasVisible = coverOffNow(inst), (visibleCover(inst.cover) and not inst.hidden)
+  local changed = c ~= inst.cover
   inst.cover = c
-  inst.coverOff, inst.coverHide = coverTarget(inst, c)
-  if animate and wasVisible and c ~= 'none' then
+  inst.coverOff, inst.coverHide = off, hide
+  if c == 'partial' then
+    if exactSink(inst) then counters.partialExact = counters.partialExact + 1 else counters.partialBound = counters.partialBound + 1 end
+  elseif c == 'edge' and not (block and block.floor and tileTop(inst)) then
+    counters.stripNoTop = counters.stripNoTop + 1
+  end
+  -- (a deeper target of the same state, the block replaced in place: at once, it must be under the new block now)
+  if animate and changed and wasVisible and c ~= 'none' and crossover.COVER_SINK_S > 0 then
     inst.coverAnim = { from = fromOff, t0 = clock, dur = crossover.COVER_SINK_S }
     moving[inst] = true
   else
@@ -647,8 +712,18 @@ local function minPendingSeq()
   return m
 end
 
--- Every add loaded (or failed). An add never received makes the group wait (no hole); only once
--- the server said far_done and nothing is loading does such a group run without it (server error).
+-- Every add loaded (or failed). An add never received makes the group wait (no hole). Once the server said far_done
+-- and nothing is loading, such an add is one the server counts as sent that the mod never had (the user's report #1,
+-- 2026-11-28: big holes to the sky at the Stelvio, 536 such adds in one session's log, each group run without its add
+-- and its removed tiles gone): it is asked for again (far_missing: the server forgets it as shown and sends it again)
+-- and the group waits for it, the tiles it replaces still shown, up to MISSING_WAIT_S. Then it runs, but the tiles it
+-- removes that lie over a missing add stay shown as stand-ins (sunk STANDIN_SINK_K x their error + STANDIN_SINK_M, so
+-- the new tiles beside them draw over them), still asked for, until shown tiles cover each one whole (the add sent
+-- again, or a later selection's tiles there): visible ground never goes without its replacement (Codex's review of
+-- 61fc2e899: the timeout opened the hole again).
+M.MISSING_WAIT_S = 15
+M.STANDIN_SINK_K, M.STANDIN_SINK_M = 1.2, 0.3
+M.MISSING_ASK_S = 5     -- s before a key asked for and still missing is asked for again
 -- The 3D map (map3d.lua: setPreview): a waiting group's tiles shown as each one loads, lifted over the coarse tiles
 -- they will replace (the user, 2026-11-07: "it still takes way to long to load detailed terrain as i zoom in": a view's
 -- new tiles waited, loaded but hidden, for their whole group: ~125 of them for 15 s over Memphis, then one pop). The
@@ -716,15 +791,79 @@ local function previewPending()
 end
 
 local function groupReady(g)
+  local missing = false
   for _, key in ipairs(g.add) do
     local a = pending[key]
     if a then
       if not a.loaded and not a.failed then return false end
-    elseif not live[key] and not (doneReceived and nQueued == 0) then
-      return false
+    elseif not live[key] then
+      if not (doneReceived and nQueued == 0) then return false end
+      missing = true
     end
   end
-  return true
+  if not missing then return true end
+  g.missingAt = g.missingAt or clock
+  local late = clock - g.missingAt >= M.MISSING_WAIT_S -- (runs, its old tiles over the missing ones kept: startGroup)
+  for _, key in ipairs(g.add) do
+    if not pending[key] and not live[key] then
+      local t = missingAsked[key]
+      if not t or clock - t >= M.MISSING_ASK_S then
+        missingAsked[key] = clock
+        missingOut = missingOut or {}
+        missingOut[#missingOut + 1] = key
+        counters.missingAsked = (counters.missingAsked or 0) + 1
+      end
+    end
+  end
+  return late
+end
+
+-- A far key's footprint (x0, y0, x1, y1) in the current frame, nil for a global tile's or a piece's (a plain 'L_i_j').
+local function keyBox(key)
+  local l, i, j = tostring(key):match('^(%-?%d+)_(%-?%d+)_(%-?%d+)$')
+  if not l then return nil end
+  local S = lattice.L0 * 2 ^ tonumber(l)
+  return tonumber(i) * S, tonumber(j) * S, (tonumber(i) + 1) * S, (tonumber(j) + 1) * S
+end
+
+-- Stand-ins (groupReady's timeout): shown tiles the server counts as gone, kept over a missing add's footprint.
+local standIns = {}     -- instance -> true
+
+-- Drop every stand-in that shown tiles (not stand-ins, settled, not failed) cover whole now. Their footprints do not
+-- overlap each other (a selection tiles the plane once), so the covered area is the sum of the overlaps.
+local function dropCoveredStandIns()
+  if next(standIns) == nil then return end
+  local drop = {}
+  for r in pairs(standIns) do
+    if r.doomed or live[r.key] ~= r then
+      drop[#drop + 1] = r
+    else
+      local area, need = 0, (r.x1 - r.x0) * (r.y1 - r.y0)
+      for _, l in pairs(live) do
+        if l ~= r and not standIns[l] and l.shown and not l.failed and l.grp == nil
+            and l.x0 < r.x1 and r.x0 < l.x1 and l.y0 < r.y1 and r.y0 < l.y1 then
+          area = area + (min(l.x1, r.x1) - max(l.x0, r.x0)) * (min(l.y1, r.y1) - max(l.y0, r.y0))
+        end
+      end
+      if area >= need * (1 - 1e-9) then drop[#drop + 1] = r end
+    end
+  end
+  table.sort(drop, function(a, b) return a.seq < b.seq end)     -- (deterministic delete order)
+  for _, r in ipairs(drop) do
+    standIns[r] = nil
+    if live[r.key] == r then live[r.key] = nil end
+    if not r.doomed then
+      doom(r, true)
+      counters.standInsDropped = (counters.standInsDropped or 0) + 1
+    end
+  end
+end
+
+-- The keys to ask the server for again (far_missing), once each; nil when none. (core.lua, with the pose.)
+function M.takeMissing()
+  local out = missingOut
+  missingOut = nil
+  return out
 end
 
 -- In view (camera cone + margin, at any distance) and the nearest distance, over instances.
@@ -789,6 +928,8 @@ local function finishGroup(g)
   if g.state == 'run' then activeGroups = activeGroups - 1 end
   g.state = 'done'
   dropCoveredOld(g.adds)
+  for r in pairs(standIns) do refresh(r) end
+  dropCoveredStandIns()
 end
 
 -- Start a ready group. Returns false (nothing changed) when it must wait: it would cross over in
@@ -802,16 +943,49 @@ local function startGroup(g, cam)
     local r = live[key]
     if r and not seen[r] then rems[#rems + 1], seen[r] = r, true end
   end
-  local adds, unknown = {}, nil
+  local adds, unknown, missing = {}, nil, {}
   for _, key in ipairs(g.add) do
     local a = pending[key]
     if a then
       local cur = live[key]
-      if cur and not seen[cur] then rems[#rems + 1], seen[cur] = cur, true end
-      adds[#adds + 1] = a
+      if a.retexture and a.failed and cur then
+        -- A color update must not open a hole when its replacement fails.
+        pending[key] = nil
+        doom(a, true)
+      else
+        if cur and not seen[cur] then rems[#rems + 1], seen[cur] = cur, true end
+        adds[#adds + 1] = a
+      end
     elseif not live[key] then
       unknown = key
+      missing[#missing + 1] = key
     end
+  end
+  -- (an add still missing at the timeout: the removed tiles over it stay, stand-ins, until shown tiles cover them)
+  if #missing > 0 then
+    local boxes, any = {}, false
+    for _, key in ipairs(missing) do
+      local x0, y0, x1, y1 = keyBox(key)
+      if not x0 then any = true; break end
+      boxes[#boxes + 1] = { x0, y0, x1, y1 }
+    end
+    local kept = {}
+    for _, r in ipairs(rems) do
+      local over = any
+      for _, b in ipairs(boxes) do
+        if over then break end
+        over = r.x0 < b[3] and b[1] < r.x1 and r.y0 < b[4] and b[2] < r.y1
+      end
+      if over and not r.failed then
+        r.standIn = true
+        r.standInOff = -(M.STANDIN_SINK_K * (r.err or 0) + M.STANDIN_SINK_M)
+        standIns[r] = true
+        counters.standIns = (counters.standIns or 0) + 1
+      else
+        kept[#kept + 1] = r
+      end
+    end
+    rems = kept
   end
   -- adds take their cover state at once; covered (or hidden) removes go at once (nothing to see)
   local visAdds, visRems, errN, errO = {}, {}, 0, 0
@@ -843,6 +1017,8 @@ local function startGroup(g, cam)
       mode = 'instant' -- nothing visible to cross over with (first fill)
     elseif not vis then
       mode = 'instant' -- C1: off-screen
+    elseif crossover.CROSS == 0 then
+      mode = 'instant' -- C1 in view too: the old tiles hide in the frame the new ones show (crossover.CROSS)
     elseif activeGroups >= crossover.MAX_GROUPS then
       if nearest <= crossover.NEAR_POP_M then
         counters.capWaits = counters.capWaits + 1
@@ -880,6 +1056,8 @@ local function startGroup(g, cam)
     g.state = 'done'
     counters.instant = counters.instant + 1
     dropCoveredOld(visAdds)
+    for r in pairs(standIns) do refresh(r) end
+    dropCoveredStandIns()
     return true
   end
   g.t0, g.dur, g.mode, g.state = clock, crossover.duration(mode == 'cross'), mode, 'run'
@@ -918,6 +1096,7 @@ function M.onTile(msg)
     return
   end
   local key = tostring(msg.key)
+  missingAsked[key] = nil
   local prev = pending[key]
   if prev then doom(prev, true) end -- re-sent before it was shown: the newer one wins
   seqN = seqN + 1
@@ -987,6 +1166,28 @@ function M.onRetex(msg)
     counters.retexStale = counters.retexStale + 1
     return
   end
+  -- Cliff colors are baked into vertices. A photo correction can therefore
+  -- include a new shape at a distinct path; use the normal import/swap queue so
+  -- the old surface remains visible until the replacement has loaded.
+  local replacement = msg.replacement
+  if type(replacement) == 'table' then
+    local current = pending[key] or live[key]
+    if not current or current.doomed or not satmat.isNewer(current.texture, tex)
+        or replacement.anchorId ~= anchorId or tostring(replacement.key) ~= key
+        or type(replacement.shape) ~= 'string' or replacement.shape == current.shape
+        or type(replacement.pos) ~= 'table' or replacement.texture ~= tex then
+      counters.retexStale = counters.retexStale + 1
+      return
+    end
+    local waiting = pending[key] ~= nil
+    replacement.state = current.prefetch and 'prefetch' or 'group'
+    M.onTile(replacement)
+    pending[key].retexture = true
+    -- An already-pending tile belongs to a server swap (or is only prefetched).
+    -- Replace its pending entry without showing it ahead of that group.
+    if not waiting then M.onSwap({ anchorId = anchorId, add = { key } }) end
+    return
+  end
   local hit = false
   for _, inst in ipairs({ live[key] or false, pending[key] or false }) do
     if inst and not inst.doomed and inst.material then
@@ -1001,9 +1202,13 @@ end
 ------------------------------------------------------------------------------------------
 -- terrain block
 
-local function setBlock(cx, cy)
+-- info: the block's terrain message (or nil): zBase, the floor no sample of the block lies under, and `cover`, the
+-- server's exact sinks of the partial tiles against this block's heights ({key = m}).
+local function setBlock(cx, cy, info)
   local x0, y0, x1, y1 = lattice.coverBox(cx, cy)
-  block = { cx = cx, cy = cy, x0 = x0, y0 = y0, x1 = x1, y1 = y1 }
+  local fl = type(info) == 'table' and tonumber(info.zBase) or nil
+  local cv = type(info) == 'table' and type(info.cover) == 'table' and info.cover or nil
+  block = { cx = cx, cy = cy, x0 = x0, y0 = y0, x1 = x1, y1 = y1, floor = fl, cover = cv }
 end
 
 -- Near visual from the server's hello: 'mesh' (tiles are the whole visible ground, the block is
@@ -1032,10 +1237,11 @@ end
 
 function M.rawView() return rawView end
 
--- The terrain block moved (terrain-follow commit frame, after importMaps + setPosition). Covers and
--- uncovers far tiles; about 48 setPosition/setHidden calls for a 256 m move. Returns the changes.
-function M.onBlockCommit(cx, cy)
-  setBlock(cx, cy)
+-- The terrain block moved or was replaced in place (terrain-follow commit frame, after importMaps + setPosition; a
+-- graded block in place of its provisional one). Covers and uncovers far tiles, each against this block (info: its
+-- terrain message, setBlock); about 48 setPosition/setHidden calls for a 256 m move. Returns the changes.
+function M.onBlockCommit(cx, cy, info)
+  setBlock(cx, cy, info)
   local n = 0
   for _, inst in pairs(live) do if applyCover(inst, true) then n = n + 1 end end
   for _, inst in pairs(old) do if applyCover(inst, true) then n = n + 1 end end
@@ -1239,8 +1445,9 @@ switchAnchor = function(newAnchorId, keepOld, blk, newSession, newAnchor)
     session = newSession
   end
   doneReceived = false
+  missingAsked, missingOut, standIns = {}, nil, {}
   if blk then
-    setBlock(blk.cx, blk.cy)
+    setBlock(blk.cx, blk.cy, blk)
     for _, inst in pairs(old) do applyCover(inst, false) end
   elseif blk == false then
     -- (no block in the new frame: the 3D map's view-only origin, core commitRebase 'view'; the car's block stays in
@@ -1280,6 +1487,8 @@ local function peekImport(cam)
       cosmax = math.cos(rad(min(half, M.VIEW_MAX_DEG)))
     end
     local pen2 = M.VIEW_PENALTY * M.VIEW_PENALTY
+    local cov2 = M.COVERED_PENALTY * M.COVERED_PENALTY
+    local screen = M.SCREEN_ORDER and blockShown()   -- (mesh mode: the tiles are the near ground, nearest first)
     local best, bd = nil, huge
     for i = mH, mT do
       local inst = mainQ[i]
@@ -1287,6 +1496,15 @@ local function peekImport(cam)
         local dx = max(inst.x0 - cam.x, 0, cam.x - inst.x1)
         local dy = max(inst.y0 - cam.y, 0, cam.y - inst.y1)
         local d = dx * dx + dy * dy
+        if screen then
+          -- by its size on screen (2026-11-13): distance over edge, so the coarse tiles of the horizon come with the
+          -- near ones of the same apparent size instead of after every near tile; a tile under the shown block
+          -- (hidden or sunk there) after the seen ones
+          local s = max(inst.x1 - inst.x0, inst.y1 - inst.y0, 1)
+          d = d / (s * s)
+          if d == 0 then d = 1e-6 * (s * s) / 65536 end   -- (tiles round the camera: finest first, as by distance)
+          if coverOf(inst) == 'interior' then d = (d + 1) * cov2 end
+        end
         if cosmax and d > 0 then
           local cx, cy = (inst.x0 + inst.x1) / 2 - cam.x, (inst.y0 + inst.y1) / 2 - cam.y
           local r = sqrt(cx * cx + cy * cy)
@@ -1307,6 +1525,16 @@ end
 
 local function hasWaitingGroups()
   for _, g in ipairs(groups) do if g.state == 'wait' then return true end end
+  return false
+end
+
+-- Group tiles wait to be imported (the governor's lanes: core sets gov.farWait from it each frame). Prefetch tiles do
+-- not count: they load only when nothing else waits.
+function M.importWaiting()
+  for i = mH, mT do
+    local inst = mainQ[i]
+    if inst and pending[inst.key] == inst and inst.queued then return true end
+  end
   return false
 end
 
@@ -1466,12 +1694,12 @@ function M.update(gov, dt, cam, player)
     if not inst then break end
     if inst.material and not inst.mat and not inst.matFailed then
       if not satmat.exists(inst.material) then
-        if not gov:try('material') then break end
+        if not gov:try('material', 'far') then break end
         local t1 = now()
         local ok, err = pcall(satmat.create, inst.material, inst.texture, inst.detail)
         if not ok then log('E', 'beamngEarth', 'far tile material failed: ' .. tostring(err)) end
         local ms = now() - t1
-        gov:charge('material', ms)
+        gov:charge('material', ms, 'far')
         slowUnit('material', ms, tostring(inst.material))
         units = units + 1
         if satmat.exists(inst.material) then counters.materials = counters.materials + 1 end
@@ -1483,7 +1711,7 @@ function M.update(gov, dt, cam, player)
       end
     else
       local kind = kindOf(inst)
-      if not gov:try(kind) then break end
+      if not gov:try(kind, 'far') then break end
       local t1 = now()
       local ok, err = pcall(spawn, inst)
       if not ok then
@@ -1497,7 +1725,7 @@ function M.update(gov, dt, cam, player)
       inst.queued = false
       nQueued = nQueued - 1
       inst.importMs = now() - t1 -- shown by the dev tools' mini-map
-      gov:charge(kind, inst.importMs)
+      gov:charge(kind, inst.importMs, 'far')
       slowUnit('spawn', inst.importMs, string.format('%s %s, material %s', kind, tostring(inst.key), tostring(inst.mat or inst.material)))
       units = units + 1
       imported = true
@@ -1609,6 +1837,7 @@ function M.forget()
   mainQ, mH, mT, preQ, pH, pT, nQueued = {}, 1, 0, {}, 1, 0, 0
   groups, activeGroups, removals, rH, rT = {}, 0, {}, 1, 0
   anchorId, doneReceived, block, session = nil, false, nil, nil
+  missingAsked, missingOut, standIns = {}, nil, {}
   matOf, doomedAnchor, doomedSession, doomedFolder = {}, {}, {}, {}
   spares, spareQ, sH, sT, nSpares = {}, {}, 1, 0, 0
   slotHolder, holderPath = {}, {}
@@ -1677,7 +1906,7 @@ function M.stats()
     if not visibleCover(inst.cover) then covered = covered + 1 end
     if inst.cover == 'partial' then
       partial = partial + 1
-      partialSink = math.max(partialSink, M.PARTIAL_SINK_K * (inst.err or 0) + M.PARTIAL_SINK_M)
+      partialSink = math.max(partialSink, -inst.coverOff)
       partialLevel = math.max(partialLevel or inst.level, inst.level)
     end
     -- shown at its own height across the block's ground (GitHub #46: coarse ground drawn over the near terrain)
@@ -1699,7 +1928,8 @@ function M.stats()
     waitingGroups = waiting, exactLevel = exactLevel, underLevel = under.level, underOld = under.old,
     exactMiss = counters.exactMiss, exactFrames = counters.exactFrames, retex = counters.retex,
     retexStale = counters.retexStale, retexFailed = counters.retexFailed, overBlock = over, overBlockLevel = overLevel, partial = partial,
-    partialSink = partialSink, partialLevel = partialLevel }
+    partialSink = partialSink, partialLevel = partialLevel, partialExact = counters.partialExact,
+    partialBound = counters.partialBound, stripNoTop = counters.stripNoTop }
 end
 
 ------------------------------------------------------------------------------------------
@@ -1710,6 +1940,9 @@ function M.setFrozen(on) frozen = on and true or false; return frozen end
 function M.isFrozen() return frozen end
 function M.anchorId() return anchorId end
 function M.counters() return counters end -- read-only
+-- The import queue and whether the anchor's tile list is complete, without stats()'s walk over every tile (core's
+-- hitch lines and the status bar's loading line: a frame after a hitch should not add to it).
+function M.brief() return { queued = nQueued, done = doneReceived } end
 
 -- Every tile instance with an object (pending, live and previous anchors'; not the delete queue).
 function M.eachTile(fn)

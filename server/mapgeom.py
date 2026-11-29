@@ -21,6 +21,11 @@ import struct
 from dataclasses import dataclass, field, replace
 
 import numpy as np
+import dnp
+
+import geodesy
+
+_ENU_G2E = geodesy.EnuFrame.geodetic_to_enu    # (Features.xy_in: frames converting as EnuFrame does)
 
 POINT, LINE, POLYGON = 1, 2, 3
 
@@ -45,10 +50,9 @@ class RuleTable:
         """Row indices of feature i, ascending (built once: a scan of the whole table per feature made
         the road tile builds quadratic in a cell's features, 2026-10-13 profile)."""
         if self._rows is None:
-            order = np.argsort(self.feature, kind="stable")
-            f = self.feature[order]
-            cut = np.flatnonzero(np.diff(f)) + 1
-            self._rows = {int(g[0]): r for g, r in zip(np.split(f, cut), np.split(order, cut))} if len(f) else {}
+            import fast
+            fast.require(664, "rule_row_index")
+            self._rows = fast._ef.rule_row_index(self.feature)
         return self._rows.get(int(i), _NO_ROWS)
 
     def major(self, i):
@@ -123,11 +127,21 @@ class Features:
         memo = self.__dict__.setdefault("_xy_in", {})
         got = memo.get(key)
         if got is None:
-            if len(self.lonlat):
+            if not len(self.lonlat):
+                got = np.zeros((0, 2), np.float64)
+            elif memo and type(frame).geodetic_to_enu is _ENU_G2E and self.lonlat.dtype == np.float64:
+                # (another frame than the one kept: the layer's ECEF made once and kept, each frame's (e, n) its
+                # rotation alone, the numbers geodetic_to_enu gives. gradesep reads a cell's roads in each of its eight
+                # neighbours' frames, each a full conversion before: 2026-11-10)
+                import fast
+                fast.require(194, "ecef_to_frame")
+                ecef = self.__dict__.get("_ecef")
+                if ecef is None:
+                    ecef = self.__dict__["_ecef"] = fast._ef.lonlat_to_ecef(self.lonlat)
+                got = fast._ef.ecef_to_frame(ecef, frame.origin, frame.rot)
+            else:
                 e, n, _ = frame.geodetic_to_enu(self.lonlat[:, 1], self.lonlat[:, 0], 0.0)
                 got = np.stack([e, n], axis=1)
-            else:
-                got = np.zeros((0, 2), np.float64)
             if len(memo) >= 2:                  # an anchor or two at a time
                 memo.pop(next(iter(memo)))
             memo[key] = got
@@ -188,6 +202,28 @@ class Features:
             if len(memo) >= 2:
                 memo.pop(next(iter(memo)))
             got = memo[key] = got
+        return got
+
+    def lonlat_boxes(self):
+        """(n, 4): per feature the [min lon, min lat, max lon, max lat] of all its coordinates (+inf / -inf without
+        any). Frame-free, kept: a test against a few points in many frames (busstations.items_from_layers) without
+        every coordinate of the cell in each frame (xy_in)."""
+        got = self.__dict__.get("_ll_boxes")
+        if got is None:
+            n = len(self.part_off) - 1
+            got = np.empty((max(n, 0), 4))
+            got[:, :2], got[:, 2:] = np.inf, -np.inf
+            if n > 0 and len(self.lonlat):
+                c = self.coord_off[self.ring_off[self.part_off]]
+                c0, c1 = c[:-1], c[1:]
+                ll = np.asarray(self.lonlat, np.float64)
+                has = c1 > c0
+                if has.any():
+                    got[has, 0] = _reduce(np.minimum, ll[:, 0], c0[has], c1[has])
+                    got[has, 1] = _reduce(np.minimum, ll[:, 1], c0[has], c1[has])
+                    got[has, 2] = _reduce(np.maximum, ll[:, 0], c0[has], c1[has])
+                    got[has, 3] = _reduce(np.maximum, ll[:, 1], c0[has], c1[has])
+            self.__dict__["_ll_boxes"] = got
         return got
 
     def localize(self, frame):
@@ -264,7 +300,7 @@ def drop_huge(f, max_m2):
         nxt[ends] = a                               # (the ring's last point to its first)
         ll = np.asarray(f.lonlat, np.float64)
         lat_mean = np.add.reduceat(ll[idx, 1], first) / ln
-        k = np.repeat(np.cos(np.radians(lat_mean)) * 111320.0, ln)
+        k = np.repeat(dnp.cos(np.radians(lat_mean)) * 111320.0, ln)
         x, y = ll[idx, 0] * k, ll[idx, 1] * 110540.0
         xn, yn = ll[nxt, 0] * k, ll[nxt, 1] * 110540.0
         area = 0.5 * np.abs(np.add.reduceat(x * yn - y * xn, first))
@@ -280,6 +316,53 @@ def drop_huge(f, max_m2):
         if en is not None:
             en[a:b] = en[a]
     return replace(f, lonlat=lonlat, en=en)
+
+
+def _ranges(a, b):
+    """The indices of the ranges [a[k], b[k]) one after another (int64)."""
+    ln = np.asarray(b, np.int64) - np.asarray(a, np.int64)
+    total = int(ln.sum())
+    if total == 0:
+        return np.zeros(0, np.int64)
+    first = np.concatenate([[0], np.cumsum(ln)[:-1]])
+    return np.repeat(np.asarray(a, np.int64) - first, ln) + np.arange(total, dtype=np.int64)
+
+
+def take(f, keep):
+    """The features of f whose keep (bool, one per feature) is set, in their order: geometry, en, own, clipped, attrs
+    and rules (renumbered) with them. f itself when every one is kept. Pure."""
+    keep = np.asarray(keep, bool)
+    if len(keep) != len(f):
+        raise ValueError("take: keep needs a value per feature")
+    if keep.all():
+        return f
+    rows = np.flatnonzero(keep)
+    part_off = np.asarray(f.part_off, np.int64)
+    ring_off = np.asarray(f.ring_off, np.int64)
+    coord_off = np.asarray(f.coord_off, np.int64)
+    p0, p1 = part_off[rows], part_off[rows + 1]
+    parts = _ranges(p0, p1)
+    r0, r1 = ring_off[parts], ring_off[parts + 1]
+    rings = _ranges(r0, r1)
+    c0, c1 = coord_off[rings], coord_off[rings + 1]
+    coords = _ranges(c0, c1)
+    new_part_off = np.r_[0, np.cumsum(p1 - p0)].astype(np.int64)
+    new_ring_off = np.r_[0, np.cumsum(r1 - r0)].astype(np.int64)
+    new_coord_off = np.r_[0, np.cumsum(c1 - c0)].astype(np.int64)
+    out = Features(f.layer, f.ids[rows], np.asarray(f.kind)[rows], new_part_off, new_ring_off, new_coord_off,
+                   np.asarray(f.lonlat, np.float64).reshape(-1, 2)[coords],
+                   None if f.en is None else np.asarray(f.en)[coords],
+                   None if f.own is None else np.asarray(f.own)[rows],
+                   None if f.clipped is None else np.asarray(f.clipped)[rows])
+    out.attrs = {k: np.asarray(v)[rows] for k, v in f.attrs.items()}
+    new_index = np.full(len(f), -1, np.int64)
+    new_index[rows] = np.arange(len(rows))
+    for k, r in f.rules.items():
+        fi = new_index[np.asarray(r.feature, np.int64)] if len(r.feature) else np.zeros(0, np.int64)
+        m = fi >= 0
+        out.rules[k] = RuleTable(fi[m].astype(np.int32), np.asarray(r.value)[m], np.asarray(r.start)[m],
+                                 np.asarray(r.end)[m])
+    return out
 
 
 def empty(layer):
@@ -339,10 +422,11 @@ def concat(a, b):
 
 
 def text_column(values):
-    """Python strings (None = missing) -> a fixed-width unicode array ("" = missing)."""
-    v = ["" if x is None else str(x) for x in values]
-    width = max([1] + [len(x) for x in v])
-    return np.array(v, dtype=f"<U{width}")
+    """Python strings (None = missing) -> a fixed-width unicode array ("" = missing): np.array of str() of each value,
+    "<U" as wide as the longest (1 at least) (earthfast textcol::text_column)."""
+    import fast
+    fast.require(454, "text_column")
+    return fast._ef.text_column(values)
 
 
 def float_column(values, dtype=np.float32):
@@ -537,7 +621,7 @@ def simplify_ring(ring, tol):
     if k <= 4:
         return p
     keep = np.zeros(k, bool)
-    far = int(np.argmax(((p - p[0]) ** 2).sum(1)))      # (a closed ring's ends are one point: split it at the far one)
+    far = int(np.argmax((dnp.sq(p - p[0])).sum(1)))      # (a closed ring's ends are one point: split it at the far one)
     keep[[0, far, k - 1]] = True
     stack = [(0, far), (far, k - 1)]
     while stack:
@@ -545,8 +629,8 @@ def simplify_ring(ring, tol):
         if b - a < 2:
             continue
         seg, rel = p[b] - p[a], p[a + 1:b] - p[a]
-        L2 = float(seg @ seg)
-        d = rel - np.clip(rel @ seg / L2, 0.0, 1.0)[:, None] * seg if L2 > 0 else rel
+        L2 = float(dnp.matmul(seg, seg))
+        d = rel - np.clip(dnp.matmul(rel, seg) / L2, 0.0, 1.0)[:, None] * seg if L2 > 0 else rel
         d2 = (d * d).sum(1)
         i = int(np.argmax(d2))
         if d2[i] > tol * tol:
@@ -586,4 +670,49 @@ def enu_xy(feats, frame, ring):
             return xy[:, 0], xy[:, 1]
     e, n, _ = frame.geodetic_to_enu(ring[:, 1], ring[:, 0], 0.0)
     return e, n
+
+
+def _native_rings(frame, rings):
+    """rings as earthfast's many-ring kernels take them (a list of float64 (k, >= 2) arrays), or None: a frame not
+    converting as EnuFrame does (the tests' stand-ins) or a ring of another type, which enu_xy takes one at a time."""
+    if type(frame).geodetic_to_enu is not _ENU_G2E:
+        return None
+    for r in rings:
+        if type(r) is not np.ndarray or r.dtype != np.float64 or r.ndim != 2:
+            return None
+    return rings
+
+
+def enu_rings(feats, frame, rings):
+    """[np.column_stack(enu_xy(feats, frame, ring)) for ring in rings]: (k, 2) east / north of each lon/lat ring, the
+    same numbers, in one native call (earthfast.enu_rings) instead of a call per ring (~434k enu_xy calls a three-place
+    cold road tile set, their own cost the wrapping: railways.crossings, 2026-11-19). Each point by geodetic_to_enu's
+    operations, as enu_xy's own conversion and xy_in's first frame have them (xy_in's later frames: the same operations
+    through the kept ECEF, the same numbers; only a NaN's payload, from a NaN coordinate, may differ there, as it already
+    did between xy_in's two ways by the order frames were asked in)."""
+    rings = rings if type(rings) is list else list(rings)
+    got = _native_rings(frame, rings)
+    if got is None:
+        return [np.column_stack(enu_xy(feats, frame, r)) for r in rings]
+    import fast
+    fast.require(500, "enu_rings")
+    return fast._ef.enu_rings(got, frame.origin, frame.rot)
+
+
+def enu_bounds(feats, frame, rings):
+    """(len(rings), 4) float64: (e.min(), e.max(), n.min(), n.max()) of enu_xy(feats, frame, ring) per ring, in one
+    native call (earthfast.enu_bounds: no (k, 2) array made per ring; roads.ChainView._todo's near test). Equal to
+    NumPy's as numbers, for comparing: a NaN point makes that axis' pair NaN (any NaN: its payload not kept), and of
+    equal +0.0 / -0.0 extremes either may come back, as NumPy's own SIMD reductions differ there."""
+    rings = rings if type(rings) is list else list(rings)
+    got = _native_rings(frame, rings)
+    if got is None:
+        out = np.empty((len(rings), 4), np.float64)
+        for k, r in enumerate(rings):
+            e, n = enu_xy(feats, frame, r)
+            out[k] = (e.min(), e.max(), n.min(), n.max())
+        return out
+    import fast
+    fast.require(500, "enu_bounds")
+    return fast._ef.enu_bounds(got, frame.origin, frame.rot)
 

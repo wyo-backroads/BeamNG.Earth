@@ -10,6 +10,7 @@ from contextlib import contextmanager, nullcontext
 import functools
 import http.client
 import math
+import dnp
 import os
 import shutil
 import threading
@@ -342,16 +343,19 @@ def session_request(fn):
 
 @contextmanager
 def urlopen(req, **kwargs):
-    """Transparent streaming download wrapper for self-update's urllib path."""
+    """Transparent streaming download wrapper for self-update's urllib path. opener=: an OpenerDirector to open with
+    (selfupdate's redirect guard) instead of urllib's default."""
+    opener = kwargs.pop('opener', None)
+    open_ = (lambda r, **kw: opener.open(r, timeout=kw.get('timeout'))) if opener is not None else urllib.request.urlopen
     if monitor.mode == 'off':
-        with urllib.request.urlopen(req, **kwargs) as response: yield response
+        with open_(req, **kwargs) as response: yield response
         return
     url = req.full_url if hasattr(req, 'full_url') else req
     previous = _request.get()
     context = nullcontext(previous) if previous is not None and previous.ticket and previous.ticket[1] == endpoint(url) else Request(url)
     with context as measured:
         try:
-            with urllib.request.urlopen(req, **kwargs) as response:
+            with open_(req, **kwargs) as response:
                 measured.headers()
                 measured.status = getattr(response,'status',200)
                 class Response:
@@ -442,7 +446,7 @@ class View:
                 values.sort()
                 row['responseP95Ms'] = values[max(0,math.ceil(len(values)*0.95)-1)]
                 avg=sum(values)/len(values)
-                row['jitterMs'] = math.sqrt(sum((v-avg)**2 for v in values)/len(values))
+                row['jitterMs'] = math.sqrt(sum(dnp.sq(v-avg) for v in values)/len(values))
             rows.append(row)
         rows.sort(key=lambda r:(-r['inflight'],-r['failures'],r['endpoint']))
         rx=sum(r['receivedBytes'] for r in rows);tx=sum(r['sentBytes'] for r in rows)

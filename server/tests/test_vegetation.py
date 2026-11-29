@@ -253,6 +253,58 @@ class VegetationTest(unittest.TestCase):
         self.assertGreater(int((veg.Vegetation(md, None).cell(KEY).kind == veg.KIND_TREE).sum()), 0, "on grass: kept")
 
 
+class LatitudeTest(unittest.TestCase):
+    """The canopy raster and the scatter grids are in Web Mercator units: the same pixels cover cos(lat) as much ground.
+    A flat forest at 69 N had ~4.5x the trees per km2 of the same forest at 39 N, and its flat crowns' tops stood on a
+    lattice (a player's Lapland report, 2026-11-14). Now about the same density, and no lattice."""
+
+    @staticmethod
+    def density(lat, lon, dx):
+        key = mapcells.cell_of(lat, lon)
+        lon0, lat0, lon1, lat1 = key.bounds()
+        cx, cy = veg._to3857((lon0 + lon1) / 2, (lat0 + lat1) / 2)
+        n = 360                                                   # (a window of the cell: the real raster's pixels)
+        x0, y1 = cx - n * dx / 2, cy + n * dx / 2
+        h = np.full((n, n), 12, np.uint8)                         # one flat 12 m forest (an upsampled canopy's plateau)
+
+        class Trees(Raster):
+            def sample(self, lon, lat):
+                return np.full(np.shape(lon), 10, np.uint8)      # WorldCover tree cover
+
+        layers = {"canopy": Raster(h, x0, y1, dx, nodata=255), "landcover": Trees(None, 0, 0, 1),
+                  "buildings": Feats(3, []), "roads": Feats(2, []), "water": Feats(3, [])}
+        cd = SimpleNamespace(bounds=key.bounds(), layers=layers)
+
+        class MD:
+            release = "t"
+
+            def cell(self, k, layers=None, kind="demand"):
+                if tuple(k)[1:] == (key.x, key.y):
+                    return cd
+                return SimpleNamespace(bounds=None, layers={"buildings": None, "roads": None, "water": None})
+        it = veg.Vegetation(MD(), None).cell(key)
+        trees = it.take(it.kind == veg.KIND_TREE)
+        km2 = (n * dx * np.cos(np.radians((lat0 + lat1) / 2)) / 1000.0) ** 2   # the window's ground area
+        return len(trees) / km2, trees
+
+    def test_same_density_at_69_n_as_at_39_n(self):
+        dx = 1.194                                                # (the z17 canopy raster's pixel: the same at both)
+        d39, _ = self.density(39.29, -76.58, dx)
+        d69, trees = self.density(69.0127, 28.6714, dx)
+        self.assertGreater(d39, 0)
+        self.assertLess(d69 / d39, 1.6, (d39, d69))
+        self.assertGreater(d69 / d39, 0.6, (d39, d69))
+        # no lattice: the tops of a flat crown were kept in the raster's order, rows and columns at one spacing
+        lat = np.asarray(trees.lat)
+        rows = np.unique(np.round((lat - lat.min()) * 1e5).astype(np.int64))
+        self.assertGreater(len(rows), len(lat) ** 0.5 * 1.5, "tops on few rows: a lattice")
+
+    def test_merc_k(self):
+        self.assertAlmostEqual(veg._merc_k(veg.MERC_REF_LAT), 1.0, places=9)
+        self.assertAlmostEqual(veg._merc_k(69.0), 2.137, places=2)
+        self.assertAlmostEqual(veg._merc_k(-69.0), veg._merc_k(69.0), places=12)
+
+
 class RegionalTest(unittest.TestCase):
     def g(self, group, h, lat, lon, lcls, u=0.9):
         return int(veg.regional(np.array([group]), np.array([h]), np.array([lat]), np.array([lon]),
@@ -270,6 +322,33 @@ class RegionalTest(unittest.TestCase):
         self.assertEqual(self.g(veg.G_CONIFER, 20, 30.3, -95.5, 10), veg.G_PINE_WEST, "East Texas pines")
         self.assertEqual(self.g(veg.G_DECIDUOUS, 9, 26.2, -98.2, 50, u=0.1), veg.G_PALM, "McAllen street trees")
         self.assertEqual(self.g(veg.G_DECIDUOUS, 9, 25.8, -80.2, 50, u=0.9), veg.G_DECIDUOUS)
+
+    def test_mediterranean(self):
+        """The Mediterranean basin's Cs climates take Italy's trees (holm / cork oaks, olives, maritime pines,
+        cypresses) for most broadleaves and conifers; Munich and California keep theirs."""
+        self.assertEqual(self.g(veg.G_DECIDUOUS, 9, 41.9, 12.5, 50, u=0.5), veg.G_MEDITERRANEAN, "Rome")
+        self.assertEqual(self.g(veg.G_CONIFER, 15, 43.3, 5.37, 10, u=0.5), veg.G_MEDITERRANEAN, "Marseille")
+        self.assertEqual(self.g(veg.G_DECIDUOUS, 9, 41.9, 12.5, 10, u=0.95), veg.G_DECIDUOUS, "a share stays")
+        self.assertEqual(self.g(veg.G_DECIDUOUS, 9, 48.14, 11.58, 50, u=0.1), veg.G_DECIDUOUS, "Munich")
+        self.assertEqual(self.g(veg.G_DECIDUOUS, 9, 34.05, -118.25, 10, u=0.5), veg.G_OAK_WEST, "California")
+        self.assertEqual(self.g(veg.G_SHRUB, 1, 41.9, 12.5, 10, u=0.1), veg.G_SHRUB, "bushes are not trees")
+
+    def test_more_regional_trees(self):
+        """2026-11-10 asset survey: Australia's eucalypts, temperate Europe's riverside poplars, the Mojave's creosote."""
+        self.assertEqual(self.g(veg.G_DECIDUOUS, 15, -35.3, 149.1, 10, u=0.5), veg.G_EUCALYPTUS, "Canberra")
+        self.assertEqual(self.g(veg.G_CONIFER, 20, -37.8, 145.0, 10, u=0.95), veg.G_CONIFER, "a share stays (pines)")
+        self.assertEqual(self.g(veg.G_DECIDUOUS, 15, -12.4, 130.8, 10, u=0.5), veg.G_EUCALYPTUS, "Darwin's savanna")
+
+        def rip(lat, lon, group=veg.G_DECIDUOUS, u=0.2, near=True):
+            return int(veg.regional(np.array([group]), np.array([18.0]), np.array([lat]), np.array([lon]),
+                                    np.array([10]), np.array([u]), riparian=np.array([near]))[0])
+        self.assertEqual(rip(47.4, 0.7), veg.G_POPLAR, "the Loire's banks")
+        self.assertEqual(rip(47.4, 0.7, near=False), veg.G_DECIDUOUS, "away from water")
+        self.assertEqual(rip(47.4, 0.7, u=0.6), veg.G_DECIDUOUS, "a share only")
+        self.assertEqual(rip(47.4, 0.7, group=veg.G_CONIFER), veg.G_CONIFER, "broadleaves only")
+        self.assertEqual(rip(39.3, -76.6), veg.G_DECIDUOUS, "not in America")
+        self.assertEqual(self.g(veg.G_SHRUB, 1, 35.0, -116.0, 20, u=0.3), veg.G_CREOSOTE, "the Mojave")
+        self.assertEqual(self.g(veg.G_SHRUB, 1, 38.6, -109.5, 20, u=0.3), veg.G_DESERT_SHRUB, "Moab: cold desert")
 
     def test_beyond_north_america(self):
         """2026-10-15: Douglas firs in Punjab's fields; the Sahara's bushes were the East's."""
@@ -362,8 +441,8 @@ class FlatTileTest(unittest.TestCase):
                 old = json.load(fh)
             with open(os.path.join(tmp, "veg_7_-1_2.flat.json")) as fh:
                 new = json.load(fh)
-        self.assertEqual(old, {"groups": list(veg.GROUPS), "items": rows})        # an older mod's: unchanged
-        self.assertEqual(new, {"groups": list(veg.GROUPS), "stride": veg.FLAT_STRIDE, "flat": rows[0] * 3})
+        self.assertEqual(old, {"groups": veg.groups_list(), "items": rows})        # an older mod's: unchanged
+        self.assertEqual(new, {"groups": veg.groups_list(), "stride": veg.FLAT_STRIDE, "flat": rows[0] * 3})
         self.assertEqual(veg.FLAT_STRIDE, len(rows[0]))
 
 
@@ -414,6 +493,176 @@ class DemFailedTest(unittest.TestCase):
             self.assertTrue(os.path.exists(v._path(1, 2)), "answered: kept")
 
 
+class ClumpTest(unittest.TestCase):
+    """GitHub #1074: a forest square's trees get one far clump item; they are flagged (negative scale)."""
+
+    def _items(self, lat, lon, group, lcls=10):
+        n = len(lat)
+        f32 = lambda v: np.full(n, v, np.float32)       # noqa: E731
+        it = veg.Items(np.asarray(lon, float), np.asarray(lat, float), f32(20.0), f32(3.4),
+                       np.full(n, veg.KIND_TREE, np.uint8), np.asarray(group, np.uint8),
+                       np.linspace(0.1, 0.9, n).astype(np.float32), f32(0.0), f32(1.0))
+        return it, np.full(n, lcls, np.uint8)
+
+    def test_a_dense_square_becomes_one_clump(self):
+        cell = veg.clump_cell(LAT)
+        # a square's corner (Web Mercator, from the world's edge): three firs in it, one fir alone two squares away
+        x0 = (np.floor((-8524000.0 + 20037508.342789244) / cell) + 0.5) * cell - 20037508.342789244
+        y0 = (np.floor((4764000.0 + 20037508.342789244) / cell) + 0.5) * cell - 20037508.342789244
+        xs = np.array([x0 - 2, x0 + 2, x0, x0 + 2 * cell])
+        ys = np.array([y0, y0 + 1, y0 - 2, y0])
+        lon, lat = veg._to4326(xs, ys)
+        it, lc = self._items(lat, lon, [veg.G_CONIFER, veg.G_CONIFER, veg.G_DECIDUOUS, veg.G_CONIFER])
+        out = veg.clumps(it, lc, LAT)
+        self.assertEqual(len(out), 5)
+        self.assertEqual(list(out.scale[:4] < 0), [True, True, True, False])
+        self.assertEqual(int(out.group[4]), veg.G_CONIFER_CLUMP, "most of them firs")
+        self.assertAlmostEqual(float(out.rank[4]), float(it.rank[:3].min()), places=6)
+        cx, cy = veg._to3857(out.lon[4:], out.lat[4:])
+        self.assertAlmostEqual(float(cx[0]), float(xs[:3].mean()), places=3)
+        self.assertAlmostEqual(float(cy[0]), float(ys[:3].mean()), places=3)
+        again = veg.clumps(it, lc, LAT)
+        self.assertTrue(np.array_equal(again.lon, out.lon) and np.array_equal(again.yaw, out.yaw), "deterministic")
+
+    def test_a_forest_road_through_a_square_keeps_its_clumps_off_it(self):
+        # the user, 2026-11-16 ("take into consideration if the road is blocked by other buildings or trees"): a track
+        # through a square of 20 m firs (a clump's radius 8 m), three each side 7-8.5 m off its line; the square's one
+        # clump stood on its lanes
+        cell = veg.clump_cell(LAT)
+        k = 1.0 / np.cos(np.radians(LAT))               # Web Mercator m per ground m
+        sx = np.floor((-8524000.0 + 20037508.342789244) / cell) * cell - 20037508.342789244
+        sy = np.floor((4764000.0 + 20037508.342789244) / cell) * cell - 20037508.342789244
+        mid = sy + cell / 2
+
+        def firs(off):
+            xs = sx + cell * np.array([0.1, 0.5, 0.9, 0.15, 0.55, 0.85])
+            lon, lat = veg._to4326(xs, mid + k * np.asarray(off, float))
+            return self._items(lat, lon, [veg.G_CONIFER] * 6)
+        it, lc = firs([7.0, 8.5, 8.0, -8.0, -8.5, -7.0])
+        before = veg.clumps(it, lc, LAT)
+        self.assertEqual(len(before), 7, "no roads: one clump")
+        _, cy0 = veg._to3857(before.lon[6:], before.lat[6:])
+        self.assertLess(abs(float(cy0[0]) - mid) / k, 1.0, "on the track's line")
+        # the track on a CHM-like grid round the square (1 Web Mercator m pixels)
+        chm = SimpleNamespace(x0=sx - 100.0, y0=sy + cell + 100.0, dx=1.0, dy=1.0)
+        a, b = veg._to4326(np.array([sx - 80.0, sx + cell + 80.0]), np.array([mid, mid]))
+        road = Feats(2, [[(float(a[0]), float(b[0])), (float(a[1]), float(b[1]))]], ["track"])
+        segs = veg._road_segs(road, (int(cell) + 200, int(cell) + 200), chm, veg.CLUMP_ROAD_MARGIN_DEFAULT_M,
+                              margins=veg.CLUMP_ROAD_MARGIN_M)
+        self.assertIsNotNone(segs)
+        out = veg.clumps(it, lc, LAT, roads=veg.ClumpRoads([segs], chm))
+        self.assertEqual(len(out), 8, "one clump each side of the track")
+        self.assertTrue(np.all(out.scale[:6] < 0), "every fir a clump's")
+        _, cy = veg._to3857(out.lon[6:], out.lat[6:])
+        reach = veg.ROAD_HALF_DEFAULT_M + veg.CLUMP_ROAD_MARGIN_DEFAULT_M
+        for c, rad in zip(cy, out.radius[6:]):
+            self.assertGreaterEqual(abs(float(c) - mid) / k, reach + float(rad) - 0.05, "clear of the track")
+        again = veg.clumps(it, lc, LAT, roads=veg.ClumpRoads([segs], chm))
+        self.assertTrue(np.array_equal(again.lon, out.lon) and np.array_equal(again.lat, out.lat), "deterministic")
+        # firs 3-5 m off the line: no clump fits beside the track (it would move 6 m): they stay single
+        it, lc = firs([3.0, 5.0, 4.0, -4.0, -5.0, -3.0])
+        out = veg.clumps(it, lc, LAT, roads=veg.ClumpRoads([segs], chm))
+        self.assertEqual(len(out), 6)
+        self.assertTrue(np.all(out.scale > 0), "shown far as single trees")
+        # (Codex review of cff64d91) a clump moved off the track must stay in its own cell (the next cell's tiles never
+        # show it) and off water and buildings (the tiles drop a clump in water): else its firs stay single
+        it, lc = firs([7.0, 8.5, 8.0, -8.0, -8.5, -7.0])
+        n = int(cell) + 200
+        wet = np.zeros((n, n), bool)
+        wet[: int(round(chm.y0 - mid)), :] = True          # water from the track's line up (north)
+        out = veg.clumps(it, lc, LAT, roads=veg.ClumpRoads([segs], chm, blocked=wet))
+        self.assertEqual(len(out), 7, "the north side's clump would stand in the water: left out")
+        self.assertEqual(list(out.scale[:6] < 0), [False, False, False, True, True, True])
+        own = (sx - 100.0, sy - 100.0, sx + 100.0, mid + k * 9.0)     # the cell ends 9 m north of the track
+        out = veg.clumps(it, lc, LAT, roads=veg.ClumpRoads([segs], chm, own=own))
+        self.assertEqual(len(out), 7, "the north side's clump would leave the cell: left out")
+        self.assertEqual(list(out.scale[:6] < 0), [False, False, False, True, True, True])
+
+    def test_street_trees_and_palms_stay_single(self):
+        x0, y0 = -8524000.0, 4764000.0
+        lon, lat = veg._to4326(np.array([x0, x0 + 1, x0 + 2]), np.array([y0, y0 + 1, y0]))
+        it, lc = self._items(lat, lon, [veg.G_DECIDUOUS] * 3, lcls=veg.WC["built"])
+        self.assertEqual(len(veg.clumps(it, lc, LAT)), 3)
+        it, lc = self._items(lat, lon, [veg.G_PALM] * 3)
+        self.assertEqual(len(veg.clumps(it, lc, LAT)), 3)
+
+    def test_grid_fits_the_geotiles(self):
+        import geotiles
+        tile = 2 * np.pi * veg.R / (1 << geotiles.Z)
+        for lat in (0.0, 45.0, 60.0, 80.0):
+            k = tile / veg.clump_cell(lat)
+            self.assertAlmostEqual(k, round(k), places=9)
+            self.assertTrue(10 <= veg.clump_cell(lat) * np.cos(np.radians(lat)) <= 27)
+
+    def test_clumps_beside_the_tile_cap(self):
+        n = 30
+        it = veg.Items(*(np.zeros(n) for _ in range(4)), np.zeros(n, np.uint8),
+                       np.array([veg.G_CONIFER] * 20 + [veg.G_CONIFER_CLUMP] * 10, np.uint8),
+                       np.linspace(0, 1, n).astype(np.float32)[::-1].copy(), np.zeros(n), np.ones(n))
+        old = veg.TILE_ROWS_MAX, veg.CLUMP_ROWS_MAX
+        veg.TILE_ROWS_MAX, veg.CLUMP_ROWS_MAX = 5, 3
+        try:
+            keep = veg._capped(it)
+        finally:
+            veg.TILE_ROWS_MAX, veg.CLUMP_ROWS_MAX = old
+        self.assertEqual(int(np.sum(it.group[keep] == veg.G_CONIFER)), 5)
+        self.assertEqual(int(np.sum(it.group[keep] == veg.G_CONIFER_CLUMP)), 3)
+        self.assertTrue(np.all(np.diff(keep) > 0))
+
+
+class WarmTest(unittest.TestCase):
+    """warm_around runs on the event loop at every pose: it only keeps the place there. The warm thread checks the
+    cells' files, each once, and builds the missing ones nearest first (up to 64 file checks a pose held the loop on a
+    busy hard drive, GitHub #1054)."""
+
+    def test_file_checks_on_the_warm_thread_once_per_cell(self):
+        import collections
+        import math
+        import os
+        import tempfile
+        import threading
+        import time
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            v = veg.Vegetation(None, cache_dir=tmp)
+            v._path = lambda x, y: os.path.join(tmp, f"{x}_{y}.npz")
+            built = []
+
+            def load(x, y):
+                built.append((x, y))
+                open(v._path(x, y), "wb").close()
+                return veg.Items(*(np.zeros(0) for _ in range(9)))
+            v._load = load
+            checks, threads, real = collections.Counter(), set(), os.path.exists
+
+            def exists(p):
+                if str(p).startswith(tmp):
+                    checks[p] += 1
+                    threads.add(threading.get_ident())
+                return real(p)
+            d = veg.WARM_M / 111320.0
+            dl = d / math.cos(math.radians(LAT))
+            cells = {(k.x, k.y) for k in mapcells.cells_for_bbox(LAT - d, LON - dl, LAT + d, LON + dl)}
+            with mock.patch.object(veg.os.path, "exists", exists):
+                for _ in range(10):                     # poses
+                    v.warm_around(LAT, LON)
+                for _ in range(1000):
+                    if set(built) >= cells and v._warm_at is None:
+                        break
+                    time.sleep(0.01)
+                time.sleep(0.2)                         # (the warm thread idle)
+                self.assertEqual(set(built), cells)
+                self.assertEqual(len(built), len(cells), "each built once")
+                self.assertEqual(built[0], (KEY.x, KEY.y), "nearest first")
+                self.assertNotIn(threading.get_ident(), threads, "warm_around checks no file itself")
+                with v._lock:
+                    v._mem.clear()                      # (out of memory: found on disk)
+                n = sum(checks.values())
+                for _ in range(20):
+                    self.assertEqual(v._warm_cells(LAT, LON, veg.WARM_M), [])
+                self.assertEqual(sum(checks.values()), n + len(cells), "each cell's file checked once in 20 places")
+
+
 class OrchardTest(unittest.TestCase):
     def test_trees_stand_in_lines(self):
         import mapgeom
@@ -458,6 +707,291 @@ class OrchardTest(unittest.TestCase):
         self.assertFalse(bool(half[r, c].any()))
 
 
+class VineyardTest(unittest.TestCase):
+    def _field(self, e, n, cls="vineyard"):
+        import mapgeom
+        frame = geodesy.EnuFrame(44.9, -0.15)
+        la, lo, _ = frame.enu_to_geodetic(np.asarray(e, float), np.asarray(n, float), np.zeros(len(e)))
+        ring = np.stack([lo, la], 1)
+        feats = mapgeom.build("land_use", np.array(["vy-1"]), [(mapgeom.POLYGON, [[ring]])])
+        feats.attrs["class"] = np.array([cls], object)
+        x, y = veg._to3857(ring[:, 0], ring[:, 1])
+        pad, dx = 40.0, 2.0
+        x0, y1 = float(x.min()) - pad, float(y.max()) + pad
+        cols = int(np.ceil((float(x.max()) + pad - x0) / dx))
+        rows = int(np.ceil((y1 - float(y.min()) + pad) / dx))
+        return frame, feats, ring, Raster(np.zeros((rows, cols), np.uint8), x0, y1, dx), np.zeros((rows, cols), bool)
+
+    def test_rows_along_the_long_sides_inside_the_field(self):
+        # a parallelogram 200 m along x with 45-degree ends: its principal axis is skewed, its rows run along x
+        frame, feats, ring, chm, clear = self._field([0, 200, 260, 60, 0], [0, 0, 60, 60, 0])
+        it = veg.vineyard_items(feats, chm, clear, None)
+        self.assertGreater(len(it), 60)
+        self.assertTrue(np.all((it.group == veg.G_VINE) | (it.group == veg.G_VINE_ROW)))
+        self.assertGreater(int(np.sum(it.group == veg.G_VINE)), 30, "the groups inside")
+        yaw = np.asarray(it.yaw) % 180.0
+        self.assertTrue(np.all(np.minimum(yaw, 180.0 - yaw) < 0.5), "rows along the long sides")
+        from polygon import Path
+        x, y = veg._to3857(ring[:, 0], ring[:, 1])
+        path = Path(np.column_stack([x, y]))
+        cx, cy = veg._to3857(it.lon, it.lat)
+        half = np.where(it.group == veg.G_VINE, veg.VINE_ALONG_M / 2 - 1.0, veg.VINE_SEG_M / 2 - 0.3) * self.SEC
+        for s in (-1, 1):
+            self.assertTrue(np.all(path.contains_points(np.column_stack([cx + s * half, cy]))), "both ends inside")
+        again = veg.vineyard_items(feats, chm, clear, None)
+        self.assertTrue(np.array_equal(again.lon, it.lon) and np.array_equal(again.yaw, it.yaw), "deterministic")
+        self.assertEqual(len(veg.vineyard_items(feats, chm, np.ones_like(clear), None)), 0, "roads / buildings: none")
+
+    def test_only_vineyards(self):
+        frame, feats, ring, chm, clear = self._field([0, 100, 100, 0, 0], [0, 0, 50, 50, 0], cls="orchard")
+        self.assertEqual(len(veg.vineyard_items(feats, chm, clear, None)), 0)
+
+    SEC = 1.0 / np.cos(np.radians(44.9))        # (Web Mercator m per ground m at the test fields)
+
+    def _rows(self, it):
+        """{row's y (Web Mercator m, rounded): sorted [(x0, x1, group)]} of rows running east-west: each item's
+        extent along its row (a group's three rows)."""
+        cx, cy = veg._to3857(it.lon, it.lat)
+        row = veg.VINE_ROW_M * self.SEC
+        lines = []
+        for x, y, g in zip(cx, cy, it.group):
+            half = (veg.VINE_ALONG_M if g == veg.G_VINE else veg.VINE_SEG_M) / 2 * self.SEC
+            for dy in ((-1, 0, 1) if g == veg.G_VINE else (0,)):
+                lines.append((float(y + dy * row), float(x - half), float(x + half), int(g)))
+        first = min(r[0] for r in lines)            # (a row's own y: the rest are whole rows from it)
+        out = {}
+        for y, a, b, g in lines:
+            out.setdefault(first + round((y - first) / row) * row, []).append((a, b, g))
+        return {k: sorted(v) for k, v in out.items()}
+
+    GAP = 0.6           # m: what a row may leave open (the samples' half step, a stretch's few decimetres)
+
+    def _closed(self, items, ry):
+        """No gap along a row's items (sorted by start) wider than GAP: each starts before the furthest end yet."""
+        reach = items[0][1]
+        for a, b, g in items[1:]:
+            self.assertLess(a - reach, self.GAP * self.SEC, f"row {ry}: open at {a:.1f}")
+            reach = max(reach, b)
+        return reach
+
+    def test_rows_run_up_to_slanted_edges(self):
+        # the parallelogram's 45-degree ends: every row runs closed from edge to edge (the groups alone left their
+        # 15.9 m steps: open triangles; the nearest count of World-to-BeamNG left a gap beside each group and a
+        # stretch under a segment empty: small triangles, the user's in-game check 2026-11-20)
+        frame, feats, ring, chm, clear = self._field([0, 200, 260, 60, 0], [0, 0, 60, 60, 0])
+        it = veg.vineyard_items(feats, chm, clear, None)
+        self.assertGreater(int(np.sum(it.group == veg.G_VINE_ROW)), 20, "single rows at the ends")
+        x, y = veg._to3857(ring[:, 0], ring[:, 1])
+        y0 = float(y.min())
+        rows = self._rows(it)
+        self.assertGreater(len(rows), 20)
+        checked = 0
+
+        def at(i, j, ry):                                     # (the edge from corner i to j at the row's y)
+            return float(x[i] + (x[j] - x[i]) * (ry - y[i]) / (y[j] - y[i]))
+        for ry, items in rows.items():
+            d = ry - y0
+            if d < 1.0 or d > float(y.max()) - y0 - 1.0:
+                continue
+            left, right = at(0, 3, ry), at(1, 2, ry)
+            self.assertLess(items[0][0] - left, self.GAP * self.SEC, f"row {ry}: up to the left edge")
+            self.assertLess(right - self._closed(items, ry), self.GAP * self.SEC, f"row {ry}: up to the right edge")
+            single = [(a, b) for a, b, g in items if g == veg.G_VINE_ROW]
+            self.assertTrue(all(a >= left - 0.4 * self.SEC and b <= right + 0.4 * self.SEC for a, b in single),
+                            f"row {ry}: no single row past the edge")
+            checked += 1
+        self.assertGreater(checked, 15)
+
+    def test_rows_run_up_to_a_road(self):
+        # a road 6 m wide across the field (the canopy grid's blocked pixels): no item on it, the rows reach it
+        # within one segment from both sides
+        frame, feats, ring, chm, clear = self._field([0, 200, 200, 0, 0], [0, 0, 60, 60, 0])
+        blocked = clear.copy()
+        x, y = veg._to3857(ring[:, 0], ring[:, 1])
+        road0, road1 = float(x.min()) + 97.0 * self.SEC, float(x.min()) + 103.0 * self.SEC
+        cols = chm.x0 + (np.arange(blocked.shape[1]) + 0.5) * chm.dx
+        blocked[:, (cols >= road0) & (cols <= road1)] = True
+        it = veg.vineyard_items(feats, chm, blocked, None)
+        rows = self._rows(it)
+        self.assertGreater(len(rows), 15)
+        near = (self.GAP * self.SEC + chm.dx)               # (the road's pixels: one more pixel either way)
+        for ry, items in rows.items():
+            west = [r for r in items if r[1] <= road0 + near]
+            east = [r for r in items if r[0] >= road1 - near]
+            self.assertFalse([1 for a, b, g in items if a < road0 - near and b > road1 + near], "none across")
+            self.assertTrue(west and east, f"row {ry}: on both sides")
+            self.assertLess(road0 - self._closed(west, ry), near, f"row {ry}: up to the road from the west")
+            self.assertLess(east[0][0] - road1, near, f"row {ry}: up to the road from the east")
+            self._closed(east, ry)
+
+    def test_row_fill_only_in_a_narrow_field(self):
+        # a strip too narrow for a group (5 m): single rows only, along it
+        frame, feats, ring, chm, clear = self._field([0, 120, 120, 0, 0], [0, 0, 5, 5, 0])
+        it = veg.vineyard_items(feats, chm, clear, None)
+        self.assertGreater(len(it), 15)
+        self.assertTrue(np.all(it.group == veg.G_VINE_ROW))
+
+    @staticmethod
+    def _slope(frame, grade, deg):
+        """heights(lat, lon): ground rising grade (rise over run) towards deg counter-clockwise from east."""
+        c, s = np.cos(np.radians(deg)), np.sin(np.radians(deg))
+
+        def heights(lat, lon):
+            e, n, _ = frame.geodetic_to_enu(np.asarray(lat, float), np.asarray(lon, float), np.zeros(np.size(lat)))
+            return grade * (c * np.asarray(e) + s * np.asarray(n))
+        return heights
+
+    @staticmethod
+    def _yaw_off(it, deg):
+        """The rows' largest angle from the axis deg (yaws are axes: 180 degrees apart are the same)."""
+        d = (np.asarray(it.yaw, float) - deg) % 180.0
+        return float(np.max(np.minimum(d, 180.0 - d)))
+
+    def test_rows_down_the_slope(self):
+        # World-to-BeamNG's rows: on a 10 % slope rising north the rows run north-south, across the field's long
+        # sides; flat, or without heights, along them as before
+        frame, feats, ring, chm, clear = self._field([0, 200, 260, 60, 0], [0, 0, 60, 60, 0])
+        down = veg.vineyard_items(feats, chm, clear, None, self._slope(frame, 0.10, 90.0))
+        self.assertGreater(len(down), 30)
+        self.assertLess(self._yaw_off(down, 90.0), 0.5, "rows along the fall line")
+        flat = veg.vineyard_items(feats, chm, clear, None, self._slope(frame, 0.0, 90.0))
+        self.assertLess(self._yaw_off(flat, 0.0), 0.5, "flat: along the long sides")
+        gentle = veg.vineyard_items(feats, chm, clear, None, self._slope(frame, 0.01, 90.0))
+        self.assertLess(self._yaw_off(gentle, 0.0), 0.5, "under VINE_FALL_MIN: along the long sides")
+        self.assertLess(self._yaw_off(veg.vineyard_items(feats, chm, clear, None, lambda la, lo: None), 0.0), 0.5,
+                        "the DEM cannot say: along the long sides")
+
+    def test_groups_end_to_end_on_a_slope(self):
+        # a 30 % slope along the rows: the groups lie pitched (15.9 m over the ground), so their centres are spaced by
+        # their run over the map, a little overlapping (VINE_JOIN_M); 15.9 m flat apart left a gap at every joint
+        frame, feats, ring, chm, clear = self._field([0, 30, 30, 0, 0], [0, 0, 200, 200, 0])
+        it = veg.vineyard_items(feats, chm, clear, None, self._slope(frame, 0.30, 90.0))
+        g = it.group == veg.G_VINE
+        self.assertGreater(int(g.sum()), 6)
+        self.assertLess(self._yaw_off(it, 90.0), 0.5, "rows down the slope")
+        cx, cy = veg._to3857(it.lon[g], it.lat[g])
+        steps = []
+        for x in np.unique(np.round(cx, 1)):                  # (a column of groups: one middle row)
+            ys = np.sort(cy[np.round(cx, 1) == x])
+            steps += np.diff(ys).tolist()
+        want = (veg.VINE_ALONG_M - veg.VINE_JOIN_M) / np.sqrt(1.0 + 0.30 ** 2) * self.SEC
+        self.assertTrue(steps)
+        np.testing.assert_allclose(steps, want, rtol=0.01)
+        flat = veg.vineyard_items(feats, chm, clear, None, self._slope(frame, 0.0, 90.0))
+        fy = np.sort(veg._to3857(flat.lon[flat.group == veg.G_VINE], flat.lat[flat.group == veg.G_VINE])[1])
+        self.assertAlmostEqual(float(np.min(np.diff(fy)[np.diff(fy) > 1.0])),
+                               (veg.VINE_ALONG_M - veg.VINE_JOIN_M) * self.SEC, delta=0.05)
+
+    def test_rows_keep_to_an_edge_near_the_fall_line(self):
+        # the slope's fall line 10 degrees off the long sides (within VINE_SNAP_DEG): the rows stay parallel to them;
+        # 40 degrees off: down the slope
+        frame, feats, ring, chm, clear = self._field([0, 200, 260, 60, 0], [0, 0, 60, 60, 0])
+        near = veg.vineyard_items(feats, chm, clear, None, self._slope(frame, 0.10, 10.0))
+        self.assertLess(self._yaw_off(near, 0.0), 0.5)
+        far = veg.vineyard_items(feats, chm, clear, None, self._slope(frame, 0.10, 40.0))
+        self.assertLess(self._yaw_off(far, 40.0), 1.0)
+
+    def test_fall_axis_over_a_crest(self):
+        # a ridge along x, falling north and south of it: one axis, north-south (the mean of the gradients is 0)
+        frame, feats, ring, chm, clear = self._field([0, 200, 200, 0, 0], [-60, -60, 60, 60, -60])
+        _, xy, holes, area = next(veg._field_rings(feats, "vineyard", veg.VINE_MIN_M2))
+
+        def ridge(lat, lon):
+            _, n, _ = frame.geodetic_to_enu(np.asarray(lat, float), np.asarray(lon, float), np.zeros(np.size(lat)))
+            return -0.1 * np.abs(np.asarray(n))
+        u, slope, _ge, _gn = veg._fall_axis(xy, holes, area, ridge, 1.0 / np.cos(np.radians(44.9)))
+        self.assertAlmostEqual(abs(float(u[1])), 1.0, places=3)
+        self.assertGreater(slope, 0.08)
+
+    def _tile(self, yaws, groups):
+        frame = geodesy.EnuFrame(44.9, -0.15)
+        e = np.array([10.0 + 30 * i for i in range(len(yaws))])
+        n = np.full(len(yaws), 20.0)
+        la, lo, _ = frame.enu_to_geodetic(e, n, np.zeros(len(e)))
+        k = len(yaws)
+        it = veg.Items(lo, la, np.full(k, 2.6, np.float32), np.full(k, 1.2, np.float32), np.ones(k, np.uint8),
+                       np.array(groups, np.uint8), np.zeros(k, np.float32), np.array(yaws, np.float32),
+                       np.ones(k, np.float32))
+        return frame, it, e, n
+
+    def test_vine_tilt_lies_on_the_slope(self):
+        # 10 % up north: a group along north-south pitches atan(0.1) (down when it faces south), none rolls; one
+        # along east-west rolls instead; a tree stays upright
+        frame, it, e, n = self._tile([90.0, 270.0, 0.0, 0.0], [veg.G_VINE, veg.G_VINE, veg.G_VINE, veg.G_DECIDUOUS])
+        tilt = veg._vine_tilt(frame, it, e, n, self._slope(frame, 0.10, 90.0))
+        want = np.degrees(np.arctan(0.1))
+        np.testing.assert_allclose(tilt[0], [want, -want, 0.0, 0.0], atol=0.05)
+        np.testing.assert_allclose(tilt[1], [0.0, 0.0, want, 0.0], atol=0.05)
+        self.assertIsNone(veg._vine_tilt(*self._tile([0.0], [veg.G_DECIDUOUS])[:4], lambda la, lo: np.zeros(np.shape(la))))
+        steep = veg._vine_tilt(frame, it, e, n, self._slope(frame, 3.0, 90.0))
+        self.assertEqual(float(steep[0][0]), veg.VINE_TILT_MAX_DEG, "a DEM spike: at most VINE_TILT_MAX_DEG")
+
+    def test_tile_rows_with_vines(self):
+        # a tile with vines: rows of TILT_STRIDE numbers, the native module's text the same as json.dumps of the rows,
+        # the flat file's stride 10; a tile without: 8 as before
+        import json
+        import os
+        import tempfile
+        frame, it, e, n = self._tile([90.0, 0.0], [veg.G_VINE, veg.G_DECIDUOUS])
+        z = np.array([5.0, 6.0])
+        tilt = veg._vine_tilt(frame, it, e, n, self._slope(frame, 0.10, 90.0))
+        rows = veg._tile_rows(it, e, n, z, tilt, False, 44.9, -0.15)
+        js = veg._tile_rows(it, e, n, z, tilt, True, 44.9, -0.15)
+        self.assertEqual([len(r) for r in rows], [veg.TILT_STRIDE] * 2)
+        self.assertEqual(rows[0][8:], [5.7, 0.0])
+        self.assertEqual(rows[1][8:], [0.0, 0.0])
+        self.assertEqual(str(js), json.dumps(rows, separators=(",", ":")))
+        self.assertEqual((js.stride, js.n), (veg.TILT_STRIDE, 2))
+        plain = veg._tile_rows(it, e, n, z, None, True, 44.9, -0.15)
+        self.assertEqual(plain.stride, veg.FLAT_STRIDE)
+        self.assertEqual(json.loads(plain), [r[:8] for r in rows])
+        with tempfile.TemporaryDirectory() as tmp:
+            for got, stride in ((js, veg.TILT_STRIDE), (rows, veg.TILT_STRIDE), (plain, veg.FLAT_STRIDE)):
+                path, _ = veg.write_tile(tmp, "/v", 1, 0, 0, got, flat=True)
+                with open(os.path.join(tmp, os.path.basename(path))) as f:
+                    doc = json.load(f)
+                self.assertEqual(doc["stride"], stride)
+                self.assertEqual(len(doc["flat"]), 2 * stride)
+
+
+class BaleTest(unittest.TestCase):
+    def _fields(self, lat, cls, n=40, size=(400.0, 300.0)):
+        """n fields side by side (one polygon each), size m."""
+        import mapgeom
+        frame = geodesy.EnuFrame(lat, 1.6)
+        geoms = []
+        for k in range(n):
+            e = np.array([0, size[0], size[0], 0, 0.0]) + k * (size[0] + 20)
+            nn = np.array([0, 0, size[1], size[1], 0.0])
+            la, lo, _ = frame.enu_to_geodetic(e, nn, np.zeros(5))
+            geoms.append((mapgeom.POLYGON, [[np.stack([lo, la], 1)]]))
+        feats = mapgeom.build("land_use", np.array([f"f{lat}-{k}" for k in range(n)]), geoms)
+        feats.attrs["class"] = np.array([cls] * n, object)
+        return feats, frame
+
+    def test_bales_on_a_share_of_the_fields(self):
+        feats, frame = self._fields(48.3, "farmland")
+        it = veg.bale_items(feats, None, None, None)
+        self.assertTrue(np.all(it.group == veg.G_STRAW_N))
+        e, n, _ = frame.geodetic_to_enu(it.lat, it.lon, np.zeros(len(it)))
+        fields = set((np.asarray(e) // 420).astype(int))
+        self.assertTrue(2 <= len(fields) <= 16, f"a share of the 40 fields: {len(fields)}")
+        per = len(it) / max(len(fields), 1) / 12.0
+        self.assertTrue(4 <= per <= 20, f"bales a hectare: {per:.1f}")
+        x = np.asarray(e) % 420
+        self.assertTrue(np.all((x > veg.BALE_EDGE_M - 0.5) & (x < 400 - veg.BALE_EDGE_M + 0.5)), "the headland clear")
+        again = veg.bale_items(feats, None, None, None)
+        self.assertTrue(np.array_equal(again.lon, it.lon), "deterministic")
+
+    def test_by_class_hemisphere_and_size(self):
+        self.assertTrue(np.all(veg.bale_items(self._fields(-35.0, "meadow")[0], None, None, None).group
+                               == veg.G_SILAGE_S))
+        self.assertEqual(len(veg.bale_items(self._fields(10.0, "farmland")[0], None, None, None)), 0, "not in the tropics")
+        self.assertEqual(len(veg.bale_items(self._fields(48.3, "vineyard")[0], None, None, None)), 0)
+        big = self._fields(48.3, "farmland", n=40, size=(2000.0, 1200.0))[0]
+        self.assertEqual(len(veg.bale_items(big, None, None, None)), 0, "a polygon of many fields: none")
+
+
 class FarmFoliageTest(unittest.TestCase):
     def test_shrubs_line_the_gaps_between_rows(self):
         import mapgeom
@@ -486,3 +1020,33 @@ class FarmFoliageTest(unittest.TestCase):
         self.assertLessEqual(nlines, 14)
         blocked = np.ones((rows, cols), bool)
         self.assertEqual(len(veg.farm_foliage(feats, chm, blocked, None)), 0)
+
+
+class TiedCapTest(unittest.TestCase):
+    """At a tile's cap (_capped) the lowest ranks are kept, ties broken by the items' order (a stable sort): the same
+    rows on every CPU. numpy's argpartition put equal ranks in its CPU's own order (x86-simd-sort's AVX2 or AVX-512
+    code, the scalar code elsewhere): which of the tied items a tile kept depended on the machine (2026-11-18). The
+    vegetation geotiles are kept by the code's hash (revisit kind "vegg": vegetation.py is in revisit.source_closure),
+    so the new rule makes them again."""
+
+    def test_ties_at_the_cut_keep_the_first(self):
+        from unittest import mock
+        rank = np.array([0.5, 0.2, 0.5, 0.1, 0.5, 0.5, 0.9, 0.5], np.float32)
+        it = SimpleNamespace(group=np.zeros(len(rank), np.int64), rank=rank)
+        with mock.patch.object(veg, "TILE_ROWS_MAX", 4):
+            got = veg._capped(it)
+        # 0.1 and 0.2, then the first two of the five tied at 0.5 (items 0 and 2), in index order
+        self.assertEqual(got.tolist(), [0, 1, 2, 3])
+
+    def test_clumps_capped_apart(self):
+        from unittest import mock
+        rank = np.full(6, 0.3, np.float32)
+        group = np.array([0, veg.CLUMP_GROUPS[0], 0, veg.CLUMP_GROUPS[0], 0, veg.CLUMP_GROUPS[0]])
+        it = SimpleNamespace(group=group, rank=rank)
+        with mock.patch.object(veg, "TILE_ROWS_MAX", 2), mock.patch.object(veg, "CLUMP_ROWS_MAX", 1):
+            self.assertEqual(veg._capped(it).tolist(), [0, 1, 2])
+
+    def test_vegetation_in_the_tiles_code_key(self):
+        import os
+        import revisit
+        self.assertIn("vegetation.py", revisit.source_closure(os.path.dirname(os.path.abspath(veg.__file__))))

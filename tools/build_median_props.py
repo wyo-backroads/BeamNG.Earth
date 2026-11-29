@@ -17,12 +17,22 @@ And Sweden's give-way sign B1 (bne_giveway_b1.dae, server furniture.junction_con
 white. TSFS 2019:74 3 kap. 1 §: S1, across its rounded corners, 0.90 m (Normal, a road not a motorway). The face is
 Transportstyrelsen's artwork b1-1.png on bne_se_signs.png (tools/build_swedish_signs.py), whose outline this follows:
 456 x 405 px, the sides extended to sharp corners 507 px. 1 kap. 13 §: 1.0-2.0 m up to its lower edge.
+
+And Germany's junction signs (bne_de_<group>.dae, one per server/designs.py GROUPS: Zeichen 205, 206, 301, 306, 307,
+some over a 1002 plate, in Größe 1, 2 and 3), at their true size on one galvanised post; their faces are
+tools/build_de_signs.py's sheet, which this maps them on (run that first when the faces change).
 """
 import json
 import math
 import os
 import uuid
 
+try:        # (first: numpy's AVX-512 kernels held back before anything imports numpy, tools/npyfirst.py)
+    import npyfirst  # noqa: E402,F401
+except ImportError:     # (loaded by its path into another process, a test: that process's entry point guards)
+    pass
+import build_de_signs
+import designs          # (server/: build_de_signs puts it on the path)
 from build_rail_crossing_props import OUT, Mesh, write_dae
 
 ROPES = (0.48, 0.64, 0.80, 0.96)    # m up
@@ -148,15 +158,22 @@ def moose(near):
 
 # Sweden's signs of server/sesigns.py, on tools/build_swedish_signs.py's second sheet: picture's middle in px of 1024, its
 # drawn size in px, the plate in m and its shape. Sizes: "normal" of TSFS 2019:74 (F16-F18: 8 kap. 2 §, 1.20 m high; C1:
-# 4 kap. 1 § 0.60 m; B3: 3 kap. 1 § 0.60 m; E1, E2: 6 kap. 1 §, 0.90 m wide); F2 has none, its text's scale made it 2 m.
+# 4 kap. 1 § 0.60 m; B3: 3 kap. 1 § 0.60 m; E1, E2: 6 kap. 1 §, 0.90 m wide; E16: 6 kap. 1 §, E16-1 0.75 x 0.30 m, its
+# picture's sides padded with the sheet's white to that shape, and mirrored, its arrow the other way); F2 has none, its
+# text's scale made it 2 m.
 SE_PLATES = {"f17": ((128, 128), (174, 244), 0.855, 1.20, "plate"), "f18_11": ((384, 128), (244, 244), 1.20, 1.20, "plate"),
              "f18_12": ((640, 128), (244, 189), 1.55, 1.20, "plate"),
              "f18_21": ((896, 128), (244, 189), 1.55, 1.20, "plate"),
              "t400": ((128, 384), (244, 93), 0.855, 0.326, "plate"), "t300": ((384, 384), (244, 93), 0.855, 0.326, "plate"),
              "t200": ((640, 384), (244, 93), 0.855, 0.326, "plate"), "c1": ((896, 384), (244, 244), 0.60, 0.60, "disc"),
              "b3": ((128, 640), (243, 244), 0.60, 0.60, "plate"), "e1": ((384, 640), (183, 244), 0.90, 1.20, "plate"),
-             "e2": ((128, 896), (183, 244), 0.90, 1.20, "plate"), "f2": ((768, 768), (483, 500), 1.93, 2.00, "plate")}
+             "e2": ((128, 896), (183, 244), 0.90, 1.20, "plate"), "f2": ((768, 768), (483, 500), 1.93, 2.00, "plate"),
+             "e16": ((384, 896), (244, 98), 0.75, 0.30, "plate"), "e16_l": ((384, 896), (-244, 98), 0.75, 0.30, "plate"),
+             "e9": ((128, 896), (244, 195), 0.75, 0.60, "plate", "bne_se_signs"),
+             "e10": ((384, 896), (244, 195), 0.75, 0.60, "plate", "bne_se_signs")}
+# (a sixth field: the sheet, the first's bne_se_signs: E9, E10 6 kap. 1 §, S1 0.75 wide x S2 0.60 m, drawn to that shape)
 SE_LOW, SE_LOW_PLATED, SE_GAP = 1.5, 1.2, 0.05      # m: a sign's lower edge (1 kap. 13, 17 §§: 1.0-2.0 m), with T2 under it
+SE_OVER_WALK = 2.1          # m: ... over a sidewalk, a town street's (1 kap. 13 §: at least 2.1 m)
 # group of the rows (guardrails.GROUPS) -> plates bottom up, lower edge of the lowest, both faces drawn, poles' x
 SE_SIGNS = {"se_f17": (("f17",), SE_LOW, False, (0.0,)), "se_f17_400": (("t400", "f17"), SE_LOW_PLATED, False, (0.0,)),
             "se_f17_300": (("t300", "f17"), SE_LOW_PLATED, False, (0.0,)),
@@ -164,7 +181,10 @@ SE_SIGNS = {"se_f17": (("f17",), SE_LOW, False, (0.0,)), "se_f17_400": (("t400",
             "se_f18_11": (("f18_11",), SE_LOW, False, (0.0,)), "se_f18_12": (("f18_12",), SE_LOW, False, (-0.45, 0.45)),
             "se_f18_21": (("f18_21",), SE_LOW, False, (-0.45, 0.45)), "se_f2": (("f2",), SE_LOW, False, (-0.6, 0.6)),
             "se_c1": (("c1",), SE_LOW, False, (0.0,)), "se_b3": (("b3",), 2.0, True, (0.0,)),
-            "se_e1": (("e1",), SE_LOW, False, (0.0,)), "se_e2": (("e2",), SE_LOW, False, (0.0,))}
+            "se_e1": (("e1",), SE_LOW, False, (0.0,)), "se_e2": (("e2",), SE_LOW, False, (0.0,)),
+            "se_c1_t": (("c1",), SE_OVER_WALK, False, (0.0,)), "se_e16_r": (("e16",), SE_OVER_WALK, False, (0.0,)),
+            "se_e16_l": (("e16_l",), SE_OVER_WALK, False, (0.0,)), "se_e9": (("e9",), SE_OVER_WALK, False, (0.0,)),
+            "se_e10": (("e10",), SE_OVER_WALK, False, (0.0,))}
 SE_R = 0.03                 # m: the plates' corners
 
 
@@ -188,14 +208,15 @@ def se_sign(group, near):
     m = Mesh(8)
     z = low
     for name in plates:
-        (cx, cy), (pw, ph), w, h, shape = SE_PLATES[name]
+        (cx, cy), (pw, ph), w, h, shape, *sheet = SE_PLATES[name]
+        sheet = sheet[0] if sheet else "bne_se_signs2"
         edge = outline(w, h, shape, 2 if near else 1)
         mid = z + h / 2
         uv = [((cx + x / w * pw) / 1024, 1 - (cy - q / h * ph) / 1024) for x, q in edge]
         front, back = -B1_POST - B1_DEPTH, -B1_POST
-        m.face("bne_se_signs2", [(x, front, mid + q) for x, q in edge], uv)
+        m.face(sheet, [(x, front, mid + q) for x, q in edge], uv)
         if both:        # (a face each way: its picture reads the same from behind)
-            m.face("bne_se_signs2", [(-x, back, mid + q) for x, q in edge], uv)
+            m.face(sheet, [(-x, back, mid + q) for x, q in edge], uv)
         else:
             m.face("bne_cable_steel", [(x, back, mid + q) for x, q in reversed(edge)])
         if near:
@@ -219,6 +240,46 @@ def se_pole(group):
     m = Mesh(4)
     for x in poles:
         m.box("bne_cable_steel", (x, 0.0, se_height(group) / 2), (0.04, 0.04, se_height(group) / 2))
+    return m
+
+
+# Germany's junction signs (server/designs.py GROUPS: a face alone or over its 1002 plate, Größe 1, 2 or 3), one mesh a
+# group at its true size: trees.lua's catalog has designs.HEIGHTS, so rows draw them at scale 1. Their faces are
+# tools/build_de_signs.py's sheet (material bne_de_signs, mapped by its uv()); group -> [(picture, shape, size m, the
+# middle's height)] bottom up, the lowest edge 2 m up (VwV-StVO zu den §§ 39 bis 43 Rn. 42). Posts, frames and backs
+# grey (Rn. 24: "Pfosten, Rahmen und Schilderrückseiten sollen grau sein"): galvanised.
+DE_SIGNS = {g: designs.panels(g) for g in designs.GROUPS}
+
+
+def de_sign(group, near):
+    """One of DE_SIGNS: Z up from the ground, its faces towards -Y (the traffic it faces), on one post behind them up
+    to a quarter of the top face's height over its middle."""
+    front, back = -(designs.POST_R_M + designs.DEPTH_M), -designs.POST_R_M
+    m = Mesh(8)
+    for pic, shape, size, mid in DE_SIGNS[group]:
+        # (far: each rounded corner one cut, its points the arc's ends, so that outline lies a hair inside the near
+        # one's extremes: designs.HEIGHTS / WIDTHS are the near LOD's, and at 4 px the difference is not seen)
+        edge = designs.edge(shape, size, 4 if near else 1)
+        f = designs.SIZE[shape][1] / size       # (the sheet's picture is Größe 2)
+        m.face("bne_de_signs", [(x, front, mid + z) for x, z in edge],
+               [build_de_signs.uv(pic, x * f, z * f) for x, z in edge])
+        m.face("bne_cable_steel", [(x, back, mid + z) for x, z in reversed(edge)])
+        if near:
+            for (x0, z0), (x1, z1) in zip(edge, edge[1:] + edge[:1]):
+                m.face("bne_cable_steel", [(x0, back, mid + z0), (x1, back, mid + z1), (x1, front, mid + z1),
+                                           (x0, front, mid + z0)])
+    if near:
+        _, shape, size, mid = DE_SIGNS[group][-1]
+        _, z0, _, z1 = designs.extent(shape, size)
+        m.cylinder("bne_cable_steel", 0.0, 0.0, -designs.SINK_M, mid + (z0 + z1) / 2 + (z1 - z0) / 4, designs.POST_R_M)
+    return m
+
+
+def de_pole(group):
+    """What a car hits: the post's box, se_pole's."""
+    m = Mesh(4)
+    h = designs.HEIGHTS[group]
+    m.box("bne_cable_steel", (0.0, 0.0, h / 2), (0.04, 0.04, h / 2))
     return m
 
 
@@ -257,6 +318,11 @@ def main():
     pole.box("bne_cable_steel", (0.0, 0.0, A19_TOP / 2), (0.04, 0.04, A19_TOP / 2))
     write_dae(path, "bne_se_a19", [(32, moose(True)), (4, moose(False))], pole)
     print(path, os.path.getsize(path), "bytes", round(A19_TOP, 2), "m")
+    for group in DE_SIGNS:
+        name = "bne_" + group
+        path = os.path.join(OUT, name + ".dae")
+        write_dae(path, name, [(32, de_sign(group, True)), (4, de_sign(group, False))], de_pole(group))
+    print(len(DE_SIGNS), "German junction signs", "bne_de_*.dae")
 
 
 if __name__ == "__main__":

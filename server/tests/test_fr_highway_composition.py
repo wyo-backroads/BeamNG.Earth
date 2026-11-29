@@ -369,7 +369,17 @@ class ReferenceTest(unittest.TestCase):
         np.testing.assert_allclose(srgb*255, [12,67,180], atol=.001)
         data = sm.font()
         self.assertIn('fr_motorway', data['fonts'])
-        with Image.open(art/'sign_font_opacity.data.png') as image:
+        sources = root/'mod/texture_sources'
+        textures = json.loads((sources/'textures.json').read_text())['textures']
+        masks = set()
+        for key in ('bne_sign_glyph', 'bne_sign_glyph_white', 'bne_fr_highway_glyph_yellow'):
+            stage = mats[key]['Stages'][0]
+            self.assertNotIn('baseColorMap', stage)
+            masks.add(stage['opacityMap'].lstrip('/'))
+        self.assertEqual(len(masks), 1)
+        mask = textures[masks.pop()]
+        self.assertEqual((mask['format'], mask['role']), ('BC4', 'data'))
+        with Image.open(sources/mask['source']) as image:
             self.assertEqual(image.size, tuple(data['atlas_size']))
         self.assertLessEqual(max(data['atlas_size']), 4096)
 

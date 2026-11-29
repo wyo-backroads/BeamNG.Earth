@@ -68,6 +68,8 @@ from dataclasses import dataclass
 import numpy as np
 
 import fast
+import dmath
+import dnp
 
 import pacer
 import staging
@@ -118,13 +120,13 @@ SAME = object()                     # LRU marker: the relit tile equals the raw 
 
 # --- colour -----------------------------------------------------------------------------------
 _x = np.arange(256) / 255.0
-SRGB2LIN = np.where(_x <= 0.04045, _x / 12.92, ((_x + 0.055) / 1.055) ** 2.4).astype(np.float32)
+SRGB2LIN = np.where(_x <= 0.04045, _x / 12.92, dnp.power((_x + 0.055) / 1.055, 2.4)).astype(np.float32)
 LUT_N = 1 << 14
 
 
 def to_srgb(lin):
     lin = np.clip(lin, 0, 1)
-    s = np.where(lin <= 0.0031308, lin * 12.92, 1.055 * np.power(lin, 1 / 2.4) - 0.055)
+    s = np.where(lin <= 0.0031308, lin * 12.92, 1.055 * dnp.power(lin, 1 / 2.4) - 0.055)
     return np.clip(np.rint(s * 255), 0, 255).astype(np.uint8)
 
 
@@ -141,35 +143,18 @@ def luma(lin):
 
 def shoulder(x):
     """Soft roll-off above 0.8 instead of a hard clip (boosted highlights)."""
-    return np.where(x > 0.8, 0.8 + 0.2 * np.tanh((x - 0.8) / 0.2), x)
+    return np.where(x > 0.8, 0.8 + 0.2 * dnp.tanh((x - 0.8) / 0.2), x)
 
 
 # --- filters ----------------------------------------------------------------------------------
-_CNT = {}
-
-
 def box(a, r):
     """Mean over a (2r+1)^2 box, edge-normalised (the window is cut at the array border): one
     integral image, edge-replicated so the four corner reads are plain slices."""
     a = np.asarray(a, np.float32)
     if r <= 0:
         return a
-    n, m = a.shape
-    S = np.zeros((n + 1 + 2 * r, m + 1 + 2 * r), np.float64)
-    core = S[r + 1:r + 1 + n, r + 1:r + 1 + m]
-    np.cumsum(a, axis=0, out=core)
-    np.cumsum(core, axis=1, out=core)
-    S[r + 1 + n:, :] = S[r + n, :]
-    S[:, r + 1 + m:] = S[:, r + m:r + m + 1]
-    k = 2 * r + 1
-    tot = S[k:k + n, k:k + m] - S[:n, k:k + m] - S[k:k + n, :m] + S[:n, :m]
-    key = (n, m, r)
-    inv = _CNT.get(key)
-    if inv is None:
-        cr = np.minimum(np.arange(n) + r + 1, n) - np.maximum(np.arange(n) - r, 0)
-        cc = np.minimum(np.arange(m) + r + 1, m) - np.maximum(np.arange(m) - r, 0)
-        inv = _CNT[key] = 1.0 / np.outer(cr, cc)
-    return (tot * inv).astype(np.float32)
+    fast.require(563, "shadow_box")
+    return fast._ef.shadow_box(a, r)
 
 
 def guided(I, p, r, eps):
@@ -194,15 +179,13 @@ def down(a, f):
 # --- terrain ----------------------------------------------------------------------------------
 def normals(h, res):
     """Unit normals (E, N, Up) of a north-up grid (row 0 = north)."""
-    gy, gx = np.gradient(h.astype(np.float64), res)
-    nx, ny = -gx, gy
-    n = np.sqrt(nx * nx + ny * ny + 1.0)
-    return (nx / n).astype(np.float32), (ny / n).astype(np.float32), (1.0 / n).astype(np.float32)
+    fast.require(563, "shadow_normals")
+    return fast._ef.shadow_normals(np.asarray(h, np.float64), res)
 
 
 def lambert(nrm, az, el):
     a, e = math.radians(az), math.radians(el)
-    return np.maximum(0.0, (nrm[0] * math.sin(a) + nrm[1] * math.cos(a)) * math.cos(e) + nrm[2] * math.sin(e))
+    return np.maximum(0.0, (nrm[0] * dmath.sin(a) + nrm[1] * dmath.cos(a)) * dmath.cos(e) + nrm[2] * dmath.sin(e))
 
 
 HORIZON_BATCH = 16          # horizon_tan steps per Rust call (pacer.pace between them)
@@ -213,35 +196,21 @@ def horizon_tan(hpad, res, pad, n, az, max_dist=PAD_M, dmax=None, growth=1.04):
     (pad, pad) of the padded grid hpad. Steps grow geometrically from one cell; the march stops
     at max_dist, at the pad, or at dmax (beyond it nothing can rise above the sun). A fixed
     direction makes every step one shift of the whole grid: four slices, no gather."""
-    best = np.full((n, n), -1e9, np.float32)
-    s, c = math.sin(math.radians(az)), math.cos(math.radians(az))
-    stop = min(max_dist, (pad - 1.5) * res, max_dist if dmax is None else dmax)
-    d = res
-    # Rust (earthfast.horizon_steps): no full-grid temporaries; paced between batches
-    fast.require(1, "horizon_tan")
-    hp = np.ascontiguousarray(hpad, np.float32)
-    steps = []
-    while d <= stop:
-        dy, dx = -c * d / res, s * d / res
-        iy, ix = math.floor(dy), math.floor(dx)
-        steps.append((iy, ix, dy - iy, dx - ix, d))
-        d = max(d + res, d * growth)
-    for i in range(0, len(steps), HORIZON_BATCH):
-        pacer.pace()
-        fast._ef.horizon_steps(hp, best, pad, np.asarray(steps[i:i + HORIZON_BATCH], np.float64))
-    return best
+    fast.require(563, "shadow_horizon")
+    return fast._ef.shadow_horizon(np.ascontiguousarray(hpad, np.float32), res, pad, n, az,
+                                   max_dist if dmax is None else min(max_dist, dmax), growth, HORIZON_BATCH, pacer.pace)
 
 
 def march_limit(hpad, h, el):
     """Distance beyond which no terrain of hpad rises above elevation el seen from h."""
-    return (float(hpad.max()) - float(h.min())) / math.tan(math.radians(el)) + 1.0
+    return (float(hpad.max()) - float(h.min())) / dmath.tan(math.radians(el)) + 1.0
 
 
 def terrain_terms(hpad, res, pad, n, az, el):
     """(lit, lam) on the n x n window: soft cast-shadow terminator and Lambert term."""
     h = hpad[pad:pad + n, pad:pad + n]
     ht = horizon_tan(hpad, res, pad, n, az, dmax=march_limit(hpad, h, el))
-    lit = np.clip(0.5 + (math.tan(math.radians(el)) - ht) / (2 * SOFT), 0, 1)
+    lit = np.clip(0.5 + (dmath.tan(math.radians(el)) - ht) / (2 * SOFT), 0, 1)
     lam = lambert(normals(box(h, 1), res), az, el)
     return lit.astype(np.float32), lam.astype(np.float32)
 
@@ -252,7 +221,7 @@ def otsu(x):
     p = hist / hist.sum()
     w = np.cumsum(p)
     mu = np.cumsum(p * edges[:-1])
-    sb = (mu[-1] * w - mu) ** 2 / np.maximum(w * (1 - w), 1e-12)
+    sb = dnp.sq(mu[-1] * w - mu) / np.maximum(w * (1 - w), 1e-12)
     return edges[np.argmax(sb)]
 
 
@@ -263,31 +232,16 @@ def score_grid(hpad, L, res, pad, azs, els):
     h = hpad[pad:pad + n, pad:pad + n]
     nx, ny, nz = normals(box(h, 1), res)
     Lc = (L - L.mean()).ravel()
-    Lv = float((Lc ** 2).sum()) + 1e-12
+    Lv = float((Lc * Lc).sum()) + 1e-12
     dark = (L < otsu(L)).ravel()
-    nd = int(dark.sum())
+    fast.require(563, "sun_scores")
     R2 = np.zeros((len(azs), len(els)))
     MCC = np.zeros_like(R2)
     dmax = march_limit(hpad, h, min(els))
     for i, az in enumerate(azs):
-        ht = horizon_tan(hpad, res, pad, n, az, dmax=dmax).ravel()
-        a = (nx * math.sin(math.radians(az)) + ny * math.cos(math.radians(az))).ravel()
-        for j, el in enumerate(els):
-            pacer.pace()
-            lit = ht < math.tan(math.radians(el))
-            dirc = np.maximum(0.0, a * math.cos(math.radians(el)) + nz.ravel() * math.sin(math.radians(el))) * lit
-            dc = dirc - dirc.mean()
-            cov = float(dc @ Lc)
-            var = float(dc @ dc) + 1e-12
-            r = cov / math.sqrt(var * Lv)
-            R2[i, j] = r * abs(r)
-            sh = ~lit | (dirc < 0.15)
-            tp = int((sh & dark).sum())
-            ns = int(sh.sum())
-            fp, fn = ns - tp, nd - tp
-            tn = sh.size - tp - fp - fn
-            den = math.sqrt(float(tp + fp) * (tp + fn) * (tn + fp) * (tn + fn))
-            MCC[i, j] = (tp * tn - fp * fn) / den if den > 0 else 0.0
+        ht = horizon_tan(hpad, res, pad, n, az, dmax=dmax)
+        a = nx * dmath.sin(math.radians(az)) + ny * dmath.cos(math.radians(az))
+        R2[i], MCC[i] = fast._ef.sun_scores(a, nz, ht, Lc, dark, Lv, els, pacer.pace)
     return R2, MCC
 
 
@@ -316,7 +270,7 @@ def fit_sun(hpad, L, res, pad):
 def features(I, r=1):
     """Shadow cues per pixel: log luminance and the blue ratio (shadows are lit by the sky only)."""
     bs = np.stack([box(I[..., c], r) for c in range(3)], -1)
-    return np.stack([np.log(luma(bs) + 1e-4), bs[..., 2] / (bs.sum(-1) + 1e-5)], -1)
+    return np.stack([dnp.log(luma(bs) + 1e-4), bs[..., 2] / (bs.sum(-1) + 1e-5)], -1)
 
 
 def gauss_fit(X, m, maxs=20000):
@@ -324,8 +278,9 @@ def gauss_fit(X, m, maxs=20000):
     if len(x) > maxs:
         x = x[np.random.default_rng(0).choice(len(x), maxs, replace=False)]
     mu = x.mean(0)
-    C = np.cov(x.T) + np.eye(2) * 1e-5
-    return dict(mu=mu.tolist(), icov=np.linalg.inv(C).tolist(), logdet=float(np.log(np.linalg.det(C))),
+    d = x - mu
+    C = dnp.matmul(d.T, d) / max(len(x) - 1, 1) + np.eye(2) * 1e-5       # np.cov without BLAS
+    return dict(mu=mu.tolist(), icov=dnp.inv(C).tolist(), logdet=float(dnp.log(dnp.det(C))),
                 sd=float(math.sqrt(C[0, 0])))
 
 
@@ -338,7 +293,7 @@ def loglik(X, g):
 def guard_lum(I):
     """Per-pixel log luminance: what the halo guard compares (and its statistics; a 3 x 3 mean
     would let the sunlit side lift the first shadow pixel: a dark rim)."""
-    return np.log(luma(I) + 1e-4)
+    return dnp.log(luma(I) + 1e-4)
 
 
 def mix_edge(lit, L, band=1, r=4):
@@ -370,9 +325,9 @@ def snap_mask(lit_dem, blur, X, I, gs, gl, fd=1, guard=None):
     if fd > 1:
         llr = np.repeat(np.repeat(llr, fd, 0), fd, 1)
     prior = np.clip(1 - blur, 0.03, 0.97)
-    lit = 1 / (1 + np.exp(np.log(prior / (1 - prior)) + llr))
+    lit = 1 / (1 + dnp.exp(dnp.log(prior / (1 - prior)) + llr))
     Y = luma(I)
-    lp = np.log(box(Y, 1) + 1e-3)
+    lp = dnp.log(box(Y, 1) + 1e-3)
     g = (lp - lp.mean()) / (lp.std() + 1e-6) * 0.25
     lit = np.clip((guided(g, lit.astype(np.float32), 2, 0.01) - 0.5) * 3 + 0.5, 0, 1)
     lit = mix_edge(lit, Y)
@@ -405,7 +360,7 @@ def region_params(rgb, lit, lam_raw, el, cast=True):
     """Region values from the grid image rgb (n x n uint8) and the DEM terms at the fitted sun:
     blurred-mask prior, shadow classifier (separation gate), haze, rho. Returns the params dict."""
     I = to_lin(rgb)
-    sz = math.sin(math.radians(el))
+    sz = dmath.sin(math.radians(el))
     lam = sz + LAM_STRENGTH * (lam_raw - sz)
     blur = box((lit > 0.5).astype(np.float32), BLUR_CELLS)     # the shadow-snap prior
     P = dict(cast=False, sep=None, gs=None, gl=None)
@@ -471,7 +426,7 @@ def refine_fine(P, samples, margin=M):
     classify. Updates P (each value only if the tiles hold enough pixels for it)."""
     if not samples:
         return P
-    sz = math.sin(math.radians(P["el"]))
+    sz = dmath.sin(math.radians(P["el"]))
     core = (slice(margin, -margin or None),) * 2
     # the shadow classifier and the guard at the resolution the tiles use them
     Xs, Bs, Gs, Ss = [], [], [], []
@@ -557,7 +512,7 @@ def tile_lit(rgb_m, terms, P, fd=0):
 def unchanged(terms, P, margin=M):
     """True if the tile is unchanged whatever its pixels (no shadow edge to snap, flat and lit):
     decided from the terms alone, before its neighbours are fetched."""
-    sz = math.sin(math.radians(P["el"]))
+    sz = dmath.sin(math.radians(P["el"]))
     core = (slice(margin, -margin or None),) * 2
     lam = sz + LAM_STRENGTH * (terms[core + (1,)] - sz)
     if not P["cast"]:
@@ -574,7 +529,7 @@ def relight_tile(rgb_m, terms, P, fd=0, margin=M):
     terms: lit, lam, blur at its pixels (float32 (n+2m)^2 x 3); P: region params; fd: shadow-snap
     feature downsampling (0 = no snap: the DEM mask as is). Returns (uint8 tile or None if
     unchanged, path: 'noop' | 'lambert' | 'fast' | 'edge')."""
-    sz = math.sin(math.radians(P["el"]))
+    sz = dmath.sin(math.radians(P["el"]))
     lam = sz + LAM_STRENGTH * (terms[..., 1] - sz)
     core = (slice(margin, -margin or None),) * 2
     lit, path, I = tile_lit(rgb_m, terms, P, fd)
@@ -617,12 +572,12 @@ def lonlat_of_px(X, Y, z):
     """lon, lat of global Web-Mercator pixel coordinates at zoom z."""
     w = TILE * 2.0 ** z
     lon = np.asarray(X, np.float64) / w * 360.0 - 180.0
-    lat = np.degrees(np.arctan(np.sinh(np.pi * (1 - 2 * np.asarray(Y, np.float64) / w))))
+    lat = np.degrees(dnp.arctan(dnp.sinh(np.pi * (1 - 2 * np.asarray(Y, np.float64) / w))))
     return lon, lat
 
 
 def res_at(lat, z):
-    return 40075016.686 * math.cos(math.radians(lat)) / (TILE * 2 ** z)
+    return 40075016.686 * dmath.cos(math.radians(lat)) / (TILE * 2 ** z)
 
 
 def grid_pad(res):
@@ -760,6 +715,13 @@ class Deshadow:
         """Params from the disk cache (current VERSION only). Caller holds the lock."""
         if rk in self._params:
             return self._params[rk]
+        P = self._read_params(rk)
+        if P is not None:
+            self._params[rk] = P
+        return P
+
+    def _read_params(self, rk):
+        """_load_params' disk read, without the lock (the worker's: GitHub #1054)."""
         jp, npz = self._paths(rk)
         try:
             with open(jp) as f:
@@ -769,7 +731,6 @@ class Deshadow:
         if P.get("version") != VERSION or (P.get("ok") and not os.path.exists(npz)):
             return None
         self.disk.used(jp)
-        self._params[rk] = P
         return P
 
     def _region_center(self, rk):
@@ -782,12 +743,13 @@ class Deshadow:
         lat, lon = self._region_center(rk)
         la0, lo0 = self._center
         dy = (lat - la0) * 111320.0
-        dx = (lon - lo0) * 111320.0 * math.cos(math.radians(la0))
+        dx = (lon - lo0) * 111320.0 * dmath.cos(math.radians(la0))
         return math.hypot(dx, dy)
 
     def _enqueue(self, rk):
-        """Queue a region (once). Caller holds the lock."""
-        if rk in self._events or self._load_params(rk) is not None:
+        """Queue a region (once). Caller holds the lock. In memory only: one on disk the worker reads (prepare, on the
+        event loop at a new anchor, read every region's parameters from disk: 7.1 s on a busy hard disk, #1054)."""
+        if rk in self._events or rk in self._params:
             return
         f = self._failed.get(rk)
         if f is not None and time.monotonic() - f < RETRY_S:
@@ -810,7 +772,7 @@ class Deshadow:
             return
         lat_r = math.radians(lat)
         x = (lon / 360.0 + 0.5) * w
-        y = (0.5 - math.asinh(math.tan(lat_r)) / (2 * math.pi)) * w
+        y = (0.5 - dmath.asinh(dmath.tan(lat_r)) / (2 * math.pi)) * w
         rpx = radius / res_at(lat, z)
         with self._lock:
             now = time.monotonic()
@@ -837,7 +799,13 @@ class Deshadow:
     def region(self, rk, wait=True):
         """Region (params, grids) if ready; else None (queued; waits up to the anchor deadline)."""
         with self._lock:
-            P = self._load_params(rk)
+            P = self._params.get(rk)
+        if P is None:                   # (its disk read outside the lock: the event loop's prepare takes it too)
+            P = self._read_params(rk)
+            if P is not None:
+                with self._lock:
+                    self._params[rk] = P
+        with self._lock:
             if P is None:
                 if self._center is not None and self._distance(rk) > REQUEST_M:
                     return None
@@ -932,6 +900,14 @@ class Deshadow:
                     return
                 _, _, rk = heapq.heappop(self._queue)
             pacer.idle()                # the wait above was not busy time
+            got = self._read_params(rk)     # (built before: on disk)
+            if got is not None:
+                with self._lock:
+                    self._params[rk] = got
+                    ev = self._events.pop(rk, None)
+                if ev is not None:
+                    ev.set()
+                continue
             try:
                 P, grids = self._compute(rk)
             except Exception as e:      # network / DEM trouble: tried again later

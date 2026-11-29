@@ -7,13 +7,17 @@ dE 17.6). A smooth colour transfer cannot remove a sharp step, so the feather fi
 long, straight-ish steps of the ratio USGS / Sentinel-2 that S2 does not have (natural edges are in
 both images, survey seams only in USGS), measures each one's local step and moves each side half way,
 faded out with the distance to the seam (SIGMA_F_M). Away from seams the gain is exactly 1: nothing is
-pulled toward S2's palette (EOX S2 is far more saturated than NAIP; S2 is only the reference).
+pulled toward S2's palette (S2 is far more saturated than NAIP; S2 is only the reference).
+
+The reference (REFS, per z14 tile): the project's Sentinel-2 packs (bngs2, ESA WorldCover's 2021 composite) where the
+server's chain has them, enlarged from their finest zoom to the z14 grid, else EOX's 2016 cloudless mosaic (both CC BY
+4.0). Until 2026-11-23 it was EOX's 2023 mosaic, CC BY-NC-SA 4.0: VERSION 2 computes every seam and field again.
 
 All maths in linear light, per channel, on the z14 pixel grid ("cells", 4 x 4 z16 px, ~7.6 m at 37 N:
-EOX S2 cloudless at its native zoom, pixel-aligned with the USGS z14 tiles). Two stages per USGS z12
+Sentinel-2's native resolution, pixel-aligned with the USGS z14 tiles). Two stages per USGS z12
 tile ("region", 1024² cells, ~7.8 km at 37 N), each a pure function of source tiles, so a place comes
 out the same whatever order its regions were computed in, from whichever anchor:
-  1. seams (detect_region, <cache>/colormatch/v1/usgs/12/x/y.seams.npz): the region's z14 USGS and
+  1. seams (detect_region, <cache>/colormatch/v2/usgs/12/x/y.seams.npz): the region's z14 USGS and
      S2 tiles with a HALO-cell ring of neighbouring tiles (detection needs >= 1 km around the core).
      Reliability weights (deep shadow / water, snow or cloud in one source only, IRLS against a 30 m
      robust blur: cast shadows differ between NAIP and S2), an oriented step filter on a 15 m grid
@@ -24,7 +28,7 @@ out the same whatever order its regions were computed in, from whichever anchor:
      the local step (cut blur of the ratio at SIGMA_S_M, sampled 4 cells either side) and the
      sub-pixel line, fitted on the z16 USGS profile across the seam (z16 tiles fetched only along
      the seam). No seam: a ".seams.none" marker.
-  2. field (feather_field, <cache>/colormatch/v1/usgs/12/x/y.npz): from the seams of the region and
+  2. field (feather_field, <cache>/colormatch/v2/usgs/12/x/y.npz): from the seams of the region and
      its 8 neighbours (the fade reaches FADE_CUT <= one region), on a 30 m grid (COARSE cells, one z12
      pixel): the half-steps scattered on each side, extended along the sides with the cut blur (300 m;
      1500 m where the short one has no support), faded with a Gaussian of the distance to the seam
@@ -58,6 +62,7 @@ is demand (render's own fetch). The calls earthd
 makes on its event loop (prepare, request, status) never decode a field (stat calls only); tile
 workers read fields from disk without holding the lock.
 """
+import collections
 import heapq
 import json
 import logging
@@ -73,6 +78,8 @@ import numpy as np
 import mercator
 
 import fast
+import dmath
+import dnp
 import pacer
 import staging
 from PIL import Image
@@ -82,10 +89,10 @@ from deshadow import SRGB2LIN, down, lonlat_of_px, luma, to_srgb
 
 log = logging.getLogger("earthd.colormatch")
 
-VERSION = 1                         # bump: seams and fields are recomputed (the cache path holds it)
+VERSION = 2                         # bump: seams and fields are recomputed (the cache path holds it; 2: no EOX 2023)
 MODES = ("off", "s2")
 SOURCE = "usgs"
-REFS = ("eox2023", "eox2016")       # the reference, per z14 tile: S2 cloudless 2023, else 2016
+REFS = ("bngs2", "eox2016")         # the reference, per z14 tile: the S2 packs (when in the chain), else EOX 2016
 TILE = 256
 REGION_Z = 12                       # one seam set and field per z12 tile
 GRID_Z = 14                         # analysis grid = the z14 pixel grid (S2's native resolution)
@@ -104,7 +111,7 @@ SIGMA_S_M = 300.0                   # local step: cut blur of the ratio
 SIGMA_F_M = 1500.0                  # fade of the half-steps with the distance to the seam
 FADE_CUTS = 4.0                     # the fade is tapered to 0 at FADE_CUTS sigma_f (at most one region)
 SPLIT = 0.5                         # each side moves half way
-CLAMP = math.log(2.0)
+CLAMP = dmath.log(2.0)
 # Detection
 DET_F = 2                           # detection grid: 2 cells (15 m)
 SEG_M, NSEG, DEPTH_M = 240.0, 5, 45.0   # tested line: 5 segments of 240 m, 45 m bands each side
@@ -136,55 +143,16 @@ _LUT16 = to_srgb(np.arange(65536) / 65535.0)     # linear (16 bit) -> sRGB
 
 
 # --- filters -----------------------------------------------------------------------------------
-def _rf_pass(X, cut_prev, a):
-    """In place recursive filter along axis 1 of X [rows, cols, ch], forward and backward;
-    cut_prev[r, c] True = no link between c - 1 and c."""
-    fast.require(1, "rf_pass")
-    Y = X if X.dtype == np.float32 and X.flags.c_contiguous and X.flags.writeable else np.ascontiguousarray(X, np.float32)
-    pacer.pace()
-    fast._ef.rf_pass(Y, np.ascontiguousarray(cut_prev, bool), float(a))     # (Rust)
-    pacer.pace()
-    if Y is not X:
-        X[...] = Y
-
-
 def dt_blur(X, sigma, cut=None, iters=3):
-    """Edge-aware blur (domain transform, recursive filter) of X [h, w, ch] with spatial sigma in
-    cells; cut: bool [h, w] cells that block propagation (every link touching one is cut)."""
-    X = X.astype(np.float32).copy()
-    h, w = X.shape[:2]
-    if cut is None:
-        cut = np.zeros((h, w), bool)
-    cut_h = np.zeros((h, w), bool)
-    cut_h[:, 1:] = cut[:, 1:] | cut[:, :-1]
-    cut_v = np.zeros((w, h), bool)
-    cut_v[:, 1:] = cut.T[:, 1:] | cut.T[:, :-1]
-    for i in range(iters):
-        pacer.pace()
-        s = sigma * math.sqrt(3) * 2 ** (iters - i - 1) / math.sqrt(4 ** iters - 1)
-        a = math.exp(-math.sqrt(2) / s)
-        _rf_pass(X, cut_h, a)
-        Xt = np.ascontiguousarray(X.transpose(1, 0, 2))
-        _rf_pass(Xt, cut_v, a)
-        X = np.ascontiguousarray(Xt.transpose(1, 0, 2))
-    return X
+    """Recursive edge-aware blur. Each cut cell blocks propagation through its links."""
+    fast.require(563, "colour_blur")
+    return fast._ef.colour_blur(np.asarray(X, np.float32), sigma, iters, pacer.pace, cut)
 
 
 def dilate(m, r=1):
     """8-neighbour dilation, r steps."""
-    out = m.copy()
-    for _ in range(r):
-        g = out.copy()
-        g[1:] |= out[:-1]
-        g[:-1] |= out[1:]
-        g[:, 1:] |= out[:, :-1]
-        g[:, :-1] |= out[:, 1:]
-        g[1:, 1:] |= out[:-1, :-1]
-        g[:-1, :-1] |= out[1:, 1:]
-        g[1:, :-1] |= out[:-1, 1:]
-        g[:-1, 1:] |= out[1:, :-1]
-        out = g
-    return out
+    fast.require(563, "colour_dilate")
+    return fast._ef.colour_dilate(m, r)
 
 
 def fill(C, mask, iters=64):
@@ -235,20 +203,9 @@ def smooth_ratio(U, S, w0, sigma, cut=None, robust=2, tau=0.25, usgs=False):
     """(Lsm, w): log ratio USGS / S2 of edge-aware weighted blurs, with IRLS outlier rejection
     (residuals against the blur, tau in log units). usgs: also the log of the weighted USGS blur
     alone, (Lsm, w, Lu) (the weight blurred as one more channel: the others are unchanged)."""
-    L = np.log(U + EPS) - np.log(S + EPS)
-    w = w0.copy()
-    for it in range(robust + 1):
-        pacer.pace()
-        last = usgs and it == robust
-        X = np.concatenate([U * w[..., None], S * w[..., None]] + ([w[..., None]] if last else []), -1)
-        B = dt_blur(X, sigma, cut)
-        Lsm = np.log(B[..., :3] + EPS * 0.25) - np.log(B[..., 3:6] + EPS * 0.25)
-        if it < robust:
-            r = np.sqrt(((L - Lsm) ** 2).mean(-1))
-            w = w0 * np.exp(-0.5 * (r / tau) ** 2)
-    if usgs:
-        return Lsm, w, np.log(B[..., :3] / np.maximum(B[..., 6:], 1e-6) + EPS)
-    return Lsm, w
+    fast.require(563, "colour_ratio")
+    sm, w, lu = fast._ef.colour_ratio(U, S, w0, sigma, robust, tau, EPS, usgs, pacer.pace, cut)
+    return (sm, w, lu) if usgs else (sm, w)
 
 
 # --- seam detection ----------------------------------------------------------------------------
@@ -266,7 +223,7 @@ def _unrot(a, deg, shape):
 
 def normals(ang):
     """Unit normal (nx, ny) in image coordinates of the step filter rotated by ang (rad)."""
-    return -np.sin(ang), np.cos(ang)
+    return -dnp.sin(ang), dnp.cos(ang)
 
 
 def _seam_pass(arrs, half, depth, offs, nseg, gate):
@@ -283,14 +240,19 @@ def _seams_gpu(w, Lw, n_ang, half, depth, offs, nseg, gate):
     float32; the CPU path's sums are float64, so a few borderline cells differ), or None: no GPU (or BNGE_GPU=0),
     or it failed (logged once; the CPU path then)."""
     global _GPU_FAILED
-    if _GPU_FAILED or not fast.gpu():
+    if _GPU_FAILED or not fast.gpu_now("seam"):
         return None
+    import time
+    t0, c0 = time.perf_counter(), time.thread_time()
     try:
         src = np.ascontiguousarray(np.concatenate([w[None], np.moveaxis(Lw, -1, 0)]), np.float32)
-        return fast._ef.seam_detect_gpu(src, n_ang, half, depth, [int(o) for o in offs],
-                                        0.3 * depth * (2 * half + 1), gate, AGREE, max(2, nseg - 2))
+        out = fast._ef.seam_detect_gpu(src, n_ang, half, depth, [int(o) for o in offs],
+                                       0.3 * depth * (2 * half + 1), gate, AGREE, max(2, nseg - 2))
+        fast.gpu_note("seam", time.perf_counter() - t0, time.thread_time() - c0)
+        return out
     except Exception as e:
         _GPU_FAILED = True
+        fast.gpu_fallback("seam", "failed")
         log.warning("colormatch: GPU seam detection failed (%s); the CPU from now on", e)
         return None
 
@@ -362,24 +324,8 @@ def _hysteresis(weak, strong):
 
 def _components(mask):
     """(ys, xs, root per cell) of the 8-connected components of mask (union-find)."""
-    ys, xs = np.nonzero(mask)
-    idx = {(y, x): i for i, (y, x) in enumerate(zip(ys.tolist(), xs.tolist()))}
-    parent = list(range(len(ys)))
-
-    def find(i):
-        while parent[i] != i:
-            parent[i] = parent[parent[i]]
-            i = parent[i]
-        return i
-    for (y, x), i in idx.items():
-        pacer.pace()
-        for dy, dx in ((0, 1), (1, -1), (1, 0), (1, 1)):
-            j = idx.get((y + dy, x + dx))
-            if j is not None:
-                a, b = find(i), find(j)
-                if a != b:
-                    parent[max(a, b)] = min(a, b)
-    return ys, xs, np.array([find(i) for i in range(len(ys))], np.int64)
+    fast.require(563, "seam_components")
+    return fast._ef.seam_components(mask, pacer.pace)
 
 
 def _drop_small(mask, min_cells, score, min_score, D, max_incons):
@@ -403,7 +349,7 @@ def _drop_small(mask, min_cells, score, min_score, D, max_incons):
         ms = float(score[ys[m], xs[m]].mean())
         Dc = D[ys[m], xs[m]]
         md = np.median(Dc, 0)
-        inc = float(np.median(np.linalg.norm(Dc - md, axis=1)) / max(float(np.linalg.norm(md)), 1e-6))
+        inc = float(np.median(dnp.norm(Dc - md, axis=1)) / max(float(dnp.norm(md)), 1e-6))
         if ms >= min_score and inc <= max_incons:
             keep[k] = True
             stats.append(dict(cells=int(m.sum()), extent=int(ext), score=round(ms, 3), incons=round(inc, 2),
@@ -438,7 +384,7 @@ def seam_lines(ys, xs, ang, D, fine, F=LINE_F, along=LINE_ALONG, across=LINE_ACR
         P = fine(py, px).mean(2)                            # [cells, k, 3] profile across the seam
         good = np.isfinite(P).all((1, 2))
         d = D[s]
-        dn = d / np.maximum(np.linalg.norm(d, axis=-1, keepdims=True), 1e-6)
+        dn = d / np.maximum(dnp.norm(d, axis=-1, keepdims=True), 1e-6)
         proj = np.where(good[:, None], (np.nan_to_num(P) * dn[:, None, :]).sum(-1), 0.0)
         c = np.concatenate([np.zeros((len(s), 1)), np.cumsum(proj, 1)], 1)
         bs, bo = np.full(len(s), -1e9), np.zeros(len(s))
@@ -492,7 +438,7 @@ def detect_region(U, S, valid, cell_m, core, fine=None):
     _, w = smooth_ratio(U, S, w0, 4.0, None, robust=1, tau=DET_TAU)
     f = DET_F
     dc = cell_m * f
-    sm, an, Dd, _, stats = detect_seams(np.log(down(U, f) + EPS), np.log(down(S, f) + EPS), down(w, f),
+    sm, an, Dd, _, stats = detect_seams(dnp.log(down(U, f) + EPS), dnp.log(down(S, f) + EPS), down(w, f),
                                         seg=max(4, int(round(SEG_M / dc))), depth=max(2, int(round(DEPTH_M / dc))),
                                         min_len=int(round(MIN_LEN_M / dc)))
     out = dict(y=np.zeros(0, np.int64), x=np.zeros(0, np.int64), ang=np.zeros(0, np.float32),
@@ -535,7 +481,7 @@ def detect_region(U, S, valid, cell_m, core, fine=None):
         m = (lab == k) & ok
         if m.any():
             md = np.median(step[m], 0)
-            share = float(np.median(ustep[m], 0) @ md) / max(float(md @ md), 1e-12)
+            share = float(dnp.matmul(np.median(ustep[m], 0), md)) / max(float(dnp.matmul(md, md)), 1e-12)
             st = dict(st, share=round(share, 2))
             if share < MIN_SHARE:
                 keep &= lab != k
@@ -576,8 +522,8 @@ def seam_distance(seam):
     Y = np.arange(h, dtype=np.float32)[:, None, None]
     X = np.arange(w, dtype=np.float32)[None, :, None]
     for i in range(0, len(ys), 128):
-        dy2 = (Y - ys[None, None, i:i + 128].astype(np.float32)) ** 2      # [h, 1, k]
-        dx2 = (X - xs[None, None, i:i + 128].astype(np.float32)) ** 2      # [1, w, k]
+        dy2 = dnp.sq(Y - ys[None, None, i:i + 128].astype(np.float32))      # [h, 1, k]
+        dx2 = dnp.sq(X - xs[None, None, i:i + 128].astype(np.float32))      # [1, w, k]
         best = np.minimum(best, (dy2 + dx2).min(-1))
     return np.sqrt(best)
 
@@ -615,7 +561,7 @@ def feather_field(seams, origin, shape_c, cell_m, cut_m):
     a = np.clip(Es[..., 3:] / 1e-3, 0, 1)
     E = a * Es[..., :3] / np.maximum(Es[..., 3:], 1e-9) + (1 - a) * El[..., :3] / np.maximum(El[..., 3:], 1e-9)
     dist = seam_distance(seam_c) * cs                         # m
-    fade = np.exp(-0.5 * (dist / SIGMA_F_M) ** 2)
+    fade = dnp.exp(-0.5 * dnp.sq(dist / SIGMA_F_M))
     t = np.clip((cut_m - dist) / (0.25 * cut_m), 0, 1)        # smooth taper to 0 at cut_m
     fade *= t * t * (3 - 2 * t)
     C = np.clip(-E * fade[..., None], -CLAMP, CLAMP).astype(np.float32)
@@ -726,7 +672,7 @@ class Field:
     def __init__(self, n_cells, C, sid=None, line=None, cA=None, cB=None, meta=None):
         self.n = n_cells
         self.C = np.asarray(C, np.float16).astype(np.float32)      # as stored: the same bytes either way
-        self.gain = np.exp(self.C)
+        self.gain = dnp.exp(self.C)
         self.noop = np.abs(self.C).max(-1) < NOOP
         self.pb = PADC * COARSE                     # band map margin (cells)
         self.sid = sid
@@ -735,7 +681,7 @@ class Field:
             self.line = np.asarray(line, np.float32)    # qy, qx (cells, core corner at 0), ny, nx
             self.cA = np.asarray(cA, np.float32)
             self.cB = np.asarray(cB, np.float32)
-            self.gA, self.gB = np.exp(self.cA), np.exp(self.cB)
+            self.gA, self.gB = dnp.exp(self.cA), dnp.exp(self.cB)
         self.meta = meta or {}
 
     def arrays(self):
@@ -795,7 +741,7 @@ class Field:
             s = np.repeat(s, Fi * Fi)
             d16 = (((py + 0.5) / F + cy0 - L[s, 0]) * L[s, 2] + ((px + 0.5) / F + cx0 - L[s, 1]) * L[s, 3]) * LINE_F
             a = np.clip(0.5 + d16 / (2 * RAMP), 0, 1)[:, None]
-            G[py, px] = np.exp(a * self.cA[s] + (1 - a) * self.cB[s])
+            G[py, px] = dnp.exp(a * self.cA[s] + (1 - a) * self.cB[s])
             if z >= INPAINT_Z:
                 st = np.abs(d16) <= STRIP
                 if st.any():
@@ -805,7 +751,7 @@ class Field:
         B = int(round(1 / F))
         d16 = ((by + 0.5 + cy0 - L[s, 0]) * L[s, 2] + (bx + 0.5 + cx0 - L[s, 1]) * L[s, 3]) * LINE_F
         a = np.clip(0.5 + d16 / (2 * RAMP), 0, 1)[:, None]
-        gc = np.exp(a * self.cA[s] + (1 - a) * self.cB[s])
+        gc = dnp.exp(a * self.cA[s] + (1 - a) * self.cB[s])
         py, px = by // B, bx // B
         acc = np.zeros(G.shape, np.float32)
         cnt = np.zeros(G.shape[:2], np.float32)
@@ -877,7 +823,7 @@ class TileSampler:
             key = np.clip(yy >> 8, 0, n - 1) * n + ((xx >> 8) % n)
             j = np.minimum(np.searchsorted(ids, key), len(keys) - 1)
             j = np.where(ids[j] == key, j, len(keys))
-            v = np.log(SRGB2LIN[stack[j, np.clip(yy, 0, None) & 255, xx & 255]] + EPS)
+            v = dnp.log(SRGB2LIN[stack[j, np.clip(yy, 0, None) & 255, xx & 255]] + EPS)
             v[~have[j]] = np.nan
             vals.append(v)
         return (vals[0] * (1 - fx) + vals[1] * fx) * (1 - fy) + (vals[2] * (1 - fx) + vals[3] * fx) * fy
@@ -914,6 +860,7 @@ class ColorMatch:
         self.rz = region_z
         self.n = TILE << (GRID_Z - region_z)            # cells per region side
         self.dir = os.path.join(cache_dir, "colormatch", f"v{VERSION}", SOURCE, str(region_z))
+        self.refs = REFS
         self.meta = dict(version=VERSION, source=SOURCE, refs=",".join(REFS), region_z=region_z, mode=mode)
         self.mem = mem_regions
         self.imagery = None
@@ -924,6 +871,10 @@ class ColorMatch:
         self._events = {}                   # rk -> Event, set when its field is done (or failed)
         self._failed = {}                   # rk -> monotonic time of the failure
         self._queue = []                    # heap of (distance m, seq, rk)
+        self._probe = collections.deque()   # request's regions to look for on disk (_prober)
+        self._probe_set = set()
+        self._probe_cv = threading.Condition()
+        self._probe_thread = None
         self._seq = 0
         self._center = None
         self._listeners = []
@@ -934,7 +885,14 @@ class ColorMatch:
         self._thread.start()
 
     def bind(self, imagery):
+        """Use imagery's sources; the references are REFS without bngs2 when its chain has no bngs2 (the CDN switch
+        has the packs off): the cache's meta names the ones used, so fields made with the other set are made again."""
         self.imagery = imagery
+        names = {getattr(s_, "name", None) for s_ in getattr(imagery, "chain", ())}
+        refs = tuple(n for n in REFS if n != "bngs2" or "bngs2" in names)
+        if refs != self.refs:
+            self.refs = refs
+            self.meta = dict(self.meta, refs=",".join(refs))
 
     def add_listener(self, fn):
         """fn(rk, changed) from the worker thread once a region's field is ready (changed: it is
@@ -961,7 +919,7 @@ class ColorMatch:
 
     def cell_m(self, rk):
         """Cell size (m) of the region's grid at its centre."""
-        return EARTH_CIRC * math.cos(math.radians(self._center_of(rk)[0])) / (TILE * 2 ** GRID_Z)
+        return EARTH_CIRC * dmath.cos(math.radians(self._center_of(rk)[0])) / (TILE * 2 ** GRID_Z)
 
     def _distance(self, rk):
         if self._center is None:
@@ -969,7 +927,7 @@ class ColorMatch:
         lat, lon = self._center_of(rk)
         la0, lo0 = self._center
         dlon = (lon - lo0 + 180.0) % 360.0 - 180.0
-        return math.hypot((lat - la0) * 111320.0, dlon * 111320.0 * math.cos(math.radians(la0)))
+        return math.hypot((lat - la0) * 111320.0, dlon * 111320.0 * dmath.cos(math.radians(la0)))
 
     # --- files ---------------------------------------------------------------------------------
     def _paths(self, rk, kind):
@@ -1080,8 +1038,8 @@ class ColorMatch:
         if abs(lat) >= mercator.MAX_LAT:        # no Web-Mercator imagery to match (the poles)
             return
         x = (lon / 360.0 + 0.5) * n * TILE
-        y = (0.5 - math.asinh(math.tan(math.radians(lat))) / (2 * math.pi)) * n * TILE
-        rpx = radius / (EARTH_CIRC * math.cos(math.radians(lat)) / (TILE * n))
+        y = (0.5 - dmath.asinh(dmath.tan(math.radians(lat))) / (2 * math.pi)) * n * TILE
+        rpx = radius / (EARTH_CIRC * dmath.cos(math.radians(lat)) / (TILE * n))
         for ry in range(max(0, int((y - rpx) // TILE)), min(n - 1, int((y + rpx) // TILE)) + 1):
             for rx in mercator.columns(x, rpx, TILE, n):
                 rk = (rx % n, ry)
@@ -1096,14 +1054,41 @@ class ColorMatch:
 
     def request(self, key):
         """A source tile will be needed (prefetch, on the event loop): queue its region's field
-        unless it is known (never waits, never decodes)."""
+        unless it is known (never waits, never decodes, never touches the disk: whether it is on disk is the probe
+        thread's question; two stat calls a tile on the loop held it 7.2 s on a busy hard disk, GitHub #1054)."""
         if not self.handles(key):
             return
         rk = self.region_of(*key[1:])
-        if not self._peek(rk):
-            with self._lock:
-                if self._wanted(rk):
-                    self._enqueue(rk)
+        with self._lock:
+            if rk in self._fields or rk in self._events:
+                return
+        with self._probe_cv:
+            if rk in self._probe_set:
+                return
+            self._probe_set.add(rk)
+            self._probe.append(rk)
+            if self._probe_thread is None:
+                self._probe_thread = threading.Thread(target=self._prober, name="colormatch probe", daemon=True)
+                self._probe_thread.start()
+            self._probe_cv.notify()
+
+    def _prober(self):
+        """request's disk check, off the event loop: a region neither in memory, queued nor on disk is queued."""
+        while True:
+            with self._probe_cv:
+                while not self._probe and not self._closed:
+                    self._probe_cv.wait()
+                if self._closed:
+                    return
+                rk = self._probe.popleft()
+                self._probe_set.discard(rk)
+            try:
+                if not self._peek(rk):
+                    with self._lock:
+                        if self._wanted(rk):
+                            self._enqueue(rk)
+            except Exception:
+                log.exception("colormatch probe")
 
     def field(self, rk, enqueue=True):
         """The region's Field, EMPTY, or None if not ready (then queued, within REQUEST_M). Reads
@@ -1260,7 +1245,7 @@ class ColorMatch:
         if not F.has_band and F.noop.all():
             return EMPTY, info
         info.update(seams=sum(len(p["stats"]) for p in parts), km=round(len(seams["y"]) / DET_F * cm / 1000, 2),
-                    step_pct=[round(100 * (math.exp(abs(float(v))) - 1)) for v in np.median(seams["D"], 0)])
+                    step_pct=[round(100 * (dmath.exp(abs(float(v))) - 1)) for v in np.median(seams["D"], 0)])
         return F, info
 
     def _seams_of(self, rk):
@@ -1285,7 +1270,7 @@ class ColorMatch:
 
     def _detect(self, rk):
         """Fetch the region's window (z14 USGS and S2 with a HALO ring) and detect its seams."""
-        from imagery import SOURCES
+        from imagery import SOURCES, _overzoom, nodata_mask, zoom_caps
         im = self.imagery
         usgs = SOURCES[SOURCE]
         k = self.n // TILE                  # z14 tiles per region side
@@ -1301,13 +1286,21 @@ class ColorMatch:
         if not have & {(i, j) for i in range(h, h + k) for j in range(h, h + k)}:
             return _seams_empty()           # no USGS in the core (outside its coverage)
         ref, todo = {}, sorted(have)
-        for name in REFS:                   # S2 2023, per tile 2016 where 2023 has nothing
-            rkeys = {ij: (SOURCES[name], GRID_Z, keys[ij][2], keys[ij][3]) for ij in todo}
-            rgot = self._bg_tiles(im, rkeys.values())
+        clat = self._center_of(rk)[0]
+        for name in self.refs:              # the S2 packs, per tile EOX 2016 where they have nothing
+            src = SOURCES[name]
+            d = max(0, GRID_Z - zoom_caps(src, clat)[0])      # (the packs' z13: enlarged to the z14 grid)
+            rkeys = {ij: (src, GRID_Z - d, keys[ij][2] >> d, keys[ij][3] >> d) for ij in todo}
+            rgot = self._bg_tiles(im, list(dict.fromkeys(rkeys.values())))
             for ij in todo:
                 t = rgot[rkeys[ij]]
-                if t is not None and not t.uniform:
-                    ref[ij] = t.rgb
+                if t is None or t.uniform:
+                    continue
+                if d:
+                    t = _overzoom(t, (src, GRID_Z, keys[ij][2], keys[ij][3]), d)
+                if nodata_mask(t.rgb) is not None:      # (a pack tile at the coast: black sea; the next reference)
+                    continue
+                ref[ij] = t.rgb
             todo = [ij for ij in todo if ij not in ref]
         U = np.zeros((W, W, 3), np.float32)
         S = np.zeros((W, W, 3), np.float32)
@@ -1399,3 +1392,5 @@ class ColorMatch:
         with self._lock:
             self._closed = True
             self._cv.notify_all()
+        with self._probe_cv:
+            self._probe_cv.notify_all()

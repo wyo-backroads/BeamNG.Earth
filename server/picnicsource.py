@@ -89,6 +89,10 @@ class Source:
             return t
 
     def _cell(self, key, kind):
+        import cip
+        got = cip.side_json(cip.any_reader(), "f:picnic", key)
+        if got is not None:             # (the cell's rows as the builder read them: CIP on)
+            return features_of([(int(fid), le, am, to, bytes.fromhex(g)) for fid, le, am, to, g in got])
         if self._down:
             return None
         for attempt in (0, 1):
@@ -102,7 +106,11 @@ class Source:
             if cached is not None:
                 return cached
             try:
-                feats = features_of(self._query(remote, key.bounds(), kind))
+                rows = _rows_load(remote, key)
+                if rows is None:
+                    rows = self._query(remote, key.bounds(), kind)
+                    _rows_save(remote, key, rows)
+                feats = features_of(rows)
             except rangeread.Changed:
                 if attempt:
                     raise
@@ -121,42 +129,13 @@ class Source:
         with self._lock:
             if self._remote is not None and time.time() - self._checked < VERSION_TTL_S:
                 return self._remote
-            pin = os.path.join(self.raw_dir, "picnicsource", "pinned")
-            etag = size = None
-            try:
-                with open(pin) as f:
-                    etag, size, when = f.read().split("\n")[:3]
-                    size, when = int(size), float(when)
-                if time.time() - when > VERSION_TTL_S:
-                    etag = None
-            except (OSError, ValueError):
-                etag = None
-            if etag is None:
-                down = os.path.join(self.raw_dir, "picnicsource", "unreachable")
-                try:
-                    recent = time.time() - os.path.getmtime(down) < RETRY_S
-                except OSError:
-                    recent = False
-                if recent:
-                    raise rangeread.RangeError(f"{self.url}: unreachable at the last try")
-                try:
-                    r = self.fetcher.get(self.url, kind=kind, headers={"Range": "bytes=0-15"})
-                    etag = r.headers.get("etag", "").strip()
-                    m = rangeread.CONTENT_RANGE.match(r.headers.get("content-range", ""))
-                    if not etag or not m or m.group(3) == "*":
-                        raise rangeread.RangeError(f"{self.url}: no ETag or size")
-                except Exception:
-                    os.makedirs(os.path.dirname(down), exist_ok=True)
-                    open(down, "w").close()
-                    raise
-                size = int(m.group(3))
-                os.makedirs(os.path.dirname(pin), exist_ok=True)
-                with open(pin + ".tmp", "w") as f:
-                    f.write(f"{etag}\n{size}\n{time.time()}\n")
-                os.replace(pin + ".tmp", pin)
+            # (a pin past VERSION_TTL_S stays in use when the server cannot be asked: stale-if-error)
+            etag, size, fresh_for = rangeread.pinned_version(
+                self.fetcher, self.url, os.path.join(self.raw_dir, "picnicsource"), kind, VERSION_TTL_S, RETRY_S,
+                f"picnic tables: {self.url}")
             d = os.path.join(self.raw_dir, "picnicsource", re.sub(r"[^A-Za-z0-9]+", "_", etag).strip("_"))
             self._remote = (etag, rangeread.RemoteFile([self.url], size, d, self.fetcher, if_match=etag))
-            self._checked = time.time()
+            self._checked = time.time() - VERSION_TTL_S + fresh_for     # (asked again after fresh_for)
             return self._remote
 
     def _forget(self):
@@ -174,26 +153,8 @@ class Source:
             got = self._meta
         if got is not None and got[0] is remote:
             return got[1]
-        tail = remote.read(max(0, remote.size - overture.FOOTER_GUESS), remote.size, kind)
-        n = int.from_bytes(tail[-8:-4], "little")
-        if n + 8 > len(tail):
-            remote.read(remote.size - n - 8, remote.size, kind)
-        meta = con.execute(f"""SELECT row_group_id, row_group_num_rows, path_in_schema, stats_min, stats_max,
-            dictionary_page_offset, data_page_offset, total_compressed_size FROM parquet_metadata({uri})
-            ORDER BY row_group_id, column_id""").fetchall()
-        groups, first = {}, 0
-        for rg, nrows, col, smin, smax, dict_off, data_off, size in meta:
-            g = groups.get(rg)
-            if g is None:
-                g = groups[rg] = {"first": first, "n": nrows, "bbox": {}, "cols": {}}
-                first += nrows
-            offs = [o for o in (dict_off, data_off) if o]
-            if not offs:
-                continue
-            top, leaf = col.split(", ")[0], col.split(", ")[-1]
-            g["cols"].setdefault(top, []).append((min(offs), min(offs) + size))
-            if top == "bbox":
-                g["bbox"][leaf] = (smin, smax)
+        # (parsed once per version on disk, as osmtags does: each server process parsed the planet file's footer)
+        groups = overture.parquet_row_groups(con, uri, remote, kind)
         with self._lock:
             self._meta = (remote, groups)
         return groups
@@ -250,6 +211,113 @@ class Source:
                 continue
             out.append((int(fid), leisure, amenity, tourism, bytes(geom)))
         return out
+
+    def store_many(self, keys, kind="demand"):
+        """The rows of cells keys read in one scan of their union's row groups and kept as _cell keeps each cell's
+        (_rows_save; tools/build_cip.py: a z10 unit's 256 cells were 256 scans of the same row groups, ~0.1 s each).
+        Each cell's rows are _query's for it: its box tested in DuckDB with the same expression, the rows in file order
+        (_query's single-threaded scan order). Errors are raised (the builder records the cells as lacking)."""
+        keys = list(keys)
+        for attempt in (0, 1):
+            etag, remote = self._version(kind)
+            todo = [k for k in keys if _rows_load(remote, k) is None]
+            try:
+                got = self._query_many(remote, [k.bounds() for k in todo], kind) if todo else []
+            except rangeread.Changed:
+                if attempt:
+                    raise
+                log.info("picnic tables: %s changed (was %s)", self.url, etag)
+                self._forget()
+                continue
+            for k, rows in zip(todo, got):
+                _rows_save(remote, k, rows)
+            return len(todo)
+        return 0
+
+    def _query_many(self, remote, bounds_list, kind):
+        out = [[] for _ in bounds_list]
+        if not bounds_list:
+            return out
+        u = (min(b[0] for b in bounds_list), min(b[1] for b in bounds_list), max(b[2] for b in bounds_list),
+             max(b[3] for b in bounds_list))
+        rd = self.reader
+        files = {PATH: remote}
+        con, proto, errors = rd._connect(files, kind)
+
+        def box(b):
+            lon0, lat0, lon1, lat1 = b
+            return (f"bbox.xmin <= {lon1!r} AND bbox.xmax >= {lon0!r} AND bbox.ymin <= {lat1!r} "
+                    f"AND bbox.ymax >= {lat0!r}")
+        try:
+            uri = f"'{proto}://{PATH}'"
+            groups = self._groups(con, uri, remote, kind)
+            cand = _candidates(groups, u)
+            if not cand:
+                return out
+            want = set(COLUMNS) | {"bbox"}
+            rd._fetch(files, {PATH: [r for rg in cand for c, rs in groups[rg]["cols"].items() if c in want
+                                     for r in rs]}, kind)
+            only = " OR ".join(f"file_row_number BETWEEN {groups[rg]['first']} AND "
+                               f"{groups[rg]['first'] + groups[rg]['n'] - 1}" for rg in cand)
+            mark = ("lower(leisure) IN ('picnic_table', 'picnic_site') OR "
+                    "lower(amenity) IN ('picnic_table', 'bbq', 'barbecue', 'bbq_grill') OR "
+                    "lower(tourism) = 'picnic_site'")
+            con.execute(f"""CREATE TEMP TABLE pu AS SELECT id, leisure, amenity, tourism, file_row_number, bbox
+                FROM read_parquet({uri}, file_row_number = true) WHERE ({only}) AND {box(u)} AND ({mark})""")
+            per = [con.execute(f"""SELECT id, leisure, amenity, tourism, file_row_number FROM pu WHERE {box(b)}
+                ORDER BY file_row_number""").fetchall() for b in bounds_list]
+            nums = sorted({int(row[4]) for rows in per for row in rows})
+            if not nums:
+                return out
+            hit = sorted({rg for n in nums for rg in cand
+                          if groups[rg]["first"] <= n < groups[rg]["first"] + groups[rg]["n"]})
+            rd._fetch(files, {PATH: [r for rg in hit for span in groups[rg]["cols"].get("geometry", [])
+                                     for r in (span,)]}, kind)
+            try:
+                con.execute("SET enable_geoparquet_conversion = false")
+            except Exception:
+                pass
+            geoms = dict(con.execute(f"""SELECT file_row_number, geometry
+                FROM read_parquet({uri}, file_row_number = true)
+                WHERE file_row_number IN ({', '.join(map(str, nums))})""").fetchall())
+        except Exception:
+            for e in errors:
+                if isinstance(e, rangeread.Changed):
+                    raise e
+            raise
+        finally:
+            con.close()
+        for i, rows in enumerate(per):
+            out[i] = [(int(fid), le, am, to, bytes(geoms[num])) for fid, le, am, to, num in rows
+                      if geoms.get(num) is not None]
+        return out
+
+
+def _rows_path(remote, key):
+    return os.path.join(remote.cache_dir, "cells", str(key.z), str(key.x), f"{key.y}.json")
+
+
+def _rows_load(remote, key):
+    """A cell's picnic rows kept from an earlier read of this version (_rows_save), or None. Every server process
+    queried each cell's row groups again (a scan of the POI file's few columns per cell, ~1.3 CPU-s of a warm Le Mans
+    block + 4 road tiles, 2026-11-11), and every run after the first."""
+    try:
+        with open(_rows_path(remote, key), encoding="utf-8") as f:
+            return [(int(fid), le, am, to, bytes.fromhex(g)) for fid, le, am, to, g in json.load(f)]
+    except (OSError, ValueError, TypeError):
+        return None
+
+
+def _rows_save(remote, key, rows):
+    path = _rows_path(remote, key)
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump([[int(fid), le, am, to, bytes(g).hex()] for fid, le, am, to, g in rows], f)
+        os.replace(tmp, path)
+    except (OSError, TypeError, ValueError) as e:
+        log.debug("picnic rows of %s not kept: %s", key, e)
 
 
 def _candidates(groups, bounds):

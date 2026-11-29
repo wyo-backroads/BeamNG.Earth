@@ -2,6 +2,586 @@
 
 What changed in each release of BeamNG.Earth, newest first.
 
+## Unreleased
+
+### Added
+- **The 2D map pauses the game** while it is open and lets it run again when you close it, like the game's own map
+  (Settings, Interface: "Pause the game while the map is open", on by default). It never pauses in a BeamMP session,
+  where it would stop every car on your screen, and a game you had paused yourself stays paused.
+- **Power plants** (based on devo343's Earth Power Plants add-on, built in with their permission): cooling towers
+  that the map has are now drawn as real hyperbolic towers (open at the top) instead of plain round blocks, and
+  mapped chimneys as tall tapered stacks, banded red and white at the top on the tall ones. A new **Power plants**
+  setting (on by default; it should cost little frame time, and the Low and Medium presets, the Steam Deck's, use
+  the lightest plume detail) adds steam plumes over the real coal, nuclear, gas, oil, biomass and geothermal
+  plants within about 25 miles, drifting and bending with the live wind and growing longer in cold, damp air; red
+  aviation lights on their towers at night; and a generic plant (towers, chimneys, halls) where the map has the
+  plant's place but none of its buildings. The world map has a **Power plants** layer (an icon by fuel, faded when
+  closed; click one to set the GPS).
+- **Mod compatibility**: other mods now get more of the map data a stock map gives them. The level's police
+  vehicles (`police.vehGroup.json`) and info.json's region and country follow the region you are in, so the game's
+  police and traffic pick cars of that region. Buildings sit in a `Buildings` group as on the stock maps. The
+  modding API 1.12 adds a notice when the streamed world changes (`onBeamNGEarthContentChanged`), the buildings
+  loaded round a point, the towns round a point and whether the collision round a point is in (docs/ADDONS.md).
+  The AI road graph is no longer applied again when it has not changed, which should reduce the hitches and the
+  reloads that mods listening for it went through.
+- **Mod compatibility: the ground and the moving origin**: mods that ask the game where the ground is
+  (`core_terrain.getTerrainHeight`, `be:getSurfaceHeightBelow`) now get the land you see past the terrain block round
+  you, instead of one height for everywhere, which should stop things a mod places far away (a weather mod's storms)
+  from sinking into the ground. The modding API 1.13 adds the ground's height at any point (`groundHeight`) and a way to
+  carry positions a mod keeps across a rebase or a teleport (`fromOldFrame`); `onBeamNGEarthRebased` now says how far
+  the origin moved (docs/ADDONS.md). Prop "vehicles" of other mods (debris, cones) are no longer treated as parked
+  player cars, so they should no longer be taken out and spawned again far away, or get the collision building a
+  player car gets.
+- **Live air traffic** (off by default; Settings, Air traffic): the real aircraft around you from live ADS-B data,
+  built in from devo343's Live Air Traffic add-on (no separate window or program to run). Aircraft models with airline
+  colours, lights, contrails that follow the real weather, engine sounds, labels, a follow camera and a seat view, and
+  the aircraft on the 2D and 3D maps (click one to set the GPS). Turning it on first says what is sent and to whom:
+  only your approximate area, about every 15 seconds while you are in the world. Labels are off by default
+  (Ctrl+Alt+K turns them on: the nearest few aircraft and the one you look at, never parked ones). If devo343's own
+  Live Air Traffic add-on is still on, a notice offers to switch it off (otherwise every aircraft shows twice). Keys:
+  Ctrl+Alt+A on / off, Ctrl+Alt+K labels, Ctrl+Alt+C contrails, Ctrl+Alt+I what is that plane, Ctrl+Alt+S sounds,
+  Ctrl+Alt+F follow.
+- **Weather controls**: a Weather page in the BeamNG.Earth settings and a Weather ring in the radial menu. Real
+  weather, one of 15 presets (Clear, Few clouds, Cloudy, Overcast, Drizzle, Rain, Heavy rain, Thunderstorm, Fog, Light
+  snow, Snow, Blizzard, Sleet, Freezing rain, Hail shower) or Off (the game's own Time & Weather controls); intensity,
+  how fast the weather changes, rain and snow on or off, rain visibility, the real clouds, fog, wind and rain each on
+  or off, and a limit on how thick fog can get.
+- **Traffic in bad weather**: AI traffic turns its headlights on in rain, snow and fog and drives a little slower
+  (slow enough to stop within the visible distance in thick fog); street lamps come on earlier under a dark stormy sky.
+- **Winter (Experimental): snowy streets.** With Winter on, streets look like their real winter state by road class:
+  main roads plowed and salted to wet black lanes with slush along their edges, side streets packed white with grey
+  wheel tracks, road markings fading under the snow, snowbanks along plowed roads that grow with each storm and go
+  grey with dirt over the days after (never across junctions, crossings or bridges), sidewalks shovelled on main
+  streets and some residential frontages and trampled or covered elsewhere, and white bridge decks.
+- **Local snow (Experimental, needs Winter).** The snow on the ground is worked out for every area round you by
+  height and slope, from that area's own weather and NOAA's daily satellite snow map: mountains are white above
+  their real snowline (lower on slopes facing away from the sun once the snow starts melting), valleys and mild
+  places stay bare unless it really snowed there, and high peaks keep their old snow through dry spells.
+- **Winter (Experimental): bare trees.** With Winter on, oaks, beeches, birches, aspens and poplars lose their leaves
+  tree by tree as winter comes (by the date and the latitude) and show their bare twigs near and far; some oaks and
+  young beeches keep their dead brown leaves, as they do in real woods. Evergreens stay green. Each tree has one
+  look at every distance (bare, autumn-coloured or green), and towns in hot deserts (such as Phoenix) and the tropics
+  keep most of their trees green through the winter. Reduced the bare trees' popping between their detail levels:
+  their twigs keep the same density from near to far, so a crown no longer thins out and then turns into a dark solid
+  mass at a distance.
+- **Leaf cycle (Experimental, with Winter).** Broadleaf trees follow the real date at the place: in autumn they colour
+  and lose their leaves over several weeks, one tree at a time, and in spring they leaf out the same way. The dates
+  follow the latitude, the height and the climate (maritime places keep their leaves longer, the far north loses them
+  sooner).
+- **BeamMP**: `G.WEATHER` takes the new presets and `real-host` (everyone gets the live weather where the
+  longest-joined player is). `real` (each player's own weather) stays the default.
+- **Lightning and thunder** in thunderstorms (the real ones where the weather data has them, and the Thunderstorm and
+  Hail presets): flashes, bolts, and the thunder after the flash by the distance (about 5 seconds per mile). Players
+  with the same weather in multiplayer see the same strikes, and a strike very close is heard at once. The rain and
+  the thunder are generated by our own synthesiser, six variations per kind of thunder; the Weather page's Thunder
+  sound switches to a Recorded set made from CC0 field recordings. Thunder and rain follow the game's Environment
+  volume slider. Distant thunder plays at its own recorded level over the rain instead of being turned down a second
+  time (rumbles a few miles away up to about 13 dB louder than in the first test builds).
+- **Storm light**: under a thick cloud deck, in rain and in thunderstorms the day gets darker and the sun loses its
+  sharp shadows; storm haze is a darker slate grey instead of a bright milky white.
+- **Rain streaks** (off by default, on the Weather page): streaks of falling rain around you, lit by the sun, headlights and street lamps, leaning in the wind
+  and as you drive, so rain shows by day and in the distance.
+- **Wet look**: sidewalks, markings, bridges and buildings get darker and glossier in rain and dry slowly after it (with
+  the winter road conditions on, the wetter of the road condition and the rain you see). City streets get darker too,
+  with the sky shining on them further away, also while you stand still in the rain.
+- **Puddles**: in rain, water collects in the low points of roads, along the kerbs and in the wheel ruts of worn
+  roads: mirror-like water that reflects the sky and the street. They grow as it keeps raining and shrink as the road
+  dries.
+- **New puddle look (Experimental, Weather page, off by default)**: puddles that look like still water mirroring the grey
+  sky (dark at night), wet streets that reflect an overcast sky rather than a sunny one, and puddles that fill by how much it has rained: a drizzle only
+  wets the road, an hour of heavy rain fills them, and the deep ones stay for hours after. The roads' wetness and grip
+  follow the same water, the same on every computer; in multiplayer with the host's real weather everyone sees the
+  same puddles, also players who join later. No water film on the road in tunnels and under bridges. With **New
+  puddles (server)** on the Experimental page, the world server sends the last day of real rain, so you arrive after
+  a wet morning to puddles.
+- **Wet roads**: roads lose grip in the rain you see, also with the winter road conditions off: a little when damp,
+  more when wet (stopping from 50 mph takes about 129 ft instead of 108 ft), and they stay slippery while they dry.
+  At speed, deep water in the puddles and the water on the road in heavy rain can make the tyres aquaplane (in deep
+  water from about 60 mph with typical tyre pressures, earlier with soft tyres). Traffic drives a little more
+  carefully on wet roads. A "Wet roads" switch on the Weather page turns it off.
+- **Rain sounds**: light, steady and heavy rain by the rain's strength, muffled under roofs and bridges and in tunnels,
+  and rain drumming on the roof in the driver's view. The Generated rain (the Weather page's Rain sound) is made drop
+  by drop by our own physical model of rain: light rain is a sparse patter, heavy rain a dense roar, and the car's
+  roof heard from inside is its own muffled drumming.
+- **Weather sounds: Live** (experimental, on the Weather page; Pre-recorded stays the default): the BeamNG.Earth app
+  makes the thunder as you hear it and plays it through your default audio device at the game's volume. Nearby
+  strikes are made fresh for each strike (with the Recorded thunder, every strike); distant thunder, and any strike
+  the app couldn't make in time, plays from the pre-recorded set. With either Rain sound the app makes the rain too
+  (the Generated rain outdoors, under shelters and inside the car; the Recorded rain from its recordings). If
+  the live sound can't start or stops, the pre-recorded sounds come back by themselves, and the page says why.
+- Each of these can be switched off on the Weather page.
+
+### Fixed
+- Real weather wind: reduced the chance of the game's simple traffic cars being blown sideways much harder than the
+  cars they imitate (the same wind moved a simple Covet about three times as far, a simple Midsize ten times as far
+  as the real car). The wind our weather sets is now scaled for those cars, per model, so they stay in their lane
+  more like a car you drive. A few models whose simple version already drifts like the real car are left alone.
+- **Updating on Linux**: reduced the chance that the update button (in the game or at start) says "not a packaged
+  BeamNG.Earth file" for an AppImage that was renamed or has no extension, or that the world server cannot tell which
+  file is the AppImage; the message now names the file it saw and says what to do (an extracted AppImage and the Host
+  zip cannot update themselves). The AppImage is now replaced in place after the checksum is checked, so you keep your
+  own file name and get no second file (the file and its folder are checked first, and only GitHub's own hosts are
+  followed), and the update's notes (`BeamNG.Earth-update*.json`) are kept in the BeamNG.Earth data folder instead of
+  beside the file (old ones beside it are moved there). Windows keeps its notes beside the .exe.
+- Wet look: reduced the chance of the game freezing for several seconds (over 10 s on the Steam Deck) when rain makes
+  the roads wetter or drier. The tyres' skid marks are no longer darkened, the wet look is now applied one material a
+  frame instead of a dozen, and the wetness no longer steps back and forth when a shower comes and goes.
+- Reduced the chance of the wheels locking and the car spinning when you brake hard with ABS on snow and ice: the
+  game's own ABS lost track of the car's speed on very slippery roads. On snow and ice it now works from the car's real
+  speed and, on ice, keeps the tyres nearer their grip, for every car (Winter, Experimental). Your ABS setting stays as
+  it is.
+- Wet roads: grip now falls a little with speed (more if the wheels lock), the rear tyres aquaplane less in the track
+  the front ones have cleared, and roads dry as fast as the weather shown allows: about an hour in summer sunshine,
+  much longer on a cold, grey day or at night.
+- Reduced the chance of a road staying wet for hours after a shower in the sunshine, or drying out on a humid night,
+  with Winter (Experimental) on: a road now holds only the water its surface keeps once the rain has run off, and it
+  dries by the sun, the wind and how dry the air is. A wet road that freezes at night now turns to black ice, as real
+  roads do, instead of thick ice.
+- Reduced the chance of heavy rain cutting grip twice: the wet-road grip already includes the water of ordinary rain,
+  and aquaplaning on the water film now starts only above about 1 mm of water (rain heavier than about 10 mm an hour).
+- Winter (Experimental): reduced lag and buildings briefly disappearing after a teleport or a weather update. A place
+  with no snow on its roads no longer sends every road tile again, and a change of snow on the roads now sends only
+  the road surfaces, not the buildings. A change in the snow state now re-renders only the distant ground it actually
+  changes, instead of every distant tile.
+- Wet roads: the whole road should no longer switch between wet and dry when you turn onto another kind of street.
+  It now stays as wet as the wettest street nearby, and as the road dries over the hour the wet look fades over
+  minutes instead of switching at once. After a teleport the road should no longer keep the last place's wetness:
+  it shows the new place's at once.
+- Reduced the chance of a red "NO MATERIAL" square on town sidewalks (the small asphalt-patch marks used a stock
+  material the game could not find by name).
+- Broadway Square and other red-brick squares in old brick towns (Baltimore, Boston) are drawn red brick more
+  reliably, even when the aerial photo of the square is dim or mixed with cobbled street; mapped street lamps in
+  squares and pedestrian areas, or mapped lower than 6 m, are now small pedestrian lamps instead of tall street posts.
+- The 2D map's photo tiles could stay blurry (Sentinel-2 enlarged) with Generated ground on; the map now keeps using
+  the sharp aerial photos where there are some.
+- Reduced the chance of the game's terrain texture cache (`temp/art/terrainmaterialcache` in BeamNG's user folder)
+  filling up with old ground photos: they now go with their session, and a one-time clean-up at the next start removes
+  the ones earlier versions left behind (several GB on long-time test machines).
+- Rain particles now stop above the cloud base. Rain audio no longer uses the particle emitter's name.
+- Reduced the chance of rain or snow showing in tunnels, parking structures and under bridges: they now fade out there.
+- Snow should now be visible: it used a texture made for the main menu that drew tiny dots; it now has its own flakes,
+  sized by the temperature (big wet flakes near freezing, small dry ones in the cold), and stops at roofs.
+- Light rain should be easier to see, and rain and snow thicken the air and turn the fog grey instead of the warm haze
+  that made a rainstorm look like a sandstorm at sunrise.
+- Reduced the chance of raindrops popping in and out at the edge of the rain around you, and of star-shaped splashes
+  hanging in the air.
+- Reduced the chance of rain staying on after switching the weather off, over the 3D map or in a mission.
+- Reduced the chance of raindrops right in front of the camera showing as big white flakes.
+- Reduced the frame rate drop in heavy rain and snow: the drops no longer collide with the world one by one (the rain
+  still fades out under roofs and bridges and in tunnels).
+- Reduced the chance of trees losing their leaves as you get closer (with Winter on): far trees showed summer green
+  while the near ones had turned or gone bare.
+- Reduced the chance of streets staying dry in a rain preset with Winter on where the real weather is dry.
+- Reduced the chance of the world stopping loading with Revamped roads (Experimental) on: after driving a while, the
+  ground ahead could fail to build again and again.
+- Reduced the chance of snow from a previous place showing after a teleport (with Winter on): the snow on the ground
+  now belongs to the place it was worked out for, a new place shows none until its own weather is in, and that comes
+  within seconds instead of up to 5 minutes when the first try is busy.
+- Reduced the chance of snow showing where it has not really snowed (with Winter on): mountains no longer turn white
+  from their climate alone (mapped glaciers and ice stay), and the snow worked out for the heights above a place's own
+  ground no longer whitens higher mountains in view.
+- Reduced the chance of a saved area or route staying on "Queued" (GitHub #1573): pre-caching now uses the same
+  fallbacks as driving does when a source is down (Overture's map tiles, Mapterhorn's elevation archives), and an
+  area with items that failed now says why and when it tries again (after 2, 6 and 18 minutes) instead of waiting
+  half an hour with no reason given. An area waiting for another one, or for the world around the car to load, says
+  so too.
+- Saved areas and routes finished on an older version are now checked again after an update, and whatever the new
+  version no longer finds is downloaded again (a route pre-cached on 1.9.1 counted as done on 1.10, so driving it
+  downloaded everything).
+- "Build the world too" in France should now keep its world tiles: France's measured building heights (IGN BD TOPO)
+  are now downloaded ahead with the area (they were refused), and one that cannot be had is tried again later
+  without holding back the rest of the area.
+
+### Changed
+- Painting roads, car parks and pads into the ground photos should take less time and memory (about half the time
+  per photo on a four-core server share; the pictures are the same).
+- **Generated ground is now the default.** The ground's and the roofs' colours are made from 10 m satellite colour
+  and the map instead of downloading 1 m aerial photos, which should make places load faster, most where the photo
+  servers are slow or have no photos. The ground can show less real detail where the map has none (unmapped ponds,
+  drives and yards, crop stripes). To get the photos back, set **Ground** on the Graphics settings page to **Aerial
+  photos** (then Restart world server). The Experimental "Generated ground" switch is gone; a setting saved before is
+  not carried over, so everyone starts on the new default.
+- **Generated ground on the Steam Deck and other small machines**: the shadow analysis of each map area is now kept
+  on disk, which should reduce the time the ground takes to appear in places visited before and after the world
+  server restarts its worker processes.
+- Retired the Experimental "Road surface from aerial photos" setting (`BNE_PHOTO_SURFACE`). Roads should look the same as they do by default, and an old setting or variable is now ignored.
+- **Ground photos use less of the world server's CPU**: their texture levels are now made with whole-number maths
+  (about a third of the CPU they took before), and on machines with a graphics card the photo encoding should cost the
+  server less. The ground photos of places you visited before are made once more on your next visit, then kept again.
+  On a Steam Deck the server now uses the graphics chip only while you are parked or a teleport is loading, which
+  may reduce the frame drops while driving.
+- **BeamMP hosting:** the releases no longer carry the Windows and Linux host bundles with BeamMP's own server program
+  inside. Get the server from BeamMP's own releases and add `BeamNG.Earth-BeamMP-Server-<version>.zip` (the mod and
+  the server plugin). The Docker image is unchanged.
+- Terrain blocks should be built a little faster on machines with several cores: more of the ground's per-point work
+  (elevation, positions, water depth, land cover and the server's maths) is split over the world server's few threads,
+  with the same ground as before.
+
+## 1.10.1 beta (2026-11-15)
+
+> **Join the TGForever Discord, [discord.gg/tgf](https://discord.gg/tgf), to chat, get help, report bugs or help
+> develop the mod.** For help, that includes multiplayer:
+> BeamNG.Earth isn't like a normal BeamNG mod (it runs its own app next to the game), so if something isn't working
+> with BeamMP, it's almost certainly a BeamNG.Earth problem, not a BeamMP one. Please don't contact the BeamMP team or
+> open BeamMP support tickets about it. BeamNG.Earth servers are hidden from players who don't run BeamNG.Earth
+> (BeamMP can't install it for them: it needs its own app), so they only show in the BeamNG.Earth tab of BeamMP's
+> server browser.
+
+Works with BeamNG.drive 0.40.5.
+
+> **BeamMP server hosts: please update your server's BeamNG.Earth files.** While players are connected, BeamMP runs
+> the copy of BeamNG.Earth your server sends, not their own, so the multiplayer fixes below (the HUD flicker, far
+> players' cars, the bridge guard) only reach your players once your server sends 1.10.1 (the Host package or the
+> Docker image of this release).
+
+### Fixed
+- **Reduced the chance of falling through a bridge that hasn't loaded yet**: the car now slows down smoothly and stops
+  short of a bridge whose road hasn't arrived, is held there as a last resort, and is put back on the road if it went
+  over anyway; those bridges are also built first. Works in BeamMP too (only your own car is slowed). The user, after
+  a fast drive: "I've fallen off the road many times because a small bridge didn't generate in time". Setting:
+  World > "Slow down before bridges still loading" (on).
+- **Far fewer freezes in BeamMP**: other players' cars far away (more than about 15 miles) are no longer spawned or
+  rebuilt on your computer until they come near; each of those spawns and part changes used to freeze the game for
+  0.5-4 seconds, even for players on the other side of the world (in one session: 240 spawns and 70 edits in 40
+  minutes). Their latest car and paint appear when they get close.
+- **Reduced the chance of the world server pausing for seconds while you drive** (2-7 s pauses in a BeamMP session,
+  each holding up the world around you): the work done for every position update (which distant tiles to show, their
+  texture sizes) now runs in native code and is skipped when nothing can change, and file work moved off the main
+  loop. In our tests that work went from 5.6 to 2.7 ms per update at speed, and to almost nothing when stopped.
+- **Faster road planning near railways** (Baltimore, rail yards): the railway step of a busy cell went from 0.6 s to
+  0.02 s in our tests.
+- **Fewer elevation downloads** from Mapterhorn (the free service our terrain heights come from): the same tile is
+  no longer downloaded by several server processes at once, and parent tiles only when needed.
+- Add-ons: the planned route's turn steps and legs (`gpsRoute().steps`) are no longer always empty (GitHub #1259,
+  thanks SirColeslaw).
+- **Reduced the chance of the HUD flickering and the UI becoming unusable after joining a BeamMP server** (GitHub
+  #1302, thanks INSANE416): joining built the HUD twice in a row (BeamMP's layout, then ours), which could set off the
+  UI's crash recovery again and again. The HUD is now built once, and only on BeamNG.Earth servers; a join on a stock
+  map no longer leaves our layout waiting for your next single-player drive, and a missing UI file no longer holds
+  the whole interface for 30 seconds.
+- **Reduced the chance of BeamNG.Earth staying switched off after you leave a BeamMP server** (until the game was
+  restarted: no BeamNG.Earth map, no BeamNG.Earth servers tab). BeamMP switches your copy off while you're connected;
+  it is now switched back on as the session ends, also when you leave through Esc > Main menu and when the server
+  sends an older copy of the mod.
+- **Reduced the chance of the world never finishing loading with a low "Max RAM for BeamNG.Earth"** (3 GB, or Auto on
+  8 GB and 4 GB computers): if one of the road helper processes closed, roads, trees and buildings could wait for
+  good. The helpers are now started again by themselves, the server is never held below 3 GB, and the status line
+  says when Max RAM is too low for the place you are in.
+- **Hong Kong**: first visits no longer stall (the first road tiles came after up to 17 minutes, or never) and the
+  server uses far less memory there (in our tests 22.9 GB down to 8 GB) (PR #1331 and #1337, glki6). Hong Kong's
+  roads are planned again once after updating.
+- **Reduced the chance of short server stalls on Windows** (6-9 s in a player's log): the CPU core split looked at
+  every process on the computer each time (from PR #1328, OmdevShastri).
+- **Windows, installed from the source ZIP**: the sky fix and the engine patches the .exe has were missing from the
+  ZIP, so a source install ran without them; they are now included.
+- Faster road tiles in cities with many stations, tunnels and ramps (in our tests on two Sydney tiles: ramps about
+  30 s to 2 s, tunnel sides 3.9 s to 0.75 s, stations 55.6 s to 44.4 s) (PR #1283, #1315 and #1314, crunchdomo).
+
+### New
+- **Epic Games and no-Steam launch** (new; please tell us how it goes): on Windows the app now finds BeamNG.drive
+  installed from the Epic Games Store, and it can start the game without Steam on Windows and Linux (`--launch direct`, kept for later
+  starts; it uses the same user folder, so your mods and settings stay put). With several copies installed it asks
+  which one to use (`--choose-game` to ask again). Steam players see no change. BeamMP on Linux still needs the game in
+  a Steam library. Builds on ideas from PR #1309 (ProxyFirewall202).
+- **Where you left off** now also remembers which way your car was facing, and starts you facing the same way.
+- **Restart world server** button on the settings page: settings that need the world server to restart (Experimental
+  features, Ground grid, CPU cores and priority, 3D models from 3dmr.eu, Max RAM's sizing, the cache folder) apply
+  without closing the game; the world reloads around your car, which is held still meanwhile.
+- **Experimental settings page**: features that could only be turned on with environment variables are now switches
+  (all off by default; they apply when the world server restarts, with the Restart world server button): road signs (and the Dutch ones), French and European
+  road scenery, guard rails at drops, widened entrances, right of way by road class, bumpy and rough dirt roads, tyre
+  polish, crack networks and manholes, the road steepness limit, road surfaces from aerial photos, rougher land off the roads, rock faces in
+  deep cuts, ground over shallow tunnels, more undersea tunnels, traffic through tunnels, solid railway rails,
+  overhead railway wires, grouped level crossings, railway tunnels, rounded railway curves, closed 3D models,
+  detailed Canadian lidar and showing the older world while a place rebuilds. With any of them on, places you visit
+  are built for your settings (the shared prebuilt road plans are not used).
+
+### Behind the scenes
+- The BeamMP server's Docker image builds again (PR #1310, ReinderN).
+- When the world server stalls, its log now records what every part of it was doing, to find the cause.
+- Groundwork for faster first visits: lidar road heights and Mapterhorn's elevation archives can be read from
+  prebuilt, signed downloads instead of the raw sources (switched on separately once published).
+- Telemetry (only what you chose to share): network counts are no longer counted twice after a restart, and the
+  elevation requests are split by what asked for them (counts only).
+
+## 1.10.0 beta (2026-11-14)
+
+> **Join the TGForever Discord, [discord.gg/tgf](https://discord.gg/tgf), to chat, get help, report bugs or help
+> develop the mod.** For help, that includes multiplayer:
+> BeamNG.Earth isn't like a normal BeamNG mod (it runs its own app next to the game), so if something isn't working
+> with BeamMP, it's almost certainly a BeamNG.Earth problem, not a BeamMP one. Please don't contact the BeamMP team or
+> open BeamMP support tickets about it. BeamNG.Earth servers are hidden from players who don't run BeamNG.Earth
+> (BeamMP can't install it for them: it needs its own app), so they only show in the BeamNG.Earth tab of BeamMP's
+> server browser.
+
+Works with BeamNG.drive 0.40.5.
+
+> **The first drive in each place is slower once after updating**: many road, tunnel, bridge, railway and building
+> changes in this release change how things are planned, so the plans saved from earlier visits are worked out again on
+> your first visit to each place. Later visits are fast again.
+
+### Highlights
+- **Steadier game speed by default** on Linux and Windows (the "Even frame pacing" setting is gone: steady game speed
+  replaces it).
+- **A lot faster first visits**: the whole horizon is drawn within a few seconds of a teleport, places you have been to
+  come back from disk, and the server uses far less CPU per road tile.
+- **Computers with 8 GB or 4 GB of memory** now get a lean mode, and everyone gets a **Max RAM for BeamNG.Earth** setting.
+- **Tunnels** are planned as whole networks and get proper entrances; **roads** have smoother bends and follow the
+  photos' pavement colours.
+- **Buildings**: roofs follow their outlines (hips, gables, barrel roofs), open courtyards, measured roofs in more countries,
+  and better landmarks such as New York's skyline.
+- **Find a gas station or EV charger**: a station finder on the map, a "Nearest station" key and a low-fuel prompt
+  (PR #1056, FluffyProgramming).
+- **Distant skylines**: tall buildings beyond the far tiles now stand on the horizon, and far buildings are much cheaper
+  to draw (in our Windows test at 45 mph through Midtown, frames over 100 ms from far building work went from 5 to 0).
+- **Search for kinds of places**: type "race track", "rally", "off-road", "peak", "forest", "beach" ... in the map's
+  search for real places near you and famous ones worldwide, or tap a category under the search box.
+- **Fixed view distance now goes down to 1 km** (0.6 miles).
+- **Send a report to the developers** from inside the game.
+
+### New
+- **Category search on the map**: "race tracks", "karting", "drag strip", "rally", "off-road", "rock crawling", "peaks",
+  "mountain pass", "forest", "lake", "beach", "desert", "airport", "bridge", "tunnel", "dam", "canyon", "scenic drive"
+  (plurals, typos and "near <place>" / "in <country>" work too) list nearby places from OpenStreetMap and famous ones from
+  Wikidata, with their distance in miles and country. Quick category buttons under the search box, a marker on the map
+  for the highlighted result, and keyboard and controller navigation as before. The nearby search asks OpenStreetMap's
+  Overpass service once when you press Enter (never while typing), with your position rounded to about 0.7 miles.
+- **Station finder** (PR #1056, FluffyProgramming): gas stations and EV chargers on the world map, a "Nearest station"
+  button, the radial menu's Other ring and a key (Ctrl+Shift+Q), and a low fuel prompt (Settings: Low fuel prompt).
+  Station data comes from weekly shards, so the finder works even where no map data is downloaded yet; EV chargers get
+  OpenStreetMap's capacity and charge points.
+- **Report to the developers**: a "Send to the developers" window lets you send a report with a screenshot, your exact
+  location and logs. Nothing is sent until you press Send; home folders, user names, e-mail and IP addresses are removed
+  first (the country, looked up from the connection, is kept). Reports are private.
+- **Max RAM for BeamNG.Earth** (Settings): caps the world server's memory (Auto: a third of your RAM, 60 % on machines
+  with 22 GB or more, at most 24 GB). The page shows how much it uses.
+- **Road surface detail** setting (off / basic / full): road wear painted into the road: concrete joints and grassy
+  edges on country roads, and on full also crack lines, repair patches, potholes, oil spots and autumn leaves.
+  Low and Medium presets use less of it.
+- **Ground grid** setting (2 m or 1 m): the Low and Medium presets use a lighter 2 m physics ground (GitHub #943, zolaski333's proposal).
+- **Rumble strip sound** (PR #1123, ProxyFirewall202): a sound when you drift out of your lane on motorways and rural
+  main roads in Australia, New Zealand and the US.
+- **Terrain pixel error** setting (0 = off, default): keeps the distant ground's detail jumps under a number of screen pixels.
+- **Soft slow-down when the world is behind** (off by default): a GTA-style drag instead of a hard stop when the next
+  ground block is late at speed.
+- **Adaptive traffic amount** (off by default; from PR #728, ProxyFirewall202): more cars in cities, fewer in the country.
+- **German junction signs** (off by default, Settings > World; PR #878, Yukuhu): right-of-way signs, markings and traffic
+  that gives way as the German rules say. **German Autobahn signs** (PR #999, Yukuhu) come with Highway signs, and
+  **German town signs** (PR #892, Yukuhu) with Town signs.
+- **Town signs are on by default** now, with Europe's regional scenery (poles, delineators, chevrons) as well.
+  Town signs at forks and between grown-together towns (PR #1143, Robitnik); left-hand traffic signal booms and stop
+  lines (PR #1134, zolaski333); US state welcome and recreation boards, and rural freeways stay unlit and not built-up
+  (wyo-backroads). **Direction signs in towns**: far fewer, small boards on real poles (PR #883, Robitnik). Road rules
+  follow real borders (km/h signs in British Columbia, German rules in Kehl; PR #1080, zolaski333), and Norway, Finland,
+  Denmark, Iceland, Aland and the Faroes give way instead of STOP signs.
+- **Modding API 1.3 to 1.8** for add-on authors: in-tunnel checks, posted speed limits (also on tunnel lines: PR #1069,
+  ProxyFirewall202), places and buildings round a point (PR #1053, SwimmingRemy) and cached-only requests (PR #1218,
+  SwimmingRemy), the planned GPS route (PR #1132), `toGame` / `toGeo`, a
+  "rebased" event (PR #1183, DeRamp); see docs/ADDONS.md.
+- **GPS routes through several stops for add-ons** (modding API `gpsSetRoute`; PR #1004, zolaski333).
+- **More scenery from the map**: solar farms, container terminals, vineyards in rows, round bales after the harvest,
+  camp site caravans, marinas, obstruction lights on tall buildings, jet fans in road tunnels, mapped street lamps
+  (PR #981, wyo-backroads), power poles where a line's supports are mapped (PR #919, wyo-backroads), mapped benches,
+  bins, hydrants and post boxes, dry stone walls (PR #1003, zolaski333), tower cranes at construction sites,
+  region-appropriate bus shelters, mapped utility poles in every country (PR #894, Henner4746) kept off the carriageway
+  (PR #1142, Robitnik), and distant forests drawn as clumps of stock filler (cheaper far forests).
+- **Roundabouts** with a granite truck apron, a planted island, curbs, give-way lines and splitter islands (PR #1048, Robitnik).
+- **Mediterranean look**: ochre and salmon facades, campanili church towers, Italian clay tiles, holm and cork oaks,
+  olives and cypresses.
+
+### Faster world generation
+- **Far scenery after a teleport**: the whole horizon is drawn from coarse photo tiles within a few seconds, then refined;
+  far tiles hidden behind terrain get smaller textures; far tiles in view get sharper ones where the screen needs it
+  (e.g. mountain faces). In our tests the whole horizon was covered within 2-6 s.
+- **Places you have visited come back from disk**: graded terrain blocks, the far field and ground photos are kept
+  and restored in bulk instead of built again (in our tests a revisited place's far field went from 95-141 s to 7-9 s).
+- **Something to drive on sooner**: after a teleport the first block shows flat painted roads until the graded block is
+  ready (17-31 s sooner in our tests).
+- **Teleport destination preload**: a place picked on the world map is loaded before you teleport.
+- **First ground sooner**: in our tests a fresh place's first ground went from 5.2 s to 2.5 s (Spokane, Billings).
+- **Road tags in a fraction of a second** from a weekly tag archive: 0.2-0.7 s instead of 8-10 s in our tests.
+- **German cities stream faster** (in our tests Berlin road tiles 7.4 to 1.9 s, Munich 3.7 to 2.1 s; PR #1248,
+  Henner4746), and first-visit road tiles come about 3.5 % sooner (PR #1238, crunchdomo).
+- **Streaming ordered by time to reach** along the road graph at speed, so what the car will reach first is built first;
+  work it can no longer reach is dropped. A teleport also drops the old place's queued work.
+- **Much more of the road planning is native code** (roads, junctions, bridges, rail beds, stations, signs, roofs): in our
+  tests road tiles used roughly 15-20 % less CPU in two rounds, and plan merging about 10x less. Plans should now be
+  identical on Windows and Linux (deterministic maths).
+- **Map data from Overture's own vector tiles** by default, and Sentinel-2 photo packs to zoom 13.
+- **Fewer photo requests** per cold teleport, shared connections, and per-host limits that follow each provider's terms.
+- **Busy machines**: the road-process watchdog tells busy from hung by CPU, which reduces the chance of slow first
+  visits (central London) being restarted; efficiency cores count for less in the CPU split (PR #1256, crunchdomo);
+  disk checks run off the server's main loop (PR #1116, Iliyarne; GitHub #1054); the catch-up boost no longer takes the
+  game's cores with "World server priority: normal", and "Full priority loading" leaves the game its own cores.
+- **Loading line** names what it is downloading and whether our own rate limit is holding it; it comes back while
+  driving when the world is behind you.
+- **Fewer cache files**: no more empty placeholder files for missing tiles, and Clear cache returns at once.
+- **Hong Kong**: government LiDAR for road heights and 0.5 m terrain, LandsD aerial photos and decks (PR #1104, #1105,
+  #1124, #1171, #1180, glki6).
+
+### Smoother game
+- **Steady game speed is the default**: a hitch's time is paid back slowly instead of in a burst. In our tests on a Manhattan
+  drive, game speed over a quarter second stayed within about 1.1x (p95 1.23 to 1.11, p99 1.37 to 1.16). Windows gets it too.
+- **Shorter ground block swaps** on Windows and Linux (terrain scans without per-sample divisions; on Linux unchanged
+  ground textures are also kept). In our tests on Linux a 45 mph swap's median frame went from 42.1 to 33.1 ms.
+- **Fewer long frames**: Lua garbage collection kept out of play, less garbage from server messages, server
+  messages decoded over several frames, tree shapes loaded out of play, the engine's stock police spike strips left out
+  of the collision work (PR #1155, jonathonbarton), fewer colliders behind a moving car (in our tests Steam Deck frames
+  over 100 ms per Fells Point drive 27.5 to 13), no collision rebuilds while you roll slowly (jonathonbarton) or when far
+  tiles change (PR #1091, SwimmingRemy), and far-field build work capped per frame (PR #1128, SwimmingRemy).
+- **Parked cars cost less** on weak CPUs (at most 2 active on Low and Medium, cars behind you hidden only out of view).
+- **Small details keep up** with the car: sidewalks, furniture and lights appear earlier at speed (in our tests with
+  a 70 mph Fells Point drive, street lights went from 2.4 s of warning to 20.9 s).
+- **Low-memory machines** (8 GB: lean mode; 4 GB: emergency mode): the server runs in fewer processes with smaller caches
+  and a coarser far field. Worker processes give memory back when idle.
+
+### Buildings and landmarks
+- **Roofs**: pitched roofs follow the footprint's own outline (L, T, U), hipped and gabled roofs over any outline, barrel
+  vaults for roof:shape=round, skillions keep their slope, open canopies, mapped roof data used as mapped, domes bounded
+  on any outline, chimneys on pitched houses and roof colour taken from the aerial photo.
+- **Courtyards stay open** instead of a solid city block; the same building mapped twice is drawn once.
+- **Measured roofs and heights**: Germany (LoD2, PR #872, Henner4746), the Netherlands (3DBAG, PR #977, Vabian124),
+  Switzerland, Liechtenstein, Estonia and Vienna, France's BD TOPO (from PR #456, Madderose) and New York's measured
+  massing. Building parts without heights rise from the building's levels (PR #1021, Mikadily).
+- **Landmarks**: parts dressed as parts of their building (one spire per church, domes on their drums, metal crowns,
+  no bare steel masts, stone-coloured towers in masonry), pre-war towers in masonry from their construction years, a
+  tower's lobby of glass doors, mapped water tower heights (PR #1005, zolaski333) and New York's rooftop water tanks.
+- **Rooftop kit** worldwide: penthouses, stair and lift bulkheads, rooftop units; obstruction lights on buildings 150 m and taller.
+- **Horizon skyline**: buildings 60 m and taller are drawn out to the horizon (from a weekly index of Overture's tall
+  buildings), replaced by the real far buildings as you get closer.
+- **Far buildings**: flat-roofed far buildings are drawn as simple walls with day windows, which is much cheaper to
+  make (sloped, domed and steepled ones keep their shape); far building tiles and packs now stay under the engine's
+  16-bit limit, which should reduce the "spiderweb" triangles some players saw in dense cities.
+- **Building colours** mapped in OpenStreetMap (building and roof colours) are used where the map has them.
+- **Greenhouses are glass**, storage tanks and silos are drawn, wind turbine bases are not buildings, buildings keep off
+  roads and railway beds, passages through buildings (Estonia: PR #875 and #1001, mitzracing; London mews arches).
+- **More stock roof and wall textures** (fish-scale slate, shingles, rubble stone, cinder block), night windows with
+  individual brightness (PR #916, S-moreo), and a street lamp glow that fades with distance (PR #912, S-moreo).
+- **Rail stations** from map data with platforms, roofs, footbridges, underpasses, name boards; **bus stations**
+  (PR #1106 and #1023, Robitnik; station data shards: PR #1111, FluffyProgramming).
+
+### Roads, traffic, Autodrive and GPS
+- **Smoother roads**: bends use curvature-continuous transition curves by default (rounded bends: PR #937, Robitnik);
+  roads side by side share one height; road bumps reduced at level crossings, mountains and short overpasses.
+- **Highway lanes follow the map between junctions**: a carriageway changes from 3 to 4 to 5 lanes where its OSM ways
+  do, the added lane tapering in (PR #880, DerEifrige-f).
+- **Road widths measured on aerial photos** of 57 places: unmapped town streets include their parking lanes, and winding
+  mountain roads are no wider than the real ones. Sidewalks run up to city building fronts, and busways and painted bus
+  lanes are striped (PR #862, Vabian124).
+- **Road colours from the photos**: roads, lots, squares and curb corners are painted in the pavement's own tone;
+  concrete roads keep their light tone; untagged minor roads are judged paved or unpaved from the aerial; squares and
+  cobbles are painted into the ground with their own textures (flagstone and tile paving as cobbles: from PR #971,
+  teddante); raceway asphalt follows its banking (from PR #992, jonathonbarton).
+- **Bridges**: suspension and cable-stayed spans between their towers, tower parts as one pylon, bridges without steps at
+  their seams, pylon passages through towers, parapets and sidewalks along the whole deck, walled cuttings under decks
+  and approach guard rails onto the bridge (PR #876, #877, #1000, #1006, mitzracing), road signs and noise walls kept
+  on their bridge, and 3dmr.eu model bridges that meet their roads (PR #854, rootyandex-ux).
+- **Overpasses and junctions** (several reports from GitHub, Vienna, Paris, Andalusia): lid junctions as one surface, raised
+  junctions as a height, ramps up to overpasses smoothed.
+- **Tunnels as networks**: a tunnel mapped in several parts gets joints at the floor of the whole network (GitHub #1160, #1161);
+  new tunnel entrances with headwalls, collars and wing walls, shorter raked concrete hoods on lesser roads, tunnels in the
+  shade by day, underpasses in a cutting, tunnels that no longer turn into trenches (PR #1008, chateau86), twin tunnels
+  such as Tom Lantos (PR #1016, chateau86), split tunnels joined only within their own way (PR #927, maartenvd).
+- **Railways**: rail beds from a lattice of node profiles, the same in every tile; switches and crossovers without steps;
+  trains' buffer stops; rail trails draw no track; roads dip under rail bridges
+  to the sign's height limit (PR #1193, Robitnik), and road bridges keep a road's posted height limit
+  underneath them (PR #1267, S-moreo).
+- **Germany's surveyed roads** (ATKIS Basis-DLM: width, lanes, surface; PR #1036, Henner4746) and one-way carriageways
+  where OpenStreetMap places their lanes (PR #1014, Yukuhu).
+- **Traffic**: rough mapped roads slow traffic (PR #1122, ProxyFirewall202), speeding traffic where it is common (US), regional
+  traffic vehicles, a traffic cut guard that catches a car stopped at the graph's cut
+  (PR #1102, SwimmingRemy), traffic signals in the Netherlands go from red straight to green (PR #1214, svenegaming-glitch).
+- **Autodrive** (Madlykeanu): reduced the chance of spinning out after streamed-map updates (PR #1120) and of stops
+  from disconnected local paths, duplicate roads in the AI graph and recovery while the game is paused (PR #1233, #1234,
+  #1235); it keeps to the planned road through forks (PR #1148) and brakes and holds at the destination (PR #1141);
+  a finished local path no longer restarts or stops short (PR #1139); recovery faces along the route (PR #1144); open
+  underpasses stay in the AI graph (PR #1201); less hard braking at tiny road seams (PR #1202), no false GPS reroute
+  when the world's origin moves (PR #1203); and fewer stops at sharp bends or where its projected path ends (PR #1274).
+- **GPS**: route arrows at speed follow the route's line, a route across the date line is sampled the short way, and a
+  failed re-plan keeps the route. **Car navigation screens** draw the road graph over the satellite photo (PR #472,
+  iambobab).
+
+### Windows, Steam Deck and Linux
+- **Windows**: steady game speed and shorter block swaps are applied by the launcher; a game-folder file held for a
+  moment is tried again instead of failing the block (PR #1243, crunchdomo); the worker memory ceiling should now work on
+  Windows; revisit packs
+  open without blocking deletes. The launcher starts the game first, and a crashed game left in the background is noticed.
+- **Steam Deck**: road surfaces, sidewalks and buildings keep up at 45 mph, parked cars and colliders cost less (see above).
+- **Linux**: block swaps keep unchanged ground textures (on by default after our teleport soaks); builds target glibc 2.35.
+- **Docker image** of the BeamMP server, published with each release (PR #858, ReinderN).
+- **Smaller download** (about 35 MB): the mod's textures ship as sources and are made into DDS when it is installed.
+- Old updater copies should now be cleaned up (PR #947, zolaski333); reduced the chance of the BeamNG.Earth tab of
+  BeamMP's server browser leaving extra copies after UI reloads (PR #1165, iambobab).
+
+### Multiplayer
+- **BeamMP leave**: your own BeamNG.Earth should now be switched back on once BeamMP's session is over.
+- **BeamMP 1-2 fps** after joining: the server's copy of the mod now gets its own code, which should reduce the chance of the slowdown.
+- A server host can set the server list address (`BNGE_SERVER_LIST_URL`); see docs/HOSTING.md.
+
+### Fixed
+- **Reduced the chance of a game freeze after cold teleports**: station boards and town signs were written as PNG,
+  which the engine's texture cooker could hang on; all mod textures are now DDS.
+- **Reduced the chance of roads drawn as gravel or grass** in mountains, residential areas and much of East Asia
+  (Japan, China, Myanmar), and of ground photos painted before their roads arrived (GitHub #834, #824).
+- **Reduced the chance of "stuck" road tiles**: better lock handling, and abandoned work is cleaned up.
+- **Reduced the chance of floating or bare buildings and road dips** at several GitHub-reported places (floating
+  buildings over roads, parapets on bridges, buildings blocking roads), and of bridges standing on a wall of terrain
+  (the Pont de Normandie, GitHub #1098).
+- **Reduced the chance of road and bridge clashes**: road cuttings under the sea are no longer flooded (the Brooklyn-Battery
+  and Holland tunnels' approaches; PR #1088, zolaski333); race circuit outlines are no longer drawn as a track round the
+  whole site (PR #1082, zolaski333); median barriers kept off the lanes (GitHub #1025); no double traffic lights; stop lines
+  on one-way and single-lane arms; rail and footway bridge piers kept off roads; a railway over a short road tunnel keeps
+  the underpass clear (PR #1094, doichoiboi); a road under a rail bridge keeps the track's level (PR #1024, ambafatima); a
+  paved road keeps its own ground beside a dirt road, and junctions stay true to their ground (PR #1050, #1107,
+  ambafatima; GitHub #771).
+- **Reduced the chance of models shown as NO TEXTURE** (3dmr.eu models, GitHub #1072); Wikidata cantilever bridges are
+  drawn as steel trusses only when they are steel (GitHub #1066).
+- **GPS**: a route refused for too many requests is asked again (GitHub #1027).
+- **Reduced the chance of flickering road paint**: markings and wear sit a few millimetres above the road.
+- **Reduced the chance of glitches with very long buildings, sparse bridge elements and sharp corners in bridge decks** (PR #863 and #852, chateau86; PR #879, teddante).
+- **Map weather badge** shows the moon at night under a clear sky (PR #1002, zolaski333).
+- **Railroad crossing lettering** reads the right way round on normal and mirrored gates (GitHub #699).
+- **3D map**: reduced the chance of a crash opening the 3D map with ReShade / DirectX 12 (the labels' window now stays
+  in the game's window); the orbit target follows the view (PR #864, Vabian124).
+- **Traffic U-turns at the graph's edge**: reduced the chance of cars turning around where the world ends.
+- **Memory**: a cache shed also drops the street widths' reframed wall segments (PR #1223, josh-abrams).
+- **Far scenery after a connection drop**: far tiles built without photos during an outage now get their photos once
+  the imagery services are back, without a teleport (PR #1260, OmdevShastri).
+- **Reduced the chance of freezes driving onto a new kind of ground** (rock, brick, cobbles ...): the game prepared each
+  ground texture on its main thread the first time it appeared (5-12 s freezes at speed in our tests and two players'
+  logs); the server now prepares them in the background when it starts.
+- **Reduced the chance of world-building pauses**: a gas station lookup ran for every tile round the car on each
+  position update (up to 4 s in a log).
+- **Tree and bush density now follows the real ground distance at every latitude.** It used to grow the further a
+  place was from the equator (a map projection effect): forests in Europe and Canada were too dense, Scandinavia and
+  Lapland far too dense (up to about 4.6x at 69 degrees), and the tropics a little sparse. Expect visibly fewer trees
+  and bushes in northern Europe (around 35-40 % fewer in the UK and Germany, about half in Scandinavia), slightly
+  more near the equator, and about the same at 40 degrees (US mid-Atlantic, Spain). Flat forests should no longer show
+  their trees in rows from afar.
+- **The altitude app follows the game's units**: metres and m/s with metric units (it always showed feet).
+- **Pasting works in BeamNG.Earth's text boxes** (map search, saved places, add-ons, settings): Ctrl+V now pastes from
+  the clipboard (the game's browser could not).
+- **Reduced the chance of "certificate verify failed" when sending a report** (and the anonymous statistics) on some
+  Windows PCs: they now check certificates the way the map downloads already do (Windows' own verification).
+- **Frame pacing**: where steady game speed can't be applied, the fallback frame pacer reduces the chance of holding
+  back frames faster than 250 fps (seen as "LuaPre" time while driving), and turns itself off on a system whose timer
+  is too coarse for it.
+
+### Settings
+- **Fixed view distance** now goes down to 1 km (0.6 miles; was 20 km), with 1 km steps. A fixed distance gets the fog it
+  needs so there is no hard edge, and neither the cap nor the fog applies while the 3D map is open. Players asked for
+  this.
+- New settings: Max RAM for BeamNG.Earth, Road surface detail, Ground grid, Terrain pixel error, Low fuel prompt,
+  Rumble strip sound, Soft slow-down, Adaptive traffic amount, German junction signs. Even frame pacing is removed.
+- A first run on a computer with under 10 GB of memory picks the Low preset.
+
+### Behind the scenes
+- **You will be asked about sharing data again**: the performance data has new kinds (hitch and 1 % low statistics,
+  each slow frame's context, session length, time since a teleport, the game's and the system's memory and VRAM in use),
+  so the welcome page asks once more; nothing is sent before you choose (see TELEMETRY.md).
+- A new public hosting guide for running your own CDN and backend (docs/HOSTING.md).
+- Dependencies updated (PyO3 0.30); GitHub Actions moved to Node 24.
+
 ## 1.9.1 beta (2026-11-09)
 
 > **Join the TGForever Discord, [discord.gg/tgf](https://discord.gg/tgf), to chat, get help, report bugs or help

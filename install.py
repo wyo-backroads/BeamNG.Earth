@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""BeamNG.Earth installer (Windows and Linux; Python 3.10+, standard library only).
+"""BeamNG.Earth installer (Windows and Linux; Python 3.10+, standard library only, and the server's native module
+server/earthfast for the mod's textures).
 
 What it does:
   1. finds your BeamNG.drive user folder (or takes --user-dir),
-  2. copies the mod (mod/beamng_earth/) to <user folder>/mods/unpacked/beamng_earth,
+  2. copies the mod (mod/beamng_earth/) to <user folder>/mods/unpacked/beamng_earth and makes its DDS textures there
+     from mod/texture_sources (modtextures.py, with the server's native module),
   3. makes a Python virtual environment in .venv and installs the server's packages into it,
   4. remembers the user folder in .beamng_earth.json for start.py and the run_server launchers.
 
@@ -24,6 +26,8 @@ import re
 import shutil
 import subprocess
 import sys
+
+import modtextures
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 MOD_SRC = os.path.join(ROOT, "mod", "beamng_earth")
@@ -220,18 +224,19 @@ def choose_user_dir(args):
 
 # --- the mod ------------------------------------------------------------------------------------
 
-# files made in the installed copy at install time, not in the source (skypatch.py): not part of its hash
+# files made in the installed copy at install time, not in the source (skypatch.py): not part of its hash. (The DDS
+# textures made from mod/texture_sources, modtextures.py, are not either: they are checked against its stamp.)
 GENERATED = ("lua/ge/extensions/beamngEarth/skypatch_flag.lua",)
 
 
-def tree_hash(path):
+def tree_hash(path, skip=()):
     h = hashlib.sha256()
     for dirpath, dirnames, filenames in os.walk(path):
         dirnames.sort()
         for name in sorted(filenames):
             full = os.path.join(dirpath, name)
             rel = os.path.relpath(full, path).replace(os.sep, "/")
-            if rel in GENERATED:
+            if rel in GENERATED or rel in skip:
                 continue
             h.update(rel.encode())
             with open(full, "rb") as f:
@@ -309,8 +314,14 @@ def install_mod(user_dir, assume_yes, dry_run, quiet=False, game_running=False):
     enabled = not dry_run and ensure_mod_active(user_dir)
     if enabled:
         say("Mod: it had been turned off in the game's mod list (a BeamMP server does that); turned it back on.")
+    try:
+        todo = modtextures.plan(env=dict(os.environ, BNGE_USER_DIR=user_dir))
+    except modtextures.TexturesError as e:
+        fail(f"the mod's textures cannot be made: {e}")
+    made = modtextures.generated(todo)
+    keep = set()
     if os.path.isdir(dest):
-        if tree_hash(dest) == tree_hash(MOD_SRC):
+        if tree_hash(dest, made) == tree_hash(MOD_SRC, made) and modtextures.current(dest, todo):
             note(f"Mod: already up to date in {dest}")
             return "enabled" if enabled else "current"
         if not (assume_yes and quiet) and not ask(f"Mod: an older copy is installed in {dest}. Replace it?", assume_yes):
@@ -320,7 +331,13 @@ def install_mod(user_dir, assume_yes, dry_run, quiet=False, game_running=False):
             say(f"(dry run) would replace {dest}")
             return None
         old_times = _unchanged_times(dest, MOD_SRC)
-        shutil.rmtree(dest)
+        # the textures made before that would be made the same now stay (an update encodes only the changed ones)
+        keep = modtextures.reusable(dest, todo)
+        for rel in keep:
+            full = os.path.join(dest, *rel.split("/"))
+            st = os.stat(full)
+            old_times[os.path.relpath(full, dest)] = (st.st_atime, st.st_mtime)
+        _clear_tree(dest, keep)
         status = "updated"
     elif dry_run:
         say(f"(dry run) would copy the mod to {dest}")
@@ -328,11 +345,36 @@ def install_mod(user_dir, assume_yes, dry_run, quiet=False, game_running=False):
     else:
         status = "installed"
     os.makedirs(os.path.dirname(dest), exist_ok=True)
-    shutil.copytree(MOD_SRC, dest, ignore=shutil.ignore_patterns("__pycache__", "*.pyc", ".DS_Store"))
+    shutil.copytree(MOD_SRC, dest, ignore=shutil.ignore_patterns("__pycache__", "*.pyc", ".DS_Store"),
+                    dirs_exist_ok=True)
+    if len(keep) < len(todo):
+        say(f"Mod: making its textures ({len(todo) - len(keep)} of {len(todo)}; once per update) ...")
+    try:
+        encoded, reused, secs = modtextures.build(dest, todo, keep)
+    except modtextures.TexturesError as e:
+        fail(f"the mod's textures could not be made: {e}")
+    if encoded:
+        note(f"Mod: {encoded} textures made in {secs:.1f} s ({reused} kept)")
     if status == "updated":
         _stamp_times(dest, old_times)
     note(f"Mod: installed to {dest}")
     return status
+
+
+def _clear_tree(dest, keep):
+    """Remove every file of the installed copy but `keep` (paths relative to it, '/'-separated), and the folders left
+    empty."""
+    for dirpath, dirnames, filenames in os.walk(dest, topdown=False):
+        for name in filenames:
+            full = os.path.join(dirpath, name)
+            if os.path.relpath(full, dest).replace(os.sep, "/") not in keep:
+                os.remove(full)
+        for name in dirnames:
+            full = os.path.join(dirpath, name)
+            if os.path.islink(full):
+                os.remove(full)
+            elif not os.listdir(full):
+                os.rmdir(full)
 
 
 # The game packs a terrain material's textures into its own cache (temp/art/terrainMaterialCache) and packs them again,
@@ -569,6 +611,7 @@ def main():
     ap = argparse.ArgumentParser(description=f"Install BeamNG.Earth {version()}: the mod into BeamNG.drive and "
                                              "the companion server's Python packages into .venv.")
     ap.add_argument("--user-dir", help="BeamNG.drive user folder (default: found automatically)")
+    ap.add_argument("--game-dir", help="BeamNG.drive installation for optional private cliff contact textures")
     ap.add_argument("--yes", "-y", action="store_true", help="answer yes to every question (replace an older mod copy, "
                                                              "pick the first user folder found)")
     ap.add_argument("--no-venv", action="store_true", help="only install the mod; skip the Python environment")
@@ -583,6 +626,9 @@ def main():
     user_dir = choose_user_dir(args)
     try:
         install_mod(user_dir, args.yes, args.dry_run)
+        if not args.dry_run:
+            import cliffstock
+            cliffstock.prepare_enabled(args.game_dir, user_dir, diagnostic=say)
     except OSError as e:
         fail(f"could not copy the mod: {e}\n  Close BeamNG.drive if it is running and try again.")
     if args.no_venv:

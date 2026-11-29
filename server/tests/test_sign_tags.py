@@ -105,6 +105,22 @@ class SignTagsTest(unittest.TestCase):
                     open(os.path.join(again, str(x), f"{y}.json.gz"), "rb") as b:
                 self.assertEqual(a.read(), b.read())
 
+    def test_long_french_exit_legends_round_trip_without_changing_the_standard_label(self):
+        import frmotorway_layout
+
+        main, links, junctions, places = tiny_network()
+        names = ['Amiens', 'Berck', 'Houdain', 'Divion', 'Saint-Pol']
+        links[0][2]['destination'] = ';'.join(names)
+        records = builder.exit_records(builder.exits(main, links, junctions, {}, places))
+        with tempfile.TemporaryDirectory() as tmp:
+            builder.write(tmp, records, {"exits": 1, "through": 0, "miles": 0})
+            tags = railtags.SignTags(None, None, local=tmp)
+            obj, = tags.query(LON - .05, LAT - .05, LON + .05, LAT + .05)
+        self.assertEqual(obj['exit']['label']['names'], names[:3])
+        expanded = frmotorway_layout.full_exit_destinations(obj)
+        self.assertEqual(expanded['exit']['label']['names'], names)
+        self.assertEqual(obj['exit']['label']['names'], names[:3])
+
     def test_mile_references_from_mapped_milestones(self):
         pts = {i: ll(0, i * 1609.344) for i in range(6)}
         ids = np.array(sorted(pts), np.int64)

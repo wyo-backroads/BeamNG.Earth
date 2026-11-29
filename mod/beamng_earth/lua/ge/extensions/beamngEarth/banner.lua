@@ -42,6 +42,11 @@ M.enabled = true
 local clock = 0             -- s since the mod loaded (update's dt)
 local cur = { id = 'starting', level = 'info', text = '', visible = true }
 M.DROP_HOLD_TEXT = 'Waiting for collision to load here: the car is held in place'
+M.DECK_TEXT = {               -- deckguard.lua's modes
+  slow = 'Slowing down: the bridge ahead is still loading',
+  wait = 'Waiting for the bridge ahead to load',
+  hold = 'Held before the bridge ahead until it has loaded',
+}
 local key = nil             -- the inputs the current text was built from
 local recoveredUntil = nil  -- clock until which 'recovered' shows
 local lastProblem = nil     -- the last non-ok connection state ('lost', 'noserver', ...)
@@ -61,6 +66,31 @@ function M.noteOf(text)
   return nil
 end
 
+-- The degraded line (pure): the server's note (earthd net_note) joins the data sources' trouble (hosts unreachable,
+-- tiles without imagery) and this PC's own (the drive nearly full, Max RAM, a slow connection) with "; ". Only the
+-- first are "data sources not answering" (the user, 2026-11-26: a low RAM or full drive warning began with it).
+function M.degradedText(detail)
+  local data, other = {}, {}
+  for part in (tostring(detail or '') .. '; '):gmatch('(.-); ') do
+    if part ~= '' then
+      if part:find(' unreachable', 1, true) or part:find('tiles without imagery', 1, true) then
+        data[#data + 1] = part
+      else
+        other[#other + 1] = part
+      end
+    end
+  end
+  local lines = {}
+  if #data > 0 then
+    lines[#lines + 1] = 'Server OK, some internet data sources not answering: ' .. table.concat(data, '; ')
+  end
+  if #other > 0 then
+    lines[#lines + 1] = (#data > 0 and '' or 'Server OK, but ') .. table.concat(other, '; ')
+  end
+  if #lines == 0 then return 'Server OK, some internet data sources not answering' end
+  return table.concat(lines, '\n')
+end
+
 local EDGE_TEXT = {
   warn = 'Near the edge of the loaded ground: the car will be held there until the BeamNG.Earth server %s',
   hold = 'Paused at the edge of the loaded ground until the BeamNG.Earth server %s (resume to drive back)',
@@ -74,11 +104,15 @@ local EDGE_TEXT = {
 --   info.download    nil | the downloads in flight ('downloading 14 files · 1.1 MB/s', loadprogress.downloadText)
 --   info.edge        nil | 'warn' | 'hold' (edgeguard), info.stuck: the server does not answer
 --                    terrain requests (rather than: no server)
---   t                s since the mod loaded
+--   info.deck        nil | 'slow' | 'wait' | 'hold' (deckguard: a bridge ahead whose road tile has not come)
+--   info.restart     nil | the line of a world server restart under way (srvrestart.text), info.restartLevel its level
+--   t               s since the mod loaded
 -- Returns id, level, text ('' for ok).
 function M.compute(info, t)
   local id, level, text
-  if info.net ~= 'connected' then
+  if info.restart then          -- the settings page's "Restart world server" (srvrestart.lua): said, not "lost"
+    id, level, text = 'restart', info.restartLevel or 'info', info.restart
+  elseif info.net ~= 'connected' then
     if not info.everConnected then
       if (t or 0) < M.STARTING_S then
         id, level, text = 'starting', 'info', 'BeamNG.Earth: looking for the BeamNG.Earth server on this PC (127.0.0.1:' .. tostring(info.port or 47613) .. ') ...'
@@ -99,7 +133,7 @@ function M.compute(info, t)
   elseif info.note == 'offline' then
     id, level, text = 'offline', 'warn', 'Server OK, internet data sources unreachable - using cached data (areas never visited have no terrain)'
   elseif info.note == 'degraded' then
-    id, level, text = 'degraded', 'warn', 'Server OK, some internet data sources not answering: ' .. tostring(info.noteDetail or '')
+    id, level, text = 'degraded', 'warn', M.degradedText(info.noteDetail)
   else
     id, level, text = 'ok', 'ok', ''
   end
@@ -117,14 +151,21 @@ function M.compute(info, t)
     if M.LEVEL_RANK.info > M.LEVEL_RANK[level] then level = 'info' end
     if id == 'ok' then id = 'drophold' end
   end
-  if info.download and (info.edge or info.dropHold) then   -- (what the held car waits on: loadprogress.downloadText)
+  local dk = info.deck and M.DECK_TEXT[info.deck]
+  if dk then                    -- deckguard.lua: a bridge ahead whose road tile has not come yet
+    text = (text ~= '') and (text .. '\n' .. dk) or dk
+    if M.LEVEL_RANK.info > M.LEVEL_RANK[level] then level = 'info' end
+    if id == 'ok' then id = 'deck' end
+  end
+  if info.download and (info.edge or info.dropHold or info.deck) then   -- (what the held car waits on: loadprogress.downloadText)
     local line = 'The world is ' .. info.download
     text = (text ~= '') and (text .. '\n' .. line) or line
   end
   return id, level, text
 end
 
-local KEYS = { 'net', 'session', 'everConnected', 'attempts', 'note', 'noteDetail', 'edge', 'stuck', 'dropHold' }
+local KEYS = { 'net', 'session', 'everConnected', 'attempts', 'note', 'noteDetail', 'edge', 'stuck', 'dropHold', 'deck',
+  'restart', 'restartLevel' }
 
 -- Did any input change since the text was built? (Compared field by field: nothing allocated.)
 local function changed(info)
@@ -151,7 +192,7 @@ function M.update(dt, info)
     else
       recoveredUntil = nil
     end
-  elseif id ~= 'edge' and id ~= 'starting' and id ~= 'drophold' then
+  elseif id ~= 'edge' and id ~= 'starting' and id ~= 'drophold' and id ~= 'restart' then
     lastProblem = id
     recoveredUntil = nil
   end

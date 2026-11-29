@@ -2,6 +2,7 @@
 import re
 
 import numpy as np
+import dnp
 
 import exitsigns
 import signroads
@@ -25,7 +26,7 @@ def _motorway_refs(source, sign):
 def _match(source, pavements, at, travel):
     found = throughsigns._candidate(pavements, at, travel, source['main_ids'], exact=True)
     if (found and found[2][2].cls == 'motorway' and found[2][2].oneway
-            and found[0] < 1.5 and found[3] @ travel > .985):
+            and found[0] < 1.5 and dnp.matmul(found[3], travel) > .985):
         return found
 
 
@@ -55,12 +56,12 @@ def _join(frame, front, back, primary, secondary, first_rows, second_rows, elev,
     xy = np.asarray(front['centre'][:2])
     travel = np.asarray(front['travel'])
     right = np.array([travel[1], -travel[0]])
-    initial_lateral = (np.asarray(back['centre'][:2]) - xy) @ right
+    initial_lateral = dnp.matmul(np.asarray(back['centre'][:2]) - xy, right)
     first = _match(primary, first_rows, xy, travel)
     second = _match(secondary, second_rows, xy + initial_lateral * right, -travel)
     if first is None or second is None or (first[4] + second[4]) / 2 > abs(initial_lateral):
         return None
-    lateral = float((second[2][6] - xy) @ right)
+    lateral = float(dnp.matmul(second[2][6] - xy, right))
     # Offset the opposite board to the same cross-section while the road has
     # a matching, straight pavement within the lane-position tolerance above.
     starts = (min(front['poles'][0], lateral - back['poles'][1],
@@ -98,11 +99,11 @@ def share_opposite(frame, signs, objects, contexts, elev, chunks):
         direction = np.asarray(front['travel'])
         at = np.asarray(front['centre'][:2])
         for back in candidates[i + 1:]:
-            if id(back) in used or direction @ back['travel'] > -.985:
+            if id(back) in used or dnp.dot(direction, back['travel']) > -.985:
                 continue
             delta = np.asarray(back['centre'][:2]) - at
-            if not (-40. <= delta @ np.array([direction[1], -direction[0]]) <= -8.
-                    and abs(delta @ direction) <= MAX_STATION_GAP):
+            if not (-40. <= dnp.matmul(delta, np.array([direction[1], -direction[0]])) <= -8.
+                    and abs(dnp.matmul(delta, direction)) <= MAX_STATION_GAP):
                 continue
             primary = objects[front['id']]
             secondary = objects[back['id']]

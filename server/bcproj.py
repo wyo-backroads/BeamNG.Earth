@@ -1,4 +1,4 @@
-"""Forward map projections of British Columbia's and Canada's elevation data, pure numpy (no PROJ in the app).
+"""Forward map projections of British Columbia's and Canada's elevation data, native kernels (no PROJ in the app).
 
     x, y = forward(epsg, lat, lon)      # WGS84 degrees (arrays) -> the CRS's easting / northing (m)
 
@@ -11,6 +11,8 @@ Lambert conic: Snyder's ellipsoidal formulas. Checked against PROJ in tests/test
 import math
 
 import numpy as np
+import fast
+import dnp
 
 A = 6378137.0
 F = 1 / 298.257222101
@@ -25,72 +27,39 @@ LAMBERT = {3979}
 
 # --- Transverse Mercator (Krueger series) -------------------------------------------------------------------------
 _n = F / (2 - F)
-_A1 = A / (1 + _n) * (1 + _n ** 2 / 4 + _n ** 4 / 64 + _n ** 6 / 256)
+_A1 = A / (1 + _n) * (1 + (_n * _n) / 4 + dnp.power(_n, 4) / 64 + dnp.power(_n, 6) / 256)
 _ALPHA = (
-    _n / 2 - 2 * _n ** 2 / 3 + 5 * _n ** 3 / 16 + 41 * _n ** 4 / 180 - 127 * _n ** 5 / 288 + 7891 * _n ** 6 / 37800,
-    13 * _n ** 2 / 48 - 3 * _n ** 3 / 5 + 557 * _n ** 4 / 1440 + 281 * _n ** 5 / 630 - 1983433 * _n ** 6 / 1935360,
-    61 * _n ** 3 / 240 - 103 * _n ** 4 / 140 + 15061 * _n ** 5 / 26880 + 167603 * _n ** 6 / 181440,
-    49561 * _n ** 4 / 161280 - 179 * _n ** 5 / 168 + 6601661 * _n ** 6 / 7257600,
-    34729 * _n ** 5 / 80640 - 3418889 * _n ** 6 / 1995840,
-    212378941 * _n ** 6 / 319334400,
+    _n / 2 - 2 * (_n * _n) / 3 + 5 * dnp.power(_n, 3) / 16 + 41 * dnp.power(_n, 4) / 180 - 127 * dnp.power(_n, 5) / 288 + 7891 * dnp.power(_n, 6) / 37800,
+    13 * (_n * _n) / 48 - 3 * dnp.power(_n, 3) / 5 + 557 * dnp.power(_n, 4) / 1440 + 281 * dnp.power(_n, 5) / 630 - 1983433 * dnp.power(_n, 6) / 1935360,
+    61 * dnp.power(_n, 3) / 240 - 103 * dnp.power(_n, 4) / 140 + 15061 * dnp.power(_n, 5) / 26880 + 167603 * dnp.power(_n, 6) / 181440,
+    49561 * dnp.power(_n, 4) / 161280 - 179 * dnp.power(_n, 5) / 168 + 6601661 * dnp.power(_n, 6) / 7257600,
+    34729 * dnp.power(_n, 5) / 80640 - 3418889 * dnp.power(_n, 6) / 1995840,
+    212378941 * dnp.power(_n, 6) / 319334400,
 )
 
 
+def _points(lat, lon):
+    return np.broadcast_arrays(np.asarray(lat, np.float64), np.asarray(lon, np.float64))
+
+
 def utm(lat, lon, zone, k0=0.9996, fe=500000.0, fn=0.0):
-    phi = np.radians(np.asarray(lat, np.float64))
-    lam = np.radians(np.asarray(lon, np.float64) - (zone * 6 - 183))
-    t = np.sinh(np.arctanh(np.sin(phi)) - E * np.arctanh(E * np.sin(phi)))
-    xi = np.arctan2(t, np.cos(lam))
-    eta = np.arctanh(np.sin(lam) / np.sqrt(1 + t * t))
-    x, y = eta.copy(), xi.copy()
-    for j, a in enumerate(_ALPHA, 1):
-        x += a * np.cos(2 * j * xi) * np.sinh(2 * j * eta)
-        y += a * np.sin(2 * j * xi) * np.cosh(2 * j * eta)
-    return fe + k0 * _A1 * x, fn + k0 * _A1 * y
+    fast.require(565, "BC UTM projection")
+    x, y = fast._ef.dem_utm(*_points(lat, lon), zone * 6 - 183, k0 * _A1, fe, fn, E, _ALPHA)
+    return x[()], y[()]
 
 
-# --- Albers equal-area conic (BC Albers) --------------------------------------------------------------------------
-def _q(phi):
-    s = np.sin(phi)
-    return (1 - E2) * (s / (1 - E2 * s * s) - (1 / (2 * E)) * np.log((1 - E * s) / (1 + E * s)))
-
-
-def _m(phi):
-    return np.cos(phi) / np.sqrt(1 - E2 * np.sin(phi) ** 2)
+def _conic(lat, lon, parallels, origin, offset, albers=False, hrdem=False):
+    fast.require(565, "Canadian conic projection")
+    x, y = fast._ef.dem_conic(*_points(lat, lon), parallels, origin, offset, albers, hrdem)
+    return x[()], y[()]
 
 
 def albers(lat, lon, lat1=50.0, lat2=58.5, lat0=45.0, lon0=-126.0, fe=1000000.0, fn=0.0):
-    p1, p2, p0 = map(math.radians, (lat1, lat2, lat0))
-    m1, m2 = float(_m(p1)), float(_m(p2))
-    q1, q2, q0 = float(_q(p1)), float(_q(p2)), float(_q(p0))
-    n = (m1 * m1 - m2 * m2) / (q2 - q1)
-    c = m1 * m1 + n * q1
-    r0 = A * math.sqrt(c - n * q0) / n
-    phi = np.radians(np.asarray(lat, np.float64))
-    lam = np.radians(np.asarray(lon, np.float64))
-    r = A * np.sqrt(c - n * _q(phi)) / n
-    th = n * (lam - math.radians(lon0))
-    return fe + r * np.sin(th), fn + r0 - r * np.cos(th)
-
-
-# --- Lambert conformal conic, 2 standard parallels (Canada Atlas Lambert) ----------------------------------------
-def _t(phi):
-    s = np.sin(phi)
-    return np.tan(np.pi / 4 - phi / 2) / ((1 - E * s) / (1 + E * s)) ** (E / 2)
+    return _conic(lat, lon, (lat1, lat2), (lat0, lon0), (fe, fn), albers=True)
 
 
 def lambert(lat, lon, lat1=49.0, lat2=77.0, lat0=49.0, lon0=-95.0, fe=0.0, fn=0.0):
-    p1, p2, p0 = map(math.radians, (lat1, lat2, lat0))
-    m1, m2 = float(_m(p1)), float(_m(p2))
-    t1, t2, t0 = float(_t(p1)), float(_t(p2)), float(_t(p0))
-    n = (math.log(m1) - math.log(m2)) / (math.log(t1) - math.log(t2))
-    ff = m1 / (n * t1 ** n)
-    r0 = A * ff * t0 ** n
-    phi = np.radians(np.asarray(lat, np.float64))
-    lam = np.radians(np.asarray(lon, np.float64))
-    r = A * ff * _t(phi) ** n
-    th = n * (lam - math.radians(lon0))
-    return fe + r * np.sin(th), fn + r0 - r * np.cos(th)
+    return _conic(lat, lon, (lat1, lat2), (lat0, lon0), (fe, fn))
 
 
 def supported(epsg):
@@ -121,13 +90,5 @@ def forward_grid(epsg, lat, lon, step=16):
     ci = np.unique(np.r_[np.arange(0, w, step), w - 1])
     X, Y = forward(epsg, lat[np.ix_(ri, ci)], lon[np.ix_(ri, ci)])
 
-    def interp(G):
-        rows = np.empty((h, len(ci)))
-        for j in range(len(ci)):
-            rows[:, j] = np.interp(np.arange(h), ri, G[:, j])
-        out = np.empty((h, w))
-        cols = np.arange(w)
-        for i in range(h):
-            out[i] = np.interp(cols, ci, rows[i])
-        return out
-    return interp(X), interp(Y)
+    fast.require(565, "regional DEM projection grid")
+    return tuple(fast._ef.dem_projected_grid(g, ri, ci, h, w) for g in (X, Y))

@@ -11,6 +11,7 @@ import threading
 import time
 
 import numpy as np
+import dnp
 
 import throughsigns
 
@@ -142,24 +143,13 @@ def full_exit_destinations(obj):
     """Recover additional explicit ramp legends from the existing sign shard."""
     import exitsigns
     extra = obj.get('exit')
-    if not extra or extra.get('fr_reference') or not (tags := extra.get('ramp_tags')):
+    if not extra or extra.get('fr_reference'):
         return obj
     label = extra['label']
-    if label.get('fr_blocks') or label.get('fr_full_names') or len(label['names']) != 3:
+    if label.get('fr_blocks'):
         return obj
-    backwards = exitsigns._direction(tags) < 0
-    suffix = ':backward' if backwards else ':forward'
-    # Extra names must come from the ramp's explicit directional legend, not
-    # the lane union or the interchange name used by the general fallback.
-    keys = ('destination', 'destination:street')
-    explicit = {key: tags.get(key+suffix, tags.get(key, '')) for key in keys}
-    legend = explicit['destination'] or explicit['destination:street']
-    if not isinstance(legend, str) or not legend or '|' in legend:
-        return obj
-    expanded = exitsigns.labels({}, explicit, name_limit=6)
-    if not expanded or len(expanded['names']) <= 3 or expanded['names'][:3] != label['names']:
-        return obj
-    return dict(obj, exit=dict(extra, label=dict(label, names=expanded['names'])))
+    names = label.get('fr_full_names') or exitsigns.extended_destination_names(label, extra.get('ramp_tags', {}))
+    return dict(obj, exit=dict(extra, label=dict(label, names=names))) if names else obj
 
 
 def roadside_size(label, kind, state=None):
@@ -379,12 +369,12 @@ def opposing_trunk(pavements, found):
         if other_id == fid or spec.cls != 'trunk' or not spec.oneway or spec.link or not spec.dir:
             continue
         other = exitsigns._nearest(point, [row])
-        if other is None or float(other[7] @ travel)*spec.dir > -.88:
+        if other is None or float(dnp.matmul(other[7], travel))*spec.dir > -.88:
             continue
         offset = other[6]-point
-        separation = -float(offset @ right)
+        separation = -float(dnp.matmul(offset, right))
         if ((width+other_width)*.35 <= separation <= 36.
-                and abs(float(offset @ travel)) < 8. and abs(surface_z(near)-surface_z(other)) < 2.):
+                and abs(float(dnp.matmul(offset, travel))) < 8. and abs(surface_z(near)-surface_z(other)) < 2.):
             matches.append((separation, other_id, other, other_width))
     return min(matches, default=None, key=lambda match: (match[0], match[1]))
 
@@ -393,7 +383,7 @@ def lane_edge(match, width, right):
     import signroads
     line, k, t = match[3:6]
     cross = signroads.cross(line)
-    return abs((cross[k]*(1.-t)+cross[k+1]*t)@right)*width/2.
+    return abs(dnp.matmul(cross[k]*(1.-t)+cross[k+1]*t, right))*width/2.
 
 
 def median_position(frame, pavements, near, opposite, width, right, panel_width, elev, chunks):

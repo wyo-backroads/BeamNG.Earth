@@ -98,7 +98,12 @@ class RegionalGeoTest(unittest.TestCase):
              "side": 1, "caps": (True, True), "europe": True, "surface": "slabs"},
         ]
         lat, lon = self.tile.frame.lat0, self.tile.frame.lon0
-        bw._geo_inputs[self.tile.key] = {"walks": paths, "chunks": [], "ctx": []}
+        import pickle
+        inputs = {"walks": paths, "chunks": [], "ctx": []}
+        path = out / bw.geo_names(self.tile.key)["inputs"]       # (the session file the skin reads, as dev keeps it)
+        path.write_bytes(pickle.dumps(inputs))
+        bw._geo_inputs[self.tile.key] = (bw._file_sig(str(path)), inputs)
+        self.addCleanup(bw._geo_inputs.pop, self.tile.key, None)
         bw._geo_skin(1, lat, lon, 15, self.gx, self.gy, str(out), '/test',
                      True, 0., 1 / 32, lambda: self.fail('already retained'))
         names = bw.geo_names(self.tile.key, 1)
@@ -142,7 +147,11 @@ class RegionalGeoTest(unittest.TestCase):
                 buildings=True, gas_stations=False, near_visual='off',
                 geo_rules=lambda gx, gy: (False, False, 0., None, 'FR', 15),
                 keep_fuel_pads=lambda pads: None, imagery=None, layout=None, tone=1.,
-                road_widths=None, sea=None, fast_pool=None)
+                road_widths=getattr(bw._s, 'widths', None), sea=getattr(bw._s, 'sea', None), fast_pool=None,
+                grading=getattr(bw._s, 'grading', False), surface=getattr(bw._s, 'surface', None),
+                airports=getattr(bw._s, 'airports', None), lids=getattr(bw._s, 'lids', None),
+                dej_on=True,        # (the German junction signs' setting, on)
+                towns_on=False)     # (#505's own town boards: with the town signs on, #597's stand there instead)
             expected = Server.geo_content_key(server, self.gx, self.gy)
             self.assertEqual(Server.prebuild_geo(server, self.gx, self.gy), expected)
             with patch.object(bw, '_tile_parts', side_effect=AssertionError('must reuse prebuild')):

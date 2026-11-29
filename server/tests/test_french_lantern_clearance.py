@@ -31,7 +31,9 @@ class LanternClearanceTest(unittest.TestCase):
         self.assertFalse(clear.clear(row))
         row[2] = 4.18  # pivot is outside, but post plus the normal safety gap is not
         self.assertFalse(clear.clear(row))
-        row[2] = 4.4
+        row[2] = 4.40  # the head is below traffic headroom and still too close
+        self.assertFalse(clear.clear(row))
+        row[2] = 4.46
         self.assertTrue(clear.clear(row), 'lanterns on a clear pavement are retained')
 
     def test_collision_envelope_covers_the_generated_asset_at_catalogue_height(self):

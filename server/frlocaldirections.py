@@ -5,6 +5,8 @@ import math
 import unicodedata
 
 import numpy as np
+import dmath
+import dnp
 
 import frroadmesh
 import furniture
@@ -12,7 +14,8 @@ import geotiles
 import signplacement
 import townsigns
 
-SIGNATURE = 'fr-local-directions-6'      # Restore fallback estimates from the published priority catalogue.
+SIGNATURE = 'fr-local-directions-7'      # Checked priority routing and exact-way fallback for older data.
+CHECKED_ROUTING = 6     # the priority catalogue's routing version whose route faces compare competing turns
 SOURCE_ORDER = {'relation': 0, 'road': 1, 'route': 2}
 LOCAL = frozenset(
     ('primary', 'secondary', 'tertiary', 'unclassified', 'residential', 'living_street')
@@ -37,28 +40,33 @@ def nearby(frame, box, margin=0.0):
         return []
     import regionaldata
     result = []
+    priority = regionaldata.dataset('fr_priority')
+    # Routing 6 checks competing turns. Until those cells are published, allow
+    # older priority estimates only when the source approach and exit match the live graph.
+    checked = ((priority or {}).get('meta') or {}).get('routing', 0) >= CHECKED_ROUTING
     for ds in ('fr_priority', 'fr_local'):
-        info = regionaldata.dataset(ds)
+        info = priority if ds == 'fr_priority' else regionaldata.dataset(ds)
         if info is None:
             continue
         cell_size = info['cell']
-        result.extend(
-            dict(row, panels=panels)
-            for x in range(lo[0] // cell_size, hi[0] // cell_size + 1)
-            for y in range(lo[1] // cell_size, hi[1] // cell_size + 1)
-            for row in (regionaldata.cell(ds, x, y) or ())
-            if lo[0] <= row['at'][0] <= hi[0] + 1 and lo[1] <= row['at'][1] <= hi[1] + 1
-            and (panels := _catalogue_panels(ds, row))
-        )
+        for x in range(lo[0] // cell_size, hi[0] // cell_size + 1):
+            for y in range(lo[1] // cell_size, hi[1] // cell_size + 1):
+                for row in (regionaldata.cell(ds, x, y) or ()):
+                    px, py = row['at']
+                    if not (lo[0] <= px <= hi[0] + 1 and lo[1] <= py <= hi[1] + 1):
+                        continue
+                    panels = _catalogue_panels(ds, row, allow_legacy_priority=not checked)
+                    if panels:
+                        result.append(dict(row, panels=panels))
     return result
 
 
-def _catalogue_panels(dataset, row):
+def _catalogue_panels(dataset, row, *, allow_legacy_priority):
     panels = []
     for panel in row['panels']:
         if panel['source'] != 'route' or panel.get('checked_route'):
             panels.append(panel)
-        elif dataset == 'fr_priority' and row.get('way') and panel.get('way'):
+        elif allow_legacy_priority and dataset == 'fr_priority' and row.get('way') and panel.get('way'):
             # The published priority catalogue predates checked_route. Require
             # matching live ways below and leave its old estimates of km off the face.
             clean = {key: value for key, value in panel.items()
@@ -139,7 +147,7 @@ class RoadGraph:
         )
         for part in near:
             spec, line, way, ring = self.parts[part]
-            distances = np.hypot(*(line[:, :2] - point).T)
+            distances = dnp.hypot(*(line[:, :2] - point).T)
             for i in np.flatnonzero(distances <= reach):
                 for sense, outward in ((1, line[i:]), (-1, line[i::-1])):
                     if len(outward) > 1 and _length(outward[1, :2] - outward[0, :2]) >= 0.05:
@@ -161,7 +169,7 @@ def _match(arms, at, hint, way, outbound, ring=False, exact=False):
             continue
         sample, _ = furniture._at(arm.line, np.array([min(length, 18.0)]))
         ray = sample[0, :2] - arm.vertex[:2]
-        alignment = float(ray @ aim) / max(_length(ray), 0.01)
+        alignment = float(dnp.matmul(ray, aim)) / max(_length(ray), 0.01)
         if alignment < 0.81:
             continue
         # A matching OSM id helps, but the live geometry is still required.
@@ -194,7 +202,7 @@ def _continuation(graph, arm, outbound, stop_at_junction=False):
         if option.ring != arm.ring or not option.end or abs(option.vertex[2] - at[2]) > 1.15:
             continue
         ray = option.line[1, :2] - option.vertex[:2]
-        angle = float(ray @ tail) / _length(ray)
+        angle = float(dnp.matmul(ray, tail)) / _length(ray)
         if stop_at_junction and option.part != arm.part and -0.85 < angle <= 0.82:
             return None
         if option.allows(outbound) and angle > (-0.15 if arm.ring else 0.82):
@@ -240,7 +248,7 @@ def _ring_path(graph, entry):
 
 def _ring_reaches(path, leaving):
     for entry in path:
-        distances = np.hypot(*(entry.line[:, :2] - leaving.vertex[:2]).T)
+        distances = dnp.hypot(*(entry.line[:, :2] - leaving.vertex[:2]).T)
         match = int(np.argmin(distances))
         if (
             distances[match] <= (1.8 if leaving.end or match == len(entry.line) - 1 else 0.20)
@@ -328,7 +336,7 @@ def _straight_labels(sites):
                 continue
             pts, _ = furniture._at(leave.line, np.array([12.0]))
             ray = pts[0, :2] - leave.vertex[:2]
-            if float(incoming @ ray) >= .88 * _length(incoming) * _length(ray):
+            if float(dnp.matmul(incoming, ray)) >= .88 * _length(incoming) * _length(ray):
                 labels.setdefault((arm.part, -arm.sense), []).append((arm.vertex, panel))
     return labels
 
@@ -344,7 +352,7 @@ def _downstream_label(graph, branch, labels):
         stations = furniture._arclen(branch.line)
         choices = []
         for point, panel in labels.get((branch.part, branch.sense), ()):
-            distance = np.hypot(*(branch.line[:, :2] - point[:2]).T)
+            distance = dnp.hypot(*(branch.line[:, :2] - point[:2]).T)
             at = int(np.argmin(distance))
             if distance[at] <= .20 and 1.8 < stations[at] <= reach:
                 choices.append((stations[at], SOURCE_ORDER[panel['source']], panel))
@@ -539,7 +547,7 @@ def _panels(at, approach, outlets, urban, locality):
             sample, _ = furniture._at(leave.line, np.array([12.0]))
             direction = sample[0, :2] - leave.vertex[:2]
         angle = math.degrees(
-            math.atan2(signplacement.cross(travel, direction), float(travel @ direction))
+            dmath.atan2(signplacement.cross(travel, direction), float(dnp.matmul(travel, direction)))
         )
         if abs(angle) > 143.0:
             continue
@@ -618,7 +626,7 @@ def _position(
         station = furniture._project(line, site[None])[0]
         if 2.0 <= station <= min(38.0, length - 9.0):
             points, outward = furniture._at(line, np.array([station]))
-            offset = float((site - points[0, :2]) @ _right(-outward[0]))
+            offset = float(dnp.matmul(site - points[0, :2], _right(-outward[0])))
             if half <= offset <= half + 9.0:
                 candidates.append((station, site, None))
     stations = [s for s in (ADVANCE_STATIONS if advance else LOCAL_STATIONS) if s <= length - 9.0]
@@ -653,9 +661,9 @@ def _position(
         if mount is not None:
             index, row = mount
             yaw = math.radians(row[4])
-            axis = np.array([-math.sin(yaw), math.cos(yaw)])
-            offset = float((fixed - c) @ right)
-            if not (half + .20 <= offset <= half + 3.8 and float(axis @ into) >= .91
+            axis = np.array([-dmath.sin(yaw), dmath.cos(yaw)])
+            offset = float(dnp.matmul(fixed - c, right))
+            if not (half + .20 <= offset <= half + 3.8 and float(dnp.matmul(axis, into)) >= .91
                     and abs(row[3] - points[0, 2]) < 1.0):
                 continue
             spots = [fixed + .016 * axis]
@@ -665,7 +673,7 @@ def _position(
             setbacks = (width / 2 + .65, .65, 1.05, width / 2 + 1.35, width / 2 + 2.3, width / 2 + 3.2)
             spots = [c + right * (half + setback) for setback in setbacks]
         for q in spots:
-            if any(float((q - eye) @ into) < 0.62 * _length(q - eye) for eye in eyes):
+            if any(float(dnp.matmul(q - eye, into)) < 0.62 * _length(q - eye) for eye in eyes):
                 continue
             facing = q - (eyes[0] + eyes[1]) / 2
             facing /= _length(facing)
@@ -756,11 +764,11 @@ def _exit_position(graph, leave, width, clearance):
             setbacks = (width / 2 + .55, .63, 1., width / 2 + 1.15, width / 2 + 2., width / 2 + 3.)
             for setback in setbacks:
                 q = p[:2] + side * right * (half + setback)
-                if float((q - eyes[0]) @ into) < 0:
+                if float(dnp.matmul(q - eyes[0], into)) < 0:
                     continue
                 facing = q - (eyes[0] + eyes[1]) / 2
                 facing /= _length(facing)
-                points_to = float(_right(facing) @ outward)
+                points_to = float(dnp.matmul(_right(facing), outward))
                 if abs(points_to) < .23 or not clearance.face(q, p[2], facing, width, eyes):
                     continue
                 z = clearance.obstacles.z(q, p[2])

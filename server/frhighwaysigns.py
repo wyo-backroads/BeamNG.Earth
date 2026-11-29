@@ -9,6 +9,8 @@ import re
 
 import numpy as np
 
+import dmath
+import dnp
 import signmesh as sm
 import frdestinations
 
@@ -361,10 +363,10 @@ def text(mesh, value, x, z, cap, width, colour='white', left=False, italic=False
                   font_key=font, x_offset=x, centre_ink=True, uppercase=False)
     if italic:
         # A geometric slant is an illustration of L4, not a supplied L4 font.
-        inv = np.linalg.inv(mesh.axes)
-        p = (np.asarray(mesh.p[start:])-mesh.offset)@inv
+        # The local sign basis is orthonormal, so transposing reverses its rotation.
+        p = dnp.matmul(np.asarray(mesh.p[start:])-mesh.offset, mesh.axes.T)
         p[:, 0] += .18*(p[:, 2]-z)
-        mesh.p[start:] = list(p@mesh.axes+mesh.offset)
+        mesh.p[start:] = list(dnp.matmul(p, mesh.axes)+mesh.offset)
 
 
 def arrow(mesh, x, z, height=.68, side=0, colour='blue'):
@@ -373,13 +375,14 @@ def arrow(mesh, x, z, height=.68, side=0, colour='blue'):
     shaft = [(-.085, .38), (.085, .38), (.085, .78), (-.085, .78)]
     head = [(-.34, .38), (0., 0.), (.34, .38)]
     angle = side*np.pi/4 if side else 0.
-    rot = np.array([[np.cos(angle), -np.sin(angle)], [np.sin(angle), np.cos(angle)]])
+    cosine, sine = dmath.cos(angle), dmath.sin(angle)
+    rot = np.array([[cosine, -sine], [sine, cosine]])
     mat = sm.WHITE if colour in ('blue', 'green') else sm.BLACK
     for poly in (shaft, head):
         p = np.asarray(poly)*scale
         if side:
             p -= [0., .4*scale]
-            p = p@rot.T
+            p = dnp.matmul(p, rot.T)
             p += [0., .4*scale]
         mesh.face(mat, [(x+a, LEGEND_Y, z+b) for a, b in p])
 
@@ -393,7 +396,7 @@ def inset_board(mesh, width, height, z, colour, edge, radius):
 def exit_badge(mesh, ref, x, z):
     width = max(.88, .55+sm.measure(ref, 'l1')[0]*.23)
     anchor = mesh.offset.copy()
-    mesh.offset = anchor+np.array([x, 0., 0.])@mesh.axes
+    mesh.offset = anchor+dnp.matmul(np.array([x, 0., 0.]), mesh.axes)
     inset_board(mesh, width, .38, z, sm.WHITE, sm.BLACK, .18)
     # Original fork pictogram, kept separate from its number.
     left = -width/2+.13
@@ -410,7 +413,7 @@ def departmental_inset(mesh, ref, board_width, z, side):
     width = max(.88, sm.measure(label, 'l1')[0]*.23+.22)
     anchor = mesh.offset.copy()
     x = -side*(board_width/2-.16-width/2)
-    mesh.offset = anchor+np.array([x, 0., 0.])@mesh.axes
+    mesh.offset = anchor+dnp.matmul(np.array([x, 0., 0.]), mesh.axes)
     inset_board(mesh, width, .36, z, sm.YELLOW, sm.BLACK, .035)
     text(mesh, label, 0., z, .23, width-.14, y=INSET_LEGEND_Y)
     mesh.offset = anchor
@@ -423,7 +426,7 @@ def inset_route_width(ref):
 def motorway_inset(mesh, ref, centre, z):
     width = inset_route_width(ref)
     anchor = mesh.offset.copy()
-    mesh.offset = anchor+np.array([centre, 0., 0.])@mesh.axes
+    mesh.offset = anchor+dnp.matmul(np.array([centre, 0., 0.]), mesh.axes)
     inset_board(mesh, width, .34, z, BLUE, sm.WHITE, .025)
     text(mesh, ref[0]+' '+ref[1:], 0., z, .23, width-.14, 'blue', y=INSET_LEGEND_Y)
     mesh.offset = anchor
@@ -443,7 +446,7 @@ def route_cartouches(mesh, rows, z):
         cursor = -(sum(sizes)+.04*(len(sizes)-1))/2
         for ref, width in zip(row, sizes):
             local = mesh.offset.copy()
-            mesh.offset = local+np.array([cursor+width/2, 0., 0.])@mesh.axes
+            mesh.offset = local+dnp.matmul(np.array([cursor+width/2, 0., 0.]), mesh.axes)
             material = {'E': GREEN, 'D': sm.YELLOW, 'M': BLUE}.get(ref[0], sm.RED)
             dark = material == sm.YELLOW
             fr.board(mesh, width, .36, z, material, edge=sm.BLACK if dark else sm.WHITE, r=.014)
@@ -463,7 +466,7 @@ def route_cartouches(mesh, rows, z):
 def draw(mesh, plan, x=0., bottom=0.):
     import frroadmesh as fr
     anchor = mesh.offset.copy()
-    mesh.offset = anchor+np.array([x, 0., 0.])@mesh.axes
+    mesh.offset = anchor+dnp.matmul(np.array([x, 0., 0.]), mesh.axes)
     width = plan['width']
     for p in plan['panels']:
         z = bottom+(p['top']+p['bottom'])/2
@@ -485,7 +488,7 @@ def draw(mesh, plan, x=0., bottom=0.):
             cap = p['cap']
             chip = max(1.1, sm.measure(p['names'][0], 'fr_motorway')[0]*cap+.22)
             local = mesh.offset.copy()
-            mesh.offset = local+np.array([-width/2+.10+chip/2, 0., 0.])@mesh.axes
+            mesh.offset = local+dnp.matmul(np.array([-width/2+.10+chip/2, 0., 0.]), mesh.axes)
             inset_board(mesh, chip, p['height']-.18, z, sm.BLACK, sm.BLACK, .012)
             start = len(mesh.tm)
             mesh.text(p['names'][0], z, INSET_LEGEND_Y, cap, chip-.12, white=True,

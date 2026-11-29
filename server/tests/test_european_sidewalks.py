@@ -6,6 +6,10 @@ from unittest import mock
 
 import numpy as np
 
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import europewalks
 import geodesy
 import grading
@@ -30,12 +34,14 @@ class EuropeanSidewalksTest(unittest.TestCase):
         flags = mock.patch.dict(os.environ, {"BNE_EU_ROAD_DETAILS": "on"})
         flags.start()
         self.addCleanup(flags.stop)
-        # The upstream data fixture covers Alsace, not this English test town.
-        # Keep these geometry tests offline with an explicit country/locality.
-        for name, value in (("country_for", "GB"), ("_locality", ("", ""))):
-            patcher = mock.patch.object(europewalks, name, return_value=value)
-            patcher.start()
-            self.addCleanup(patcher.stop)
+        # (York: the country without the border data, which the tests' regional fixture has only round Alsace)
+        country = mock.patch.object(europewalks, "country_for", lambda lon, lat: "GB")
+        country.start()
+        self.addCleanup(country.stop)
+        roads_in = mock.patch.object(europewalks, "road_countries",       # (its batch form: each road's middle point)
+                                     lambda feats, mask: ["GB" if m else None for m in mask])
+        roads_in.start()
+        self.addCleanup(roads_in.stop)
 
     def features(self, lines, classes, **kwargs):
         with mock.patch.multiple(test_roads, LAT=LAT, LON=LON, M_LAT=M_LAT, M_LON=M_LON):

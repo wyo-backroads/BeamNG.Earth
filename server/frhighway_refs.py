@@ -5,6 +5,8 @@ import math
 from pathlib import Path
 
 import numpy as np
+import dmath
+import dnp
 
 DATA = Path(__file__).with_name('data') / 'fr_motorway_reference_signs.json'
 ADDON_DATA = DATA.with_name('fr_motorway_addon_references.json')
@@ -62,13 +64,13 @@ def supplement(live, frame, box):
 def _same_destination_station(current, reviewed):
     import signmesh
 
-    scale = [111320 * math.cos(math.radians(reviewed['point'][1])), 110540.]
-    distance = np.linalg.norm((np.asarray(current['point']) - reviewed['point']) * scale)
+    scale = [111320 * dmath.cos(math.radians(reviewed['point'][1])), 110540.]
+    distance = dnp.norm((np.asarray(current['point']) - reviewed['point']) * scale)
     if distance > 350.:
         return False
     a, b = (np.diff(np.asarray(source['approach'])[[0, -1]], axis=0)[0] * scale
             for source in (current, reviewed))
-    if float(a @ b) <= .85 * np.linalg.norm(a) * np.linalg.norm(b):
+    if float(dnp.matmul(a, b)) <= .85 * dnp.norm(a) * dnp.norm(b):
         return False
     label = current['label']
     names = label.get('fr_full_names') or label['names']
@@ -86,17 +88,19 @@ def enrich(objects):
             continue
         path = np.asarray(extra['approach'], float)
         p = path[-1]
-        scale = np.array([111320*math.cos(math.radians(p[1])), 110540.])
+        scale = np.array([111320*dmath.cos(math.radians(p[1])), 110540.])
         delta = (path[-1]-path[-2])*scale
-        travel = delta/max(np.linalg.norm(delta), 1e-9)
+        travel = delta/max(dnp.norm(delta), 1e-9)
         matches = [r for r in references if ('ramp_id' not in r or r['ramp_id'] == extra.get('ramp_id'))
                    and (not r.get('fallback_only') or extra.get('fr_bundled'))
                    and str(r['exit_ref']) == extra['label'].get('ref', '')
-                   and np.linalg.norm((p-r['junction'])*scale) <= r.get('radius_m', 140.)
-                   and travel@np.asarray(r['travel']) > .85]
+                   and dnp.norm((p-r['junction'])*scale) <= r.get('radius_m', 140.)
+                   and dnp.matmul(travel, np.asarray(r['travel'])) > .85]
         if len(matches) == 1:
             r = matches[0]
-            extra = dict(extra, label=dict(extra['label'], **r['exit']), fr_reference=r['id'])
+            label = dict(extra['label'], **r['exit'])
+            label.pop('fr_full_names', None)
+            extra = dict(extra, label=label, fr_reference=r['id'])
             if 'main' in r:
                 extra['through_label'] = r['main']
             if 'main' in r or 'support' in r:
@@ -131,10 +135,10 @@ def shared_advance(frame, split, port, pavements, area, elev, chunks, distance):
         return None
     split_path = exitsigns._xy(frame, branch['approach'])
     near = exitsigns._nearest(q, [('', None, split_path, 0.)])
-    if near is None or near[0] > 3. or float(near[7] @ travel) < .98:
+    if near is None or near[0] > 3. or float(dnp.matmul(near[7], travel)) < .98:
         return None
     split_tail = split_path[near[4]+1:]
-    remaining = np.linalg.norm(split_tail[0]-near[6]) + np.linalg.norm(np.diff(split_tail, axis=0), axis=1).sum()
+    remaining = dnp.norm(split_tail[0]-near[6]) + dnp.norm(np.diff(split_tail, axis=0), axis=1).sum()
     if not 10. <= remaining <= 75.:
         return None
     # Both destinations must really use the same directed mainline at this station.

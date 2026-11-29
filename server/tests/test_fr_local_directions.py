@@ -38,9 +38,6 @@ def road(key, points, cls='secondary', direction=0, width=7.0, link=False, z=0.0
     return key, sp, np.c_[points, np.full(len(points), z)], 7.78
 
 
-STALE = unittest.skip("PR #505 head: these expect only the surveyed board, but add() also copies a junction's surveyed "
-                       "destinations to its other approaches (source \"route\"); they fail on the PR's own tree too. "
-                       "Left for the author to update (github_reply_drafts.md)")
 
 
 class LocalDirectionsTest(unittest.TestCase):
@@ -88,7 +85,6 @@ class LocalDirectionsTest(unittest.TestCase):
         )
         return mesh, records
 
-    @STALE
     def test_distance_column_arrow_and_full_pavement_clearance(self):
         south = road('s', [(150., 120.), (150., 12.)], direction=1)
         self.ways['s'] = 4
@@ -109,7 +105,6 @@ class LocalDirectionsTest(unittest.TestCase):
         self.assertNotIn('distance_km', urban['panels'][1])
         self.assertEqual(urban['panels'][0]['distance_km'], ['2,5', '7'])
 
-    @STALE
     def test_keeps_safe_surveyed_position_and_moves_away_from_rail(self):
         self.plan['site'] = coordinate(132.0, 114.0)
         _, (surveyed,) = self.place()
@@ -120,7 +115,6 @@ class LocalDirectionsTest(unittest.TestCase):
         self.assertFalse(shifted['surveyed_position'])
         self.assertGreater(np.linalg.norm(np.asarray(shifted['pos'][:2]) - [x, y]), 2.0)
 
-    @STALE
     def test_rejects_occlusion_wrong_way_and_wrong_grade(self):
         wall = [[5, 114.75], [156, 114.75], [156, 116.25], [5, 116.25]]
         self.assertEqual(self.place(obstacles=signplacement.Context([wall]))[1], [])
@@ -129,7 +123,6 @@ class LocalDirectionsTest(unittest.TestCase):
         over = road('n', [(150.0, 120.0), (150.0, 238.0)], direction=1, z=5.0)
         self.assertEqual(self.place([self.incoming, over, self.east])[1], [])
 
-    @STALE
     def test_no_duplicate_on_tile_seam(self):
         self.assertFalse(self.place(box=(150.0, 0.0, 406.0, 256.0))[1])
         self.assertEqual(len(self.place()[1]), 1)
@@ -324,12 +317,23 @@ class LocalDirectionsTest(unittest.TestCase):
         north, east = self.plan['panels']
         legacy = dict(north, source='route', names=['Old estimate'])
         primary = dict(self.plan, panels=[north, east, legacy])
-        self.plan['panels'] = directions._catalogue_panels('fr_priority', primary)
+        self.plan['panels'] = directions._catalogue_panels('fr_priority', primary, allow_legacy_priority=True)
         mesh, records = self.place()
         self.assertTrue(mesh.t)
         labels = {n for r in records for p in r['panels'] for n in p['names']}
         self.assertIn('MONTGON', labels)
         self.assertNotIn('OLD ESTIMATE', labels)
+
+    def test_checked_priority_catalogue_excludes_older_route_estimates(self):
+        north, east = self.plan['panels']
+        checked = dict(east, checked_route=True, names=['Checked'], route_distances=[2000])
+        priority = dict(self.plan, panels=[checked, east, north])
+        local = dict(self.plan, panels=[east])
+        with patch.object(regionaldata, 'dataset', return_value={'cell': 2500000, 'meta': {'routing': 6}}), patch.object(
+            regionaldata, 'cell', side_effect=lambda ds, *_: [priority] if ds == 'fr_priority' else [local]
+        ):
+            (source,) = directions.nearby(FRAME, BOX)
+        self.assertEqual(source['panels'], [checked, north])
 
     def test_roundabout_completes_other_incoming_branches_but_never_an_exit_only(self):
         plan, rows = self.roundabout_case(exit_direction=0)

@@ -3,6 +3,7 @@
 from collections import defaultdict
 
 import numpy as np
+import dnp
 
 from buildings import _area2, triangulate
 
@@ -44,12 +45,12 @@ def _split(poly, distances):
 
 
 def _subtract(poly, normals, offsets):
-    distances = poly @ normals.T - offsets
+    distances = dnp.matmul(poly, normals.T) - offsets
     if np.any(distances.max(axis=0) <= EPS):
         return (poly,)
     outside, inside = [], poly
     for j in np.flatnonzero(distances.min(axis=0) < -EPS):
-        d = inside @ normals[j] - offsets[j]
+        d = dnp.matmul(inside, normals[j]) - offsets[j]
         if d.max() <= EPS:
             return (poly,)  # the two shapes only touched or missed each other
         if d.min() < -EPS:
@@ -60,11 +61,11 @@ def _subtract(poly, normals, offsets):
 
 
 def _intersection(poly, normals, offsets):
-    distances = poly @ normals.T - offsets
+    distances = dnp.matmul(poly, normals.T) - offsets
     if np.any(distances.max(axis=0) <= EPS):
         return None
     for j in np.flatnonzero(distances.min(axis=0) < -EPS):
-        d = poly @ normals[j] - offsets[j]
+        d = dnp.matmul(poly, normals[j]) - offsets[j]
         if d.max() <= EPS:
             return None
         if d.min() < -EPS:
@@ -73,7 +74,36 @@ def _intersection(poly, normals, offsets):
 
 
 class Coverage:
-    """Reserve surveyed surfaces first, then claim any free ground for each new strip."""
+    """Reserve surveyed surfaces first, then claim any free ground for each new strip. The polygon work in Rust
+    (earthfast.FrontageCoverage, VERSION 176: _PyCoverage's steps; its numpy on 3-8 point polygons was about half of a
+    French tile's frontage pass); _PyCoverage stays as the reference (tests/test_frontage_native.py)."""
+
+    def __init__(self, bounds):
+        import fast
+        fast.require(176, "FrontageCoverage")
+        x0, y0, x1, y1 = np.asarray(bounds, np.float64).reshape(-1)[:4]
+        self._c = fast._ef.FrontageCoverage(float(x0), float(y0), float(x1), float(y1))
+
+    @staticmethod
+    def _ring(ring):
+        return np.ascontiguousarray(np.asarray(ring, np.float64)[:, :2])
+
+    def reserve(self, ring):
+        self._c.reserve(self._ring(ring))
+
+    def overlaps(self, ring):
+        """Positive-area intersections with the reserved footprints."""
+        return self._c.overlaps(self._ring(ring))
+
+    def overlaps_any(self, ring):
+        return self._c.overlaps_any(self._ring(ring))
+
+    def claim(self, ring):
+        return self._c.claim(self._ring(ring))
+
+
+class _PyCoverage:
+    """Coverage in numpy (the reference for the Rust one)."""
 
     def __init__(self, bounds):
         self._cells = defaultdict(list)
@@ -89,7 +119,7 @@ class Coverage:
     def _reserve(self, piece):
         lo, hi = piece.min(axis=0), piece.max(axis=0)
         edges = np.roll(piece, -1, axis=0) - piece
-        length = np.linalg.norm(edges, axis=1)
+        length = dnp.norm(edges, axis=1)
         keep = length > EPS
         normals = np.c_[-edges[keep, 1], edges[keep, 0]] / length[keep, None]
         offsets = (piece[keep] * normals).sum(axis=1)
@@ -128,6 +158,9 @@ class Coverage:
             if not parts:
                 break
         return parts
+
+    def overlaps_any(self, ring):
+        return any(True for _ in self.overlaps(ring))
 
     def claim(self, ring):
         for piece in _convex_parts(ring):

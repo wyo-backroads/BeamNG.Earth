@@ -4,6 +4,8 @@ import math
 
 import numpy as np
 
+import dmath
+import dnp
 import exitsigns
 import frmotorwaymarkers
 import geotiles
@@ -56,9 +58,9 @@ def _sites(frame, box, roads):
             # Resolve true bearing in the current tile frame, including after rebases.
             north_pt = np.asarray(frame.geodetic_to_enu(lat + .0001, lon, 0.))[:2]
             local_north = north_pt - here
-            local_north /= np.linalg.norm(local_north)
+            local_north /= dnp.norm(local_north)
             local_east = np.array([local_north[1], -local_north[0]])
-            yield model, here, local_east * math.sin(ang) + local_north * math.cos(ang), None
+            yield model, here, local_east * dmath.sin(ang) + local_north * dmath.cos(ang), None
 
     if len(roads) < 2:
         return
@@ -110,7 +112,8 @@ def place(frame, roads, box, country_at, *, ground=None, decks=(), guardrails=()
         candidates = []
         for row in rows:
             near = exitsigns._nearest(at, (row,))
-            if near is not None and near[0] <= 20. and float((near[7] * near[2].dir) @ direction) >= .92:
+            if (near is not None and near[0] <= 20.
+                    and float(dnp.matmul(near[7] * near[2].dir, direction)) >= .92):
                 candidates.append(near)
         if not candidates:
             continue
@@ -127,7 +130,7 @@ def place(frame, roads, box, country_at, *, ground=None, decks=(), guardrails=()
             if (country_at(*q, road_z) != "FR" or not pavement.visible(a, b, .5)
                     or not obstacles.post(q, travel, width, [xy - travel * 30.])
                     or any(euguardrails._near_barrier(p, rails, .70) for p in (a, q, b))
-                    or any(np.linalg.norm(q - p) < 12. for p in taken)):
+                    or any(dnp.norm(q - p) < 12. for p in taken)):
                 continue
             feet = signplacement.span(q, travel, span)[::2]
             heights = [obstacles.z(p, road_z) for p in feet]
@@ -136,7 +139,7 @@ def place(frame, roads, box, country_at, *, ground=None, decks=(), guardrails=()
             z = min(heights)
             if not road_z - 1.0 <= z <= road_z + 1.5:
                 continue
-            yaw = math.degrees(math.atan2(-travel[0], travel[1]))
+            yaw = math.degrees(dmath.atan2(-travel[0], travel[1]))
             result.append([model, float(q[0]), float(q[1]), z, yaw, 1.0, height, 0.0])
             taken.append(q)
             break

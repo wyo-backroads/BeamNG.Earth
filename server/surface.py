@@ -24,6 +24,7 @@ import os
 import struct
 import threading
 import time
+import weakref
 from runtimeprofiler import ThreadPoolExecutor
 
 import numpy as np
@@ -31,6 +32,8 @@ from PIL import Image, ImageDraw
 
 import beaches
 import fast
+import dmath
+import dnp
 import mapgeom
 import heightmap
 import mapcells
@@ -41,9 +44,12 @@ import staging
 log = logging.getLogger("earthd.surface")
 
 VERSION = 1
-# (TerrainMaterial name, BeamNG ground model). The last one is the level's own dirt material: the
-# default, and the one every block had before (an all-zero sample falls to the later layer on ties,
-# docs/research/2026-10-10-world-data-sources.md §4.4, so DIRT goes last).
+# (TerrainMaterial name, BeamNG ground model). Index 15 is the level's own dirt material: the default, and the one every
+# block had before. An all-zero sample of an imported mask set falls to the later layer on ties
+# (docs/research/2026-10-10-world-data-sources.md §4.4), so a block's listing ends with DIRT (used_materials).
+# Indices are persisted (blockcache keeps a block's material index map, and a stale generation of it is shown after an
+# update: blockcache.Build.stale_hit), so they never change meaning: new materials are appended (2026-11-16, Codex review:
+# inserting them before dirt turned a cached block's dirt into forest floor).
 # Names carry their own prefix: "bngEarthSnow" is the weather's Precipitation object (weather.lua), and
 # a TerrainMaterial of that name was never made - its layer fell back to asphalt (in-game 2026-10-11).
 MATERIALS = (
@@ -61,16 +67,31 @@ MATERIALS = (
     ("bngEarthGroundGolfFairway", "GRASS"),
     ("bngEarthGroundGolfGreen", "GRASS"),
     ("bngEarthGroundGolfBunker", "SAND"),
+    # Squares (paint_plazas): flat-topped pavers and red brick, the drawn block's detail texture over the photo (the
+    # user, 2026-11-11: "instead could we paint the plaza and apply a texture to it like the roads")
+    ("bngEarthGroundPavers", "ASPHALT_OLD"),
+    ("bngEarthGroundBrick", "COBBLESTONE"),
     ("beamngEarthDirt", "DIRT"),
+    # More of the stock maps' own ground (2026-11-16, the user: "see how the vanilla maps use color and texture for the
+    # ground"): forest floor (East Coast USA's / Italy's forest_floor: litter, needles, roots; the tyres' grass), dry
+    # grass (Utah's / West Coast USA's; arid grassland), crop soil (farmland and cropland: the dirt's ground model, no
+    # 3D grass), sand (beaches: they had the gravel layer; the tyres' SAND as the golf bunkers')
+    ("bngEarthGroundForest", "GRASS"),
+    ("bngEarthGroundDryGrass", "GRASS"),
+    ("bngEarthGroundCrop", "DIRT"),
+    ("bngEarthGroundSand", "SAND"),
 )
 ASPHALT, GRASS, DUSTY, LOOSE, ROCK, SNOW, MUD, COBBLE, LAWN, \
-    GOLF_ROUGH, GOLF_FAIRWAY, GOLF_GREEN, GOLF_BUNKER, DIRT = range(len(MATERIALS))
+    GOLF_ROUGH, GOLF_FAIRWAY, GOLF_GREEN, GOLF_BUNKER, PAVERS, BRICK, DIRT, \
+    FOREST, DRYGRASS, CROP, SAND = range(len(MATERIALS))
 # WorldCover class -> material (§5.4 of the world-data research). Built-up land is the plain dirt layer
 # (2026-10-14): its yards, lawns and lots took the asphalt layer's grey detail and macro textures, which
 # washed whole towns pale grey in the street photos (Moab, Frederick); the roads are painted asphalt anyway
-# (paint_roads), and the photo's own colours now show through.
-CLASS_MATERIAL = {0: DIRT, 10: GRASS, 20: DUSTY, 30: GRASS, 40: DIRT, 50: DIRT, 60: LOOSE, 70: SNOW,
+# (paint_roads), and the photo's own colours now show through. Tree cover is the forest floor, cropland crop soil
+# (2026-11-16: both had the grass and the dirt layers); grassland in an arid climate dry grass (classify).
+CLASS_MATERIAL = {0: DIRT, 10: FOREST, 20: DUSTY, 30: GRASS, 40: CROP, 50: DIRT, 60: LOOSE, 70: SNOW,
                   80: MUD, 90: MUD, 95: MUD, 100: GRASS}
+DRY_KOPPEN = (4, 5, 6, 7)   # Koppen B (arid: BWh BWk BSh BSk; climate.py): grassland there is dry grass
 # Lawns (2026-10-14, street photos of Ocean City, Lancaster, Frederick, Moab): built-up land between the
 # buildings is mostly mown grass, which the dirt layer drew pale and bare. A share of it is LAWN, in patches
 # of smooth noise on a fixed world grid: most of it where the climate is humid, less in the dry West (yards
@@ -98,82 +119,44 @@ for _c, _m in CLASS_MATERIAL.items():
 
 def dry_west(lat, lon):
     """The arid West (a coarse climate stand-in, vegetation.regional's): its towns have fewer lawns."""
-    lat, lon = np.asarray(lat), np.asarray(lon)
-    return (lon < -102.0) & (lat > 25.0) & (lat < 46.0) & ~((lon < -121.0) & (lat > 37.0))
+    fast.require(564, "arid west")
+    lat, lon = np.broadcast_arrays(np.asarray(lat, np.float64), np.asarray(lon, np.float64))
+    out = fast._ef.landcover_dry_west(lat.ravel(), lon.ravel())
+    return out.reshape(lat.shape) if lat.ndim else out[0]
 
 
 def lawns(lat, lon):
     """True where built-up land is a lawn (LAWN_* above). A pure function of the world position."""
-    lat = np.asarray(lat, np.float64)
-    lon = np.asarray(lon, np.float64)
-    xm = lon * M_PER_DEG * np.cos(np.radians(lat))
-    ym = lat * M_PER_DEG
-    n = 0.65 * _value_noise(xm / LAWN_PATCH_M, ym / LAWN_PATCH_M, 5) \
-        + 0.35 * _value_noise(xm / (LAWN_PATCH_M / 3), ym / (LAWN_PATCH_M / 3), 6)
-    share = np.where(dry_west(lat, lon), LAWN_SHARE_DRY, LAWN_SHARE_HUMID)
-    # threshold near the noise sum's share quantile (see the test)
-    return n > (0.5 - share) * 1.1
+    fast.require(564, "land-cover lawns")
+    lat, lon = np.broadcast_arrays(np.asarray(lat, np.float64), np.asarray(lon, np.float64))
+    out = fast._ef.landcover_lawns(lat.ravel(), lon.ravel(), (LAWN_PATCH_M, LAWN_SHARE_DRY, LAWN_SHARE_HUMID))
+    return out.reshape(lat.shape) if lat.ndim else out[0]
 
 
 def classify(classes, u, square, lat=None, lon=None):
-    """Material index per sample: the land-cover class's material, ROCK where the slope of the
-    height grid u (metres, [row, col], `square` m apart) is steeper than ROCK_SLOPE_DEG (snow stays
-    snow). With the samples' positions, built-up land is LAWN where lawns() says. Pure."""
+    """WorldCover materials, including lawns, dry grass, sandy shores and steep rock."""
+    import climate
+    fast.require(564, "terrain surface classification")
     classes = np.asarray(classes, np.uint8)
-    idx = _LUT[classes]
+    grid = None
     if lat is not None and lon is not None:
-        # (KyzoFox 1.5.4: lawns() only at the built-up samples, the only ones it can change: on rural ground
-        # that is almost none of a block)
-        urban = classes == 50
-        if urban.any():
-            idx = idx.copy()
-            sub = idx[urban]
-            sub[lawns(np.asarray(lat, np.float64)[urban], np.asarray(lon, np.float64)[urban])] = np.uint8(LAWN)
-            idx[urban] = sub
-    sand = beaches.sand_grid(classes, square)      # a beach's grassland pixels: bare sand, no grass (GitHub #578)
-    if sand.any():
-        idx = np.where(sand, np.uint8(LOOSE), idx)
-    u = np.asarray(u, np.float64)
-    if min(u.shape) < 2:            # no slope from a single row / column
-        return idx.astype(np.uint8)
-    gy, gx = np.gradient(u, square)
-    steep = (gx * gx + gy * gy) > math.tan(math.radians(ROCK_SLOPE_DEG)) ** 2
-    return np.where(steep & (idx != SNOW), np.uint8(ROCK), idx).astype(np.uint8)
-
-
-def _value_noise(x, y, seed):
-    """Smooth value noise in [-1, 1] at points (x, y) given in lattice units."""
-    return _value_noises(x, y, (seed,))[0]
-
-
-def _value_noises(x, y, seeds):
-    """_value_noise(x, y, seed) for each of seeds (warp's dx and dy share their points): earthfast.value_noises (the
-    hash of each lattice corner, smoothstep weights, bilinear; ported 2026-11-01 from the numpy version, the same
-    values bit for bit)."""
-    fast.require(139, "value noise")
-    x = np.asarray(x, np.float64)
-    y = np.asarray(y, np.float64)
-    out = fast._ef.value_noises(np.ascontiguousarray(x.ravel()), np.ascontiguousarray(y.ravel()),
-                                [int(v) for v in seeds])
-    return [o.reshape(x.shape) for o in out]
+        lat, lon = np.asarray(lat, np.float64), np.asarray(lon, np.float64)
+        if (classes == 30).any():
+            grid = climate._load()
+    else:
+        lat = lon = None
+    return fast._ef.landcover_classify(classes, np.asarray(u, np.float64), square, lat, lon, grid, climate.RES, _LUT,
+                                       (LAWN, DRYGRASS, SAND, ROCK, SNOW), DRY_KOPPEN,
+                                       dmath.tan(math.radians(ROCK_SLOPE_DEG)),
+                                       (LAWN_PATCH_M, LAWN_SHARE_DRY, LAWN_SHARE_HUMID), beaches.grid_distances())
 
 
 def warp(lat, lon):
-    """(lat, lon) moved by a few metres of smooth noise (WARP_OCTAVES): where each sample reads the
-    land cover, so class borders follow organic curves instead of the 10 m pixel grid. A pure
-    function of the world position (blocks agree along their shared samples). Pure."""
-    lat = np.asarray(lat, np.float64)
-    lon = np.asarray(lon, np.float64)
-    m_lon = M_PER_DEG * np.cos(np.radians(lat))
-    xm = lon * m_lon                     # metres east of the lon 0 meridian (at this latitude)
-    ym = lat * M_PER_DEG                 # metres north of the equator
-    dx = np.zeros_like(lat)
-    dy = np.zeros_like(lat)
-    for k, (size, amp) in enumerate(WARP_OCTAVES):
-        nx, ny = _value_noises(xm / size, ym / size, (2 * k + 1, 2 * k + 2))
-        dx += amp * nx
-        dy += amp * ny
-    return lat + dy / M_PER_DEG, lon + dx / np.maximum(m_lon, 1e-6)
+    """Shift land-cover sample positions with smooth world-locked noise."""
+    fast.require(564, "land-cover warp")
+    lat, lon = np.broadcast_arrays(np.asarray(lat, np.float64), np.asarray(lon, np.float64))
+    la, lo = fast._ef.landcover_warp(lat.ravel(), lon.ravel(), WARP_OCTAVES)
+    return (la.reshape(lat.shape), lo.reshape(lat.shape)) if lat.ndim else (la[0], lo[0])
 
 
 # road surface kind (roads.py) -> material; drawn in this order (paved last: it wins at junctions)
@@ -185,6 +168,18 @@ ROAD_ORDER = ("dirt", "gravel", "rock", "grass", "cobble", "paved")
 def grid_affine(lat, lon):
     """Least-squares affine map (lon, lat) -> (col, row) of a sample grid given by its lat / lon arrays
     (a 1 km block is affine to well under a centimetre). Returns a function (lon, lat) -> (col, row)."""
+    coef, lo0, la0 = grid_affine_coef(lat, lon)
+
+    def f(lon_, lat_):
+        B = np.stack([np.asarray(lon_, np.float64) - lo0, np.asarray(lat_, np.float64) - la0,
+                      np.ones(np.shape(lon_))], axis=-1)
+        cr = dnp.matmul(B, coef)
+        return cr[..., 0], cr[..., 1]
+    return f
+
+
+def grid_affine_coef(lat, lon):
+    """grid_affine's least squares: (coef (3, 2), lo0, la0), (col, row) = (lon - lo0, lat - la0, 1) @ coef."""
     lat = np.asarray(lat, np.float64)
     lon = np.asarray(lon, np.float64)
     h, w = lat.shape
@@ -193,14 +188,8 @@ def grid_affine(lat, lon):
     la, lo = lat[rr, cc].ravel(), lon[rr, cc].ravel()
     lo0, la0 = float(lo.mean()), float(la.mean())
     A = np.stack([lo - lo0, la - la0, np.ones_like(lo)], axis=1)
-    coef, *_ = np.linalg.lstsq(A, np.stack([cc.ravel(), rr.ravel()], axis=1).astype(np.float64), rcond=None)
-
-    def f(lon_, lat_):
-        B = np.stack([np.asarray(lon_, np.float64) - lo0, np.asarray(lat_, np.float64) - la0,
-                      np.ones(np.shape(lon_))], axis=-1)
-        cr = B @ coef
-        return cr[..., 0], cr[..., 1]
-    return f
+    coef, *_ = dnp.lstsq(A, np.stack([cc.ravel(), rr.ravel()], axis=1).astype(np.float64), rcond=None)
+    return coef, lo0, la0
 
 
 def _lonlat_boxes(feats):
@@ -222,13 +211,13 @@ def _lonlat_boxes(feats):
     return got
 
 
-ROAD_EDGE_M = 0.5    # m past a carriageway's edge its material reaches: a square whose centre is at most this far out
+ROAD_EDGE_M = 0.5 * heightmap.SQUARE  # m past a carriageway's edge its material reaches: a square whose centre is at most this far out
                      # is road (a 1 m square reaches back up to 0.7 m; at 2 m squares this was 1.0: at 0.5 a wheel 0.2 m
                      # inside a 9 m road's edge was on dirt; the grain beyond lies under the edge decal, roads.EDGE_DECAL)
 
 
 @profile_step('Surface road paint')
-def paint_roads(idx, lat, lon, feats_list, square, urban_fn=None, widths=None, extra=()):
+def paint_roads(idx, lat, lon, feats_list, square, urban_fn=None, widths=None, extra=(), quick=False, v3=None):
     """idx (material per sample, [row, col], as classify gives it) with the roads of feats_list (the
     "roads" Features of the cells around) drawn in at their width: ROAD_MATERIAL by surface kind.
     lat / lon: the samples' positions; square: m between samples; urban_fn: as roads.road_specs (the
@@ -239,7 +228,9 @@ def paint_roads(idx, lat, lon, feats_list, square, urban_fn=None, widths=None, e
     edge line, GitHub #402). The engine gives each square the material of its south-west sample (the ground model under
     a wheel and the detail texture both: a car 1.4 m inside a 9 m road's edge was on dirt, and the dirt's grain lay over
     the asphalt along one edge; wheels swept across the edges in game, 2026-10-28): a sample is tested at the centre of
-    the square north-east of it. Pure (a new array)."""
+    the square north-east of it. quick: a stand-in block's paint (the map's own bridge / tunnel tags, no rounded
+    corners, no width tapers: nothing that waits on the session's lidar decisions, roads.quick_ground_parts; the
+    tapers' bridge specs held a cold Bozeman stand-in 16.5 s). Pure (a new array)."""
     import europewalks
 
     european = europewalks.enabled()
@@ -247,7 +238,7 @@ def paint_roads(idx, lat, lon, feats_list, square, urban_fn=None, widths=None, e
     grid = grid_affine(lat, lon)
     la_c, lo_c = float(np.mean(lat)), float(np.mean(lon))
     m_lat = 1.0 / 111320.0
-    m_lon = m_lat / max(math.cos(math.radians(la_c)), 1e-6)
+    m_lon = m_lat / max(dmath.cos(math.radians(la_c)), 1e-6)
     c0_, r0_ = grid(lo_c, la_c)
     c1_, r1_ = grid(lo_c + m_lon * square / 2, la_c + m_lat * square / 2)
     dc, dr = float(c1_ - c0_), float(r1_ - r0_)        # half a square east and north, in samples
@@ -255,6 +246,19 @@ def paint_roads(idx, lat, lon, feats_list, square, urban_fn=None, widths=None, e
     def to_px(x, y):
         c, r = grid(x, y)
         return c - dc, r - dr
+    import roadsurf3
+    pavement = None
+    if roadsurf3.ON and v3 is not None and not quick:
+        frame, surface = v3
+        corners = ([0, 0, -1, -1], [0, -1, 0, -1])
+        e, n, _ = frame.geodetic_to_enu(lat[corners], lon[corners], 0.0)
+        bounds = (float(e.min()) - square, float(n.min()) - square,
+                  float(e.max()) + square, float(n.max()) + square)
+        geom = roadsurf3.paint_geometry(surface, frame, bounds, widths)
+        if geom is not None:
+            la, lo, _ = frame.enu_to_geodetic(geom[0][:, 0], geom[0][:, 1], 0.0)
+            c, r = to_px(lo, la)
+            pavement = roadsurf3.paint_coverage(geom, np.c_[c + 0.5, r + 0.5], w, h, False).any(axis=0)
     segs = {k: ([], []) for k in ROAD_ORDER}    # kind -> (segments (m, 4) in samples, half widths in samples)
     lawn, verge, grass_verge = ([], []), ([], []), ([], [])
     footpaths = ([], [])
@@ -277,22 +281,29 @@ def paint_roads(idx, lat, lon, feats_list, square, urban_fn=None, widths=None, e
             width += 2 * AISLE_STALLS_M         # the stalls either side (parking.aisle_spots): no grass under cars
         walks = roadsmod.has_sidewalks(spec)
         street = getattr(spec, "street", None)
+        band = 0.0
         if walks and street is None:
-            width += 2 * (spec.walk + square)   # the sidewalks (+ a sample: tufts at the outer edge): grass grew up
+            band = 2 * (spec.walk + square)     # the sidewalks (+ a sample: tufts at the outer edge): grass grew up
                                                 # through them (ground cover is the terrain's: Lauterbrunnen, Baltimore
-                                                # 2026-10-15)
+                                                # 2026-10-15); paved (footpaths), not the road's own material: a
+                                                # cobbled road's setts lay a metre past its sidewalks on the lawn (the
+                                                # user, 2026-11-11 at Washington Place: "the textures dont seem to
+                                                # match the border of the paint collor")
         c, r = to_px(x, y)
         c, r = np.asarray(c, np.float64), np.asarray(r, np.float64)
         edge_reach = max((walk.setback + walk.width for _, walk in street.walks()), default=0.) if street else 0.
-        reach = (float(np.max(width)) / 2 + ROAD_EDGE_M + max(edge_reach, 0 if walks else VERGE_M)) / square + 2
+        reach = (float(np.max(width)) / 2 + band / 2 + ROAD_EDGE_M + max(edge_reach, 0 if walks else VERGE_M)) \
+            / square + 2
         if c.max() < -reach or c.min() > w + reach or r.max() < -reach or r.min() > h + reach:
             return
         add(segs[kind], c, r, width / 2 + ROAD_EDGE_M)
+        if band:
+            add(footpaths, c, r, (width + band) / 2 + ROAD_EDGE_M)
         if street is not None:
             for side, walk in street.walks():
                 # Independent strips leave the setback to the original ground.
                 ll = np.c_[x, y]
-                scale = np.array([111320. * math.cos(math.radians(float(np.mean(y)))), 110540.])
+                scale = np.array([111320. * dmath.cos(math.radians(float(np.mean(y)))), 110540.])
                 offset = side * (width / 2 + walk.setback + walk.width / 2)
                 xy = roadsmod.offset_polyline(np.c_[(ll - ll[0]) * scale, np.zeros(len(ll))], offset)
                 wc, wr = to_px(*(xy[:, :2] / scale + ll[0]).T)
@@ -308,6 +319,9 @@ def paint_roads(idx, lat, lon, feats_list, square, urban_fn=None, widths=None, e
                 add(grass_verge, c, r, width / 2 + ROAD_EDGE_M + 2.6)
 
     copies = roadsmod.copies_of(feats_list)     # (each joint's taper from its own cell: roads.joint_desc)
+    import geodesy
+    placement = roadsmod.placement_context(feats_list, urban_fn, widths)   # (where the road tiles draw them)
+    pfr = geodesy.EnuFrame(la_c, lo_c) if placement.on else None
 
     def taper_of(f):
         return roadsmod.road_tapers(f, urban_fn, widths)
@@ -335,6 +349,8 @@ def paint_roads(idx, lat, lon, feats_list, square, urban_fn=None, widths=None, e
                             add(footpaths, c, r, walk.width / 2 + .15)
                 continue
             seen.add(fid)
+            if pavement is not None and roadsurf3.replaces_ground_paint(specs[i]):
+                continue
             # (all of it off the grid, with room for everything drawn beside it: no sample of it is painted)
             m = (specs[i].width + 2 * AISLE_STALLS_M + 2 * (specs[i].walk + square) + 2 * VERGE_M
                  + 3 * roadsmod.median_width(specs[i])) / square + 4
@@ -344,12 +360,14 @@ def paint_roads(idx, lat, lon, feats_list, square, urban_fn=None, widths=None, e
                 roadsmod._rule_value(feats.rules.get("subclass"), i) == "parking_aisle"
             mw = roadsmod.median_width(specs[i])
             ms = roadsmod.median_side(specs[i])
-            for ring in roadsmod.ground_parts(feats, i):      # not bridges / tunnels
+            for ring in (roadsmod.quick_ground_parts if quick else roadsmod.ground_parts)(feats, i):   # not bridges / tunnels
+                if pfr is not None:
+                    ring = placement.ring(pfr, feats, i, ring, specs[i], fid)
                 line(ring[:, 0], ring[:, 1], specs[i], aisle,
-                     roadsmod.joint_desc(copies.get(fid, [(feats, i)]), taper_of))
+                     () if quick else roadsmod.joint_desc(copies.get(fid, [(feats, i)]), taper_of))
                 if ms is not None and mw > roadsmod.MEDIAN_SLAB_M and len(ring) >= 2:
                     # the median's ground: lawn (report #48, Boston Street, 2026-10-17)
-                    sc = np.array([111320.0 * math.cos(math.radians(float(ring[0, 1]))), 110540.0])
+                    sc = np.array([111320.0 * dmath.cos(math.radians(float(ring[0, 1]))), 110540.0])
                     xy = (ring[:, :2] - ring[0, :2]) * sc
                     off = roadsmod.offset_polyline(np.c_[xy, np.zeros(len(xy))],
                                                    ms * (specs[i].width / 2 + mw / 2))[:, :2] / sc + ring[0, :2]
@@ -363,7 +381,8 @@ def paint_roads(idx, lat, lon, feats_list, square, urban_fn=None, widths=None, e
     gb = gfr.geodetic_to_enu(np.array([float(np.min(lat)), float(np.max(lat))]),
                              np.array([float(np.min(lon)), float(np.max(lon))]), np.zeros(2))
     for hw_, mid in gore_fills(gfr, feats_list, (float(np.min(gb[0])) - 300, float(np.min(gb[1])) - 300,
-                                                 float(np.max(gb[0])) + 300, float(np.max(gb[1])) + 300), urban_fn, widths):
+                                                 float(np.max(gb[0])) + 300, float(np.max(gb[1])) + 300), urban_fn, widths,
+                               quick=quick, omit_v3=pavement is not None):
         gla, glo, _ = gfr.enu_to_geodetic(mid[:, 0], mid[:, 1], np.zeros(len(mid)))
         c, r = to_px(np.asarray(glo), np.asarray(gla))
         c, r = np.asarray(c, np.float64), np.asarray(r, np.float64)
@@ -382,7 +401,8 @@ def paint_roads(idx, lat, lon, feats_list, square, urban_fn=None, widths=None, e
     out = idx.copy()
     out[mask(lawn)] = LAWN
     # roundabout footprints: lawn under the grass photo fill (photo_roads), so tyres feel grass not asphalt scar
-    for lonlat in _island_lonlat_rings(feats_list, urban_fn, widths, lat0=la_c, lon0=lo_c, lat=lat, lon=lon):
+    for lonlat in _island_lonlat_rings(feats_list, urban_fn, widths, lat0=la_c, lon0=lo_c, lat=lat, lon=lon,
+                                       quick=quick):
         c, r = to_px(lonlat[:, 0], lonlat[:, 1])
         c, r = np.asarray(c, np.float64), np.asarray(r, np.float64)
         if c.max() < 0 or c.min() > w or r.max() < 0 or r.min() > h:
@@ -394,8 +414,10 @@ def paint_roads(idx, lat, lon, feats_list, square, urban_fn=None, widths=None, e
     # the rounded corners of curbless junctions (roadcorners.py): asphalt as their roads (ROAD_EDGE_M past the arc), a
     # verge round them
     lonlat_bounds = (float(np.min(lon)), float(np.min(lat)), float(np.max(lon)), float(np.max(lat)))
-    corner, corner_verge = (_corner_mask(feats_list, urban_fn, widths, lonlat_bounds, to_px, (h, w), grow)
-                            for grow in (ROAD_EDGE_M, ROAD_EDGE_M + VERGE_M))
+    # (quick: a stand-in block's paint, no corners: their rows wait on the lidar decisions, quick_ground_parts)
+    corner, corner_verge = (None, None) if quick else (
+        _corner_mask(feats_list, urban_fn, widths, lonlat_bounds, to_px, (h, w), grow)
+        for grow in (ROAD_EDGE_M, ROAD_EDGE_M + VERGE_M))
     if corner_verge is not None:
         v |= corner_verge
     out[v & np.isin(out, VERGE_FROM)] = VERGE
@@ -403,11 +425,13 @@ def paint_roads(idx, lat, lon, feats_list, square, urban_fn=None, widths=None, e
         # Material layers drive BeamNG's stock GroundCover. Keep the strip green
         # even on WorldCover's built-up village pixels, while roads and footways
         # still win below.
-        out[mask(grass_verge) & np.isin(out, (GRASS, LAWN, DIRT))] = GRASS
+        out[mask(grass_verge) & np.isin(out, (GRASS, LAWN, DIRT, FOREST, DRYGRASS, CROP))] = GRASS
     if footpaths[0]:
         out[mask(footpaths)] = ROAD_MATERIAL["paved"]
     for k in ROAD_ORDER:
         out[mask(segs[k])] = ROAD_MATERIAL[k]
+    if pavement is not None:
+        out[pavement] = ROAD_MATERIAL["paved"]
     if corner is not None:
         out[corner] = ROAD_MATERIAL["paved"]
     return out
@@ -449,98 +473,85 @@ def _corner_mask(feats_list, urban_fn, widths, lonlat_bounds, to_px, shape, grow
 # visible; the rest of the photo's own grain still shows through, so it does not read as a flat stripe
 # gravel: the light grey-beige gravel roads are from above (Iowa's NAIP ~200/200/195, Estonia's near white; the old
 # 128/118/102 at 0.6 drew them mid brown, 2026-11-03), less of it: the photo shows a gravel road well
-PHOTO_ROAD_RGBA = {"dirt": (112, 92, 68, 0.70), "gravel": (188, 182, 168, 0.5), "cobble": (112, 104, 96, 0.85),
-                   "paved": (95, 95, 94, 1.0)}
+# (cobble: the setts' own mean colour, bne_cobble_b 135 132 127, a touch darker for the joints at a distance: the
+# drawn block's detail texture lies over this paint, and a darker brown showed the texture's 1 m-stepped edge as a tone
+# change, the user 2026-11-11: "the textures dont seem to match the border of the paint collor")
+# concrete (a paved road the map says is concrete: surface=concrete / concrete:plates / concrete:lanes): the pale grey
+# of a concrete motorway in the aerials (NAIP, 2026-11-12: I-405 at Sepulveda Pass luma 170-179, I-35E Dallas 162-184,
+# Houston's Katy Freeway 183-200, against Santa Monica Boulevard's asphalt 130-146)
+PHOTO_ROAD_RGBA = {"dirt": (112, 92, 68, 0.70), "gravel": (188, 182, 168, 0.5), "cobble": (128, 125, 120, 0.9),
+                   "concrete": (172, 170, 164, 1.0), "paved": (95, 95, 94, 1.0)}
+# The painted roads in the photo's own tone (earthfast.paint_lines_toned; the user, 2026-11-11: "look into other ways to
+# get the ground collor, and material to be right" -> "start with 1"): a kind's colour at a pixel is the mean of the
+# photo's pavement under it within PHOTO_TONE_RADIUS_M (markings over the sample luma, shadow under it, greenery and
+# saturated pixels, cars, left out), pulled to the kind's (luma min, luma max, saturation max), then `share` of it over
+# the flat PHOTO_ROAD_RGBA colour (fewer than `least` samples in the box: the flat colour). Old asphalt, patches and
+# concrete keep their shade; one road's tone is the same either side of a tile edge (the same photo pixels).
+PHOTO_TONE_RADIUS_M = 6.0
+PHOTO_TONE_SAMPLE_LUMA = (40.0, 185.0)
+PHOTO_TONE_SAMPLE_SAT = 0.30
+PHOTO_TONE_GREEN = 10.0
+# Concrete keeps its light tone (the user, 2026-11-12: "Concrete highways look too dark"): the paved cap (135) pulled a
+# concrete motorway's pale grey (luma 165-200 in NAIP, saturation 0.07-0.11) to asphalt's, and the sample cap (185)
+# left half its pixels out. A kind's tone row may carry (earthfast 231, roadtone.rs) its own sample cap and a light
+# pavement band: a tone from `light from` up, no more saturated than its saturation cap, keeps its luma up to the band's
+# cap (faded in over 20 luma below `light from` and out over half the saturation cap above it: no step along a road).
+# Paved: photo-detected concrete (and pale old asphalt) keeps its shade; a beige tone (sand, dry dirt under a road
+# drawn off its line: saturated) is held at the paved cap as before. Concrete (the map's tag): the photo's own tone
+# whatever it is (Phoenix's Papago Freeway, tagged concrete, wears a dark rubberised asphalt overlay: luma 86-134),
+# its light flat colour where the photo has none. The markings stay out at the higher sample cap: the second pass
+# keeps samples within 22 luma of the first pass's tone.
+PHOTO_ROAD_TONE = {"dirt": (70.0, 150.0, 0.45, 0.6, 12.0, 0.0, 0.0, 0.0, 0.0),
+                   "gravel": (110.0, 190.0, 0.30, 0.6, 12.0, 0.0, 0.0, 0.0, 0.0),
+                   "cobble": (80.0, 150.0, 0.22, 0.75, 12.0, 0.0, 0.0, 0.0, 0.0),
+                   "concrete": (70.0, 205.0, 0.12, 0.8, 12.0, 215.0, 0.0, 0.0, 0.0),
+                   "paved": (55.0, 135.0, 0.14, 0.75, 12.0, 215.0, 150.0, 205.0, 0.11)}
 PHOTO_ROADS_MAX_TEXEL = 2.0     # m per texel: coarser far tiles keep the photo's own roads (far, under a pixel wide)
 PHOTO_ROAD_EDGE_M = 0.2         # m the photo's asphalt reaches past the drawn edge, under the edge decal's inner sliver (its
                                 # antialiased rim left a pale hair between the edge line and the decal)
 
 
-def _road_segments(frame, x0, y0, size, w, h, feats_list, urban_fn=None, widths=None, roads_of=None):
+def _road_segments(frame, x0, y0, size, w, h, feats_list, urban_fn=None, widths=None, roads_of=None, omit_v3=False):
     """(segs (m, 4), half widths (m,), kind index into PHOTO_ROAD_RGBA (m,)) of the carriageways of feats_list in pixel
-    coordinates of a w x h photo over [x0, x0 + size] x [y0, y0 + size] (row 0 north), or None when none is in it.
-    roads_of: a list that gets, per segment, (its road's number, its road has no curb: roads.has_sidewalks)."""
-    px_m = w / size
-    kinds = list(PHOTO_ROAD_RGBA)
-    segs, hws, kind = [], [], []
-    nroad = 0
-    seen = set()
-    copies = roadsmod.copies_of(feats_list)     # (each joint's taper from its own cell: roads.joint_desc)
-
-    def taper_of(f):
-        return roadsmod.road_tapers(f, urban_fn, widths)
-    for feats in feats_list:
-        if feats is None or len(feats) == 0:
-            continue
-        specs = roadsmod.road_specs(feats, urban_fn, widths)
-        box = _feature_boxes(feats, frame)
-        ids = feats.ids.tolist()
-        for i in range(len(feats)):
-            fid = str(ids[i])
-            sp = specs[i]
-            if sp is None or fid in seen or sp.kind not in PHOTO_ROAD_RGBA:
-                continue
-            seen.add(fid)
-            m = sp.width / 2        # (all of the feature off the photo: none of its rings is in it)
-            if box[i, 1] < x0 - m or box[i, 0] > x0 + size + m or box[i, 3] < y0 - m or box[i, 2] > y0 + size + m:
-                continue
-            hw = (sp.width / 2 + PHOTO_ROAD_EDGE_M) * px_m
-            for ring in roadsmod.ground_parts(feats, i):
-                e, n = mapgeom.enu_xy(feats, frame, ring)
-                c = (np.asarray(e) - x0) * px_m
-                r = (y0 + size - np.asarray(n)) * px_m
-                if len(c) < 2 or c.max() < -hw or c.min() > w + hw or r.max() < -hw or r.min() > h + hw:
-                    continue
-                segs.append(np.stack([c[:-1], r[:-1], c[1:], r[1:]], axis=1))
-                ws = roadsmod.taper_widths(sp.width, roadsmod.joint_desc(copies.get(fid, [(feats, i)]), taper_of),
-                                           ring[:, 0], ring[:, 1])   # (tapered: road_tapers, each joint's own cell)
-                if ws is None:
-                    hws.append(np.full(len(c) - 1, hw))
-                else:
-                    hp = (ws / 2 + PHOTO_ROAD_EDGE_M) * px_m
-                    hws.append((hp[:-1] + hp[1:]) / 2)
-                kind.append(np.full(len(c) - 1, kinds.index(sp.kind), np.uint8))
-                if roads_of is not None:
-                    roads_of.append((np.full(len(c) - 1, nroad, np.int64),
-                                     np.full(len(c) - 1, not roadsmod.has_sidewalks(sp) and sp.kind == "paved")))
-            nroad += 1
-    # ramp gores (markings.gores: the wedge between a ramp and its motorway is paved): as more paved segments
-    for hw_, mid in gore_fills(frame, feats_list, (x0 - 300, y0 - 300, x0 + size + 300, y0 + size + 300), urban_fn,
-                               widths):
-        c = (mid[:, 0] - x0) * px_m
-        r = (y0 + size - mid[:, 1]) * px_m
-        segs.append(np.stack([c[:-1], r[:-1], c[1:], r[1:]], axis=1))
-        hws.append(np.maximum(hw_[:-1], hw_[1:]) * px_m)
-        kind.append(np.full(len(c) - 1, kinds.index("paved"), np.uint8))
-        if roads_of is not None:
-            roads_of.append((np.full(len(c) - 1, nroad, np.int64), np.zeros(len(c) - 1, bool)))
-            nroad += 1
-    if not segs:
+    coordinates of a w x h photo over [x0, x0 + size] x [y0, y0 + size] (row 0 north), or None when none is in it:
+    each feature once (its first copy in the cells' order), its ground parts where the road tiles draw them
+    (roads.placement_context), tapered at its joints (roads.taper_widths, each joint's taper from its own cell:
+    roads.joint_desc), PHOTO_ROAD_EDGE_M wider each side, and the ramp gores' paved wedges (gore_fills), from the
+    cells' paint list (paintlist.py: made once per set of cells, cut to the square natively).
+    roads_of: a list that gets (each segment's road number, its road has no curb: roads.has_sidewalks)."""
+    import paintlist
+    got = paintlist.road_segments(frame, x0, y0, size, w, h, feats_list, urban_fn, widths, omit_v3)
+    if got is None:
         return None
-    return np.concatenate(segs), np.concatenate(hws), np.concatenate(kind)
+    segs, hws, kind, road, curbless = got
+    if roads_of is not None:
+        roads_of.append((road, curbless))
+    return segs, hws, kind
 
 
 _GORE_MEMO = OrderedDict()
 
 
-def gore_fills(frame, feats_list, box, urban_fn=None, widths=None):
+def gore_fills(frame, feats_list, box, urban_fn=None, widths=None, quick=False, omit_v3=False):
     """[(half widths (k,), middle line (k, 3) in frame)] of the paved wedges between ramps and their motorways
     (markings.gores) whose roads come near box (x0, y0, x1, y1) of frame. Kept for a few calls with the same features
     and square (a block photo asks twice: unghost_square, paint_square)."""
     key = (tuple(getattr(f, "__dict__", {}).get("_bnge_cell") or id(f) for f in feats_list), frame.lat0, frame.lon0,
-           tuple(round(float(v), 1) for v in box))
+           tuple(round(float(v), 1) for v in box), quick, omit_v3)
     got = _GORE_MEMO.get(key)
     if got is None:
-        got = _gore_fills(frame, feats_list, box, urban_fn, widths)
+        got = _gore_fills(frame, feats_list, box, urban_fn, widths, quick, omit_v3)
         _GORE_MEMO[key] = got
         while len(_GORE_MEMO) > 8:
             _GORE_MEMO.popitem(last=False)
     return got
 
 
-def _gore_fills(frame, feats_list, box, urban_fn=None, widths=None):
+def _gore_fills(frame, feats_list, box, urban_fn=None, widths=None, quick=False, omit_v3=False):
+    import roadsurf3
     import markings
     near, seen = [], set()
+    placement = roadsmod.placement_context(feats_list, urban_fn, widths)   # (where the road tiles draw them)
     for feats in feats_list:
         if feats is None or len(feats) == 0:
             continue
@@ -548,11 +559,14 @@ def _gore_fills(frame, feats_list, box, urban_fn=None, widths=None):
         for i in range(len(feats)):
             sp = specs[i]
             fid = str(feats.ids[i])
+            if omit_v3 and sp is not None and roadsurf3.replaces_ground_paint(sp):
+                continue
             if sp is None or fid in seen or not sp.oneway or sp.kind != "paved" or \
                     (sp.cls not in markings.GORE_MAJOR and not sp.link):
                 continue
             seen.add(fid)
-            for k, ring in enumerate(roadsmod.ground_parts(feats, i)):
+            for k, ring in enumerate(_ground_parts(quick)(feats, i)):
+                ring = placement.ring(frame, feats, i, ring, sp, fid)
                 e, n = mapgeom.enu_xy(feats, frame, ring)
                 if e.max() < box[0] or e.min() > box[2] or n.max() < box[1] or n.min() > box[3]:
                     continue
@@ -614,16 +628,22 @@ def photo_ghosts(rgb, frame, x0, y0, size, feats_list, urban_fn=None, widths=Non
 # Roundabout island fill (Chavagnes-en-Paillers 2026-10-28): the photo often still shows the old through-road
 # across the grass and as a dark E–W band on the approaches; carriageway paint leaves gaps so the scar stays visible.
 ISLAND_GRASS = (76, 98, 58)     # muted grass when the photo's own greens are too few to sample
+ISLAND_LAWN = (86, 116, 54)     # a mown lawn's green: an island's photo fill is pulled this far (plan 038: the pale grey-green
+ISLAND_LAWN_SHARE = 0.55        # of Nachod's, stones and shrubs in the picture, read as sand under the engine's grass)
 # Outset past the ring centreline so the fill covers the whole roundabout footprint (island + carriageways); paint_lines
 # then redraws the asphalt on top and only the island centre stays grass.
 ISLAND_OUTSET_M = 8.0
+# ... only where the photo shows the island green: a footprint with less of its pixels green than this is a paved
+# circle (Baltimore's Washington Monument, a stone plaza round the column: 0.1 % green, drawn as a lawn; a grass
+# island's share of its footprint, the ring road included, is about 20-25 %)
+ISLAND_MIN_GREEN = 0.05
 
 
 def _outset_poly(xy, metres):
     """xy (k, 2) scaled out from its centroid by metres along each radius (a roundabout footprint)."""
     c = xy.mean(0)
     d = xy - c
-    r = np.maximum(np.hypot(d[:, 0], d[:, 1]), 1e-3)
+    r = np.maximum(dnp.hypot(d[:, 0], d[:, 1]), 1e-3)
     return c + d * ((r + metres) / r)[:, None]
 
 
@@ -647,7 +667,12 @@ def _roundabout_footprints(roads_list):
 ISLAND_REACH_M = 150.0
 
 
-def _roads_list_enu(frame, feats_list, urban_fn=None, widths=None, bounds=None):
+def _ground_parts(quick):
+    """roads.ground_parts, or for a stand-in block's paint roads.quick_ground_parts (no waits on the lidar)."""
+    return roadsmod.quick_ground_parts if quick else roadsmod.ground_parts
+
+
+def _roads_list_enu(frame, feats_list, urban_fn=None, widths=None, bounds=None, quick=False):
     """islands.find roads_list from feats_list in frame ENU metres; bounds (x0, y0, x1, y1): only the roads with a
     point within ISLAND_REACH_M of it."""
     roads_list = []
@@ -665,7 +690,7 @@ def _roads_list_enu(frame, feats_list, urban_fn=None, widths=None, bounds=None):
             sp = specs[i]
             if sp is None or (fb is not None and not fb[i]):
                 continue
-            for ring in roadsmod.ground_parts(feats, i):
+            for ring in _ground_parts(quick)(feats, i):
                 e, n = mapgeom.enu_xy(feats, frame, ring)
                 if len(e) < 2:
                     continue
@@ -674,7 +699,8 @@ def _roads_list_enu(frame, feats_list, urban_fn=None, widths=None, bounds=None):
     return roads_list
 
 
-def _island_lonlat_rings(feats_list, urban_fn=None, widths=None, lat0=None, lon0=None, lat=None, lon=None):
+def _island_lonlat_rings(feats_list, urban_fn=None, widths=None, lat0=None, lon0=None, lat=None, lon=None,
+                         quick=False):
     """Lon/lat polygons of roundabout footprints among feats_list (for paint_roads lawn); lat / lon (the painted
     samples): only the roundabouts that can reach them (_roads_list_enu bounds)."""
     import geodesy
@@ -686,7 +712,7 @@ def _island_lonlat_rings(feats_list, urban_fn=None, widths=None, lat0=None, lon0
             for i in range(len(feats)):
                 if specs[i] is None:
                     continue
-                for ring in roadsmod.ground_parts(feats, i):
+                for ring in _ground_parts(quick)(feats, i):
                     if len(ring) >= 2:
                         lon0, lat0 = float(ring[0, 0]), float(ring[0, 1])
                         break
@@ -705,82 +731,51 @@ def _island_lonlat_rings(feats_list, urban_fn=None, widths=None, lat0=None, lon0
         e, n, _ = frame.geodetic_to_enu(cla, clo, np.zeros(4))
         bounds = (float(np.min(e)), float(np.min(n)), float(np.max(e)), float(np.max(n)))
     out = []
-    for xy in _roundabout_footprints(_roads_list_enu(frame, feats_list, urban_fn, widths, bounds)):
+    for xy in _roundabout_footprints(_roads_list_enu(frame, feats_list, urban_fn, widths, bounds, quick)):
         la, lo, _ = frame.enu_to_geodetic(xy[:, 0], xy[:, 1], np.zeros(len(xy)))
         out.append(np.column_stack([np.asarray(lo, np.float64), np.asarray(la, np.float64)]))
     return out
 
 
-def _island_pixel_polys(frame, x0, y0, size, w, h, feats_list, urban_fn=None, widths=None):
-    """Pixel polygons (row 0 = north) of roundabout footprints among feats_list, for a w x h photo over
-    [x0, x0 + size]² of frame."""
-    px_m = w / size
-    out = []
-    for xy in _roundabout_footprints(_roads_list_enu(frame, feats_list, urban_fn, widths,
-                                                     (x0, y0, x0 + size, y0 + size))):
-        c = (xy[:, 0] - x0) * px_m
-        r = (y0 + size - xy[:, 1]) * px_m
-        if c.max() < 0 or c.min() > w or r.max() < 0 or r.min() > h:
-            continue
-        out.append(list(zip(c.tolist(), r.tolist())))
-    return out
-
-
 def _fill_island_photos(rgb, polys):
-    """rgb with each roundabout footprint filled: median of its greener photo pixels, else ISLAND_GRASS. Covers the
-    old through-road scar; carriageways paint over the ring afterwards."""
+    """rgb with each roundabout footprint (pixel polygons, row 0 north) filled: the median of its greener photo pixels
+    (LAWN_GREEN) pulled ISLAND_LAWN_SHARE toward ISLAND_LAWN, else ISLAND_GRASS. Covers the old through-road scar;
+    carriageways paint over the ring afterwards. A footprint the photo shows paved (under ISLAND_MIN_GREEN of it green)
+    is left as it is. (photo_roads' island step, earthfast paint_photo's, on pixel polygons: a square of the photo's
+    width.)"""
     if not polys:
         return rgb
-    out = rgb.copy()
-    im = Image.fromarray(out)
-    draw = ImageDraw.Draw(im)
-    g = out.astype(np.int16)
-    green = (2 * g[..., 1] - g[..., 0] - g[..., 2]) >= LAWN_GREEN
-    for poly in polys:
-        mask = Image.new("L", (out.shape[1], out.shape[0]), 0)
-        ImageDraw.Draw(mask).polygon(poly, fill=255)
-        m = np.asarray(mask) > 0
-        if not m.any():
-            continue
-        sel = m & green
-        if sel.sum() >= 8:
-            fill = tuple(int(x) for x in np.median(out[sel], axis=0))
-        else:
-            fill = ISLAND_GRASS
-        draw.polygon(poly, fill=fill)
-    return np.asarray(im)
+    import paintlist
+    rgb = np.ascontiguousarray(rgb, np.uint8)
+    w = rgb.shape[1]
+    rings = [np.c_[np.asarray(p, np.float64)[:, 0], w - np.asarray(p, np.float64)[:, 1]] for p in polys if len(p)]
+    return fast._ef.paint_photo(rgb, 0.0, 0.0, float(w), paintlist.style(), islands=paintlist._polys(rings),
+                                has_roads=True)
 
 
 def photo_roads(rgb, frame, x0, y0, size, feats_list, urban_fn=None, widths=None, simple=False):
     """The photo rgb (H x W x 3, row 0 = north, covering [x0, x0 + size] x [y0, y0 + size] of frame) with the
-    carriageways of feats_list (road Features: roads.road_specs widths, ground parts only) painted in, antialiased
-    (earthfast.paint_lines, PHOTO_ROAD_RGBA). Roundabout footprints are filled with grass first so the photo's old
-    through-road scar does not show; carriageways paint over the ring. simple: the carriageways alone (a stand-in
-    photo, shown a second or two at speed: the junctions' corners were 1.3 s of its 2 s). Pure (a new array)."""
-    fast.require(49, "roads in the ground")
-    h, w = rgb.shape[:2]
-    if simple:
-        filled = np.ascontiguousarray(rgb, np.uint8)
-    else:
-        # the rounded corners of curbless junctions (roadcorners.py) in the asphalt's colour, under the roads
-        rgb = photo_corners(rgb, frame, x0, y0, size, corner_pads(frame, x0, y0, size, feats_list, urban_fn, widths))
-        filled = _fill_island_photos(np.ascontiguousarray(rgb, np.uint8),
-                                     _island_pixel_polys(frame, x0, y0, size, w, h, feats_list, urban_fn, widths))
-    got = _road_segments(frame, x0, y0, size, w, h, feats_list, urban_fn, widths)
-    if got is None:
-        return filled
-    colors = np.array([PHOTO_ROAD_RGBA[k] for k in PHOTO_ROAD_RGBA], np.float32)
-    return fast._ef.paint_lines(np.ascontiguousarray(filled, np.uint8), *got, colors)
+    carriageways of feats_list (road Features: roads.road_specs widths, ground parts only) painted in, antialiased, in
+    the photo's own tone (PHOTO_ROAD_RGBA, PHOTO_ROAD_TONE). Roundabout footprints are filled with grass first so the
+    photo's old through-road scar does not show (_fill_island_photos); carriageways paint over the ring, then the
+    rounded corners (roadcorners.py: curbless junctions and the curb returns' fills) in the tone of the painted road
+    around each (the paint's corner follows the curb's arc). simple: the carriageways alone (a stand-in photo, shown a
+    second or two at speed: the junctions' corners were 1.3 s of its 2 s). Pure (a new array): paintlist.py, one
+    native call (earthfast paint_photo) from the cells' paint lists."""
+    import paintlist
+    return paintlist.paint(rgb, frame, x0, y0, size, feats_list, (), urban_fn, widths, simple=simple, steps={"roads"})
 
 
 def corner_pads(frame, x0, y0, size, feats_list, urban_fn=None, widths=None):
-    """The rounded corners (roadcorners.pads) that may reach a photo square [x0, x0 + size]² of frame, their arcs grown
-    by PHOTO_ROAD_EDGE_M as the roads' paint (a few metres of margin: the bounds are rounded out anyway)."""
+    """The rounded corners (roadcorners.pads: curbless; roadcorners.curb_pads: the curb returns' fills) that may reach a
+    photo square [x0, x0 + size]² of frame, their arcs grown by PHOTO_ROAD_EDGE_M as the roads' paint (a few metres of
+    margin: the bounds are rounded out anyway)."""
     import roadcorners
     if not feats_list:
         return []
-    return roadcorners.pads(feats_list, urban_fn, widths, frame, bounds=(x0 - 4.0, y0 - 4.0, x0 + size + 4.0,
-                                                                          y0 + size + 4.0), grow=PHOTO_ROAD_EDGE_M)
+    bounds = (x0 - 4.0, y0 - 4.0, x0 + size + 4.0, y0 + size + 4.0)
+    return (roadcorners.pads(feats_list, urban_fn, widths, frame, bounds=bounds, grow=PHOTO_ROAD_EDGE_M)
+            + roadcorners.curb_pads(feats_list, urban_fn, widths, frame, bounds=bounds, grow=PHOTO_ROAD_EDGE_M))
 
 
 PHOTO_ROADS_PENDING = ("surface_roads",)
@@ -791,6 +786,12 @@ def _square_roads(frame, x0, y0, size, surface, pending=None):
     la, lo = _square_pts(frame, x0, y0, size)
     feats, complete = surface.roads(la, lo)
     if not complete and pending is not None:
+        # (PR #505: a photo painted before its roads' cells were cached is rendered again once they are,
+        # earthd.Server.base_ready. Everywhere, not only with the European road details on: without it a block's
+        # photo made on a fast first visit kept the raw aerial over its roads for good, the forest canopy over a
+        # mountain road read as grass and gravel once the stand-in's painted asphalt was swapped out (Discord
+        # 2026-10-26 .. 11-12: "90% of mountain roads in japan are just 100% gravel/grass", Myanmar, China, the
+        # Pacific Northwest; "it changes the entire road, even the parts that were asphalt"))
         pending.add(PHOTO_ROADS_PENDING)
     return feats
 
@@ -801,7 +802,11 @@ def enlarge(rgb, px):
     rgb = np.asarray(rgb, np.uint8)
     if rgb.shape[0] == px and rgb.shape[1] == px:
         return rgb
-    return np.asarray(Image.fromarray(rgb, "RGB").resize((px, px), Image.BILINEAR), np.uint8)
+    if rgb.shape[0] != rgb.shape[1]:
+        # Pillow 13 can do the vertical pass first on rectangular inputs; older Pillow rounded horizontally first.
+        return np.asarray(Image.fromarray(rgb, "RGB").resize((px, px), Image.BILINEAR), np.uint8)
+    fast.require(559, "photo_resize")
+    return fast._ef.photo_resize(rgb, px)
 
 
 def _square_pts(frame, x0, y0, size):
@@ -903,64 +908,66 @@ def paint_golf(idx, lat, lon, feats_list):
 
 
 def photo_golf(rgb, frame, x0, y0, size, feats_list):
-    """The photo with golf surfaces tinted (GOLF_PHOTO), under the lots and the carriageways. Pure: rgb is not changed."""
+    """The photo with golf surfaces tinted (GOLF_PHOTO: each layer's polygons drawn as PIL's, blended at its opacity),
+    under the lots and the carriageways. Pure: rgb is not changed (paintlist.py: earthfast paint_photo's golf)."""
     if rgb is None or size <= 0 or not feats_list:
         return rgb
     h, w = rgb.shape[:2]
     if h == 0 or w == 0:
         return rgb
-    px_x, px_y = w / float(size), h / float(size)
-    out = None
-    for classes, colour in GOLF_PHOTO:
-        rings = _golf_rings(feats_list, classes)
-        if not rings:
-            continue
-        im = Image.new("L", (w, h), 0)
-        draw = ImageDraw.Draw(im)
-        n = 0
-        for ring in rings:
-            e, north, _ = frame.geodetic_to_enu(ring[:, 1], ring[:, 0], np.zeros(len(ring)))
-            c = (np.asarray(e, np.float64) - x0) * px_x
-            r = (y0 + size - np.asarray(north, np.float64)) * px_y
-            if c.max() < 0 or c.min() > w or r.max() < 0 or r.min() > h:
-                continue
-            draw.polygon(list(zip(c.tolist(), r.tolist())), fill=255)
-            n += 1
-        if n == 0:
-            continue
-        box = im.getbbox()              # (only the courses' box is blended: a whole 4096² photo in float32 was
-        if box is None:                 # ~200 MB a temporary, for a course in one corner)
-            continue
-        if out is None:
-            out = np.array(rgb, np.uint8, copy=True)
-        c0, r0, c1, r1 = box
-        a = (np.asarray(im.crop(box), np.float32) / 255.0 * float(colour[3]))[..., None]
-        paint = np.array(colour[:3], np.float32)
-        sub = out[r0:r1, c0:c1]
-        sub[:] = np.clip(np.round(sub.astype(np.float32) * (1.0 - a) + paint * a), 0, 255).astype(np.uint8)
-    return rgb if out is None else out
+    import paintlist
+    return paintlist.paint(rgb, frame, x0, y0, size, (), feats_list, steps={"golf"})
 
 
 @profile_step('Photo road paint')
-def paint_square(rgb, frame, x0, y0, size, surface, widths=None, simple=False, pending=None):
+def _photo_pavement(surface, frame, x0, y0, size, widths, w, h, pending=None):
+    import roadsurf3
+    if not roadsurf3.ON or not hasattr(surface, "md"):
+        return None
+    geom = roadsurf3.paint_geometry(surface, frame, (x0, y0, x0 + size, y0 + size), widths, pending)
+    if geom is None:
+        return None
+    xy = geom[0]
+    px = np.c_[(xy[:, 0] - x0) * (w / size), (y0 + size - xy[:, 1]) * (h / size)]
+    return roadsurf3.paint_coverage(geom, px, w, h, True)
+
+
+def far_photo_roads(size, px):
+    """Whether the road paint can change this far tile's guttered texture."""
+    import imagery
+    return roadsmod.ROADS_IN_GROUND and imagery.gutter_square(0, 0, size, px)[2] / px <= PHOTO_ROADS_MAX_TEXEL
+
+
+def paint_square(rgb, frame, x0, y0, size, surface, widths=None, simple=False, pending=None, pads=None):
     """photo_roads for a ground photo over [x0, x0 + size]² of frame with the roads of surface's cached cells (a
     Surface; never waits); as it was when its texels are coarser than PHOTO_ROADS_MAX_TEXEL or no cell is cached.
     Crop rows are painted first (photo_fields: dirt furrows, the photo left between them; a dirt road is left bare,
     since its paint is translucent), golf surfaces (photo_golf), then parking lots, gas-station pads, then the
-    carriageways over them.
-    simple: the carriageways alone (a stand-in photo)."""
-    if surface is None or size / max(rgb.shape[1], 1) > PHOTO_ROADS_MAX_TEXEL:
-        return rgb
+    carriageways over them: in one native call from the cells' paint lists (paintlist.py, earthfast 295), made once
+    per set of cells, not again for every square.
+    simple: the carriageways alone (a stand-in photo). pads: the gas station pads [(lat, lon)] (the server's, handed
+    to a far-tile process with the square); None: the surface's own (_square_pads)."""
+    h, w = rgb.shape[:2]
+    layers = square_paint_layers(frame, x0, y0, size, w, h, surface, widths, simple, pending, pads)
+    return rgb if layers is None else layers.paint(np.asarray(rgb, np.uint8))
+
+
+def square_paint_layers(frame, x0, y0, size, w, h, surface, widths=None, simple=False, pending=None, pads=None):
+    """Native paint inputs for the square, or None when there is nothing to paint."""
+    if surface is None or size / max(w, 1) > PHOTO_ROADS_MAX_TEXEL:
+        return None
+    import paintlist
     roads = _square_roads(frame, x0, y0, size, surface, pending)
+    lots = []
     if not simple:          # (simple, a stand-in's: the carriageways alone, photo_roads)
-        feats = _square_lots(frame, x0, y0, size, surface)
-        rgb = photo_fields(rgb, frame, x0, y0, size, feats, roads, getattr(surface, "urban", None), widths)
-        rgb = photo_golf(rgb, frame, x0, y0, size, feats)
-        rgb = photo_lots(rgb, frame, x0, y0, size, feats)
-        rgb = photo_pads(rgb, frame, x0, y0, size, _square_pads(frame, x0, y0, size, surface))     # (under the roads)
-    if not roads:
-        return rgb
-    return photo_roads(rgb, frame, x0, y0, size, roads, surface.urban, widths, simple=simple)
+        lots = _square_lots(frame, x0, y0, size, surface)
+        if pads is None:
+            pads = _square_pads(frame, x0, y0, size, surface)
+    if simple and not roads:
+        return None
+    pavement = _photo_pavement(surface, frame, x0, y0, size, widths, w, h, pending) if roads else None
+    return paintlist.prepare(frame, x0, y0, size, roads, lots, getattr(surface, "urban", None), widths,
+                           pads or (), simple=simple, pavement=pavement)
 
 
 def unghost_square(rgb, frame, x0, y0, size, surface, widths=None):
@@ -976,7 +983,8 @@ def unghost_square(rgb, frame, x0, y0, size, surface, widths=None):
 
 def _square_pads(frame, x0, y0, size, surface):
     """The gas station pads (Surface.fuel_pads) of the cells around [x0, x0 + size]² of frame (never waits)."""
-    if not getattr(surface, "gas_pads", False) and getattr(surface, "extra_pads", None) is None:
+    if not (getattr(surface, "gas_pads", False) or getattr(surface, "bus_pads", False)) \
+            and getattr(surface, "extra_pads", None) is None:
         return []
     gx = x0 + np.array([0.0, size, 0.0, size, size / 2])
     gy = y0 + np.array([0.0, 0.0, size, size, size / 2])
@@ -989,7 +997,7 @@ def _square_pads(frame, x0, y0, size, surface):
 # (farfield.NEAR_MASK_PX; the GPU has room, the CPU less, the user 2026-10-22); the mod's material gives the masked
 # part a second layer of the stock asphalt (its colour, grain and bumps, world-locked; satmat.lua), the rest the photo.
 ROAD_MASK_MAX_TEXEL = 1.0       # m per texel of the mask
-ROAD_MASK_KINDS = ("paved", "cobble")
+ROAD_MASK_KINDS = ("paved", "cobble", "concrete")
 
 
 def road_mask_name(texture):
@@ -998,24 +1006,27 @@ def road_mask_name(texture):
     return re.sub(r"(_r\d+)?\.dds$", "_road.dds", texture)
 
 
-def road_mask(frame, x0, y0, size, px, surface, widths=None):
+def road_mask(frame, x0, y0, size, px, surface, widths=None, corners=True):
     """The built carriageways' coverage (px x px uint8, 255 on the road, antialiased) of a tile photo's square
     [x0, x0 + size]² (its gutter included: the mask lines up with it on UV0), or None (texels coarser than
-    ROAD_MASK_MAX_TEXEL, no roads, no cell cached)."""
+    ROAD_MASK_MAX_TEXEL, no roads, no cell cached). corners: with the junctions' curb corners (corner_pads: 60 % of
+    a city block's mask time; the generated ground's regions go without them, genground.py)."""
     if surface is None or size / max(px, 1) > ROAD_MASK_MAX_TEXEL:
         return None
     pads = pads_mask(frame, x0, y0, size, px, _square_pads(frame, x0, y0, size, surface))
     lots = lots_mask(frame, x0, y0, size, px, _square_lots(frame, x0, y0, size, surface))
     feats = _square_roads(frame, x0, y0, size, surface)
-    got = _road_segments(frame, x0, y0, size, px, px, feats, surface.urban, widths) if feats else None
+    pavement = _photo_pavement(surface, frame, x0, y0, size, widths, px, px) if feats else None
+    got = _road_segments(frame, x0, y0, size, px, px, feats, surface.urban, widths, omit_v3=pavement is not None) if feats else None
     corners = corners_mask(frame, x0, y0, size, px, corner_pads(frame, x0, y0, size, feats, surface.urban, widths)) \
-        if feats else None
+        if feats and corners else None
     out = None
     if got is not None:
         colors = np.array([(255.0, 255.0, 255.0, 1.0 if k in ROAD_MASK_KINDS else 0.0) for k in PHOTO_ROAD_RGBA],
                           np.float32)
         out = fast._ef.paint_lines(np.zeros((px, px, 3), np.uint8), *got, colors)[..., 0]
-    for extra in (pads, lots, corners):
+    pavement_mask = None if pavement is None else np.minimum(pavement.sum(axis=0, dtype=np.uint16), 255).astype(np.uint8)
+    for extra in (pads, lots, corners, pavement_mask):
         if extra is not None:
             out = extra if out is None else np.maximum(out, extra)
     return None if out is None or not out.any() else out
@@ -1024,8 +1035,8 @@ def road_mask(frame, x0, y0, size, px, surface, widths=None):
 # A road without sidewalks gets a verge of VERGE_M a side painted bare where the ground would carry grass or shrubs:
 # the ground cover goes by the layer samples (2 m then, 1 m since 2026-11-01), and tufts stood on the asphalt along its
 # edges in many places (the user, 2026-10-20: "grass on the road")
-VERGE_M = 1.5
-VERGE_FROM = (GRASS, LAWN, DUSTY)
+VERGE_M = 1.0 + 0.5 * heightmap.SQUARE     # (1.5 m at 1 m squares, 2 m at 2 m)
+VERGE_FROM = (GRASS, LAWN, DUSTY, FOREST, DRYGRASS)
 VERGE = DIRT
 AISLE_STALLS_M = 5.5        # a parking aisle's stall rows (parking.LOT_SPOT_D_M), painted with it
 PARKING_CLASSES = {"parking"}     # Overture infrastructure (transit) polygons drawn as asphalt: no grass on a lot
@@ -1046,8 +1057,8 @@ FARM_ROAD_CLEAR_M = 4.0     # furrows stop this far short of a dirt road's edge
 
 
 def paint_fields(idx, lat, lon, feats_list):
-    """idx with farmland polygons drawn as dirt (the whole field: the furrows are only in the photo). Pure."""
-    return _paint(idx, lat, lon, feats_list, _farmland, DIRT)
+    """idx with farmland polygons drawn as crop soil (the whole field: the furrows are only in the photo). Pure."""
+    return _paint(idx, lat, lon, feats_list, _farmland, CROP)
 
 
 def paint_grass(idx, lat, lon, feats_list):
@@ -1071,14 +1082,82 @@ def paint_grass(idx, lat, lon, feats_list):
     return grass
 
 
-def paint_lots(idx, lat, lon, feats_list):
-    """idx with the squares and pedestrian areas (land_use polygons of subtype "pedestrian") of feats_list
-    drawn in as plain paving (the asphalt layer), then the parking lots (polygons of class "parking") as asphalt (Lancaster County's
-    photos: the grass layer's ground cover grew on lots), the substations' yards as gravel. Pure."""
-    # (grey paving: the cobble layer's setts drew big squares and promenades pink, Harbor Point 2026-10-15)
-    idx = _paint(idx, lat, lon, feats_list, _plazas, ASPHALT)
+def paint_lots(idx, lat, lon, feats_list, us_looks=None):
+    """idx with the squares and pedestrian areas (land_use polygons of subtype "pedestrian") of feats_list painted
+    (paint_plazas), then the parking lots (polygons of class "parking") as asphalt (Lancaster County's photos: the
+    grass layer's ground cover grew on lots), the substations' yards as gravel. Pure given us_looks."""
+    idx = paint_plazas(idx, lat, lon, feats_list, us_looks)
     idx = _paint(idx, lat, lon, feats_list, _yards, LOOSE)
     return _paint(idx, lat, lon, feats_list, _parking, ASPHALT)
+
+
+# The squares' layers by their look (plazas.paving's material): asphalt and concrete the asphalt layer, flat-topped
+# pavers and red brick their own (in detail mode the block draws them: the squares' mesh is the mesh mode's), setts and
+# cobbles the cobble layer
+PLAZA_LAYER = {"road_asphalt_2lane": ASPHALT, "italy_cobblestone": COBBLE, "italy_sidewalk_tiles": PAVERS,
+               "bne_sidewalk_brick": BRICK}
+
+
+def paint_plazas(idx, lat, lon, feats_list, us_looks=None):
+    """idx with the squares and pedestrian areas of feats_list painted by their mapped surface (plazas.paving,
+    PLAZA_LAYER; a square's own paving material / colour tags first: plazas.tag_look), their holes (a fountain, a
+    lawn) left as they were, a smaller square over a larger one; unpaved
+    ones (sand, gravel, grass) left to the land cover. A US square mapped paving_stones or nothing: us_looks(outer
+    rings lon/lat) -> looks (plazas.us_looks: red brick where the photo shows it), None: plazas.US_UNREAD_BRICK's.
+    Pure given us_looks."""
+    import plazas
+    import streetfront
+    h, w = idx.shape
+    to_px = grid_affine(lat, lon)
+    items = []                          # (area px, outer ring lon/lat, holes, look)
+    for feats in feats_list:
+        if feats is None or len(feats) == 0:
+            continue
+        sel = _plazas(feats)
+        if sel is None:
+            continue
+        sf = feats.attrs.get("surface")
+        for i in np.flatnonzero(sel & (feats.kind == 3)):
+            sv = str(sf[i]).strip().lower() if sf is not None and sf[i] is not None else ""
+            for part in feats.parts(i):
+                if not part or len(part[0]) < 3:
+                    continue
+                ring = np.asarray(part[0], np.float64)
+                c, r = to_px(ring[:, 0], ring[:, 1])
+                if c.max() < 0 or c.min() > w or r.max() < 0 or r.min() > h:
+                    continue
+                look = plazas.paving(sv or None, float(ring[:, 1].mean()), float(ring[:, 0].mean()))
+                if look is None:
+                    continue
+                if look == plazas.US_AMBIGUOUS or sv in ("paving_stones", ""):    # (its own tags first: tag_look)
+                    look = plazas.tag_look(streetfront.tags_of(feats, i)) or look
+                area = 0.5 * abs(float(dnp.dot(c, np.roll(r, 1)) - dnp.dot(r, np.roll(c, 1))))
+                items.append((area, ring, part[1:], look))
+    if not items:
+        return idx
+    amb = [k for k, it in enumerate(items) if it[3] == plazas.US_AMBIGUOUS]
+    if amb:
+        looks = us_looks([items[k][1] for k in amb]) if us_looks is not None else None
+        for j, k in enumerate(amb):
+            look = looks[j] if looks is not None and j < len(looks) else plazas.us_looks([None], None)[0]
+            items[k] = items[k][:3] + (look,)
+    im = Image.new("L", (w, h), 255)    # (255: not a square)
+    draw = ImageDraw.Draw(im)
+    for _, ring, holes, look in sorted(items, key=lambda it: -it[0]):     # (the larger first: a smaller one over it)
+        c, r = to_px(ring[:, 0], ring[:, 1])
+        draw.polygon(list(zip(c.tolist(), r.tolist())), fill=int(PLAZA_LAYER.get(look[0], ASPHALT)))
+        for hole in holes:
+            hole = np.asarray(hole, np.float64)
+            if len(hole) >= 3:
+                hc, hr = to_px(hole[:, 0], hole[:, 1])
+                draw.polygon(list(zip(hc.tolist(), hr.tolist())), fill=255)
+    lay = np.asarray(im)
+    if (lay == 255).all():
+        return idx
+    out = idx.copy()
+    m = lay != 255
+    out[m] = lay[m]
+    return out
 
 
 # Gas station forecourts (gasstations.forecourt_pad: Surface.fuel_pads, from the road tiles), asphalt in the ground
@@ -1126,7 +1205,7 @@ def paint_frontage_pads(idx, lat, lon, pads, material=ASPHALT):
         hit = polygon.contains_points(xy, np.c_[x.ravel(), y.ravel()])
         y, x = y.ravel()[hit], x.ravel()[hit]
         if material == GRASS:
-            keep = np.isin(out[y, x], (DIRT, LAWN, DUSTY))
+            keep = np.isin(out[y, x], (DIRT, LAWN, DUSTY, FOREST, DRYGRASS, CROP))
             y, x = y[keep], x[keep]
         out[y, x] = material
     return out
@@ -1183,25 +1262,6 @@ def _windows_px(frame, x0, y0, size, w, h, pads):
     return out
 
 
-def photo_corners(rgb, frame, x0, y0, size, pads):
-    """photo_pads for many small pads spread over the photo (the rounded junction corners), each in its own window.
-    Pure."""
-    if not pads:
-        return rgb
-    h, w = rgb.shape[:2]
-    r_, g_, b_, op = PHOTO_ROAD_RGBA["paved"]
-    colour = np.array([r_, g_, b_], np.float32)
-    out = None
-    for r0, c0, a in _windows_px(frame, x0, y0, size, w, h, pads):
-        if out is None:
-            out = rgb.copy()
-        r1, c1 = r0 + a.shape[0], c0 + a.shape[1]
-        sub = (a * op)[..., None]
-        out[r0:r1, c0:c1] = np.clip(np.round(out[r0:r1, c0:c1].astype(np.float32) * (1.0 - sub) + colour * sub),
-                                    0, 255).astype(np.uint8)
-    return rgb if out is None else out
-
-
 def corners_mask(frame, x0, y0, size, px, pads):
     """pads_mask for the rounded junction corners (each in its own window): px x px uint8, or None."""
     out = None
@@ -1214,17 +1274,14 @@ def corners_mask(frame, x0, y0, size, px, pads):
 
 
 def photo_pads(rgb, frame, x0, y0, size, pads):
-    """The photo rgb (H x W x 3, row 0 north, over [x0, x0 + size]² of frame) with the pads painted in the paved
-    roads' colour (PHOTO_ROAD_RGBA). Pure."""
-    h, w = rgb.shape[:2]
-    polys = _pads_photo_px(frame, x0, y0, size, w, h, pads) if pads else []
-    if not polys:
+    """The photo rgb (H x W x 3, row 0 north, over [x0, x0 + size]² of frame) with the pads painted as the paved roads
+    (PHOTO_ROAD_RGBA, their 2 x 2 sub-pixel coverage, in the photo's own pavement tone under them: earthfast's
+    paint_cover_toned toning, PHOTO_ROAD_TONE; the user, 2026-11-11: "utiluze and revfine this method of texturing the
+    ground more"). Pure (paintlist.py: earthfast paint_photo's pads)."""
+    if not pads:
         return rgb
-    fast.require(140, "pad painting")
-    r, g, b, op = PHOTO_ROAD_RGBA["paved"]
-    out = np.array(rgb, np.uint8, copy=True, order="C")
-    fast._ef.paint_pads(out, polys, [float(r), float(g), float(b)], float(np.float32(op)))
-    return out
+    import paintlist
+    return paintlist.paint(rgb, frame, x0, y0, size, (), (), pads=pads, steps={"pads"})
 
 
 def pads_mask(frame, x0, y0, size, px, pads):
@@ -1253,106 +1310,23 @@ def lot_pads(feats_list):
 
 def photo_lots(rgb, frame, x0, y0, size, feats_list):
     """The photo with parking-lot polygons painted in the paved roads' colour (under the carriageways). Pure."""
-    return photo_pads(rgb, frame, x0, y0, size, lot_pads(feats_list))
+    import paintlist
+    return paintlist.paint(rgb, frame, x0, y0, size, (), feats_list, steps={"lots"}) if feats_list else rgb
 
 
 def photo_fields(rgb, frame, x0, y0, size, feats_list, roads=None, urban_fn=None, widths=None):
-    """The photo with dirt furrows parallel to each field's long side. The photo stays between the furrows. A dirt
-    road is left as the photo (its paint is translucent, so a stripe under it would show through). The phase is
-    hashed from the feature id, so a field split across photo tiles lines up with the shrubs vegetation.farm_foliage
-    plants between the furrows. Pure: rgb is not changed."""
+    """The photo with dirt furrows parallel to each field's long side (FARM_*, in the field's outline drawn as PIL's
+    polygon). The photo stays between the furrows. A dirt road (and FARM_ROAD_CLEAR_M either side) is left as the
+    photo (its paint is translucent, so a stripe under it would show through). The phase is hashed from the feature
+    id, so a field split across photo tiles lines up with the shrubs vegetation.farm_foliage plants between the
+    furrows. Pure: rgb is not changed (paintlist.py: earthfast paint_photo's fields)."""
     if rgb is None or size <= 0 or not feats_list:
         return rgb
     h, w = rgb.shape[:2]
     if h == 0 or w == 0:
         return rgb
-    px_x, px_y = w / float(size), h / float(size)
-    dirt = _dirt_road_mask(frame, x0, y0, size, h, w, roads or [], urban_fn, widths)
-    out = None
-    for feats in feats_list:
-        if feats is None or len(feats) == 0:
-            continue
-        sel = _farmland(feats)
-        if sel is None:
-            continue
-        ids = getattr(feats, "ids", None)
-        for i in np.flatnonzero(sel & (np.asarray(feats.kind) == 3)):
-            parts = feats.parts(int(i))
-            if not parts or not parts[0] or len(parts[0][0]) < 3:
-                continue
-            ring = np.asarray(parts[0][0], np.float64)
-            e, n = mapgeom.enu_xy(feats, frame, ring)
-            xy = np.column_stack([np.asarray(e, np.float64), np.asarray(n, np.float64)])
-            out = _stripe_field(rgb if out is None else out, out is None, xy, x0, y0, size, px_x, px_y,
-                                _field_phase(None if ids is None else ids[int(i)], xy), dirt)
-    return rgb if out is None else out
-
-
-def _dirt_road_mask(frame, x0, y0, size, h, w, feats_list, urban_fn, widths):
-    """Bool h x w: pixels on a dirt carriageway and FARM_ROAD_CLEAR_M to either side (roads.road_specs kind "dirt").
-    None when there is none. Furrows stop there, short of the road."""
-    if not feats_list:
-        return None
-    px_x, px_y = w / float(size), h / float(size)
-    im = draw = None
-    for feats in feats_list:
-        if feats is None or len(feats) == 0:
-            continue
-        specs = roadsmod.road_specs(feats, urban_fn, widths)
-        for i, sp in enumerate(specs):
-            if sp is None or sp.kind != "dirt":
-                continue
-            # one pixel over: PIL's stroke sits a pixel short of the asked width on one side
-            width_px = max(1, int(math.ceil((sp.width + 2 * PHOTO_ROAD_EDGE_M + 2 * FARM_ROAD_CLEAR_M)
-                                            * max(px_x, px_y))) + 1)
-            for ring in roadsmod.ground_parts(feats, i):
-                ring = np.asarray(ring, np.float64)
-                if len(ring) < 2:
-                    continue
-                e, n = mapgeom.enu_xy(feats, frame, ring)
-                c = (np.asarray(e, np.float64) - x0) * px_x
-                r = (y0 + size - np.asarray(n, np.float64)) * px_y
-                if c.max() < -width_px or c.min() > w + width_px or r.max() < -width_px or r.min() > h + width_px:
-                    continue
-                if im is None:
-                    im = Image.new("L", (w, h), 0)
-                    draw = ImageDraw.Draw(im)
-                draw.line(list(zip(c.tolist(), r.tolist())), fill=255, width=width_px)
-    return None if im is None else np.asarray(im) > 0
-
-
-def _stripe_field(base, fresh, xy, x0, y0, size, px_x, px_y, phase, dirt=None):
-    """base with this field's dirt furrows, or base itself when the field misses it (fresh: the first copy).
-    dirt: pixels a dirt road covers, plus the clear strip beside it, left unpainted."""
-    h, w = base.shape[:2]
-    c = (xy[:, 0] - x0) * px_x
-    r = (y0 + size - xy[:, 1]) * px_y
-    if c.max() < 0 or c.min() > w or r.max() < 0 or r.min() > h:
-        return None if fresh else base
-    c0, r0 = max(0, int(math.floor(c.min()))), max(0, int(math.floor(r.min())))
-    c1, r1 = min(w, int(math.ceil(c.max())) + 1), min(h, int(math.ceil(r.max())) + 1)
-    if c1 <= c0 or r1 <= r0:
-        return None if fresh else base
-    im = Image.new("L", (c1 - c0, r1 - r0), 0)
-    ImageDraw.Draw(im).polygon(list(zip((c - c0).tolist(), (r - r0).tolist())), fill=255)
-    mask = np.asarray(im) > 0
-    u = _long_axis(xy)
-    v0, v1 = -float(u[1]), float(u[0])
-    centre = xy.mean(axis=0)
-    ee = x0 + (np.arange(c0, c1) + 0.5) / px_x
-    nn = y0 + size - (np.arange(r0, r1) + 0.5) / px_y
-    across = (nn[:, None] - centre[1]) * v1 + (ee[None, :] - centre[0]) * v0
-    furrow = mask & (np.mod(across - phase, FARM_ROW_M) < FARM_FURROW_M)
-    if dirt is not None:
-        furrow = furrow & ~dirt[r0:r1, c0:c1]
-    if not furrow.any():
-        return None if fresh else base
-    out = base.copy() if fresh else base
-    sub = out[r0:r1, c0:c1]
-    soil = np.array(FARM_SOIL, np.float32)
-    mixed = sub[furrow].astype(np.float32) * (1.0 - FARM_MIX) + soil * FARM_MIX
-    sub[furrow] = np.clip(np.round(mixed), 0, 255).astype(np.uint8)
-    return out
+    import paintlist
+    return paintlist.paint(rgb, frame, x0, y0, size, roads or [], feats_list, urban_fn, widths, steps={"fields"})
 
 
 def _long_axis(xy):
@@ -1363,7 +1337,7 @@ def _long_axis(xy):
     if len(p) < 2:
         return np.array([1.0, 0.0])
     d = p - p.mean(axis=0)
-    cov = d.T @ d
+    cov = dnp.matmul(d.T, d)
     tr = float(cov[0, 0] + cov[1, 1])
     det = float(cov[0, 0] * cov[1, 1] - cov[0, 1] * cov[0, 1])
     lam = tr / 2.0 + math.sqrt(max(tr * tr / 4.0 - det, 0.0))
@@ -1426,6 +1400,15 @@ def _plazas(feats):
     return (sub.astype(str) == "pedestrian") & np.isin(cls.astype(str), list(PLAZA_CLASSES))
 
 
+def paint_natural(idx, lat, lon, land):
+    """The mapped natural ground (natural.py, BNE_NATURAL_GROUND: rock, scree, sand, beach, dune, glacier, wetland) and
+    the cliffs' rock bands (BNE_NATURAL_CLIFFS) on a block's material map; land: the land Features of its cells."""
+    import natural
+    mats = {"rock": ROCK, "loose": LOOSE, "sand": SAND, "snow": SNOW, "mud": MUD, "grass": GRASS, "forest": FOREST,
+            "bare": (DIRT, DUSTY, LOOSE, ROCK, SAND)}     # (the land cover's open ground: no vegetation, snow or water)
+    return natural.paint_ground(idx, lat, lon, land, mats, grid_affine_coef(lat, lon))
+
+
 def _paint(idx, lat, lon, feats_list, select, material):
     h, w = idx.shape
     to_px = grid_affine(lat, lon)
@@ -1459,15 +1442,18 @@ def mask_names(stem):
     return [f"{stem}_m{i}.png" for i in range(len(MATERIALS))]
 
 
-def write_masks(idx, out_dir, stem):
+def write_masks(idx, out_dir, stem, south_first=False):
     """One 0/255 greyscale PNG per material (rows as the heightmap's: row 0 = north), written
     atomically. Returns the file names (in out_dir), in MATERIALS order."""
+    fast.require(564, "terrain layer masks")
+    idx = np.asarray(idx, np.uint8)
+    if south_first:
+        idx = idx[::-1]
     names = mask_names(stem)
     for i, name in enumerate(names):
         path = os.path.join(out_dir, name)
-        tmp = staging.tmp_for(path)
-        Image.fromarray(np.where(idx == i, 255, 0).astype(np.uint8), "L").save(tmp, format="PNG", compress_level=1)
-        staging.replace(tmp, path)
+        with staging.staged_write(path) as tmp:
+            Image.fromarray(fast._ef.block_mask(idx, i), "L").save(tmp, format="PNG", compress_level=1)
     return names
 
 
@@ -1540,18 +1526,161 @@ def photo_lawns(out_dir, ter_name, mask_names_, rgb):
     return k
 
 
+# Winter (snowcover.py, BNE_WINTER): a block's samples under deep snow (depth bin D3, 5 cm, and up; full cover) take
+# the snow layer (the plan's 3.1 "better" half): its detail texture and ground model, no 3D grass. Land layers only:
+# roads, paving and squares stay theirs (plowed or not is W3's), as do the wetlands' mud and the snow itself.
+SNOW_FROM = (GRASS, DUSTY, LOOSE, ROCK, LAWN, GOLF_ROUGH, GOLF_FAIRWAY, GOLF_GREEN, GOLF_BUNKER, DIRT, FOREST, DRYGRASS,
+             CROP, SAND)
+SNOW_DEPTH_BIN = 3
+SNOW_COVER = 230            # of 255
+SNOW_STEP = 4               # samples between the cover's evaluations (nearest in between: 4 m at 1 m squares)
+
+
+def _read_ter(path):
+    """(the file's bytes, n, offset of its layer map, its layer map in MATERIALS indices (row 0 = south), to_local)."""
+    with open(path, "rb") as f:
+        data = bytearray(f.read())
+    n = struct.unpack_from("<I", data, 1)[0]
+    off = 5 + 2 * n * n
+    lay = np.frombuffer(bytes(data[off:off + n * n]), np.uint8).reshape(n, n)
+    o = off + n * n + 4
+    names = []
+    for _ in range(struct.unpack_from("<I", data, off + n * n)[0]):
+        names.append(bytes(data[o + 1:o + 1 + data[o]]).decode())
+        o += 1 + data[o]
+    order = [m for m, _ in MATERIALS]
+    glob = [order.index(m) if m in order else DIRT for m in names]
+    to_glob = np.full(256, heightmap.TER_HOLE, np.uint8)
+    to_glob[:len(glob)] = glob
+    to_local = np.full(256, heightmap.TER_HOLE, np.uint8)
+    for li, gi in enumerate(glob):
+        to_local[gi] = li
+    return data, n, off, to_glob[lay], to_local
+
+
+def ter_heights(out_dir, ter_name, z_base, max_height, step=16):
+    """The block's heights (frame z) from its .ter, every step-th sample from the south-west one: (U [j north, i east],
+    n, the sample indices)."""
+    with open(os.path.join(out_dir, ter_name), "rb") as f:
+        data = f.read()
+    n = struct.unpack_from("<I", data, 1)[0]
+    q = np.frombuffer(data[5:5 + 2 * n * n], "<u2").reshape(n, n)
+    idx = np.arange(0, n, step)
+    return heightmap.heights(q[np.ix_(idx, idx)], z_base, max_height), n, idx
+
+
+def snow_layers(out_dir, ter_name, mask_names_, look, x0, y0, square):
+    """Winter: the block's land samples under deep snow (look: its earthfast.SnowLook, the photo's; sample (r from the
+    south, c) at (x0 + (c + 0.5) square, y0 + (r + 0.5) square) of the frame) moved to the snow layer when the .ter lists
+    it (write_ter's winter listing). Patches the .ter and the masks in place, atomically, as photo_lawns. Returns the
+    number of samples changed."""
+    path = os.path.join(out_dir, ter_name)
+    data, n, off, lay, to_local = _read_ter(path)
+    if to_local[SNOW] == heightmap.TER_HOLE:
+        return 0
+    land = np.isin(lay, SNOW_FROM)
+    if not land.any():
+        return 0
+    k = np.arange(0, n, SNOW_STEP)
+    cx, cy = np.meshgrid(x0 + (k + 0.5) * square, y0 + (k + 0.5) * square)
+    cov, dep = look.sample(np.ascontiguousarray(cx.ravel()), np.ascontiguousarray(cy.ravel()))
+    deep = ((np.asarray(dep) >= SNOW_DEPTH_BIN) & (np.asarray(cov) >= SNOW_COVER)).reshape(len(k), len(k))
+    if not deep.any():
+        return 0
+    deep = np.repeat(np.repeat(deep, SNOW_STEP, 0), SNOW_STEP, 1)[:n, :n]
+    change = deep & land
+    m = int(change.sum())
+    if not m:
+        return 0
+    before = set(np.unique(lay[change]).tolist())
+    lay = lay.copy()
+    lay[change] = SNOW
+    data[off:off + n * n] = to_local[lay].tobytes()
+    tmp = staging.tmp_for(path)
+    with open(tmp, "wb") as f:
+        f.write(data)
+    staging.replace(tmp, path)
+    north = lay[::-1]
+    for i in sorted(before | {SNOW}):
+        p = os.path.join(out_dir, mask_names_[i])
+        tmp = staging.tmp_for(p)
+        Image.fromarray(np.where(north == i, 255, 0).astype(np.uint8), "L").save(tmp, format="PNG", compress_level=1)
+        staging.replace(tmp, p)
+    return m
+
+
 def used_materials(idx):
     """The MATERIALS indices a block's .ter lists: those its samples use (holes aside), plus what photo_lawns may
-    turn them into (LAWN -> DIRT, SNOW -> LOOSE), in MATERIALS order. Each distinct material a .ter lists costs
+    turn them into (LAWN -> DIRT, SNOW -> LOOSE), in MATERIALS order, DIRT last. Each distinct material a .ter lists costs
     the engine's first draw after the swap ~20 ms (in-game probes 2026-10-18 at Tower Bridge: one material
     55-80 ms, three 80-180, all ten 250-560 ms in RenderShadows, whether a sample uses them or not)."""
-    u = set(np.unique(np.asarray(idx, np.uint8)).tolist())
-    u.discard(heightmap.TER_HOLE)
-    if LAWN in u:
-        u.add(DIRT)
-    if SNOW in u:
-        u.add(LOOSE)
-    return sorted(u) or [DIRT]
+    fast.require(564, "terrain material listing")
+    return list(fast._ef.block_materials(np.asarray(idx, np.uint8).ravel()))
+
+
+
+# Fewer ground layers per block (the user, 2026-11-11: "combine the ground layers and reduce them without reducing
+# quality"). Every material a .ter lists costs the engine's texture-array rebuild at the swap (used_materials), and most
+# blocks list one or two that only specks and thin lines use: rock along a city's piers, banks and kerbs (Fells Point,
+# Lower Manhattan: 100-170 bits, 0.2-0.6 % of the block, 1-4 m wide), a gravel speck in a suburb, a lawn or two in the
+# mountains (offline survey 2026-11-11). Such a land-cover layer is folded into the layers around it (each of its
+# samples takes its nearest kept neighbour's material, the land cover's before a painted one: earthfast.layer_fold),
+# when it is
+#   - a land-cover layer that a few samples may give up (FOLD_FROM: no road, paving, plaza, golf or water bed layer,
+#     and none of its samples painted over the land cover: roads, lots, fields, mapped lawns, pads),
+#   - at most FOLD_SHARE of the block's samples, with at most FOLD_CORE_M2 of it farther than FOLD_CORE_R_M from any
+#     other material (its "core": the part seen as an area of its own; specks and lines up to ~4 m wide have none). Over
+#     the aerial photo the only difference is the detail texture's grain there, under a wheel its ground model.
+# A block listing more than LAYER_CAP materials after that (golf courses, squares and sea in one block; none of the
+# surveyed ones) then merges its look-alike layers (LOOKALIKE: the same grass at another grain or stone paving, each
+# pair one ground model), then folds its least used land-cover layers whatever their size: a visible but rare loss,
+# against a 250-560 ms swap with ten materials (in-game probes 2026-10-18). BNE_LAYER_FOLD=off: every layer kept.
+FOLD_ON = os.environ.get("BNE_LAYER_FOLD", "on").lower() not in ("off", "0", "false", "no")
+FOLD_FROM = (GRASS, LAWN, DUSTY, ROCK, SNOW, FOREST, DRYGRASS, CROP, SAND)
+FOLD_SHARE = 0.01
+FOLD_CORE_R_M = 2.0
+FOLD_CORE_M2 = 256.0
+LAYER_CAP = 9
+# (dropped, kept): golf greens and fairways are the same grass at another grain, fairways mown lawns, a rough long
+# grass; brick and setts both stone paving; pavers the asphalt's ground model
+LOOKALIKE = ((GOLF_GREEN, GOLF_FAIRWAY), (BRICK, COBBLE), (GOLF_FAIRWAY, LAWN), (GOLF_ROUGH, GRASS), (PAVERS, ASPHALT),
+             (DRYGRASS, GRASS), (CROP, DIRT), (FOREST, GRASS))
+
+
+def core_radius(square):
+    """FOLD_CORE_R_M in samples `square` m apart (at least 1)."""
+    return max(1, int(round(FOLD_CORE_R_M / square)))
+
+
+def fold_policy(counts, painted, core, n, square, cap=LAYER_CAP):
+    """Which MATERIALS indices a block gives up (fold_layers' rules) from its layer statistics (earthfast.layer_stats:
+    samples, painted samples and core samples per index, n² samples `square` m apart). Returns (folded: indices whose
+    samples take their neighbours' materials, merged: [(dropped, kept)] whose samples become `kept`)."""
+    fast.require(564, "terrain layer policy")
+    folded, merged = fast._ef.block_fold_policy(np.asarray(counts, np.uint64), np.asarray(painted, np.uint64),
+                                                np.asarray(core, np.uint64), n, square, _fold_rules(cap))
+    return list(folded), merged
+
+
+def _fold_rules(cap):
+    return len(MATERIALS), FOLD_FROM, LOOKALIKE, FOLD_SHARE, FOLD_CORE_M2, cap
+
+
+def fold_layers(idx, land, square, stages=None):
+    """Fold rare land-cover layers and record changes to the block's material list."""
+    if not FOLD_ON or idx is None:
+        return idx
+    fast.require(564, "terrain layer fold")
+    t0 = time.perf_counter()
+    idx = np.ascontiguousarray(idx, np.uint8)
+    result = fast._ef.block_fold(idx, np.asarray(land, np.uint8), square, core_radius(square), _fold_rules(LAYER_CAP))
+    if result is None:
+        return idx
+    out, gone = result
+    if stages is not None:
+        stages["layersFolded"] = gone
+        stages["layerFold"] = time.perf_counter() - t0
+    return out
 
 
 def write_ter(out_dir, name, qgrid, idx):
@@ -1562,10 +1691,12 @@ def write_ter(out_dir, name, qgrid, idx):
         heightmap.write_ter(os.path.join(out_dir, name), qgrid, None, [MATERIALS[DIRT][0]])
         return name, None
     used = used_materials(idx)
-    lut = np.full(256, heightmap.TER_HOLE, np.uint8)
-    lut[used] = np.arange(len(used), dtype=np.uint8)
-    heightmap.write_ter(os.path.join(out_dir, name), qgrid, lut[np.asarray(idx, np.uint8)],
-                        [MATERIALS[i][0] for i in used])
+    import snowcover
+    if snowcover.deep_possible() and SNOW not in used and np.isin(np.asarray(idx), SNOW_FROM).any():
+        # (winter: the snow layer listed for snow_layers, which patches the samples once the photo's snow is known;
+        # the message's slots are this list, so the snow samples take the block's photo too)
+        used = sorted(set(used) | {SNOW}, key=lambda m: (m == DIRT, m))
+    heightmap.write_ter(os.path.join(out_dir, name), qgrid, idx, [MATERIALS[i][0] for i in used], used)
     return name, used
 
 
@@ -1579,6 +1710,7 @@ class Surface:
         self._pending = set()
         self._pending_layers = set()    # (key, layers) queued
         self._last = None           # (lat, lon) of the last prefetch
+        self.bus_pads = False       # bus station yards painted (busyard.tile_pads: the road tiles' pads, kept as the gas stations')
         self.gas_pads = False       # gas station forecourts painted asphalt (earthd --gas-stations on: fuel_pads)
         self.extra_pads = None      # (lat, lon) -> more pads painted the same (airportgrade's runway_pads)
         self._fuel_pads = {}        # station id -> (rings [(lat (k,), lon (k,))], bbox), the last FUEL_PAD_STATIONS
@@ -1587,11 +1719,12 @@ class Surface:
     def close(self):
         self.pool.shutdown(wait=False)
 
-    def _cached(self, key):
-        """The cell's land-cover Raster from the cache, None if absent (a fetch is queued) or no
+    def _cached(self, key, *, fetch=True):
+        """The cell's land-cover Raster from the cache, None if absent (queued only with fetch=True) or no
         coverage (open ocean: the layer is stored as missing)."""
         if not self.md.has(key, "landcover"):
-            self._queue(key)
+            if fetch:
+                self._queue(key)
             return None
         try:        # (mapdata's memory LRU: a far tile's road paint and every block read the same cells again)
             return self.md.cell(key, layers=("landcover",), kind="background").layers.get("landcover")
@@ -1622,12 +1755,12 @@ class Surface:
         """Queue the land cover of the cells within radius_m (at most every PREFETCH_MOVE_M)."""
         if self._last is not None:
             dlat = (lat - self._last[0]) * 111320.0
-            dlon = (lon - self._last[1]) * 111320.0 * math.cos(math.radians(lat))
+            dlon = (lon - self._last[1]) * 111320.0 * dmath.cos(math.radians(lat))
             if dlat * dlat + dlon * dlon < PREFETCH_MOVE_M * PREFETCH_MOVE_M:
                 return
         self._last = (lat, lon)
         dlat = radius_m / 111320.0
-        dlon = radius_m / (111320.0 * max(0.05, math.cos(math.radians(lat))))
+        dlon = radius_m / (111320.0 * max(0.05, dmath.cos(math.radians(lat))))
         # a file test, not a load: this runs on the server's event loop at every pose, and reading each
         # cell's arrays there stalled it for seconds while driving (2026-10-12); an unreadable file is
         # rebuilt when a block reads it
@@ -1643,7 +1776,7 @@ class Surface:
         while the player stands still; Cluj's Piata Unirii stayed bare ground, its square not cached yet).
         Returns True if it all arrived. Worker threads only (it blocks)."""
         dlat = radius_m / 111320.0
-        dlon = radius_m / (111320.0 * max(0.05, math.cos(math.radians(lat))))
+        dlon = radius_m / (111320.0 * max(0.05, dmath.cos(math.radians(lat))))
         cells = mapcells.cells_for_bbox(lat - dlat, lon - dlon, lat + dlat, lon + dlon)
         keys = []
         for layer in ("landcover", "land_use", "infrastructure"):
@@ -1733,7 +1866,8 @@ class Surface:
     def clear_fuel_pads(self, *, all_road_pads=False):
         """A gas toggle keeps frontage pads. A terrain worker starts each job with the server's pads."""
         with self._lock:
-            self._fuel_pads.clear()
+            for sid in [k for k in self._fuel_pads if not str(k).startswith("bus:")]:     # (the bus yards stay)
+                del self._fuel_pads[sid]
             if all_road_pads:
                 self._frontage_pads.clear()
 
@@ -1747,11 +1881,39 @@ class Surface:
                     if a1 >= la0 and a0 <= la1 and b1 >= lo0 and b0 <= lo1]
 
     def fuel_pad_items(self, lat, lon):
-        """[(station id, rings)] within the points' bounding box, when gas stations are on."""
-        return self._pad_items(self._fuel_pads, lat, lon) if self.gas_pads else []
+        """[(station id, rings)] of the kept pads within the points' bounding box (gas stations', bus station yards',
+        walkways' loose pads); [] when neither gas_pads nor bus_pads is on."""
+        return self._pad_items(self._fuel_pads, lat, lon) if (self.gas_pads or self.bus_pads) else []
+
+    def bus_pad_items(self, lat, lon):
+        """[(station id, rings)] of the kept bus station yards ("bus:" ids) within the points' bounding box (busyard.YardGrader
+        levels the ground there); [] when bus_pads is off."""
+        if not self.bus_pads:
+            return []
+        return [(sid, rings) for sid, rings in self._pad_items(self._fuel_pads, lat, lon) if str(sid).startswith("bus:")]
 
     def frontage_pad_items(self, lat, lon):
         return self._pad_items(self._frontage_pads, lat, lon)
+
+    def pad_digest(self, la0, la1, lo0, lo1, bus_only=False):
+        """A hash of the kept pads whose boxes reach the box (degrees): the bus station yards (the ground's levelling,
+        busyard.YardGrader) and, unless bus_only, the fuel and frontage pads (paint_ground_pads), each in the order
+        kept (the painters draw them so), with the switches that select them. The disk block cache's keys
+        (blockcache.py): a block or chunk built before a road tile handed in a pad near it is another one."""
+        import hashlib
+        lat, lon = np.array([la0, la1], np.float64), np.array([lo0, lo1], np.float64)
+        h = hashlib.sha256(repr((bool(self.gas_pads), bool(self.bus_pads), bool(bus_only))).encode())
+        stores = [self._fuel_pads] if bus_only else [self._fuel_pads, self._frontage_pads]
+        for store in stores:
+            for sid, rings in self._pad_items(store, lat, lon):
+                if bus_only and not (self.bus_pads and str(sid).startswith("bus:")):
+                    continue
+                h.update(repr(sid).encode() + b"\0")
+                for la, lo in rings:
+                    h.update(np.ascontiguousarray(la, np.float64).tobytes() + b"|"
+                             + np.ascontiguousarray(lo, np.float64).tobytes() + b";")
+            h.update(b"#")
+        return h.digest()
 
     def paint_ground_pads(self, idx, lat, lon):
         idx = paint_pads(idx, lat, lon, self.fuel_pads(lat, lon))
@@ -1790,32 +1952,73 @@ class Surface:
                     log.debug("surface: %s of %s: %s: %s", layer, key, type(e).__name__, e)
         return out
 
+    def natural_land(self, lat, lon):
+        """The "land" Features (natural.py) of the cells around the points that are cached; never waits (a missing
+        cell is fetched in the background and nothing built now is kept: revisit.fault)."""
+        lat = np.asarray(lat, np.float64)
+        lon = np.asarray(lon, np.float64)
+        out = []
+        for key in mapcells.cells_for_points(lat, lon):
+            if not self.md.has(key, "land"):
+                self._queue(key, ("land",))
+                revisit.fault()
+                continue
+            try:
+                out.append(self.md.cell(key, layers=("land",), kind="background").layers.get("land"))
+            except Exception as e:      # an unreadable cache file: like a missing one
+                log.debug("surface: land of %s: %s: %s", key, type(e).__name__, e)
+        return out
+
     def urban(self, lat, lon):
         """Built-up land cover (WorldCover 50) at the points: roads.road_specs's urban_fn. Uncached cells
         read as not built-up."""
         return self.classes(lat, lon)[0] == roadsmod.URBAN_CLASS
 
     @profile_step('Land cover')
-    def classes(self, lat, lon):
+    def classes(self, lat, lon, *, fetch=True):
         """(WorldCover class per point, complete): 0 (no data) where the cell is not cached yet. The
-        land cover is read at the warped points (warp: organic borders)."""
+        land cover is read at the warped points (warp: organic borders). Distant cliffs
+        use fetch=False to read available cover without expanding the download area."""
         lat, lon = warp(lat, lon)
-        out = np.zeros(lat.shape, np.uint8)
-        complete = True
-        for key in mapcells.cells_for_points(lat, lon):
-            r = self._cached(key)
-            lon0, lat0, lon1, lat1 = key.bounds()
-            inside = (lat >= lat0) & (lat < lat1) & (lon >= lon0) & (lon < lon1)
-            if not inside.any():
-                continue
-            if r is None:
-                complete = complete and not self._is_queued(key)
-                if not complete:
-                    revisit.fault()         # (not cached yet: nothing built now is kept)
-                continue
-            out[inside] = r.sample(lon[inside], lat[inside])
-        out[np.abs(lat) > mapcells.MAX_LAT] = POLAR_CLASS
-        return out, complete
+        fast.require(564, "land-cover raster samples")
+        source = self._cached if fetch else lambda key: self._cached(key, fetch=False)
+        missing = self._is_queued if fetch else lambda key: not self.md.has(key, "landcover")
+        out, complete = fast._ef.landcover_samples(lat.ravel(), lon.ravel(), mapcells.cells_for_points(lat, lon),
+                                                   source, missing, revisit.fault,
+                                                   mapcells.MAX_LAT, POLAR_CLASS)
+        return out.reshape(lat.shape), complete
+
+    def block_classes(self, frame, cx, cy, lat, lon):
+        """Raw classes on a physics block's exact lattice, with bounded native reuse of overlapping chunks.
+
+        MapData's decoded layers are immutable. Weak identity tokens invalidate cached classes when a layer is
+        replaced or reloaded, without pinning its data. Incomplete inputs are never retained; overrides stay live.
+        Arbitrary-point consumers still use classes(). This is cache marshalling, not a second sampler/cache.
+        """
+        fast.require(171, "physics-block land-cover reuse")
+        lat, lon = np.asarray(lat, np.float64), np.asarray(lon, np.float64)
+        bounds = fast._ef.class_grid_bounds(lat, lon, WARP_OCTAVES)
+        if bounds is None:
+            return self.classes(lat, lon)
+        sources, snapshots = [], []
+        for key in mapcells.cells_for_bbox(*bounds):
+            # Check only; an unused halo cell must not trigger a download or an incomplete-input fault.
+            if not self.md.has(key, "landcover"):
+                return self.classes(lat, lon)
+            raster = self._cached(key)
+            snapshots.append(raster)  # pin only during this call, never for the cache's lifetime
+            sources.append((str(key), None if raster is None else weakref.ref(raster)))
+        cache = getattr(self, "_class_grid", None)
+        if cache is None:
+            cache = self._class_grid = fast._ef.ClassGridCache(8 * 1024 * 1024)
+        n = lat.shape[0]
+        if lat.shape != (n, n) or lon.shape != lat.shape:
+            raise ValueError("block_classes needs matching square grids")
+        plan, missing = cache.lookup((frame.lat0, frame.lon0, frame.h0, heightmap.SQUARE), WARP_OCTAVES,
+                                     heightmap.lattice_index(cx, n), heightmap.lattice_index(cy, n), n, sources)
+        values, complete = (self.classes(lat.ravel()[missing], lon.ravel()[missing]) if len(missing)
+                            else (np.empty(0, np.uint8), True))
+        return cache.finish(plan, np.ascontiguousarray(values, np.uint8), complete), complete
 
     def _is_queued(self, key):
         with self._lock:

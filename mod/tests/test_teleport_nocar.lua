@@ -141,11 +141,15 @@ local function answer(groundZ, extra)
   return req
 end
 
+-- (the modding API's rebased event, api.lua 1.7: what core says at each move of the origin)
+local rebased = {}
+beamngEarth_api = { _event = function(event, info) if event == 'rebased' then rebased[#rebased + 1] = info end end }
+
 core.onExtensionLoaded()
 local st = core._state()       -- (the level's state: made fresh on load)
 frames(3)
 T.check(#received('hello') == 1, 'connected (hello sent)')
-serverSend({ type = 'hello', protocol = 4, format = 3, serverVersion = '0.4.0', sessionId = 's1', farFormat = 'cdae',
+serverSend({ type = 'hello', overtureRelease = '2026-11-18.0', protocol = 4, format = 3, serverVersion = '0.4.0', sessionId = 's1', farFormat = 'cdae',
   material = 'bngEarthFar_v3', nearVisual = 'terrain' })
 T.check(pumpUntil(function() return #received('prepare_anchor') == 1 end), 'the level start\'s teleport asked with no car')
 
@@ -156,6 +160,9 @@ groundAt = function() return 1176 end
 local req = answer(1180)
 local commits = #received('commit_anchor')
 T.check(pumpUntil(function() return #received('commit_anchor') == commits + 1 end), 'commit with no car')
+T.check(#rebased == 1 and rebased[1].purpose == 'teleport' and rebased[1].oldLat == nil
+  and rebased[1].lat == st.anchor.lat and rebased[1].lon == st.anchor.lon and rebased[1].anchorId == st.anchorId,
+  'the API hears the first origin (rebased: a teleport, no origin before it)')
 local put = cam.puts[#cam.puts]
 T.check(put and near(put.x, req.px or 0) and near(put.y, req.py or 0) and near(put.z, 1181 + 5),
   string.format('commit frame: the camera over the target (%.1f, %.1f, %.1f)', put and put.x or 0 / 0, put and put.y or 0 / 0, put and put.z or 0 / 0))
@@ -188,6 +195,9 @@ put = cam.puts[#cam.puts]
 T.check(st.placeSnapped == false and near(put.x, req.px) and near(put.y, req.py) and req.py < -100,
   'adopted anchor: the target off its origin, not snapped')
 T.check(near(put.z, 1176 + 1 + core.CAM_ABOVE_M), string.format('adopted anchor: 3 m over the ground the ray found (%.1f)', put.z))
+T.check(rebased[1].distance == nil and #rebased >= 2 and rebased[#rebased].purpose == 'teleport'
+  and type(rebased[#rebased].distance) == 'number' and rebased[#rebased].distance > 1000,
+  string.format('rebased (1.13): the distance between the origins (%s m; none at the first)', tostring(rebased[#rebased].distance)))
 mps.adoptAnchor = adopt
 
 -- 2. a map teleport with the camera's move reported 3 frames late: the target is the player meanwhile (not the old
@@ -274,11 +284,16 @@ commits = #received('commit_anchor')
 T.check(pumpUntil(function() return #received('commit_anchor') == commits + 1 end), 'commit (held again)')
 T.check(pumpUntil(function() return st.placeFrames == nil end, 10) and st.camAt ~= nil, 'held')
 local nPrep = #received('prepare_anchor')
+local nRebased, latBefore, lonBefore = #rebased, st.anchor.lat, st.anchor.lon
 T.check(core.rebaseTo(st.anchor.lat + 0.01, st.anchor.lon), 'a rebase asked while held')
 T.check(pumpUntil(function() return #received('prepare_anchor') == nPrep + 1 end, 5), 'its anchor asked')
 answer(905)
 commits = #received('commit_anchor')
 T.check(pumpUntil(function() return #received('commit_anchor') == commits + 1 end, 60), 'the rebase committed')
+local rbd = rebased[#rebased]
+T.check(#rebased == nRebased + 1 and rbd.purpose ~= 'teleport' and rbd.oldLat == latBefore and rbd.oldLon == lonBefore
+  and rbd.lat == st.anchor.lat and rbd.lat ~= latBefore and rbd.anchorId == st.anchorId,
+  'the API hears the rebase: the origin before and the new one (' .. tostring(rbd and rbd.purpose) .. ')')
 T.check(st.camAt == nil, 'a rebase lets the held target go (it was in the old frame)')
 core_camera.setPosRot = ignore
 
@@ -449,7 +464,7 @@ core.onExtensionUnloaded()
 core.onExtensionLoaded()
 st = core._state()
 frames(3)
-serverSend({ type = 'hello', protocol = 4, format = 3, serverVersion = '0.4.0', sessionId = 's2', farFormat = 'cdae',
+serverSend({ type = 'hello', overtureRelease = '2026-11-18.0', protocol = 4, format = 3, serverVersion = '0.4.0', sessionId = 's2', farFormat = 'cdae',
   material = 'bngEarthFar_v3', nearVisual = 'terrain' })
 local nPrep = #received('prepare_anchor')
 T.check(pumpUntil(function() return #received('prepare_anchor') == nPrep + 1 end), 'a new level: its start asked')

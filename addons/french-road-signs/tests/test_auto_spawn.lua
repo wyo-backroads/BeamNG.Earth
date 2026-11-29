@@ -42,8 +42,13 @@ T.check(mode.bneFrenchRoadSigns == 'manual', 'modScript registers the extension 
 -- The mod manager can start the extension in a game without BeamNG.Earth installed.
 local scene = 'gridmap_v2'
 function getCurrentLevelIdentifier() return scene end
+local privateLoads = 0
+local function forbidPrivateGeodesy()
+  privateLoads = privateLoads + 1
+  error('private BeamNG.Earth geodesy is unavailable')
+end
 package.loaded['beamngEarth/geodesy'] = nil
-package.preload['beamngEarth/geodesy'] = function() error('BeamNG.Earth is unavailable') end
+package.preload['beamngEarth/geodesy'] = forbidPrivateGeodesy
 extensions = {}
 local addon = dofile(client .. '/lua/ge/extensions/bneFrenchRoadSigns.lua')
 if addon.onExtensionLoaded then addon.onExtensionLoaded() end
@@ -62,6 +67,10 @@ package.loaded['beamngEarth/net'] = { isConnected = function() return connected 
 local api = require('beamngEarth/api')
 extensions = { beamngEarth_api = api }
 beamngEarth_api = api
+if api.toGame then
+  package.loaded['beamngEarth/geodesy'] = nil
+  package.preload['beamngEarth/geodesy'] = forbidPrivateGeodesy
+end
 
 local surfaceHeight = 110
 local raisedAtY, raisedBy, rays = nil, 0, 0
@@ -130,13 +139,27 @@ visit(near.lat, near.lon, st.anchor)
 tick()
 T.check(oneSign('returning to the first site'):getID() == first:getID(), 'an out-of-range neighbor is independently removed')
 
-local newAnchor = geo.newAnchor(near.lat + 0.003, near.lon + 0.004)
+if api.rebasing then
+  local before = rays
+  st.rebasing = {}
+  tick()
+  T.check(rays == before and oneSign('while rebasing'):getID() == first:getID(),
+    'a public rebase in progress leaves props and collider probes alone')
+  st.rebasing = nil
+end
+local newAnchor = geo.newAnchor(near.lat + 0.020, near.lon + 0.035)
 visit(near.lat, near.lon, newAnchor)
+addon.onBeamNGEarthRebased()
+T.check(#signs() == 0, 'the rebase hook clears props in the old frame immediately')
 tick()
 local rebased = oneSign('same site after a rebase')
 local x, y = newAnchor:geodeticToWorld(near.lat, near.lon, 0)
 T.near(rebased.pos.x, x, 0.10, 'rebase updates local east coordinate')
 T.near(rebased.pos.y, y, 0.10, 'rebase updates local north coordinate')
+local nx, ny = newAnchor:northAt(x, y)
+xx, yy = geo.beamngRotate(rebased.rot.x, rebased.rot.y, rebased.rot.z, rebased.rot.w, 0, 1, 0)
+T.near(xx, ny, 0.000001, 'true-north sample updates the bearing east component')
+T.near(yy, -nx, 0.000001, 'true-north sample updates the bearing north component')
 
 st.pending = { purpose = 'teleport' }
 addon.onBeamNGEarthTeleported()
@@ -199,4 +222,43 @@ tick()
 oneSign('another Earth mission')
 addon.onExtensionUnloaded()
 T.check(#signs() == 0, 'extension unload deletes its sign')
+
+-- API 1.6 has the public transform but predates the rebase hook. It can omit the private module entirely.
+local projected = {}
+local transform = api.toGame or function(lat, lon) return st.anchor:geodeticToWorld(lat, lon, 0) end
+beamngEarth_api = {
+  version = function() return 1, 6 end,
+  inWorld = api.inWorld, ready = api.ready, pose = api.pose,
+  toGame = function(lat, lon)
+    if lon == near.lon then projected[lat] = true end
+    return transform(lat, lon)
+  end,
+}
+package.loaded['beamngEarth/geodesy'] = nil
+package.preload['beamngEarth/geodesy'] = forbidPrivateGeodesy
+addon = dofile(client .. '/lua/ge/extensions/bneFrenchRoadSigns.lua')
+visit(near.lat, near.lon)
+tick()
+oneSign('API 1.6 without a private module')
+T.check(projected[near.lat] and projected[near.lat + 0.0001], 'public transform projects both sign and true north')
+visit(near.lat, near.lon, newAnchor)
+tick()
+local polled = oneSign('API 1.6 rebase without an event')
+T.near(polled.pos.x, x, 0.10, 'poll sees the new anchor without a rebase hook')
+T.near(polled.pos.y, y, 0.10, 'poll places the sign in the new frame')
+beamngEarth_api.toGame = function() return nil end
+tick()
+T.check(#signs() == 0, 'unavailable public coordinates remove the old prop')
+T.check(privateLoads == 0, 'public API hosts never attempt a private geodesy require')
+
+local legacyLoads = 0
+beamngEarth_api.version = function() return 1, 5 end
+beamngEarth_api.toGame = nil
+package.preload['beamngEarth/geodesy'] = function() legacyLoads = legacyLoads + 1; return geo end
+tick()
+local legacy = oneSign('legacy v1 without public transform')
+T.check(legacyLoads == 1, 'legacy host lazily loads its private geodesy fallback')
+T.near(legacy.pos.x, x, 0.10, 'legacy fallback projects the sign in the current frame')
+addon.onExtensionUnloaded()
+
 T.done('French road sign auto placement')

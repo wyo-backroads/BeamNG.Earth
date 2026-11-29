@@ -5,6 +5,7 @@ scales the far field's K (more / fewer tiles, the exact-level rule near the car 
 buildings' / skyline's / far bridges' reach, and sets the ground photo's size (Server.set_base_px: the photo, its packed
 cache entry and every size's flat AO map the level ships)."""
 import asyncio
+import math
 import os
 import sys
 import tempfile
@@ -55,14 +56,16 @@ class GraphicsMessageTest(unittest.TestCase):
     def test_defaults_are_todays(self):
         c = self.conn([])
         self.assertEqual((c.lod_scale, c.tree_scale, c.building_scale), (1.0, 1.0, 1.0))
-        self.assertIs(c.kfun(), self.s.kfun, "no scale: the server's own K")
+        self.assertEqual(c.far.ks(c, self.s, 5)[1:], [float(self.s.kfun(lvl)) for lvl in range(1, 6)],
+                         "no scale: the server's own K")
         self.assertEqual((c.veg.send_m, c.bldfar.send_m), (vegetation.SEND_M, buildings.FAR_SEND_M))
         self.assertEqual(self.s.base_px, earthd.BASE_PX)
 
     def test_scales(self):
         c = self.conn([{"type": "graphics", "lodScale": 2.0, "treeScale": 2.2, "buildingScale": 1.5, "photoPx": 4096}])
-        self.assertEqual(c.kfun()(1), 2.0 * self.s.kfun(1))
-        self.assertEqual(c.kfun()(5), 2.0 * self.s.kfun(5))
+        ks = c.far.ks(c, self.s, 5)        # (K of levels 0..5: earthfast FarState, the selection's own)
+        self.assertEqual(ks[1], 2.0 * self.s.kfun(1))
+        self.assertEqual(ks[5], 2.0 * self.s.kfun(5))
         self.assertAlmostEqual(c.veg.send_m, vegetation.SEND_M * 2.2)
         self.assertAlmostEqual(c.veg.drop_m - c.veg.send_m, vegetation.DROP_M - vegetation.SEND_M, msg="its hysteresis")
         self.assertEqual(c.bldfar.send_m, buildings.FAR_SEND_M * 1.5)
@@ -84,10 +87,66 @@ class GraphicsMessageTest(unittest.TestCase):
     def test_fixed_view_distance_caps_the_far_field(self):
         c = self.conn([{"type": "graphics", "viewM": 40000}])
         self.assertEqual(c.view_cap, 40000.0)
+        c = self.conn([{"type": "graphics", "viewM": 1000}])
+        self.assertEqual(c.view_cap, 1000.0, "1 km, the settings' least (players asked for under 20 km)")
         c = self.conn([{"type": "graphics", "viewM": 500}, {"type": "graphics", "lodScale": 1.3}])
-        self.assertEqual(c.view_cap, earthd.VIEW_CAP_MIN_M, "at least 10 km; a message without it keeps it")
+        self.assertEqual(c.view_cap, earthd.VIEW_CAP_MIN_M, "at least 1 km; a message without it keeps it")
         c = self.conn([{"type": "graphics", "viewM": 40000}, {"type": "graphics", "viewM": 0}])
         self.assertIsNone(c.view_cap, "0: the real horizon again")
+
+    def test_pixel_error_setting(self):
+        """lodPx (the mod's Terrain pixel error): the connection's screen-space LOD tau, over the server's --lod-px;
+        clamped to 0 .. LOD_PX_MAX; junk ignored; the View it builds carries it and the known tile errors."""
+        c = self.conn([])
+        self.assertIsNone(c.lod_px)
+        self.assertEqual(c.lod_px_now(), self.s.lod_px, "not sent: the server's")
+        self.s.lod_px = 3.0
+        self.assertEqual(c.lod_px_now(), 3.0)
+        c = self.conn([{"type": "graphics", "lodPx": 0}])
+        self.assertEqual(c.lod_px_now(), 0.0, "the mod's 0 turns the server's off for its connection")
+        c = self.conn([{"type": "graphics", "lodPx": 1.5}, {"type": "graphics", "lodPx": "x"},
+                       {"type": "graphics", "lodPx": True}])
+        self.assertEqual(c.lod_px_now(), 1.5)
+        c = self.conn([{"type": "graphics", "lodPx": 99}])
+        self.assertEqual(c.lod_px_now(), earthd.LOD_PX_MAX)
+        c = self.conn([{"type": "graphics", "lodPx": 2}])
+        self.assertIsNone(c.far.view_args(c, self.s), "no camera yet")
+        a = self.s.new_anchor(40.0, -80.0)
+        self.s.anchors[a.id] = a
+        c.active = c.cam_aid = a.id
+        c.cam = {"x": 10.0, "y": 20.0, "z": 5.0, "fovDeg": 60, "h": 1440}
+        self.s.lod_errs[(a.id, (3, 1, 0))] = 0.4
+        self.s.glod_errs[(14, 1, 2)] = 0.7
+        v = c.far.view_args(c, self.s)      # (cx, cy, dz, ppr, tau, reach, h, cap, cells, errs, aid, gerr)
+        self.assertEqual(v[4], 2.0)
+        self.assertAlmostEqual(v[3], 1440 / (2 * math.tan(math.radians(30))))
+        errs, aid = v[9], v[10]
+        self.assertEqual(errs.get((aid, (3, 1, 0))), 0.4)
+        self.assertIsNone(errs.get((aid, (3, 2, 0))))
+        self.assertEqual(v[11][(14, 1, 2)], 0.7)
+
+    def test_pixels_per_radian_smoothed_and_capped(self):
+        c = self.conn([])
+        base = 1440 / (2 * math.tan(math.radians(earthd.LOD_BASE_FOV_DEG) / 2))
+        self.assertAlmostEqual(c.far.lod_ppr(1440, 60, 100.0), base)
+        # zoomed in: at most LOD_PPR_ZOOM times the base FOV's
+        self.assertAlmostEqual(c.far.lod_ppr(1440, 5, 101.0), earthd.LOD_PPR_ZOOM * base)
+        # zoomed out again: the most of the last LOD_PPR_WINDOW_S seconds ...
+        self.assertAlmostEqual(c.far.lod_ppr(1440, 90, 102.0), earthd.LOD_PPR_ZOOM * base)
+        # ... then the new one
+        wide = 1440 / (2 * math.tan(math.radians(45)))
+        self.assertAlmostEqual(c.far.lod_ppr(1440, 90, 101.0 + earthd.LOD_PPR_WINDOW_S + 0.5), wide)
+
+    def test_tile_errors_kept(self):
+        s = self.s
+        info = earthd.TileInfo([0, 0, 0], 3.0, None, 0.0, None, 0, 0.0, err_n=1.25)
+        s.note_lod_err((7, "2_1_-3"), info)
+        s.note_lod_err((earthd.GLOBAL_AID, "m14_5_6"), info)
+        s.note_lod_err((7, "1_0_0_c14_5_6"), earthd.TileInfo([0, 0, 0], 3.0, None, 0.0, None, 0, 0.0,
+                                                             tile=ff.Piece(1, 0, 0, 14, 5, 6, (), ())))
+        self.assertEqual(s.lod_errs[(7, (2, 1, -3))], 1.25)
+        self.assertEqual(s.glod_errs[(14, 5, 6)], 1.25)
+        self.assertEqual(s.lod_errs[(7, (1, 0, 0))], 3.0, "no err_n: the vertical error; a piece: its node's")
 
     def test_terrain_detail_scales_the_far_field_but_not_the_exact_level(self):
         lay = self.s.layout
@@ -96,7 +155,8 @@ class GraphicsMessageTest(unittest.TestCase):
         counts = {}
         for scale in (0.75, 1.0, 2.0):
             c = self.conn([{"type": "graphics", "lodScale": scale}])
-            tiles, _ = ff.select(37.0, -91.0, [ring], kfun=c.kfun(), radius=150000.0, max_level=ff.HORIZON_MAX_LEVEL,
+            ks = c.far.ks(c, self.s, ff.HORIZON_MAX_LEVEL)     # (this connection's K by level)
+            tiles, _ = ff.select(37.0, -91.0, [ring], kfun=ks.__getitem__, radius=150000.0, max_level=ff.HORIZON_MAX_LEVEL,
                                  min_level=lay.min_level, radii=self.s.near_radii, layout=lay, disc=True, forced_level=-1)
             counts[scale] = len(tiles)
             under = [t for t in tiles.values() if ff.overlaps(t.bbox, block)]

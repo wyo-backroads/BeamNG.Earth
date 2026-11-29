@@ -34,8 +34,9 @@ import geotiles  # noqa: E402
 
 LAT, LON = 39.2834, -76.5934
 BRIDGE_LAT, BRIDGE_LON = 39.2617, -76.611        # (Baltimore's Hanover Street bridge: a square with far bridge pieces)
-CACHE = os.path.expanduser("~/.cache/beamng-earth")
-HAVE_DATA = os.path.isdir(os.path.join(CACHE, "mapdata")) and os.environ.get("BNGE_FARGEO_REAL", "1") != "0"
+from geo_test_cache import SOURCE, work_cache
+
+HAVE_DATA = os.path.isdir(os.path.join(SOURCE, "mapdata")) and os.environ.get("BNGE_FARGEO_REAL", "1") != "0"
 ROADS_LUA = Path(__file__).resolve().parents[2] / "mod/beamng_earth/lua/ge/extensions/beamngEarth/roads.lua"
 
 
@@ -188,10 +189,73 @@ class TrackerTest(unittest.TestCase):
               f"anchor tiles {old[0]} / after {old[1]} ({kinds})")
 
 
+    def test_packs_past_the_inner_reach(self):
+        """hello.farPack (buildings.PACK_*): the road geotiles' far tiles only in squares within PACK_INNER_M (whole),
+        a pack per square past it out to the far reach, none of a square with far tiles; the inner reach past the road
+        tiles' drop distance (a pack's square never holds a road geotile showing its own buildings)."""
+        import types
+        import earthd
+        import roads as roadsmod
+        self.assertGreater(buildings.PACK_INNER_M, roadsmod.DROP_M)
+        builds, lock = [], threading.Lock()
+
+        def geo(kind):
+            def mk(_aid):
+                def build(gx, gy):
+                    with lock:
+                        builds.append((kind, gx, gy))
+                    z = {"bldfar": geotiles.FAR_Z, "bldpack": geotiles.SKY_Z, "bldsky": geotiles.SKY_Z}[kind]
+                    return f"/x/{kind}.json", 1, geotiles.centre(gx, gy, z), 0.0, {}
+                return build
+            return mk
+        c = types.SimpleNamespace(bldfar=None, bldsky=None, brfar=None, bldpack=None, building_scale=1.0, far_pack=True)
+        earthd.Connection.make_far_trackers(c, True)
+        self.assertIsNotNone(c.bldpack)
+        self.assertEqual(c.bldfar.send_m, min(buildings.FAR_SEND_M, buildings.PACK_INNER_M))
+        self.assertEqual(c.bldpack.send_m, buildings.FAR_SEND_M)
+        trs = [(k, getattr(c, k), geo(k)) for k in ("bldfar", "bldpack")]
+        _n, msgs = self.drive(trs, [(1, geodesy.EnuFrame(LAT, LON))], builds)
+        far = {tuple(map(int, m["key"][4:].split("_"))) for m in msgs if m["type"] == "bldfar_tile"}
+        packs = {tuple(map(int, m["key"][4:].split("_"))) for m in msgs if m["type"] == "bldpack_tile"}
+        squares = {geotiles.parent(x, y, geotiles.FAR_Z, geotiles.SKY_Z) for x, y in far}
+        self.assertTrue(packs and squares, "both far tiles and packs")
+        self.assertFalse(packs & squares, "no pack over a square with far tiles")
+        for sq in squares:
+            self.assertLessEqual(set(geotiles.children(*sq, geotiles.SKY_Z, geotiles.FAR_Z)), far, "whole squares")
+        print(f"\npacks: {len(far)} far tiles in {len(squares)} squares + {len(packs)} packs "
+              f"(without packs: about {len(far) + 16 * len(packs)} far tiles)")
+        # off (no hello.farPack): no pack tracker, the far tiles out to the far reach
+        c2 = types.SimpleNamespace(bldfar=None, bldsky=None, brfar=None, bldpack=None, building_scale=1.0)
+        earthd.Connection.make_far_trackers(c2, True)
+        self.assertIsNone(c2.bldpack)
+        self.assertEqual(c2.bldfar.send_m, buildings.FAR_SEND_M)
+        c2.bldfar.close()
+
+
+class FarFirstTest(unittest.TestCase):
+    def test_least_urgent_wait_for_the_first_far_field(self):
+        """earthd.Connection.far_first_pending: after a teleport the packs, skyline and far bridges wait for the place's
+        far field (far_done after the commit), at most FAR_FIRST_HOLD_S; none before any teleport."""
+        import time
+        import types
+        import earthd
+        c = types.SimpleNamespace()
+        self.assertFalse(earthd.Connection.far_first_pending(c), "no teleport yet")
+        c.anchor_at = time.monotonic()
+        self.assertTrue(earthd.Connection.far_first_pending(c), "teleported, far field not done")
+        c.far_done_at = c.anchor_at - 1.0
+        self.assertTrue(earthd.Connection.far_first_pending(c), "a far_done of the place before")
+        c.far_done_at = c.anchor_at + 0.5
+        self.assertFalse(earthd.Connection.far_first_pending(c), "its far field done")
+        c.far_done_at, c.anchor_at = 0.0, time.monotonic() - earthd.FAR_FIRST_HOLD_S - 1
+        self.assertFalse(earthd.Connection.far_first_pending(c), "held at most FAR_FIRST_HOLD_S")
+
+
 class AgreementTest(unittest.TestCase):
     def test_constants(self):
         src = ROADS_LUA.read_text()
         self.assertEqual(int(re.search(r"^M\.FAR_GEO = (\d+)", src, re.M).group(1)), buildings.FAR_GEO)
+        self.assertEqual(int(re.search(r"^M\.FAR_PACK = (\d+)", src, re.M).group(1)), buildings.FAR_PACK)
         self.assertEqual(int(re.search(r"^M\.SKY_UNIT = (\d+)", src, re.M).group(1)), buildings.SKY_UNIT)
         self.assertEqual(2 ** (geotiles.FAR_Z - geotiles.SKY_Z), buildings.SKY_UNIT)
         self.assertEqual(geotiles.FAR_Z, geotiles.Z, "far buildings in the road geotiles' own grid")
@@ -209,9 +273,10 @@ class RealDataTest(unittest.TestCase):
             lon_b = LON + 15000.0 / (111320.0 * math.cos(math.radians(LAT)))
             outs = []
             for i, (alat, alon) in enumerate(((LAT, LON), (LAT, lon_b))):
-                r = subprocess.run([sys.executable, os.path.join(here, "fargeo_content.py"), os.path.join(tmp, str(i)),
-                                    str(LAT), str(LON), str(BRIDGE_LAT), str(BRIDGE_LON), str(alat), str(alon)],
-                                   capture_output=True, text=True, timeout=1200)
+                with work_cache() as cache:
+                    r = subprocess.run([sys.executable, os.path.join(here, "fargeo_content.py"), os.path.join(tmp, str(i)),
+                                        str(LAT), str(LON), str(BRIDGE_LAT), str(BRIDGE_LON), str(alat), str(alon)],
+                                       env=dict(os.environ, BNGE_GEO_WORK_CACHE=cache), capture_output=True, text=True, timeout=1200)
                 self.assertEqual(r.returncode, 0, r.stderr[-2000:])
                 outs.append(r.stdout)
             self.assertTrue(outs[0].strip(), "content written")
@@ -236,7 +301,10 @@ class RealDataTest(unittest.TestCase):
         self.addCleanup(setattr, railways, "COARSE_AT", railways.COARSE_AT)
         self.addCleanup(setattr, bw, "_s", getattr(bw, "_s", None))
         revisit.ON = False
-        bw._s = bw._State(CACHE, True, True, True, True, True, True, True)
+        copy = work_cache()
+        cache = copy.__enter__()
+        self.addCleanup(copy.__exit__, None, None, None)
+        bw._s = bw._State(cache, True, True, True, True, True, True, True)
         raw = lambda la, lo: bw.ground(None, la, lo, bw._s.dem.sample(la, lo, 15))     # noqa: E731
         sx, sy = geotiles.tile_of(LAT, LON, geotiles.SKY_Z)
         keys = geotiles.children(sx, sy, geotiles.SKY_Z, geotiles.FAR_Z)

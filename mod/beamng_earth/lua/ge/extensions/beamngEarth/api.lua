@@ -13,20 +13,51 @@
 --   onBeamNGEarthWorldReady(info)     the world around the player is loaded (after the level loads, a teleport)
 --   onBeamNGEarthTeleported(info)     a teleport finished: info.lat / lon where the player is now
 --   onBeamNGEarthRouteArrived(info)   the GPS destination reached: info.lat / lon / name
+--   onBeamNGEarthWaypointReached(info) a GPS waypoint passed (1.2, has('gpsRoute')): info.lat / lon / name / left
 --   onBeamNGEarthAddonOptions(info)   an add-on's options were saved on its Options tab: info.id, info.values
--- or with api.on(event, fn) ('worldReady', 'teleported', 'routeArrived', 'addonOptions'), which returns a handle for
--- api.off(handle).
+--   onBeamNGEarthRebased(info)        the world's origin moved (1.7, has('rebase')): info.lat / lon the new origin,
+--                                     oldLat / oldLon the one before (nil at the first), anchorId, purpose, distance
+--                                     (1.13: m between the origins, the straight chord); api.fromOldFrame moves a kept point
+--   onBeamNGEarthContentChanged(info) the streamed world changed (1.12, has('contentChanged')): buildings, roads,
+--                                     colliders, the road graph or the town came or went since the last one; at
+--                                     most once every CONTENT_GAP_S (info: kinds, x0 / y0 / x1 / y1, below)
+-- or with api.on(event, fn) ('worldReady', 'teleported', 'routeArrived', 'addonOptions', 'rebased', 'contentChanged'),
+-- which returns a handle for api.off(handle).
 --
 -- Options (1.1, has('options')): an add-on declares them in its beamngEarth_addon.json ({"options": [{"key": "port",
 -- "label": "Port", "type": "int", "default": 47700, "min": 1024, "max": 65535}]}, docs/ADDONS.md); the player sets them
 -- on its Options tab; api.addonOptions(id) is { key = value } (the defaults until then), or nil before the list came.
--- Pure reads are cheap (no allocation beyond the returned table); nothing here blocks or talks to the network itself.
+-- Places (1.4, has('places') / has('buildings')): api.places(lat, lon, opts, callback) asks the BeamNG.Earth app for
+-- Overture's places round a point (every kind, docs/ADDONS.md); the callback gets each answer (one at once from the map
+-- cells on disk, one more later when some were missing: result.pending says whether another is coming).
+-- Pure reads are cheap (no allocation beyond the returned table); nothing here blocks or talks to the network itself
+-- (places only sends a request to the app, which answers from what it has).
+-- A wide search over what is already on disk (1.8, has('cachedPlaces')): opts.cachedOnly takes the map cells the app
+-- has and asks for no others, with no second answer, so opts.radius may go to 25 km; it must name opts.categories,
+-- and result.truncated says the reach was cut back to the app's cell cap.
+-- The streamed world for mods that scan the scene (1.12; the 2026-11-27 mod-compatibility study: a stock level has its
+-- buildings at load, ours come and go as the player drives, so a scan at the level's start finds none):
+-- onBeamNGEarthContentChanged says when to look again, loadedBuildings(x, y, r) are the buildings made round a point
+-- (game coordinates, at once, no request), towns(lat, lon, opts, callback) the towns and villages round a point (the
+-- app's own copy of Overture's divisions), collisionReady(x, y, r) whether the colliders round a point are in.
+-- (1.9 to 1.11 are held for open pull requests: #1232 and #1249 both claim 1.9, one of them 1.10 then; #1566 1.11)
+-- The ground and the moving origin (1.13; the 2026-11-27 AWS Tornado study: a storm placed on the ground km away sank
+-- into hills and floated over valleys, and jumped with every teleport and rebase): groundHeight(x, y) is the ground
+-- anywhere the world is drawn (the terrain block's, past it the far field's drawn ground: ground.lua, which also makes
+-- the stock core_terrain.getTerrainHeight answer that past the block on our level), and fromOldFrame /
+-- fromOldFrameDir carry what an add-on kept in game coordinates across the last onBeamNGEarthRebased exactly.
 local M = {}
 
-M.MAJOR, M.MINOR = 1, 1
-local FEATURES = { pose = true, place = true, teleport = true, gps = true, notify = true, events = true, options = true }
+M.MAJOR, M.MINOR = 1, 13
+local FEATURES = { pose = true, place = true, teleport = true, gps = true, notify = true, events = true, options = true,
+  gpsRoute = true, inTunnel = true, weather = true, places = true, buildings = true, speedLimit = true,
+  routeGeometry = true, transform = true, routeSteps = true, rebase = true, cachedPlaces = true,
+  contentChanged = true, loadedBuildings = true, towns = true, collisionReady = true,
+  groundHeight = true, frameChange = true }
 local EVENTS = { worldReady = 'onBeamNGEarthWorldReady', teleported = 'onBeamNGEarthTeleported',
-  routeArrived = 'onBeamNGEarthRouteArrived', addonOptions = 'onBeamNGEarthAddonOptions' }
+  routeArrived = 'onBeamNGEarthRouteArrived', addonOptions = 'onBeamNGEarthAddonOptions',
+  waypointReached = 'onBeamNGEarthWaypointReached', rebased = 'onBeamNGEarthRebased',
+  contentChanged = 'onBeamNGEarthContentChanged' }
 
 local function core() return rawget(_G, 'beamngEarth_core') end
 local function state()
@@ -45,7 +76,8 @@ end
 
 -- The API's version: major (a change that can break callers), minor (additions).
 function M.version() return M.MAJOR, M.MINOR end
--- Whether this API has a feature: 'pose', 'place', 'teleport', 'gps', 'notify', 'events'.
+-- Whether this API has a feature: 'pose', 'place', 'teleport', 'gps', 'notify', 'events', ... ('places', 'buildings'
+-- since 1.4; docs/ADDONS.md lists them all).
 function M.has(name) return FEATURES[name] == true end
 -- BeamNG.Earth's app version ("1.8.2-beta"), once its app is connected; nil before.
 function M.earthVersion()
@@ -109,6 +141,65 @@ function M.pose()
   return p
 end
 
+-- Is the player (or x, y, z in game coordinates) under a roof: a tunnel, a covered arch, a parking structure (1.3,
+-- has('inTunnel'); GitHub #1028: an add-on's automatic headlights)? true / false; nil before the world is there. The
+-- rule the tunnel sound uses (ambience.inTunnel); the player's point is 1 m over its position (a car's cabin).
+function M.inTunnel(x, y, z)
+  local amb = mod('ambience')
+  if not (amb and type(amb.inTunnel) == 'function') then return nil end
+  if x == nil then
+    local st = state()
+    local pl = st and st.player
+    if not (pl and pl.x and pl.y and pl.z) then return nil end
+    x, y, z = pl.x, pl.y, pl.z + 1
+  end
+  local ok, r = pcall(amb.inTunnel, x, y, z)
+  if not ok then return nil end
+  return r == true
+end
+
+-- The posted speed limit of the road the player is on (1.5, has('speedLimit'); GitHub #1061: a sat nav add-on):
+-- { ms = the limit in m/s, mapped = true (the map's) / false (the road class's default) / nil (not known: where
+-- the limit is the AI's own speed the graph does not say), unit = 'mph' | 'kmh' (the country's signs) }; nil off the
+-- roads, before the world is there or off our level. The AI's target speed (lower in bends) is not it: the graph's
+-- posted field, else its speed where the two are the same.
+M.SPEED_ROAD_M = 4.0        -- m past the road's half width the player still counts as on it
+function M.speedLimit()
+  if not M.inWorld() then return nil end
+  local nav = mod('navgraph')
+  local g = nav and nav.currentGraph and nav.currentGraph()
+  local veh = getPlayerVehicle and getPlayerVehicle(0)
+  if not (g and veh and map and map.getMap and map.findClosestRoad) then return nil end
+  local ok, m = pcall(map.getMap)
+  if not ok or not m or not m.nodes then return nil end
+  local p = veh:getPosition()
+  local n1, n2, dist = map.findClosestRoad(p)
+  local a, b = n1 and m.nodes[n1], n2 and m.nodes[n2]
+  local e = a and b and a.links and (a.links[n2] or (b.links and b.links[n1]))
+  if not e or not e.speedLimit then return nil end
+  if dist and dist > (e.inRadius or 4) + M.SPEED_ROAD_M then return nil end
+  local raw = tonumber(e.posted)
+  local mapped = nil
+  if raw then mapped = raw > 0 end
+  return { ms = raw and math.abs(raw) or e.speedLimit, mapped = mapped,
+           unit = g.mph == false and 'kmh' or 'mph' }
+end
+
+-- The weather the world shows now (1.3, has('weather')): { rain = 0..1, snow = 0..1 (how hard it falls where the
+-- camera is: none above the cloud base), code (WMO weather code), tempC (at sea level), windMs, gustMs, visibilityM,
+-- rainMmH, snowCmH }, fields nil where not known; nil when there is no weather yet (before the first report, or the
+-- weather off).
+function M.weather()
+  local w = mod('weather')
+  if not w then return nil end
+  local m = type(w.current) == 'function' and w.current() or nil
+  if type(m) ~= 'table' then return nil end
+  local wind = type(m.wind) == 'table' and m.wind or {}
+  return { rain = tonumber(w.rainNow) or 0, snow = tonumber(w.snowNow) or 0, code = tonumber(m.code),
+    tempC = tonumber(m.slTempC), windMs = tonumber(wind.ms), gustMs = tonumber(wind.gustMs),
+    visibilityM = tonumber(m.visM), rainMmH = tonumber(m.rainMmH), snowCmH = tonumber(m.snowCmH) }
+end
+
 -- lat, lon of the player now (nil before the world is there).
 function M.position()
   local st = state()
@@ -152,17 +243,212 @@ function M.gpsSet(lat, lon, name)
   return gps.setDestination(lat, lon, type(name) == 'string' and name or nil) == true
 end
 
+-- The GPS through waypoints (1.2, has('gpsRoute'); GitHub #935): points { { lat, lon, name? }... }, the last the
+-- destination, at most 11 (10 waypoints), planned as one route. True, or false and why.
+function M.gpsSetRoute(points)
+  local gps = mod('gps')
+  if not gps or not gps.setRoute then return false, 'BeamNG.Earth is not loaded' end
+  return gps.setRoute(points)
+end
+
 function M.gpsClear()
   local gps = mod('gps')
   if gps then gps.clear() end
 end
 
--- The GPS destination and the way there: { lat, lon, name, remaining (m), eta (s), planning }, or nil without one.
+-- Route legs are pairs of distance/time. Neither public read may hand an add-on the GPS's own rows.
+local function copyLegs(legs)
+  if type(legs) ~= 'table' then return nil end
+  local out = {}
+  for i, leg in ipairs(legs) do out[i] = { leg[1], leg[2] } end
+  return out
+end
+
+-- The GPS destination and the way there: { lat, lon, name, remaining (m), eta (s), planning, waypoints, legs }, or
+-- nil without one (waypoints: those still ahead, { { lat, lon, name }... }; legs: the planned route's { { dist m,
+-- dur s }... } from the start through each waypoint, with waypoints only).
 function M.gps()
   local gps = mod('gps')
   local s = gps and gps.status and gps.status()
   if type(s) ~= 'table' then return nil end
-  return { lat = s.lat, lon = s.lon, name = s.name, remaining = s.remaining, eta = s.eta, planning = s.planning == true }
+  return { lat = s.lat, lon = s.lon, name = s.name, remaining = s.remaining, eta = s.eta, planning = s.planning == true,
+           waypoints = s.waypoints or {}, legs = copyLegs(s.legs), off = s.off, routeVersion = s.routeVersion }
+end
+
+local function copyRouteValue(value)
+  if type(value) ~= 'table' then return value end
+  local out = {}
+  for k, v in pairs(value) do out[k] = copyRouteValue(v) end
+  return out
+end
+
+-- The planned route (1.6, has('routeGeometry'); GitHub #1075): { version, points = { { lat, lon }... }, dist (m),
+-- dur (s), elev = { { distM, elevM }... }, legs }, as the map draws it, or nil without one. version changes with each
+-- new plan (a replan after a wrong turn too); gps().routeVersion is the current one. A copy: the caller may keep it.
+function M.gpsRoute()
+  local gps = mod('gps')
+  local r = gps and gps.route and gps.route()
+  if type(r) ~= 'table' or type(r.points) ~= 'table' then return nil end
+  local pts = {}
+  for i, p in ipairs(r.points) do pts[i] = { p[1], p[2] } end
+  local elev = nil
+  if type(r.elev) == 'table' then
+    elev = {}
+    for i, e in ipairs(r.elev) do elev[i] = { e[1], e[2] } end
+  end
+  return { version = r.version, points = pts, dist = r.dist, dur = r.dur, elev = elev, legs = copyLegs(r.legs),
+    steps = copyRouteValue(r.steps) }       -- 1.7, has('routeSteps'); nil with an older companion
+end
+
+------------------------------------------------------------------------------------------
+-- coordinates (1.6, has('transform'); GitHub #1075)
+
+-- lat, lon (and h m over the WGS84 ellipsoid, default 0) to the game's x, y, z in the current anchor's frame, as
+-- pose() gives them; nil before the world is there. Game coordinates change at a rebase (onBeamNGEarthTeleported, and
+-- the quiet rebases while driving): convert again rather than keep them.
+function M.toGame(lat, lon, h)
+  lat, lon = tonumber(lat), tonumber(lon)
+  if not lat or not lon then return nil end
+  local st = state()
+  local a = st and st.inOurLevel and st.anchor
+  if not a or not a.geodeticToWorld then return nil end
+  return a:geodeticToWorld(lat, lon, tonumber(h) or 0)
+end
+
+-- The game's x, y (z: default 0) to lat, lon, h (m over the ellipsoid) in the current anchor's frame; nil before the
+-- world is there.
+function M.toGeo(x, y, z)
+  x, y = tonumber(x), tonumber(y)
+  if not x or not y then return nil end
+  local st = state()
+  local a = st and st.inOurLevel and st.anchor
+  if not a or not a.worldToGeodetic then return nil end
+  return a:worldToGeodetic(x, y, tonumber(z) or 0)
+end
+
+-- The frames of the last origin change (core.lua _apiRebased: the anchor before it and the one after), for
+-- fromOldFrame; nil before a second origin.
+local frames = nil
+function M._setFrames(old, new)
+  frames = (old and new and old.worldToGeodetic and new.geodeticToWorld) and { old = old, new = new } or nil
+end
+
+-- A point x, y, z given in the game coordinates of the frame before the last origin change (1.13, has('frameChange'))
+-- in today's: the same real place (latitude, longitude, height), exact at any distance, for a rebase while driving and
+-- a teleport alike (after a teleport across the world the place may be thousands of km away). Call it from
+-- onBeamNGEarthRebased (or later, until the next one) for everything an add-on keeps in game coordinates: something
+-- standing in the world (a storm, a marker, a parked prop of its own) stays where it really is. nil before a second
+-- origin (the level's first has no frame before it).
+function M.fromOldFrame(x, y, z)
+  x, y = tonumber(x), tonumber(y)
+  if not (frames and x and y) then return nil end
+  local lat, lon, h = frames.old:worldToGeodetic(x, y, tonumber(z) or 0)
+  return frames.new:geodeticToWorld(lat, lon, h)
+end
+
+-- A direction (a velocity, an axis) dx, dy, dz of the frame before the last origin change in today's (1.13): turned
+-- as the frame turned (about the distance over the earth's radius: 0.01 degree for a 1 km rebase), its length kept.
+function M.fromOldFrameDir(dx, dy, dz)
+  dx, dy = tonumber(dx), tonumber(dy)
+  if not (frames and dx and dy and frames.old.transformTo) then return nil end
+  return frames.old:transformTo(frames.new):rotate(dx, dy, tonumber(dz) or 0)
+end
+
+-- The ground's height at x, y (game coordinates) anywhere the world is drawn (1.13, has('groundHeight')): z and kind,
+-- 'terrain' on the terrain block round the player (what vehicles drive on: the same as core_terrain.getTerrainHeight
+-- there) or 'land' past it (the land's height as the far field draws it, from the app's elevation data; nothing
+-- collides there), or nil: off BeamNG.Earth's level, not known yet (asked for: ask again in a frame or a few), no
+-- elevation there, or too many new points at once (about 2000 lattice corners a second). Buildings, roads and trees are
+-- not the ground here (be:getSurfaceHeightBelow and castRayStatic hit those, and only where colliders are made). Costs
+-- the game nothing beyond a table lookup once known.
+function M.groundHeight(x, y)
+  local g = mod('ground')
+  if not (g and g.height) then return nil end
+  local ok, z, kind = pcall(g.height, x, y)
+  if not ok then return nil end
+  return z, kind
+end
+
+-- (probes) whether getTerrainHeight answers the drawn ground on our level now, and the ground module's counters
+function M._groundWrapped()
+  local g = mod('ground')
+  return g ~= nil and g.wrapped ~= nil and g.wrapped() == true
+end
+function M._groundStats()
+  local g = mod('ground')
+  return g and g.stats and g.stats() or nil
+end
+
+-- Is the world's origin being moved right now (1.7, has('rebase'))? True between a rebase's two frames: the vehicles
+-- are in the new frame already, toGame / toGeo and pose() still in the old one. Leave positions alone until
+-- onBeamNGEarthRebased, which comes in the frame that ends it.
+function M.rebasing()
+  local st = state()
+  return st ~= nil and st.rebasing ~= nil
+end
+
+------------------------------------------------------------------------------------------
+-- the streamed world (1.12)
+
+-- The point an add-on asked about, or the player's (nil before the world is there).
+local function pointOr(x, y)
+  x, y = tonumber(x), tonumber(y)
+  if x and y then return x, y end
+  local st = state()
+  local pl = st and st.player
+  if pl and pl.x and pl.y then return pl.x, pl.y end
+  return nil
+end
+
+-- The buildings made round x, y (game coordinates; nil: the player) within radius m (default 300, at most 2000), at
+-- once from what is loaded (1.12, has('loadedBuildings')): { { x, y, z, top, height, sizeX, sizeY, dist }... } nearest
+-- first, at most limit (default 200, at most 2000): x, y its footprint box's centre, z its lowest ground, top its roof,
+-- height top - z, sizeX / sizeY the footprint box (game x / y), dist (m from the point to the box, 0 inside). A
+-- streamed tile's buildings are one mesh to the scene (TSStatic bld_*, in the Buildings group): these are the single
+-- ones in it. No outline or kind here: api.buildings has the map's footprints with their class. Not the open parking
+-- decks, the bridges or the landmark frames. Nil before the world is there or off our level. Each call walks the
+-- loaded tiles round the point (a few ms for a city's 2 km): ask after onBeamNGEarthContentChanged, not every frame.
+M.BUILDINGS_RADIUS_DEFAULT_M, M.BUILDINGS_RADIUS_MAX_M = 300, 2000
+M.BUILDINGS_LIMIT_DEFAULT, M.BUILDINGS_LIMIT_MAX = 200, 2000
+function M.loadedBuildings(x, y, radius, limit)
+  if not M.inWorld() then return nil end
+  x, y = pointOr(x, y)
+  local roads = mod('roads')
+  if not (x and roads and roads.buildingBoxesNear) then return nil end
+  local r = math.max(0, math.min(tonumber(radius) or M.BUILDINGS_RADIUS_DEFAULT_M, M.BUILDINGS_RADIUS_MAX_M))
+  local n = math.max(0, math.min(math.floor(tonumber(limit) or M.BUILDINGS_LIMIT_DEFAULT), M.BUILDINGS_LIMIT_MAX))
+  local ok, list = pcall(roads.buildingBoxesNear, x, y, r, {})
+  if not ok or type(list) ~= 'table' then return nil end
+  table.sort(list, function(a, b)
+    if a.dist ~= b.dist then return a.dist < b.dist end
+    if a.x ~= b.x then return a.x < b.x end
+    return a.y < b.y
+  end)
+  local out = {}
+  for i = 1, math.min(n, #list) do
+    local b = list[i]
+    out[i] = { x = b.x, y = b.y, z = b.z, top = b.top, height = b.top - b.z, sizeX = b.sizeX, sizeY = b.sizeY,
+      dist = b.dist }
+  end
+  return out
+end
+
+-- Are the colliders round x, y (game coordinates; nil: the player) within radius m (default 0) in (1.12,
+-- has('collisionReady'))? The road tiles' sidewalks, kerbs, decks, tunnels and buildings there are made and the
+-- physics has them: true; false while they are not (not streamed yet, waiting for a rebuild, or dropped far from the
+-- car: they come as the car comes near), nil off our level. A ray or ground-height probe (castRayStatic,
+-- getSurfaceHeightBelow) that missed a sidewalk where this says false may be asked again after the next
+-- onBeamNGEarthContentChanged with kinds.collision. The terrain block's ground is not in it (the road graph's nodes are
+-- all on it).
+function M.collisionReady(x, y, radius)
+  local st = state()
+  if not (st and st.inOurLevel and st.anchorId) then return nil end
+  x, y = pointOr(x, y)
+  local roads = mod('roads')
+  if not (x and roads and roads.readyAround) then return nil end
+  local ok, ready = pcall(roads.readyAround, st.anchorId, x, y, math.max(0, tonumber(radius) or 0))
+  if not ok then return nil end
+  return ready == true
 end
 
 -- A short message on the screen (the game's own messages), seconds (default 5).
@@ -170,6 +456,133 @@ function M.notify(text, seconds)
   if type(text) ~= 'string' or text == '' then return false end
   if ui_message then pcall(ui_message, text:sub(1, 300), tonumber(seconds) or 5, 'beamngEarthApi') return true end
   return false
+end
+
+------------------------------------------------------------------------------------------
+-- places (1.4)
+
+-- (an answer the app never sent, a lost connection: the callback still hears once, after this long. The app's own
+-- wait for missing cells is 2 min, earthd PLACES_TRIES)
+M.PLACES_TIMEOUT_S = 150
+local placeReqs, placeReqId, clock = {}, 0, 0
+
+local function placesRequest(lat, lon, opts, callback, buildings)
+  if type(opts) == 'function' and callback == nil then opts, callback = nil, opts end
+  lat, lon = tonumber(lat), tonumber(lon)
+  if not lat or not lon or lat < -90 or lat > 90 or lon < -180 or lon > 180 then return nil, 'bad coordinates' end
+  if type(callback) ~= 'function' then return nil, 'no callback' end
+  local net = mod('net')
+  if not (net and M.connected()) then return nil, 'Companion server not connected' end
+  opts = type(opts) == 'table' and opts or {}
+  local cats = nil
+  if type(opts.categories) == 'table' then
+    cats = {}
+    for _, c in ipairs(opts.categories) do if type(c) == 'string' then cats[#cats + 1] = c end end
+    if #cats == 0 then cats = nil end       -- (an empty table goes as JSON {}, not []: none sent, every kind)
+  end
+  placeReqId = placeReqId + 1
+  placeReqs[placeReqId] = { fn = callback, t = clock }
+  net.send({ type = 'places', id = placeReqId, lat = lat, lon = lon, radius = tonumber(opts.radius),
+    categories = cats, limit = tonumber(opts.limit), cursor = type(opts.cursor) == 'string' and opts.cursor or nil,
+    buildings = buildings or opts.buildings == true, minConfidence = tonumber(opts.minConfidence),
+    cachedOnly = opts.cachedOnly == true })
+  return placeReqId
+end
+
+-- Overture's places round lat, lon (1.4, has('places')), every kind (not only the 3D map's). opts (all optional):
+--   radius (m, default 1000, at most 3000, or 25000 with cachedOnly), categories ({ 'gas_station', 'car_*',
+--   'group:food' }: Overture basic_category values, prefixes ending in '*', or the map's icon groups), limit
+--   (default 50, at most 200), cursor (a result's next: the next page), minConfidence (0..1), buildings (true: the
+--   footprints too, as api.buildings), cachedOnly (1.8: only the cells the app already has, see below).
+-- callback(result) for each answer: { places = { { id, name, category, lat, lon, confidence, open }... } nearest first
+-- (open: Overture's operating_status, '' when not known), buildings (asked only), complete (every map cell round the
+-- point was read), pending (another answer for this request is coming), next (the next page's cursor, nil on the
+-- last), truncated (1.8: the reach was cut back to the app's cell cap), error (why there are none: no map data, bad
+-- request, timed out) }. Returns the request's id, or nil and why.
+-- Only places in map cells the app has or fetches in the background: nothing is downloaded ahead of the world.
+-- cachedOnly = true asks for no cell the app does not already have on disk: it queues no download of its own, the
+-- first answer is the only one (pending false, complete false where cells were missing), and radius may go to 25 km.
+-- Such a search past 3000 m must name categories, and result.truncated says its reach was cut back (far north a cell
+-- is small, so the cap comes sooner). Cheap, but it finds only what the player has already been near, and a cell
+-- whose stored copy is damaged is still rebuilt from its sources.
+function M.places(lat, lon, opts, callback) return placesRequest(lat, lon, opts, callback, false) end
+
+-- The buildings' footprints round lat, lon (1.4, has('buildings')): as places, with result.buildings
+-- { { id, lat, lon, height (m), levels, name, class, outline = { { lat, lon }... } }... } nearest first (height,
+-- levels nil where not mapped), within 500 m and at most 100.
+function M.buildings(lat, lon, opts, callback) return placesRequest(lat, lon, opts, callback, true) end
+
+------------------------------------------------------------------------------------------
+-- towns (1.12)
+
+-- The towns, villages and cities round lat, lon (1.12, has('towns')): the app's own copy of Overture's divisions (the
+-- status bar's town names, the 3D map's town labels). opts (optional): radius (m, default 20000, at most 150000),
+-- limit (default 50, at most 400). callback(result) once: { towns = { { name, lat, lon, class ('megacity', 'city',
+-- 'town', 'village', 'hamlet', or '' for a city's district), population (0 where not mapped), dist (m) }... } the
+-- largest first (classed towns ahead of districts, then by population), complete (every map region round the point
+-- was on disk: the app reads none it does not have for this, the status bar fetches the player's own), error }.
+-- Returns the request's id, or nil and why.
+function M.towns(lat, lon, opts, callback)
+  if type(opts) == 'function' and callback == nil then opts, callback = nil, opts end
+  lat, lon = tonumber(lat), tonumber(lon)
+  if not lat or not lon or lat < -90 or lat > 90 or lon < -180 or lon > 180 then return nil, 'bad coordinates' end
+  if type(callback) ~= 'function' then return nil, 'no callback' end
+  local net = mod('net')
+  if not (net and M.connected()) then return nil, 'Companion server not connected' end
+  opts = type(opts) == 'table' and opts or {}
+  placeReqId = placeReqId + 1
+  placeReqs[placeReqId] = { fn = callback, t = clock, towns = true }
+  net.send({ type = 'towns', id = placeReqId, lat = lat, lon = lon, radius = tonumber(opts.radius),
+    limit = tonumber(opts.limit) })
+  return placeReqId
+end
+
+local function placesCall(r, result)
+  local ok, err = pcall(r.fn, result)
+  if not ok and log then log('W', 'beamngEarth', 'api: a places callback failed: ' .. tostring(err)) end
+end
+
+-- (ours: core.lua hands the app's places_result here)
+function M._onPlaces(msg)
+  local r = type(msg) == 'table' and placeReqs[msg.id]
+  if not r or r.towns then return end
+  local result = { places = type(msg.places) == 'table' and msg.places or {}, complete = msg.complete == true,
+    pending = msg.pending == true, next = type(msg.next) == 'string' and msg.next or nil,
+    error = type(msg.error) == 'string' and msg.error or nil, truncated = msg.truncated == true,
+    buildings = type(msg.buildings) == 'table' and msg.buildings or nil }
+  if not result.pending then placeReqs[msg.id] = nil end
+  placesCall(r, result)
+end
+
+-- (ours: core.lua hands the app's towns_result here; rows [name, lat, lon, class, population, dist])
+function M._onTowns(msg)
+  local r = type(msg) == 'table' and placeReqs[msg.id]
+  if not (r and r.towns) then return end
+  placeReqs[msg.id] = nil
+  local towns = {}
+  for _, row in ipairs(type(msg.towns) == 'table' and msg.towns or {}) do
+    if type(row) == 'table' and type(row[1]) == 'string' and tonumber(row[2]) and tonumber(row[3]) then
+      towns[#towns + 1] = { name = row[1], lat = tonumber(row[2]), lon = tonumber(row[3]),
+        class = type(row[4]) == 'string' and row[4] or '', population = tonumber(row[5]) or 0, dist = tonumber(row[6]) }
+    end
+  end
+  placesCall(r, { towns = towns, complete = msg.complete == true,
+    error = type(msg.error) == 'string' and msg.error or nil })
+end
+
+local function placesTimeouts()
+  local late = {}
+  for id, r in pairs(placeReqs) do
+    if clock - r.t > M.PLACES_TIMEOUT_S then late[#late + 1] = id end
+  end
+  -- (called after the walk: a callback may ask again, and a key added during pairs() is undefined in Lua)
+  table.sort(late)
+  for _, id in ipairs(late) do
+    local r = placeReqs[id]
+    placeReqs[id] = nil
+    placesCall(r, r.towns and { towns = {}, complete = false, error = 'timed out' }
+      or { places = {}, complete = false, pending = false, error = 'timed out' })
+  end
 end
 
 ------------------------------------------------------------------------------------------
@@ -192,11 +605,57 @@ function M.addonOptions(id)
   return addons and type(addons.optionValues) == 'function' and addons.optionValues(id) or nil
 end
 
+-- The streamed world changed (1.12): what roads.lua, navgraph.lua and the status bar note, told at most every
+-- CONTENT_GAP_S as one onBeamNGEarthContentChanged(info): info.kinds = { buildings = true, roads = true, collision =
+-- true, graph = true, town = true } (those that changed: drawn buildings, drawn roads / sidewalks / decks / tunnels
+-- made or deleted; colliders put in effect; the road graph applied to the game's map; the status bar's town),
+-- x0, y0, x1, y1 (game coordinates: the box round the changed meshes, colliders and graph; nil when not known, e.g. a
+-- rebase came between, or only the town changed), changes (how many notes were merged), lat0 / lon0 / lat1 / lon1 (the
+-- box's corners). Only in our level; nothing pending when nothing changed.
+M.CONTENT_GAP_S = 3.0
+local content = { kinds = nil, box = nil, n = 0, lastAt = -math.huge, lost = false }
+M.contentHeard, M.lastContent = 0, nil
+
+function M._contentChanged(kind, b)
+  if type(kind) ~= 'string' then return end
+  local c = content
+  c.kinds = c.kinds or {}
+  c.kinds[kind] = true
+  c.n = c.n + 1
+  if type(b) == 'table' and tonumber(b[1]) and tonumber(b[2]) and tonumber(b[4]) and tonumber(b[5]) then
+    local x
+    if not c.box then c.box = { b[1], b[2], b[4], b[5] } else
+      x = c.box
+      x[1], x[2] = math.min(x[1], b[1]), math.min(x[2], b[2])
+      x[3], x[4] = math.max(x[3], b[4]), math.max(x[4], b[5])
+    end
+  end
+end
+
+local function fireContent()
+  local c = content
+  local info = { kinds = c.kinds, changes = c.n }
+  if c.box and not c.lost then
+    info.x0, info.y0, info.x1, info.y1 = c.box[1], c.box[2], c.box[3], c.box[4]
+    local la0, lo0 = M.toGeo(c.box[1], c.box[2])
+    local la1, lo1 = M.toGeo(c.box[3], c.box[4])
+    if la0 and la1 then
+      info.lat0, info.lon0 = math.min(la0, la1), math.min(lo0, lo1)
+      info.lat1, info.lon1 = math.max(la0, la1), math.max(lo0, lo1)
+    end
+  end
+  c.kinds, c.box, c.n, c.lost, c.lastAt = nil, nil, 0, false, clock
+  M.contentHeard = M.contentHeard + 1          -- (probes: how many were told, and the last)
+  M.lastContent = info
+  M._event('contentChanged', info)
+end
+
 -- (ours: the mod's modules say when something happens; gps.lua at arrival)
 function M._event(event, info)
   local hook = EVENTS[event]
   if not hook then return end
   info = type(info) == 'table' and info or {}
+  if event == 'rebased' and content.kinds then content.lost = true end     -- (the box is the old frame's)
   for _, l in pairs(listeners) do
     if l.event == event then
       local ok, err = pcall(l.fn, info)
@@ -208,9 +667,15 @@ end
 
 local wasReady, teleporting = false, false
 
-function M.onUpdate()
+function M.onUpdate(dtReal)
+  clock = clock + (tonumber(dtReal) or 0)
+  if next(placeReqs) then placesTimeouts() end
   local st = state()
   if not st then wasReady, teleporting = false, false return end
+  if content.kinds then
+    if not st.inOurLevel then content.kinds, content.box, content.n = nil, nil, 0
+    elseif clock - content.lastAt >= M.CONTENT_GAP_S then fireContent() end
+  end
   if st.pending and st.pending.purpose == 'teleport' then teleporting = true end
   local ready = M.ready()
   if ready and not wasReady then
@@ -222,6 +687,9 @@ function M.onUpdate()
   wasReady = ready
 end
 
-function M._reset() listeners, wasReady, teleporting = {}, false, false end
+function M._reset()
+  listeners, wasReady, teleporting, placeReqs, clock, frames = {}, false, false, {}, 0, nil
+  content = { kinds = nil, box = nil, n = 0, lastAt = -math.huge, lost = false }
+end
 
 return M

@@ -1,4 +1,5 @@
 """markings: country styles, real dashes and the lines lane by lane from OpenStreetMap's lane tags."""
+import collections
 import sys
 import unittest
 from unittest import mock
@@ -15,11 +16,15 @@ class StyleTest(unittest.TestCase):
     def test_countries(self):
         self.assertEqual(markings.style("US").centre, "line_yellow")
         self.assertEqual(markings.style("NO").centre, "line_yellow", "Norway paints its centre lines yellow")
+        self.assertEqual(markings.style("NO").left_edge, "line_yellow",
+                         "Norway: a divided road's line next to oncoming traffic is yellow too (E6 Vist)")
+        self.assertIsNone(markings.style("FI").left_edge, "Finland not verified: white left edge as before")
         self.assertEqual(markings.style("DE").centre_rural, (6.0, 12.0))
         self.assertEqual(markings.style("GB").lane_urban, (1.0, 5.0))
         self.assertEqual(markings.style(None, -100.0).centre, "line_yellow", "unknown: by longitude")
         self.assertEqual(markings.style(None, 10.0).centre, "line_white")
         self.assertEqual(markings.style("SE").centre_rural, (3.0, 9.0))
+        self.assertEqual(markings.style("HK").centre_urban, (3.0, 5.0), "Hong Kong: one centre line module")
 
 
 class DashTest(unittest.TestCase):
@@ -56,6 +61,19 @@ class LanePlanTest(unittest.TestCase):
         plan = markings.lane_plan({"change:lanes": "no|yes|yes"}, False, 10.5, 3)
         self.assertEqual([h for _, _, h in plan], [True, False])
 
+    def test_a_bus_lane_boundary_is_solid(self):
+        plan = markings.lane_plan({"bus:lanes": "designated|no"}, False, 7.0, 2)
+        self.assertEqual([h for _, _, h in plan], ["bus"], "solid (truthy), and Sweden's M6")
+        same = markings.lane_plan({"bus:lanes": "designated|designated"}, False, 7.0, 2)
+        self.assertEqual([h for _, _, h in same], [False], "two bus lanes share the ordinary broken line")
+        psv = markings.lane_plan({"psv:lanes": "yes|no"}, False, 7.0, 2)
+        self.assertEqual([h for _, _, h in psv], ["bus"])
+        both = markings.lane_plan({"bus:lanes": "designated|no", "change:lanes": "no|no"}, False, 7.0, 2)
+        self.assertEqual([h for _, _, h in both], [True], "a mapped no-change line stays solid")
+        two = markings.lane_plan({"lanes:forward": "2", "lanes:backward": "1",
+                                  "bus:lanes:forward": "designated|no"}, True, 9.9, 3)
+        self.assertEqual([(r, h) for _, r, h in two if r == "lane"], [("lane", "bus")])
+
     def test_extras_draws_the_plan(self):
         sp = roads.Spec(10.0, "paved", False, "primary", False)
         line = np.array([[0.0, 0, 0], [100, 0, 0]])
@@ -63,6 +81,45 @@ class LanePlanTest(unittest.TestCase):
               roads.extras(sp, line, -76.0, country="US", osm={"lanes:forward": "1", "lanes:backward": "1",
                                                                 "overtaking": "no"}) if lk.get("kind") == "centre"]
         self.assertEqual(sorted(set(lk)), [("centre", -0.12), ("centre", 0.12)], "a double solid yellow line")
+
+
+class BuswayStripeTest(unittest.TestCase):
+    LINE = np.array([[0.0, 0, 0], [80.0, 0, 0]])
+
+    def kinds(self, spec, country="NL", osm=None):
+        return {lk.get("kind") for lk, _, _ in roads.extras(spec, self.LINE, 4.67, country=country, osm=osm)}
+
+    def test_a_busway_is_edge_lined_where_a_style_lists_its_own_classes(self):
+        us = markings.style("US")
+        self.assertNotIn("busway", us.edge_classes)
+        self.assertTrue(roads.paints_edge_line("busway", us))
+        self.assertFalse(roads.paints_edge_line("tertiary", us))
+        self.assertTrue(roads.paints_edge_line("busway", markings.style("NL")))
+
+    def test_a_one_lane_busway_has_edge_lines_and_no_invented_dash(self):
+        one = roads.Spec(7.0, "paved", False, "busway", True)
+        for country in ("NL", "US"):
+            kinds = self.kinds(one, country)
+            self.assertIn("edge", kinds, country)
+            self.assertNotIn("centre", kinds, country)
+            self.assertNotIn("lane", kinds, country)
+        town = self.kinds(roads.Spec(7.0, "paved", True, "busway", True))
+        self.assertNotIn("lane", town, "the 7 m default is not a second lane")
+
+    def test_a_two_way_busway_has_a_centre_line(self):
+        kinds = self.kinds(roads.Spec(7.0, "paved", False, "busway", False))
+        self.assertIn("centre", kinds)
+        self.assertIn("edge", kinds)
+        self.assertNotIn("lane", kinds)
+
+    def test_mapped_lanes_are_dashed_and_a_bus_lane_on_a_road_is_solid(self):
+        dashed = self.kinds(roads.Spec(7.0, "paved", False, "busway", True)._replace(lanes=2))
+        self.assertIn("lane", dashed)
+        self.assertNotIn("centre", dashed)
+        sp = roads.Spec(10.0, "paved", False, "primary", True)._replace(lanes=2)
+        drawn = [(lk.get("kind"), lk.get("dash", False)) for lk, _, _ in
+                 roads.extras(sp, self.LINE, 4.67, country="NL", osm={"bus:lanes": "designated|no"})]
+        self.assertIn(("lane", False), drawn, "the bus lane's boundary is solid")
 
 
 class SwedenTest(unittest.TestCase):
@@ -76,6 +133,16 @@ class SwedenTest(unittest.TestCase):
     def extras(self, width=9.0, cls="primary", urban=False, oneway=False, osm=None, kmh=None):
         sp = roads.Spec(width, "paved", urban, cls, oneway)._replace(kmh=kmh)
         return roads.extras(sp, self.LINE, 12.0, country="SE", osm=osm)
+
+    def test_a_bus_lane_is_set_off_by_m6(self):
+        # TSFS 2010:171 2 kap. 11 §: 3.0 m dashes, at least 0.20 m; VGU 2024 figure 12.2.1.3.6-1: 3.0 m gaps
+        sp = roads.Spec(7.0, "paved", True, "secondary", True)._replace(lanes=2)
+        lane = self.lines(roads.extras(sp, self.LINE, 12.0, country="SE", osm={"bus:lanes": "designated|no"}), "lane")
+        self.assertEqual({(w, n) for w, _, n in lane}, {(0.2, 3.0)})
+        self.assertEqual(len(lane), 20, "3 + 3 m over 118 m")
+        plain = self.lines(roads.extras(sp, self.LINE, 12.0, country="SE", osm={"lanes": "2"}), "lane")
+        self.assertTrue(plain)
+        self.assertEqual({w for w, _, _ in plain}, {0.1}, "the ordinary lane line is not widened")
 
     def test_a_rural_road_has_broken_edge_lines(self):
         ex = self.extras()
@@ -124,6 +191,41 @@ class SwedenTest(unittest.TestCase):
         self.assertEqual(len(mids), 4, f"each way's two lines, on its own side of the middle: {mids}")
 
 
+class HongKongTest(unittest.TestCase):
+    """Hong Kong's lines (the Transport Department's manual, Volume 3 chapter 5): lane lines as Britain's, its own
+    centre line, every line 100 mm."""
+    LINE = np.array([[0.0, 0, 0], [118, 0, 0]])
+
+    @staticmethod
+    def lines(ex, kind):
+        return collections.Counter((round(float(w), 2), round(float(np.hypot(*(ln[-1] - ln[0])[:2])), 1))
+                                   for lk, w, ln in ex if lk.get("kind") == kind)
+
+    def extras(self, width=9.0, cls="primary", urban=False, oneway=False, country="HK"):
+        return roads.extras(roads.Spec(width, "paved", urban, cls, oneway), self.LINE, 114.2, left_hand=True,
+                            country=country)
+
+    def test_lane_lines_are_1_and_5_m_in_town_and_2_and_7_m_on_fast_roads(self):
+        self.assertEqual(self.lines(self.extras(urban=True, oneway=True), "lane"), {(0.10, 1.0): 20}, "RM 1101")
+        fast = self.lines(self.extras(14.0, "motorway", oneway=True), "lane")
+        self.assertEqual(fast, {(0.10, 2.0): 13, (0.10, 1.0): 1}, "RM 1102: 2 + 7 m, the last dash cut at the end")
+        self.assertEqual(self.lines(self.extras(11.0, "trunk", oneway=True), "lane"), fast)
+
+    def test_the_centre_line_is_3_and_5_m_everywhere(self):
+        for urban in (True, False):
+            self.assertEqual(self.lines(self.extras(urban=urban), "centre"), {(0.10, 3.0): 15}, "RM 1103")
+
+    def test_edge_lines_are_100_mm_on_a_motorway_too(self):
+        for kw in (dict(), dict(width=14.0, cls="motorway", oneway=True)):
+            self.assertEqual(self.lines(self.extras(**kw), "edge"), {(0.10, 118.0): 2}, "RM 1109")
+
+    def test_britain_keeps_its_own(self):
+        self.assertIs(markings.style("IE"), markings.style("GB"))
+        self.assertEqual(self.lines(self.extras(urban=True, country="GB"), "centre"), {(0.10, 2.0): 20})
+        self.assertEqual(self.lines(self.extras(14.0, "motorway", oneway=True, country="GB"), "edge"),
+                         {(0.20, 118.0): 2})
+
+
 class AiLanesTest(unittest.TestCase):
     def test_the_ai_drives_the_painted_lanes(self):
         import navgraph
@@ -167,6 +269,64 @@ class GiveWayLineTest(unittest.TestCase):
         self.assertEqual(markings.give_way_lines([(fid, spec, np.array([[0.0, 0.0, 0.0], [0.0, 6.0, 0.0]]), wide)], [])[0], [])
 
 
+class WaitLineTest(unittest.TestCase):
+    """Germany's Wartelinie Z 341 where a 205 stands (VwV-StVO zu Zeichen 341 Rn. 1): a Breitstrich 0.50 m wide of
+    0.50 m dashes 0.25 m apart (RMS 4.7.2), at the spot stop_lines stands a line."""
+
+    def arm(self, width=8.0, oneway=False, wide=5.0, length=60.0):
+        spec = roads.Spec(width, "paved", True, "residential", oneway)
+        return ("a", spec, np.array([[0.0, 0.0, 3.0], [0.0, length, 3.0]]), wide)    # the road runs north from it
+
+    def test_dashes_across_the_half_coming_in(self):
+        dashes, cuts = markings.wait_lines([self.arm()], [])
+        self.assertEqual(len(dashes), 5, "3.5 m of lane (0.2 m off the middle, 0.3 m off the edge): five dashes")
+        for q in dashes:
+            self.assertEqual(q.shape, (4, 3))
+            self.assertAlmostEqual(np.ptp(q[:, 0]), 0.50, 6, msg="dashes 0.50 m long, across the lane")
+            self.assertAlmostEqual(np.ptp(q[:, 1]), 0.50, 6, msg="a Breitstrich 0.50 m wide")
+            self.assertTrue((q[:, 2] == 3.0).all())
+        pts = np.concatenate(dashes)
+        self.assertTrue((pts[:, 0] < 0).all(), "traffic heading south keeps to the west half")
+        self.assertAlmostEqual(pts[:, 0].max(), -0.2, 6)
+        self.assertAlmostEqual(pts[:, 0].min(), -3.7, 6)
+        mids = sorted(float(q[:, 0].mean()) for q in dashes)
+        self.assertTrue(np.allclose(np.diff(mids), 0.75), "0.25 m gaps")
+        self.assertAlmostEqual(float(pts[:, 1].mean()), 6.0, 6, msg="1 m from the crossing road's edge (stop_lines')")
+        self.assertEqual(list(cuts), ["a"])
+        self.assertAlmostEqual(cuts["a"][0][2], 6.0, msg="the road's lines end at it")
+
+    def test_whole_dashes_centred(self):
+        dashes, _ = markings.wait_lines([self.arm(width=9.0)], [])
+        pts = np.concatenate(dashes)
+        self.assertEqual(len(dashes), 5, "4.0 m: five dashes (3.5 m), 0.25 m to spare each side")
+        self.assertAlmostEqual(pts[:, 0].max(), -0.45, 6)
+        self.assertAlmostEqual(pts[:, 0].min(), -3.95, 6)
+        self.assertEqual(len(markings.wait_lines([self.arm(oneway=True)], [])[0]), 10, "a one-way: its whole width")
+
+    def test_left_hand_mirror(self):
+        right = np.concatenate(markings.wait_lines([self.arm()], [])[0])
+        left = np.concatenate(markings.wait_lines([self.arm()], [], True)[0])
+        self.assertTrue((left[:, 0] > 0).all(), "traffic heading south keeps to the east half")
+        np.testing.assert_allclose(sorted(left[:, 0]), sorted(-right[:, 0]))
+
+    def test_past_a_crossing(self):
+        cw = {"a": np.array([-4.0, 9.0, 3.0]), "b": np.array([4.0, 9.0, 3.0]), "w": 3.0}
+        dashes, cuts = markings.wait_lines([self.arm()], [cw])
+        self.assertAlmostEqual(float(np.concatenate(dashes)[:, 1].mean()), 11.5, 6, msg="1 m past it (no car between)")
+        self.assertAlmostEqual(cuts["a"][0][2], 11.5)
+
+    def test_a_stub_gets_none(self):
+        self.assertEqual(markings.wait_lines([self.arm(length=7.0)], []), ([], {}))
+
+
+class StopLineWidthTest(unittest.TestCase):
+    def test_germany_passes_its_haltlinie(self):
+        spec = roads.Spec(8.0, "paved", True, "residential", False)
+        arm = ("a", spec, np.array([[0.0, 0.0, 0.0], [0.0, 60.0, 0.0]]), 5.0, "stop")
+        self.assertEqual(markings.stop_lines([arm], [])[0][0]["w"], markings.M13_W, "Sweden's M13 as it was")
+        self.assertEqual(markings.stop_lines([arm], [], w=markings.Z294_W)[0][0]["w"], 0.50, "Z 294 (RMS 4.6)")
+
+
 class M20Test(unittest.TestCase):
     def test_arrow_ends_at_its_tip_and_points_right_of_the_lane(self):
         polys = markings.m20((10.0, 20.0), (0.0, 1.0))       # heading north
@@ -198,7 +358,7 @@ class GoreTest(unittest.TestCase):
         a, apex = stripes[0]
         self.assertLess(apex[0], a[0], "the point toward the traffic coming from the split")
         for l in stripes:
-            self.assertTrue(np.all(l[:, 1] <= -main.width / 2 + 1e-6), "in the wedge, off the carriageway")
+            self.assertTrue(np.all(l[:, 1] <= -roads.lane_layout(main)[0] / 2 + 1e-6), "in the wedge, off the driving lanes")
 
 
 class ArrowTest(unittest.TestCase):

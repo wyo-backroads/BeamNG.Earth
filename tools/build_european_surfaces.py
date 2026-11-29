@@ -2,6 +2,10 @@
 from pathlib import Path
 import json
 import uuid
+try:        # (first: numpy's AVX-512 kernels held back before anything imports numpy, tools/npyfirst.py)
+    import npyfirst  # noqa: E402,F401
+except ImportError:     # (loaded by its path into another process, a test: that process's entry point guards)
+    pass
 import numpy as np
 from PIL import Image
 
@@ -44,6 +48,42 @@ def _additional(out, n):
     save("gravel", plain((131, 119, 100), grain * 1.3 + grit + broad))
 
 
+FRONTAGE_ASPHALT = {
+    "name": "bne_eu_frontage_asphalt",
+    "mapTo": "bne_eu_frontage_asphalt",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "a0a8621b-4a8c-4f03-b894-978f1490662b",
+    "translucent": True,
+    "translucentZWrite": True,
+    "Stages": [
+        {
+            "baseColorFactor": [
+                0.35,
+                0.35,
+                0.35,
+                1
+            ],
+            "detailMap": "/assets/materials/terrain/asphalt/asphalt/t_asphalt_b.png",
+            "detailMapUseUV": 0,
+            "detailScale": [
+                1,
+                1
+            ],
+            "detailBaseColorMapStrength": 1,
+            "detailNormalMap": "/assets/materials/terrain/asphalt/asphalt/t_asphalt_nm.png",
+            "normalDetailMapUseUV": 0,
+            "detailNormalMapStrength": 0.8,
+            "roughnessFactor": 0.9,
+            "metallicFactor": 0,
+            "useAnisotropic": True,
+            "opacityMap": "/levels/beamng_earth/art/shapes/beamngEarth/dirt_fade_o.data.png",
+            "opacityMapUseUV": 1
+        }
+    ]
+}
+
+
 def build(out=OUT):
     out=Path(out);out.mkdir(parents=True,exist_ok=True)
     rng=np.random.default_rng(1711029);n=512
@@ -74,27 +114,9 @@ def build(out=OUT):
           'persistentId':str(uuid.uuid5(uuid.NAMESPACE_URL,'beamng-earth:'+name)),
           'Stages':[{'baseColorMap':VFS+'/'+texture,'baseColorFactor':[1,1,1,1],
                      'metallicFactor':0,'roughnessFactor':.98}], 'doubleSided':False}
-    # Frontages reuse BeamNG's asphalt with a second-UV opacity fade.
-    materials['bne_eu_frontage_asphalt'] = {'Stages': [{'baseColorFactor': [0.35, 0.35, 0.35, 1],
-                 'detailBaseColorMapStrength': 1,
-                 'detailMap': '/assets/materials/terrain/asphalt/asphalt/t_asphalt_b.png',
-                 'detailMapUseUV': 0,
-                 'detailNormalMap': '/assets/materials/terrain/asphalt/asphalt/t_asphalt_nm.png',
-                 'detailNormalMapStrength': 0.8,
-                 'detailScale': [1, 1],
-                 'metallicFactor': 0,
-                 'normalDetailMapUseUV': 0,
-                 'opacityMap': '/levels/beamng_earth/art/shapes/beamngEarth/dirt_fade_o.data.png',
-                 'opacityMapUseUV': 1,
-                 'roughnessFactor': 0.9,
-                 'useAnisotropic': True}],
-     'class': 'Material',
-     'mapTo': 'bne_eu_frontage_asphalt',
-     'name': 'bne_eu_frontage_asphalt',
-     'persistentId': 'a0a8621b-4a8c-4f03-b894-978f1490662b',
-     'translucent': True,
-     'translucentZWrite': True,
-     'version': 1.5}
+    # PR #505's paved frontages (streetfront, roadmesh.FRONTAGE_ASPHALT): the stock asphalt's detail maps, faded at
+    # their exposed edges by the dirt strips' opacity map; no texture of its own
+    materials['bne_eu_frontage_asphalt']=FRONTAGE_ASPHALT
     (out/'main.materials.json').write_text(json.dumps(materials,indent=2)+'\n',encoding='utf-8')
 
 

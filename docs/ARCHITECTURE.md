@@ -2,6 +2,7 @@
 
 Target: BeamNG.drive 0.39.4 (native Linux, Vulkan). Research date 2026-10-09.
 Raw research + adversarial verification: `docs/research/2026-10-09-research-raw.json`.
+Hosting (the tile CDN, the data workflows, the collector and builder services): [HOSTING.md](HOSTING.md).
 
 Game install: `~/.local/share/Steam/steamapps/common/BeamNG.drive`
 User folder (VFS root overlay): `~/.local/share/BeamNG/BeamNG.drive/current`
@@ -58,6 +59,7 @@ Same pattern as MSFS "anchor space", Cesium origin-shifting, and KSP floating or
 | reloadCollision | 2 048 tris: 0.5 ms; 8 192 tris: 2.3 ms (in an otherwise empty smallgrid). |
 | Ray tools | `castRayStatic(pos, dir, len)` returns the physics-collision distance (use it to verify drivability). The MCP `raycast` tool only sees render geometry. |
 | **Collision rebuild scales linearly with ALL collidable tris, and it blocks the frame** | ProceduralMesh: 131k tris 41 ms, 524k 162 ms (**~0.31 ms per 1k tris**). TSStatic 'Visible Mesh' costs about half (~0.15 ms per 1k). `reloadStaticCollision()` and `reloadCollision(false,true)` cost the same. There is **no cheaper path**. Budget: keep collidable geometry around ~100k tris (≈20–30 ms per rebuild). |
+| **What a rebuild costs on a Steam Deck (2026-11-14)** | Two parts, both by geometry, not by object count: the frame's Lua (the engine gathering every collider's mesh) ~3 ms + ~4-5 ms per MB of unique collision mesh, and the physics thread's tree build (`Loaded Static Collision`) ~2 ms + ~0.2 ms per 1k triangles; the terrain is re-added every time. Forest items share their meshes: 866 solid trees and props off cost 3 ms of 27 (their 0.7 MB), the 48 road-tile colliders 16 ms (3 MB). `reloadCollision(a, b)` in all four forms and `reloadStaticCollision` cost the same (9 variants, 10 calls each, parked in Fells Point), and fresh colliders with `prebuildCollisionData` 1 rebuilt no faster than with 0 (26 ms median both, 3 rounds) while each cost ~1.7 ms more to make. So merging props into one mesh a tile would make rebuilds dearer (unique MB); fewer road-tile colliders round the car is what helps (roads.lua BEHIND). |
 | ProceduralMesh render-only? | **No.** `disableCollision()` does NOT remove it from physics (ray still hits, rebuild cost unchanged). It has no collisionType field. **Far/render-only tiles must be TSStatic with `collisionType='None'`.** |
 | TSStatic from runtime-written .dae | Works. A `.dae` written by an external process into `<user>/temp/beamngEarth/` loads immediately via `shapeName='/temp/beamngEarth/x.dae'`, with its PNG texture (relative `init_from`). 8 192 tris: 51 ms spawn; **131k tris: 415 ms** (XML parse, main thread). Large single meshes do NOT hang (unlike ProceduralMesh). **Its collision appears only on a reload in a later frame**, not in the same frame as the spawn. Writer: `server/dae.py`. |
 | Drivability | A car drives on ProceduralMesh tiles normally (follows the surface; ground clearance stays constant). |
@@ -105,6 +107,18 @@ Same pattern as MSFS "anchor space", Cesium origin-shifting, and KSP floating or
   and navgraph node tables.
 - Output: atomic files in `<user>/temp/beamngEarth/<session>/` (versioned names,
   because the engine caches by path), plus small JSON control messages.
+- The game connection (protocol 4: a u32 LE length + UTF-8 JSON, at most 16 MiB a frame) is served by asyncio, or
+  with `BNGE_HOST=on` by earthfast's host (`native/earthfast/src/host`, the Rust port's phase 1; plan
+  `.claude/work/rust-port-plan-2026-11-15.md` section 4): Rust owns the listening socket, the reads, the framing, the
+  outgoing queue and the writes on threads of its own (`bnge-io` accepts, `bnge-rd-N` / `bnge-wr-N` per connection),
+  without the GIL. The hand-over needs no GIL either: the first frame into an empty inbox writes one byte to a local
+  socket pair the event loop reads like any socket, and the loop then takes everything that came as one batch
+  (`protocol.HostServer`; what comes while it is busy waits in that batch, consecutive poses of one anchor merged:
+  `BNGE_HOST_MERGE`). The handlers run unchanged on the loop, the "Python lane", through `protocol.HostStream`
+  (asyncio's reader / writer surface: drain's 64 / 16 KiB water marks, close flushes, abort drops). So frames keep
+  moving both ways while the loop or the GIL is held; each frame's wait for the lane is measured in Rust (the
+  once-a-minute `host:` line; `bnge-watch` logs `python lane: N frames waiting X s` past 2 s). `BNGE_HOST_RECORD=DIR`
+  (developers) records what the game sends for `tools/hostreplay.py` (private: the player's positions).
 
 ### Mod `beamng_earth`
 - Level `levels/beamng_earth/`: smallgrid skeleton **without GroundPlane**,
@@ -135,11 +149,17 @@ Physics geometry always comes from open data:
 - **Elevation:** Mapterhorn (open, Terrarium WebP, z12 global, up to z18 where
   national lidar exists), with AWS Terrain Tiles as fallback. Above ±85° use
   Copernicus GLO-30, because the Mercator sources stop there.
-- **Imagery:** EOX Sentinel-2 cloudless 2016 (CC BY, 10 m) far away, NAIP or
+- **Imagery:** Sentinel-2 far away (the project's packs of ESA WorldCover's 2021
+  composite, CC BY 4.0; EOX Sentinel-2 cloudless 2016, CC BY, at sea and as the
+  fallback; EOX's 2018+ mosaics are CC BY-NC-SA and not used), NAIP or
   national orthophotos near the player. Esri World Imagery is optional, using
   the user's own key.
 - **Buildings and roads:** Overture and OpenStreetMap, from extracts the server
-  holds itself. Never query the public Overpass API at runtime.
+  holds itself. Never query the public Overpass API for world data at runtime. The one
+  exception (the owner's OK, 2026-11-14): the map's category search ("race tracks",
+  "forests" ...) sends one small, cached Overpass query per Enter, never while typing
+  (`server/geocode.py`, netfetch policy `overpass-api.de`: interactive only, rate 0.1/s,
+  50 a day, named places only, the player's position rounded to 0.01°).
 - **Land cover and vegetation:** ESA WorldCover and Meta canopy height.
 - Both are read per global cell by the map-data pipeline (`server/mapdata.py`, "Map data" below).
 - **Gravity:** WGS84 normal gravity (Somigliana + free air) plus the EGM2008 anomalies (NGA,
@@ -477,8 +497,8 @@ their chunk arrived.
   same whatever order its regions were computed in and from whichever anchor (tested: fields and
   rendered bytes equal for two region orders; fields are stored float16 and used as stored, so a
   field read from disk gives the bytes of a freshly computed one):
-  1. seams (`<cache>/colormatch/v1/usgs/12/x/y.seams.npz`, `.seams.none`): z14 USGS and EOX S2 2023
-     (2016 per tile) over the region plus a 1-tile halo, reliability weights, IRLS, the oriented
+  1. seams (`<cache>/colormatch/v2/usgs/12/x/y.seams.npz`, `.seams.none`): z14 USGS and Sentinel-2 (the
+     bngs2 packs enlarged to z14, EOX 2016 per tile; EOX 2023 until 2026-11-23) over the region plus a 1-tile halo, reliability weights, IRLS, the oriented
      step filter (15 m grid, 36 angles, 5 x 240 m segments, the S2 gate), NMS, hysteresis and the
      component filter (>= 1.5 km, consistent step vector, and USGS carries the step: the median
      USGS step on the 300 m cut blurs over the component's median ratio step >= 0.5); per seam cell
@@ -663,6 +683,104 @@ in 2026-10-10-weather-probe-results.md.
   offset, the same switch matrix for the time), `test_settings.lua` (the 'auto' migration),
   `test_core_stubbed.lua` (forwarding). Still to check in-game: the temperature-curve setter form,
   `setPercentage` drops visible, coverage calibration above 0.95 (overcast), fog k = 1/H, wind push.
+- **Weather phase A** (the weather plan 2026-11-24, `~/bnge-tests/weatherplan/PLAN.md`, approved): modes
+  real / preset / manual ("Off"); 15 presets (`M.PRESETS`, synthetic messages; deterministic, BeamMP's too);
+  `scaleMsg` (intensity), `filterReal` (the real clouds / fog / wind / precipitation each left out), change speed
+  (`M.step` with T = 0..120 s), the fog cap. A Weather page (settings.lua `weather*`, `real*`, `rainVisibility`,
+  `fogLimit`) and a radial ring (`/root/sandbox/bngEarthWeather/`). The rain and snow objects have one owner
+  (`ownPrecip` / `precipBlock`, 4 Hz while they fall, nothing when Off): Off, the setting, the 3D map, the big map,
+  missions, above the cloud base; a shelter fade (`ambience.shelterAt`: the road tiles' tunnel / arch / parking /
+  under-bridge boxes, else 3 upward `castRayStatic` rays). Shares from log-rate curves (`RAIN_CURVE`, `SNOW_CURVE`)
+  times a pool scaled by the rain visibility; rain and snow add extinction (`rainSigma`, `snowSigma`); flakes by
+  temperature (`FLAKES`); snow uses the level's own `bngEarthSnowflake` datablock (Snow_menu drew centimetre
+  specks) with collision on; the rain box fades out inside itself, without splashes or turbulence. Grey fog:
+  `FOG_TINT` levers on the ScatterSky by `fogGrey`, restored exactly. Traffic: `trafficLights` / `trafficCap` /
+  `duskDark` (wxtraffic.lua wraps the stock traffic class's checkTimeOfDay inside its onTrafficTick only;
+  speeding.lua; nightlights.lua). BeamMP: `G.WEATHER = 'real-host'` relays the longest-joined player's real
+  weather (`bngeWeather`, checked on both sides: `G.weatherMsg`, `sanitizeMsg`).
+- **Weather phase B** (same plan, items 6 / 8 / 9 / 10 and the rain sound): `weather.lua`'s targets gain `thunder`
+  (`thunderOf` -> `storm.thunderClass`: ICON-D2 lightning potential `lpi`, WMO code 95 / 96 / 99, CAPE with rain; the
+  server's message carries `capeJkg` and `lpi`), `gloom` and `rainMmH`. Storm light: `gloomFor` -> `stormEV` written to
+  the stock HDR's `PostEffectLocalExposureObject.exposureBiasEV` over the player's `GraphicEVCompensation` (the auto
+  exposure keeps a biased target; the engine's EV is higher = darker, so the bias goes UP for a storm: measured in the
+  broker shots, a -1.6 bias brightened the picture), the sun's brightness times `1 - GLOOM_SUN * gloom`; put back like
+  the sun. `phaseB` (every frame, each part only while active): `rainstreaks.lua` (off by default; one TSStatic, one
+  open cylinder `bne_rain_shell1.cdae` or three `bne_rain_shell.cdae`, scrolling streak opacity, instance opacity =
+  rain share x shelter, leaning by wind minus camera speed; Deck cost ~1.5 / ~4.3 ms), `storm.lua` (strikes =
+  hash(cell 0.1 deg, slot 10 s UTC) so all players agree with no messages; flash = a PointLight near the camera with the
+  strike's illuminance there (far lights are culled), a lit veil of air (`bne_flashveil.cdae`), an emissive glow quad and
+  a bolt quad drawn at a stand-in distance inside the fog (`proxyDistance`: storm fog hid them at their real distance);
+  thunder by `Engine.Audio.playOnce` after d / 343 m/s; objects never named like a material), `wetlook.lua` (material
+  classes by name and words; wetness from W1's `beamngEarth/winter` road row or its own wet/dry model; batches of
+  setField + flush + reload only on a level change). Phase C: the city carriageways (terrain layers) wet at
+  the block swap: `terrain.applyWet` sets the paved layers' fields from `WET_FIELDS` just before the swap's own rebind
+  (no updateMaterial): the level's own maps read as other values (roughness 0.5 wet / 0.69 damp; never aoBaseTex, the
+  game's cache key of each block's photo pack) and the zero
+  heightmap PNG as a black macro colour map at 0.3 / 0.2 (the shader adds (2t-1) x strength: the photo darkened, as
+  wet asphalt is), the asphalt's AO detail off (it clamped the AO to 1 near). Probe P4 on the Deck: swap medians 76-78
+  dry / 68-70 ms wet. wetlook's level -> `terrain.setWet` 0/1/2; a step change while the car stands (under 2 m/s)
+  swaps the block in use in again from a copy of its .ter (`core._rewetBlock`, `terrain.reswap`: one swap's cost).
+  Wetness = the wetter of W1's road row and the own rain model (`wetlook.wetOf`). Puddles: `earthfast.puddle_plan`
+  (roadwear.rs: sags of the centre line's profile, kerb gutters, worn wheel paths; seeded per road) -> chunks marked
+  `puddle` that `roadmesh.build` leaves out of the road mesh; the geotile skin draws them as its own `puddle` part
+  (`bne_puddle`: alpha-tested depth atlas `bne_puddle_o`, roughness 0.06, sky-grey), hidden while dry (`roads.setPuddles`), its
+  alphaRef stepped by wetness (`wetlook.puddleStep`). The new puddle look (puddle plan R1, setting `weatherPuddleLook`,
+  default off, `wetlook.v2`): `wetstate.lua` owns one integer wet state (film w per mille, lagged flow i um/h, standing
+  water h in 1/120 um) stepped on 30 s ticks of the UTC clock (`os.time`), adds and floor divisions only (the same on
+  every CPU, any frame rate); inputs the weather SHOWN (weather.lua `wetInputs`, at wetlook's 2 s checks): liquid rain
+  (none at or below 0 C), ET0 (`et0Umh` from the server, else by code). Seeds: real weather from the server's 24 h
+  `hist` (weather.py with `BNE_PUDDLES=v2`: hourly rain + showers and ET0 as integer um, the same Open-Meteo request
+  with past_hours), again only after a 25 km move; presets their steady state (soaked; a steady state stays, so
+  late joiners of a server preset agree); BeamMP `real-host` clients the host's snapshot `wet` {t, w, i, h} on the
+  relayed message (mpsession.sendHostWeather; sanitized by weather.sanitizeMsg and the plugin's G.weatherMsg), caught
+  up with that message's rain. The wet look's level and the grip come from w; the puddles' 12 fill steps from h
+  (`H_STEPS_UM`, 0.3 to 9 mm), at most one step a check, none under W1's packed snow or ice; the puddle material becomes a smooth lit
+  sky-grey (a dark base read as black holes: the engine's reflections do not reach that alpha-tested material, R1
+  broker shots) and the level's environment map a normalized sky cubemap while wet (`wetsky.materials.json`, `bne_wetsky_<overcast|clear>_<city|open>`,
+  tools/make_wet_cubemaps.py; the horizon by 8 level rays round the camera every 10 s); its own values back when off.
+  With it on, `aquaplane.coverCheck`: no rain film under `ambience.shelterAt` cover. Grip (setting `weatherWetGrip`, weather.lua `WET_GRIP`):
+  `wetlook.gripCond` (the own rain model as dry / damp / wet, with hysteresis) -> `winter.setShown` at changes only:
+  winter.lua (loaded by it when no snowstate came; core's once-a-second `update` runs whichever loaded it) retunes the
+  same ground models with its slots, the road row the wetter of the snowstate's and the shown one (`winter.mergeShown`;
+  snow and ice keep priority), AI margins as in winter (the planning-horizon patch and its fallback cap only below
+  `AI_PATCH_GRIP` 0.5: not on a wet road). Aquaplaning: the skin's `puddle` part carries `spots` (8 numbers a quad:
+  centre, along axis, half sizes relative to the part's origin, atlas cell; the height the draped puddle mesh's mean
+  inside it: `roadwear.puddle_spots`, native `earthfast.puddle_spots` 641); `aquaplane.lua` (GE, from weather.lua
+  while it rains or puddles show) sends the player's own car (BeamMP: `MPVehicleGE.isOwn`) the spots within
+  30 m + 1.5 s of travel, the puddles' alphaRef and the rain's water film (Gallaway's film depth from the rain shown,
+  smoothed over 60 s), only when the list changes (or every 3 s); the vehicle extension `beamngEarth_aquaplane`
+  looks each tyre's contact point up (the atlas's pool: depth = DMAX per row x (alpha - ref)), takes the Horne /
+  Gallaway hydroplaning speed (6.35 sqrt(kPa) km/h, x (20 mm / depth)^0.06) and scales its tread nodes' friction
+  (`obj:setNodeFrictionSlidingCoefs`, the stock deflation's call) by 1 - w(depth) (1 - max(0.1, 1 - (v / vp)^2))
+  (w 0 at 1 mm, the wet slot's own tyre-test water, to 1 at 3 mm),
+  quantised to 0.05 and written at changes only; a deflated tyre is left alone. A tyre in the track of one ahead meets
+  half its water; on a wet road (winter.lua `syncVehicles` -> `setWet`, every own vehicle) tyres on the wet asphalt type
+  lose grip with speed above 30 mph (the IFI model, Sp 77 km/h: static by the ~15 % ABS slip, sliding by the speed).
+  On snow and ice `beamngEarth_absFix` (every own vehicle, the same sync) wraps each wheel's ABS brake function through
+  the stock `wheels.setWheelBrakeUpdate`: while a tyre's contact is SNOW or ICE and the brake is on, the ABS's speed is
+  at least the ground speed (the stock 'realistic' estimate collapses on grip under ~0.3). wetlook dries by the
+  weather shown (sun height and cloud deck through Kasten & Czeplak, Penman's wind function). Drops never collide (doCollision off); `shelterCheck` fades
+  them under cover. Winter's trees: one look per tree at every distance (`baretrees.lua`: bare copies, tinted copies
+  at the season's tint in 4 steps, or stock; seasonlook's live tint off meanwhile), the leaf cycle scaled by the
+  anchor's Koppen class (`anchor_ready.koppen`, `seasonlook.climateFactor`). Storms: the fog tint's Mie extinction
+  x120 over scattering x20 (an absorbing, darker haze). `ambience.lua`: rain layers (`rainWeights`, `rainMix`) on SFXEmitters with
+  our own files. `NEAR_FADE` (on, with 0.14 m drops): a ShaderData of our own (`shaders/beamngEarth/precipNearV.hlsl`) named in the
+  precipitation datablocks. Assets: `tools/make_weather_assets.py`; sounds: generated by `native/weathersynth` (`art/sound/weather/SOURCES.md`).
+- **Live weather sounds** (setting `weatherSoundSource`: `prerecorded` by default, or `live`):
+  - `liveaudio.lua` sends `weather_audio` (protocol_table.json) every 0.25 s while Live, building its context only
+    then. The context is the rain rate, wind, shelter / tunnel / cabin, the game's master x Environment volume
+    (the rain layers and the thunder play on the Environment slider: 'AudioEnvironment' / AudioChannelEnvironment),
+    pause and unfocused mute, the duck, and storm.lua's thunders: a look-ahead hint (up to 30 s ahead, again when the listener moved the
+    strike's distance by 15 %) and the final one at the strike. Generated (method B) strikes and closes are rendered
+    ahead by the synth on its fast path; the synth lists what it has ready (`readyThunders`), and a final plays
+    through the synth only when it was listed (else the mod plays its file and sends `play = false`: the synth only
+    ducks its rain at the file's crack). Mid and far always play from the files.
+  - `server/liveaudio.py` feeds those lines to a `weathersynth live-serve` child through a bounded queue drained by a
+    writer thread (the event loop never blocks), and forwards its state lines as `audio_state`.
+  - The child plays through cpal (output streams only) with a small device buffer that grows on xruns.
+  - The mod's own rain layers and thunder files fade out only while the last `audio_state` live is under 1.5 s old.
+    A missing binary, a failed start (retried after 5 s and 30 s), a lost device or connection bring the files back.
+    Details: `native/weathersynth/README.md`.
 ## Dev tools and the pause-menu settings page (docs/DEVTOOLS.md; built offline 2026-10-10)
 - `dev.lua` (extension `beamngEarth_dev`): in-world overlays (per-tile LOD tint, tile outlines by
   state, loading heat with the next imports numbered, physics block squares, rings, under-car
@@ -691,7 +809,7 @@ over to AWS, a 400 wrote a permanent `.404` marker, and the User-Agent lived in 
   failed probe up to 15 min), daily soft/hard budgets in `<cache>/netstats/<UTC date>.json`, one
   summary log line a minute. Injectable clock, sleep, rng, transport and wall clock (tests).
 - **Failover**: `HostUnavailable` / `RateLimited` cost no network and the chains move on: imagery
-  usgs → eox2023 → eox2016 (one host, one breaker: both skipped together) → palette; DEM Mapterhorn →
+  bngs2 → usgs → bngs2fine (one host, one breaker) → eox2016 → palette; DEM Mapterhorn →
   AWS for the same key (also on Mapterhorn errors now) → `DemUnavailable` (where a coarse offline DEM
   will go). A prefetch future the limiter dropped is re-fetched as demand by the render that needs it
   (one fetch for every render waiting on it); prefetch skips a source whose circuit is open, so it
@@ -701,10 +819,11 @@ over to AWS, a 400 wrote a permanent `.404` marker, and the User-Agent lived in 
   Retry-After pauses the host give up at once and fail over (they used to sleep out the pause and
   then all fire); `HttpsTransport` re-sends only on a reused keep-alive connection (a fresh one that
   timed out was tried twice, outside the bucket, doubling every timeout).
-- **Markers**: 404/410 only (a 400 is an error); `.404` files keep their format (empty, mtime = when)
-  and expire after the host's `miss_ttl` (90 days; AWS never), but count as valid while the host
-  cannot be asked, so an expired marker never turns a "no data" into an error. Existing caches work
-  as they are.
+- **Markers**: 404/410 only (a 400 is an error); a 404 is a line "<y> <unix s>" in its tile column's
+  `_misses` file (server/missindex.py, since GitHub #1081: the per-tile empty `.404` files were 28 % of a
+  cache's files), and expires after the host's `miss_ttl` (90 days; AWS never), but counts as valid while
+  the host cannot be asked, so an expired marker never turns a "no data" into an error. Old `.404` files
+  still count and are moved into the indexes by the cache's start-up walk.
 - **Offline / degraded**: `--offline` makes every request raise `Offline` (disk hits only, no weather
   fetch, no EGM2008 download); `Fetcher.offline` is also true when every imagery and DEM host is open.
   `Server.net_note()` → every `status` text gets " | Offline - using cached data" or " | Degraded:
@@ -821,7 +940,7 @@ three days of testing: dem 741 MB / 7.5k files, imagery 1.4 GB / 35k, deshadow 7
   `imagery/usgs-ds1-<mode>/`): after a generator update the old directory is never read again and
   ages out through the LRU, so only what changed is recomputed.
 - **Lifetimes** (ROADMAP 3, the cheap part): `cache.LIFETIMES` (path prefix -> max age after the
-  download), enforced by the start-up walk. Empty: USGS (public domain), EOX (CC BY / CC BY-NC-SA),
+  download), enforced by the start-up walk. Empty: USGS (public domain), EOX 2016 and the Sentinel-2 packs (CC BY),
   Mapterhorn and AWS Terrain Tiles set no caching-time limit; 404 markers expire through netfetch's
   `miss_ttl` (90 days). Background refresh of stale tiles is not built.
 - **Protocol** (additive, no bump; server/README.md): mod -> server `cache` {`capGb`, `clear`} (both
@@ -837,6 +956,20 @@ three days of testing: dem 741 MB / 7.5k files, imagery 1.4 GB / 35k, deshadow 7
   requests only with a session). Still to check in-game: the page section (select, the confirmation
   row, "Clearing..." / "Freed"), a clear while driving (nothing around the player re-downloads), the
   start-up walk's time on the real cache, and the log line of the first eviction with a small cap.
+
+### The game's terrain texture cache (`server/terraincache.py`, `server/terrainpacks.py` over `native/earthfast/src/terrainpacks.rs`; 2026-11-25)
+- The server writes a BC7 pack of every block photo into `<user>/temp/art/terrainmaterialcache/<key>.dds` (key: xxh64
+  of the photo's and the AO map's paths), so the game does not pack it on its main thread.
+- Every pack is recorded first in `terrainpacks.log` in the server's cache (key, session, time). A session's recorded
+  packs go with it. At a start with no game running, the recorded packs of sessions that are gone are deleted, photo or
+  not, then the recorded packs over 2 GB, oldest first.
+- Deletes list the packs before their photo, and a clean exit does the queued pack deletes.
+- A one-time wipe (`terrainpacks_wiped_v2`) removes packs earlier versions leaked. It matches only our writer's packs:
+  exact size and header, every sampled block BC7 mode 6 with the flat AO 251. It never touches the game's own packs,
+  and it leaves alone a folder holding anything that is not a pack.
+- Nothing in the pack folder is followed through a link: a link (or a folder) at a pack's name is not measured, read
+  or deleted, and a link among the packs makes the folder unfamiliar to the wipe. The clean-up runs only with no game
+  running (earthd's start).
 
 ## Robustness: no server, lost server (docs/ROADMAP.md "Robustness" 1-3; built offline 2026-10-11, feature/robustness)
 - **Banner** (`banner.lua`, docs/DEVTOOLS.md "Connection banner"): a pure state machine fed once per
@@ -862,6 +995,20 @@ three days of testing: dem 741 MB / 7.5k files, imagery 1.4 GB / 35k, deshadow 7
   anchor commit (a new frame) forgets the remembered ground height (`edgeguard.newFrame`).
   Offline: 30 m/s rests 15 m inside, braking <= 6.6 m/s^2; 134 m/s on a 512 block stays on it (cut to
   the profile when it engages); an aircraft at 500 m flies off untouched.
+- **Deck guard** (`deckguard.lua`, server `deckspans.py`; 2026-11-15, a BeamMP player fell through small bridges in
+  Baltimore whose road tiles came late): a deck is part of its road tile, and the block, which comes first, already
+  has the gap under it. For a mod that says `hello.deckGuard`, the server lists the map's tagged bridges of drivable
+  roads within 1.2 km of the car (`deck_spans`: chains of pieces joined at shared ends, which ends stand on the
+  ground), from the cells already on disk, in its own thread, again every 150 m / 4 s and sent only when changed.
+  Every 0.25 s (nothing at all while no span is within reach) the mod follows the car's path ahead (an arc at its turn
+  rate) for its braking distance + 2 s and finds the first place on a span the car drives onto (along it, entered at an
+  end at the deck's level, or already on it) whose road tile has not arrived (`roads.deckGrid`: every tile the span crosses, walked over the tile grid; no tile there; a tile in
+  makes its deck solid in time itself) where the block's ground lies 2 m or more under the deck's level (the
+  abutments' heights, `getTerrainHeight`): then a light drag, the speed capped to stop 12 m short (4 m/s^2, at most
+  7 m/s^2 taken off), a hold (simhold: our car only in BeamMP) if it cannot stop, a set-back if it went over anyway;
+  `pose.deckWait` names the tile (built first, `GeoTracker.deck_first`) and `guardHold` gives the server every core
+  while the car waits. No collider, no ray; plans, blocks and tiles unchanged. Tests: `test_deckguard.lua`,
+  `test_deckspans.py`.
 - **Session adoption** (server `Server._scan_sessions / claim_sessions / release_session /
   sweep_sessions`, mod `farfield.heldSessions`): see server/README.md "Run" and the protocol table
   (`hello.sessions`, `pose.sessions`; the server's own messages are unchanged, so a default session is
@@ -968,8 +1115,15 @@ three days of testing: dem 741 MB / 7.5k files, imagery 1.4 GB / 35k, deshadow 7
   which works with or without the library. Measured: a 3 km drive at 30 m/s, 10 block moves, zero
   blank-grass frames, no rebuild frame (each move only the import's ~25 ms frame), median 7.6 ms
   per frame versus 10.0 ms without it.
-- The same library (tools/gcpatch/README.md) also carries texkeep (2026-11-03; opt-in, BNGEARTH_TEXKEEP=1, until the
-  review's deadlock risk is fixed): it hooks the texture manager's
+- terfast (2026-11-13; tools/gcpatch/bngearth_terfast.c in the same library, enginepatch_terfast.py for the Windows
+  game): a .ter swap's TerrCell::init scanned every leaf cell's 65 x 65 samples three times with two divisions per
+  sample (bounds, layers, holes: ~80 % of the swap's main-thread time). Both functions are replaced and the hole
+  loop jumped over, the same results computed row by row (bit-identical; BNGEARTH_TERFAST_CHECK=1 runs both and
+  counts differences). Steam Deck: setFile's CPU 22.9 -> 1.9 ms a swap; Windows test PC: the swap call 53 -> 31 ms,
+  driving frames over 50 ms 10.9 -> 6.2 a minute. What remains of a swap is the frame after it (the material
+  texture rebuild: texkeep) and waits for the GPU device.
+- The same library (tools/gcpatch/README.md) also carries texkeep (2026-11-03; on by default on Linux since the
+  2026-11-14 teleport soaks, off with BNGEARTH_TEXKEEP_OFF=1): it hooks the texture manager's
   createTexture (vtable slot 5) for the terrain pack loader and hands back the packed terrain textures it kept from
   the last material rebuild, so a block swap or setBase no longer re-creates the unchanged packs (swap frame Render
   21.6 -> 13.0 ms median, setBase 83 -> 58 ms on the PC); and dtsmooth, a 95-byte rewrite of FrameTime::update so
@@ -994,10 +1148,13 @@ three days of testing: dem 741 MB / 7.5k files, imagery 1.4 GB / 35k, deshadow 7
   state is (every face is MUTCD; `BNE_SIGNS_WORLD=1` everywhere). The mod's Highway signs switch sends
   `highway_signs` {on}: no sign tiles are built while it is off.
   `direction_signs` {on}: the sign tiles carry the direction boards (server/dirsigns.py) only while it is on (on by default since 2026-11-05).
+  `road_signs` {on}: the sign tiles carry the ordinary road signs (server/roadsigns.py, native roadsigns.rs) only while it is on and the server has BNE_ROADSIGNS=on.
 - Graphics settings (2026-10-28; settings.lua PRESETS low / medium / high / ultra / extreme): the mod sends
-  `graphics` {lodScale, treeScale, buildingScale, photoPx} after every hello and on a change (core.sendGraphics):
-  the far field's K times lodScale, the tree tiles' and the far buildings' / skyline's / far bridges' reach times
-  their scales, the block photo's size (terrain.lua points the texture set and every layer's flat base maps at that
+  `graphics` {lodScale, treeScale, buildingScale, photoPx, viewM, lodPx} after every hello and on a change
+  (core.sendGraphics): the far field's K times lodScale, the tree tiles' and the far buildings' / skyline's / far
+  bridges' reach times their scales, the screen-space LOD's tau (lodPx px, 0 = off: farfield.View; the built tiles'
+  errors along the normal decide splits and merges, at most one level coarser than the distance rule), the block
+  photo's size (terrain.lua points the texture set and every layer's flat base maps at that
   size before a level's first block). Mod-only knobs: tree density (trees.lua QUALITY_LEVELS), grass distance
   (groundcover.lua DISTANCE), object detail ($pref::TS::detailAdjust in our level, enginepref.lua).
 - Every reach that decides what is loaded or shown is a disc (2026-10-28): roads.tiles_near / tile_distance and the
@@ -1252,6 +1409,55 @@ CLI). The only change to an existing module: host policies in `netfetch.POLICIES
   in one statement with many columns (read every row group between the matches: +12 MB, +9 s for a
   city cell), so the scan and the dedup are two statements. The Azure mirror is asked when AWS
   cannot deliver (same bytes, same block cache).
+- **Overture's own vector tiles** (`server/pmtiles.py` + earthfast `pmtiles.rs`, 2026-11-11; `BNGE_MAP_SOURCE=pmtiles`,
+  the default, `parquet` as before): roads, connectors, route numbers, buildings, building parts and places come from
+  Overture's PMTiles archives (`tiles.overturemaps.org/<release>/<theme>.pmtiles`, Planetiler z0-14 gzip MVT; z14 is
+  one of our cells), one ~0.1-1 MB range read per cell instead of the parquet row groups. The network stays in
+  netfetch (three mirrors with their own limits: the CDN, the bucket's regional and global names; their order
+  measured at a process's first read and kept on disk 6 h, a failing one last for 5 min); header, root and leaf
+  directories and tiles are kept on disk under `mapdata/raw/overture-pmtiles/<release>/<theme>/`, a read whose ETag
+  differs from the header's drops them. The native side decodes the tiles and gives the parquet path's columns and
+  rule tables (nested values are JSON strings in the tiles). Features stay whole: a line or polygon that crosses
+  tile edges is rebuilt from its pieces (each clipped to its tile's own square, joined where one piece ends on an edge
+  and the next starts; Planetiler simplifies a feature once, before slicing, so the pieces share their vertices); the
+  tiles still needed are fetched through a callback, round after round, inside the one native call (the cell's 3x3
+  first, then straight on past each cut, at most 6 rings out; each tile decompressed once per call, the last 64 MB per
+  process). A feature listed by a cell is one whose geometry reaches the cell (the parquet query also lists those whose
+  bbox alone touches it: no build reads them there). A line is owned by the cell holding its first vertex (not its
+  bbox centre): every cell that lists it agrees, also where a very long one (a rail line through Manhattan) is cut at
+  the 6-ring cap; a polygon keeps its bbox centre, or its first vertex when it does not reach that cell. Junction
+  vertices Planetiler's simplification dropped from straight roads (2 of 3 mid-segment junctions) are put back from
+  the connectors layer. Accuracy against the parquet cells (3x3 cells at Fells Point, Midtown, Colmar, Paducah,
+  Bozeman, 2026-11-11): every attribute and rule table equal; road vertices 0.11-0.12 m from the parquet line p50,
+  <= 0.27 m p95, 0.66 m max (the 4096 grid of a z14 tile: ~0.45 m); buildings the same; missing only sub-metre
+  degenerate segments and parts and, in Midtown, 4 real building parts of 10,030 the tiles do not have. The base theme
+  stays on parquet: its archive stops at z13, where polygons under ~30 m and short lines are left out
+  (`BNGE_PMT_BASE=1` reads it anyway). Cells from the tiles live in their own folder (`overture-pmt<FORMAT>`) and
+  `versions()["mapsrc"]` keys every plan, cell fact and tile built from them; when the tiles fail, the layer is built
+  from parquet, kept with the parquet cells and marked a revisit fault.
+- **Our prebaked input tiles, BNWT** (`server/bnwt.py` + earthfast `bnwt.rs`, `tools/build_bnwt.py`, `bnwtunit.py`,
+  2026-11-13; off unless `BNGE_BNWT_URL` names where the archives are: http(s), `file://` or a folder): per z14 cell,
+  exactly what the runtime's own source gives, for four archives: `base` (water, land use, infrastructure: the parquet
+  path's cells), `transportation` (roads, connectors, route numbers), `buildings` (and parts), `places` (the last
+  three: Overture's tiles' cells, `pmtiles.Reader.query`, keyed by its FORMAT; places in their own licence section,
+  their unread `src_record` kept empty). An archive is `<base>/bnwt<FORMAT>/<release>/<name>.c<CONTENT>.index.json`
+  (coverage, source, layers) and its parts (PMTiles v3 files of at most 400 MB, so a CDN caches each whole; each a
+  contiguous range of Hilbert tile ids, so every quadtree square is one or two byte ranges). The codec is lossless (ids,
+  1e-7 degree grid coordinates with the off-grid doubles kept exactly, a clip's cut points coded as the cell's own
+  edges, every column's dtype and bytes, rule tables, the sources' counts; one zstd frame a tile, no cell in it), so a
+  cell from a tile is its source's cell bit for bit: same file, same cache keys, no plan or facts format bump. Tiles of
+  the same bytes are kept once per part (run-length directory entries): open sea (an ocean piece cut to the cell is the
+  cell's edges only) costs a few tiles per ocean piece. A cell with no tile is its source's empty layer. A cell not on
+  disk comes with its aligned 4x4 block (z12) in one range read. Anything it cannot answer (no archive, another format
+  / content / release / source in its index, a cell outside its coverage, a damaged tile) is read from the source
+  itself; an archive that failed is asked again after 10 min; its host has a netfetch lane of its own (2 s to connect,
+  2 tries: a host that does not answer costs ~4 s once). `bnwt.py region --bbox ...` downloads a region (resumable)
+  and pins it (`pins.json`: the cache cap never evicts its tiles). `CONTENT[name]` is bumped with any change of the
+  source's output for an archive's layers (tests/test_bnwt.py ContentGuard fingerprints that code). Builds: base per
+  unit of 16x16 cells, one query and the rows split to cells by the same steps as the cell query (the STAC file and
+  row-group tests in double, the rows' bbox test in the column's type: earthfast `bnwt_assign`; checked cell by cell
+  with `--check`), the others per cell through Overture's tiles; deterministic (same inputs, same bytes), resumable,
+  `--shard I/N` + `--assemble` for a job matrix.
 - **Rasters**: COG range reads with `cog.py` (classic/BigTIFF, Deflate/PackBits/none, predictor
   2, sparse tiles; no GDAL, no tifffile). A missing file (open ocean for WorldCover, no CHM
   coverage) is a 404 remembered by a marker; the cell gets class 0 / no canopy layer. (Checked
@@ -1269,10 +1475,17 @@ CLI). The only change to an existing module: host policies in `netfetch.POLICIES
   file, up to ~0.75 GiB after a long drive). One dense city cell is
   3.3 MB of layer files and ~66 MB of raw blocks (they serve the neighbours too: the next cells
   cost 0-9 MB); a desert cell 60-90 KB and 35 MB.
-- **Release pinning**: `overture.RELEASE = "2026-09-23.1"`; `mapdata.py --latest` prints the newest;
-  bump the constant (cells are cached per release; a data update may change a place, a restart
-  never does). A pinned release Overture has deleted raises `ReleaseGone` for uncached cells (also
-  when its STAC index is cached and the files answer 404).
+- **Release pinning**: the build's own release is `overturepick.RELEASE = "2026-11-18.0"`
+  (`overture.RELEASE`); `mapdata.py --latest` prints the newest. A newer one reaches players without
+  an app update through the data repo's `cdn.json` `{"overture": {"release": ...}}` (once its products
+  are built): the server's supervisor (the launcher, `start.py`; the share helper and the decisions
+  builder for themselves) decides once per app session (`overturepick.Pick`: listed in Overture's STAC
+  catalogue, a supported schema, one 5 s deadline; no answer in time: the last session's release when
+  newer than the build's and its STAC index is kept in `<cache>/cdn`, else the build's) and hands it to
+  every server it starts (`BNGE_OVERTURE_RELEASE`; `overture.effective()`, frozen per process, keys the
+  cells, plans and facts). The hello carries it; the mod pins a level to its live connection's release
+  and holds (no anchor, no resync) on another (`releasepin.lua`). A release Overture has deleted raises
+  `ReleaseGone` for uncached cells (also when its STAC index is cached and the files answer 404).
 - **Provenance**: per cell a list of records (Overture per theme with the source datasets and
   licences of its features and the release, WorldCover with its files, CHM with its file), each
   with the exact attribution and licence (CREDITS.md; Overture's per-theme texts whole, read
@@ -1714,3 +1927,56 @@ distances), ours (60+ miles) showed it as soft distance. In our level the far bl
 player's preset resets it); the near blur and the player's settings stay theirs; the stock parameters return when
 the level ends. LOD research: docs/research/2026-10-14-lod-research.md (also: linear-light sharpened mip chains,
 `imagery.mip_arrays`; gentler far-tree rings, the engine billboards far trees itself).
+
+## Road surface + bridge rewrite: BNE_ROADSYS (M0 harness, M1 shadow; 2026-11-22)
+
+The approved rewrite (bridgerewrite/DESIGN.md: one road sheet, one profile per carriageway, one owner per drivable
+point) lives in `native/roadsys`, a crate of its own linked into earthfast (`roadsys_*` functions, `src/roadsysbind.rs`)
+and built as a CLI for the harnesses. `BNE_ROADSYS` = off (default: nothing runs, the server is byte-identical) |
+shadow (M1). It is a developer switch, not on the settings page, and in `revisit.NOT_SWITCHES` while shadow changes
+nothing the player sees; each later stage that changes output leaves that list in the commit that does.
+
+- **M0, the audit** (`audit.rs`, `tools/widecorpus/checks.py`): double owners, envelope intrusions, blocked openings,
+  piers in faces, parapets in the carriageway, hand-over lips, clearance against the floors, T-cracks and folds, on
+  any built road scene (today's output in the wide corpus; the shadow product later), with hold thresholds in
+  `compare.py`. `run.py --extra FILE` adds places kept outside Git (the bridge study's sites).
+- **M1, the shadow product** (`server/roadsys.py`, `product.rs`): each built road geotile is built again in one
+  background thread. Its read list is the product's own (the strokes reaching the tile, their junction clusters' arms,
+  snap trunks, capping neighbours and vertical components, each whole, with the lane graph's 920 m reach), asked
+  again until no map cell is missing, so it depends on the map data alone, never on visit order. Built in the ENU frame
+  of the tile's z8 region. Strokes are cut at plain joints past a 4 km grid (net.rs `Opts`). Profiles: Tier A per
+  stroke, Tier B sections reaching 2 x L_vc past each structure, crossing, deck node, nose and joint, components
+  capped at 40 km; every solve keyed by its whole assembled problem and reused only for that problem. Per tile: a log
+  line and `<cache>/roadsys/shadow-1/<frame>/<tile>.json` (timings, read list, network / profile / surface stats,
+  checks, seam hashes, the pieces' keys). `tools/roadsys_shadow.py` runs it over a box (orders, cold, dumps for
+  `roadsys tile` under Wine).
+
+## Mapped driving features (`server/drivefeat.py`; 2026-11-23, every switch off by default)
+
+OpenStreetMap / Overture data points the generator did not read, each behind its own BNE_* build switch (keyed like
+every BNE_* variable; with one that reads the "drive" shards on, their build is MapData.versions()' "drive"):
+
+- **Data.** Overture's infrastructure points (barriers, gates, bollards, cattle grids, height restrictors, stop /
+  give-way / crossing nodes with crossing:markings, street lamps' light:* tags) are read as they come. What Overture
+  drops comes from a new weekly planet build, `tools/build_drive_tags.py` (dataset "drive", z7 gzip JSON shards like the
+  rail and lane ones, `server/drivetags.py`): traffic_calming, turning circles / loops, mini roundabouts, passing
+  places, fords, railway signals / points / buffer stops (nodes), and the tracktype / ford / traffic_calming of highway
+  ways (delta-coded id lists, `railtags.Rules`). `BNE_DRIVETAGS_DIR` reads a local build (tests). The way tags are
+  joined to the decoded roads layer after it is kept (`MapData._drive`), so `roadlayercache` keeps nothing new.
+- **BNE_CALMING.** Bumps / humps / tables / cushions / dips as profiles in the road plans (`calming.py`, earthfast
+  `drivefeat.rs calming_apply`: half-cosine ramps, a flat top, the plan densified every 0.25 m round each), after every
+  grading pass that moves heights, so the physics lattice, meshes and decals take them. Triangle markings on humps /
+  tables in the TSRGD / MUTCD countries; islands, chokers and chicanes as kerbed islands.
+- **BNE_UNPAVED.** tracktype fills a missing surface (grade1 compacted .. grade5 grass); smoothness, else tracktype,
+  else the surface, else the class sets an unpaved road's roughness (grading.dirt_bumps' gain); mapped fords dip the
+  road 0.3 m and get a short River piece of water over the dip (`drivefeat.ford_rivers`, the sea message).
+- **BNE_ROAD_BARRIERS.** Gates, lift gates, height restrictors, bollards and cattle grids on roads
+  (`tools/build_drive_props.py`'s bne_dp_* models; the cattle grid a draped stock grate). Never closed on a road the AI
+  graph drives (navgraph's own rule); closed only with access=private / no on one it leaves out.
+- **BNE_ROAD_ENDS.** Turning circles as paved bulbs at dead ends, passing places as lay-bys (pseudo-corners of
+  `roadcorners`: painted, masked, cleared of trees, graded), mini roundabouts as white discs.
+- **BNE_NODE_MARKINGS.** Mapped zebras, stop lines and give-way paint (TSRGD 1003's double broken line in the UK and
+  Ireland) where the map has them, every country but Sweden and Germany (their own readings).
+- **BNE_RAIL_PROPS.** Railway signals (main / dwarf) and point machines beside the track where mapped.
+- **BNE_LAMP_TAGS.** A mapped street lamp's light:count (double arm), lamp_mount (none on walls / wires) and
+  light:colour / lamp_type (its night light's colour, nightlights.lua).

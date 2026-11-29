@@ -26,6 +26,8 @@ import io
 import json
 import logging
 import math
+import dmath
+import dnp
 import os
 import re
 import threading
@@ -79,6 +81,13 @@ def item_id(code, key):
     return hashlib.sha1(f"{code}|{key}".encode()).hexdigest()
 
 
+def share_weight():
+    """This machine's capacity for its group (the plugin's owner choice): its CPU threads, half on the small profile.
+    (Moved from compute sharing v1's peerwork.py, 2026-11-16: the same number.)"""
+    import budget
+    return round((os.cpu_count() or 4) * (0.5 if budget.small_machine() else 1.0), 1)
+
+
 def share_code(parts):
     """A hash of an app's sharing parts (formats, map data versions, settings): its share code (the log, the relay)."""
     return hashlib.sha1(json.dumps(parts, sort_keys=True, default=str).encode()).hexdigest()[:16]
@@ -93,7 +102,7 @@ def owner(members, key):
         w = float(m.get("w") or 1.0)
         h = hashlib.sha1(f"{key}|{m['id']}".encode()).digest()
         u = (int.from_bytes(h[:8], "big") + 0.5) / 2.0 ** 64
-        s = -w / math.log(u)
+        s = -w / dmath.log(u)
         if s > best_s or (s == best_s and str(m["id"]) < str(best)):
             best, best_s = m["id"], s
     return best
@@ -169,7 +178,17 @@ def valid_plans(data):
         return False
 
 
+def local_only(cell):
+    """Are cell's plans, here, made with data that stays on this computer (Hong Kong's measured heights or terrain,
+    Switzerland's cut cells: plancache keys them apart)? They are neither shared nor taken from another player, whose
+    plans of the cell are made without it (sharehelper: those sources off) and would be kept under the tagged key.
+    (Germany's measured decks are in the map data's versions, which the share's key holds.)"""
+    import roadz
+    return bool(roadz.hk_cell(cell) or roadz.tlm_tags(cell))
+
+
 # --- the main process's side --------------------------------------------------------------------------------------
+
 class Hub:
     """A player's app's side of sharing, in the main process. send(msg): to the mod (Connection.send). store: a
     plancache.PlanCache whose persist is set (signature, frames, map data versions: has / _kept / _revisit_key / its
@@ -298,7 +317,7 @@ class Hub:
 
     def prefetch(self, lat, lon, vx=0.0, vy=0.0, now=None):
         """Ask the plugin for the cells near (lat, lon) and ahead (vx, vy m/s east / north) we do not have. -> how
-        many asked."""
+        many asked. Never the cells whose plans here are made with data that stays on this computer (local_only)."""
         pc = self.store()
         if pc is None or self.code is None:
             return 0
@@ -309,15 +328,15 @@ class Hub:
             if r <= 0 or (ax == 0 and ay == 0 and cells):
                 continue
             cl = lat + ay / 111320.0
-            cg = lon + ax / (111320.0 * max(math.cos(math.radians(lat)), 0.01))
-            dl, dg = r / 111320.0, r / (111320.0 * max(math.cos(math.radians(cl)), 0.01))
+            cg = lon + ax / (111320.0 * max(dmath.cos(math.radians(lat)), 0.01))
+            dl, dg = r / 111320.0, r / (111320.0 * max(dmath.cos(math.radians(cl)), 0.01))
             for k in mapcells.cells_for_bbox(cl - dl, cg - dg, cl + dl, cg + dg, max_cells=400):
-                cells.append(((k.center()[0] - lat) ** 2 + ((k.center()[1] - lon) * math.cos(math.radians(lat))) ** 2,
+                cells.append((dnp.sq(k.center()[0] - lat) + dnp.sq((k.center()[1] - lon) * dmath.cos(math.radians(lat))),
                               (k.z, k.x, k.y)))
         items = []
         asked = {v[1] for v in self.wanted.values()}
         for _d, cell in sorted(set(cells)):
-            if cell in asked or now - self.missed.get(cell, -1e9) < ASK_AGAIN_S or pc.has(cell):
+            if cell in asked or now - self.missed.get(cell, -1e9) < ASK_AGAIN_S or pc.has(cell) or local_only(cell):
                 continue
             key = f"plans/{pc.signature}/{cell[0]}_{cell[1]}_{cell[2]}"
             iid = item_id(self.code, key)
@@ -426,6 +445,10 @@ class Hub:
 
     def _keep(self, pc, key, cell, data):
         m = _KEY.fullmatch(key)
+        if m and local_only(cell):
+            self.stats["refused"] += 1
+            log.info("share: plans of %s refused (made here with data that stays on this computer)", key)
+            return
         if not m or m.group(1) != pc.signature or not valid_plans(data):
             self.stats["refused"] += 1
             log.info("share: plans of %s refused (not readable plans)", key)

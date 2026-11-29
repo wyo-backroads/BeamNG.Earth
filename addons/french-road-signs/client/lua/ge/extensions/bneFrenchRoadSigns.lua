@@ -9,6 +9,7 @@ local ENTER_M, EXIT_M = 410, 540
 local MAX_SUPPORT_SPREAD_M = 0.80
 local MIN_HEADROOM_M = 4.85
 local RAY_RISE_M, RAY_LENGTH_M = 65, 220
+local NORTH_SAMPLE_DEG = 0.0001
 
 -- Coordinates are local to the installed DAE. Its sign face points toward -Y.
 local MODELS = {
@@ -31,7 +32,7 @@ local MODELS = {
   corridor_change_lane = { feet = { -0.495, 0.495 }, footY = -0.091 },
 }
 
-local sites, anchor, geodesy
+local sites, frameLat, frameLon, legacyAnchor, geodesy
 local live = {}
 local untilPoll = 0
 
@@ -53,7 +54,7 @@ end
 
 local function clear()
   for id in pairs(live) do remove(id) end
-  anchor = nil
+  frameLat, frameLon, legacyAnchor = nil, nil, nil
 end
 
 local function reset()
@@ -159,6 +160,19 @@ local function place(site, x, y, z, angle)
   end
 end
 
+local function legacyToGame(lat, lon)
+  return legacyAnchor:geodeticToWorld(lat, lon, 0)
+end
+
+local function siteAngle(site, toGame, x, y)
+  -- The current frame's +Y points north at its origin. Sample the site's own meridian for true north there.
+  local step = site.lat > 90 - NORTH_SAMPLE_DEG and -NORTH_SAMPLE_DEG or NORTH_SAMPLE_DEG
+  local nx, ny = toGame(site.lat + step, site.lon)
+  if finite(nx) and finite(ny) and (nx ~= x or ny ~= y) then
+    return math.rad(site.bearing) + math.atan2((nx - x) / step, (ny - y) / step)
+  end
+end
+
 function M.onUpdate(dtReal)
   untilPoll = untilPoll - (dtReal or 0)
   if untilPoll > 0 then return end
@@ -171,35 +185,40 @@ function M.onUpdate(dtReal)
     clear()
     return
   end
+  if type(api.rebasing) == 'function' and api.rebasing() then return end
   local pose = api.pose()
   if not (pose and finite(pose.x) and finite(pose.y) and finite(pose.z)
       and finite(pose.anchorLat) and finite(pose.anchorLon)) then
     clear()
     return
   end
-  if not geodesy then
-    local ok, module = pcall(require, 'beamngEarth/geodesy')
-    if not ok then return end
-    geodesy = module
-  end
-  if not anchor or pose.anchorLat ~= anchor.lat or pose.anchorLon ~= anchor.lon then
+  if frameLat ~= pose.anchorLat or frameLon ~= pose.anchorLon then
     clear()
-    anchor = geodesy.newAnchor(pose.anchorLat, pose.anchorLon)
+    frameLat, frameLon = pose.anchorLat, pose.anchorLon
+  end
+  local toGame = api.toGame
+  if type(toGame) ~= 'function' then
+    -- Early v1 hosts predate the public transform.
+    if not geodesy then
+      local ok, module = pcall(require, 'beamngEarth/geodesy')
+      if not ok then clear(); return end
+      geodesy = module
+    end
+    legacyAnchor = legacyAnchor or geodesy.newAnchor(frameLat, frameLon)
+    toGame = legacyToGame
   end
   if not sites then sites = loadSites() end
   if not sites then return end
 
   for _, site in ipairs(sites) do
-    local x, y = anchor:geodeticToWorld(site.lat, site.lon, 0)
+    local x, y = toGame(site.lat, site.lon)
     local radius = live[site.id] and EXIT_M or ENTER_M
-    if (x - pose.x)^2 + (y - pose.y)^2 <= radius^2 then
-      local nx, ny = anchor:northAt(x, y)
-      local angle = math.rad(site.bearing) + math.atan2(nx, ny)
-      local z = siteBase(site, x, y, angle, pose.z + RAY_RISE_M)
-      if z then place(site, x, y, z, angle) else remove(site.id) end
-    else
-      remove(site.id)
+    local angle, z
+    if finite(x) and finite(y) and (x - pose.x)^2 + (y - pose.y)^2 <= radius^2 then
+      angle = siteAngle(site, toGame, x, y)
+      if angle then z = siteBase(site, x, y, angle, pose.z + RAY_RISE_M) end
     end
+    if z then place(site, x, y, z, angle) else remove(site.id) end
   end
 end
 
@@ -210,6 +229,7 @@ function M.onBeamNGEarthTeleported()
   untilPoll = 0
 end
 
+M.onBeamNGEarthRebased = M.onBeamNGEarthTeleported
 M.onClientEndMission = reset
 M.onExtensionUnloaded = reset
 

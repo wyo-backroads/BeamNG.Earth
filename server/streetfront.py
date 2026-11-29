@@ -5,6 +5,7 @@ import json
 import os
 
 import numpy as np
+import dnp
 
 import mapgeom
 import polygon
@@ -80,13 +81,11 @@ def _photo_reader(cache_dir, sources):
 
 def cached_photo(frame, box, cache_dir):
     """Sample only high-resolution regional imagery that the game has already fetched."""
+    import buildings
     import imagery
-    import imagery_regional
 
     x0, y0, x1, y1 = box
-    lat, lon, _ = frame.enu_to_geodetic((x0 + x1) / 2, (y0 + y1) / 2, 0.)
-    sources = tuple(name for name, (_, _, (s, w, n, e), _, _) in imagery_regional.REGIONAL.items()
-                    if s <= lat <= n and w <= lon <= e)
+    sources = buildings._photo_sources(frame, x0, y0, x1, y1)     # (the roofs' photos: Maryland's md6in too)
     if not sources:
         return None
     pad = BUILT_FRONT_M + 2.
@@ -113,7 +112,7 @@ def tags_of(feats, i):
     return tags if isinstance(tags, dict) else {}
 
 
-def _areas(frame, cells, box):
+def _areas(frame, cells, box, include_paving_holes=True):
     """Paved destination polygons and areas to leave open, in the tile's frame."""
     import plazas
     import surface
@@ -160,7 +159,8 @@ def _areas(frame, cells, box):
                         public_green.append(rings[0])
                 elif hard:
                     paved.append(rings[0])
-                    protected.extend(rings[1:])
+                    if include_paving_holes:
+                        protected.extend(rings[1:])
                     if (area or courtyard) and not (parking or square):
                         explicit.append((rings, mat))
                 elif cls in COMMERCIAL:
@@ -191,7 +191,7 @@ def _green_overlap(quads, rings, walls, lines=()):
     ends = np.roll(quads, -1, axis=1)
     start = quads.reshape(-1, 2)
     delta = ends.reshape(-1, 2) - start
-    length = np.linalg.norm(delta, axis=1)
+    length = dnp.norm(delta, axis=1)
     directions = delta / np.maximum(length, 1e-9)[:, None]
     hit = walls.rays(start, directions, max(float(length.max()), .01))
     overlap = ((hit <= length + .001) | _inside(start, rings)).reshape(quads.shape[:2]).any(axis=1)
@@ -225,7 +225,7 @@ def _access_chunks(walks, paved, green, carriageways):
         inside = _inside(line[:, :2], paved) & ~_inside(line[:, :2], green)
         start_lot = int(np.flatnonzero(inside)[0])
         access = line[:start_lot + 1]
-        length = np.linalg.norm(np.diff(access[:, :2], axis=0), axis=1).sum()
+        length = dnp.norm(np.diff(access[:, :2], axis=0), axis=1).sum()
         if not (1. <= length <= 16.):
             continue
         # The service way must actually reach a sidewalk at this end. A
@@ -289,7 +289,7 @@ def _outside_side(line, carriageways):
             continue
         p, d = furniture._at(road, furniture._project(road, middle[None]))
         delta = middle - p[0, :2]
-        distance = np.linalg.norm(delta)
+        distance = dnp.norm(delta)
         if not spec.width / 2 - .3 <= distance <= spec.width / 2 + 7.:
             continue
         if closest is None or distance < closest[0]:
@@ -297,7 +297,7 @@ def _outside_side(line, carriageways):
     if closest is None:
         return None
     dx, dy = line[-1, :2] - line[0, :2]
-    return 1 if np.dot([-dy, dx], closest[1]) > 0 else -1
+    return 1 if dnp.dot([-dy, dx], closest[1]) > 0 else -1
 
 
 def widen_walks(walks, photo, buildings, excluded, barriers, carriageways):
@@ -316,12 +316,12 @@ def widen_walks(walks, photo, buildings, excluded, barriers, carriageways):
                 or walk.get("mapped") or walk.get("bay_shifted") or walk["w"] >= 3.):
             continue
         line = roads.densify(np.asarray(walk["pts"], np.float64), 1.5)
-        if np.linalg.norm(np.diff(line[:, :2], axis=0), axis=1).sum() < 8.:
+        if dnp.norm(np.diff(line[:, :2], axis=0), axis=1).sum() < 8.:
             continue
         width = walk["w"]
         curb, out = sidewalks.run_geometry(line, walk["side"], width)
         back = curb[:, :2] + out * width
-        norm = out / np.maximum(1e-9, np.linalg.norm(out, axis=1))[:, None]
+        norm = out / np.maximum(1e-9, dnp.norm(out, axis=1))[:, None]
         reach = frontage.rays(back, norm, BUILT_FRONT_M)
         if np.isfinite(reach).mean() < .8:
             continue
@@ -367,7 +367,7 @@ def _street_edge_distance(points, carriageways):
         near = np.flatnonzero(np.all((points >= lo) & (points <= hi), axis=1))
         if len(near):
             p, _ = furniture._at(road, furniture._project(road, points[near]))
-            gap = np.abs(np.linalg.norm(p[:, :2] - points[near], axis=1) - spec.width / 2)
+            gap = np.abs(dnp.norm(p[:, :2] - points[near], axis=1) - spec.width / 2)
             distance[near] = np.minimum(distance[near], gap)
     return distance
 
@@ -418,7 +418,7 @@ def _connected_depths(back, depth):
     known = np.flatnonzero(np.isfinite(depth))
     if not len(known):
         return depth
-    arc = np.r_[0., np.cumsum(np.linalg.norm(np.diff(back, axis=0), axis=1))]
+    arc = np.r_[0., np.cumsum(dnp.norm(np.diff(back, axis=0), axis=1))]
     unknown = np.flatnonzero(~np.isfinite(depth))
     j = np.searchsorted(known, unknown)
     left, right = known[np.maximum(j - 1, 0)], known[np.minimum(j, len(known) - 1)]
@@ -428,7 +428,7 @@ def _connected_depths(back, depth):
     flank = near < FRONTAGE_FLANK_M
     taper = np.where(a <= b, depth[left], depth[right]) * (1 - near / FRONTAGE_FLANK_M)
     depth[unknown[flank]] = taper[flank]
-    depth[unknown[between]] = np.interp(arc[unknown[between]], arc[known], depth[known])
+    depth[unknown[between]] = dnp.interp(arc[unknown[between]], arc[known], depth[known])
     return depth
 
 
@@ -449,7 +449,7 @@ def _back_edge(walk, carriageways):
     back = back[sidewalks.simplify(back, .025)]
     back = roads.densify(np.c_[back, np.zeros(len(back))], STEP_M)[:, :2]
     normal = sidewalks._normals_2d(back) * side
-    normal /= np.maximum(np.linalg.norm(normal, axis=1), 1e-9)[:, None]
+    normal /= np.maximum(dnp.norm(normal, axis=1), 1e-9)[:, None]
     return back, normal
 
 
@@ -535,6 +535,149 @@ def chunks(frame, walks, buildings, lots, carriageways, drives, box, *, shops=()
             for strip in _band(start[at], end[at]):
                 result.extend(_paving(part, style) for part in coverage.claim(strip))
     return result
+
+
+# Outside Europe's street details (country_at_tile None): a city's sidewalks run to the buildings' faces. Downtown
+# Baltimore (39.290 -76.615, the aerial 2026-11-10) is concrete and brick from the curb to the walls; the drawn sidewalk
+# (2.5 m, or roadwidth's share of a walled street) left terrain grass between it and the building (the user,
+# 2026-11-10: "sidewalks should extend up to most city buildings"). A first try painted the gap at the ground's level
+# ("you just paint a sidewalk texture over the gap instead of actually filling it in"): the sidewalk itself is widened
+# instead, its slab (raised, its collision) carried out to the building line, the curb where it was (as widen_walks
+# does in Europe). A run is widened where city buildings (city_targets) stand behind CITY_HIT of it within
+# CITY_FRONT_M, to CITY_PCT of their distances: the slab's back meets most of the block's walls and runs on inside
+# the nearer ones (the user: "its fine if the sidewalks clip into the building a bit. no one will notice from the
+# outside"); never across a street, mapped green or a barrier; CITY_WALK_MAX m wide at most. Houses keep their lawns.
+CITY_ON = os.environ.get("BNE_CITY_FRONTAGE", "on") != "off"
+CITY_FRONT_M = 6.0
+CITY_FLOORS = 3
+CITY_DENSE_COVER = 0.25
+CITY_HIT = 0.6
+CITY_PCT = 70
+CITY_MIN_EXTRA_M = 0.5
+CITY_WALK_MAX = 8.0
+CITY_CLASSES = COMMERCIAL | {"commercial", "retail", "office", "hotel", "civic", "public", "government", "bank",
+                             "apartments", "college", "university", "hospital", "train_station", "transportation",
+                             "church", "cathedral", "mixed_use", "parking", "warehouse"}
+
+
+def city_targets(items, origin, dense):
+    """The drawn rings (tile frame + origin) of the city buildings of a road tile's items (city_frontage)."""
+    import buildings
+    from francehouses import HOUSE_CLASSES, UNTYPED
+
+    out = []
+    for spec, *_ in items:
+        if getattr(spec, "deck", None) or (spec.min_h or 0.) > .5 or spec.cls in buildings.SHED_CLASSES \
+                or spec.cls in ("tank", "greenhouse", "pyramid", "bridge_part"):
+            continue
+        cls = spec.cls or ""
+        floors = spec.floors or 0
+        house = cls in HOUSE_CLASSES or (cls in UNTYPED and floors <= 2 and not spec.shop)
+        if spec.shop or cls in CITY_CLASSES or floors >= CITY_FLOORS or (dense and not house):
+            out.append(buildings.drawn_ring(spec) + origin)
+    return out
+
+
+def widen_city_walks(walks, targets, rings, excluded, barriers, carriageways):
+    """Widen the sidewalk runs out to the city buildings behind them (in place; see CITY_ON). The number widened."""
+    import roads
+    import sidewalks
+
+    if not targets:
+        return 0
+    frontage = _walls(targets)
+    block = _walls(list(excluded), barriers)
+    road_blocks = roads._blocker_segments([(line[:, :2], spec.width / 2) for _, spec, line, _ in carriageways])
+    n = 0
+    for walk in walks:
+        if ("pts" not in walk or walk.get("detached") or walk.get("median") or walk.get("mapped")
+                or walk.get("bay_shifted") or walk["w"] >= CITY_WALK_MAX):
+            continue
+        line = roads.densify(np.asarray(walk["pts"], np.float64), 1.5)
+        if dnp.norm(np.diff(line[:, :2], axis=0), axis=1).sum() < 8.:
+            continue
+        width = walk["w"]
+        curb, out = sidewalks.run_geometry(line, walk["side"], width)
+        back = curb[:, :2] + out * width
+        norm = out / np.maximum(1e-9, dnp.norm(out, axis=1))[:, None]
+        reach = frontage.rays(back, norm, CITY_FRONT_M)
+        hit = np.isfinite(reach) & (reach >= .18)
+        if hit.mean() < CITY_HIT:
+            continue
+        extra = float(np.floor(np.percentile(reach[hit], CITY_PCT) * 4.) / 4.)
+        stop = block.rays(back, norm, CITY_FRONT_M)          # (green, barriers: never past them)
+        if np.isfinite(stop).any():
+            extra = min(extra, float(np.nanmin(stop)) - .1)
+        extra = min(extra, CITY_WALK_MAX - width)
+        if extra < CITY_MIN_EXTRA_M:
+            continue
+        end = back + extra * out
+        quads = np.stack((back[:-1], back[1:], end[1:], end[:-1]), axis=1)
+        if _road_overlap(quads, road_blocks).any():
+            continue
+        line[:, :2] += out * (extra / 2)
+        walk["pts"], walk["w"] = line, width + extra
+        walk["city_widened"] = round(extra, 2)
+        n += 1
+    return n
+
+
+def city_frontage(frame, tx, ty, md, walks, rings, items, carriageways, dense, z_at=None, redrape=False, drives=()):
+    """Widen a city tile's sidewalks to its buildings outside Europe's details (widen_city_walks); the number."""
+    import logging
+    import roads
+    import sidewalks
+
+    if not CITY_ON or (not items and not (sidewalks.V2 and rings)) or not walks:
+        return 0
+    box = roads.tile_bbox(tx, ty)
+    targets = city_targets(items, np.array(box[:2]), dense)
+    if not targets and not (sidewalks.V2 and rings):
+        return 0
+    try:
+        features = [layer for key in roads.cells_of_tile(frame, tx, ty, CITY_FRONT_M + 2.)
+                    for layer in md.cell(key, layers=("land_use", "infrastructure", "water"), kind="demand").layers.values()]
+    except (OSError, RuntimeError, ValueError) as exc:
+        logging.getLogger("earthd.roads").debug("city frontage data unavailable: %s", exc)
+        return 0
+    margin = CITY_FRONT_M + 2.
+    near = (box[0] - margin, box[1] - margin, box[2] + margin, box[3] + margin)
+    areas = _areas(frame, features, near)
+    barriers = barrier_lines(frame, features, near)
+    if sidewalks.V2:
+        import fast
+        fast.require(561, "sidewalk facade widths")
+        import buildings
+        # Both geotiles can see the mapped walls at a seam. A generated
+        # facade or inferred shop classification belongs to its centre tile.
+        targets = [r for r in targets if (r.min(axis=0) > np.asarray(box[:2]) + 10.).all()
+                   and (r.max(axis=0) < np.asarray(box[2:]) - 10.).all()]
+        targets.extend(buildings.near_rings(frame, tx, ty, md, margin=margin + 8., city_classes=CITY_CLASSES))
+        shapes = [(r, 1, True) for r in targets] + [(r, 2, True) for r in rings]
+        shapes.extend((r, 0, True) for r in (*areas[0], *areas[1]))
+        shapes.extend((line, False, False) for line in barriers)
+        # Paired carriageway edges, including parking aisles and garage access.
+        for line, half in ([(p, sp.width / 2) for _, sp, p, _ in carriageways] +
+                           [(np.asarray(ch["n"], np.float64), ch["w"] / 2) for ch in drives if len(ch.get("n", ())) > 1]):
+            for offset in (-half, half):
+                shapes.append((roads.offset_polyline(line, offset), False, False))
+        frontage = fast._ef.TownFrontage(shapes)
+        count = 0
+        for walk in walks:
+            if "pts" not in walk or any(walk.get(k) for k in ("median", "detached", "mapped", "bay_shifted")):
+                continue
+            curb, outward = sidewalks.run_geometry(walk["pts"], walk["side"], walk["w"], walk.get("end_n"))
+            widths = frontage.profile(curb, outward, walk["w"], walk.get("drives", ()), walk.get("junction", (False, False)))
+            if widths:
+                walk["front_widths"] = widths
+                count += 1
+        return count
+    n = widen_city_walks(walks, targets, rings, areas[1], barriers, carriageways)
+    if n:
+        walks[:] = sidewalks.clear_overlaps(walks)
+        if redrape:
+            roads.drape_walks(frame, None, walks, z_at)
+    return n
 
 
 def country_at_tile(frame, box):

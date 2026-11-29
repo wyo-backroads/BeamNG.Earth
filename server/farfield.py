@@ -14,10 +14,11 @@ Selection (select()):
     K' table, so selection stays one level coarser at the same distance);
   - hysteresis: a node refined last time stays refined until the player is (1 + h) times its
     switch distance away (h = 0.25, so the band is 25 % of the switch distance);
-  - terrain mode only: nodes overlapping a forced box (the committed, pending and predicted
+  - terrain mode: nodes overlapping a forced box (the committed, pending and predicted
     terrain blocks) are refined down to L0, so the 8 x 8 L0 tiles under every such block are
     always present: the mod hides the ones under the committed block and sinks the edge ring
-    (§2.3). Mesh mode has no forced boxes: the TerrainBlock is invisible (physics only);
+    (§2.3). In mesh mode the server forces exact tiles along a moving car's projected path
+    so sibling groups can be built and swapped before the car enters them;
   - everything intersecting the square of half-size RADIUS (80 km) around the player is kept.
 The selected tiles tile the radius square exactly once.
 
@@ -59,7 +60,6 @@ import json
 import functools
 import math
 import os
-import time
 from dataclasses import dataclass, replace
 
 import numpy as np
@@ -69,6 +69,8 @@ import cdae
 import dae
 import dem as demmod
 import fast
+import dmath
+import dnp
 import heightmap
 import imagery
 
@@ -93,16 +95,15 @@ CONTENT_FORMAT = {32: 3, 64: 4}     # the protocol's FORMAT (hello.format) of ea
 # v1.3.1 rule (two finest levels tex_near, the rest tex_far; both 256). 64 (§3.1; P8 may change it):
 # 256 to L1, 512 from L2 (keeps today's texel density at distance).
 TEX_DEFAULT = {32: (256, 256, 256), 64: (256, 256, 256, 512)}
-BLOCK_SIZES = (1024, 2048)  # terrain block samples per edge (heightmap.SQUARE apart: 1 km, 2 km)
+BLOCK_SIZES = tuple(int(m / heightmap.SQUARE) for m in (1024, 2048))  # terrain block samples per edge (1 km, 2 km)
 # Terrain mode's block: frozen at the v1.3.1 layout's 2 km on its 256 m grid, its L0 floor's tiles aligned with the
 # block's edges (a 1 km block on the 128 m grid always straddles 256 m tiles: the uncover gate closed, 2026-11-01):
 # 2048 samples at 1 m
-TERRAIN_BLOCK = 2048
+TERRAIN_BLOCK = int(2048 / heightmap.SQUARE)
 # Triangles per tile shape: 8192 + 512 at 64 cells. The old 8192 was the ProceduralMesh rule;
-# .cdae has no such cliff (§3.1): its limit is the engine's 16-bit vertex indices (VERTS_MAX), which the fine near
+# .cdae has no such cliff (§3.1): its limit is the engine's 16-bit vertex indices (cdae.VERTS_MAX), which the fine near
 # tiles (NEAR_FINE_M, up to ~2x the grid's triangles at a cutting) keep under.
 TRIS_MAX = 9000
-VERTS_MAX = 65535
 HYSTERESIS = 0.25           # a refined node stays refined while d < (1 + h) * its switch distance
 HOLD_S = 2.0                # a node changes state at most once per HOLD_S seconds (§2.4)
 DETAIL_M = 2.0              # UV1 (detail map) repeat in metres; must divide 64 (see module doc)
@@ -138,7 +139,7 @@ MATERIAL = "bngEarthFar_v3"     # static material shipped with the mod (§6.2)
 DIRT = (0.39, 0.35, 0.27)
 DIRT_UNTIL, DIRT_BLEND_TO = 1500.0, 2500.0      # m of elevation
 MOD_SHAPES = ("levels", "beamng_earth", "art", "shapes", "beamngEarth")   # in mod/beamng_earth
-MOD_PALETTE = "far_palette.png"
+MOD_PALETTE = "far_palette.dds"     # (a DDS the game takes as it is, never a PNG it cooks: tools/mod_textures_dds.py)
 FORMATS = ("cdae", "dae")
 
 # --- horizon mode (M1h, docs/V1_4_SPEC.md §3.6 "Radius: the real line-of-sight horizon") ---------
@@ -345,37 +346,32 @@ def overlaps(a, b):
 
 
 class View:
-    """The camera for screen-space LOD (select's `view`, 2026-10-16): position (cx, cy) in the anchor frame and height
-    above the ground under the player (dz), pixels per radian of the screen (ppr = height px / (2 tan(vfov / 2))),
-    the pop size allowed (tau px) and err(node) -> the built tile's geometric error (m: how far its surface moves
-    when it splits into its children, farfield.build_tile) or None when not known."""
+    """The camera for screen-space LOD (select's `view`, 2026-10-16; merging 2026-11-11): position (cx, cy) in the
+    anchor frame and height above the ground under the player (dz), pixels per radian of the screen (ppr = height px /
+    (2 tan(vfov / 2))), the pop size allowed (tau px; 0: the distance rule alone), err(node) -> the built anchor
+    tile's geometric error along the surface normal (m: Built.err_n, how far its surface moves when it splits into
+    its children) or None when not known, and gerr {(z, x, y): the same of a built global tile} (select_global's
+    Rust part)."""
 
-    def __init__(self, cx, cy, dz, ppr, err, tau=None, reach=None, h=None, cells=64, cap=None):
+    def __init__(self, cx, cy, dz, ppr, err, tau=None, reach=None, h=None, cells=64, cap=None, gerr=None):
         self.cx, self.cy, self.dz, self.ppr, self.err, self.cells = cx, cy, max(0.0, dz), ppr, err, cells
         self.cap = SSE_SPACING_CAP if cap is None else cap
         self.tau = SSE_TAU_PX if tau is None else tau
         self.reach = SSE_REACH if reach is None else reach
         self.h = SSE_HYSTERESIS if h is None else h
-
-    def pixels(self, node, x0, y0, x1, y1):
-        """The node's split pop on screen (px), or None (error not known). On steep ground the vertical error is
-        mostly a sideways shift of about one grid spacing (a cliff's 300 m "error" is its face moving a few
-        metres), so it counts at most SSE_SPACING_CAP spacings."""
-        e = self.err(node)
-        if e is None:
-            return None
-        e = min(e, self.cap * (x1 - x0) / self.cells)
-        dxy = math.hypot(max(x0 - self.cx, 0.0, self.cx - x1), max(y0 - self.cy, 0.0, self.cy - y1))
-        return e * self.ppr / max(math.hypot(dxy, self.dz), 1.0)
+        self.gerr = {} if gerr is None else gerr
 
 
-# Screen-space LOD (View): a node also splits while its tile's split would pop more than SSE_TAU_PX on screen, within
+# Screen-space LOD (View, tau > 0): a node splits while its tile's split would pop more than tau px on screen, within
 # SSE_REACH times its distance-rule switch distance (at most ~2 levels finer than the distance rule: a cliff 30 km
-# away must not pull in thousands of tiles); a split node merges back once the pop is under SSE_TAU_PX / (1 + h).
-SSE_TAU_PX = 0.0       # off by default: in Yosemite 4 px cost 17 % fps and +36 % tiles for 25 % smaller pops (2026-10-16)
+# away must not pull in thousands of tiles), and merges (does not split, even inside the distance rule) once the pop is
+# under tau / (1 + SSE_HYSTERESIS), down to one level coarser than the distance rule at most (View.decide). The error
+# is Built.err_n (along the normal), at most SSE_SPACING_CAP vertex spacings.
+SSE_TAU_PX = 0.0       # off by default (the mod's lodPx setting, earthd --lod-px; 0: the distance rule alone)
 SSE_REACH = 4.0
 SSE_HYSTERESIS = 0.5
-SSE_SPACING_CAP = 2.0
+SSE_SPACING_CAP = 1.0
+SSE_NEED = 207         # earthfast: far_normal_err, far_global_mesh's err_n, far_global_select's view
 
 
 def out_of_view(cone, x0, y0, x1, y1, d):
@@ -385,90 +381,37 @@ def out_of_view(cone, x0, y0, x1, y1, d):
         return 1.0
     cx, cy, cz = (x0 + x1) / 2 - cone[0], (y0 + y1) / 2 - cone[1], cone[7] - cone[2]
     r = math.sqrt(cx * cx + cy * cy + cz * cz)
-    slack = math.asin(min(1.0, math.hypot(x1 - x0, y1 - y0) * 0.5 / max(r, 1.0)))
-    a = math.acos(max(-1.0, min(1.0, (cx * cone[3] + cy * cone[4] + cz * cone[5]) / max(r, 1e-9))))
-    return 1.0 if a - slack <= math.acos(max(-1.0, min(1.0, cone[6]))) else max(1.0, cone[8])
+    slack = dmath.asin(min(1.0, math.hypot(x1 - x0, y1 - y0) * 0.5 / max(r, 1.0)))
+    a = dmath.acos(max(-1.0, min(1.0, (cx * cone[3] + cy * cone[4] + cz * cone[5]) / max(r, 1e-9))))
+    return 1.0 if a - slack <= dmath.acos(max(-1.0, min(1.0, cone[6]))) else max(1.0, cone[8])
 
 
-def select(px, py, forced=(), prev_refined=frozenset(), kfun=None, h=HYSTERESIS,
-           radius=RADIUS, max_level=MAX_LEVEL, hold=frozenset(), min_level=0, radii=None, layout=V131,
-           disc=False, horizon=None, forced_level=0, view=None, region=None, eye_h=0.0, cone=None):
-    """Desired tiles for a player at (px, py).
+SELECT_NEED = 304      # earthfast farsel.rs (far_select_nodes with its slack, far_horizon_radius)
 
-    region (global far tiles, select_global): a Region, the refined finest global tiles; the roots are then the
-    max_level nodes over it, a node outside it is dropped, one across its edge is a Piece per global tile it overlaps
-    when it does not split (only its part inside that tile), one inside it a Tile.
 
-    forced: bboxes (terrain blocks) under which everything is refined to `forced_level` (terrain mode:
-    L0; detail mode: L-1, so tile edges meet the 128 m-grid edges of a 512² block).
-    prev_refined: the nodes (L, i, j) refined last time (for the hysteresis).
-    hold: nodes whose state must not change now (they changed less than HOLD_S ago).
-    min_level: finest level (0; layout.min_level in mesh mode); kfun / radii: K(L) and the
-    min-level radii (default: the layout's K table and NEAR_RADII row; only levels >= min_level
-    count).
-    disc (horizon mode): keep the nodes whose nearest point is closer than `radius` (a disc, not
-    the square). horizon: a Horizon; beyond HORIZON_MIN it drops every node past the line-of-sight
-    horizon, with its subtree (the server passes it with disc=True and max_level HORIZON_MAX_LEVEL).
-    view: a View (screen-space LOD): nodes whose known geometric error would pop more than view.tau px on
-    screen split too (within view.reach x the switch distance), distances from the camera.
-    Returns ({key: Tile}, set of refined nodes)."""
-    kfun = kfun or layout.k
-    radii = NEAR_RADII[layout.cells] if radii is None else radii
-    lo_x, lo_y, hi_x, hi_y = px - radius, py - radius, px + radius, py + radius
-    s = level_size(max_level)
-    rx0, ry0, rx1, ry1 = (lo_x, lo_y, hi_x, hi_y) if region is None else region.bbox
-    stack = [(max_level, i, j)
-             for j in range(math.floor(ry0 / s), math.ceil(ry1 / s))
-             for i in range(math.floor(rx0 / s), math.ceil(rx1 / s))]
-    out, refined = {}, set()
-    while stack:
-        node = stack.pop()
-        lvl, i, j = node
-        s = level_size(lvl)
-        x0, y0, x1, y1 = i * s, j * s, (i + 1) * s, (j + 1) * s
-        d = None
-        if disc:
-            d = math.hypot(max(x0 - px, 0.0, px - x1), max(y0 - py, 0.0, py - y1))
-            if d >= radius or (horizon is not None and not horizon.keeps(lvl, i, j, d)):
-                continue                                # outside the disc, or beyond the horizon
-        elif not (x0 < hi_x and x1 > lo_x and y0 < hi_y and y1 > lo_y):
-            continue                                    # outside the far radius
-        cover = None
-        if region is not None:
-            cover = region.cover(x0, y0, x1, y1)
-            if cover == []:
-                continue                                # a global tile's
-        if lvl > min_level:
-            if lvl > forced_level and any(x0 < b[2] and x1 > b[0] and y0 < b[3] and y1 > b[1] for b in forced):
-                split = True
-            elif node in hold:
-                split = node in prev_refined
-            else:
-                if d is None:
-                    d = math.hypot(max(x0 - px, 0.0, px - x1), max(y0 - py, 0.0, py - y1))
-                lim = switch_distance(lvl, kfun, radii, min_level)
-                d3 = math.hypot(d, eye_h)       # (eye_h: the camera's height over the ground; select_global)
-                if cone is not None:
-                    d3 *= out_of_view(cone, x0, y0, x1, y1, d)
-                split = d3 < lim or (node in prev_refined and d3 < (1.0 + h) * lim)
-                if not split and view is not None and d < view.reach * lim:
-                    px_ = view.pixels(node, x0, y0, x1, y1)
-                    if px_ is not None:
-                        split = px_ > view.tau or (node in prev_refined and px_ > view.tau / (1.0 + view.h))
-            if split:
-                refined.add(node)
-                i2, j2 = 2 * i, 2 * j
-                stack += [(lvl - 1, i2, j2), (lvl - 1, i2 + 1, j2), (lvl - 1, i2, j2 + 1), (lvl - 1, i2 + 1, j2 + 1)]
-                continue
-        if cover:                                       # across the region's edge: its part in each global tile
-            for qi, _area, poly in cover:
-                p = Piece(lvl, i, j, *region.tiles[qi], tuple(poly), region.quads[qi])
-                out[p.key] = p
-            continue
-        t = Tile(lvl, i, j)
-        out[t.key] = t
-    return out, refined
+def _rust(name):
+    """earthfast's function of that name (a stub that raises as fast.require does when the module is older)."""
+    f = getattr(fast._ef, name, None)
+    if f is not None:
+        return f
 
+    def missing(*a, **kw):
+        fast.require(540, "the far field's selection")
+    return missing
+
+
+# The desired tiles for a player at (px, py): ({key: Tile / Piece}, the refined nodes), earthfast host/farselect.rs
+# (far_select; the traversal is farsel.rs). Arguments: forced (boxes refined to forced_level), prev_refined (the
+# hysteresis), kfun (K(L); default the layout's), h, radius, max_level, hold (nodes whose state must not change now),
+# min_level, radii (the min-level radii; default the layout's NEAR_RADII row), layout, disc (keep the nodes nearer than
+# radius), horizon (a Horizon: the line-of-sight cull), forced_level, view (a View: screen-space LOD when view.tau > 0),
+# eye_h, cone (the 3D map's view cone, 9 values); with_slack=True adds the slack (the move under which the result
+# stays the same).
+select = _rust("far_select")
+# select with the levels from GLOBAL_MIN_LEVEL up as global tiles (GTile) and the anchor's nodes (L <= 2, Tile / Piece)
+# in the refined zoom-zf tiles: select_global(frame, px, py, zf, ...) with select's arguments and anchor_nodes (False:
+# the finest global tiles are leaves, the 3D map high up); the refined nodes are (L, i, j) and ("m", z, x, y).
+select_global = _rust("far_select_global")
 
 # Load order (2026-10-16): tiles outside the camera's view cone count as VIEW_PENALTY times as far, so what is on
 # screen fills first after a teleport; the cone is half the horizontal field of view plus VIEW_MARGIN_DEG (at most
@@ -496,9 +439,9 @@ def view_cone(cam):
         n = math.sqrt(fx * fx + fy * fy + fz * fz)
         if not (n > 0.5 and all(map(math.isfinite, (x, y, z, fx, fy, fz, fov, gz)))):
             return None
-        tv = math.tan(math.radians(fov) / 2)
-        half = math.degrees(math.atan(math.hypot(tv, tv * ASPECT))) + VIEW_MARGIN_3D_DEG
-        return x, y, z, fx / n, fy / n, fz / n, math.cos(math.radians(min(half, 89.0))), gz
+        tv = dmath.tan(math.radians(fov) / 2)
+        half = math.degrees(dmath.atan(math.hypot(tv, tv * ASPECT))) + VIEW_MARGIN_3D_DEG
+        return x, y, z, fx / n, fy / n, fz / n, dmath.cos(math.radians(min(half, 89.0))), gz
     try:
         x, y, fx, fy = float(cam["x"]), float(cam["y"]), float(cam["fx"]), float(cam["fy"])
         fov = float(cam.get("fovDeg") or 60)
@@ -507,8 +450,8 @@ def view_cone(cam):
     n = math.hypot(fx, fy)
     if not (n > 0.2 and all(map(math.isfinite, (x, y, fx, fy, fov)))):
         return None                     # looking straight down / up: every direction counts
-    half = math.degrees(math.atan(math.tan(math.radians(fov) / 2) * ASPECT)) + VIEW_MARGIN_DEG
-    return x, y, fx / n, fy / n, math.cos(math.radians(min(half, VIEW_MAX_DEG)))
+    half = math.degrees(dmath.atan(dmath.tan(math.radians(fov) / 2) * ASPECT)) + VIEW_MARGIN_DEG
+    return x, y, fx / n, fy / n, dmath.cos(math.radians(min(half, VIEW_MAX_DEG)))
 
 
 def view_distance(t, cone, x, y):
@@ -532,60 +475,12 @@ def nearest_first(tiles, x, y):
     return sorted(tiles, key=lambda t: (t.distance(x, y), t.level, t.key))
 
 
-def diff(old, new):
-    """Keys to add and to remove to go from tile set `old` to `new` (dicts or sets of keys)."""
-    return [k for k in new if k not in old], [k for k in old if k not in new]
-
-
 def swap_groups(old, new, polys=None):
-    """LOD changes from key set `old` to `new` as swap groups: [(adds, removes)], each a
-    connected set of added and removed tiles that overlap (a parent and its descendants), so
-    both sides have the same footprint. Tiles that enter or leave the far radius have no
-    counterpart and form one-sided groups. Sorted lists, deterministic order.
-    Global tiles and pieces (select_global) join by their footprints: polys(key) -> the key's footprint polygon (flat
-    x, y list) in the anchor's world, or None (unknown: one-sided)."""
-    adds, removes = diff(old, new)
-    side = {k: 0 for k in adds}
-    side.update({k: 1 for k in removes})
-    by_node = {tile_of(k).node: k for k in side if not is_special_key(k)}
-    parent = {k: k for k in side}
-
-    def find(k):
-        while parent[k] != k:
-            parent[k] = parent[parent[k]]
-            k = parent[k]
-        return k
-
-    special = [k for k in side if is_special_key(k)]
-    if special and polys is not None:
-        keys, ps = [], []
-        for k in side:
-            p = polys(k) if is_special_key(k) else _square(tile_of(k).bbox)
-            if p is not None:
-                keys.append(k)
-                ps.append([float(v) for v in p])
-        fast.require(GLOBAL_NEED, "global far tiles")
-        for a, b in fast._ef.far_overlap_pairs(ps, [side[k] for k in keys], GLOBAL_MIN_AREA, GLOBAL_OVERLAP_REL):
-            ka, kb = keys[a], keys[b]
-            if is_special_key(ka) or is_special_key(kb):
-                parent[find(ka)] = find(kb)
-    for k in side:
-        if is_special_key(k):
-            continue
-        lvl, i, j = tile_of(k).node
-        while lvl < HORIZON_MAX_LEVEL:          # (no L10 node exists outside horizon mode)
-            lvl, i, j = lvl + 1, i >> 1, j >> 1
-            a = by_node.get((lvl, i, j))
-            if a is not None and side[a] != side[k]:
-                parent[find(k)] = find(a)
-    comps = {}
-    for k in side:
-        comps.setdefault(find(k), []).append(k)
-    groups = []
-    for ks in comps.values():
-        groups.append((sorted(k for k in ks if side[k] == 0), sorted(k for k in ks if side[k] == 1)))
-    groups.sort(key=lambda g: (g[0] or g[1])[0])
-    return groups
+    """LOD changes from key set `old` to `new` as swap groups [(adds, removes)]: each a connected set of added and removed
+    tiles that overlap (a parent and its descendants), so both sides have the same footprint; tiles entering or leaving
+    the far radius form one-sided groups; global tiles and pieces join by their footprints, polys(key) -> the polygon
+    (flat x, y) or None. Sorted lists, deterministic order (earthfast host/farstate.rs, the far state machine's own)."""
+    return fast._ef.far_swap_groups(old, new, polys)
 
 
 def transform_bbox(src, dst, bb):
@@ -603,7 +498,8 @@ def zoom_for_level(layout, lat, level):
 
 
 def skirt_depth(size, err=0.0):
-    return max(2.0, 0.02 * size, 2.5 * err + 1.0)
+    fast.require(578, "far skirt depth")
+    return fast._ef.far_skirt_depth(size, err)
 
 
 # --- global far tiles (geotiles phase 3b: docs/V1_4_SPEC.md 3.7 M6 on the geotiles grid) ------------------------
@@ -630,14 +526,14 @@ GLOBAL_PROTO = 1                # hello.globalFar: the mod places global far til
 
 def global_zoom(lat):
     """The Web-Mercator zoom of far level GLOBAL_MIN_LEVEL at a latitude: its tiles' edge within [0.7, 1.4) x 2048 m."""
-    c = 40075016.686 * max(math.cos(math.radians(min(abs(float(lat)), demmod.MAX_LAT))), 1e-6)
-    return int(math.floor(math.log2(c / (0.7 * level_size(GLOBAL_MIN_LEVEL)))))
+    c = 40075016.686 * max(dmath.cos(math.radians(min(abs(float(lat)), demmod.MAX_LAT))), 1e-6)
+    return int(math.floor(dmath.log2(c / (0.7 * level_size(GLOBAL_MIN_LEVEL)))))
 
 
 def global_dem_zoom(z, cells):
     """DEM zoom of a global tile of zoom z (Web-Mercator aligned: pixels half its vertex spacing at any latitude, so
     neighbours of one zoom sample the same DEM along their shared edge)."""
-    return max(0, min(FAR_MAX_ZOOM, int(z) - int(round(math.log2(demmod.TILE / (2 * cells))))))
+    return max(0, min(FAR_MAX_ZOOM, int(z) - int(round(dmath.log2(demmod.TILE / (2 * cells))))))
 
 
 def is_global_key(k):
@@ -666,11 +562,6 @@ def parse_global(k):
     except ValueError:
         return None
     return z, x, y
-
-
-def _square(bb):
-    x0, y0, x1, y1 = bb
-    return (x0, y0, x1, y0, x1, y1, x0, y1)
 
 
 def _poly_bbox(p):
@@ -749,82 +640,6 @@ class Piece:
         return math.hypot(max(x0 - x, 0.0, x - x1), max(y0 - y, 0.0, y - y1))
 
 
-class Region:
-    """The refined tiles of the finest global zoom (far_global_select's regions): what the anchor's nodes fill."""
-
-    def __init__(self, z, regions):
-        self.tiles = [(int(z), int(x), int(y)) for x, y, _ in regions]
-        self.quads = [tuple(float(v) for v in q) for _, _, q in regions]
-        self.arr = np.ascontiguousarray(np.array(self.quads, np.float64).reshape(-1, 8))
-        xs, ys = self.arr[:, 0::2], self.arr[:, 1::2]
-        self.bbox = (float(xs.min()), float(ys.min()), float(xs.max()), float(ys.max()))
-
-    def cover(self, x0, y0, x1, y1):
-        """None: the box lies inside the region; []: outside it; else [(index, area, polygon)] of the tiles it
-        overlaps (it crosses the region's edge)."""
-        got = fast._ef.far_box_cover(self.arr, float(x0), float(y0), float(x1), float(y1), GLOBAL_MIN_AREA)
-        a = (x1 - x0) * (y1 - y0)
-        if sum(g[1] for g in got) >= a - max(1e-7 * a, GLOBAL_MIN_AREA * (1 + len(got))):
-            return None
-        return got
-
-
-def select_global(frame, px, py, zf, forced=(), prev_refined=frozenset(), kfun=None, h=HYSTERESIS, radius=RADIUS,
-                  max_level=MAX_LEVEL, hold=frozenset(), min_level=0, radii=None, layout=V131, disc=False,
-                  horizon=None, forced_level=0, view=None, anchor_nodes=True, eye_h=0.0, cone=None):
-    """select() with the levels from GLOBAL_MIN_LEVEL up as global tiles (GTile, Mercator zoom zf for level 3) and the
-    anchor's nodes (L <= 2, Tile / Piece) in the refined zoom-zf tiles. frame: the anchor's EnuFrame; the rest as
-    select(). Returns ({key: tile}, refined nodes: anchor (L, i, j) and global ("m", z, x, y))."""
-    fast.require(GLOBAL_NEED if cone is None else GLOBAL_CONE_NEED, "global far tiles")
-    kfun = kfun or layout.k
-    radii = NEAR_RADII[layout.cells] if radii is None else radii
-    gprev = [tuple(n[1:]) for n in prev_refined if len(n) == 4]
-    ghold = [tuple(n[1:]) for n in hold if len(n) == 4]
-    ks = [float(kfun(lvl)) if lvl >= 1 else 0.0 for lvl in range(max_level + 1)]
-    rmin = max([float(r) for m, r in radii.items() if m >= min_level] or [0.0])
-    hz = None
-    if horizon is not None:
-        g = horizon.grid
-        merc = getattr(g, "merc", None)
-        hz = (float(horizon.reach), float(HORIZON_MIN), float(R_REFRACTED), np.ascontiguousarray(g.base, np.float64),
-              float(g.half), float(level_size(HORIZON_GRID_LEVEL)),
-              (int(merc[0]), int(merc[1]), int(merc[2]), merc[3]) if merc is not None else None)
-    t0 = time.perf_counter()
-    tiles, grefined, regions = fast._ef.far_global_select(
-        float(frame.lat0), float(frame.lon0), float(px), float(py), float(radius), bool(disc), int(zf), int(max_level),
-        ks, rmin, float(h), gprev, ghold, [tuple(float(v) for v in b) for b in forced], hz, float(eye_h),
-        *(([float(v) for v in cone],) if cone is not None else ()))
-    out = {}
-    for z, x, y, q, s in tiles:
-        t = GTile(int(z), int(x), int(y), GLOBAL_MIN_LEVEL + int(zf) - int(z), tuple(q), float(s))
-        out[t.key] = t
-    refined = {("m", int(z), int(x), int(y)) for z, x, y in grefined}
-    t1 = time.perf_counter()
-    if regions and not anchor_nodes:
-        # (a camera high above the ground, the 3D map: the finest global tiles are leaves, no anchor nodes in them;
-        # those nodes, a few metres to a km, are below a pixel from there, and their Python selection took 0.25-0.37 s
-        # of the event loop at each camera move, 2026-11-07)
-        for x, y, q in regions:
-            q = tuple(float(v) for v in q)
-            e = [math.hypot(q[(2 * k + 2) % 8] - q[2 * k], q[(2 * k + 3) % 8] - q[2 * k + 1]) for k in range(4)]
-            t = GTile(int(zf), int(x), int(y), GLOBAL_MIN_LEVEL, q, float(sum(e) / 4))
-            out[t.key] = t
-            refined.discard(("m", int(zf), int(x), int(y)))
-        regions = []
-    if regions:
-        aout, aref = select(px, py, forced, {n for n in prev_refined if len(n) == 3}, kfun, h, radius,
-                            GLOBAL_MIN_LEVEL - 1, {n for n in hold if len(n) == 3}, min_level, radii, layout, disc,
-                            None, forced_level, view, region=Region(zf, regions), eye_h=eye_h, cone=cone)
-        out.update(aout)
-        refined |= aref
-    global LAST_GLOBAL_SELECT
-    LAST_GLOBAL_SELECT = (t1 - t0, time.perf_counter() - t1, len(regions or ()), len(tiles))
-    return out, refined
-
-
-LAST_GLOBAL_SELECT = None   # (global part s, anchor part s, regions, global tiles) of the last select_global (logs)
-
-
 def global_frame_ll(z, x, y):
     """(lat, lon) of a global tile's frame (its centre)."""
     fast.require(GLOBAL_NEED, "global far tiles")
@@ -837,25 +652,18 @@ def build_global(dem, z, x, y, zoom, ref_zoom, layout=V131):
     Mercator position, u east, v north; grid: its surface's world z on the Mercator vertex grid, [j north, i east]):
     the DEM at `zoom` on its (cells + 1)^2 Mercator grid, the 2x reference at ref_zoom, simplified like the anchor's far
     levels (rtin within ADAPT_EPS of the spacing)."""
-    fast.require(GLOBAL_NEED, "global far tiles")
-    n = layout.cells
+    fast.require(578, "global far geometry")
+    def sample(steps, dem_zoom):
+        lat, lon = fast._ef.far_global_coordinates(z, x, y, steps)
+        return np.ascontiguousarray(dem.sample(lat, lon, dem_zoom), np.float64)
 
-    def ll(steps):
-        f = np.arange(steps + 1) / steps
-        X, Y = np.meshgrid(x + f, (y + 1) - f)          # [j north, i east]
-        w = float(2 ** z)
-        lon = X / w * 360.0 - 180.0
-        lat = np.degrees(np.arctan(np.sinh(np.pi * (1.0 - 2.0 * Y / w))))
-        return lat, lon
-    lat, lon = ll(n)
-    elev = np.ascontiguousarray(np.asarray(dem.sample(lat, lon, zoom), np.float64))
-    rlat, rlon = ll(2 * n)
-    ref = np.ascontiguousarray(np.asarray(dem.sample(rlat, rlon, ref_zoom), np.float64))
+    elev = sample(layout.cells, zoom)
+    ref = sample(2 * layout.cells, ref_zoom)
     eps = ADAPT_EPS if layout.cells == 64 else 0.0
-    P, nrm, uv, planar, tris, grid, pz, err, skirt, size = fast._ef.far_global_mesh(int(z), int(x), int(y), elev,
-                                                                                    ref, float(eps))
+    P, nrm, uv, planar, tris, grid, pz, err, skirt, size, err_n = fast._ef.far_global_mesh(int(z), int(x), int(y),
+                                                                                           elev, ref, float(eps))
     return Built([0.0, 0.0, float(pz)], P, nrm, uv, planar, tris, grid.astype(np.float32), float(err), None,
-                 float(skirt), float(size))
+                 float(skirt), float(size), float(err_n))
 
 
 def clip_built(built, poly):
@@ -911,6 +719,7 @@ class HorizonGrid:
             a = a.reshape(m, 2, m, 2).max(axis=(1, 3))
             self.levels[lvl] = a
         self._edges = (np.arange(n) - n // 2) * level_size(HORIZON_GRID_LEVEL)     # west / south cell edges
+        self._base_c = self._edge_list = None       # (radius: the base contiguous and the edges as floats, once)
 
     @property
     def base(self):
@@ -936,17 +745,16 @@ class HorizonGrid:
         highest L6 cell that rises above the eye's horizon (its nearest point within
         sqrt(2R'h_eye) + sqrt(2R'z)), and RADIUS = clamp(sqrt(2R'h_eye) + sqrt(2R'zmax_region),
         HORIZON_MIN, HORIZON_MAX) (spec §3.6: Whitney summit ~480-510 km, the per-tile cull trims the
-        rest; the Central Valley floor with the Sierra in sight ~290 km)."""
-        s = level_size(HORIZON_GRID_LEVEL)
-        e = self._edges
-        dx = np.maximum(np.maximum(e - px, 0.0), px - (e + s))
-        dy = np.maximum(np.maximum(e - py, 0.0), py - (e + s))
-        d = np.hypot(dx[None, :], dy[:, None])
-        reach = horizon_distance(h_eye)
-        z = self.base
-        vis = d <= reach + np.sqrt(2.0 * R_REFRACTED * np.maximum(z, 0.0))
-        zr = float(z[vis].max()) if vis.any() else 0.0
-        return min(max(reach + horizon_distance(zr), HORIZON_MIN), HORIZON_MAX), zr
+        rest; the Central Valley floor with the Sierra in sight ~290 km). In Rust (earthfast far_horizon_radius: every
+        pose asks it, over up to ~33,000 cells)."""
+        fast.require(SELECT_NEED, "the horizon's radius")
+        if self._base_c is None:
+            self._base_c = np.ascontiguousarray(self.base, np.float64)
+            self._edge_list = [float(v) for v in self._edges]
+        r, zr = fast._ef.far_horizon_radius(self._base_c, self._edge_list, float(level_size(HORIZON_GRID_LEVEL)),
+                                            float(px), float(py), float(horizon_distance(h_eye)), float(R_REFRACTED),
+                                            float(HORIZON_MIN), float(HORIZON_MAX))
+        return float(r), float(zr)
 
 
 class Horizon:
@@ -973,7 +781,7 @@ def _merc(lat, lon, zoom):
     w = 2 ** zoom * demmod.TILE
     lat = np.clip(lat, -demmod.MAX_LAT, demmod.MAX_LAT)
     fx = (np.asarray(lon, np.float64) / 360.0 + 0.5) * w
-    fy = (0.5 - np.arcsinh(np.tan(np.radians(lat))) / (2 * np.pi)) * w
+    fy = (0.5 - dnp.arcsinh(dnp.tan(np.radians(lat))) / (2 * np.pi)) * w
     return fx, fy
 
 
@@ -988,7 +796,7 @@ def dem_block_max(dem, zoom, x, y, block=HORIZON_BLOCK):
     f = (np.arange(2 * n) + 0.5) * (block / 2.0)
     fx, fy = np.meshgrid(x * demmod.TILE + f, y * demmod.TILE + f)
     lon = fx / w * 360.0 - 180.0
-    lat = np.degrees(np.arctan(np.sinh(np.pi * (1.0 - 2.0 * fy / w))))
+    lat = np.degrees(dnp.arctan(dnp.sinh(np.pi * (1.0 - 2.0 * fy / w))))
     a = np.asarray(dem.sample(lat, lon, zoom), np.float64)
     return a.reshape(n, 2, n, 2).max(axis=(1, 3))
 
@@ -1044,7 +852,7 @@ def horizon_grid(frame, dem, half, zoom=HORIZON_DEM_ZOOM, block=HORIZON_BLOCK, c
     for cj in range(n):
         for ci in range(n):
             base[cj, ci] = m[y0[cj, ci]:y1[cj, ci] + 1, x0[cj, ci]:x1[cj, ci] + 1].max()
-    merc = (zoom + int(round(math.log2(nb))), tx0 * nb, ty0 * nb, np.ascontiguousarray(m, np.float64))
+    merc = (zoom + int(round(dmath.log2(nb))), tx0 * nb, ty0 * nb, np.ascontiguousarray(m, np.float64))
     return HorizonGrid(half, base, zoom, merc)
 
 
@@ -1056,7 +864,7 @@ def palette_image():
     ]
     u = (np.arange(PALETTE_W) + 0.5) / PALETTE_W
     elev = elev_from_u(u)
-    base = np.stack([np.interp(elev, [e for e, _ in land], [c[k] for _, c in land]) for k in range(3)], -1)
+    base = np.stack([dnp.interp(elev, [e for e, _ in land], [c[k] for _, c in land]) for k in range(3)], -1)
     # Low land takes the terrain block's dirt colour (§2.3 colour continuity), blending into the
     # height palette between DIRT_UNTIL and DIRT_BLEND_TO; the slope tint fades in with it.
     w = np.clip((elev - DIRT_UNTIL) / (DIRT_BLEND_TO - DIRT_UNTIL), 0.0, 1.0)[:, None]
@@ -1089,12 +897,35 @@ def material_json(palette_vfs):
     }}
 
 
+def palette_fallback_rgb(grid, px=64):
+    """Render the palette colors (height tint, slope, water, shore) from an elevation grid into an RGB texture."""
+    if grid is None:
+        return np.full((px, px, 3), [99, 89, 69], dtype=np.uint8)
+    im = Image.fromarray(np.asarray(grid, np.float32))
+    elev = np.asarray(im.resize((px, px), Image.BILINEAR), np.float32)
+    gy, gx = np.gradient(elev)
+    slope_t = np.clip(dnp.hypot(gx, gy) / 1.0, 0.0, 1.0)
+    water = (elev <= 0.5) & (slope_t < 0.02)
+    uu = np.where(water, WATER_U, u_from_elev(elev))
+    vv = np.clip(0.5 - 0.47 * slope_t, 0.0, 1.0)
+    pal = np.asarray(palette_image(), np.uint8)
+    iu = np.clip(np.int32(uu * (PALETTE_W - 1) + 0.5), 0, PALETTE_W - 1)
+    iv = np.clip(np.int32(vv * (PALETTE_H - 1) + 0.5), 0, PALETTE_H - 1)
+    return pal[iv, iu]
+
+
 def write_mod_assets(mod_dir):
     """Write the palette and the material file into the mod (mod/beamng_earth). The level
     loader picks up every main.materials.json under the level folder."""
     d = os.path.join(mod_dir, *MOD_SHAPES)
     os.makedirs(d, exist_ok=True)
-    palette_image().save(os.path.join(d, MOD_PALETTE))
+    import sys
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
+    import mod_textures_dds as mt         # (a dev tool's step: the DDS is made at install from its source)
+    png = os.path.join(d, MOD_PALETTE[:-4] + ".png")
+    palette_image().save(png)
+    if os.path.abspath(mod_dir) == os.path.abspath(mt.MOD):
+        mt.convert([png], quiet=True)     # (mod/texture_sources: the source and its manifest entry; the PNG removed)
     vfs = "/" + "/".join(MOD_SHAPES) + "/" + MOD_PALETTE
     with open(os.path.join(d, "main.materials.json"), "w") as f:
         json.dump(material_json(vfs), f, indent=2)
@@ -1103,49 +934,22 @@ def write_mod_assets(mod_dir):
 
 
 # --- geometry --------------------------------------------------------------------------
-def _skirt(nx, ny):
-    """Edge vertex index runs, each ordered so that the skirt faces outwards
-    (direction along the edge = up x outward normal)."""
-    g = np.arange(nx * ny).reshape(ny, nx)          # [j, i], j = north
-    return [g[0, :],            # south, west -> east
-            g[:, -1],           # east, south -> north
-            g[-1, ::-1],        # north, east -> west
-            g[::-1, 0]]         # west, north -> south
-
-
 def surface_at(grid, sp, fx, fy):
     """Height of a tile's triangulated surface at tile-local plane points (fx, fy in metres
     from the SW corner, inside the tile). grid: [j, i] vertex heights, spacing sp. Cells with
     i + j even are split along the SW-NE diagonal, the others along SE-NW, as build_tile
     triangulates them (the TerrainBlock's pattern, see torque_split45)."""
-    n = grid.shape[0] - 1
-    gx, gy = np.asarray(fx, np.float64) / sp, np.asarray(fy, np.float64) / sp
-    i = np.clip(np.floor(gx).astype(np.int64), 0, n - 1)
-    j = np.clip(np.floor(gy).astype(np.int64), 0, n - 1)
-    a, b = gx - i, gy - j
-    z00, z10 = grid[j, i], grid[j, i + 1]
-    z01, z11 = grid[j + 1, i], grid[j + 1, i + 1]
-    split45 = (i + j) % 2 == 0
-    # SW-NE diagonal: triangles (00, 10, 11) where a >= b and (00, 11, 01) above it.
-    z45 = np.where(a >= b, z00 + a * (z10 - z00) + b * (z11 - z10),
-                   z00 + a * (z11 - z01) + b * (z01 - z00))
-    # SE-NW diagonal: triangles (00, 10, 01) where a + b <= 1 and (10, 11, 01) above it.
-    z135 = np.where(a + b <= 1.0, z00 + a * (z10 - z00) + b * (z01 - z00),
-                    z11 + (1 - a) * (z01 - z11) + (1 - b) * (z10 - z11))
-    return np.where(split45, z45, z135)
+    fast.require(578, "far mesh surface sampling")
+    gx, gy = np.broadcast_arrays(np.asarray(fx, np.float64) / sp, np.asarray(fy, np.float64) / sp)
+    z = fast._ef.far_surface_points(grid, grid.shape[0], gx.ravel(), gy.ravel())
+    return z.reshape(gx.shape)
 
 
 def grid_triangles(n):
     """Triangles (counter-clockwise from +Z) of an (n+1) x (n+1) vertex grid indexed [j, i]:
     cell (i, j) is split SW-NE when i + j is even, SE-NW otherwise (torque_split45)."""
-    nx = n + 1
-    jj, ii = np.meshgrid(np.arange(n), np.arange(n), indexing="ij")
-    a = (jj * nx + ii).ravel()
-    b, c, d = a + 1, a + nx, a + nx + 1
-    even = ((ii + jj) % 2 == 0).ravel()[:, None]
-    t1 = np.where(even, np.stack([a, b, d], -1), np.stack([a, b, c], -1))
-    t2 = np.where(even, np.stack([a, d, c], -1), np.stack([b, d, c], -1))
-    return np.stack([t1, t2], 1).reshape(-1, 3)
+    fast.require(578, "far grid triangles")
+    return fast._ef.far_grid_triangles(n)
 
 
 @dataclass
@@ -1157,10 +961,18 @@ class Built:
     planar: np.ndarray      # (n, 2) tile-local xy / S: the footprint UV0 and the tangent frame
     tris: np.ndarray        # (m, 3) counter-clockwise from +Z
     grid: np.ndarray        # (cells + 1)² absolute vertex heights, float32 (for swap-group deltas)
-    err: float              # max |reference - tile| (m)
+    err: float              # max |reference - tile| (m): vertical (the skirts' depth)
     sink: float | None      # levels <= 0 with_sink (terrain / detail mode): drop that puts the tile under the terrain everywhere
     skirt: float            # skirt depth (m)
     size: float             # tile edge (m)
+    # the same along the surface's normal (m; earthfast normal_err: vertical x cos(slope)): the screen-space LOD's
+    # metric (View); None: not measured (an older cache entry; View then uses err)
+    err_n: float | None = None
+
+    @property
+    def lod_err(self):
+        """The error the screen-space LOD goes by: err_n, or err without it."""
+        return self.err if self.err_n is None else self.err_n
 
     @property
     def detail_uvs(self):
@@ -1174,6 +986,7 @@ def build_tile(frame, dem, tile, zoom, q=None, ref_zoom=None, with_sink=True, la
     (the anchor's height quantum) and the heightmap zoom: vertices are then Q-rounded 2 m lattice
     samples, the same values the terrain block stores, and (L0, with_sink) `sink` is measured
     against the terrain's 2 m lattice."""
+    fast.require(578, "far tile geometry")
     cells = layout.cells
     x0, y0, x1, y1 = tile.bbox
     S = tile.size
@@ -1206,16 +1019,12 @@ def build_tile(frame, dem, tile, zoom, q=None, ref_zoom=None, with_sink=True, la
             # (on the far lattice, not the block's own 1 m samples: a dip at an odd metre can show a sliver of the tile
             # at the drawn block's edge ring; measuring at 1 m made every near tile ~4x the surface work and the
             # pending block's tiles slower than the rest, 2026-11-01)
-            terrain, terrain_sq = lq, heightmap.FAR_SQUARE
+            terrain = lq
     else:
-        xs = x0 + np.arange(cells + 1) * sp
-        ys = y0 + np.arange(cells + 1) * sp
+        xs, ys = fast._ef.far_axes((x0, y0), cells, sp)
         elev, U = heightmap.surface(frame, elev_fn, xs, ys)
-        if q is not None:
-            U = heightmap.quantise(U, q) * q
         rz = zoom if ref_zoom is None else ref_zoom
-        rxs = x0 + np.arange(2 * cells + 1) * (sp / 2)
-        rys = y0 + np.arange(2 * cells + 1) * (sp / 2)
+        rxs, rys = fast._ef.far_axes((x0, y0), 2 * cells, sp / 2)
         ref = heightmap.surface_u(frame, lambda la, lo: dem.sample(la, lo, rz), rxs, rys)
     step_f = (NEAR_FINE_M if tile.level == layout.exact_level else
               NEAR_FINE_NEXT_M if tile.level == layout.exact_level + 1 else 0.0) if NEAR_FINE_M > 0 else 0.0
@@ -1227,105 +1036,59 @@ def build_tile(frame, dem, tile, zoom, q=None, ref_zoom=None, with_sink=True, la
         ys = y0 + np.arange(nf) * step_f
         elev, U = heightmap.surface(frame, elev_fn, xs, ys)
         sp, cells = step_f, nf - 1
-    U = np.asarray(U, np.float64)
-    shade = U                           # the vertex normals: the whole grid's (its detail in the light)
-    adaptive = None
-    if fine:
-        fast.require(51, "fine near ground")
-        eps = NEAR_FINE_EPS * step_f
-        while True:
-            adaptive, surf, worst = fast._ef.rtin_mesh(np.ascontiguousarray(U), eps)
-            if len(np.unique(adaptive)) + 4 * nf <= NEAR_FINE_VERTS:
-                break
-            eps *= 2
-        U = surf
-    elif tile.level >= ADAPT_MIN_LEVEL and ADAPT_EPS > 0 and layout.cells == 64:    # (the v1.3.1 layout: its grid)
-        fast.require(51, "adaptive far tiles")
-        adaptive, U, _ = fast._ef.rtin_mesh(np.ascontiguousarray(U), ADAPT_EPS * sp)     # U: the mesh's surface
-
-    # Geometric error: the reference against the triangulated tile, on the 2x grid (fine: the samples themselves).
-    if fine:
-        err = float(worst)
-    else:
-        rf = np.arange(2 * cells + 1) * (sp / 2)
-        RX, RY = np.meshgrid(rf, rf)
-        err = float(np.abs(ref - surface_at(U, sp, RX, RY)).max())
-    sink = None
-    if terrain is not None:
-        lf = np.arange(terrain.shape[0]) * terrain_sq
-        LX, LY = np.meshgrid(lf, lf)
-        sink = float(max(0.0, (surface_at(U, sp, LX, LY) - terrain).max()) + SINK_MARGIN)
-
-    X, Y = np.meshgrid(xs, ys)          # [j, i], j = north
-    # Colour: height along u, slope along v (mirrored palette, flat = 0.5).
-    gy, gx = np.gradient(elev, ys, xs)
-    slope_t = np.clip(np.hypot(gx, gy) / 1.0, 0.0, 1.0)
-    water = (elev <= 0.5) & (slope_t < 0.02)
-    uu = np.where(water, WATER_U, u_from_elev(elev))
-    vv = 0.5 - 0.47 * slope_t
-
-    # Vertex normals from the grid (central differences).
-    Ps = np.stack([X, Y, shade], -1)
-    di = np.gradient(Ps, axis=1)
-    dj = np.gradient(Ps, axis=0)
-    nrm = np.cross(di, dj)
-    nrm /= np.linalg.norm(nrm, axis=-1, keepdims=True)
-    P = np.stack([X, Y, U], -1)
-
-    ny, nx = X.shape
-    P, nrm = P.reshape(-1, 3), nrm.reshape(-1, 3)
-    uv = np.stack([uu, vv], -1).reshape(-1, 2)
-    runs = _skirt(nx, ny)
-    if adaptive is None:
-        tris = [grid_triangles(nx - 1)]     # CCW from +Z, the TerrainBlock's diagonals
-    else:                               # the mesh's vertices only; the skirts along its edge vertices
-        used = np.unique(adaptive)
-        new_of = np.full(nx * ny, -1, np.int64)
-        new_of[used] = np.arange(len(used))
-        tris = [new_of[adaptive]]
-        P, nrm, uv = P[used], nrm[used], uv[used]
-        runs = [new_of[r[new_of[r] >= 0]] for r in runs]
-
-    # Skirts: copies of the edge vertices, lowered; same normal and uv as the edge.
-    depth = skirt_depth(S, err)
-    extra_p, extra_n, extra_uv, nv = [], [], [], len(P)
-    for run in runs:
-        low = P[run] - (0.0, 0.0, depth)
-        t0, t1 = run[:-1], run[1:]
-        lo0 = nv + np.arange(len(run) - 1)
-        lo1 = lo0 + 1
-        tris.append(np.stack([t0, lo0, t1, t1, lo0, lo1], -1).reshape(-1, 3))
-        extra_p.append(low)
-        extra_n.append(nrm[run])
-        extra_uv.append(uv[run])
-        nv += len(run)
-    P = np.concatenate([P] + extra_p)
-    nrm = np.concatenate([nrm] + extra_n)
-    uv = np.concatenate([uv] + extra_uv)
-
-    pos = [float(x0), float(y0), float(np.round(U.mean()))]
-    P -= pos
-    planar = (P[:, :2] / S)
-    return Built(pos, P, nrm, uv, planar, np.concatenate(tris), U.astype(np.float32), err, sink, depth, S)
+    eps = (NEAR_FINE_EPS * step_f if fine else
+           ADAPT_EPS * sp if tile.level >= ADAPT_MIN_LEVEL and layout.cells == 64 else 0.0)
+    precision = elev.dtype.itemsize * 8 if elev.dtype.kind == "f" else 64
+    P, nrm, uv, planar, tris, grid, pz, err, sink, depth, err_n = fast._ef.far_local_mesh(
+        np.asarray(elev, np.float64), np.asarray(U, np.float64), np.asarray(ref, np.float64),
+        (x0, y0), S, sp, eps, NEAR_FINE_VERTS if fine else None, precision,
+        None if terrain is None else np.asarray(terrain, np.float64), heightmap.FAR_SQUARE, SINK_MARGIN,
+        q if tile.level > 0 else None)
+    return Built([float(x0), float(y0), pz], P, nrm, uv, planar, tris, grid, err, sink, depth, S, err_n)
 
 
-def write_built(path, built, fmt="cdae", material=MATERIAL, textured=False, tex_px=None):
+def _shape_geometry(built, material, uvs, uvs2, cliff_frame=None, cliff_surface=None, cliff_texture=None):
+    """Shared geometry for direct writes and cached shape restoration."""
+    from cliffsettings import SETTINGS
+    built.cliff_colors = False
+    if SETTINGS.natural and cliff_frame is not None:
+        import farcliffs
+        cliff = farcliffs.geometry(built, cliff_frame, uvs, uvs2, material,
+                                   surface=cliff_surface, terrain_texture=cliff_texture)
+        if cliff is not None:
+            built.cliff_colors = True
+            # The shared writer bounds oversized meshes and preserves every vertex channel.
+            return cliff
+    return dict(positions=built.positions, tris=built.tris, normals=built.normals,
+                uvs=uvs, uvs2=uvs2, material=material, tangent_uvs=built.planar)
+
+
+def write_built(path, built, fmt="cdae", material=MATERIAL, textured=False, tex_px=None,
+                *, cliff_frame=None, cliff_surface=None, cliff_texture=None):
     """Write a built tile as .cdae (default) or .dae; returns the file size. textured: the tile
     has its own imagery texture (UV0 = footprint, UV1 = world-locked detail); otherwise UV0 is
     the shared palette coordinate and there is no UV1. tex_px: the texture has a border of
     imagery.gutter(tex_px) texels around the footprint (UV0 is inset to match)."""
-    assert len(built.positions) <= VERTS_MAX
     uvs = built.uvs
     if textured:
         uvs = built.planar if tex_px is None else imagery.gutter_uv(built.planar, tex_px)
     uvs2 = built.detail_uvs if textured else None
     if fmt == "cdae":
-        return cdae.write(path, built.positions, built.tris, normals=built.normals, uvs=uvs, uvs2=uvs2,
-                          material=material, tangent_uvs=built.planar)
+        geometry = _shape_geometry(built, material, uvs, uvs2, cliff_frame, cliff_surface, cliff_texture)
+        return cdae.write(path, **geometry, close=False)    # (terrain: a heightfield)
     dae.write_grid_dae(path, built.positions.ravel(), uvs.ravel(), built.tris.ravel(),
                        material=material, normals=built.normals.ravel(),
                        uvs2=None if uvs2 is None else uvs2.ravel())
     return os.path.getsize(path)
+
+
+def built_shape(built, material, tex_px=None, packed=None,
+                *, cliff_frame=None, cliff_surface=None, cliff_texture=None):
+    """The .cdae bytes write_built writes for a textured tile (farrestore: a worker's kept shape, packed=False with a
+    placeholder name, the session's name stamped in when it is put back)."""
+    uvs = built.planar if tex_px is None else imagery.gutter_uv(built.planar, tex_px)
+    geometry = _shape_geometry(built, material, uvs, built.detail_uvs, cliff_frame, cliff_surface, cliff_texture)
+    return cdae.encode(**geometry, close=False, open_tris=None, packed=packed)
 
 
 def write_tile(path, frame, dem, tile, zoom, q=None, ref_zoom=None, fmt="cdae", cancelled=None, layout=V131):
@@ -1335,6 +1098,47 @@ def write_tile(path, frame, dem, tile, zoom, q=None, ref_zoom=None, fmt="cdae", 
     built = build_tile(frame, dem, tile, zoom, q, ref_zoom, layout=layout)
     write_built(path, built, fmt)
     return built
+
+
+COVER_MARGIN = 0.5          # m: a partial tile's top this far under the block's surface (cover_sink), for the engine's
+# terrain triangles between the samples and its distant LOD
+
+
+def cover_sink(grid, tbbox, heights, bx0, by0, square, margin=COVER_MARGIN):
+    """How far (m, >= margin) a far tile must sink to lie under a terrain block everywhere they overlap: the exact cover
+    sink of a tile across the block's edge (farfield.lua 'partial', the terrain message's `cover`; the user, 2026-11-21:
+    "im driving through the old lod terrain sometimes with the solid ground being under it"), against the block's own
+    samples, not the tile's lattice. grid: the tile's [j, i] absolute vertex heights; tbbox its footprint; heights: the
+    block's [gy, gx] sample heights (gy = north, sample (gx, gy) at (bx0 + gx * square, by0 + gy * square)). The tile's
+    surface at each sample in the overlap is bounded by its cell's bilinear height + |z00 - z10 - z01 + z11| / 4, above
+    either diagonal's triangles (and an adaptive mesh's, whose diagonals run through the grid points). None: no
+    overlap. Only +, *, abs and max: the same on every machine."""
+    g = np.asarray(grid, np.float64)
+    n = g.shape[0] - 1
+    tx0, ty0, tx1, ty1 = tbbox
+    sp = (tx1 - tx0) / n
+    N = heights.shape[0]
+    gx0 = max(0, int(math.ceil((tx0 - bx0) / square - 1e-9)))
+    gx1 = min(N - 1, int(math.floor((tx1 - bx0) / square + 1e-9)))
+    gy0 = max(0, int(math.ceil((ty0 - by0) / square - 1e-9)))
+    gy1 = min(N - 1, int(math.floor((ty1 - by0) / square + 1e-9)))
+    if gx0 > gx1 or gy0 > gy1:
+        return None
+    u = ((bx0 + np.arange(gx0, gx1 + 1) * square) - tx0) / sp
+    i = np.clip(np.floor(u).astype(np.int64), 0, n - 1)
+    fu = u - i
+    worst = -math.inf
+    for r0 in range(gy0, gy1 + 1, 128):          # (rows in chunks: a coarse tile over the whole 1 km block is 1M samples)
+        r1 = min(gy1 + 1, r0 + 128)
+        v = ((by0 + np.arange(r0, r1) * square) - ty0) / sp
+        j = np.clip(np.floor(v).astype(np.int64), 0, n - 1)
+        fv = (v - j)[:, None]
+        z00, z10 = g[j[:, None], i[None, :]], g[j[:, None], i[None, :] + 1]
+        z01, z11 = g[j[:, None] + 1, i[None, :]], g[j[:, None] + 1, i[None, :] + 1]
+        bil = z00 * (1 - fu) * (1 - fv) + z10 * fu * (1 - fv) + z01 * (1 - fu) * fv + z11 * fu * fv
+        top = bil + np.abs(z00 - z10 - z01 + z11) * 0.25
+        worst = max(worst, float((top - heights[r0:r1, gx0:gx1 + 1]).max()))
+    return max(0.0, worst) + margin
 
 
 def group_deltas(group_tiles):

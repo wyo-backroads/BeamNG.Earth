@@ -5,6 +5,7 @@ import asyncio
 import io
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -21,31 +22,37 @@ import imagery  # noqa: E402
 import maptiles  # noqa: E402
 
 S = imagery.SOURCES
+# The default chain with the CDN's Sentinel-2 packs on (cdn.chain): bngs2 before USGS, its second place after it
+CHAIN = tuple(n for d in imagery.DEFAULT_CHAIN for n in (("bngs2", "usgs", "bngs2fine") if d == "usgs" else (d,)))
+RED = {"usgs": 60, "bngs2": 140, "eox2016": 200}
 
 
 class FakeImagery:
     """Imagery's .chain / .tiles / .attribution: each source's tiles are one flat colour (red channel
     = the source) with a gradient so they are not uniform; `missing` / `blank` / `fail` per source."""
 
-    def __init__(self, chain=imagery.DEFAULT_CHAIN, missing=(), blank=(), fail=()):
+    def __init__(self, chain=CHAIN, missing=(), blank=(), fail=(), black=()):
         self.chain = tuple(S[n] for n in chain)
-        self.missing, self.blank, self.fail = set(missing), set(blank), set(fail)
+        self.missing, self.blank, self.fail, self.black = set(missing), set(blank), set(fail), set(black)
         self.calls = []
 
     def tiles(self, keys, kind="demand"):
         out = {}
         for k in keys:
             src, z, x, y = k
+            name = imagery.store_of(src)            # (bngs2fine: bngs2's tiles)
             self.calls.append((src.name, z, x, y, kind))
-            if src.name in self.fail:
+            if name in self.fail:
                 raise imagery.ImageryError("down")
-            if src.name in self.missing or src.name not in ("usgs", "eox2023", "eox2016"):
+            if name in self.missing or name not in RED:
                 out[k] = None               # (the regional sources: no tile here)
                 continue
             a = np.zeros((256, 256, 3), np.uint8)
-            a[..., 0] = {"usgs": 60, "eox2023": 140, "eox2016": 200}[src.name]
-            if src.name not in self.blank:
+            a[..., 0] = RED[name]
+            if name not in self.blank:
                 a[..., 1] = np.arange(256, dtype=np.uint8)[:, None]      # rows 0..255: a gradient north to south
+            if name in self.black:
+                a[128:] = 0                 # (the packs' open sea: "no data")
             out[k] = imagery.as_tile(a)
         return out
 
@@ -85,14 +92,32 @@ class MapTilesTest(unittest.TestCase):
             with self.assertRaises(maptiles.BadTile, msg=bad):
                 maptiles.parse_path(bad)
 
-    def test_eox_first_at_low_zoom_usgs_above(self):
+    def test_global_layer_first_at_low_zoom_usgs_above(self):
         img = FakeImagery()
         t = maptiles.MapTiles(img)
-        _, src = t.tile(11, 584, 783)
-        self.assertEqual(src, "eox2023")
-        _, src = t.tile(14, 4683, 6266)
-        self.assertEqual(src, "usgs")
+        _, src, _, _ = t.tile(11, 584, 783)
+        self.assertEqual(src, "bngs2")
+        _, src, _, _ = t.tile(14, 4683, 6266)
+        self.assertEqual(src, "usgs", "the packs only to their own zoom ahead of USGS")
+        self.assertFalse([c for c in img.calls if c[0].startswith("eox")], "EOX only where the rest has nothing")
         self.assertTrue(all(c[4] == maptiles.FETCH_KIND for c in img.calls))
+        _, src, _, _ = maptiles.MapTiles(FakeImagery(chain=imagery.DEFAULT_CHAIN)).tile(11, 584, 783)
+        self.assertEqual(src, "eox2016", "without the packs: EOX 2016")
+        self.assertFalse([n for n in imagery.SOURCES if n == "eox2023"])
+
+    def test_packs_enlarged_past_usgs_and_sea_filled(self):
+        """Outside USGS the packs' second place draws the finer views (enlarged); a pack tile's black "no data" (its
+        open sea) is filled from the next source."""
+        img = FakeImagery(missing=("usgs",))
+        _, src, _, _ = maptiles.MapTiles(img).tile(15, 9412, 12490)
+        self.assertEqual(src, "bngs2")
+        self.assertIn("bngs2fine", {c[0] for c in img.calls})
+        self.assertNotIn(("bngs2", 15), {c[:2] for c in img.calls}, "the first place: not finer than its zoom")
+        jpeg, src, _, _ = maptiles.MapTiles(FakeImagery(black=("bngs2",))).tile(11, 584, 783)
+        a = decode(jpeg)
+        self.assertEqual(src, "bngs2")
+        self.assertLess(abs(a[:100, :, 0].mean() - 140), 6, "the packs' land")
+        self.assertLess(abs(a[160:, :, 0].mean() - 200), 6, "EOX 2016 at sea")
 
     def test_usgs_not_below_its_min_zoom(self):
         img = FakeImagery(chain=("usgs",))
@@ -100,24 +125,29 @@ class MapTilesTest(unittest.TestCase):
         self.assertEqual(img.calls, [])
 
     def test_fall_through_missing_and_blank(self):
-        self.assertEqual(maptiles.MapTiles(FakeImagery(missing=("usgs",))).tile(15, 9412, 12490)[1], "eox2023")
-        self.assertEqual(maptiles.MapTiles(FakeImagery(blank=("usgs", "eox2023"))).tile(15, 9412, 12490)[1],
+        self.assertEqual(maptiles.MapTiles(FakeImagery(missing=("usgs",))).tile(15, 9412, 12490)[1], "bngs2")
+        self.assertEqual(maptiles.MapTiles(FakeImagery(blank=("usgs", "bngs2"))).tile(15, 9412, 12490)[1],
                          "eox2016")
-        self.assertIsNone(maptiles.MapTiles(FakeImagery(missing=("usgs", "eox2023", "eox2016"))).tile(15, 1, 1))
+        self.assertIsNone(maptiles.MapTiles(FakeImagery(missing=("usgs", "bngs2", "eox2016"))).tile(15, 1, 1))
 
     def test_failure_raises_only_when_nothing_else_has_it(self):
-        self.assertEqual(maptiles.MapTiles(FakeImagery(fail=("usgs",))).tile(15, 9412, 12490)[1], "eox2023")
+        _, src, final, _ = maptiles.MapTiles(FakeImagery(fail=("usgs",))).tile(15, 9412, 12490)
+        self.assertEqual(src, "bngs2")
+        self.assertFalse(final, "a later source standing in for one that failed: a stand-in")
+        self.assertTrue(maptiles.MapTiles(FakeImagery(missing=("usgs",))).tile(15, 9412, 12490)[2],
+                        "one that has nothing there: the tile")
         with self.assertRaises(imagery.ImageryError):
-            maptiles.MapTiles(FakeImagery(fail=("usgs", "eox2023", "eox2016"))).tile(15, 9412, 12490)
+            maptiles.MapTiles(FakeImagery(fail=("usgs", "bngs2", "eox2016"))).tile(15, 9412, 12490)
 
     def test_overzoom_crops_the_ancestor(self):
-        img = FakeImagery(chain=("eox2023",))
+        img = FakeImagery(chain=("eox2016",))
         t = maptiles.MapTiles(img)
         # z16 from the z14 ancestor: 4 x 4 children; the bottom row of children holds the
         # ancestor's rows 192..255 of the gradient
         x, y = (100 << 2) + 1, (200 << 2) + 3
-        jpeg, src = t.tile(16, x, y)
-        self.assertEqual(img.calls[-1][:4], ("eox2023", 14, 100, 200))
+        jpeg, src, final, _ = t.tile(16, x, y)
+        self.assertTrue(final)
+        self.assertEqual(img.calls[-1][:4], ("eox2016", 14, 100, 200))
         a = decode(jpeg)
         self.assertEqual(a.shape, (256, 256, 3))
         self.assertTrue(185 <= a[:, :, 1].mean() <= 230, a[:, :, 1].mean())
@@ -133,9 +163,9 @@ class MapTilesTest(unittest.TestCase):
         self.assertEqual(t.respond("POST", "/tiles/1/0/0.jpg")[0], 405)
         self.assertIn(b"fake", t.respond("GET", "/attribution")[2])
         self.assertEqual(t.respond("GET", "/health")[2], b"ok")
-        dead = maptiles.MapTiles(FakeImagery(fail=("usgs", "eox2023", "eox2016")))
+        dead = maptiles.MapTiles(FakeImagery(fail=("usgs", "bngs2", "eox2016")))
         self.assertEqual(dead.respond("GET", "/tiles/12/1170/1566.jpg")[0], 503)
-        self.assertEqual(maptiles.MapTiles(FakeImagery(missing=("usgs", "eox2023", "eox2016"))).respond(
+        self.assertEqual(maptiles.MapTiles(FakeImagery(missing=("usgs", "bngs2", "eox2016"))).respond(
             "GET", "/tiles/12/1170/1566.jpg")[0], 404)
 
     def test_http_on_localhost(self):
@@ -187,11 +217,12 @@ class LayersTest(unittest.TestCase):
     def test_map_layer_native_and_overzoomed(self):
         img = FakeImagery()
         t = maptiles.MapTiles(img)
-        jpeg = t.layer_tile("map", 12, 1176, 1561)
+        jpeg, final, _ = t.layer_tile("map", 12, 1176, 1561)
+        self.assertTrue(final)
         self.assertEqual(img.calls[-1], ("eoxmap", 12, 1176, 1561, maptiles.FETCH_KIND))
         self.assertEqual(jpeg[:2], b"\xff\xd8")
         # z16 from the z14 tile: the bottom row of its 4 x 4 children has rows 192..255 of the gradient
-        a = decode(t.layer_tile("map", 16, (100 << 2) + 1, (200 << 2) + 3))
+        a = decode(t.layer_tile("map", 16, (100 << 2) + 1, (200 << 2) + 3)[0])
         self.assertEqual(img.calls[-1][:4], ("eoxmap", 14, 100, 200))
         self.assertEqual(a.shape, (256, 256, 3))
         self.assertTrue(185 <= a[:, :, 1].mean() <= 230, a[:, :, 1].mean())
@@ -199,31 +230,96 @@ class LayersTest(unittest.TestCase):
     def test_labels_keep_transparency(self):
         img = FakeImagery()
         t = maptiles.MapTiles(img)
-        png = t.layer_tile("labels", 10, 5, 7)
+        png = t.layer_tile("labels", 10, 5, 7)[0]
         self.assertEqual(png[:4], b"\x89PNG")
         a = np.asarray(Image.open(io.BytesIO(png)).convert("RGBA"))
         self.assertEqual(a[10, 10, 3], 255)
         self.assertEqual(a[200, 200, 3], 0)
         # overzoomed: the top-left child of the opaque quarter is all opaque, the bottom-right one all clear
-        tl = np.asarray(Image.open(io.BytesIO(t.layer_tile("labels", 15, 100 << 1, 200 << 1))).convert("RGBA"))
+        tl = np.asarray(Image.open(io.BytesIO(t.layer_tile("labels", 15, 100 << 1, 200 << 1)[0])).convert("RGBA"))
         self.assertEqual(img.calls[-1][:4], ("eoxlabels", 14, 100, 200))
         self.assertTrue((tl[8:-8, 8:-8, 3] == 255).all())
-        br = np.asarray(Image.open(io.BytesIO(t.layer_tile("labels", 15, (100 << 1) + 1, (200 << 1) + 1))).convert("RGBA"))
+        br = np.asarray(Image.open(io.BytesIO(t.layer_tile("labels", 15, (100 << 1) + 1, (200 << 1) + 1)[0])).convert("RGBA"))
         self.assertTrue((br[..., 3] == 0).all())
 
     def test_missing_and_failing_layers(self):
         self.assertIsNone(maptiles.MapTiles(FakeImagery(missing=("eoxmap",))).layer_tile("map", 5, 1, 1))
         with self.assertRaises(imagery.ImageryError):
             maptiles.MapTiles(FakeImagery(fail=("eoxlabels",))).layer_tile("labels", 5, 1, 1)
-        self.assertEqual(maptiles.MapTiles(FakeImagery()).layer_tile("sat", 12, 1170, 1566)[:2], b"\xff\xd8")
+        self.assertEqual(maptiles.MapTiles(FakeImagery()).layer_tile("sat", 12, 1170, 1566)[0][:2], b"\xff\xd8")
+
+
+class LazyImagery(FakeImagery):
+    """FakeImagery with a lazy regional source (md6in): its tile is undecided until fetch_lazy_tile, which `fetch`
+    says how to answer: "data", "none", "fail" or "nothing" (still undecided after)."""
+
+    def __init__(self, fetch="data", state="todo", until=None):
+        super().__init__(chain=("md6in", "usgs", "eox2016"))
+        self.fetch, self.state, self.until, self.fetched = fetch, state, until, []
+
+    def lazy_tile_state(self, key):
+        return self.state, (self.until if self.state == "none" else None)
+
+    def fetch_lazy_tile(self, key):
+        self.fetched.append(key[1:])
+        if self.fetch == "fail":
+            raise imagery.ImageryError("md down")
+        if self.fetch in ("data", "none"):
+            self.state = self.fetch
+        return True
+
+    def tiles(self, keys, kind="demand"):
+        out = super().tiles(keys, kind)
+        for k in keys:
+            if k[0].name == "md6in" and self.state == "data":
+                a = np.zeros((256, 256, 3), np.uint8)
+                a[..., 0] = 20
+                a[..., 1] = np.arange(256, dtype=np.uint8)[:, None]
+                out[k] = imagery.as_tile(a)
+        return out
+
+
+class StandInTest(unittest.TestCase):
+    """A tile from a later source standing in for a better one that could not be read now is not final (Fells Point,
+    2026-11-13: an 8x enlarged Sentinel-2 tile kept for good beside sharp MD iMAP tiles on the car screen)."""
+    Z, X, Y = 17, 37649, 49959          # Fells Point, Baltimore: inside md6in
+
+    def test_lazy_tile_fetched_on_demand(self):
+        img = LazyImagery("data")
+        _, src, final, _ = maptiles.MapTiles(img).tile(self.Z, self.X, self.Y)
+        self.assertEqual((src, final), ("md6in", True))
+        self.assertEqual(img.fetched, [(self.Z, self.X, self.Y)])
+
+    def test_known_missing_lazy_tile_is_final(self):
+        img = LazyImagery(state="none")
+        _, src, final, until = maptiles.MapTiles(img).tile(self.Z, self.X, self.Y)
+        self.assertEqual((src, final, until), ("usgs", True, None), "nothing there for good: the next source is the tile")
+        self.assertEqual(img.fetched, [], "decided already: not fetched")
+
+    def test_failed_or_undecided_lazy_tile_is_a_stand_in(self):
+        for fetch in ("fail", "nothing"):
+            _, src, final, until = maptiles.MapTiles(LazyImagery(fetch)).tile(self.Z, self.X, self.Y)
+            self.assertEqual((src, final, until), ("usgs", False, None), fetch)
+        _, src, final, _ = maptiles.MapTiles(LazyImagery("none")).tile(self.Z, self.X, self.Y)
+        self.assertEqual((src, final), ("usgs", True), "nothing there for good after the fetch: the next source is the tile")
+
+    def test_an_expiring_nothing_there_keeps_the_next_source_a_stand_in(self):
+        # (review of a9a978a9: a miss with a TTL, an expired one reused while its host is down: the better source may
+        # come back, so the later source's tile is kept only until then)
+        t = time.time() + 3600
+        _, src, final, until = maptiles.MapTiles(LazyImagery(state="none", until=t)).tile(self.Z, self.X, self.Y)
+        self.assertEqual((src, final, until), ("usgs", False, t))
+        _, src, final, until = maptiles.MapTiles(LazyImagery("none", until=t)).tile(self.Z, self.X, self.Y)
+        self.assertEqual((src, final, until), ("usgs", False, t), "decided by the fetch, with its expiry")
 
 
 class FakeLayers:
     """MapTiles.layer_tile with a delay per tile, a gate the first build waits on, and tiles with nothing."""
 
-    def __init__(self, delay=0.0, gate=None, missing=(), fail=()):
+    def __init__(self, delay=0.0, gate=None, missing=(), fail=(), stand_in=()):
         self.delay, self.gate = delay, gate
-        self.missing, self.fail = set(missing), set(fail)
+        self.missing, self.fail, self.stand_in = set(missing), set(fail), set(stand_in)
+        self.stand_in_until = None
         self.calls = []
         self.lock = threading.Lock()
 
@@ -237,7 +333,49 @@ class FakeLayers:
             raise imagery.ImageryError("down")
         if (layer, z, x, y) in self.missing:
             return None
-        return b"tile"
+        if (layer, z, x, y) in self.stand_in:
+            return b"blur", False, self.stand_in_until
+        return b"tile", True, None
+
+
+class HeldLayers:
+    """MapTiles.layer_tile that holds each build until release(key) / release_all(); counts builds running at once."""
+
+    def __init__(self):
+        self.cv = threading.Condition()
+        self.building = []          # keys in layer_tile, in the order they started
+        self.released = set()
+        self.all = False
+        self.peak = 0
+
+    def layer_tile(self, layer, z, x, y):
+        key = (layer, z, x, y)
+        with self.cv:
+            self.building.append(key)
+            self.peak = max(self.peak, len(self.building))
+            self.cv.notify_all()
+            self.cv.wait_for(lambda: self.all or key in self.released, 60)
+            self.building.remove(key)
+            self.cv.notify_all()
+        return b"tile", True, None
+
+    def building_keys(self):
+        with self.cv:
+            return list(self.building)
+
+    def wait_building(self, n, timeout=30):
+        with self.cv:
+            return self.cv.wait_for(lambda: len(self.building) >= n, timeout)
+
+    def release(self, key):
+        with self.cv:
+            self.released.add(key)
+            self.cv.notify_all()
+
+    def release_all(self):
+        with self.cv:
+            self.all = True
+            self.cv.notify_all()
 
 
 class TileFilesTest(unittest.TestCase):
@@ -257,24 +395,34 @@ class TileFilesTest(unittest.TestCase):
             self.assertTrue(self.cv.wait_for(lambda: len(self.done) >= n, timeout), self.done)
 
     def test_concurrent_and_each_said_at_once(self):
-        # 12 tiles taking 0.2 s each: one by one (the old map_tiles) the first was said after all 12, 2.4 s
-        fake = FakeLayers(delay=0.2)
+        # 12 tiles: one by one (the old map_tiles) the first was said after all 12 were built. Measured by order, not by
+        # the clock (gate 293: "first tile after 4.17 s" of 0.2 s sleeps, the test process starved under SCHED_IDLE):
+        # every build is held until the test lets it go, so a tile said only at the end, or built one at a time, waits
+        # here for good.
+        fake = HeldLayers()
         tf = maptiles.TileFiles(fake, self.root, self.ready, workers=6)
         self.addCleanup(tf.close)
+        self.addCleanup(fake.release_all)
         keys = [("sat", 12, x, 1561) for x in range(1170, 1182)]
-        t0 = time.monotonic()
         tf.request(keys)
-        self.wait_for(12)
-        first, last = self.done[0][2] - t0, self.done[-1][2] - t0
-        self.assertLess(first, 0.35, f"first tile after {first:.2f} s")
-        self.assertLess(last, 1.0, f"all 12 after {last:.2f} s")
+        self.assertTrue(fake.wait_building(6), f"6 workers, building at once: {fake.peak}")
+        self.assertEqual(fake.peak, 6, "never more builds at once than workers")
+        self.assertEqual(tf.pending(), (6, 6))
+        first = fake.building_keys()[0]
+        fake.release(first)
+        self.wait_for(1, timeout=30)
+        self.assertEqual(self.done[0][:2], (first, True), "the first tile done is said at once")
+        self.assertEqual(len(self.done), 1, "the others are still being built (held)")
+        self.assertTrue(fake.wait_building(6), "a freed worker takes the next queued tile")
+        self.assertEqual(fake.peak, 6)
+        fake.release_all()
+        self.wait_for(12, timeout=30)
+        self.assertEqual(sorted(k for k, _, _ in self.done), sorted(keys))
         self.assertTrue(all(ok for _, ok, _ in self.done))
         for k in keys:
             with open(maptiles.tile_path(self.root, *k), "rb") as f:
                 self.assertEqual(f.read(), b"tile")
         self.assertEqual(tf.pending(), (0, 0))
-        print(f"\nTileFiles: 12 tiles of 0.2 s, first said after {first:.2f} s, all after {last:.2f} s "
-              f"(one by one: 2.4 s, said at the end)")
 
     def test_newest_request_first_older_dropped(self):
         gate = threading.Event()
@@ -340,6 +488,219 @@ class TileFilesTest(unittest.TestCase):
         self.assertEqual(len(fake.calls), 4)
         self.assertFalse(os.path.exists(maptiles.tile_path(self.root, *bad)))
 
+    def test_stand_in_kept_apart_and_built_again(self):
+        now = [100.0]
+        k = ("sat", 17, 5, 6)
+        fake = FakeLayers(stand_in=(k,))
+        tf = maptiles.TileFiles(fake, self.root, self.ready, workers=1, clock=lambda: now[0])
+        self.addCleanup(tf.close)
+        tf.request([k])
+        self.wait_for(1)
+        real, prov = maptiles.tile_path(self.root, *k), maptiles.prov_path(self.root, 17, 5, 6)
+        self.assertEqual(self.done[0][:2], (k, True))
+        self.assertFalse(os.path.exists(real), "a stand-in never takes the tile's own path")
+        with open(prov, "rb") as f:
+            self.assertEqual(f.read(), b"blur")
+        tf.request([k])                         # (the mod asks again while it shows the stand-in)
+        time.sleep(0.1)
+        self.assertEqual(len(fake.calls), 1, "not built again before PROV_RETRY_S")
+        now[0] += maptiles.PROV_RETRY_S[0] + 0.1
+        tf.request([k])
+        self.wait_for(2)
+        self.assertEqual(len(fake.calls), 2)
+        self.assertFalse(os.path.exists(real))
+        now[0] += maptiles.PROV_RETRY_S[0] + 0.1
+        tf.request([k])
+        time.sleep(0.1)
+        self.assertEqual(len(fake.calls), 2, "the second wait is longer")
+        fake.stand_in.clear()                   # the better source answers now
+        now[0] += maptiles.PROV_RETRY_S[1]
+        tf.request([k])
+        self.wait_for(3)
+        with open(real, "rb") as f:
+            self.assertEqual(f.read(), b"tile")
+        self.assertFalse(os.path.exists(prov), "the stand-in's file goes once the tile is there")
+        self.assertEqual(tf.stats["stand_in"], 2)
+
+    def test_stand_in_built_again_once_the_better_source_s_absence_ends(self):
+        now, wall = [100.0], [1000.0]
+        k = ("sat", 17, 7, 8)
+        fake = FakeLayers(stand_in=(k,))
+        fake.stand_in_until = wall[0] + 3.0         # (the better source's miss ends in 3 s, before PROV_RETRY_S[0])
+        tf = maptiles.TileFiles(fake, self.root, self.ready, workers=1, clock=lambda: now[0], wall=lambda: wall[0])
+        self.addCleanup(tf.close)
+        tf.request([k])
+        self.wait_for(1)
+        now[0] += 2.0
+        tf.request([k])
+        time.sleep(0.1)
+        self.assertEqual(len(fake.calls), 1, "not before the absence ends")
+        now[0] += 1.5
+        fake.stand_in.clear()
+        tf.request([k])
+        self.wait_for(2)
+        self.assertTrue(os.path.exists(maptiles.tile_path(self.root, *k)), "the better source's tile, as the tile")
+
+    def test_old_sat_files_swept_once(self):
+        def put(p, mtime=None):
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            with open(p, "wb") as f:
+                f.write(b"x")
+            if mtime is not None:
+                os.utime(p, (mtime, mtime))
+        t0 = time.time()
+        old_sat = maptiles.tile_path(self.root, "sat", 17, 1, 2)
+        new_sat = maptiles.tile_path(self.root, "sat", 17, 1, 3)
+        old_map = maptiles.tile_path(self.root, "map", 12, 1, 2)
+        old_prov = maptiles.prov_path(self.root, 17, 1, 4)
+        put(old_sat, t0 - 100)
+        put(new_sat, t0 + 5)
+        put(old_map, t0 - 100)
+        put(old_prov, t0 - 100)
+        self.assertEqual(maptiles.sweep_sat(self.root, t0, gap_s=0), 1)
+        self.assertFalse(os.path.exists(old_sat))
+        self.assertTrue(all(os.path.exists(p) for p in (new_sat, old_map, old_prov)))
+        put(old_sat, t0 - 100)
+        self.assertEqual(maptiles.sweep_sat(self.root, t0, gap_s=0), 0, "once: the format file says it is done")
+        self.assertTrue(os.path.exists(old_sat))
+        self.assertEqual(maptiles.prune(self.root, keep=0, gap_s=0), 4, "prune never removes the format file")
+
+    @unittest.skipUnless(hasattr(os, "symlink"), "no symlinks")
+    def test_sweep_never_leaves_the_folder(self):
+        # (review of a9a978a9: a numeric entry linked elsewhere was walked and every older file there deleted)
+        outside = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, outside, True)
+        old = time.time() - 100
+
+        def put(p):
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            with open(p, "wb") as f:
+                f.write(b"x")
+            os.utime(p, (old, old))
+            return p
+        victims = [put(os.path.join(outside, "3", "4.jpg")), put(os.path.join(outside, "notes.txt")),
+                   put(os.path.join(outside, "9", "9", "9.jpg"))]
+        os.makedirs(self.root, exist_ok=True)
+        os.symlink(outside, os.path.join(self.root, "17"))                     # a zoom folder linked outside
+        os.makedirs(os.path.join(self.root, "16"))
+        os.symlink(os.path.join(outside, "3"), os.path.join(self.root, "16", "5"))     # a column linked outside
+        os.makedirs(os.path.join(self.root, "15", "2"))
+        os.symlink(victims[0], os.path.join(self.root, "15", "2", "1.jpg"))    # a tile linked outside
+        own = [put(maptiles.tile_path(self.root, "sat", 14, 1, 2)), put(os.path.join(self.root, "14", "1", "x.txt"))]
+        self.assertEqual(maptiles.sweep_sat(self.root, time.time(), gap_s=0), 1)
+        self.assertFalse(os.path.exists(own[0]), "its own old tile goes")
+        self.assertTrue(os.path.exists(own[1]), "not a tile file: kept")
+        self.assertTrue(all(os.path.exists(p) for p in victims), "nothing outside the folder is touched")
+        # the same without directory descriptors (Windows): paths checked to stay inside
+        from unittest import mock
+        os.remove(os.path.join(self.root, maptiles.FORMAT_FILE))
+        put(own[0])
+        with mock.patch.object(maptiles, "_DIR_FD", False):
+            self.assertEqual(maptiles.sweep_sat(self.root, time.time(), gap_s=0), 1)
+        self.assertFalse(os.path.exists(own[0]))
+        self.assertTrue(all(os.path.exists(p) for p in victims), "nothing outside the folder is touched (paths)")
+        linked = tempfile.mkdtemp()
+        os.rmdir(linked)
+        os.symlink(self.root, linked, target_is_directory=True)                 # the folder itself a link
+        self.addCleanup(os.unlink if os.name != "nt" else os.rmdir, linked)     # (the link, not its target)
+        self.assertEqual(maptiles.sweep_sat(linked, time.time(), gap_s=0), 0)
+        self.assertTrue(os.path.exists(os.path.join(self.root, maptiles.FORMAT_FILE)))
+
+    def test_sweep_refuses_a_reparse_point_root(self):
+        # (review of 3a43adcc: a Windows junction is not a symlink; its target was trusted as the root.) Here a root whose
+        # lstat says reparse point (FILE_ATTRIBUTE_REPARSE_POINT); test_sweep_junctions_on_windows makes real ones.
+        import types
+        from unittest import mock
+        old = time.time() - 100
+        p = maptiles.tile_path(self.root, "sat", 14, 1, 2)
+        os.makedirs(os.path.dirname(p))
+        with open(p, "wb") as f:
+            f.write(b"x")
+        os.utime(p, (old, old))
+        real_lstat = os.lstat
+
+        def lstat(path, *a, **k):
+            if os.path.abspath(path) == os.path.abspath(self.root):
+                return types.SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_file_attributes=0x400)
+            return real_lstat(path, *a, **k)
+        for fd in (True, False):
+            with mock.patch.object(maptiles, "_DIR_FD", fd), mock.patch("os.lstat", lstat):
+                self.assertEqual(maptiles.sweep_sat(self.root, time.time(), gap_s=0), 0)
+            self.assertTrue(os.path.exists(p))
+            self.assertFalse(os.path.exists(os.path.join(self.root, maptiles.FORMAT_FILE)), "no format file written")
+
+    def test_a_refused_root_opens_nothing_under_it(self):
+        # (re-review of 37893241: the format marker was read before the root was refused; a FIFO there would block)
+        import types
+        from unittest import mock
+        with open(os.path.join(self.root, maptiles.FORMAT_FILE), "w") as f:
+            f.write("0")
+        real_lstat, real_open, opened = os.lstat, open, []
+
+        def lstat(path, *a, **k):
+            if os.path.abspath(path) == os.path.abspath(self.root):
+                return types.SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_file_attributes=0x400)
+            return real_lstat(path, *a, **k)
+
+        def spy_open(path, *a, **k):
+            opened.append(str(path))
+            return real_open(path, *a, **k)
+        real_os_open = os.open
+
+        def spy_os_open(path, *a, **k):
+            opened.append(str(path))
+            return real_os_open(path, *a, **k)
+        with mock.patch("os.lstat", lstat), mock.patch("builtins.open", spy_open), mock.patch("os.open", spy_os_open):
+            self.assertEqual(maptiles.sweep_sat(self.root, time.time(), gap_s=0), 0)
+        self.assertEqual([p for p in opened if os.path.abspath(p).startswith(os.path.abspath(self.root))], [])
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "FIFOs")
+    def test_a_fifo_marker_never_blocks(self):
+        os.mkfifo(os.path.join(self.root, maptiles.FORMAT_FILE))
+        maptiles.sweep_sat(self.root, time.time(), gap_s=0)    # (would block forever reading the FIFO)
+
+    @unittest.skipUnless(hasattr(os, "symlink"), "symlinks")
+    def test_a_linked_marker_is_not_followed(self):
+        outside = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, outside, True)
+        target = os.path.join(outside, "fmt")
+        with open(target, "w") as f:
+            f.write(str(maptiles.SAT_FORMAT))
+        os.symlink(target, os.path.join(self.root, maptiles.FORMAT_FILE))
+        self.assertEqual(maptiles._marker_format(os.path.join(self.root, maptiles.FORMAT_FILE)), 0)
+
+    @unittest.skipUnless(os.name == "nt", "Windows junctions")
+    def test_sweep_junctions_on_windows(self):
+        outside = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, outside, True)
+        old = time.time() - 100
+
+        def put(p):
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            with open(p, "wb") as f:
+                f.write(b"x")
+            os.utime(p, (old, old))
+            return p
+
+        def junction(link, target):
+            subprocess.run(["cmd", "/c", "mklink", "/J", link, target], check=True, capture_output=True)
+            self.addCleanup(lambda: os.path.isdir(link) and os.rmdir(link))     # (removes the junction, not its target)
+        victims = [put(os.path.join(outside, "17", "1", "2.jpg")), put(os.path.join(outside, "3", "4.jpg"))]
+        parent = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, parent, True)
+        linked_root = os.path.join(parent, "maptiles")
+        junction(linked_root, outside)                       # the root itself a junction to a folder outside
+        self.assertEqual(maptiles.sweep_sat(linked_root, time.time(), gap_s=0), 0)
+        self.assertTrue(all(os.path.exists(v) for v in victims), "nothing under the junction's target touched")
+        self.assertFalse(os.path.exists(os.path.join(outside, maptiles.FORMAT_FILE)), "no format file written there")
+        os.makedirs(os.path.join(self.root, "16"), exist_ok=True)
+        junction(os.path.join(self.root, "17"), outside)     # a zoom folder a junction
+        junction(os.path.join(self.root, "16", "3"), os.path.join(outside, "3"))   # a column a junction
+        own = put(maptiles.tile_path(self.root, "sat", 15, 1, 2))
+        self.assertEqual(maptiles.sweep_sat(self.root, time.time(), gap_s=0), 1)
+        self.assertFalse(os.path.exists(own))
+        self.assertTrue(all(os.path.exists(v) for v in victims), "nothing through a junction inside touched")
+
     def test_callback_errors_do_not_stop_workers(self):
         def boom(key, ok):
             raise RuntimeError("Event loop is closed")
@@ -384,7 +745,7 @@ class MapTilesMessageTest(unittest.TestCase):
         self.assertEqual(sorted(m["tiles"][0][4] for m in got), ["labels", "map", "sat"])
         self.assertTrue(all(m["tiles"][0][3] is True for m in got))
         for layer in ("sat", "map", "labels"):
-            self.assertTrue(os.path.exists(maptiles.tile_path(os.path.join(root, "maptiles"), layer, 12, 1170, 1566)))
+            self.assertTrue(os.path.exists(maptiles.tile_path(os.path.join(root, maptiles.MAP_DIR), layer, 12, 1170, 1566)))
 
 
 @unittest.skipUnless(shutil.which("node"), "node not installed")
@@ -412,6 +773,55 @@ class PruneTest(unittest.TestCase):
             self.assertEqual([os.path.exists(p) for p in paths], [False] * 6 + [True] * 4)
             self.assertFalse(os.path.exists(os.path.join(root, "0")))        # emptied folders gone
             self.assertEqual(maptiles.prune(root, keep=4, gap_s=0), 0)
+
+class MapImageryTest(unittest.TestCase):
+    """Report 4 of 2026-11-28 ("map never or takes a very long time to render high quality photos"): with the generated
+    ground on the server's imagery chain is Sentinel-2 alone; the map's own keeps the whole chain."""
+
+    def server(self, tmp, names):
+        import netfetch
+        net = netfetch.Fetcher(offline=True)
+        im = imagery.Imagery(os.path.join(tmp, "imagery"), list(names), fetcher=net)
+        net.register_chain("imagery", [s_.url for s_ in im.chain])
+        return type("S", (), {"imagery": im, "cache_dir": tmp, "tone": 0, "net": net})(), net
+
+    def test_the_map_keeps_the_whole_chain(self):
+        import earthd
+        full = ("md6in", "usgs", "bngs2", "eox2016")
+        with tempfile.TemporaryDirectory() as tmp:
+            server, net = self.server(tmp, ("bngs2", "eox2016"))
+            args = type("A", (), {"map_chain": full})()
+            im = earthd.map_imagery(server, args)
+            self.assertIsNot(im, server.imagery)
+            self.assertEqual([s_.name for s_ in im.chain], list(full))
+            self.assertEqual([s_.name for s_ in server.imagery.chain], ["bngs2", "eox2016"], "the ground's is unchanged")
+            same = type("A", (), {"map_chain": ("bngs2", "eox2016")})()
+            self.assertIs(earthd.map_imagery(server, same), server.imagery, "no generated ground: one imagery")
+            self.assertIs(earthd.map_imagery(server, type("A", (), {})()), server.imagery, "no chain: the server's")
+
+    def test_upgrade_does_not_reuse_sentinel_only_finals(self):
+        """A "sat" tile made with the Sentinel-only chain was written as final in the old folder; the tiles now go to
+        MAP_DIR (the mod's settings.MAP_TILES_DIR, the map's TILE_DIR), so it is never shown as ready or kept, and
+        the old folder is removed."""
+        with tempfile.TemporaryDirectory() as base:
+            old = maptiles.tile_path(os.path.join(base, "maptiles"), "sat", 17, 5, 6)
+            os.makedirs(os.path.dirname(old))
+            with open(old, "wb") as f:
+                f.write(b"sentinel-only blur")
+            new_root = os.path.join(base, maptiles.MAP_DIR)
+            self.assertNotEqual(os.path.basename(new_root), "maptiles")
+            self.assertFalse(os.path.exists(maptiles.tile_path(new_root, "sat", 17, 5, 6)), "not ready in the new folder")
+            self.assertEqual(maptiles.remove_old_dirs(base, gap_s=0), 1)
+            self.assertFalse(os.path.exists(old))
+            self.assertFalse(os.path.exists(os.path.join(base, "maptiles")))
+            self.assertEqual(maptiles.remove_old_dirs(base, gap_s=0), 0, "nothing left: quiet")
+        for path in (os.path.join(os.path.dirname(__file__), "..", "..", "mod", "beamng_earth", "lua", "ge", "extensions",
+                                  "beamngEarth", "settings.lua"),
+                     os.path.join(os.path.dirname(__file__), "..", "..", "mod", "beamng_earth", "ui", "ui-vue", "mods",
+                                  "beamngEarth", "EarthMap.vue")):
+            with open(path, encoding="utf-8") as f:
+                self.assertIn("/temp/beamngEarth/%s/" % maptiles.MAP_DIR, f.read(), "the mod looks where the server writes")
+
 
 if __name__ == "__main__":
     unittest.main()

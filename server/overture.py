@@ -47,11 +47,29 @@ import staging
 
 log = logging.getLogger("earthd.mapdata")
 
-# The pinned Overture release (update path: docs/ARCHITECTURE.md "Map data"; `mapdata.py --latest`
-# prints the newest one). Overture removes old releases from the buckets after some months: a
-# pinned release that is gone raises ReleaseGone for cells not cached yet.
-RELEASE = "2026-10-21.0"
-STAC_ROOT = "https://stac.overturemaps.org"
+# The build's own Overture release (overturepick.RELEASE: the fallback and the default; update path:
+# docs/ARCHITECTURE.md "Map data"; `mapdata.py --latest` prints the newest one). The release this process reads is
+# effective(): the one its supervisor picked for the app session (overturepick.Pick: the project's switch file, checked
+# against Overture's STAC catalogue), handed down in RELEASE_ENV, frozen per process at its first ask.
+from overturepick import RELEASE, RELEASE_ENV, RELEASE_RE, STAC_ROOT, SUPPORTED_SCHEMAS  # noqa: E402,F401
+import overturepick  # noqa: E402
+_EFFECTIVE = None
+_EFFECTIVE_LOCK = threading.Lock()
+
+
+def effective():
+    """The Overture release this process reads: RELEASE_ENV when it is a release id (its supervisor's pick; the
+    process's workers inherit it), else RELEASE. Frozen at the first call: a process never changes release (its
+    cells, plans, tiles and keys are of one release). Nothing sets RELEASE_ENV inside a server process."""
+    global _EFFECTIVE
+    if _EFFECTIVE is None:
+        with _EFFECTIVE_LOCK:
+            if _EFFECTIVE is None:
+                env = (os.environ.get("BNGE_OVERTURE_RELEASE") or "").strip()     # (RELEASE_ENV, by its name)
+                if env and not overturepick.valid(env):
+                    log.warning("overture: %s=%r is not a release id: %s", RELEASE_ENV, env, RELEASE)
+                _EFFECTIVE = env if overturepick.valid(env) else RELEASE
+    return _EFFECTIVE
 # DuckDB worker threads per query (the server is niced; the game comes first). One: the server runs many queries side
 # by side on its few cores, where a query's second thread only cost CPU (a fresh place's 60 road cells on one core:
 # 7.0 -> 4.8 CPU-s, 2026-11-04). BNGE_DUCKDB_THREADS=2: as before
@@ -70,8 +88,62 @@ META_FILE = "rowgroups.json"     # a file's parsed row groups, beside its cached
 BOX_ROWS = 2_000_000           # row groups' bbox rows kept per Reader (_plan: ~16 B a row as float32)
 FETCH_THREADS = 8               # parallel range requests per Reader (Overture's hosts allow 8 at once each)
 FOOTER_GUESS = 256 * 1024       # bytes read from a file's end first for its footer (one block)
+FOOTER_MAX = 4 * 1024 * 1024    # (a learned footer size is used up to this)
+FOOTER_HINTS = "footers.json"   # the largest footer seen per theme/type (Reader._footer_guess), under raw/overture
+# (the footers of release 2026-10-21.0's files, the first guess before one is seen: bytes; release 2026-11-18.0's
+# largest footers per type are within 1 % of 2026-10-21.0's, except division_area's: 267,787 -> 549,486 bytes)
+FOOTER_KNOWN = {"base/infrastructure": 1_320_000, "base/water": 600_000, "base/land_use": 615_000,
+                "divisions/division_area": 550_000}
 MERGE_GAP = 64 * 1024           # column chunks closer than this are fetched in one range
 BASE_COLUMNS = {"id", "geometry", "bbox", "sources", "version"}
+_PLAN = threading.local()           # (_plan's last: the top-level columns its matched row groups hold, for tolerant)
+_DROPPED_WARNED = set()
+
+
+def _top_items(s):
+    """s's comma-separated items at parenthesis depth 0."""
+    out, depth, cur = [], 0, []
+    for ch in s:
+        if ch in "([":
+            depth += 1
+        elif ch in ")]":
+            depth -= 1
+        if ch == "," and depth == 0:
+            out.append("".join(cur))
+            cur = []
+        else:
+            cur.append(ch)
+    out.append("".join(cur))
+    return out
+
+
+def tolerant(spec, present, layer=""):
+    """spec with each plain column its files do not have (present: the row groups' top-level columns) read as NULL AS
+    it (research 2026-11-10: Overture's schema issue #698 proposes moving level, min_floor and roof_direction out of the
+    core schema; a column named that a release dropped failed every fresh cell's read). Expressions are left as they
+    are. spec itself when nothing is missing or present is unknown."""
+    if not present:
+        return spec
+    out, missing = dict(spec), []
+    for key in ("cols", "extra"):
+        if not spec.get(key):
+            continue
+        items = []
+        for it in _top_items(spec[key]):
+            name = it.strip()
+            if re.fullmatch(r"[A-Za-z_]\w*", name) and name not in present and name not in BASE_COLUMNS:
+                items.append(f" NULL AS {name}")
+                missing.append(name)
+            else:
+                items.append(it)
+        out[key] = ",".join(items)
+    if not missing:
+        return spec
+    for name in missing:
+        if (layer, name) not in _DROPPED_WARNED:
+            _DROPPED_WARNED.add((layer, name))
+            log.warning("mapdata %s: the release has no column %s: read as empty", layer, name)
+    return out
 
 # Overture's attribution (https://docs.overturemaps.org/attribution/, read 2026-10-11): the line its
 # own viewer shows, and each theme's licence with the sources that ask for credit, whole (the CC BY
@@ -117,6 +189,12 @@ _OWN = "coalesce(list_filter(sources, lambda s: coalesce(s.property, '') = '')[1
 _SRC_OWN = f"{_OWN}.dataset AS src_dataset, {_OWN}.record_id AS src_record"
 _NAME = "names.\"primary\" AS name"
 _TAGS = "CAST(to_json(source_tags) AS VARCHAR) AS tags"
+# the land layer's tags: only the keys natural.py reads (a Paris cell's mapped trees carry survey dates, cadastre refs,
+# names in French ...: 158 kB of its CIP section, most of it tags nothing reads)
+LAND_TAG_KEYS = ("natural", "genus", "species", "taxon", "genus:la", "species:la", "leaf_type", "leaf_cycle", "height",
+                 "circumference", "diameter_crown", "wetland", "surface")
+_LAND_TAGS = ("CAST(to_json(map_from_entries(list_filter(map_entries(source_tags), e -> e.key IN ("
+              + ", ".join(f"'{k}'" for k in LAND_TAG_KEYS) + ")))) AS VARCHAR) AS tags")
 DIVISION_LANGS = ("en", "de", "fr", "it")
 # the regional languages of France whose names a town sign may add under the French one (townsigns.REGIONAL: Catalan,
 # Occitan, Basque, Breton, Corsican, Alsatian, West Flemish), each a column name_<code> (names.common's, by its
@@ -167,12 +245,17 @@ LAYERS = {
                       bool=("is_underground", "has_parts")),
     # parts of buildings (towers on podiums, setbacks): each its own height range; buildings.py draws a
     # building's parts in place of its footprint (has_parts)
+    # (and their own materials and roof direction, research 2026-11-10: Manhattan's parts 40.6 % / 68.4 % with their
+    # own facade / roof material, drawn with the building's; no layer version bump: cells fetched from now on have
+    # them, the cached ones with the next release bump, buildings.PART_OWN reading what a cell has)
     "building_parts": dict(theme="buildings", type="building_part", clip=False,
                            cols=f"building_id, {_SRC}, height, min_height, num_floors, min_floor, roof_shape, "
-                                "roof_height, facade_color, roof_color",
+                                "roof_height, facade_color, roof_color, facade_material, roof_material, "
+                                "roof_direction, roof_orientation",
                            text=("building_id", "src_dataset", "src_record", "roof_shape", "facade_color",
-                                 "roof_color"),
-                           float=("height", "min_height", "num_floors", "min_floor", "roof_height")),
+                                 "roof_color", "facade_material", "roof_material", "roof_orientation"),
+                           float=("height", "min_height", "num_floors", "min_floor", "roof_height",
+                                  "roof_direction")),
     "water": dict(theme="base", type="water", clip=True,
                   cols=f"subtype, class, {_NAME}, {_SRC}, level, is_salt, is_intermittent, {_TAGS}",
                   text=("subtype", "class", "name", "src_dataset", "src_record", "tags"),
@@ -181,6 +264,20 @@ LAYERS = {
                      cols=f"subtype, class, {_NAME}, {_SRC}, level, surface, elevation, {_TAGS}",
                      text=("subtype", "class", "name", "src_dataset", "src_record", "surface", "tags"),
                      float=("level", "elevation")),
+    # OpenStreetMap's natural=* features (natural.py, BNE_NATURAL_*; read only while one of those is on): mapped single
+    # trees and tree rows (their genus / species / leaf_type / height / crown in the tags), forests' leaf type, cliffs,
+    # rock, scree, sand, beaches, dunes, glaciers, wetlands. Not the global land polygons (class land, island ...):
+    # the classes the generator uses (natural.LAND_CLASSES)
+    "land": dict(theme="base", type="land", clip=True,
+                 cols=f"subtype, class, {_SRC}, level, surface, elevation, {_LAND_TAGS}",
+                 text=("subtype", "class", "src_dataset", "src_record", "surface", "tags"),
+                 float=("level", "elevation"),
+                 where="class IN ('tree', 'tree_row', 'forest', 'wood', 'cliff', 'rock', 'bare_rock', 'stone', "
+                       "'scree', 'shingle', 'sand', 'beach', 'dune', 'glacier', 'wetland')"),
+    # depth polygons below the water's surface (CC0: ETOPO / GLOBathy; natural.py, BNE_NATURAL_BATHY): lake and sea
+    # floors where NOAA's sea floor is missing and for the lakes, which have none
+    "bathymetry": dict(theme="base", type="bathymetry", clip=True, cols=f"{_SRC}, depth",
+                       text=("src_dataset", "src_record"), float=("depth",)),
     "infrastructure": dict(theme="base", type="infrastructure", clip=False,
                            cols=f"subtype, class, {_NAME}, {_SRC}, level, height, surface, {_TAGS}",
                            text=("subtype", "class", "name", "src_dataset", "src_record", "surface", "tags"),
@@ -281,6 +378,26 @@ SIMPLIFY_DEG = 0.002            # degrees (~200 m): a `simplify` layer's toleran
 # road_flags: one row per flag (is_bridge, is_tunnel, is_link, is_covered, ...)
 # speed_limits: max speed in km/h (mph converted) per range
 MPH = 1.609344
+_LENGTH_M = {"m": 1.0, "km": 1000.0, "cm": 0.01, "ft": 0.3048, "in": 0.0254, "yd": 0.9144, "mi": 1609.344}
+
+
+def height_limit_m(access_type, heading, during, using, recognized, vehicle):
+    """m: the height limit an access restriction is (denied to vehicles over a height, without a heading, time, use or
+    recognised-as condition: a "maxheight" sign), None for any other. The same test as pmtiles.rs's. `vehicle`: the
+    "when.vehicle" list of {dimension, comparison, value, unit}."""
+    if access_type != "denied" or heading or during or using or recognized or not vehicle:
+        return None
+    for v in vehicle:
+        if not isinstance(v, dict) or v.get("dimension") != "height" or \
+                v.get("comparison") not in ("greater_than", "greater_than_equal"):
+            continue
+        try:
+            h = float(v["value"]) * _LENGTH_M[str(v.get("unit") or "m").lower()]
+        except (KeyError, TypeError, ValueError):
+            continue
+        if 1.0 <= h <= 8.0:             # (a sign for a clearance: not a unit slip)
+            return h
+    return None
 
 
 class OvertureError(IOError):
@@ -288,7 +405,19 @@ class OvertureError(IOError):
 
 
 class ReleaseGone(OvertureError):
-    """The pinned release's STAC index is no longer published (bump overture.RELEASE)."""
+    """The release's STAC index or files are no longer published (404 / 410): logged once a process, loudly."""
+
+    def __init__(self, *args):
+        super().__init__(*args)
+        if not _GONE_LOGGED:
+            _GONE_LOGGED.append(True)
+            log.error("overture: the map data's release %s is no longer published by Overture (%s): places not "
+                      "visited before get no roads or buildings. %s", effective(), args[0] if args else "",
+                      "This build's own release is gone: update BeamNG.Earth." if effective() == RELEASE else
+                      f"The switch file's release is gone: this build's own is {RELEASE}.")
+
+
+_GONE_LOGGED = []
 
 
 class DuckDbMissing(OvertureError):
@@ -317,15 +446,193 @@ def intersects(b, bounds):
 BUNDLED = os.path.join(os.path.dirname(os.path.abspath(__file__)), "overture_stac_{release}.json.gz")
 
 
-def _bundle(release):
-    """{"theme/type": {"license", "files": [[name, bbox, urls, size], ...]}} of the release's shipped index, or {}."""
+def _bundle(release, cache_dir=None):
+    """{"theme/type": {"license", "files": [[name, bbox, urls, size], ...]}} of the release's shipped index, else of
+    the one kept on this machine under cache_dir (keep_local_bundle: a release the switch file moved to), or {}."""
+    got = overturepick.read_bundle(BUNDLED.format(release=release), release)     # (a truncated gzip: none)
+    if not got and cache_dir:
+        got = overturepick.read_bundle(overturepick.local_bundle_path(cache_dir, release), release)
+    return got
+
+
+def _cache_of(raw_dir):
+    """The cache folder of a raw_dir <cache>/mapdata/raw (where a local bundle is kept), else None."""
+    raw = os.path.normpath(raw_dir)
+    parent = os.path.dirname(raw)
+    if os.path.basename(raw) == "raw" and os.path.basename(parent) == "mapdata":
+        return os.path.dirname(parent)
+    return None
+
+
+def _stac_pairs():
+    return sorted({(v["theme"], v["type"]) for v in LAYERS.values()})
+
+
+def bundle_rows(index, kind="background"):
+    """The release's whole STAC index read through a StacIndex (every collection of LAYERS, every item), as the
+    bundle's {"theme/type": {"license", "files": [[name, bbox, urls, size], ...]}} (tools/build_stac_index.py: the
+    shipped one; keep_local_bundle)."""
+    out = {}
+    for theme, typ in _stac_pairs():
+        c = index.collection(theme, typ, kind=kind)
+        rows = []
+        for (name, urls, size), bb in zip(index.files(theme, typ, (-180.0, -90.0, 180.0, 90.0), kind=kind),
+                                          c["bboxes"]):
+            rows.append([name, [float(v) for v in bb], urls, size])
+        out[f"{theme}/{typ}"] = {"license": c.get("license"), "files": rows}
+    return out
+
+
+def write_bundle(path, release, collections):
+    """A bundle file written whole (a unique .tmp, then replaced), gzip without name or time (the same bytes each run)."""
     import gzip
+    tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     try:
-        with gzip.open(BUNDLED.format(release=release), "rt", encoding="utf-8") as f:
-            data = json.load(f)
-    except (OSError, ValueError):
-        return {}
-    return data.get("collections", {}) if data.get("release") == release else {}
+        with open(tmp, "wb") as raw_f, gzip.GzipFile(fileobj=raw_f, mode="wb", filename="", mtime=0) as f:
+            f.write(json.dumps({"release": release, "collections": collections}, separators=(",", ":")).encode("utf-8"))
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def bundle_complete(collections):
+    """Does a bundle's {"theme/type": ...} hold every collection this build reads (_stac_pairs)?"""
+    return bool(collections) and all(f"{t}/{y}" in collections for t, y in _stac_pairs())
+
+
+def keep_local_bundle(release, cache_dir, fetcher, kind="background"):
+    """A release other than the shipped one: its whole STAC index kept in cache_dir's cdn folder (not under the
+    cache's cap), so a later start can take it while Overture's STAC host does not answer (overturepick.fallback)
+    and its cells need no STAC request. Returns the release's schema (its catalogue's), or None when not kept."""
+    cat = json.loads(fetcher.get(f"{STAC_ROOT}/{release}/catalog.json", kind=kind).body)
+    if not isinstance(cat, dict) or cat.get("release:version") != release:
+        return None
+    schema = str(cat.get("schema:version"))
+    if schema not in SUPPORTED_SCHEMAS:
+        return None
+    path = overturepick.local_bundle_path(cache_dir, release)
+    if not bundle_complete(overturepick.read_bundle(path, release)):
+        index = StacIndex(release, os.path.join(cache_dir, "mapdata", "raw"), fetcher)
+        index._bundled = {}         # (from Overture's own index, never a bundle)
+        write_bundle(path, release, bundle_rows(index, kind))
+    return schema
+
+
+def note_session(cache_dir, fetcher):
+    """A game session started on this process's release (earthd, once, in the background): its whole STAC index kept
+    here when it is not the shipped one (keep_local_bundle), then noted as this machine's last session's release
+    (overturepick.write_last; overturepick.fallback reads it). The schema noted, or None (not noted)."""
+    rel = effective()
+    schema = SUPPORTED_SCHEMAS[0] if rel == RELEASE else keep_local_bundle(rel, cache_dir, fetcher)
+    if schema and overturepick.write_last(cache_dir, rel, schema):
+        return schema
+    return None
+
+
+# The session's bundle prep (prepare_session): Overture's STAC host is rate limited (netfetch: 5/s, a bucket of 10) and
+# a background request is deferred (netfetch.Deferred, not queued) while the bucket is low, as it is every few requests
+# of a crawl of every item (~800) on a healthy network: each deferral waits and asks again, each failed pass (a network
+# error, a timeout) is tried again after a backoff, within one bound on the whole job's effort. A pass resumes from
+# what the passes before saved (StacIndex keeps each collection and item file it read).
+PREP_DEFER_S = 0.5              # s a deferred request waits before it asks again (the bucket refills 5 tokens a s)
+PREP_RETRIES = 6                # failed passes tried again (the next one gives up for this process)
+PREP_BACKOFF_S = (5.0, 300.0)   # s after the first failed pass, doubled each time, at most the second
+PREP_MAX_S = 3600.0             # the whole job's effort (deferrals, passes, backoffs): past it the job gives up
+class PrepOutOfTime(OvertureError):
+    """The session's bundle prep past its bound (PREP_MAX_S): no request started, nothing noted after it."""
+
+
+# answers asking again will not change in this process: the release gone, the day's budget used up, --offline, a
+# policy that forbids it, a STAC index that contradicts itself, the job's bound (PrepOutOfTime)
+_PREP_FINAL = (netfetch.NotFound, netfetch.BudgetExceeded, netfetch.PolicyDenied, netfetch.Offline, OvertureError)
+
+
+class _Patient:
+    """A fetcher whose deferred requests wait PREP_DEFER_S (or the host's own retry_after) and ask again, until the
+    deadline (the job's bound): then the Deferred is raised. No request starts past the deadline (PrepOutOfTime; one
+    already asked ends within its host's own timeout)."""
+
+    def __init__(self, fetcher, deadline, clock, sleep):
+        self.fetcher, self.deadline, self.clock, self.sleep = fetcher, deadline, clock, sleep
+        self.deferred = 0
+
+    def check(self):
+        if self.clock() > self.deadline:
+            raise PrepOutOfTime(f"session's STAC index prep past its {PREP_MAX_S:.0f} s")
+
+    def get(self, url, kind="background", **kw):
+        while True:
+            self.check()
+            try:
+                return self.fetcher.get(url, kind=kind, **kw)
+            except netfetch.Deferred as e:
+                wait = max(PREP_DEFER_S, float(e.retry_after or 0.0))
+                if self.clock() + wait > self.deadline:
+                    raise
+                self.deferred += 1
+                self.sleep(wait)
+
+
+def prepare_session(cache_dir, fetcher, clock=time.monotonic, sleep=time.sleep, max_s=PREP_MAX_S,
+                    retries=PREP_RETRIES):
+    """note_session, patient: deferrals waited out, failed passes tried again after a backoff, each pass resuming from
+    what the earlier ones saved, all within max_s. The schema noted, or None (not noted: another schema, not kept);
+    raises the last error when it gives up (an answer that will not change, PREP_RETRIES failed passes, max_s)."""
+    deadline = clock() + max_s
+    patient = _Patient(fetcher, deadline, clock, sleep)
+    failures = 0
+    rel = effective()
+    while True:
+        try:
+            # (note_session's steps: the note only after the whole bundle is on disk, and within the bound)
+            schema = SUPPORTED_SCHEMAS[0] if rel == RELEASE else keep_local_bundle(rel, cache_dir, patient)
+            if not schema:
+                return None
+            patient.check()
+            if not overturepick.write_last(cache_dir, rel, schema):
+                raise OSError("the session's note not written")     # (a pass again: the bundle kept, no request)
+            return schema
+        except _PREP_FINAL:
+            raise
+        except (netfetch.FetchError, OSError, ValueError) as e:     # (a network error, a timeout, a portal's page)
+            failures += 1
+            wait = max(min(PREP_BACKOFF_S[1], PREP_BACKOFF_S[0] * 2 ** (failures - 1)),
+                       float(getattr(e, "retry_after", 0.0) or 0.0))
+            if failures > retries or clock() + wait > deadline:
+                raise
+            log.info("overture: session's STAC index pass %d failed (%s: %s); again in %.0f s (%d deferrals so far)",
+                     failures, type(e).__name__, e, wait, patient.deferred)
+            sleep(wait)
+
+
+_PREP = {"thread": None}
+_PREP_LOCK = threading.Lock()
+
+
+def start_session_prep(cache_dir, fetcher, done=None):
+    """prepare_session in a background thread of its own, once a process: a later call (another game's hello) while
+    it runs or after it ended starts nothing. Never waits. done(schema or None, error or None) when it ends. The
+    thread started, or None."""
+    with _PREP_LOCK:
+        if _PREP["thread"] is not None:
+            return None
+
+        def run():
+            schema = err = None
+            try:
+                schema = prepare_session(cache_dir, fetcher)
+            except Exception as e:      # (a later start then decides without it)
+                err = e
+            if done is not None:
+                done(schema, err)
+        t = _PREP["thread"] = threading.Thread(target=run, name="overture-session", daemon=True)
+    t.start()
+    return t
 
 
 class StacIndex:
@@ -335,7 +642,7 @@ class StacIndex:
         self.release, self.raw_dir, self.fetcher = release, raw_dir, fetcher
         self._coll = {}
         self._lock = threading.Lock()
-        self._bundled = _bundle(release)
+        self._bundled = _bundle(release, _cache_of(raw_dir))
 
     def _json(self, url, path, kind):
         try:
@@ -401,6 +708,7 @@ class StacIndex:
         return out
 
 
+_WHERE_UNUSABLE = set()     # layers' `where`s that name the query's own expressions (_plan: boxes of every row)
 META_FILES = 2048        # files whose parsed Parquet metadata Reader keeps (a few hundred row groups each)
 
 
@@ -413,6 +721,56 @@ def _wkb(spec):
 def _q(path):
     """A path in a DuckDB string literal."""
     return str(path).replace("'", "''")
+
+
+SIMPLIFIED_MB = 64             # simplified whole polygons kept per process (_simplified)
+_SIMPLIFIED = OrderedDict()
+_SIMPLIFIED_BYTES = [0]
+_SIMPLIFIED_LOCK = threading.Lock()
+
+
+def _simplified(wkb, parts):
+    """mg.simplify_polygon_parts(parts, SIMPLIFY_DEG) of the polygon parsed from wkb (unclipped: the parts are wkb's
+    alone), kept by wkb's hash: a territory's or a region's outline is the same in each of its thousands of cells, and
+    simplifying it again in every one was ~0.3 CPU-s a cell in the Yukon (77 of a z10 unit's 94 CPU-s in
+    tools/build_cip.py). Copies of the kept rings (the callers' arrays are their own). Pure, as the simplification."""
+    if wkb is None:
+        return mg.simplify_polygon_parts(parts, SIMPLIFY_DEG)
+    h = hashlib.blake2b(bytes(wkb), digest_size=20).digest()
+    with _SIMPLIFIED_LOCK:
+        kept = _SIMPLIFIED.get(h)
+        if kept is not None:
+            _SIMPLIFIED.move_to_end(h)
+    if kept is None:
+        got = mg.simplify_polygon_parts(parts, SIMPLIFY_DEG)
+        n = sum(np.asarray(r).nbytes for rings in got for r in rings) + 200
+        if n <= SIMPLIFIED_MB * 1e6 / 8:
+            with _SIMPLIFIED_LOCK:
+                if h not in _SIMPLIFIED:
+                    _SIMPLIFIED[h] = ([[np.array(r, copy=True) for r in rings] for rings in got], n)
+                    _SIMPLIFIED_BYTES[0] += n
+                while _SIMPLIFIED_BYTES[0] > SIMPLIFIED_MB * 1e6 and len(_SIMPLIFIED) > 1:
+                    _, (_, m) = _SIMPLIFIED.popitem(last=False)
+                    _SIMPLIFIED_BYTES[0] -= m
+        return got
+    return [[np.array(r, copy=True) for r in rings] for rings in kept[0]]
+
+
+class _LazyCon:
+    """A DuckDB connection made at its first statement (Reader._connect(lazy=True)); close() without one is a no-op."""
+
+    def __init__(self, make):
+        self._make, self._con = make, None
+
+    def execute(self, *a, **kw):
+        if self._con is None:
+            self._con = self._make()
+        return self._con.execute(*a, **kw)
+
+    def close(self):
+        if self._con is not None:
+            self._con.close()
+            self._con = None
 
 
 def _number_rows(con, dedup_if_repeated=None):
@@ -435,7 +793,8 @@ def _number_rows(con, dedup_if_repeated=None):
 class Reader:
     """Overture layers per cell (see the module docstring). threads: DuckDB threads per query."""
 
-    def __init__(self, raw_dir, fetcher, release=RELEASE, threads=DUCKDB_THREADS):
+    def __init__(self, raw_dir, fetcher, release=None, threads=DUCKDB_THREADS):
+        release = release or effective()        # (the process's release: never the constant on its own)
         self.raw_dir, self.fetcher, self.release, self.threads = raw_dir, fetcher, release, threads
         self.index = StacIndex(release, raw_dir, fetcher)
         self._remotes = OrderedDict()
@@ -447,6 +806,7 @@ class Reader:
         self._meta = OrderedDict()
         self._boxes = OrderedDict()     # (path, row group) -> its rows' bbox (x0, x1, y0, y1) arrays (_plan)
         self._box_rows = 0
+        self._hints = None              # "theme/type" -> the largest footer seen (_footer_guess)
 
     def close(self):
         self.pool.shutdown(wait=False)
@@ -489,6 +849,43 @@ class Reader:
         except (OSError, TypeError, ValueError, AttributeError) as e:
             log.debug("overture: row groups not saved: %s", e)
 
+    def _footer_path(self, theme, typ):
+        return os.path.join(self.raw_dir, "overture", FOOTER_HINTS)
+
+    def _footer_guess(self, theme, typ):
+        """Bytes read from a file's end first: the largest footer seen of the type's files (kept on disk, FOOTER_HINTS)
+        or FOOTER_GUESS. The infrastructure files' footers are ~1.25 MB, the division areas' ~260 KB: the first read
+        of a fresh file came short and the rest was a second request after it (a fresh place's first infrastructure
+        cell waited on three files' footers, 2026-11-11)."""
+        with self._lock:
+            hints = self._hints
+            if hints is None:
+                try:
+                    with open(self._footer_path(theme, typ), encoding="utf-8") as f:
+                        hints = {str(k): int(v) for k, v in json.load(f).items()}
+                except (OSError, ValueError, TypeError, AttributeError):
+                    hints = {}
+                self._hints = hints
+            n = hints.get(f"{theme}/{typ}", FOOTER_KNOWN.get(f"{theme}/{typ}", 0))
+            return max(FOOTER_GUESS, min(FOOTER_MAX, n + n // 8))     # (an eighth more: its files' footers vary)
+
+    def _footer_learn(self, theme, typ, n):
+        with self._lock:
+            hints = dict(self._hints or {})
+            if hints.get(f"{theme}/{typ}", 0) >= n:
+                return
+            hints[f"{theme}/{typ}"] = int(n)
+            self._hints = hints
+        try:
+            path = self._footer_path(theme, typ)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(hints, f, sort_keys=True)
+            os.replace(tmp, path)
+        except OSError as e:
+            log.debug("overture: footer sizes not saved: %s", e)
+
     def _box_get(self, k):
         with self._lock:
             got = self._boxes.get(k)
@@ -506,8 +903,12 @@ class Reader:
                 _, old = self._boxes.popitem(last=False)
                 self._box_rows -= len(old[0])
 
-    def _connect(self, files, kind):
-        """A DuckDB connection whose filesystem serves `files` ({path: RemoteFile}) with `kind`."""
+    def _connect(self, files, kind, lazy=False):
+        """A DuckDB connection whose filesystem serves `files` ({path: RemoteFile}) with `kind`. (Not one database a
+        process with DuckDB's parquet_metadata_cache: it saved ~0.3 CPU-s of a route shield query's 0.65-1.05 s, the
+        OSM tags footer parsed once, but held ~150 MB more in every process using it, 2026-11-11.) lazy: connected at
+        its first statement (query(): a cell whose row groups' cached boxes rule it out runs none; the connection was
+        ~6 ms of each such cell's layer, most of an open-sea cell's build in tools/build_cip.py)."""
         duckdb = _duckdb()
         errors = []
 
@@ -530,12 +931,15 @@ class Reader:
             f._fetch_range = guarded
             return f
         fs._open = _open
-        con = duckdb.connect(config={"threads": self.threads, "autoinstall_known_extensions": False,
-                                     "autoload_known_extensions": False})
-        for k, v in PARQUET_CONFIG.items():
-            con.execute(f"SET {k} = {str(v).lower()}")
-        con.register_filesystem(fs)
-        return con, fs.protocol, errors
+
+        def make():
+            con = duckdb.connect(config={"threads": self.threads, "autoinstall_known_extensions": False,
+                                         "autoload_known_extensions": False})
+            for k, v in PARQUET_CONFIG.items():
+                con.execute(f"SET {k} = {str(v).lower()}")
+            con.register_filesystem(fs)
+            return con
+        return (_LazyCon(make) if lazy else make()), fs.protocol, errors
 
     def query(self, layer, cell, kind="demand"):
         """The layer's Features of one cell (lon/lat only; mapdata localises and marks `own`), and
@@ -549,14 +953,15 @@ class Reader:
             return empty(layer), {}
         files = {f"{spec['theme']}/{spec['type']}/{name}": self._remote(spec["theme"], spec["type"], name, urls, size)
                  for name, urls, size in hits}
-        con, proto, errors = self._connect(files, kind)
+        con, proto, errors = self._connect(files, kind, lazy=True)
         try:
             paths = sorted(files)
             rows = self._plan(con, proto, paths, files, spec, bounds, kind)
             if not rows:
                 return empty(layer), {}         # no row of these files lies in the cell
             t2 = time.perf_counter()
-            out = self._run(con, proto, paths, layer, spec, bounds, rows, files, kind)
+            out = self._run(con, proto, paths, layer, tolerant(spec, getattr(_PLAN, "present", None), layer), bounds,
+                            rows, files, kind)
             log.debug("mapdata %s %s: index %.2f s, plan %.2f s, query %.2f s", layer, cell, t1 - t0, t2 - t1,
                       time.perf_counter() - t2)
             return out
@@ -619,12 +1024,19 @@ class Reader:
         lon0, lat0, lon1, lat1 = bounds
         t0 = time.perf_counter()
 
+        guess = self._footer_guess(spec["theme"], spec["type"])
+        sizes = []
+
         def footer(r):                  # the last 8 bytes: footer length + "PAR1"
-            tail = r.read(max(0, r.size - FOOTER_GUESS), r.size, kind)
+            tail = r.read(max(0, r.size - guess), r.size, kind)
             n = int.from_bytes(tail[-8:-4], "little")
             if n + 8 > len(tail):
                 r.read(r.size - n - 8, r.size, kind)
+            sizes.append(n + 8)
         self._parallel([lambda r=files[p]: footer(r) for p in paths])
+        if sizes and max(sizes) > guess:
+            self._footer_learn(spec["theme"], spec["type"], max(sizes))
+        tf = time.perf_counter()
         uris = ", ".join(f"'{proto}://{p}'" for p in paths)
         with self._lock:
             new = [p for p in paths if p not in self._meta]
@@ -686,36 +1098,67 @@ class Reader:
             return []
         # each row group's boxes decoded once (BOX_ROWS kept): a place's cells share their row groups (a fresh
         # place's first block: 69 queries over 210 row groups of 19, 2026-10-30), and the bbox pass was ~13 s of its
-        # layer threads; compared in the column's own type, as DuckDB compares it
-        need = [k for k in cand if self._box_get(k) is None]
-        if need:
+        # layer threads; compared in the column's own type, as DuckDB compares it.
+        # A layer with a `where` keeps the boxes of the rows that pass it (its columns read with the boxes), so a row
+        # group whose rows in the cell all fail it is not fetched: the town signs' division areas matched the row
+        # groups of the United States' and Russia's country outlines (their boxes span the world), 2 of 5 row groups
+        # and ~35 MB of a French cell's 84 MB (Tours, 2026-11-11); the query drops those rows anyway
+        where = spec.get("where")
+        wkey = where if where and where not in _WHERE_UNUSABLE else None
+
+        def bk(k):
+            return (wkey,) + k if wkey else k
+        while True:
+            need = [k for k in cand if self._box_get(bk(k)) is None]
+            if not need:
+                break
+            wcols = set(re.findall(r"[A-Za-z_]+", wkey)) if wkey else set()
             wanted = {}
             for path, rg in need:
-                wanted.setdefault(path, []).extend(groups[(path, rg)]["cols"].get("bbox", []))
+                for top, chunks in groups[(path, rg)]["cols"].items():
+                    if top == "bbox" or top in wcols:
+                        wanted.setdefault(path, []).extend(chunks)
             self._fetch(files, wanted, kind)
             by_path = {}
             for path, rg in need:
                 by_path.setdefault(path, []).append(rg)
-            for path, rgs in by_path.items():   # (a file at a time, by row number only: DuckDB skips the other row
-                # groups then; with the files' names in the filter it read every row group's boxes, block by block)
-                only = " OR ".join(f"file_row_number BETWEEN {groups[(path, rg)]['first']} AND "
-                                   f"{groups[(path, rg)]['first'] + groups[(path, rg)]['n'] - 1}" for rg in rgs)
-                got = con.execute(f"""SELECT file_row_number, bbox.xmin AS x0, bbox.xmax AS x1, bbox.ymin AS y0,
-                    bbox.ymax AS y1 FROM read_parquet('{proto}://{path}', file_row_number = true)
-                    WHERE {only}""").fetchnumpy()
-                fr = np.asarray(got["file_row_number"], np.int64)
-                cols = [np.ma.filled(np.ma.asarray(got[c]).astype(np.float64), np.nan).astype(np.asarray(got[c]).dtype)
-                        for c in ("x0", "x1", "y0", "y1")]
-                for rg in rgs:
-                    g = groups[(path, rg)]
-                    sel = (fr >= g["first"]) & (fr < g["first"] + g["n"])
-                    self._box_put((path, rg), tuple(c[sel] for c in cols))
+            try:
+                for path, rgs in by_path.items():   # (a file at a time, by row number only: DuckDB skips the other
+                    # row groups then; with the files' names in the filter it read every row group's boxes, block by
+                    # block)
+                    only = " OR ".join(f"file_row_number BETWEEN {groups[(path, rg)]['first']} AND "
+                                       f"{groups[(path, rg)]['first'] + groups[(path, rg)]['n'] - 1}" for rg in rgs)
+                    # (the `where` as a column, not in the filter: there DuckDB read a piece of every row group's
+                    # columns it names, ~60 requests one after another)
+                    w = f", coalesce(({wkey}), false) AS w" if wkey else ""
+                    got = con.execute(f"""SELECT file_row_number, bbox.xmin AS x0, bbox.xmax AS x1, bbox.ymin AS y0,
+                        bbox.ymax AS y1{w} FROM read_parquet('{proto}://{path}', file_row_number = true)
+                        WHERE {only}""").fetchnumpy()
+                    fr = np.asarray(got["file_row_number"], np.int64)
+                    cols = [np.ma.filled(np.ma.asarray(got[c]).astype(np.float64), np.nan).astype(
+                        np.asarray(got[c]).dtype) for c in ("x0", "x1", "y0", "y1")]
+                    if wkey:
+                        keep = np.asarray(np.ma.filled(np.ma.asarray(got["w"]), False), bool)
+                        fr, cols = fr[keep], [c[keep] for c in cols]
+                    for rg in rgs:
+                        g = groups[(path, rg)]
+                        sel = (fr >= g["first"]) & (fr < g["first"] + g["n"])
+                        self._box_put(bk((path, rg)), tuple(c[sel] for c in cols))
+            except _duckdb().BinderException as e:
+                if not wkey:
+                    raise
+                # (a `where` on the query's own expressions, road_routes' routes_txt: the boxes of every row, as before)
+                log.debug("mapdata plan %s/%s: its where not on the files' columns (%s): every row's box",
+                          spec["theme"], spec["type"], e)
+                _WHERE_UNUSABLE.add(wkey)
+                wkey = None
         matched = set()
         for k in cand:
-            x0, x1, y0, y1 = self._box_get(k)
+            x0, x1, y0, y1 = self._box_get(bk(k))
             t = x0.dtype.type
             if np.any((x0 <= t(lon1)) & (x1 >= t(lon0)) & (y0 <= t(lat1)) & (y1 >= t(lat0))):
                 matched.add(k)
+        _PLAN.present = {top for k in matched for top in groups[k]["cols"]} if matched else None
         used = set(re.findall(r"[A-Za-z_]+", " ".join((spec["cols"], spec.get("extra", ""), spec.get("where", "")))))
         used |= BASE_COLUMNS - ({"geometry"} if spec.get("geometry") is False else set())
         wanted = {}
@@ -725,9 +1168,9 @@ class Reader:
                     wanted.setdefault(path, []).extend(chunks)
         t2 = time.perf_counter()
         self._fetch(files, wanted, kind)
-        log.debug("mapdata plan %s/%s: %d files, %d row groups, %d candidates, %d matched; footers %.2f s, "
+        log.debug("mapdata plan %s/%s: %d files, %d row groups, %d candidates, %d matched; footers %.2f s (fetch %.2f), "
                   "bbox %.2f s, data %.2f s (%.1f MB)", spec["theme"], spec["type"], len(paths), len(groups),
-                  len(cand), len(matched), t1 - t0, t2 - t1, time.perf_counter() - t2,
+                  len(cand), len(matched), t1 - t0, tf - t0, t2 - t1, time.perf_counter() - t2,
                   sum(b - a for c in wanted.values() for a, b in self._ranges(c)) / 1e6)
         rows = []
         for path, rg in sorted(matched):
@@ -743,7 +1186,12 @@ class Reader:
         extra = f", {spec['extra']}" if spec.get("extra") else ""
         proj = (f"id, version, {spec['cols']}, {_wkb(spec)} AS wkb, (bbox.xmin + bbox.xmax) / 2 AS cx, "
                 f"(bbox.ymin + bbox.ymax) / 2 AS cy, sources{extra}, bbox")
-        tag = hashlib.sha1(proj.encode()).hexdigest()[:12]
+        # (only the rows the layer's `where` keeps, when it is on the files' columns: the town signs' copies held every
+        # country's and region's outline, ~100 MB written for a French place's 8 communes, 2026-11-11; _run filters
+        # the copy by it anyway)
+        where = spec.get("where")
+        cond = f" AND ({where})" if where and where not in _WHERE_UNUSABLE else ""
+        tag = hashlib.sha1((proj + (" WHERE" + cond if cond else "")).encode()).hexdigest()[:12]
         out = []
         for u, a, b in rows:
             path = u.split("://", 1)[-1]
@@ -756,7 +1204,7 @@ class Reader:
                         os.makedirs(d, exist_ok=True)
                         tmp = f"{f}.{os.getpid()}.{threading.get_ident()}.tmp"
                         con.execute(f"""COPY (SELECT {proj} FROM read_parquet('{_q(u)}', file_row_number = true)
-                            WHERE file_row_number BETWEEN {int(a)} AND {int(b)}) TO '{_q(tmp)}' (FORMAT parquet, ROW_GROUP_SIZE {RG_ROWS})""")
+                            WHERE file_row_number BETWEEN {int(a)} AND {int(b)}{cond}) TO '{_q(tmp)}' (FORMAT parquet, ROW_GROUP_SIZE {RG_ROWS})""")
                         os.replace(tmp, f)
                     finally:
                         if mine:
@@ -820,7 +1268,8 @@ class Reader:
             whole = spec.get("whole", ())
             for i, r in enumerate(rows):
                 if r[at[col]] in values and geoms[i][0] == mg.POLYGON and r[at["country"]] not in whole:
-                    geoms[i] = (mg.POLYGON, mg.simplify_polygon_parts(geoms[i][1], SIMPLIFY_DEG))
+                    geoms[i] = (mg.POLYGON, _simplified(r[at["wkb"]], geoms[i][1]) if not spec["clip"] else
+                                mg.simplify_polygon_parts(geoms[i][1], SIMPLIFY_DEG))
         feats = mg.build(layer, ids[keep], [g for g, k in zip(geoms, keep) if k])
         feats.clipped = clipped[keep]
         fmap = np.cumsum(keep) - 1          # old feature index -> new (rows dropped by clipping: unused)
@@ -870,8 +1319,11 @@ class Reader:
                 r."when"."using", r."when".recognized, r."when".vehicle, r."between" FROM
             (SELECT fi, unnest(access_restrictions) AS r, generate_subscripts(access_restrictions, 1) AS k FROM t)
             ORDER BY fi, k""").fetchall()
-        ow = []
+        ow, mh = [], []
         for fi, typ, heading, mode, during, using, recognized, vehicle, b in rows:
+            h = height_limit_m(typ, heading, during, using, recognized, vehicle)
+            if h is not None and keep[fi]:
+                mh.append((int(fmap[fi]), h, b))
             if not keep[fi] or typ != "denied" or heading not in ("forward", "backward"):
                 continue
             if during or using or recognized or vehicle:
@@ -880,6 +1332,7 @@ class Reader:
                 continue
             ow.append((int(fmap[fi]), 1.0 if heading == "backward" else -1.0, b))
         feats.rules["oneway"] = mg.rule_table(ow, "float")
+        feats.rules["max_height_m"] = mg.rule_table(mh, "float")
         rows = con.execute("""SELECT fi, c.connector_id, c."at" FROM
             (SELECT fi, unnest(connectors) AS c, generate_subscripts(connectors, 1) AS k FROM t)
             ORDER BY fi, k""").fetchall()
@@ -937,6 +1390,7 @@ def empty(layer):
         f.rules["max_speed_kmh"] = mg.rule_table([], "float")
         f.rules["connectors"] = mg.rule_table([], "text")
         f.rules["oneway"] = mg.rule_table([], "float")
+        f.rules["max_height_m"] = mg.rule_table([], "float")
         f.rules["src_ways"] = mg.rule_table([], "text")
     return f
 
@@ -952,3 +1406,52 @@ def sources_provenance(theme, release, sources):
             "attribution": ATTRIBUTION, "licence": THEME_LICENCES.get(theme, "ODbL"),
             "url": "https://docs.overturemaps.org/attribution/",
             "datasets": [{"dataset": d, "license": l, "features": n} for (d, l), n in sorted(sources.items())]}
+
+
+GROUPS_FILE = "groups.json"     # a remote parquet's parsed row groups in its version's folder (parquet_row_groups)
+
+
+def parquet_row_groups(con, uri, remote, kind):
+    """{row group: {"first", "n", "bbox": {leaf: (min, max)}, "cols": {column: [byte ranges]}}} of the remote parquet
+    (rangeread.RemoteFile) at uri on DuckDB connection con, parsed from its footer once per version and kept in its
+    folder (GROUPS_FILE): every server process read the whole footer of a planet-wide file (osmtags: ~84k rows, 0.8 s;
+    picnicsource's POIs the same, ~1.4 % of a cold teleport's CPU, 2026-11-11)."""
+    saved = os.path.join(remote.cache_dir, GROUPS_FILE)
+    try:
+        with open(saved, encoding="utf-8") as f:
+            groups = {int(rg): {"first": g["first"], "n": g["n"],
+                                "bbox": {k: tuple(v) for k, v in g["bbox"].items()},
+                                "cols": {k: [tuple(r) for r in v] for k, v in g["cols"].items()}}
+                      for rg, g in json.load(f).items()}
+        return groups
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    tail = remote.read(max(0, remote.size - FOOTER_GUESS), remote.size, kind)
+    n = int.from_bytes(tail[-8:-4], "little")
+    if n + 8 > len(tail):
+        remote.read(remote.size - n - 8, remote.size, kind)
+    meta = con.execute(f"""SELECT row_group_id, row_group_num_rows, path_in_schema, stats_min, stats_max,
+        dictionary_page_offset, data_page_offset, total_compressed_size FROM parquet_metadata({uri})
+        ORDER BY row_group_id, column_id""").fetchall()
+    groups, first = {}, 0
+    for rg, nrows, col, smin, smax, dict_off, data_off, size in meta:
+        g = groups.get(rg)
+        if g is None:
+            g = groups[rg] = {"first": first, "n": nrows, "bbox": {}, "cols": {}}
+            first += nrows
+        offs = [o for o in (dict_off, data_off) if o]
+        if not offs:
+            continue
+        top, leaf = col.split(", ")[0], col.split(", ")[-1]
+        g["cols"].setdefault(top, []).append((min(offs), min(offs) + size))
+        if top == "bbox":
+            g["bbox"][leaf] = (smin, smax)
+    try:
+        os.makedirs(remote.cache_dir, exist_ok=True)
+        tmp = f"{saved}.{os.getpid()}.{threading.get_ident()}.tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({str(rg): g for rg, g in groups.items()}, f)
+        os.replace(tmp, saved)
+    except (OSError, TypeError, ValueError) as e:
+        log.debug("parquet row groups not saved: %s", e)
+    return groups

@@ -8,12 +8,69 @@ on:
 permissions:
   contents: read
 
+# A newer push to the same pull request replaces its run under way (issue #1273). Keyed on the PR number, not head_ref:
+# fork PRs often share a branch name (patch-1). Called from release.yml (a push) or dispatched, there is no PR number:
+# the run's own id, a group of its own, never cancelled, and never release.yml's release-<ref> (no caller deadlock).
+concurrency:
+  group: quality-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 
 # (the tests start servers through the launcher: never usage reports from CI, telemetry.py)
 env:
   BNE_TELEMETRY: "off"
 
 jobs:
+  kernels:
+    name: earthfast unit tests
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Test the Rust kernels
+        # The shipped extension resolves Python symbols in its host. A standalone test binary needs libpython.
+        # (--features radio: Earth Radio's native/radio linked in, feature db; it adds no kernel and no test until S10,
+        # so the tests are the shipped module's)
+        run: |
+          export RUSTFLAGS="-L native=$(python -c 'import sysconfig; print(sysconfig.get_config_var("LIBDIR"))') -C link-arg=-lpython3.12 -C link-arg=-lstdc++"
+          cargo test --locked --manifest-path native/earthfast/Cargo.toml --lib --features radio
+
+  # Earth Radio's crate (native/radio) and weathersynth's radio feature (rustls with ring, webpki-roots, symphonia) on
+  # both platforms: ring's C and assembly under gcc and MSVC (release.yml's toolchains). No network in any of these
+  # tests (the TLS test writes a ClientHello into memory). The release builds stay `--features audio`.
+  radio:
+    name: radio crate (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: ALSA headers (cpal)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends libasound2-dev
+      - name: Test the radio crate (every feature)
+        shell: bash
+        run: |
+          cargo fetch --locked --manifest-path native/radio/Cargo.toml --target ${{ matrix.target }}
+          cargo test --locked --manifest-path native/radio/Cargo.toml --all-features --target ${{ matrix.target }}
+      - name: weathersynth with the radio feature
+        shell: bash
+        working-directory: native/weathersynth
+        run: |
+          cargo fetch --locked --target ${{ matrix.target }}
+          cargo build --release --locked --features radio --target ${{ matrix.target }}
+
   regression:
     strategy:
       fail-fast: false
@@ -22,23 +79,27 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
       - name: Dependencies
         # SciPy is a test-only independent QP reference (PR #814); it is not a server requirement.
-        run: python -m pip install -r server/requirements.txt lupa==2.8 scipy
+        # The Germany tests use the regional-data builder: zstandard is its Python <3.14 compression backend.
+        run: python -m pip install -r server/requirements.txt lupa==2.8 scipy zstandard
       - name: OSM tag inventory
         run: python tools/build_taginfo.py --check
+      - name: Verify the checked-in native module before rebuilding it
+        working-directory: server/tests
+        run: python -m unittest -q test_fast.RequireTest.test_shipped_kernel_meets_server_calls
       - name: Build required native kernels
         run: python tools/build_native.py
       - name: Foundation regression and package gate
         run: python tools/quality_gate.py
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: quality-logs-${{ matrix.os }}

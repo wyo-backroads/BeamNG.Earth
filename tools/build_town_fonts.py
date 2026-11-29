@@ -15,6 +15,8 @@ ROOT=Path(__file__).resolve().parents[1]
 SOURCES=ROOT/'tools/fonts/town'
 OUT=ROOT/'mod/beamng_earth/levels/beamng_earth/art/shapes/beamngEarth/regional_signs'
 VFS='/levels/beamng_earth/art/shapes/beamngEarth/regional_signs'
+OPACITY_SOURCE=ROOT/'mod/texture_sources'/VFS.lstrip('/')/'sign_font_opacity.data.webp'
+OPACITY_MAP=VFS+'/sign_font_opacity.data.dds'
 RANGES=((32,127),(160,592),(880,1328),(1328,1424),(4256,4352),(7680,8192))
 SPECS={
  'legacy':(ROOT/'tools/fonts/DejaVuSans-Bold.ttf',44,.78,.08,'DejaVu Sans Bold (legacy)'),
@@ -88,7 +90,7 @@ def build():
       a,bb,c,d=bounds;im=im.crop(bounds)
       g['bounds']=[(l+a)/cap,-(t+d)/cap,(l+c)/cap,-(t+bb)/cap]
     images.append((key,ch,im))
- # One texture pair shared by every typeface, independent of settlement count.
+ # One opacity atlas shared by every typeface, independent of settlement count.
  width=4096;x=y=rowh=0;positions=[];pad=3
  for key,ch,im in sorted(images,key=lambda v:(-v[2].height,v[0],v[1])):
   w,h=im.size
@@ -99,16 +101,17 @@ def build():
  alpha=Image.new('L',(width,height))
  for key,ch,im,x,y in positions:
   alpha.paste(im,(x,y));fonts[key]['glyphs'][ch]['uv']=[x/width,1-(y+im.height)/height,(x+im.width)/width,1-y/height]
- for suffix,rgb in [('',(0,0,0)),('_white',(255,255,255))]:
-  image=Image.new('RGBA',alpha.size,(*rgb,0));image.putalpha(alpha);image.save(OUT/('sign_font'+suffix+'.png'))
- alpha.save(OUT/'sign_font_opacity.data.png')
+ # Installation converts the lossless source to BC4 using the shared texture manifest.
+ OPACITY_SOURCE.parent.mkdir(parents=True,exist_ok=True)
+ alpha.save(OPACITY_SOURCE,'WEBP',lossless=True,quality=100,method=6,exact=True)
  meta={**fonts['legacy'],'format':2,'fonts':fonts,'atlas_size':[width,height],'generator':'tools/build_town_fonts.py'}
  (ROOT/'server/data/sign_font.json').write_text(json.dumps(meta,ensure_ascii=False,sort_keys=True,separators=(',',':'))+'\n',encoding='utf-8')
  # Keep existing material names/indices so unrelated signs retain their contract.
  materials=json.loads((OUT/'main.materials.json').read_text())
  for key in ('glyph','glyph_white'):
-  m=materials['bne_sign_'+key];m['Stages'][0]['baseColorMap']=VFS+('/sign_font_white.png'if key=='glyph_white'else'/sign_font.png')
-  m['Stages'][0]['opacityMap']=VFS+'/sign_font_opacity.data.png'
+  m=materials['bne_sign_'+key];m['Stages'][0].pop('baseColorMap',None)
+  m['Stages'][0]['baseColorFactor']=[1,1,1,1]if key=='glyph_white'else[0,0,0,1]
+  m['Stages'][0]['opacityMap']=OPACITY_MAP
  for name,srgb in [('blue',(12,67,180)),('green',(0,126,86))]:
   m=copy.deepcopy(materials['bne_sign_'+name]);key='bne_fr_highway_'+name
   m['name']=m['mapTo']=key;m['persistentId']=str(uuid.uuid5(uuid.NAMESPACE_URL,key))
