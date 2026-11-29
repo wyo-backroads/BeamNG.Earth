@@ -1,11 +1,442 @@
 {
   "format": 1,
-  "source": "Approach paths, ramp IDs and road destinations from November 2026 OpenStreetMap extracts. Register colors, lettering, and subsets transcribed from the Rocade Minière, Laon, Calais, Bordeaux, and Thérouanne reference images. Positions are planned against the loaded road network. The A5 distance face uses the photographed values and route tabs at a test station on OSM way 413385630, which has the same five destinations. The photographed post was not surveyed.",
+  "source": "Approach paths, ramp IDs and road destinations from November 2026 OpenStreetMap extracts. Register colors, lettering, and subsets transcribed from the Rocade Minière, Laon, Calais, Bordeaux, Thérouanne, and A47/Pays du Gier references. The A47 distance legend is transcribed from the supplied photograph and placed on a verified eastbound carriageway for testing; the original post location is approximate. A47 site amenities are cross-checked against OpenStreetMap way 451322230. Positions are planned against the loaded road network. The A5 distance face uses the photographed values and route tabs at a test station on OSM way 413385630, which has the same five destinations. The photographed post was not surveyed.",
   "license": "Road data © OpenStreetMap contributors, ODbL 1.0. https://www.openstreetmap.org/copyright",
   "shared_gantries": [
     {"split": "a16-a26-calais-split", "advance": "a16-calais-port-east", "advance_m": 500}
   ],
   "exits": [
+    {
+      "review": {
+        "id": "a47-stelytec-eastbound",
+        "ramp_id": 6190489,
+        "exit_ref": "15",
+        "junction": [
+          4.5239111,
+          45.4928261
+        ],
+        "travel": [
+          0.859983,
+          0.510323
+        ],
+        "route": "A47",
+        "exit": {
+          "names": [
+            "Cellieu",
+            "L’Horme",
+            "St Chamond-Stelytec",
+            "Aire Pays du Gier"
+          ],
+          "fr_services": [
+            "Aire Pays du Gier"
+          ],
+          "fr_service_icons": [
+            "accessible",
+            "fuel",
+            "charging",
+            "food",
+            "lodging",
+            "wash",
+            "information"
+          ],
+          "routes": []
+        },
+        "support": "cantilever"
+      },
+      "source": {
+        "label": {
+          "ref": "15",
+          "names": [
+            "Saint Charmond-Stelytec",
+            "L'Horme",
+            "Cellieu"
+          ],
+          "routes": [],
+          "fr_full_names": [
+            "Saint Charmond-Stelytec",
+            "L'Horme",
+            "Cellieu",
+            "Aire Pays du Gier"
+          ]
+        },
+        "approach": [
+          [
+            4.503325,
+            45.48612
+          ],
+          [
+            4.504255,
+            45.486856
+          ],
+          [
+            4.505305,
+            45.487452
+          ],
+          [
+            4.506634,
+            45.488048
+          ],
+          [
+            4.510036,
+            45.489368
+          ],
+          [
+            4.513272,
+            45.490595
+          ],
+          [
+            4.514991,
+            45.491164
+          ],
+          [
+            4.516111,
+            45.491412
+          ],
+          [
+            4.517283,
+            45.491598
+          ],
+          [
+            4.518856,
+            45.491723
+          ],
+          [
+            4.520084,
+            45.491847
+          ],
+          [
+            4.521191,
+            45.492001
+          ],
+          [
+            4.521995,
+            45.492163
+          ],
+          [
+            4.522574,
+            45.492326
+          ],
+          [
+            4.523312,
+            45.492576
+          ],
+          [
+            4.523911,
+            45.492826
+          ]
+        ],
+        "ramp": [
+          [
+            4.523911,
+            45.492826
+          ],
+          [
+            4.524078,
+            45.492847
+          ],
+          [
+            4.525984,
+            45.493679
+          ]
+        ],
+        "main_ids": [
+          4073202
+        ],
+        "ramp_id": 6190489,
+        "side": 1,
+        "through_label": null,
+        "main_tags": {
+          "highway": "motorway",
+          "ref": "A 47",
+          "lanes": "2"
+        },
+        "main_id": 4073202
+      }
+    },
+    {
+      "review": {
+        "id": "a47-pays-du-gier-westbound",
+        "ramp_id": 73080633,
+        "exit_ref": "15",
+        "junction": [
+          4.5318435,
+          45.4948745
+        ],
+        "travel": [
+          -0.988333,
+          0.152309
+        ],
+        "route": "A47",
+        "exit": {
+          "names": [
+            "Saint-Chamond",
+            "Cellieu",
+            "Aire pays du Gier"
+          ],
+          "fr_services": [
+            "Aire Pays du Gier"
+          ],
+          "fr_service_icons": [
+            "accessible",
+            "fuel",
+            "charging",
+            "food",
+            "lodging",
+            "wash",
+            "information"
+          ],
+          "routes": []
+        }
+      },
+      "source": {
+        "label": {
+          "ref": "15",
+          "names": [
+            "Saint-Chamond",
+            "Cellieu",
+            "Aire pays du Gier"
+          ],
+          "routes": []
+        },
+        "approach": [
+          [
+            4.554523,
+            45.494905
+          ],
+          [
+            4.554007,
+            45.49466
+          ],
+          [
+            4.553722,
+            45.494543
+          ],
+          [
+            4.553377,
+            45.494419
+          ],
+          [
+            4.552958,
+            45.494294
+          ],
+          [
+            4.552662,
+            45.494222
+          ],
+          [
+            4.552322,
+            45.49415
+          ],
+          [
+            4.55172,
+            45.49406
+          ],
+          [
+            4.551446,
+            45.494029
+          ],
+          [
+            4.551076,
+            45.494
+          ],
+          [
+            4.550666,
+            45.493977
+          ],
+          [
+            4.550168,
+            45.49396
+          ],
+          [
+            4.549564,
+            45.493943
+          ],
+          [
+            4.549061,
+            45.493942
+          ],
+          [
+            4.548401,
+            45.49395
+          ],
+          [
+            4.547874,
+            45.49399
+          ],
+          [
+            4.547639,
+            45.494018
+          ],
+          [
+            4.54729,
+            45.494074
+          ],
+          [
+            4.546205,
+            45.49427
+          ],
+          [
+            4.54581,
+            45.49432
+          ],
+          [
+            4.545508,
+            45.494344
+          ],
+          [
+            4.545128,
+            45.494354
+          ],
+          [
+            4.544145,
+            45.494325
+          ],
+          [
+            4.543501,
+            45.494318
+          ],
+          [
+            4.543235,
+            45.494326
+          ],
+          [
+            4.542015,
+            45.49442
+          ],
+          [
+            4.541508,
+            45.494438
+          ],
+          [
+            4.540892,
+            45.494436
+          ],
+          [
+            4.540073,
+            45.494416
+          ],
+          [
+            4.539659,
+            45.494397
+          ],
+          [
+            4.539199,
+            45.494366
+          ],
+          [
+            4.538662,
+            45.49432
+          ],
+          [
+            4.537348,
+            45.49418
+          ],
+          [
+            4.536817,
+            45.494151
+          ],
+          [
+            4.536523,
+            45.494148
+          ],
+          [
+            4.536253,
+            45.494157
+          ],
+          [
+            4.535733,
+            45.494201
+          ],
+          [
+            4.535174,
+            45.494278
+          ],
+          [
+            4.534537,
+            45.494398
+          ],
+          [
+            4.533053,
+            45.49471
+          ],
+          [
+            4.532766,
+            45.494759
+          ],
+          [
+            4.532333,
+            45.494821
+          ],
+          [
+            4.531844,
+            45.494874
+          ]
+        ],
+        "ramp": [
+          [
+            4.531844,
+            45.494874
+          ],
+          [
+            4.531637,
+            45.494947
+          ],
+          [
+            4.531094,
+            45.495006
+          ],
+          [
+            4.530605,
+            45.495047
+          ],
+          [
+            4.530058,
+            45.495068
+          ],
+          [
+            4.529159,
+            45.495054
+          ],
+          [
+            4.528918,
+            45.495081
+          ],
+          [
+            4.52868,
+            45.49513
+          ],
+          [
+            4.528427,
+            45.495208
+          ],
+          [
+            4.528213,
+            45.495314
+          ],
+          [
+            4.528066,
+            45.495429
+          ]
+        ],
+        "main_ids": [
+          302539414,
+          312448585,
+          314891537,
+          314891539,
+          389274974,
+          1221603746
+        ],
+        "ramp_id": 73080633,
+        "side": 1,
+        "through_label": null,
+        "main_tags": {
+          "highway": "motorway",
+          "ref": "A 47",
+          "lanes": "4"
+        },
+        "main_id": 1221603746
+      }
+    },
     {
       "review": {
         "id": "a26-therouanne-southbound",
@@ -729,6 +1160,99 @@
     }
   ],
   "through": [
+    {
+      "name": "a47-photo-distance-eastbound",
+      "source": {
+        "point": [
+          4.56855,
+          45.5073854
+        ],
+        "main_ids": [
+          1357932468
+        ],
+        "approach": [
+          [
+            4.5674529,
+            45.5048272
+          ],
+          [
+            4.5676433,
+            45.5050459
+          ],
+          [
+            4.5679096,
+            45.5053962
+          ],
+          [
+            4.5681961,
+            45.5059139
+          ],
+          [
+            4.568262,
+            45.5060687
+          ],
+          [
+            4.5683149,
+            45.5062266
+          ],
+          [
+            4.5683926,
+            45.5064422
+          ],
+          [
+            4.5686506,
+            45.5079883
+          ],
+          [
+            4.56887,
+            45.5094001
+          ],
+          [
+            4.5690174,
+            45.5103226
+          ],
+          [
+            4.5691633,
+            45.5110785
+          ],
+          [
+            4.5692842,
+            45.5115509
+          ],
+          [
+            4.5693677,
+            45.5117563
+          ],
+          [
+            4.5694009,
+            45.5118387
+          ],
+          [
+            4.5694591,
+            45.5119633
+          ]
+        ],
+        "label": {
+          "ref": "",
+          "names": [
+            "GIVORS",
+            "LYON",
+            "VALENCE"
+          ],
+          "routes": [
+            "A47",
+            "E70"
+          ],
+          "distances": [
+            "14",
+            "35",
+            "93"
+          ],
+          "colour": "blue"
+        }
+      },
+      "note": "Values from the supplied A47 photo, on a real eastbound test approach. The original post is not geolocated."
+    },
     {
       "name": "d301-ruitz-east-median",
       "source": {

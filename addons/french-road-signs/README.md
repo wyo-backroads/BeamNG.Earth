@@ -23,6 +23,8 @@ BeamNG.drive’s Mod Manager to avoid duplicate signs at the test sites.
 | N89/E70 Artigues-près-Bordeaux | `44.8687823, -0.5004103` | Bordeaux, westbound |
 | N118 Saclay | `48.7227358, 2.1679996` | Paris, northbound |
 | D751 Port-Saint-Père | `47.1302072, -1.7466757` | D758 exit, westbound |
+| A47 Aire Pays du Gier guide and variable-message display | `45.4896376, 4.5107469` | Lyon, eastbound |
+| A47 Givors, Lyon and Valence kilometre board | `45.5032472, 4.5655954` | Lyon, eastbound |
 | Bordeaux A630 / A62 | `44.77822, -0.56630` | Exit 19, eastbound |
 | Bordeaux A630 procedural stack | `44.780618, -0.578787` | Exit 18, east-southeast |
 | Bordeaux A630 Exit 18 cantilever | `44.7832967, -0.5880527` | Exit 18, eastbound |
@@ -60,6 +62,17 @@ checks for direct access from the paved lanes, and advance signs leave space
 from nearby direction gantries. Payment icons are lane-specific when
 the map identifies the payment method. Other lanes show directional arrows.
 The booths are scenery and vehicles can drive through the open lanes.
+
+Named service areas on exit signs get their own blue strip and a separate
+advance board when the approach has room. Aire Pays du Gier's pictograms come
+from the photographed board and mapped amenities at the service area. French
+kilometre boards use matching `destination` and `destination:distance` tags
+where available. The A47 example uses the photographed values on an eastbound
+test approach.
+
+The overhead traffic fixtures come from `traffic_sign=variable_message` and
+`man_made=surveillance` with `surveillance:zone=traffic` and `camera:mount=gantry`.
+The road geometry determines the supports. Displays show a dark standby face.
 
 The *corridor de sécurité* boards are planned at 300 m intervals on the A7,
 A10, A11 and A62. The 130/110 rain reminder needs an explicitly mapped 130 km/h

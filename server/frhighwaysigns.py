@@ -13,6 +13,7 @@ import dmath
 import dnp
 import signmesh as sm
 import frdestinations
+import frservices
 
 GAP = .065
 TOLL_BAND = .36
@@ -112,15 +113,22 @@ def reviewed_register(block):
 def registers(content, exit=False, directional=False):
     """Explicit registers first; otherwise separate listed green/local poles."""
     supplied = content.get('fr_blocks')
+    services = frservices.names(content) if exit else ()
+    service_keys = {name.casefold() for name in services}
+    service_registers = [dict(names=[name], colour='blue', italic=True, distances=(), service=True)
+                         for name in services]
     if supplied:
-        return [b for source in supplied if (b := reviewed_register(source))['names']]
+        registers = [b for source in supplied if (b := reviewed_register(source))['names']]
+        used = {name.casefold() for block in registers for name in block['names']}
+        return registers + [block for block in service_registers if block['names'][0].casefold() not in used]
     raw_names = content.get('names', ())
-    destinations = [(i, name) for i, value in enumerate(raw_names) if (name := sm.clean(value))][:6]
+    destinations = [(i, name) for i, value in enumerate(raw_names)
+                    if (name := sm.clean(value)) and name.casefold() not in service_keys][:6]
     names = [name for _, name in destinations]
     if content.get('route_only'):
         return []                 # a current route number is not a city destination
     if not names:
-        return []
+        return service_registers
     colour = content.get('colour')
     if colour not in ('blue', 'green', 'white', 'yellow'):
         routes = refs(content)
@@ -128,12 +136,12 @@ def registers(content, exit=False, directional=False):
             greens = [n for n in names if frdestinations.is_green(n)]
             whites = [n for n in names if not frdestinations.is_green(n)]
             return [dict(names=group, colour=colour, italic=False, distances=())
-                    for group, colour in ((greens, 'green'), (whites, 'white')) if group]
+                    for group, colour in ((greens, 'green'), (whites, 'white')) if group] + service_registers
         colour = 'blue'
     distances = content.get('distances', ())
     if distances and len(distances) == len(raw_names):
         distances = [distances[i] for i, _ in destinations]
-    return [dict(names=names, colour=colour, italic=False, distances=distances)]
+    return [dict(names=names, colour=colour, italic=False, distances=distances)] + service_registers
 
 
 def prop_registers(blocks, *, exit, overhead, confirmation):
