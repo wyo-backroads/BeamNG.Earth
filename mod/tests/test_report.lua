@@ -3,6 +3,16 @@
 local dir = (arg[0]:match('^(.*)[/\\]') or '.')
 local T = dofile(dir .. '/testlib.lua')
 
+local wallMs = 0
+function hptimer()
+  local lastMs = wallMs
+  return { stopAndReset = function()
+    local elapsed = wallMs - lastMs
+    lastMs = wallMs
+    return elapsed
+  end }
+end
+
 local files = {}
 function log() end
 function getCurrentLevelIdentifier() return 'beamng_earth' end
@@ -143,5 +153,49 @@ T.check(sj:find('"exactLocation":false', 1, true) and sj:find('"screenshot":true
 report.onServerMessage({ type = 'report_status', folder = name, state = 'sent', id = 'ABCD-EFGH' })
 local st = require('beamngEarth/reportsend').status(name)
 T.check(st and st.state == 'sent' and st.id == 'ABCD-EFGH', 'the id from the server')
+
+-- The game can hand the report a short, smoothed dtReal even after a long stall.
+Engine.Debug = { getLastPerformanceMetrics = function(m)
+  m.LuaGC, m.Render, m.physUsed = 74, 18, 4096
+end }
+Engine.getCurrentFpsLimitReason = function() return { windowFocused = false, backgroundActive = true } end
+local data
+jsonEncode = function(v)
+  if v.recentFrames then data = v end
+  return enc(v)
+end
+local function frameAfter(ms)
+  wallMs = wallMs + ms
+  report.onPreRender(0.001)
+end
+frameAfter(0)
+wallMs = wallMs + 3
+report.profiler(0.14)
+frameAfter(10)
+frameAfter(16)
+frameAfter(110)
+frameAfter(16)
+local bench = data and data.bench
+T.check(bench and bench.frames == 3 and bench.p50 == 16 and bench.maxMs == 110 and bench.over100 == 1,
+  'the profile counts wall-clock frames and preserves a 110 ms stall')
+local hitch = bench and bench.hitches[1]
+T.check(hitch and #bench.hitches == 1 and hitch.ms == 110 and hitch.engine.LuaGC == 74 and hitch.engine.physUsed == nil,
+  'the hitch records the largest engine timing scope')
+T.check(hitch and hitch.fpsLimit.windowFocused == false and hitch.fpsLimit.backgroundActive == true,
+  'the hitch captures focus and limiter state')
+local endState = data and data.endState
+T.check(endState and endState.recentFrames.maxMs == 110 and endState.frames60.maxMs == 110,
+  'both frame histories use wall time')
+
+report.saveNote('Completed profile', 'perf', 'Hitch')
+report.profiler(30)
+report.onClientEndMission()
+wallMs = wallMs + 10000
+report.onClientStartMission()
+frameAfter(16)
+frameAfter(16)
+report.saveNote('After level reload', 'perf')
+T.check(not report.status().profilerRunning and data and data.recentFrames.frames == 1 and data.frames60.maxMs == 16,
+  'mission changes reset the clock and frame histories, and end an active recording')
 
 T.done('test_report')

@@ -2,6 +2,7 @@
 """Start the BeamNG.Earth world server with the recommended options (Windows and Linux).
 
     python start.py                 start the server (leave the window open while you play)
+    python start.py --launch-game   use the standard launcher to start the server and game
     python start.py --keep-mod      leave the game's copy of the mod as it is (by default a copy that differs
                                     from this folder's, an older version, is replaced: one zip, one version)
     python start.py -- --verbose    anything after -- goes to server/earthd.py as is
@@ -46,6 +47,7 @@ def has_flag(help_text, flag):
 
 def main():
     ap = argparse.ArgumentParser(description="Start the BeamNG.Earth world server with the recommended options.")
+    ap.add_argument("--launch-game", action="store_true", help="start BeamNG.drive with the standard launcher")
     ap.add_argument("--update-mod", action="store_true", help="(the default now) copy the mod into the game when it differs")
     ap.add_argument("--keep-mod", action="store_true", help="leave the game's copy of the mod as it is")
     ap.add_argument("--user-dir", help="BeamNG.drive user folder (default: the one install.py found)")
@@ -63,7 +65,7 @@ def main():
 
     # a new version unzipped over (or next to) the old one: the game gets this folder's mod, the server this
     # folder's packages, without running the installer again (2026-10-15: easy setup)
-    if not args.keep_mod:
+    if not args.launch_game and not args.keep_mod:
         install.install_mod(user_dir, True, dry_run=False)
 
     py = install.venv_python()
@@ -78,6 +80,13 @@ def main():
         install.say("Python packages: checking the server's packages ...")
         install.setup_venv(dry_run=False)
 
+    extra = args.extra[1:] if args.extra[:1] == ["--"] else args.extra
+    if args.launch_game:
+        cmd = [py, os.path.join(ROOT, "launcher.py"), "--no-update-check", "--no-beammp", "--user-dir", user_dir]
+        if args.keep_mod:
+            cmd.append("--keep-mod")
+        sys.exit(subprocess.call([*cmd, "--", *extra], cwd=ROOT))
+
     help_text = server_flags(py)
     cmd = [py, EARTHD, "--user-dir", user_dir]
     skipped = []
@@ -86,7 +95,6 @@ def main():
             cmd += [flag, value]
         else:
             skipped.append(flag)
-    extra = args.extra[1:] if args.extra[:1] == ["--"] else args.extra
     cmd += extra
     # anonymous usage reports (server/telemetry.py), as the app's launcher: BNE_TELEMETRY=off turns them off
     telemetry = os.environ.get("BNE_TELEMETRY", "on").lower() not in ("off", "0", "false", "no") \

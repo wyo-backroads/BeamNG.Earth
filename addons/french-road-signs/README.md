@@ -1,7 +1,10 @@
 # French road signs in BeamNG.Earth
 
-On Windows, launch the fork with `tester_france.bat`. On Linux, run
-`BNE_EU_ROAD_DETAILS=on ./run_server.sh -- --regional-poles europe`.
+On Windows, `tester_france.bat` starts the fork's world server and opens
+BeamNG.drive through the standard launcher. This enables the launcher's
+terrain swap and frame pacing optimizations on supported game builds.
+For a server-only session, use `tester_france.bat --server-only`.
+On Linux, run `BNE_EU_ROAD_DETAILS=on ./run_server.sh -- --regional-poles europe`.
 Keep **Highway signs** enabled for the guide boards and **Trees** enabled
 for the roadside safety boards. They all appear automatically as you drive.
 
