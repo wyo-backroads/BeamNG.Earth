@@ -353,6 +353,19 @@ for group, a in pairs(require('beamngEarth/europeStopAssets')) do
   M.GROUP_MAX_M[group] = a[3]
   M.ONE_SPELLING[group] = true
 end
+-- The optional French signs ZIP provides these exact motorway reminder props.
+local FR_SAFETY_ROOT = '/art/shapes/bne_fr_d301_signs/'
+local FR_SAFETY_HEIGHTS = {
+  fr_safety_rain_speed_reminder = 3.77,
+  fr_safety_corridor_slow = 2.63,
+  fr_safety_corridor_move = 2.63,
+  fr_safety_corridor_change_lane = 2.63,
+}
+for group in pairs(FR_SAFETY_HEIGHTS) do
+  M.GROUP_MAX_M[group] = 500
+  M.ONE_SPELLING[group] = true
+  M.NO_COLLIDE[group] = true
+end
 local MATERIALS = {
   '/levels/beamng_earth/art/shapes/beamngEarth/fr_radars',
   '/levels/beamng_earth/art/shapes/beamngEarth/fr_fences',
@@ -573,6 +586,19 @@ local function staticSignal()
   return FS:fileExists(dae)
 end
 
+local function loadFrenchSafetySigns()
+  local materials = FR_SAFETY_ROOT .. 'main.materials.json'
+  local loaded = false
+  if FS and FS:fileExists(materials) then
+    local ok, result = pcall(loadJsonMaterialsFile, materials)
+    loaded = ok and result ~= false
+  end
+  for group, height in pairs(FR_SAFETY_HEIGHTS) do
+    local shape = FR_SAFETY_ROOT .. 'bne_fr_d301_signs_' .. group:match('^fr_safety_(.+)$')
+    M.CATALOG[group] = loaded and FS:fileExists(shape .. '.dae') and { { shape, height } } or nil
+  end
+end
+
 local function setup()
   if ready then return true end
   for _, m in ipairs(MATERIALS) do
@@ -580,6 +606,7 @@ local function setup()
     if not FS or FS:fileExists(p) then pcall(loadJsonMaterialsFile, p) end
   end
   pcall(loadJsonMaterialsFile, '/levels/beamng_earth/art/shapes/beamngEarth/golf_flag.materials.json')
+  loadFrenchSafetySigns()
   if FS and readFile and writeFile then
     local ok, made = pcall(staticSignal)
     if ok and made then M.CATALOG.signal[1][1] = M.STATIC_SIGNAL
@@ -1373,7 +1400,10 @@ function M.update(anchorId, player, view, frameMs)
         -- a group this mod has no shapes for (a newer server's): left out, not drawn as a tree
         if g and not M.CATALOG[g] then
           r = 2
-          if not M.unknownGroups[g] then M.unknownGroups[g] = true; log('W', 'beamngEarth.trees', 'no shapes for group ' .. g) end
+          if not FR_SAFETY_HEIGHTS[g] and not M.unknownGroups[g] then
+            M.unknownGroups[g] = true
+            log('W', 'beamngEarth.trees', 'no shapes for group ' .. g)
+          end
         end
         -- an item something else stands in for (navgraph.lua's switchable signal heads), or one in the way of
         -- something (townsigns.lua: a tree in front of a town sign); no call at all when nothing hides (every row)

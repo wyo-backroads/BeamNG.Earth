@@ -9698,6 +9698,19 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                 if sign_mesh is None and added:
                     signs.append((mesh, sign_records))
 
+            import frsafetyboards
+
+            def explicit_130(fid):
+                feats, i, _ = seen[fid]
+                return frsafetyboards.explicit_130(feats.rules.get('max_speed_kmh'), i)
+
+            props.extend(frsafetyboards.place(
+                frame, roads, own_box, country_at, ground=ground,
+                decks=[*sign_decks, *extra_pavement], guardrails=guardrail_rows,
+                obstacles=sign_obstacles, occupied=props, speed_130=explicit_130,
+                pavement_rings=(np.asarray(ch['poly'])[:, :2] for ch in chunks if len(ch.get('poly', ())) >= 3),
+            ))
+
         if roadside_jobs is None:
             finish_roadside(())
         else:

@@ -156,7 +156,10 @@ def add_overheads(frame, roadside, objects, contexts, area, elev, chunks, replac
         extra = obj['exit']
         if exitsigns.sign_style(extra['label']) != 'exit':
             continue
-        if extra.get('main_tags', {}).get('highway') not in (None, 'motorway'):
+        main_class = extra.get('main_tags', {}).get('highway')
+        reviewed_cantilever = (main_class == 'trunk' and extra.get('fr_reference')
+                               and extra.get('fr_support') == 'cantilever')
+        if not reviewed_cantilever and main_class not in (None, 'motorway'):
             continue
         if not extra['label'].get('names') and not extra['label'].get('fr_blocks'):
             continue
@@ -165,14 +168,18 @@ def add_overheads(frame, roadside, objects, contexts, area, elev, chunks, replac
         end = exitsigns._station(approach, 1e12)
         if end is None:
             continue
-        for distance in (35., 75., 130., 200.):
+        stations = (35., 75., 130., 200.)
+        if 'fr_station_m' in extra:
+            stations = (extra['fr_station_m'], *stations)
+        for distance in stations:
             if end[2] < distance+20.:
                 continue
             q, travel, _ = exitsigns._station(approach, end[2]-distance)
             if not (area[0] <= q[0] < area[2] and area[1] <= q[1] < area[3]):
                 continue
-            candidate = throughsigns._candidate(pavements, q, travel, extra['main_ids'])
-            if candidate is None or candidate[2][2].cls != 'motorway':
+            candidate = throughsigns._candidate(pavements, q, travel, extra['main_ids'],
+                                                exact=extra.get('fr_bundled', False))
+            if candidate is None or candidate[2][2].cls != ('trunk' if reviewed_cantilever else 'motorway'):
                 continue
             lanes = frhighwaysigns.lane_count(pavements, q, travel, extra['main_ids'], extra.get('main_tags'))
             boards = frhighwaysigns.planned_panels(through_content(extra), extra['label'], lanes, '', extra['side'])
@@ -205,9 +212,22 @@ def place_through(frame, obj, pavements, area, elev, chunks=()):
     if near is None:
         return [], []
     travel = near[7]
-    if content.get('distances') and len(content['distances']) == len(content['names']):
+    median = content.get('fr_median') is True
+    if not median and content.get('distances') and len(content['distances']) == len(content['names']):
         sign = confirmation(frame, obj, pavements, q, travel, area, elev, chunks)
         return ([sign] if sign else []), []
+    if frhighwaysigns.departmental(content) and not content.get('distances'):
+        found = throughsigns._candidate(pavements, q, travel, extra['main_ids'],
+                                        exact=extra.get('fr_bundled', False))
+        opposite = opposing_trunk(pavements, found)
+        if opposite is not None:
+            content = dict(content, fr_d62a=True)
+            obj = dict(obj, through=dict(extra, label=content))
+            sign = confirmation(frame, obj, pavements, q, travel, area, elev, chunks, found,
+                                opposite if median else None)
+            return ([sign] if sign else []), []
+    if median:
+        return [], []
     lanes = frhighwaysigns.lane_count(pavements, q, travel, extra['main_ids'], extra.get('main_tags'))
     boards = frhighwaysigns.planned_panels(content, None, lanes, '', 1)
     if not boards:
@@ -217,33 +237,105 @@ def place_through(frame, obj, pavements, area, elev, chunks=()):
     return [], [assembly] if assembly else []
 
 
-def confirmation(frame, obj, pavements, q, travel, area, elev, chunks):
+def surface_z(match):
+    line, segment, t = match[3:6]
+    return (line[segment, 2]*(1.-t)+line[segment+1, 2]*t) if line.shape[1] >= 3 else 0.
+
+
+def opposing_trunk(pavements, found):
+    """The nearest distinct opposing trunk carriageway at the sign station."""
+    import exitsigns
+    if found is None or found[2][2].cls != 'trunk':
+        return None
+    _, fid, near, travel, width = found
+    point = near[6]
+    right = np.array([travel[1], -travel[0]])
+    matches = []
+    for i in exitsigns._near_rows(pavements, point, 36.):
+        row = pavements[i]
+        other_id, spec, _, other_width = row
+        if other_id == fid or spec.cls != 'trunk' or not spec.oneway or spec.link or not spec.dir:
+            continue
+        other = exitsigns._nearest(point, [row])
+        if other is None or float(other[7] @ travel)*spec.dir > -.88:
+            continue
+        offset = other[6]-point
+        separation = -float(offset @ right)
+        if ((width+other_width)*.35 <= separation <= 36.
+                and abs(float(offset @ travel)) < 8. and abs(surface_z(near)-surface_z(other)) < 2.):
+            matches.append((separation, other_id, other, other_width))
+    return min(matches, default=None, key=lambda match: (match[0], match[1]))
+
+
+def lane_edge(match, width, right):
+    import signroads
+    line, k, t = match[3:6]
+    cross = signroads.cross(line)
+    return abs((cross[k]*(1.-t)+cross[k+1]*t)@right)*width/2.
+
+
+def median_position(frame, pavements, near, opposite, width, right, panel_width, elev, chunks):
+    import exitsigns
+    separation, _, other, other_width = opposite
+    edge = -lane_edge(near, width, right)
+    other_edge = lane_edge(other, other_width, right)-separation
+    if edge-other_edge < 1.10:
+        return None
+    centre = near[6]+right*(edge+other_edge)/2
+    outlines = exitsigns._outlines(pavements)
+    radius = panel_width/2+.5
+    if not exitsigns._clear(centre, .55, outlines) or exitsigns._on_deck(centre, chunks, radius):
+        return None
+    surface = None
+    for i in exitsigns._near_rows(pavements, centre, radius):
+        if exitsigns._clear(centre, radius, [outlines[i]]):
+            continue
+        match = exitsigns._nearest(centre, [pavements[i]])
+        if match is None:
+            return None
+        z = max(surface_z(match), exitsigns._ground_z(frame, elev, match[6]))
+        surface = z if surface is None else max(surface, z)
+    return centre, None if surface is None else surface+6.
+
+
+def confirmation(frame, obj, pavements, q, travel, area, elev, chunks, found=None, opposite=None):
     import exitsigns
     import frhighwaysigns
-    import signroads
     extra = obj['through']
-    found = throughsigns._candidate(pavements, q, travel, extra['main_ids'])
+    if found is None:
+        found = throughsigns._candidate(pavements, q, travel, extra['main_ids'],
+                                        exact=extra.get('fr_bundled', False))
     if found is None or exitsigns._on_deck(q, chunks, 3.):
         return None
     _, _, near, travel, width = found
-    _, _, sp, line, k, t, at, _ = near
+    at = near[6]
     plan = frhighwaysigns.compose(extra['label'], roadside=True, confirmation=True)
     if plan is None:
         return None
     right = np.array([travel[1], -travel[0]])
-    cross = signroads.cross(line)
-    edge = abs((cross[k]*(1.-t)+cross[k+1]*t)@right)*width/2.
-    centre = at+right*(edge+2.+plan['width']/2)
-    for _ in range(12):
-        if (exitsigns._clear(centre, plan['width']/2+.5, exitsigns._outlines(pavements))
-                and not exitsigns._on_deck(centre, chunks, plan['width']/2+1.)):
-            break
-        centre += right
+    minimum_bottom = None
+    if opposite is not None:
+        position = median_position(frame, pavements, near, opposite, width, right, plan['width'], elev, chunks)
+        if position is None:
+            return None
+        centre, minimum_bottom = position
     else:
-        return None
+        edge = lane_edge(near, width, right)
+        centre = at+right*(edge+2.+plan['width']/2)
+        for _ in range(12):
+            if (exitsigns._clear(centre, plan['width']/2+.5, exitsigns._outlines(pavements))
+                    and not exitsigns._on_deck(centre, chunks, plan['width']/2+1.)):
+                break
+            centre += right
+        else:
+            return None
     if not (area[0] <= centre[0] < area[2] and area[1] <= centre[1] < area[3]):
         return None
-    fake = dict(obj, exit=dict(label=extra['label']))
-    return exitsigns._make_sign(fake, 'confirmation', centre, travel,
-        np.r_[at, exitsigns._ground_z(frame, elev, at)], frame, elev, 1, plan['width'], plan['height'],
+    fake = dict(obj, exit=dict(label={'ref': '', **extra['label']}))
+    side = -1 if opposite is not None else 1
+    sign = exitsigns._make_sign(fake, 'confirmation', centre, travel,
+        np.r_[at, exitsigns._ground_z(frame, elev, at)], frame, elev, side, plan['width'], plan['height'],
         ground_clearance=.45)
+    if minimum_bottom is not None:
+        sign['bottom'] = max(sign['bottom'], minimum_bottom)
+    return sign

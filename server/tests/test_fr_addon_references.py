@@ -1,0 +1,118 @@
+"""Native placement of the add-on's reviewed French approaches."""
+from copy import deepcopy
+from pathlib import Path
+import sys
+from types import SimpleNamespace
+import unittest
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import exitsigns
+import frhighway_refs
+import frhighwaysigns
+import geodesy
+import highwaysigns
+import signroads
+
+
+SIZE = (-1400., -1400., 1400., 1400.)
+
+
+def flat(lat, lon):
+    return np.zeros_like(lat)
+
+
+def exit_site(ramp_id):
+    return next(site for site in frhighway_refs.addon_catalogue()['exits']
+                if site['review']['ramp_id'] == ramp_id)
+
+
+class FrenchAddonReferenceTest(unittest.TestCase):
+    def test_d941_uses_exact_directed_ramp_and_retains_industrial_panel(self):
+        site = exit_site(192012422)
+        source = site['source']
+        obj = dict(id=-192012422, exit=deepcopy(source))
+        got, = frhighway_refs.enrich([obj])
+        self.assertEqual(got['exit']['fr_reference'], 'd301-d941-east')
+        self.assertEqual(got['exit']['label']['fr_blocks'][-1]['names'], ['Z.I. DE RUITZ'])
+        for change in (
+            dict(ramp_id=192012423),
+            dict(approach=source['approach'][::-1]),
+        ):
+            other = dict(obj, exit=dict(obj['exit'], **change))
+            self.assertEqual(frhighway_refs.enrich([other]), [other])
+        self.assertNotIn('fr_blocks', obj['exit']['label'])
+
+    def test_live_ramp_wins_and_fallback_uses_real_source_pavement(self):
+        site = exit_site(192012422)
+        lon, lat = site['review']['junction']
+        frame = geodesy.EnuFrame(lat, lon)
+        source = site['source']
+        live = dict(id=987, exit=source)
+        supplemented = frhighway_refs.supplement([live], frame, SIZE)
+        matching = [obj for obj in supplemented if obj.get('exit', {}).get('ramp_id') == source['ramp_id']]
+        self.assertEqual(matching, [live])
+
+        def row(way, path, link):
+            xy = exitsigns._xy(frame, path)
+            width = 6. if link else 10.
+            spec = signroads.Spec(width, 'trunk', True, 1, link)
+            return f'osm:w{way}:0', spec, np.c_[xy, np.zeros(len(xy))], width
+
+        rows = [row(source['main_ids'][-1], source['approach'], False), row(source['ramp_id'], source['ramp'], True)]
+        obj = next(o for o in frhighway_refs.supplement([], frame, SIZE) if o['id'] == -192012422)
+        obj, = frhighway_refs.enrich([obj])
+        context = SimpleNamespace(pavements=lambda *_: rows)
+        roadside, raised = highwaysigns.guide_layout(frame, [obj], context, SIZE, flat, mph=False, french=True)
+        sign, = raised
+        self.assertEqual(sign['fr_support'], 'cantilever')
+        self.assertFalse(any(s['kind'] == 'decision' for s in roadside))
+        self.assertGreaterEqual(sign['bottom'] - sign['centre'][2], 6.)
+        plan = sign['panels'][0]['fr_plan']
+        self.assertEqual(plan['panels'][0]['route_ref'], 'D941')
+        self.assertEqual(plan['panels'][-1]['names'], ['Z.I. DE RUITZ'])
+
+        rows[0] = ('osm:w9999:0', *rows[0][1:])
+        missing, raised = highwaysigns.guide_layout(frame, [obj], context, SIZE, flat, mph=False, french=True)
+        self.assertFalse(any(s['kind'] == 'decision' for s in missing))
+        self.assertFalse(raised)
+
+    def test_a5_reference_updates_same_way_and_respects_published_distances(self):
+        site = next(site for site in frhighway_refs.addon_catalogue()['through']
+                    if site['name'] == 'a5-verrieres-east-distance')
+        through = site['source']
+        lon, lat = through['point']
+        frame = geodesy.EnuFrame(lat, lon)
+        current_label = dict(ref='', names=['Mulhouse', 'Lyon', 'Dijon'], routes=['A5', 'E54'])
+        live = dict(id=1, through=dict(through, label=current_label))
+        unrelated = dict(id=2, through=dict(through, label=dict(current_label, names=['Paris']),
+                                           main_ids=[2]))
+        actual = frhighway_refs.supplement([live, unrelated], frame, SIZE)
+        self.assertEqual(len(actual), 2)
+        self.assertEqual(actual[0]['through']['label']['distances'], ['370', '355', '165', '225', '85'])
+        self.assertIs(actual[1], unrelated)
+
+        current_label['distances'] = ['367', '350', '160']
+        self.assertIs(frhighway_refs.supplement([live], frame, SIZE)[0], live)
+        fallback, = frhighway_refs.supplement([], frame, SIZE)
+        self.assertEqual(fallback['through']['main_ids'], [413385630])
+
+    def test_calais_split_uses_two_through_and_two_branch_arrows(self):
+        site = exit_site(4133387)
+        obj = dict(id=-4133387, exit=site['source'])
+        got, = frhighway_refs.enrich([obj])
+        extra = got['exit']
+        panels = frhighwaysigns.planned_panels(extra['through_label'], extra['label'],
+                                              int(extra['main_tags']['lanes']), '', 1)
+        plan = frhighwaysigns.finalize(dict(panels=panels))
+        left, right = plan['panels']
+        self.assertLess(left['offset'], 0.)
+        self.assertGreater(right['offset'], 0.)
+        self.assertEqual(left['fr_plan']['panels'][-1]['arrow_lanes'], 2)
+        self.assertEqual(right['fr_plan']['panels'][-1]['arrow_lanes'], 2)
+        self.assertTrue(all(block['toll'] for block in right['fr_plan']['panels']))
+
+
+if __name__ == '__main__':
+    unittest.main()

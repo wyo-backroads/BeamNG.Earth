@@ -88,12 +88,17 @@ class Source:
         return objects
 
 
-def tile_objects(source, frame, tx, ty):
+def tile_objects(source, frame, tx, ty, french=False):
     """Guide-sign and mile-reference sources that may place a sign in this tile (an exit's signs stand up to
     exitsigns.APPROACH_M before its junction)."""
     x0, y0, x1, y1 = roads.tile_bbox(tx, ty)
     m = max(exitsigns.QUERY_MARGIN + signlayout.MARGIN, routerepeaters.HALO_M)
-    return source.objects(frame, (x0 - m, y0 - m, x1 + m, y1 + m))
+    box = x0 - m, y0 - m, x1 + m, y1 + m
+    live = source.objects(frame, box)
+    if french:
+        import frhighway_refs
+        return frhighway_refs.supplement(live, frame, box)
+    return live
 
 
 def guide_layout(frame, objects, context, box, elev, chunks=(), left_hand=False, mph=True, french=False):
@@ -164,7 +169,7 @@ def build_tile(md, frame, tx, ty, elev, chunks=(), left_hand=False, mph=True, ur
         return None, None
     try:
         box = roads.tile_bbox(tx, ty)
-        objects = tile_objects(source, frame, tx, ty)
+        objects = tile_objects(source, frame, tx, ty, french=french)
         objects = list({obj['id']: obj for obj in objects}.values())
         if not objects:
             return None, None

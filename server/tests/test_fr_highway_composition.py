@@ -15,11 +15,31 @@ import frhighwaysigns as fr
 import frmotorway_layout
 import highwaysigns
 import signmesh as sm
+import signroads
 import throughsigns
 from test_sign_layout import FRAME, BOX, fixture, flat, ll
 
 
 class CompositionTest(unittest.TestCase):
+    def test_d31e_uses_its_departmental_route_in_the_unnumbered_exit_header(self):
+        label = exitsigns.labels({'noref': 'yes'}, {
+            'destination:ref': 'D 57', 'destination': 'Bruay-la-Buissière;Houdain',
+        })
+        decision = fr.compose(label, exit=True, roadside=True)
+        header = decision['panels'][0]
+        self.assertEqual(header['route_ref'], 'D57')
+        self.assertTrue(header['exit_arrow'])
+        self.assertEqual(decision['routes'], [])
+        self.assertEqual([p['colour'] for p in decision['panels']], ['white', 'green', 'white'])
+
+        advance = fr.compose(label, exit=True, roadside=True, distance='500 m')
+        header = advance['panels'][0]
+        self.assertEqual(header['distance'], '500 m')
+        self.assertFalse(header['exit_arrow'])
+        numbered = fr.compose(dict(label, ref='12'), exit=True, roadside=True)
+        self.assertEqual(numbered['panels'][0]['ref'], '12')
+        self.assertEqual(numbered['routes'], ['D57'])
+
     def test_reference_has_separate_registers_header_and_one_arrow_per_lane(self):
         r = references.catalogue()[0]
         main = fr.compose(r['main'], lanes=3)
@@ -110,6 +130,66 @@ class PlacementTest(unittest.TestCase):
         objs = objs[1:]
         objs[0]['exit']['main_tags'] = dict(highway='motorway', ref='A4', lanes='3', destination='PARIS')
         return objs, rows, context
+
+    def test_d31e_trunk_exit_is_rendered_as_a_roadside_decision(self):
+        objs, rows, _ = self.objects()
+        rows = [(fid, spec._replace(cls='trunk'), line, width) for fid, spec, line, width in rows]
+        context = SimpleNamespace(pavements=lambda *a: rows)
+        objs[0]['exit'].update(main_tags={'highway': 'trunk', 'ref': 'D 301'}, label=exitsigns.labels(
+            {'noref': 'yes'}, {'destination:ref': 'D 57', 'destination': 'Bruay-la-Buissière;Houdain'}))
+        sides, raised = highwaysigns.guide_layout(FRAME, objs, context, BOX, flat, mph=False, french=True)
+        self.assertFalse(raised)
+        decision, = [s for s in sides if s['kind'] == 'decision']
+        plan = fr.compose(decision['label'], exit=True, roadside=True, side=decision['side'])
+        self.assertEqual((decision['width'], decision['height']), (plan['width'], plan['height']))
+        self.assertEqual(plan['panels'][0]['route_ref'], 'D57')
+        self.assertTrue(exitsigns._clear(np.array(decision['centre'][:2]), decision['width']/2 + .5,
+                                         exitsigns._outlines(rows)))
+        mesh = fr.build([decision], [], (0, 0, 0))
+        self.assertTrue(np.any(mesh[4] == sm.YELLOW))
+        self.assertTrue(np.any(mesh[4] == fr.GREEN))
+
+    def test_divided_d_route_has_one_directional_shoulder_board_at_tile_boundary(self):
+        coords = {1: ll(-100., 0.), 2: ll(100., 0.)}
+        tags = {'highway': 'trunk', 'oneway': 'yes', 'ref': 'D 301', 'destination': 'Amiens;Houdain;Divion'}
+        obj, = throughsigns.index_records([(100, [1, 2], tags)], coords)
+        obj['through'] = obj.pop('ways')[0]
+        obj['through'].pop('main_tags', None)  # Older shards have only the label and geometry.
+        rows = [('osm:w100:0', signroads.Spec(10., 'trunk', True, 1),
+                 np.array([[-500., 0., 0.], [500., 0., 0.]]), 10.),
+                ('osm:w101:0', signroads.Spec(10., 'trunk', True, -1),
+                 np.array([[-500., 16., 0.], [500., 16., 0.]]), 10.)]
+
+        def layout(box, pavements, chunks=()):
+            context = SimpleNamespace(pavements=lambda *a: pavements)
+            return highwaysigns.guide_layout(FRAME, [obj, obj], context, box, flat, chunks,
+                                             mph=False, french=True)
+
+        box = (-256., -256., 256., 256.)
+        sides, raised = layout(box, rows)
+        self.assertFalse(raised)
+        sign, = sides
+        self.assertEqual(sign['post_offsets'], [0.])
+        self.assertLess(sign['centre'][1], 0.)
+        self.assertTrue(exitsigns._clear(np.array(sign['centre'][:2]), sign['width']/2 + .5,
+                                         exitsigns._outlines(rows)))
+        plan = fr.compose(sign['label'], roadside=True, confirmation=True)
+        self.assertTrue(plan['directional'])
+        self.assertEqual(plan['routes'], ['D301'])
+        self.assertEqual([(panel['colour'], panel['names']) for panel in plan['panels']],
+                         [('green', ['AMIENS']), ('white', ['HOUDAIN', 'DIVION'])])
+        self.assertTrue(all(not p.get('arrow_lanes') and not p.get('distances') for p in plan['panels']))
+        mesh = fr.build(sides, [], (0, 0, 0))
+        self.assertTrue(np.any(mesh[4] == fr.GREEN))
+
+        left, left_overheads = layout((-256., -256., 0., 256.), rows)
+        right, right_overheads = layout((0., -256., 256., 256.), rows[::-1])
+        self.assertEqual(left + right, sides)
+        self.assertFalse(left_overheads or right_overheads)
+
+        self.assertFalse(layout(box, rows[:1])[0], 'one trunk ribbon is not a divided road')
+        deck = {'deck': True, 'n': [[-30., 0., 8.], [30., 0., 8.]], 'w': 20.}
+        self.assertFalse(layout(box, rows, [deck])[0], 'skip a confirmation station on a deck')
 
     def test_renderer_envelopes_fit_between_the_supports_used_by_placement(self):
         objs, _, context = self.objects()

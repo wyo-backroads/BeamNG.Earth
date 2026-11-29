@@ -193,7 +193,7 @@ def source_pavements(frame, obj, context, left_hand=False):
     return context.pavements(frame, np.asarray(extra['approach']), left_hand)
 
 
-def _candidate(pavements, q, direction, ids):
+def _candidate(pavements, q, direction, ids, *, exact=False):
     choices = []
     for i in signs._near_rows(pavements, q, 30.):
         row = pavements[i]
@@ -201,7 +201,7 @@ def _candidate(pavements, q, direction, ids):
         if sp.link or not sp.oneway or sp.cls not in signs.MAIN_CLASSES:
             continue
         wid = signs._way_id(fid)
-        if wid is not None and wid not in ids:
+        if (exact or wid is not None) and wid not in ids:
             continue
         near = signs._nearest(q, [row])
         if near is None or near[0] > 30.:
@@ -224,7 +224,7 @@ def _assembly(frame, obj, pavements, q, direction, box, elev, chunks, content,
               exit_label=None, side=1, distance='', allow_outside=False, branch_panels=None):
     import signroads
     extra = obj.get('through', obj.get('exit'))
-    found = _candidate(pavements, q, direction, extra['main_ids'])
+    found = _candidate(pavements, q, direction, extra['main_ids'], exact=extra.get('fr_bundled', False))
     if found is None:
         return None
     _, _, near, travel, width = found

@@ -1,7 +1,7 @@
 # French signs and European motorway guardrails
 
 Opt in with `BNE_EU_ROAD_DETAILS=on` and `--regional-poles europe`, or use
-`tester_routes_europe.bat`. The default launch keeps the previous behaviour.
+`tester_france.bat` on Windows. The default launch keeps the previous behaviour.
 `tester_routes_et_plaques.bat` enables the same additions before calling the
 existing international-plate launcher. It requires that launcher to be present.
 
@@ -149,11 +149,15 @@ LF/CRLF, branch additions, dry runs, backups, idempotence and rollback.
 BeamNG's Windows importer, collision behaviour, visual transitions and FPS must
 still be verified in game; they cannot be established by these offline tests.
 
-## Optional French motorway and Rocade Minière sign props
+## Rocade Minière and motorway sign styles
 
 The [French road signs add-on](../addons/french-road-signs/README.md) supplies
 placeable D57 and D941 exit signs, two D301 through-direction assemblies,
 Calais and Bordeaux motorway gantries, an A5 kilometer-distance board, and
 motorway rain-speed and safety-corridor reminders.
-Its separate mod ZIP keeps the fork’s French sign catalogue and streaming
-placement intact.
+In France mode the guide styles are streamed using the live road geometry and
+destination records. Reviewed layouts at the Rocade Minière, Laon, Calais,
+Bordeaux and the A5 near Verrières are bundled for when the weekly destination
+index is unavailable. The sites match directed roads and live pavement before
+placing a sign. The safety boards use the add-on ZIP's textures and spawn through
+the roadside prop stream. The add-on guide lists the launch commands and test pins.

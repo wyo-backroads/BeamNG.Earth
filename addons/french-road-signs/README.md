@@ -20,7 +20,37 @@ drawn from the layout references and the fork’s Typoroute L1 and D-DIN fonts.
 | `bne_fr_d301_signs_corridor_move` | *Corridor de sécurité* panel 2, *je m’éloigne* |
 | `bne_fr_d301_signs_corridor_change_lane` | *Corridor de sécurité* panel 3, *je change de voie si possible* |
 
-## Install and test
+## Drive past the streamed signs
+
+Start this branch of BeamNG.Earth with `tester_france.bat` on Windows or
+`BNE_EU_ROAD_DETAILS=on ./run_server.sh -- --regional-poles europe` on Linux.
+Use the **Highway signs** setting for the streamed guide boards. The four
+authored safety models also need the sign ZIP below in the BeamNG.drive `mods`
+folder. Keep **Trees** enabled for their roadside streaming layer.
+
+| Test route | BeamNG.Earth map pin | Drive toward |
+| --- | --- | --- |
+| D301 / D941 | `50.452833, 2.563944` | Béthune exit, eastbound |
+| D301 / D57 | `50.46210, 2.53701` | Houdain exit, southeastbound |
+| A26 Exit 13 | `49.61057, 3.65141` | Reims, southeastbound |
+| Calais A16 / A26 split | `50.9349, 1.8965` | Dunkerque, eastbound |
+| Bordeaux A630 / A62 | `44.77822, -0.56630` | Exit 19, eastbound |
+| A5 distance board | `48.22920, 4.17964` | Langres, eastbound |
+| A11 safety corridor | `48.51085, 1.75607` | Chartres, westbound |
+
+The guide signs use native streamed assemblies with the reviewed layouts and
+destination text. BeamNG.Earth fits each support to the loaded road. The two
+Calais decisions may appear on separate supports as you drive through the
+mapped A16/A26 fork and then Exit 47. The A5 face uses the photographed
+distances at a test station on the road segment with the same destinations.
+
+The *corridor de sécurité* boards are planned at 300 m intervals on the A11
+toward Chartres and A62 toward Toulouse. The 130/110 board is eligible at sparse
+motorway reference points with an explicitly mapped 130 km/h dry limit. A
+board can be skipped when the loaded terrain, road, or roadside objects leave
+insufficient clearance. [French trial sites](https://www.legifrance.gouv.fr/jorf/id/JORFSCTA000045570830)
+
+## Manual props
 
 1. Download [beamng-earth-french-road-signs.zip](beamng-earth-french-road-signs.zip).
    Leave it zipped and put it in your BeamNG.drive user folder’s `mods` directory.
@@ -38,16 +68,10 @@ drawn from the layout references and the fork’s Typoroute L1 and D-DIN fonts.
    on a regular map.
 
 The ZIP contains only namespaced assets under `art/shapes/bne_fr_d301_signs/`.
-The reference coordinates are places to test the props. If you teleport or
-drive there, you’ll see the fork’s streamed signs. To compare with the preview,
-place `bne_fr_d301_signs_d941_exit` and look at the front of the cantilever.
+To compare the standalone prop with the preview, place
+`bne_fr_d301_signs_d941_exit` and look at the front of the cantilever.
 The face has a yellow D941 route tab, a green BÉTHUNE panel, and white
 destination panels below it.
-
-Place the three *corridor de sécurité* boards in order along the same approach
-for an in-game test. For a later automatic rollout, the boards are intended as
-occasional roadside sequences on suitable French motorway stretches. The
-130/110 reminder belongs on stretches with a verified 130 km/h dry limit.
 
 ## Build and verify
 

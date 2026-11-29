@@ -48,6 +48,8 @@ def sign_style(label):
 
 def support_offsets(label, kind):
     """Large multi-destination panels keep a centre post; compact signs use two."""
+    if kind == 'confirmation' and label.get('fr_d62a'):
+        return (0.,)
     destinations = label['names'] or label['routes']
     if kind in ('advance', 'decision') and sign_style(label) == 'exit' and len(destinations) > 1:
         return (-.32, 0., .32)
@@ -408,12 +410,14 @@ def place(frame, objects, roads, box, elev, chunks=(), left_hand=False, mph=True
     ramp_mains = ramp_mains or {}
     out, seen = [], set()
 
-    def nearest(q, direction, limit):
+    def nearest(q, direction, limit, way_ids):
         found = []
         for i in _near_rows(pavements, q, limit):
             if not is_main[i]:
                 continue
             row = pavements[i]
+            if way_ids and _way_id(row[0]) not in way_ids:
+                continue
             near = _nearest(q, [row])
             if near is None or near[0] > limit:
                 continue
@@ -434,6 +438,7 @@ def place(frame, objects, roads, box, elev, chunks=(), left_hand=False, mph=True
         if full is None or ramp_end is None:
             continue
         label, side = extra['label'], int(extra['side'])
+        way_ids = set(extra['main_ids']) if extra.get('fr_bundled') else ()
         mount_side = side if roadside_side is None else int(roadside_side)
         stations = ((ADVANCE_MPH_STATIONS if mph else ((ADVANCE_METRIC, '500 m'),))
                     if advance_stations is None else advance_stations) + ((DECISION_M, ''),)
@@ -441,7 +446,7 @@ def place(frame, objects, roads, box, elev, chunks=(), left_hand=False, mph=True
             if full[2] < distance + 20.:
                 continue
             q, direction, _ = _station(approach, full[2] - distance)
-            candidate = nearest(q, direction, 40.)
+            candidate = nearest(q, direction, 40., way_ids)
             if candidate is None:
                 continue
             _, near, travel, paved_width = candidate

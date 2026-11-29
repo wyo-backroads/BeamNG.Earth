@@ -13,6 +13,7 @@ import signmesh as sm
 import frdestinations
 
 GAP = .065
+TOLL_BAND = .36
 MATERIALS = sm.MATERIALS + ['bne_fr_highway_blue', 'bne_fr_highway_green', 'bne_fr_highway_glyph_yellow']
 BLUE, GREEN, YELLOW_GLYPH = len(sm.MATERIALS), len(sm.MATERIALS)+1, len(sm.MATERIALS)+2
 
@@ -37,6 +38,16 @@ def refs(content):
         if re.fullmatch(r'[ADNME]\d{1,4}[A-Z]?', value) and value not in result:
             result.append(value)
     return result[:4]
+
+
+def departmental(content):
+    own = [ref for ref in refs(content) if not ref.startswith('E')]
+    return bool(own) and all(ref.startswith('D') for ref in own)
+
+
+def branch_lane_count(content):
+    value = content.get('fr_branch_lanes')
+    return value if type(value) is int and 1 <= value <= 5 and not content.get('ref') else 0
 
 
 def legend_shape(value, font):
@@ -68,13 +79,35 @@ def legend_width(value, font):
     return shaped[2]-shaped[1] if shaped else sm.measure(value, font)[0]
 
 
-def registers(content, exit=False):
+def reviewed_register(block):
+    colour = block.get('colour', 'white')
+    register = dict(names=[], colour=colour, italic=bool(block.get('italic')),
+                    distances=block.get('distances', ()))
+    raw_badges = block.get('route_badge', ())
+    if isinstance(raw_badges, str):
+        raw_badges = [raw_badges]
+    if not isinstance(raw_badges, (tuple, list)):
+        raw_badges = ()
+    badges = []
+    for i, legend in enumerate(block.get('names', ())):
+        name = sm.clean(legend)
+        if not name:
+            continue
+        register['names'].append(name)
+        badge = sm.clean(raw_badges[i] or '').replace(' ', '') if i < len(raw_badges) else ''
+        badges.append(badge if re.fullmatch(r'A\d{1,4}[A-Z]?', badge) else '')
+    if any(badges):
+        register['route_badges'] = badges
+    if block.get('toll') is True and colour == 'blue':
+        register['toll'] = True
+    return register
+
+
+def registers(content, exit=False, directional=False):
     """Explicit registers first; otherwise separate listed green/local poles."""
     supplied = content.get('fr_blocks')
     if supplied:
-        return [dict(names=[sm.clean(n) for n in b.get('names', ()) if sm.clean(n)],
-                     colour=b.get('colour', 'white'), italic=bool(b.get('italic')),
-                     distances=b.get('distances', ())) for b in supplied if b.get('names')]
+        return [b for source in supplied if (b := reviewed_register(source))['names']]
     names = [sm.clean(n) for n in content.get('names', ()) if sm.clean(n)]
     if content.get('route_only'):
         return []                 # a current route number is not a city destination
@@ -83,7 +116,7 @@ def registers(content, exit=False):
     colour = content.get('colour')
     if colour not in ('blue', 'green', 'white', 'yellow'):
         routes = refs(content)
-        if exit and not any(r.startswith('A') for r in routes):
+        if directional or (exit and not any(r.startswith('A') for r in routes)):
             greens = [n for n in names[:6] if frdestinations.is_green(n)]
             whites = [n for n in names[:6] if not frdestinations.is_green(n)]
             return [dict(names=group, colour=colour, italic=False, distances=())
@@ -95,8 +128,15 @@ def registers(content, exit=False):
 
 def compose(content, exit=False, distance='', lanes=2, roadside=False, confirmation=False, side=1):
     content = full_label(content)
-    blocks = registers(content, exit)
-    if not blocks and not (exit and content.get('ref')):
+    route_refs = refs(content)
+    numbered = sm.clean(content.get('ref', ''))
+    department_refs = [ref for ref in route_refs if ref.startswith('D')]
+    route_ref = department_refs[0] if exit and not numbered and len(department_refs) == 1 and departmental(content) else ''
+    directional = confirmation and departmental(content) and not content.get('distances')
+    branch_lanes = (branch_lane_count(content)
+                    if exit and not (numbered or route_ref or roadside or distance) else 0)
+    blocks = registers(content, exit, directional)
+    if not blocks and not (exit and (numbered or route_ref)):
         return None
     lanes = max(1, min(5, int(lanes)))
     cap = .36 if exit or roadside else .40
@@ -105,36 +145,57 @@ def compose(content, exit=False, distance='', lanes=2, roadside=False, confirmat
     for b in blocks:
         font = face_font(b['colour'])
         text = max(legend_width(n, font)*cap for n in b['names'])
-        widths.append(text + margin*2 + (.9 if confirmation and b['distances'] else 0.))
-    width = max(2.8, max(widths, default=0.), lanes*3.25 if not exit and not roadside else 0.)
-    width = min(7.2 if exit or roadside else 16., width)
+        distance_width = max((legend_width(str(d), font)*cap for d in b['distances']), default=0.)
+        b['distance_width'] = distance_width+.26 if confirmation and distance_width else 0.
+        badges = [inset_route_width(badge) for badge in b.get('route_badges', ()) if badge]
+        b['badge_column'] = max(badges)+.14 if badges else 0.
+        widths.append(text + margin*2 + b['distance_width'] + b['badge_column'])
+    arrow_lanes = branch_lanes or (lanes if not (exit or confirmation or roadside) else 0)
+    face_lanes = branch_lanes or (lanes if not (exit or roadside) else 0)
+    width = max(2.8, max(widths, default=0.), face_lanes*3.25)
+    width = min(7.2 if (exit and not branch_lanes) or roadside else 16., width)
     if max(widths, default=0.) > width:
-        cap *= max(.70, (width-margin*2)/(max(widths)-margin*2))
+        scale = max(.70, (width-margin*2)/(max(widths)-margin*2))
+        cap *= scale
+        for b in blocks:
+            if b['distance_width']:
+                b['distance_width'] = (b['distance_width']-.26)*scale+.26
     pitch = cap*1.55
-    arrow_band = .90 if not exit and not confirmation and not roadside else 0.
+    arrow_band = .90 if arrow_lanes else 0.
     panels = []
-    # Named registers have no empty footer: the exit arrow belongs in the header.
+    # Exit arrows normally belong in the header. An explicitly mapped branch
+    # with its own lanes uses a row of downward arrows in the last register.
     for i, b in enumerate(blocks):
         height = margin*2+len(b['names'])*pitch-(pitch-cap)
+        if b.get('toll'):
+            height += TOLL_BAND
         if i == len(blocks)-1:
             height += arrow_band
         panels.append(dict(b, height=height, cap=cap, margin=margin,
-                           arrow_lanes=lanes if arrow_band and i == len(blocks)-1 else 0))
-    header = bool(exit and (content.get('ref') or distance or not roadside))
+                           arrow_lanes=arrow_lanes if i == len(blocks)-1 else 0))
+    header = bool(exit and not branch_lanes and (numbered or route_ref or distance or not roadside))
     if header:
         panels.insert(0, dict(colour='white', names=[], height=.58, header=True,
-                             ref=sm.clean(content.get('ref', '')), distance=distance,
+                             ref=numbered, route_ref=route_ref, distance=distance,
                              exit_arrow=not bool(distance), side=side))
-    route_refs = refs(content)
-    route_height = .44 if route_refs else 0.
+    if route_ref:
+        route_refs.remove(route_ref)
+    route_rows = [route_refs] if route_refs else []
+    if confirmation and any(b['distances'] for b in blocks):
+        national = [ref for ref in route_refs if not ref.startswith('E')]
+        europe = [ref for ref in route_refs if ref.startswith('E')]
+        if len(national) == 1 and national[0].startswith('A') and len(europe) > 1:
+            route_rows = [europe, national]
+    route_height = .44*len(route_rows)
     height = sum(p['height'] for p in panels)+GAP*max(0, len(panels)-1)
     cursor = height
     for p in panels:
         p['top'], p['bottom'] = cursor, cursor-p['height']
         cursor -= p['height']+GAP
     return dict(width=width, height=height+route_height, panels=panels,
-                body_height=height, routes=route_refs, cap=cap, side=side,
-                exit=exit, roadside=roadside, confirmation=confirmation, lanes=lanes)
+                body_height=height, routes=route_refs, route_rows=route_rows, cap=cap, side=side,
+                exit=exit, roadside=roadside, confirmation=confirmation, directional=directional,
+                lanes=lanes, branch_lanes=branch_lanes)
 
 
 def lane_count(pavements, q, travel, main_ids, tags=None):
@@ -150,14 +211,17 @@ def lane_count(pavements, q, travel, main_ids, tags=None):
 
 
 def planned_panels(content, exit_label, lanes, distance, side):
+    branch_lanes = branch_lane_count(exit_label or {}) if not distance else 0
+    main_lanes = lanes-branch_lanes if 0 < branch_lanes < lanes else lanes
     panels = []
     for label, is_exit in ((content, False), (exit_label, True)):
         if not label:
             continue
-        plan = compose(label, is_exit, distance if is_exit else '', lanes=lanes, side=side)
+        panel_lanes = lanes if is_exit else main_lanes
+        plan = compose(label, is_exit, distance if is_exit else '', lanes=panel_lanes, side=side)
         if plan:
             panels.append(dict(label=label, exit=is_exit, side=side, fr_plan=plan,
-                               width=plan['width'], height=plan['height'], fr_lanes=lanes))
+                               width=plan['width'], height=plan['height'], fr_lanes=panel_lanes))
     return panels
 
 
@@ -190,6 +254,11 @@ def finalize(sign):
         main = [first]
         panels = main+exits
         sign['panels'] = panels
+    if len(main) == len(exits) == 1 and exits[0]['fr_plan']['branch_lanes']:
+        direction = exits[0].get('side', sign.get('side', 1))
+        main[0]['offset'] = -direction*(exits[0]['width']+.30)/2
+        exits[0]['offset'] = direction*(main[0]['width']+.30)/2
+        return sign
     for p in main:
         p['offset'] = 0.
     extent = max((p['width']/2 for p in main), default=0.)
@@ -215,12 +284,14 @@ def colour_index(colour):
     return {'blue': BLUE, 'green': GREEN, 'white': sm.WHITE, 'yellow': sm.YELLOW}.get(colour, sm.WHITE)
 
 
-def text(mesh, value, x, z, cap, width, colour='white', left=False, italic=False):
-    font = face_font(colour)
+def text(mesh, value, x, z, cap, width, colour='white', left=False, italic=False, right=False, font=None):
+    font = font or face_font(colour)
     shaped = legend_shape(value, font)
     ink = legend_width(value, font)*cap
     if left:
         x += min(ink, width)/2
+    elif right:
+        x -= min(ink, width)/2
     start = len(mesh.p)
     if shaped:
         shapes, lbound, rbound = shaped
@@ -282,6 +353,67 @@ def exit_badge(mesh, ref, x, z):
     mesh.offset = anchor
 
 
+def departmental_inset(mesh, ref, board_width, z, side):
+    import frroadmesh as fr
+    label = ref[0]+' '+ref[1:]
+    width = max(.88, sm.measure(label, 'l1')[0]*.23+.22)
+    anchor = mesh.offset.copy()
+    x = -side*(board_width/2-.16-width/2)
+    mesh.offset = anchor+np.array([x, -.012, 0.])@mesh.axes
+    fr.board(mesh, width, .36, z, sm.YELLOW, edge=sm.BLACK, r=.035, body=False)
+    text(mesh, label, 0., z, .23, width-.14)
+    mesh.offset = anchor
+
+
+def inset_route_width(ref):
+    return max(.74, sm.measure(ref[0]+' '+ref[1:], 'fr_motorway')[0]*.23+.22)
+
+
+def motorway_inset(mesh, ref, centre, z):
+    import frroadmesh as fr
+    width = inset_route_width(ref)
+    anchor = mesh.offset.copy()
+    mesh.offset = anchor+np.array([centre, -.012, 0.])@mesh.axes
+    fr.board(mesh, width, .34, z, BLUE, edge=sm.WHITE, r=.025, body=False)
+    text(mesh, ref[0]+' '+ref[1:], 0., z, .23, width-.14, 'blue')
+    mesh.offset = anchor
+
+
+def toll_inset(mesh, z):
+    import frroadmesh as fr
+    cap = .17
+    width = sm.measure('péage', 'din')[0]*cap+.23
+    anchor = mesh.offset.copy()
+    mesh.offset = anchor+np.array([0., -.012, 0.])@mesh.axes
+    fr.board(mesh, width, .27, z, BLUE, edge=sm.WHITE, r=.020, body=False)
+    text(mesh, 'péage', 0., z, cap, width-.14, 'blue', italic=True, font='din')
+    mesh.offset = anchor
+
+
+def route_cartouches(mesh, rows, z):
+    import frroadmesh as fr
+    for i, row in enumerate(rows):
+        sizes = [max(.70, sm.measure(ref, 'l1')[0]*.22+.18) for ref in row]
+        cursor = -(sum(sizes)+.04*(len(sizes)-1))/2
+        for ref, width in zip(row, sizes):
+            local = mesh.offset.copy()
+            mesh.offset = local+np.array([cursor+width/2, 0., 0.])@mesh.axes
+            material = {'E': GREEN, 'D': sm.YELLOW, 'M': BLUE}.get(ref[0], sm.RED)
+            dark = material == sm.YELLOW
+            fr.board(mesh, width, .36, z, material, edge=sm.BLACK if dark else sm.WHITE, r=.014)
+            mesh.text(ref, z, -.045, .23, width-.12, white=not dark,
+                      font_key='l1' if dark else 'fr_motorway', centre_ink=True)
+            for x in (-width*.28, width*.28):
+                mesh.box(sm.METAL, (x, .05, z-.23), (.018, .035, .10))
+            mesh.offset = local
+            cursor += width+.04
+        # Adjacent rows share a central stay even when the lower row contains
+        # multiple route cartouches of different widths.
+        if i < len(rows)-1:
+            mesh.box(sm.METAL, (0., .05, z+.22), (.028, .035, .10))
+        z += .44
+
+
 def draw(mesh, plan, x=0., bottom=0.):
     import frroadmesh as fr
     anchor = mesh.offset.copy()
@@ -295,6 +427,8 @@ def draw(mesh, plan, x=0., bottom=0.):
             if p['ref']:
                 badge_width = max(.88, .55+sm.measure(p['ref'], 'l1')[0]*.23)
                 exit_badge(mesh, p['ref'], -width/2+.16+badge_width/2, z)
+            elif p.get('route_ref'):
+                departmental_inset(mesh, p['route_ref'], width, z, 1 if p['distance'] else p['side'])
             if p['distance']:
                 text(mesh, p['distance'], width/2-.65, z, .24, 1.05)
             elif p['exit_arrow']:
@@ -314,35 +448,38 @@ def draw(mesh, plan, x=0., bottom=0.):
             mesh.offset = local
             continue
         cap = p['cap']
+        badge_column = p['badge_column']
+        badges = p.get('route_badges', ())
+        name_max = width-2*p['margin']-badge_column-p['distance_width']
+        legend_width_max = max(legend_width(n, face_font(p['colour']))*cap for n in p['names'])
+        badge_start = -(badge_column+min(legend_width_max, name_max))/2
+        if p['distance_width']:
+            badge_start = -width/2+p['margin']
+        first_row = bottom+p['top']-p['margin']-cap/2
         for i, name in enumerate(p['names']):
-            baseline = bottom+p['top']-p['margin']-cap/2-i*cap*1.55
-            if plan['confirmation'] and i < len(p.get('distances', ())):
-                text(mesh, name, -width/2+.24, baseline, cap, width-1.35,
+            baseline = first_row-i*cap*1.55
+            has_distance = plan['confirmation'] and i < len(p['distances'])
+            if badge_column:
+                if badges[i]:
+                    motorway_inset(mesh, badges[i], badge_start+(badge_column-.14)/2, baseline)
+                text(mesh, name, badge_start+badge_column, baseline, cap, name_max,
                      p['colour'], left=True, italic=p.get('italic', False))
-                text(mesh, str(p['distances'][i]), width/2-.50, baseline, cap, .65, p['colour'])
+            elif has_distance or plan['directional']:
+                text(mesh, name, -width/2+p['margin'], baseline, cap, name_max,
+                     p['colour'], left=True, italic=p.get('italic', False))
             else:
-                text(mesh, name, 0., baseline, cap, width-.48, p['colour'], italic=p.get('italic', False))
+                text(mesh, name, 0., baseline, cap, name_max, p['colour'], italic=p.get('italic', False))
+            if has_distance:
+                distance_width = p['distance_width']
+                text(mesh, str(p['distances'][i]), width/2-p['margin'], baseline, cap, distance_width,
+                     p['colour'], right=True)
+        if p.get('toll'):
+            legend_bottom = first_row-(len(p['names'])-1)*cap*1.55-cap/2
+            toll_inset(mesh, legend_bottom-TOLL_BAND*.62)
         n = p.get('arrow_lanes', 0)
         for i in range(n):
             arrow(mesh, width*((i+.5)/n-.5), bottom+p['bottom']+.13, .68, colour=p['colour'])
-    if plan['routes']:
-        sizes = [max(.70, sm.measure(r, 'l1')[0]*.22+.18) for r in plan['routes']]
-        cursor = -(sum(sizes)+.04*(len(sizes)-1))/2
-        z = bottom+plan['body_height']+.25
-        for ref, w in zip(plan['routes'], sizes):
-            local = mesh.offset.copy()
-            centre = cursor+w/2
-            mesh.offset = local+np.array([centre, 0., 0.])@mesh.axes
-            c = 'green' if ref.startswith('E') else 'white' if ref.startswith('D') else 'blue' if ref.startswith('M') else 'red'
-            mat = GREEN if c == 'green' else BLUE if c == 'blue' else sm.YELLOW if ref.startswith('D') else sm.RED
-            fr.board(mesh, w, .36, z, mat, edge=sm.WHITE if c != 'white' else sm.BLACK, r=.014)
-            mesh.text(ref, z, -.045, .23, w-.12, white=not ref.startswith('D'),
-                      font_key='fr_motorway' if c != 'white' else 'l1', centre_ink=True)
-            # The cartouche has its own short metal stays, joined to the stack.
-            for xx in (-w*.28, w*.28):
-                mesh.box(sm.METAL, (xx, .05, z-.23), (.018, .035, .10))
-            mesh.offset = local
-            cursor += w+.04
+    route_cartouches(mesh, plan['route_rows'], bottom+plan['body_height']+.25)
     mesh.offset = anchor
 
 
