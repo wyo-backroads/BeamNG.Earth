@@ -19,6 +19,20 @@ GALVANIZED = f"{PREFIX}_galvanized_steel"
 PANEL_FRONT_Y = -0.30
 PANEL_BACK_Y = -0.23
 COLLADA_NS = "http://www.collada.org/2005/11/COLLADASchema"
+WIDE_GANTRY_FRAMES = {
+    "calais_gantry_wide": {
+        "feet": (-24.50, 14.75),
+        # Through arrows in each source stack are ±0.33 of the 6.04 m panel.
+        "left": (-4.42, -5.77, 3.50 / (0.66 * 6.04)),
+        "right": (3.40, 5.77, 3.50 / (0.66 * 6.04)),
+    },
+    "bordeaux_gantry_wide": {
+        "feet": (-25.75, 13.25),
+        "left": (-3.10, -1.75, 3.50 / (0.415 * 10.18)),
+        # Narrow the exit stack so its left edge clears the adjacent through stack.
+        "right": (5.08, 5.25 - 0.016 * 5.74 * 0.87, 0.87),
+    },
+}
 
 
 def panel_mesh(mesh, material, center_x, bottom, width, height):
@@ -59,25 +73,28 @@ def support(mesh, collision, assembly, center_x, bottom, top):
 def gantry_mesh(assembly, face_materials):
     mesh = Mesh()
     collision = Mesh()
-    half_span = assembly["support_span_m"] / 2
+    nominal = assembly["support_span_m"] / 2
+    left_foot, right_foot = assembly.get("feet_m", (-nominal, nominal))
+    beam_center = (left_foot + right_foot) / 2
+    half_span = (right_foot - left_foot) / 2
     bottom = assembly["bottom_z_m"]
     beam_heights = [bottom + offset for offset in assembly["beam_offsets_m"]]
     post_top = max(beam_heights) + 0.27
 
     for target in (mesh, collision):
-        for x in (-half_span, half_span):
+        for x in (left_foot, right_foot):
             target.box(CONCRETE, (x, 0.10, 0.09), (0.39, 0.37, 0.09))
             target.box(GALVANIZED, (x, 0.10, post_top / 2), (0.205, 0.19, post_top / 2))
         for height in beam_heights:
-            target.box(GALVANIZED, (0, 0.10, height), (half_span, 0.23, 0.145))
+            target.box(GALVANIZED, (beam_center, 0.10, height), (half_span, 0.23, 0.145))
 
-    for x in (-half_span, half_span):
+    for x in (left_foot, right_foot):
         mesh.box(GALVANIZED, (x, 0.10, 0.195), (0.31, 0.30, 0.025))
         for dx in (-0.25, 0.25):
             for dy in (-0.23, 0.23):
                 mesh.box(GALVANIZED, (x + dx, 0.10 + dy, 0.233), (0.025, 0.025, 0.02))
         for height in beam_heights:
-            joint_x = x + (0.205 if x < 0 else -0.205)
+            joint_x = x + (0.205 if x == left_foot else -0.205)
             mesh.box(GALVANIZED, (joint_x, 0.10, height), (0.06, 0.26, 0.18))
 
     # Vertical rails carry offset and stacked panels back to the closest crossbeam.
@@ -224,7 +241,25 @@ def collada_materials(path, materials, textures):
     tree.write(path, encoding="utf-8", xml_declaration=True)
 
 
-def build(manifest_path, output):
+def wide_gantry(assembly, frame):
+    """Adjust support positions and move the original sign stacks over mapped lane axes."""
+    panels = []
+    for panel in assembly["panels"]:
+        x = panel["center_x_m"]
+        original_center, target_center, stretch = frame["left" if x < 0 else "right"]
+        panels.append(dict(panel, center_x_m=target_center + (x - original_center) * stretch,
+                           width_m=panel["width_m"] * stretch))
+    return dict(assembly, feet_m=frame["feet"], bottom_z_m=assembly["bottom_z_m"] + 0.45, panels=panels)
+
+
+def write_assembly(assembly, name, output, materials, textures):
+    mesh, collision = build_mesh(assembly, textures)
+    path = output / f"{name}.dae"
+    write_dae(path, name, [(2, mesh)], collision)
+    collada_materials(path, materials, textures)
+
+
+def build(manifest_path, output, *, include_streaming_variants=False):
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     (output / "faces").mkdir(parents=True, exist_ok=True)
     materials = {
@@ -251,10 +286,12 @@ def build(manifest_path, output):
                 "retroreflectivity": 0.70,
             })
 
-        mesh, collision = build_mesh(assembly, textures)
-        path = output / f"{name}.dae"
-        write_dae(path, name, [(2, mesh)], collision)
-        collada_materials(path, materials, textures)
+        write_assembly(assembly, name, output, materials, textures)
+        if include_streaming_variants:
+            variant = f"{assembly['id']}_wide"
+            if variant in WIDE_GANTRY_FRAMES:
+                wide = wide_gantry(assembly, WIDE_GANTRY_FRAMES[variant])
+                write_assembly(wide, f"{PREFIX}_{variant}", output, materials, textures)
 
     (output / "main.materials.json").write_text(
         json.dumps(materials, indent=2) + "\n", encoding="utf-8", newline="\n",
@@ -265,8 +302,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--manifest", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path, help=f"Mesh directory installed at {VFS}")
+    parser.add_argument("--include-streaming-variants", action="store_true")
     args = parser.parse_args()
-    build(args.manifest, args.output)
+    build(args.manifest, args.output, include_streaming_variants=args.include_streaming_variants)
 
 
 if __name__ == "__main__":

@@ -2,6 +2,7 @@
 """Package and check the optional French road sign props."""
 import argparse
 import json
+import math
 from pathlib import Path
 from shutil import copyfile
 import struct
@@ -14,7 +15,9 @@ import numpy as np
 from PIL import Image
 
 from build_french_d301_sign_faces import build as build_faces
-from build_french_d301_sign_meshes import COLLADA_NS, PREFIX, VFS, build as build_meshes
+from build_french_d301_sign_meshes import (
+    COLLADA_NS, PREFIX, VFS, WIDE_GANTRY_FRAMES, build as build_meshes,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "server"))
@@ -23,6 +26,11 @@ from bc7 import DXGI_BC7_UNORM_SRGB, dds as encode_bc7_dds
 ADDON = ROOT / "addons/french-road-signs"
 BASE_MOD = ROOT / "mod/beamng_earth"
 ASSET_PATH = Path(VFS.lstrip("/"))
+CLIENT_FILES = (
+    Path("scripts/bne_french_road_signs/modScript.lua"),
+    Path("lua/ge/extensions/bneFrenchRoadSigns.lua"),
+    ASSET_PATH / "reviewed_placements.json",
+)
 COLLADA = {"c": COLLADA_NS}
 DDS_DX10_HEADER_BYTES = 148
 BC7_BLOCK_BYTES = 16
@@ -72,7 +80,7 @@ def cook_textures(staged):
         source.unlink()
 
 
-def validate_assets(staged, base_mod, manifest):
+def validate_assets(staged, base_mod, shapes):
     """Check both file paths and names that BeamNG resolves across mounted mods."""
     asset_dir = staged / ASSET_PATH
     paths = {file.relative_to(staged).as_posix().casefold()
@@ -91,7 +99,7 @@ def validate_assets(staged, base_mod, manifest):
         if overlap := ids & material_ids(records):
             raise ValueError(f"Material identifier already in {source}: {sorted(overlap)}")
     model_names = {path.stem.casefold() for path in base_mod.rglob("*.dae")}
-    expected = {f"{PREFIX}_{sign['id']}" for sign in manifest["assemblies"]}
+    expected = {f"{PREFIX}_{shape}" for shape in shapes}
     models = {path.stem: path for path in asset_dir.glob("*.dae")}
     if set(models) != expected or models.keys() & model_names:
         raise ValueError("Missing, unexpected or conflicting sign model names")
@@ -115,6 +123,33 @@ def validate_assets(staged, base_mod, manifest):
                 if not cooked.is_file():
                     raise ValueError(f"Missing cooked texture for {texture}")
     return len(models), len(materials)
+
+
+def stage_client(staged, shapes):
+    for path in CLIENT_FILES:
+        target = staged / path
+        if target.exists():
+            raise ValueError(f"Drop-in client path overlaps an asset: {path}")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        copyfile(ADDON / "client" / path, target)
+
+    data = json.loads((staged / CLIENT_FILES[-1]).read_text(encoding="utf-8"))
+    placements = data["placements"]
+    if data.get("format") != 1 or not isinstance(placements, list) or not placements:
+        raise ValueError("Invalid or empty reviewed placement catalogue")
+    ids = set()
+    for site in placements:
+        name, shape = site["id"], site["shape"]
+        if not isinstance(name, str) or not name or name in ids or shape not in shapes:
+            raise ValueError(f"Invalid or duplicate sign placement: {site}")
+        scale = site.get("scale_x", 1.)
+        if not (-90 <= site["lat"] <= 90 and -180 <= site["lon"] <= 180
+                and 0 <= site["bearing"] < 360 and math.isfinite(scale) and scale > 0):
+            raise ValueError(f"Invalid sign placement coordinates, bearing or scale: {name}")
+        if any(not math.isfinite(offset) for offset in site.get("road_offsets_x_m", ())):
+            raise ValueError(f"Invalid pavement sample offset: {name}")
+        ids.add(name)
+    return len(placements)
 
 
 def package(staged, output):
@@ -142,11 +177,14 @@ def main():
         copyfile(ADDON / manifest.name, manifest)
         build_faces(manifest, font, work, args.preview)
         staged = work / "mod"
-        build_meshes(manifest, staged / ASSET_PATH)
+        build_meshes(manifest, staged / ASSET_PATH, include_streaming_variants=True)
         cook_textures(staged)
-        models, materials = validate_assets(staged, BASE_MOD, json.loads(manifest.read_text(encoding="utf-8")))
+        manifest_data = json.loads(manifest.read_text(encoding="utf-8"))
+        shapes = {assembly["id"] for assembly in manifest_data["assemblies"]} | WIDE_GANTRY_FRAMES.keys()
+        sites = stage_client(staged, shapes)
+        models, materials = validate_assets(staged, BASE_MOD, shapes)
         package(staged, args.output)
-    print(f"{args.output} ({models} models, {materials} materials, no conflicts with the base mod)")
+    print(f"{args.output} ({models} models, {materials} materials, {sites} placements, no conflicts with the base mod)")
 
 
 if __name__ == "__main__":

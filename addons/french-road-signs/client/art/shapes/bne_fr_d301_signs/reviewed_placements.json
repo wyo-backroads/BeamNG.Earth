@@ -1,0 +1,162 @@
+{
+  "format": 1,
+  "placement_note": "Approximate scenery mounts checked against current mapped road widths. Coordinates denote the model base, not surveyed sign poles. Bearings indicate the direction of travel.",
+  "sources": [
+    "Road alignment from OpenStreetMap contributors, ODbL 1.0. https://www.openstreetmap.org/copyright",
+    "Corridor test sites from the 5 April 2022 order. https://www.legifrance.gouv.fr/jorf/id/JORFSCTA000045570830",
+    "Corridor reference distances from RRN2026, Ministry of the Ecological Transition, Open Licence 2.0. https://www.data.gouv.fr/datasets/bornage-du-reseau-routier-national"
+  ],
+  "placements": [
+    {
+      "id": "d301-d57-southeast",
+      "shape": "d57_exit",
+      "lat": 50.4620272,
+      "lon": 2.5369492,
+      "bearing": 146.71,
+      "road_offsets_x_m": [
+        -8.2
+      ]
+    },
+    {
+      "id": "d301-d941-east",
+      "shape": "d941_exit",
+      "lat": 50.4527497,
+      "lon": 2.5643373,
+      "bearing": 90.61,
+      "road_offsets_x_m": [
+        -6.3
+      ]
+    },
+    {
+      "id": "d301-ruitz-east-median",
+      "shape": "d301_median",
+      "lat": 50.4528657,
+      "lon": 2.5643384,
+      "bearing": 90.61,
+      "road_offsets_x_m": [
+        6.6
+      ]
+    },
+    {
+      "id": "d301-ruitz-west-shoulder",
+      "shape": "d301_roadside",
+      "lat": 50.4529864,
+      "lon": 2.5642359,
+      "bearing": 270.13,
+      "road_offsets_x_m": [
+        -6.8
+      ]
+    },
+    {
+      "id": "a16-calais-east-gantry",
+      "shape": "calais_gantry_wide",
+      "lat": 50.9356699,
+      "lon": 1.9029318,
+      "bearing": 83.47,
+      "road_offsets_x_m": [
+        -16.90,
+        -13.40,
+        -7.52,
+        -4.02,
+        4.02,
+        7.52
+      ]
+    },
+    {
+      "id": "a630-bordeaux-east-gantry",
+      "shape": "bordeaux_gantry_wide",
+      "lat": 44.7778260,
+      "lon": -0.5639474,
+      "bearing": 102.07,
+      "road_offsets_x_m": [
+        -17.89,
+        -14.39,
+        -10.89,
+        -5.25,
+        -1.75,
+        1.75,
+        5.25
+      ]
+    },
+    {
+      "id": "a5-verrieres-east-distance",
+      "shape": "a5_distance",
+      "lat": 48.2286071,
+      "lon": 4.1858612,
+      "bearing": 103.42,
+      "road_offsets_x_m": [
+        -10.5
+      ]
+    },
+    {
+      "id": "a11-chartres-rain",
+      "shape": "rain_speed_reminder",
+      "lat": 48.5115347,
+      "lon": 1.7616598,
+      "bearing": 259.16,
+      "road_offsets_x_m": [
+        -11.0
+      ]
+    },
+    {
+      "id": "a7-corridor-slow",
+      "shape": "corridor_slow",
+      "lat": 45.4491733,
+      "lon": 4.8284447,
+      "bearing": 192.2,
+      "road_offsets_x_m": [
+        -10.75
+      ]
+    },
+    {
+      "id": "a7-corridor-move",
+      "shape": "corridor_move",
+      "lat": 45.4465369,
+      "lon": 4.8276241,
+      "bearing": 192.43,
+      "road_offsets_x_m": [
+        -10.75
+      ]
+    },
+    {
+      "id": "a7-corridor-change_lane",
+      "shape": "corridor_change_lane",
+      "lat": 45.4439002,
+      "lon": 4.8268019,
+      "bearing": 192.32,
+      "road_offsets_x_m": [
+        -10.75
+      ]
+    },
+    {
+      "id": "a10-corridor-slow",
+      "shape": "corridor_slow",
+      "lat": 45.043001,
+      "lon": -0.4479144,
+      "bearing": 336.41,
+      "road_offsets_x_m": [
+        -8.75
+      ]
+    },
+    {
+      "id": "a10-corridor-move",
+      "shape": "corridor_move",
+      "lat": 45.0454971,
+      "lon": -0.449356,
+      "bearing": 337.93,
+      "road_offsets_x_m": [
+        -8.75
+      ]
+    },
+    {
+      "id": "a10-corridor-change_lane",
+      "shape": "corridor_change_lane",
+      "lat": 45.0480201,
+      "lon": -0.4507024,
+      "bearing": 339.37,
+      "road_offsets_x_m": [
+        -8.75
+      ]
+    }
+  ]
+}

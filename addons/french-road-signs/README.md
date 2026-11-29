@@ -1,10 +1,34 @@
 # French road signs for BeamNG.Earth
 
-This optional scenery pack adds eleven placeable assemblies to the French
-infrastructure set. It covers exits and direction signs from the Rocade
-Minière, two stacked motorway gantries, a roadside distance board, and motorway
-safety reminders. The mounts use representative dimensions. The faces use artwork
-drawn from the layout references and the fork’s Typoroute L1 and D-DIN fonts.
+Put [beamng-earth-french-road-signs.zip](beamng-earth-french-road-signs.zip)
+in your BeamNG.drive `mods` folder. If you have an earlier copy, replace it
+with the game closed. Start BeamNG.Earth as usual. The add-on places the
+authored models as you approach the sites in its placement catalogue.
+
+Automatic placement uses the BeamNG.Earth modding API v1 in single-player.
+The mounts are estimated from mapped road geometry and the reference photos.
+The add-on checks the ground loaded by the game before placing a sign.
+
+## Drop-in test routes
+
+These coordinates put you on the approach to each sign or set of signs.
+
+| Test route | BeamNG.Earth map pin | Drive toward |
+| --- | --- | --- |
+| D301 / D941 exit and D301 median stack | `50.452816, 2.562127` | Béthune exit, eastbound |
+| D301 roadside confirmation stack | `50.45286, 2.5680` | Houdain, westbound |
+| D301 / D57 exit | `50.46354, 2.53539` | Houdain, southeastbound |
+| Calais A16 / A26 gantry | `50.9352822, 1.8991439` | Dunkerque, eastbound |
+| Bordeaux A630 / A62 gantry | `44.7782225, -0.5663038` | Exit 19, eastbound |
+| A5 kilometer-distance board | `48.22920, 4.17964` | Langres, eastbound |
+| A11 130/110 rain reminder | `48.5116, 1.7640` | Chartres, westbound |
+| A7 safety corridor panels | `45.4500, 4.8290` | Vienne, southbound |
+| A10 safety corridor panels | `45.0420, -0.4475` | Virsac, northwestbound |
+
+The A26 Exit 13 example and nationwide procedural sign styles use the native
+fork build below.
+
+## Model names
 
 | Search for in the Asset Browser | Sign |
 | --- | --- |
@@ -20,12 +44,13 @@ drawn from the layout references and the fork’s Typoroute L1 and D-DIN fonts.
 | `bne_fr_d301_signs_corridor_move` | *Corridor de sécurité* panel 2, *je m’éloigne* |
 | `bne_fr_d301_signs_corridor_change_lane` | *Corridor de sécurité* panel 3, *je change de voie si possible* |
 
-## Drive past the streamed signs
+## Native fork build
 
-Start this branch of BeamNG.Earth with `tester_france.bat` on Windows or
+For the fork’s procedural French sign styles, start this branch of BeamNG.Earth
+with `tester_france.bat` on Windows or
 `BNE_EU_ROAD_DETAILS=on ./run_server.sh -- --regional-poles europe` on Linux.
 Use the **Highway signs** setting for the streamed guide boards. The four
-authored safety models also need the sign ZIP below in the BeamNG.drive `mods`
+authored safety models also need the sign ZIP above in the BeamNG.drive `mods`
 folder. Keep **Trees** enabled for their roadside streaming layer.
 
 | Test route | BeamNG.Earth map pin | Drive toward |
@@ -67,8 +92,10 @@ insufficient clearance. [French trial sites](https://www.legifrance.gouv.fr/jorf
    map moves its origin as you travel. For persistent scenery, place the assets
    on a regular map.
 
-The ZIP contains only namespaced assets under `art/shapes/bne_fr_d301_signs/`.
-To compare the standalone prop with the preview, place
+The ZIP ships its models, materials, placement data, and client extension
+under the add-on’s own paths. The automatic Calais and Bordeaux mounts use
+longer frames for the mapped carriageways, with the same sign faces. To
+compare the standalone prop with the preview, place
 `bne_fr_d301_signs_d941_exit` and look at the front of the cantilever.
 The face has a yellow D941 route tab, a green BÉTHUNE panel, and white
 destination panels below it.
@@ -77,8 +104,12 @@ destination panels below it.
 
 From the repository root, run `python tools/package_french_road_signs.py`
 with Pillow, NumPy, and the fork’s bundled `earthfast` extension. The builder
-checks virtual paths and material identifiers against the fork and packs the
-sign faces as mipmapped BC7 sRGB DDS textures. [BeamNG texture cooker documentation](https://documentation.beamng.com/modding/materials/texture_cooker/)
+checks placements, virtual paths, and material identifiers against the fork,
+and packs the sign faces as mipmapped BC7 sRGB DDS textures. [BeamNG texture cooker documentation](https://documentation.beamng.com/modding/materials/texture_cooker/)
+
+From the repository root, run `luajit addons/french-road-signs/tests/test_auto_spawn.lua`
+to test the spawn and cleanup lifecycle with BeamNG.Earth's Lua API and mocked
+BeamNG.drive engine calls.
 
 Base revision checked against the add-on was
 [`8852909`](https://github.com/exencendre/BeamNG.Earth/commit/885290949b7fc910ada19b9f0e93a758cc058a16).
