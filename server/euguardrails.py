@@ -11,9 +11,8 @@ import dmath
 import dnp
 import geotiles
 
-VERSION='eu-road-details-2026-11-v6-french-gore'
+VERSION='eu-road-details-2026-11-v5-motorway-verges'
 VERGE_CONTEXT_M = 32.0
-GORE_PROJECTION_PAIR_LIMIT = 65_536
 PROFILES={c:('a','red') for c in
           'AD AL AM AT AX AZ BA BE BG BY CH CY CZ DE DK EE ES FI FO FR GB GE GG GI GR HR HU IE IM IS IT JE LI LT LU LV MC MD ME MK MT NL NO PL PT RO RS RU SE SI SK SM TR UA VA XK'.split()}
 for c in 'DE IE ME TR'.split():PROFILES[c]=('mixed','red')
@@ -88,54 +87,6 @@ def _near_barrier(q,segments,reach=2.0):
 
 def is_motorway_mainline(spec):
     return spec.cls == 'motorway' and spec.oneway and not spec.link and spec.kind == 'paved'
-
-
-def road_key(fid, line):
-    return str(fid), tuple(np.round(line[0, :2], 2)), tuple(np.round(line[-1, :2], 2))
-
-
-def _gore_verge_slots(roads, plans):
-    """Indices of reserved modules and the first sloping terminal after each marker."""
-    import furniture as f
-
-    if not plans:
-        return {}, {}
-    by_key = {}
-    for fid, spec, line, *_ in roads:
-        if not is_motorway_mainline(spec):
-            continue
-        line = np.asarray(line, float)
-        if line.ndim == 2 and len(line) >= 2 and line.shape[1] >= 3:
-            by_key[road_key(fid, line)] = line
-    omit, terminals = {}, {}
-    for plan in plans:
-        start = plan.rail_line[0, :2]
-        axis = plan.rail_line[1, :2] - start
-        first = None
-        for key in sorted(plan.rail_keys & by_key.keys()):
-            line = by_key[key]
-            length = f._arclen(line)[-1]
-            if length < 4.:
-                continue
-            count = int(math.ceil(length / 2.8))
-            points, _ = f._at(line, (np.arange(count) + .5) * (length / count))
-            # Keep the full path for nearest-segment ties and folds, while bounding the point-by-segment temporary.
-            batch_size = max(1, GORE_PROJECTION_PAIR_LIMIT // (len(plan.rail_line) - 1))
-            projected = np.empty(count)
-            for start_at in range(0, count, batch_size):
-                batch = slice(start_at, start_at + batch_size)
-                projected[batch] = f._project(plan.rail_line, points[batch, :2])
-            outbound = (projected > .01) | (dnp.matmul(points[:, :2] - start, axis) >= 0.)
-            cutoff = plan.rail_start_m + 1.5  # keep the full module, or terminal toe, downstream of the setback
-            omit.setdefault(key, set()).update(np.flatnonzero(outbound & (projected < cutoff)))
-            for index in np.flatnonzero(outbound & (projected >= cutoff) & (projected <= cutoff + 2.8)):
-                candidate = (float(projected[index]), key, int(index))
-                if first is None or candidate < first:
-                    first = candidate
-        if first is not None:
-            _, key, index = first
-            terminals.setdefault(key, set()).add(index)
-    return omit, terminals
 
 
 def _verge_evidence(rows):
@@ -223,7 +174,7 @@ def sos_access(rows,phones,road_segments=None):
     return [r for i,r in enumerate(rows)if i not in removed]+caps
 
 
-def extend(frame,roads,box,elev,mapped,decks=(),*,context=None,gore_plans=()):
+def extend(frame,roads,box,elev,mapped,decks=(),*,context=None):
     """Outer rail estimates: no crossing carriageways, ramps, bridges or mapped barriers.
 
     Uses full feature station origins then half-open tile ownership. This is
@@ -238,13 +189,12 @@ def extend(frame,roads,box,elev,mapped,decks=(),*,context=None,gore_plans=()):
     rsegs=g._road_segments(roads)
     evidence=_verge_evidence(mapped if context is None else context)
     deck_segments=g._deck_segments(decks)
-    omitted, terminals = _gore_verge_slots(roads, gore_plans)
     result=list(mapped);seen=set()
     for fid,spec,line,*_ in roads:
         if not is_motorway_mainline(spec):continue
         line=np.asarray(line,float)
         if len(line)<2 or line.shape[1]<3:continue
-        identity=road_key(fid,line)
+        identity=(str(fid),tuple(np.round(line[0,:2],2)),tuple(np.round(line[-1,:2],2)))
         if identity in seen:continue
         seen.add(identity)
         length=f._arclen(line)[-1]
@@ -254,10 +204,7 @@ def extend(frame,roads,box,elev,mapped,decks=(),*,context=None,gore_plans=()):
         # Existing source direction is preserved; dir chooses the driving side.
         pts,tans=f._at(line,stations);before,_=f._at(line,stations-1.5);after,_=f._at(line,stations+1.5)
         side=(1 if country_at(frame,pts[len(pts)//2]) in LEFT_HAND else -1)*(spec.dir or 1)
-        skip = omitted.get(identity, ())
-        starts = terminals.get(identity, ())
-        for i, (p,t,a,b) in enumerate(zip(pts,tans,before,after)):
-            if i in skip:continue
+        for p,t,a,b in zip(pts,tans,before,after):
             n=np.array([-t[1],t[0]])*side
             q=p.copy();q[:2]+=n*(spec.width/2+1.0)
             if not geotiles.box_owns(box,*q[:2]):continue
@@ -272,14 +219,8 @@ def extend(frame,roads,box,elev,mapped,decks=(),*,context=None,gore_plans=()):
             if side<0:forward=-forward
             back=np.cross([0,0,1],forward);back/=max(dnp.norm(back),1e-9)
             up=np.cross(forward,back)
-            part='run'
-            if i in starts:
-                drive=t*(spec.dir or 1)
-                part='start' if dnp.matmul(forward[:2],drive)>0 else 'end'
-                # The 3 m terminal has its pivot at its tall end. It fills the same slot as one 3 m run.
-                q[:2]+=drive*1.5
             lat,lon,_=frame.enu_to_geodetic(q[0],q[1],q[2])
             q[2]=float(frame.geodetic_to_enu(lat,lon,float(np.asarray(elev(lat,lon))))[2])
-            row=[group_index(country,str(fid),part),*map(float,q),math.degrees(dmath.atan2(forward[1],forward[0])),0.,.9,0.,*forward,*back,*up]
+            row=[group_index(country,str(fid)),*map(float,q),math.degrees(dmath.atan2(forward[1],forward[0])),0.,.9,0.,*forward,*back,*up]
             result.append(row)
     return sos_access(localize(frame,result),phones,rsegs)

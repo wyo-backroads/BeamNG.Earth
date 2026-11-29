@@ -205,25 +205,20 @@ def local_direction(mesh, position, travel, layout, yield_top=None):
     mesh.box(sm.METAL, (0., offset, (z + base) / 2), (half, half, (z - base) / 2))
 
 
-def roundabout_layout(panels, branches=()):
-    exits = {tuple(leg['exit']): dict(leg) for leg in branches}
+def roundabout_layout(panels):
+    exits = {}
     for panel in panels:
         if 'exit' not in panel:
             continue
-        key = tuple(panel['exit'])
+        key = panel['turn']
+        if key in exits and panel['exit'] != exits[key]['exit']:
+            continue
         current = exits.setdefault(key, dict(panel, names=[]))
-        names = list(dict.fromkeys(current['names'] + panel['names']))[:2]
-        if not current['names']:
-            current.update(panel)
-        current['names'] = names
-    named = [panel for panel in exits.values() if panel['names']]
-    if not named or len(exits) < 2:
+        current['names'] = list(dict.fromkeys(current['names'] + panel['names']))[:2]
+    if len(exits) < 2:
         return None
-    longest = max(sm.measure(sm.clean(name), 'l1')[0] for panel in named for name in panel['names'])
-    rows = max(sum(len(panel['names']) for panel in named if panel['turn'] == turn)
-               for turn in ('left', 'right', 'straight'))
-    ordered = sorted(exits.values(), key=lambda panel: (abs(panel['angle']), panel['angle']))
-    return ordered, min(3.65, max(2.78, 1.62 + longest * .16)), 1.92 + .23 * max(0, rows - 2)
+    longest = max(sm.measure(sm.clean(name), 'l1')[0] for p in exits.values() for name in p['names'])
+    return exits, min(3.65, max(2.78, 1.62 + longest * .16)), 1.92
 
 
 def roundabout(mesh, position, travel, layout):
@@ -232,12 +227,7 @@ def roundabout(mesh, position, travel, layout):
     bottom = 1.48
     mesh.transform(position, travel)
     board(mesh, w, h, bottom + h / 2, sm.WHITE, r=.035)
-    named_turns = {p['turn'] for p in exits if p['names']}
-    cx = 0.
-    if 'left' in named_turns and 'right' not in named_turns:
-        cx = .24
-    elif 'right' in named_turns and 'left' not in named_turns:
-        cx = -.24
+    cx = .31 if 'left' in exits and 'right' not in exits else -.31 if 'right' in exits and 'left' not in exits else 0.
     cz = bottom + .68
     ring = np.array([cx, cz])
 
@@ -259,20 +249,21 @@ def roundabout(mesh, position, travel, layout):
     for a, b in zip(circle, circle[1:]):
         ink([ring + a*radius, ring + b*radius, ring + b*.237, ring + a*.237])
     stroke(np.array([cx, bottom + .043]), ring + np.array([0., -.27]), .042)
-    label_rows = {'straight': .27, 'left': .58, 'right': .58}
-    for panel in exits:
-        turn = panel['turn']
-        angle = math.radians(max(-125., min(125., panel['angle'])))
-        ray = np.array([-dmath.sin(angle), dmath.cos(angle)])
-        if not panel['names']:
-            stroke(ring + ray * .275, ring + ray * .49, .035)
-            continue
-        end = ring + ray * .69
-        side = -1. if turn == 'left' else 1. if turn == 'right' else 0.
-        label_x = side * (w/2 - .69) if side else cx
-        label_z = bottom + h - label_rows[turn]
-        limit = min(1.23, w*.42) if side else w - .4 - abs(cx)
-        label_rows[turn] += len(panel['names']) * .19 + .08
+    for turn, panel in exits.items():
+        horizontal = -1. if turn == 'left' else 1. if turn == 'right' else 0.
+        if horizontal:
+            # Preserve the side of the real exit, with enough space for the label block.
+            dy = .24 if abs(panel.get('angle', 90.)) < 75. else .05
+            ray = np.array([horizontal, dy])
+            ray /= dnp.norm(ray)
+            end = ring + ray * .69
+            label_x = horizontal * (w/2 - .68)
+            label_z = bottom + 1.16
+            limit = min(1.17, w*.42)
+        else:
+            ray = np.array([0., 1.])
+            end = ring + ray * .69
+            label_x, label_z, limit = cx, bottom + 1.65, w - .4 - abs(cx)
         shaft = end - ray * .10
         normal = np.array([-ray[1], ray[0]]) * .105
         stroke(ring + ray*.275, shaft, .042)

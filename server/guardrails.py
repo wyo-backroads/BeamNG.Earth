@@ -1271,17 +1271,13 @@ def bridge_rows(parapets, frame=None):
 
 
 def forest_rows(frame, infra_fn, exact, elev, decks=(), parapets=(), bridge_rails=False,
-                supported_decks_out=None, roads=(), gore_planners=()):
+                supported_decks_out=None, roads=()):
     enabled = euguardrails.enabled()
     context_box = exact
     if enabled and any(euguardrails.is_motorway_mainline(spec) for _, spec, *_ in roads):
         # Inspect mapped verges and terminals across the tile seam. Ownership
         # remains local, even when the neighbouring rail suppresses a fallback.
         pad = euguardrails.VERGE_CONTEXT_M
-        if gore_planners:
-            import frgore
-
-            pad = max(pad, frgore.CONTEXT_M)
         x0, y0, x1, y1 = exact
         context_box = x0 - pad, y0 - pad, x1 + pad, y1 + pad
     context = _mapped_forest_rows(frame, infra_fn, context_box, elev, decks, parapets, bridge_rails,
@@ -1289,5 +1285,4 @@ def forest_rows(frame, infra_fn, exact, elev, decks=(), parapets=(), bridge_rail
     if not enabled:
         return context
     rows = context if context_box is exact else [r for r in context if geotiles.box_owns(exact, *r[1:3])]
-    gore_plans = [plan for planner in gore_planners for plan in planner(context)]
-    return euguardrails.extend(frame, roads, exact, elev, rows, decks, context=context, gore_plans=gore_plans)
+    return euguardrails.extend(frame, roads, exact, elev, rows, decks, context=context)

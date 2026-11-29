@@ -6,9 +6,6 @@ not a survey of the actual gantries. No through-city name is inferred from an ex
 import re
 from collections import OrderedDict
 from concurrent.futures import CancelledError
-from functools import lru_cache
-from itertools import combinations
-import json
 import logging
 import threading
 import time
@@ -156,16 +153,10 @@ def full_exit_destinations(obj):
 
 
 def roadside_size(label, kind, state=None):
+    import frhighwaysigns
     if kind == 'ramp':
         return 1.55, .65
-    # The same exit survives across neighboring tiles with identical legend data.
-    return _roadside_size(json.dumps(label, sort_keys=True, ensure_ascii=False), kind == 'advance')
-
-
-@lru_cache(maxsize=1024)
-def _roadside_size(encoded_label, advance):
-    import frhighwaysigns
-    plan = frhighwaysigns.compose(json.loads(encoded_label), True, '500 m' if advance else '', roadside=True)
+    plan = frhighwaysigns.compose(label, True, '500 m' if kind == 'advance' else '', roadside=True)
     return (plan['width'], plan['height']) if plan else (2.8, .65)
 
 
@@ -181,9 +172,6 @@ def _advance_cantilever(frame, sign, obj, pavements, elev, chunks):
                                     extra['main_ids'], exact=extra.get('fr_bundled', False))
     if match is None or match[2][2].cls != 'motorway':
         return None
-    stacks = frhighwaysigns.roadside_stacks(sign)
-    if not stacks:
-        return None
     _, _, near, travel, paved_width = match
     at = near[6]
     right = np.array([travel[1], -travel[0]])
@@ -191,8 +179,7 @@ def _advance_cantilever(frame, sign, obj, pavements, elev, chunks):
     # The face covers the right side of the approach, while the post stays out
     # of the whole rendered ribbon including its paved shoulder.
     board = edge - min(3.2, edge*.65)
-    width = max(plan['width'] for plan, _ in stacks)
-    height = max(offset+plan['height'] for plan, offset in stacks)
+    width = sign['width']
     start = max(edge+1.25, board+width/2+.70)
     arm_left = -width/2 + .15
     outlines = exitsigns._outlines(pavements)
@@ -211,8 +198,8 @@ def _advance_cantilever(frame, sign, obj, pavements, elev, chunks):
         feet = at+(post+np.array([-.32, .32]))[:, None]*right
         samples = np.vstack((samples, feet))
         lat, lon, _ = frame.enu_to_geodetic(samples[:, 0], samples[:, 1], 0.)
-        heights = np.asarray(elev(lat, lon), dtype=float)
-        ground = np.asarray(frame.geodetic_to_enu(lat, lon, heights)[2])
+        height = np.asarray(elev(lat, lon), dtype=float)
+        ground = np.asarray(frame.geodetic_to_enu(lat, lon, height)[2])
         if not np.isfinite(ground).all() or abs(ground[-2]-ground[-1]) > .30:
             continue
         centre = at+right*board
@@ -223,9 +210,11 @@ def _advance_cantilever(frame, sign, obj, pavements, elev, chunks):
         bottom = max(float(ground.max()), surface, base)+6.
         if bottom-base > 9.:
             continue  # descending shoulder would need an unusually tall support
-        beam = bottom+max(offset+plan['body_height'] for plan, offset in stacks)*.48
+        plan = frhighwaysigns.compose(sign['label'], True, sign['distance'], roadside=True, side=sign['side'])
+        if plan is None:
+            return None
+        beam = bottom+plan['body_height']*.48
         return dict(sign, centre=[*map(float, centre), surface], travel=travel.tolist(), bottom=bottom,
-                    width=width, height=height,
                     fr_advance_arm=dict(post=post-board, base=base, left=arm_left, beam=beam))
     return None
 
@@ -246,109 +235,22 @@ def _cantilever_extents(sign):
             dict(sign, centre=post_centre, width=.64, bottom=arm['base'], height=arm['beam']-arm['base']+.35)]
 
 
-def _support_clear(candidate, existing):
+def advance_cantilevers(frame, roadside, overheads, objects, contexts, elev, chunks):
+    """Promote advance boards after normal station conflict resolution."""
     import signlayout
 
-    return not any(signlayout.overlap(envelope, other)
-                   for envelope in _cantilever_extents(candidate)
-                   for source in existing for other in _cantilever_extents(source))
-
-
-def _advance_groups(stations, roadside):
-    """Only inspect neighbors within the possible 15 m shared support span."""
-    if len(stations) < 2:
-        return
-    axis = int(np.argmax(np.ptp([point for _, point, _ in stations], axis=0)))
-    ordered = sorted(stations, key=lambda station: station[1][axis])
-    for start, (i, a, da) in enumerate(ordered):
-        nearby = []
-        for index in range(start+1, len(ordered)):
-            j, b, db = ordered[index]
-            if b[axis]-a[axis] > 15.+1e-9:
-                break
-            if roadside[i]['id'] == roadside[j]['id']:
-                continue
-            gap = dnp.norm(a-b)
-            if gap <= 15. and dnp.dot(da, db) >= .985:
-                nearby.append((j, b, db, gap))
-                yield -2, gap, tuple(sorted((i, j))), np.mean([a, b], axis=0)
-        for (j, b, db, first), (k, c, dc, second) in combinations(nearby, 2):
-            if roadside[j]['id'] == roadside[k]['id']:
-                continue
-            gap = max(first, second, dnp.norm(b-c))
-            if gap <= 15. and dnp.dot(db, dc) >= .985:
-                indices, points = zip(*sorted(((i, a), (j, b), (k, c)), key=lambda station: station[0]))
-                yield -3, gap, indices, np.mean(points, axis=0)
-
-
-def _close_advance_stations(frame, roadside, objects, contexts):
-    """Find independently measured advance stations on the same rendered pavement."""
-    import exitsigns
-
-    advances = [(i, sign) for i, sign in enumerate(roadside)
-                if sign['kind'] == 'advance' and sign['style'] == 'exit']
-    if len({sign['id'] for _, sign in advances}) < 2:
-        return []
-    by_way = {}
-    paths = {}
-    for i, sign in advances:
-        extra = objects[sign['id']]['exit']
-        if extra.get('main_tags', {}).get('highway') not in (None, 'motorway'):
-            continue
-        if sign['id'] not in paths:
-            path = exitsigns._xy(frame, extra['approach'])
-            paths[sign['id']] = path, exitsigns._station(path, 1e12)
-        path, end = paths[sign['id']]
-        if end is None or end[2] < sign['advance_m']+20.:
-            continue
-        q, travel, _ = exitsigns._station(path, end[2]-sign['advance_m'])
-        match = throughsigns._candidate(contexts[sign['id']], q, travel, extra['main_ids'], exact=True)
-        if match is not None and match[0] <= 6. and match[2][2].cls == 'motorway':
-            by_way.setdefault(match[1], []).append((i, match[2][6], match[3]))
-    candidates = (group for stations in by_way.values() for group in _advance_groups(stations, roadside))
-    # Try the full span first. Every eligible pair remains available on failure.
-    return sorted(candidates, key=lambda group: group[:3])
-
-
-def _share_advance_arms(frame, roadside, overheads, objects, contexts, elev, chunks):
-    import signroads
-
     result = list(roadside)
-    for _, _, indices, at in _close_advance_stations(frame, roadside, objects, contexts):
-        if any(result[i] is None or 'fr_advance_arm' in result[i] for i in indices):
-            continue
-        # The shortest advance notice sits above the farther exits' faces.
-        primary, *others = sorted(indices, key=lambda i: (-result[i]['advance_m'], result[i]['id']))
-        base = result[primary]
-        pavements = [contexts[result[i]['id']] for i in indices]
-        pvs = pavements[0]
-        if any(rows is not pvs for rows in pavements[1:]):
-            pvs = signroads.Pavements([row for rows in pavements for row in rows])
-        partners = [{key: result[i][key] for key in ('label', 'distance', 'side')} for i in others]
-        shared = dict(base, road_point=at, fr_advance_partners=partners)
-        candidate = _advance_cantilever(frame, shared, objects[base['id']], pvs, elev, chunks)
-        if candidate is None:
-            continue
-        existing = (*overheads, *(sign for k, sign in enumerate(result) if k not in indices and sign is not None))
-        if _support_clear(candidate, existing):
-            result[primary] = candidate
-            for i in others:
-                result[i] = None
-    return [sign for sign in result if sign is not None]
-
-
-def advance_cantilevers(frame, roadside, overheads, objects, contexts, elev, chunks):
-    """Share compatible advance stations, then promote the remaining clear boards."""
-    result = _share_advance_arms(frame, roadside, overheads, objects, contexts, elev, chunks)
     for i, sign in enumerate(result):
-        if sign['kind'] != 'advance' or 'fr_advance_arm' in sign:
+        if sign['kind'] != 'advance':
             continue
         oid = sign['id']
         candidate = _advance_cantilever(frame, sign, objects[oid], contexts[oid], elev, chunks)
         if candidate is None:
             continue
         existing = (*overheads, *result[:i], *result[i+1:])
-        if _support_clear(candidate, existing):
+        if not any(signlayout.overlap(envelope, other)
+                   for envelope in _cantilever_extents(candidate)
+                   for source in existing for other in _cantilever_extents(source)):
             result[i] = candidate
     return result
 

@@ -18,7 +18,6 @@ FONT_PATH=Path(__file__).with_name('data')/'sign_font.json'
 MATERIALS=['bne_sign_'+s for s in ('white','red','black','metal','yellow','glyph','blue','green','glyph_white')]
 WHITE,RED,BLACK,METAL,YELLOW,GLYPH,BLUE,GREEN,GLYPH_WHITE=range(9)
 COLOUR={key:i for i,key in enumerate(('white','red','black','metal','yellow','glyph','blue','green','glyph_white'))}
-ROUNDABOUT_ARROW_DIAMETER = .65
 
 @lru_cache(maxsize=1)
 def font():return json.loads(FONT_PATH.read_text(encoding='utf-8'))
@@ -295,35 +294,6 @@ class Mesh:
                                    (.38, -.38), (.34, .15), (.20, .01), (-.16, .37)])
         for triangle in buildings.triangulate(outline):
             self.face(WHITE, [(x, -.031, centre + z) for x, z in outline[triangle]])
-
-    def roundabout_arrow(self, position, into):
-        """French B21-1: a white horizontal right arrow on an opaque blue disc."""
-        import buildings
-
-        self.transform(position, into)
-        radius, centre = ROUNDABOUT_ARROW_DIAMETER / 2, 1.30
-        front_y, back_y = -.023, .023
-        angles = np.linspace(0., math.pi, 19)[1:-1]
-        upper = [(radius, 0.)] + [(radius * dmath.cos(a), radius * dmath.sin(a)) for a in angles] + [(-radius, 0.)]
-        lower = [(x, -z) for x, z in reversed(upper)]
-        arrow = [(-.225, 0.), (-.225, .048), (.015, .048), (.015, .120), (.240, 0.)]
-        mirrored = [(x, -z) for x, z in reversed(arrow[1:-1])]
-
-        # The two blue half-fields share seams with the arrow. There is no
-        # metal or blue cap underneath that can fight the white at distance.
-        top = upper + arrow
-        bottom = [(x, -z) for x, z in reversed(top)]
-        for material, outline in ((BLUE, top), (BLUE, bottom), (WHITE, list(reversed(arrow + mirrored)))):
-            points = np.asarray(outline)
-            for triangle in buildings.triangulate(points):
-                self.face(material, [(x, front_y, centre + z) for x, z in points[triangle]])
-
-        rim = upper + lower[1:-1]
-        rear = [(x, back_y, centre + z) for x, z in rim]
-        self.face(METAL, rear[::-1])
-        for a, b in zip(rear, rear[1:] + rear[:1]):
-            self.face(METAL, [(a[0], front_y, a[2]), a, b, (b[0], front_y, b[2])])
-        self.box(METAL, (0., .047, .59), (.027, .031, .71))
 
     def write(self,path):
         if not self.t:return False

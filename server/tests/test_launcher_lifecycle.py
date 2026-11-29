@@ -24,32 +24,6 @@ class Clock:
             raise AssertionError("unbounded launcher wait")
 
 
-class SourceLauncherTest(unittest.TestCase):
-    def test_launch_game_uses_normal_launcher_with_fork_settings(self):
-        import start
-
-        user_dir = "/game user folder"
-        with tempfile.TemporaryDirectory() as d, ExitStack() as stack:
-            stamp = Path(d, "requirements-stamp")
-            stamp.write_text("current", encoding="utf-8")
-            stack.enter_context(mock.patch.object(sys, "argv", ["start.py", "--launch-game", "--keep-mod", "--",
-                                                               "--regional-poles", "europe"]))
-            stack.enter_context(mock.patch.object(start.install, "load_config", return_value={"user_dir": user_dir}))
-            stack.enter_context(mock.patch.object(start.install, "venv_python", return_value=sys.executable))
-            stack.enter_context(mock.patch.object(start.install, "REQ_STAMP", str(stamp)))
-            stack.enter_context(mock.patch.object(start.install, "requirements_hash", return_value="current"))
-            install_mod = stack.enter_context(mock.patch.object(start.install, "install_mod"))
-            launcher_call = stack.enter_context(mock.patch.object(start.subprocess, "call", return_value=7))
-            with self.assertRaises(SystemExit) as stopped:
-                start.main()
-        self.assertEqual(stopped.exception.code, 7)
-        install_mod.assert_not_called()
-        launcher_call.assert_called_once_with(
-            [sys.executable, os.path.join(start.ROOT, "launcher.py"), "--no-update-check", "--no-beammp",
-             "--user-dir", user_dir, "--keep-mod", "--", "--regional-poles", "europe"], cwd=start.ROOT,
-        )
-
-
 class GameLifecycleTest(unittest.TestCase):
     def follow(self, windows=True, alive=None, dialog=None, server_exit=None, proc=None):
         clock = Clock()

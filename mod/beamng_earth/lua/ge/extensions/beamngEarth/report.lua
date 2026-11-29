@@ -30,6 +30,11 @@ M.BENCH_S = 30
 -- elsewhere (the user, 2026-10-20: the mod should be effectively off on other maps)
 M.LEVEL_ID = 'beamng_earth'
 local ourLevel = false
+local function onLevel() ourLevel = rawget(_G, 'getCurrentLevelIdentifier') ~= nil and getCurrentLevelIdentifier() == M.LEVEL_ID end
+M.onClientStartMission = onLevel
+function M.onClientEndMission() ourLevel = false end
+function M.onExtensionLoaded() if scenetree and scenetree.MissionGroup then onLevel() end end
+function M.inOurLevel() return ourLevel end
 M.RING = 900            -- frames kept for the "recent" statistics in a report (~10 s at 90 fps)
 M.DIR = 'beamngEarth/reports/'
 M.SAVED_S = 30          -- the "report saved" window closes itself after this long
@@ -45,31 +50,10 @@ local saved = nil       -- the "report saved" window: { folder, dir, url, untilT
 local ring, ringN = {}, 0
 local ring60, ring60N = {}, 0
 local heldRing = {}     -- (beside ring: why the car was held in that frame, or false: stats)
-local lastFrameMs
 local toast, toastUntil = nil, 0
 local count = 0
 local indexed = {}      -- report folders already in index.jsonl (a re-save rewrites the files only)
 local lastKind = 'map'
-
-local function resetFrames()
-  lastFrameMs, ringN, ring60N = nil, 0, 0
-  if prof then
-    if prof.form and prof.form.data then form = prof.form end
-    prof, toast = nil, nil
-  end
-end
-
-local function onLevel()
-  resetFrames()
-  ourLevel = rawget(_G, 'getCurrentLevelIdentifier') ~= nil and getCurrentLevelIdentifier() == M.LEVEL_ID
-end
-M.onClientStartMission = onLevel
-function M.onClientEndMission()
-  ourLevel = false
-  resetFrames()
-end
-function M.onExtensionLoaded() if scenetree and scenetree.MissionGroup then onLevel() end end
-function M.inOurLevel() return ourLevel end
 
 -- wall seconds (os.clock is the process CPU time over all threads: stopwatch.lua)
 local wallMs = require('beamngEarth/stopwatch').clock()
@@ -155,29 +139,6 @@ local function platform(name)
   return P and try(P[name])
 end
 
-local function engineMetrics()
-  local metrics = {}
-  local debug = rawget(_G, 'Engine') and Engine.Debug
-  if debug then try(debug.getLastPerformanceMetrics, metrics) end
-  return metrics
-end
-
-local function fpsLimit()
-  local engine = rawget(_G, 'Engine')
-  if engine and engine.getCurrentFpsLimitReason then return safe(engine.getCurrentFpsLimitReason) end
-end
-
-local function busiestEngineScope(metrics)
-  local name, ms = nil, 0
-  for key, value in pairs(metrics) do
-    if type(key) == 'string' and type(value) == 'number' and value > ms
-        and not key:find('^phys') and not key:find('^virt') then
-      name, ms = key, value
-    end
-  end
-  if name then return { [name] = ms } end
-end
-
 -- What the game can tell about the machine, the game and its graphics settings, the mod and the server
 -- (hardware.json). The engine calls are those of the game's own hardware page and screenshot metadata
 -- (lua/ge/extensions/core/hardwareinfo.lua getInfo(), lua/ge/screenshot.lua getMetadataJson()); every
@@ -238,8 +199,10 @@ local function capture()
     local fw = core_camera.getForward and core_camera.getForward()
     d.camera = { pos = { c.x, c.y, c.z }, forward = fw and { fw.x, fw.y, fw.z } or nil }
   end
-  d.engineMetrics = engineMetrics()
-  d.fpsLimit = fpsLimit()
+  local m = {}
+  if Engine.Debug and Engine.Debug.getLastPerformanceMetrics then pcall(Engine.Debug.getLastPerformanceMetrics, m) end
+  d.engineMetrics = m
+  d.fpsLimit = safe(function() return Engine.getCurrentFpsLimitReason and Engine.getCurrentFpsLimitReason() end)
   d.vram = safe(function() return Engine.Render and Engine.Render.getVRAMUsage and Engine.Render.getVRAMUsage() end)
   local recent = {}
   local recentHeld = {}
@@ -353,23 +316,17 @@ function M.profilerAttach()
   toast, toastUntil = 'The report window opens when the profiler ends', now() + 3
 end
 
-local function profFrame(frameAtMs, prevFrameAtMs, why)
+local function profFrame(dtMs)
   local b = prof
-  local t = frameAtMs / 1000 - b.t0
-  local dtMs = frameAtMs - prevFrameAtMs
+  b.dts[#b.dts + 1] = dtMs
+  local why = heldNow()
+  b.held[#b.held + 1] = why
+  local t = now() - b.t0
   local core = rawget(_G, 'beamngEarth_core')
-  local metrics
-  -- Skip the interval already in progress when the recording started.
-  if prevFrameAtMs / 1000 >= b.t0 then
-    b.dts[#b.dts + 1] = dtMs
-    b.held[#b.held + 1] = why
-    if dtMs > 50 then
-      local veh = getPlayerVehicle and getPlayerVehicle(0)
-      local p = veh and veh:getPosition()
-      metrics = engineMetrics()
-      b.hitches[#b.hitches + 1] = { t = t, ms = dtMs, pos = p and { p.x, p.y, p.z } or nil, held = why or nil,
-        engine = busiestEngineScope(metrics), fpsLimit = fpsLimit() }
-    end
+  if dtMs > 50 then
+    local veh = getPlayerVehicle and getPlayerVehicle(0)
+    local p = veh and veh:getPosition()
+    b.hitches[#b.hitches + 1] = { t = t, ms = dtMs, pos = p and { p.x, p.y, p.z } or nil, held = why or nil }
   end
   if math.floor(t) > b.lastSample then
     b.lastSample = math.floor(t)
@@ -387,7 +344,9 @@ local function profFrame(frameAtMs, prevFrameAtMs, why)
         s.pacerWait = st.pacer and st.pacer.wait or nil     -- (the frame pacer's sleep, inside the engine's LuaPre)
       end
     end
-    s.metrics = metrics or engineMetrics()
+    local m = {}
+    if Engine.Debug and Engine.Debug.getLastPerformanceMetrics then pcall(Engine.Debug.getLastPerformanceMetrics, m) end
+    s.metrics = m
     b.track[#b.track + 1] = s
   end
   if t >= b.dur then
@@ -437,20 +396,15 @@ function M.status()
     sendOpen = sender.isOpen(), send = name and sender.status(name) or nil }
 end
 
-function M.onPreRender()
-  if not ourLevel then return end
-  -- BeamNG smooths dtReal. Use elapsed wall time between callbacks to preserve individual hitches.
-  local frameAtMs, prevFrameAtMs = wallMs(), lastFrameMs
-  lastFrameMs = frameAtMs
-  if not prevFrameAtMs or frameAtMs <= prevFrameAtMs then return end
-  local ms = frameAtMs - prevFrameAtMs
-  local why = heldNow()
+function M.onPreRender(dtReal)
+  if not ourLevel or not dtReal or dtReal <= 0 then return end
+  local ms = dtReal * 1000
   ringN = ringN + 1
   ring[(ringN - 1) % M.RING + 1] = ms
   ring60N = ring60N + 1
   ring60[(ring60N - 1) % M.RING60 + 1] = ms
-  heldRing[(ringN - 1) % M.RING + 1] = why
-  if prof then profFrame(frameAtMs, prevFrameAtMs, why) end
+  heldRing[(ringN - 1) % M.RING + 1] = heldNow()
+  if prof then profFrame(ms) end
 end
 
 local function wrapped(s)

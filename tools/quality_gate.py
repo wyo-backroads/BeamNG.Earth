@@ -31,7 +31,7 @@ MODULES = (
     "test_designs", "test_de_signs", "test_germany", "test_lane_rules", "test_regionaldata", "test_bdtopo",
     "test_fr_addon_references", "test_fr_advance_cantilevers", "test_fr_gantry_sharing",
     "test_fr_highway_composition", "test_fr_local_directions", "test_french_sign_face_depth",
-    "test_fr_motorway_end", "test_frroundabouts", "test_road_detail_corrections", "test_fr_safetyboards", "test_sign_packaging",
+    "test_fr_safetyboards", "test_sign_packaging",
 )
 
 

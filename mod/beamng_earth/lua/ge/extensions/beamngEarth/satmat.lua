@@ -16,9 +16,8 @@
 -- Tiles without `material` (protocol 3, `--imagery off`) keep the static far-tile material and
 -- never come here.
 -- Pooled names (bngEarthFar_<session>_<n>, server/matslots.py, 2026-10-16): the server hands a name to
--- another tile once no tile of ours uses it. An unused Material waits for its next tile in the active
--- pool and then switches to that tile's texture (ref). A world-server restart changes the pool prefix.
--- The previous pool is deleted as its references finish. The engine's per-frame cost grows with
+-- another tile once no tile of ours uses it, so such a Material is never deleted; unused, it waits for
+-- its next tile and then switches to that tile's texture (ref). The engine's per-frame cost grows with
 -- every Material ever created, deleted ones included (2026-10-16: the far field's per-tile Materials
 -- slowed the game with every teleport).
 --
@@ -128,7 +127,7 @@ end
 M._setTexture = setTexture  -- (tests)
 
 local mats = {}       -- name -> { refs = n, texture = path, fallback = diffuse set for a missing file }
-local delQ, dqH, dqT = {}, 1, 0 -- names whose refs reached 0, to delete (FIFO); checked again when run
+local delQ = {}       -- names whose refs reached 0, to delete (FIFO); checked again when run
 local queued = {}     -- name -> true while in delQ
 local nMats = 0
 local retexQ, rqH, rqT = {}, 1, 0 -- names with a texture switch to run (FIFO)
@@ -137,33 +136,8 @@ local nRetex = 0      -- switches done
 local detailChecked, detailOk = false, false
 local warned = {}
 
--- Is the name a pooled one (kept and reused while its server session is active)?
+-- Is the name a pooled one (kept and re-used, never deleted)?
 function M.pooled(name) return type(name) == 'string' and name:find('^bngEarthFar_') ~= nil end
-
-local function queueDelete(name)
-  if not queued[name] then
-    queued[name] = true
-    dqT = dqT + 1
-    delQ[dqT] = name
-  end
-end
-
--- server/earthd.py names each pool using the last four characters of its session ID.
--- Old tiles can still draw through an anchor handoff, so only their final unref enables deletion.
-function M.retirePool(previousSession, currentSession)
-  if type(previousSession) ~= 'string' or type(currentSession) ~= 'string' then return end
-  local previous = 'bngEarthFar_' .. previousSession:sub(-4) .. '_'
-  local current = 'bngEarthFar_' .. currentSession:sub(-4) .. '_'
-  if previous == current then return end
-  for name, e in pairs(mats) do
-    if name:sub(1, #previous) == previous then
-      e.retired = true
-      if e.refs == 0 then queueDelete(name) end
-    elseif name:sub(1, #current) == current then
-      e.retired = nil
-    end
-  end
-end
 
 local function warnOnce(key, text)
   if warned[key] then return end
@@ -291,7 +265,10 @@ function M.unref(name)
   if e.refs <= 0 then
     e.refs = 0
     retexWant[name] = nil -- nobody shows it: a queued switch is dropped when it comes up
-    if e.retired or not M.pooled(name) then queueDelete(name) end
+    if not queued[name] and not M.pooled(name) then
+      queued[name] = true
+      delQ[#delQ + 1] = name
+    end
   end
 end
 
@@ -353,25 +330,30 @@ end
 function M.texture(name) local e = mats[name]; return e and e.texture end
 function M.retexCount() return nRetex end
 
--- Queued entries are rechecked at their turn in case another tile now holds them.
-function M.hasDeletes() return dqH <= dqT end
+-- Materials waiting for deletion that nobody uses again.
+function M.hasDeletes()
+  for _, name in ipairs(delQ) do
+    local e = mats[name]
+    if e and e.refs == 0 then return true end
+  end
+  return false
+end
 
--- Check one deletion per governor unit. A reused material stays until its final unref.
+-- Delete the next unused material (a governor unit). Returns true if one was deleted, false if
+-- the queue held only re-used names (they are dropped from it).
 function M.deleteNext()
-  if dqH > dqT then return false end
-  local name = delQ[dqH]
-  delQ[dqH] = nil
-  queued[name] = nil
-  dqH = dqH + 1
-  if dqH > dqT then delQ, dqH, dqT = {}, 1, 0 end
-  local e = mats[name]
-  if e and e.refs == 0 and (e.retired or not M.pooled(name)) then
-    mats[name] = nil
-    retexWant[name] = nil -- its queued switch (if any) is dropped when it comes up
-    nMats = nMats - 1
-    local m = scenetree.findObject(name)
-    if m then m:delete() end -- editor/api/material.lua:234 deletes Materials the same way
-    return true
+  while #delQ > 0 do
+    local name = table.remove(delQ, 1)
+    queued[name] = nil
+    local e = mats[name]
+    if e and e.refs == 0 then
+      mats[name] = nil
+      retexWant[name] = nil -- its queued switch (if any) is dropped when it comes up
+      nMats = nMats - 1
+      local m = scenetree.findObject(name)
+      if m then m:delete() end -- editor/api/material.lua:234 deletes Materials the same way
+      return true
+    end
   end
   return false
 end
@@ -383,7 +365,7 @@ function M.clearAll()
     local m = scenetree.findObject(name)
     if m then m:delete() end
   end
-  mats, delQ, dqH, dqT, queued, nMats = {}, {}, 1, 0, {}, 0
+  mats, delQ, queued, nMats = {}, {}, {}, 0
   retexQ, rqH, rqT, retexWant = {}, 1, 0, {}
   detailChecked = false
   srgbOf, nSrgb = {}, 0

@@ -115,7 +115,6 @@ M.MATERIAL = 'bngEarthFar_v3' -- the material name inside the server's shapes (d
 M.MATERIALS_FILE = '/levels/beamng_earth/art/shapes/beamngEarth/main.materials.json'
 M.HIDE_DEPTH = 2.0      -- covered tile without a server `sink`: how far it sinks before it hides
 M.DELETE_PRESSURE = 64  -- deletes wait for the import queue unless this many objects are doomed
-M.MAT_DELETES_PER_FRAME = 16  -- an unused pool from an old server is released in small batches
 -- Lazy unloading (the user, 2026-10-12: "maybe a more lazy unloading system would be better"): a tile
 -- removed from the current anchor is kept hidden as a spare for SPARE_S, at most SPARE_MAX of them, and
 -- revived when the server sends the same tile (key and shape file) again instead of importing it again.
@@ -1443,7 +1442,6 @@ switchAnchor = function(newAnchorId, keepOld, blk, newSession, newAnchor)
   anchorId = newAnchorId
   if newSession ~= nil and newSession ~= session then
     lossy = {} -- anchor ids of the previous session mean nothing to the new server
-    satmat.retirePool(session, newSession)
     session = newSession
   end
   doneReceived = false
@@ -1758,7 +1756,9 @@ function M.update(gov, dt, cam, player)
     old, oldCount, oldFrames = {}, 0, {}
   end
 
-  -- 6. Delete old objects once imports leave room or the queue is under pressure.
+  -- 6. deletes; then the materials no object uses any more (never before their last object).
+  --    Not in a frame that imported a tile (unless under pressure): a textured import (~3 ms) plus
+  --    its material and a few deletes would make a frame more than 4 ms long.
   -- spares past SPARE_S, or beyond SPARE_MAX, join the delete queue
   while sH <= sT do
     local k = spareQ[sH]
@@ -1781,16 +1781,12 @@ function M.update(gov, dt, cam, player)
       gov:charge('delete', now() - t1)
       units = units + 1
     end
-  end
-  -- References keep materials alive through the last object. Check one queued material on
-  -- busy frames so a long stream of imports cannot keep the previous server's pool indefinitely.
-  local remaining = (nQueued == 0 and not imported) and M.MAT_DELETES_PER_FRAME or 1
-  while remaining > 0 and satmat.hasDeletes() and gov:try('matDelete') do
-    local t1 = now()
-    satmat.deleteNext()
-    gov:charge('matDelete', now() - t1)
-    remaining = remaining - 1
-    units = units + 1
+    while satmat.hasDeletes() and gov:try('matDelete') do
+      local t1 = now()
+      satmat.deleteNext()
+      gov:charge('matDelete', now() - t1)
+      units = units + 1
+    end
   end
   lastFrame.units, lastFrame.moving = units, nMoving
   if player then updateUnder(player) end

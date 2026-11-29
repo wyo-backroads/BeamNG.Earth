@@ -6,7 +6,6 @@ local dir = (arg[0]:match('^(.*)[/\\]') or '.')
 local T = dofile(dir .. '/testlib.lua')
 local S = dofile(dir .. '/stubs.lua')
 local farfield = require('beamngEarth/farfield')
-local satmat = require('beamngEarth/satmat')
 
 local free = { clock = function() return 0 end }
 function free:try() return true end
@@ -121,61 +120,5 @@ local found = false
 for _, g in ipairs(gone) do if g[1] == 9 and g[2] == 13 then found = true end end
 T.check(found, 'a never-spawned instance reports its slot gone')
 settle()
-
--- A restarted server cannot reuse the previous material prefix. Idle entries
--- are released under budget, while a tile drawn through the handoff keeps its texture.
-farfield.clear()
-local prev, nextSession = 'server-0123', 'server-4567'
-farfield.switchAnchor(1, false, { cx = 0, cy = 0 }, prev)
-local beforeRestart = tile(1, 0, 40, 40, prev)
-beforeRestart.shape = '/temp/beamngEarth/' .. prev .. '/slot_00001.cdae'
-beforeRestart.slotSerial = 70
-beforeRestart.material = 'bngEarthFar_0123_00001'
-beforeRestart.texture = '/temp/beamngEarth/' .. prev .. '/before.dds'
-farfield.onTile(beforeRestart); step()
-farfield.onSwap(swap(1, 8, { beforeRestart.key })); settle()
-local oldId = farfield._tile(beforeRestart.key).id
-local spareMats = farfield.MAT_DELETES_PER_FRAME * 2
-for i = 2, spareMats + 1 do
-  satmat.create(string.format('bngEarthFar_0123_%05d', i), beforeRestart.texture)
-end
-farfield.switchAnchor(2, true, { cx = 0, cy = 0 }, prev)
-step()
-T.check(satmat.count() == spareMats + 1 and satmat.refs(beforeRestart.material) == 1,
-  'same-session rebase retains its reusable material pool')
-
-farfield.switchAnchor(1, true, { cx = 0, cy = 0 }, nextSession)
-step()
-T.check(satmat.count() == spareMats + 1 - farfield.MAT_DELETES_PER_FRAME,
-  'restart retires unused materials in a capped batch')
-local blockedTile = tile(1, 0, 41, 41, nextSession)
-farfield.onTile(blockedTile)
-local importsBusy = setmetatable({ try = function(_, kind) return kind == 'matDelete' end }, { __index = free })
-local countBefore = satmat.count()
-farfield.update(importsBusy, DT, nil)
-T.check(farfield.stats().queued == 1 and satmat.count() == countBefore - 1,
-  'cleanup makes bounded progress even while new tiles wait to import')
-farfield.onRemove({ type = 'far_remove', anchorId = 1, key = blockedTile.key })
-settle()
-T.check(satmat.count() == 1 and satmat.refs(beforeRestart.material) == 1 and S.objects[oldId] ~= nil,
-  'drawn old tile and its material survive until the new server has finished')
-
-local afterRestart = tile(1, 0, 41, 40, nextSession)
-afterRestart.shape = '/temp/beamngEarth/' .. nextSession .. '/slot_00001.cdae'
-afterRestart.slotSerial = 71
-afterRestart.material = 'bngEarthFar_4567_00001'
-afterRestart.texture = '/temp/beamngEarth/' .. nextSession .. '/after.dds'
-farfield.onTile(afterRestart); step()
-farfield.onSwap(swap(1, 9, { afterRestart.key })); settle()
-farfield.onDone({ anchorId = 1 }); settle()
-T.check(S.objects[oldId] == nil and not satmat.exists(beforeRestart.material)
-  and satmat.refs(afterRestart.material) == 1 and satmat.count() == 1,
-  'handoff deletes the last previous material and preserves the current pool')
-
-local idle = 'bngEarthFar_4567_00002'
-satmat.create(idle, afterRestart.texture)
-satmat.retirePool(nextSession, 'same-suffix-4567')
-step()
-T.check(satmat.exists(idle), 'a repeated material namespace retains its reusable slots')
 
 T.done('test_farfield_spares')

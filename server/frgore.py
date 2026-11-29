@@ -1,11 +1,9 @@
 """French J14a beacons from connected motorway diverges, independent of labels.
 
 The fork tile owns the beacon. Connected pieces of the slip road and main
-carriageway can extend the search to the first usable gap downstream. Nearby
-tiles use the same geometry to leave room for the beacon in estimated rails.
+carriageway can extend the search to the first usable gap downstream.
 """
 
-from dataclasses import dataclass
 import math
 import numpy as np
 import dmath
@@ -15,17 +13,6 @@ import geotiles
 MODELS = (("fr_j14a", 1.0, 1.70), ("fr_j14a_small", 0.5, 1.20))  # group, radius, height (m)
 SEARCH_M = 150.0
 EDGE_PAD_M = 1.35
-RAIL_SETBACK_M = 3.0
-CONTEXT_M = SEARCH_M + 12.0  # the marker search, rail setback and first module beyond a tile seam
-
-
-@dataclass(frozen=True)
-class GorePlan:
-    junction: tuple
-    row: tuple
-    rail_keys: frozenset
-    rail_line: np.ndarray
-    rail_start_m: float
 
 
 def _mainline(spec):
@@ -38,10 +25,6 @@ def _mainline(spec):
             or (spec.cls == "trunk" and not spec.urban and (spec.kmh or 0) >= 90)
         )
     )
-
-
-def _link(spec):
-    return spec.link and spec.cls in {"motorway", "trunk"} and spec.oneway and spec.dir
 
 
 def _interior_arms(mainlines, junction):
@@ -98,148 +81,104 @@ def _follow(arm, lines, ends, eligible):
     return ids, np.concatenate(parts)
 
 
-def _forks(ends, mainlines, box, country_at):
+def place(frame, roads, box, country_at, ground=None, decks=(), guardrails=(), obstacles=None):
+    if frame is None:
+        return []
     import furniture as f
+    import exitsigns
+    import euguardrails
+    import signroads
+    from roads import NEAR_M
 
-    x0, y0, x1, y1 = box
-    for _, arms in sorted(ends.items()):
-        for branch in arms:
-            is_link = _link(branch[1])
-            if not (is_link or _mainline(branch[1])) or not f._outbound(branch):
-                continue
-            c = branch[3]
-            if not (x0 - CONTEXT_M <= c[0] <= x1 + CONTEXT_M and y0 - CONTEXT_M <= c[1] <= y1 + CONTEXT_M):
-                continue
-            close = _near_ends(ends, c)
-            if any(not (_mainline(a[1]) or _link(a[1])) for a in close):
-                continue              # no gore at a surface junction with a crossing approach
-            mains = [a for a in close if _mainline(a[1])]
-            if not any(f._outbound(a) for a in mains) or all(f._outbound(a) for a in mains):
-                mains.extend(_interior_arms(mainlines, c))
-            incoming = [a for a in mains if not f._outbound(a)]
-            outgoing = [a for a in mains if f._outbound(a)]
-            if not incoming or not outgoing:
-                continue
-            main = max(outgoing, key=lambda a: (max(dnp.matmul(a[2], -b[2]) for b in incoming), -a[0]))
-            if main[0] == branch[0] or dnp.matmul(main[2], branch[2]) <= .4:
-                continue
-            if not any(dnp.matmul(main[2], -b[2]) > .7 for b in incoming) or country_at(*c) != "FR":
-                continue
-            if not is_link and (len(incoming) != 1 or main[1].cls != "motorway" or branch[1].cls != "motorway"):
-                continue              # both paths must be motorway for an unsigned mainline fork
-            yield branch, main, is_link
-
-
-def prepare(roads, box, country_at):
-    """Find the directed junctions before asking for distant mapped guardrails."""
-    if not any(_link(sp) for _, sp, _, _ in roads) and sum(_mainline(sp) for _, sp, _, _ in roads) < 2:
-        return None
-    import furniture as f
-
+    if not any(sp.link and sp.cls in {"motorway", "trunk"} for _, sp, _, _ in roads):
+        return []
     # Give each part its own key: a feature can have several disconnected lines.
     ordered = sorted(
         (r for r in roads if len(r[2]) >= 2 and r[1].kind == "paved"),
         key=lambda r: (str(r[0]), tuple(np.round(r[2][0][:2], 3))),
     )
     indexed = [(i, sp, np.asarray(line, dtype=float), lon) for i, (_, sp, line, lon) in enumerate(ordered, 1)]
-    ends = f._arms(indexed)
-    mainlines = [row for row in indexed if _mainline(row[1])]
-    forks = list(_forks(ends, mainlines, box, country_at))
-    return (ordered, indexed, ends, forks) if forks else None
-
-
-def plan(frame, roads, box, country_at, ground=None, decks=(), guardrails=(), obstacles=None,
-         *, candidate_clear=None, pavement_rings=(), prepared=None):
-    """Resolve marker and inner estimated-rail start before any guessed rail is added."""
-    if frame is None:
-        return []
-    if prepared is None:
-        prepared = prepare(roads, box, country_at)
-    if prepared is None:
-        return []
-    import furniture as f
-    import exitsigns
-    import euguardrails
-    import signplacement
-    import signroads
-
-    ordered, indexed, ends, forks = prepared
     lines = {i: line for i, _, line, _ in indexed}
+    mainlines = [row for row in indexed if _mainline(row[1])]
+    ends = f._arms(indexed)
     barriers = euguardrails._rail_segments(guardrails)
-    polygons = exitsigns._outlines([(str(i), sp, p, sp.width) for i, sp, p, _ in indexed])
-    drawn_pavement = signplacement.Context(pavement_rings)
+    pavements = polygons = None
     result = []
     used = []
-    for branch, main, is_link in forks:
-        c = branch[3]
-        branch_ids, line = _follow(branch, lines, ends, lambda sp: (_link(sp) if is_link else _mainline(sp))
-                                   and sp.cls == branch[1].cls)
-        main_ids, through = _follow(main, lines, ends, lambda sp: _mainline(sp) and sp.cls == main[1].cls)
-        if set(main_ids).intersection(branch_ids):
-            continue              # the same route was rediscovered after a connector rejoined
-        travel = main[2]
-        ahead, _ = f._at(line, np.array([25., 45., 70., 95., 125.]))
-        stations = f._project(through, ahead[:, :2])
-        reference, vectors = f._at(through, stations)
-        offsets = (ahead[:, :2] - reference[:, :2]) * np.c_[vectors[:, 1], -vectors[:, 0]]
-        displacements = offsets.sum(1)
-        departures = displacements[abs(displacements) > 1.2]
-        if not len(departures):
-            continue
-        side = 1 if departures[0] > 0 else -1
-        extra = {"ramp_id": branch[0], "ramp_ids": branch_ids, "main_ids": main_ids, "side": side}
-        # _compute_gore expects a link opposite the through arm. The label here is local to this geometry search.
-        branch_set = set(branch_ids)
-        fork_ids = branch_set.union(main_ids)
-        fork_pavement = [(f"osm:w{i}:0", signroads.spec(sp, link=i in branch_set), p, sp.width)
-                         for i, sp, p, _ in indexed if i in fork_ids]
-        approach = np.array([c[:2] - travel * 30.0, c[:2]])
-        best = None
-        for group, radius, height in MODELS:
-            def clear(q):
-                if not exitsigns._clear(q, radius + EDGE_PAD_M, polygons):
-                    return False
-                if not drawn_pavement.clear(q, radius + EDGE_PAD_M):
-                    return False
-                if any(f._seg_dist_min(q, np.asarray(p)[:, :2]) < half + radius + .55 for p, half in decks):
-                    return False
-                if euguardrails._near_barrier(q, barriers, radius + .55):
-                    return False
-                if obstacles is not None and not obstacles.clear(q, radius + .30):
-                    return False
-                return (country_at(float(q[0]), float(q[1]), float(c[2])) == "FR"
-                        and all(dnp.norm(q - p) >= 8. for p in used)
-                        and (candidate_clear is None or candidate_clear(q)))
-
-            hit = exitsigns._compute_gore(
-                extra, approach, line[:, :2], fork_pavement, {}, 2 * radius, max_distance=SEARCH_M,
-                clearance=EDGE_PAD_M, candidate_clear=clear,
-            )
-            if hit is None:
+    x0, y0, x1, y1 = box
+    for _, arms in sorted(ends.items()):
+        for ramp in arms:
+            if not ramp[1].link or ramp[1].cls not in {"motorway", "trunk"} or not f._outbound(ramp):
                 continue
-            _, at, direction, q = hit
-            best = group, radius, height, at, direction, q
-            break
-        if best is None:
-            continue
-        group, radius, height, at, direction, q = best
-        z = at[2] if ground is None else float(np.asarray(ground(q[:1], q[1:])).ravel()[0])
-        if not math.isfinite(z):
-            continue
-        yaw = math.degrees(dmath.atan2(-direction[0], direction[1]))
-        # France drives on the right. Only the right verge facing into this gore may be an estimated rail.
-        rail_ids, rail_line = (main_ids, through) if side > 0 else (branch_ids, line)
-        rail_keys = frozenset(euguardrails.road_key(ordered[i - 1][0], lines[i]) for i in rail_ids)
-        rail_start = float(f._project(rail_line, q[None, :])[0]) + radius + RAIL_SETBACK_M
-        row = group, float(q[0]), float(q[1]), float(z), yaw, 1.0, height, 0.0
-        result.append(GorePlan(tuple(c[:2]), row, rail_keys, rail_line, rail_start))
-        used.append(q)
+            c = ramp[3]
+            if not geotiles.box_owns(box, *c[:2]) or country_at(*c) != "FR":
+                continue
+            mains = [a for a in _near_ends(ends, c) if _mainline(a[1])]
+            if not any(f._outbound(a) for a in mains) or all(f._outbound(a) for a in mains):
+                mains.extend(_interior_arms(mainlines, c))
+            incoming = [a for a in mains if not f._outbound(a)]
+            outgoing = [a for a in mains if f._outbound(a)]
+            if not incoming or not outgoing:
+                continue
+            candidates = [
+                a
+                for a in outgoing
+                if dnp.matmul(a[2], ramp[2]) > 0.4 and any(dnp.matmul(a[2], -b[2]) > 0.7 for b in incoming)
+            ]
+            if not candidates:
+                continue
+            if pavements is None:
+                pavements = [
+                    (f"osm:w{i}:0", signroads.spec(sp, link=sp.link), p, sp.width)
+                    for i, sp, p, _ in indexed
+                ]
+                polygons = exitsigns._outlines(pavements)
+            main = max(candidates, key=lambda a: max(dnp.matmul(a[2], -b[2]) for b in incoming))
+            ramp_ids, line = _follow(ramp, lines, ends, lambda sp: sp.link and sp.cls == ramp[1].cls)
+            main_ids, through = _follow(main, lines, ends, lambda sp: _mainline(sp) and sp.cls == main[1].cls)
+            travel = main[2]
+            ahead, _ = f._at(line, np.array([25., 45., 70., 95., 125.]))
+            stations = f._project(through, ahead[:, :2])
+            reference, vectors = f._at(through, stations)
+            offsets = (ahead[:, :2] - reference[:, :2]) * np.c_[vectors[:, 1], -vectors[:, 0]]
+            displacements = offsets.sum(1)
+            departures = displacements[abs(displacements) > 1.2]
+            if not len(departures):
+                continue
+            extra = {"ramp_id": ramp[0], "ramp_ids": ramp_ids, "main_ids": main_ids,
+                     "side": 1 if departures[0] > 0 else -1}
+            approach = np.array([c[:2] - travel * 30.0, c[:2]])
+            for group, radius, height in MODELS:
+                def clear(q):
+                    # Use only the neighbourhood supplied by build_tile.
+                    if not (x0 - NEAR_M + 2 <= q[0] <= x1 + NEAR_M - 2
+                            and y0 - NEAR_M + 2 <= q[1] <= y1 + NEAR_M - 2):
+                        return False
+                    if not exitsigns._clear(q, radius + EDGE_PAD_M, polygons):
+                        return False
+                    if any(f._seg_dist_min(q, np.asarray(p)[:, :2]) < half + radius + .55 for p, half in decks):
+                        return False
+                    if euguardrails._near_barrier(q, barriers, radius + .55):
+                        return False
+                    if obstacles is not None and not obstacles.clear(q, radius + .30):
+                        return False
+                    return (country_at(float(q[0]), float(q[1]), float(c[2])) == "FR"
+                            and all(dnp.norm(q - p) >= 8. for p in used))
+
+                hit = exitsigns._compute_gore(
+                    extra, approach, line[:, :2], pavements, {}, 2 * radius, max_distance=SEARCH_M,
+                    clearance=EDGE_PAD_M, candidate_clear=clear,
+                )
+                if hit is None:
+                    continue
+                _, at, direction, q = hit
+                z = (
+                    at[2]
+                    if ground is None
+                    else np.asarray(ground(np.array([q[0]]), np.array([q[1]]))).ravel()[0]
+                )
+                yaw = math.degrees(dmath.atan2(-direction[0], direction[1]))
+                result.append([group, float(q[0]), float(q[1]), float(z), yaw, 1.0, height, 0.0])
+                used.append(q)
+                break
     return result
-
-
-def owned_rows(plans, box):
-    return [list(item.row) for item in plans if geotiles.box_owns(box, *item.junction)]
-
-
-def place(frame, roads, box, country_at, ground=None, decks=(), guardrails=(), obstacles=None):
-    return owned_rows(plan(frame, roads, box, country_at, ground, decks, guardrails, obstacles), box)

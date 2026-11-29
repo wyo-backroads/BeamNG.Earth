@@ -1,19 +1,15 @@
 """One-sided French exit-advance supports and the clear-ground fallback."""
 import unittest
-from types import SimpleNamespace
-from unittest import mock
 
 import numpy as np
 
-from test_sign_layout import BOX, FRAME, fixture, flat, ll
+from test_sign_layout import BOX, FRAME, fixture, flat
 import exitsigns
 import frhighway_refs
 import frhighwaysigns
-import frmotorway_layout
 import geodesy
 import highwaysigns
 import signmesh
-import signroads
 
 
 class AdvanceCantileverTest(unittest.TestCase):
@@ -80,124 +76,6 @@ class AdvanceCantileverTest(unittest.TestCase):
         live = dict(row, exit=dict(row['exit'], fr_bundled=False))
         self.assertEqual(frhighway_refs.supplement([live], frame, box), [live])
         self.assertEqual(frhighway_refs.enrich([live]), [live])
-
-
-class SharedAdvanceTest(unittest.TestCase):
-    box = (-700., -1100., 700., 700.)
-
-    def setUp(self):
-        self.frame = geodesy.EnuFrame(50.94180, 1.90587)
-        supplied = frhighway_refs.supplement([], self.frame, self.box)
-        self.sources = frhighway_refs.enrich([obj for obj in supplied if obj['id'] in (-27497365, -27497282)])
-        tunnel, dunkerque = (next(obj['exit'] for obj in self.sources if obj['id'] == -wid)
-                             for wid in (27497365, 27497282))
-
-        def pavement(wid, path, width, link=False):
-            xy = exitsigns._xy(self.frame, path)
-            return (f'osm:w{wid}:0', signroads.Spec(width, 'motorway', True, 1, link),
-                    np.c_[xy, np.zeros(len(xy))], width)
-
-        self.rows = signroads.Pavements([
-            pavement(724298542, tunnel['approach'], 10.6),
-            pavement(27497163, dunkerque['approach'][3:], 10.6),
-            pavement(27497365, tunnel['ramp'], 6., True),
-            pavement(27497282, dunkerque['ramp'], 6., True),
-        ])
-        self.context = SimpleNamespace(pavements=lambda *_: self.rows)
-        self.stations = []
-        for obj, distance in ((tunnel, 500.), (dunkerque, 1000.)):
-            approach = exitsigns._xy(self.frame, obj['approach'])
-            _, _, length = exitsigns._station(approach, 1e12)
-            point, self.travel, _ = exitsigns._station(approach, length-distance)
-            self.stations.append(point)
-
-    def layout(self, box=None, chunks=()):
-        return highwaysigns.guide_layout(self.frame, self.sources, self.context, box or self.box, flat,
-                                         chunks=chunks, mph=False, french=True)[0]
-
-    def test_calais_pair_keeps_separate_legends_and_shares_one_post(self):
-        signs = self.layout()
-        shared, = [sign for sign in signs if 'fr_advance_partners' in sign]
-        self.assertLess(np.linalg.norm(self.stations[0]-self.stations[1]), 6.)
-        self.assertTrue(all(np.linalg.norm(shared['road_point']-point) < 3. for point in self.stations))
-        stacks = frhighwaysigns.roadside_stacks(shared)
-        self.assertEqual([p['panels'][0]['distance'] for p, _ in stacks], ['1000 m', '500 m'])
-        self.assertEqual(stacks[0][0]['routes'], ['A16'])
-        self.assertIn('TUNNEL SOUS LA MANCHE', [name for panel in stacks[1][0]['panels'] for name in panel['names']])
-        self.assertFalse(any(sign['id'] == -27497365 and sign['distance'] == '500 m' for sign in signs))
-        arm = shared['fr_advance_arm']
-        right = np.array([shared['travel'][1], -shared['travel'][0]])
-        post = np.asarray(shared['centre'][:2])+arm['post']*right
-        self.assertTrue(exitsigns._clear(post, .8, exitsigns._outlines(self.rows)))
-        points = frhighwaysigns.build([shared], [], (0., 0., 0.))[0]
-        low = points[points[:, 2] < shared['bottom']-1.]
-        self.assertGreater(len(low), 0)
-        self.assertTrue(np.all(np.linalg.norm(low[:, :2]-post, axis=1) < .8))
-
-        seam = shared['centre'][1]
-        tiles = [self.layout((-700., a, 700., b)) for a, b in ((-1100., seam), (seam, 700.))]
-        self.assertEqual(sum('fr_advance_partners' in s for tile in tiles for s in tile), 1)
-        self.assertFalse(any(s['id'] == -27497365 and s['distance'] == '500 m' for tile in tiles for s in tile))
-
-    def test_bridge_under_span_keeps_both_advance_boards(self):
-        right = np.array([self.travel[1], -self.travel[0]])
-        middle = np.mean(self.stations, axis=0)+4.5*right
-        a, b = middle-self.travel*10., middle+self.travel*10.
-        deck = {'deck': True, 'n': [[*a, 7.], [*b, 7.]], 'w': 1.}
-        signs = self.layout(chunks=[deck])
-        self.assertFalse(any('fr_advance_partners' in sign for sign in signs))
-        instances = {(sign['id'], sign['distance']) for sign in signs}
-        self.assertTrue({(-27497365, '500 m'), (-27497282, '1000 m')} <= instances)
-
-    def test_fallback_records_never_override_matching_live_ramps(self):
-        live = [dict(obj, exit=dict(obj['exit'], fr_bundled=False, fr_reference='')) for obj in self.sources]
-        supplied = frhighway_refs.supplement(live, self.frame, self.box)
-        self.assertEqual([obj for obj in supplied if obj['id'] in (-27497365, -27497282)], live)
-        self.assertEqual(frhighway_refs.enrich(live), live)
-
-    def test_three_nearby_faces_share_one_support_and_keep_pairs_when_needed(self):
-        def layout(last=8., chunks=()):
-            _, rows, _ = fixture()
-            rows = rows[:1]
-            sources = []
-            for i, end in enumerate((0., -492., last)):
-                wid = 220+i
-                ramp = np.array([[end, 0., 0.], [end+80., -80., 0.], [end+160., -160., 0.]])
-                rows.append((f'osm:w{wid}:0', signroads.Spec(6., 'motorway', True, 1, True), ramp, 6.))
-                extra = dict(label=dict(ref=str(11+i), names=[f'Destination {i+1}'], routes=[]), side=1,
-                             approach=[ll(-1900., 0.), ll(end, 0.)], ramp=[ll(*p[:2]) for p in ramp],
-                             main_ids=[100], ramp_id=wid, main_tags={'highway': 'motorway'})
-                sources.append(dict(id=-wid, exit=extra))
-            context = SimpleNamespace(pavements=lambda *_: rows)
-            sides, _ = highwaysigns.guide_layout(FRAME, sources, context, BOX, flat,
-                                                chunks=chunks, mph=False, french=True)
-            return [s for s in sides if s['kind'] == 'advance' and -1030. < s['road_point'][0] < -970.]
-
-        triple, = layout()
-        self.assertIn('fr_advance_arm', triple)
-        self.assertEqual(len(triple['fr_advance_partners']), 2)
-        expected = {('11', '1000 m'), ('12', '500 m'), ('13', '1000 m')}
-
-        def headers(signs):
-            return {(plan['panels'][0]['ref'], plan['panels'][0]['distance'])
-                    for sign in signs for plan, _ in frhighwaysigns.roadside_stacks(sign)}
-
-        self.assertEqual(headers([triple]), expected)
-        self.assertIsNotNone(frhighwaysigns.build([triple], [], (0., 0., 0.)))
-
-        # Interrupt the three-station midpoint but leave the close pair at -992 m clear.
-        bridge = {'deck': True, 'n': [[-995., -4.4, 7.], [-994.35, -4.4, 7.]], 'w': .4}
-        for separate in (layout(chunks=[bridge]), layout(last=16.)):
-            self.assertEqual(sorted(len(s.get('fr_advance_partners', ())) for s in separate), [0, 1])
-            self.assertEqual(headers(separate), expected)
-
-    def test_distant_advance_stations_do_not_search_every_pair_or_triple(self):
-        heading = np.array([0., 1.])
-        stations = [(i, np.array([0., 20.*i]), heading) for i in reversed(range(150))]
-        signs = [{'id': i} for i in range(150)]
-        with mock.patch.object(frmotorway_layout.dnp, 'norm', wraps=frmotorway_layout.dnp.norm) as distance:
-            self.assertEqual(list(frmotorway_layout._advance_groups(stations, signs)), [])
-        distance.assert_not_called()
 
 
 if __name__ == '__main__':

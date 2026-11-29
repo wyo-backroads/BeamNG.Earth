@@ -34,8 +34,6 @@ checks for visible, unobstructed sign positions still apply.
 Older priority entries can supply country-road arrows and roundabout diagrams
 when the approach and outgoing OSM ways match the rendered roads. Their
 destination text is used without the old estimated distances.
-Roundabout diagrams follow the closed ring and its mapped exit bearings.
-Suitable approaches also receive a B21-1 round blue arrow on the central island.
 
 Street plaques use actual road names at suitable urban junctions. Both wall
 mounts and dedicated posts are supported, with up to 24 plaques per tile. The
@@ -68,15 +66,10 @@ models. The 3D dimensions are representative scenery sizes.
 
 French J14a beacons use a curved green body with two outward white arrows. The
 1 m and 2 m models use heights of 1.20 m and 1.70 m from the manufacturer's
-examples. Where a one-way exit ramp or a motorway branch opens a usable gap,
-one beacon faces approaching traffic. The generator leaves room for the
-beacon, then starts the estimated inner guardrail with a tapered end.
-Mapped guardrails inform the placement. [J14a definition](https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000025041343/) and [Sodilor dimensions](https://sodilor.fr/wp-content/uploads/2025/10/CATALOGUE-SODILOR-2023_A34.pdf).
-
-When a directed motorway or its exit ramp ends at a lower-class road, a C208
-board with a red slash marks the transition. Nearby motorway advance boards
-on the same carriageway can share a support while keeping their own distance
-labels. [Calais A216 traffic order](https://www.pas-de-calais.gouv.fr/content/download/22596/160737/file/N).
+examples. A connected one-way exit must open a wide enough gap between the
+through lane and the ramp. The generator places one marker in that gap, facing
+approaching traffic. The road geometry determines the position independently
+of the destination text. [J14a definition](https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000025041343/) and [Sodilor dimensions](https://sodilor.fr/wp-content/uploads/2025/10/CATALOGUE-SODILOR-2023_A34.pdf).
 
 ## Other French lettering
 
