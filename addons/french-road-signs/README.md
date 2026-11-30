@@ -28,8 +28,10 @@ BeamNG.drive’s Mod Manager to avoid duplicate signs at the test sites.
 | A26 estimated kilometre board | `50.4776122, 2.6945120` | Arras, southbound |
 | Calais A16 / A26 split | `50.9349, 1.8965` | Dunkerque, eastbound |
 | Calais A16 Exit 47 speed and 3.5 t plates | `50.9362988, 1.9120693` | Sign location on the westbound approach |
+| Marck 80 km/h and no-overtaking stack | `50.9472062, 1.9669221` | South-southeast toward Marck |
 | Calais A216 shared advance signs | `50.9455024, 1.9047803` | A16, southbound |
 | Calais Rocade Est Ferry Terminal diagram and sound walls | `50.96386, 1.90436` | Ferry terminal, northbound |
+| Calais N216 900 m advance motorway sign | `50.9633719, 1.9043428` | Sign location, southbound toward the A216 |
 | Calais roundabout diagram and island arrows | `50.9536259, 1.9062535` | Northbound on the ramp |
 | D301 center-post guide | `50.4528684, 2.5639449` | Sign location, eastbound toward Lens |
 | Calais Rue du Nord water tower | `50.9571147, 1.8761574` | Tower location |
@@ -38,6 +40,7 @@ BeamNG.drive’s Mod Manager to avoid duplicate signs at the test sites.
 | D751 Port-Saint-Père | `47.1302072, -1.7466757` | D758 exit, westbound |
 | A47 Aire Pays du Gier countdown and variable-message display | `45.4895522, 4.5105217` | Lyon, eastbound |
 | A47 Saint-Chamond 110 RAPPEL | `45.4915773, 4.5183182` | Sign location, facing eastbound traffic |
+| A43 paired 130 RAPPEL | `45.6139064, 5.2031854` | East-southeast toward Chambéry |
 | A47 Givors, Lyon and Valence kilometre board | `45.5032472, 4.5655954` | Lyon, eastbound |
 | A7 camera gantry | `45.4098569, 4.8221648` | Valence, southbound |
 | A43 L’Isle-d’Abeau Centre toll plaza | `45.6040116, 5.2332258` | Northbound on the toll ramp |
@@ -113,8 +116,8 @@ cabinet and amber dot-matrix face with a French safety message. Placement checks
 the mapped carriageway, bridge clearance, and nearby guide gantries before
 choosing supports.
 
-Mapped French noise walls use slim panels with ribbed lower sections and clear
-upper sections. Interchange boards check visibility from the driver’s approach
+Mapped French noise walls use transparent glass in slim frames above a low
+concrete base. Interchange boards check visibility from the driver’s approach
 before using a nearby verge. Ordinary mapped farmland can get cereal, maize or
 sunflower rows, with mapped crops, vineyards and orchards preserved.
 
@@ -135,7 +138,11 @@ rails on the two sides of the gore start beyond the marker. Dry, wide gores
 can also get green and white flexible posts. Exit speed plates point to the
 ramp and use a mapped speed where available. Road bridges and bridge-bound
 exits can receive 3.5 t scenery plates. On verified motorway speed corridors,
-the initial speed sign is followed by a RAPPEL board about every 3 km.
+the initial speed sign is followed by a RAPPEL board about every 3 km. A divided
+road can carry the same speed sign on its shoulder and in its median where both
+can fit. Mapped no-overtaking restrictions can share a post with the verified
+speed limit. Blue motorway symbols with measured distance plaques mark
+connected approaches to motorway entries.
 
 Wide medians can carry single-post destination stacks using mapped directions.
 French roundabout approaches can get a diagram and blue mandatory-direction

@@ -333,3 +333,36 @@ def merge(a, b):
     Fa = np.full((len(Pa), 2), 0.5) if Fa is None else np.asarray(Fa, np.float64)
     Fb = np.full((len(Pb), 2), 0.5) if Fb is None else np.asarray(Fb, np.float64)
     return out + (np.concatenate([Fa, Fb]),)
+
+
+def merge_many(meshes):
+    """Merge a tile's parts in order, copying each vertex and triangle only once."""
+    parts = [mesh for mesh in meshes if mesh is not None]
+    if len(parts) < 2:
+        return parts[0] if parts else None
+    positions, triangles, uvs, first_materials, indices = parts[0][:5]
+    position_parts, triangle_parts, uv_parts, material_parts = [positions], [triangles], [uvs], [indices]
+    materials = list(first_materials)
+    material_ids = {}
+    for index, material in enumerate(materials):
+        material_ids.setdefault(material, index)
+    offset = len(positions)
+    for vertices, faces, texcoords, names, face_materials, *_ in parts[1:]:
+        remap = []
+        for name in names:
+            if name not in material_ids:
+                material_ids[name] = len(materials)
+                materials.append(name)
+            remap.append(material_ids[name])
+        position_parts.append(vertices)
+        triangle_parts.append(np.asarray(faces) + offset)
+        uv_parts.append(texcoords)
+        material_parts.append(np.asarray(remap, np.int64)[np.asarray(face_materials)])
+        offset += len(vertices)
+    out = (np.concatenate(position_parts), np.concatenate(triangle_parts), np.concatenate(uv_parts),
+           materials, np.concatenate(material_parts))
+    if any(len(part) > 5 and part[5] is not None for part in parts):
+        fade = [np.asarray(part[5], np.float64) if len(part) > 5 and part[5] is not None
+                else np.full((len(part[0]), 2), 0.5) for part in parts]
+        return out + (np.concatenate(fade),)
+    return out

@@ -28,7 +28,7 @@ import throughsigns
 import travelboards
 
 log = logging.getLogger('earthd.highwaysigns')
-FRANCE_LAYOUT_VERSION = 11
+FRANCE_LAYOUT_VERSION = 12
 FRANCE_OVERLAY_DIR = Path(__file__).with_name('data') / 'fr_signs'
 FRANCE_MATCH_M = 150.
 FRANCE_MAIN_TAGS = ('highway', 'ref', 'lanes', 'int_ref', 'oneway', 'motorroad', 'expressway')
@@ -491,6 +491,7 @@ def build_tile(md, frame, tx, ty, elev, chunks=(), left_hand=False, mph=True, ur
             import frhighway_refs
             import frinterchange
             import frmediansigns
+            import frmotorwayentry
             import frnextservice
             import frregulatory
             import frroaddecor
@@ -552,18 +553,26 @@ def build_tile(md, frame, tx, ty, elev, chunks=(), left_hand=False, mph=True, ur
             next_service = _optional_french('next-service boards', frnextservice.placements, [],
                                             frame, context, box, elev, chunks, left_hand, occupied)
             occupied += next_service
-            mesh = plazas.merge(frroadmesh.build_highways(exits, overheads, origin), tolls)
-            mesh = plazas.merge(mesh, _optional_french('service board geometry', frservices.mesh, None, services, origin))
-            mesh = plazas.merge(mesh, _optional_french('interchange board geometry', frinterchange.mesh, None, diagrams, origin))
-            mesh = plazas.merge(mesh, _optional_french('regulatory geometry', frregulatory.mesh, None, regulatory, origin))
-            mesh = plazas.merge(mesh, _optional_french('median guide geometry', frmediansigns.mesh, None, median_signs, origin))
-            mesh = plazas.merge(mesh, _optional_french('roadside scenery geometry', frscenery.mesh, None, scenery, origin))
-            mesh = plazas.merge(mesh, _optional_french('next-service geometry', frnextservice.mesh, None, next_service, origin))
-            mesh = plazas.merge(mesh, _optional_french('SOS approach boards', frsos.build, None, md, frame, box, elev,
-                                                       context, chunks, left_hand, origin, occupied))
-            decor = _optional_french('traffic equipment', frroaddecor.build, None,
-                                     frame, context, box, elev, chunks, left_hand, frames, origin, decor_rows)
-            return plazas.merge(mesh, decor), None
+            motorway_entry = _optional_french('motorway entry boards', frmotorwayentry.placements, [],
+                                              frame, context, road_features, box, elev, chunks, left_hand, occupied)
+            occupied += motorway_entry
+            parts = [frroadmesh.build_highways(exits, overheads, origin), tolls]
+            for label, module, placement in (
+                ('service board', frservices, services),
+                ('interchange board', frinterchange, diagrams),
+                ('regulatory', frregulatory, regulatory),
+                ('median guide', frmediansigns, median_signs),
+                ('roadside scenery', frscenery, scenery),
+                ('next-service', frnextservice, next_service),
+                ('motorway entry', frmotorwayentry, motorway_entry),
+            ):
+                if placement:
+                    parts.append(_optional_french(label + ' geometry', module.mesh, None, placement, origin))
+            parts.append(_optional_french('SOS approach boards', frsos.build, None, md, frame, box, elev,
+                                          context, chunks, left_hand, origin, occupied))
+            parts.append(_optional_french('traffic equipment', frroaddecor.build, None,
+                                          frame, context, box, elev, chunks, left_hand, frames, origin, decor_rows))
+            return plazas.merge_many(parts), None
         exits, overheads = guide_layout(frame, objects, context, box, elev, chunks, left_hand, mph, french=french)
         miles = []
         for obj in milemarkers.unique_objects(objects):

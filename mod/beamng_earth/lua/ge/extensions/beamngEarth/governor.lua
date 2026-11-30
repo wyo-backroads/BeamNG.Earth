@@ -164,7 +164,7 @@ function M.new(opts)
     tokens = 0,         -- token bucket, ms
     est = est,          -- per kind cost estimate, ms
     used = {},          -- kinds asked for at least once (they define maxUnit)
-    hist = {}, histN = 0, -- ring of recent non-heavy frame times
+    hist = {}, histN = 0, medianSamples = {}, -- ring of recent non-heavy frame times and reusable sort workspace
     base = nil,
     frame = 0,
     lastStart = nil,
@@ -251,9 +251,9 @@ function Gov:maxUnit()
   return m
 end
 
-local function median(t, n)
-  local s = {}
+local function median(t, n, s)
   for i = 1, n do s[i] = t[i] end
+  for i = n + 1, #s do s[i] = nil end
   table.sort(s)
   if n % 2 == 1 then return s[(n + 1) / 2] end
   return 0.5 * (s[n / 2] + s[n / 2 + 1])
@@ -279,13 +279,15 @@ function Gov:beginFrame(hasWork, wallMs)
       heavy = self.heavyFrame == self.frame, engineMs = self.lastEngineMs }
     if #M.slow > M.SLOW_KEEP then table.remove(M.slow, 1) end
   end
-  self.frameLog = {}
+  for i = #self.frameLog, 1, -1 do self.frameLog[i] = nil end
   self.frame = self.frame + 1
   self.lastStart = t
   -- the frame that just ended: its units' engine share learned, base without its streaming (ENGINE SHARE above)
   self.prevLua, self.prevDef, self.prevOther = self.frameLua, self.frameDef, self.frameOther
-  self.prevUnits, self.prevKinds = self.frameUnits, self.frameKinds
-  self.frameLua, self.frameDef, self.frameOther, self.frameKinds = 0, 0, 0, {}
+  self.prevUnits = self.frameUnits
+  self.prevKinds, self.frameKinds = self.frameKinds, self.prevKinds
+  for kind in pairs(self.frameKinds) do self.frameKinds[kind] = nil end
+  self.frameLua, self.frameDef, self.frameOther = 0, 0, 0
   if wallMs then
     if not self.prevHeavy then
       if self.prevUnits > 0 and self.base then
@@ -298,7 +300,7 @@ function Gov:beginFrame(hasWork, wallMs)
       end
       self.histN = self.histN + 1
       self.hist[(self.histN - 1) % M.BASE_FRAMES + 1] = max(0, wallMs - self.prevLua - self.prevDef)
-      self.base = median(self.hist, min(self.histN, M.BASE_FRAMES))
+      self.base = median(self.hist, min(self.histN, M.BASE_FRAMES), self.medianSamples)
     end
     self.w1, self.w2 = wallMs, self.w1
     -- (the pose's frameMs / frameMaxMs: the server's CPU share follows the game's frame time, frameWindow)

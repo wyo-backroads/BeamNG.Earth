@@ -188,9 +188,9 @@
     "Stages": [
       {
         "baseColorFactor": [
-          0.48,
-          0.46,
-          0.42,
+          0.51,
+          0.52,
+          0.5,
           1.0
         ],
         "roughnessFactor": 0.88,
@@ -198,44 +198,6 @@
       }
     ],
     "persistentId": "ac16e687-2927-5731-b492-5d7f6c035817"
-  },
-  "bne_fr_fence_mat_acoustic_infill": {
-    "name": "bne_fr_fence_mat_acoustic_infill",
-    "mapTo": "bne_fr_fence_mat_acoustic_infill",
-    "class": "Material",
-    "version": 1.5,
-    "Stages": [
-      {
-        "baseColorFactor": [
-          0.25,
-          0.17,
-          0.1,
-          1.0
-        ],
-        "roughnessFactor": 0.88,
-        "metallicFactor": 0.0
-      }
-    ],
-    "persistentId": "5dde23b3-c56c-589f-a33b-12a73021d15c"
-  },
-  "bne_fr_fence_mat_acoustic_rib": {
-    "name": "bne_fr_fence_mat_acoustic_rib",
-    "mapTo": "bne_fr_fence_mat_acoustic_rib",
-    "class": "Material",
-    "version": 1.5,
-    "Stages": [
-      {
-        "baseColorFactor": [
-          0.35,
-          0.25,
-          0.16,
-          1.0
-        ],
-        "roughnessFactor": 0.88,
-        "metallicFactor": 0.0
-      }
-    ],
-    "persistentId": "8650d5bf-778f-5b29-ab53-2c33d87cb86e"
   },
   "bne_fr_fence_mat_acoustic_steel": {
     "name": "bne_fr_fence_mat_acoustic_steel",
@@ -245,9 +207,9 @@
     "Stages": [
       {
         "baseColorFactor": [
-          0.24,
           0.29,
-          0.31,
+          0.36,
+          0.35,
           1.0
         ],
         "roughnessFactor": 0.66,
@@ -264,13 +226,14 @@
     "Stages": [
       {
         "baseColorFactor": [
-          0.29,
-          0.47,
-          0.52,
-          0.28
+          0.42,
+          0.67,
+          0.7,
+          1.0
         ],
-        "roughnessFactor": 0.22,
-        "metallicFactor": 0.06
+        "roughnessFactor": 0.18,
+        "metallicFactor": 0.0,
+        "opacityFactor": 0.18
       }
     ],
     "persistentId": "7ec4015e-ba06-50c6-9403-73bcef639085",
@@ -278,6 +241,7 @@
     "translucent": true,
     "translucentBlendOp": "LerpAlpha",
     "translucentZWrite": false,
-    "castShadows": false
+    "castShadows": false,
+    "alphaTest": false
   }
 }

@@ -89,6 +89,16 @@ shape, sc = trees.pick('streetlight_pedestrian', 3.48, 0)
 T.check(shape == '/levels/small_island/art/shapes/buildings/si_lampost' and sc == 1,
         'pedestrian lamp: the small island park post at its authored scale')
 T.check(trees.NO_COLLIDE.high_mast_light == true, 'high-mast light markers do not collide')
+do
+  trees.CATALOG.test_variant = { { 'low', 8 }, { 'mid', 12 }, { 'tall', 20 } }
+  T.check(trees.pick('test_variant', 10, 0) == 'low' and trees.pick('test_variant', 10, 0.0002) == 'mid',
+    'variant rank selects in catalogue order among the close heights')
+  T.check(trees.pick('test_variant', 15, 0.0002) == 'mid', 'a close height takes precedence over wider matches')
+  T.check(trees.pick('test_variant', 30, 0) == 'tall', 'the wider range is used when close heights are absent')
+  T.check(trees.pick('test_variant', 100, 0) == 'tall' and trees.pick('test_variant', 1, 0) == 'low',
+    'the nearest height is used when both ranges are empty')
+  trees.CATALOG.test_variant = nil
+end
 
 -- a tile of 100 items with ranks 0 .. 0.99 at the player: all made; far away: a quarter
 local rows = {}
@@ -500,8 +510,18 @@ files['/t/b'] = '{ items = { {2, 5, 10, 5, 0, 1, 1.5, 0.0}, {0, 6, 10, 5, 0, 1, 
 trees.onTile({ anchorId = 4, key = '0_0', path = '/t/b', n = 2 }, 4)
 trees.update(4, { x = 50, y = 50 })
 T.check(count() == 2, 'near: the bush and the tree')
-trees.update(4, { x = 50, y = 256 + trees.GROUP_MAX_M.shrub + 100 })
-T.check(count() == 1, 'beyond the bushes: the tree only')
+do
+  local distance = trees.GROUP_MAX_M.shrub
+  trees.update(4, { x = 50, y = 256 + distance })
+  T.check(count() == 2, 'a group is visible exactly at its distance cap')
+  trees.update(4, { x = 50, y = 256 + distance + 10 })
+  T.check(count() == 1, 'beyond the bushes: the tree only')
+  trees.GROUP_MAX_M.shrub = distance + 10
+  trees.refresh('shrub')
+  trees.update(4, { x = 50, y = 256 + distance + 10 })
+  T.check(count() == 2, 'an updated distance cap is used on the next pass')
+  trees.GROUP_MAX_M.shrub = distance
+end
 trees.clear()
 
 -- batching: work every EVERY_N-th update with N times the items

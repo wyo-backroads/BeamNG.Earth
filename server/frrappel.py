@@ -143,7 +143,8 @@ def _place(frame, row, context, elev, decks, source_roads, native_signs, left_ha
             if support is not None:
                 datum, _, bottom = support
                 return dict(kind='rappel', centre=[*centre, datum], travel=travel, bottom=bottom, width=width,
-                            height=frregulatory.HEIGHT, kmh=row['kmh'], since_initial_m=row['since_initial_m'])
+                            height=frregulatory.HEIGHT, kmh=row['kmh'], since_initial_m=row['since_initial_m'],
+                            road_point=at, road_id=fid)
     return None
 
 

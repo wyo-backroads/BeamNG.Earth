@@ -11,6 +11,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import exitsigns
+import fences
 import frhighway_refs
 import frmotorway_layout
 import frroadmesh
@@ -45,8 +46,12 @@ class FrenchShoulderTest(unittest.TestCase):
         eye = np.array([-20., 0., 1.24])
         target = np.array([0., -11., 2.95])
         start, end = np.array([[-18., -7.]]), np.array([[18., -7.]])
-        self.assertFalse(frsignshoulder._unobstructed(eye, target, (start, end, np.array([0.]), np.array([2.5]))))
-        self.assertTrue(frsignshoulder._unobstructed(eye, target, (start, end, np.array([0.]), np.array([1.64]))))
+        solid = (start, end, np.array([0.]), np.array([fences.WALL_H]))
+        glass = (start, end, np.array([0.]), np.array([fences.FR_WALL_OPAQUE_H]))
+        self.assertFalse(frsignshoulder._unobstructed(eye, target, solid))
+        self.assertTrue(frsignshoulder._unobstructed(eye, target, glass))
+        eye[2] = target[2] = .19
+        self.assertFalse(frsignshoulder._unobstructed(eye, target, glass))
 
 
 class MainlineMetadataTest(unittest.TestCase):

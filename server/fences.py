@@ -32,9 +32,9 @@ G_HEDGE = "fr_hedge"           # (PR #505: French hedges, the stock shrub)
 CHAIN_LEN, CHAIN_OX, CHAIN_H, CHAIN_LIFT = 2.04, 1.0, 1.76, 0.16
 # s_concrete_noiseblocker: x 0..2.5 (thickness), y 0..4 (along the wall), z 0..2.4. Centre (1.25, 2).
 WALL_LEN, WALL_ALONG, WALL_ACROSS, WALL_H = 4.0, 2.0, 1.25, 2.4
-# French acoustic panels have a centered pivot, grounded plinth and transparent upper infill.
+# French acoustic panels have a centred pivot and clear glazing above a low plinth.
 FR_WALL_HALF_M, FR_WALL_JOIN_M = .16, .04
-FR_WALL_OPAQUE_H, FR_WALL_SINK_M = 1.64, .35
+FR_WALL_OPAQUE_H, FR_WALL_SINK_M = .34, .35
 # its flat face is the full-height one at local x = 2.5; the other side has a 0.48 m base and a slope up
 # (the mesh: 9.6 m2 of face at +x against 2.0 m2 at -x), so a panel is laid with local +x toward the road.
 # A noise wall stands off the carriageway it runs along, not on the mapped line the way happens to have: the line

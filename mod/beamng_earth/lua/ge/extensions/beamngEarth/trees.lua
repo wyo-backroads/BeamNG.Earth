@@ -1024,31 +1024,41 @@ end
 
 -- The variant of a group for an item of height h: those within 0.8 .. 1.25 of it (else 0.6 .. 1.6), picked by the
 -- item's rank; else the nearest. Returns shape, scale.
+local pickIndices = {}
+local function candidateCount(list, low, high)
+  local n = 0
+  for i, v in ipairs(list) do
+    if v[2] >= low and v[2] <= high then
+      n = n + 1
+      pickIndices[n] = i
+    end
+  end
+  return n
+end
+
 function M.pick(group, h, rank)
   local list = M.CATALOG[group] or M.CATALOG.deciduous
   if (clifftalus.enabled and clifftalus.isGroup(group)) then return clifftalus.pick(group, list, h, rank) end
-  local cands = {}
-  for _, range in ipairs({ { 0.8, 1.25 }, { 0.6, 1.6 } }) do      -- near its size first, then wider
-    for _, v in ipairs(list) do
-      if v[2] >= h * range[1] and v[2] <= h * range[2] then cands[#cands + 1] = v end
+  local v = list[1]
+  if list[2] then
+    local n = candidateCount(list, h * 0.8, h * 1.25)
+    if n == 0 then n = candidateCount(list, h * 0.6, h * 1.6) end
+    if n > 0 then
+      v = list[pickIndices[math.floor(rank * 7919) % n + 1]]
+    else
+      local bestDistance
+      local height = math.max(h, 0.1)
+      for _, candidate in ipairs(list) do
+        local d = math.abs(math.log(candidate[2] / height))
+        if not bestDistance or d < bestDistance then bestDistance, v = d, candidate end
+      end
     end
-    if #cands > 0 then break end
   end
-  if #cands == 0 then
-    local best, bd
-    for _, v in ipairs(list) do
-      local d = math.abs(math.log(v[2] / math.max(h, 0.1)))
-      if not bd or d < bd then best, bd = v, d end
-    end
-    cands = { best }
-  end
-  local v = cands[math.floor(rank * 7919) % #cands + 1]
   return v[1], math.max(0.3, math.min(2.5, h / v[2]))
 end
 
 local GROUPS = { 'deciduous', 'conifer', 'shrub', 'rock' }
 local releaseGhosts
-local groupBand, bandCapsUpdate
 
 -- A tile's items are one flat array of numbers, STRIDE numbers an item: { group, x, y, z, yaw, scale, height, rank, ... }
 -- (server vegetation.tile_items; scale unused: M.pick scales by height). They were a table per item, and a forest holds
@@ -1140,7 +1150,7 @@ local function spellingFor(shape, v)
   return math.min(v, math.floor((basePop[shape] or 0) / split))
 end
 
--- The shape (the tile's variant) and scale of a tile's row i (cached: M.pick makes tables).
+-- The cached shape (the tile's variant) and scale of a tile's row i.
 local function shapeOf(t, i)
   local s = t.shapes[i]
   if s then return s, t.scales[i] end
@@ -1196,6 +1206,10 @@ local function setBasis(m, r, b)
 end
 local basis9 = { 0, 0, 0, 0, 0, 0, 0, 0, 0 }      -- (reused: no table an item)
 
+-- Keep the method lookup inside pcall without allocating a closure for each item.
+local function createForestItem(fd, data, matrix, scale) return fd:createNewItem(data, matrix, scale) end
+local function removeForestItem(fd, item) fd:removeItem(item) end
+
 local function makeItem(fd, t, i, shape, sc, solid, group, variant)
   local d = itemType(shape, vienna.faceSolid(group, townsigns.faceSolid(group, solid)))
   if not d then M.errors = M.errors + 1; return nil end
@@ -1233,7 +1247,7 @@ local function makeItem(fd, t, i, shape, sc, solid, group, variant)
     m:setFromEuler(itemVec)
     m:setPosition(itemPos)
   end
-  local ok, it = pcall(function() return fd:createNewItem(d, m, sc) end)
+  local ok, it = pcall(createForestItem, fd, d, m, sc)
   if not ok then M.errors = M.errors + 1; return nil end
   local body = vienna.body(group) or townsigns.body(group)
   if body then
@@ -1249,7 +1263,7 @@ local function makeItem(fd, t, i, shape, sc, solid, group, variant)
 end
 
 local function removeItem(fd, it, shape)
-  if not vienna.remove(fd, it) then pcall(function() fd:removeItem(it) end) end
+  if not vienna.remove(fd, it) then pcall(removeForestItem, fd, it) end
   M.removed = M.removed + 1
   if shape then
     pop[shape] = math.max((pop[shape] or 1) - 1, 0)
@@ -1515,25 +1529,25 @@ function M.refreshNear(anchor, x, y, r)
   end
 end
 
--- Which of the capped groups a tile at distance d still shows (changes re-run its rows).
--- (GROUP_MAX_M's caps, largest first, in bandCaps: made again at each pass, as the speed signs add their groups; a
--- pairs() over its ~50 entries for each of 5,500 tiles was a third of a pass, 2026-11-02)
-local bandCaps = {}
-bandCapsUpdate = function()
+-- Which capped groups a tile still shows (changes re-run its rows). Sort their caps once per pass so newly
+-- registered groups are included, then use the matching prefix sum for each tile.
+local bandCaps, bandSums = {}, { [0] = 0 }
+local function fartherFirst(a, b) return a > b end
+local function bandCapsUpdate()
   local n = 0
   for _, cap in pairs(M.GROUP_MAX_M) do n = n + 1; bandCaps[n] = cap end
   for i = n + 1, #bandCaps do bandCaps[i] = nil end
-  table.sort(bandCaps, function(a, b) return a > b end)
+  table.sort(bandCaps, fartherFirst)
+  for i = 1, n do bandSums[i] = bandSums[i - 1] + bandCaps[i] end
 end
-groupBand = function(t, d)
-  if bandCaps[1] == nil then bandCapsUpdate() end
-  local k = d > M.CLUMP_M and 0.5 or 0      -- (the far clumps' side: caps are whole metres)
-  for i = 1, #bandCaps do
-    local cap = bandCaps[i]
-    if d > cap then break end
-    k = k + cap
+
+local function groupBand(d)
+  local low, high = 1, #bandCaps + 1
+  while low < high do
+    local mid = math.floor((low + high) * 0.5)
+    if d > bandCaps[mid] then high = mid else low = mid + 1 end
   end
-  return k
+  return bandSums[low - 1] + (d > M.CLUMP_M and 0.5 or 0)  -- (caps are whole metres)
 end
 
 -- Origin rebase (core.lua finishRebase): each shown tile's Forest takes the rebase's transform (p_new = R*p + t), so
@@ -1704,7 +1718,7 @@ local function warmItem(sh, player)
     (player.y or 0) + math.floor(k / M.WARM_GRID_N) * M.WARM_GRID_M, (player.z or 0) - M.WARM_DEPTH_M)
   itemMat:setPosition(itemPos)
   local fd = f:getData()
-  if fd and pcall(function() return fd:createNewItem(d, itemMat, 1) end) then M.warmed = M.warmed + 1 end
+  if fd and pcall(createForestItem, fd, d, itemMat, 1) then M.warmed = M.warmed + 1 end
   return true
 end
 -- (true: every tile's shapes are loaded or warmed)
@@ -1837,13 +1851,13 @@ function M.update(anchorId, player, view, frameMs, fill)
   local w = frameWork[2]
   frameWork[2], frameWork[1] = frameWork[1], w
   local nTouched = 0
-  for _ in pairs(touched) do nTouched = nTouched + 1 end
+  for shape in pairs(touched) do touched[shape] = nil; nTouched = nTouched + 1 end
   w.made, w.removed, w.shapes, w.items, w.new, w.forests = M.made - workMade, M.removed - workRemoved, nTouched,
     touchedItems, newShapes, newForests
   workMade, workRemoved = M.made, M.removed
   newForests = 0
   M.lastShapeItems = touchedItems        -- the previous frame's (diagnostics)
-  touched, touchedItems, newShapes = {}, 0, 0
+  touchedItems, newShapes = 0, 0
   if fill == nil then fill = frameMs ~= nil and frameMs >= M.LOADING_FRAME_MS end
   newShapeCap = frameMs == nil and math.huge or (fill and M.NEW_SHAPES_FILL or M.NEW_SHAPES_PER_FRAME)
   releaseGhosts(anchorId, player)
@@ -1934,7 +1948,7 @@ function M.update(anchorId, player, view, frameMs, fill)
       if leadM > 0 and t.furn and (t.cx - player.x) * lhx + (t.cy - player.y) * lhy > -(t.half or 128) then
         capD = math.max(0, dist - leadM)
       end
-      local band = groupBand(t, capD)
+      local band = groupBand(capD)
       local nearD = dCar <= reachR or (t.near and dCar <= reachR + M.SOLID_HYST_M)
       local isBehind = nearD and behind(t)
       -- (a tile within SOLID_M kept from solid only by BEHIND: its items made solid again are all sent with a box,

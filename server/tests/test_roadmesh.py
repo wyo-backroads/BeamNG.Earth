@@ -1035,3 +1035,20 @@ class DirtFadeTest(unittest.TestCase):
         self.assertEqual(len(out[5]), len(out[0]))
         self.assertTrue(np.allclose(out[5][-3:], 0.5))
         self.assertEqual(len(plazas.merge(pm, pm)), 5)
+
+    def test_plazas_batch_merge_matches_repeated_merges(self):
+        import functools
+        import plazas
+
+        def part(names, z, paint, fade=None):
+            mesh = (np.full((3, 3), z), np.array([[0, 1, 2]]), np.zeros((3, 2)), names, np.array([paint]))
+            return mesh if fade is None else mesh + (np.full((3, 2), fade),)
+
+        first = part(['frame', 'blue'], 1., 1)
+        meshes = [None, first, part(['white', 'blue'], 2., 0, .25), None, part(['blue', 'frame'], 3., 1)]
+        self.assertIsNone(plazas.merge_many([None]))
+        self.assertIs(plazas.merge_many([None, first]), first)
+        batched = plazas.merge_many(meshes)
+        previous = functools.reduce(plazas.merge, meshes)
+        for actual, expected in zip(batched, previous):
+            np.testing.assert_array_equal(actual, expected)

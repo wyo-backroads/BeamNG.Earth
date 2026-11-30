@@ -331,15 +331,15 @@ def build_tile(frame, tx, ty, elev, context, decks=(), left_hand=False, mph=True
     if de_on:                   # (Germany's zone signs: dezones.py)
         import dezones
         signs, extra = dezones.tile(frame, box, elev, context, signs, decks, left_hand, mph)
-    rappels = None
+    repeats, stacks, supplementary = [], [], []
     if french and not mph and face == STYLE_VIENNA:
+        import frregulatory
         import frrappel
         if frrappel.version() is not None:
             try:
-                plans = frrappel.placements(frame, box, context, elev, decks, source_roads, signs, left_hand)
-                if plans:
-                    import frregulatory
-                    rappels = frregulatory.mesh(plans, (*box[:2], 0.))
+                repeats = frrappel.placements(frame, box, context, elev, decks, source_roads, signs, left_hand)
+                if repeats:
+                    supplementary.append(frregulatory.mesh(repeats, (*box[:2], 0.)))
                 signs = frrappel.native_repeats(frame, box, signs, context, source_roads, left_hand)
             except CancelledError:
                 raise
@@ -347,10 +347,35 @@ def build_tile(frame, tx, ty, elev, context, decks=(), left_hand=False, mph=True
                 import revisit
                 revisit.fault(here=True)
                 log.warning('French RAPPEL boards unavailable; ordinary speed signs continue: %s', error)
+        try:
+            import frovertaking
+            signs, stack_mesh, stacks = frovertaking.combine(frame, box, context, elev, decks, source_roads,
+                                                             signs, left_hand)
+            if stack_mesh is not None:
+                supplementary.append(stack_mesh)
+        except CancelledError:
+            raise
+        except Exception as error:
+            import revisit
+            revisit.fault(here=True)
+            log.warning('French combined restrictions unavailable; ordinary speed signs continue: %s', error)
+        if not left_hand:
+            try:
+                import frspeedmedian
+                median = frspeedmedian.placements(frame, box, context, elev, signs, [*stacks, *repeats], decks)
+                if median:
+                    supplementary.append(frregulatory.mesh(median, (*box[:2], 0.)))
+            except CancelledError:
+                raise
+            except Exception as error:
+                import revisit
+                revisit.fault(here=True)
+                log.warning('French median speed signs unavailable; shoulder signs continue: %s', error)
     mesh = _speed_mesh(frame, box, elev, signs, decks, face)
-    if rappels is not None:
+    if supplementary:
         import dezones
-        mesh = dezones._merged(mesh, rappels)
+        for addition in supplementary:
+            mesh = dezones._merged(mesh, addition)
     return mesh if extra is None else dezones._merged(mesh, extra)
 
 

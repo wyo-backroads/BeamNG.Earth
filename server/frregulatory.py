@@ -312,11 +312,22 @@ def draw_sign(mesh, sign):
     centre, travel = sign['centre'], sign['travel']
     base = sign['bottom']-centre[2]
     kind = sign['kind']
-    z = base+TAB_H+TAB_GAP+DIAMETER/2.
+    if kind == 'overtaking':
+        from frovertaking import draw
+        draw(mesh, sign)
+        return
+    z = base+DIAMETER/2. if kind == 'speed' else base+TAB_H+TAB_GAP+DIAMETER/2.
     low, high = -.18, z+.42
     mesh.transform(centre, travel)
-    mesh.box(sm.METAL, (0., .067, (low+high)/2.), (.042, .044, (high-low)/2.))
+    post_offset = sign.get('post_offset', 0.)
+    mesh.box(sm.METAL, (post_offset, .067, (low+high)/2.), (.042, .044, (high-low)/2.))
+    if abs(post_offset) > .025:
+        for level in (z-.22, z+.22):
+            mesh.box(sm.METAL, (post_offset/2, .058, level), (abs(post_offset)/2+.035, .040, .028))
     _disc(mesh, z)
+    if kind == 'speed':
+        frroadmesh.lettering(mesh, str(int(sign['kmh'])), z, .43, DIAMETER*.66, mixed=True)
+        return
     tab_width = {'exit_speed': .49, 'weight': .66, 'exit_weight': 1.10, 'rappel': 1.10}[kind]
     tab_z = base+TAB_H/2.
     frroadmesh.board(mesh, tab_width, TAB_H, tab_z, sm.WHITE, r=.033)

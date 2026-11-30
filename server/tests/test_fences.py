@@ -362,8 +362,33 @@ class PlaceTest(unittest.TestCase):
         points = np.fromstring(positions.text, sep=" ").reshape(-1, 3)
         np.testing.assert_allclose(points.min(0), (-fences.FR_WALL_HALF_M, -2.04, -fences.FR_WALL_SINK_M))
         np.testing.assert_allclose(points.max(0), (fences.FR_WALL_HALF_M, 2.04, fences.WALL_H))
-        glazing = json.loads((shapes/"main.materials.json").read_text())["bne_fr_fence_mat_acoustic_glazing"]
-        self.assertTrue(glazing["translucent"] and glazing["doubleSided"])
         lua = root/"lua/ge/extensions/beamngEarth"
         self.assertIn("fr_noisewall", (lua/"frFenceAssets.lua").read_text())
         self.assertNotIn("M.NO_COLLIDE.fr_noisewall", (lua/"trees.lua").read_text())
+
+    def test_french_glazing_is_transparent_over_the_full_bay_in_both_lods(self):
+        shapes = (Path(__file__).resolve().parents[2] /
+                  "mod/beamng_earth/levels/beamng_earth/art/shapes/beamngEarth/fr_fences")
+        ns = {"c": "http://www.collada.org/2005/11/COLLADASchema"}
+        doc = ET.parse(shapes/"bne_fr_noisewall.dae")
+        name = "bne_fr_fence_mat_acoustic_glazing"
+        glazing = json.loads((shapes/"main.materials.json").read_text())[name]
+        self.assertEqual(glazing["mapTo"], name)
+        self.assertTrue(glazing["translucent"] and glazing["doubleSided"])
+        self.assertEqual(glazing["translucentBlendOp"], "LerpAlpha")
+        self.assertFalse(glazing["alphaTest"] or glazing["translucentZWrite"] or glazing["castShadows"])
+        self.assertTrue(0.0 < glazing["Stages"][0]["opacityFactor"] < .25)
+        for lod in (96, 2):
+            mesh = doc.find(f".//c:geometry[@id='bne_fr_noisewall{lod}-g']/c:mesh", ns)
+            points = np.fromstring(mesh.find("c:source/c:float_array", ns).text, sep=" ").reshape(-1, 3)
+            pane = mesh.find(f"c:triangles[@material='{name}-mat']", ns)
+            self.assertEqual(int(pane.attrib["count"]), 2)
+            corners = points[np.fromstring(pane.find("c:p", ns).text, sep=" ", dtype=int)]
+            np.testing.assert_allclose(corners[:, 0], 0.)
+            np.testing.assert_allclose((corners[:, 1].min(), corners[:, 1].max()),
+                                       (-fences.WALL_ALONG, fences.WALL_ALONG))
+            self.assertLess(corners[:, 2].min(), fences.FR_WALL_OPAQUE_H)
+            self.assertGreater(corners[:, 2].max() - corners[:, 2].min(), 2.)
+            concrete = mesh.find("c:triangles[@material='bne_fr_fence_mat_acoustic_concrete-mat']", ns)
+            base = points[np.fromstring(concrete.find("c:p", ns).text, sep=" ", dtype=int)]
+            self.assertLess(base[:, 2].max(), fences.FR_WALL_OPAQUE_H)
