@@ -146,8 +146,9 @@ class FrenchTollMeshTests(unittest.TestCase):
     def test_roadside_countdown_post_and_clamps_stay_behind_plate(self):
         m = signmesh.Mesh()
         foot = frtolls.Foot(0., 0., .25)
+        road_z = 1.45  # The road is above the shoulder footing.
         with mock.patch.object(frroadmesh, 'lettering', wraps=frroadmesh.lettering) as letters:
-            self.assertTrue(frtolls.draw_advance(m, (0., 0., .25), (0., 1.), (), supports=(foot,),
+            self.assertTrue(frtolls.draw_advance(m, (0., 0., road_z), (0., 1.), (), supports=(foot,),
                                                  name='PÉAGE', roadside=True, distance_m=1000))
         self.assertEqual(letters.call_args.args[1], '1 000 m')
         faces = np.asarray(m.p)[np.asarray(m.t)]
@@ -159,7 +160,13 @@ class FrenchTollMeshTests(unittest.TestCase):
         printed = faces[materials == signmesh.print_ink(signmesh.GLYPH)]
         self.assertGreater(len(printed), 0)
         self.assertTrue(np.allclose(printed[:, :, 1], frtolls.LETTER_FACE))
-        self.assertLess(np.max(printed[:, :, 2]), .25 + 2.20 - frtolls.TITLE_HEIGHT / 2)
+        self.assertGreater(np.min(printed[:, :, 2]), road_z + frtolls.ROADSIDE_CLEARANCE_M)
+        self.assertLess(np.max(printed[:, :, 2]), road_z + frtolls.ROADSIDE_CLEARANCE_M + frtolls.DISTANCE_HEIGHT)
+        fascia = faces[np.all(np.isclose(faces[:, :, 1], frtolls.PLATE_FACE), axis=1)]
+        self.assertAlmostEqual(np.min(fascia[:, :, 2]), road_z + frtolls.ROADSIDE_CLEARANCE_M)
+        concrete = faces[materials == m.materials.index(frtolls.TOLL_MATERIALS['concrete'])]
+        self.assertLess(np.min(concrete[:, :, 2]), foot.z)
+        self.assertGreater(np.max(concrete[:, :, 2]), foot.z)
 
     def test_numbered_overhead_board_attaches_to_the_beam(self):
         m = signmesh.Mesh()

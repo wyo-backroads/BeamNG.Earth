@@ -1,10 +1,16 @@
 """French motorway interchange notices and schematic advance diagrams."""
+from functools import lru_cache
+import gzip
+import hashlib
+import json
+from pathlib import Path
 import re
 
 import numpy as np
 
 import dnp
 import exitsigns
+import frdistanceboards
 import frhighwaysigns
 import frmotorway_layout
 import frroadmesh
@@ -15,12 +21,61 @@ import signroads
 import throughsigns
 
 
-NOTICE_M = 3000
+NOTICE_M = (3000, 2950, 3050, 2900, 3100, 2850, 3150, 2750, 2500, 2250)
 DIAGRAM_M = (2000, 1500, 1250)
+DIAGRAM_OFFSETS_M = (-75, 75, -150, 150)
+DIAGRAM_STATIONS = tuple(distance+offset for distance in DIAGRAM_M for offset in (0, *DIAGRAM_OFFSETS_M))
 QUERY_MARGIN_M = 3250.
 ADJACENT_BRANCH_M = 320.
+SIGHTLINE_M = 60.
 MAX_SEGMENTS = 16
 EXIT_REF = re.compile(r'\d{1,3}(?:\s*(?:[a-z]|bis|ter))?', re.I)
+DATA = Path(__file__).with_name('data') / 'fr_interchanges.json.gz'
+
+
+@lru_cache(maxsize=1)
+def _catalogue():
+    try:
+        raw = DATA.read_bytes()
+        payload = json.loads(gzip.decompress(raw))
+        if payload['format'] == 1:
+            rows = [dict(point=(row['lon'], row['lat']), obj=row) for row in payload['supplemental']]
+            return hashlib.sha256(raw).hexdigest()[:16], payload['targets'], frdistanceboards.Index(rows)
+    except (OSError, ValueError, KeyError, TypeError, EOFError):
+        pass
+    return None, {}, frdistanceboards.Index(())
+
+
+def version():
+    return _catalogue()[0]
+
+
+def _motorway_refs(value):
+    return {ref for ref in frhighwaysigns.refs({'routes': throughsigns.values(value)}) if ref.startswith('A')}
+
+
+def _objects(frame, box, records):
+    """Keep explicit guide labels and enrich only the verified ramp at its directed origin."""
+    _, targets, local = _catalogue()
+    x0, y0, x1, y1 = box
+    lon_lat = _lonlat(frame, [(x, y) for x in (x0-QUERY_MARGIN_M, x1+QUERY_MARGIN_M)
+                             for y in (y0-QUERY_MARGIN_M, y1+QUERY_MARGIN_M)])
+    west, south = lon_lat.min(axis=0)
+    east, north = lon_lat.max(axis=0)
+    seen = {obj['exit'].get('ramp_id') for obj in records if obj.get('exit')}
+    candidates = [row['obj'] for row in local.query(west, south, east, north)
+                  if row['obj']['exit']['ramp_id'] not in seen]
+    for obj in (*records, *candidates):
+        extra = obj.get('exit')
+        target = targets.get(str(extra.get('ramp_id'))) if extra else None
+        if target and not extra.get('fr_reference') and extra.get('ramp') and not _motorway_branch(obj):
+            point, origin, route = target
+            if (origin in _road_refs(extra) and
+                    dnp.norm(np.diff(exitsigns._xy(frame, [point, extra['ramp'][0]]), axis=0)[0]) <= 35.):
+                label = extra['label']
+                label = dict(label, routes=[route, *label.get('routes', ())])
+                obj = dict(obj, exit=dict(extra, label=label))
+        yield obj
 
 
 def _label(content):
@@ -39,8 +94,8 @@ def _road_refs(extra):
 def _motorway_branch(obj):
     extra = obj['exit']
     mapped = set(_road_refs(extra))
-    return bool(any(ref.startswith('A') for ref in mapped)
-                and any(ref.startswith('A') and ref not in mapped for ref in _label(extra['label'])[0]))
+    return ({ref for ref in _label(extra['label'])[0] if ref.startswith('A') and ref not in mapped}
+            if any(ref.startswith('A') for ref in mapped) else set())
 
 
 def _eligible(obj):
@@ -74,11 +129,11 @@ def _following(frame, first, second):
 
 def _groups(frame, objects):
     groups = signlayout.groups(frame, [obj for obj in objects if _eligible(obj)])
-    primary = {i for i, group in enumerate(groups) if any(_motorway_branch(obj) for obj in group)}
+    primary = {i: first for i, group in enumerate(groups)
+               if (first := next((obj for obj in group if _motorway_branch(obj)), None)) is not None}
     consumed = set()
-    for i in sorted(primary):
+    for i, first in primary.items():
         group = groups[i]
-        first = next(obj for obj in group if _motorway_branch(obj))
         later = [(gap, j) for j, other in enumerate(groups) if j not in primary and j not in consumed
                  and _label(other[0]['exit']['label'])[2]
                  and (gap := _following(frame, first, other[0])) is not None]
@@ -86,7 +141,12 @@ def _groups(frame, objects):
             _, j = min(later)
             consumed.add(j)
             group = [*group, *groups[j]]
-        yield first, group, True
+        # A second ramp to the same motorway on the same approach still has its
+        # own diagram, but the prior split already announces this interchange.
+        routes = _motorway_branch(first)
+        repeated = any(j != i and routes <= _motorway_branch(other)
+                       and _following(frame, other, first) is not None for j, other in primary.items())
+        yield first, group, not repeated
     for i, group in enumerate(groups):
         if i not in primary and i not in consumed:
             yield group[0], group, False
@@ -231,7 +291,7 @@ def _extend(frame, path, current_ids, classes, context, left_hand, target):
     return np.vstack((upstream[:0:-1], path)) if len(upstream) > 1 else path, ids
 
 
-def _station_sign(frame, obj, distance, dimensions, classes, context, left_hand, elev):
+def _station_sign(frame, obj, distance, dimensions, classes, context, left_hand, elev, noise=None):
     from frtollsites import local_decks
 
     path = exitsigns._xy(frame, obj['exit']['approach'])
@@ -247,10 +307,12 @@ def _station_sign(frame, obj, distance, dimensions, classes, context, left_hand,
     obj = dict(obj, exit=dict(obj['exit'], main_ids=[wid]))
     decks = local_decks(frame, context, lon_lat)
     x, y = point
+    visibility = {} if noise is None else dict(sign_clear=lambda sign: noise.clear(sign, rows))
     signs = exitsigns.place(frame, [obj], (), (x-85., y-85., x+85., y+85.), elev, decks,
                             left_hand, False, pavements=rows, advance_only=True,
                             advance_stations=((distance, f'{distance} m'),), roadside_side=1,
-                            profile=lambda *_: dimensions, ground_clearance=1.1, main_classes=classes)
+                            profile=lambda *_: dimensions, ground_clearance=1.1, main_classes=classes,
+                            french_shoulder=True, **visibility)
     return signs[0] if signs else None
 
 
@@ -268,19 +330,55 @@ def _through(frame, extra, rows, terminal, travel, classes, labels):
     return routes or _road_refs(extra), names
 
 
-def placements(frame, objects, context, box, elev, chunks=(), left_hand=False, occupied=()):
-    """Choose one 3000 m notice and one topology board on each eligible approach."""
-    import euguardrails
+def _sightline(sign, other):
+    travel, forward = np.asarray(sign['travel']), np.asarray(other['travel'])
+    if dnp.dot(travel, forward) < .93:
+        return False
+    delta = np.asarray(sign['centre'][:2]) - other['centre'][:2]
+    return (abs(dnp.dot(delta, travel)) < SIGHTLINE_M
+            and abs(dnp.dot(delta, [travel[1], -travel[0]])) < 12.)
 
-    objects = tuple(objects)
+
+def _place_style(frame, obj, style, distances, dimensions, classes, context, elev, left_hand, occupied, accepted, noise):
+    from dem import DemUnavailable
+    import euguardrails
+    import revisit
+
+    def trial(distance):
+        try:
+            return _station_sign(frame, obj, distance, dimensions, classes, context, left_hand, elev, noise)
+        except DemUnavailable:
+            revisit.fault(here=True)
+            return None
+
+    def clear(sign):
+        return (euguardrails.country_at(frame, sign['centre']) == 'FR'
+                and not any(signlayout.overlap(sign, other) for other in occupied)
+                and not any(signlayout.overlap(sign, other) or _sightline(sign, other) for other in accepted))
+
+    for distance in distances:
+        sign = trial(distance)
+        if sign and clear(sign):
+            return sign
+        if style == 'D42' and (sign is not None or noise is not None):
+            for offset in DIAGRAM_OFFSETS_M:
+                if (alternate := trial(distance+offset)) and clear(alternate):
+                    return alternate
+    return None
+
+
+def placements(frame, objects, context, box, elev, chunks=(), left_hand=False, occupied=(), *, noise=None):
+    """Choose one measured notice and one topology board on each eligible approach."""
+    objects = tuple(_objects(frame, box, tuple(objects)))
     through_labels = frmotorway_layout.index_through_labels(objects)
     result = []
+    area = np.asarray(box) + np.array([-1., -1., 1., 1.]) * (SIGHTLINE_M + 10.)
     for first, group, motorway in _groups(frame, objects):
         extra = first['exit']
         path = exitsigns._xy(frame, extra['approach'])
         terminal, travel, length = exitsigns._station(path, 1e12)
-        stations = (NOTICE_M, *DIAGRAM_M) if motorway else DIAGRAM_M
-        if not _may_own(box, path, length, stations):
+        stations = (*NOTICE_M, *DIAGRAM_STATIONS) if motorway else DIAGRAM_STATIONS
+        if not _may_own(area, path, length, stations):
             continue
         classes = (*exitsigns.MAIN_CLASSES, *exitsigns.EXPRESSWAY_CLASSES) if exitsigns.is_expressway(
             extra.get('main_tags', {})) else exitsigns.MAIN_CLASSES
@@ -298,24 +396,23 @@ def placements(frame, objects, context, box, elev, chunks=(), left_hand=False, o
                 continue
             seen.add(rid)
             routes, names, number = _label(branch['label'])
-            branches.append(dict(side=branch['side'], routes=routes, names=names, number=number, ramp_id=rid))
+            motorways = tuple(ref for ref in routes if ref.startswith('A') and ref not in _road_refs(branch))
+            branches.append(dict(side=branch['side'], routes=routes, motorways=motorways, names=names,
+                                 number=number, ramp_id=rid))
         if extra['ramp_id'] not in seen or len(branches) > 3:
             continue
         path, ways = _extend(frame, path, extra['main_ids'], classes, context, left_hand, max(stations))
         extended = dict(first, exit=dict(extra, approach=_lonlat(frame, path), main_ids=sorted(ways), fr_bundled=True))
         through = _through(frame, extra, rows, terminal, travel, classes, through_labels)
-        for style, distances in (('D51', (NOTICE_M,) if motorway else ()), ('D42', DIAGRAM_M)):
+        for style, distances in (('D51', NOTICE_M if motorway else ()), ('D42', DIAGRAM_M)):
             dimensions = _size(style, branches, through)
-            for distance in distances:
-                if sign := _station_sign(frame, extended, distance, dimensions, classes, context, left_hand, elev):
-                    # Ownership follows the chosen full approach, including when the first viable sign is in another tile.
-                    if (signlayout.owns(box, sign) and euguardrails.country_at(frame, sign['centre']) == 'FR'
-                            and not exitsigns._on_deck(np.asarray(sign['road_point']), chunks, 2.)
-                            and not exitsigns._on_deck(np.asarray(sign['centre'][:2]), chunks, sign['width']/2.+1.)
-                            and not any(signlayout.overlap(sign, other) for other in (*occupied, *result))):
-                        result.append(dict(sign, interchange=style, branches=branches, through=through))
-                    break
-    return result
+            if sign := _place_style(frame, extended, style, distances, dimensions, classes, context, elev, left_hand,
+                                    occupied, result, noise):
+                result.append(dict(sign, interchange=style, branches=branches, through=through))
+    # Decide which signs can be seen together before assigning any tile owner.
+    return [sign for sign in result if signlayout.owns(box, sign)
+            and not exitsigns._on_deck(np.asarray(sign['road_point']), chunks, 2.)
+            and not exitsigns._on_deck(np.asarray(sign['centre'][:2]), chunks, sign['width']/2.+1.)]
 
 
 def _row_height(branch):
@@ -377,8 +474,7 @@ def _direction_arrow(mesh, path, width=.145):
 def _notice(mesh, sign, bottom):
     width, height = sign['width'], sign['height']
     _text(mesh, 'ÉCHANGEUR', .61, bottom+height-.35, width-1.55, .37)
-    motorway_routes = tuple(dict.fromkeys(ref for branch in sign['branches'] for ref in branch['routes']
-                                         if ref.startswith('A')))
+    motorway_routes = tuple(dict.fromkeys(ref for branch in sign['branches'] for ref in branch['motorways']))
     _routes(mesh, motorway_routes, .61, bottom+1.14)
     destination = next((branch['names'][0] for branch in sign['branches'] if branch['names']
                         and any(ref in motorway_routes for ref in branch['routes'])), '')

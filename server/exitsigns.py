@@ -476,17 +476,25 @@ def _on_deck(point, chunks, radius):
 
 
 def _make_sign(obj, kind, centre, travel, road_point, frame, elev, side, width, height,
-               distance_text='', distance_m=0., state=None, ground_clearance=2.4):
+               distance_text='', distance_m=0., state=None, ground_clearance=2.4, french_shoulder=False):
     right = np.array([travel[1], -travel[0]])
     if state is None:
         la, lo, _ = frame.enu_to_geodetic(float(centre[0]), float(centre[1]), 0.)
         import signstates
         state = str(signstates.states(la, lo).item())
     offsets = support_offsets(obj['exit']['label'], kind)
-    posts = np.array([centre + right * width * off for off in offsets])
-    bases = np.array([_ground_z(frame, elev, p) for p in posts])
-    z = _ground_z(frame, elev, centre)
-    bottom = max(float(bases.max()) + ground_clearance, float(road_point[2]) + 2.2)
+    if french_shoulder:
+        import frsignshoulder
+        support = frsignshoulder.supports(frame, elev, road_point[:2], centre, travel, width, offsets,
+                                         clearance=max(ground_clearance, frsignshoulder.GROUND_CLEARANCE_M))
+        if support is None:
+            return None
+        z, bases, bottom = support
+    else:
+        posts = np.array([centre + right * width * off for off in offsets])
+        bases = np.array([_ground_z(frame, elev, p) for p in posts])
+        z = _ground_z(frame, elev, centre)
+        bottom = max(float(bases.max()) + ground_clearance, float(road_point[2]) + 2.2)
     label = obj['exit']['label']
     result = dict(id=obj['id'], kind=kind, label=label, style=sign_style(label), state=state,
                 centre=[float(centre[0]), float(centre[1]), z], travel=travel.tolist(), side=side,
@@ -495,12 +503,15 @@ def _make_sign(obj, kind, centre, travel, road_point, frame, elev, side, width, 
                 distance=distance_text, advance_m=distance_m)
     if ground_clearance != 2.4:
         result['ground_clearance'] = ground_clearance
+    if french_shoulder:
+        result['french_shoulder'] = True
     return result
 
 
 def place(frame, objects, roads, box, elev, chunks=(), left_hand=False, mph=True, link_ids=(),
           pavements=None, ramp_mains=None, profile=None, advance_stations=None,
-          roadside_side=None, ground_clearance=2.4, advance_only=False, main_classes=MAIN_CLASSES):
+          roadside_side=None, ground_clearance=2.4, advance_only=False, main_classes=MAIN_CLASSES,
+          french_shoulder=False, sign_clear=None):
     """Place OSM destination signs along the generated mainline and in clear exit gores.
 
     Choose one clear gore on the full generated pavement, then test tile ownership.
@@ -576,24 +587,30 @@ def place(frame, objects, roads, box, elev, chunks=(), left_hand=False, mph=True
             # The fourth row value is its generated ribbon width. Its cross-section can
             # vary through lane-count changes, rather than being the native Spec width.
             edge = abs(dnp.matmul(cross[k]*(1.-t)+cross[k+1]*t, right))*paved_width/2.
-            centre = at[:2] + right * mount_side * (edge + 2. + width / 2.)
             # Never put a panel in a nearby road's pavement or on a bridge deck (a ramp still mapped as a bridge where it
             # comes down: not in the ground pavements; an EXIT 3 panel stood in the Fallsway's lane where the Jones
             # Falls Expressway's Guilford Avenue ramp lands, Baltimore 2026-10-29). Advance panels too.
+            if _on_deck(at[:2], chunks, 2.):
+                continue
             polygons = _outlines(pavements)
-            for _ in range(12):
-                if _clear(centre, width/2+.5, polygons) and not _on_deck(centre, chunks, width/2+1.):
+            verges = (2., 1.35, .80, 3., 4., 5.5, 7., 9., 11., 13.) if french_shoulder else range(2, 14)
+            for verge in verges:
+                centre = at[:2] + right * mount_side * (edge + verge + width / 2.)
+                if not _clear(centre, width/2+.5, polygons) or _on_deck(centre, chunks, width/2+1.):
+                    continue
+                if not (x0 <= centre[0] < x1 and y0 <= centre[1] < y1):
                     break
-                centre += right*mount_side
-            else:
-                continue
-            if not (x0 <= centre[0] < x1 and y0 <= centre[1] < y1) or _on_deck(at[:2], chunks, 2.):
-                continue
-            sign = _make_sign(obj, kind, centre, travel, at, frame, elev, side, width, height,
-                              text, distance, state, ground_clearance=ground_clearance)
-            if roadside_side is not None:
-                sign['mount_side'] = mount_side
-            out.append(sign)
+                sign = _make_sign(obj, kind, centre, travel, at, frame, elev, side, width, height,
+                                  text, distance, state, ground_clearance=ground_clearance,
+                                  french_shoulder=french_shoulder)
+                if sign is None:
+                    continue
+                if roadside_side is not None:
+                    sign['mount_side'] = mount_side
+                if sign_clear is not None and not sign_clear(sign):
+                    continue
+                out.append(sign)
+                break
 
         if advance_only:
             continue
@@ -605,7 +622,10 @@ def place(frame, objects, roads, box, elev, chunks=(), left_hand=False, mph=True
         if not (x0 <= centre[0] < x1 and y0 <= centre[1] < y1):
             continue
         if not _on_deck(centre, chunks, width/2.+2.):
-            out.append(_make_sign(obj, 'ramp', centre, travel, at, frame, elev, side, width, height))
+            sign = _make_sign(obj, 'ramp', centre, travel, at, frame, elev, side, width, height,
+                              french_shoulder=french_shoulder)
+            if sign is not None and (sign_clear is None or sign_clear(sign)):
+                out.append(sign)
     return out
 
 

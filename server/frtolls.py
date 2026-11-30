@@ -19,6 +19,7 @@ TOLL_OPENING_M = 4.
 SLOW_TOLL_OPENING_M = 3.50
 SUPPORT_HALF_M = .32
 ROADSIDE_WIDTH_M = 1.72
+ROADSIDE_CLEARANCE_M = 2.65
 PLATE_FACE = -.017
 PLATE_BACK = .008
 LETTER_FACE = PLATE_FACE - sm.PRINT_GAP_M
@@ -47,6 +48,7 @@ class Lane:
     direction: int = 1
     options: tuple = ()
     front_x: float | None = None
+    passage: tuple[float, float] | None = None
 
 
 @dataclass(frozen=True)
@@ -101,6 +103,14 @@ def _extent(lanes, supports, width, *, canopy=False):
 
 def _across_clear(x, half, lanes, opening=float('inf')):
     return all(abs(x - lane.x) >= half + min(lane.width, opening) / 2 for lane in lanes)
+
+
+def _pad_usable(pad, lanes):
+    if pad.width < .40 or pad.length < 1.4:
+        return False
+    opening = max(SLOW_TOLL_OPENING_M, pad.opening) if pad.divider else float('inf')
+    corridors = (lane.passage or (lane.x, min(lane.width, opening)) for lane in lanes)
+    return all(abs(x - pad.x) >= (pad.width + width) / 2. for x, width in corridors)
 
 
 def _feet(lanes, supports, datum, max_y):
@@ -403,19 +413,23 @@ def _roadside_advance(mesh, centre, travel, supports, width, name, distance_m):
         return False
     position, axis, right, forward = _pose(centre, travel)
     position = position + right * foot.x + forward * foot.y
-    position[2] = foot.z
+    position[2] = max(position[2], foot.z)
+    ground = foot.z - position[2]
     colors = _palette(mesh)
     mesh.transform(position, axis)
-    title_z = 2.20
-    distance_z = title_z - (TITLE_HEIGHT + DISTANCE_HEIGHT) / 2 - PLATE_GAP
+    distance_z = ROADSIDE_CLEARANCE_M + DISTANCE_HEIGHT / 2
+    title_z = ROADSIDE_CLEARANCE_M + TITLE_HEIGHT / 2
+    if distance_m is not None:
+        title_z += DISTANCE_HEIGHT + PLATE_GAP
     _name_plate(mesh, colors, name, title_z, width)
     if distance_m is not None:
         _distance_plate(mesh, distance_z, width, distance_m)
     # The post and both clamps stop at the cabinet's rear skin.
-    mesh.box(sm.METAL, (0., .090, 1.02), (.067, .065, 1.24))
+    bottom, top = ground-.22, title_z+.06
+    mesh.box(sm.METAL, (0., .090, (bottom+top)/2), (.067, .065, (top-bottom)/2))
     for z in (title_z, distance_z) if distance_m is not None else (title_z,):
         mesh.box(sm.METAL, (0., .044, z), (.09, .037, .066))
-    mesh.box(colors['concrete'], (0., .090, -.08), (.22, .22, .19))
+    mesh.box(colors['concrete'], (0., .090, ground-.08), (.22, .22, .19))
     return True
 
 
@@ -434,9 +448,7 @@ def draw(mesh, centre, travel, lanes, pads=(), *, width=None, depth=9., style='w
     position, axis, right, forward = _pose(centre, travel)
     depth = max(5., float(depth))
     feet = _feet(lanes, supports, position[2], depth / 2 - .24)
-    islands = [p for p in pads if p.width >= .40 and p.length >= 1.4
-               and _across_clear(p.x, p.width / 2, lanes,
-                                 max(SLOW_TOLL_OPENING_M, p.opening) if p.divider else float('inf'))]
+    islands = [p for p in pads if _pad_usable(p, lanes)]
     if not (islands if existing_roof else feet):
         return False
     colors = _palette(mesh)

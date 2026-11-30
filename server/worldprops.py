@@ -38,6 +38,12 @@ CELL_H, CELL_LIFT = 28.93, 0.02
 # reaches -1.29; lifting by that pipe left the feet in the air. Dropping to the pad tops puts the
 # visible feet on the ground and buries the pads.
 WATER_H, WATER_LIFT = 26.16, -0.60
+FR_WATER_H = 36.0
+FR_WATER_GROUP = "fr_watertower"
+# Calais, rue du Nord: cadastral tower traced as both infrastructure and a building in Overture.
+CAL_WATER = (50.95711474, 1.87615737, 44.5)
+CAL_WATER_IDS = frozenset(("w106490071", "4b8b6c56-de3e-4aeb-a708-69223f57b8a9",
+                           "7611152e-eaea-35f1-a2f3-10c692176973"))
 # A water tower with a mapped height (Overture's height, else OSM's height=; GitHub #887: the one model stood for the
 # 45-60 m towers of big towns too) is the model scaled to it, within WATER_SCALE (whole: a taller tank is wider too).
 WATER_SCALE = (0.5, 2.4)
@@ -87,12 +93,18 @@ def tile_props(frame, tx, ty, md, elev, lamps=None):
     mapped = [] if lamps is not None else None
     squares = _Once(lambda: plaza_squares(frame, _layer(md, roads.cells_of_tile(frame, tx, ty, margin=LAMP_NEAR_M),
                                                           "land_use")))
+    box = roads.tile_bbox(tx, ty)
     for feats, rows in infra:
         if mapped is not None:
             _street_lamps(frame, feats, rows, (x0 - LAMP_NEAR_M, y0 - LAMP_NEAR_M, x1 + LAMP_NEAR_M, y1 + LAMP_NEAR_M),
                           mapped, squares)
-        _towers(frame, feats, rows, (x0, y0, x1, y1), placed)
+        _towers(frame, feats, rows, box, placed)
         _billboards(frame, feats, rows, (x0, y0, x1, y1), roads_xy, placed)
+    calais = _calais_water(frame, box)
+    if calais is not None and roads.box_owns(box, *calais):
+        lat, lon, height = CAL_WATER
+        placed.append(dict(group=FR_WATER_GROUP, x=calais[0], y=calais[1], lat=lat, lon=lon, lift=0., h=height,
+                           yaw=0., rank=0.))
     for feats, rows in land:
         _containers(frame, feats, rows, (x0, y0, x1, y1), bld_rings, roads_xy, boxes)
         _billboards(frame, feats, rows, (x0, y0, x1, y1), roads_xy, placed)
@@ -476,9 +488,9 @@ def _ll(frame, x, y):
     return float(la[0]), float(lo[0])
 
 
-def water_scale(feats, i):
+def water_scale(feats, i, model_h=WATER_H):
     """The water tower model's scale for feature i: its mapped height (Overture's height attribute, else the height=
-    tag, metres) over WATER_H within WATER_SCALE, 1 without one."""
+    tag, metres) within the stock height bounds, divided by the model's height. 1 without a mapped height."""
     h = float("nan")
     hs = feats.attrs.get("height")
     if hs is not None and i < len(hs):
@@ -493,7 +505,101 @@ def water_scale(feats, i):
             pass
     if not (h == h and h > 0):
         return 1.0
-    return float(min(max(h / WATER_H, WATER_SCALE[0]), WATER_SCALE[1]))
+    return float(min(max(h / WATER_H, WATER_SCALE[0]), WATER_SCALE[1]) * WATER_H / model_h)
+
+
+def _water_ids(feats, i):
+    import railtags
+    cols = feats.attrs.get("src_record")
+    way = railtags.way_id(str(cols[i])) if cols is not None else None
+    ident = str(feats.ids[i]) if getattr(feats, "ids", None) is not None else None
+    return frozenset(x for x in (ident, "w" + way if way else None) if x is not None)
+
+
+def _calais_water(frame, box):
+    import franceroads
+    if not franceroads.ON:
+        return None
+    x, y, z = frame.geodetic_to_enu(*CAL_WATER[:2], 0.)
+    x0, y0, x1, y1 = box
+    return (float(x), float(y)) if z > -1000. and x0 - 15. <= x < x1 + 15. and y0 - 15. <= y < y1 + 15. else None
+
+
+def _ground_water(feats, i):
+    tags = _tags_of(feats, i)
+    if str(tags.get("location")).lower() in {"roof", "rooftop", "underground", "indoor"}:
+        return False
+    min_height = feats.attrs.get("min_height")
+    for value in (min_height[i] if min_height is not None else None, tags.get("min_height")):
+        try:
+            if float(str(value).removesuffix("m").strip()) > .5:
+                return False
+        except ValueError:
+            pass
+    return True
+
+
+def _french_water(lat, lon):
+    import countrybounds
+    import franceroads
+    return franceroads.ON and 41.3 < lat < 51.2 and -5.3 < lon < 9.8 and countrybounds.bundled().at(lat, lon) == "FR"
+
+
+def french_water_scene(frame, box):
+    """Conservative broad phase for the infrastructure layers of French skyline tiles."""
+    import franceroads
+    if not franceroads.ON:
+        return False
+    x0, y0, x1, y1 = box
+    lat, lon, _ = frame.enu_to_geodetic(np.array([x0, x1, x1, x0]), np.array([y0, y0, y1, y1]), 0.)
+    return lat.max() > 41.3 and lat.min() < 51.2 and lon.max() > -5.3 and lon.min() < 9.8
+
+
+def water_building_ids(frame, box, layers, infrastructure=()):
+    """Procedural shells with the same source identity as a placed French ground tower."""
+    if not french_water_scene(frame, box):
+        return frozenset()
+    import buildings
+
+    towers = []
+    calais = _calais_water(frame, box)
+    if calais is not None:
+        towers.append((CAL_WATER_IDS, calais))
+    for feats in infrastructure:
+        cls = _cls(feats) if feats is not None else None
+        if cls is None:
+            continue
+        for i in np.flatnonzero(np.isin(cls, tuple(WATER_CLASSES))):
+            if int(feats.kind[i]) not in (mapgeom.POINT, mapgeom.POLYGON) or not _ground_water(feats, i):
+                continue
+            xy = _ring_xy(feats, i, frame)
+            if xy is None:
+                continue
+            point = _centre(xy)
+            ident = _water_ids(feats, i)
+            if ident and _french_water(*_ll(frame, *point)):
+                towers.append((ident, point))
+    skip = set()
+    if not towers:
+        return frozenset()
+    for feats in layers:
+        if feats is None or not len(feats.kind):
+            continue
+        bounds = feats.boxes(frame)
+        for ident, point in towers:
+            x, y = point
+            candidates = np.flatnonzero((feats.kind == mapgeom.POLYGON) & (bounds[:, 0] <= x) & (bounds[:, 2] >= x)
+                                        & (bounds[:, 1] <= y) & (bounds[:, 3] >= y))
+            for i in candidates:
+                if not _water_ids(feats, i) & ident:
+                    continue
+                parts = feats.parts(i)
+                if len(parts) != 1 or len(parts[0]) != 1:
+                    continue
+                ring = _ring_xy(feats, i, frame)
+                if ring is not None and len(ring) >= 3 and buildings._inside(ring, point):
+                    skip.add(str(feats.ids[i]))
+    return frozenset(skip)
 
 
 def _towers(frame, feats, rows, box, placed):
@@ -520,6 +626,15 @@ def _towers(frame, feats, rows, box, placed):
             continue
         fid = ids[i] if ids is not None else (round(x, 1), round(y, 1))
         la, lo = _ll(frame, x, y)
+        if kind in WATER_CLASSES:
+            import franceroads
+            import geotiles
+            if franceroads.ON and _water_ids(feats, i) & CAL_WATER_IDS:
+                continue  # the reviewed tower uses exact tile ownership and its surveyed site and height
+            if _ground_water(feats, i) and _french_water(la, lo):
+                if not geotiles.box_owns(box, x, y):
+                    continue
+                group, h, lift = FR_WATER_GROUP, FR_WATER_H * water_scale(feats, i, FR_WATER_H), 0.
         placed.append({"group": group, "x": x, "y": y, "lat": la, "lon": lo, "lift": lift, "h": h,
                        "yaw": _hash(fid, "yaw") * 360.0, "rank": 0.0})
 

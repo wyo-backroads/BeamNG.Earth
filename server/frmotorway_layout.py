@@ -392,13 +392,13 @@ def _destination_advance(label):
             or not services and bool(label['ref'] or label.get('routes')))
 
 
-def _advance_sources(frame, roadside, objects, contexts, area):
+def _advance_sources(frame, roadside, objects, contexts, area, represented=()):
     """Recover the signed stations even when the shoulder cannot host a temporary board."""
     import exitsigns
 
-    result = list(roadside)
+    result = [s for s in roadside if s['kind'] != 'advance' or (s['id'], s['advance_m']) not in represented]
     paths = {}
-    present = {(s['id'], s['advance_m']) for s in roadside if s['kind'] == 'advance'}
+    present = {(s['id'], s['advance_m']) for s in roadside if s['kind'] == 'advance'}.union(represented)
     sources = [(oid, extra) for oid, obj in sorted(objects.items())
                if (extra := obj.get('exit')) and _destination_advance(extra['label'])]
     for oid, extra in sources:
@@ -531,7 +531,11 @@ def advance_cantilevers(frame, roadside, overheads, objects, contexts, elev, chu
     """Fit destination boards overhead at the signed station or a nearby clear section."""
     import exitsigns
 
-    sourced, paths = _advance_sources(frame, roadside, objects, contexts, area)
+    # A finalized shared gantry already carries this exit's advance panel.
+    represented = {(advance['source_id'], advance['advance_m']) for sign in overheads
+                   for panel in sign['panels'] if panel.get('fr_advance_plan')
+                   and (advance := panel.get('fr_advance')) and 'source_id' in advance}
+    sourced, paths = _advance_sources(frame, roadside, objects, contexts, area, represented)
     result = _share_advance_arms(frame, sourced, overheads, objects, contexts, elev, chunks, paths)
     for i, sign in enumerate(result):
         if sign['kind'] != 'advance' or 'fr_advance_arm' in sign:
@@ -774,28 +778,28 @@ def confirmation(frame, obj, pavements, q, travel, area, elev, chunks, found=Non
         return None
     right = np.array([travel[1], -travel[0]])
     minimum_bottom = None
+    fake = dict(obj, exit=dict(label={'ref': '', **extra['label']}))
     if opposite is not None:
         position = median_position(frame, pavements, near, opposite, width, right, plan['width'], elev, chunks)
         if position is None:
             return None
         centre, minimum_bottom = position
+        centres = (centre,)
     else:
         edge = lane_edge(near, width, right)
-        centre = at+right*(edge+2.+plan['width']/2)
-        for _ in range(12):
-            if (exitsigns._clear(centre, plan['width']/2+.5, exitsigns._outlines(pavements))
-                    and not exitsigns._on_deck(centre, chunks, plan['width']/2+1.)):
-                break
-            centre += right
-        else:
-            return None
-    if not (area[0] <= centre[0] < area[2] and area[1] <= centre[1] < area[3]):
-        return None
-    fake = dict(obj, exit=dict(label={'ref': '', **extra['label']}))
+        centres = (at+right*(edge+verge+plan['width']/2) for verge in (2., 1.35, .8, 3., 4., 5.5, 7., 9., 11., 13.))
     side = -1 if opposite is not None else 1
-    sign = exitsigns._make_sign(fake, 'confirmation', centre, travel,
-        np.r_[at, exitsigns._ground_z(frame, elev, at)], frame, elev, side, plan['width'], plan['height'],
-        ground_clearance=.45)
-    if minimum_bottom is not None:
-        sign['bottom'] = max(sign['bottom'], minimum_bottom)
-    return sign
+    outlines = exitsigns._outlines(pavements)
+    for centre in centres:
+        if opposite is None and (not exitsigns._clear(centre, plan['width']/2+.5, outlines)
+                                 or exitsigns._on_deck(centre, chunks, plan['width']/2+1.)):
+            continue
+        if not (area[0] <= centre[0] < area[2] and area[1] <= centre[1] < area[3]):
+            return None
+        sign = exitsigns._make_sign(fake, 'confirmation', centre, travel, np.r_[at, 0.], frame, elev,
+                                    side, plan['width'], plan['height'], ground_clearance=.45, french_shoulder=True)
+        if sign is not None:
+            if minimum_bottom is not None:
+                sign['bottom'] = max(sign['bottom'], minimum_bottom)
+            return sign
+    return None

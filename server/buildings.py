@@ -6537,6 +6537,9 @@ def road_tile_items(
         for k in keys
     ]
     building_layers = [c.layers.get("buildings") for c in cds]
+    import worldprops
+    skip = frozenset(skip) | worldprops.water_building_ids(
+        frame, box, building_layers, [c.layers.get("infrastructure") for c in cds])
     if toll_plazas is not None:
         import frtollsites
 
@@ -7179,10 +7182,13 @@ def far_items(frame, tile, ty, md, ground, lamp_region=None, urban_fn=None, widt
     import mapcells
     cds = mapcells.load_cells(md, keys, layers)
     roofs = [c.layers.get("buildings") for c in cds]
+    import worldprops
+    skip = stock_toll_roof_ids(frame, box, roofs) | worldprops.water_building_ids(
+        frame, box, roofs, [c.layers.get("infrastructure") for c in cds])
     items = tile_buildings(frame, x0, y0, x1, y1, roofs, ground, own=own,
                            part_layers=[c.layers.get("building_parts") for c in cds], nyc=nyc, years=years,
                            colours=colours,
-                           skip=stock_toll_roof_ids(frame, box, roofs),
+                           skip=skip,
                            house_land_layers=[c.layers.get("land_use") for c in cds],
                            roofs=measured_roofs(md, frame, x0, y0, x1, y1),
                            west_town=district_town(frame, tile, ty, md),
@@ -7557,6 +7563,9 @@ def sky_items(frame, box, keys, md, ground, lamp_region=None, own=None):
     x0, y0, x1, y1 = box
     # (and the roads: their street lamps, far_lamps; and the building parts: a tower's own height and colours, SKY_PARTS)
     sky_layers = ("buildings", "building_parts", "roads") if SKY_PARTS else ("buildings", "roads")
+    import worldprops
+    if worldprops.french_water_scene(frame, box):
+        sky_layers += ("infrastructure",)
     if not all(md.has(k, layer) for k in keys for layer in sky_layers):
         # (the background lane: never before what the player is near; in the map data's own threads, all at once: one
         # after another in the one far process they held the far buildings back, 2026-11-07)
@@ -7567,10 +7576,12 @@ def sky_items(frame, box, keys, md, ground, lamp_region=None, own=None):
     measured_wait(md, keys, wait=False)
     cds = [md.cell(k, layers=sky_layers, kind="background") for k in keys]
     layers = [c.layers.get("buildings") for c in cds]
+    skip = stock_toll_roof_ids(frame, box, layers) | worldprops.water_building_ids(
+        frame, box, layers, [c.layers.get("infrastructure") for c in cds])
     items = tile_buildings(frame, x0, y0, x1, y1, layers, ground, min_size=(SKY_SLENDER_H, SKY_MIN_AREA_M2), own=own,
                            part_layers=[c.layers.get("building_parts") for c in cds] if SKY_PARTS else (),
                            parts_min_top=SKY_PARTS_MIN_M, years=years, colours=colours,
-                           skip=stock_toll_roof_ids(frame, box, layers))
+                           skip=skip)
     size = max(x1 - x0, y1 - y0)
     lamps = far_lamps(frame, [c.layers.get("roads") for c in cds], x0, y0, size,
                       built_squares(items, 0.0, 0.0, size), ground, lamp_region, own=own)

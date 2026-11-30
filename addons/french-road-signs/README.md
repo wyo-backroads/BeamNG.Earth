@@ -26,6 +26,8 @@ BeamNG.drive’s Mod Manager to avoid duplicate signs at the test sites.
 | A26 estimated kilometre board | `50.4776122, 2.6945120` | Arras, southbound |
 | Calais A16 / A26 split | `50.9349, 1.8965` | Dunkerque, eastbound |
 | Calais A216 shared advance signs | `50.9455024, 1.9047803` | A16, southbound |
+| Calais Rocade Est Ferry Terminal diagram and sound walls | `50.96386, 1.90436` | Ferry terminal, northbound |
+| Calais Rue du Nord water tower | `50.9571147, 1.8761574` | Tower location |
 | N89/E70 Artigues-près-Bordeaux | `44.8687823, -0.5004103` | Bordeaux, westbound |
 | N118 Saclay | `48.7227358, 2.1679996` | Paris, northbound |
 | D751 Port-Saint-Père | `47.1302072, -1.7466757` | D758 exit, westbound |
@@ -62,9 +64,12 @@ French motorway and divided expressway advance guides use gantries where a
 safe support fits. Shared gantries can carry destination stacks, lane arrows,
 and separate advance distances. The boards include airplane, motorway and ferry
 pictograms when the destination data or wording identifies the facility.
-Motorway splits can get a blue interchange notice at 3,000 m. Interchange and
-exit diagrams show mapped branches, destinations, exit numbers and route badges,
-typically at 2,000 m where the traced approach and the roadside have clearance.
+Motorway connections can get a blue **ÉCHANGEUR** notice around 3,000 m.
+Interchange and exit diagrams show mapped branches, destinations, exit numbers
+and route badges. On the same carriageway, the planner spaces neighboring
+diagrams so one face stays clear of the other. Roadside boards use the graded
+road height and move to a stable, visible shoulder when needed. Each relocated
+interchange board shows the distance along the road from its new position.
 The through board uses mapped destinations or the current route number. The fork
 ships an OpenStreetMap sign index for metropolitan France, including Corsica.
 It supplies mapped exits and through
@@ -77,8 +82,10 @@ Toll scenery uses a modular canopy and booth kit. The national index includes
 the reviewed A26 sites. The planner checks that the mapped crossing matches a
 generated road, then fits supports and booth islands to its lanes. Wide plazas
 can use separate canopy modules for their paved approaches. The near and distant
-building layers both omit positively identified stock toll slabs. At blocked
-sites the planner draws whichever modules have safe foundations and clearance.
+building layers both omit positively identified stock toll slabs. Multi-lane
+plazas fit booths on the lane divisions where the pavement leaves room for both
+passages. At blocked sites the planner draws modules with safe foundations and
+clearance.
 Verified toll-bound approaches have countdown boards at 1,000 m, 750 m, 500 m
 and 250 m where the connected road and ground offer enough clearance. Short
 ramps can use a closer PÉAGE board. Payment icons follow mapped lane tags.
@@ -99,6 +106,16 @@ Camera gantries carry multiple camera housings. Electronic boards use a black
 cabinet and amber dot-matrix face with a French safety message. Placement checks
 the mapped carriageway, bridge clearance, and nearby guide gantries before
 choosing supports.
+
+Mapped French noise walls use slim panels with ribbed lower sections and clear
+upper sections. Interchange boards check visibility from the driver’s approach
+before using a nearby verge. Ordinary mapped farmland can get cereal, maize or
+sunflower rows, with mapped crops, vineyards and orchards preserved.
+
+Ground-level French water towers use a concrete model with a flared tank and
+their mapped height where available. When a building footprint and tower share
+the same mapped feature, the near and distant scenery use the tower in place
+of the generic building shell.
 
 The *corridor de sécurité* boards are planned at 300 m intervals on the A7,
 A10, A11 and A62. The 130/110 rain reminder needs an explicitly mapped 130 km/h

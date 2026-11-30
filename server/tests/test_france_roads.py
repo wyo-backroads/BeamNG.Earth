@@ -100,6 +100,29 @@ class WidthTest(FrenchTest):
         got = roads.road_specs(f)[0]
         self.assertEqual(got.width, roads.ring_width(None))
 
+    def test_excess_inferred_pavement_leaves_room_on_a_divided_motorway(self):
+        road = [[(0, 0), (200, 4), (400, 5)], [(400, 19), (200, 18), (0, 14)]]
+        f = french_features(road, ["motorway"] * 2)
+        main = spec(14.10, "motorway", oneway=True, lanes=4, median=14.70, dir=1)
+        wide = spec(13.66, "motorway", oneway=True, lanes=3, median=14.26, dir=1)
+        a, b = fr.adjust_specs(f, [main, wide])
+        self.assertEqual((a.width, a.lanes), (main.width, main.lanes))
+        self.assertEqual((b.width, b.lanes), (11.7, 3))
+        self.assertGreaterEqual(roads.lane_layout(b)[0] / b.lanes, 3.35)
+
+        layer_with_width = french_features(road, ["motorway"] * 2, widths=[(1, 13.66)])
+        self.assertEqual(fr.adjust_specs(layer_with_width, [main, wide])[1].width, 13.66)
+        f.attrs["osm_width"] = np.array([None, "13.66"], dtype=object)
+        self.assertEqual(fr.adjust_specs(f, [main, wide])[1].width, 13.66)
+
+    def test_inferred_median_width_does_not_change_an_unpaired_or_curving_road(self):
+        straight = [(0, 0), (200, 0), (400, 0)]
+        bent = [(0, 15), (210, 15), (220, 105)]
+        f = french_features([straight, bent], ["motorway"] * 2)
+        wide = spec(13.66, "motorway", oneway=True, lanes=3, median=14.26, dir=1)
+        a, b = fr.adjust_specs(f, [wide._replace(median=None), wide])
+        self.assertEqual((a.width, b.width), (wide.width, wide.width))
+
 
 class PaintTest(FrenchTest):
     line = np.array([[0., 0., 0.], [300., 0., 3.]])

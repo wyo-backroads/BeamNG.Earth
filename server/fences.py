@@ -25,11 +25,16 @@ from guardrails import DECK_AUTO_SNAP_TOLERANCE_M, DECK_WIDE_REACH_M, _deck_leve
 log = logging.getLogger("earthd.fences")
 
 G_CHAIN, G_WALL = "chainlink", "noisewall"
+G_FR_WALL = "fr_noisewall"
+WALL_GROUPS = {G_WALL, G_FR_WALL}
 G_HEDGE = "fr_hedge"           # (PR #505: French hedges, the stock shrub)
 # s_chainlink_old: x -2.02..0.02, z -0.16..1.60. The centre is 1 m behind the origin along local +x.
 CHAIN_LEN, CHAIN_OX, CHAIN_H, CHAIN_LIFT = 2.04, 1.0, 1.76, 0.16
 # s_concrete_noiseblocker: x 0..2.5 (thickness), y 0..4 (along the wall), z 0..2.4. Centre (1.25, 2).
 WALL_LEN, WALL_ALONG, WALL_ACROSS, WALL_H = 4.0, 2.0, 1.25, 2.4
+# French acoustic panels have a centered pivot, grounded plinth and transparent upper infill.
+FR_WALL_HALF_M, FR_WALL_JOIN_M = .16, .04
+FR_WALL_OPAQUE_H, FR_WALL_SINK_M = 1.64, .35
 # its flat face is the full-height one at local x = 2.5; the other side has a 0.48 m base and a slope up
 # (the mesh: 9.6 m2 of face at +x against 2.0 m2 at -x), so a panel is laid with local +x toward the road.
 # A noise wall stands off the carriageway it runs along, not on the mapped line the way happens to have: the line
@@ -157,9 +162,28 @@ def _place(group, centre, tangent):
     cx, cy = float(centre[0]), float(centre[1])
     if group == G_CHAIN:
         return cx + CHAIN_OX * tx, cy + CHAIN_OX * ty, _yaw(tx, ty)
+    if group == G_FR_WALL:
+        return cx, cy, _yaw(ty, -tx)
     # the noise wall's long axis is local +y, so local +x points to the right of the line
     return (cx - WALL_ACROSS * ty - WALL_ALONG * tx, cy + WALL_ACROSS * tx - WALL_ALONG * ty,
             _yaw(ty, -tx))
+
+
+def noise_face(row):
+    """Return the road-facing endpoints and opaque Z limits of an emitted wall row."""
+    group, x, y, z, yaw, scale, *_ = row
+    if group == G_FR_WALL:
+        front, along = FR_WALL_HALF_M, -WALL_ALONG-FR_WALL_JOIN_M
+        length, base, top = -2.*along, -FR_WALL_SINK_M, FR_WALL_OPAQUE_H
+    elif group == G_WALL:
+        front, along, length, base, top = 2 * WALL_ACROSS, 0., WALL_LEN, 0., WALL_H
+    else:
+        raise ValueError(f'Not a noise wall: {group}')
+    angle = math.radians(yaw)
+    c, s = dmath.cos(angle), dmath.sin(angle)
+    axis = np.array([-s, c])
+    start = np.array([x, y]) + scale * (np.array([c, s]) * front + axis * along)
+    return np.stack((start, start + scale*length*axis)), z + scale*base, z + scale*top
 
 
 def _in_outlines(rings, pts):
@@ -653,7 +677,7 @@ def french_rows(frame, infra_fn, box, elev, carriageways=(), *, decks=()):
     return result, taken
 
 
-def rows(frame, infra_fn, box, elev, decks=(), roads=(), french=False, carriageways=None):
+def rows(frame, infra_fn, box, elev, decks=(), roads=(), french=False, carriageways=None, *, noise_only=False):
     """Forest rows [group, x, y, z, yaw, scale, height, rank] of the chain-link fences and noise walls whose
     centre is inside box (x0, y0, x1, y1). decks ([{"n": (k, 3) XYZ, "w": road width}], as guardrails.forest_rows
     takes them): a wall or fence on a bridge stands on its deck, not on the ground under it (GitHub #775: a noise
@@ -669,12 +693,13 @@ def rows(frame, infra_fn, box, elev, decks=(), roads=(), french=False, carriagew
     toward it, whichever way the way is drawn (a wall farther from every carriageway than WALL_FIT_REACH_M keeps
     its mapped line; one drawn across the carriageway is left out). french (PR #505, a French tile with the European
     road details on): the fences, garden walls and hedges as french_rows draws them, the rest as here; carriageways:
-    roads' other name (PR #505's)."""
+    roads' other name (PR #505's). noise_only skips unrelated fences and hedges."""
     if infra_fn is None:
         return []
     if carriageways is not None and not roads:      # (PR #505's name for the same roads_out rows)
         roads = carriageways
-    fr_rows, fr_taken = french_rows(frame, infra_fn, box, elev, roads, decks=decks) if french else ([], set())
+    fr_rows, fr_taken = (french_rows(frame, infra_fn, box, elev, roads, decks=decks)
+                         if french and not noise_only else ([], set()))
     x0, y0, x1, y1 = map(float, box)
     la, lo, _ = frame.enu_to_geodetic(np.array([x0, x0, x1, x1]), np.array([y0, y1, y0, y1]), np.zeros(4))
     try:
@@ -706,8 +731,10 @@ def rows(frame, infra_fn, box, elev, decks=(), roads=(), french=False, carriagew
                         outlines.append(np.column_stack((e, n)))
                 continue
             group = kind_of(feats, i)
-            if group is None:
+            if group is None or (noise_only and group != G_WALL):
                 continue
+            if group == G_WALL and french:
+                group = G_FR_WALL
             b = boxes[i]
             if b[2] < x0 - BBOX_PAD_M or b[0] > x1 + BBOX_PAD_M or b[3] < y0 - BBOX_PAD_M or b[1] > y1 + BBOX_PAD_M:
                 continue
@@ -759,7 +786,7 @@ def rows(frame, infra_fn, box, elev, decks=(), roads=(), french=False, carriagew
                 if wide > 0:
                     fits.append((pts, wide / 2.0, True))
                     deck_fits.append((pts, wide / 2.0))
-        walls = np.array([p[0] == G_WALL for p in pending], bool)
+        walls = np.array([p[0] in WALL_GROUPS for p in pending], bool)
         if fits and walls.any():
             # A wall stands off the edge of the carriageway it runs along and is laid along it, its flat face
             # toward it. The mapped line follows the real deck's outer edge (a shoulder beyond the carriageway
@@ -799,7 +826,7 @@ def rows(frame, infra_fn, box, elev, decks=(), roads=(), french=False, carriagew
                 ref = np.where(on, dz, ref)
             # An untagged wall's level is the road it runs along too: the ground beside it can be a bridge's
             # approach fill, higher than the road the wall stands next to (the wall climbed it at the abutments).
-            untagged = np.array([p[0] == G_WALL and p[6] is None for p in pending], bool)
+            untagged = np.array([p[0] in WALL_GROUPS and p[6] is None for p in pending], bool)
             if untagged.any():
                 rd = np.full(len(pending), np.inf)
                 rz = np.zeros(len(pending))
@@ -881,7 +908,8 @@ def rows(frame, infra_fn, box, elev, decks=(), roads=(), french=False, carriagew
                 T = pt[i]
                 left = np.array([-T[1], T[0]])
                 side = 1.0 if float((pv[i] * left).sum()) < 0.0 else -1.0
-                here = mid[i] + pv[i] + side * left * (ph[i] + WALL_EDGE_M + WALL_ACROSS)
+                half_depth = FR_WALL_HALF_M if p[0] == G_FR_WALL else WALL_ACROSS
+                here = mid[i] + pv[i] + side * left * (ph[i] + WALL_EDGE_M + half_depth)
                 t_new = side * T
                 px, py, yaw = _place(p[0], (float(here[0]), float(here[1])),
                                      (float(t_new[0]), float(t_new[1])))
@@ -894,11 +922,13 @@ def rows(frame, infra_fn, box, elev, decks=(), roads=(), french=False, carriagew
             # nor one standing on a carriageway at its own level, whatever its direction: a wall mapped along the edges of
             # a wildlife overpass over the S7 (Jankowo Gdanskie, GitHub #1022), its deck not built, left panels on the
             # lanes after the across rule took the rest (its centre or either end within the carriageway + WALL_ON_ROAD_M)
-            keep_ix = [i for i, p in enumerate(pending) if p[0] == G_WALL and p[9]]
+            keep_ix = [i for i, p in enumerate(pending) if p[0] in WALL_GROUPS and p[9]]
             if keep_ix:
                 kp = np.array([[pending[i][4], pending[i][5]] for i in keep_ix], np.float64)
                 kt = np.array([[pending[i][10], pending[i][11]] for i in keep_ix], np.float64)
-                probes = (kp, kp + kt * (WALL_LEN / 2.0), kp - kt * (WALL_LEN / 2.0))
+                ends = np.array([WALL_ALONG + (FR_WALL_JOIN_M if pending[i][0] == G_FR_WALL else 0.)
+                                 for i in keep_ix])
+                probes = (kp, kp + kt * ends[:, None], kp - kt * ends[:, None])
                 kref = ref[keep_ix]
                 on = np.zeros(len(keep_ix), bool)
                 for line, half, is_deck in fits:

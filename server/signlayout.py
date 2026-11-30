@@ -191,15 +191,24 @@ def arrange(frame, roadside, overheads, contexts, objects, elev, chunks, *, fork
                 if sign['kind'] == 'confirmation':
                     source = dict(source, exit=dict(label=sign['label']))
                 road_point = centre
-                if 'ground_clearance' in sign:
+                french = sign.get('french_shoulder', False)
+                if 'ground_clearance' in sign or french:
                     # The French shoulder can climb a bank: moving a sign must
                     # still compare its face with road height, not bank height.
                     road_point = np.asarray(sign['road_point'])-np.asarray(sign['travel'])*shift
+                if french:
+                    near = exitsigns._nearest(road_point, [pavements[i] for i in
+                        exitsigns._near_rows(pavements, road_point, 4.) if not pavements[i][1].link])
+                    if near is None or near[0] > 4. or abs(dnp.dot(near[7], sign['travel'])) < .80:
+                        continue
+                    road_point = near[6]
                 trial = exitsigns._make_sign(source, sign['kind'], centre,
-                    np.asarray(sign['travel']), np.r_[road_point, exitsigns._ground_z(frame, elev, road_point)],
+                    np.asarray(sign['travel']), np.r_[road_point, 0. if french else exitsigns._ground_z(frame, elev, road_point)],
                     frame, elev, sign['side'], sign['width'], sign['height'],
                     sign['distance'], sign['advance_m'], sign['state'],
-                    ground_clearance=sign.get('ground_clearance', 2.4))
+                    ground_clearance=sign.get('ground_clearance', 2.4), french_shoulder=french)
+                if trial is None:
+                    continue
                 if 'mount_side' in sign:
                     trial['mount_side'] = sign['mount_side']
                 if not any(overlap(trial, other) for other in fixed):

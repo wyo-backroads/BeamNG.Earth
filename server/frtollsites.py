@@ -41,6 +41,8 @@ AXIS_DOT = .96
 ACCESS_MAX_M = .72
 BOOTH_CLEAR_M = .12
 VERGE_RAIL_OFFSET_M = 1.
+TOLL_PASSAGE_SHIFT_M = .92
+TOLL_PASSAGE_TAPER_M = 6.
 log = logging.getLogger('earthd.frtollsites')
 PAYMENTS = {
     'telepeage': ('payment:telepeage', 'payment:electronic_toll', 'payment:etc'),
@@ -527,9 +529,52 @@ def _booth_pad(band, side, depth, at, z, drive, barriers, chunks):
     return None
 
 
+def _other_ribbons(band, drive_rings):
+    return [poly for fid, line, poly in drive_rings
+            if not any(fid == way and np.array_equal(line, part) for way, part in band.sources)]
+
+
+def _divider_options(band, bands, roof, depth, at, z, safe, barriers, chunks, x, serving, widths, opening,
+                     *, compact=False):
+    from frtolls import Pad
+
+    segment = band.crossing.segment
+    lengths = (min(depth * .64, 6.), 4.5)
+    for length in (*lengths, 3.65) if compact else lengths:
+        ys = np.linspace(-length / 2., length / 2., 13)
+        pavement = [_lateral_at(band.road, y, segment) for y in ys]
+        alignment = [_lateral_at(band.drive, y, segment) for y in ys]
+        if None in pavement or None in alignment:
+            continue
+        middle = len(ys) // 2
+        destination = serving - alignment[middle]
+        for width in widths:
+            # Overlapping sample discs cover the entire rectangular island and its margin.
+            radius = dnp.hypot(width / 2. + .09, (ys[1] - ys[0]) / 2.)
+            if any(abs(x - centre) + radius > band.paved_width / 2. for centre in pavement):
+                continue
+            for y, axis_x in zip(ys, alignment):
+                p = at(x, y)
+                if (not signplacement.inside(p, roof.ring) or signplacement.distance(p, roof.ring) < radius
+                        or not safe.clear(p, radius) or not barriers.clear(p, radius)
+                        or exitsigns._on_deck(p, chunks, radius)
+                        or not barriers.visible(at(axis_x + destination, y), p, .12)
+                        or any(r is not None and abs(r - x) < radius + .25
+                               for r in (_estimated_rail(c, y) for c in bands))):
+                    break
+            else:
+                heights = [z(x, y) for y in ys]
+                if not np.isfinite(heights).all() or max(heights) - min(heights) > .55:
+                    continue
+                if abs(heights[middle] - z(serving, 0.)) > .33:
+                    continue
+                yield Pad(x, 0., heights[middle], length, width, direction=band.direction,
+                          side=band.direction, divider=True, opening=opening)
+
+
 def _divider_pads(band, bands, roof, depth, at, z, drive_rings, barriers, chunks):
-    """Put a booth on a toll lane separator with a clear opening on each side."""
-    from frtolls import Pad, SLOW_TOLL_OPENING_M, TOLL_OPENING_M
+    """Put booths on separators where the painted lanes already have room."""
+    from frtolls import SLOW_TOLL_OPENING_M, TOLL_OPENING_M
 
     crossing = band.crossing
     spec = crossing.spec
@@ -543,47 +588,80 @@ def _divider_pads(band, bands, roof, depth, at, z, drive_rings, barriers, chunks
     protected = [(opening / 2., roads.offset_polyline(crossing.line, spec.drive_offset + offset))
                  for offset in (np.arange(count) - (count - 1) / 2.) * width]
     # Protect the full driving ribbon of every other road, including parallel ramps.
-    others = [poly for fid, line, poly in drive_rings
-              if not any(fid == way and np.array_equal(line, part) for way, part in band.sources)]
-    safe = signplacement.pavement(protected, others)
-    lane_pairs = zip(band.lanes, band.lanes[1:])
-    for a, b in lane_pairs:
+    safe = signplacement.pavement(protected, _other_ribbons(band, drive_rings))
+    for a, b in zip(band.lanes, band.lanes[1:]):
         x = (a.x + b.x) / 2.
-        pad = None
-        for length in (min(depth * .64, 6.), 4.5):
-            ys = np.linspace(-length / 2., length / 2., 13)
-            pavement = [_lateral_at(band.road, y, crossing.segment) for y in ys]
-            alignment = [_lateral_at(band.drive, y, crossing.segment) for y in ys]
-            if None in pavement or None in alignment:
+        candidate = next(_divider_options(band, bands, roof, depth, at, z, safe, barriers, chunks,
+                                          x, b.x, booth_widths, opening), None)
+        if candidate is not None:
+            yield candidate
+
+
+def _passage_clear(band, lanes, shifted, opening, pad, at, barriers, others, chunks):
+    """Check full-width openings through the hut and their tapers back into the painted lanes."""
+    segment = band.crossing.segment
+    drive0 = _lateral_at(band.drive, 0., segment)
+    hold = pad.length / 2. + .12
+    limit = hold + TOLL_PASSAGE_TAPER_M
+    stations = np.r_[np.linspace(-limit, -hold, 7), np.linspace(-hold, hold, 9)[1:],
+                     np.linspace(hold, limit, 7)[1:]]
+    for y in stations:
+        road = _lateral_at(band.road, y, segment)
+        drive = _lateral_at(band.drive, y, segment)
+        if road is None or drive is None:
+            return False
+        taper = min(1., (limit - abs(y)) / TOLL_PASSAGE_TAPER_M)
+        for lane, moved in zip(lanes, shifted):
+            centre = drive - drive0 + lane.x + taper * (moved - lane.x)
+            normal = min(lane.width, opening)
+            half = (normal + taper * (opening - normal)) / 2.
+            if abs(centre - road) + half + .13 > band.paved_width / 2.:
+                return False
+            if abs(y) <= hold and abs(pad.x-centre) < (pad.width/2. + half + .06):
+                return False
+            left, right = at(centre-half, y), at(centre+half, y)
+            if not barriers.visible(left, right, .10) or not others.visible(left, right, .07):
+                return False
+            if any(exitsigns._on_deck(at(probe, y), chunks, .1) for probe in (centre-half, centre, centre+half)):
+                return False
+    return True
+
+
+def _shifted_divider(band, bands, roof, depth, at, z, drive_rings, barriers, chunks):
+    """A divider can use surplus pavement without reducing the lane opening."""
+    from frtolls import SLOW_TOLL_OPENING_M, TOLL_OPENING_M
+
+    spec = band.crossing.spec
+    lanes = sorted(band.lanes, key=lambda lane: lane.x)
+    count = len(lanes)
+    if (count < 2 or (count == 2 and (spec.link or spec.cls not in ('motorway', 'trunk')))
+            or not signplacement.inside(band.crossing.point, roof.ring)):
+        return None
+    opening = SLOW_TOLL_OPENING_M if 0 < (spec.kmh or 0) <= 30. else TOLL_OPENING_M
+    # Convert the opening normal to the approach into this plaza's local cross section.
+    across = opening * band.paved_width / spec.width
+    painted = np.asarray([lane.x for lane in lanes])
+    candidates = (painted[1:] + painted[:-1]) / 2.
+    others = signplacement.Context(_other_ribbons(band, drive_rings))
+    for cut in sorted(range(count - 1), key=lambda i: (abs(candidates[i] - painted.mean()), i)):
+        x = candidates[cut]
+        for width in (1.30, 1.10, .95):
+            moved = painted.copy()
+            gap = (width + across) / 2. + .14
+            moved[cut] = min(moved[cut], x - gap)
+            moved[cut+1] = max(moved[cut+1], x + gap)
+            for j in range(cut-1, -1, -1):
+                moved[j] = min(moved[j], moved[j+1] - across)
+            for j in range(cut+2, count):
+                moved[j] = max(moved[j], moved[j-1] + across)
+            if np.max(np.abs(moved-painted)) > TOLL_PASSAGE_SHIFT_M:
                 continue
-            center = len(ys) // 2
-            destination = b.x - alignment[center]  # driver on the lane to the right of the booth sees the terminal
-            for booth_width in booth_widths:
-                # Overlapping sample discs cover the entire rectangular island and its margin.
-                radius = dnp.hypot(booth_width / 2. + .09, (ys[1] - ys[0]) / 2.)
-                if any(abs(x - centre) + radius > band.paved_width / 2. for centre in pavement):
-                    continue
-                for y, axis_x in zip(ys, alignment):
-                    p = at(x, y)
-                    if (not signplacement.inside(p, roof.ring) or signplacement.distance(p, roof.ring) < radius
-                            or not safe.clear(p, radius) or not barriers.clear(p, radius)
-                            or exitsigns._on_deck(p, chunks, radius)
-                            or not barriers.visible(at(axis_x + destination, y), p, .12)
-                            or any(r is not None and abs(r - x) < radius + .25
-                                   for r in (_estimated_rail(c, y) for c in bands))):
-                        break
-                else:
-                    heights = [z(x, y) for y in ys]
-                    if not np.isfinite(heights).all() or max(heights) - min(heights) > .55:
-                        continue
-                    if abs(heights[center] - z(b.x, 0.)) > .33:
-                        continue
-                    pad = Pad(x, 0., heights[center], length, booth_width, direction=band.direction,
-                              side=band.direction, divider=True, opening=opening)
-                    break
-            if pad is not None:
-                yield pad
-                break
+            access = moved[cut+1 if band.direction > 0 else cut]
+            for pad in _divider_options(band, bands, roof, depth, at, z, others, barriers, chunks,
+                                        x, access, (width,), opening, compact=True):
+                if _passage_clear(band, lanes, moved, across, pad, at, barriers, others, chunks):
+                    return pad, {lane.x: (float(pos), float(across)) for lane, pos in zip(lanes, moved)}
+    return None
 
 
 def _inner_supports(bands, ys, outside, clear):
@@ -626,7 +704,7 @@ def _oversized(group):
 
 
 def _plan(frame, box, elev, chunks, group, roof, pavement, pavements, barriers, *, section=False):
-    from frtolls import Foot, _feet
+    from frtolls import Foot, _feet, _pad_usable
 
     major, axes, mid, dimensions = _site_axes(group, None if section else roof)
     right, travel = axes.T
@@ -678,9 +756,19 @@ def _plan(frame, box, elev, chunks, group, roof, pavement, pavements, barriers, 
                 if band.direction:
                     break
     if roof is not None and roof.replaceable:
+        passages = {}
         for band in bands:
             if band.direction:
-                pads.extend(_divider_pads(band, bands, roof, depth, at, z, drive_rings, barriers, chunks))
+                dividers = list(_divider_pads(band, bands, roof, depth, at, z, drive_rings, barriers, chunks))
+                if dividers:
+                    pads.extend(dividers)
+                elif shifted := _shifted_divider(band, bands, roof, depth, at, z, drive_rings, barriers, chunks):
+                    pad, openings = shifted
+                    pads.append(pad)
+                    passages.update(openings)
+        if passages:
+            lanes = [replace(lane, passage=passages.get(lane.x)) for lane in lanes]
+            pads = [pad for pad in pads if _pad_usable(pad, lanes)]
     supports = []
     near_y = depth / 3.
     reaches = (0., 1., 2., 3.5, 5., 6.5, 8.) if section else (0., 1., 2., 3.5, 5.)
@@ -862,7 +950,7 @@ def cache_parts(frame, box):
     reach = 2. * ROOF_REACH_M
     halo = (box[0] - reach, box[1] - reach, box[2] + reach, box[3] + reach)
     if frtollsource.nodes(frame, halo) or any(_overlaps(_xy(frame, ref['roof']), halo) for ref in _references()):
-        return ('fr-toll-structures-v3', frtollsource.version())
+        return ('fr-toll-structures-v4', frtollsource.version())
     return ()
 
 
@@ -1087,7 +1175,7 @@ def _advance_shoulder(frame, elev, ident, q, travel, spec, lanes, pavement, barr
         z = exitsigns._ground_z(frame, elev, p)
         road_z = exitsigns._ground_z(frame, elev, q)
         if np.isfinite([z, road_z]).all() and abs(z - road_z) <= 1.6:
-            return Advance(ident, (*map(float, p), z), tuple(map(float, travel)), (),
+            return Advance(ident, (*map(float, p), max(z, road_z)), tuple(map(float, travel)), (),
                            (Foot(0., 0., z),), ROADSIDE_WIDTH_M, 'PÉAGE', roadside=True)
     return None
 

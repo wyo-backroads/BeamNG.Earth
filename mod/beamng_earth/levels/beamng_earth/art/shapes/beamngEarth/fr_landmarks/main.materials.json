@@ -1,0 +1,61 @@
+{
+  "bne_fr_water_tower_concrete": {
+    "name": "bne_fr_water_tower_concrete",
+    "mapTo": "bne_fr_water_tower_concrete",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.62,
+          0.59,
+          0.52,
+          1.0
+        ],
+        "roughnessFactor": 0.88,
+        "metallicFactor": 0.0,
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/regional_poles/concrete_grain.dds"
+      }
+    ],
+    "persistentId": "0c127439-7dd5-57e4-9673-8110070a8146"
+  },
+  "bne_fr_water_tower_rim": {
+    "name": "bne_fr_water_tower_rim",
+    "mapTo": "bne_fr_water_tower_rim",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.72,
+          0.7,
+          0.65,
+          1.0
+        ],
+        "roughnessFactor": 0.81,
+        "metallicFactor": 0.0,
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/regional_poles/concrete_grain.dds"
+      }
+    ],
+    "persistentId": "ae0dfe9d-a7cd-5b5f-bbf8-66b96bdff94f"
+  },
+  "bne_fr_water_tower_steel": {
+    "name": "bne_fr_water_tower_steel",
+    "mapTo": "bne_fr_water_tower_steel",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.19,
+          0.21,
+          0.2,
+          1.0
+        ],
+        "roughnessFactor": 0.54,
+        "metallicFactor": 0.35
+      }
+    ],
+    "persistentId": "ff4b6fc5-a45b-53ac-b712-0dacefe0a48d"
+  }
+}

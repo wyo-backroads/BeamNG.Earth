@@ -17,7 +17,7 @@ WIDTH = 1.10
 TAB_HEIGHT = .38
 GAP = .055
 HEIGHT = WIDTH + TAB_HEIGHT + GAP
-BASE = 1.72
+BASE = 2.20
 PANEL_RADIUS = WIDTH / 2. + .24
 
 # The continuous handset is triangulated as a concave shape before being
@@ -32,7 +32,7 @@ HANDSET = np.array([
 
 
 def version():
-    return ('fr-sos-ce2a-v1', roadphones.signature())
+    return ('fr-sos-ce2a-v2', roadphones.signature())
 
 
 def _advance(phone, paths, ends, left_hand):
@@ -64,6 +64,7 @@ def _advance(phone, paths, ends, left_hand):
 def placements(md, frame, box, elev, context, chunks=(), left_hand=False, occupied=()):
     """Use the phone's own road match and its connected approach, then choose one clear shoulder."""
     import euguardrails
+    import frsignshoulder
     import signplacement
     from frtollsites import _approach_ends, _mapped_barriers
 
@@ -99,18 +100,20 @@ def placements(md, frame, box, elev, context, chunks=(), left_hand=False, occupi
     selected = []
     for phone, q, travel, width in plans:
         right = np.array([travel[1], -travel[0]]) * (-1. if left_hand else 1.)
-        for offset in (1.6, 2.4, 3.5):
+        for offset in (1.6, 2.4, 3.5, 1.05):
             if width / 2. + offset > SHOULDER_LIMIT_M:
                 break
             point = q + right * (width / 2. + offset)
             if (not ground.clear(point, PANEL_RADIUS) or not barriers.clear(point, .20)
                     or exitsigns._on_deck(point, chunks, PANEL_RADIUS)):
                 continue
-            z = exitsigns._ground_z(frame, elev, point)
-            if not np.isfinite(z):
+            support = frsignshoulder.supports(frame, elev, q, point, travel, WIDTH, (0.,),
+                                             clearance=BASE, road_clearance=2.35)
+            if support is None:
                 continue
+            z, _, bottom = support
             sign = dict(id=phone['id'], centre=(*map(float, point), z), travel=travel,
-                        width=WIDTH, height=HEIGHT, bottom=z + BASE, road_point=q, distance_m=200)
+                        width=WIDTH, height=HEIGHT, bottom=bottom, road_point=q, distance_m=200)
             if (euguardrails.country_at(frame, sign['centre']) != 'FR'
                     or any(signlayout.overlap(sign, other) for other in occupied)
                     or any(signlayout.overlap(sign, other) for other in selected)):
@@ -131,7 +134,8 @@ def _handset():
 def draw(mesh, sign):
     """Blue-framed CE2a field, white M1 distance tab, and grounded metal post."""
     mesh.transform(sign['centre'], sign['travel'])
-    centre = BASE + TAB_HEIGHT + GAP + WIDTH / 2.
+    base = sign['bottom'] - sign['centre'][2]
+    centre = base + TAB_HEIGHT + GAP + WIDTH / 2.
     face_y = frroadmesh.BOARD_FACE_Y
     mesh.panel_body(WIDTH, WIDTH, centre, .060, face_y=face_y, close_front=False)
     rings = [frroadmesh._outline(WIDTH - 2 * gap, WIDTH - 2 * gap, centre, max(.006, .060 - gap))
@@ -147,7 +151,7 @@ def draw(mesh, sign):
         mesh.face(sm.print_ink(sm.BLACK), [(x + .018, frroadmesh.LETTERING_Y, centre + .065 + z)
                                           for x, z in points[triangle]])
     frroadmesh.lettering(mesh, 'S.O.S.', centre - .315, .112, .45, x=-.205)
-    plate = BASE + TAB_HEIGHT / 2.
+    plate = base + TAB_HEIGHT / 2.
     frroadmesh.board(mesh, WIDTH, TAB_HEIGHT, plate, sm.WHITE, r=.036)
     frroadmesh.lettering(mesh, f"{sign['distance_m']} m", plate, .212, .87, mixed=True)
     top = centre + WIDTH * .34

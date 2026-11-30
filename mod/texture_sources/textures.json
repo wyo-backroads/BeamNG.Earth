@@ -885,6 +885,36 @@
    "format": "BC7",
    "role": "color"
   },
+  "levels/beamng_earth/art/shapes/beamngEarth/fr_crops/bne_fr_crop_cereal_b.color.dds": {
+   "source": "levels/beamng_earth/art/shapes/beamngEarth/fr_crops/bne_fr_crop_cereal_b.color.webp",
+   "format": "BC7_SRGB",
+   "role": "color"
+  },
+  "levels/beamng_earth/art/shapes/beamngEarth/fr_crops/bne_fr_crop_cereal_o.data.dds": {
+   "source": "levels/beamng_earth/art/shapes/beamngEarth/fr_crops/bne_fr_crop_cereal_o.data.webp",
+   "format": "BC4",
+   "role": "data"
+  },
+  "levels/beamng_earth/art/shapes/beamngEarth/fr_crops/bne_fr_crop_maize_b.color.dds": {
+   "source": "levels/beamng_earth/art/shapes/beamngEarth/fr_crops/bne_fr_crop_maize_b.color.webp",
+   "format": "BC7_SRGB",
+   "role": "color"
+  },
+  "levels/beamng_earth/art/shapes/beamngEarth/fr_crops/bne_fr_crop_maize_o.data.dds": {
+   "source": "levels/beamng_earth/art/shapes/beamngEarth/fr_crops/bne_fr_crop_maize_o.data.webp",
+   "format": "BC4",
+   "role": "data"
+  },
+  "levels/beamng_earth/art/shapes/beamngEarth/fr_crops/bne_fr_crop_sunflower_b.color.dds": {
+   "source": "levels/beamng_earth/art/shapes/beamngEarth/fr_crops/bne_fr_crop_sunflower_b.color.webp",
+   "format": "BC7_SRGB",
+   "role": "color"
+  },
+  "levels/beamng_earth/art/shapes/beamngEarth/fr_crops/bne_fr_crop_sunflower_o.data.dds": {
+   "source": "levels/beamng_earth/art/shapes/beamngEarth/fr_crops/bne_fr_crop_sunflower_o.data.webp",
+   "format": "BC4",
+   "role": "data"
+  },
   "levels/beamng_earth/art/shapes/beamngEarth/fr_furniture/wood_grain.dds": {
    "source": "levels/beamng_earth/art/shapes/beamngEarth/fr_furniture/wood_grain.webp",
    "format": "BC7",

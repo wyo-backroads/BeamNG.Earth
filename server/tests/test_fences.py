@@ -2,8 +2,10 @@
 import json
 import math
 import os
+from pathlib import Path
 import sys
 import unittest
+import xml.etree.ElementTree as ET
 
 import numpy as np
 
@@ -221,6 +223,42 @@ class PlaceTest(unittest.TestCase):
             self.assertTrue(10.0 - 0.1 <= cx <= 90.0 + 0.1)       # (along the road, unmoved)
             self.assertAlmostEqual(r[4], 270.0, delta=0.5)      # (flat face south, toward the road)
 
+    def test_french_acoustic_wall_steps_with_the_road_and_keeps_its_face_clear(self):
+        wall = self.line("wall", {"wall": "noise_barrier"}, [[10.0, 9.0], [90.0, 9.0]])
+        spec = type("S", (), {"width": 14.0})()
+        road = [("road", spec, np.array([[0., 0., 5.], [100., 0., 11.]]), None)]
+
+        def grade(lat, lon):
+            x, _, _ = self.frame.geodetic_to_enu(lat, lon, np.zeros(np.shape(lat)))
+            return 5. + .06*x
+
+        box = (0., 0., 100., 100.)
+        model = fences.rows(self.frame, lambda key: wall, box, grade, roads=road, french=True, noise_only=True)
+        stock = fences.rows(self.frame, lambda key: wall, box, grade, roads=road, noise_only=True)
+        self.assertEqual(len(model), len(stock))
+        self.assertTrue(all(row[0] == fences.G_FR_WALL and row[6] == fences.WALL_H for row in model))
+        for row, standard in zip(model, stock):
+            points, base, opaque = fences.noise_face(row)
+            standard_points, _, _ = fences.noise_face(standard)
+            np.testing.assert_allclose(points[:, 1], 7.+fences.WALL_EDGE_M, atol=.02)
+            np.testing.assert_allclose(points[:, 1], standard_points[:, 1], atol=.02)
+            self.assertAlmostEqual(row[3], 5.+.06*row[1], delta=.02)
+            self.assertAlmostEqual(opaque-row[3], fences.FR_WALL_OPAQUE_H)
+            self.assertAlmostEqual(row[3]-base, fences.FR_WALL_SINK_M)
+        for a, b in zip(model, model[1:]):
+            begin, end = fences.noise_face(a)[0]
+            self.assertLess(fences.noise_face(b)[0][0][0], end[0])
+            self.assertGreater(begin[0], a[1]-2.05)
+
+    def test_noise_only_does_not_load_regional_boundary_panels(self):
+        from unittest.mock import patch
+
+        fence = self.line("fence", {"fence_type": "chain_link"}, [[10.0, 9.0], [90.0, 9.0]])
+        with patch.object(fences, "french_rows", side_effect=AssertionError("unrelated boundary scan")):
+            got = fences.rows(self.frame, lambda key: fence, (0., 0., 100., 100.),
+                              lambda la, lo: np.full(np.shape(la), 5.), french=True, noise_only=True)
+        self.assertEqual(got, [])
+
     def test_a_noise_wall_is_never_drawn_across_the_carriageway(self):
         # A way mapped across a road (a data error) put its panels over the asphalt; those panels are left out.
         wall = self.line("wall", {"wall": "noise_barrier"}, [[50.0, -30.0], [50.0, 30.0]])
@@ -312,3 +350,20 @@ class PlaceTest(unittest.TestCase):
         self.assertIn("s_concrete_noiseblocker", source)
         self.assertNotIn("M.NO_COLLIDE.chainlink", source)
         self.assertNotIn("M.NO_COLLIDE.noisewall", source)
+
+    def test_french_wall_asset_keeps_a_full_height_collision_hull(self):
+        root = Path(__file__).resolve().parents[2]/"mod/beamng_earth"
+        shapes = root/"levels/beamng_earth/art/shapes/beamngEarth/fr_fences"
+        ns = {"c": "http://www.collada.org/2005/11/COLLADASchema"}
+        doc = ET.parse(shapes/"bne_fr_noisewall.dae")
+        node = doc.find(".//c:node[@name='Colmesh_bne_fr_noisewall-1']/c:instance_geometry", ns)
+        collision = doc.find(f".//c:geometry[@id='{node.attrib['url'][1:]}']", ns)
+        positions = collision.find("c:mesh/c:source/c:float_array", ns)
+        points = np.fromstring(positions.text, sep=" ").reshape(-1, 3)
+        np.testing.assert_allclose(points.min(0), (-fences.FR_WALL_HALF_M, -2.04, -fences.FR_WALL_SINK_M))
+        np.testing.assert_allclose(points.max(0), (fences.FR_WALL_HALF_M, 2.04, fences.WALL_H))
+        glazing = json.loads((shapes/"main.materials.json").read_text())["bne_fr_fence_mat_acoustic_glazing"]
+        self.assertTrue(glazing["translucent"] and glazing["doubleSided"])
+        lua = root/"lua/ge/extensions/beamngEarth"
+        self.assertIn("fr_noisewall", (lua/"frFenceAssets.lua").read_text())
+        self.assertNotIn("M.NO_COLLIDE.fr_noisewall", (lua/"trees.lua").read_text())

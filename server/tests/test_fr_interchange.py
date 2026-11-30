@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 import numpy as np
 
+import frdistanceboards
 import frinterchange
 import signmesh
 import signroads
@@ -27,11 +28,11 @@ class InterchangeTest(unittest.TestCase):
         self.rows.append(('osm:w110:0', signroads.Spec(12., 'motorway', True, 1),
                           np.array([[-3800., 0., 0.], [-2000., 0., 0.]]), 12.))
 
-    def plan(self, objects, box=(-3200., -150., -1000., 150.), rows=None, chunks=(), occupied=()):
+    def plan(self, objects, box=(-3200., -150., -1000., 150.), rows=None, chunks=(), occupied=(), noise=None):
         rows = self.rows if rows is None else rows
         ctx = SimpleNamespace(pavements=lambda *_: rows)
         with patch('euguardrails.country_at', return_value='FR'):
-            return frinterchange.placements(FRAME, objects, ctx, box, flat, chunks, False, occupied)
+            return frinterchange.placements(FRAME, objects, ctx, box, flat, chunks, False, occupied, noise=noise)
 
     def test_motorway_notice_and_ordered_diagram_own_one_tile_each(self):
         objects = [self.exit, self.fork, self.fork]
@@ -106,7 +107,65 @@ class InterchangeTest(unittest.TestCase):
                 for fid, sp, line, width in self.rows]
         self.assertEqual(self.plan([self.fork], rows=rows), [])
         notice, diagram = self.plan([self.fork])
-        self.assertEqual(self.plan([self.fork], occupied=[diagram]), [notice])
+        kept, relocated = self.plan([self.fork], occupied=[diagram])
+        self.assertEqual(kept, notice)
+        self.assertEqual(relocated['distance'], '1925 m')
+        self.assertAlmostEqual(relocated['road_point'][0], -1925., delta=.1)
+
+    def test_notice_keeps_measured_distance_when_3000_m_is_on_a_deck(self):
+        deck = dict(deck=True, n=[[-3000., -20., 7.], [-3000., 20., 7.]], w=10.)
+        with patch('frtollsites.local_decks', return_value=[deck]):
+            kept, diagram = self.plan([self.fork])
+        self.assertEqual((kept['interchange'], kept['distance']), ('D51', '2950 m'))
+        self.assertAlmostEqual(kept['road_point'][0], -2950., delta=.1)
+        self.assertEqual(diagram['distance'], '2000 m')
+
+    def test_wall_occlusion_tries_another_measured_station_before_the_shorter_diagram(self):
+        noise = SimpleNamespace(clear=lambda sign, _: abs(sign['road_point'][0] + 2000.) > 3.)
+        _, diagram = self.plan([self.fork], noise=noise)
+        self.assertEqual(diagram['distance'], '1925 m')
+        self.assertAlmostEqual(diagram['road_point'][0], -1925., delta=.1)
+
+    def test_directed_motorway_catalogue_fills_an_unlabelled_route_at_the_exact_fork(self):
+        self.fork['exit']['label']['routes'] = []
+        src = {'202': [ll(0., 0.), 'A9', 'A54']}
+        with patch('frinterchange._catalogue', return_value=('test', src, frdistanceboards.Index(()))):
+            notice, _ = self.plan([self.fork])
+            self.assertEqual((notice['interchange'], notice['branches'][0]['routes']), ('D51', ('A54',)))
+            self.fork['exit']['main_tags']['ref'] = 'A 7'
+            self.assertEqual([sign['interchange'] for sign in self.plan([self.fork])], ['D42'])
+        self.assertEqual(self.fork['exit']['label']['routes'], [])
+
+    def test_bundled_graph_finds_two_unlabelled_nimes_ramp_destinations(self):
+        _, targets, _ = frinterchange._catalogue()
+        self.assertEqual(targets['478714084'][1:], ['A54', 'A9'])
+        self.assertEqual(targets['478712223'][1:], ['A9', 'A54'])
+
+    def test_two_nearby_ramps_to_the_same_motorway_share_one_early_notice(self):
+        self.exit['exit']['label']['routes'] = ['A54']
+        signs = self.plan([self.exit, self.fork])
+        self.assertEqual([(s['interchange'], s['id']) for s in signs], [('D42', -303), ('D51', -202), ('D42', -202)])
+
+    def test_nearby_diagrams_keep_distinct_branches_and_clear_sightlines_at_tile_seam(self):
+        self.fork['exit']['label']['routes'] = []
+        line = np.array([[510., 0., 0.], [570., -70., 0.], [640., -130., 0.]])
+        local_exit = dict(self.exit['exit'], approach=[ll(-1900., 0.), ll(510., 0.)],
+                          ramp=[ll(*p[:2]) for p in line])
+        self.exit['exit'] = local_exit
+        fid, spec, _, width = self.rows[0]
+        other = next(r for r in self.rows if r[0] == 'osm:w303:0')
+        rows = [(fid, spec, np.array([[-2000., 0., 0.], [720., 0., 0.]]), width),
+                self.rows[2], (other[0], other[1], line, other[3])]
+        deck = dict(deck=True, n=[[-2000., -30., 5.], [-2000., 30., 5.]], w=10.)
+        with patch('frtollsites.local_decks', return_value=[deck]):
+            whole = self.plan([self.fork, self.exit], rows=rows)
+            left = self.plan([self.fork, self.exit], (-2000., -150., -1460., 150.), rows=rows)
+            right = self.plan([self.fork, self.exit], (-1460., -150., -1100., 150.), rows=rows)
+        self.assertEqual(whole, left + right)
+        self.assertEqual([(row['id'], row['distance']) for row in whole], [(-303, '2000 m'), (-202, '1425 m')])
+        self.assertAlmostEqual(whole[0]['road_point'][0], -1490., delta=.1)
+        self.assertAlmostEqual(whole[1]['road_point'][0], -1425., delta=.1)
+        self.assertFalse(frinterchange._sightline(*whole))
 
     def test_owner_rejects_deck_without_reappearing_in_neighbouring_tile(self):
         bridge = dict(deck=True, n=[[-2000., -50., 7.], [-2000., 50., 7.]], w=12.)

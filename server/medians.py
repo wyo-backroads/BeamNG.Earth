@@ -20,6 +20,8 @@ import hashlib
 
 import numpy as np
 
+import dmath
+import dnp
 import fast
 
 # barrier types (medians.rs): none, a concrete New Jersey wall, a cable barrier (four ropes on posts), a double-sided
@@ -182,12 +184,33 @@ def modules(roads_near, box, left_hand=False, country=None, mapped_rows=(), deck
         [float(v) for v in box]), np.float64)
 
 
-def tile_rows(frame, roads_near, box, elev, left_hand=False, country=None, mapped_rows=(), decks=(), custom=()):
+def _clear_widened(mods, widened):
+    """Keep the full object clear of ground pavement at width transitions."""
+    from furniture import RoadClearance
+
+    clearance = RoadClearance(widened)._fast
+    keep = np.ones(len(mods), dtype=bool)
+    for i, m in enumerate(mods):
+        if np.isfinite(m[9]):  # deck heights and openings are checked by the native median planner
+            continue
+        dx, dy = m[4:6] - m[2:4]
+        x, y = (m[2:4] + m[4:6]) / 2.
+        length = max(MODULE_M, dnp.hypot(dx, dy)) / 2.
+        width = .25 if m[0] == JERSEY else m[8] + .2
+        extent = np.array([[-length, -width, 0., length, width, 0.]])
+        keep[i] = clearance.clear(x, y, 0., dmath.atan2(dy, dx), extent, 0., 0.)
+    return mods[keep]
+
+
+def tile_rows(frame, roads_near, box, elev, left_hand=False, country=None, mapped_rows=(), decks=(), custom=(),
+              widened=None):
     """Forest rows (guardrails.forest_rows' layout and GROUPS) of the median barriers in road tile box (x0, y0, x1,
     y1): roads_near the tile's ground carriageways (roads.build_tile roads_out: (fid, spec, centreline (k, 3), lon)),
     decks its bridges' (BridgeProfiles.parts: (fid, spec, xy, z, lon)), elev(lat, lon) the ground, mapped_rows the
     tile's mapped barrier rows (none of ours along them)."""
     mods = modules(roads_near, box, left_hand, country, mapped_rows, decks)
+    if widened and len(mods):
+        mods = _clear_widened(mods, widened)
     if custom:
         import medianbarriers
         mods = medianbarriers.native_modules(mods, custom)
@@ -200,6 +223,10 @@ def tile_rows(frame, roads_near, box, elev, left_hand=False, country=None, mappe
         la, lo, _ = frame.enu_to_geodetic(ends[ground, 0], ends[ground, 1], np.zeros(int(ground.sum()), np.float64))
         z[ground] = np.asarray(frame.geodetic_to_enu(la, lo, np.asarray(elev(la, lo), np.float64))[2], np.float64)
     n = len(mods)
-    rows = fast._ef.median_rows(np.ascontiguousarray(mods), np.ascontiguousarray(z[:n]),
-                                np.ascontiguousarray(z[n:]))
-    return np.round(np.asarray(rows, np.float64), 4).tolist()
+    rows = np.asarray(fast._ef.median_rows(np.ascontiguousarray(mods), np.ascontiguousarray(z[:n]),
+                                          np.ascontiguousarray(z[n:])), np.float64)
+    if (country or "").upper() == "FR":
+        # Keep the center barrier continuous before verge rails consume the road tile's distance-scaled item budget.
+        # Preserve independent ranks if there are enough median modules alone to reach the cap.
+        rows[:, 7] = -1. + .25 * rows[:, 7]
+    return np.round(rows, 4).tolist()

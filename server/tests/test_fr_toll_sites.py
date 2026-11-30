@@ -131,6 +131,34 @@ class TollSiteTest(unittest.TestCase):
         self.assertEqual(sum(pad.divider for pad in partly_blocked.pads), 1)
         self.assertFalse(any(pad.divider for pad in blocked.pads))
 
+    def test_mainline_divider_booth_preserves_full_passages_on_paved_margins(self):
+        paths, _, _ = station(0.)
+        fid, road, line, _ = paths[0]
+        nodes = [(0., 0., 'toll_booth', {'name': 'Mainline toll station'}, 'mainline')]
+        roof = frtollsites.Roof(np.array([[-8., -15.], [8., -15.], [8., 15.], [-8., 15.]]),
+                               'mainline-roof', 'mapped-roof')
+        for paved_width, fits in ((22., True), (17.1, False)):
+            spec = road._replace(width=paved_width, link=False, kmh=70., drive_width=16., lanes=4)
+            pavements = signroads.Pavements([(fid, spec, line, paved_width)])
+            site, = frtollsites.plans(FRAME, BOX, flat, pavements, nodes, [roof])
+            pads = [pad for pad in site.pads if pad.divider]
+            self.assertEqual(bool(pads), fits)
+            if not fits:
+                self.assertTrue(all(lane.passage is None for lane in site.lanes))
+                continue
+            pad, = pads
+            painted = sorted(lane.x for lane in site.lanes)
+            self.assertAlmostEqual(pad.x, (painted[1] + painted[2]) / 2.)
+            passages = sorted(lane.passage for lane in site.lanes)
+            for x, width in passages:
+                self.assertAlmostEqual(width, frtolls.TOLL_OPENING_M)
+                self.assertGreaterEqual(abs(x-pad.x), (width+pad.width)/2.)
+                self.assertLess(abs(x)+width/2., paved_width/2.)
+            for (a, wa), (b, wb) in zip(passages, passages[1:]):
+                self.assertGreaterEqual(b-a, (wa+wb)/2.-1e-9)
+            mesh, _ = frtollsites.add_plazas(None, [site], (0., 0., 0.))[0]
+            self.assertIn(mesh.materials.index(frtolls.TOLL_MATERIALS['glass']), mesh.tm)
+
     def test_advance_span_uses_one_clear_owner_in_each_direction(self):
         roads, nodes, roofs = station()
         context = SimpleNamespace(pavements=lambda *_: roads)

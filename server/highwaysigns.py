@@ -28,7 +28,7 @@ import throughsigns
 import travelboards
 
 log = logging.getLogger('earthd.highwaysigns')
-FRANCE_LAYOUT_VERSION = 9
+FRANCE_LAYOUT_VERSION = 10
 FRANCE_OVERLAY_DIR = Path(__file__).with_name('data') / 'fr_signs'
 FRANCE_MATCH_M = 150.
 FRANCE_MAIN_TAGS = ('highway', 'ref', 'lanes', 'int_ref', 'oneway', 'motorroad', 'expressway')
@@ -214,6 +214,7 @@ class Source:
         import euguardrails
         if euguardrails.enabled():
             import frdistanceboards
+            import frinterchange
             import frnextservice
             import frroaddecor
             import frscenery
@@ -222,7 +223,7 @@ class Source:
             import frtollsource
             result = (result, FRANCE_LAYOUT_VERSION, frroaddecor.version(), frservices.version(),
                       frdistanceboards.version(), frtollsource.version(), frsos.version(),
-                      frscenery.version(), frnextservice.version())
+                      frscenery.version(), frnextservice.version(), frinterchange.version())
         return (result,travelboards.version()) if self.boards is not None else result
 
     def french_overlay_version(self, frame, box):
@@ -382,7 +383,7 @@ def guide_layout(frame, objects, context, box, elev, chunks=(), left_hand=False,
                 stations = ((1000., '1000 m'), (500., '500 m')) if advance is None else ((advance, f'{advance:g} m'),)
                 kwargs = dict(profile=frmotorway_layout.roadside_size,
                               advance_stations=stations, roadside_side=1, ground_clearance=.45,
-                              advance_only=advance is not None)
+                              advance_only=advance is not None, french_shoulder=True)
                 if exitsigns.is_expressway(extra.get('main_tags', {})):
                     kwargs['main_classes'] = (*exitsigns.MAIN_CLASSES, *exitsigns.EXPRESSWAY_CLASSES)
             placed = exitsigns.place(frame, [obj], (), area, elev, chunks, left_hand, mph,
@@ -455,9 +456,9 @@ def _toll_mesh(md, frame, box, elev, context, chunks, left_hand, origin, nearby_
     return np.asarray(mesh.p), np.asarray(mesh.t), np.asarray(mesh.uv), mesh.materials, np.asarray(mesh.tm)
 
 
-def _optional_french(name, build, default, *args):
+def _optional_french(name, build, default, *args, **kwargs):
     try:
-        return build(*args)
+        return build(*args, **kwargs)
     except CancelledError:
         raise
     except Exception as error:
@@ -491,6 +492,7 @@ def build_tile(md, frame, tx, ty, elev, chunks=(), left_hand=False, mph=True, ur
             import frroadmesh
             import frscenery
             import frservices
+            import frsignshoulder
             import frsos
             import frtollsites
 
@@ -529,8 +531,9 @@ def build_tile(md, frame, tx, ty, elev, chunks=(), left_hand=False, mph=True, ur
             exits.extend(distances)
             occupied += services + distances
             extra = _optional_french('interchange sources', _interchange_objects, objects, source, frame, box, objects)
+            noise = frsignshoulder.NoiseSight(frame, elev, md, chunks) if hasattr(md, 'cell') else None
             diagrams = _optional_french('interchange boards', frinterchange.placements, [],
-                                        frame, extra, context, box, elev, chunks, left_hand, occupied)
+                                        frame, extra, context, box, elev, chunks, left_hand, occupied, noise=noise)
             occupied += diagrams
             scenery = _optional_french('roadside scenery', frscenery.placements, [],
                                        frame, context, box, elev, chunks, left_hand, occupied, md)

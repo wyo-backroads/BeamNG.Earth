@@ -128,6 +128,7 @@ def _position(frame, site, box, elev, chunks, left_hand, occupied, pavement, bar
     import euguardrails
     import frmotorway_layout
     import frscenery_signs as art
+    import frsignshoulder
     import furniture
 
     near, travel, road_width = match
@@ -159,7 +160,7 @@ def _position(frame, site, box, elev, chunks, left_hand, occupied, pavement, bar
             continue
         across = np.array([direction[1], -direction[0]])
         edge = frmotorway_layout.lane_edge(near, road_width, across * side)
-        for verge in (2.25, 3.5, 5.25, 7.25):
+        for verge in (2.25, 1.35, .80, 3.5, 5.25, 7.25):
             centre = road + across * side * (edge + width / 2. + verge)
             if not (box[0] <= centre[0] < box[2] and box[1] <= centre[1] < box[3]):
                 continue
@@ -168,13 +169,10 @@ def _position(frame, site, box, elev, chunks, left_hand, occupied, pavement, bar
             feet = [centre + across * width * fraction for fraction in post_offsets]
             if not all(barriers.clear(foot, .30) for foot in feet):
                 continue
-            road_z, ground = (exitsigns._ground_z(frame, elev, p) for p in (road, centre))
-            bases = tuple(exitsigns._ground_z(frame, elev, foot) for foot in feet)
-            if not np.isfinite((road_z, ground, *bases)).all() or abs(ground-road_z) > 3.5:
+            support = frsignshoulder.supports(frame, elev, road, centre, direction, width, post_offsets)
+            if support is None:
                 continue
-            if max(bases) - min(bases) > max(.8, width * .33):
-                continue
-            bottom = max(max(bases) + 1.45, road_z + 1.25)
+            ground, bases, bottom = support
             sign = dict(id=site['id'], kind=kind, legend=legend, detail=detail, distance_m=distance,
                         centre=(*map(float, centre), ground), travel=direction, road_point=road,
                         width=width, height=height, bottom=bottom, post_offsets=post_offsets, bases=bases)

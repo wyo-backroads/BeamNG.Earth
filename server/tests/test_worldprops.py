@@ -4,6 +4,8 @@ import math
 import os
 import sys
 import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
 
 import numpy as np
 
@@ -16,18 +18,18 @@ import worldprops as wp  # noqa: E402
 FRAME = geodesy.EnuFrame(40.44, -80.00)
 
 
-def _ll(xy):
+def _ll(xy, frame=FRAME):
     xy = np.asarray(xy, np.float64)
-    la, lo, _ = FRAME.enu_to_geodetic(xy[:, 0], xy[:, 1], np.zeros(len(xy)))
+    la, lo, _ = frame.enu_to_geodetic(xy[:, 0], xy[:, 1], np.zeros(len(xy)))
     return np.stack([lo, la], 1)
 
 
-def feats(layer, rows, kind):
+def feats(layer, rows, kind, frame=FRAME):
     rows = sorted(rows, key=lambda r: r[0])
     geoms = []
     for _, xy, _ in rows:
         xy = np.asarray(xy, np.float64).reshape(-1, 2)
-        geoms.append((kind, [[_ll(xy)]]))
+        geoms.append((kind, [[_ll(xy, frame)]]))
     f = mg.build(layer, np.array([r[0] for r in rows]), geoms)
     keys = sorted({k for r in rows for k in r[2]})
     for k in keys:
@@ -50,6 +52,9 @@ class FakeMD:
 
     def cell(self, key, layers=None, kind="demand"):
         return type("C", (), {"layers": {k: self.layers.get(k) for k in (layers or ())}})()
+
+    def has(self, key, layer):
+        return True
 
 
 def elev(la, lo):
@@ -288,6 +293,57 @@ class WorldPropsTest(unittest.TestCase):
         for r, k in zip(water, s):
             self.assertAlmostEqual(r[6], wp.WATER_H * k, places=1)
             self.assertAlmostEqual(r[3], 5.0 + wp.WATER_LIFT * k, places=1)
+
+    def test_calais_water_tower_replaces_exact_shell_in_near_far_and_skyline(self):
+        import buildings
+        import mapcells
+
+        lat, lon, _ = wp.CAL_WATER
+        frame = geodesy.EnuFrame(lat - .0005, lon - .0005)
+        x, y, _ = frame.geodetic_to_enu(lat, lon, 0.)
+        footprint = box(x, y, 13., 13.)
+        tower = {"src_record": "w106490071@4", "height": 44.5}
+        blds = feats("buildings", [
+            ("tower-building", footprint, tower),
+            ("adjacent-building", box(x + 36., y, 20., 25.), {"height": 42., "src_record": "w3@1"}),
+        ], mg.POLYGON, frame)
+        infra = feats("infrastructure", [("tower-infra", footprint, {**tower, "class": "water_tower"})],
+                      mg.POLYGON, frame)
+        md = FakeMD({"buildings": blds, "infrastructure": infra})
+        tile = (0., 0., 256., 256.)
+        with patch("franceroads.ON", True):
+            rows, _ = wp.tile_props(frame, 0, 0, md, elev)
+            self.assertEqual(rows, [[wp.FR_WATER_GROUP, round(x, 2), round(y, 2), 5., 0., 1., 44.5, 0.]])
+            self.assertEqual(wp.tile_props(frame, 1, 0, md, elev)[0], [])
+            self.assertEqual(wp.water_building_ids(frame, tile, [blds]), {"tower-building"})
+            near, _ = buildings.road_tile_items(frame, 0, 0, md, elev)
+            far, _, _ = buildings.far_items(frame, 0, 0, md, elev)
+            sky, _ = buildings.sky_items(frame, tile, [mapcells.cell_of(lat, lon)], md, elev)
+            self.assertEqual([len(m) for m in (near, far, sky)], [1, 1, 1])
+            md.layers["infrastructure"] = None
+            self.assertEqual(wp.tile_props(frame, 0, 0, md, elev)[0], rows)
+        with patch("franceroads.ON", False):
+            self.assertFalse(wp.water_building_ids(frame, tile, [blds], [infra]))
+            self.assertEqual(wp.tile_props(frame, 0, 0, FakeMD({"infrastructure": infra}), elev)[0][0][0], "watertower")
+
+    def test_french_ground_tower_suppression_needs_shared_source_and_containment(self):
+        frame = geodesy.EnuFrame(48.6, 7.7)
+        infra = feats("infrastructure", [
+            ("ground-infra", (100., 120.), {"class": "water_tower", "height": 42., "src_record": "w1@1"}),
+            ("roof-infra", (180., 150.), {"class": "water_tower", "src_record": "w2@1",
+                                         "tags": json.dumps({"location": "roof"})}),
+        ], mg.POINT, frame)
+        blds = feats("buildings", [
+            ("match", box(100., 120., 12., 12.), {"src_record": "w1@2"}),
+            ("different-building", box(100., 120., 22., 22.), {"src_record": "w3@1"}),
+            ("same-source-elsewhere", box(140., 120., 12., 12.), {"src_record": "w1@2"}),
+            ("roof", box(180., 150., 12., 12.), {"src_record": "w2@1"}),
+        ], mg.POLYGON, frame)
+        md = FakeMD({"infrastructure": infra, "buildings": blds})
+        with patch("franceroads.ON", True), patch("countrybounds.bundled", return_value=SimpleNamespace(at=lambda *_: "FR")):
+            self.assertEqual(wp.water_building_ids(frame, (0., 0., 256., 256.), [blds], [infra]), {"match"})
+            rows, _ = wp.tile_props(frame, 0, 0, md, elev)
+        self.assertEqual([(row[0], row[6]) for row in rows], [(wp.FR_WATER_GROUP, 42.), ("watertower", wp.WATER_H)])
 
     def test_containers_line_up_and_stay_out_of_buildings(self):
         rows, _ = self.rows()

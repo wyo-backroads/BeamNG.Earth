@@ -11,14 +11,42 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import exitsigns
+import frhighway_refs
 import frmotorway_layout
 import frroadmesh
 import frhighwaysigns
+import frsignshoulder
 import highwaysigns
 import roads
 import signlayout
 import throughsigns
 from test_sign_layout import FRAME, BOX, fixture, flat, ll
+
+
+class FrenchShoulderTest(unittest.TestCase):
+    def test_real_road_height_sets_base_and_cliff_span_is_rejected(self):
+        road = np.array([0., 0., 0.])
+        travel = np.array([1., 0.])
+        obj = {'id': 1, 'exit': {'label': {'ref': '25', 'names': ['Arles'], 'routes': []}}}
+
+        def grade(lat, lon):
+            _, north, _ = FRAME.geodetic_to_enu(lat, lon, np.zeros_like(lat))
+            return 430. - np.maximum(0., -north-10.) * 2.
+
+        sign = exitsigns._make_sign(obj, 'advance', np.array([0., -7.8]), travel, road, FRAME, grade,
+                                    1, 3.5, 2., ground_clearance=.45, french_shoulder=True)
+        road_z = exitsigns._ground_z(FRAME, grade, road[:2])
+        self.assertAlmostEqual(sign['bottom']-road_z, frsignshoulder.PAVEMENT_CLEARANCE_M, places=4)
+        self.assertIsNone(exitsigns._make_sign(obj, 'advance', np.array([0., -14.5]), travel, road,
+                                               FRAME, grade, 1, 3.5, 2., french_shoulder=True))
+
+
+    def test_noise_wall_hides_the_legend_only_below_its_opaque_top(self):
+        eye = np.array([-20., 0., 1.24])
+        target = np.array([0., -11., 2.95])
+        start, end = np.array([[-18., -7.]]), np.array([[18., -7.]])
+        self.assertFalse(frsignshoulder._unobstructed(eye, target, (start, end, np.array([0.]), np.array([2.5]))))
+        self.assertTrue(frsignshoulder._unobstructed(eye, target, (start, end, np.array([0.]), np.array([1.64]))))
 
 
 class MainlineMetadataTest(unittest.TestCase):
@@ -140,6 +168,30 @@ class FrenchMotorwayTest(unittest.TestCase):
         signs[0]['fr_pavement'] = 'osm:w100:0'
         forks[objects[0]['id']] = -202
         self.assertEqual(len(arranged()), 2)
+
+    def test_reviewed_shared_gantry_keeps_one_copy_of_the_exact_later_exit_advance(self):
+        (split,), rows, context = french_fixture(dict(highway='motorway', ref='A16', lanes='4'))
+        extra = split['exit']
+        extra.update(fr_reference='split', label=dict(ref='', names=['Reims'], routes=['A26'], fr_branch_lanes=2),
+                     through_label=dict(ref='', names=['Dunkerque', 'Lille'], routes=['A16']))
+        ramp = np.array([[450., 0., 0.], [490., -50., 0.], [540., -87., 0.]])
+        rows.append(('osm:w203:0', rows[2][1], ramp, 6.))
+        port = dict(id=-203, exit=dict(extra, fr_reference='port', ramp_id=203,
+                    label=dict(ref='47', names=['Calais-Port', 'Car Ferry'], routes=[]),
+                    approach=[ll(-1900., 0.), ll(450., 0.)], ramp=[ll(*p[:2]) for p in ramp]))
+        catalogue = dict(shared_gantries=[dict(split='split', advance='port', advance_m=500)])
+        with mock.patch.object(frhighway_refs, 'addon_catalogue', return_value=catalogue):
+            roadsides, gantries = highwaysigns.guide_layout(FRAME, [split, port], context,
+                (-2000., -300., 500., 300.), flat, mph=False, french=True)
+        shared, = [s for s in gantries if any(p.get('fr_advance_plan') for p in s['panels'])]
+        main, exit_panel = shared['panels']
+        self.assertEqual(main['label']['names'], ['Dunkerque', 'Lille'])
+        self.assertEqual(exit_panel['label']['names'], ['Reims'])
+        self.assertEqual(main['fr_advance']['source_id'], port['id'])
+        self.assertEqual(main['fr_advance']['distance'], '500 m')
+        self.assertEqual({s['distance'] for s in roadsides if s['id'] == port['id'] and s['kind'] == 'advance'},
+                         {'1000 m'})
+        self.assertTrue(any(s['id'] == port['id'] and not s['distance'] for s in gantries))
 
     def test_advance_stays_roadside_and_decision_shares_boards_with_clear_columns(self):
         objects, rows, context = french_fixture()

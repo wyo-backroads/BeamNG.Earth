@@ -528,7 +528,7 @@ M.GROUP_MAX_M.chainlink = 800
 M.GROUP_MAX_M.noisewall = 2000
 for group, asset in pairs(require('beamngEarth/frFenceAssets')) do
   M.CATALOG[group] = { asset }
-  M.GROUP_MAX_M[group] = 320
+  M.GROUP_MAX_M[group] = group == 'fr_noisewall' and M.GROUP_MAX_M.noisewall or 320
   M.ONE_SPELLING[group] = true
 end
 M.CATALOG.fr_hedge = { M.CATALOG.shrub[1] } -- Stock East Coast USA broadleaf shrub.
@@ -567,6 +567,9 @@ end
 -- The height is the mesh's vertical size, so a row of that height is the model at 1:1.
 M.CATALOG.celltower = { { JV .. 'misc/celltower', 28.93 } }
 M.CATALOG.watertower = { { WCA .. 'objects/industrial_watertower', 26.16 } }
+local FR_LANDMARKS = '/levels/beamng_earth/art/shapes/beamngEarth/fr_landmarks'
+M.CATALOG.fr_watertower = { { FR_LANDMARKS .. '/bne_fr_water_tower', 36 } }
+M.ONE_SPELLING.fr_watertower = true
 M.CATALOG.container = {
   { WCA .. 'objects/s_containers_20_white', 2.59 }, { WCA .. 'objects/s_containers_20_brown', 2.59 },
   { WCA .. 'objects/s_containers_40_white', 2.59 }, { WCA .. 'objects/s_containers_40_brown', 2.59 },
@@ -635,12 +638,21 @@ for _, g in ipairs({ 'hydrant_eu', 'postbox_eu', 'postbox_us', 'bikestand', 'rec
 end
 M.GROUP_MAX_M.celltower = 2500
 M.GROUP_MAX_M.watertower = 2000
+M.GROUP_MAX_M.fr_watertower = 2000
 M.GROUP_MAX_M.container = 500
 M.GROUP_MAX_M.billboard = 900
 M.GROUP_MAX_M.barn = 800
 M.GROUP_MAX_M.golfflag = 400
 M.GROUP_MAX_M.vine = 450
 M.GROUP_MAX_M.vine_row = 450
+local FR_CROPS_ROOT = '/levels/beamng_earth/art/shapes/beamngEarth/fr_crops'
+for suffix, height in pairs({ cereal = .9, maize = 1.7, sunflower = 1.3 }) do
+  local group = 'fr_crop_' .. suffix
+  M.CATALOG[group] = { { FR_CROPS_ROOT .. '/bne_fr_crop_' .. suffix, height } }
+  M.GROUP_MAX_M[group] = 370
+  M.NO_COLLIDE[group] = true
+  M.ONE_SPELLING[group] = true
+end
 M.GROUP_MAX_M.creosote = 250       -- (as the other shrubs)
 M.NO_COLLIDE.creosote = true
 M.CATALOG.straw_s, M.CATALOG.silage_s = M.CATALOG.straw_n, M.CATALOG.silage_n
@@ -697,6 +709,8 @@ local MATERIALS = {
   '/levels/beamng_earth/art/shapes/beamngEarth/europe_road_details',
   '/levels/beamng_earth/art/shapes/beamngEarth/fr_traffic',
   FR_SAFETY_ROOT,
+  FR_CROPS_ROOT,
+  FR_LANDMARKS,
   '/levels/beamng_earth/art/shapes/beamngEarth/europe_infrastructure',
   '/levels/beamng_earth/art/shapes/beamngEarth/regional_poles',
   '/levels/beamng_earth/art/shapes/beamngEarth/city_lamps',

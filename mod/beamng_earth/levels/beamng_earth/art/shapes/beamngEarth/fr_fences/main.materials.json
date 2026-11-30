@@ -14,8 +14,8 @@
         ],
         "roughnessFactor": 0.88,
         "metallicFactor": 0.0,
-        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_houses/stone.color.dds",
-        "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_houses/stone.normal.dds"
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_houses/stone.color.png",
+        "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_houses/stone.normal.png"
       }
     ],
     "persistentId": "aae375e5-bf3e-53cb-92e2-3902ad339cad"
@@ -35,8 +35,8 @@
         ],
         "roughnessFactor": 0.88,
         "metallicFactor": 0.0,
-        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_houses/stone.color.dds",
-        "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_houses/stone.normal.dds"
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_houses/stone.color.png",
+        "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_houses/stone.normal.png"
       }
     ],
     "persistentId": "f13437e5-f885-5b48-bbe7-06e578e6b797"
@@ -56,8 +56,8 @@
         ],
         "roughnessFactor": 0.88,
         "metallicFactor": 0.0,
-        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_houses/brick.color.dds",
-        "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_houses/brick.normal.dds"
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_houses/brick.color.png",
+        "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_houses/brick.normal.png"
       }
     ],
     "persistentId": "64521a4d-cc03-5c1c-b5eb-91a07bfc2789"
@@ -77,8 +77,8 @@
         ],
         "roughnessFactor": 0.88,
         "metallicFactor": 0.0,
-        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_houses/stucco.color.dds",
-        "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_houses/stucco.normal.dds"
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_houses/stucco.color.png",
+        "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_houses/stucco.normal.png"
       }
     ],
     "persistentId": "fdcd2a8f-b6f1-5f65-8464-c09960914beb"
@@ -155,8 +155,8 @@
         ],
         "roughnessFactor": 0.88,
         "metallicFactor": 0.0,
-        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_houses/wood.color.dds",
-        "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_houses/wood.normal.dds"
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_houses/wood.color.png",
+        "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_houses/wood.normal.png"
       }
     ],
     "persistentId": "308c13c4-b1e0-59f9-b5b0-296392bc2f49"
@@ -179,5 +179,105 @@
       }
     ],
     "persistentId": "a3806488-7537-5c7b-86ac-39fe75909602"
+  },
+  "bne_fr_fence_mat_acoustic_concrete": {
+    "name": "bne_fr_fence_mat_acoustic_concrete",
+    "mapTo": "bne_fr_fence_mat_acoustic_concrete",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.48,
+          0.46,
+          0.42,
+          1.0
+        ],
+        "roughnessFactor": 0.88,
+        "metallicFactor": 0.0
+      }
+    ],
+    "persistentId": "ac16e687-2927-5731-b492-5d7f6c035817"
+  },
+  "bne_fr_fence_mat_acoustic_infill": {
+    "name": "bne_fr_fence_mat_acoustic_infill",
+    "mapTo": "bne_fr_fence_mat_acoustic_infill",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.25,
+          0.17,
+          0.1,
+          1.0
+        ],
+        "roughnessFactor": 0.88,
+        "metallicFactor": 0.0
+      }
+    ],
+    "persistentId": "5dde23b3-c56c-589f-a33b-12a73021d15c"
+  },
+  "bne_fr_fence_mat_acoustic_rib": {
+    "name": "bne_fr_fence_mat_acoustic_rib",
+    "mapTo": "bne_fr_fence_mat_acoustic_rib",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.35,
+          0.25,
+          0.16,
+          1.0
+        ],
+        "roughnessFactor": 0.88,
+        "metallicFactor": 0.0
+      }
+    ],
+    "persistentId": "8650d5bf-778f-5b29-ab53-2c33d87cb86e"
+  },
+  "bne_fr_fence_mat_acoustic_steel": {
+    "name": "bne_fr_fence_mat_acoustic_steel",
+    "mapTo": "bne_fr_fence_mat_acoustic_steel",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.24,
+          0.29,
+          0.31,
+          1.0
+        ],
+        "roughnessFactor": 0.66,
+        "metallicFactor": 0.48
+      }
+    ],
+    "persistentId": "5832439c-bed1-55b2-9cb1-b7d21ada9c52"
+  },
+  "bne_fr_fence_mat_acoustic_glazing": {
+    "name": "bne_fr_fence_mat_acoustic_glazing",
+    "mapTo": "bne_fr_fence_mat_acoustic_glazing",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.29,
+          0.47,
+          0.52,
+          0.28
+        ],
+        "roughnessFactor": 0.22,
+        "metallicFactor": 0.06
+      }
+    ],
+    "persistentId": "7ec4015e-ba06-50c6-9403-73bcef639085",
+    "doubleSided": true,
+    "translucent": true,
+    "translucentBlendOp": "LerpAlpha",
+    "translucentZWrite": false,
+    "castShadows": false
   }
 }

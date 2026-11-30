@@ -12,11 +12,13 @@ import dmath
 import dnp
 
 ON = os.environ.get("BNE_FR_ROADS", "off").lower() in {"on", "1", "true"}
-VERSION = "fr-roads-signs-v5"
+VERSION = "fr-roads-signs-v6-median-strip"
 PAINT_MATERIAL = "line_bne_fr_white"
 RURAL_WIDTH = {"primary": 7.0, "secondary": 6.0, "tertiary": 5.0,
                "unclassified": 4.5, "residential": 5.0, "service": 3.5}
 T1, TP1, T3, T2, T4 = (3., 10.), (1.5, 5.), (3., 1.33), (3., 3.5), (39., 13.)
+MEDIAN_PAVEMENT_M_PER_LANE = 3.9
+MEDIAN_PAVEMENT_MAX_TRIM_M = 2.0
 
 # Appearance reference supplied by Alexandre for the forest road north of
 # Haguenau (old D27, now D927). Scope is one identified OSM way, not all roads.
@@ -72,6 +74,27 @@ def french_feature(feats, i):
                for lon, lat in np.vstack([ll, (ll[:-1] + ll[1:]) / 2]))
 
 
+def _median_pavement_width(feats, i, spec):
+    """Reclaim excess inferred asphalt where named paired highways run close together."""
+    if (spec.cls not in {"motorway", "trunk"} or spec.link or spec.mountain or not spec.oneway
+            or not spec.median or spec.median - spec.width > 1.0 or (spec.lanes or 0) < 3):
+        return spec.width
+    width = max(spec.lanes * MEDIAN_PAVEMENT_M_PER_LANE, spec.width - MEDIAN_PAVEMENT_MAX_TRIM_M)
+    if width >= spec.width:
+        return spec.width
+    parts = feats.parts(i)
+    if len(parts) != 1 or len(parts[0]) != 1:
+        return spec.width
+    ll = parts[0][0]
+    steps = np.diff(ll, axis=0) * [dmath.cos(math.radians(float(ll[:, 1].mean()))), 1.]
+    direct = steps.sum(0)
+    length = dnp.norm(steps, axis=1)
+    along = dnp.matmul(steps, direct)
+    if dnp.norm(direct) == 0. or (along < .82 * length * dnp.norm(direct)).any():
+        return spec.width
+    return width
+
+
 def adjust_specs(feats, specs):
     import roads
     if not ON:
@@ -84,6 +107,8 @@ def adjust_specs(feats, specs):
         mapped = roads.mapped_rule_width(feats, i)
         if mapped is None:
             mapped = roads.mapped_osm_width(feats, i, *roads.OSM_WIDTH_M)
+        if mapped is None:
+            sp = sp._replace(width=_median_pavement_width(feats, i, sp))
         if (not sp.urban and not sp.link and not sp.median and not getattr(sp, "mountain", False)
                 and not roads.is_ring(feats, i)
                 and sp.cls in RURAL_WIDTH and mapped is None):

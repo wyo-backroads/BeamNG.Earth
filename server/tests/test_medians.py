@@ -101,6 +101,37 @@ class MedianTest(unittest.TestCase):
         self.assertLess((spans[1:, 0] - spans[:-1, 1]).max(), .3)
         self.assertTrue((m[:, 1] == 0).all())
 
+    def test_french_median_ranks_precede_estimated_verges_in_a_dense_tile(self):
+        import geodesy
+
+        frame = geodesy.EnuFrame(44.89412, -.49850)
+        def flat(lat, _lon):
+            return np.zeros_like(lat)
+
+        for gap in (2., 8.):
+            rows = medians.tile_rows(frame, pair(gap), BOX, flat, country="FR")
+            self.assertGreater(len(rows), 70)
+            ranks = [row[7] for row in rows]
+            self.assertTrue(all(-1. <= rank <= -.75 for rank in ranks))
+            cap = len(rows) + 10
+            limit = sorted(ranks + [0.] * 400)[cap]
+            self.assertTrue(all(rank < limit for rank in ranks))
+        self.assertTrue(all(row[7] >= 0. for row in medians.tile_rows(frame, pair(2.), BOX, flat, country="DE")))
+
+    def test_widened_pavement_cuts_only_the_overlapping_median_span(self):
+        import geodesy
+
+        frame = geodesy.EnuFrame(44.89412, -.49850)
+        widened = [(np.array([7.]), line(6.9, 20., 60., n=2)[:, :2])]
+        def flat(lat, _lon):
+            return np.zeros_like(lat)
+
+        rows = medians.tile_rows(frame, pair(2.), BOX, flat, country="FR", widened=widened)
+        stations = np.array([r[2] for r in rows])
+        self.assertTrue((stations < 20.).any())
+        self.assertTrue((stations > 60.).any())
+        self.assertFalse(((stations >= 20.) & (stations <= 60.)).any())
+
     def test_a_bend_keeps_the_wall_whole(self):
         # wide carriageways (16.6 m half widths, Phoenix's I-10) with a 4 degree kink in one: no gap, no ends at it
         k = np.radians(4.0)

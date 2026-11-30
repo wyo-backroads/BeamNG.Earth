@@ -1913,6 +1913,7 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
     cover = []                          # the ground carriageways for the decks' parapets (roadmesh.deck ground=)
     marks = []                          # stall lines along parking aisles (parking.finish_markings adds the lot polygons')
     near_roads = []                     # the ground carriageways near the tile (the median barriers': medians.tile_rows)
+    median_clearance = [] if country == "FR" else None
     near_cells = roadsmod.cells_of_tile(frame, tx, ty, SIGNALS_MARGIN_M)
     de_nodes = False                # (Germany's mapped nodes: its junction signs on, the junctions it decides reach
     if de_junctions:                # into Germany)
@@ -1957,7 +1958,8 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
                                  tunnels=tunnels, walls=rwalls,
                                  ground=lambda x, y: roadmeshmod.drawn_ground(frame, drawn, np.c_[x, y], q),
                                  terrain_paint=getattr(_s, "surface", None) is not None, cover_out=cover, marks=marks,
-                                 roads_out=near_roads, skin_margin=skin_margin, walks_raw=walks_raw,
+                                 roads_out=near_roads, median_clearance_out=median_clearance, skin_margin=skin_margin,
+                                 walks_raw=walks_raw,
                                  pole_profile=pole_profile, signs=signs, roadside_jobs=roadside_jobs,
                                  driveways_out=mapped_drives,
                                  signals=furniture.signals_for(_s.md, frame, near_cells), nodes=nodes, drive=drive,
@@ -2110,7 +2112,8 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
     barrier_mesh, barrier_chunks = medianbarriers.tile(_s.md, frame, tx, ty, elev, urban, _s.widths, left_hand)
     guardrail_rows = medianbarriers.mapped_rows(guardrail_rows, barrier_chunks)
     guardrail_rows = guardrail_rows + _median_rows(frame, near_roads, box, elev, left_hand, country,
-                                                   guardrail_rows + (mapped_halo or []), tx, ty, deck_parts, barrier_chunks)
+                                                   guardrail_rows + (mapped_halo or []), tx, ty, deck_parts, barrier_chunks,
+                                                   widened=median_clearance)
     guardrail_rows = guardrail_rows + _drop_rows(frame, near_roads, box, elev, guardrail_rows, tx, ty, guardrail_decks)
     wide = {}                           # (the wider cells' ways, both of these want the same)
     guardrail_rows = guardrail_rows + _motesfri_rows(frame, cell_fn, near_roads, box, elev, urban, _s.widths, left_hand,
@@ -3456,12 +3459,12 @@ def _town_face_files(out_dir, vfs_dir, json_name):
     return out
 
 
-def _median_rows(frame, near_roads, box, elev, left_hand, country, mapped, tx, ty, decks=(), custom=()):
+def _median_rows(frame, near_roads, box, elev, left_hand, country, mapped, tx, ty, decks=(), custom=(), widened=None):
     """The median barriers' Forest rows of a road tile (medians.tile_rows; none where the mapped rows have one; decks:
     the bridges' parts near it), [] if they fail (logged: the tile goes on without them)."""
     import medians
     try:
-        rows = medians.tile_rows(frame, near_roads, box, elev, left_hand, country, mapped, decks, custom)
+        rows = medians.tile_rows(frame, near_roads, box, elev, left_hand, country, mapped, decks, custom, widened)
         import euguardrails
         return euguardrails.localize(frame, rows)
     except Exception as ex:

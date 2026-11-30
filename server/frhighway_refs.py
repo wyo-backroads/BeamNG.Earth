@@ -153,7 +153,8 @@ def shared_advance(frame, split, port, pavements, area, elev, chunks, distance):
     panels = fr.planned_panels(frmotorway_layout.through_content(branch), branch['label'], lanes, '', branch['side'])
     if len(panels) != 2 or panels[0]['exit']:
         return None
-    panels[0]['fr_advance'] = dict(label=advance['label'], distance=f'{distance} m')
+    panels[0]['fr_advance'] = dict(label=advance['label'], distance=f'{distance} m',
+                                   source_id=port['id'], advance_m=distance)
     for panel in panels:
         panel['kind'] = 'decision'
     return throughsigns._assembly(frame, split, pavements, q, travel, area, elev, chunks, None,

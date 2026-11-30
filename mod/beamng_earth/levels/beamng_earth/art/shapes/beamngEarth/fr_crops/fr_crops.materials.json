@@ -1,0 +1,65 @@
+{
+  "bne_fr_crop_cereal": {
+    "name": "bne_fr_crop_cereal",
+    "mapTo": "bne_fr_crop_cereal",
+    "class": "Material",
+    "doubleSided": true,
+    "alphaTest": true,
+    "alphaRef": 66,
+    "translucent": false,
+    "castShadows": false,
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_crops/bne_fr_crop_cereal_b.color.dds",
+        "opacityMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_crops/bne_fr_crop_cereal_o.data.dds",
+        "roughnessFactor": 0.91
+      },
+      {},
+      {},
+      {}
+    ]
+  },
+  "bne_fr_crop_maize": {
+    "name": "bne_fr_crop_maize",
+    "mapTo": "bne_fr_crop_maize",
+    "class": "Material",
+    "doubleSided": true,
+    "alphaTest": true,
+    "alphaRef": 66,
+    "translucent": false,
+    "castShadows": false,
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_crops/bne_fr_crop_maize_b.color.dds",
+        "opacityMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_crops/bne_fr_crop_maize_o.data.dds",
+        "roughnessFactor": 0.91
+      },
+      {},
+      {},
+      {}
+    ]
+  },
+  "bne_fr_crop_sunflower": {
+    "name": "bne_fr_crop_sunflower",
+    "mapTo": "bne_fr_crop_sunflower",
+    "class": "Material",
+    "doubleSided": true,
+    "alphaTest": true,
+    "alphaRef": 66,
+    "translucent": false,
+    "castShadows": false,
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_crops/bne_fr_crop_sunflower_b.color.dds",
+        "opacityMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_crops/bne_fr_crop_sunflower_o.data.dds",
+        "roughnessFactor": 0.91
+      },
+      {},
+      {},
+      {}
+    ]
+  }
+}

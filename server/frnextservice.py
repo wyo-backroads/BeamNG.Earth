@@ -45,6 +45,7 @@ def records(frame, box):
 def _station(frame, row, context, elev, chunks, left_hand):
     import frmotorway_layout
     import frscenery_signs
+    import frsignshoulder
 
     approach = exitsigns._xy(frame, row['approach'])
     q, = exitsigns._xy(frame, [row['point']])
@@ -68,17 +69,14 @@ def _station(frame, row, context, elev, chunks, left_hand):
     radius = width/2 + .42
     posts = (-.30, .30) if width > 2. else (0.,)
     outlines = exitsigns._outlines(pavements)
-    road_z = exitsigns._ground_z(frame, elev, at)
-    for verge in (1.5, 2.5, 3.5, 5., 6.5):
+    for verge in (1.5, .85, 2.5, 3.5, 5., 6.5):
         centre = at+across*side*(edge + radius + verge)
         if not exitsigns._clear(centre, radius, outlines) or exitsigns._on_deck(centre, chunks, radius+.45):
             continue
-        bases = tuple(exitsigns._ground_z(frame, elev, centre+across*width*k) for k in posts)
-        datum = exitsigns._ground_z(frame, elev, centre)
-        bottom = max(max(bases)+1.05, road_z+1.80)
-        if (not np.isfinite([*bases, datum, bottom]).all() or bottom-min(bases) > 3.8
-                or bottom-road_z > 4.5):
+        support = frsignshoulder.supports(frame, elev, at, centre, travel, width, posts)
+        if support is None:
             continue
+        datum, bases, bottom = support
         return dict(id=row['id'], centre=[*centre, datum], travel=travel, width=width, height=height, bottom=bottom,
                     name=row['name'], service_kind=row['kind'], distance_m=row['distance_m'], bases=bases,
                     post_offsets=posts)

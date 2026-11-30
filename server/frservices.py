@@ -330,7 +330,8 @@ def placements(frame, objects, context, box, elev, chunks, left_hand, occupied):
                 choices = exitsigns.place(frame, [obj], (), area, elev, chunks, left_hand, False,
                                           pavements=pavements, ramp_mains=mains, advance_only=True,
                                           advance_stations=((at, f'{distance} m'),), roadside_side=1,
-                                          ground_clearance=1.05, profile=lambda *_: dimensions, main_classes=main_classes)
+                                          ground_clearance=1.05, profile=lambda *_: dimensions, main_classes=main_classes,
+                                          french_shoulder=True)
                 if not choices:
                     continue
                 sign, = choices

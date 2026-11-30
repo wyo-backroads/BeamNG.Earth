@@ -32,6 +32,7 @@ import numpy as np
 
 import beaches
 import fast
+import frcrops
 import natural
 import dmath
 import dnp
@@ -74,9 +75,10 @@ GROUPS = ("deciduous", "conifer", "shrub", "rock", "pine_west", "palm", "juniper
 BASE_GROUPS = GROUPS
 NATURAL_GROUPS = ("oak", "beech", "birch", "pine", "fir", "redwood", "cypress", "olive", "holm_oak", "cliff",
                   "leafoff_n", "leafoff_s")
-GROUPS = BASE_GROUPS + NATURAL_GROUPS
+GROUPS = BASE_GROUPS + NATURAL_GROUPS + frcrops.GROUPS
 (G_OAK, G_BEECH, G_BIRCH, G_PINE, G_FIR, G_REDWOOD, G_CYPRESS, G_OLIVE, G_HOLM_OAK, G_CLIFF, G_LEAFOFF_N,
- G_LEAFOFF_S) = range(len(BASE_GROUPS), len(GROUPS))
+ G_LEAFOFF_S) = range(len(BASE_GROUPS), len(BASE_GROUPS)+len(NATURAL_GROUPS))
+CROP_GROUPS = tuple(range(len(GROUPS)-len(frcrops.GROUPS), len(GROUPS)))
 (G_DECIDUOUS, G_CONIFER, G_SHRUB, G_ROCK, G_PINE_WEST, G_PALM, G_JUNIPER, G_DESERT_SHRUB, G_DESERT_ROCK,
  G_OAK_WEST, G_TROPICAL, G_MEDITERRANEAN, G_CONIFER_CLUMP, G_DECIDUOUS_CLUMP, G_OAK_WEST_CLUMP,
  G_MEDITERRANEAN_CLUMP, G_VINE, G_STRAW_N, G_STRAW_S, G_SILAGE_N, G_SILAGE_S, G_EUCALYPTUS, G_EUCALYPTUS_CLUMP,
@@ -439,6 +441,8 @@ class Vegetation:
 
     def _path(self, x, y):
         rel = f'{getattr(self.md, "release", "x")}{natural.veg_key()}'     # (a switch's cells their own folder)
+        if frcrops.enabled() and frcrops.relevant(mapcells.CellKey(mapcells.ZOOM, x, y).bounds()):
+            rel += frcrops.CACHE_KEY
         return os.path.join(self.dir, str(rel), str(x), f"{y}.npz") if self.dir else None
 
     def _load(self, x, y):
@@ -661,9 +665,13 @@ class Vegetation:
         edge = self._edge(cd, lc, blocked | orchard | vines, road, chm, hs)
         bounds = (lon0, lat0, lon1, lat1)
         planted = orchard_items(lu, chm, blocked, bounds)
-        hedges = farm_foliage(lu, chm, blocked, bounds)
         rows = vineyard_items(lu, chm, blocked, bounds, self._heights if self.dem is not None else None)
         bales = bale_items(lu, chm, blocked, bounds)
+        crops, crop_fields = _empty(), frozenset()
+        if frcrops.relevant(bounds):
+            crops, crop_fields = frcrops.items(lu, chm, blocked | paved | orchard | vines, hs, bounds, bales,
+                                              groups=CROP_GROUPS)
+        hedges = farm_foliage(lu, chm, blocked, bounds, skip=crop_fields)
         extra = []
         if mapped is not None:
             extra.append(self._mapped_items(mapped, lc, leaf, chm, near_water, (lat0 + lat1) / 2))
@@ -680,11 +688,11 @@ class Vegetation:
             _sourced(tree, S.S_MEASURED, gs, S.S_MEASURED)      # (the canopy model's tops)
             _sourced(scatter, S.S_PRIOR)                        # (hashed by the land cover's class)
             _sourced(edge, S.S_PRIOR)
-            for part in (planted, hedges, rows):                # (rules on mapped land use: orchards, fields, vines)
+            for part in (planted, hedges, rows, crops):         # (rules on mapped land use: orchards, fields, vines)
                 _sourced(part, S.S_DERIVED, S.S_DERIVED, S.S_DEFAULT)
             _sourced(bales, S.S_PRIOR)
             extra = [p if p.source is not None else _sourced(p, S.S_MAPPED) for p in extra]
-        return _concat_all([tree, scatter, edge, planted, hedges, rows, bales] + extra)
+        return _concat_all([tree, scatter, edge, planted, hedges, rows, bales, crops] + extra)
 
     # --- the mapped natural features (natural.py) ---------------------------------------------------------------
     def _land(self, key):
@@ -1635,7 +1643,7 @@ def bale_items(feats, chm, blocked, bounds=None):
                  yaw.astype(np.float32), np.ones(n, np.float32))
 
 
-def farm_foliage(feats, chm, blocked, bounds=None):
+def farm_foliage(feats, chm, blocked, bounds=None, *, skip=frozenset()):
     """Shrubs in lines between the crop rows of land_use class farmland (surface.FARM_ROW_M): one line down
     the middle of each gap between the dirt furrows. Roads (blocked) are left bare, so a dirt track through a
     field is not planted. bounds (lon0, lat0, lon1, lat1) keeps a shrub in this cell."""
@@ -1651,7 +1659,7 @@ def farm_foliage(feats, chm, blocked, bounds=None):
     row = sf.FARM_ROW_M
     for i in np.flatnonzero((np.asarray(feats.kind) == 3) & (cls == "farmland")):
         fid = ids[i] if ids is not None else i
-        if str(fid) in seen:
+        if str(fid) in seen or str(fid) in skip:
             continue
         seen.add(str(fid))
         parts = feats.parts(int(i))
@@ -1949,7 +1957,7 @@ AUDIO_CELL_M = 256.0 / 12
 AUDIO_H_MID = 15.0
 AUDIO_H_LARGE = 19.0
 AUDIO_SOUND = [g for g in range(len(GROUPS)) if g not in (G_ROCK, G_DESERT_ROCK, G_VINE, G_CLIFF, G_VINE_ROW) + CLUMP_GROUPS
-               + BALE_GROUPS]
+               + BALE_GROUPS + CROP_GROUPS]
 
 
 def _ambience(group, e, n, z, height, lat, lon):
@@ -2123,21 +2131,23 @@ def _tile_rows(it, e, n, z, tilt, as_json, clat, clon):
 
 
 def _vine_tilt(frame, it, e, n, elev):
-    """(pitch, roll) in degrees of each item, or None when the tile has no vines: a vine group (Italy's
+    """(pitch, roll) in degrees of the vines and crop rows, or None without either: a vine group (Italy's
     grape_vine_group, 15.9 m along its x, three rows across) lies on the slope as World-to-BeamNG's rows do, its x
     from the ground at its two ends, its y from the ground under its outer rows (VINE_ROW_M); laid flat its ends
     stood 0.8 m clear of a 10 % slope or sank into it. A single row (G_VINE_ROW, _row_fill) pitches from its own ends
     and does not roll (World-to-BeamNG's segments: upright across the row). Everything else 0 (upright)."""
     grp = np.asarray(it.group)
-    vine = (grp == G_VINE) | (grp == G_VINE_ROW)
-    if not vine.any():
+    crop = np.isin(grp, CROP_GROUPS)
+    tilted = (grp == G_VINE) | (grp == G_VINE_ROW) | crop
+    if not tilted.any():
         return None
-    k = np.flatnonzero(vine)
+    k = np.flatnonzero(tilted)
     single = grp[k] == G_VINE_ROW
     yaw = np.radians(np.asarray(it.yaw, np.float64)[k])
     c, s = dnp.cos(yaw), dnp.sin(yaw)
     a = np.where(single, 0.5 * VINE_SEG_M - 0.3, 0.5 * VINE_ALONG_M - 1.0)
-    w = VINE_ROW_M
+    a = np.where(crop[k], frcrops.HALF_ALONG_M-.45, a)
+    w = np.where(crop[k], frcrops.HALF_ACROSS_M-.35, VINE_ROW_M)
     ex = np.concatenate([e[k] + a * c, e[k] - a * c, e[k] - w * s, e[k] + w * s])
     ny = np.concatenate([n[k] + a * s, n[k] - a * s, n[k] + w * c, n[k] - w * c])
     la, lo, _ = frame.enu_to_geodetic(ex, ny, np.zeros(len(ex)))
@@ -2145,7 +2155,7 @@ def _vine_tilt(frame, it, e, n, elev):
     zz = np.asarray(zz, np.float64).reshape(4, len(k))
     out = np.zeros((2, len(it)), np.float64)
     out[0, k] = np.degrees(dnp.arctan2(zz[0] - zz[1], 2 * a))
-    out[1, k] = np.where(single, 0.0, np.degrees(dnp.arctan2(zz[2] - zz[3], np.full(len(k), 2 * w))))
+    out[1, k] = np.where(single, 0.0, np.degrees(dnp.arctan2(zz[2] - zz[3], 2 * w)))
     return np.clip(out, -VINE_TILT_MAX_DEG, VINE_TILT_MAX_DEG)
 
 
@@ -2221,7 +2231,9 @@ def flat_json(rows):
 def groups_list():
     """The tiles' group names: the natural ones only while a BNE_NATURAL_* switch the cells see is on (the files as
     before while off)."""
-    return list(GROUPS if natural.VEG_ON else BASE_GROUPS)
+    if frcrops.enabled():
+        return list(GROUPS)
+    return list(BASE_GROUPS + NATURAL_GROUPS if natural.VEG_ON else BASE_GROUPS)
 
 
 def write_tile(out_dir, vfs_dir, aid, tx, ty, rows, flat=False, geo=None):
