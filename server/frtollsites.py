@@ -89,6 +89,7 @@ class Roof:
     name: str = ''
     replaceable: bool = True
     tagged: bool = False
+    stock_slab: bool = False
 
 
 @dataclass(frozen=True)
@@ -803,7 +804,8 @@ def _plan_modules(frame, box, elev, chunks, group, roof, pavement, pavements, ba
             for crossing in crossings:
                 add([crossing])
 
-    replaces_roof = required <= covered and not unresolved and (bool(roof.id) or len(covered) == len(group))
+    replaces_roof = roof.stock_slab or (required <= covered and not unresolved and
+                                        (bool(roof.id) or len(covered) == len(group)))
     if not replaces_roof:
         # With the original canopy still present, draw only independent booth islands.
         modules = [replace(module, replaces_roof=False) for module in modules if roof.id and module.pads]
@@ -860,17 +862,19 @@ def cache_parts(frame, box):
     reach = 2. * ROOF_REACH_M
     halo = (box[0] - reach, box[1] - reach, box[2] + reach, box[3] + reach)
     if frtollsource.nodes(frame, halo) or any(_overlaps(_xy(frame, ref['roof']), halo) for ref in _references()):
-        return ('fr-toll-structures-v2', frtollsource.version())
+        return ('fr-toll-structures-v3', frtollsource.version())
     return ()
 
 
-def tile_plans(md, frame, box, elev, context, chunks=(), left_hand=False):
+def tile_plans(md, frame, box, elev, context, chunks=(), left_hand=False, *, stock_roofs=()):
     """Find real locally mapped toll plazas independently of the highway sign index."""
     import euguardrails
 
     nodes, roofs = _source(md, frame, box, context, margin=ROOF_REACH_M, physical=True)
     if not nodes:
         return []
+    if stock_roofs:
+        roofs = [replace(roof, stock_slab=True) if roof.id in stock_roofs else roof for roof in roofs]
     x, y = np.array([v[:2] for v in nodes]).T
     lat, lon, _ = frame.enu_to_geodetic(x, y, 0.)
     lon_lat = np.column_stack((lon, lat))
@@ -880,10 +884,10 @@ def tile_plans(md, frame, box, elev, context, chunks=(), left_hand=False):
             if euguardrails.country_at(frame, s.centre) == 'FR']
 
 
-def building_plazas(md, frame, box, elev, cells, out, urban=None, widths=None, left_hand=False):
+def building_plazas(md, frame, box, elev, cells, out, urban=None, widths=None, left_hand=False, *, stock_roofs=()):
     """Owned toll modules for the permanent tile and only the exact roofs they replace."""
     try:
-        modules, replacements = _building_plazas(md, frame, box, elev, cells, urban, widths, left_hand)
+        modules, replacements = _building_plazas(md, frame, box, elev, cells, urban, widths, left_hand, stock_roofs)
     except CancelledError:
         raise
     except Exception as error:
@@ -896,7 +900,7 @@ def building_plazas(md, frame, box, elev, cells, out, urban=None, widths=None, l
     return replacements
 
 
-def _building_plazas(md, frame, box, elev, cells, urban, widths, left_hand):
+def _building_plazas(md, frame, box, elev, cells, urban, widths, left_hand, stock_roofs):
     import euguardrails
 
     if not (railtags.SIGNS_ON and euguardrails.enabled()):
@@ -917,7 +921,7 @@ def _building_plazas(md, frame, box, elev, cells, urban, widths, left_hand):
     source = getattr(md, 'highway_signs', None)
     context = source.context(urban, widths) if source is not None else signroads.Context(
         lambda key: md.cell(key, layers=('roads',), kind='demand').layers.get('roads'), urban, widths)
-    sites = tile_plans(md, frame, halo, elev, context, left_hand=left_hand)
+    sites = tile_plans(md, frame, halo, elev, context, left_hand=left_hand, stock_roofs=stock_roofs)
     owned = tuple(site for site in sites if geotiles.box_owns(box, *site.centre[:2]))
     return owned, frozenset(s.roof_id for s in sites if s.replaces_roof and s.roof_id is not None
                             and _overlaps(s.footprint, halo))

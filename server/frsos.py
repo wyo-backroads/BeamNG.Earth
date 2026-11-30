@@ -1,0 +1,165 @@
+"""French CE2a approach boards for physically placed emergency phones."""
+from functools import lru_cache
+
+import numpy as np
+
+import dnp
+import exitsigns
+import frroadmesh
+import roadphones
+import signlayout
+import signmesh as sm
+
+DISTANCE_M = 200.
+SHOULDER_LIMIT_M = 35.
+HALO_M = DISTANCE_M + 22. + SHOULDER_LIMIT_M + 8.
+WIDTH = 1.10
+TAB_HEIGHT = .38
+GAP = .055
+HEIGHT = WIDTH + TAB_HEIGHT + GAP
+BASE = 1.72
+PANEL_RADIUS = WIDTH / 2. + .24
+
+# The continuous handset is triangulated as a concave shape before being
+# printed flat on the white field.
+HANDSET = np.array([
+    (-.29, .23), (-.28, .32), (-.23, .36), (-.17, .34), (-.10, .26),
+    (-.10, .20), (-.17, .14), (-.14, .06), (-.06, -.04), (.03, -.10),
+    (.11, -.12), (.18, -.05), (.25, -.07), (.33, -.15), (.34, -.21),
+    (.28, -.28), (.18, -.29), (.07, -.25), (-.05, -.19), (-.17, -.09),
+    (-.25, .03), (-.29, .14),
+])
+
+
+def version():
+    return ('fr-sos-ce2a-v1', roadphones.signature())
+
+
+def _advance(phone, paths, ends, left_hand):
+    import furniture
+    from frtollsites import Crossing, _upstream
+
+    match = exitsigns._nearest(phone['roadpoint'][:2], paths)
+    if match is None:
+        return None
+    _, fid, spec, line, segment, _, point, tangent = match
+    if not spec.oneway or not spec.dir:
+        return None
+    travel = tangent * spec.dir
+    # A median or opposite shoulder phone cannot be promised to this lane.
+    shoulder = np.array([travel[1], -travel[0]]) * (-1. if left_hand else 1.)
+    if dnp.dot(shoulder, phone['normal']) < .65:
+        return None
+    seed = Crossing(str(phone['id']), point, travel, {}, spec, line, segment, fid)
+    for start, arc, path, approach, _ in _upstream(seed, ends, DISTANCE_M + 1.):
+        if start + .01 <= DISTANCE_M <= start + arc[-1] - .01:
+            # Keep the sign on a compatible paved continuation of the same road.
+            if approach.kind != 'paved' or approach.cls not in ('motorway', 'trunk') or approach.link:
+                return None
+            q, axis = furniture._at(path, np.array([DISTANCE_M - start]))
+            return q[0], -axis[0], approach.width
+    return None
+
+
+def placements(md, frame, box, elev, context, chunks=(), left_hand=False, occupied=()):
+    """Use the phone's own road match and its connected approach, then choose one clear shoulder."""
+    import euguardrails
+    import signplacement
+    from frtollsites import _approach_ends, _mapped_barriers
+
+    candidates = roadphones.nearby(frame, box, HALO_M)
+    if not candidates:
+        return []
+    points = np.array([(phone['lon'], phone['lat']) for phone in candidates])
+    pavements = context.pavements(frame, points, left_hand)
+    if not pavements:
+        return []
+    phones = roadphones.on_highways(frame, pavements, box, phones=candidates)
+    if not phones:
+        return []
+    ends = _approach_ends(pavements)
+    paths = {}
+    for row in pavements:
+        paths.setdefault(row[0], []).append(row)
+    ground = signplacement.Context(exitsigns._outlines(pavements))
+    area = np.asarray(box) + SHOULDER_LIMIT_M * np.array([-1., -1., 1., 1.])
+    plans = []
+    for phone in sorted(phones, key=lambda row: row['id']):
+        if exitsigns._on_deck(phone['point'][:2], chunks, .65):
+            continue
+        station = _advance(phone, paths[phone['road_id']], ends, left_hand)
+        if station is None:
+            continue
+        q, travel, width = station
+        if area[0] <= q[0] < area[2] and area[1] <= q[1] < area[3]:
+            plans.append((phone, q, travel, width))
+    if not plans:
+        return []
+    barriers = _mapped_barriers(md, frame, [phone['point'] for phone, *_ in plans], search_box=area)
+    selected = []
+    for phone, q, travel, width in plans:
+        right = np.array([travel[1], -travel[0]]) * (-1. if left_hand else 1.)
+        for offset in (1.6, 2.4, 3.5):
+            if width / 2. + offset > SHOULDER_LIMIT_M:
+                break
+            point = q + right * (width / 2. + offset)
+            if (not ground.clear(point, PANEL_RADIUS) or not barriers.clear(point, .20)
+                    or exitsigns._on_deck(point, chunks, PANEL_RADIUS)):
+                continue
+            z = exitsigns._ground_z(frame, elev, point)
+            if not np.isfinite(z):
+                continue
+            sign = dict(id=phone['id'], centre=(*map(float, point), z), travel=travel,
+                        width=WIDTH, height=HEIGHT, bottom=z + BASE, road_point=q, distance_m=200)
+            if (euguardrails.country_at(frame, sign['centre']) != 'FR'
+                    or any(signlayout.overlap(sign, other) for other in occupied)
+                    or any(signlayout.overlap(sign, other) for other in selected)):
+                continue
+            selected.append(sign)
+            break
+    return [sign for sign in selected if signlayout.owns(box, sign)]
+
+
+@lru_cache(maxsize=1)
+def _handset():
+    import buildings
+
+    points = HANDSET if buildings._area2(HANDSET) > 0 else HANDSET[::-1]
+    return points, buildings.triangulate(points)
+
+
+def draw(mesh, sign):
+    """Blue-framed CE2a field, white M1 distance tab, and grounded metal post."""
+    mesh.transform(sign['centre'], sign['travel'])
+    centre = BASE + TAB_HEIGHT + GAP + WIDTH / 2.
+    face_y = frroadmesh.BOARD_FACE_Y
+    mesh.panel_body(WIDTH, WIDTH, centre, .060, face_y=face_y, close_front=False)
+    rings = [frroadmesh._outline(WIDTH - 2 * gap, WIDTH - 2 * gap, centre, max(.006, .060 - gap))
+             for gap in (0., .023, .115)]
+    for outer, inner, material in zip(rings, rings[1:], (sm.WHITE, sm.BLUE)):
+        for index, first in enumerate(outer):
+            following = (index + 1) % len(outer)
+            polygon = (first, outer[following], inner[following], inner[index])
+            mesh.face(material, [(x, face_y, z) for x, z in polygon])
+    mesh.face(sm.WHITE, [(x, face_y, z) for x, z in rings[-1]])
+    points, triangles = _handset()
+    for triangle in triangles:
+        mesh.face(sm.print_ink(sm.BLACK), [(x + .018, frroadmesh.LETTERING_Y, centre + .065 + z)
+                                          for x, z in points[triangle]])
+    frroadmesh.lettering(mesh, 'S.O.S.', centre - .315, .112, .45, x=-.205)
+    plate = BASE + TAB_HEIGHT / 2.
+    frroadmesh.board(mesh, WIDTH, TAB_HEIGHT, plate, sm.WHITE, r=.036)
+    frroadmesh.lettering(mesh, f"{sign['distance_m']} m", plate, .212, .87, mixed=True)
+    top = centre + WIDTH * .34
+    mesh.box(sm.METAL, (0., .083, (top - .18) / 2.), (.050, .047, (top + .18) / 2.))
+    for z in (plate, centre):
+        mesh.box(sm.METAL, (0., .047, z), (.29, .035, .034))
+
+
+def build(md, frame, box, elev, context, chunks, left_hand, origin, occupied=()):
+    mesh = sm.Mesh(origin)
+    for sign in placements(md, frame, box, elev, context, chunks, left_hand, occupied):
+        draw(mesh, sign)
+    if not mesh.t:
+        return None
+    return np.asarray(mesh.p), np.asarray(mesh.t), np.asarray(mesh.uv), sm.MATERIALS, np.asarray(mesh.tm)

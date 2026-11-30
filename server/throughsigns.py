@@ -78,6 +78,10 @@ def label(tags, relations=()):
     if not posted and len(directions) == 1:
         posted = next(iter(directions))
     content = dict(ref='', names=names[:3], routes=routes[:3], direction=posted)
+    if names == values(get('destination')):
+        symbols = signs.destination_symbols(names, get('destination:symbol'))
+        if symbols:
+            content['symbols_by_name'] = symbols
     if len(names) > 3:
         content['fr_full_names'] = names[:6]
     # Optional explicit kilometre distances support French D61 confirmation

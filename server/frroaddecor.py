@@ -23,6 +23,7 @@ DISPLAY_SEARCH_M = 144.
 DISPLAY_SIGHT_M = 146.
 HALO_M = DISPLAY_SEARCH_M + GANTRY_CONTEXT_M
 DISPLAY_STATIONS = (0., -16., -32., -54., -78., -106., -144., 22., 42.)
+DISPLAY_ARM_M = 16.
 DISPLAY_WIDTH_M = 5.40
 DISPLAY_HEIGHT_M = 1.40
 DISPLAY_COLUMNS = 7
@@ -38,7 +39,7 @@ def version():
         data = DATA.read_bytes()
     except OSError:
         return None
-    return hashlib.sha256(b'fr-motorway-decor-3\0' + data).hexdigest()[:16]
+    return hashlib.sha256(b'fr-motorway-decor-4\0' + data).hexdigest()[:16]
 
 
 @lru_cache(maxsize=1)
@@ -76,12 +77,13 @@ def competes(gantry, other):
         return False
     forward = np.asarray(other['travel'])
     across = np.array([forward[1], -forward[0]])
-    ends = delta + np.asarray(other['poles'])[:, None]*across
+    span = gantry.get('span', gantry['poles'])
+    ends = delta + np.asarray(other.get('span', other['poles']))[:, None]*across
     stations = dnp.matmul(ends, travel)
     lanes = dnp.matmul(ends, right)
     gap = GANTRY_GAP_M if abs(dnp.dot(travel, forward)) >= .85 else 12.
     return (stations.min() < gap and stations.max() > -gap and
-            lanes.min() < max(gantry['poles'])+.45 and lanes.max() > min(gantry['poles'])-.45)
+            lanes.min() < max(span)+.45 and lanes.max() > min(span)-.45)
 
 
 def _bridge_sightline(chunks, seed):
@@ -149,44 +151,130 @@ def _message(row):
     return tuple(line[:18] for line in map(sm.clean, lines[:2]) if line)
 
 
-def plan(frame, row, context, box, elev, chunks=(), left_hand=False):
-    """Project onto the same directed OSM way and check both supports and the span."""
+def _stations(seed, pavements, direction, ways, classes, display):
+    yield seed
+    if not display:
+        return
+    _, fid, (_, _, spec, line, i, t, at, _), travel, width = seed
+    lengths = dnp.norm(np.diff(line[:, :2], axis=0), axis=1)
+    arc = np.r_[0., np.cumsum(lengths)]
+    start = arc[i] + lengths[i]*t
+    seen = {tuple(np.round(at, 3))}
+    for offset in DISPLAY_STATIONS[1:]:
+        station = start + (spec.dir or 1)*offset
+        if 0. <= station <= arc[-1]:
+            j = min(len(lengths)-1, int(np.searchsorted(arc, station, side='right'))-1)
+            if lengths[j] < 1e-6:
+                continue
+            frac = (station-arc[j])/lengths[j]
+            delta = line[j+1, :2]-line[j, :2]
+            point, tangent = line[j, :2]+frac*delta, delta/lengths[j]
+            near = (0., fid, spec, line, j, frac, point, tangent)
+            match = (0., fid, near, tangent*(spec.dir or 1), width)
+        else:
+            point = seed[2][6]+travel*offset
+            match = throughsigns._candidate(pavements, point, direction, ways, exact=True, classes=classes)
+        if match is None or match[0] > 10. or dnp.dot(match[3], travel) < .65:
+            continue
+        key = tuple(np.round(match[2][6], 3))
+        if key not in seen:
+            seen.add(key)
+            yield match
+
+
+def _cantilever(frame, row, match, pavements, box, elev, decks, mapped_point, left_hand):
+    """A single clear shoulder footing can carry the board when two poles won't fit."""
+    _, _, (_, _, _, line, _, _, at, _), travel, width = match
+    if not (box[0] <= at[0] < box[2] and box[1] <= at[1] < box[3]):
+        return None
+    across = np.array([travel[1], -travel[0]])
+    cross = exitsigns._outline(line, width)
+    intervals = exitsigns._spans(cross, at, travel, across)
+    lane = next(((lo, hi) for lo, hi in intervals if lo <= 0. <= hi), None)
+    if lane is None:
+        return None
+    lateral = float(dnp.dot(mapped_point-at, across))
+    side = -1 if left_hand else 1
+    if row.get('support') == 'pole' and (lateral < lane[0]-.5 or lateral > lane[1]+.5):
+        side = -1 if lateral < 0 else 1
+    polygons = exitsigns._outlines(pavements)
+    edge = lane[1] if side > 0 else -lane[0]
+    for distance in (1.5, 2.5, 3.5, 5., 7.):
+        foot = side*(edge+distance)
+        if abs(foot) > DISPLAY_ARM_M:
+            break
+        q = at + across*foot
+        if not exitsigns._clear(q, .7, polygons) or exitsigns._on_deck(q, decks, .8):
+            continue
+        half = DISPLAY_WIDTH_M/2
+        span = (min(-half, foot), max(half, foot))
+        road = throughsigns._span_road_z(frame, pavements, at, travel, span, elev, decks)
+        if road is None:
+            return None
+        base = exitsigns._ground_z(frame, elev, q)
+        datum = exitsigns._ground_z(frame, elev, at)
+        bottom = max(road+6., base+.6)
+        if np.isfinite([base, datum, bottom]).all() and bottom-base <= 12.:
+            return dict(id=row['id'], centre=[*map(float, at), datum], travel=travel.tolist(),
+                        poles=[foot], bases=[base], bottom=bottom, span=span, cantilever=True,
+                        panels=[dict(width=DISPLAY_WIDTH_M, height=DISPLAY_HEIGHT_M, offset=0.)])
+    return None
+
+
+def plan(frame, row, context, box, elev, chunks=(), left_hand=False, *, occupied=()):
+    """Try clear stations on the mapped carriageway before dropping a display."""
     point = row['point']
     q, = exitsigns._xy(frame, [point])
     direction = np.asarray(row['travel'], float)
     ways = tuple(row.get('ways', (row['way'],)))
+    classes = (exitsigns.MAIN_CLASSES + exitsigns.EXPRESSWAY_CLASSES
+               if row.get('expressway') else exitsigns.MAIN_CLASSES)
     pavements = context.pavements(frame, np.asarray([point]), left_hand)
-    seed = throughsigns._candidate(pavements, q, direction, ways, exact=True)
-    if seed is None or seed[0] > 24.:
-        return None
+    seed = throughsigns._candidate(pavements, q, direction, ways, exact=True, classes=classes)
     display = bool(row.get('display'))
+    if seed is None or seed[0] > 24.:
+        if not display or len(ways) < 2:
+            return None
+        # A VMS on a mapped bridge can lose the deck way from the generated ground ribbons.
+        # Only adjacent, direction-verified source ways in the catalogue may rescue its station.
+        seed = next((match for offset in DISPLAY_STATIONS[1:]
+                     if (match := throughsigns._candidate(pavements, q+direction*offset, direction, ways,
+                                                        exact=True, classes=classes)) is not None
+                     and match[0] <= 10.), None)
+        if seed is None:
+            return None
     mapped_decks = _source_decks(frame, context, seed) if display else None
     decks = chunks if mapped_decks is None else mapped_decks
     sightline = _bridge_sightline(decks, seed[2][6]) if display else None
     obj = dict(id=row['id'], through=dict(main_ids=ways, fr_bundled=True))
     panel = (dict(width=DISPLAY_WIDTH_M, height=DISPLAY_HEIGHT_M) if display else dict(width=3., height=1.2))
-    stations = DISPLAY_STATIONS if sightline is not None else (0.,)
-    seen = set()
-    for offset in stations:
-        at = seed[2][6] + seed[3] * offset
-        match = throughsigns._candidate(pavements, at, direction, ways, exact=True) if offset else seed
-        if match is None or (offset and match[0] > 12.):
-            continue
-        key = tuple(np.round(match[2][6], 3))
-        if key in seen:
-            continue
-        seen.add(key)
-        if sightline is not None and not _readable(sightline, match):
-            continue
-        result = throughsigns._assembly(frame, obj, pavements, at, direction, box, elev, decks, None,
-                                        branch_panels=[panel], match=match, check_span=True)
-        if (result is None or not np.isfinite([*result['bases'], result['bottom']]).all()
-                or result['bottom'] - min(result['bases']) > 15.):
-            continue
-        count = int(row.get('heads', 0))
-        heads = min(8, 2 + 2*count) if count > 0 else 0
-        return dict(result, display=display, heads=heads, road_width=match[4],
-                    message=_message(row) if display else ())
+    count = int(row.get('heads', 0))
+    message = _message(row) if display else ()
+    half = panel['width']/2
+    mounts = (False, True) if display else (False,)
+    if display and row.get('support') == 'pole':
+        mounts = (True,)
+    for cantilever in mounts:
+        for match in _stations(seed, pavements, direction, ways, classes, display):
+            at, heading = match[2][6], match[3]
+            if dnp.norm(at-q) > DISPLAY_SEARCH_M:
+                continue
+            if sightline is not None and not _readable(sightline, match):
+                continue
+            face = dict(centre=at, travel=heading, poles=(-half, half))
+            if any(competes(face, other) for other in occupied):
+                continue
+            if cantilever:
+                result = _cantilever(frame, row, match, pavements, box, elev, decks, q, left_hand)
+            else:
+                result = throughsigns._assembly(frame, obj, pavements, at, heading, box, elev,
+                                               decks, None, branch_panels=[panel], match=match, check_span=True)
+            if (result is None or not np.isfinite([*result['bases'], result['bottom']]).all()
+                    or result['bottom'] - min(result['bases']) > 15.
+                    or any(competes(result, other) for other in occupied)):
+                continue
+            heads = min(8, 2 + 2*count) if count > 0 and not cantilever else 0
+            return dict(result, display=display, heads=heads, road_width=match[4], message=message)
     return None
 
 
@@ -294,23 +382,26 @@ def _display(mesh, deck, message):
 def draw(mesh, gantry):
     """A maintenance walkway with static camera units and a tiled LED panel."""
     mesh.transform(gantry['centre'], gantry['travel'])
-    left, right = gantry['poles']
+    left, right = gantry.get('span', gantry['poles'])
     span, middle = right-left, (left+right)/2
     datum = gantry['centre'][2]
     soffit = gantry['bottom'] - datum
     deck = soffit+.44
-    for x, ground in zip((left, right), gantry['bases']):
+    for x, ground in zip(gantry['poles'], gantry['bases']):
         ground -= datum
         mesh.box(sm.METAL, (x, 0., (ground-.42+deck)/2), (.15, .21, (deck-ground+.42)/2))
         mesh.box(sm.METAL, (x, 0., ground-.03), (.29, .33, .18))
-    for y in (-.39, .39):
-        mesh.box(sm.METAL, (middle, y, soffit+.15), (span/2+.15, .079, .15))
-    mesh.box(sm.METAL, (middle, 0., deck-.07), (span/2+.15, .48, .07))
-    for y in (-.44, .44):
-        for z in (.54, 1.06):
-            mesh.box(sm.METAL, (middle, y, deck+z), (span/2+.13, .022, .022))
-        for x in np.linspace(left, right, max(3, int(span/2.55)+1)):
-            mesh.box(sm.METAL, (x, y, deck+.53), (.028, .027, .54))
+    if gantry.get('cantilever'):
+        mesh.box(sm.METAL, (middle, -.17, deck-.185), (span/2+.15, .165, .255))
+    else:
+        for y in (-.39, .39):
+            mesh.box(sm.METAL, (middle, y, soffit+.15), (span/2+.15, .079, .15))
+        mesh.box(sm.METAL, (middle, 0., deck-.07), (span/2+.15, .48, .07))
+        for y in (-.44, .44):
+            for z in (.54, 1.06):
+                mesh.box(sm.METAL, (middle, y, deck+z), (span/2+.13, .022, .022))
+            for x in np.linspace(left, right, max(3, int(span/2.55)+1)):
+                mesh.box(sm.METAL, (x, y, deck+.53), (.028, .027, .54))
     if gantry['display']:
         _display(mesh, deck, gantry.get('message', ()))
     heads = gantry['heads']
@@ -333,10 +424,8 @@ def build(frame, context, box, elev, chunks, left_hand, occupied, origin, rows):
     seen = list(occupied)
     area = (box[0]-HALO_M, box[1]-HALO_M, box[2]+HALO_M, box[3]+HALO_M)
     for row in rows:
-        gantry = plan(frame, row, context, area, elev, chunks, left_hand)
+        gantry = plan(frame, row, context, area, elev, chunks, left_hand, occupied=seen)
         if gantry is None or euguardrails.country_at(frame, gantry['centre']) != 'FR':
-            continue
-        if any(competes(gantry, other) for other in seen):
             continue
         seen.append(gantry)
         if signlayout.owns(box, gantry):

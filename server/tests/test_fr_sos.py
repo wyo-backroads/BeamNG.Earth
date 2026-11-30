@@ -1,0 +1,95 @@
+"""SOS advance scenery uses the same phone and its verified ground approach."""
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from unittest import TestCase, mock
+
+import numpy as np
+
+import frroadmesh
+import frsos
+import frtollsites
+import geodesy
+import roadphones
+import signmesh
+import signplacement
+import signroads
+import signstream
+
+
+FRAME = geodesy.EnuFrame(48.6, 7.7)
+BOX = (-128., -50., 256., 50.)
+MAIN = signroads.Spec(12., 'motorway', True, 1)
+
+
+def flat(lat, lon):
+    return np.zeros_like(lat)
+
+
+def road(fid, spec, points):
+    return fid, spec, np.column_stack((points, np.zeros(len(points)))), spec.width
+
+
+def phone(x=210., y=-8.5):
+    lat, lon, _ = FRAME.enu_to_geodetic(x, y, 0.)
+    return dict(id=41, lat=float(lat), lon=float(lon), point=np.array((x, y, 0.)))
+
+
+class FrenchSosTest(TestCase):
+    def test_advance_reaches_the_same_phone_across_a_tile_seam(self):
+        rows = signroads.Pavements([
+            road('east', MAIN, [(-300., 0.), (78., 0.)]),
+            road('phone', MAIN, [(78., 0.), (330., 0.)]),
+            road('west', MAIN._replace(dir=-1, width=9.), [(-300., 16.), (330., 16.)]),
+        ])
+        context = SimpleNamespace(pavements=lambda *_: rows)
+        tiles = [(-128., -50., 10., 50.), (10., -50., 256., 50.)]
+        with mock.patch.object(roadphones, 'nearby', return_value=[phone()]):
+            (matched,) = roadphones.on_highways(FRAME, rows, BOX)
+            signs = [sign for tile in tiles for sign in frsos.placements(None, FRAME, tile, flat, context)]
+        self.assertEqual(matched['road_id'], 'phone')
+        self.assertEqual(len(signs), 1)
+        (sign,) = signs
+        self.assertEqual(sign['id'], matched['id'])
+        self.assertEqual(sign['distance_m'], 200)
+        np.testing.assert_allclose(sign['road_point'], (10., 0.), atol=1e-6)
+        np.testing.assert_allclose(sign['centre'][:2], (10., -7.6), atol=1e-6)
+        np.testing.assert_allclose(sign['travel'], (1., 0.))
+
+    def test_unrelated_phone_unverified_fork_and_overpass_are_omitted(self):
+        lower = road('east', MAIN, [(-320., 0.), (140., 0.), (330., 0.)])
+        bypass = road('bypass', MAIN._replace(link=True), [(140., 0.), (170., -40.)])
+        bridge = {'deck': True, 'n': np.array([(10., -28.), (10., 5.)]), 'w': 5.}
+        cases = [([lower], phone(y=8.5), ()), ([lower, bypass], phone(), ()), ([lower], phone(), [bridge])]
+        for rows, mapped, decks in cases:
+            context = SimpleNamespace(pavements=lambda *_: signroads.Pavements(rows))
+            with mock.patch.object(roadphones, 'nearby', return_value=[mapped]):
+                self.assertEqual(frsos.placements(None, FRAME, BOX, flat, context, decks), [])
+
+    def test_guardrail_moves_the_post_outward_at_the_same_200_m_station(self):
+        rows = signroads.Pavements([road('phone', MAIN, [(-300., 0.), (330., 0.)])])
+        context = SimpleNamespace(pavements=lambda *_: rows)
+        barrier = signplacement.pavement([(0.16, np.array([(-15., -7.6), (40., -7.6)]))])
+        with (mock.patch.object(roadphones, 'nearby', return_value=[phone()]),
+              mock.patch.object(frtollsites, '_mapped_barriers', return_value=barrier)):
+            (sign,) = frsos.placements(None, FRAME, BOX, flat, context)
+        self.assertEqual(sign['distance_m'], 200)
+        np.testing.assert_allclose(sign['centre'][:2], (10., -8.4), atol=1e-6)
+
+    def test_ce2a_and_distance_tab_are_valid_sign_tile_geometry(self):
+        rows = signroads.Pavements([road('phone', MAIN, [(-300., 0.), (330., 0.)])])
+        context = SimpleNamespace(pavements=lambda *_: rows)
+        with (mock.patch.object(roadphones, 'nearby', return_value=[phone()]),
+              mock.patch.object(frroadmesh, 'lettering', wraps=frroadmesh.lettering) as lettering,
+              TemporaryDirectory() as tmp):
+            mesh = frsos.build(None, FRAME, BOX, flat, context, (), False, (0., 0., 0.))
+            self.assertIsNotNone(mesh)
+            self.assertEqual([call.args[1] for call in lettering.call_args_list], ['S.O.S.', '200 m'])
+            self.assertTrue({signmesh.BLUE, signmesh.WHITE, signmesh.print_ink(signmesh.BLACK)} <= set(mesh[4]))
+            self.assertTrue(np.isfinite(mesh[0]).all())
+            self.assertEqual(signstream.write_tile(tmp, '/qa', 1, 0, 0, (mesh,))[1], 1)
+
+    def test_empty_catalogue_neighbourhood_does_not_read_roads(self):
+        context = SimpleNamespace(pavements=mock.Mock())
+        with mock.patch.object(roadphones, 'nearby', return_value=[]):
+            self.assertEqual(frsos.placements(None, FRAME, BOX, flat, context), [])
+        context.pavements.assert_not_called()

@@ -37,7 +37,7 @@ def nearby(frame,box,pad=20.):
     return out
 
 
-def on_highways(frame,roads,box,pad=25.):
+def on_highways(frame,roads,box,pad=25.,*,phones=None):
     """Surveyed phones outside ground carriageways, with an unambiguous road side.
 
     A town-sign nearest-road helper deliberately excludes motorways, so phones
@@ -50,7 +50,7 @@ def on_highways(frame,roads,box,pad=25.):
     highways=[r for r in roads if r[1].cls in {'motorway','trunk'} and r[1].kind=='paved'
               and not r[1].link and len(r[2])>1]
     out=[]
-    for phone in nearby(frame,box,pad):
+    for phone in nearby(frame,box,pad) if phones is None else phones:
         if countrybounds.bundled().at(phone['lat'],phone['lon'])!='FR':continue
         p=phone['point'].copy();best=None
         for fid,sp,line,*_ in highways:

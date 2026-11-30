@@ -49,7 +49,7 @@ class PermanentTollPlazasTest(TestCase):
             self.assertFalse(frtollsites.building_plazas(md, FRAME, BOX, flat, [], extra))
             self.assertEqual(extra, [])
 
-    def test_far_items_drop_only_the_large_roof_over_an_indexed_toll(self):
+    def test_far_items_drop_only_the_roof_over_an_indexed_toll(self):
         toll_roof = np.array([[122., 72.], [134., 72.], [134., 184.], [122., 184.]])
         other_roof = toll_roof + (60., 0.)
         nodes = [(128., 128., 'toll_booth', {}, '42')]
@@ -81,6 +81,27 @@ class PermanentTollPlazasTest(TestCase):
         self.assertEqual({round(spec.ring[:, 0].mean()) for spec, *_ in revised}, {188})
         self.assertEqual({round(spec.ring[:, 0].mean()) for spec, *_ in retained}, original_roof_x)
 
+    def test_small_stock_roof_stays_hidden_even_when_a_replacement_cannot_load(self):
+        roof = np.array([[120., 120.], [136., 120.], [136., 136.], [120., 136.], [120., 120.]])
+        lat, lon, _ = FRAME.enu_to_geodetic(*roof.T, 0.)
+        layer = mapgeom.build('buildings', np.array(['small-stock-roof']),
+                              [(mapgeom.POLYGON, [[np.column_stack((lon, lat))]])])
+        layer.attrs['class'] = np.array(['roof'])
+        layer.attrs['height'] = np.array([5.])
+        cell = SimpleNamespace(layers={'buildings': layer})
+        md = SimpleNamespace(cell=lambda *_, **__: cell)
+        nodes = [(128., 128., 'toll_booth', {'osm_toll_ways': [501]}, '42')]
+        with (mock.patch.object(railtags, 'SIGNS_ON', True),
+              mock.patch.object(euguardrails, 'enabled', return_value=True),
+              mock.patch.object(frtollsites.frtollsource, 'nodes', return_value=nodes),
+              mock.patch.object(frtollsites, 'building_plazas', return_value=frozenset())):
+            old, _ = buildings.road_tile_items(FRAME, 0, 0, md, flat)
+            near, _ = buildings.road_tile_items(FRAME, 0, 0, md, flat, toll_plazas=[])
+            far, _, _ = buildings.far_items(FRAME, 0, 0, md, flat)
+        self.assertEqual(len(old), 1)
+        self.assertEqual(near, [])
+        self.assertEqual(far, [])
+
     def test_grounded_wide_roof_and_modules_use_only_rendered_lanes(self):
         roads, nodes, _ = station()
         ring = np.array([[-9., -85.], [9., -85.], [9., 85.], [-9., 85.]])
@@ -107,6 +128,12 @@ class PermanentTollPlazasTest(TestCase):
         self.assertFalse(safe.replaces_roof)
         self.assertEqual(safe.centre[1], -7.)
         self.assertEqual([lane.width for lane in safe.lanes], [4., 4.])
+        hidden = replace(roof, stock_slab=True)
+        partial, = frtollsites.plans(FRAME, BOX, flat, roads, nodes, [hidden], [bridge_over_lane])
+        self.assertTrue(partial.replaces_roof)
+        safe, = partial.modules
+        self.assertTrue(safe.replaces_roof)
+        self.assertEqual(safe.centre[1], -7.)
 
         first = nodes[0]
         oversize = [(*first[:3], dict(first[3], osm_toll_lanes={'193': 21}), first[4]), nodes[1]]

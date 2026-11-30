@@ -21,6 +21,8 @@ BeamNG.drive’s Mod Manager to avoid duplicate signs at the test sites.
 | A26 Setques toll plaza | `50.71905, 2.17249` | Setques, toward the canopy |
 | A10 Saint-Arnoult countdown and plaza | `48.5510581, 1.9232001` | Paris, northeastbound |
 | A7 Lançon-de-Provence toll plaza | `43.5947870, 5.1699259` | Across the plaza, east-southeastbound |
+| A9 Nîmes 3,000 m notice, diagram and A54 / Exit 25 gantry | `43.7964794, 4.3069822` | Orange / Lyon, northeastbound |
+| A26 Thérouanne SOS advance sign | `50.6691201, 2.2528845` | Northwestbound on the A26 approach |
 | A26 estimated kilometre board | `50.4776122, 2.6945120` | Arras, southbound |
 | Calais A16 / A26 split | `50.9349, 1.8965` | Dunkerque, eastbound |
 | Calais A216 shared advance signs | `50.9455024, 1.9047803` | A16, southbound |
@@ -35,6 +37,7 @@ BeamNG.drive’s Mod Manager to avoid duplicate signs at the test sites.
 | Bordeaux A630 / A62 | `44.77822, -0.56630` | Exit 19, eastbound |
 | Bordeaux A630 procedural stack | `44.780618, -0.578787` | Exit 18, east-southeast |
 | Bordeaux A630 Exit 18 cantilever | `44.7832967, -0.5880527` | Exit 18, eastbound |
+| Bordeaux A10 variable-message display | `44.8952852, -0.4972150` | Display location |
 | Aire de Thouars Nord cantilever | `44.7804071, -0.5772593` | Thouars Nord, westbound |
 | Villenave-d’Ornon roundabout directions | `44.7786634, -0.5723694` | Le Brucat, east-southeast |
 | Haillicourt and Houdain country-road directions | `50.4637731, 2.5587949` | Junction, eastbound |
@@ -55,10 +58,16 @@ the fork uses mapped distances when available. On routes with a matching
 downstream destination legend and enough connected road data, it also places a
 board at roughly 80 km intervals with estimated driving distances.
 
-French autoroutes and divided expressways use a shared decision gantry when
-the road and shoulders have clearance. The through board uses mapped destinations
-or the current route number. The fork ships an OpenStreetMap sign index for
-metropolitan France, including Corsica. It supplies mapped exits and through
+French motorway and divided expressway advance guides use gantries where a
+safe support fits. Shared gantries can carry destination stacks, lane arrows,
+and separate advance distances. The boards include airplane, motorway and ferry
+pictograms when the destination data or wording identifies the facility.
+Motorway splits can get a blue interchange notice at 3,000 m. Interchange and
+exit diagrams show mapped branches, destinations, exit numbers and route badges,
+typically at 2,000 m where the traced approach and the roadside have clearance.
+The through board uses mapped destinations or the current route number. The fork
+ships an OpenStreetMap sign index for metropolitan France, including Corsica.
+It supplies mapped exits and through
 destinations alongside the weekly sign feed. Roads indexed as `primary` or
 `secondary` qualify when they are tagged `motorroad=yes` or `expressway=yes` and
 have a divided carriageway in the generated map.
@@ -67,9 +76,9 @@ Toll scenery uses a modular canopy and booth kit. The national index includes
 1,769 public motorway, ramp and local-road toll points, supplemented by Overture and
 the reviewed A26 sites. The planner checks that the mapped crossing matches a
 generated road, then fits supports and booth islands to its lanes. Wide plazas
-can use separate canopy modules for their paved approaches. The distant building
-layer omits positively identified oversized stock toll roofs, including the
-Saint-Arnoult slab, so they stay out of view as the nearby modules stream in.
+can use separate canopy modules for their paved approaches. The near and distant
+building layers both omit positively identified stock toll slabs. At blocked
+sites the planner draws whichever modules have safe foundations and clearance.
 Verified toll-bound approaches have countdown boards at 1,000 m, 750 m, 500 m
 and 250 m where the connected road and ground offer enough clearance. Short
 ramps can use a closer PÉAGE board. Payment icons follow mapped lane tags.
@@ -81,12 +90,15 @@ pictograms. The planner can shift a board up to 50 m for clearance and skips a
 station when the shoulder is blocked. Coffee and fuel symbols are game scenery
 defaults. Other symbols follow mapped amenities.
 
-The overhead traffic fixtures come from `traffic_sign=variable_message` and
+SOS advance signs stand 200 m before mapped emergency phones where their
+carriageway and shoulder can be verified.
+
+The traffic fixtures come from `traffic_sign=variable_message` and
 `man_made=surveillance` with `surveillance:zone=traffic` and `camera:mount=gantry`.
-Camera gantries carry multiple camera housings. The road geometry determines
-the supports and placement. Electronic boards use the same 5.4 m by 1.4 m
-black cabinet and amber dot-matrix face throughout France, with a French safety
-message.
+Camera gantries carry multiple camera housings. Electronic boards use a black
+cabinet and amber dot-matrix face with a French safety message. Placement checks
+the mapped carriageway, bridge clearance, and nearby guide gantries before
+choosing supports.
 
 The *corridor de sécurité* boards are planned at 300 m intervals on the A7,
 A10, A11 and A62. The 130/110 rain reminder needs an explicitly mapped 130 km/h

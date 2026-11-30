@@ -3,6 +3,7 @@
 Capitals use the bundled L1 digitization, also as a visual substitute for L2
 on dark faces. Mixed case uses D-DIN, not an official L4 file. No photo textures.
 """
+from functools import lru_cache
 import math
 import re
 import numpy as np
@@ -41,6 +42,57 @@ def lettering(mesh,text,z,height,width,white=False,x=0.,mixed=False,*,face_y=BOA
     font='din' if mixed else 'l1'
     mesh.text(text,z,face_y-sm.PRINT_GAP_M,height,width,white=white,uppercase=False,
               x_offset=x,font_key=font,centre_ink=True,printed=True)
+
+
+PICTOGRAM_OUTLINES = {
+    'airport': (
+        ((-.061, -.258), (-.181, -.343), (-.181, -.397), (0., -.350),
+         (.181, -.397), (.181, -.343), (.061, -.258), (.073, -.102),
+         (.400, -.198), (.400, -.121), (.076, .104), (.072, .302),
+         (.039, .379), (0., .412), (-.039, .379), (-.072, .302),
+         (-.076, .104), (-.400, -.121), (-.400, -.198), (-.073, -.102)),
+    ),
+    'motorway': (
+        ((-.329, -.368), (-.144, -.368), (-.069, .105), (-.154, .105)),
+        ((.144, -.368), (.329, -.368), (.154, .105), (.069, .105)),
+        ((-.365, .105), (.365, .105), (.365, .198), (-.365, .198)),
+        ((-.130, .198), (-.054, .198), (-.027, .367), (-.071, .367)),
+        ((.054, .198), (.130, .198), (.071, .367), (.027, .367)),
+    ),
+    'ferry': (
+        ((-.394, .018), (.433, .018), (.347, -.172), (.265, -.213), (-.281, -.213), (-.359, -.132)),
+        ((-.278, .018), (-.039, .018), (-.039, .209), (-.236, .209)),
+        ((-.211, .209), (-.131, .209), (-.131, .292), (-.211, .292)),
+        ((.035, .018), (.259, .018), (.259, .093), (.203, .111), (.160, .167), (.062, .167), (.035, .108)),
+        ((-.392, -.284), (-.265, -.258), (-.134, -.287), (.002, -.259), (.135, -.287), (.265, -.258),
+         (.392, -.284), (.392, -.334), (.265, -.308), (.135, -.337), (.002, -.309), (-.134, -.337),
+         (-.265, -.308), (-.392, -.334)),
+    ),
+}
+
+
+@lru_cache(maxsize=len(PICTOGRAM_OUTLINES))
+def _pictogram_triangles(kind):
+    import buildings
+
+    triangles = []
+    for outline in PICTOGRAM_OUTLINES[kind]:
+        ring = np.asarray(outline, float)
+        if kind == 'airport':
+            angle = math.radians(29.)
+            c, s = dmath.cos(angle), dmath.sin(angle)
+            ring = dnp.matmul(ring, np.array([[c, -s], [s, c]]))
+        if buildings._area2(ring) < 0.:
+            ring = ring[::-1]
+        triangles.extend(ring[t] for t in buildings.triangulate(ring))
+    return tuple(triangles)
+
+
+def pictogram(mesh, kind, x, z, size, *, y=LETTERING_Y, white=False):
+    """Paint a flat original destination symbol with consistent front-facing winding."""
+    material = sm.print_ink(sm.WHITE if white else sm.BLACK)
+    for triangle in _pictogram_triangles(kind):
+        mesh.face(material, [(x+dx*size, y, z+dz*size) for dx, dz in triangle])
 
 
 def route_colour(ref):

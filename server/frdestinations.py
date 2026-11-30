@@ -44,6 +44,24 @@ def is_green(value):
     return ALIASES.get(name, name) in green_poles()
 
 
+def pictogram(value, mapped=None):
+    """Use an explicit symbol or a destination that clearly names the facility."""
+    mapped = str(mapped or '').strip().casefold()
+    if mapped:
+        return {'airport': 'airport', 'aerodrome': 'airport', 'ferry': 'ferry',
+                'motorway': 'motorway', 'autoroute': 'motorway'}.get(mapped, '')
+    name = key(value)
+    if re.fullmatch(r'(?:(?:AUTOROUTE|VERS) )?A ?[0-9]{1,4}[A-Z]?', name) or name in ('AUTOROUTE', 'AUTOROUTES'):
+        return 'motorway'
+    if re.match(r'^(?:RUE|AVENUE|BOULEVARD|ROUTE|CHEMIN|IMPASSE|QUAI|ALLEE|PARKING)\b', name):
+        return ''
+    if re.search(r'\b(?:AEROPORTS?|AEROGARE|AERODROME|AIRPORT|EUROAIRPORT)\b', name):
+        return 'airport'
+    if re.search(r'\b(?:CAR FERRY|FERRIES|FERRY)\b', name) or re.match(r'^BAC(?: DE\b|$)', name):
+        return 'ferry'
+    return ''
+
+
 def legend_chars(value):
     """Expand typographic superscripts into existing normal glyphs and scales.
 

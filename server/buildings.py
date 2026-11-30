@@ -6536,18 +6536,21 @@ def road_tile_items(
         )
         for k in keys
     ]
+    building_layers = [c.layers.get("buildings") for c in cds]
     if toll_plazas is not None:
         import frtollsites
 
-        toll_ids = frtollsites.building_plazas(md, frame, box, ground, cds, toll_plazas, urban_fn, widths, left_hand)
-        skip = frozenset(skip) | toll_ids
+        stock_roofs = stock_toll_roof_ids(frame, box, building_layers)
+        toll_ids = frtollsites.building_plazas(md, frame, box, ground, cds, toll_plazas, urban_fn, widths, left_hand,
+                                               stock_roofs=stock_roofs)
+        skip = frozenset(skip) | toll_ids | stock_roofs
     items = tile_buildings(
         frame,
         x0,
         y0,
         x1,
         y1,
-        [c.layers.get("buildings") for c in cds],
+        building_layers,
         ground,
         own=box if hasattr(box, "owns") else None,
         part_layers=[c.layers.get("building_parts") for c in cds],
@@ -7064,15 +7067,14 @@ def measured_roofs(md, frame, x0, y0, x1, y1):
     return src.tile(frame, x0, y0, x1, y1) if src is not None else None
 
 
-# Long toll roofs reduce to a sparse perimeter in the lite mesh and a solid slab in the skyline.
-# Leave these verified oversized stock shells out of distant scenery. The permanent road layer
-# draws modular canopies as their tiles load, with its own tests for safe clearance and fallback.
-FAR_TOLL_MIN_SPAN_M = 100.
-FAR_TOLL_REACH_M = 290.
-FAR_TOLL_KNOWN = ('141815115', 'ee42e9da-c5b0-4bec-92e2-6395e444e661', 48.5532405, 1.9306292)
+# Plain stock toll roofs can appear as unsupported slabs, including in the detailed building tile
+# when road or terrain clearance prevents a full replacement. The toll module planner draws
+# the canopies and islands it can support, independently of this stock building layer.
+STOCK_TOLL_REACH_M = 290.
+STOCK_TOLL_KNOWN = ('141815115', 'ee42e9da-c5b0-4bec-92e2-6395e444e661', 48.5532405, 1.9306292)
 
 
-def _far_toll_points(frame, box):
+def _stock_toll_points(frame, box):
     import euguardrails
     import frtollsource
     import railtags
@@ -7080,28 +7082,28 @@ def _far_toll_points(frame, box):
     if not (railtags.SIGNS_ON and euguardrails.enabled()):
         return (), None
     x0, y0, x1, y1 = box
-    m = FAR_TOLL_REACH_M
+    m = STOCK_TOLL_REACH_M
     halo = (x0 - m, y0 - m, x1 + m, y1 + m)
-    points = tuple((row[:2], bool(row[3].get('osm_toll_ways') and row[3].get('osm_toll_lanes')))
+    points = tuple((row[:2], bool(row[3].get('osm_toll_ways')))
                    for row in frtollsource.nodes(frame, halo))
-    x, y, z = frame.geodetic_to_enu(*FAR_TOLL_KNOWN[2:], 0.)
+    x, y, z = frame.geodetic_to_enu(*STOCK_TOLL_KNOWN[2:], 0.)
     known = (x, y) if z > -10_000. and halo[0] <= x <= halo[2] and halo[1] <= y <= halo[3] else None
     return points, known
 
 
 def far_toll_roof_stamp(frame, box):
     """Identify the updated distant scenery around mapped tolls in the revisit cache."""
-    points, known = _far_toll_points(frame, box)
+    points, known = _stock_toll_points(frame, box)
     if not points and known is None:
         return ()
     import frtollsource
 
-    return ('fr-toll-far-roofs-v1', frtollsource.version())
+    return ('fr-toll-far-roofs-v2', frtollsource.version())
 
 
-def far_toll_roof_ids(frame, box, layers):
-    """Exact oversized stock toll roofs excluded from distant meshes, using only local source data."""
-    points, known = _far_toll_points(frame, box)
+def stock_toll_roof_ids(frame, box, layers):
+    """Exact stock toll roofs excluded from near and far meshes, using only local source data."""
+    points, known = _stock_toll_points(frame, box)
     if not points and known is None:
         return frozenset()
     import json
@@ -7122,7 +7124,7 @@ def far_toll_roof_ids(frame, box, layers):
             if ident in skips:
                 continue
             way = railtags.way_id(str(ways[i])) if ways is not None else None
-            reviewed = known is not None and (way == FAR_TOLL_KNOWN[0] or ident == FAR_TOLL_KNOWN[1])
+            reviewed = known is not None and (way == STOCK_TOLL_KNOWN[0] or ident == STOCK_TOLL_KNOWN[1])
             raw = {}
             if tags is not None:
                 try:
@@ -7134,7 +7136,7 @@ def far_toll_roof_ids(frame, box, layers):
             tagged = raw.get('barrier') == 'toll_booth' or raw.get('amenity') in ('toll_booth', 'toll_plaza')
             name = str(raw.get('name') or (names[i] if names is not None else ''))
             named = bool(re.search(r'\bp[ée]age\b', unicodedata.normalize('NFC', name).casefold()))
-            candidates = (known,) if reviewed else tuple(p for p, wide in points if tagged or named or wide)
+            candidates = (known,) if reviewed else tuple(p for p, road_member in points if tagged or named or road_member)
             if not candidates:
                 continue
             elevated = minima is not None and minima[i] > .50
@@ -7148,9 +7150,6 @@ def far_toll_roof_ids(frame, box, layers):
                 continue
             outer = np.asarray(parts[0][0], np.float64)
             ring = np.column_stack(mapgeom.enu_xy(layer, frame, outer))
-            if not reviewed and (dmath.hypot(*np.ptp(ring, axis=0)) < FAR_TOLL_MIN_SPAN_M
-                                 or 2. * oriented_box(ring)[2] < FAR_TOLL_MIN_SPAN_M):
-                continue
             if any(_inside(ring, p) for p in candidates):
                 skips.add(ident)
     return frozenset(skips)
@@ -7183,7 +7182,7 @@ def far_items(frame, tile, ty, md, ground, lamp_region=None, urban_fn=None, widt
     items = tile_buildings(frame, x0, y0, x1, y1, roofs, ground, own=own,
                            part_layers=[c.layers.get("building_parts") for c in cds], nyc=nyc, years=years,
                            colours=colours,
-                           skip=far_toll_roof_ids(frame, box, roofs),
+                           skip=stock_toll_roof_ids(frame, box, roofs),
                            house_land_layers=[c.layers.get("land_use") for c in cds],
                            roofs=measured_roofs(md, frame, x0, y0, x1, y1),
                            west_town=district_town(frame, tile, ty, md),
@@ -7571,7 +7570,7 @@ def sky_items(frame, box, keys, md, ground, lamp_region=None, own=None):
     items = tile_buildings(frame, x0, y0, x1, y1, layers, ground, min_size=(SKY_SLENDER_H, SKY_MIN_AREA_M2), own=own,
                            part_layers=[c.layers.get("building_parts") for c in cds] if SKY_PARTS else (),
                            parts_min_top=SKY_PARTS_MIN_M, years=years, colours=colours,
-                           skip=far_toll_roof_ids(frame, box, layers))
+                           skip=stock_toll_roof_ids(frame, box, layers))
     size = max(x1 - x0, y1 - y0)
     lamps = far_lamps(frame, [c.layers.get("roads") for c in cds], x0, y0, size,
                       built_squares(items, 0.0, 0.0, size), ground, lamp_region, own=own)

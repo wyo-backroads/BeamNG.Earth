@@ -20,8 +20,8 @@ import railtags
 import roads
 import signcontext
 
-Spec = namedtuple('SignRoad', 'width cls oneway dir link kmh walk sides drive_width lanes drive_offset',
-                  defaults=(False, None, 0., (), None, None, 0.))
+Spec = namedtuple('SignRoad', 'width cls oneway dir link kmh walk sides drive_width lanes drive_offset kind',
+                  defaults=(False, None, 0., (), None, None, 0., 'paved'))
 NEIGHBOURHOODS = 64             # combined rows kept (Context._hoods)
 CELL_FRAMES = 4                 # anchors a cell keeps rows for
 
@@ -69,7 +69,8 @@ def spec(value, link=False, left_hand=False):
     sides = roads.walk_sides(value, left_hand) if roads.has_sidewalks(value) else ()
     drive, lanes = roads.lane_layout(value) if value.oneway and (link or value.cls in ('motorway', 'trunk')) else (None, None)
     offset = roads.driving_offset(value) if lanes is not None else 0.
-    return Spec(value.width, value.cls, value.oneway, value.dir, link, value.kmh, value.walk, sides, drive, lanes, offset)
+    return Spec(value.width, value.cls, value.oneway, value.dir, link, value.kmh, value.walk, sides, drive, lanes,
+                offset, value.kind)
 
 
 def cross(points):

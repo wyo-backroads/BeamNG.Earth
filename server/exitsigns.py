@@ -34,7 +34,8 @@ EXIT_KEYS = ('ref', 'name', 'noref', 'exit_to', 'junction:ref', 'destination',
              'destination:street', 'destination:ref', 'destination:ref:to',
              'destination:forward', 'destination:backward', 'destination:street:forward',
              'destination:street:backward', 'destination:ref:forward', 'destination:ref:backward',
-             'destination:lanes', 'destination:ref:lanes')
+             'destination:lanes', 'destination:ref:lanes', 'destination:symbol',
+             'destination:symbol:forward', 'destination:symbol:backward')
 WAY_KEYS = EXIT_KEYS + ('highway', 'oneway', 'lanes', 'lanes:forward', 'lanes:backward',
                        'width', 'bridge', 'layer', 'tunnel', 'access', 'service', 'motorroad', 'expressway')
 MATERIALS = ['bne_exit_green', 'bne_exit_white', 'bne_exit_metal', 'bne_exit_letters', 'bne_exit_blue']
@@ -60,6 +61,14 @@ def support_offsets(label, kind):
     return (-.32, .32)
 
 
+def destination_symbols(names, value):
+    symbols = [part.strip().lower() for part in str(value or '').split(';')]
+    if len(symbols) != len(names):
+        return {}
+    return {name: symbol for name, symbol in zip(names, symbols)
+            if symbol in ('airport', 'aerodrome', 'ferry', 'motorway', 'autoroute')}
+
+
 def labels(node, ramp, backwards=False, *, name_limit=3):
     """Keep real posted labels; an interchange name is a last resort, never a city guess."""
     suffix = ':backward' if backwards else ':forward'
@@ -76,9 +85,15 @@ def labels(node, ramp, backwards=False, *, name_limit=3):
     if str(node.get('noref', '')).lower() == 'yes' and not ramp.get('junction:ref'):
         ref = ''
     names = values(get('destination')) or values(get('destination:street'))
+    symbols = destination_symbols(names, get('destination:symbol'))
     names = names or values(get('destination:lanes')) or values(node.get('exit_to')) or values(node.get('name'))
     routes = values(get('destination:ref')) or values(get('destination:ref:to')) or values(get('destination:ref:lanes'))
-    return dict(ref=ref, names=names[:name_limit], routes=routes[:3]) if ref or names or routes else None
+    if not (ref or names or routes):
+        return None
+    label = dict(ref=ref, names=names[:name_limit], routes=routes[:3])
+    if symbols:
+        label['symbols_by_name'] = symbols
+    return label
 
 
 def _direction(tags):

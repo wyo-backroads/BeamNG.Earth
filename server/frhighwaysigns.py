@@ -5,6 +5,7 @@ colours/distances remain unknown; explicit register data takes precedence over
 the conservative generated layout. No US sign dimensions or square filler faces.
 """
 import copy
+from itertools import zip_longest
 import re
 
 import numpy as np
@@ -18,6 +19,9 @@ import frservices
 
 GAP = .065
 TOLL_BAND = .36
+PICTOGRAM_WIDTH = .38
+PICTOGRAM_GAP = .065
+MARK_GUTTER = .14
 # One small separation per printed layer keeps the artwork on its own panel.
 LEGEND_Y = BOARD_FACE_Y - sm.PRINT_GAP_M
 INSET_FACE_Y = LEGEND_Y
@@ -88,25 +92,47 @@ def legend_width(value, font):
     return shaped[2]-shaped[1] if shaped else sm.measure(value, font)[0]
 
 
+def _mapped_symbols(source, names):
+    raw = source.get('symbols', source.get('destination:symbol', ()))
+    if isinstance(raw, str):
+        raw = raw.split(';')
+    if not isinstance(raw, (list, tuple)) or len(raw) != len(names):
+        raw = ('',)*len(names)
+    by_name = source.get('symbols_by_name')
+    if not isinstance(by_name, dict) or not by_name:
+        return raw
+    mapped = {frdestinations.key(name): symbol for name, symbol in by_name.items()}
+    return [symbol or mapped.get(frdestinations.key(name), '') for name, symbol in zip(names, raw)]
+
+
+def _destination_symbols(source, names):
+    return [frdestinations.pictogram(name, symbol) for name, symbol in zip(names, _mapped_symbols(source, names))]
+
+
 def reviewed_register(block):
     colour = block.get('colour', 'white')
     register = dict(names=[], colour=colour, italic=bool(block.get('italic')),
                     distances=block.get('distances', ()))
+    source_names = block.get('names', ())
+    symbols = _destination_symbols(block, source_names)
     raw_badges = block.get('route_badge', ())
     if isinstance(raw_badges, str):
         raw_badges = [raw_badges]
     if not isinstance(raw_badges, (tuple, list)):
         raw_badges = ()
-    badges = []
-    for i, legend in enumerate(block.get('names', ())):
+    badges, marked = [], []
+    for i, legend in enumerate(source_names):
         name = sm.clean(legend)
         if not name:
             continue
         register['names'].append(name)
         badge = sm.clean(raw_badges[i] or '').replace(' ', '') if i < len(raw_badges) else ''
         badges.append(badge if re.fullmatch(r'A\d{1,4}[A-Z]?', badge) else '')
+        marked.append(symbols[i])
     if any(badges):
         register['route_badges'] = badges
+    if any(marked):
+        register['symbols'] = marked
     if block.get('toll') is True and colour == 'blue':
         register['toll'] = True
     return register
@@ -120,10 +146,12 @@ def registers(content, exit=False, directional=False):
     service_registers = [dict(names=[name], colour='blue', italic=True, distances=(), service=True)
                          for name in services]
     if supplied:
-        registers = [b for source in supplied if (b := reviewed_register(source))['names']]
+        mapped = dict(symbols_by_name=content.get('symbols_by_name'))
+        registers = [b for source in supplied if (b := reviewed_register(mapped | source))['names']]
         used = {name.casefold() for block in registers for name in block['names']}
         return registers + [block for block in service_registers if block['names'][0].casefold() not in used]
     raw_names = content.get('names', ())
+    symbols = _destination_symbols(content, raw_names)
     destinations = [(i, name) for i, value in enumerate(raw_names)
                     if (name := sm.clean(value)) and name.casefold() not in service_keys][:6]
     names = [name for _, name in destinations]
@@ -135,15 +163,17 @@ def registers(content, exit=False, directional=False):
     if colour not in ('blue', 'green', 'white', 'yellow'):
         routes = refs(content)
         if directional or content.get('fr_expressway') or (exit and not any(r.startswith('A') for r in routes)):
-            greens = [n for n in names if frdestinations.is_green(n)]
-            whites = [n for n in names if not frdestinations.is_green(n)]
-            return [dict(names=group, colour=colour, italic=False, distances=())
+            greens = [(i, n) for i, n in destinations if frdestinations.is_green(n)]
+            whites = [(i, n) for i, n in destinations if not frdestinations.is_green(n)]
+            return [dict(names=[n for _, n in group], symbols=[symbols[i] for i, _ in group],
+                         colour=colour, italic=False, distances=())
                     for group, colour in ((greens, 'green'), (whites, 'white')) if group] + service_registers
         colour = 'blue'
     distances = content.get('distances', ())
     if distances and len(distances) == len(raw_names):
         distances = [distances[i] for i, _ in destinations]
-    return [dict(names=names, colour=colour, italic=False, distances=distances)] + service_registers
+    return [dict(names=names, colour=colour, italic=False, distances=distances,
+                 symbols=[symbols[i] for i, _ in destinations])] + service_registers
 
 
 def prop_registers(blocks, *, exit, overhead, confirmation):
@@ -159,7 +189,8 @@ def prop_registers(blocks, *, exit, overhead, confirmation):
         else:
             registers.append(block)
             continue
-        registers.extend(dict(block, names=block['names'][a:b], distances=block['distances'][a:b])
+        registers.extend(dict(block, **{k: block[k][a:b] for k in ('names', 'distances', 'symbols', 'route_badges')
+                                       if k in block})
                          for a, b in plates)
     return registers
 
@@ -197,8 +228,8 @@ def compose(content, exit=False, distance='', lanes=2, roadside=False, confirmat
         font = face_font(b['colour'])
         text = max(legend_width(n, font)*cap for n in b['names'])
         b['distance_width'] = distance_width+.26 if distance_width else 0.
-        badges = [inset_route_width(badge) for badge in b.get('route_badges', ()) if badge]
-        b['badge_column'] = max(badges)+.14 if badges else 0.
+        mark = max((_destination_mark_width(symbol, badge) for symbol, badge in _row_marks(b)), default=0.)
+        b['badge_column'] = mark+MARK_GUTTER if mark else 0.
         widths.append(text + margin*2 + b['distance_width'] + b['badge_column'])
     arrow_lanes = branch_lanes or (lanes if not (exit or confirmation or roadside or route_only) else 0)
     face_lanes = branch_lanes or (lanes if not (exit or roadside) else 0)
@@ -303,18 +334,27 @@ def finalize(sign):
     main = [p for p in panels if not p['exit']]
     exits = [p for p in panels if p['exit']]
     if len(main) > 1:
-        names, routes = [], []
+        names, symbols, routes = [], {}, []
         for p in main:
             label = full_label(p['label'])
             if not label.get('route_only'):
-                names.extend(n for n in label.get('names', ()) if n not in names)
+                group = label.get('names', ())
+                for name, symbol in zip(group, _mapped_symbols(label, group)):
+                    if name not in names:
+                        names.append(name)
+                    if symbol:
+                        symbols.setdefault(name, symbol)
             routes.extend(r for r in label.get('routes', ()) if r not in routes)
         first = next((p for p in main if not p['label'].get('route_only')), main[0])
         label = dict(first['label'], names=names[:6], routes=routes)
         if label['names'] != list(full_label(first['label']).get('names', ())):
             label.pop('fr_blocks', None)
-        for field in ('fr_full_names', 'fr_full_distances', 'distances'):
+        for field in ('fr_full_names', 'fr_full_distances', 'distances', 'symbols',
+                      'symbols_by_name', 'destination:symbol'):
             label.pop(field, None)
+        mapped = {name: symbols[name] for name in label['names'] if name in symbols}
+        if mapped:
+            label['symbols_by_name'] = mapped
         first['label'] = label
         plan = compose(first['label'], lanes=first.get('fr_lanes', 2))
         first.update(fr_plan=plan, width=plan['width'], height=plan['height'])
@@ -439,17 +479,51 @@ def departmental_inset(mesh, ref, board_width, z, side):
     mesh.offset = anchor
 
 
-def inset_route_width(ref):
-    return max(.74, sm.measure(ref[0]+' '+ref[1:], 'fr_motorway')[0]*.23+.22)
+def inset_route_width(ref, include_symbol=True):
+    return max(.74, sm.measure(ref[0]+' '+ref[1:], 'fr_motorway')[0]*.23+.22)+(.33 if include_symbol else 0.)
 
 
-def motorway_inset(mesh, ref, centre, z):
-    width = inset_route_width(ref)
+def motorway_inset(mesh, ref, centre, z, include_symbol=True):
+    import frroadmesh as fr
+
+    width = inset_route_width(ref, include_symbol)
     anchor = mesh.offset.copy()
     mesh.offset = anchor+dnp.matmul(np.array([centre, 0., 0.]), mesh.axes)
     inset_board(mesh, width, .34, z, BLUE, sm.WHITE, .025)
-    text(mesh, ref[0]+' '+ref[1:], 0., z, .23, width-.14, 'blue', y=INSET_LEGEND_Y)
+    if include_symbol:
+        fr.pictogram(mesh, 'motorway', -width/2+.19, z, .31, y=INSET_LEGEND_Y, white=True)
+    shift = .33 if include_symbol else 0.
+    text(mesh, ref[0]+' '+ref[1:], shift/2, z, .23, width-.14-shift, 'blue', y=INSET_LEGEND_Y)
     mesh.offset = anchor
+
+
+def _row_marks(panel):
+    return zip_longest(panel.get('symbols', ()), panel.get('route_badges', ()), fillvalue='')
+
+
+def _destination_mark_width(symbol, badge):
+    if not badge:
+        return PICTOGRAM_WIDTH if symbol else 0.
+    motorway_only = not symbol or symbol == 'motorway'
+    return inset_route_width(badge, motorway_only) + (0. if motorway_only else PICTOGRAM_WIDTH+PICTOGRAM_GAP)
+
+
+def _draw_destination_mark(mesh, symbol, badge, x, z):
+    import frroadmesh as fr
+
+    motorway_only = badge and (not symbol or symbol == 'motorway')
+    if symbol and not motorway_only:
+        white = symbol == 'motorway'
+        w = PICTOGRAM_WIDTH
+        anchor = mesh.offset.copy()
+        mesh.offset = anchor+dnp.matmul(np.array([x+w/2, 0., 0.]), mesh.axes)
+        inset_board(mesh, w, w, z, BLUE if white else sm.WHITE, sm.WHITE if white else sm.BLACK, .028)
+        fr.pictogram(mesh, symbol, 0., z, w*.90, y=INSET_LEGEND_Y, white=white)
+        mesh.offset = anchor
+        x += w+PICTOGRAM_GAP
+    if badge:
+        width = inset_route_width(badge, bool(motorway_only))
+        motorway_inset(mesh, badge, x+width/2, z, bool(motorway_only))
 
 
 def toll_inset(mesh, z):
@@ -518,7 +592,7 @@ def draw(mesh, plan, x=0., bottom=0.):
             continue
         cap = p['cap']
         badge_column = p['badge_column']
-        badges = p.get('route_badges', ())
+        marks = list(_row_marks(p))
         name_max = width-2*p['margin']-badge_column-p['distance_width']
         legend_width_max = max(legend_width(n, face_font(p['colour']))*cap for n in p['names'])
         badge_start = -(badge_column+min(legend_width_max, name_max))/2
@@ -529,8 +603,11 @@ def draw(mesh, plan, x=0., bottom=0.):
             baseline = first_row-i*cap*1.55
             has_distance = plan['confirmation'] and i < len(p['distances'])
             if badge_column:
-                if badges[i]:
-                    motorway_inset(mesh, badges[i], badge_start+(badge_column-.14)/2, baseline)
+                symbol, badge = marks[i]
+                mark_width = _destination_mark_width(symbol, badge)
+                if mark_width:
+                    mark_left = badge_start+(badge_column-MARK_GUTTER-mark_width)/2
+                    _draw_destination_mark(mesh, symbol, badge, mark_left, baseline)
                 text(mesh, name, badge_start+badge_column, baseline, cap, name_max,
                      p['colour'], left=True, italic=p.get('italic', False))
             elif has_distance or plan['directional']:
@@ -606,7 +683,7 @@ def roadside_stacks(sign):
 
 
 def draw_advance_support(mesh, sign, stacks, bottom):
-    """Connect every register to the arm extending from the shoulder post."""
+    """Connect every register to the arm or a beam with two grounded posts."""
     arm = sign['fr_advance_arm']
     x, left = arm['post'], arm['left']
     base = arm['base']-sign['centre'][2]-.18
@@ -614,6 +691,11 @@ def draw_advance_support(mesh, sign, stacks, bottom):
     top = beam+.27
     mesh.box(sm.METAL, (x, .39, (base+top)/2), (.18, .18, (top-base)/2))
     mesh.box(sm.METAL, (x, .39, base+.23), (.30, .29, .12))
+    if 'left_post' in arm:
+        post = arm['left_post']
+        low = arm['left_base']-sign['centre'][2]-.18
+        mesh.box(sm.METAL, (post, .39, (low+top)/2), (.18, .18, (top-low)/2))
+        mesh.box(sm.METAL, (post, .39, low+.23), (.30, .29, .12))
     mesh.box(sm.METAL, ((x+left)/2, .39, beam), ((x-left)/2, .20, .21))
     bottom_rail = bottom+.04
     top_rail = bottom+max(offset+plan['body_height'] for plan, offset in stacks)-.04

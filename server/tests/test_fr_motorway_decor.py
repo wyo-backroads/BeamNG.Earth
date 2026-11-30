@@ -121,6 +121,51 @@ class FrenchMotorwayDecorTest(unittest.TestCase):
         self.assertEqual(draw.call_count, 1)
         self.assertAlmostEqual(draw.call_args.args[1]['centre'][0], 1., places=2)
 
+    def test_display_tries_another_station_when_existing_guide_blocks_its_own(self):
+        road = signroads.Spec(14., 'motorway', True, 1)
+        paved = signroads.Pavements([('osm:w42:0', road,
+                                     np.array([[-200., 0., 0.], [200., 0., 0.]]), 14.)])
+        context = SimpleNamespace(pavements=lambda *_: paved)
+        row = dict(id=22, point=ll(0., 0.), way=42, travel=[1., 0.], display=True)
+        guide = dict(centre=[0., 0., 0.], travel=[1., 0.], poles=[-11., 11.])
+        with mock.patch.object(euguardrails, 'country_at', return_value='FR'), mock.patch.object(
+                frroaddecor, 'draw', wraps=frroaddecor.draw) as draw:
+            for box in ((-128., -128., 0., 128.), (0., -128., 128., 128.)):
+                frroaddecor.build(FRAME, context, box, flat, (), False, [guide], (0., 0., 0.), [row])
+        draw.assert_called_once()
+        planned = draw.call_args.args[1]
+        self.assertAlmostEqual(planned['centre'][0], -54., places=2)
+        self.assertFalse(frroaddecor.competes(planned, guide))
+
+    def test_display_uses_one_grounded_foot_when_far_shoulder_has_no_clear_span(self):
+        road = signroads.Spec(14., 'motorway', True, 1)
+        opposite = signroads.Spec(60., 'motorway', True, -1)
+        paved = signroads.Pavements([
+            ('osm:w42:0', road, np.array([[-200., 0., 0.], [200., 0., 0.]]), 14.),
+            ('osm:w93:0', opposite, np.array([[-200., 38., 0.], [200., 38., 0.]]), 60.)])
+        context = SimpleNamespace(pavements=lambda *_: paved)
+        row = dict(id=22, point=ll(0., 0.), way=42, travel=[1., 0.], display=True)
+        gantry = frroaddecor.plan(FRAME, row, context, (-128., -128., 128., 128.), flat)
+        self.assertTrue(gantry['cantilever'])
+        self.assertEqual(len(gantry['poles']), 1)
+        point = np.array([0., -gantry['poles'][0]])
+        self.assertTrue(exitsigns._clear(point, .7, exitsigns._outlines(paved)))
+        self.assertLessEqual(6., gantry['bottom']-gantry['centre'][2])
+        mesh = signmesh.Mesh()
+        frroaddecor.draw(mesh, gantry)
+        self.assertIn(frroaddecor.LED_AMBER, mesh.materials)
+
+    def test_display_recovers_missing_source_way_only_on_verified_continuation(self):
+        road = signroads.Spec(14., 'motorway', True, 1)
+        paved = signroads.Pavements([('osm:w43:0', road,
+                                     np.array([[-200., 0., 0.], [-43., 0., 0.]]), 14.)])
+        context = SimpleNamespace(pavements=lambda *_: paved)
+        row = dict(id=22, point=ll(0., 0.), way=42, travel=[1., 0.], display=True)
+        box = (-128., -128., 128., 128.)
+        self.assertIsNone(frroaddecor.plan(FRAME, row, context, box, flat))
+        plan = frroaddecor.plan(FRAME, dict(row, ways=[42, 43]), context, box, flat)
+        self.assertAlmostEqual(plan['centre'][0], -54., places=2)
+
     def test_display_message_is_part_of_the_opaque_tiled_face(self):
         mesh = signmesh.Mesh()
         message = frroaddecor._message(dict(id=0))

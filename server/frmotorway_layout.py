@@ -20,6 +20,9 @@ import throughsigns
 
 log = logging.getLogger('earthd.highwaysigns')
 ADVANCE_SHARE_M = 50.
+ADVANCE_STATIONS = (1000., 500.)
+ADVANCE_SHIFTS = (12., -12., 24., -24., 40., -40.)
+SHARED_ADVANCE_M = 750.
 
 
 def read_main_tags(tags, remote, bounds, ids):
@@ -230,13 +233,14 @@ def _roadside_size(encoded_label, advance):
     return (plan['width'], plan['height']) if plan else (2.8, .65)
 
 
-def _advance_cantilever(frame, sign, obj, pavements, elev, chunks):
+def _advance_cantilever(frame, sign, obj, pavements, elev, chunks, *, source=None, full_span=False):
     """Keep the existing advance station and fit one right shoulder column."""
     import exitsigns
     import frhighwaysigns
 
     extra = obj['exit']
-    match = _advance_approach(extra, pavements, np.asarray(sign['road_point']), np.asarray(sign['travel']))
+    match = _advance_approach(extra, pavements, np.asarray(sign['road_point']), np.asarray(sign['travel']),
+                              source=source)
     if match is None:
         return None
     stacks = frhighwaysigns.roadside_stacks(sign)
@@ -254,6 +258,31 @@ def _advance_cantilever(frame, sign, obj, pavements, elev, chunks):
     start = max(edge+1.25, board+width/2+.70)
     arm_left = -width/2 + .15
     outlines = exitsigns._outlines(pavements)
+    if full_span:
+        from frgantries import _exterior_poles
+
+        starts = min(-edge-1.25, board-width/2-.75), start
+        poles = _exterior_poles(at, right, starts, outlines, chunks)
+        if not poles:
+            return None
+        offsets, points = zip(*poles)
+        road_z = throughsigns._span_road_z(frame, pavements, at, travel, offsets, elev, chunks)
+        if road_z is None:
+            return None
+        bases = [exitsigns._ground_z(frame, elev, point) for point in points]
+        ground = [exitsigns._ground_z(frame, elev, at+(post+side*.32)*right)
+                  for post in offsets for side in (-1., 1.)]
+        if not np.isfinite([road_z, *bases, *ground]).all() or max(abs(ground[i]-ground[i+1]) for i in (0, 2)) > .30:
+            return None
+        bottom = max(road_z, *bases, *ground)+6.
+        if bottom-min(bases) > 9.:
+            return None
+        left, post = (offset-board for offset in offsets)
+        beam = bottom+max(offset+plan['body_height'] for plan, offset in stacks)*.48
+        centre = at+right*board
+        return dict(sign, centre=[*map(float, centre), road_z], travel=travel.tolist(), bottom=bottom,
+                    width=width, height=height, fr_advance_arm=dict(post=post, base=bases[1], left=left,
+                        left_post=left, left_base=bases[0], beam=beam))
     for offset in (0., .75, 1.5, 2.25, 3.):
         post = start+offset
         span = post-board-arm_left
@@ -288,7 +317,7 @@ def _advance_cantilever(frame, sign, obj, pavements, elev, chunks):
     return None
 
 
-def _advance_approach(extra, pavements, q, travel, *, exact=False):
+def _advance_approach(extra, pavements, q, travel, *, exact=False, source=None):
     """Use one-sided arms on a motorway or a verified divided expressway."""
     import exitsigns
 
@@ -306,7 +335,18 @@ def _advance_approach(extra, pavements, q, travel, *, exact=False):
                                      exact=exact or extra.get('fr_bundled', False), classes=classes)
     if match is None and cls is None:
         match = throughsigns._candidate(pavements, q, travel, extra['main_ids'], exact=True, classes=('trunk',))
-    if match is not None and (match[2][2].cls == 'motorway' or divided_expressway(pavements, match, mapped=mapped)):
+    if source is not None and (match is None or match[0] > 8.):
+        import frdistanceboards
+
+        near = exitsigns._nearest(q, [('', None, source, 0.)])
+        if near is not None and near[0] <= 2. and dnp.dot(near[7], travel) >= .96:
+            for kind in classes if cls is not None else ('motorway', 'trunk'):
+                row = {'class': kind, 'main_ids': extra['main_ids']}
+                match = frdistanceboards._match(pavements, row, q, source, near)
+                if match is not None:
+                    break
+    if match is not None and match[0] <= 8. and (
+            match[2][2].cls == 'motorway' or divided_expressway(pavements, match, mapped=mapped)):
         return match
     return None
 
@@ -322,9 +362,13 @@ def _cantilever_extents(sign):
     reach = arm['post']-arm['left']
     arm_centre = centre+right*(arm['left']+reach/2)
     post_centre = centre+right*arm['post']
-    return [sign,
-            dict(sign, centre=arm_centre, width=reach, bottom=arm['beam']-.25, height=.5),
-            dict(sign, centre=post_centre, width=.64, bottom=arm['base'], height=arm['beam']-arm['base']+.35)]
+    extents = [sign,
+               dict(sign, centre=arm_centre, width=reach, bottom=arm['beam']-.25, height=.5),
+               dict(sign, centre=post_centre, width=.64, bottom=arm['base'], height=arm['beam']-arm['base']+.35)]
+    if 'left_post' in arm:
+        extents.append(dict(sign, centre=centre+right*arm['left_post'], width=.64,
+                            bottom=arm['left_base'], height=arm['beam']-arm['left_base']+.35))
+    return extents
 
 
 def _support_clear(candidate, existing):
@@ -332,7 +376,68 @@ def _support_clear(candidate, existing):
 
     return not any(signlayout.overlap(envelope, other)
                    for envelope in _cantilever_extents(candidate)
-                   for source in existing for other in _cantilever_extents(source))
+                   for source in existing if not source.get('fr_unplaced') or 'fr_advance_arm' in source
+                   for other in _cantilever_extents(source))
+
+
+def _destination_advance(label):
+    import exitsigns
+    import frservices
+    import signmesh
+
+    if exitsigns.sign_style(label) != 'exit':
+        return False
+    services = {name.casefold() for name in frservices.names(label)}
+    return (any(signmesh.clean(name, False).casefold() not in services for name in label['names'])
+            or not services and bool(label['ref'] or label.get('routes')))
+
+
+def _advance_sources(frame, roadside, objects, contexts, area):
+    """Recover the signed stations even when the shoulder cannot host a temporary board."""
+    import exitsigns
+
+    result = list(roadside)
+    paths = {}
+    present = {(s['id'], s['advance_m']) for s in roadside if s['kind'] == 'advance'}
+    sources = [(oid, extra) for oid, obj in sorted(objects.items())
+               if (extra := obj.get('exit')) and _destination_advance(extra['label'])]
+    for oid, extra in sources:
+        path = exitsigns._xy(frame, extra['approach'])
+        end = exitsigns._station(path, 1e12)
+        if end is None:
+            continue
+        paths[oid] = path, end
+        if area is None:
+            continue
+        alternate = None
+        if 'fr_advance_only_m' in extra:
+            distances = (extra['fr_advance_only_m'],)
+        elif extra.get('fr_reference') or len(sources) < 2:
+            distances = ADVANCE_STATIONS
+        else:
+            alternate = SHARED_ADVANCE_M
+            distances = (*ADVANCE_STATIONS, alternate)
+        for distance in distances:
+            if end[2] < distance+20. or (oid, distance) in present:
+                continue
+            q, travel, _ = exitsigns._station(path, end[2]-distance)
+            if not (area[0] <= q[0] < area[2] and area[1] <= q[1] < area[3]):
+                continue
+            match = _advance_approach(extra, contexts[oid], q, travel, source=path)
+            if match is None:
+                continue
+            result.append(dict(id=oid, kind='advance', style='exit', label=extra['label'], side=extra['side'],
+                               distance=f'{distance:g} m', advance_m=distance, road_point=q, travel=travel,
+                               fr_unplaced=True, fr_alternate=distance == alternate))
+    return result, paths
+
+
+def _raise_advance(frame, sign, source, pavements, elev, chunks, occupied, path, *, allow_span):
+    for full_span in (False, True) if allow_span else (False,):
+        candidate = _advance_cantilever(frame, sign, source, pavements, elev, chunks, source=path, full_span=full_span)
+        if candidate is not None and _support_clear(candidate, occupied):
+            return candidate
+    return None
 
 
 def _advance_groups(stations, roadside):
@@ -362,7 +467,7 @@ def _advance_groups(stations, roadside):
                 yield -3, gap, indices, np.mean(points, axis=0)
 
 
-def _close_advance_stations(frame, roadside, objects, contexts):
+def _close_advance_stations(frame, roadside, objects, contexts, paths):
     """Find independently measured advance stations on the same rendered pavement."""
     import exitsigns
 
@@ -371,7 +476,6 @@ def _close_advance_stations(frame, roadside, objects, contexts):
     if len({sign['id'] for _, sign in advances}) < 2:
         return []
     by_way = {}
-    paths = {}
     for i, sign in advances:
         extra = objects[sign['id']]['exit']
         if sign['id'] not in paths:
@@ -381,7 +485,7 @@ def _close_advance_stations(frame, roadside, objects, contexts):
         if end is None or end[2] < sign['advance_m']+20.:
             continue
         q, travel, _ = exitsigns._station(path, end[2]-sign['advance_m'])
-        match = _advance_approach(extra, contexts[sign['id']], q, travel, exact=True)
+        match = _advance_approach(extra, contexts[sign['id']], q, travel, exact=True, source=path)
         if match is not None and match[0] <= 6.:
             by_way.setdefault(match[1], []).append((i, match[2][6], match[3]))
     candidates = (group for stations in by_way.values() for group in _advance_groups(stations, roadside))
@@ -389,12 +493,14 @@ def _close_advance_stations(frame, roadside, objects, contexts):
     return sorted(candidates, key=lambda group: group[:3])
 
 
-def _share_advance_arms(frame, roadside, overheads, objects, contexts, elev, chunks):
+def _share_advance_arms(frame, roadside, overheads, objects, contexts, elev, chunks, paths):
     import signroads
 
     result = list(roadside)
-    for _, _, indices, at in _close_advance_stations(frame, roadside, objects, contexts):
+    for _, _, indices, at in _close_advance_stations(frame, roadside, objects, contexts, paths):
         if any(result[i] is None or 'fr_advance_arm' in result[i] for i in indices):
+            continue
+        if all(result[i].get('fr_alternate') for i in indices):
             continue
         # The shortest advance notice sits above the farther exits' faces.
         primary, *others = sorted(indices, key=lambda i: (-result[i]['advance_m'], result[i]['id']))
@@ -402,34 +508,63 @@ def _share_advance_arms(frame, roadside, overheads, objects, contexts, elev, chu
         pavements = [contexts[result[i]['id']] for i in indices]
         pvs = pavements[0]
         if any(rows is not pvs for rows in pavements[1:]):
-            pvs = signroads.Pavements([row for rows in pavements for row in rows])
+            unique = {}
+            for rows in pavements:
+                for row in rows:
+                    fid, _, line, _ = row
+                    key = fid, len(line), tuple(line[0, :2]), tuple(line[-1, :2])
+                    unique.setdefault(key, row)
+            pvs = signroads.Pavements(unique.values())
         partners = [{key: result[i][key] for key in ('label', 'distance', 'side')} for i in others]
         shared = dict(base, road_point=at, fr_advance_partners=partners)
-        candidate = _advance_cantilever(frame, shared, objects[base['id']], pvs, elev, chunks)
-        if candidate is None:
-            continue
         existing = (*overheads, *(sign for k, sign in enumerate(result) if k not in indices and sign is not None))
-        if _support_clear(candidate, existing):
+        candidate = _raise_advance(frame, shared, objects[base['id']], pvs, elev, chunks, existing, paths[base['id']][0],
+                                   allow_span=all(_destination_advance(result[i]['label']) for i in indices))
+        if candidate is not None:
             result[primary] = candidate
             for i in others:
                 result[i] = None
     return [sign for sign in result if sign is not None]
 
 
-def advance_cantilevers(frame, roadside, overheads, objects, contexts, elev, chunks):
-    """Share compatible advance stations, then promote the remaining clear boards."""
-    result = _share_advance_arms(frame, roadside, overheads, objects, contexts, elev, chunks)
+def advance_cantilevers(frame, roadside, overheads, objects, contexts, elev, chunks, *, area=None):
+    """Fit destination boards overhead at the signed station or a nearby clear section."""
+    import exitsigns
+
+    sourced, paths = _advance_sources(frame, roadside, objects, contexts, area)
+    result = _share_advance_arms(frame, sourced, overheads, objects, contexts, elev, chunks, paths)
     for i, sign in enumerate(result):
         if sign['kind'] != 'advance' or 'fr_advance_arm' in sign:
             continue
-        oid = sign['id']
-        candidate = _advance_cantilever(frame, sign, objects[oid], contexts[oid], elev, chunks)
-        if candidate is None:
+        if sign.get('fr_alternate'):
+            result[i] = None
             continue
-        existing = (*overheads, *result[:i], *result[i+1:])
-        if _support_clear(candidate, existing):
+        oid = sign['id']
+        obj, pavements = objects[oid], contexts[oid]
+        path, end = paths.get(oid, (None, None))
+        guide = _destination_advance(sign['label'])
+        existing = (*overheads, *(other for k, other in enumerate(result) if k != i and other is not None))
+        candidate = _raise_advance(frame, sign, obj, pavements, elev, chunks, existing, path, allow_span=guide)
+        if candidate is not None:
             result[i] = candidate
-    return result
+            continue
+        extra = obj['exit']
+        motorway = extra.get('main_tags', {}).get('highway') == 'motorway'
+        matched = guide and (motorway or _advance_approach(extra, pavements, np.asarray(sign['road_point']),
+                                                          np.asarray(sign['travel']), source=path) is not None)
+        if matched and end is not None:
+            for shift in ADVANCE_SHIFTS:
+                distance = sign['advance_m']+shift
+                if end[2] < distance+20.:
+                    continue
+                point, travel, _ = exitsigns._station(path, end[2]-distance)
+                shifted = dict(sign, road_point=point, travel=travel)
+                candidate = _raise_advance(frame, shifted, obj, pavements, elev, chunks, existing, path, allow_span=True)
+                if candidate is not None:
+                    break
+        if candidate is not None or matched or sign.get('fr_unplaced'):
+            result[i] = candidate
+    return [sign for sign in result if sign is not None]
 
 
 def add_overheads(frame, roadside, objects, contexts, area, elev, chunks, replaced, *, through_labels=None):
@@ -469,6 +604,8 @@ def add_overheads(frame, roadside, objects, contexts, area, elev, chunks, replac
             if not (area[0] <= q[0] < area[2] and area[1] <= q[1] < area[3]):
                 continue
             candidate = throughsigns._candidate(pavements, q, travel, extra['main_ids'], classes=classes, exact=exact)
+            if candidate is None and main_class in (None, 'motorway'):
+                candidate = _advance_approach(extra, pavements, q, travel, source=approach)
             if candidate is None:
                 continue
             expressway = candidate[2][2].cls != 'motorway' and not reviewed_cantilever

@@ -7,8 +7,10 @@ import unittest
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import exitsigns
 import frdestinations as dest
 import frhighwaysigns as fr
+import frmotorway_layout
 import highwaysigns
 import signmesh as sm
 import signlayout
@@ -73,6 +75,13 @@ class ShoulderTest(unittest.TestCase):
         self.objects[0]['exit']['label'] = dict(ref='36', names=['Bourges','Montluçon','Désertines'],routes=[])
         self.objects[0]['exit']['main_tags'] = dict(highway='motorway', oneway='yes', ref='A714')
 
+    def roadside_candidates(self, elev):
+        pavements, mains = exitsigns.source_pavements(FRAME, self.objects[0], self.context)
+        return exitsigns.place(FRAME, self.objects, (), BOX, elev, mph=False,
+                               pavements=pavements, ramp_mains=mains, profile=frmotorway_layout.roadside_size,
+                               advance_stations=((1000., '1000 m'), (500., '500 m')), roadside_side=1,
+                               ground_clearance=.45)
+
     def test_french_advance_is_on_the_right_even_for_a_left_branch(self):
         sides, raised = highwaysigns.guide_layout(FRAME, self.objects, self.context, BOX, flat,
                                                  mph=False, french=True)
@@ -100,7 +109,8 @@ class ShoulderTest(unittest.TestCase):
             return np.maximum(0., -np.asarray(y)-6.)*.65
         sides, _ = highwaysigns.guide_layout(FRAME, self.objects, self.context, BOX, slope,
                                              mph=False, french=True)
-        sign = next(s for s in sides if s['kind']=='advance')
+        self.assertFalse(any(s['kind']=='advance' for s in sides))
+        sign = next(s for s in self.roadside_candidates(slope) if s['kind']=='advance')
         self.assertLess(sign['centre'][1], 0.)
         self.assertGreater(np.ptp(sign['bases']), .5)
         self.assertAlmostEqual(sign['bottom']-max(sign['bases']), .45, places=5)
@@ -112,9 +122,7 @@ class ShoulderTest(unittest.TestCase):
         def slope(lat, lon):
             _, y, _ = FRAME.geodetic_to_enu(lat, lon, 0.)
             return np.maximum(0., -np.asarray(y)-6.)*.65
-        sides, _ = highwaysigns.guide_layout(FRAME, self.objects, self.context, BOX, slope,
-                                             mph=False, french=True)
-        sign = next(s for s in sides if s['kind']=='advance')
+        sign = next(s for s in self.roadside_candidates(slope) if s['kind']=='advance')
         duplicate = copy.deepcopy(sign)
         duplicate['id'] = -300
         duplicate['label']['ref'] = '37'

@@ -1,0 +1,115 @@
+"""French interchange boards use directed ramp geometry and one tile owner."""
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+import numpy as np
+
+import frinterchange
+import signmesh
+import signroads
+from test_sign_layout import FRAME, fixture, flat, ll
+
+
+class InterchangeTest(unittest.TestCase):
+    def setUp(self):
+        objects, self.rows, _ = fixture()
+        self.fork = objects[1]
+        self.fork['exit'].update(main_ids=[100], main_tags=dict(highway='motorway', ref='A 9'),
+                                 label=dict(ref='', names=['Arles', 'Garons'], routes=['A 54']),
+                                 through_label=dict(ref='', names=['Nîmes'], routes=['A 9', 'E 15']))
+        self.exit = dict(id=-303, exit=dict(
+            main_ids=[100], main_tags=dict(highway='motorway', ref='A 9'), side=1, ramp_id=303,
+            label=dict(ref='25', names=['Alès'], routes=[]), approach=[ll(-1900., 0.), ll(250., 0.)],
+            ramp=[ll(250., 0.), ll(290., -65.), ll(370., -110.)]))
+        self.rows.append(('osm:w303:0', signroads.Spec(6., 'motorway', True, 1, True),
+                          np.array([[250., 0., 0.], [290., -65., 0.], [370., -110., 0.]]), 6.))
+        self.rows.append(('osm:w110:0', signroads.Spec(12., 'motorway', True, 1),
+                          np.array([[-3800., 0., 0.], [-2000., 0., 0.]]), 12.))
+
+    def plan(self, objects, box=(-3200., -150., -1000., 150.), rows=None, chunks=(), occupied=()):
+        rows = self.rows if rows is None else rows
+        ctx = SimpleNamespace(pavements=lambda *_: rows)
+        with patch('euguardrails.country_at', return_value='FR'):
+            return frinterchange.placements(FRAME, objects, ctx, box, flat, chunks, False, occupied)
+
+    def test_motorway_notice_and_ordered_diagram_own_one_tile_each(self):
+        objects = [self.exit, self.fork, self.fork]
+        whole = self.plan(objects)
+        tiles = self.plan(objects, (-3200., -150., -2500., 150.)) + self.plan(
+            objects, (-2500., -150., -1000., 150.))
+        self.assertEqual(whole, tiles)
+        notice, diagram = whole
+        self.assertEqual([(s['interchange'], s['advance_m']) for s in whole], [('D51', 3000), ('D42', 2000)])
+        self.assertAlmostEqual(notice['road_point'][0], -3000., delta=.1)
+        self.assertAlmostEqual(diagram['road_point'][0], -2000., delta=.1)
+        self.assertEqual([(b['routes'], b['number'], b['side']) for b in diagram['branches']],
+                         [(('A54',), '', 1), ((), '25', 1)])
+        self.assertEqual(diagram['through'], (('A9', 'E15'), ('NÎMES',)))
+        shape = signmesh.Mesh()
+        with patch.object(shape, 'text', wraps=shape.text) as text:
+            frinterchange.draw(shape, notice)
+            frinterchange.draw(shape, diagram)
+        self.assertTrue({'ÉCHANGEUR', '3000 m', '2000 m', 'A 54', '25', 'ALÈS', 'NÎMES'}
+                        <= {call.args[0] for call in text.call_args_list})
+        self.assertTrue(np.isfinite(frinterchange.mesh(whole, (0., 0., 0.))[0]).all())
+
+    def test_numbered_exit_uses_only_diagram_and_preserves_mapped_left_side(self):
+        extra = dict(self.exit['exit'], side=-1,
+                     ramp=[ll(250., 0.), ll(290., 65.), ll(370., 110.)])
+        branch = dict(self.exit, exit=extra)
+        rows = [r for r in self.rows if r[0] != 'osm:w303:0']
+        rows.append(('osm:w303:0', signroads.Spec(6., 'motorway', True, 1, True),
+                     np.array([[250., 0., 0.], [290., 65., 0.], [370., 110., 0.]]), 6.))
+        sign, = self.plan([branch], rows=rows)
+        self.assertEqual((sign['interchange'], sign['branches'][0]['side']), ('D42', -1))
+
+    def test_short_or_ambiguous_approach_uses_measured_shorter_diagram(self):
+        rows = self.rows[:-1]
+        short, = self.plan([self.fork], rows=rows)
+        self.assertEqual((short['interchange'], short['distance']), ('D42', '1500 m'))
+        alternate = ('osm:w111:0', signroads.Spec(12., 'motorway', True, 1),
+                     np.array([[-3800., 25., 0.], [-2000., 0., 0.]]), 12.)
+        result = self.plan([self.fork], rows=[*self.rows, alternate])
+        self.assertEqual(result, [short])
+
+    def test_stale_osm_ids_require_a_unique_matching_directed_trace(self):
+        aliases = {'osm:w100:0': 'osm:w500:0', 'osm:w202:0': 'osm:w501:0'}
+        rows = [(aliases.get(fid, fid), spec, line, width) for fid, spec, line, width in self.rows]
+        onward = ('osm:w503:0', signroads.Spec(12., 'motorway', True, 1),
+                  np.array([[0., 0., 0.], [500., 0., 0.]]), 12.)
+        rows.append(onward)
+        self.assertEqual([s['interchange'] for s in self.plan([self.fork], rows=rows)], ['D51', 'D42'])
+        fid, spec, line, width = next(r for r in rows if r[0] == 'osm:w501:0')
+        nearby = ('osm:w502:0', spec, line + [0., 1., 0.], width)
+        self.assertEqual(self.plan([self.fork], rows=[*rows, nearby]), [])
+
+    def test_bridge_connects_route_but_diagram_uses_first_ground_station(self):
+        upstream, bridge = (
+            ('osm:w110:0', signroads.Spec(12., 'motorway', True, 1),
+             np.array([[-3800., 0., 0.], [-2300., 0., 0.]]), 12.),
+            ('osm:w120:0', signroads.Spec(12., 'motorway', True, 1),
+             np.array([[-2300., 0., 0.], [-2000., 0., 0.]]), 12.),
+        )
+        deck = dict(deck=True, n=[[-2300., 0., 7.], [-2000., 0., 7.]], w=12.)
+        rows = [*self.rows[:-1], upstream]
+        with (patch('frinterchange._bridges', return_value=[bridge]),
+              patch('frtollsites.local_decks', return_value=[deck])):
+            signs = self.plan([self.fork], rows=rows)
+            tiled = self.plan([self.fork], (-3200., -150., -1750., 150.), rows=rows) + self.plan(
+                [self.fork], (-1750., -150., -1000., 150.), rows=rows)
+        self.assertEqual(tiled, signs)
+        self.assertEqual([(s['interchange'], s['advance_m']) for s in signs], [('D51', 3000), ('D42', 1500)])
+
+    def test_incorrect_ramp_direction_and_occupied_post_are_rejected(self):
+        rows = [(fid, sp._replace(dir=-1) if fid == 'osm:w202:0' else sp, line, width)
+                for fid, sp, line, width in self.rows]
+        self.assertEqual(self.plan([self.fork], rows=rows), [])
+        notice, diagram = self.plan([self.fork])
+        self.assertEqual(self.plan([self.fork], occupied=[diagram]), [notice])
+
+    def test_owner_rejects_deck_without_reappearing_in_neighbouring_tile(self):
+        bridge = dict(deck=True, n=[[-2000., -50., 7.], [-2000., 50., 7.]], w=12.)
+        signs = self.plan([self.fork], chunks=(bridge,))
+        self.assertEqual([s['interchange'] for s in signs], ['D51'])
+        self.assertEqual(self.plan([self.fork], (-1750., -150., -1000., 150.), chunks=(bridge,)), [])

@@ -28,7 +28,7 @@ import throughsigns
 import travelboards
 
 log = logging.getLogger('earthd.highwaysigns')
-FRANCE_LAYOUT_VERSION = 7
+FRANCE_LAYOUT_VERSION = 8
 FRANCE_OVERLAY_DIR = Path(__file__).with_name('data') / 'fr_signs'
 FRANCE_MATCH_M = 150.
 FRANCE_MAIN_TAGS = ('highway', 'ref', 'lanes', 'int_ref', 'oneway', 'motorroad', 'expressway')
@@ -216,9 +216,10 @@ class Source:
             import frdistanceboards
             import frroaddecor
             import frservices
+            import frsos
             import frtollsource
             result = (result, FRANCE_LAYOUT_VERSION, frroaddecor.version(), frservices.version(),
-                      frdistanceboards.version(), frtollsource.version())
+                      frdistanceboards.version(), frtollsource.version(), frsos.version())
         return (result,travelboards.version()) if self.boards is not None else result
 
     def french_overlay_version(self, frame, box):
@@ -229,7 +230,7 @@ class Source:
 
         if not euguardrails.enabled():
             return ()
-        lon0, lat0, lon1, lat1 = _query_bounds(frame, _guide_search_box(box))
+        lon0, lat0, lon1, lat1 = _query_bounds(frame, _interchange_search_box(box))
         xa, ya = signshards.tile(lat1, lon0)
         xb, yb = signshards.tile(lat0, lon1)
         if not any((x, y) in self._french_cells for x in range(xa, xb + 1) for y in range(ya, yb + 1)):
@@ -323,6 +324,27 @@ def tile_objects(source, frame, tx, ty, french=False):
     return live
 
 
+def _interchange_search_box(box):
+    from frinterchange import QUERY_MARGIN_M
+
+    x0, y0, x1, y1 = box
+    m = QUERY_MARGIN_M
+    return x0 - m, y0 - m, x1 + m, y1 + m
+
+
+def _interchange_objects(source, frame, box, nearby):
+    """Expand the directed-junction lookup without planning ordinary exit guides over that whole area."""
+    import countrybounds
+    import frhighway_refs
+
+    area = _interchange_search_box(box)
+    bounds = _query_bounds(frame, area)
+    index = getattr(source, 'french_overlay', None) or getattr(source, 'tags', None)
+    extra = index.query(*bounds, kinds=('exit', 'through')) if index is not None else []
+    objects = _merge_french(nearby, extra, countrybounds.bundled())
+    return frhighway_refs.enrich(frhighway_refs.supplement(objects, frame, area))
+
+
 def guide_layout(frame, objects, context, box, elev, chunks=(), left_hand=False, mph=True, french=False,
                  neighbour_margin=0., *, include_neighbours=False):
     """Plan neighbouring panels together, then give each final assembly one owner."""
@@ -405,7 +427,7 @@ def guide_layout(frame, objects, context, box, elev, chunks=(), left_hand=False,
         import frhighway_refs
         exits, overheads = frhighway_refs.share_gantries(frame, exits, overheads, by_id, contexts, area, elev, chunks)
         overheads = frgantries.share_opposite(frame, overheads, by_id, contexts, elev, chunks)
-        exits = frmotorway_layout.advance_cantilevers(frame, exits, overheads, by_id, contexts, elev, chunks)
+        exits = frmotorway_layout.advance_cantilevers(frame, exits, overheads, by_id, contexts, elev, chunks, area=area)
     if neighbour_margin or include_neighbours:
         return exits, overheads
     return ([s for s in exits if signlayout.owns(box, s)], [s for s in overheads if signlayout.owns(box, s)])
@@ -460,9 +482,11 @@ def build_tile(md, frame, tx, ty, elev, chunks=(), left_hand=False, mph=True, ur
             import euguardrails
             import frdistanceboards
             import frhighway_refs
+            import frinterchange
             import frroaddecor
             import frroadmesh
             import frservices
+            import frsos
             import frtollsites
 
             objects = frhighway_refs.enrich(objects)
@@ -495,10 +519,18 @@ def build_tile(md, frame, tx, ty, elev, chunks=(), left_hand=False, mph=True, ur
             exits, overheads = ([s for s in batch if signlayout.owns(box, s)
                                  and euguardrails.country_at(frame, s['centre']) == 'FR'] for batch in (bearings, frames))
             occupied = bearings + frames
-            exits.extend(_optional_french('kilometre boards', frdistanceboards.place, [],
-                                          frame, objects, context, box, elev, chunks, left_hand, occupied + services))
+            distances = _optional_french('kilometre boards', frdistanceboards.place, [],
+                                         frame, objects, context, box, elev, chunks, left_hand, occupied + services)
+            exits.extend(distances)
+            occupied += services + distances
+            extra = _optional_french('interchange sources', _interchange_objects, objects, source, frame, box, objects)
+            diagrams = _optional_french('interchange boards', frinterchange.placements, [],
+                                        frame, extra, context, box, elev, chunks, left_hand, occupied)
             mesh = plazas.merge(frroadmesh.build_highways(exits, overheads, origin), tolls)
             mesh = plazas.merge(mesh, _optional_french('service board geometry', frservices.mesh, None, services, origin))
+            mesh = plazas.merge(mesh, _optional_french('interchange board geometry', frinterchange.mesh, None, diagrams, origin))
+            mesh = plazas.merge(mesh, _optional_french('SOS approach boards', frsos.build, None, md, frame, box, elev,
+                                                       context, chunks, left_hand, origin, occupied + diagrams))
             decor = _optional_french('traffic equipment', frroaddecor.build, None,
                                      frame, context, box, elev, chunks, left_hand, frames, origin, decor_rows)
             return plazas.merge(mesh, decor), None

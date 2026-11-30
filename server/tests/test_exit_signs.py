@@ -162,6 +162,17 @@ class ExitSignsTest(unittest.TestCase):
                                lambda la, lo: np.zeros_like(la), pavements=pavements)
         self.assertEqual({s['id'] for s in signs if s['kind'] == 'ramp'}, {-201, -202})
 
+    def test_destination_symbols_stay_bound_to_the_mapped_name_and_direction(self):
+        import throughsigns
+
+        tags = {'highway': 'motorway', 'oneway': '-1', 'destination:backward': 'Marseille;Marignane;Gap;Car Ferry',
+                'destination:symbol:backward': 'none;airport;motorway;ferry', 'destination': 'Paris',
+                'destination:symbol': 'custom'}
+        wanted = {'Marignane': 'airport', 'Gap': 'motorway', 'Car Ferry': 'ferry'}
+        self.assertEqual(exitsigns.labels({}, tags, backwards=True)['symbols_by_name'], wanted)
+        self.assertEqual(throughsigns.label(tags)['symbols_by_name'], wanted)
+        self.assertNotIn('symbols_by_name', exitsigns.labels({}, tags))
+
     def test_narrow_split_does_not_fall_back_to_a_second_shoulder_panel(self):
         rows, obj = fixture()
         rows[1][2][:, 1] *= .025

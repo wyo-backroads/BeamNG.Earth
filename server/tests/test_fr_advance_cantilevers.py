@@ -63,13 +63,28 @@ class AdvanceCantileverTest(unittest.TestCase):
         self.assertEqual(tiled, [sign])
 
     def test_deck_across_arm_keeps_original_shoulder_board(self):
-        self.source['exit']['label'] = {'ref': '', 'names': ['AIRE DE THOUARS NORD'], 'routes': []}
+        self.source['exit']['label'] = {'ref': '', 'names': ['Aire de Thouars Nord'], 'routes': []}
         deck = {'deck': True, 'n': [[-503., -3.4, 7.], [-497., -3.4, 7.]], 'w': 1.}
         sides, _ = self.layout(chunks=[deck])
         sign = next(s for s in sides if s['distance'] == '500 m')
         self.assertNotIn('fr_advance_arm', sign)
         self.assertTrue(exitsigns._clear(np.asarray(sign['centre'][:2]), sign['width']/2+.5,
                                          exitsigns._outlines(self.rows)))
+
+    def test_blocked_right_shoulder_uses_a_full_span_with_two_clear_feet(self):
+        self.source['exit']['label'] = {'ref': '18', 'names': ['VILLENAVE D’ORNON'], 'routes': []}
+        service = signroads.Spec(4., 'service', True, 1)
+        self.rows.append(('service-road', service, np.array([[-1200., -9., 0.], [-800., -9., 0.]]), 4.))
+        sides, _ = self.layout()
+        sign = next(s for s in sides if s['distance'] == '1000 m')
+        arm = sign['fr_advance_arm']
+        centre = np.asarray(sign['centre'][:2])
+        right = np.array([sign['travel'][1], -sign['travel'][0]])
+        feet = [centre+right*arm[field] for field in ('left_post', 'post')]
+        self.assertTrue(all(exitsigns._clear(p, .65, exitsigns._outlines(self.rows)) for p in feet))
+        mesh = frhighwaysigns.build([sign], [], (0., 0., 0.))
+        ground = mesh[0][mesh[0][:, 2] < sign['bottom']-1.]
+        self.assertTrue(all(np.any(np.linalg.norm(ground[:, :2]-p, axis=1) < .8) for p in feet))
 
     def test_thouars_fixture_fills_missing_index_row_and_leaves_live_names_alone(self):
         frame = geodesy.EnuFrame(44.78516, -.59265)
@@ -197,6 +212,29 @@ class SharedAdvanceTest(unittest.TestCase):
         for separate in (layout(chunks=[bridge]), layout(last=51.)):
             self.assertEqual(sorted(len(s.get('fr_advance_partners', ())) for s in separate), [0, 1])
             self.assertEqual(headers(separate), expected)
+
+    def test_alternate_distance_only_appears_on_a_shared_verified_carriageway(self):
+        _, rows, _ = fixture()
+        rows = [('osm:w150:stale', *rows[0][1:])]
+        objects = []
+        for wid, end, name, ref in ((201, 0., 'Nîmes-Centre', ''), (202, 252., 'Alès', '25')):
+            ramp = np.array([[end, 0., 0.], [end+80., -80., 0.], [end+160., -160., 0.]])
+            rows.append((f'osm:w{wid}:0', signroads.Spec(6., 'motorway', True, 1, True), ramp, 6.))
+            objects.append(dict(id=-wid, exit=dict(label=dict(ref=ref, names=[name], routes=[]), side=1,
+                approach=[ll(-1900., 0.), ll(end, 0.)], ramp=[ll(*p[:2]) for p in ramp], main_ids=[100],
+                ramp_id=wid, main_tags={'highway': 'motorway'})))
+        context = SimpleNamespace(pavements=lambda *_: rows)
+        box = (-550., -50., -450., 50.)
+        sides, _ = highwaysigns.guide_layout(FRAME, objects, context, box, flat, mph=False, french=True)
+        shared, = [sign for sign in sides if sign['kind'] == 'advance']
+        self.assertIn('fr_advance_arm', shared)
+        self.assertEqual(shared['distance'], '750 m')
+        self.assertEqual(shared['label']['names'], ['Alès'])
+        self.assertEqual([(p['label']['names'], p['distance']) for p in shared['fr_advance_partners']],
+                         [(['Nîmes-Centre'], '500 m')])
+
+        single, _ = highwaysigns.guide_layout(FRAME, objects[1:], context, box, flat, mph=False, french=True)
+        self.assertFalse(any(s['distance'] == '750 m' for s in single))
 
     def test_group_span_is_inclusive_and_does_not_chain_or_face_both_ways(self):
         heading = np.array([0., 1.])

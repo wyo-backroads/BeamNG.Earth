@@ -13,6 +13,7 @@ import exitsigns
 import frhighway_refs as references
 import frhighwaysigns as fr
 import frmotorway_layout
+import frroadmesh
 import highwaysigns
 import signmesh as sm
 import signroads
@@ -21,6 +22,62 @@ from test_sign_layout import FRAME, BOX, fixture, flat, ll
 
 
 class CompositionTest(unittest.TestCase):
+    def test_destination_symbols_are_conservative_and_follow_their_rows(self):
+        label = dict(names=['Orly', 'Aéroport de Lyon', 'Port autonome', 'A 26',
+                            'Car Ferry', 'Rue de l’Aéroport'], routes=['A4'])
+        plan = fr.compose(label, lanes=2)
+        self.assertEqual([p['names'] for p in plan['panels']],
+                         [['ORLY', 'AÉROPORT DE LYON', 'PORT AUTONOME'], ['A 26', 'CAR FERRY', 'RUE DE L’AÉROPORT']])
+        self.assertEqual([p['symbols'] for p in plan['panels']], [['', 'airport', ''], ['motorway', 'ferry', '']])
+        self.assertEqual(plan['routes'], ['A4'])
+        # Explicit symbols override text only when the source maps them one-to-one.
+        mapped = {'names': ['Roissy', 'Aéroport de Lyon', 'Calais-Port'],
+                  'destination:symbol': 'airport;none;ferry', 'routes': []}
+        panel, = fr.compose(mapped)['panels']
+        self.assertEqual(panel['symbols'], ['airport', '', 'ferry'])
+        panel, = fr.compose(dict(mapped, **{'destination:symbol': 'airport;ferry'}))['panels']
+        self.assertEqual(panel['symbols'], ['', 'airport', ''])
+
+        inherited = dict(names=['Rouen', 'Calais-Port'], routes=['A26'],
+                         fr_full_names=['Rouen', 'Calais-Port', 'Saint-Exupéry', 'Arras'],
+                         symbols_by_name={'SAINT EXUPERY': 'airport', 'Calais-Port': 'ferry'})
+        first, second = fr.compose(inherited)['panels']
+        self.assertEqual(first['symbols'], ['', 'ferry', 'airport'])
+        self.assertEqual(second['symbols'], [''])
+        block = {'names': ['Saint-Exupéry', 'Calais Port'], 'colour': 'green', 'symbols': ['none', '']}
+        panel, = fr.compose(dict(inherited, fr_blocks=[block]))['panels']
+        self.assertEqual(panel['symbols'], ['', 'ferry'])
+
+    def test_reviewed_calais_ferry_and_bordeaux_motorway_marks_stay_with_the_named_destinations(self):
+        reviewed = {s['review']['id']: s['review'] for s in references.addon_catalogue()['exits']}
+        calais = fr.compose(reviewed['a16-calais-port-east']['exit'], exit=True)
+        bordeaux = fr.compose(reviewed['a630-bordeaux-east']['main'], lanes=3)
+        label, = [p for p in calais['panels'] if 'CAR FERRY' in p['names']]
+        self.assertEqual(label['names'], ['CALAIS-PORT', 'CAR FERRY'])
+        self.assertEqual(label['symbols'], ['', 'ferry'])
+        self.assertEqual(bordeaux['panels'][0]['route_badges'], ['A10', 'A89'])
+        for plan, kinds in ((calais, ['ferry']), (bordeaux, ['motorway', 'motorway'])):
+            mesh = sm.Mesh()
+            with mock.patch.object(frroadmesh, 'pictogram', wraps=frroadmesh.pictogram) as symbols:
+                fr.draw(mesh, plan)
+            self.assertEqual([call.args[1] for call in symbols.call_args_list], kinds)
+            self.assertTrue(np.isfinite(mesh.p).all())
+
+    def test_flat_pictograms_retain_room_for_the_destination_legend(self):
+        for name, kind in (('Aéroport de Nice', 'airport'), ('CAR FERRY', 'ferry'), ('A 26', 'motorway')):
+            plan = fr.compose(dict(names=[name], routes=[], colour='green'), roadside=True)
+            mesh = sm.Mesh()
+            fr.draw(mesh, plan)
+            triangles = np.asarray(mesh.p)[mesh.t]
+            marks = triangles[(np.asarray(mesh.tm) == sm.print_ink(sm.WHITE if kind == 'motorway' else sm.BLACK)) &
+                              np.all(np.isclose(triangles[:, :, 1], fr.INSET_LEGEND_Y), axis=1)]
+            legends = triangles[np.asarray(mesh.tm) == sm.print_ink(sm.GLYPH_WHITE)]
+            self.assertGreater(len(marks), 0)
+            self.assertGreater(len(legends), 0)
+            self.assertLess(marks[:, :, 0].max(), legends[:, :, 0].min()-.07)
+            normals = np.cross(marks[:, 1]-marks[:, 0], marks[:, 2]-marks[:, 0])
+            self.assertTrue(np.all(normals[:, 1] < 0.))
+
     def test_d31e_uses_its_departmental_route_in_the_unnumbered_exit_header(self):
         label = exitsigns.labels({'noref': 'yes'}, {
             'destination:ref': 'D 57', 'destination': 'Bruay-la-Buissière;Houdain',
@@ -88,13 +145,16 @@ class CompositionTest(unittest.TestCase):
     def test_merged_gantry_keeps_all_six_mapped_mainline_destinations(self):
         names = ['Dieppe', 'Rouen', 'Amiens', 'Abbeville', 'Fécamp', 'Yvetot']
         panels = []
-        for group in (names[:4], names[4:]):
+        for group, symbols in ((names[:4], ['', 'airport', '', '']), (names[4:], ['ferry', ''])):
             label = throughsigns.label(dict(highway='motorway', ref='A29', destination=';'.join(group)))
+            label['symbols'] = symbols
             panels.extend(fr.planned_panels(label, None, 2, '', 1))
         board, = fr.finalize({'panels': panels})['panels']
         self.assertEqual(board['label']['names'], names)
+        self.assertEqual(board['label']['symbols_by_name'], {'Rouen': 'airport', 'Fécamp': 'ferry'})
         self.assertEqual([p['names'] for p in board['fr_plan']['panels']],
                          [[sm.clean(n) for n in names[:3]], [sm.clean(n) for n in names[3:]]])
+        self.assertEqual([p['symbols'] for p in board['fr_plan']['panels']], [['', 'airport', ''], ['', 'ferry', '']])
 
     def test_exit_badge_outline_is_in_front_of_the_header_not_coplanar(self):
         mesh = sm.Mesh()
