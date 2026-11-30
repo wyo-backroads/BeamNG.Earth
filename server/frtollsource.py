@@ -1,4 +1,4 @@
-"""Bundled French OSM toll-booth points on public expressway carriageways and links."""
+"""Bundled French OSM toll-booth points for public motor vehicles."""
 from collections import defaultdict
 from functools import lru_cache
 import gzip
@@ -12,6 +12,14 @@ import signshards
 
 
 DATA = Path(__file__).with_name('data') / 'fr_toll_crossings.json.gz'
+ROAD_CLASSES = frozenset(('motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'unclassified',
+                          'residential', 'living_street', 'service', 'unknown'))
+PRIVATE = frozenset(('no', 'private', 'customers', 'permit', 'delivery'))
+
+
+def public(tags):
+    access = next((str(tags[k]).lower() for k in ('motorcar', 'motor_vehicle', 'vehicle', 'access') if tags.get(k)), '')
+    return access not in PRIVATE and str(tags.get('toll', '')).lower() != 'no'
 
 
 @lru_cache(maxsize=1)

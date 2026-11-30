@@ -5,11 +5,14 @@ from unittest import TestCase, mock
 
 import numpy as np
 
+import buildings
 import euguardrails
 import frtollsites
 import frtolls
+import mapgeom
 import railtags
 import signmesh
+import signplacement
 import signroads
 from test_fr_toll_sites import BOX, FRAME, flat, station
 
@@ -46,6 +49,38 @@ class PermanentTollPlazasTest(TestCase):
             self.assertFalse(frtollsites.building_plazas(md, FRAME, BOX, flat, [], extra))
             self.assertEqual(extra, [])
 
+    def test_far_items_drop_only_the_large_roof_over_an_indexed_toll(self):
+        toll_roof = np.array([[122., 72.], [134., 72.], [134., 184.], [122., 184.]])
+        other_roof = toll_roof + (60., 0.)
+        nodes = [(128., 128., 'toll_booth', {}, '42')]
+
+        def polygon(ring):
+            closed = np.vstack((ring, ring[0]))
+            lat, lon, _ = FRAME.enu_to_geodetic(*closed.T, 0.)
+            return mapgeom.POLYGON, [[np.column_stack((lon, lat))]]
+
+        layer = mapgeom.build('buildings', np.array(['mapped-toll-roof', 'ordinary-roof']),
+                              [polygon(ring) for ring in (toll_roof, other_roof)])
+        layer.attrs['class'] = np.array(['roof', 'roof'])
+        layer.attrs['name'] = np.array(['Péage de Test', 'Péage Service Hall'])
+        layer.attrs['height'] = np.array([5., 5.])
+        layer.attrs['min_height'] = np.array([np.nan, np.nan])
+        cell = SimpleNamespace(layers={'buildings': layer})
+        md = SimpleNamespace(cell=lambda *_, **__: cell)
+        with (mock.patch.object(railtags, 'SIGNS_ON', True),
+              mock.patch.object(euguardrails, 'enabled', return_value=False) as enabled,
+              mock.patch.object(frtollsites.frtollsource, 'nodes', return_value=nodes)):
+            original, _, _ = buildings.far_items(FRAME, 0, 0, md, flat)
+            enabled.return_value = True
+            revised, _, _ = buildings.far_items(FRAME, 0, 0, md, flat)
+            layer.attrs['min_height'][0] = 1.2
+            retained, _, _ = buildings.far_items(FRAME, 0, 0, md, flat)
+
+        original_roof_x = {round(spec.ring[:, 0].mean()) for spec, *_ in original}
+        self.assertEqual(original_roof_x, {128, 188})
+        self.assertEqual({round(spec.ring[:, 0].mean()) for spec, *_ in revised}, {188})
+        self.assertEqual({round(spec.ring[:, 0].mean()) for spec, *_ in retained}, original_roof_x)
+
     def test_grounded_wide_roof_and_modules_use_only_rendered_lanes(self):
         roads, nodes, _ = station()
         ring = np.array([[-9., -85.], [9., -85.], [9., 85.], [-9., 85.]])
@@ -66,13 +101,77 @@ class PermanentTollPlazasTest(TestCase):
                             for module in split.modules))
 
         bridge_over_lane = dict(bridge, n=np.array([[-100., 7.], [100., 7.]]))
-        self.assertEqual(frtollsites.plans(FRAME, BOX, flat, roads, nodes, [roof], [bridge_over_lane]), [])
+        retained, = frtollsites.plans(FRAME, BOX, flat, roads, nodes, [roof], [bridge_over_lane])
+        self.assertFalse(retained.replaces_roof)
+        safe, = retained.modules
+        self.assertFalse(safe.replaces_roof)
+        self.assertEqual(safe.centre[1], -7.)
+        self.assertEqual([lane.width for lane in safe.lanes], [4., 4.])
 
         first = nodes[0]
         oversize = [(*first[:3], dict(first[3], osm_toll_lanes={'193': 21}), first[4]), nodes[1]]
         modular, = frtollsites.plans(FRAME, BOX, flat, roads, oversize, [roof])
         self.assertTrue(modular.replaces_roof)
         self.assertEqual([len(module.lanes) for module in modular.modules], [2, 2])
+
+    def test_unavailable_auxiliary_approach_keeps_grounded_mainline_modules(self):
+        paths, nodes, _ = station(offset=18.)
+        roads = signroads.Pavements([(ident, spec._replace(link=False), line, width)
+                                     for ident, spec, line, width in paths])
+        east = nodes[0]
+        nodes[0] = (*east[:3], dict(east[3], osm_toll_lanes={'193': 21}), east[4])
+        aux_node = (0., 64., 'toll_booth', {'name': nodes[0][3]['name'], 'osm_toll_ways': [777]}, 'auxiliary')
+        ring = np.array([[-9., -85.], [9., -85.], [9., 85.], [-9., 85.]])
+        roof = frtollsites.Roof(ring, '2417', 'wide-roof', 'Péage')
+
+        aux_path = np.array([[-90., 64., 0.], [90., 64., 0.]])
+        aux_spec = signroads.Spec(5.5, 'motorway', True, 1, True, 30., drive_width=4., lanes=1)
+        aux = ('osm:w777:link', aux_spec, aux_path, aux_spec.width)
+        deck = {'deck': True, 'n': aux_path, 'w': 5.5}
+        for name, pavement, decks in [('missing', roads, ()), ('under bridge', signroads.Pavements([*roads, aux]), [deck])]:
+            with self.subTest(approach=name):
+                sites = frtollsites.plans(FRAME, BOX, flat, pavement, [*nodes, aux_node], [roof], decks)
+                self.assertEqual(len(sites), 1)
+                (site,) = sites
+                self.assertTrue(site.replaces_roof)
+                self.assertEqual(site.roof_id, roof.id)
+                self.assertEqual(sorted(module.centre[1] for module in site.modules), [-18., 18.])
+                clear = signplacement.pavement([(width / 2., line) for _, _, line, width in pavement])
+                for module in site.modules:
+                    self.assertTrue(module.replaces_roof)
+                    self.assertEqual([lane.width for lane in module.lanes], [4., 4.])
+                    self.assertFalse(signplacement.inside(aux_node[:2], module.footprint))
+                    centre = np.asarray(module.centre[:2])
+                    forward = np.asarray(module.travel)
+                    right = np.array([forward[1], -forward[0]])
+                    for foot in module.supports:
+                        self.assertTrue(clear.clear(centre + foot.x * right + foot.y * forward, .52))
+
+    def test_exact_two_way_plaza_keeps_rendered_directions_and_omits_unverified_payment_details(self):
+        source = 'osm:w271:secondary'
+        spec = signroads.Spec(10.8, 'secondary', False, 0, drive_width=9.2, lanes=2)
+        road = np.array([[-120., 0.], [0., 0.], [120., 0.]])
+        nodes = [(0., 0., 'toll_booth', {'osm_toll_ways': [271], 'payment:telepeage': 'yes'}, '117')]
+        roads = signroads.Pavements([(source, spec, road, spec.width)])
+        site, = frtollsites.plans(FRAME, BOX, flat, roads, nodes)
+
+        self.assertEqual([lane.direction for lane in site.lanes], [-1, 1])
+        np.testing.assert_allclose([lane.x for lane in site.lanes], [-2.3, 2.3])
+        np.testing.assert_allclose([lane.width for lane in site.lanes], [4.6, 4.6])
+        self.assertTrue(all(lane.options == ('arrow',) for lane in site.lanes))
+        self.assertEqual({pad.direction for pad in site.pads}, {-1, 1})
+        for pad in site.pads:
+            self.assertTrue(pad.booth)
+            self.assertEqual(pad.side, -pad.direction)
+            self.assertGreater(abs(pad.x) - pad.width / 2., spec.drive_width / 2.)
+
+        unverified = [(*nodes[0][:3], {'osm_toll_ways': [272]}, nodes[0][4])]
+        neutral, = frtollsites.plans(FRAME, BOX, flat, roads, unverified)
+        self.assertFalse(neutral.pads)
+        self.assertEqual(neutral.lanes, site.lanes)
+
+        unclear = signroads.Pavements([(source, spec._replace(lanes=3), road, spec.width)])
+        self.assertEqual(frtollsites.plans(FRAME, BOX, flat, unclear, nodes), [])
 
     def test_exact_source_road_precedes_the_nearest_parallel_route(self):
         spec = signroads.Spec(7., 'motorway', True, 1, drive_width=6., lanes=2)

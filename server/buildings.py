@@ -7064,6 +7064,98 @@ def measured_roofs(md, frame, x0, y0, x1, y1):
     return src.tile(frame, x0, y0, x1, y1) if src is not None else None
 
 
+# Long toll roofs reduce to a sparse perimeter in the lite mesh and a solid slab in the skyline.
+# Leave these verified oversized stock shells out of distant scenery. The permanent road layer
+# draws modular canopies as their tiles load, with its own tests for safe clearance and fallback.
+FAR_TOLL_MIN_SPAN_M = 100.
+FAR_TOLL_REACH_M = 290.
+FAR_TOLL_KNOWN = ('141815115', 'ee42e9da-c5b0-4bec-92e2-6395e444e661', 48.5532405, 1.9306292)
+
+
+def _far_toll_points(frame, box):
+    import euguardrails
+    import frtollsource
+    import railtags
+
+    if not (railtags.SIGNS_ON and euguardrails.enabled()):
+        return (), None
+    x0, y0, x1, y1 = box
+    m = FAR_TOLL_REACH_M
+    halo = (x0 - m, y0 - m, x1 + m, y1 + m)
+    points = tuple((row[:2], bool(row[3].get('osm_toll_ways') and row[3].get('osm_toll_lanes')))
+                   for row in frtollsource.nodes(frame, halo))
+    x, y, z = frame.geodetic_to_enu(*FAR_TOLL_KNOWN[2:], 0.)
+    known = (x, y) if z > -10_000. and halo[0] <= x <= halo[2] and halo[1] <= y <= halo[3] else None
+    return points, known
+
+
+def far_toll_roof_stamp(frame, box):
+    """Identify the updated distant scenery around mapped tolls in the revisit cache."""
+    points, known = _far_toll_points(frame, box)
+    if not points and known is None:
+        return ()
+    import frtollsource
+
+    return ('fr-toll-far-roofs-v1', frtollsource.version())
+
+
+def far_toll_roof_ids(frame, box, layers):
+    """Exact oversized stock toll roofs excluded from distant meshes, using only local source data."""
+    points, known = _far_toll_points(frame, box)
+    if not points and known is None:
+        return frozenset()
+    import json
+    import re
+    import unicodedata
+    import railtags
+
+    skips = set()
+    for layer in layers:
+        if layer is None or not len(layer.kind):
+            continue
+        classes, names, tags, ways, minima = (layer.attrs.get(k) for k in
+                                              ('class', 'name', 'tags', 'src_record', 'min_height'))
+        if classes is None:
+            continue
+        for i in np.flatnonzero((layer.kind == mapgeom.POLYGON) & (np.asarray(classes) == 'roof')):
+            ident = str(layer.ids[i])
+            if ident in skips:
+                continue
+            way = railtags.way_id(str(ways[i])) if ways is not None else None
+            reviewed = known is not None and (way == FAR_TOLL_KNOWN[0] or ident == FAR_TOLL_KNOWN[1])
+            raw = {}
+            if tags is not None:
+                try:
+                    raw = json.loads(str(tags[i]))
+                except ValueError:
+                    pass
+            if not isinstance(raw, dict):
+                raw = {}
+            tagged = raw.get('barrier') == 'toll_booth' or raw.get('amenity') in ('toll_booth', 'toll_plaza')
+            name = str(raw.get('name') or (names[i] if names is not None else ''))
+            named = bool(re.search(r'\bp[ée]age\b', unicodedata.normalize('NFC', name).casefold()))
+            candidates = (known,) if reviewed else tuple(p for p, wide in points if tagged or named or wide)
+            if not candidates:
+                continue
+            elevated = minima is not None and minima[i] > .50
+            functional = (elevated or raw.get('bridge') not in (None, '', 'no', '0', 'false')
+                          or raw.get('man_made') == 'bridge' or raw.get('wall') == 'yes'
+                          or (not tagged and bool(raw.get('amenity') or raw.get('public_transport') or raw.get('shop'))))
+            if functional:
+                continue
+            parts = layer.parts(i)
+            if len(parts) != 1 or len(parts[0]) != 1 or len(parts[0][0]) < 4:
+                continue
+            outer = np.asarray(parts[0][0], np.float64)
+            ring = np.column_stack(mapgeom.enu_xy(layer, frame, outer))
+            if not reviewed and (dmath.hypot(*np.ptp(ring, axis=0)) < FAR_TOLL_MIN_SPAN_M
+                                 or 2. * oriented_box(ring)[2] < FAR_TOLL_MIN_SPAN_M):
+                continue
+            if any(_inside(ring, p) for p in candidates):
+                skips.add(ident)
+    return frozenset(skips)
+
+
 def far_needs(frame, tile, ty):
     """The map cells and layers far_items reads for road tile (tile, ty) (blockworker: fetched together first)."""
     import roads
@@ -7087,9 +7179,11 @@ def far_items(frame, tile, ty, md, ground, lamp_region=None, urban_fn=None, widt
     measured_wait(md, keys)
     import mapcells
     cds = mapcells.load_cells(md, keys, layers)
-    items = tile_buildings(frame, x0, y0, x1, y1, [c.layers.get("buildings") for c in cds], ground, own=own,
+    roofs = [c.layers.get("buildings") for c in cds]
+    items = tile_buildings(frame, x0, y0, x1, y1, roofs, ground, own=own,
                            part_layers=[c.layers.get("building_parts") for c in cds], nyc=nyc, years=years,
                            colours=colours,
+                           skip=far_toll_roof_ids(frame, box, roofs),
                            house_land_layers=[c.layers.get("land_use") for c in cds],
                            roofs=measured_roofs(md, frame, x0, y0, x1, y1),
                            west_town=district_town(frame, tile, ty, md),
@@ -7476,7 +7570,8 @@ def sky_items(frame, box, keys, md, ground, lamp_region=None, own=None):
     layers = [c.layers.get("buildings") for c in cds]
     items = tile_buildings(frame, x0, y0, x1, y1, layers, ground, min_size=(SKY_SLENDER_H, SKY_MIN_AREA_M2), own=own,
                            part_layers=[c.layers.get("building_parts") for c in cds] if SKY_PARTS else (),
-                           parts_min_top=SKY_PARTS_MIN_M, years=years, colours=colours)
+                           parts_min_top=SKY_PARTS_MIN_M, years=years, colours=colours,
+                           skip=far_toll_roof_ids(frame, box, layers))
     size = max(x1 - x0, y1 - y0)
     lamps = far_lamps(frame, [c.layers.get("roads") for c in cds], x0, y0, size,
                       built_squares(items, 0.0, 0.0, size), ground, lamp_region, own=own)

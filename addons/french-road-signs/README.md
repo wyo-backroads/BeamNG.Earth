@@ -20,6 +20,7 @@ BeamNG.drive’s Mod Manager to avoid duplicate signs at the test sites.
 | A26 Exit 4 ramp toll | `50.66824, 2.25616` | Thérouanne, off Exit 4 |
 | A26 Setques toll plaza | `50.71905, 2.17249` | Setques, toward the canopy |
 | A10 Saint-Arnoult countdown and plaza | `48.5510581, 1.9232001` | Paris, northeastbound |
+| A7 Lançon-de-Provence toll plaza | `43.5947870, 5.1699259` | Across the plaza, east-southeastbound |
 | A26 estimated kilometre board | `50.4776122, 2.6945120` | Arras, southbound |
 | Calais A16 / A26 split | `50.9349, 1.8965` | Dunkerque, eastbound |
 | Calais A216 shared advance signs | `50.9455024, 1.9047803` | A16, southbound |
@@ -63,9 +64,12 @@ destinations alongside the weekly sign feed. Roads indexed as `primary` or
 have a divided carriageway in the generated map.
 
 Toll scenery uses a modular canopy and booth kit. The national index includes
-1,494 mapped public toll crossings, supplemented by Overture and the reviewed
-A26 sites. The planner fits the supports and booth islands to the generated
-lanes. Wide plazas can use separate canopy modules over their paved approaches.
+1,769 public motorway, ramp and local-road toll points, supplemented by Overture and
+the reviewed A26 sites. The planner checks that the mapped crossing matches a
+generated road, then fits supports and booth islands to its lanes. Wide plazas
+can use separate canopy modules for their paved approaches. The distant building
+layer omits positively identified oversized stock toll roofs, including the
+Saint-Arnoult slab, so they stay out of view as the nearby modules stream in.
 Verified toll-bound approaches have countdown boards at 1,000 m, 750 m, 500 m
 and 250 m where the connected road and ground offer enough clearance. Short
 ramps can use a closer PÉAGE board. Payment icons follow mapped lane tags.

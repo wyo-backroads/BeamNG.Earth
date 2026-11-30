@@ -14,12 +14,8 @@ import countrybounds
 import exitsigns
 import frtollsource
 import roads
-from build_sign_tags import first_pass
-
-
-PUBLIC_BLOCKED = {'no', 'private', 'customers', 'permit'}
-LINE_CLASSES = {'motorway', 'trunk', 'motorway_link', 'trunk_link'}
-TAG_KEYS = {'access', 'lanes', 'maxspeed', 'name', 'name:fr', 'operator', 'ref'}
+TAG_KEYS = {'access', 'motor_vehicle', 'motorcar', 'vehicle', 'lanes', 'maxspeed', 'name', 'name:fr',
+            'operator', 'operator:ref', 'ref', 'highway:ref'}
 
 
 def booth_nodes(source):
@@ -32,34 +28,55 @@ def booth_nodes(source):
             yield node.id, node.location.lon, node.location.lat, dict(tags)
 
 
+def booth_ways(source, points):
+    """Read actual memberships on all classes, without retaining unrelated road ways."""
+    import osmium
+
+    point_ids = {row[0] for row in points}
+    processor = osmium.FileProcessor(source, osmium.osm.WAY)
+    for way in processor.with_filter(osmium.filter.KeyFilter('highway')):
+        if way.tags['highway'].removesuffix('_link') not in frtollsource.ROAD_CLASSES:
+            continue
+        if refs := [node.ref for node in way.nodes if node.ref in point_ids]:
+            yield way.id, refs, dict(way.tags)
+
+
 def crossings(points, main, links, boundaries):
     eligible = {}
     for ident, lon, lat, tags in points:
-        if (tags.get('access') in PUBLIC_BLOCKED or tags.get('motor_vehicle') in PUBLIC_BLOCKED
-                or tags.get('toll') == 'no'):
-            continue
-        if boundaries.at(lat, lon) == 'FR':
+        if frtollsource.public(tags) and boundaries.at(lat, lon) == 'FR':
             keep = {k: v for k, v in tags.items() if k in TAG_KEYS or k.startswith('payment:')}
             eligible[ident] = [ident, round(lon, 7), round(lat, 7), keep]
     claims = {}
+    restricted = set()
+    mainline = set()
     wide = {}
     for group in (main, links):
         for way, refs, tags in group:
-            if tags.get('highway') not in LINE_CLASSES and not exitsigns.is_expressway(tags):
+            if tags.get('highway', '').removesuffix('_link') not in frtollsource.ROAD_CLASSES:
                 continue
-            if any(tags.get(k) in PUBLIC_BLOCKED for k in ('access', 'motor_vehicle', 'motorcar')):
+            if not frtollsource.public(tags):
+                restricted.update(ref for ref in refs if ref in eligible)
                 continue
+            through = tags.get('highway') in exitsigns.MAIN_CLASSES or exitsigns.is_expressway(tags)
             lanes = str(tags.get('lanes', '')).strip()
             if lanes.isdecimal() and int(lanes) > roads.OSM_LANES[1]:
                 wide[way] = int(lanes)
             for ref in refs:
                 if ref in eligible:
                     claims.setdefault(ref, set()).add(way)
+                    if through:
+                        mainline.add(ref)
     output = []
-    for ident in sorted(claims):
+    for ident in sorted(eligible):
         node = eligible[ident]
-        ways = sorted(claims[ident])
+        ways = sorted(claims.get(ident, ()))
+        if not ways and ident in restricted:
+            continue
+        # Without an indexed membership, runtime must verify a nearby paved crossing.
         node[3]['osm_toll_ways'] = [int(w) for w in ways]
+        if ident in mainline:
+            node[3]['osm_toll_mainline'] = True
         if lane_counts := {str(way): wide[way] for way in ways if way in wide}:
             node[3]['osm_toll_lanes'] = lane_counts
         output.append(node)
@@ -82,7 +99,7 @@ def main():
         with args.roads_snapshot.open('rb') as raw:
             mainlines, links, *_ = pickle.load(raw)
     else:
-        mainlines, links, *_ = first_pass(args.extract)
+        mainlines, links = booth_ways(args.extract, points), ()
     rows = crossings(points, mainlines, links, countrybounds.BandIndex(str(args.country_bands)))
     index = {'format': 1, 'source': args.source, 'license': 'ODbL-1.0 (OpenStreetMap contributors)', 'crossings': rows}
     payload = json.dumps(index, ensure_ascii=False, separators=(',', ':'), sort_keys=True).encode('utf-8')
