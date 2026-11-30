@@ -17,12 +17,13 @@ import signmesh as sm
 import signshards
 
 SERVICE_NAME = re.compile(r"^aire\s+(?:d(?:e|u|es)\s+|d[’']|pays\b)", re.I)
-DISTANCES = (800., 650., 350.)
+DISTANCES = (1000, 750, 500, 250)
 DATA = Path(__file__).with_name('data') / 'fr_service_areas.json'
-VERSION = 4
-ALTERNATES_M = (0., -50., 50.)
-STATION_MARGIN_M = 140.  # All choices stay visible from either side of a tile boundary.
+VERSION = 5
+ALTERNATES_M = (0, -25, 25, -50, 50)
+STATION_MARGIN_M = 260.  # Adjacent tiles see alternate positions and competing boards before assigning ownership.
 SITE_HALO_M = max(DISTANCES) + STATION_MARGIN_M
+EXIT_REF = re.compile(r'\d{1,3}(?:\s*(?:[a-z]|bis|ter))?', re.I)
 ICONS = {'parking': 'P', 'toilets': 'WC', 'fuel': 'fuel', 'food': 'food', 'information': 'i',
          'charging': 'charging', 'accessible': 'accessible', 'picnic': 'picnic', 'wash': 'wash',
          'lodging': 'lodging', 'coffee': 'coffee'}
@@ -243,11 +244,17 @@ def draw(mesh, sign):
         low, high = top-.82, centre+.18
         mesh.box(sm.METAL, (0., RAIL_Y+.03, (low+high)/2.), (.045, .039, (high-low)/2.))
         top -= .67
-    for text in (label, sign['distance']):
+    for index, text in enumerate((label, sign['distance'])):
         centre = top-.28
         frroadmesh.board(mesh, width, .56, centre, sm.BLUE, back_y=PANEL_BACK_Y)
         _mount(mesh, centre, max(post_span, width-.10))
-        mesh.text(text, centre, frroadmesh.LETTERING_Y, .31, width-.18, white=True, uppercase=False,
+        ref = sign.get('exit_ref', '') if index else ''
+        if ref:
+            mesh.text('Sortie ' + ref, centre, frroadmesh.LETTERING_Y, .22, width*.41, x_offset=-width*.23,
+                      white=True, uppercase=False, font_key='din', centre_ink=True, printed=True)
+        text_width = width*.43 if ref else width-.18
+        mesh.text(text, centre, frroadmesh.LETTERING_Y, .31, text_width, x_offset=width*.23 if ref else 0.,
+                  white=True, uppercase=False,
                   font_key='din', centre_ink=True, printed=True)
         top -= .625
     regular = [key for key in icons if key != 'accessible']
@@ -269,16 +276,17 @@ def draw(mesh, sign):
 
 
 def placements(frame, objects, context, box, elev, chunks, left_hand, occupied):
-    """Select one clear advance position on each locally owned service approach."""
+    """Lay out a countdown on each directed service approach before assigning tile ownership."""
     import euguardrails
 
-    placed = list(occupied)
+    placed = None
     objects = tuple(objects)
     result = []
     seen = set()
     x0, y0, x1, y1 = box
     margin = STATION_MARGIN_M
     area = (x0-margin, y0-margin, x1+margin, y1+margin)
+    shortest_offset = min(ALTERNATES_M)
     for obj in (*objects, *_fallbacks(objects, frame, box)):
         extra = obj.get('exit')
         if not extra or extra.get('fr_advance_only_m') is not None:
@@ -290,42 +298,53 @@ def placements(frame, objects, context, box, elev, chunks, left_hand, occupied):
         legends = names(label)
         if not legends:
             continue
-        legend = legends[0]
-        icons = icons_for(label)
-        dimensions = size(legend, icons)
         path = exitsigns._xy(frame, extra['approach'])
         approach = exitsigns._station(path, 1e12)
         if approach is None:
             continue
-        distance = next((d for d in DISTANCES if approach[2] >= d+20.), None)
-        if distance is None:
+        stations = []
+        for distance in DISTANCES:
+            if approach[2] < distance + shortest_offset + 20.:
+                continue
+            point, _, _ = exitsigns._station(path, approach[2] - distance)
+            if area[0] <= point[0] < area[2] and area[1] <= point[1] < area[3]:
+                stations.append(distance)
+        if not stations:
             continue
-        point, _, _ = exitsigns._station(path, approach[2]-distance)
-        if not (area[0] <= point[0] < area[2] and area[1] <= point[1] < area[3]):
-            continue
+        seen.add(ramp_id)
+        legend = legends[0]
+        icons = icons_for(label)
+        dimensions = size(legend, icons)
+        ref = sm.clean(label.get('ref') or '', False)
+        ref = ref if EXIT_REF.fullmatch(ref) else ''
         pavements, mains = exitsigns.source_pavements(frame, obj, context, left_hand)
         tags = extra.get('main_tags', {})
         main_classes = exitsigns.MAIN_CLASSES
         if exitsigns.is_expressway(tags):
             main_classes = (*main_classes, *exitsigns.EXPRESSWAY_CLASSES)
-        for offset in ALTERNATES_M:
-            at = distance+offset
-            choices = exitsigns.place(frame, [obj], (), area, elev, chunks, left_hand, False,
-                                      pavements=pavements, ramp_mains=mains, advance_only=True,
-                                      advance_stations=((at, f'{at:g} m'),), roadside_side=1, ground_clearance=1.05,
-                                      profile=lambda *_: dimensions, main_classes=main_classes)
-            if choices:
+        for distance in stations:
+            for offset in ALTERNATES_M:
+                at = distance+offset
+                if approach[2] < at + 20.:
+                    continue
+                choices = exitsigns.place(frame, [obj], (), area, elev, chunks, left_hand, False,
+                                          pavements=pavements, ramp_mains=mains, advance_only=True,
+                                          advance_stations=((at, f'{distance} m'),), roadside_side=1,
+                                          ground_clearance=1.05, profile=lambda *_: dimensions, main_classes=main_classes)
+                if not choices:
+                    continue
+                sign, = choices
+                if euguardrails.country_at(frame, sign['centre']) != 'FR':
+                    continue
+                if placed is None:
+                    placed = list(occupied() if callable(occupied) else occupied)
+                if any(signlayout.overlap(sign, other) for other in placed):
+                    continue
+                sign = dict(sign, service=legend, icons=icons, exit_ref=ref)
+                placed.append(sign)
+                if signlayout.owns(box, sign):
+                    result.append(sign)
                 break
-        else:
-            continue
-        sign = choices[0]
-        if (not signlayout.owns(box, sign) or euguardrails.country_at(frame, sign['centre']) != 'FR'
-                or any(signlayout.overlap(sign, other) for other in placed)):
-            continue
-        sign = dict(sign, service=legend, icons=icons)
-        placed.append(sign)
-        seen.add(ramp_id)
-        result.append(sign)
     return result
 
 

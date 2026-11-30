@@ -15,6 +15,8 @@ _builder_spec = importlib.util.spec_from_file_location(
 _builder = importlib.util.module_from_spec(_builder_spec)
 _builder_spec.loader.exec_module(_builder)
 
+COUNTDOWN = ('1000 m', '750 m', '500 m', '250 m')
+
 
 class FrenchServiceAreasTest(unittest.TestCase):
     def setUp(self):
@@ -43,21 +45,42 @@ class FrenchServiceAreasTest(unittest.TestCase):
         self.assertEqual(frservices.names(applied['exit']['label']), ['Aire de Test'])
         self.assertEqual(frservices.icons_for(applied['exit']['label']), ('fuel', 'toilets', 'coffee'))
 
-    def test_verified_fallback_draws_once_and_keeps_existing_directed_source(self):
+    def test_verified_fallback_draws_full_countdown_once_across_tile_edges(self):
         row = dict(self.row, fallback=dict(self.exit['exit'], main_tags={'highway': 'motorway'}))
         tile = signshards.tile(*reversed(row['junction']))
-        box = (-1000., -150., -725., 150.)
+        box = (-1200., -150., 0., 150.)
+        boundaries = (-1200., -980., -650., -350., 0.)
         index = ({tile: [row]}, {row['ramp_id']: row})
         with patch.object(frservices, '_catalogue', return_value=index), patch(
                 'euguardrails.country_at', return_value='FR'):
-            result = frservices.placements(FRAME, [], self.context, box, flat, (), False, [])
-            self.assertEqual(len(result), 1)
-            self.assertEqual(result[0]['icons'], ('fuel', 'toilets', 'coffee'))
-            self.assertEqual(result[0]['distance'], '800 m')
-            self.assertEqual(frservices.placements(FRAME, [], self.context, (-725., -150., 0., 150.),
-                                                   flat, (), False, []), [])
+            full = frservices.placements(FRAME, [], self.context, box, flat, (), False, [])
+            tiled = [sign for a, b in zip(boundaries[:-1], boundaries[1:])
+                     for sign in frservices.placements(FRAME, [], self.context, (a, -150., b, 150.),
+                                                       flat, (), False, [])]
             self.assertEqual(list(frservices._fallbacks([self.exit], FRAME, box)), [])
-        self.assertIsNotNone(frservices.mesh(result, (0., 0., 0.)))
+        self.assertEqual([s['distance'] for s in full], list(COUNTDOWN))
+        self.assertEqual(tiled, full)
+        self.assertTrue(all(s['icons'] == ('fuel', 'toilets', 'coffee') for s in full))
+        for sign, at in zip(full, (1000., 750., 500., 250.)):
+            self.assertAlmostEqual(sign['advance_m'], at)
+            self.assertAlmostEqual(sign['road_point'][0], -at, delta=.1)
+        self.assertIsNotNone(frservices.mesh(full, (0., 0., 0.)))
+
+    def test_duplicate_live_ramp_owns_one_countdown_and_displays_mapped_exit(self):
+        self.exit['exit']['label']['fr_services'] = ['Aire de Test']
+        duplicate = dict(self.exit, id=-991)
+        box = (-1200., -150., 0., 150.)
+        with patch('euguardrails.country_at', return_value='FR'):
+            signs = frservices.placements(FRAME, [self.exit, duplicate, self.exit], self.context, box, flat, (),
+                                          False, [])
+        self.assertEqual([sign['distance'] for sign in signs], list(COUNTDOWN))
+        self.assertEqual([sign['exit_ref'] for sign in signs], ['15'] * 4)
+        shape = signmesh.Mesh()
+        with patch.object(shape, 'text', wraps=shape.text) as lettering:
+            frservices.draw(shape, signs[0])
+        rows = {call.args[0]: call for call in lettering.call_args_list}
+        self.assertEqual(rows['Sortie 15'].args[1], rows['1000 m'].args[1])
+        self.assertLess(rows['Sortie 15'].kwargs['x_offset'], rows['1000 m'].kwargs['x_offset'])
 
     def test_coffee_and_fuel_are_present_alongside_mapped_amenities(self):
         defaults = ('parking', 'coffee', 'fuel')
@@ -65,15 +88,35 @@ class FrenchServiceAreasTest(unittest.TestCase):
         self.assertEqual(frservices.icons_for({'fr_service_icons': ['made up']}), defaults)
         self.assertEqual(frservices.icons_for({'fr_service_icons': ['toilets']}), ('toilets', 'coffee', 'fuel'))
 
-    def test_blocked_advance_moves_to_one_neighbouring_tile(self):
+    def test_blocked_advance_moves_to_one_neighbouring_tile_with_nominal_label(self):
         self.exit['exit']['label']['fr_services'] = ['Aire de Test']
-        bridge = {'deck': True, 'n': [[-800., -60., 7.], [-800., 60., 7.]], 'w': 12.}
-        boxes = [(-1000., -150., -775., 150.), (-775., -150., -600., 150.)]
+        bridge = {'deck': True, 'n': [[-1000., -60., 7.], [-1000., 60., 7.]], 'w': 12.}
+        boxes = [(-1200., -150., -990., 150.), (-990., -150., 0., 150.)]
         with patch('euguardrails.country_at', return_value='FR'):
             a, b = [frservices.placements(FRAME, [self.exit], self.context, box, flat, (bridge,), False, [])
                     for box in boxes]
         self.assertEqual(a, [])
-        self.assertEqual([sign['distance'] for sign in b], ['750 m'])
+        self.assertEqual([sign['distance'] for sign in b], list(COUNTDOWN))
+        self.assertAlmostEqual(b[0]['advance_m'], 975.)
+        self.assertAlmostEqual(b[0]['road_point'][0], -975., delta=.1)
+
+    def test_fully_blocked_countdown_station_keeps_later_safe_positions(self):
+        self.exit['exit']['label']['fr_services'] = ['Aire de Test']
+        bridge = {'deck': True, 'n': [[-1000., -80., 7.], [-1000., 80., 7.]], 'w': 120.}
+        with patch('euguardrails.country_at', return_value='FR'):
+            actual = frservices.placements(FRAME, [self.exit], self.context, (-1200., -150., 0., 150.), flat,
+                                           (bridge,), False, [])
+        self.assertEqual([sign['distance'] for sign in actual], list(COUNTDOWN[1:]))
+        self.assertEqual([sign['advance_m'] for sign in actual], [750., 500., 250.])
+
+    def test_overlapping_board_relocates_before_dropping_countdown_slot(self):
+        self.exit['exit']['label']['fr_services'] = ['Aire de Test']
+        box = (-1200., -150., 0., 150.)
+        with patch('euguardrails.country_at', return_value='FR'):
+            unblocked = frservices.placements(FRAME, [self.exit], self.context, box, flat, (), False, [])
+            signs = frservices.placements(FRAME, [self.exit], self.context, box, flat, (), False, [unblocked[0]])
+        self.assertEqual([sign['distance'] for sign in signs], list(COUNTDOWN))
+        self.assertEqual([sign['advance_m'] for sign in signs], [975., 750., 500., 250.])
 
     def test_all_known_amenities_fit_the_three_icon_rows(self):
         known = tuple(frservices.ICONS)

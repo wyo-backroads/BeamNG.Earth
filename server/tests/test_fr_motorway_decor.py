@@ -45,15 +45,14 @@ class FrenchMotorwayDecorTest(unittest.TestCase):
         objects, _, context = fixture()
         obj = objects[0]
         obj['exit']['label'] = dict(ref='15', names=['Aire de Test'], routes=[], fr_service_icons=['food', 'unknown'])
-        by_tile = [(-1000., -150., -725., 150.), (-725., -150., 0., 150.)]
+        by_tile = [(-1200., -150., -725., 150.), (-725., -150., 0., 150.)]
         with mock.patch.object(euguardrails, 'country_at', return_value='FR'), mock.patch.object(
                 frservices, 'draw', wraps=frservices.draw) as draw:
             for box in by_tile:
                 frservices.build(FRAME, [obj], context, box, flat, (), False, [], (0., 0., 0.))
-        self.assertEqual(draw.call_count, 1)
-        sign = draw.call_args.args[1]
-        self.assertEqual(sign['distance'], '800 m')
-        self.assertEqual(sign['icons'], ('food', 'coffee', 'fuel'))
+        signs = [call.args[1] for call in draw.call_args_list]
+        self.assertEqual([sign['distance'] for sign in signs], ['1000 m', '750 m', '500 m', '250 m'])
+        self.assertTrue(all(sign['icons'] == ('food', 'coffee', 'fuel') for sign in signs))
 
     def test_traffic_equipment_uses_only_matching_road_and_avoids_guide(self):
         road = signroads.Spec(14., 'motorway', True, 1)

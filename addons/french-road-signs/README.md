@@ -26,11 +26,11 @@ BeamNG.drive’s Mod Manager to avoid duplicate signs at the test sites.
 | N89/E70 Artigues-près-Bordeaux | `44.8687823, -0.5004103` | Bordeaux, westbound |
 | N118 Saclay | `48.7227358, 2.1679996` | Paris, northbound |
 | D751 Port-Saint-Père | `47.1302072, -1.7466757` | D758 exit, westbound |
-| A47 Aire Pays du Gier guide and variable-message display | `45.4896376, 4.5107469` | Lyon, eastbound |
+| A47 Aire Pays du Gier countdown and variable-message display | `45.4895522, 4.5105217` | Lyon, eastbound |
 | A47 Givors, Lyon and Valence kilometre board | `45.5032472, 4.5655954` | Lyon, eastbound |
 | A7 camera gantry | `45.4098569, 4.8221648` | Valence, southbound |
 | A43 L’Isle-d’Abeau Centre toll plaza | `45.6040116, 5.2332258` | Northbound on the toll ramp |
-| A43 Aire de l’Isle d’Abeau Nord | `45.6086171, 5.2309321` | Lyon, westbound |
+| A43 Aire de l’Isle d’Abeau Nord countdown | `45.6082764, 5.2323917` | Lyon, westbound |
 | Bordeaux A630 / A62 | `44.77822, -0.56630` | Exit 19, eastbound |
 | Bordeaux A630 procedural stack | `44.780618, -0.578787` | Exit 18, east-southeast |
 | Bordeaux A630 Exit 18 cantilever | `44.7832967, -0.5880527` | Exit 18, eastbound |
@@ -70,10 +70,12 @@ Verified toll-bound approaches have countdown boards at 1,000 m, 750 m, 500 m
 and 250 m where the connected road and ground offer enough clearance. Short
 ramps can use a closer PÉAGE board. Payment icons follow mapped lane tags.
 
-Mapped rest and service areas can get a blue exit strip and a separate advance
-board when a directed motorway approach matches. The pictograms sit on panels
-with rear mounts and grounded posts. Coffee and fuel symbols are game scenery
-defaults on every service advance board. Other symbols follow mapped amenities.
+Mapped rest and service areas can get a blue exit strip and advance boards at
+1,000 m, 750 m, 500 m and 250 m along the directed motorway approach. The boards
+show the service area's name, mapped exit number when available, and amenity
+pictograms. The planner can shift a board up to 50 m for clearance and skips a
+station when the shoulder is blocked. Coffee and fuel symbols are game scenery
+defaults. Other symbols follow mapped amenities.
 
 The overhead traffic fixtures come from `traffic_sign=variable_message` and
 `man_made=surveillance` with `surveillance:zone=traffic` and `camera:mount=gantry`.

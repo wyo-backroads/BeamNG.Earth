@@ -482,18 +482,19 @@ def build_tile(md, frame, tx, ty, elev, chunks=(), left_hand=False, mph=True, ur
                 return planned
 
             def nearby_guides():
-                roadside, gantries = guides(frtollsites.ADVANCE_GUIDE_HALO_M)
+                margin = max(frtollsites.ADVANCE_GUIDE_HALO_M, frservices.STATION_MARGIN_M - signlayout.MARGIN)
+                roadside, gantries = guides(margin)
                 return [s for s in roadside + gantries
                         if euguardrails.country_at(frame, s['centre']) == 'FR']
 
+            services = _optional_french('service boards', frservices.placements, [],
+                                        frame, objects, context, box, elev, chunks, left_hand, nearby_guides)
             tolls = _optional_french('toll approach boards', _toll_mesh, None,
                                      md, frame, box, elev, context, chunks, left_hand, origin, nearby_guides)
             bearings, frames = guides()
             exits, overheads = ([s for s in batch if signlayout.owns(box, s)
                                  and euguardrails.country_at(frame, s['centre']) == 'FR'] for batch in (bearings, frames))
             occupied = bearings + frames
-            services = _optional_french('service boards', frservices.placements, [],
-                                        frame, objects, context, box, elev, chunks, left_hand, occupied)
             exits.extend(_optional_french('kilometre boards', frdistanceboards.place, [],
                                           frame, objects, context, box, elev, chunks, left_hand, occupied + services))
             mesh = plazas.merge(frroadmesh.build_highways(exits, overheads, origin), tolls)
