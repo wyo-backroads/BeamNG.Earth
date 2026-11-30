@@ -27,6 +27,7 @@ BeamNG.drive’s Mod Manager to avoid duplicate signs at the test sites.
 | A47 Aire Pays du Gier guide and variable-message display | `45.4896376, 4.5107469` | Lyon, eastbound |
 | A47 Givors, Lyon and Valence kilometre board | `45.5032472, 4.5655954` | Lyon, eastbound |
 | A7 camera gantry | `45.4098569, 4.8221648` | Valence, southbound |
+| A43 Aire de l’Isle d’Abeau Nord | `45.6086171, 5.2309321` | Lyon, westbound |
 | Bordeaux A630 / A62 | `44.77822, -0.56630` | Exit 19, eastbound |
 | Bordeaux A630 procedural stack | `44.780618, -0.578787` | Exit 18, east-southeast |
 | Bordeaux A630 Exit 18 cantilever | `44.7832967, -0.5880527` | Exit 18, eastbound |
@@ -69,7 +70,8 @@ and ground clearance allow. Vehicles can drive through the open lanes.
 
 Mapped rest and service areas can get a blue exit strip and a separate advance
 board when a directed motorway approach matches. They share the same pictogram
-design as Aire Pays du Gier and use the amenities mapped at each site.
+design as Aire Pays du Gier and use the amenities mapped at each site. At the
+A43 test site the sign shows 750 m and the WC symbol, clear of the bridge.
 
 The overhead traffic fixtures come from `traffic_sign=variable_message` and
 `man_made=surveillance` with `surveillance:zone=traffic` and `camera:mount=gantry`.

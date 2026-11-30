@@ -19,8 +19,10 @@ import signshards
 SERVICE_NAME = re.compile(r"^aire\s+(?:d(?:e|u|es)\s+|d[’']|pays\b)", re.I)
 DISTANCES = (800., 650., 350.)
 DATA = Path(__file__).with_name('data') / 'fr_service_areas.json'
-VERSION = 2
-SITE_HALO_M = max(DISTANCES) + 100.
+VERSION = 3
+ALTERNATES_M = (0., -50., 50.)
+STATION_MARGIN_M = 140.  # All choices stay visible from either side of a tile boundary.
+SITE_HALO_M = max(DISTANCES) + STATION_MARGIN_M
 ICONS = {'parking': 'P', 'toilets': 'WC', 'fuel': 'fuel', 'food': 'food', 'information': 'i',
          'charging': 'charging', 'accessible': 'accessible', 'picnic': 'picnic', 'wash': 'wash',
          'lodging': 'lodging'}
@@ -234,6 +236,9 @@ def placements(frame, objects, context, box, elev, chunks, left_hand, occupied):
     objects = tuple(objects)
     result = []
     seen = set()
+    x0, y0, x1, y1 = box
+    margin = STATION_MARGIN_M
+    area = (x0-margin, y0-margin, x1+margin, y1+margin)
     for obj in (*objects, *_fallbacks(objects, frame, box)):
         extra = obj.get('exit')
         if not extra or extra.get('fr_advance_only_m') is not None:
@@ -248,25 +253,34 @@ def placements(frame, objects, context, box, elev, chunks, left_hand, occupied):
         legend = legends[0]
         icons = icons_for(label)
         dimensions = size(legend, icons)
-        approach = exitsigns._station(exitsigns._xy(frame, extra['approach']), 1e12)
+        path = exitsigns._xy(frame, extra['approach'])
+        approach = exitsigns._station(path, 1e12)
         if approach is None:
             continue
         distance = next((d for d in DISTANCES if approach[2] >= d+20.), None)
         if distance is None:
+            continue
+        point, _, _ = exitsigns._station(path, approach[2]-distance)
+        if not (area[0] <= point[0] < area[2] and area[1] <= point[1] < area[3]):
             continue
         pavements, mains = exitsigns.source_pavements(frame, obj, context, left_hand)
         tags = extra.get('main_tags', {})
         main_classes = exitsigns.MAIN_CLASSES
         if exitsigns.is_expressway(tags):
             main_classes = (*main_classes, *exitsigns.EXPRESSWAY_CLASSES)
-        choices = exitsigns.place(frame, [obj], (), box, elev, chunks, left_hand, False,
-                                  pavements=pavements, ramp_mains=mains, advance_only=True,
-                                  advance_stations=((distance, f'{distance:g} m'),), roadside_side=1,
-                                  ground_clearance=1.05, profile=lambda *_: dimensions, main_classes=main_classes)
-        if not choices:
+        for offset in ALTERNATES_M:
+            at = distance+offset
+            choices = exitsigns.place(frame, [obj], (), area, elev, chunks, left_hand, False,
+                                      pavements=pavements, ramp_mains=mains, advance_only=True,
+                                      advance_stations=((at, f'{at:g} m'),), roadside_side=1, ground_clearance=1.05,
+                                      profile=lambda *_: dimensions, main_classes=main_classes)
+            if choices:
+                break
+        else:
             continue
         sign = choices[0]
-        if euguardrails.country_at(frame, sign['centre']) != 'FR' or any(signlayout.overlap(sign, other) for other in placed):
+        if (not signlayout.owns(box, sign) or euguardrails.country_at(frame, sign['centre']) != 'FR'
+                or any(signlayout.overlap(sign, other) for other in placed)):
             continue
         sign = dict(sign, service=legend, icons=icons)
         placed.append(sign)

@@ -61,6 +61,16 @@ class FrenchServiceAreasTest(unittest.TestCase):
         self.assertEqual(frservices.icons_for({}), ('parking',))
         self.assertEqual(frservices.icons_for({'fr_service_icons': ['made up']}), ('parking',))
 
+    def test_blocked_advance_moves_to_one_neighbouring_tile(self):
+        self.exit['exit']['label']['fr_services'] = ['Aire de Test']
+        bridge = {'deck': True, 'n': [[-800., -60., 7.], [-800., 60., 7.]], 'w': 12.}
+        boxes = [(-1000., -150., -775., 150.), (-775., -150., -600., 150.)]
+        with patch('euguardrails.country_at', return_value='FR'):
+            a, b = [frservices.placements(FRAME, [self.exit], self.context, box, flat, (bridge,), False, [])
+                    for box in boxes]
+        self.assertEqual(a, [])
+        self.assertEqual([sign['distance'] for sign in b], ['750 m'])
+
     def test_all_known_amenities_fit_the_three_icon_rows(self):
         known = tuple(frservices.ICONS)
         self.assertEqual(frservices.icons_for({'fr_service_icons': known}), known)
