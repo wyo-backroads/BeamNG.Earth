@@ -1,4 +1,4 @@
-"""Build 8 km estimated French motorway confirmation stations from mapped roads.
+"""Build 80 km estimated French motorway confirmation stations from mapped roads.
 
 The published index keeps only stations, their source ways, posted through
 legends and estimated kilometres. Distances follow directed OSM mainlines and
@@ -190,7 +190,9 @@ def potential_stations(ways, measured):
         if not labelled:
             continue
         surveyed = np.asarray([point for way in chain for point in measured.get(way['id'], ())])
-        for station in np.arange(frdistanceboards.SPACING_M / 2., ends[-1], frdistanceboards.SPACING_M):
+        # A break in mapped continuity starts a new interval. Waiting the full
+        # interval avoids adding boards on either side of short map gaps.
+        for station in np.arange(frdistanceboards.SPACING_M, ends[-1], frdistanceboards.SPACING_M):
             i = int(np.searchsorted(ends, station, side='right'))
             way = chain[i]
             if not way['ground']:

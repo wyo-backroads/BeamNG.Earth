@@ -494,6 +494,20 @@ def _fresh(arrays, since):
     return out
 
 
+def building_versions(md):
+    """Map and addon sources that can change the tiles containing buildings."""
+    import euguardrails
+    import frtollsource
+    import osmcolours
+    import osmyears
+    import railtags
+
+    versions = dict(md.versions(), osmyears=osmyears.identity(md), osmcolours=osmcolours.identity(md))
+    if railtags.SIGNS_ON and euguardrails.enabled():
+        versions['fr_toll_crossings'] = frtollsource.version()
+    return versions
+
+
 class MapData:
     """See the module docstring. fetcher: the server's netfetch.Fetcher (None: one of its own);
     release: the Overture release (default: overture.effective(), the process's own)."""
@@ -932,9 +946,7 @@ class MapData:
         years' and colours' builds too ("osmyears": osmyears.identity, "osmcolours": osmcolours.identity, each frozen
         per process; "off" / "none" without one)."""
         if buildings:
-            import osmcolours
-            import osmyears
-            return dict(self.versions(), osmyears=osmyears.identity(self), osmcolours=osmcolours.identity(self))
+            return building_versions(self)
         import europewalks
 
         rails = getattr(self, "rail_tags", None)

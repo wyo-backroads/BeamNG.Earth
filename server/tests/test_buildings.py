@@ -1907,9 +1907,8 @@ class TollBoothTest(unittest.TestCase):
         self.assertAlmostEqual(yaw, 310.0, places=0, msg="its local y along the island (40 deg): yaw 40 - 90")
         self.assertIsNone(bld.build([(island, 1.0, 1.2)]), "the island itself not built")
 
-    def test_reviewed_french_toll_roof_is_replaced_in_all_building_passes(self):
+    def test_french_toll_roof_is_retained_until_exact_site_plan_is_built(self):
         import geodesy
-        import railtags
 
         sites = [(50.668235, 2.256165, '230754604'), (50.719180, 2.172701, '239316362')]
         for lat, lon, way in sites:
@@ -1929,12 +1928,10 @@ class TollBoothTest(unittest.TestCase):
                     return bld.tile_buildings(frame, -128., -128., 128., 128., [roofs],
                                               lambda ys, xs: np.zeros_like(ys), **kwargs)
 
-                with (mock.patch.object(railtags, 'SIGNS_ON', True),
-                      mock.patch.dict(os.environ, {'BNE_EU_ROAD_DETAILS': 'on'})):
-                    self.assertEqual([spec.height for spec, _, _ in build()], [5.])
-                    self.assertEqual([spec.height for spec, _, _ in build(min_size=(1., 1.))], [5.])
-                with mock.patch.dict(os.environ, {'BNE_EU_ROAD_DETAILS': 'off'}):
+                with mock.patch.dict(os.environ, {'BNE_EU_ROAD_DETAILS': 'on'}):
                     self.assertEqual([spec.height for spec, _, _ in build()], [8., 5.])
+                    self.assertEqual([spec.height for spec, _, _ in build(min_size=(1., 1.))], [8., 5.])
+                    self.assertEqual([spec.height for spec, _, _ in build(skip={'toll'})], [5.])
 
 
 

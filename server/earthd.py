@@ -3469,6 +3469,7 @@ class Server:
         wires = [] if self.buildings else None
         park = [] if self.buildings else None
         signs = [] if self.buildings and poleprofiles.kit_enabled(Server.pole_profile(self, anchor)) else None
+        toll_plazas = [] if self.buildings else None
         items = town = None
         wrows, mapped_lamps = [], None
         _bridge_fps, _bridge_ends = [], {}      # 3dmr model bridges over the tile (as blockworker._tile_parts)
@@ -3487,7 +3488,8 @@ class Server:
                                                  decks=blockworker._tile_decks(anchor.bridges, cells, tx, ty)
                                                  + blockworker._tile_decks(anchor.tunnels, cells, tx, ty), skip=skip,
                                                  cache_dir=os.path.dirname(self.out_dir), urban_fn=urban,
-                                                 widths=self.road_widths, left_hand=self.left_hand(anchor))
+                                                 widths=self.road_widths, left_hand=self.left_hand(anchor),
+                                                 toll_plazas=toll_plazas)
             _bridge_fps = buildingsmod.bridge_footprints(     # (each laid onto its mapped bridge, baked there)
                 anchor.frame, tx, ty, os.path.dirname(self.out_dir),
                 cell_fn=lambda key: self.mapdata.cell(key, layers=("roads",), kind="demand").layers.get("roads"))
@@ -3830,6 +3832,9 @@ class Server:
             props = (props or []) + radar_props
         import racedig              # (BNE_RACEWAY_DIG: no prop, pole or wire end on a racetrack's band)
         racedig.tile_clear(anchor.frame, cells, props, wires, elev, self.mapdata)
+        if toll_plazas:
+            import frtollsites
+            signs = frtollsites.add_plazas(signs, toll_plazas, (x0, y0, 0.))
         return roadsmod.write_tile(self.out_dir, self.vfs_dir, aid, tx, ty, chunks, walks if self.sidewalks else None,
                                    mesh, dmesh, bld, props, wires, park, tunnel_mesh=tmesh, fuel=fuel,
                                    rail_mesh=rmesh, guardrail_rows=guardrail_rows, garage_sound=garage_sound,

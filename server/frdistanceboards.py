@@ -12,7 +12,7 @@ import dnp
 
 
 DATA = Path(__file__).with_name('data') / 'fr_distance_boards.json.gz'
-SPACING_M = 8000.
+SPACING_M = 80000.
 GRID = 10
 HALO_M = 45.                # The shoulder face and centreline can have different tile owners.
 MEASURED_GAP_M = 4500.

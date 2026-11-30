@@ -23,6 +23,10 @@ DISPLAY_SEARCH_M = 144.
 DISPLAY_SIGHT_M = 146.
 HALO_M = DISPLAY_SEARCH_M + GANTRY_CONTEXT_M
 DISPLAY_STATIONS = (0., -16., -32., -54., -78., -106., -144., 22., 42.)
+DISPLAY_WIDTH_M = 5.40
+DISPLAY_HEIGHT_M = 1.40
+DISPLAY_COLUMNS = 7
+DISPLAY_ROWS = 3
 SAFETY_MESSAGES = (('GARDEZ VOS', 'DISTANCES'), ('ATTACHEZ VOS', 'CEINTURES'), ('RESTEZ', 'VIGILANTS'))
 LED_AMBER = 'bne_fr_toll_amber'
 LED_SEAM = 'bne_fr_toll_black_mark'
@@ -34,7 +38,7 @@ def version():
         data = DATA.read_bytes()
     except OSError:
         return None
-    return hashlib.sha256(b'fr-motorway-decor-2\0' + data).hexdigest()[:16]
+    return hashlib.sha256(b'fr-motorway-decor-3\0' + data).hexdigest()[:16]
 
 
 @lru_cache(maxsize=1)
@@ -160,7 +164,7 @@ def plan(frame, row, context, box, elev, chunks=(), left_hand=False):
     decks = chunks if mapped_decks is None else mapped_decks
     sightline = _bridge_sightline(decks, seed[2][6]) if display else None
     obj = dict(id=row['id'], through=dict(main_ids=ways, fr_bundled=True))
-    panel = dict(width=5.4 if display else 3.0, height=1.2)
+    panel = (dict(width=DISPLAY_WIDTH_M, height=DISPLAY_HEIGHT_M) if display else dict(width=3., height=1.2))
     stations = DISPLAY_STATIONS if sightline is not None else (0.,)
     seen = set()
     for offset in stations:
@@ -256,8 +260,11 @@ def _tile_face(mesh, lit, dots, a, b, low, high, y):
         _rectangle(mesh, sm.BLACK, left, b, z0, z1, y)
 
 
-def _display(mesh, width, centre, message):
-    height, front, rear, bezel = 1.40, -.653, -.335, .055
+def _display(mesh, deck, message):
+    """The same cabinet and mounting brackets fit every variable-message gantry."""
+    width, height = DISPLAY_WIDTH_M, DISPLAY_HEIGHT_M
+    centre = deck+.79
+    front, rear, bezel = -.653, -.335, .055
     x0, x1, z0, z1 = -width/2, width/2, centre-height/2, centre+height/2
     face = ((x0, front, z0), (x1, front, z0), (x1, front, z1), (x0, front, z1))
     back = [(x, rear, z) for x, _, z in face]
@@ -271,8 +278,8 @@ def _display(mesh, width, centre, message):
     lit = _material(mesh, LED_AMBER) if message else sm.BLACK
     seam = _material(mesh, LED_SEAM)
     dots = _pixels(message, b-a, high-low, centre)
-    widths = np.linspace(a, b, max(4, round(width/.77))+1)
-    heights = np.linspace(low, high, 4)
+    widths = np.linspace(a, b, DISPLAY_COLUMNS+1)
+    heights = np.linspace(low, high, DISPLAY_ROWS+1)
     for i, (left, right) in enumerate(zip(widths, widths[1:])):
         offset = .006 if i else 0.
         _rectangle(mesh, seam, left, left+offset, low, high, front)
@@ -280,6 +287,8 @@ def _display(mesh, width, centre, message):
             gap = .006 if j else 0.
             _rectangle(mesh, seam, left+offset, right, bottom, bottom+gap, front)
             _tile_face(mesh, lit, dots, left+offset, right, bottom+gap, top, front)
+    for x in (-width*.32, width*.32):
+        mesh.box(sm.METAL, (x, -.342, deck+.32), (.082, .139, .31))
 
 
 def draw(mesh, gantry):
@@ -303,11 +312,7 @@ def draw(mesh, gantry):
         for x in np.linspace(left, right, max(3, int(span/2.55)+1)):
             mesh.box(sm.METAL, (x, y, deck+.53), (.028, .027, .54))
     if gantry['display']:
-        width = min(7.2, max(4.4, gantry['road_width']*.35))
-        centre_z = deck+.79
-        _display(mesh, width, centre_z, gantry.get('message', ()))
-        for x in (-width*.32, width*.32):
-            mesh.box(sm.METAL, (x, -.342, deck+.32), (.082, .139, .31))
+        _display(mesh, deck, gantry.get('message', ()))
     heads = gantry['heads']
     if heads:
         reach = min(span*.33, gantry['road_width']*.35)

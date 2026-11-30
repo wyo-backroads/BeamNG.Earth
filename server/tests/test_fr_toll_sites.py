@@ -53,7 +53,7 @@ class TollSiteTest(unittest.TestCase):
         (site,) = frtollsites.plans(FRAME, BOX, flat, roads, nodes, roofs)
         self.assertEqual(site.roof_id, 'mapped-roof')
         self.assertEqual(site.roof_way, '230754604')
-        self.assertEqual(site.style, 'flat')
+        self.assertEqual(site.style, 'wave')
         self.assertEqual(len(site.lanes), 4)
         self.assertEqual(sum(ln.direction == 1 for ln in site.lanes), 2)
         self.assertEqual(sum('telepeage' in ln.options for ln in site.lanes), 1)
@@ -185,12 +185,76 @@ class TollSiteTest(unittest.TestCase):
         self.assertTrue(frtolls.draw_advance(mesh, advance.centre, advance.travel, advance.lanes,
                                            supports=advance.supports, width=advance.width, name=advance.name))
 
+    def test_advance_stays_after_an_untolled_fork_and_drops_unverified_payment_hints(self):
+        main = signroads.Spec(6., 'motorway', True, 1, kmh=90., drive_width=5., lanes=1)
+        ramp = main._replace(link=True, kmh=50.)
+        incoming = ('main', main, np.array([[-230., 0.], [-60., 0.]]), 6.)
+        toll = ('toll ramp', ramp, np.array([[-60., 0.], [0., 0.], [160., 0.]]), 6.)
+        bypass = ('free ramp', ramp, np.array([[-60., 0.], [-36., 22.], [120., 90.]]), 6.)
+        nodes = [(0., 0., 'toll_booth', {'payment:telepeage': 'yes'}, 'gate')]
+        with (patch.object(frtollsites, '_source', return_value=(nodes, [])),
+              patch.object(euguardrails, 'country_at', return_value='FR')):
+            for links in ((), (bypass,)):
+                pavements = signroads.Pavements([incoming, toll, *links])
+                context = SimpleNamespace(pavements=lambda *_: pavements)
+                _, (sign,) = frtollsites.tile_layout(None, FRAME, BOX, flat, context)
+                if links:
+                    self.assertAlmostEqual(sign.centre[0], -48.)
+                    self.assertTrue(any('telepeage' in lane.options for lane in sign.lanes))
+                else:
+                    self.assertAlmostEqual(sign.centre[0], -105.)
+                    self.assertEqual(sign.lanes[0].options, ('arrow',))
+
+    def test_short_ramp_only_needs_one_clear_shoulder_when_canopy_does_not_fit(self):
+        ramp = signroads.Spec(6., 'motorway', True, 1, True, 50., drive_width=5., lanes=1)
+        pavement = signroads.Pavements([('ramp', ramp, np.array([[-52., 0.], [0., 0.], [100., 0.]]), 6.)])
+        context = SimpleNamespace(pavements=lambda *_: pavement)
+        nodes = [(0., 0., 'toll_booth', {}, 'ramp')]
+        barrier = signplacement.pavement([(3.35, np.array([[-70., 6.2], [0., 6.2]]))])
+        with (patch.object(frtollsites, '_source', return_value=(nodes, [])),
+              patch.object(frtollsites, '_plan') as canopy,
+              patch.object(frtollsites, '_mapped_barriers', return_value=barrier),
+              patch.object(euguardrails, 'country_at', return_value='FR')):
+            placements = [frtollsites.tile_layout(None, FRAME, tile, flat, context, include_sites=False)
+                          for tile in ((-256., -100., 256., 0.), (-256., 0., 256., 100.))]
+        canopy.assert_not_called()
+        (sites, (sign,)), empty = placements
+        self.assertEqual(sites, [])
+        self.assertEqual(empty, ([], []))
+        self.assertTrue(sign.roadside)
+        self.assertAlmostEqual(sign.centre[0], -48.)
+        self.assertLess(sign.centre[1], -3.)
+        self.assertEqual(sign.lanes, ())
+        mesh = signmesh.Mesh()
+        self.assertTrue(frtolls.draw_advance(mesh, sign.centre, sign.travel, sign.lanes, width=sign.width,
+                                           supports=sign.supports, name=sign.name, roadside=sign.roadside))
+        x, y, z = sign.centre
+        guide = dict(centre=(x + 4., y, z), travel=sign.travel, width=2.)
+        self.assertTrue(frtollsites._guide_conflict(sign, [guide]))
+        self.assertFalse(frtollsites._guide_conflict(sign, [dict(guide, centre=(x + 12., y, z))]))
+
+    def test_toll_group_keeps_distinct_approaches_and_collapses_same_ribbon(self):
+        ramp = signroads.Spec(6., 'motorway', True, 1, True, 50., drive_width=5., lanes=1)
+        roads = signroads.Pavements([(str(y), ramp, np.array([[-230., y], [0., y], [120., y]]), 6.)
+                                     for y in (-14., 14.)])
+        nodes = [(x, y, 'toll_booth', {'name': 'Toll'}, ident)
+                 for x, y, ident in ((0., -14., 'a'), (3., -14., 'b'), (0., 14., 'c'))]
+        context = SimpleNamespace(pavements=lambda *_: roads)
+        with (patch.object(frtollsites, '_source', return_value=(nodes, [])),
+              patch.object(frtollsites, '_plan', return_value=None),
+              patch.object(euguardrails, 'country_at', return_value='FR')):
+            _, advances = frtollsites.tile_layout(None, FRAME, BOX, flat, context)
+        self.assertEqual(len(advances), 2)
+        self.assertEqual({sign.centre[1] for sign in advances}, {-14., 14.})
+        self.assertEqual({sign.centre[0] for sign in advances}, {-105.})
+
     def test_no_infrastructure_query_for_tiles_without_a_matching_road(self):
         md = SimpleNamespace(cell=lambda *_: None)
         road = mapgeom.build('roads', np.array(['street']), [(mapgeom.LINE, [[np.array([[2.25, 50.66], [2.26, 50.66]])]])])
         road.attrs['class'] = np.array(['residential'])
         context = SimpleNamespace(cell=lambda _: road)
         with (patch.object(frtollsites, '_references', return_value=[]),
+              patch.object(frtollsites.frtollsource, 'nodes', return_value=[]),
               patch.object(frtollsites.drivefeat, 'infra_points') as infrastructure):
             self.assertEqual(frtollsites._source(md, FRAME, BOX, context), ([], []))
         infrastructure.assert_not_called()

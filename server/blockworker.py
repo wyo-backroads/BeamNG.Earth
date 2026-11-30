@@ -1526,11 +1526,7 @@ def _md_versions(buildings=False):
     md = getattr(_st(), "md", None)     # (the server's own process too: _square_disk)
     if md is None:
         return None
-    if not buildings:
-        return md.versions()
-    import osmcolours
-    import osmyears
-    return dict(md.versions(), osmyears=osmyears.identity(md), osmcolours=osmcolours.identity(md))
+    return mapdatamod.building_versions(md) if buildings else md.versions()
 
 
 def _nyc_key(frame, box, cache_dir=None):
@@ -1845,6 +1841,7 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
     lines = [] if buildings else None
     wires = [] if buildings else None
     signs = [] if buildings and poleprofiles.kit_enabled(pole_profile) else None
+    toll_plazas = [] if buildings else None
     park = [] if buildings else None
     items = town = None
     _scene = (0, 0.0) if buildings else None
@@ -1879,7 +1876,7 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
         items, _custom = buildingsmod.road_tile_items(frame, tx, ty, _s.md, elev,
                                                       decks=_tile_decks(bridges, cells, tx, ty) + _tile_decks(tunnels, cells, tx, ty),
                                                       skip=skip, cache_dir=cache_dir, urban_fn=urban, widths=_s.widths,
-                                                      left_hand=left_hand)
+                                                      left_hand=left_hand, toll_plazas=toll_plazas)
         _bridge_fps = buildingsmod.bridge_footprints(     # (each laid onto its mapped bridge, baked there)
             frame, tx, ty, cache_dir,
             cell_fn=lambda key: _s.md.cell(key, layers=("roads",), kind="demand").layers.get("roads"))
@@ -2311,6 +2308,9 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
         props = (props or []) + radar_props
     import racedig                  # (BNE_RACEWAY_DIG: no prop, pole or wire end on a racetrack's band)
     racedig.tile_clear(frame, cells, props, wires, elev, _s.md)
+    if toll_plazas:
+        import frtollsites
+        signs = frtollsites.add_plazas(signs, toll_plazas, (x0, y0, 0.))
     P.signs = signs
     P.chunks, P.ctx, P.walks, P.box, P.origin = chunks, ctx, walks, box, (x0, y0, 0.0)
     P.custom, P.custom_entries = _custom, _entries

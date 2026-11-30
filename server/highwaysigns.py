@@ -28,7 +28,7 @@ import throughsigns
 import travelboards
 
 log = logging.getLogger('earthd.highwaysigns')
-FRANCE_LAYOUT_VERSION = 5
+FRANCE_LAYOUT_VERSION = 6
 FRANCE_OVERLAY_DIR = Path(__file__).with_name('data') / 'fr_signs'
 FRANCE_MATCH_M = 150.
 FRANCE_MAIN_TAGS = ('highway', 'ref', 'lanes', 'int_ref', 'oneway', 'motorroad', 'expressway')
@@ -216,8 +216,9 @@ class Source:
             import frdistanceboards
             import frroaddecor
             import frservices
+            import frtollsource
             result = (result, FRANCE_LAYOUT_VERSION, frroaddecor.version(), frservices.version(),
-                      frdistanceboards.version())
+                      frdistanceboards.version(), frtollsource.version())
         return (result,travelboards.version()) if self.boards is not None else result
 
     def french_overlay_version(self, frame, box):
@@ -410,23 +411,19 @@ def guide_layout(frame, objects, context, box, elev, chunks=(), left_hand=False,
     return ([s for s in exits if signlayout.owns(box, s)], [s for s in overheads if signlayout.owns(box, s)])
 
 
-def _toll_mesh(md, frame, box, elev, context, chunks, left_hand, origin, guide_gantries):
-    """Batch French toll scenery in the optional sign tile, outside road collision and readiness."""
+def _toll_mesh(md, frame, box, elev, context, chunks, left_hand, origin, nearby_guides):
+    """Batch French toll approach boards in the optional highway-sign tile."""
     import frtolls
     import frtollsites
 
-    sites, advances = frtollsites.tile_layout(md, frame, box, elev, context, chunks, left_hand,
-                                             guide_gantries=guide_gantries)
-    if not (sites or advances):
+    _, advances = frtollsites.tile_layout(md, frame, box, elev, context, chunks, left_hand,
+                                         guide_gantries=nearby_guides, include_sites=False)
+    if not advances:
         return None
     mesh = signmesh.Mesh(origin)
-    for site in sites:
-        frtolls.draw(mesh, site.centre, site.travel, site.lanes, site.pads, width=site.width,
-                     depth=site.depth, style=site.style, name=site.name, supports=site.supports,
-                     existing_roof=site.roof_id is not None and not frtollsites.replaces_roof(site.roof_way))
     for sign in advances:
         frtolls.draw_advance(mesh, sign.centre, sign.travel, sign.lanes, width=sign.width,
-                             name=sign.name, supports=sign.supports)
+                             name=sign.name, supports=sign.supports, roadside=sign.roadside)
     if not mesh.t:
         return None
     return np.asarray(mesh.p), np.asarray(mesh.t), np.asarray(mesh.uv), mesh.materials, np.asarray(mesh.tm)
@@ -483,12 +480,13 @@ def build_tile(md, frame, tx, ty, elev, chunks=(), left_hand=False, mph=True, ur
                                            neighbour_margin=max(margin, decor_margin), include_neighbours=True)
                 return planned
 
-            def nearby_gantries():
-                return [s for s in guides(frtollsites.ADVANCE_GUIDE_HALO_M)[1]
+            def nearby_guides():
+                roadside, gantries = guides(frtollsites.ADVANCE_GUIDE_HALO_M)
+                return [s for s in roadside + gantries
                         if euguardrails.country_at(frame, s['centre']) == 'FR']
 
-            tolls = _optional_french('toll scenery', _toll_mesh, None,
-                                     md, frame, box, elev, context, chunks, left_hand, origin, nearby_gantries)
+            tolls = _optional_french('toll approach boards', _toll_mesh, None,
+                                     md, frame, box, elev, context, chunks, left_hand, origin, nearby_guides)
             bearings, frames = guides()
             exits, overheads = ([s for s in batch if signlayout.owns(box, s)
                                  and euguardrails.country_at(frame, s['centre']) == 'FR'] for batch in (bearings, frames))

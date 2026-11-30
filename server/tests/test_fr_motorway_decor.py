@@ -127,7 +127,7 @@ class FrenchMotorwayDecorTest(unittest.TestCase):
         message = frroaddecor._message(dict(id=0))
         self.assertEqual(message, ('GARDEZ VOS', 'DISTANCES'))
         self.assertEqual(frroaddecor._message(dict(id=0, message=[])), ())
-        frroaddecor._display(mesh, 5.4, 7., message)
+        frroaddecor._display(mesh, 6.21, message)
         triangles = np.asarray(mesh.p)[np.asarray(mesh.t)]
         front = triangles[np.all(np.isclose(triangles[:, :, 1], -.653), axis=1)]
         normals = np.cross(front[:, 1]-front[:, 0], front[:, 2]-front[:, 0])
@@ -137,6 +137,38 @@ class FrenchMotorwayDecorTest(unittest.TestCase):
         lit = triangles[np.asarray(mesh.tm) == amber]
         self.assertGreater(len(lit), 100)
         self.assertTrue(np.allclose(lit[:, :, 1], -.653))
+
+    def test_display_model_is_constant_while_supports_fit_each_road(self):
+        row = dict(id=1, point=ll(0., 0.), way=42, travel=[0., 1.], display=True)
+        box = (-128., -128., 128., 128.)
+        cases = []
+        spans = []
+        for width in (8., 14., 27.):
+            road = signroads.Spec(width, 'motorway', True, 1)
+            paved = signroads.Pavements([('osm:w42:0', road,
+                                         np.array([[0., -150., 0.], [0., 150., 0.]]), width)])
+            context = SimpleNamespace(pavements=lambda *_: paved)
+            gantry = frroaddecor.plan(FRAME, row, context, box, flat)
+            self.assertEqual(gantry['panels'][0]['width'], 5.40)
+            self.assertEqual(gantry['panels'][0]['height'], 1.40)
+            self.assertEqual(gantry['heads'], 0)
+            self.assertGreaterEqual(gantry['bottom']-gantry['centre'][2], 6.)
+            left, right = gantry['poles']
+            self.assertLess(left, -width/2)
+            self.assertGreater(right, width/2)
+            spans.append(right-left)
+            mesh = signmesh.Mesh()
+            frame_mesh = signmesh.Mesh()
+            frroaddecor.draw(mesh, gantry)
+            frroaddecor.draw(frame_mesh, dict(gantry, display=False))
+            cases.append(np.asarray(mesh.p)[len(frame_mesh.p):])
+        self.assertLess(spans[0], spans[1])
+        self.assertLess(spans[1], spans[2])
+        front = cases[0][np.isclose(cases[0][:, 1], -.653)]
+        self.assertAlmostEqual(np.ptp(front[:, 0]), 5.40)
+        self.assertAlmostEqual(np.ptp(front[:, 2]), 1.40)
+        for case in cases[1:]:
+            np.testing.assert_array_equal(case, cases[0])
 
     def test_camera_gantry_places_multiple_physical_heads_on_its_frame(self):
         road = signroads.Spec(14., 'motorway', True, 1)

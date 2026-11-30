@@ -5078,18 +5078,12 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
         tunnels_xy = RoadLines(tunnels_xy)          # (a plain list of lines: no widths, ROAD_PASSAGE_W)
     # (the mapped chimneys: those OSM maps as buildings by their way, the others drawn after the loop)
     pp_records, pp_free = _power_structures(frame, x0, y0, x1, y1, structures)
-    import frtollsites
-
-    toll_roofs = frtollsites.replacement_roofs(frame, (x0, y0, x1, y1))
-    if toll_roofs:
-        import railtags
     rings, attrs, looks, mins = [], [], [], []
     for f in layers:
         if f is None or len(f.kind) == 0:
             continue
         a = f.attrs
         ids = getattr(f, "ids", None)
-        source_ways = a.get("src_record") if toll_roofs else None
         rows = range(len(f.kind))
         ml_c = None
         if isinstance(f, mapgeom.Features):     # only the buildings whose centre may be in the tile (the exact test below)
@@ -5125,8 +5119,6 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
             key = ids[i] if ids is not None else None
             if key is not None and (key in seen or key in skip):
                 continue
-            if source_ways is not None and railtags.way_id(str(source_ways[i])) in toll_roofs:
-                continue  # the toll kit owns the roof, including on the far building mesh
             parts = f.parts(i)
             if not parts or not parts[0]:
                 continue
@@ -6503,7 +6495,7 @@ def custom_models(frame, custom, ground, out_dir, vfs_dir, road_ends=None, items
 
 def road_tile_items(
     frame, tx, ty, md, ground, decks=None, skip=frozenset(), cache_dir=None, urban_fn=None, widths=None,
-    left_hand=False, clear_stats=None
+    left_hand=False, clear_stats=None, toll_plazas=None,
 ):
     """tile_buildings of road tile (tx, ty) (items, custom), from the map cells under it, plus any
     3dmr.eu models found near it by geo-search (threedmr.region_ids/model_position), appended to custom as
@@ -6519,7 +6511,8 @@ def road_tile_items(
     The geo-search is the tile's region's (threedmr.region_ids: its REGION_DEG square out to SEARCH_CORRECT_R_M past
     its corners, one cached search): a model counts where model_position puts it, its desc-corrected position when
     its api point is stale and far off (id 22, the Dragon Bridge: api point 26 km off in the mountains).
-    urban_fn, widths, left_hand: the road tile's road_specs arguments, its carriageways as drawn (road_clearance)."""
+    urban_fn, widths, left_hand: the road tile's road_specs arguments, its carriageways as drawn (road_clearance).
+    toll_plazas: the permanent render-only modules collected by the road tile in place of their exact stock roofs."""
     import roads
     import threedmr
 
@@ -6543,6 +6536,11 @@ def road_tile_items(
         )
         for k in keys
     ]
+    if toll_plazas is not None:
+        import frtollsites
+
+        toll_ids = frtollsites.building_plazas(md, frame, box, ground, cds, toll_plazas, urban_fn, widths, left_hand)
+        skip = frozenset(skip) | toll_ids
     items = tile_buildings(
         frame,
         x0,

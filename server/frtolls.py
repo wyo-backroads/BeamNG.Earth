@@ -17,6 +17,7 @@ ROOF_CLEARANCE = 5.72
 PANEL_CLEARANCE = 5.14
 TOLL_OPENING_M = 4.
 SUPPORT_HALF_M = .32
+ROADSIDE_WIDTH_M = 1.72
 PLATE_FACE = -.017
 PLATE_BACK = .008
 LETTER_FACE = PLATE_FACE - .002
@@ -389,8 +390,19 @@ def draw(mesh, centre, travel, lanes, pads=(), *, width=None, depth=9., style='w
     return True
 
 
-def draw_advance(mesh, centre, travel, lanes, *, width=None, supports=(), name=''):
+def draw_advance(mesh, centre, travel, lanes, *, width=None, supports=(), name='', roadside=False):
     """Blue payment and vehicle-class boards on an independently placed advance gantry."""
+    if roadside:
+        if len(supports) != 1 or not name:
+            return False
+        position, axis, _, _ = _pose(centre, travel)
+        colors = _palette(mesh)
+        mesh.transform(position, axis)
+        _name_plate(mesh, colors, name, 2.20, width or ROADSIDE_WIDTH_M)
+        mesh.box(sm.METAL, (0., .07, 1.02), (.067, .065, 1.24))
+        mesh.box(sm.METAL, (0., .046, 2.20), (.09, .07, .080))
+        mesh.box(colors['concrete'], (0., .07, -.08), (.22, .22, .19))
+        return True
     lanes = tuple(lanes)
     if not lanes or not (name or any(l.options for l in lanes)):
         return False

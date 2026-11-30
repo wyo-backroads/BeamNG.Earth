@@ -2,8 +2,9 @@
 
 On Windows, launch the fork with `tester_france.bat`. On Linux, run
 `BNE_EU_ROAD_DETAILS=on ./run_server.sh -- --regional-poles europe`.
-Keep **Highway signs** enabled for the guide boards and toll scenery and **Trees** enabled
-for the roadside safety boards. They all appear automatically as you drive.
+Keep **Highway signs** enabled for the motorway guides and PÉAGE approach boards,
+**Buildings** enabled for the toll plaza structures, and **Trees** enabled for the
+roadside safety boards. They all appear automatically as you drive.
 
 If the earlier French road signs ZIP is still installed, deactivate it in
 BeamNG.drive’s Mod Manager to avoid duplicate signs at the test sites.
@@ -18,7 +19,8 @@ BeamNG.drive’s Mod Manager to avoid duplicate signs at the test sites.
 | A26 Exit 4 paired gantry | `50.678528, 2.244020` | Arras, southeastbound |
 | A26 Exit 4 ramp toll | `50.66824, 2.25616` | Thérouanne, off Exit 4 |
 | A26 Setques toll plaza | `50.71905, 2.17249` | Setques, toward the canopy |
-| A26 estimated kilometre board | `50.6983524, 2.2194080` | Arras, southeastbound |
+| A10 Saint-Arnoult PÉAGE approach | `48.5526103, 1.9285321` | Paris, northeastbound |
+| A26 estimated kilometre board | `50.4776122, 2.6945120` | Arras, southbound |
 | Calais A16 / A26 split | `50.9349, 1.8965` | Dunkerque, eastbound |
 | Calais A216 shared advance signs | `50.9455024, 1.9047803` | A16, southbound |
 | N89/E70 Artigues-près-Bordeaux | `44.8687823, -0.5004103` | Bordeaux, westbound |
@@ -27,6 +29,7 @@ BeamNG.drive’s Mod Manager to avoid duplicate signs at the test sites.
 | A47 Aire Pays du Gier guide and variable-message display | `45.4896376, 4.5107469` | Lyon, eastbound |
 | A47 Givors, Lyon and Valence kilometre board | `45.5032472, 4.5655954` | Lyon, eastbound |
 | A7 camera gantry | `45.4098569, 4.8221648` | Valence, southbound |
+| A43 L’Isle-d’Abeau Centre toll plaza | `45.6040116, 5.2332258` | Northbound on the toll ramp |
 | A43 Aire de l’Isle d’Abeau Nord | `45.6086171, 5.2309321` | Lyon, westbound |
 | Bordeaux A630 / A62 | `44.77822, -0.56630` | Exit 19, eastbound |
 | Bordeaux A630 procedural stack | `44.780618, -0.578787` | Exit 18, east-southeast |
@@ -49,7 +52,7 @@ right-side cantilevers where the road and shoulder can accommodate them.
 The A5 and A47 have reviewed boards with photographed distances. Elsewhere,
 the fork uses mapped distances when available. On routes with a matching
 downstream destination legend and enough connected road data, it also places a
-board at roughly 8 km intervals with estimated driving distances.
+board at roughly 80 km intervals with estimated driving distances.
 
 French autoroutes and divided expressways use a shared decision gantry when
 the road and shoulders have clearance. The through board uses mapped destinations
@@ -59,14 +62,15 @@ destinations alongside the weekly sign feed. Roads indexed as `primary` or
 `secondary` qualify when they are tagged `motorroad=yes` or `expressway=yes` and
 have a divided carriageway in the generated map.
 
-Toll scenery follows mapped toll lanes. The same canopy and booth modules fit
-ramp-scale toll stations and wider plazas. Setques and Thérouanne use dedicated
-canopies with grounded supports on their mapped footprints. The booth planner
-checks for direct access from the paved lanes, and advance signs leave space
-from nearby direction gantries. Payment icons are lane-specific when
-the map identifies the payment method. Other lanes show directional arrows.
-Wide toll lanes can have compact booth islands between lane paths when space
-and ground clearance allow. Vehicles can drive through the open lanes.
+Toll scenery uses one modular canopy and booth kit. The national index includes
+1,494 mapped public toll crossings, supplemented by Overture and the reviewed
+A26 sites. The planner fits supports and booth islands to the generated lanes
+and the available clearance. Each verified toll-bound approach can get a
+PÉAGE gantry, or a compact roadside board where there is room for one post.
+Payment icons follow mapped lane tags. Other lanes show directional arrows.
+Mapped canopies stay in place where the generated roads cannot support the
+modular replacement, including plazas whose lane counts exceed the road engine's
+supported range.
 
 Mapped rest and service areas can get a blue exit strip and a separate advance
 board when a directed motorway approach matches. They share the same pictogram
@@ -76,7 +80,9 @@ A43 test site the sign shows 750 m and the WC symbol, clear of the bridge.
 The overhead traffic fixtures come from `traffic_sign=variable_message` and
 `man_made=surveillance` with `surveillance:zone=traffic` and `camera:mount=gantry`.
 Camera gantries carry multiple camera housings. The road geometry determines
-the supports and placement, and electronic boards show a French safety message.
+the supports and placement. Electronic boards use the same 5.4 m by 1.4 m
+black cabinet and amber dot-matrix face throughout France, with a French safety
+message.
 
 The *corridor de sécurité* boards are planned at 300 m intervals on the A7,
 A10, A11 and A62. The 130/110 rain reminder needs an explicitly mapped 130 km/h

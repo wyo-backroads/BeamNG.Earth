@@ -24,10 +24,15 @@ def flat(lat, lon):
     return np.zeros_like(lat)
 
 
+def route_ll(x, y=0.):
+    return 4. + x / (111320. * np.cos(np.radians(46.))), 46. + y / 111132.
+
+
 def network():
     ids = np.arange(1, 10, dtype=np.int64)
-    points = np.asarray([ll(0.), ll(9000.), ll(18000.), ll(23000.), ll(23400., 1000.),
-                         ll(0., 21.), ll(23000., 21.), ll(8000., 2100.), ll(12000., 2100.)])
+    points = np.asarray([route_ll(0.), route_ll(90000.), route_ll(180000.), route_ll(243000.),
+                         route_ll(243400., 1000.), route_ll(0., 21.), route_ll(243000., 21.),
+                         route_ll(80000., 2100.), route_ll(120000., 2100.)])
     highway = {'highway': 'motorway', 'oneway': 'yes', 'ref': 'A 26'}
     main = [(100, ids[:2], highway),
             (101, ids[1:3], dict(highway, destination='Saint-Étienne;Reims;Sarrebourg')),
@@ -36,7 +41,7 @@ def network():
             (104, ids[7:9], dict(highway, ref='A 4'))]
     links = [(201, ids[3:5], {'highway': 'motorway_link', 'destination': 'Saint-Étienne'})]
     places = [dict(id=uid, name=name, place='city', lon=lon, lat=lat) for uid, name, (lon, lat) in
-              [(1, 'Saint-Étienne', points[4]), (2, 'Reims', ll(12000., 50.)), (3, 'Sarrebourg', points[8])]]
+              [(1, 'Saint-Étienne', points[4]), (2, 'Reims', route_ll(120000., 50.)), (3, 'Sarrebourg', points[8])]]
     return main, links, (ids, points[:, 0], points[:, 1]), places
 
 
@@ -47,14 +52,24 @@ class DistanceBoardTest(unittest.TestCase):
         self.assertEqual(len(rows), 3)
         self.assertEqual([r['main_ids'] for r in rows], [[100], [101], [102]])
         self.assertEqual([r['label']['names'] for r in rows], [['Saint-Étienne']] * 3)
-        self.assertEqual([r['label']['distances'] for r in rows], [['20'], ['12'], ['4']])
+        self.assertEqual([r['label']['distances'] for r in rows], [['164'], ['84'], ['4']])
         self.assertEqual([r['label']['routes'] for r in rows], [['A26']] * 3)
         first, second, third = rows
         for a, b in ((first, second), (second, third)):
-            self.assertAlmostEqual(builder.metres(np.array(a['point']), np.array(b['point'])), 8000., delta=.2)
+            self.assertAlmostEqual(builder.metres(np.array(a['point']), np.array(b['point'])), 80000., delta=.2)
 
         measured = {100: [np.array(first['point'])]}
         self.assertEqual(builder.build(*network(), countries, measured), rows[1:])
+
+    def test_route_break_waits_a_full_interval(self):
+        ids = np.arange(1, 7, dtype=np.int64)
+        points = np.asarray([route_ll(x) for x in (0., 125000., 125010., 200000., 200010., 281000.)])
+        tags = {'highway': 'motorway', 'oneway': 'yes', 'ref': 'A 26', 'destination': 'Reims'}
+        main = [(way, ids[start:start+2], tags) for way, start in ((100, 0), (101, 2), (102, 4))]
+        _, _, ways, _ = builder.network(main, [], (ids, points[:, 0], points[:, 1]))
+        stations = list(builder.potential_stations(ways, {}))
+        self.assertEqual([s['way'] for s in stations], [100, 102])
+        self.assertGreater(builder.metres(stations[1]['point'], points[4]), 79999.)
 
     def test_exact_rendered_road_and_measured_confirmation_have_priority(self):
         corridor = [('osm:w100:0', signroads.Spec(11., 'motorway', True, 1),
