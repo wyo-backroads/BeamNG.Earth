@@ -1271,18 +1271,27 @@ def bridge_rows(parapets, frame=None):
 
 
 def forest_rows(frame, infra_fn, exact, elev, decks=(), parapets=(), bridge_rails=False,
-                supported_decks_out=None, roads=()):
+                supported_decks_out=None, roads=(), mapped_halo_out=None):
     enabled = euguardrails.enabled()
     context_box = exact
-    if enabled and any(euguardrails.is_motorway_mainline(spec) for _, spec, *_ in roads):
-        # Inspect mapped verges and terminals across the tile seam. Ownership
-        # remains local, even when the neighbouring rail suppresses a fallback.
+    french = mapped_halo_out is not None or (enabled and euguardrails.near_france(frame, exact))
+    has_verge = (enabled or mapped_halo_out is not None) and any(
+        euguardrails.verge_candidate(spec, french) for _, spec, *_ in roads)
+    if has_verge:
+        # A mapped rail in another tile can still suppress a verge or median module.
         pad = euguardrails.VERGE_CONTEXT_M
         x0, y0, x1, y1 = exact
         context_box = x0 - pad, y0 - pad, x1 + pad, y1 + pad
     context = _mapped_forest_rows(frame, infra_fn, context_box, elev, decks, parapets, bridge_rails,
                                   supported_decks_out, roads)
+    rows = context
+    if context_box is not exact:
+        rows = []
+        for row in context:
+            if geotiles.box_owns(exact, *row[1:3]):
+                rows.append(row)
+            elif mapped_halo_out is not None:
+                mapped_halo_out.append(row)
     if not enabled:
-        return context
-    rows = context if context_box is exact else [r for r in context if geotiles.box_owns(exact, *r[1:3])]
+        return rows
     return euguardrails.extend(frame, roads, exact, elev, rows, decks, context=context)

@@ -5,7 +5,8 @@ lines); they are rare along medians (none along I-95 in Baltimore, the A2 near U
 2026-10-28), so where none is mapped a rule puts one down the median of every motorway and expressway trunk whose two
 one-way carriageways run side by side: its type by the median's width (pavement edge to edge, as drawn) and the
 country's practice (STYLES, from aerials and street photos of real places), none where the median is wide.
-Openings: no module within OPENING_M of any other road's pavement (median crossovers, ramps and their gores, crossing
+France uses one centered barrier across the full pairing range: concrete in narrow medians and double-sided steel in
+wider ones. Openings: no module within OPENING_M of any other road's pavement (median crossovers, ramps and their gores, crossing
 roads), none in any carriageway, none in tunnels (only ground parts and decks carry one). On a bridge only where its
 two decks are one slab (roadmesh.MEDIAN_JOIN_M: no parapets between them), at the decks' height; decks further apart
 have their own parapets.
@@ -63,6 +64,8 @@ STYLES = {
     "se": ((4.0, STEEL, JERSEY, JERSEY, CABLE, JERSEY),
            (12.0, STEEL, STEEL, STEEL, CABLE, NONE)),
     "fr": ((4.0, JERSEY, JERSEY, JERSEY, JERSEY, JERSEY),
+           (MAX_GAP_M, STEEL, STEEL, STEEL, STEEL, STEEL)),
+    "mc": ((4.0, JERSEY, JERSEY, JERSEY, JERSEY, JERSEY),
            (12.0, RAILS, JERSEY, RAILS, RAILS, NONE)),
     "es": ((3.0, JERSEY, JERSEY, JERSEY, JERSEY, JERSEY),
            (14.0, RAILS, RAILS, RAILS, RAILS, NONE)),
@@ -78,7 +81,8 @@ REGIONS = {c: r for r, cs in (
     ("na", "US CA PR"),
     ("north", "DE NL BE LU AT CH LI DK NO FI IS PL CZ SK HU SI EE LV LT GB IE IM JE GG"),
     ("se", "SE"),
-    ("fr", "FR MC"),
+    ("fr", "FR"),
+    ("mc", "MC"),
     ("es", "ES PT AD GI"),
     ("it", "IT SM VA MT GR CY"),
     ("jp", "JP"),
@@ -91,10 +95,19 @@ def style(country):
     return STYLES[REGIONS.get((country or "").upper(), "default")]
 
 
-def _key(fid, pts):
-    """A carriageway piece's order, the same in every tile: its id and first point."""
+def _key(fid, pts, travel=0):
+    """Tile-independent ownership; French through pieces prefer one travel direction."""
     h = hashlib.blake2b(f"{fid}:{pts[0, 0]:.1f}:{pts[0, 1]:.1f}".encode("utf-8"), digest_size=8).digest()
-    return int.from_bytes(h, "big", signed=True)
+    value = int.from_bytes(h, "big", signed=True)
+    if not travel:
+        return value
+    dx, dy = (pts[-1] - pts[0]) * travel
+    # Overture can split either side anywhere, independently of the other side. A random piece order can therefore
+    # change which line supplies the 3 m modules mid-run. Prefer the same side along a straight or gently curved road.
+    # The hash still breaks ties between pieces whose overall directions lie in the same half-plane.
+    if dx + dy > 0. or (dx + dy == 0. and dx > 0.):
+        return value | -(1 << 63)
+    return value & ((1 << 63) - 1)
 
 
 def _mapped_segments(rows):
@@ -111,18 +124,22 @@ def _mapped_segments(rows):
 
 SE_KMH = 70.0            # Sweden: a rural primary, secondary or tertiary at this or more is a 2+1 road's carriageway
                          # too (Overpass, 2026-11-02: 1590 km of primary and 480 km of the other two, by 1 / 2 lanes)
+FR_EXPRESSWAY_KMH = 70.0  # a lower-class road needs both detected dual carriageways and an expressway-like speed
 
 
 def flags_of(spec, deck=False, country=None):
     """medians.rs's flags of a carriageway: bit 0 a candidate (a motorway / trunk one-way carriageway that is no ramp
-    and no street with sidewalks; in Sweden a fast rural primary, secondary or tertiary too), 1 a ramp, 2 travel against its
+    and no street with sidewalks; qualifying lower classes in France and Sweden too), 1 a ramp, 2 travel against its
     geometry, 3 urban, 4 WIDE_LANES or more, 5 a motorway, 6 a bridge deck."""
     import roads as roadsmod
     classes = ("motorway", "trunk")
     kmh = spec.kmh or 0.0
-    sweden = (country or "").upper() == "SE"
+    region = (country or "").upper()
+    sweden = region == "SE"
     if sweden and (kmh >= roadsmod.NO_WALK_KMH or (kmh >= SE_KMH and not spec.urban)):
         classes += ("primary", "secondary", "tertiary")
+    if region == "FR" and (kmh >= roadsmod.NO_WALK_KMH or (spec.median and kmh >= FR_EXPRESSWAY_KMH and not spec.urban)):
+        classes += ("primary", "secondary")
     cand = (spec.cls in classes and bool(spec.oneway) and not spec.link
             and spec.kind in roadsmod.BUILT and not roadsmod.has_sidewalks(spec))
     wide = spec.lanes >= WIDE_LANES if spec.lanes else float(spec.width) >= WIDE_M
@@ -135,6 +152,7 @@ def modules(roads_near, box, left_hand=False, country=None, mapped_rows=(), deck
     ...)) and the bridge decks ((fid, spec, xy (k, 2), z (k,), ...): BridgeProfiles.parts)."""
     import roads as roadsmod
     import roadmesh
+    french = (country or "").upper() == "FR"
     pts, zs, off, half, flags, keys, allow = [], [], [0], [], [], [], []
     lines = [(item[0], item[1], np.asarray(item[2], np.float64)[:, :2], None) for item in roads_near]
     lines += [(item[0], item[1], np.asarray(item[2], np.float64)[:, :2], np.asarray(item[3], np.float64))
@@ -148,8 +166,9 @@ def modules(roads_near, box, left_hand=False, country=None, mapped_rows=(), deck
         off.append(off[-1] + len(xy))
         half.append(float(spec.width) / 2)
         flags.append(f)
-        keys.append(_key(fid, xy))
-        allow.append(max(EDGE_ALLOW_M, roadsmod.edge_margin(spec) - SHOULDER_KEEP_M) if f & 1 else 0.0)
+        keys.append(_key(fid, xy, (spec.dir or 1) if french and f & 1 else 0))
+        # The French lane markings can run nearly to the pavement edge.
+        allow.append(max(EDGE_ALLOW_M, roadsmod.edge_margin(spec) - SHOULDER_KEEP_M) if f & 1 and not french else 0.0)
     if not any(f & 1 for f in flags):
         return np.zeros((0, 11), np.float64)
     fast.require(99, "median_modules")

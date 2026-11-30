@@ -1,4 +1,4 @@
-"""Optional European steel profiles and estimated motorway outer-edge rails.
+"""Optional European steel profiles and estimated roadside rails.
 
 Mapped concrete/cable barriers remain authoritative. Country presets follow the
 user's community reference map, not an engineering inventory of every road.
@@ -11,8 +11,9 @@ import dmath
 import dnp
 import geotiles
 
-VERSION='eu-road-details-2026-11-v5-motorway-verges'
+VERSION='eu-road-details-2026-11-v6-fr-verges'
 VERGE_CONTEXT_M = 32.0
+_VERGE_SPAN = np.array([[-1.5, 0., 0., 1.5, 0., 0.]], np.float64)
 PROFILES={c:('a','red') for c in
           'AD AL AM AT AX AZ BA BE BG BY CH CY CZ DE DK EE ES FI FO FR GB GE GG GI GR HR HU IE IM IS IT JE LI LT LU LV MC MD ME MK MT NL NO PL PT RO RS RU SE SI SK SM TR UA VA XK'.split()}
 for c in 'DE IE ME TR'.split():PROFILES[c]=('mixed','red')
@@ -89,6 +90,32 @@ def is_motorway_mainline(spec):
     return spec.cls == 'motorway' and spec.oneway and not spec.link and spec.kind == 'paved'
 
 
+def _french_verge(spec):
+    import roads
+    if spec.kind != 'paved' or spec.cls not in ('motorway', 'trunk', 'primary', 'secondary'):
+        return False
+    return not roads.has_sidewalks(spec) and (
+        spec.link or not spec.urban or (spec.oneway and (spec.kmh or 0) >= roads.NO_WALK_KMH))
+
+
+def verge_candidate(spec, french=False):
+    """A spec that can use motorway or French verge estimates."""
+    return spec is not None and (is_motorway_mainline(spec) or (french and _french_verge(spec)))
+
+
+def near_france(frame, box):
+    """Broad phase for metropolitan France and Corsica; ownership is checked per rail."""
+    x0, y0, x1, y1 = box[:4]
+    lat, lon, _ = frame.enu_to_geodetic(np.array([x0, x0, x1, x1]), np.array([y0, y1, y0, y1]), 0.)
+    return np.max(lat) >= 41.2 and np.min(lat) <= 51.3 and np.max(lon) >= -5.4 and np.min(lon) <= 9.7
+
+
+def _french_stations(frame, points):
+    import countrybounds
+    lat, lon, _ = frame.enu_to_geodetic(*points.T)
+    return np.array([country == 'FR' for country in countrybounds.bundled().codes_at(np.column_stack((lat, lon)))])
+
+
 def _verge_evidence(rows):
     """Mapped modules and short openings between facing mapped terminals."""
     a, b = _rail_segments(rows)
@@ -130,6 +157,18 @@ def _clear(q,segments,margin=.55):
     if segments is None:return True
     v=q[:2]-segments['a'];s=np.clip((v*segments['unit']).sum(1),0,segments['len'])
     return not (dnp.norm(v-s[:,None]*segments['unit'],axis=1)<segments['half']+margin).any()
+
+
+def _verge_clearance(segments):
+    """One native segment grid for all candidates in a tile; z is unknown for this clearance check."""
+    import fast
+    import roadwidth
+    fast.require(147, 'RoadClearance')
+    a = segments['a']
+    b = a + segments['unit'] * segments['len'][:, None]
+    z = np.full(len(a), np.nan)
+    return fast._ef.Clearance(np.column_stack((a, z)), np.column_stack((b, z)), segments['half'],
+                              np.zeros(len(a)), float(roadwidth.BUCKET))
 
 
 def sos_access(rows,phones,road_segments=None):
@@ -175,10 +214,10 @@ def sos_access(rows,phones,road_segments=None):
 
 
 def extend(frame,roads,box,elev,mapped,decks=(),*,context=None):
-    """Outer rail estimates: no crossing carriageways, ramps, bridges or mapped barriers.
+    """Verge rails with clearance from junctions, bridges and mapped barriers.
 
-    Uses full feature station origins then half-open tile ownership. This is
-    intentionally a visual motorway fallback, not a claim rails exist everywhere.
+    Full-feature station origins and half-open ownership keep the rail at tile seams.
+    France also adds eligible rural road and interchange verges.
     """
     if not enabled():return mapped
     from europeinfra import LEFT_HAND
@@ -187,11 +226,14 @@ def extend(frame,roads,box,elev,mapped,decks=(),*,context=None):
     from roadphones import on_highways
     phones=on_highways(frame,roads,box,50)
     rsegs=g._road_segments(roads)
+    clearance = _verge_clearance(rsegs) if rsegs is not None else None
     evidence=_verge_evidence(mapped if context is None else context)
     deck_segments=g._deck_segments(decks)
-    result=list(mapped);seen=set()
+    result=[];seen=set()
+    french = near_france(frame, box)
     for fid,spec,line,*_ in roads:
-        if not is_motorway_mainline(spec):continue
+        if not verge_candidate(spec, french):continue
+        french_only = not is_motorway_mainline(spec)
         line=np.asarray(line,float)
         if len(line)<2 or line.shape[1]<3:continue
         identity=(str(fid),tuple(np.round(line[0,:2],2)),tuple(np.round(line[-1,:2],2)))
@@ -203,24 +245,48 @@ def extend(frame,roads,box,elev,mapped,decks=(),*,context=None):
         stations=(np.arange(count)+.5)*(length/count)
         # Existing source direction is preserved; dir chooses the driving side.
         pts,tans=f._at(line,stations);before,_=f._at(line,stations-1.5);after,_=f._at(line,stations+1.5)
-        side=(1 if country_at(frame,pts[len(pts)//2]) in LEFT_HAND else -1)*(spec.dir or 1)
-        for p,t,a,b in zip(pts,tans,before,after):
-            n=np.array([-t[1],t[0]])*side
-            q=p.copy();q[:2]+=n*(spec.width/2+1.0)
-            if not geotiles.box_owns(box,*q[:2]):continue
-            country=country_at(frame,q)
-            if country not in PROFILES:continue
-            # All carriageways protect against longitudinal overlap and junction closure.
-            if any(not _clear(q+np.r_[t*step,0.],rsegs)for step in (-1.5,0.,1.5)):continue
-            if _verge_covered(q,t[:2],n,evidence):continue
-            if deck_segments is not None and g._relate(q[:2],deck_segments,t[:2]) is not None:continue
-            forward=np.r_[t[:2],(b[2]-a[2])/3.];forward/=max(dnp.norm(forward),1e-9)
+        left_hand = not french_only and country_at(frame,pts[len(pts)//2]) in LEFT_HAND
+        side = (1 if left_hand else -1) * (spec.dir or 1)
+        # On a main one-way carriageway the median is handled by medians.py.
+        sides = (side, -side) if french_only and (spec.link or not spec.oneway) else (side,)
+        groups = {}
+        for side in sides:
+            normals = np.column_stack((-tans[:, 1], tans[:, 0])) * side
+            verge = pts.copy()
+            verge[:, :2] += normals * (spec.width / 2 + 1.)
+            owned = np.flatnonzero(geotiles.box_owns(box, verge[:, 0], verge[:, 1]))
+            if french_only and len(owned):
+                owned = owned[_french_stations(frame, verge[owned])]
+            accepted, profile = [], []
+            for i in owned:
+                q, t, n = verge[i], tans[i], normals[i]
+                country = 'FR' if french_only else country_at(frame,q)
+                if country not in PROFILES:continue
+                yaw = dmath.atan2(t[1], t[0])
+                # Check the complete module against every nearby carriageway and junction.
+                if clearance is not None and not clearance.clear(q[0], q[1], q[2], yaw, _VERGE_SPAN, .55, 0.):continue
+                if len(evidence[0]) and _verge_covered(q,t,n,evidence):continue
+                if deck_segments is not None and g._relate(q[:2],deck_segments,t) is not None:continue
+                if country not in groups:
+                    groups[country] = group_index(country, str(fid))
+                accepted.append(i)
+                profile.append(groups[country])
+            if not accepted:
+                continue
+            forward = np.column_stack((tans[accepted], (after[accepted, 2] - before[accepted, 2]) / 3.))
+            forward /= np.maximum(dnp.norm(forward, axis=1, keepdims=True), 1e-9)
             # The model's smooth side is -local Y; face it toward the road.
-            if side<0:forward=-forward
-            back=np.cross([0,0,1],forward);back/=max(dnp.norm(back),1e-9)
-            up=np.cross(forward,back)
-            lat,lon,_=frame.enu_to_geodetic(q[0],q[1],q[2])
-            q[2]=float(frame.geodetic_to_enu(lat,lon,float(np.asarray(elev(lat,lon))))[2])
-            row=[group_index(country,str(fid)),*map(float,q),math.degrees(dmath.atan2(forward[1],forward[0])),0.,.9,0.,*forward,*back,*up]
-            result.append(row)
-    return sos_access(localize(frame,result),phones,rsegs)
+            if side < 0:
+                forward = -forward
+            back = np.cross([0, 0, 1], forward)
+            back /= np.maximum(dnp.norm(back, axis=1, keepdims=True), 1e-9)
+            up = np.cross(forward, back)
+            yaw = np.degrees(dnp.arctan2(forward[:, 1], forward[:, 0]))
+            result.extend([group, *map(float, q), float(a), 0., .9, 0., *fwd, *bk, *u]
+                          for group, q, a, fwd, bk, u in zip(profile, verge[accepted], yaw, forward, back, up))
+    if result:
+        lat, lon, _ = frame.enu_to_geodetic(*np.array([row[1:4] for row in result]).T)
+        _, _, z = frame.geodetic_to_enu(lat, lon, elev(lat, lon))
+        for row, height in zip(result, z):
+            row[3] = float(height)
+    return sos_access(localize(frame, list(mapped) + result), phones, rsegs)

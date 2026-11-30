@@ -2089,6 +2089,7 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
     deck_parts = []                 # the bridges' parts near the tile (the median barriers' on joined decks too)
     guardrail_decks = []
     rail_decks = []                 # railways.tile_mesh fills these in below (fences.py stands walls on them)
+    mapped_halo = [] if country == "FR" else None
     try:
         deck_parts = list(bridges.parts(cells, (box[0]-10, box[1]-10, box[2]+10, box[3]+10)))
         if _bridge_fps:
@@ -2098,7 +2099,8 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
         guardrail_rows = guardrailsmod.forest_rows(frame, infra_fn, box, elev,
                                                    decks=guardrail_decks, parapets=parapets,
                                                    bridge_rails=roadmeshmod.BRIDGE_RAILS,
-                                                   supported_decks_out=low_parapet_decks, roads=near_roads)
+                                                   supported_decks_out=low_parapet_decks, roads=near_roads,
+                                                   mapped_halo_out=mapped_halo)
     except Exception as ex:
         log.warning("mapped guardrails: tile %s_%s: %s: %s", tx, ty, type(ex).__name__, ex)
         low_parapet_decks.clear()
@@ -2107,8 +2109,8 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
     import medianbarriers
     barrier_mesh, barrier_chunks = medianbarriers.tile(_s.md, frame, tx, ty, elev, urban, _s.widths, left_hand)
     guardrail_rows = medianbarriers.mapped_rows(guardrail_rows, barrier_chunks)
-    guardrail_rows = guardrail_rows + _median_rows(frame, near_roads, box, elev, left_hand, country, guardrail_rows,
-                                                   tx, ty, deck_parts, barrier_chunks)
+    guardrail_rows = guardrail_rows + _median_rows(frame, near_roads, box, elev, left_hand, country,
+                                                   guardrail_rows + (mapped_halo or []), tx, ty, deck_parts, barrier_chunks)
     guardrail_rows = guardrail_rows + _drop_rows(frame, near_roads, box, elev, guardrail_rows, tx, ty, guardrail_decks)
     wide = {}                           # (the wider cells' ways, both of these want the same)
     guardrail_rows = guardrail_rows + _motesfri_rows(frame, cell_fn, near_roads, box, elev, urban, _s.widths, left_hand,

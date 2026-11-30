@@ -3655,6 +3655,8 @@ class Server:
         deck_parts = []                 # the bridges' parts near the tile (the median barriers' on joined decks too)
         guardrail_decks = []
         rail_decks = []                 # railways.tile_mesh fills these in below (fences.py stands walls on them)
+        country = self.country(anchor)
+        mapped_halo = [] if country == "FR" else None
         try:
             deck_parts = list(anchor.bridges.parts(cells, (box[0]-10, box[1]-10, box[2]+10, box[3]+10)))
             deck_parts = buildingsmod.bridge_stub_parts(_bridge_fps, deck_parts)
@@ -3663,7 +3665,8 @@ class Server:
             guardrail_rows = guardrailsmod.forest_rows(anchor.frame, infra_fn, box, elev,
                                                        decks=guardrail_decks, parapets=parapets,
                                                        bridge_rails=roadmeshmod.BRIDGE_RAILS,
-                                                       supported_decks_out=low_parapet_decks, roads=near_roads)
+                                                       supported_decks_out=low_parapet_decks, roads=near_roads,
+                                                       mapped_halo_out=mapped_halo)
         except Exception as ex:
             log.warning("mapped guardrails: tile %s_%s: %s: %s", tx, ty, type(ex).__name__, ex)
             # A failed mapped-data pass cannot establish that a bridge needs rails.
@@ -3674,7 +3677,7 @@ class Server:
             self.mapdata, anchor.frame, tx, ty, elev, urban, self.road_widths, self.left_hand(anchor))
         guardrail_rows = medianbarriers.mapped_rows(guardrail_rows, barrier_chunks)
         guardrail_rows = guardrail_rows + blockworker._median_rows(
-            anchor.frame, near_roads, box, elev, self.left_hand(anchor), self.country(anchor), guardrail_rows, tx, ty,
+            anchor.frame, near_roads, box, elev, self.left_hand(anchor), country, guardrail_rows + (mapped_halo or []), tx, ty,
             deck_parts, barrier_chunks)
         guardrail_rows = guardrail_rows + blockworker._drop_rows(
             anchor.frame, near_roads, box, elev, guardrail_rows, tx, ty, guardrail_decks)

@@ -69,7 +69,8 @@ class RailsTest(unittest.TestCase):
                 self.assertEqual({r[2] for r in self.rows()}, {-4.5, 22.5})
         with mock.patch.object(eu,'country_at',return_value='US'):self.assertEqual(self.rows(),[])
         with mock.patch.dict(os.environ,{'BNE_EU_ROAD_DETAILS':'off'}):self.assertEqual(self.rows(),[])
-        self.assertEqual(self.rows(rr=[highway(link=True)]),[])
+        self.assertEqual(eu.extend(geodesy.EnuFrame(47., 8.), [highway(link=True)],
+                                   (0., -20., 512., 40.), flat, []), [])
         self.assertEqual(eu.PROFILES['HR'],('b','red'))
         self.assertEqual(eu.PROFILES['PL'],('b','red'))
         self.assertEqual(eu.PROFILES['DE'],('mixed','none'))
@@ -106,6 +107,20 @@ class RailsTest(unittest.TestCase):
         self.assertTrue(any(abs(r[1] - 50.) < 1.5 and r[2] > 0. for r in rows))
         self.assertFalse(any(abs(r[1] - 50.) < 1.5 and r[2] < 0. for r in rows))
         self.assertNotIn(-7.5, {r[2] for r in rows})
+
+    def test_mapped_median_halo_informs_the_next_tile_without_owning_the_rail(self):
+        import medians
+        mapped = [0, 50., 8., 0., 0., 0., .9, 0., 1., 0., 0., 0., 1., 0., 0., 0., 1.]
+        box = (0., 8.5, 512., 40.)
+        halo = []
+        with mock.patch.object(guardrails, '_mapped_forest_rows', return_value=[mapped]):
+            rows = guardrails.forest_rows(self.frame, None, box, flat, roads=self.roads, mapped_halo_out=halo)
+        self.assertEqual(halo, [mapped])
+        self.assertNotIn(8., {r[2] for r in rows})
+        raw = medians.modules(self.roads, box, country='FR')
+        safe = medians.modules(self.roads, box, country='FR', mapped_rows=halo)
+        self.assertTrue(any(min(start, end) < 50. < max(start, end) for start, end in raw[:, [2, 4]]))
+        self.assertFalse(any(min(start, end) < 50. < max(start, end) for start, end in safe[:, [2, 4]]))
 
     def test_tile_ownership_and_mapped_barrier_suppression(self):
         union=self.rows();split=self.rows((0,-20,256,40))+self.rows((256,-20,512,40))
@@ -146,7 +161,29 @@ class RailsTest(unittest.TestCase):
         cross=('cross',sp,np.array([[100.,-50,0],[100.,50,0]]),7.7)
         rows=self.rows(rr=self.roads+[cross])
         self.assertTrue(rows)
-        for r in rows:self.assertGreater(abs(r[1]-100),3.+1.5+.54)
+        for r in rows:
+            if abs(r[8]) > .9:
+                self.assertGreater(abs(r[1]-100),3.+1.5+.54)
+
+    def test_french_rural_roads_and_interchange_links_use_clear_verges(self):
+        def road(cls, *, link=False, urban=False, sides=None):
+            fid, sp, points, lon = highway(link=link)
+            sp = sp._replace(cls=cls, oneway=link, urban=urban, sides=sides)
+            return [(fid, sp, points, lon)]
+
+        for cls, link in [('primary', False), ('secondary', False), ('motorway', True), ('trunk', True)]:
+            with self.subTest(cls=cls, link=link):
+                rr = road(cls, link=link)
+                rows = self.rows(rr=rr)
+                self.assertGreater(len(rows), 300)
+                self.assertEqual({r[2] for r in rows}, {-4.5, 4.5})
+                self.assertEqual({r[0] for r in rows}, {eu.group_index('FR')})
+                left = self.rows(box=(0., -20., 256., 40.), rr=rr)
+                right = self.rows(box=(256., -20., 512., 40.), rr=rr)
+                self.assertEqual(sorted(rows), sorted(left + right))
+        self.assertEqual(self.rows(rr=road('secondary', urban=True)), [])
+        self.assertEqual(self.rows(rr=road('primary', sides=(1,))), [])
+        self.assertEqual(self.rows(rr=road('residential')), [])
 
 
 class SignsTest(unittest.TestCase):

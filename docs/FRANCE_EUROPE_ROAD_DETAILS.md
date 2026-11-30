@@ -104,9 +104,11 @@ Paved, one-way motorway mainlines can receive estimated rails on the outside
 edge of each carriageway throughout the supported European countries. The
 placement follows the local driving side. Mapped barriers take precedence on
 their own side, including those just across a tile boundary. Short openings
-between two facing mapped terminals stay open. Ramp carriageways, crossings
-and parallel bridge decks are excluded by the placement checks. Bridge and
-median generation follow their own rules.
+between two facing mapped terminals stay open. France also generates roadside
+rails on qualifying rural primary and secondary highways and on interchange
+ramps, wherever the pavement and local access leave room. Divided French
+expressways use concrete in narrow medians and double-sided steel in wider
+ones. The generators leave road crossings and mapped access openings clear.
 
 Autostrade per l'Italia reports about 4,161 km of replaced or upgraded lateral
 barriers on its network. The Norwegian NVDB and Dutch Rijkswaterstaat maintain
@@ -135,6 +137,23 @@ dimensions are visual estimates. Concrete/cable and rails at another elevation
 are untouched. No emergency stopping lane or lay-by is invented from a phone
 node alone. Data provenance and refresh instructions are in
 `server/data/fr_road_details.NOTICE.md`.
+
+## French motorway scenery signs
+
+Occasional roadside panels mark landmarks, rivers, viaducts, regional borders,
+crosswind locations, truck inspection sites and escape ramps. The bundle also
+includes emergency-refuge signs from mapped bays and next-service boards with
+driving distances measured along the signed carriageway to the access ramp.
+The source catalogues record OpenStreetMap attribution. Regional, landmark
+and specialist boards use reviewed sites, and the emergency-refuge and
+next-service catalogues draw from the nationwide November 28, 2026 extract.
+The layout checks road direction, pavement, terrain and nearby boards before
+exporting a sign.
+
+The fork's `tools/build_fr_scenery.py` refreshes the emergency-bay catalogue
+from a Geofabrik France extract and the matching signed-road index build
+inputs. `tools/build_fr_next_service.py` rebuilds the next-service catalogue
+from those road inputs and updated service-area data.
 
 ## Rebuild and validation
 

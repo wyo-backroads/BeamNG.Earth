@@ -62,6 +62,45 @@ class MedianTest(unittest.TestCase):
         self.assertAlmostEqual(xs[0], -3.25)
         self.assertAlmostEqual(xs[-1], 3.25)
 
+    def test_french_divided_highways_use_a_single_centered_barrier(self):
+        for cls in ("motorway", "trunk"):
+            for gap, barrier in ((2., medians.JERSEY), (8., medians.STEEL), (21., medians.STEEL)):
+                with self.subTest(road=cls, gap=gap):
+                    m = mods(pair(gap, cls=cls, urban=True), "FR")
+                    self.assertGreater(len(m), 70)
+                    self.assertTrue((m[:, 0] == barrier).all())
+                    self.assertLess(np.abs(m[:, [2, 4]]).max(), .01)
+                    if barrier == medians.STEEL:
+                        rows = medians.fast._ef.median_rows(np.ascontiguousarray(m[:3]), np.zeros(3), np.zeros(3))
+                        self.assertEqual(set(np.asarray(rows)[:, 1]), {-.25, .25})
+
+    def test_french_expressway_leaves_real_openings_and_keeps_the_rest(self):
+        near = [(fid, sp._replace(kmh=90), p, z) for fid, sp, p, z in pair(8., cls="secondary")]
+        cross = ("cross", spec("service", 4., 0, oneway=False), np.array([[-30., 0., 0.], [30., 0., 0.]]), 0.)
+        m = mods(near + [cross], "FR")
+        self.assertGreater(len(m), 70)
+        self.assertTrue((m[:, 0] == medians.STEEL).all())
+        self.assertGreaterEqual(np.abs(m[:, [3, 5]]).min(), 2. + medians.OPENING_M)
+        self.assertFalse(len(mods([(fid, sp._replace(kmh=50), p, z) for fid, sp, p, z in near], "FR")))
+        self.assertFalse(len(mods(pair(.2), "FR")))
+
+    def test_french_median_continues_across_staggered_carriageway_splits(self):
+        a, b = pair(8.)
+
+        def split(row, prefix, cuts):
+            _, sp, p, lon = row
+            return [(f"{prefix}{i}", sp, line(p[0, 0], low, high), lon)
+                    for i, (low, high) in enumerate(zip(cuts, cuts[1:]))]
+
+        near = split(a, "A", (-400., -33.5, -6., 2., 15.3, 400.))
+        near += split(b, "B", (-400., -13., 9., 67.5, 400.))
+        m = mods(near, "FR")
+        spans = np.sort(m[:, [3, 5]], axis=1)
+        spans = spans[np.argsort(spans[:, 0])]
+        self.assertGreater(len(spans), 80)
+        self.assertLess((spans[1:, 0] - spans[:-1, 1]).max(), .3)
+        self.assertTrue((m[:, 1] == 0).all())
+
     def test_a_bend_keeps_the_wall_whole(self):
         # wide carriageways (16.6 m half widths, Phoenix's I-10) with a 4 degree kink in one: no gap, no ends at it
         k = np.radians(4.0)
@@ -183,10 +222,10 @@ class MedianTest(unittest.TestCase):
         fast_past_houses = medians.flags_of(sp._replace(urban=True), False, "SE")
         self.assertEqual(fast_past_houses & 1, 1)
         self.assertEqual(fast_past_houses & 8, 0, "the rural cable, not a town's kerb")
-        for rows in medians.STYLES.values():
+        for region, rows in medians.STYLES.items():
             widths = [r[0] for r in rows]
             self.assertEqual(widths, sorted(widths))
-            self.assertLessEqual(widths[-1], 20.0)
+            self.assertLessEqual(widths[-1], medians.MAX_GAP_M if region == "fr" else 20.0)
 
 
 if __name__ == "__main__":
