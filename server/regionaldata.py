@@ -139,6 +139,23 @@ def file(name):
     return os.path.join(_build_dir(), name)
 
 
+def cached_file(name):
+    """Path and expected checksum from a local/pinned build, without starting a network fetch."""
+    pages = _pages()
+    folder = _local()
+    if folder is not None:
+        info = pages.current()
+    else:
+        build = pages.known(recheck_s=5.)
+        if build is None or pages.dir is None:
+            return None
+        info = pages.manifest
+        folder = os.path.join(pages.dir, str(build))
+    checksum = (info or {}).get("files", {}).get(name)
+    path = os.path.join(folder, name)
+    return (path, checksum) if checksum and os.path.isfile(path) else None
+
+
 def dataset(ds):
     m = manifest()
     got = (m or {}).get("datasets", {}).get(ds)

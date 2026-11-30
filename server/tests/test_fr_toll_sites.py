@@ -11,10 +11,12 @@ import numpy as np
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 import euguardrails
+import franceroads
 import frtollsites
 import frtolls
 import geodesy
 import mapgeom
+import roads as roadmeshes
 import signmesh
 import signplacement
 import signroads
@@ -100,6 +102,81 @@ class TollSiteTest(unittest.TestCase):
         self.assertAlmostEqual(east[1].x - east[0].x, 5.8)
         self.assertAlmostEqual((east[0].x + east[1].x) / 2., site.centre[1] - 2. - .875)
         self.assertTrue(all(abs(lane.front_x - lane.x) > .5 for lane in west))
+
+    def test_french_motorway_booth_sits_on_the_actual_painted_separator(self):
+        line = np.array([[-220., 0., 0.], [0., 0., 0.], [220., 0., 0.]])
+        roof = frtollsites.Roof(np.array([[-7., -11.], [7., -11.], [7., 11.], [-7., 11.]]), 'mapped')
+        raw = roadmeshes.Spec(14., 'paved', False, 'motorway', oneway=True, dir=1, lanes=2, france=True)
+        with patch.object(franceroads, 'ON', True):
+            for direction in (1, -1):
+                with self.subTest(direction=direction):
+                    spec = raw._replace(dir=direction)
+                    projected = signroads.spec(spec)
+                    self.assertNotEqual(projected.drive_offset, 0.)
+                    pavement = signroads.Pavements([('main', projected, line, spec.width)])
+                    nodes = [(0., 0., 'toll_booth', {}, '100')]
+                    site, = frtollsites.plans(FRAME, BOX, flat, pavement, nodes, [roof])
+                    pad, = (part for part in site.pads if part.divider)
+                    right = np.array([site.travel[1], -site.travel[0]])
+                    local = np.array(site.centre[:2]) + pad.x * right
+                    stripes = [points for look, _, points in franceroads.paint(spec, line)
+                               if look['kind'] == 'lane']
+                    self.assertTrue(stripes)
+                    self.assertAlmostEqual(local[1], stripes[0][0, 1], places=5)
+                    self.assertTrue(all(abs(pad.x - lane.x) >= (pad.width + pad.opening) / 2.
+                                        for lane in site.lanes))
+        with patch.object(franceroads, 'ON', False):
+            projected = signroads.spec(raw)
+            self.assertEqual(frtollsites._paint_offset(projected), projected.drive_offset)
+
+    def test_full_width_motorway_keeps_three_lanes_and_uses_a_verified_roof_margin(self):
+        spec = signroads.Spec(12.30, 'motorway', True, 1, kmh=130., drive_width=12., lanes=3,
+                              drive_offset=1.5, paint_offset=0.)
+        line = np.array([[-220., 0., 0.], [0., 0., 0.], [220., 0., 0.]])
+        roads = signroads.Pavements([('main', spec, line, spec.width)])
+        nodes = [(0., 0., 'toll_booth', {'name': 'Péage'}, '100')]
+        ring = np.array([[-7., -11.], [7., -11.], [7., 11.], [-7., 11.]])
+        roof = frtollsites.Roof(ring, 'mapped')
+        duplicate = ('main', spec._replace(width=14., drive_width=13.7, lanes=2), line, 14.)
+        neighbour = ('nearby', spec, line + (0., 40., 0.), spec.width)
+        wide = signroads.Pavements([duplicate, neighbour])
+        context = signroads.Context(lambda _key: None)
+        barriers = signplacement.pavement([(.1, np.array([[-9., side*6.8], [9., side*6.8]]))
+                                         for side in (-1, 1)])
+        with (patch.object(context, 'pavements', side_effect=lambda *_, margin=None: roads if margin == 0. else wide),
+              patch.object(frtollsites, '_source', return_value=(nodes, [roof])),
+              patch.object(euguardrails, 'country_at', return_value='FR')):
+            site, = frtollsites.tile_plans(None, FRAME, BOX, flat, context)
+            combined = frtollsites._toll_pavements(context, FRAME, np.array([[FRAME.lon0, FRAME.lat0]]), False)
+            self.assertEqual([(fid, sp.lanes) for fid, sp, *_ in combined], [('main', 3), ('nearby', 3)])
+        pad, = site.pads
+        self.assertEqual(len(site.lanes), 3)
+        self.assertFalse(pad.divider)
+        self.assertGreater(abs(pad.x)-pad.width/2., sum(l.width for l in site.lanes)/2.)
+        self.assertTrue(all(lane.passage is None for lane in site.lanes))
+        shape, _ = frtollsites.add_plazas(None, (site,), (0., 0., 0.))[0]
+        self.assertIn(shape.materials.index(frtolls.TOLL_MATERIALS['glass']), shape.tm)
+
+        blocked, = frtollsites.plans(FRAME, BOX, flat, roads, nodes, [roof], barriers=barriers)
+        self.assertFalse(blocked.pads)
+        short_roof = replace(roof, ring=ring * np.array([1., .56]))
+        narrow, = frtollsites.plans(FRAME, BOX, flat, roads, nodes, [short_roof])
+        self.assertFalse(narrow.pads)
+
+    def test_shifted_paint_centres_dividers_and_preserves_the_outer_opening(self):
+        spec = signroads.Spec(18., 'motorway', True, 1, kmh=70., drive_width=17.7, lanes=3,
+                              drive_offset=1.5, paint_offset=0.)
+        line = np.array([[-220., 0., 0.], [0., 0., 0.], [220., 0., 0.]])
+        pavements = signroads.Pavements([('main', spec, line, spec.width)])
+        pavements.paint_axes = {id(line): roadmeshes.offset_polyline(line, -1.35)}
+        nodes = [(0., 0., 'toll_booth', {'name': 'Péage'}, '100')]
+        roof = frtollsites.Roof(np.array([[-7., -14.], [7., -14.], [7., 14.], [-7., 14.]]), 'mapped')
+        site, = frtollsites.plans(FRAME, BOX, flat, pavements, nodes, [roof])
+        left, right = sorted((pad for pad in site.pads if pad.divider), key=lambda pad: pad.x)
+        self.assertAlmostEqual(left.x, 1.35 - 2.95)
+        self.assertAlmostEqual(right.x, 1.35 + 2.95)
+        self.assertLess(right.width, left.width)
+        self.assertGreaterEqual(spec.width / 2. - right.x - right.width / 2., right.opening)
 
     def test_wide_toll_lanes_under_a_mapped_roof_fit_divider_booths(self):
         roads, nodes, roofs = wide_station()

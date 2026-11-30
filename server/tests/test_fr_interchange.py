@@ -55,6 +55,21 @@ class InterchangeTest(unittest.TestCase):
                         <= {call.args[0] for call in text.call_args_list})
         self.assertTrue(np.isfinite(frinterchange.mesh(whole, (0., 0., 0.))[0]).all())
 
+    def test_through_ink_stays_inside_either_panel_edge(self):
+        for side in (-1, 1):
+            through = (('A630', 'E5'), ('BORDEAUX-CENTRE', 'BORDEAUX SAINT-JEAN - CENTRE-VILLE'))
+            branches = [dict(side=side, routes=('A62', 'E72'), names=('TOULOUSE', 'AGEN'), number='19')]
+            width, height = frinterchange._size('D42', branches, through)
+            sign = dict(centre=(0., 0., 0.), travel=(0., 1.), width=width, height=height, through=through,
+                        distance='1500 m', branches=branches, bottom=1.5, post_offsets=(-.31, .31), bases=(0., 0.),
+                        interchange='D42')
+            shape = signmesh.Mesh()
+            frinterchange.draw(shape, sign)
+            ink = [shape.p[j] for i, tri in enumerate(shape.t) if shape.tm[i] == signmesh.print_ink(signmesh.GLYPH_WHITE)
+                   for j in tri]
+            self.assertTrue(ink)
+            self.assertLessEqual(max(abs(x) for x, _, _ in ink), width/2.-frinterchange.PRINT_INSET_M+1e-6)
+
     def test_numbered_exit_uses_only_diagram_and_preserves_mapped_left_side(self):
         extra = dict(self.exit['exit'], side=-1,
                      ramp=[ll(250., 0.), ll(290., 65.), ll(370., 110.)])

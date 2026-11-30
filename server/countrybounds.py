@@ -7,6 +7,7 @@ parts of two different territories overlapping, returns None. There is deliberat
 without the data (offline before its first download) every lookup is None and the stock scenery stays.
 """
 from functools import lru_cache
+import hashlib
 import logging
 
 import numpy as np
@@ -69,6 +70,26 @@ def bundled():
     """The border index of the regional data build in use (Absent until one is reachable)."""
     import regionaldata
     return _loaded(regionaldata.signature())
+
+
+@lru_cache(maxsize=1)
+def _read_cached(path, checksum):
+    with open(path, "rb") as data:
+        if hashlib.file_digest(data, "sha256").hexdigest() != checksum:
+            raise ValueError("country border checksum mismatch")
+    return BandIndex(path)
+
+
+def cached():
+    """Look up the pinned index if it is already available locally."""
+    import regionaldata
+    info = regionaldata.cached_file(FILE)
+    if info is not None:
+        try:
+            return _read_cached(*info)
+        except (OSError, ValueError):
+            pass
+    return _ABSENT
 
 
 def signature():

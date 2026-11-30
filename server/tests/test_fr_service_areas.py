@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 import frroadmesh
 import frservices
+import railtags
 import signmesh
 import signshards
 from test_sign_layout import FRAME, fixture, flat, ll
@@ -109,14 +110,79 @@ class FrenchServiceAreasTest(unittest.TestCase):
         self.assertEqual([sign['distance'] for sign in actual], list(COUNTDOWN[1:]))
         self.assertEqual([sign['advance_m'] for sign in actual], [750., 500., 250.])
 
-    def test_overlapping_board_relocates_before_dropping_countdown_slot(self):
+    def test_countdown_is_lower_and_relocates_with_a_measured_legend(self):
         self.exit['exit']['label']['fr_services'] = ['Aire de Test']
         box = (-1200., -150., 0., 150.)
         with patch('euguardrails.country_at', return_value='FR'):
             unblocked = frservices.placements(FRAME, [self.exit], self.context, box, flat, (), False, [])
             signs = frservices.placements(FRAME, [self.exit], self.context, box, flat, (), False, [unblocked[0]])
-        self.assertEqual([sign['distance'] for sign in signs], list(COUNTDOWN))
-        self.assertEqual([sign['advance_m'] for sign in signs], [975., 750., 500., 250.])
+        self.assertEqual([sign['distance'] for sign in signs], ['925 m', *COUNTDOWN[1:]])
+        self.assertEqual([sign['advance_m'] for sign in signs], [925., 750., 500., 250.])
+        self.assertFalse(frservices.sightline_conflict(signs[0], unblocked[0]))
+        self.assertAlmostEqual(signs[0]['bottom']-max(signs[0]['bases']), 1.30, delta=.02)
+
+    def test_close_guides_keep_a_physically_clear_countdown_if_full_gap_cannot_fit(self):
+        self.exit['exit']['label']['fr_services'] = ['Aire de Test']
+        box = (-1200., -150., 0., 150.)
+        with patch('euguardrails.country_at', return_value='FR'):
+            initial, *_ = frservices.placements(FRAME, [self.exit], self.context, box, flat, (), False, [])
+            other = [dict(initial, centre=[initial['centre'][0]+dx, *initial['centre'][1:]],
+                          road_point=[initial['road_point'][0]+dx, initial['road_point'][1]])
+                     for dx in (-90., -30., 30., 90.)]
+            retained = frservices.placements(FRAME, [self.exit], self.context, box, flat, (), False, other)
+        self.assertEqual([s['distance'] for s in retained], list(COUNTDOWN))
+
+    def test_n118_fuel_and_exit_eight_keep_distinct_advance_stations(self):
+        import exitsigns
+        from geodesy import EnuFrame
+
+        root = Path(frservices.__file__).with_name('data') / 'fr_signs'
+        regional = railtags.SignTags(None, None, local=root)
+        rows = regional.query(2.14, 48.69, 2.20, 48.75, kinds=('exit',))
+        by_ramp = {row['exit']['ramp_id']: row for row in rows}
+        fuel, city = [by_ramp[ramp] for ramp in (370956708, 718973719)]
+        frame = EnuFrame(48.72, 2.17)
+        changes = frservices.space_guide_stations(frame, [fuel, city], (-2500., -2500., 2500., 2500.))
+        self.assertEqual(set(changes), {fuel['id'], city['id']})
+
+        def station(row, distance):
+            path = exitsigns._xy(frame, row['exit']['approach'])
+            length = exitsigns._station(path, 1e12)[2]
+            point, travel, _ = exitsigns._station(path, length - distance)
+            return dict(centre=point, road_point=point, travel=travel)
+
+        for city_d in changes[city['id']]:
+            for fuel_d in (0., exitsigns.DECISION_M, *changes[fuel['id']]):
+                self.assertFalse(frservices.sightline_conflict(station(city, city_d), station(fuel, fuel_d)))
+        self.assertFalse(frservices.space_guide_stations(frame, [city], (-2500., -2500., 2500., 2500.)))
+
+    def test_two_separate_raised_guides_can_gain_clearance_across_a_tile_edge(self):
+        import exitsigns
+        import frmotorway_layout
+        import signlayout
+
+        extra = self.exit['exit']
+        oid = self.exit['id']
+        path = exitsigns._xy(FRAME, extra['approach'])
+        last = exitsigns._station(path, 1e12)
+        point, travel, _ = exitsigns._station(path, last[2]-1000.)
+        guide = dict(id=oid, kind='advance', label=extra['label'], road_point=point, travel=travel,
+                     centre=[*point, 0.], advance_m=1000., distance='1000 m')
+        neighbour = dict(guide, id=-42, centre=[point[0]+53., point[1], 0.],
+                         road_point=[point[0]+53., point[1]], panels=[])
+
+        def mounted(_, sign, *args, **kw):
+            return dict(sign, centre=[*sign['road_point'], 0.], fr_advance_arm={})
+
+        with (patch.object(frmotorway_layout, '_advance_sources', return_value=([guide], {oid: (path, last)})),
+              patch.object(frmotorway_layout, '_share_advance_arms', return_value=[guide]),
+              patch.object(frmotorway_layout, '_raise_advance', side_effect=mounted)):
+            moved, = frmotorway_layout.advance_cantilevers(FRAME, [guide], [neighbour], {oid: self.exit}, {oid: []},
+                                                          flat, (), area=(-1300., -100., -700., 100.))
+        self.assertEqual((moved['distance'], moved['advance_m']), ('1050 m', 1050.))
+        self.assertFalse(frservices.sightline_conflict(moved, neighbour))
+        self.assertTrue(signlayout.owns((point[0]-10., -5., point[0]+10., 5.), moved))
+        self.assertFalse(signlayout.owns((point[0]-70., -5., point[0]-10., 5.), moved))
 
     def test_all_known_amenities_fit_the_three_icon_rows(self):
         known = tuple(frservices.ICONS)

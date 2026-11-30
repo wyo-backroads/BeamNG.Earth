@@ -55,7 +55,7 @@ def groups(frame, objects):
 
 
 def owns(box, sign):
-    x, y = sign['centre'][:2]
+    x, y = sign.get('fr_spacing_owner', sign['centre'])[:2]
     return box[0] <= x < box[2] and box[1] <= y < box[3]
 
 

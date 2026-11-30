@@ -1,0 +1,23 @@
+{
+  "bne_fr_cow": {
+    "name": "bne_fr_cow",
+    "mapTo": "bne_fr_cow",
+    "class": "Material",
+    "version": 1.5,
+    "doubleSided": true,
+    "alphaTest": true,
+    "alphaRef": 100,
+    "translucent": false,
+    "castShadows": false,
+    "Stages": [
+      {
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_farm_animals/bne_fr_cow_b.color.dds",
+        "opacityMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_farm_animals/bne_fr_cow_o.data.dds",
+        "roughnessFactor": 0.9
+      },
+      {},
+      {},
+      {}
+    ]
+  }
+}

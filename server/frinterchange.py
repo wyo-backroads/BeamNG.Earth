@@ -28,6 +28,9 @@ DIAGRAM_STATIONS = tuple(distance+offset for distance in DIAGRAM_M for offset in
 QUERY_MARGIN_M = 3250.
 ADJACENT_BRANCH_M = 320.
 SIGHTLINE_M = 60.
+PRINT_INSET_M = .20
+THROUGH_SIDE = .27
+THROUGH_CAP = .235
 MAX_SEGMENTS = 16
 EXIT_REF = re.compile(r'\d{1,3}(?:\s*(?:[a-z]|bis|ter))?', re.I)
 DATA = Path(__file__).with_name('data') / 'fr_interchanges.json.gz'
@@ -425,7 +428,10 @@ def _size(style, branches, through):
     columns = len({branch['side'] for branch in branches})
     names = [name for branch in branches for name in branch['names'][:3]]
     measured = max((sm.measure(name, 'fr_motorway')[0]*.25 for name in names), default=2.)
-    width = min(6.8, max(4.5, (measured+.35)*(3.35 if columns == 2 else 1.85)))
+    through_ink = max((sm.measure(name, 'fr_motorway')[0]*THROUGH_CAP for name in through[1][:2]), default=0.)
+    through_column = 1. - 2.*THROUGH_SIDE if columns == 1 else .55
+    width = min(6.8, max(4.5, (measured+.35)*(3.35 if columns == 2 else 1.85),
+                         (through_ink+2.*PRINT_INSET_M)/through_column))
     height = 1.42 + .26 * min(2, len(through[1])) + sum(_row_height(branch) for branch in branches)
     return width, height
 
@@ -436,22 +442,25 @@ def _text(mesh, value, x, z, width, cap, *, mixed=False, face_y=frroadmesh.BOARD
               x_offset=x, font_key=font, centre_ink=True, printed=True)
 
 
-def _routes(mesh, routes, x, z):
+def _routes(mesh, routes, x, z, column=None):
     routes = routes[:2]
     widths = [max(.66, sm.measure(ref, 'fr_motorway')[0]*.19+.23) for ref in routes]
-    cursor = x - (sum(widths)+.08*(len(widths)-1))/2.
+    span = sum(widths)+.08*max(0, len(widths)-1)
+    scale = 1. if column is None else min(1., column/max(span, .01))
+    cursor = x - span*scale/2.
     anchor = mesh.offset.copy()
     for ref, width in zip(routes, widths):
+        width *= scale
         centre = cursor+width/2.
         mesh.offset = anchor+dnp.matmul(np.array([centre, 0., 0.]), mesh.axes)
         colour = frroadmesh.route_colour(ref)
         face_y = frhighwaysigns.INSET_FACE_Y
-        frroadmesh.board(mesh, width, .32, z, sm.print_ink(colour), r=.026, body=False, face_y=face_y,
+        frroadmesh.board(mesh, width, .32*scale, z, sm.print_ink(colour), r=.026, body=False, face_y=face_y,
                          edge=sm.print_ink(sm.BLACK if colour in (sm.WHITE, sm.YELLOW) else sm.WHITE))
-        mesh.text(ref[0]+' '+ref[1:], z, face_y-sm.PRINT_GAP_M, .18, width-.13,
+        mesh.text(ref[0]+' '+ref[1:], z, face_y-sm.PRINT_GAP_M, .18*scale, width-.13*scale,
                   white=colour not in (sm.WHITE, sm.YELLOW), font_key='fr_motorway',
                   centre_ink=True, printed=True)
-        cursor += width+.08
+        cursor += width+.08*scale
     mesh.offset = anchor
 
 
@@ -496,11 +505,12 @@ def _diagram(mesh, sign, bottom):
     routes, through_names = sign['through']
     branches = sign['branches']
     sides = {branch['side'] for branch in branches}
-    trunk = -next(iter(sides))*width*.285 if len(sides) == 1 else 0.
+    trunk = -next(iter(sides))*width*THROUGH_SIDE if len(sides) == 1 else 0.
+    through_column = min(width*.55, width-2.*(abs(trunk)+PRINT_INSET_M))
     top = bottom+height
-    _routes(mesh, routes, trunk, top-.30)
+    _routes(mesh, routes, trunk, top-.30, through_column)
     for i, name in enumerate(through_names[:2]):
-        _text(mesh, name, trunk, top-.59-i*.26, width*.55, .235)
+        _text(mesh, name, trunk, top-.59-i*.26, through_column, THROUGH_CAP)
     tip = top-.55-.26*min(2, len(through_names))
     _direction_arrow(mesh, [(trunk, bottom+.56), (trunk, tip)])
     _text(mesh, sign['distance'], 0., bottom+.27, width-.40, .28, mixed=True)
@@ -510,7 +520,7 @@ def _diagram(mesh, sign, bottom):
         side = branch['side']
         height = _row_height(branch)
         label_x = side*width*(.20 if same_side else .327)
-        label_width = width*(.46 if same_side else .30)
+        label_width = min(width*(.46 if same_side else .30), width-2.*(abs(label_x)+PRINT_INSET_M))
         arrow_x = side*width*(-.069 if same_side else .13)
         _direction_arrow(mesh, [(trunk, row+.11), (trunk+side*.24, row+.35), (arrow_x, row+.55)], .13)
         header = row+height-.17
@@ -519,7 +529,7 @@ def _diagram(mesh, sign, bottom):
             if branch['routes']:
                 header -= .34
         if branch['routes']:
-            _routes(mesh, branch['routes'], label_x, header)
+            _routes(mesh, branch['routes'], label_x, header, label_width)
         for i, name in enumerate(branch['names'][:3]):
             _text(mesh, name, label_x, header-.32-.28*i, label_width, .245)
         row += height

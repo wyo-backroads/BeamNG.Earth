@@ -72,20 +72,26 @@ def texture(kind):
 
 def module(material, height, near):
     m = Mesh()
-    y_rows = (-4.56, -3.05, -1.51, .04, 1.56, 3.01, 4.59) if near else (-4.2, -1.36, 1.44, 4.09)
-    low = -.32
-    uv = ((0., 0.), (1., 0.), (1., 1.), (0., 1.))
+    y_rows = (-9.30, -7.75, -6.20, -4.65, -3.10, -1.55, 0., 1.55, 3.10, 4.65, 6.20, 7.75, 9.30)
+    if not near:
+        y_rows = y_rows[::2]
+    # Sink the ends on uneven ground while keeping the authored crop height.
+    low = -.75
+    # Texture repeats keep stalk spacing without subdividing the full-length cards.
     for i, y in enumerate(y_rows):
-        for start in (-8.15, -4.10, -.05, 3.99):
-            end = start+4.08
-            drift = .30 if i % 2 else -.30
-            m.face(material, ((start, y, low), (end, y+drift, low),
-                              (end, y+drift, height), (start, y, height)), uv)
-    crosses = (-7.30, -3.43, .45, 4.32, 7.01) if near else (-5.85, .15, 5.95)
-    for x in crosses:
-        for start in (-4.90, -.03):
-            end = start+4.84
-            m.face(material, ((x, start, low), (x-.64, end, low), (x-.64, end, height), (x, start, height)), uv)
+        drift = .30 if i % 2 else -.30
+        phase = i * .173
+        uv = ((phase, 0.), (8.+phase, 0.), (8.+phase, 1.), (phase, 1.))
+        m.face(material, ((-17.2, y, low), (17.2, y+drift, low),
+                          (17.2, y+drift, height), (-17.2, y, height)), uv)
+    crosses = (-15.5, -11.1, -6.7, -2.3, 2.1, 6.5, 10.9, 15.3)
+    if not near:
+        crosses = crosses[::2]
+    for i, x in enumerate(crosses):
+        phase = i * .233
+        uv = ((phase, 0.), (4.+phase, 0.), (4.+phase, 1.), (phase, 1.))
+        m.face(material, ((x, -9.7, low), (x-.64, 9.7, low),
+                          (x-.64, 9.7, height), (x, -9.7, height)), uv)
     return m
 
 

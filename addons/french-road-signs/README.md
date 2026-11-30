@@ -19,8 +19,10 @@ BeamNG.drive’s Mod Manager to avoid duplicate signs at the test sites.
 | A26 Exit 4 paired gantry | `50.678528, 2.244020` | Arras, southeastbound |
 | A26 Exit 4 ramp toll | `50.66824, 2.25616` | Thérouanne, off Exit 4 |
 | A26 Setques toll plaza | `50.71905, 2.17249` | Setques, toward the canopy |
+| A26 Setques divider booths | `50.7198164, 2.1712241` | Southeastbound toward the canopy |
 | A10 Saint-Arnoult countdown and plaza | `48.5510581, 1.9232001` | Paris, northeastbound |
 | A7 Lançon-de-Provence toll plaza | `43.5947870, 5.1699259` | Across the plaza, east-southeastbound |
+| A7 Lançon-de-Provence westbound booth | `43.5928579, 5.1782286` | West-northwest toward the canopy |
 | A7 Lançon 600 m Télépéage board | `43.5959601, 5.1656391` | Sign location on the eastbound approach |
 | A9 Nîmes 3,000 m notice, diagram and A54 / Exit 25 gantry | `43.7964794, 4.3069822` | Orange / Lyon, northeastbound |
 | A9 Nîmes green split marker | `43.8092935, 4.3428531` | Marker location at the A54 split |
@@ -34,11 +36,15 @@ BeamNG.drive’s Mod Manager to avoid duplicate signs at the test sites.
 | Calais N216 900 m advance motorway sign | `50.9633719, 1.9043428` | Sign location, southbound toward the A216 |
 | Calais roundabout diagram and island arrows | `50.9536259, 1.9062535` | Northbound on the ramp |
 | D301 center-post guide | `50.4528684, 2.5639449` | Sign location, eastbound toward Lens |
+| D301 Houdain bend warning and blue chevrons | `50.4592680, 2.5387613` | Bend warning, northeastbound |
+| D301 / D57 no-left-turn sign | `50.4634775, 2.5355995` | Sign location, northwestbound |
 | Calais Rue du Nord water tower | `50.9571147, 1.8761574` | Tower location |
 | N89/E70 Artigues-près-Bordeaux | `44.8687823, -0.5004103` | Bordeaux, westbound |
 | N118 Saclay | `48.7227358, 2.1679996` | Paris, northbound |
+| N118 Saclay yield | `48.7293596, 2.1660194` | Paris-bound access ramp |
 | D751 Port-Saint-Père | `47.1302072, -1.7466757` | D758 exit, westbound |
 | A47 Aire Pays du Gier countdown and variable-message display | `45.4895522, 4.5105217` | Lyon, eastbound |
+| A26 Leulinghem pasture | `50.7102091, 2.1861788` | Cow sprite location in a mapped meadow |
 | A47 Saint-Chamond 110 RAPPEL | `45.4915773, 4.5183182` | Sign location, facing eastbound traffic |
 | A43 paired 130 RAPPEL | `45.6139064, 5.2031854` | East-southeast toward Chambéry |
 | A47 Givors, Lyon and Valence kilometre board | `45.5032472, 4.5655954` | Lyon, eastbound |
@@ -46,7 +52,9 @@ BeamNG.drive’s Mod Manager to avoid duplicate signs at the test sites.
 | A43 L’Isle-d’Abeau Centre toll plaza | `45.6040116, 5.2332258` | Northbound on the toll ramp |
 | A43 Aire de l’Isle d’Abeau Nord countdown | `45.6082764, 5.2323917` | Lyon, westbound |
 | Bordeaux A630 / A62 | `44.77822, -0.56630` | Exit 19, eastbound |
+| Bordeaux A630 Bordeaux-Centre and A62 diagram | `44.7824349, -0.5860718` | Sign location |
 | Bordeaux A630 procedural stack | `44.780618, -0.578787` | Exit 18, east-southeast |
+| Bordeaux A630 Exit 18 wrong-way signs | `44.7805953, -0.5860996` | B1 sign at the lower end of the one-way off-ramp |
 | Bordeaux A630 Exit 18 cantilever | `44.7832967, -0.5880527` | Exit 18, eastbound |
 | Bordeaux A10 variable-message display | `44.8952852, -0.4972150` | Display location |
 | Aire de Thouars Nord cantilever | `44.7804071, -0.5772593` | Thouars Nord, westbound |
@@ -92,8 +100,9 @@ the reviewed A26 sites. The planner checks that the mapped crossing matches a
 generated road, then fits supports and booth islands to its lanes. Wide plazas
 can use separate canopy modules for their paved approaches. The near and distant
 building layers both omit positively identified stock toll slabs. Multi-lane
-plazas fit booths on the lane divisions where the pavement leaves room for both
-passages. At blocked sites the planner draws modules with safe foundations and
+plazas fit booths on the painted lane divisions where the pavement leaves room
+for both passages. Narrow lane groups can use a booth just outside the painted
+edge. At blocked sites the planner draws modules with safe foundations and
 clearance.
 Verified toll-bound approaches have countdown boards at 1,000 m, 750 m, 500 m
 and 250 m where the connected road and ground offer enough clearance. Short
@@ -102,8 +111,9 @@ ramps can use a closer PÉAGE board. Payment icons follow mapped lane tags.
 Mapped rest and service areas can get a blue exit strip and advance boards at
 1,000 m, 750 m, 500 m and 250 m along the directed motorway approach. The boards
 show the service area's name, mapped exit number when available, and amenity
-pictograms. The planner can shift a board up to 50 m for clearance and skips a
-station when the shoulder is blocked. Coffee and fuel symbols are game scenery
+pictograms on lower posts. Separate guide boards aim for 60 m of spacing along
+the same approach where suitable mounting space is available. A sign moved for
+spacing shows its updated distance. Coffee and fuel symbols are game scenery
 defaults. Other symbols follow mapped amenities.
 
 SOS advance signs stand 200 m before mapped emergency phones where their
@@ -118,8 +128,10 @@ choosing supports.
 
 Mapped French noise walls use transparent glass in slim frames above a low
 concrete base. Interchange boards check visibility from the driver’s approach
-before using a nearby verge. Ordinary mapped farmland can get cereal, maize or
-sunflower rows, with mapped crops, vineyards and orchards preserved.
+before using a nearby verge. Ordinary mapped farmland can get continuous cereal,
+maize or sunflower rows and a matching generated ground tone. Existing mapped
+crops, vineyards and orchards are preserved. Small groups of cow sprites can
+appear in mapped open pastures and meadows.
 
 Ground-level French water towers use a concrete model with a flared tank and
 their mapped height where available. When a building footprint and tower share
@@ -135,7 +147,11 @@ clearance. [French trial sites](https://www.legifrance.gouv.fr/jorf/id/JORFSCTA0
 
 Eligible motorway exits and expressway splits use green J14a markers. Generated
 rails on the two sides of the gore start beyond the marker. Dry, wide gores
-can also get green and white flexible posts. Exit speed plates point to the
+can also get green and white flexible posts. At the local-road end of a
+verified one-way exit, B1 signs face traffic approaching the ramp the wrong
+way. Generated guardrails start farther into the ramp. Approaches can also use
+triangular bend warnings, blue chevrons, and mapped turn restrictions or yields.
+Exit speed plates point to the
 ramp and use a mapped speed where available. Road bridges and bridge-bound
 exits can receive 3.5 t scenery plates. On verified motorway speed corridors,
 the initial speed sign is followed by a RAPPEL board about every 3 km. A divided

@@ -653,6 +653,10 @@ for suffix, height in pairs({ cereal = .9, maize = 1.7, sunflower = 1.3 }) do
   M.NO_COLLIDE[group] = true
   M.ONE_SPELLING[group] = true
 end
+M.CATALOG.fr_cow = { { '/levels/beamng_earth/art/shapes/beamngEarth/fr_farm_animals/bne_fr_cow', 1.43 } }
+M.GROUP_MAX_M.fr_cow = 245
+M.NO_COLLIDE.fr_cow = true
+M.ONE_SPELLING.fr_cow = true
 M.GROUP_MAX_M.creosote = 250       -- (as the other shrubs)
 M.NO_COLLIDE.creosote = true
 M.CATALOG.straw_s, M.CATALOG.silage_s = M.CATALOG.straw_n, M.CATALOG.silage_n

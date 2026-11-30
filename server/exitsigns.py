@@ -476,7 +476,8 @@ def _on_deck(point, chunks, radius):
 
 
 def _make_sign(obj, kind, centre, travel, road_point, frame, elev, side, width, height,
-               distance_text='', distance_m=0., state=None, ground_clearance=2.4, french_shoulder=False):
+               distance_text='', distance_m=0., state=None, ground_clearance=2.4, french_shoulder=False,
+               shoulder_road_clearance=None):
     right = np.array([travel[1], -travel[0]])
     if state is None:
         la, lo, _ = frame.enu_to_geodetic(float(centre[0]), float(centre[1]), 0.)
@@ -485,8 +486,14 @@ def _make_sign(obj, kind, centre, travel, road_point, frame, elev, side, width, 
     offsets = support_offsets(obj['exit']['label'], kind)
     if french_shoulder:
         import frsignshoulder
+        if shoulder_road_clearance is None:
+            clearance = max(ground_clearance, frsignshoulder.GROUND_CLEARANCE_M)
+            road_clearance = frsignshoulder.PAVEMENT_CLEARANCE_M
+        else:
+            clearance = ground_clearance
+            road_clearance = shoulder_road_clearance
         support = frsignshoulder.supports(frame, elev, road_point[:2], centre, travel, width, offsets,
-                                         clearance=max(ground_clearance, frsignshoulder.GROUND_CLEARANCE_M))
+                                         clearance=clearance, road_clearance=road_clearance)
         if support is None:
             return None
         z, bases, bottom = support
@@ -511,7 +518,7 @@ def _make_sign(obj, kind, centre, travel, road_point, frame, elev, side, width, 
 def place(frame, objects, roads, box, elev, chunks=(), left_hand=False, mph=True, link_ids=(),
           pavements=None, ramp_mains=None, profile=None, advance_stations=None,
           roadside_side=None, ground_clearance=2.4, advance_only=False, main_classes=MAIN_CLASSES,
-          french_shoulder=False, sign_clear=None):
+          french_shoulder=False, sign_clear=None, shoulder_road_clearance=None):
     """Place OSM destination signs along the generated mainline and in clear exit gores.
 
     Choose one clear gore on the full generated pavement, then test tile ownership.
@@ -602,7 +609,7 @@ def place(frame, objects, roads, box, elev, chunks=(), left_hand=False, mph=True
                     break
                 sign = _make_sign(obj, kind, centre, travel, at, frame, elev, side, width, height,
                                   text, distance, state, ground_clearance=ground_clearance,
-                                  french_shoulder=french_shoulder)
+                                  french_shoulder=french_shoulder, shoulder_road_clearance=shoulder_road_clearance)
                 if sign is None:
                     continue
                 if roadside_side is not None:

@@ -34,6 +34,7 @@ MODULES = (
     "test_fr_safetyboards", "test_fr_scenery", "test_fr_expressway_sources", "test_fr_sign_overlay", "test_fr_motorway_decor",
     "test_fr_distanceboards", "test_fr_service_areas", "test_fr_rappel", "test_fr_regulatory",
     "test_fr_median_signs", "test_fr_motorway_entry", "test_fr_overtaking", "test_fr_speed_median",
+    "test_fr_crops", "test_fr_pasture", "test_fr_wrongway", "test_fr_interchange_warnings",
     "test_fr_toll_mesh", "test_fr_toll_sites", "test_fr_toll_source", "test_fr_toll_plazas_native",
     "test_sign_packaging",
 )

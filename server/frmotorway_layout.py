@@ -412,6 +412,8 @@ def _advance_sources(frame, roadside, objects, contexts, area, represented=()):
         alternate = None
         if 'fr_advance_only_m' in extra:
             distances = (extra['fr_advance_only_m'],)
+        elif 'fr_guide_stations' in extra:
+            distances = extra['fr_guide_stations']
         elif extra.get('fr_reference') or len(sources) < 2:
             distances = ADVANCE_STATIONS
         else:
@@ -530,6 +532,7 @@ def _share_advance_arms(frame, roadside, overheads, objects, contexts, elev, chu
 def advance_cantilevers(frame, roadside, overheads, objects, contexts, elev, chunks, *, area=None):
     """Fit destination boards overhead at the signed station or a nearby clear section."""
     import exitsigns
+    import frservices
 
     # A finalized shared gantry already carries this exit's advance panel.
     represented = {(advance['source_id'], advance['advance_m']) for sign in overheads
@@ -548,16 +551,33 @@ def advance_cantilevers(frame, roadside, overheads, objects, contexts, elev, chu
         path, end = paths.get(oid, (None, None))
         guide = _destination_advance(sign['label'])
         existing = (*overheads, *(other for k, other in enumerate(result) if k != i and other is not None))
+        extra = obj['exit']
         candidate = _raise_advance(frame, sign, obj, pavements, elev, chunks, existing, path, allow_span=guide)
         if candidate is not None:
+            advance_neighbours = [other for other in existing if other.get('kind') == 'advance'
+                                  and (not other.get('fr_unplaced') or 'fr_advance_arm' in other)]
+            if (end is not None and not extra.get('fr_reference') and 'fr_advance_only_m' not in extra
+                    and any(frservices.sightline_conflict(candidate, other) for other in advance_neighbours)):
+                for shift in (*frservices.ALTERNATES_M[3:], *frservices.SPACING_ALTERNATES_M):
+                    distance = sign['advance_m']+shift
+                    if distance < 25. or end[2] < distance+20.:
+                        continue
+                    point, travel, _ = exitsigns._station(path, end[2]-distance)
+                    if area is not None and not (area[0] <= point[0] < area[2] and area[1] <= point[1] < area[3]):
+                        continue
+                    shifted = dict(sign, road_point=point, travel=travel, advance_m=distance, distance=f'{distance:g} m')
+                    trial = _raise_advance(frame, shifted, obj, pavements, elev, chunks, existing, path, allow_span=guide)
+                    if trial is not None and not any(frservices.sightline_conflict(trial, other)
+                                                     for other in advance_neighbours):
+                        candidate = dict(trial, fr_spacing_owner=candidate['centre'])
+                        break
             result[i] = candidate
             continue
-        extra = obj['exit']
         motorway = extra.get('main_tags', {}).get('highway') == 'motorway'
         matched = guide and (motorway or _advance_approach(extra, pavements, np.asarray(sign['road_point']),
                                                           np.asarray(sign['travel']), source=path) is not None)
         if matched and end is not None:
-            for shift in ADVANCE_SHIFTS:
+            for shift in (ADVANCE_SHIFTS[:2] if 'fr_guide_stations' in extra else ADVANCE_SHIFTS):
                 distance = sign['advance_m']+shift
                 if end[2] < distance+20.:
                     continue

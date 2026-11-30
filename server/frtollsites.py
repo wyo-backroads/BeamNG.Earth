@@ -121,6 +121,7 @@ class ApproachBand:
     paved_width: float
     lanes: tuple
     sources: tuple
+    paint_axis: np.ndarray
 
 
 @lru_cache(maxsize=1)
@@ -428,8 +429,15 @@ def _groups(crossings, roofs):
         left = [c for c in left if c.id not in used]
 
 
-def _drive_line(line, spec):
-    return roads.offset_polyline(line, spec.drive_offset) if spec.drive_offset else line
+def _paint_offset(spec):
+    return spec.drive_offset if spec.paint_offset is None else spec.paint_offset
+
+
+def _drive_line(line, spec, paint_axes=None):
+    if paint_axes is not None and id(line) in paint_axes:
+        return paint_axes[id(line)]
+    offset = _paint_offset(spec)
+    return roads.offset_polyline(line, offset) if offset else line
 
 
 def _lateral_at(line, y, near):
@@ -448,10 +456,14 @@ def _joined_crossing(crossing, pavements):
     spec = crossing.spec
     sources = [(crossing.fid, crossing.line)]
     ways = set(crossing.tags.get('osm_toll_ways', ()))
+    paint_axes = getattr(pavements, 'paint_axes', {})
+    paint = paint_axes.get(id(crossing.line))
     if not ways:
-        return crossing, tuple(sources)
+        return crossing, tuple(sources), paint
     path = crossing.line[::spec.dir]
-    offset = spec.dir * spec.drive_offset
+    offset = spec.dir * _paint_offset(spec)
+    painted = _drive_line(crossing.line, spec, paint_axes)[::spec.dir]
+    have_shift = paint is not None
     for at_start in (True, False):
         end = 0 if at_start else -1
         if dnp.norm(path[end, :2] - crossing.point) > 7.:
@@ -461,7 +473,7 @@ def _joined_crossing(crossing, pavements):
         for fid, other, raw, _ in pavements:
             if (raw is crossing.line or not other.oneway or not other.dir
                     or len(raw) < 2 or (spec.cls, spec.link, spec.lanes) != (other.cls, other.link, other.lanes)
-                    or abs(spec.width - other.width) > .08 or abs(offset - other.dir * other.drive_offset) > .05
+                    or abs(spec.width - other.width) > .08 or abs(offset - other.dir * _paint_offset(other)) > .05
                     or abs((spec.drive_width or spec.width) - (other.drive_width or other.width)) > .08):
                 continue
             line = raw[::other.dir]
@@ -470,27 +482,32 @@ def _joined_crossing(crossing, pavements):
                 continue
             leg = line[-1, :2] - line[-2, :2] if at_start else line[1, :2] - line[0, :2]
             if dnp.dot(leg, axis) > .985 * dnp.norm(leg) * dnp.norm(axis):
-                candidates.append((fid, raw, line))
+                moved = _drive_line(raw, other, paint_axes)[::other.dir]
+                shifted = have_shift or id(raw) in paint_axes
+                if not shifted or dnp.norm(moved[join, :2] - painted[end, :2]) < .35:
+                    candidates.append((fid, raw, line, moved, shifted))
         if exact := [c for c in candidates if exitsigns._way_id(c[0]) in ways]:
             candidates = exact
         if len(candidates) == 1:
-            fid, raw, line = candidates[0]
+            fid, raw, line, moved, have_shift = candidates[0]
             path = np.vstack((line[:-1], path)) if at_start else np.vstack((path, line[1:]))
+            painted = np.vstack((moved[:-1], painted)) if at_start else np.vstack((painted, moved[1:]))
             sources.append((fid, raw))
     if len(sources) == 1:
-        return crossing, tuple(sources)
-    direction = spec._replace(dir=1, drive_offset=offset)
+        return crossing, tuple(sources), paint
+    direction = spec._replace(dir=1, drive_offset=spec.dir * spec.drive_offset, paint_offset=offset)
     segment = exitsigns._nearest(crossing.point, [(crossing.fid, direction, path, spec.width)])[4]
-    return replace(crossing, spec=direction, line=path, segment=segment), tuple(sources)
+    return replace(crossing, spec=direction, line=path, segment=segment), tuple(sources), painted if have_shift else None
 
 
 def _band(crossing, centre, axes, depth, chunks, pavements=()):
     from frtolls import Lane
 
     if crossing.spec.oneway:
-        crossing, sources = _joined_crossing(crossing, pavements)
+        crossing, sources, paint = _joined_crossing(crossing, pavements)
     else:
         sources = ((crossing.fid, crossing.line),)
+        paint = None
     spec = crossing.spec
     dot = float(dnp.matmul(crossing.travel, axes[:, 1]))
     if abs(dot) < AXIS_DOT or exitsigns._on_deck(crossing.point, chunks, .8):
@@ -500,7 +517,8 @@ def _band(crossing, centre, axes, depth, chunks, pavements=()):
     if not 1 <= count <= 12 or width < LANE_MIN_M or (not spec.oneway and count % 2):
         return None
     road = dnp.matmul(crossing.line[:, :2] - centre, axes)
-    drive = dnp.matmul(_drive_line(crossing.line, spec)[:, :2] - centre, axes)
+    paint = _drive_line(crossing.line, spec) if paint is None else paint
+    drive = dnp.matmul(paint[:, :2] - centre, axes)
     lane_x = _lateral_at(drive, 0., crossing.segment)
     if lane_x is None:
         return None
@@ -519,7 +537,7 @@ def _band(crossing, centre, axes, depth, chunks, pavements=()):
         front = fronts[d]
         lanes.append(Lane(lane_x + x, width, d, option if front is not None else (),
                           front_x=None if front is None else front + x))
-    return ApproachBand(crossing, road, drive, direction, spec.width / abs(dot), tuple(lanes), sources)
+    return ApproachBand(crossing, road, drive, direction, spec.width / abs(dot), tuple(lanes), sources, paint)
 
 
 def _estimated_rail(band, y):
@@ -533,15 +551,16 @@ def _estimated_rail(band, y):
     return centre + band.direction * (band.paved_width / 2. + VERGE_RAIL_OFFSET_M)
 
 
-def _booth_pad(band, side, depth, at, z, drive, barriers, chunks):
+def _booth_pad(band, side, depth, at, z, drive, barriers, chunks, *, verge_roof=None):
     from frtolls import Pad
 
     crossing = band.crossing
     if not band.direction and (crossing.spec.cls in ('motorway', 'trunk') or
                                exitsigns._way_id(crossing.fid) not in crossing.tags.get('osm_toll_ways', ())):
         return None
-    # An exact two-way crossing can have a booth on the verge even without a paved shoulder.
-    lip = -.12 if band.direction else ACCESS_MAX_M
+    # A booth can use the verge at an exact two-way crossing or under a mapped mainline canopy.
+    lip = -.12 if band.direction and verge_roof is None else ACCESS_MAX_M
+    widths = (1.50, 1.30) if verge_roof is None else (1.50, 1.30, 1.10, .95)
     half_drive = sum(lane.width for lane in band.lanes) / 2.
     segment = crossing.segment
     for length in (min(depth * .64, 6.), 4.5):
@@ -555,8 +574,12 @@ def _booth_pad(band, side, depth, at, z, drive, barriers, chunks):
         if any(side * (near - edge) > ACCESS_MAX_M or abs(near - centre) > band.paved_width / 2. + lip
                for edge, centre in zip(edges, pavement)):
             continue
-        for width in (1.50, 1.30):
+        for width in widths:
             x, far = near + side * width / 2., near + side * width
+            if verge_roof is not None and not all(
+                    signplacement.inside(at(end, y), verge_roof.ring)
+                    for end in (near - side*.08, far + side*.08) for y in ys):
+                continue
             rail = [_estimated_rail(band, y) for y in ys] if side == band.direction else [None] * len(ys)
             if any(r is not None and side * (r - far) < .28 for r in rail):
                 continue
@@ -581,7 +604,7 @@ def _other_ribbons(band, drive_rings):
 
 
 def _divider_options(band, bands, roof, depth, at, z, safe, barriers, chunks, x, serving, widths, opening,
-                     *, compact=False):
+                     *, compact=False, opening_at_edges=()):
     from frtolls import Pad
 
     segment = band.crossing.segment
@@ -598,6 +621,10 @@ def _divider_options(band, bands, roof, depth, at, z, safe, barriers, chunks, x,
             # Overlapping sample discs cover the entire rectangular island and its margin.
             radius = dnp.hypot(width / 2. + .09, (ys[1] - ys[0]) / 2.)
             if any(abs(x - centre) + radius > band.paved_width / 2. for centre in pavement):
+                continue
+            opening_across = opening * band.paved_width / band.crossing.spec.width
+            if any(side*(centre-x) + band.paved_width/2. < width/2. + opening_across + .08
+                   for side in opening_at_edges for centre in pavement):
                 continue
             for y, axis_x in zip(ys, alignment):
                 p = at(x, y)
@@ -628,17 +655,20 @@ def _divider_pads(band, bands, roof, depth, at, z, drive_rings, barriers, chunks
     width = (spec.drive_width or spec.width) / count
     slow = 0 < (spec.kmh or 0) <= 30.
     opening = SLOW_TOLL_OPENING_M if slow else TOLL_OPENING_M
-    booth_widths = (1.50, 1.30, 1.10, .95) if slow else (1.50, 1.30)
+    booth_widths = (1.50, 1.30, 1.10, .95)
     if count < 2 or width < opening + booth_widths[-1] + .18 or not signplacement.inside(crossing.point, roof.ring):
         return
-    protected = [(opening / 2., roads.offset_polyline(crossing.line, spec.drive_offset + offset))
+    protected = [(opening / 2., roads.offset_polyline(band.paint_axis, offset))
                  for offset in (np.arange(count) - (count - 1) / 2.) * width]
     # Protect the full driving ribbon of every other road, including parallel ramps.
     safe = signplacement.pavement(protected, _other_ribbons(band, drive_rings))
-    for a, b in zip(band.lanes, band.lanes[1:]):
+    lanes = sorted(band.lanes, key=lambda lane: lane.x)
+    for i, (a, b) in enumerate(zip(lanes, lanes[1:])):
         x = (a.x + b.x) / 2.
+        edges = tuple(side for side, index in ((-1, 0), (1, count-2)) if i == index)
         candidate = next(_divider_options(band, bands, roof, depth, at, z, safe, barriers, chunks,
-                                          x, b.x, booth_widths, opening), None)
+                                          x, b.x if band.direction > 0 else a.x, booth_widths, opening,
+                                          opening_at_edges=edges), None)
         if candidate is not None:
             yield candidate
 
@@ -783,7 +813,8 @@ def _plan(frame, box, elev, chunks, group, roof, pavement, pavements, barriers, 
 
     radius = max(25., dimensions[0] / 2. + 15., max(abs(ln.x) + ln.width / 2. for ln in lanes) + 15.)
     close = exitsigns._near_rows(pavements, mid, radius)
-    drive_rings = [(fid, line, signroads.polygon(_drive_line(line, sp), sp.drive_width or w))
+    paint_axes = getattr(pavements, 'paint_axes', None)
+    drive_rings = [(fid, line, signroads.polygon(_drive_line(line, sp, paint_axes), sp.drive_width or w))
                    for i in close for fid, sp, line, w in [pavements[i]]]
     drive = signplacement.Context([poly for _, _, poly in drive_rings])
     outer = lanes[0].x - lanes[0].width / 2., lanes[-1].x + lanes[-1].width / 2.
@@ -792,15 +823,22 @@ def _plan(frame, box, elev, chunks, group, roof, pavement, pavements, barriers, 
     roof_half = dimensions[0] / 2.
     edges = [min(outer[0] - 1., -roof_half + .5), max(outer[1] + 1., roof_half - .5)]
     pads = []
+    served = set()
+
+    def attach(band, pad):
+        if pad is None or any(abs(pad.x - other.x) <= (pad.width + other.width) / 2. + .25 for other in pads):
+            return False
+        pads.append(pad)
+        served.add(band.crossing.id)
+        return True
+
     for band in bands:
         # An attached median or verge can serve a lane; a freestanding booth on grass cannot.
         sides = (-band.direction, band.direction) if band.direction else (-1, 1)
         for side in sides:
             pad = _booth_pad(band, side, depth, at, z, drive, barriers, chunks)
-            if pad is not None and all(abs(pad.x - other.x) > (pad.width + other.width) / 2. + .25 for other in pads):
-                pads.append(pad)
-                if band.direction:
-                    break
+            if attach(band, pad) and band.direction:
+                break
     if roof is not None and roof.replaceable:
         passages = {}
         for band in bands:
@@ -812,6 +850,14 @@ def _plan(frame, box, elev, chunks, group, roof, pavement, pavements, barriers, 
                     pad, openings = shifted
                     pads.append(pad)
                     passages.update(openings)
+                elif (band.crossing.id not in served and len(band.lanes) >= 2 and not band.crossing.spec.link
+                      and band.crossing.spec.cls in ('motorway', 'trunk')
+                      and signplacement.inside(band.crossing.point, roof.ring)):
+                    # A fully occupied centre can still have a reachable booth outside the painted lanes.
+                    for side in (-band.direction, band.direction):
+                        pad = _booth_pad(band, side, depth, at, z, drive, barriers, chunks, verge_roof=roof)
+                        if attach(band, pad):
+                            break
         if passages:
             lanes = [replace(lane, passage=passages.get(lane.x)) for lane in lanes]
             pads = [pad for pad in pads if _pad_usable(pad, lanes)]
@@ -996,7 +1042,7 @@ def cache_parts(frame, box):
     reach = 2. * ROOF_REACH_M
     halo = (box[0] - reach, box[1] - reach, box[2] + reach, box[3] + reach)
     if frtollsource.nodes(frame, halo) or any(_overlaps(_xy(frame, ref['roof']), halo) for ref in _references()):
-        return ('fr-toll-structures-v5', frtollsource.version())
+        return ('fr-toll-structures-v6', frtollsource.version())
     return ()
 
 
@@ -1012,7 +1058,7 @@ def tile_plans(md, frame, box, elev, context, chunks=(), left_hand=False, *, sto
     x, y = np.array([v[:2] for v in nodes]).T
     lat, lon, _ = frame.enu_to_geodetic(x, y, 0.)
     lon_lat = np.column_stack((lon, lat))
-    roads = context.pavements(frame, lon_lat, left_hand)
+    roads = _toll_pavements(context, frame, lon_lat, left_hand)
     barriers = _mapped_barriers(md, frame, nodes)
     return [s for s in plans(frame, box, elev, roads, nodes, roofs, (*chunks, *local_decks(frame, context, lon_lat)), barriers)
             if euguardrails.country_at(frame, s.centre) == 'FR']
@@ -1250,7 +1296,7 @@ def _advance_station(crossing, chain, distance, chunks, *, numbered=False, separ
     crossing_count = str(crossing.tags.get('lanes', crossing.spec.lanes or 1))
     options = (_lane_options(crossing.tags, spec.kmh, n) if not numbered and crossing_count == str(n) and fid == crossing.fid
                else [('arrow',)] * n)
-    driving_centre = -spec.dir * spec.drive_offset
+    driving_centre = -spec.dir * _paint_offset(spec)
     lanes = tuple(Lane(driving_centre + (j - (n - 1) / 2.) * lane_width, lane_width, 1, payment)
                   for j, payment in enumerate(options))
     return q, travel, spec, lanes
@@ -1309,6 +1355,68 @@ def _split_profile(site, crossing):
     return None
 
 
+def _toll_paint_axes(context, frame, points, pavements, left_hand):
+    """The renderer's lane shifts near booths, before it paints the French lane grid."""
+    import lanesections
+
+    near = {int(i) for q in _xy(frame, points) for i in exitsigns._near_rows(pavements, q, 30.)}
+    rows = [pavements[i] for i in sorted(near) if pavements[i][1].paint_offset is not None]
+    if not rows:
+        return {}
+    lon, lat = np.asarray(points).T
+    pad = 210. / 110540.
+    lon_pad = pad / max(.01, float(dnp.cos(np.radians(lat)).min()))
+    station = mapcells.cells_for_points(lat, lon)
+    nearby = mapcells.cells_near_points(lat, lon, pad, lon_pad)
+    copies = roads.copies_of([context.cell(k) for k in dict.fromkeys((*station, *nearby))])
+
+    def lane_shifts(features):
+        return roads.lane_shifts(features, context.urban, context.widths, left_hand)
+
+    axes = {}
+    for fid, _, line, _ in rows:
+        found = copies.get(fid.rsplit(':', 1)[-1])
+        if not found:
+            continue
+        features, i = found[0]
+        profile = lanesections.profile(features, i)
+        shifts = () if profile and profile['extra'] else roads.joint_desc(found, lane_shifts)
+        if not shifts and not (profile and profile['extra']):
+            continue
+        line_lat, line_lon, _ = frame.enu_to_geodetic(line[:, 0], line[:, 1], 0.)
+        shift = (roads.shift_at(shifts, line_lon, line_lat) if shifts else
+                 profile['shift'] * (1. - lanesections.growth(profile, line_lon, line_lat)))
+        if shift is not None and np.any(shift):
+            axes[id(line)] = roads.offset_polyline(line, shift)
+    return axes
+
+
+def _toll_pavements(context, frame, points, left_hand, margin=None, *, paint=True):
+    """Prefer a toll's local road copy to duplicates in the wider approach query."""
+    wide = (context.pavements(frame, points, left_hand) if margin is None
+            else context.pavements(frame, points, left_hand, margin))
+    if not wide or not isinstance(context, signroads.Context):
+        return wide
+    # A neighbouring cell can carry the same way with a different inferred lane layout.
+    # Use the station cells first and keep the wider query for barriers and approaches.
+    local = context.pavements(frame, points, left_hand, margin=0.)
+    result = wide
+    if local and local is not wide:
+        rows = list(local)
+        outlines = list(exitsigns._outlines(local))
+        local_ids = {row[0] for row in rows}
+        for row, outline in zip(wide, exitsigns._outlines(wide)):
+            if row[0] not in local_ids:
+                rows.append(row)
+                outlines.append(outline)
+        result = signroads.Pavements(rows, outlines)
+    if paint and (axes := _toll_paint_axes(context, frame, points, result, left_hand)):
+        if result is wide:
+            result = signroads.Pavements(wide, exitsigns._outlines(wide))
+        result.paint_axes = axes
+    return result
+
+
 def _advance_split(frame, elev, ident, crossing, connections, pavement, barriers, chunks, profile, blocked):
     chain = list(_upstream(crossing, connections, ADVANCE_MAX_M))
     for distance in (180, 150, 135, 120, 105, 90, 75, 60):
@@ -1359,7 +1467,7 @@ def _countdown_layout(md, frame, box, elev, context, chunks, left_hand, guide_bl
     lat, lon, _ = frame.enu_to_geodetic(ax, ay, 0.)
     points = np.column_stack((lon, lat))
     margin = limit + COUNTDOWN_MARGIN_M
-    pavements = context.pavements(frame, points, left_hand, margin)
+    pavements = _toll_pavements(context, frame, points, left_hand, margin, paint=False)
     if not pavements:
         return [], set()
     crossings = _crossings(anchors, pavements)
@@ -1455,7 +1563,7 @@ def tile_layout(md, frame, box, elev, context, chunks=(), left_hand=False, *, gu
     x, y = np.array([v[:2] for v in nodes]).T
     lat, lon, _ = frame.enu_to_geodetic(x, y, 0.)
     lon_lat = np.column_stack((lon, lat))
-    roads = context.pavements(frame, lon_lat, left_hand)
+    roads = _toll_pavements(context, frame, lon_lat, left_hand)
     if not roads:
         return [], advances
     crossings = _crossings(nodes, roads, roofs, physical=include_sites)

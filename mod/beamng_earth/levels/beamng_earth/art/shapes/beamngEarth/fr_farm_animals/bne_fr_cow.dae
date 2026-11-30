@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<COLLADA xmlns="http://www.collada.org/2005/11/COLLADASchema" version="1.4.1">
+<asset><contributor><authoring_tool>BeamNG.Earth tools/build_rail_crossing_props.py</authoring_tool></contributor>
+<unit meter="1" name="meter"/><up_axis>Z_UP</up_axis></asset>
+<library_effects>
+<effect id="bne_fr_cow-fx"><profile_COMMON><technique sid="common"><lambert><diffuse><color>0.8 0.8 0.8 1</color></diffuse></lambert></technique></profile_COMMON></effect>
+</library_effects>
+<library_materials>
+<material id="bne_fr_cow-mat" name="bne_fr_cow"><instance_effect url="#bne_fr_cow-fx"/></material>
+</library_materials>
+<library_geometries>
+<geometry id="bne_fr_cow2-g"><mesh>
+<source id="bne_fr_cow2-g-p"><float_array id="bne_fr_cow2-g-p-a" count="24">-1.45 -0 -0.07 1.45 0 -0.07 1.45 0 1.43 -1.45 -0 1.43 -0 -1.45 -0.07 0 1.45 -0.07 0 1.45 1.43 -0 -1.45 1.43</float_array><technique_common><accessor source="#bne_fr_cow2-g-p-a" count="8" stride="3"><param name="X" type="float"/><param name="Y" type="float"/><param name="Z" type="float"/></accessor></technique_common></source>
+<source id="bne_fr_cow2-g-n"><float_array id="bne_fr_cow2-g-n-a" count="24">0 -1 0 0 -1 0 0 -1 0 0 -1 0 1 0 0 1 0 0 1 0 0 1 0 0</float_array><technique_common><accessor source="#bne_fr_cow2-g-n-a" count="8" stride="3"><param name="X" type="float"/><param name="Y" type="float"/><param name="Z" type="float"/></accessor></technique_common></source>
+<source id="bne_fr_cow2-g-uv"><float_array id="bne_fr_cow2-g-uv-a" count="16">0 0 1 0 1 1 0 1 0 0 1 0 1 1 0 1</float_array><technique_common><accessor source="#bne_fr_cow2-g-uv-a" count="8" stride="2"><param name="S" type="float"/><param name="T" type="float"/></accessor></technique_common></source>
+<vertices id="bne_fr_cow2-g-v"><input semantic="POSITION" source="#bne_fr_cow2-g-p"/></vertices>
+<triangles count="4" material="bne_fr_cow-mat"><input semantic="VERTEX" source="#bne_fr_cow2-g-v" offset="0"/><input semantic="NORMAL" source="#bne_fr_cow2-g-n" offset="0"/><input semantic="TEXCOORD" source="#bne_fr_cow2-g-uv" offset="0" set="0"/><p>0 1 2 0 2 3 4 5 6 4 6 7</p></triangles>
+</mesh></geometry>
+</library_geometries>
+<library_visual_scenes><visual_scene id="scene" name="scene">
+<node id="base00" name="base00"><node id="start01" name="start01">
+<node id="bne_fr_cow2" name="bne_fr_cow2"><instance_geometry url="#bne_fr_cow2-g"><bind_material><technique_common><instance_material symbol="bne_fr_cow-mat" target="#bne_fr_cow-mat"/></technique_common></bind_material></instance_geometry></node>
+</node><node id="collision-1" name="collision-1"/></node>
+</visual_scene></library_visual_scenes>
+<scene><instance_visual_scene url="#scene"/></scene>
+</COLLADA>

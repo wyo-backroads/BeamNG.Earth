@@ -33,6 +33,7 @@ import numpy as np
 import beaches
 import fast
 import frcrops
+import frpasture
 import natural
 import dmath
 import dnp
@@ -75,10 +76,11 @@ GROUPS = ("deciduous", "conifer", "shrub", "rock", "pine_west", "palm", "juniper
 BASE_GROUPS = GROUPS
 NATURAL_GROUPS = ("oak", "beech", "birch", "pine", "fir", "redwood", "cypress", "olive", "holm_oak", "cliff",
                   "leafoff_n", "leafoff_s")
-GROUPS = BASE_GROUPS + NATURAL_GROUPS + frcrops.GROUPS
+GROUPS = BASE_GROUPS + NATURAL_GROUPS + frcrops.GROUPS + (frpasture.GROUP,)
 (G_OAK, G_BEECH, G_BIRCH, G_PINE, G_FIR, G_REDWOOD, G_CYPRESS, G_OLIVE, G_HOLM_OAK, G_CLIFF, G_LEAFOFF_N,
  G_LEAFOFF_S) = range(len(BASE_GROUPS), len(BASE_GROUPS)+len(NATURAL_GROUPS))
-CROP_GROUPS = tuple(range(len(GROUPS)-len(frcrops.GROUPS), len(GROUPS)))
+G_FR_COW = len(GROUPS)-1
+CROP_GROUPS = tuple(range(G_FR_COW-len(frcrops.GROUPS), G_FR_COW))
 (G_DECIDUOUS, G_CONIFER, G_SHRUB, G_ROCK, G_PINE_WEST, G_PALM, G_JUNIPER, G_DESERT_SHRUB, G_DESERT_ROCK,
  G_OAK_WEST, G_TROPICAL, G_MEDITERRANEAN, G_CONIFER_CLUMP, G_DECIDUOUS_CLUMP, G_OAK_WEST_CLUMP,
  G_MEDITERRANEAN_CLUMP, G_VINE, G_STRAW_N, G_STRAW_S, G_SILAGE_N, G_SILAGE_S, G_EUCALYPTUS, G_EUCALYPTUS_CLUMP,
@@ -443,6 +445,7 @@ class Vegetation:
         rel = f'{getattr(self.md, "release", "x")}{natural.veg_key()}'     # (a switch's cells their own folder)
         if frcrops.enabled() and frcrops.relevant(mapcells.CellKey(mapcells.ZOOM, x, y).bounds()):
             rel += frcrops.CACHE_KEY
+            rel += frpasture.CACHE_KEY
         return os.path.join(self.dir, str(rel), str(x), f"{y}.npz") if self.dir else None
 
     def _load(self, x, y):
@@ -661,7 +664,8 @@ class Vegetation:
             got = natural.ground_codes([own_land])
             if got:
                 nat_ground = natural.code_raster(got, h.shape, (chm.x0, chm.y0, chm.dx, chm.dy))
-        scatter = self._scatter(cd, lc, blocked | paved | orchard | vines, chm, hs, nat_ground)
+        field_exclusions = blocked | paved | orchard | vines
+        scatter = self._scatter(cd, lc, field_exclusions, chm, hs, nat_ground)
         edge = self._edge(cd, lc, blocked | orchard | vines, road, chm, hs)
         bounds = (lon0, lat0, lon1, lat1)
         planted = orchard_items(lu, chm, blocked, bounds)
@@ -669,8 +673,10 @@ class Vegetation:
         bales = bale_items(lu, chm, blocked, bounds)
         crops, crop_fields = _empty(), frozenset()
         if frcrops.relevant(bounds):
-            crops, crop_fields = frcrops.items(lu, chm, blocked | paved | orchard | vines, hs, bounds, bales,
-                                              groups=CROP_GROUPS)
+            crops, crop_fields = frcrops.items(lu, chm, field_exclusions, hs, bounds, bales, groups=CROP_GROUPS)
+        cows = _empty()
+        if frpasture.relevant(bounds):
+            cows = frpasture.items(lu, chm, field_exclusions, hs, lc, bounds, bales, group=G_FR_COW)
         hedges = farm_foliage(lu, chm, blocked, bounds, skip=crop_fields)
         extra = []
         if mapped is not None:
@@ -690,9 +696,10 @@ class Vegetation:
             _sourced(edge, S.S_PRIOR)
             for part in (planted, hedges, rows, crops):         # (rules on mapped land use: orchards, fields, vines)
                 _sourced(part, S.S_DERIVED, S.S_DERIVED, S.S_DEFAULT)
-            _sourced(bales, S.S_PRIOR)
+            for part in (bales, cows):
+                _sourced(part, S.S_PRIOR)
             extra = [p if p.source is not None else _sourced(p, S.S_MAPPED) for p in extra]
-        return _concat_all([tree, scatter, edge, planted, hedges, rows, bales, crops] + extra)
+        return _concat_all([tree, scatter, edge, planted, hedges, rows, bales, crops, cows] + extra)
 
     # --- the mapped natural features (natural.py) ---------------------------------------------------------------
     def _land(self, key):

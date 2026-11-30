@@ -64,6 +64,7 @@ import numpy as np
 
 import dnp
 import fast
+import frcrops
 import mapcells
 import revisit
 import season as seasonmod
@@ -593,12 +594,13 @@ def _axis_rings(frame, fid, f, i, key, more):
     return out
 
 
-def polygons(frame, x0, y0, size, px, feats_list, more=None):
+def polygons(frame, x0, y0, size, px, feats_list, more=None, *, crop_styles=None):
     """(poly (px, px) uint32: 0 or 1 + the index of the polygon over each texel, kinds (polygons,) uint8, dirs
     (polygons, 2) each one's rows' direction (east, north), phases (polygons,) m) of the land-use, water and
     infrastructure Features in feats_list ([(layer name, Features, its map cell or None)]), drawn in polygon_kind's
     order (land use by area, largest first: a park inside a bigger farm area wins). more(cell): the land_use Features
-    of another cell, for a clipped polygon's other pieces (_axis_rings)."""
+    of another cell, for a clipped polygon's other pieces (_axis_rings). crop_styles optionally receives a palette
+    entry for each polygon in the same order as kinds."""
     fast.require(NEED, "generated ground")
     t = size / px
     top = y0 + size
@@ -640,6 +642,8 @@ def polygons(frame, x0, y0, size, px, feats_list, more=None):
     pts, ring_off, poly_off, kinds, phases = [], [0], [0], [], []
     apts, askip, aring, apoly = [], [], [0], [0]
     axes_memo = {}
+    crop_memo = {}
+    crop_laws = None
     for _o, _a, fid, _pi, k, rings, (layer, f, i, key) in items:
         for r in rings:
             pts.append(r)
@@ -647,6 +651,20 @@ def polygons(frame, x0, y0, size, px, feats_list, more=None):
         poly_off.append(len(ring_off) - 1)
         kinds.append(k)
         phases.append(_phase(fid))
+        if crop_styles is not None:
+            colour = 0
+            if k == CROP and layer == "land_use":
+                generic = _memo(f, "_fr_generic_crops_v2", lambda: frcrops.open_fields(f)[0])
+                if generic[i]:
+                    if crop_laws is None:
+                        import countrybounds
+                        crop_laws = countrybounds.cached()
+                        if isinstance(crop_laws, countrybounds.Absent):
+                            revisit.fault()
+                    if fid not in crop_memo:
+                        crop_memo[fid] = frcrops.ground_colour(f, i, crop_laws)
+                    colour = crop_memo[fid]
+            crop_styles.append(colour)
         if k in ROW_KINDS:      # (only the patterns' polygons: a 50,000-vertex forest never needs a direction)
             got = axes_memo.get((layer, fid))
             if got is None:
@@ -1429,7 +1447,7 @@ def shade_ready(frame, x0, y0, size, keys, dem):
     return ready
 
 
-def inputs(frame, x0, y0, size, px, md, surface, widths=None, veg=None):
+def inputs(frame, x0, y0, size, px, md, surface, widths=None, veg=None, *, crop_styles=None):
     """(kind, region, canopy, complete, poly, dirs, phases) of the square for gen_ground, from the cached map data
     (never waits: what is missing is queued, a revisit fault, and complete is False)."""
     import buildings as buildingsmod
@@ -1462,7 +1480,7 @@ def inputs(frame, x0, y0, size, px, md, surface, widths=None, veg=None):
         if k2 not in loaded:
             loaded[k2] = _layer(md, k2, "land_use", missing, surface)
         return loaded[k2]
-    poly, pkinds, dirs, phases = polygons(frame, x0, y0, size, px, feats, more)
+    poly, pkinds, dirs, phases = polygons(frame, x0, y0, size, px, feats, more, crop_styles=crop_styles)
     line, lkinds = lines(frame, x0, y0, size, px, by_layer["roads"], by_layer["water"], by_layer["infrastructure"])
     canopy = canopy_grid(mx, my, canopies)
     cover = np.zeros((px, px), np.uint8)
@@ -1512,8 +1530,10 @@ def generate(rgb, frame, x0, y0, size, px, md, surface, widths=None, veg=None, d
     if rgb.shape[:2] != (px, px):
         raise ValueError(f"generated ground: a {rgb.shape[:2]} photo for {px} px")
     t0 = time.perf_counter()
+    crop_styles = [] if frcrops.relevant((frame.lon0, frame.lat0, frame.lon0, frame.lat0)) else None
+    options = {"crop_styles": crop_styles} if crop_styles is not None else {}
     kind, region, canopy, complete, poly, dirs, phases, floor, mode = inputs(frame, x0, y0, size, px, md, surface,
-                                                                             widths, veg)
+                                                                             widths, veg, **options)
     _timed("inputs", t0)
     t = size / px
     # (the global texel grid of the anchor frame: the blocks' texels lie on it, so their lattices agree)
@@ -1525,6 +1545,10 @@ def generate(rgb, frame, x0, y0, size, px, md, surface, widths=None, veg=None, d
                             gc, surface)
         _timed("shade", t0)
         complete = complete and not miss
+    if crop_styles:
+        t0 = time.perf_counter()
+        rgb = frcrops.tint_ground(rgb, kind, poly, crop_styles, CROP)
+        _timed("French crop colours", t0)
     args = (rgb, kind, region, canopy, poly, dirs, phases, float(x0 + t / 2), float(y0 + size - t / 2), float(t), gr,
             gc)
     if canopy_out is not None and (mode == 1 or (mode == 2 and floor is not None)) \

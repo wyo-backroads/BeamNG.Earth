@@ -20,8 +20,8 @@ import railtags
 import roads
 import signcontext
 
-Spec = namedtuple('SignRoad', 'width cls oneway dir link kmh walk sides drive_width lanes drive_offset kind',
-                  defaults=(False, None, 0., (), None, None, 0., 'paved'))
+Spec = namedtuple('SignRoad', 'width cls oneway dir link kmh walk sides drive_width lanes drive_offset kind paint_offset',
+                  defaults=(False, None, 0., (), None, None, 0., 'paved', None))
 NEIGHBOURHOODS = 64             # combined rows kept (Context._hoods)
 CELL_FRAMES = 4                 # anchors a cell keeps rows for
 
@@ -66,11 +66,15 @@ def cell_specs(feats, urban=None, widths=None, left_hand=False):
 
 
 def spec(value, link=False, left_hand=False):
+    import franceroads
+
     sides = roads.walk_sides(value, left_hand) if roads.has_sidewalks(value) else ()
     drive, lanes = roads.lane_layout(value) if value.oneway and (link or value.cls in ('motorway', 'trunk')) else (None, None)
     offset = roads.driving_offset(value) if lanes is not None else 0.
+    # The French paint uses the pavement centre. Keep the road's driving offset separately.
+    paint_offset = 0. if lanes is not None and franceroads.enabled(value) else None
     return Spec(value.width, value.cls, value.oneway, value.dir, link, value.kmh, value.walk, sides, drive, lanes,
-                offset, value.kind)
+                offset, value.kind, paint_offset)
 
 
 def cross(points):

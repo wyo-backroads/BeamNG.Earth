@@ -115,6 +115,20 @@ class WriteTest(unittest.TestCase):
             self.assertEqual(os.listdir(d), [countrybounds.FILE])
 
 
+class CachedCountryTest(unittest.TestCase):
+    def test_texture_lookup_only_reads_a_locally_available_index(self):
+        source = Pages(FIXTURE)
+        with tempfile.TemporaryDirectory() as cache, fetching(cache, source):
+            self.assertIsInstance(countrybounds.cached(), countrybounds.Absent)
+            self.assertEqual(source.asked, [])
+            path = regionaldata.file(countrybounds.FILE)
+            index = countrybounds.cached()
+            self.assertIsInstance(index, countrybounds.BandIndex)
+            self.assertEqual(index.path, path)
+            self.assertIs(index, countrybounds.cached())
+            self.assertEqual(source.asked, ["manifest.json", countrybounds.FILE])
+
+
 if __name__ == "__main__":
     unittest.main()
 

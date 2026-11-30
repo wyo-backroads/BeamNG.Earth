@@ -191,7 +191,8 @@ class SharedAdvanceTest(unittest.TestCase):
             context = SimpleNamespace(pavements=lambda *_: rows)
             sides, _ = highwaysigns.guide_layout(FRAME, sources, context, BOX, flat,
                                                 chunks=chunks, mph=False, french=True)
-            return [s for s in sides if s['kind'] == 'advance' and -1075. < s['road_point'][0] < -925.]
+            return [s for s in sides if s['kind'] == 'advance'
+                    and -1075. < s.get('fr_spacing_owner', s['road_point'])[0] < -925.]
 
         triple, = layout()
         self.assertIn('fr_advance_arm', triple)
@@ -209,9 +210,17 @@ class SharedAdvanceTest(unittest.TestCase):
 
         # Interrupt the three-station midpoint but leave the close pair at -992 m clear.
         bridge = {'deck': True, 'n': [[-995., -4.4, 7.], [-994.35, -4.4, 7.]], 'w': .4}
-        for separate in (layout(chunks=[bridge]), layout(last=51.)):
-            self.assertEqual(sorted(len(s.get('fr_advance_partners', ())) for s in separate), [0, 1])
-            self.assertEqual(headers(separate), expected)
+        for separate, moved_ref, metres, branch_end in ((layout(chunks=[bridge]), '11', 925., 0.),
+                                                        (layout(last=51.), '13', 950., 51.)):
+            pair, = [s for s in separate if s.get('fr_advance_partners')]
+            moved, = [s for s in separate if 'fr_spacing_owner' in s]
+            posted = {ref: distance for ref, distance in expected}
+            posted[moved_ref] = f'{metres:g} m'
+            self.assertEqual(headers(separate), set(posted.items()))
+            self.assertEqual(headers([pair]), {item for item in expected if item[0] != moved_ref})
+            self.assertEqual((moved['label']['ref'], moved['advance_m']), (moved_ref, metres))
+            self.assertAlmostEqual(moved['road_point'][0], branch_end-metres, delta=.1)
+            self.assertGreaterEqual(abs(moved['road_point'][0]-pair['road_point'][0]), 60.)
 
     def test_alternate_distance_only_appears_on_a_shared_verified_carriageway(self):
         _, rows, _ = fixture()

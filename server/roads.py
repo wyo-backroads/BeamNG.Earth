@@ -15190,12 +15190,15 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                     roads, own_box, country_at, guardrail_rows, [*sign_decks, *extra_pavement]), rail_beds))
             if signs is not None:
                 mesh = sign_mesh if sign_mesh is not None else signmesh.Mesh((x0, y0, 0.))
-                added = frlocaldirections.add(
+                if wrongway_input and gore_planners is None:
+                    plan_wrongway(guardrail_rows, extra_pavement)
+                added = frwrongway.draw(mesh, wrongway_plans, own_box) if wrongway_input else []
+                added.extend(frlocaldirections.add(
                     frame, direction_roads, own_box, poleprofiles.kit_selector(pole_profile, frame), mesh,
                     way_ids=way_ids, ground=ground, obstacles=sign_obstacles, decks=[*sign_decks, *extra_pavement],
                     guardrails=guardrail_rows, roundabouts=roundabouts, props=props, records=sign_records,
                     urban_fn=urban_fn, data=local_plans, context_roads=advance_context,
-                    pavement_rings=[np.asarray(ch['poly'])[:, :2] for ch in chunks if len(ch.get('poly', ())) >= 3])
+                    pavement_rings=[np.asarray(ch['poly'])[:, :2] for ch in chunks if len(ch.get('poly', ())) >= 3]))
                 if sum(sp.cls == "motorway" and sp.oneway and not sp.link for _, sp, _, _ in roads) >= 2:
                     import frmotorwaymarkers
                     import signplacement
@@ -15225,8 +15228,34 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
             ), rail_beds))
 
         import frgore
+        import frwrongway
         country_at = poleprofiles.country_selector(pole_profile, frame)
-        gore_input = frgore.prepare(roads, own_box, country_at) if walks is not None and euguardrails.near_france(frame, own_box) else None
+        french = euguardrails.near_france(frame, own_box)
+        gore_input = frgore.prepare(roads, own_box, country_at) if walks is not None and french else None
+
+        def lower_ramp_topology(terminals):
+            # Some exit ramps start beyond this tile's drawing window. Trace the loaded ground roads without
+            # a wider source or elevation request. Only rendered roads may carry the B1 post and rail cut.
+            bounds = np.asarray(terminals)[:, :2]
+            lo, hi = bounds.min(axis=0)-frwrongway.ROUTE_M, bounds.max(axis=0)+frwrongway.ROUTE_M
+            rendered = {fid for fid, *_ in roads}
+            arms = []
+            for fid, (features, i, spec) in seen.items():
+                if fid in rendered or not (frgore._link(spec) or frgore._mainline(spec)):
+                    continue
+                extent = features.boxes(frame)[i]
+                if (extent[2:] < lo).any() or (extent[:2] > hi).any():
+                    continue
+                for ring in quick_ground_parts(features, i):
+                    if len(ring) < 2:
+                        continue
+                    ring = placement.ring(frame, features, i, ring, spec, fid)
+                    ex, ny = mapgeom.enu_xy(features, frame, ring)
+                    arms.append((fid, spec, np.c_[ex, ny, np.zeros(len(ex))], 0.))
+            return arms
+
+        wrongway_input = frwrongway.prepare(roads, own_box, country_at, lower_ramp_topology) if signs is not None and french else ()
+        wrongway_plans = []
 
         def plan_gores(mapped_rows, extra_pavement):
             import fast
@@ -15241,6 +15270,20 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
 
         if gore_input is not None and gore_planners is not None:
             gore_planners.append(plan_gores)
+
+        def plan_wrongway(mapped_rows, extra_pavement):
+            import fast
+
+            bed = fast.Others(list(rail_beds)) if rail_beds else None
+            clear = (lambda point: bed.clear(point, None, furniture.CLEAR_OTHER_M)) if bed is not None else None
+            widened = [*(median_clearance_out or ()), *((half, line) for line, half in extra_pavement)]
+            plans = frwrongway.plan(roads, own_box, country_at, ground, sign_decks, mapped_rows, sign_obstacles,
+                                   prepared=wrongway_input, widened=widened, candidate_clear=clear)
+            wrongway_plans[:] = plans
+            return plans
+
+        if wrongway_input and gore_planners is not None:
+            gore_planners.append(plan_wrongway)
         if roadside_jobs is None:
             finish_roadside(())
         else:

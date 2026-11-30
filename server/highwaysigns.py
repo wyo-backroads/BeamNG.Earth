@@ -28,7 +28,7 @@ import throughsigns
 import travelboards
 
 log = logging.getLogger('earthd.highwaysigns')
-FRANCE_LAYOUT_VERSION = 12
+FRANCE_LAYOUT_VERSION = 13
 FRANCE_OVERLAY_DIR = Path(__file__).with_name('data') / 'fr_signs'
 FRANCE_MATCH_M = 150.
 FRANCE_MAIN_TAGS = ('highway', 'ref', 'lanes', 'int_ref', 'oneway', 'motorroad', 'expressway')
@@ -367,6 +367,12 @@ def guide_layout(frame, objects, context, box, elev, chunks=(), left_hand=False,
         objects = [obj for obj in objects if not obj.get('exit', {}).get('fr_only')]
     pad = signlayout.MARGIN + neighbour_margin
     area = (box[0]-pad, box[1]-pad, box[2]+pad, box[3]+pad)
+    if french:
+        import frservices
+        overrides = frservices.space_guide_stations(frame, objects, area)
+        if overrides:
+            objects = [dict(obj, exit=dict(obj['exit'], fr_guide_stations=overrides[obj['id']]))
+                       if obj['id'] in overrides else obj for obj in objects]
     exits, overheads, contexts, by_id, forks = [], [], {}, {}, {}
     for group in signlayout.groups(frame, objects):
         if french and len(group) > 1:
@@ -381,7 +387,8 @@ def guide_layout(frame, objects, context, box, elev, chunks=(), left_hand=False,
             if french:
                 extra = obj['exit']
                 advance = extra.get('fr_advance_only_m')
-                stations = ((1000., '1000 m'), (500., '500 m')) if advance is None else ((advance, f'{advance:g} m'),)
+                metres = extra.get('fr_guide_stations', (1000., 500.)) if advance is None else (advance,)
+                stations = tuple((m, f'{m:g} m') for m in metres)
                 kwargs = dict(profile=frmotorway_layout.roadside_size,
                               advance_stations=stations, roadside_side=1, ground_clearance=.45,
                               advance_only=advance is not None, french_shoulder=True)
@@ -490,6 +497,7 @@ def build_tile(md, frame, tx, ty, elev, chunks=(), left_hand=False, mph=True, ur
             import frdistanceboards
             import frhighway_refs
             import frinterchange
+            import frinterchangewarnings
             import frmediansigns
             import frmotorwayentry
             import frnextservice
@@ -544,6 +552,10 @@ def build_tile(md, frame, tx, ty, elev, chunks=(), left_hand=False, mph=True, ur
             regulatory = _optional_french('exit and bridge signs', frregulatory.placements, [],
                                           frame, context, road_features, box, elev, chunks, left_hand, occupied)
             occupied += regulatory
+            warnings = _optional_french('interchange warning signs', frinterchangewarnings.placements, [],
+                                        md, frame, context, road_features, box, elev, chunks, left_hand,
+                                        occupied, regulatory)
+            occupied += warnings
             median_signs = _optional_french('median direction signs', frmediansigns.placements, [],
                                            frame, objects, context, box, elev, chunks, left_hand, occupied)
             occupied += median_signs
@@ -561,6 +573,7 @@ def build_tile(md, frame, tx, ty, elev, chunks=(), left_hand=False, mph=True, ur
                 ('service board', frservices, services),
                 ('interchange board', frinterchange, diagrams),
                 ('regulatory', frregulatory, regulatory),
+                ('interchange warning', frinterchangewarnings, warnings),
                 ('median guide', frmediansigns, median_signs),
                 ('roadside scenery', frscenery, scenery),
                 ('next-service', frnextservice, next_service),

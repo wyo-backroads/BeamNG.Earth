@@ -19,8 +19,12 @@ import signshards
 SERVICE_NAME = re.compile(r"^aire\s+(?:d(?:e|u|es)\s+|d[’']|pays\b)", re.I)
 DISTANCES = (1000, 750, 500, 250)
 DATA = Path(__file__).with_name('data') / 'fr_service_areas.json'
-VERSION = 5
+VERSION = 6
 ALTERNATES_M = (0, -25, 25, -50, 50)
+GUIDE_GAP_M = 60.
+SPACING_ALTERNATES_M = (-75, 75, -100, 100)
+COUNTDOWN_GROUND_CLEARANCE_M = 1.05
+COUNTDOWN_ROAD_CLEARANCE_M = 1.30
 STATION_MARGIN_M = 260.  # Adjacent tiles see alternate positions and competing boards before assigning ownership.
 SITE_HALO_M = max(DISTANCES) + STATION_MARGIN_M
 EXIT_REF = re.compile(r'\d{1,3}(?:\s*(?:[a-z]|bis|ter))?', re.I)
@@ -275,6 +279,106 @@ def draw(mesh, sign):
         mesh.box(sm.METAL, (x, .11, (low+high)/2.), (.065, .071, (high-low)/2.))
 
 
+def _sightline_gap(sign, other):
+    direction = np.asarray(sign['travel'])
+    if dnp.dot(direction, other['travel']) < .94:
+        return float('inf')
+    delta = np.asarray(sign['centre'][:2])-other['centre'][:2]
+    along = abs(dnp.dot(delta, direction))
+    if along >= GUIDE_GAP_M:
+        return float('inf')
+    a, b = sign.get('road_point'), other.get('road_point')
+    if a is not None and b is not None:
+        delta, reach = np.asarray(a[:2])-b[:2], 6.
+    else:
+        reach = 12.
+    return along if abs(dnp.dot(delta, [direction[1], -direction[0]])) < reach else float('inf')
+
+
+def sightline_conflict(sign, other):
+    """Keep consecutive independently read signs apart on the same approach."""
+    return _sightline_gap(sign, other) < GUIDE_GAP_M
+
+
+def _fuel_guide(extra):
+    label = extra['label']
+    legends = label.get('fr_full_names') or label.get('names', ())
+    return (len(legends) == 1 and re.sub(r'[\s-]+', ' ', sm.clean(legends[0], False).casefold()) == 'station service')
+
+
+def space_guide_stations(frame, objects, area):
+    """Separate stand-alone fuel and city guides on their shared directed approach."""
+    import frmotorway_layout
+
+    ordinary = frmotorway_layout.ADVANCE_STATIONS
+    rows = [(o['id'], e) for o in objects if (e := o.get('exit')) and exitsigns.sign_style(e['label']) == 'exit']
+    fuel_ids = {i for i, e in rows if _fuel_guide(e) and 'fr_advance_only_m' not in e}
+    if not fuel_ids:
+        return {}
+    shared_ways = set().union(*(e['main_ids'] for i, e in rows if i in fuel_ids))
+    pad = GUIDE_GAP_M + max(SPACING_ALTERNATES_M)
+    x0, y0, x1, y1 = np.asarray(area) + np.array([-pad, -pad, pad, pad])
+    paths = []
+    for oid, extra in rows:
+        ways = set(extra['main_ids'])
+        if ways.isdisjoint(shared_ways):
+            continue
+        path = exitsigns._xy(frame, extra['approach'])
+        end = exitsigns._station(path, 1e12)
+        if end is None or path[:, 0].max() < x0 or path[:, 0].min() > x1 or path[:, 1].max() < y0 or path[:, 1].min() > y1:
+            continue
+        distances = (extra['fr_advance_only_m'],) if 'fr_advance_only_m' in extra else ordinary
+        movable = not extra.get('fr_reference') and 'fr_advance_only_m' not in extra
+        paths.append((oid, ways, path, end[2], distances, movable))
+
+    def station(source, metres):
+        oid, ways, path, length, *_ = source
+        if length < metres + 20.:
+            return None
+        q, travel, _ = exitsigns._station(path, length-metres)
+        if x0 <= q[0] < x1 and y0 <= q[1] < y1:
+            return oid, ways, dict(centre=q, road_point=q, travel=travel)
+        return None
+
+    def conflicts(candidate, others):
+        oid, ways, sign = candidate
+        return any(other_id != oid and not ways.isdisjoint(other_ways) and sightline_conflict(sign, other)
+                   for other_id, other_ways, other in others)
+
+    fuel = [source for source in paths if source[0] in fuel_ids]
+    cities = [source for source in paths if source[0] not in fuel_ids]
+    # Preserve the fixed junction and gore. Adjust advance notices on either
+    # side only when an exact source route and directed proximity agree.
+    fuel_fixed = [point for source in fuel for d in (0., exitsigns.DECISION_M)
+                  if (point := station(source, d)) is not None]
+    city_fixed = [point for source in cities if len(source[4]) == len(ordinary)
+                  if (point := station(source, exitsigns.DECISION_M)) is not None]
+    overrides = {}
+
+    def planned(source, other):
+        oid, *_, distances, movable = source
+        accepted, revised = [], []
+        for metres in distances:
+            point = station(source, metres)
+            if point is not None and movable and conflicts(point, other):
+                for shift in (*ALTERNATES_M[1:], *SPACING_ALTERNATES_M):
+                    replacement = station(source, metres+shift)
+                    if replacement is not None and not conflicts(replacement, other):
+                        point, metres = replacement, metres+shift
+                        break
+            if point is not None:
+                accepted.append(point)
+            revised.append(metres)
+        if tuple(revised) != distances:
+            overrides[oid] = tuple(revised)
+        return accepted
+
+    city_stations = [point for source in cities for point in planned(source, fuel_fixed)]
+    for source in fuel:
+        planned(source, [*city_fixed, *city_stations])
+    return overrides
+
+
 def placements(frame, objects, context, box, elev, chunks, left_hand, occupied):
     """Lay out a countdown on each directed service approach before assigning tile ownership."""
     import euguardrails
@@ -323,15 +427,21 @@ def placements(frame, objects, context, box, elev, chunks, left_hand, occupied):
         if exitsigns.is_expressway(tags):
             main_classes = (*main_classes, *exitsigns.EXPRESSWAY_CLASSES)
         for distance in stations:
-            for offset in ALTERNATES_M:
+            guide_blocked = False
+            best, best_gap = None, -1.
+            for offset in (*ALTERNATES_M, *SPACING_ALTERNATES_M):
+                if abs(offset) > 50 and not guide_blocked:
+                    break
                 at = distance+offset
                 if approach[2] < at + 20.:
                     continue
+                posted = at if guide_blocked else distance
                 choices = exitsigns.place(frame, [obj], (), area, elev, chunks, left_hand, False,
                                           pavements=pavements, ramp_mains=mains, advance_only=True,
-                                          advance_stations=((at, f'{distance} m'),), roadside_side=1,
-                                          ground_clearance=1.05, profile=lambda *_: dimensions, main_classes=main_classes,
-                                          french_shoulder=True)
+                                          advance_stations=((at, f'{posted} m'),), roadside_side=1,
+                                          ground_clearance=COUNTDOWN_GROUND_CLEARANCE_M,
+                                          profile=lambda *_: dimensions, main_classes=main_classes,
+                                          french_shoulder=True, shoulder_road_clearance=COUNTDOWN_ROAD_CLEARANCE_M)
                 if not choices:
                     continue
                 sign, = choices
@@ -339,13 +449,19 @@ def placements(frame, objects, context, box, elev, chunks, left_hand, occupied):
                     continue
                 if placed is None:
                     placed = list(occupied() if callable(occupied) else occupied)
+                gap = min((_sightline_gap(sign, other) for other in placed), default=float('inf'))
+                guide_blocked |= gap < GUIDE_GAP_M
                 if any(signlayout.overlap(sign, other) for other in placed):
                     continue
-                sign = dict(sign, service=legend, icons=icons, exit_ref=ref)
+                if gap > best_gap:
+                    best, best_gap = sign, gap
+                if gap >= GUIDE_GAP_M:
+                    break
+            if best is not None:
+                sign = dict(best, service=legend, icons=icons, exit_ref=ref)
                 placed.append(sign)
                 if signlayout.owns(box, sign):
                     result.append(sign)
-                break
     return result
 
 

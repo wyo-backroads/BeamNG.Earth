@@ -915,6 +915,16 @@
    "format": "BC4",
    "role": "data"
   },
+  "levels/beamng_earth/art/shapes/beamngEarth/fr_farm_animals/bne_fr_cow_b.color.dds": {
+   "source": "levels/beamng_earth/art/shapes/beamngEarth/fr_farm_animals/bne_fr_cow_b.color.webp",
+   "format": "BC7_SRGB",
+   "role": "color"
+  },
+  "levels/beamng_earth/art/shapes/beamngEarth/fr_farm_animals/bne_fr_cow_o.data.dds": {
+   "source": "levels/beamng_earth/art/shapes/beamngEarth/fr_farm_animals/bne_fr_cow_o.data.webp",
+   "format": "BC4",
+   "role": "data"
+  },
   "levels/beamng_earth/art/shapes/beamngEarth/fr_furniture/wood_grain.dds": {
    "source": "levels/beamng_earth/art/shapes/beamngEarth/fr_furniture/wood_grain.webp",
    "format": "BC7",
