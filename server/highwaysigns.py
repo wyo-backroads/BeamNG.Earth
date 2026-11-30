@@ -28,7 +28,7 @@ import throughsigns
 import travelboards
 
 log = logging.getLogger('earthd.highwaysigns')
-FRANCE_LAYOUT_VERSION = 6
+FRANCE_LAYOUT_VERSION = 7
 FRANCE_OVERLAY_DIR = Path(__file__).with_name('data') / 'fr_signs'
 FRANCE_MATCH_M = 150.
 FRANCE_MAIN_TAGS = ('highway', 'ref', 'lanes', 'int_ref', 'oneway', 'motorroad', 'expressway')
@@ -423,7 +423,8 @@ def _toll_mesh(md, frame, box, elev, context, chunks, left_hand, origin, nearby_
     mesh = signmesh.Mesh(origin)
     for sign in advances:
         frtolls.draw_advance(mesh, sign.centre, sign.travel, sign.lanes, width=sign.width,
-                             name=sign.name, supports=sign.supports, roadside=sign.roadside)
+                             name=sign.name, supports=sign.supports, roadside=sign.roadside,
+                             distance_m=sign.distance_m)
     if not mesh.t:
         return None
     return np.asarray(mesh.p), np.asarray(mesh.t), np.asarray(mesh.uv), mesh.materials, np.asarray(mesh.tm)

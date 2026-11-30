@@ -19,7 +19,7 @@ BeamNG.drive’s Mod Manager to avoid duplicate signs at the test sites.
 | A26 Exit 4 paired gantry | `50.678528, 2.244020` | Arras, southeastbound |
 | A26 Exit 4 ramp toll | `50.66824, 2.25616` | Thérouanne, off Exit 4 |
 | A26 Setques toll plaza | `50.71905, 2.17249` | Setques, toward the canopy |
-| A10 Saint-Arnoult PÉAGE approach | `48.5526103, 1.9285321` | Paris, northeastbound |
+| A10 Saint-Arnoult countdown and plaza | `48.5510581, 1.9232001` | Paris, northeastbound |
 | A26 estimated kilometre board | `50.4776122, 2.6945120` | Arras, southbound |
 | Calais A16 / A26 split | `50.9349, 1.8965` | Dunkerque, eastbound |
 | Calais A216 shared advance signs | `50.9455024, 1.9047803` | A16, southbound |
@@ -62,20 +62,18 @@ destinations alongside the weekly sign feed. Roads indexed as `primary` or
 `secondary` qualify when they are tagged `motorroad=yes` or `expressway=yes` and
 have a divided carriageway in the generated map.
 
-Toll scenery uses one modular canopy and booth kit. The national index includes
+Toll scenery uses a modular canopy and booth kit. The national index includes
 1,494 mapped public toll crossings, supplemented by Overture and the reviewed
-A26 sites. The planner fits supports and booth islands to the generated lanes
-and the available clearance. Each verified toll-bound approach can get a
-PÉAGE gantry, or a compact roadside board where there is room for one post.
-Payment icons follow mapped lane tags. Other lanes show directional arrows.
-Mapped canopies stay in place where the generated roads cannot support the
-modular replacement, including plazas whose lane counts exceed the road engine's
-supported range.
+A26 sites. The planner fits the supports and booth islands to the generated
+lanes. Wide plazas can use separate canopy modules over their paved approaches.
+Verified toll-bound approaches have countdown boards at 1,000 m, 750 m, 500 m
+and 250 m where the connected road and ground offer enough clearance. Short
+ramps can use a closer PÉAGE board. Payment icons follow mapped lane tags.
 
 Mapped rest and service areas can get a blue exit strip and a separate advance
-board when a directed motorway approach matches. They share the same pictogram
-design as Aire Pays du Gier and use the amenities mapped at each site. At the
-A43 test site the sign shows 750 m and the WC symbol, clear of the bridge.
+board when a directed motorway approach matches. The pictograms sit on panels
+with rear mounts and grounded posts. Coffee and fuel symbols are game scenery
+defaults on every service advance board. Other symbols follow mapped amenities.
 
 The overhead traffic fixtures come from `traffic_sign=variable_message` and
 `man_made=surveillance` with `surveillance:zone=traffic` and `camera:mount=gantry`.

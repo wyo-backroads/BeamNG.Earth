@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest import mock
 
 import numpy as np
 
@@ -31,12 +32,17 @@ class FrenchTollMeshTests(unittest.TestCase):
         glass = m.materials.index(frtolls.TOLL_MATERIALS['glass'])
         green = m.materials.index(frtolls.TOLL_MATERIALS['green'])
         field = points[np.asarray(m.t)[np.asarray(m.tm) == green]]
+        self.assertTrue(np.any(field[:, :, 1] < -4.5))  # Payment-only lanes carry attached open indicators.
+        field = field[np.all(field[:, :, 1] > 0., axis=1)]
+        self.assertGreater(len(field), 0)
         self.assertTrue(np.all(field[:, :, 1] > 4.5))
         self.assertTrue(np.all(np.cross(field[:, 1] - field[:, 0], field[:, 2] - field[:, 0])[:, 1] > 0.))
         self.assertLess(np.max(field[:, :, 0]), -4.38)
         self.assertIn(glass, m.tm)
-        self.assertIn(signmesh.GLYPH, m.tm)
-        self.assertIn(signmesh.GLYPH_WHITE, m.tm)
+        self.assertIn(signmesh.print_ink(signmesh.GLYPH), m.tm)
+        self.assertIn(signmesh.print_ink(signmesh.GLYPH_WHITE), m.tm)
+        self.assertNotIn(signmesh.GLYPH, m.tm)
+        self.assertNotIn(signmesh.GLYPH_WHITE, m.tm)
         self.assertEqual(np.ptp(points[points[:, 2] > 6.5, 0]), 15.)
         for foot in feet:
             approach_support = points[(abs(points[:, 0] - foot.x) <= .33) & (abs(points[:, 1] - foot.y) <= .37)]
@@ -44,10 +50,17 @@ class FrenchTollMeshTests(unittest.TestCase):
             self.assertGreaterEqual(approach_support[:, 2].max(), .5 + frtolls.ROOF_CLEARANCE)
 
         # One pair of name-plate backs physically meets the physical canopy fascia.
-        title = points[np.asarray(m.t)[np.asarray(m.tm) == signmesh.GLYPH_WHITE]]
+        title = points[np.asarray(m.t)[np.asarray(m.tm) == signmesh.print_ink(signmesh.GLYPH_WHITE)]]
         title = title[np.all(title[:, :, 2] > .5 + frtolls.ROOF_CLEARANCE + .36, axis=1)]
         self.assertGreater(len(title), 0)
-        self.assertTrue(np.allclose(abs(title[:, :, 1]), 4.525))
+        self.assertTrue(np.allclose(abs(title[:, :, 1]), 4.5 + frtolls.PLATE_BACK - .002 - frtolls.LETTER_FACE))
+
+        roof = m.materials.index(frtolls.TOLL_MATERIALS['roof'])
+        roof_parts = points[np.asarray(m.t)[np.asarray(m.tm) == roof]]
+        transverse = roof_parts[(np.ptp(roof_parts[:, :, 0], axis=1) > 12.) &
+                                (np.max(roof_parts[:, :, 2], axis=1) < .5 + frtolls.ROOF_CLEARANCE + .04)]
+        self.assertGreater(len(transverse), 0)
+        self.assertGreaterEqual(np.min(transverse[:, :, 2]), .5 + frtolls.PANEL_CLEARANCE)
 
     def test_unsafe_or_missing_supports_leave_mesh_untouched(self):
         lanes = (frtolls.Lane(0., 3.20, 1, ('card',)),)
@@ -68,6 +81,19 @@ class FrenchTollMeshTests(unittest.TestCase):
         faces = np.asarray(mesh.p)[np.asarray(mesh.t)[np.asarray(mesh.tm) == glass]]
         self.assertGreater(len(faces), 0)
         self.assertTrue(np.all(np.abs(faces[:, :, 0]) < pads[0].width / 2))
+
+    def test_narrow_divider_kiosk_uses_checked_slow_lane_opening(self):
+        lanes = (frtolls.Lane(-2.24, 4.48), frtolls.Lane(2.24, 4.48))
+        feet = (frtolls.Foot(-5.9, 0., 0.), frtolls.Foot(5.9, 0., 0.))
+        for opening, has_booth in ((4., False), (3.50, True)):
+            pad = frtolls.Pad(0., 0., 0., 4.5, .92, divider=True, opening=opening)
+            mesh = signmesh.Mesh()
+            self.assertTrue(frtolls.draw(mesh, (0., 0., 0.), (0., 1.), lanes, (pad,), supports=feet))
+            glass = mesh.materials.index(frtolls.TOLL_MATERIALS['glass'])
+            self.assertEqual(glass in mesh.tm, has_booth)
+            if has_booth:
+                parts = np.asarray(mesh.p)[np.asarray(mesh.t)[np.asarray(mesh.tm) == glass]]
+                self.assertLess(np.max(np.abs(parts[:, :, 0])), pad.width / 2)
 
     def test_mapped_canopy_of_unknown_height_keeps_independent_booths(self):
         lanes = (frtolls.Lane(-2.45, 3.1, 1, ('arrow',)), frtolls.Lane(2.45, 3.1, 1, ('arrow',)))
@@ -116,6 +142,40 @@ class FrenchTollMeshTests(unittest.TestCase):
         frtolls._name_plate(m, colors, 'PÉAGE', 6.5, 1.46)
         self.assert_flat_plate(m, 1.46, .38, 6.5)
         self.assertNotIn(signmesh.GLYPH_WHITE, m.tm)
+
+    def test_roadside_countdown_post_and_clamps_stay_behind_plate(self):
+        m = signmesh.Mesh()
+        foot = frtolls.Foot(0., 0., .25)
+        with mock.patch.object(frroadmesh, 'lettering', wraps=frroadmesh.lettering) as letters:
+            self.assertTrue(frtolls.draw_advance(m, (0., 0., .25), (0., 1.), (), supports=(foot,),
+                                                 name='PÉAGE', roadside=True, distance_m=1000))
+        self.assertEqual(letters.call_args.args[1], '1 000 m')
+        faces = np.asarray(m.p)[np.asarray(m.t)]
+        materials = np.asarray(m.tm)
+        steel = faces[materials == signmesh.METAL]
+        self.assertGreaterEqual(np.min(steel[:, :, 1]), frtolls.PLATE_FACE - 1e-10)
+        support = steel[np.min(steel[:, :, 1], axis=1) >= .007 - 1e-10]
+        self.assertTrue(np.any(np.isclose(support[:, :, 1], .007)))  # Clamp touches rear skin.
+        printed = faces[materials == signmesh.print_ink(signmesh.GLYPH)]
+        self.assertGreater(len(printed), 0)
+        self.assertTrue(np.allclose(printed[:, :, 1], frtolls.LETTER_FACE))
+        self.assertLess(np.max(printed[:, :, 2]), .25 + 2.20 - frtolls.TITLE_HEIGHT / 2)
+
+    def test_numbered_overhead_board_attaches_to_the_beam(self):
+        m = signmesh.Mesh()
+        feet = (frtolls.Foot(-3., 0., 0.), frtolls.Foot(3., 0., 0.))
+        lanes = (frtolls.Lane(0., 3.20, options=('arrow',)),)
+        with mock.patch.object(frroadmesh, 'lettering', wraps=frroadmesh.lettering) as letters:
+            self.assertTrue(frtolls.draw_advance(m, (0., 0., 0.), (0., 1.), lanes, supports=feet,
+                                                 name='PÉAGE', distance_m=750))
+        self.assertEqual(letters.call_args.args[1], '750 m')
+        faces = np.asarray(m.p)[np.asarray(m.t)]
+        branches = faces[(np.asarray(m.tm) == signmesh.METAL) &
+                         np.any(np.isclose(faces[:, :, 1], -.163), axis=1)]
+        self.assertGreater(len(branches), 0)
+        beam_top = frtolls.PANEL_CLEARANCE + 1.32 + .14
+        self.assertLess(np.min(branches[:, :, 2]), beam_top)
+        self.assertGreater(np.max(branches[:, :, 2]), beam_top + frtolls.DISTANCE_HEIGHT)
 
     def assert_flat_plate(self, mesh, width, height, z):
         faces = np.asarray(mesh.p)[np.asarray(mesh.t)]

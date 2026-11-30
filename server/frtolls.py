@@ -12,15 +12,19 @@ import frroadmesh
 import signmesh as sm
 
 
-SIGNATURE = 'fr-tolls-art-2'
+SIGNATURE = 'fr-tolls-art-3'
 ROOF_CLEARANCE = 5.72
 PANEL_CLEARANCE = 5.14
 TOLL_OPENING_M = 4.
+SLOW_TOLL_OPENING_M = 3.50
 SUPPORT_HALF_M = .32
 ROADSIDE_WIDTH_M = 1.72
 PLATE_FACE = -.017
 PLATE_BACK = .008
-LETTER_FACE = PLATE_FACE - .002
+LETTER_FACE = PLATE_FACE - sm.PRINT_GAP_M
+DISTANCE_HEIGHT = .30
+TITLE_HEIGHT = .38
+PLATE_GAP = .035
 TOLL_MATERIALS = {
     'roof': 'bne_fr_toll_roof',
     'fascia': 'bne_fr_toll_fascia',
@@ -56,6 +60,7 @@ class Pad:
     direction: int = 1
     side: int = 0
     divider: bool = False
+    opening: float = TOLL_OPENING_M
 
 
 @dataclass(frozen=True)
@@ -121,14 +126,29 @@ def _roof(mesh, colors, left, right, depth, style):
         mesh.face(colors['booth'], [(a, y, za), (b, y, zb), (b, -y, zb), (a, -y, za)])
         for side in (-1, 1):
             edge = y * side
-            front = [(a, edge, za + .13), (b, edge, zb + .13), (b, edge, tb), (a, edge, ta)]
-            strip = [(a, edge, za), (b, edge, zb), (b, edge, zb + .13), (a, edge, za + .13)]
-            mesh.face(colors['fascia'], front if side < 0 else front[::-1])
-            mesh.face(colors['booth'], strip if side < 0 else strip[::-1])
+            bands = ((za, zb, za + .16, zb + .16, 'booth'),
+                     (za + .16, zb + .16, ta - .14, tb - .14, 'fascia'),
+                     (ta - .14, tb - .14, ta, tb, 'booth'))
+            for low_a, low_b, high_a, high_b, color in bands:
+                strip = [(a, edge, low_a), (b, edge, low_b), (b, edge, high_b), (a, edge, high_a)]
+                mesh.face(colors[color], strip if side < 0 else strip[::-1])
     for side, (x, bottom, top) in enumerate((samples[0], samples[-1])):
         cap = [(x, -y, bottom), (x, -y, top), (x, y, top), (x, y, bottom)]
         mesh.face(colors['fascia'], cap[::-1] if side else cap)
     return np.asarray(samples)
+
+
+def _roof_frame(mesh, colors, roof, feet, depth):
+    """Paired transverse portals hold the roof, tied by longitudinal purlins."""
+    for y in sorted({foot.y for foot in feet}):
+        posts = sorted(foot.x for foot in feet if foot.y == y)
+        if len(posts) >= 2:
+            left, right = posts[0] - .19, posts[-1] + .19
+            mesh.box(colors['roof'], ((left + right) / 2, y, ROOF_CLEARANCE - .09),
+                     ((right - left) / 2, .16, .12))
+    for x in sorted({foot.x for foot in feet}):
+        soffit = float(dnp.interp(x, roof[:, 0], roof[:, 1]))
+        mesh.box(colors['roof'], (x, 0., soffit - .085), (.12, depth / 2 - .08, .105))
 
 
 def _column(mesh, colors, x, y, ground_z, ceiling):
@@ -137,7 +157,8 @@ def _column(mesh, colors, x, y, ground_z, ceiling):
         mesh.box(colors['concrete'], (x, y, ground_z - .29), (SUPPORT_HALF_M, .36, .49))
         beam_base = ground_z + .10
         mesh.box(colors['booth'], (x, y, (beam_base + ceiling) / 2), (.16, .18, (ceiling - beam_base) / 2))
-        mesh.box(colors['fascia'], (x, y, ceiling - .10), (.21, .23, .065))
+        mesh.box(colors['fascia'], (x, y, beam_base + .13), (.18, .20, .10))
+        mesh.box(colors['fascia'], (x, y, ceiling - .13), (.23, .24, .11))
 
 
 def _island(mesh, colors, pad, datum):
@@ -161,19 +182,24 @@ def _island(mesh, colors, pad, datum):
     if not pad.booth or pad.width < .90 or pad.length < 3.6:
         return
 
-    bw, bl = min(.84 * hw, .73), min(hl - .85, 1.52)
-    mesh.box(colors['booth'], (x, y, base + .66), (bw, bl, .48))
-    mesh.box(colors['glass'], (x, y, base + 1.64), (bw - .016, bl - .016, .50))
+    bw, bl = min(hw - .065, .76), min(hl - .85, 1.52)
+    mesh.box(colors['fascia'], (x, y, base + .29), (bw, bl, .12))
+    mesh.box(colors['booth'], (x, y, base + .76), (bw - .012, bl - .018, .39))
+    mesh.box(colors['glass'], (x, y, base + 1.63), (bw - .039, bl - .034, .495))
     for sx in (-1, 1):
-        for offset in (-bl + .022, bl - .022):
-            mesh.box(colors['booth'], (x + sx * (bw - .022), y + offset, base + 1.59), (.035, .035, .58))
-        mesh.box(colors['fascia'], (x + sx * (bw - .013), y + .42 * bl, base + 1.61), (.020, .028, .50))
-    mesh.box(colors['booth'], (x, y, base + 2.21), (min(hw, bw + .12), bl + .14, .15))
-    mesh.box(colors['fascia'], (x, y, base + .98), (bw + .01, bl + .018, .043))
+        for offset in (-bl + .030, bl - .030):
+            mesh.box(colors['booth'], (x + sx * (bw - .029), y + offset, base + 1.61), (.043, .045, .53))
+        mesh.box(colors['booth'], (x + sx * (bw - .023), y + .34 * bl, base + 1.61), (.028, .033, .51))
+    mesh.box(colors['fascia'], (x, y, base + 1.145), (bw + .012, bl + .025, .039))
+    mesh.box(colors['fascia'], (x, y, base + 2.12), (min(hw, bw + .055), bl + .075, .044))
+    mesh.box(colors['booth'], (x, y, base + 2.221), (min(hw, bw + .10), bl + .13, .065))
     terminal_y = y - pad.direction * (bl + min(.28, (hl - bl) * .32))
-    terminal_x = x + pad.side * (hw - .24)
-    mesh.box(colors['fascia'], (terminal_x, terminal_y, base + .62), (.15, .16, .47))
-    mesh.box(colors['booth'], (terminal_x, terminal_y, base + 1.11), (.21, .22, .20))
+    side = pad.side or pad.direction
+    terminal_x = x + side * (hw - .26)
+    mesh.box(colors['fascia'], (terminal_x, terminal_y, base + .62), (.10, .13, .47))
+    mesh.box(colors['booth'], (terminal_x, terminal_y, base + 1.13), (.17, .19, .21))
+    mesh.box(colors['fascia'], (terminal_x + side * .166, terminal_y, base + 1.19), (.016, .135, .118))
+    mesh.box(colors['glass'], (terminal_x + side * .179, terminal_y, base + 1.22), (.009, .082, .049))
 
 
 # Each pictogram is a flat colour region in the plane of the plate.
@@ -230,11 +256,25 @@ def _plate(mesh, width, height, centre, field, artwork=()):
     mesh.panel_body(width, height, centre, r, face_y=PLATE_FACE, back_y=PLATE_BACK, close_front=False)
     outside, trim, inside = [frroadmesh._outline(width - 2 * gap, height - 2 * gap, centre, max(.004, r - gap))
                              for gap in (0., .013, .029)]
-    for outer, inner, material in ((outside, trim, field), (trim, inside, sm.WHITE)):
+    edge = sm.BLACK if field == sm.WHITE else sm.WHITE
+    for outer, inner, material in ((outside, trim, field), (trim, inside, edge)):
         for i, a in enumerate(outer):
             j = (i + 1) % len(outer)
             mesh.face(material, [(x, PLATE_FACE, z) for x, z in (a, outer[j], inner[j], inner[i])])
     _paint(mesh, _Paint(field, np.asarray(inside), tuple(artwork)))
+
+
+def _lane_signal(mesh, colors, x, z):
+    outer = _rect(x, z, .21, .24)
+    front = [(px, PLATE_FACE, pz) for px, pz in outer]
+    back = [(px, .122, pz) for px, pz in outer]
+    mesh.face(colors['fascia'], back[::-1])
+    for i, point in enumerate(front):
+        j = (i + 1) % len(front)
+        mesh.face(colors['fascia'], (point, back[i], back[j], front[j]))
+    arrow = _symbol(colors, 'arrow', x, z, .175, sm.BLACK)
+    _paint(mesh, _Paint(sm.BLACK, outer, arrow))
+    mesh.box(colors['fascia'], (x / 2, .085, z), (x / 2, .022, .045))
 
 
 def _card(white, field, x, z, radius):
@@ -297,16 +337,21 @@ def _sign(mesh, colors, lane, *, advance=False):
     symbols = [((i + .5) * space - (width - .12) / 2, key) for i, key in enumerate(options)]
     artwork = [part for x, key in symbols for part in _symbol(colors, key, x, z, radius, field, advance=advance)]
     _plate(mesh, width, height, centre, field, artwork)
+    if not advance:
+        mesh.box(colors['fascia'], (0., .065, centre), (width / 2 - .025, .060, height / 2 - .025))
+        # A payment-only panel can share its housing with a separate illuminated open-lane arrow.
+        if set(options) <= {'telepeage', 'card', 'cash', 'car', 'truck', '30'}:
+            x = width / 2 + .28
+            if x + .21 < lane.width / 2 - .08:
+                _lane_signal(mesh, colors, x, centre)
     if title and title[1]:
-        mesh.text(title[0], centre + .24, LETTER_FACE, .18, width - .16, white=True, uppercase=False,
-                  font_key='din', centre_ink=True)
-        mesh.text(title[1], centre + .05, LETTER_FACE, .125, width - .14, white=True, uppercase=False,
-                  font_key='din', centre_ink=True)
+        frroadmesh.lettering(mesh, title[0], centre + .24, .18, width - .16, white=True, mixed=True, face_y=PLATE_FACE)
+        frroadmesh.lettering(mesh, title[1], centre + .05, .125, width - .14, white=True, mixed=True, face_y=PLATE_FACE)
     elif title:
-        mesh.text(title[0], centre + .23, LETTER_FACE, .15, width - .15, font_key='l1', centre_ink=True)
+        frroadmesh.lettering(mesh, title[0], centre + .23, .15, width - .15, face_y=PLATE_FACE)
     for x, key in symbols:
         if key == '30':
-            mesh.text('30', z, LETTER_FACE, radius * .66, radius * 1.02, x_offset=x, font_key='l1', centre_ink=True)
+            frroadmesh.lettering(mesh, '30', z, radius * .66, radius * 1.02, x=x, face_y=PLATE_FACE)
     return True
 
 
@@ -338,9 +383,40 @@ def _peage(z, width, ink, background):
 
 def _name_plate(mesh, colors, name, z, width):
     marks = tuple(_peage(z, width, colors['white_mark'], sm.BLUE)) if name.strip().upper() == 'PÉAGE' else ()
-    _plate(mesh, width, .38, z, sm.BLUE, marks)
+    _plate(mesh, width, TITLE_HEIGHT, z, sm.BLUE, marks)
     if not marks:
-        mesh.text(name, z, LETTER_FACE, .194, width - .20, white=True, font_key='l1', centre_ink=True)
+        frroadmesh.lettering(mesh, name, z, .194, width - .20, white=True, face_y=PLATE_FACE)
+
+
+def _distance_plate(mesh, z, width, distance_m):
+    text = f'{distance_m:,}'.replace(',', ' ') + ' m'
+    width = min(1.30, width * .88)
+    _plate(mesh, width, DISTANCE_HEIGHT, z, sm.WHITE)
+    frroadmesh.lettering(mesh, text, z, .17, width - .14, mixed=True, face_y=PLATE_FACE)
+
+
+def _roadside_advance(mesh, centre, travel, supports, width, name, distance_m):
+    if len(supports) != 1 or not name:
+        return False
+    foot, = supports
+    if not np.isfinite((foot.x, foot.y, foot.z)).all():
+        return False
+    position, axis, right, forward = _pose(centre, travel)
+    position = position + right * foot.x + forward * foot.y
+    position[2] = foot.z
+    colors = _palette(mesh)
+    mesh.transform(position, axis)
+    title_z = 2.20
+    distance_z = title_z - (TITLE_HEIGHT + DISTANCE_HEIGHT) / 2 - PLATE_GAP
+    _name_plate(mesh, colors, name, title_z, width)
+    if distance_m is not None:
+        _distance_plate(mesh, distance_z, width, distance_m)
+    # The post and both clamps stop at the cabinet's rear skin.
+    mesh.box(sm.METAL, (0., .090, 1.02), (.067, .065, 1.24))
+    for z in (title_z, distance_z) if distance_m is not None else (title_z,):
+        mesh.box(sm.METAL, (0., .044, z), (.09, .037, .066))
+    mesh.box(colors['concrete'], (0., .090, -.08), (.22, .22, .19))
+    return True
 
 
 def draw(mesh, centre, travel, lanes, pads=(), *, width=None, depth=9., style='wave', name='', supports=(),
@@ -359,7 +435,8 @@ def draw(mesh, centre, travel, lanes, pads=(), *, width=None, depth=9., style='w
     depth = max(5., float(depth))
     feet = _feet(lanes, supports, position[2], depth / 2 - .24)
     islands = [p for p in pads if p.width >= .40 and p.length >= 1.4
-               and _across_clear(p.x, p.width / 2, lanes, TOLL_OPENING_M if p.divider else float('inf'))]
+               and _across_clear(p.x, p.width / 2, lanes,
+                                 max(SLOW_TOLL_OPENING_M, p.opening) if p.divider else float('inf'))]
     if not (islands if existing_roof else feet):
         return False
     colors = _palette(mesh)
@@ -371,9 +448,14 @@ def draw(mesh, centre, travel, lanes, pads=(), *, width=None, depth=9., style='w
 
     left, right_x = _extent(lanes, feet, width, canopy=True)
     roof = _roof(mesh, colors, left, right_x, depth, style)
+    _roof_frame(mesh, colors, roof, feet, depth)
     for foot in feet:
         underside = float(dnp.interp(foot.x, roof[:, 0], roof[:, 1]))
         _column(mesh, colors, foot.x, foot.y, foot.z - position[2], underside + .038)
+    for lane in lanes:
+        soffit = float(dnp.interp(lane.x, roof[:, 0], roof[:, 1]))
+        mesh.box(colors['fascia'], (lane.x, 0., soffit - .027), (.15, .52, .045))
+        mesh.box(colors['white_mark'], (lane.x, 0., soffit - .073), (.11, .45, .011))
     if name:
         title_z = ROOF_CLEARANCE + .55
         w = min(right_x - left - .40, max(1.46, sm.measure(name, 'l1')[0] * .24 + .30))
@@ -390,19 +472,10 @@ def draw(mesh, centre, travel, lanes, pads=(), *, width=None, depth=9., style='w
     return True
 
 
-def draw_advance(mesh, centre, travel, lanes, *, width=None, supports=(), name='', roadside=False):
+def draw_advance(mesh, centre, travel, lanes, *, width=None, supports=(), name='', roadside=False, distance_m=None):
     """Blue payment and vehicle-class boards on an independently placed advance gantry."""
     if roadside:
-        if len(supports) != 1 or not name:
-            return False
-        position, axis, _, _ = _pose(centre, travel)
-        colors = _palette(mesh)
-        mesh.transform(position, axis)
-        _name_plate(mesh, colors, name, 2.20, width or ROADSIDE_WIDTH_M)
-        mesh.box(sm.METAL, (0., .07, 1.02), (.067, .065, 1.24))
-        mesh.box(sm.METAL, (0., .046, 2.20), (.09, .07, .080))
-        mesh.box(colors['concrete'], (0., .07, -.08), (.22, .22, .19))
-        return True
+        return _roadside_advance(mesh, centre, travel, supports, width or ROADSIDE_WIDTH_M, name, distance_m)
     lanes = tuple(lanes)
     if not lanes or not (name or any(l.options for l in lanes)):
         return False
@@ -425,10 +498,18 @@ def draw_advance(mesh, centre, travel, lanes, *, width=None, supports=(), name='
             mesh.box(sm.METAL, (0., .024, beam_z - .068), (.066, .021, .050))
     if name:
         w = min(right_x - left - .40, max(1.4, sm.measure(name, 'l1')[0] * .24 + .30))
+        distance_z = beam_z + .024 + DISTANCE_HEIGHT / 2
+        title_z = (beam_z + .214 if distance_m is None
+                   else distance_z + (TITLE_HEIGHT + DISTANCE_HEIGHT) / 2 + PLATE_GAP)
+        support_top = title_z + .02
+        support_base = beam_z + .024
         for direction in sorted({lane.direction for lane in lanes}):
             point = position + right * ((left + right_x) / 2) - .166 * direction * forward
             mesh.transform(point, axis * direction)
-            _name_plate(mesh, colors, name, beam_z + .214, w)
+            _name_plate(mesh, colors, name, title_z, w)
+            if distance_m is not None:
+                _distance_plate(mesh, distance_z, w, distance_m)
             for x in (-w * .31, w * .31):
-                mesh.box(sm.METAL, (x, .024, beam_z + .084), (.063, .021, .062))
+                mesh.box(sm.METAL, (x, .024, (support_base + support_top) / 2),
+                         (.063, .021, (support_top - support_base) / 2))
     return True

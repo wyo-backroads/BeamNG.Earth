@@ -19,13 +19,16 @@ import signshards
 SERVICE_NAME = re.compile(r"^aire\s+(?:d(?:e|u|es)\s+|d[’']|pays\b)", re.I)
 DISTANCES = (800., 650., 350.)
 DATA = Path(__file__).with_name('data') / 'fr_service_areas.json'
-VERSION = 3
+VERSION = 4
 ALTERNATES_M = (0., -50., 50.)
 STATION_MARGIN_M = 140.  # All choices stay visible from either side of a tile boundary.
 SITE_HALO_M = max(DISTANCES) + STATION_MARGIN_M
 ICONS = {'parking': 'P', 'toilets': 'WC', 'fuel': 'fuel', 'food': 'food', 'information': 'i',
          'charging': 'charging', 'accessible': 'accessible', 'picnic': 'picnic', 'wash': 'wash',
-         'lodging': 'lodging'}
+         'lodging': 'lodging', 'coffee': 'coffee'}
+PANEL_BACK_Y = .025
+RAIL_Y = .055
+RAIL_HALF_DEPTH = .033
 
 
 def names(content):
@@ -127,13 +130,18 @@ def _fallbacks(objects, frame, box):
 
 def icons_for(label):
     mapped = tuple(dict.fromkeys(key for key in label.get('fr_service_icons', ()) if key in ICONS))
-    return mapped or ('parking',)
+    return tuple(dict.fromkeys((*(mapped or ('parking',)), 'coffee', 'fuel')))
+
+
+def _columns(count):
+    return 4 if count > 9 else 3
 
 
 def size(legend, icons):
     count = sum(key != 'accessible' for key in icons)
-    rows = (count + 2) // 3
-    width = max(2.55, min(5.6, sm.measure(legend, 'din')[0] * .38 + .5))
+    columns = _columns(count)
+    rows = (count + columns - 1) // columns
+    width = max(3.20 if columns == 4 else 2.55, min(5.6, sm.measure(legend, 'din')[0] * .38 + .5))
     return width, 1.25 + rows * .77 + (.67 if 'accessible' in icons else 0.)
 
 
@@ -141,7 +149,13 @@ def _plate_icon(mesh, key, x, z, width):
     """Original pictograms on a framed white tile."""
     half, gap = width / 2., sm.PRINT_GAP_M
     y = frroadmesh.BOARD_FACE_Y
-    mesh.box(sm.BLUE, (x, y+.01, z), (half, .01, .316))
+    corners = [(x+a, z+b) for a, b in ((-half, -.316), (half, -.316), (half, .316), (-half, .316))]
+    front = [(a, y, b) for a, b in corners]
+    back = [(a, PANEL_BACK_Y, b) for a, b in corners]
+    mesh.face(sm.BLUE, front)
+    mesh.face(sm.METAL, back[::-1])
+    for i, j in ((0, 1), (1, 2), (2, 3), (3, 0)):
+        mesh.face(sm.METAL, [front[i], back[i], back[j], front[j]])
     mesh.face(sm.print_ink(sm.WHITE), [(x+a, y-gap, z+b) for a, b in ((-half+.043, -.273), (half-.043, -.273),
                                                                           (half-.043, .273), (-half+.043, .273))])
 
@@ -158,6 +172,16 @@ def _plate_icon(mesh, key, x, z, width):
         bar(.065, .155, .083, .127)
         mesh.face(sm.print_ink(sm.WHITE), [(x+a, y-3*gap, z+b) for a, b in ((-.117, .040), (-.012, .040),
                                                                              (-.012, .145), (-.117, .145))])
+    elif key == 'coffee':
+        shape(((-.112, -.113), (.016, -.113), (.056, -.068), (.070, .052), (-.174, .052), (-.155, -.073)))
+        bar(-.184, .156, -.162, -.129)
+        bar(.048, .163, .012, .047)
+        bar(.130, .163, -.059, .023)
+        bar(.047, .152, -.076, -.045)
+        for at in (-.110, -.026):
+            shape(((at, .090), (at+.025, .090), (at+.043, .126), (at+.018, .126)))
+            shape(((at+.018, .126), (at+.043, .126), (at+.019, .163), (at-.006, .163)))
+            shape(((at-.006, .163), (at+.019, .163), (at+.031, .201), (at+.005, .201)))
     elif key == 'charging':
         shape(((-.04, .22), (.12, .22), (.04, .035), (-.102, .035)))
         shape(((-.065, .074), (.137, .074), (.038, -.082), (-.142, -.082)))
@@ -198,6 +222,11 @@ def _plate_icon(mesh, key, x, z, width):
         mesh.text(ICONS[key], z, y-2*gap, .31, width-.15, x_offset=x, uppercase=False, centre_ink=True, printed=True)
 
 
+def _mount(mesh, z, width):
+    for height in (z-.17, z+.17):
+        mesh.box(sm.METAL, (0., RAIL_Y, height), (width / 2., RAIL_HALF_DEPTH, .027))
+
+
 def draw(mesh, sign):
     """Two blue text bands, compact white amenity tiles and ground-based uprights."""
     label, icons = sign['service'], sign['icons']
@@ -205,27 +234,38 @@ def draw(mesh, sign):
     base = sign['bottom'] - sign['centre'][2]
     mesh.transform(sign['centre'], sign['travel'])
     top = base + height
+    posts = tuple(offset * width for offset in sign['post_offsets'])
+    post_span = 2. * (max(map(abs, posts)) + .055)
     if 'accessible' in icons:
-        _plate_icon(mesh, 'accessible', 0., top-.30, .68)
-        mesh.box(sm.METAL, (0., .055, top-.63), (.032, .036, .105))
+        centre = top-.30
+        _plate_icon(mesh, 'accessible', 0., centre, .68)
+        _mount(mesh, centre, .64)
+        low, high = top-.82, centre+.18
+        mesh.box(sm.METAL, (0., RAIL_Y+.03, (low+high)/2.), (.045, .039, (high-low)/2.))
         top -= .67
     for text in (label, sign['distance']):
-        frroadmesh.board(mesh, width, .56, top-.28, sm.BLUE)
-        mesh.text(text, top-.28, frroadmesh.LETTERING_Y, .31, width-.18, white=True, uppercase=False,
+        centre = top-.28
+        frroadmesh.board(mesh, width, .56, centre, sm.BLUE, back_y=PANEL_BACK_Y)
+        _mount(mesh, centre, max(post_span, width-.10))
+        mesh.text(text, centre, frroadmesh.LETTERING_Y, .31, width-.18, white=True, uppercase=False,
                   font_key='din', centre_ink=True, printed=True)
         top -= .625
     regular = [key for key in icons if key != 'accessible']
-    for i in range(0, len(regular), 3):
-        row = regular[i:i+3]
+    columns = _columns(len(regular))
+    for i in range(0, len(regular), columns):
+        row = regular[i:i+columns]
         panel_width = min(.94, (width-.13)/len(row))
+        centre = top-.34
+        span = len(row) * panel_width + (len(row)-1) * .035
+        _mount(mesh, centre, max(post_span, span-.06))
         for j, key in enumerate(row):
             x = (j-(len(row)-1)/2.) * (panel_width + .035)
-            _plate_icon(mesh, key, x, top-.34, panel_width)
+            _plate_icon(mesh, key, x, centre, panel_width)
         top -= .77
-    for offset, ground in zip(sign['post_offsets'], sign['bases']):
+    for x, ground in zip(posts, sign['bases']):
         low = ground - sign['centre'][2] - .24
         high = base + height - (.72 if 'accessible' in icons else .07)
-        mesh.box(sm.METAL, (offset * width, .11, (low+high)/2.), (.065, .071, (high-low)/2.))
+        mesh.box(sm.METAL, (x, .11, (low+high)/2.), (.065, .071, (high-low)/2.))
 
 
 def placements(frame, objects, context, box, elev, chunks, left_hand, occupied):

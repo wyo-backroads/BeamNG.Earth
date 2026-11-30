@@ -205,6 +205,87 @@ class TollSiteTest(unittest.TestCase):
                     self.assertAlmostEqual(sign.centre[0], -105.)
                     self.assertEqual(sign.lanes[0].options, ('arrow',))
 
+    def test_countdown_measures_the_directed_road_and_has_one_owner_per_distance(self):
+        spec = signroads.Spec(6., 'motorway', True, 1, kmh=90., drive_width=5., lanes=1)
+        line = np.array([[-1000., -600.], [-200., 0.], [0., 0.], [100., 0.]])
+        pavements = signroads.Pavements([('osm:w17:road', spec, line, spec.width)])
+        context = SimpleNamespace(pavements=lambda *_: pavements)
+        nodes = [(0., 0., 'toll_booth', {'osm_toll_ways': [17], 'payment:telepeage': 'yes'}, '117')]
+        tiles = [(-1000., -620., -640., 100.), (-640., -620., -400., 100.),
+                 (-400., -620., -220., 100.), (-220., -620., 100., 100.)]
+
+        def indexed_nodes(_frame, box):
+            return nodes if box[0] <= 0. <= box[2] and box[1] <= 0. <= box[3] else []
+
+        with (patch.object(frtollsites, '_source', return_value=(nodes, [])),
+              patch.object(frtollsites.frtollsource, 'nodes', side_effect=indexed_nodes),
+              patch.object(euguardrails, 'country_at', return_value='FR')):
+            by_tile = [frtollsites.tile_layout(None, FRAME, b, flat, context, include_sites=False)[1] for b in tiles]
+        signs = [sign for tile in by_tile for sign in tile]
+        expected = {1000: (-840., -480.), 750: (-640., -330.), 500: (-440., -180.), 250: (-240., -30.)}
+        self.assertEqual(len(signs), len(expected))
+        self.assertEqual({sign.distance_m for sign in signs}, set(expected))
+        for sign in signs:
+            np.testing.assert_allclose(sign.centre[:2], expected[sign.distance_m], atol=1e-6)
+            np.testing.assert_allclose(sign.travel, (.8, .6), atol=1e-6)
+            self.assertEqual(sign.lanes[0].options, ('arrow',))
+
+    def test_countdown_skips_unverified_distances_and_does_not_relabel_a_blocked_station(self):
+        main = signroads.Spec(6., 'motorway', True, 1, kmh=90., drive_width=5., lanes=1)
+        incoming = ('osm:w17:main', main, np.array([[-1300., 0.], [-650., 0.]]), 6.)
+        toll = ('osm:w18:toll', main, np.array([[-650., 0.], [0., 0.], [160., 0.]]), 6.)
+        bypass = ('osm:w19:bypass', main._replace(link=True), np.array([[-650., 0.], [-626., 22.]]), 6.)
+        nodes = [(0., 0., 'toll_booth', {'osm_toll_ways': [18]}, '117')]
+        context = SimpleNamespace(pavements=lambda *_: signroads.Pavements([incoming, toll, bypass]))
+        bridge = {'deck': True, 'n': np.array([[-500., -20.], [-500., 20.]]), 'w': 5.}
+        box = (-1200., -100., 100., 100.)
+        with (patch.object(frtollsites, '_source', return_value=(nodes, [])),
+              patch.object(frtollsites.frtollsource, 'nodes', return_value=nodes),
+              patch.object(euguardrails, 'country_at', return_value='FR')):
+            for decks, expected in [((), [(500, -500.), (250, -250.)]), ([bridge], [(250, -250.)])]:
+                _, signs = frtollsites.tile_layout(None, FRAME, box, flat, context, decks, include_sites=False)
+                self.assertEqual([(a.distance_m, a.centre[0]) for a in signs], expected)
+
+    def test_countdown_traces_across_a_bridge_but_does_not_plant_on_it(self):
+        spec = signroads.Spec(6., 'motorway', True, 1, kmh=90., drive_width=5., lanes=1)
+        incoming = ('osm:w17:main', spec, np.array([[-1300., 0.], [-800., 0.]]), 6.)
+        bridge = ('bridge:osm:w18:deck', spec, np.array([[-800., 0.], [-700., 0.]]), 6.)
+        toll = ('osm:w19:toll', spec, np.array([[-700., 0.], [0., 0.], [160., 0.]]), 6.)
+        nodes = [(0., 0., 'toll_booth', {'osm_toll_ways': [19]}, '117')]
+        context = SimpleNamespace(pavements=lambda *_: signroads.Pavements([incoming, toll]))
+        with (patch.object(frtollsites, '_source', return_value=(nodes, [])),
+              patch.object(frtollsites, '_approach_spans', return_value=[bridge]),
+              patch.object(frtollsites.frtollsource, 'nodes', return_value=nodes),
+              patch.object(euguardrails, 'country_at', return_value='FR')):
+            _, signs = frtollsites.tile_layout(None, FRAME, (-1200., -100., 100., 100.), flat, context,
+                                             include_sites=False)
+        self.assertEqual([(a.distance_m, a.centre[0]) for a in signs], [(1000, -1000.), (500, -500.), (250, -250.)])
+
+    def test_countdown_shares_upstream_boards_when_both_outlets_reach_the_same_plaza(self):
+        spec = signroads.Spec(6., 'motorway', True, 1, kmh=90., drive_width=5., lanes=1)
+        shared = ('osm:w17:main', spec, np.array([[-1400., 0.], [-650., 0.]]), 6.)
+        main = ('osm:w18:main', spec, np.array([[-650., 0.], [0., 0.], [160., 0.]]), 6.)
+        branch = ('osm:w19:branch', spec._replace(link=True),
+                  np.array([[-650., 0.], [-580., 32.], [0., 32.], [160., 32.]]), 6.)
+        name = 'Péage de Test'
+        nodes = [(0., 0., 'toll_booth', {'osm_toll_ways': [18], 'name': name}, '117'),
+                 (0., 32., 'toll_booth', {'osm_toll_ways': [19], 'name': name}, '118')]
+        pavements = signroads.Pavements([shared, main, branch])
+        context = SimpleNamespace(pavements=lambda *_: pavements)
+        tiles = [(-1250., -100., -750., 100.), (-750., -100., 200., 100.)]
+        with (patch.object(frtollsites, '_source', return_value=(nodes, [])),
+              patch.object(frtollsites.frtollsource, 'nodes', return_value=nodes),
+              patch.object(euguardrails, 'country_at', return_value='FR')):
+            signs = [sign for tile in tiles for sign in
+                     frtollsites.tile_layout(None, FRAME, tile, flat, context, include_sites=False)[1]]
+
+        upstream = [sign for sign in signs if sign.centre[0] < -650.]
+        self.assertEqual([(sign.distance_m, sign.centre[:2]) for sign in upstream],
+                         [(1000, (-1000., 0.)), (750, (-750., 0.))])
+        self.assertEqual({(sign.distance_m, sign.centre[1]) for sign in signs if sign.centre[0] >= -650.},
+                         {(250, 0.), (500, 0.), (250, 32.), (500, 32.)})
+        self.assertEqual(len(signs), 6)
+
     def test_short_ramp_only_needs_one_clear_shoulder_when_canopy_does_not_fit(self):
         ramp = signroads.Spec(6., 'motorway', True, 1, True, 50., drive_width=5., lanes=1)
         pavement = signroads.Pavements([('ramp', ramp, np.array([[-52., 0.], [0., 0.], [100., 0.]]), 6.)])
@@ -212,6 +293,7 @@ class TollSiteTest(unittest.TestCase):
         nodes = [(0., 0., 'toll_booth', {}, 'ramp')]
         barrier = signplacement.pavement([(3.35, np.array([[-70., 6.2], [0., 6.2]]))])
         with (patch.object(frtollsites, '_source', return_value=(nodes, [])),
+              patch.object(frtollsites.frtollsource, 'nodes', return_value=nodes),
               patch.object(frtollsites, '_plan') as canopy,
               patch.object(frtollsites, '_mapped_barriers', return_value=barrier),
               patch.object(euguardrails, 'country_at', return_value='FR')):
@@ -222,6 +304,7 @@ class TollSiteTest(unittest.TestCase):
         self.assertEqual(sites, [])
         self.assertEqual(empty, ([], []))
         self.assertTrue(sign.roadside)
+        self.assertIsNone(sign.distance_m)
         self.assertAlmostEqual(sign.centre[0], -48.)
         self.assertLess(sign.centre[1], -3.)
         self.assertEqual(sign.lanes, ())

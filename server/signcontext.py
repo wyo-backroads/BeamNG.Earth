@@ -53,12 +53,12 @@ class Context:
         self.bytes = 0
         self.lock = threading.RLock()
 
-    def around(self, points):
+    def around(self, points, *, margin=MARGIN_M):
         """One stable neighbourhood for a whole source line or an OSM exit approach."""
         points = np.asarray(points, float)
         if not len(points):
             return mapgeom.empty('roads')
-        pad = MARGIN_M / 110540.
+        pad = margin / 110540.
         lon_pad = pad / max(.01, float(dnp.cos(np.radians(points[:, 1])).min()))
         keys = tuple(mapcells.cells_near_points(points[:, 1], points[:, 0], pad, lon_pad))
         with self.lock:

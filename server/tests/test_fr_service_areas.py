@@ -4,7 +4,9 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 
+import frroadmesh
 import frservices
+import signmesh
 import signshards
 from test_sign_layout import FRAME, fixture, flat, ll
 
@@ -39,7 +41,7 @@ class FrenchServiceAreasTest(unittest.TestCase):
         self.assertEqual(applied['exit']['approach'], extra['approach'])
         self.assertEqual(applied['exit']['label']['names'], ['Test town'])
         self.assertEqual(frservices.names(applied['exit']['label']), ['Aire de Test'])
-        self.assertEqual(frservices.icons_for(applied['exit']['label']), ('fuel', 'toilets'))
+        self.assertEqual(frservices.icons_for(applied['exit']['label']), ('fuel', 'toilets', 'coffee'))
 
     def test_verified_fallback_draws_once_and_keeps_existing_directed_source(self):
         row = dict(self.row, fallback=dict(self.exit['exit'], main_tags={'highway': 'motorway'}))
@@ -50,16 +52,18 @@ class FrenchServiceAreasTest(unittest.TestCase):
                 'euguardrails.country_at', return_value='FR'):
             result = frservices.placements(FRAME, [], self.context, box, flat, (), False, [])
             self.assertEqual(len(result), 1)
-            self.assertEqual(result[0]['icons'], ('fuel', 'toilets'))
+            self.assertEqual(result[0]['icons'], ('fuel', 'toilets', 'coffee'))
             self.assertEqual(result[0]['distance'], '800 m')
             self.assertEqual(frservices.placements(FRAME, [], self.context, (-725., -150., 0., 150.),
                                                    flat, (), False, []), [])
             self.assertEqual(list(frservices._fallbacks([self.exit], FRAME, box)), [])
         self.assertIsNotNone(frservices.mesh(result, (0., 0., 0.)))
 
-    def test_empty_or_unknown_amenities_use_parking_only(self):
-        self.assertEqual(frservices.icons_for({}), ('parking',))
-        self.assertEqual(frservices.icons_for({'fr_service_icons': ['made up']}), ('parking',))
+    def test_coffee_and_fuel_are_present_alongside_mapped_amenities(self):
+        defaults = ('parking', 'coffee', 'fuel')
+        self.assertEqual(frservices.icons_for({}), defaults)
+        self.assertEqual(frservices.icons_for({'fr_service_icons': ['made up']}), defaults)
+        self.assertEqual(frservices.icons_for({'fr_service_icons': ['toilets']}), ('toilets', 'coffee', 'fuel'))
 
     def test_blocked_advance_moves_to_one_neighbouring_tile(self):
         self.exit['exit']['label']['fr_services'] = ['Aire de Test']
@@ -75,6 +79,51 @@ class FrenchServiceAreasTest(unittest.TestCase):
         known = tuple(frservices.ICONS)
         self.assertEqual(frservices.icons_for({'fr_service_icons': known}), known)
         self.assertLess(frservices.size('Aire de Test', known)[1], 4.3)
+
+    def test_amenity_rows_are_mounted_to_grounded_uprights(self):
+        def intersects(a, b):
+            return all(abs(x-y) < h+k for x, y, h, k in zip(a[0], b[0], a[1], b[1]))
+
+        for icons in (('toilets',), tuple(frservices.ICONS)):
+            with self.subTest(icons=icons):
+                name = 'Aire de Test'
+                width, height = frservices.size(name, icons)
+                sign = dict(service=name, distance='800 m', icons=icons, width=width, height=height,
+                            centre=(0., 0., 3.), travel=(0., 1.), bottom=5., post_offsets=(-.32, .32),
+                            bases=(3., 3.18))
+                shape = signmesh.Mesh(sign['centre'])
+                with (patch.object(shape, 'box', wraps=shape.box) as boxes,
+                      patch.object(frservices, '_plate_icon', wraps=frservices._plate_icon) as plates):
+                    frservices.draw(shape, sign)
+                hardware = [call.args[1:] for call in boxes.call_args_list if call.args[0] == signmesh.METAL]
+                posts = [part for part in hardware if part[1][2] > 1.]
+                rails = [part for part in hardware if part[1][2] < .04]
+                self.assertEqual(len(posts), 2)
+                for (centre, extent), ground in zip(posts, sign['bases']):
+                    self.assertAlmostEqual(centre[2]-extent[2], ground-sign['centre'][2]-.24)
+                self.assertEqual([call.args[1] for call in plates.call_args_list],
+                                 sorted(icons, key=lambda key: key != 'accessible'))
+                for call in plates.call_args_list:
+                    _, key, x, z, wide = call.args
+                    panel = ((x, 0., z), (wide/2., frservices.PANEL_BACK_Y, .316))
+                    brackets = [r for r in rails if abs(abs(r[0][2]-z)-.17) < 1e-7 and intersects(r, panel)]
+                    self.assertEqual(len(brackets), 2)
+                    if key == 'accessible':
+                        mast, = [part for part in hardware if part not in posts and part not in rails]
+                        self.assertTrue(all(intersects(rail, mast) for rail in brackets))
+                        self.assertTrue(any(intersects(rail, mast) and all(intersects(rail, p) for p in posts)
+                                            for rail in rails if rail not in brackets))
+                    else:
+                        self.assertTrue(all(intersects(rail, p) for rail in brackets for p in posts))
+
+    def test_wc_is_closed_with_metal_edges_and_back(self):
+        shape = signmesh.Mesh()
+        frservices._plate_icon(shape, 'toilets', .75, 1., .94)
+        metal = [shape.p[j] for i, tri in enumerate(shape.t) if shape.tm[i] == signmesh.METAL for j in tri]
+        self.assertEqual(len(metal), 30)
+        self.assertEqual({round(v[1], 5) for v in metal}, {frroadmesh.BOARD_FACE_Y, frservices.PANEL_BACK_Y})
+        self.assertIn(signmesh.BLUE, shape.tm)
+        self.assertIn(signmesh.print_ink(signmesh.WHITE), shape.tm)
 
     def test_multi_link_access_requires_one_directed_connection_into_area(self):
         coords = {1: (0., 0.), 2: (.001, 0.), 3: (.0015, .0004), 4: (.002, .0008), 5: (.002, .0003)}

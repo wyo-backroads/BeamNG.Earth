@@ -53,7 +53,7 @@ class FrenchMotorwayDecorTest(unittest.TestCase):
         self.assertEqual(draw.call_count, 1)
         sign = draw.call_args.args[1]
         self.assertEqual(sign['distance'], '800 m')
-        self.assertEqual(sign['icons'], ('food',))
+        self.assertEqual(sign['icons'], ('food', 'coffee', 'fuel'))
 
     def test_traffic_equipment_uses_only_matching_road_and_avoids_guide(self):
         road = signroads.Spec(14., 'motorway', True, 1)

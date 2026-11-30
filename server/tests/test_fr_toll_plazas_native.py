@@ -46,7 +46,7 @@ class PermanentTollPlazasTest(TestCase):
             self.assertFalse(frtollsites.building_plazas(md, FRAME, BOX, flat, [], extra))
             self.assertEqual(extra, [])
 
-    def test_grounded_wide_roof_and_native_lane_limit(self):
+    def test_grounded_wide_roof_and_modules_use_only_rendered_lanes(self):
         roads, nodes, _ = station()
         ring = np.array([[-9., -85.], [9., -85.], [9., 85.], [-9., 85.]])
         roof = frtollsites.Roof(ring, '2417', 'wide-roof', 'Péage')
@@ -59,12 +59,20 @@ class PermanentTollPlazasTest(TestCase):
         retained, = frtollsites.plans(FRAME, BOX, flat, roads, nodes, [replace(roof, replaceable=False)])
         self.assertFalse(retained.replaces_roof)
         bridge = {'deck': True, 'n': np.array([[-100., 40.], [100., 40.]]), 'w': 5.}
-        beneath, = frtollsites.plans(FRAME, BOX, flat, roads, nodes, [roof], [bridge])
-        self.assertFalse(beneath.replaces_roof)
+        split, = frtollsites.plans(FRAME, BOX, flat, roads, nodes, [roof], [bridge])
+        self.assertTrue(split.replaces_roof)
+        self.assertEqual(len(split.modules), 2)
+        self.assertTrue(all(module.replaces_roof and module.footprint[:, 1].max() < 37.5
+                            for module in split.modules))
+
+        bridge_over_lane = dict(bridge, n=np.array([[-100., 7.], [100., 7.]]))
+        self.assertEqual(frtollsites.plans(FRAME, BOX, flat, roads, nodes, [roof], [bridge_over_lane]), [])
 
         first = nodes[0]
         oversize = [(*first[:3], dict(first[3], osm_toll_lanes={'193': 21}), first[4]), nodes[1]]
-        self.assertEqual(frtollsites.plans(FRAME, BOX, flat, roads, oversize, [roof]), [])
+        modular, = frtollsites.plans(FRAME, BOX, flat, roads, oversize, [roof])
+        self.assertTrue(modular.replaces_roof)
+        self.assertEqual([len(module.lanes) for module in modular.modules], [2, 2])
 
     def test_exact_source_road_precedes_the_nearest_parallel_route(self):
         spec = signroads.Spec(7., 'motorway', True, 1, drive_width=6., lanes=2)
