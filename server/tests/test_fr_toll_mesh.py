@@ -57,6 +57,18 @@ class FrenchTollMeshTests(unittest.TestCase):
         self.assertFalse(frtolls.draw_advance(m, (0., 0., 0.), (0., 1.), lanes, supports=feet))
         self.assertEqual(m.p, [])
 
+    def test_divider_booth_is_drawn_only_between_open_driving_lanes(self):
+        lanes = (frtolls.Lane(-3.2, 6.4, options=('arrow',)), frtolls.Lane(3.2, 6.4, options=('arrow',)))
+        feet = (frtolls.Foot(-7.5, 0., 0.), frtolls.Foot(7.5, 0., 0.))
+        pads = (frtolls.Pad(0., 0., 0., 6., 1.3, divider=True),
+                frtolls.Pad(2., 0., 0., 6., 1.3, divider=True))
+        mesh = signmesh.Mesh()
+        self.assertTrue(frtolls.draw(mesh, (0., 0., 0.), (0., 1.), lanes, pads, supports=feet))
+        glass = mesh.materials.index(frtolls.TOLL_MATERIALS['glass'])
+        faces = np.asarray(mesh.p)[np.asarray(mesh.t)[np.asarray(mesh.tm) == glass]]
+        self.assertGreater(len(faces), 0)
+        self.assertTrue(np.all(np.abs(faces[:, :, 0]) < pads[0].width / 2))
+
     def test_mapped_canopy_of_unknown_height_keeps_independent_booths(self):
         lanes = (frtolls.Lane(-2.45, 3.1, 1, ('arrow',)), frtolls.Lane(2.45, 3.1, 1, ('arrow',)))
         pads = (frtolls.Pad(0., 0., 0., 6., 1.4),)

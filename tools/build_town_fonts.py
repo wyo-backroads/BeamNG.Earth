@@ -34,6 +34,15 @@ SPECS={
  'fr_motorway':(SOURCES/'Typoroute2002-L1_100.ttf',96,.94,.015,'BNE motorway light (raster illustration derived from Typoroute L1, not an official L2 font)'),
 }
 
+def add_print_materials(materials):
+ for ink in ('white','red','black','yellow','glyph','blue','green','glyph_white','highway_blue'):
+  source='bne_fr_highway_blue' if ink=='highway_blue' else 'bne_sign_'+ink
+  key='bne_fr_sign_ink_'+ink
+  m=copy.deepcopy(materials[source])
+  m['name']=m['mapTo']=key;m['persistentId']=str(uuid.uuid5(uuid.NAMESPACE_URL,key))
+  m['castShadows']=False
+  materials[key]=m
+
 def l1_positioning(tt,chars,cap,size):
  """Export this pinned font's GPOS pairs and one GSUB hyphen context offline."""
  cmap=tt.getBestCmap();names={ch:cmap[ord(ch)]for ch in chars};factor=size/(tt['head'].unitsPerEm*cap)
@@ -122,6 +131,7 @@ def build():
  m['name']=m['mapTo']=key;m['persistentId']=str(uuid.uuid5(uuid.NAMESPACE_URL,key))
  m['Stages'][0]['baseColorFactor']=[((v/255+.055)/1.055)**2.4 for v in (250,220,35)]+[1.]
  materials[key]=m
+ add_print_materials(materials)
  (OUT/'main.materials.json').write_text(json.dumps(materials,indent=2)+'\n')
  (OUT/'TOWN-FONTS-NOTICE.md').write_text((SOURCES/'NOTICE.md').read_text(),encoding='utf-8')
  (OUT/'Typoroute-LICENSE.md').write_bytes((SOURCES/'Typoroute-LICENSE.md').read_bytes())

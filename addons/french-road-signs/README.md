@@ -18,6 +18,7 @@ BeamNG.drive’s Mod Manager to avoid duplicate signs at the test sites.
 | A26 Exit 4 paired gantry | `50.678528, 2.244020` | Arras, southeastbound |
 | A26 Exit 4 ramp toll | `50.66824, 2.25616` | Thérouanne, off Exit 4 |
 | A26 Setques toll plaza | `50.71905, 2.17249` | Setques, toward the canopy |
+| A26 estimated kilometre board | `50.6983524, 2.2194080` | Arras, southeastbound |
 | Calais A16 / A26 split | `50.9349, 1.8965` | Dunkerque, eastbound |
 | Calais A216 shared advance signs | `50.9455024, 1.9047803` | A16, southbound |
 | N89/E70 Artigues-près-Bordeaux | `44.8687823, -0.5004103` | Bordeaux, westbound |
@@ -25,6 +26,7 @@ BeamNG.drive’s Mod Manager to avoid duplicate signs at the test sites.
 | D751 Port-Saint-Père | `47.1302072, -1.7466757` | D758 exit, westbound |
 | A47 Aire Pays du Gier guide and variable-message display | `45.4896376, 4.5107469` | Lyon, eastbound |
 | A47 Givors, Lyon and Valence kilometre board | `45.5032472, 4.5655954` | Lyon, eastbound |
+| A7 camera gantry | `45.4098569, 4.8221648` | Valence, southbound |
 | Bordeaux A630 / A62 | `44.77822, -0.56630` | Exit 19, eastbound |
 | Bordeaux A630 procedural stack | `44.780618, -0.578787` | Exit 18, east-southeast |
 | Bordeaux A630 Exit 18 cantilever | `44.7832967, -0.5880527` | Exit 18, eastbound |
@@ -43,9 +45,10 @@ carriageway can share a one-sided gantry when all are within 50 m of one another
 and the support has clearance. The Calais A216 pair shows 500 m for Tunnel sous
 la Manche and 1,000 m for Dunkerque and Lille. At Bordeaux, the advance boards use
 right-side cantilevers where the road and shoulder can accommodate them.
-On the A5, the photographed distances are shown at a reviewed test station.
-Elsewhere, generated boards take destinations and kilometer values from the
-road index.
+The A5 and A47 have reviewed boards with photographed distances. Elsewhere,
+the fork uses mapped distances when available. On routes with a matching
+downstream destination legend and enough connected road data, it also places a
+board at roughly 8 km intervals with estimated driving distances.
 
 French autoroutes and divided expressways use a shared decision gantry when
 the road and shoulders have clearance. The through board uses mapped destinations
@@ -61,18 +64,17 @@ canopies with grounded supports on their mapped footprints. The booth planner
 checks for direct access from the paved lanes, and advance signs leave space
 from nearby direction gantries. Payment icons are lane-specific when
 the map identifies the payment method. Other lanes show directional arrows.
-The booths are scenery and vehicles can drive through the open lanes.
+Wide toll lanes can have compact booth islands between lane paths when space
+and ground clearance allow. Vehicles can drive through the open lanes.
 
-Named service areas on exit signs get their own blue strip and a separate
-advance board when the approach has room. Aire Pays du Gier's pictograms come
-from the photographed board and mapped amenities at the service area. French
-kilometre boards use matching `destination` and `destination:distance` tags
-where available. The A47 example uses the photographed values on an eastbound
-test approach.
+Mapped rest and service areas can get a blue exit strip and a separate advance
+board when a directed motorway approach matches. They share the same pictogram
+design as Aire Pays du Gier and use the amenities mapped at each site.
 
 The overhead traffic fixtures come from `traffic_sign=variable_message` and
 `man_made=surveillance` with `surveillance:zone=traffic` and `camera:mount=gantry`.
-The road geometry determines the supports. Displays show a dark standby face.
+Camera gantries carry multiple camera housings. The road geometry determines
+the supports and placement, and electronic boards show a French safety message.
 
 The *corridor de sécurité* boards are planned at 300 m intervals on the A7,
 A10, A11 and A62. The 130/110 rain reminder needs an explicitly mapped 130 km/h

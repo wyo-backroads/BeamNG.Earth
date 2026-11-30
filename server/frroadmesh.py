@@ -12,6 +12,7 @@ import signmesh as sm
 
 
 BOARD_FACE_Y = -.028
+LETTERING_Y = BOARD_FACE_Y - sm.PRINT_GAP_M
 
 
 def _outline(w,h,z,r):
@@ -35,11 +36,11 @@ def board(mesh,w,h,z,bg,edge=None,r=.055,body=True,*,face_y=BOARD_FACE_Y,back_y=
     mesh.face(bg,[(x,face_y,zz) for x,zz in rings[-1]])
 
 
-def lettering(mesh,text,z,height,width,white=False,x=0.,mixed=False):
+def lettering(mesh,text,z,height,width,white=False,x=0.,mixed=False,*,face_y=BOARD_FACE_Y):
     text=sm.clean(text,not mixed).translate(str.maketrans({'’':"'",'‘':"'",'–':'-','‑':'-'}))
     font='din' if mixed else 'l1'
-    mesh.text(text,z,-.035,height,width,white=white,uppercase=False,
-              x_offset=x,font_key=font,centre_ink=True)
+    mesh.text(text,z,face_y-sm.PRINT_GAP_M,height,width,white=white,uppercase=False,
+              x_offset=x,font_key=font,centre_ink=True,printed=True)
 
 
 def route_colour(ref):
@@ -84,22 +85,21 @@ def motorway_marker(mesh, position, travel, route, pr, bottom, width):
             mesh.face(sm.WHITE, [(x, -.027, z) for x, z in (a, outer[j], inner[j], inner[i])])
         mesh.face(sm.WHITE, [(x, -.027, z) for x, z in (*inner[:3], inner[-1])])
         mesh.face(sm.RED, [(x, -.027, z) for x, z in inner[2:]])
-        lettering(mesh, route, seam + .076, .100, width - .09, white=True)
-        lettering(mesh, pr, bottom + .166, .168, width - .055)
+        lettering(mesh, route, seam + .076, .100, width - .09, white=True, face_y=-.027)
+        lettering(mesh, pr, bottom + .166, .168, width - .055, face_y=-.027)
 
 
 def arrow(mesh,x,z,height=.65,exit=False,side=1):
     """Concave arrow built from separate convex shaft and head."""
-    y=-.038
     if exit:
         # Diagonal upward exit arrow: rotate the shape in its own plane.
         a=side*math.pi/4
     else:a=math.pi  # straight down toward a lane
     points=[(-.075,0),(.075,0),(.075,height*.58),(-.075,height*.58)]
-    head=[(-.24,height*.52),(.24,height*.52),(0,height)]
+    head=[(-.24,height*.58),(.24,height*.58),(0,height)]
     for polygon in (points,head):
-        pp=[(x+xx*dmath.cos(a)+zz*dmath.sin(a),y,z-xx*dmath.sin(a)+zz*dmath.cos(a))for xx,zz in polygon]
-        mesh.face(sm.WHITE,pp)
+        pp=[(x+xx*dmath.cos(a)+zz*dmath.sin(a),LETTERING_Y,z-xx*dmath.sin(a)+zz*dmath.cos(a))for xx,zz in polygon]
+        mesh.face(sm.print_ink(sm.WHITE),pp)
 
 
 def direction(mesh,position,travel,labels,arrow_side='right',route='',body=True,start_row=0,colour='white'):
@@ -117,7 +117,7 @@ def direction(mesh,position,travel,labels,arrow_side='right',route='',body=True,
         if body:
             mesh.face(sm.METAL,[(x,.025,zz)for x,zz in reversed(p)])
             for i,(x,zz)in enumerate(p):
-                xx,zzz=p[(i+1)%len(p)];mesh.face(sm.METAL,[(x,-.025,zz),(x,.025,zz),(xx,.025,zzz),(xx,-.025,zzz)])
+                xx,zzz=p[(i+1)%len(p)];mesh.face(sm.METAL,[(x,BOARD_FACE_Y,zz),(x,.025,zz),(xx,.025,zzz),(xx,BOARD_FACE_Y,zzz)])
         # Convex arrow outline: border ring around a smaller interior, coplanar.
         inner=[(x*.975,z+(zz-z)*.80)for x,zz in p]
         for i,(x,zz) in enumerate(p):
@@ -236,7 +236,7 @@ def roundabout(mesh, position, travel, layout):
         area = np.sum(p[:, 0] * np.roll(p[:, 1], -1) - p[:, 1] * np.roll(p[:, 0], -1))
         if area < 0.:
             p = p[::-1]
-        mesh.face(sm.BLACK, [(x, -.035, z) for x, z in p])
+        mesh.face(sm.print_ink(sm.BLACK), [(x, LETTERING_Y, z) for x, z in p])
 
     def stroke(a, b, half):
         n = b - a
@@ -271,11 +271,13 @@ def roundabout(mesh, position, travel, layout):
         for i, name in enumerate(panel['names']):
             zz = label_z - i*.19
             bg = {'green': sm.GREEN, 'blue': sm.BLUE}.get(panel.get('colour'))
+            face_y = BOARD_FACE_Y
             if bg is not None:
-                mesh.face(bg, [(label_x-limit/2,-.033,zz-.088),(label_x+limit/2,-.033,zz-.088),
-                               (label_x+limit/2,-.033,zz+.088),(label_x-limit/2,-.033,zz+.088)])
+                face_y = LETTERING_Y
+                mesh.face(sm.print_ink(bg), [(label_x-limit/2,face_y,zz-.088),(label_x+limit/2,face_y,zz-.088),
+                                             (label_x+limit/2,face_y,zz+.088),(label_x-limit/2,face_y,zz+.088)])
             lettering(mesh, name, zz, .138, limit-.09, white=bg is not None,
-                      x=label_x, mixed=panel.get('local', False))
+                      x=label_x, mixed=panel.get('local', False), face_y=face_y)
     for x in (-w*.29, w*.29):
         top = bottom + h - .09
         mesh.box(sm.METAL, (x, .078, top/2), (.055, .054, top/2))
@@ -315,9 +317,9 @@ def sos(mesh,position,travel):
     mesh.box(orange,(0,0,.88),(.18,.15,.88))
     mesh.box(sm.WHITE,(0,0,1.77),(.18,.15,.055))
     mesh.box(sm.BLACK,(0,-.153,1.12),(.115,.005,.19))
-    for z in (1.02,1.20):mesh.rect(sm.WHITE,.07,.06,z,-.160,.007)
-    mesh.text('SOS',1.76,-.160,.072,.30,uppercase=False,font_key='din',centre_ink=True)
-    mesh.rect(sm.WHITE,.24,.025,.57,-.155,.005)
+    for z in (1.02,1.20):mesh.rect(sm.print_ink(sm.WHITE),.07,.06,z,-.158-sm.PRINT_GAP_M,.007)
+    mesh.text('SOS',1.76,-.15-sm.PRINT_GAP_M,.072,.30,uppercase=False,font_key='din',centre_ink=True,printed=True)
+    mesh.rect(sm.print_ink(sm.WHITE),.24,.025,.57,-.15-sm.PRINT_GAP_M,.005)
 
 
 def guide_panel(mesh,content,w,h,z,exit=False,distance='',side=1):
@@ -336,7 +338,7 @@ def guide_panel(mesh,content,w,h,z,exit=False,distance='',side=1):
     if bg==sm.WHITE:
         # Black arrow on a white panel, without changing shared materials.
         start=len(mesh.tm);arrow(mesh,side*(w/2-.55),z-h/2+.38,.68,True,side)
-        mesh.tm[start:]=[sm.BLACK]*len(mesh.tm[start:])
+        mesh.tm[start:]=[sm.print_ink(sm.BLACK)]*len(mesh.tm[start:])
     else:arrow(mesh,0,z-h/2+(1.03 if not exit else .40),.65,exit,side)
     if distance:lettering(mesh,distance,z-h/2+.22,.20,w-.40,bg!=sm.WHITE,mixed=True)
     # Route cartouches above each block; uniformly sized, never US shields.

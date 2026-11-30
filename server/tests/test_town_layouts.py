@@ -47,7 +47,9 @@ class LayoutTest(unittest.TestCase):
                     style=ei.town_style(country);plan=sm.town_layout(name,style)
                     mesh=sm.Mesh();mesh.town((0,0,0),(0,1),name,kind='begin',style=style)
                     p=np.asarray(mesh.p);t=np.asarray(mesh.t);tm=np.asarray(mesh.tm)
-                    ink=p[t[np.isin(tm,[sm.GLYPH,sm.GLYPH_WHITE])].ravel()]
+                    material=(sm.GLYPH,sm.GLYPH_WHITE)
+                    if country=='FR':material=tuple(map(sm.print_ink,material))
+                    ink=p[t[np.isin(tm,material)].ravel()]
                     inset=plan.profile.outer+plan.profile.border
                     self.assertTrue(np.isfinite(p).all());self.assertLess(len(p),4000)
                     self.assertLessEqual(abs(ink[:,0]).max(),plan.width/2-inset)
@@ -111,7 +113,7 @@ class LayoutTest(unittest.TestCase):
         mesh=sm.Mesh();mesh.town((0,0,0),(0,1),'Gœrsdorf','D263')
         p=np.asarray(mesh.p);t=np.asarray(mesh.t);tm=np.asarray(mesh.tm);uv=np.asarray(mesh.uv)
         normals=np.cross(p[t[:,1]]-p[t[:,0]],p[t[:,2]]-p[t[:,0]])
-        glyph=normals[tm==sm.GLYPH]
+        glyph=normals[tm==sm.print_ink(sm.GLYPH)]
         self.assertTrue((glyph[:,1]>0).any() and (glyph[:,1]<0).any())
         self.assertTrue(((uv>=0)&(uv<=1)).all());self.assertTrue((t>=0).all() and (t<len(p)).all())
         self.assertTrue((np.linalg.norm(normals,axis=1)>1e-10).all())
@@ -152,7 +154,7 @@ class AssetsTest(unittest.TestCase):
     def test_french_mesh_samples_l1_ink_and_keeps_accents_and_long_names(self):
         for name in ('MARCENAT','CHEYLADE','ÉTÉ À GŒRSDORF',"L’HÔPITAL",'SAINT-REMY-EN-BOUZEMONT-SAINT-GENEST-ET-ISSON'):
             plan=sm.town_layout(name);mesh=sm.Mesh();mesh.town((0,0,0),(0,1),name,kind='begin')
-            actual=[tuple(mesh.uv[i])for tri,mat in zip(mesh.t,mesh.tm)if mat==sm.GLYPH for i in tri]
+            actual=[tuple(mesh.uv[i])for tri,mat in zip(mesh.t,mesh.tm)if mat==sm.print_ink(sm.GLYPH) for i in tri]
             allowed=set()
             for line in plan.lines:
                 for ch in sm.font_text(line.text,'l1'):
@@ -179,7 +181,7 @@ class AssetsTest(unittest.TestCase):
             expected=sum(sm.font()['glyphs'][ch]['advance']+.08 for ch in name)*.78
             self.assertEqual(sm.advance(name),expected)
         mesh=sm.Mesh();mesh.direction((0,0,0),(0,1),['Schönau'])
-        self.assertIn(sm.GLYPH,mesh.tm)
+        self.assertIn(sm.print_ink(sm.GLYPH),mesh.tm)
 
     def test_preview_rasterizes_mesh_glyphs_and_national_colour(self):
         mesh=sm.Mesh();mesh.town((0,0,0),(0,1),'Ulm',kind='begin',style=ei.town_style('DE'))

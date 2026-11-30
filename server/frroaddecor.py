@@ -4,6 +4,7 @@ from functools import lru_cache
 import hashlib
 import json
 from pathlib import Path
+import unicodedata
 
 import numpy as np
 
@@ -11,12 +12,20 @@ import dnp
 import exitsigns
 import signlayout
 import signmesh as sm
+import signplacement
 import signshards
 import throughsigns
 
 DATA = Path(__file__).with_name('data') / 'fr_motorway_decor.json'
 GANTRY_GAP_M = 36.
-HALO_M = GANTRY_GAP_M + 25.
+GANTRY_CONTEXT_M = GANTRY_GAP_M + 60.
+DISPLAY_SEARCH_M = 144.
+DISPLAY_SIGHT_M = 146.
+HALO_M = DISPLAY_SEARCH_M + GANTRY_CONTEXT_M
+DISPLAY_STATIONS = (0., -16., -32., -54., -78., -106., -144., 22., 42.)
+SAFETY_MESSAGES = (('GARDEZ VOS', 'DISTANCES'), ('ATTACHEZ VOS', 'CEINTURES'), ('RESTEZ', 'VIGILANTS'))
+LED_AMBER = 'bne_fr_toll_amber'
+LED_SEAM = 'bne_fr_toll_black_mark'
 
 
 @lru_cache(maxsize=1)
@@ -25,7 +34,7 @@ def version():
         data = DATA.read_bytes()
     except OSError:
         return None
-    return hashlib.sha256(data).hexdigest()[:16]
+    return hashlib.sha256(b'fr-motorway-decor-2\0' + data).hexdigest()[:16]
 
 
 @lru_cache(maxsize=1)
@@ -59,7 +68,7 @@ def competes(gantry, other):
     travel = np.asarray(gantry['travel'])
     right = np.array([travel[1], -travel[0]])
     delta = np.asarray(other['centre'][:2]) - centre
-    if dnp.dot(delta, delta) > dnp.sq(GANTRY_GAP_M + 60.) or not other.get('poles'):
+    if dnp.dot(delta, delta) > dnp.sq(GANTRY_CONTEXT_M) or not other.get('poles'):
         return False
     forward = np.asarray(other['travel'])
     across = np.array([forward[1], -forward[0]])
@@ -71,6 +80,71 @@ def competes(gantry, other):
             lanes.min() < max(gantry['poles'])+.45 and lanes.max() > min(gantry['poles'])-.45)
 
 
+def _bridge_sightline(chunks, seed):
+    """Use horizontal bridge footprints because sign tiles have no bridge height solution."""
+    segments = []
+    reach = DISPLAY_SIGHT_M + DISPLAY_SEARCH_M + 15.
+    for chunk in chunks:
+        if not chunk.get('deck'):
+            continue
+        line = np.asarray(chunk.get('n', ()), float)
+        if len(line) >= 2:
+            half_width = float(chunk.get('w', 0.)) / 2 + .7
+            if np.all(line[:, :2].min(0)-half_width <= seed+reach) and np.all(line[:, :2].max(0)+half_width >= seed-reach):
+                segments.append((half_width, line))
+    return signplacement.pavement(segments) if segments else None
+
+
+def _source_decks(frame, context, match):
+    """All candidate clearances use the same mapped bridge set on either side of a tile seam."""
+    around = getattr(context, 'around', None)
+    if around is None:
+        return None
+    import roads
+
+    _, _, near, travel, _ = match
+    xy = near[6] + np.array([-(DISPLAY_SIGHT_M + DISPLAY_SEARCH_M), 0., DISPLAY_STATIONS[-1]])[:, None] * travel
+    lat, lon, _ = frame.enu_to_geodetic(xy[:, 0], xy[:, 1], 0.)
+    feats = around(np.column_stack((lon, lat)))
+    if feats is None:
+        return None
+    cache_key = (frame.lat0, frame.lon0, frame.h0)
+    cache = feats.__dict__.setdefault('_fr_display_decks', {})
+    cached = cache.get(cache_key)
+    if cached is not None:
+        return cached
+    decks = []
+    for i, spec in enumerate(roads.bridge_specs(feats)):
+        if spec is None:
+            continue
+        for ring in roads.bridge_parts(feats, i):
+            if len(ring) >= 2:
+                points = np.column_stack(frame.geodetic_to_enu(ring[:, 1], ring[:, 0], 0.))
+                decks.append({'deck': True, 'n': points, 'w': spec.width})
+    with context.lock:
+        if len(cache) >= 4 and cache_key not in cache:
+            cache.pop(next(iter(cache)), None)
+        return cache.setdefault(cache_key, decks)
+
+
+def _readable(sightline, match):
+    _, _, near, travel, width = match
+    xy = near[6]
+    right = np.array([travel[1], -travel[0]])
+    eye = xy - DISPLAY_SIGHT_M * travel
+    # Allow sight from either side of the approach as well as its centre.
+    return all(sightline.visible(eye + right*width*offset, xy, .18) for offset in (-.23, 0., .23))
+
+
+def _message(row):
+    lines = row.get('message')
+    if lines is None:
+        return SAFETY_MESSAGES[abs(int(row['id'])) % len(SAFETY_MESSAGES)]
+    if isinstance(lines, str):
+        lines = lines.splitlines()
+    return tuple(line[:18] for line in map(sm.clean, lines[:2]) if line)
+
+
 def plan(frame, row, context, box, elev, chunks=(), left_hand=False):
     """Project onto the same directed OSM way and check both supports and the span."""
     point = row['point']
@@ -78,22 +152,138 @@ def plan(frame, row, context, box, elev, chunks=(), left_hand=False):
     direction = np.asarray(row['travel'], float)
     ways = tuple(row.get('ways', (row['way'],)))
     pavements = context.pavements(frame, np.asarray([point]), left_hand)
-    match = throughsigns._candidate(pavements, q, direction, ways, exact=True)
-    if match is None or match[0] > 24.:
+    seed = throughsigns._candidate(pavements, q, direction, ways, exact=True)
+    if seed is None or seed[0] > 24.:
         return None
+    display = bool(row.get('display'))
+    mapped_decks = _source_decks(frame, context, seed) if display else None
+    decks = chunks if mapped_decks is None else mapped_decks
+    sightline = _bridge_sightline(decks, seed[2][6]) if display else None
     obj = dict(id=row['id'], through=dict(main_ids=ways, fr_bundled=True))
-    panel = dict(width=5.4 if row.get('display') else 3.0, height=1.2)
-    result = throughsigns._assembly(frame, obj, pavements, q, direction, box, elev, chunks, None,
-                                     branch_panels=[panel], match=match, check_span=True)
-    if (result is None or not np.isfinite([*result['bases'], result['bottom']]).all()
-            or result['bottom'] - min(result['bases']) > 15.):
-        return None
-    return dict(result, display=bool(row.get('display')), heads=min(6, int(row.get('heads', 0))),
-                road_width=match[4])
+    panel = dict(width=5.4 if display else 3.0, height=1.2)
+    stations = DISPLAY_STATIONS if sightline is not None else (0.,)
+    seen = set()
+    for offset in stations:
+        at = seed[2][6] + seed[3] * offset
+        match = throughsigns._candidate(pavements, at, direction, ways, exact=True) if offset else seed
+        if match is None or (offset and match[0] > 12.):
+            continue
+        key = tuple(np.round(match[2][6], 3))
+        if key in seen:
+            continue
+        seen.add(key)
+        if sightline is not None and not _readable(sightline, match):
+            continue
+        result = throughsigns._assembly(frame, obj, pavements, at, direction, box, elev, decks, None,
+                                        branch_panels=[panel], match=match, check_span=True)
+        if (result is None or not np.isfinite([*result['bases'], result['bottom']]).all()
+                or result['bottom'] - min(result['bases']) > 15.):
+            continue
+        count = int(row.get('heads', 0))
+        heads = min(8, 2 + 2*count) if count > 0 else 0
+        return dict(result, display=display, heads=heads, road_width=match[4],
+                    message=_message(row) if display else ())
+    return None
+
+
+# Each row is a five-bit mask. Letter strokes and the accent-free roadway
+# messages occupy the same face as their dark background.
+DOTS = {
+    'A': (14, 17, 17, 31, 17, 17, 17), 'B': (30, 17, 17, 30, 17, 17, 30),
+    'C': (14, 17, 16, 16, 16, 17, 14), 'D': (28, 18, 17, 17, 17, 18, 28),
+    'E': (31, 16, 16, 30, 16, 16, 31), 'F': (31, 16, 16, 30, 16, 16, 16),
+    'G': (14, 17, 16, 23, 17, 17, 15), 'H': (17, 17, 17, 31, 17, 17, 17),
+    'I': (31, 4, 4, 4, 4, 4, 31), 'J': (7, 2, 2, 2, 18, 18, 12),
+    'K': (17, 18, 20, 24, 20, 18, 17), 'L': (16, 16, 16, 16, 16, 16, 31),
+    'M': (17, 27, 21, 21, 17, 17, 17), 'N': (17, 17, 25, 21, 19, 17, 17),
+    'O': (14, 17, 17, 17, 17, 17, 14), 'P': (30, 17, 17, 30, 16, 16, 16),
+    'Q': (14, 17, 17, 17, 21, 18, 13), 'R': (30, 17, 17, 30, 20, 18, 17),
+    'S': (15, 16, 16, 14, 1, 1, 30), 'T': (31, 4, 4, 4, 4, 4, 4),
+    'U': (17, 17, 17, 17, 17, 17, 14), 'V': (17, 17, 17, 17, 17, 10, 4),
+    'W': (17, 17, 17, 21, 21, 27, 17), 'X': (17, 17, 10, 4, 10, 17, 17),
+    'Y': (17, 17, 10, 4, 4, 4, 4), 'Z': (31, 1, 2, 4, 8, 16, 31),
+    '0': (14, 17, 19, 21, 25, 17, 14), '1': (4, 12, 4, 4, 4, 4, 14),
+    '2': (14, 17, 1, 2, 4, 8, 31), '3': (30, 1, 1, 14, 1, 1, 30),
+    '4': (2, 6, 10, 18, 31, 2, 2), '5': (31, 16, 16, 30, 1, 1, 30),
+    '6': (14, 16, 16, 30, 17, 17, 14), '7': (31, 1, 2, 4, 8, 8, 8),
+    '8': (14, 17, 17, 14, 17, 17, 14), '9': (14, 17, 17, 15, 1, 1, 14),
+    '-': (0, 0, 0, 31, 0, 0, 0),
+}
+
+
+def _material(mesh, name):
+    m = getattr(mesh, 'materials', sm.MATERIALS)
+    if name not in m:
+        m = mesh.materials = [*m, name]
+    return m.index(name)
+
+
+def _rectangle(mesh, material, x0, x1, z0, z1, y):
+    if x0 < x1 and z0 < z1:
+        mesh.face(material, ((x0, y, z0), (x1, y, z0), (x1, y, z1), (x0, y, z1)))
+
+
+def _pixels(message, width, height, centre):
+    lines = [unicodedata.normalize('NFKD', line).encode('ascii', 'ignore').decode()[:18] for line in message[:2]]
+    if not lines or not any(lines):
+        return []
+    columns = max(len(line) for line in lines)*6-1
+    rows = len(lines)*9-2
+    pitch = min(.067, (width-.18)/columns, (height-.18)/rows)
+    radius = pitch*.32
+    top = centre+(rows-1)*pitch/2
+    dots = []
+    for line, value in enumerate(lines):
+        start = -(len(value)*6-2)*pitch/2
+        for i, ch in enumerate(value):
+            for r, bits in enumerate(DOTS.get(ch, ())):
+                for c in range(5):
+                    if bits & (16 >> c):
+                        x, z = start + pitch*(6*i+c), top-pitch*(line*9+r)
+                        dots.append((x-radius, x+radius, z-radius, z+radius))
+    return dots
+
+
+def _tile_face(mesh, lit, dots, a, b, low, high, y):
+    nearby = [p for p in dots if a < p[1] and p[0] < b and low < p[3] and p[2] < high]
+    cuts = sorted({low, high, *(max(low, min(high, z)) for p in nearby for z in p[2:])})
+    for z0, z1 in zip(cuts, cuts[1:]):
+        left = a
+        for x0, x1 in sorted((max(a, p[0]), min(b, p[1])) for p in nearby if p[2] < z1 and p[3] > z0):
+            _rectangle(mesh, sm.BLACK, left, x0, z0, z1, y)
+            _rectangle(mesh, lit, x0, x1, z0, z1, y)
+            left = x1
+        _rectangle(mesh, sm.BLACK, left, b, z0, z1, y)
+
+
+def _display(mesh, width, centre, message):
+    height, front, rear, bezel = 1.40, -.653, -.335, .055
+    x0, x1, z0, z1 = -width/2, width/2, centre-height/2, centre+height/2
+    face = ((x0, front, z0), (x1, front, z0), (x1, front, z1), (x0, front, z1))
+    back = [(x, rear, z) for x, _, z in face]
+    mesh.face(sm.BLACK, back[::-1])
+    for i, point in enumerate(face):
+        j = (i+1) % len(face)
+        mesh.face(sm.BLACK, (point, back[i], back[j], face[j]))
+    a, b, low, high = x0+bezel, x1-bezel, z0+bezel, z1-bezel
+    for bounds in ((x0, x1, z0, low), (x0, x1, high, z1), (x0, a, low, high), (b, x1, low, high)):
+        _rectangle(mesh, sm.BLACK, *bounds, front)
+    lit = _material(mesh, LED_AMBER) if message else sm.BLACK
+    seam = _material(mesh, LED_SEAM)
+    dots = _pixels(message, b-a, high-low, centre)
+    widths = np.linspace(a, b, max(4, round(width/.77))+1)
+    heights = np.linspace(low, high, 4)
+    for i, (left, right) in enumerate(zip(widths, widths[1:])):
+        offset = .006 if i else 0.
+        _rectangle(mesh, seam, left, left+offset, low, high, front)
+        for j, (bottom, top) in enumerate(zip(heights, heights[1:])):
+            gap = .006 if j else 0.
+            _rectangle(mesh, seam, left+offset, right, bottom, bottom+gap, front)
+            _tile_face(mesh, lit, dots, left+offset, right, bottom+gap, top, front)
 
 
 def draw(mesh, gantry):
-    """A maintenance walkway, attached cameras and an opaque standby display."""
+    """A maintenance walkway with static camera units and a tiled LED panel."""
     mesh.transform(gantry['centre'], gantry['travel'])
     left, right = gantry['poles']
     span, middle = right-left, (left+right)/2
@@ -115,9 +305,9 @@ def draw(mesh, gantry):
     if gantry['display']:
         width = min(7.2, max(4.4, gantry['road_width']*.35))
         centre_z = deck+.79
-        mesh.panel_body(width, 1.34, centre_z, .06, face_y=-.67, back_y=-.35, close_front=False)
-        mesh.rect(sm.BLACK, width-.088, 1.252, centre_z, -.665, .032)
-        mesh.box(sm.METAL, (0., -.506, deck+.12), (width*.29, .087, .13))
+        _display(mesh, width, centre_z, gantry.get('message', ()))
+        for x in (-width*.32, width*.32):
+            mesh.box(sm.METAL, (x, -.342, deck+.32), (.082, .139, .31))
     heads = gantry['heads']
     if heads:
         reach = min(span*.33, gantry['road_width']*.35)
@@ -126,8 +316,9 @@ def draw(mesh, gantry):
             # Cameras on a separate line above the rail remain visible alongside a display.
             high = deck + (1.47 if gantry['display'] else 1.02)
             mesh.box(sm.METAL, (x, -.454, (deck+high)/2), (.033, .044, (high-deck)/2))
-            mesh.box(sm.METAL, (x, -.54, high+.042), (.12, .14, .09))
-            mesh.box(sm.BLACK, (x, -.681, high+.039), (.073, .012, .053))
+            mesh.box(sm.METAL, (x, -.54, high+.042), (.112, .184, .079))
+            mesh.box(sm.BLACK, (x, -.727, high+.040), (.072, .012, .051))
+            mesh.box(sm.METAL, (x, -.626, high+.132), (.116, .146, .014))
 
 
 def build(frame, context, box, elev, chunks, left_hand, occupied, origin, rows):
@@ -145,4 +336,5 @@ def build(frame, context, box, elev, chunks, left_hand, occupied, origin, rows):
         seen.append(gantry)
         if signlayout.owns(box, gantry):
             draw(mesh, gantry)
-    return (np.asarray(mesh.p), np.asarray(mesh.t), np.asarray(mesh.uv), sm.MATERIALS, np.asarray(mesh.tm)) if mesh.t else None
+    return (np.asarray(mesh.p), np.asarray(mesh.t), np.asarray(mesh.uv),
+            getattr(mesh, 'materials', sm.MATERIALS), np.asarray(mesh.tm)) if mesh.t else None

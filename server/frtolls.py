@@ -15,6 +15,8 @@ import signmesh as sm
 SIGNATURE = 'fr-tolls-art-2'
 ROOF_CLEARANCE = 5.72
 PANEL_CLEARANCE = 5.14
+TOLL_OPENING_M = 4.
+SUPPORT_HALF_M = .32
 PLATE_FACE = -.017
 PLATE_BACK = .008
 LETTER_FACE = PLATE_FACE - .002
@@ -52,6 +54,7 @@ class Pad:
     booth: bool = True
     direction: int = 1
     side: int = 0
+    divider: bool = False
 
 
 @dataclass(frozen=True)
@@ -90,12 +93,12 @@ def _extent(lanes, supports, width, *, canopy=False):
     return (min(left, -width / 2), max(right, width / 2)) if width else (left, right)
 
 
-def _across_clear(x, half, lanes):
-    return all(abs(x - lane.x) >= half + lane.width / 2 for lane in lanes)
+def _across_clear(x, half, lanes, opening=float('inf')):
+    return all(abs(x - lane.x) >= half + min(lane.width, opening) / 2 for lane in lanes)
 
 
 def _feet(lanes, supports, datum, max_y):
-    safe = [f for f in supports if abs(f.y) <= max_y and _across_clear(f.x, .32, lanes)
+    safe = [f for f in supports if abs(f.y) <= max_y and _across_clear(f.x, SUPPORT_HALF_M, lanes)
             and np.isfinite((f.x, f.y, f.z)).all() and -2. <= f.z - datum <= 2.]
     if not safe or max(f.x for f in safe) - min(f.x for f in safe) < 1.:
         return ()
@@ -130,7 +133,7 @@ def _roof(mesh, colors, left, right, depth, style):
 def _column(mesh, colors, x, y, ground_z, ceiling):
     if ground_z + 1.0 < ceiling:
         # The footing crosses the terrain datum, including the graded tile's small offsets.
-        mesh.box(colors['concrete'], (x, y, ground_z - .29), (.32, .36, .49))
+        mesh.box(colors['concrete'], (x, y, ground_z - .29), (SUPPORT_HALF_M, .36, .49))
         beam_base = ground_z + .10
         mesh.box(colors['booth'], (x, y, (beam_base + ceiling) / 2), (.16, .18, (ceiling - beam_base) / 2))
         mesh.box(colors['fascia'], (x, y, ceiling - .10), (.21, .23, .065))
@@ -354,7 +357,8 @@ def draw(mesh, centre, travel, lanes, pads=(), *, width=None, depth=9., style='w
     position, axis, right, forward = _pose(centre, travel)
     depth = max(5., float(depth))
     feet = _feet(lanes, supports, position[2], depth / 2 - .24)
-    islands = [p for p in pads if p.width >= .40 and p.length >= 1.4 and _across_clear(p.x, p.width / 2, lanes)]
+    islands = [p for p in pads if p.width >= .40 and p.length >= 1.4
+               and _across_clear(p.x, p.width / 2, lanes, TOLL_OPENING_M if p.divider else float('inf'))]
     if not (islands if existing_roof else feet):
         return False
     colors = _palette(mesh)

@@ -519,5 +519,212 @@
     "doubleSided": false,
     "translucent": false,
     "castShadows": false
+  },
+  "bne_fr_sign_ink_white": {
+    "name": "bne_fr_sign_ink_white",
+    "mapTo": "bne_fr_sign_ink_white",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.93,
+          0.93,
+          0.89,
+          1
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.45,
+        "retroreflectivity": 0.8
+      }
+    ],
+    "persistentId": "8943e3e4-ea1d-59a9-ad0a-7196943cfd9c",
+    "doubleSided": false,
+    "translucent": false,
+    "castShadows": false
+  },
+  "bne_fr_sign_ink_red": {
+    "name": "bne_fr_sign_ink_red",
+    "mapTo": "bne_fr_sign_ink_red",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.76,
+          0.015,
+          0.02,
+          1
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.45,
+        "retroreflectivity": 0.8
+      }
+    ],
+    "persistentId": "b5f52adf-f778-55fc-9c6a-c8afa18421eb",
+    "doubleSided": false,
+    "translucent": false,
+    "castShadows": false
+  },
+  "bne_fr_sign_ink_black": {
+    "name": "bne_fr_sign_ink_black",
+    "mapTo": "bne_fr_sign_ink_black",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.01,
+          0.012,
+          0.013,
+          1
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.45
+      }
+    ],
+    "persistentId": "865e2497-bf03-523b-ac61-25629a9b2121",
+    "doubleSided": false,
+    "translucent": false,
+    "castShadows": false
+  },
+  "bne_fr_sign_ink_yellow": {
+    "name": "bne_fr_sign_ink_yellow",
+    "mapTo": "bne_fr_sign_ink_yellow",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.95,
+          0.69,
+          0.05,
+          1
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.45,
+        "retroreflectivity": 0.8
+      }
+    ],
+    "persistentId": "15f06469-a30f-5dcc-878c-3aaf7fc29249",
+    "doubleSided": false,
+    "translucent": false,
+    "castShadows": false
+  },
+  "bne_fr_sign_ink_glyph": {
+    "name": "bne_fr_sign_ink_glyph",
+    "mapTo": "bne_fr_sign_ink_glyph",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.45,
+        "opacityMap": "/levels/beamng_earth/art/shapes/beamngEarth/regional_signs/sign_font_opacity.data.dds"
+      }
+    ],
+    "persistentId": "24043bee-075a-5674-8f87-8a285578a47a",
+    "doubleSided": false,
+    "translucent": false,
+    "alphaTest": true,
+    "alphaRef": 80,
+    "castShadows": false
+  },
+  "bne_fr_sign_ink_blue": {
+    "name": "bne_fr_sign_ink_blue",
+    "mapTo": "bne_fr_sign_ink_blue",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.015,
+          0.1,
+          0.4,
+          1
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.45
+      }
+    ],
+    "persistentId": "bbeeb084-8ba3-5d2c-87e8-699e9d776fd0",
+    "doubleSided": false,
+    "translucent": false,
+    "castShadows": false
+  },
+  "bne_fr_sign_ink_green": {
+    "name": "bne_fr_sign_ink_green",
+    "mapTo": "bne_fr_sign_ink_green",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.025,
+          0.23,
+          0.08,
+          1
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.45
+      }
+    ],
+    "persistentId": "126ce6d7-65bb-591b-9256-499c50244dda",
+    "doubleSided": false,
+    "translucent": false,
+    "castShadows": false
+  },
+  "bne_fr_sign_ink_glyph_white": {
+    "name": "bne_fr_sign_ink_glyph_white",
+    "mapTo": "bne_fr_sign_ink_glyph_white",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.45,
+        "opacityMap": "/levels/beamng_earth/art/shapes/beamngEarth/regional_signs/sign_font_opacity.data.dds"
+      }
+    ],
+    "persistentId": "13931202-2960-59c5-a633-363efcb73ff8",
+    "doubleSided": false,
+    "translucent": false,
+    "alphaTest": true,
+    "alphaRef": 80,
+    "castShadows": false
+  },
+  "bne_fr_sign_ink_highway_blue": {
+    "name": "bne_fr_sign_ink_highway_blue",
+    "mapTo": "bne_fr_sign_ink_highway_blue",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.003676507324047436,
+          0.05612849004960009,
+          0.45641102318040466,
+          1.0
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.45
+      }
+    ],
+    "persistentId": "ac5c4a52-505a-535b-b1a6-4ccdb36b904b",
+    "doubleSided": false,
+    "translucent": false,
+    "castShadows": false
   }
 }

@@ -18,6 +18,20 @@ FONT_PATH=Path(__file__).with_name('data')/'sign_font.json'
 MATERIALS=['bne_sign_'+s for s in ('white','red','black','metal','yellow','glyph','blue','green','glyph_white')]
 WHITE,RED,BLACK,METAL,YELLOW,GLYPH,BLUE,GREEN,GLYPH_WHITE=range(9)
 COLOUR={key:i for i,key in enumerate(('white','red','black','metal','yellow','glyph','blue','green','glyph_white'))}
+PRINT_GAP_M = .005
+PRINT_PREFIX = 'bne_fr_sign_ink_'
+_PRINT_COLOURS = (WHITE, RED, BLACK, YELLOW, GLYPH, BLUE, GREEN, GLYPH_WHITE)
+_PRINT_MATERIALS = dict(zip(_PRINT_COLOURS, range(len(MATERIALS), len(MATERIALS)+len(_PRINT_COLOURS))))
+MATERIALS.extend(PRINT_PREFIX+MATERIALS[i].removeprefix('bne_sign_') for i in _PRINT_COLOURS)
+
+
+def print_ink(material):
+    return _PRINT_MATERIALS[material]
+
+
+def printed_material(name):
+    """Printed decals stay single-sided even when the solid mesh is closed."""
+    return name.startswith(PRINT_PREFIX) or name == 'bne_fr_highway_glyph_yellow'
 
 @lru_cache(maxsize=1)
 def font():return json.loads(FONT_PATH.read_text(encoding='utf-8'))
@@ -158,9 +172,12 @@ class Mesh:
                 self.box(BLACK,(x,-.053,cz-side*.020),(.004,.002,.004))
 
     def text(self,text,z,y,height,max_width,white=False,uppercase=True,x_offset=0,
-             font_key=None,scale=1.,tracking=None,centre_ink=False):
+             font_key=None,scale=1.,tracking=None,centre_ink=False,printed=False):
         text=clean(text,uppercase);f=face_font(font_key);stretch=f['horizontal_scale']*scale
         spacing=f['letter_spacing']if tracking is None else tracking
+        ink = GLYPH_WHITE if white else GLYPH
+        if printed:
+            ink = print_ink(ink)
         if centre_ink:
             width,_,(l,b,r,t),_=measure(text,font_key,scale,tracking)
             h=min(height,max_width/max(width,.01));x=-(l+r)*h/2+x_offset
@@ -172,7 +189,7 @@ class Mesh:
             x+=pairs.get(previous+ch,0.)*stretch*h if previous else 0.
             g=glyph_for(ch,font_key);l,b,r,t=g['bounds'];u0,v0,u1,v1=g['uv']
             if r>l and t>b:
-                self.face(GLYPH_WHITE if white else GLYPH,[(x+l*h*stretch,y,z+b*h),(x+r*h*stretch,y,z+b*h),
+                self.face(ink,[(x+l*h*stretch,y,z+b*h),(x+r*h*stretch,y,z+b*h),
                                  (x+r*h*stretch,y,z+t*h),(x+l*h*stretch,y,z+t*h)],
                           [(u0,v0),(u1,v0),(u1,v1),(u0,v1)])
             x+=(g['advance']+spacing)*stretch*h
@@ -199,6 +216,7 @@ class Mesh:
 
     def _town_face(self,name,style,exit=False,route='',details=()):
         plan=town_layout(name,style,details);w,h,z=plan.width,plan.height,plan.centre;p=plan.profile
+        french = plan.country == 'FR'
         bg,edge=COLOUR[style.background],COLOUR[style.border]
         if exit and plan.country in {'FR','MC'}:edge=BLACK
         self.rect(METAL,w+.025,h+.025,z,-.026,p.radius+.01)
@@ -207,8 +225,9 @@ class Mesh:
         inset=p.outer+p.border
         self.rect(bg,w-2*inset,h-2*inset,z,-.031,max(.004,p.radius-inset))
         for line in plan.lines:
-            self.text(line.text,line.centre,-.035,line.cap,w-2*p.pad_x,white=style.ink=='white',uppercase=False,
-                      font_key=line.font,scale=line.scale,tracking=line.tracking,centre_ink=True)
+            self.text(line.text,line.centre,-.031-PRINT_GAP_M if french else -.035,line.cap,w-2*p.pad_x,
+                      white=style.ink=='white',uppercase=False,font_key=line.font,scale=line.scale,
+                      tracking=line.tracking,centre_ink=True,printed=french)
         if style.footer:
             self.face(COLOUR[style.footer],[(-w/2+inset,-.034,plan.bottom+inset),(w/2-inset,-.034,plan.bottom+inset),
                 (w/2-inset,-.034,plan.bottom+inset+.045),(-w/2+inset,-.034,plan.bottom+inset+.045)])
@@ -232,7 +251,7 @@ class Mesh:
             v=[a-normal*half,b-normal*half,b+normal*half,a+normal*half]
             lo=np.array([-w/2+inset,plan.bottom+inset]);hi=np.array([w/2-inset,plan.top-inset])
             v=[np.maximum(lo,np.minimum(hi,q))for q in v]
-            self.face(RED,[(q[0],-.040,q[1])for q in v])
+            self.face(print_ink(RED) if french else RED,[(q[0],-.040,q[1])for q in v])
         route=valid_route(route)if plan.country in {'FR','MC'}else''
         if route:
             rh=.235;rw=max(.40,measure(route,'l1')[0]*.145+.12);rz=plan.top+.055+rh/2
@@ -242,7 +261,8 @@ class Mesh:
             self.rect(METAL,rw+.018,rh+.018,rz,-.026,.025)
             self.rect(BLACK,rw,rh,rz,-.028,.022)
             self.rect(YELLOW,rw-.024,rh-.024,rz,-.030,.016)
-            self.text(route,rz,-.034,.145,rw-.10,uppercase=False,font_key='l1',centre_ink=True)
+            self.text(route,rz,-.030-PRINT_GAP_M if french else -.034,.145,rw-.10,
+                      uppercase=False,font_key='l1',centre_ink=True,printed=french)
         return w,h
 
     def town(self,position,into,name,route='',kind='both',style=None,details=()):
@@ -293,14 +313,18 @@ class Mesh:
         outline = size * np.array([(-.37, .37), (-.37, .15), (.01, -.18), (-.13, -.30),
                                    (.38, -.38), (.34, .15), (.20, .01), (-.16, .37)])
         for triangle in buildings.triangulate(outline):
-            self.face(WHITE, [(x, -.031, centre + z) for x, z in outline[triangle]])
+            self.face(print_ink(WHITE), [(x, -.028-PRINT_GAP_M, centre + z) for x, z in outline[triangle]])
 
     def write(self,path):
         if not self.t:return False
         if len(self.p)>60000:raise ValueError('Regional sign tile exceeds vertex budget')
         import cdae
+        materials = getattr(self,'materials',MATERIALS)
+        triangles = np.asarray(self.tm)
+        decals = np.array([printed_material(name) for name in materials], bool)
         cdae.write(str(path),np.asarray(self.p),np.asarray(self.t),uvs=np.asarray(self.uv),
-                   material=getattr(self,'materials',MATERIALS),tri_materials=np.asarray(self.tm),object_name='regionalSigns')
+                   material=materials,tri_materials=triangles,object_name='regionalSigns',
+                   open_tris=decals[triangles] if decals.any() else None)
         return True
 
 

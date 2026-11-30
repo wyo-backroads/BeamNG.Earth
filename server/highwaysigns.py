@@ -28,7 +28,7 @@ import throughsigns
 import travelboards
 
 log = logging.getLogger('earthd.highwaysigns')
-FRANCE_LAYOUT_VERSION = 4
+FRANCE_LAYOUT_VERSION = 5
 FRANCE_OVERLAY_DIR = Path(__file__).with_name('data') / 'fr_signs'
 FRANCE_MATCH_M = 150.
 FRANCE_MAIN_TAGS = ('highway', 'ref', 'lanes', 'int_ref', 'oneway', 'motorroad', 'expressway')
@@ -213,8 +213,11 @@ class Source:
         result = (version, legacy) if legacy else version
         import euguardrails
         if euguardrails.enabled():
+            import frdistanceboards
             import frroaddecor
-            result = (result, FRANCE_LAYOUT_VERSION, frroaddecor.version())
+            import frservices
+            result = (result, FRANCE_LAYOUT_VERSION, frroaddecor.version(), frservices.version(),
+                      frdistanceboards.version())
         return (result,travelboards.version()) if self.boards is not None else result
 
     def french_overlay_version(self, frame, box):
@@ -320,7 +323,7 @@ def tile_objects(source, frame, tx, ty, french=False):
 
 
 def guide_layout(frame, objects, context, box, elev, chunks=(), left_hand=False, mph=True, french=False,
-                 neighbour_margin=0.):
+                 neighbour_margin=0., *, include_neighbours=False):
     """Plan neighbouring panels together, then give each final assembly one owner."""
     if french:
         import frmotorway_layout
@@ -402,7 +405,7 @@ def guide_layout(frame, objects, context, box, elev, chunks=(), left_hand=False,
         exits, overheads = frhighway_refs.share_gantries(frame, exits, overheads, by_id, contexts, area, elev, chunks)
         overheads = frgantries.share_opposite(frame, overheads, by_id, contexts, elev, chunks)
         exits = frmotorway_layout.advance_cantilevers(frame, exits, overheads, by_id, contexts, elev, chunks)
-    if neighbour_margin:
+    if neighbour_margin or include_neighbours:
         return exits, overheads
     return ([s for s in exits if signlayout.owns(box, s)], [s for s in overheads if signlayout.owns(box, s)])
 
@@ -429,6 +432,18 @@ def _toll_mesh(md, frame, box, elev, context, chunks, left_hand, origin, guide_g
     return np.asarray(mesh.p), np.asarray(mesh.t), np.asarray(mesh.uv), mesh.materials, np.asarray(mesh.tm)
 
 
+def _optional_french(name, build, default, *args):
+    try:
+        return build(*args)
+    except CancelledError:
+        raise
+    except Exception as error:
+        import revisit
+        revisit.fault(here=True)
+        log.warning('French %s unavailable; other signs continue: %s', name, error)
+        return default
+
+
 def build_tile(md, frame, tx, ty, elev, chunks=(), left_hand=False, mph=True, urban=None, widths=None, french=False,
                out_dir=None, vfs_dir=None, faces=None):
     """Return (exit mesh, mile-marker mesh); optional scenery cannot stop road generation."""
@@ -445,6 +460,7 @@ def build_tile(md, frame, tx, ty, elev, chunks=(), left_hand=False, mph=True, ur
         origin = (box[0], box[1], 0.)
         if french:
             import euguardrails
+            import frdistanceboards
             import frhighway_refs
             import frroaddecor
             import frroadmesh
@@ -454,49 +470,38 @@ def build_tile(md, frame, tx, ty, elev, chunks=(), left_hand=False, mph=True, ur
             objects = frhighway_refs.enrich(objects)
             if getattr(source, 'french_mainlines', None) is not None:
                 objects = source.french_mainlines.enrich(objects)
+            objects = _optional_french('service-area data', frservices.enrich, objects,
+                                       objects, frame, _guide_search_box(box))
+            decor_rows = _optional_french('traffic equipment data', frroaddecor.records, (), frame, box)
+            decor_margin = frroaddecor.HALO_M if decor_rows else 0.
             planned = None
 
             def guides(margin=0.):
                 nonlocal planned
                 if planned is None:
                     planned = guide_layout(frame, objects, context, box, elev, chunks, left_hand, mph, french=True,
-                                           neighbour_margin=margin)
+                                           neighbour_margin=max(margin, decor_margin), include_neighbours=True)
                 return planned
 
             def nearby_gantries():
                 return [s for s in guides(frtollsites.ADVANCE_GUIDE_HALO_M)[1]
                         if euguardrails.country_at(frame, s['centre']) == 'FR']
 
-            tolls = None
-            try:
-                tolls = _toll_mesh(md, frame, box, elev, context, chunks, left_hand, origin, nearby_gantries)
-            except CancelledError:
-                raise
-            except Exception as error:
-                import revisit
-                revisit.fault(here=True)
-                log.warning('French toll scenery unavailable; highway signs continue: %s', error)
-            decor_rows = frroaddecor.records(frame, box)
-            bearings, frames = guides(frroaddecor.HALO_M if decor_rows else 0.)
+            tolls = _optional_french('toll scenery', _toll_mesh, None,
+                                     md, frame, box, elev, context, chunks, left_hand, origin, nearby_gantries)
+            bearings, frames = guides()
             exits, overheads = ([s for s in batch if signlayout.owns(box, s)
                                  and euguardrails.country_at(frame, s['centre']) == 'FR'] for batch in (bearings, frames))
+            occupied = bearings + frames
+            services = _optional_french('service boards', frservices.placements, [],
+                                        frame, objects, context, box, elev, chunks, left_hand, occupied)
+            exits.extend(_optional_french('kilometre boards', frdistanceboards.place, [],
+                                          frame, objects, context, box, elev, chunks, left_hand, occupied + services))
             mesh = plazas.merge(frroadmesh.build_highways(exits, overheads, origin), tolls)
-            extras = (
-                ('service boards', frservices.build, (frame, objects, context, box, elev, chunks,
-                                                      left_hand, exits+overheads, origin)),
-                ('traffic equipment', frroaddecor.build, (frame, context, box, elev, chunks,
-                                                            left_hand, frames, origin, decor_rows)),
-            )
-            for name, build, args in extras:
-                try:
-                    mesh = plazas.merge(mesh, build(*args))
-                except CancelledError:
-                    raise
-                except Exception as error:
-                    import revisit
-                    revisit.fault(here=True)
-                    log.warning('French %s unavailable; highway signs continue: %s', name, error)
-            return mesh, None
+            mesh = plazas.merge(mesh, _optional_french('service board geometry', frservices.mesh, None, services, origin))
+            decor = _optional_french('traffic equipment', frroaddecor.build, None,
+                                     frame, context, box, elev, chunks, left_hand, frames, origin, decor_rows)
+            return plazas.merge(mesh, decor), None
         exits, overheads = guide_layout(frame, objects, context, box, elev, chunks, left_hand, mph, french=french)
         miles = []
         for obj in milemarkers.unique_objects(objects):

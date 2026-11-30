@@ -3,6 +3,7 @@
 import os
 import sys
 import unittest
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -11,8 +12,10 @@ import numpy as np
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 import euguardrails
 import frtollsites
+import frtolls
 import geodesy
 import mapgeom
+import signmesh
 import signplacement
 import signroads
 
@@ -36,6 +39,12 @@ def station(offset=7., paved_width=9.):
                                          'payment:telepeage:lanes': 'yes|no'}, 'west')]
     roof = frtollsites.Roof(np.array([[-6., -14.], [6., -14.], [6., 14.], [-6., 14.]]), '230754604', 'mapped-roof')
     return pavement, nodes, [roof]
+
+
+def wide_station():
+    paths, nodes, roofs = station(7., 13.1)
+    return (signroads.Pavements([(fid, sp._replace(drive_width=12.8, drive_offset=.875 * sp.dir), line, width)
+                                for fid, sp, line, width in paths]), nodes, roofs)
 
 
 class TollSiteTest(unittest.TestCase):
@@ -92,6 +101,36 @@ class TollSiteTest(unittest.TestCase):
         self.assertAlmostEqual((east[0].x + east[1].x) / 2., site.centre[1] - 2. - .875)
         self.assertTrue(all(abs(lane.front_x - lane.x) > .5 for lane in west))
 
+    def test_wide_toll_lanes_under_a_mapped_roof_fit_divider_booths(self):
+        roads, nodes, roofs = wide_station()
+        (site,) = frtollsites.plans(FRAME, BOX, flat, roads, nodes, roofs)
+        (other,) = frtollsites.plans(FRAME, BOX, flat, roads, nodes, [replace(roofs[0], way='unreviewed')])
+        (uncovered,) = frtollsites.plans(FRAME, BOX, flat, roads, nodes)
+        thin = replace(roofs[0], ring=roofs[0].ring * np.array([.2, 1.]))
+        (clipped,) = frtollsites.plans(FRAME, BOX, flat, roads, nodes, [thin])
+        inner = [pad for pad in site.pads if pad.divider]
+        self.assertEqual(len(inner), 2)
+        self.assertEqual(site.lanes, other.lanes)
+        self.assertEqual(site.pads, other.pads)
+        self.assertFalse(any(pad.divider for pad in (*uncovered.pads, *clipped.pads)))
+        self.assertTrue(all(pad.booth and pad.side == pad.direction for pad in inner))
+        for pad in inner:
+            nearest = min(abs(pad.x - lane.x) for lane in site.lanes)
+            self.assertGreaterEqual(nearest - pad.width / 2., frtolls.TOLL_OPENING_M / 2.)
+        self.assertTrue(all(pad.x != foot.x for pad in inner for foot in site.supports))
+
+    def test_divider_candidates_skip_barriers_and_unrelated_pavement(self):
+        roads, nodes, roofs = wide_station()
+        narrow = signroads.Spec(1.8, 'service', True, 1)
+        nearby = signroads.Pavements([*roads, ('plaza service', narrow, np.array([[-6., -6.125], [6., -6.125]]), 1.8)])
+        barriers = signplacement.pavement([(0.12, np.array([[-6., 6.125], [6., 6.125]]))])
+        (clear,) = frtollsites.plans(FRAME, BOX, flat, roads, nodes, roofs)
+        (partly_blocked,) = frtollsites.plans(FRAME, BOX, flat, nearby, nodes, roofs)
+        (blocked,) = frtollsites.plans(FRAME, BOX, flat, nearby, nodes, roofs, barriers=barriers)
+        self.assertEqual(sum(pad.divider for pad in clear.pads), 2)
+        self.assertEqual(sum(pad.divider for pad in partly_blocked.pads), 1)
+        self.assertFalse(any(pad.divider for pad in blocked.pads))
+
     def test_advance_span_uses_one_clear_owner_in_each_direction(self):
         roads, nodes, roofs = station()
         context = SimpleNamespace(pavements=lambda *_: roads)
@@ -133,6 +172,18 @@ class TollSiteTest(unittest.TestCase):
         self.assertAlmostEqual(unchanged.centre[0], 105.)
         self.assertGreaterEqual(guide['centre'][0] - moved.centre[0], frtollsites.ADVANCE_GAP_M)
         self.assertEqual({a.id for group in advances for a in group}, {'way:230754604:-1', 'way:230754604:1'})
+
+    def test_advance_moves_its_pole_outside_offset_lanes_before_rendering(self):
+        roads, nodes, roofs = wide_station()
+        roads, nodes = roads[:1], nodes[:1]
+        context = SimpleNamespace(pavements=lambda *_: roads)
+        with (patch.object(frtollsites, '_source', return_value=(nodes, roofs)),
+              patch.object(euguardrails, 'country_at', return_value='FR')):
+            _, (advance,) = frtollsites.tile_layout(None, FRAME, BOX, flat, context)
+        self.assertAlmostEqual(advance.supports[0].x, -(roads[0][1].width / 2. + 1.5))
+        mesh = signmesh.Mesh()
+        self.assertTrue(frtolls.draw_advance(mesh, advance.centre, advance.travel, advance.lanes,
+                                           supports=advance.supports, width=advance.width, name=advance.name))
 
     def test_no_infrastructure_query_for_tiles_without_a_matching_road(self):
         md = SimpleNamespace(cell=lambda *_: None)

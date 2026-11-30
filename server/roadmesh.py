@@ -27,6 +27,7 @@ import cdae
 import heightmap
 import portals
 import shells
+from signmesh import printed_material
 import roadshape as _roadshape
 
 DRAPE_STEP = 2.0        # m between ribbon cross-sections (the physics block's lattice)
@@ -174,7 +175,7 @@ def overlay_material(name):
     """Whether the road mesh's material name is only ever an overlay (drawn over the closed road surface or the
     ground: no hole to see through, so not closed itself; shells.close open_tris)."""
     s = LAYERS_OF_MAT.get(name)
-    return bool(s) and "base" not in s
+    return printed_material(name) or bool(s) and "base" not in s
 
 
 def layer_of(chunk):

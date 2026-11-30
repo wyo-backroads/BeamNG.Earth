@@ -17,6 +17,7 @@ import mapgeom
 import railtags
 import roads
 import signplacement
+import signroads
 
 HALO_M = 105.
 ADVANCE_STATIONS = (105., 90., 120., 75., 135., 60., 150.)
@@ -83,6 +84,7 @@ class Crossing:
     spec: object
     line: np.ndarray
     segment: int
+    fid: str
 
 
 @dataclass(frozen=True)
@@ -300,10 +302,10 @@ def _crossings(nodes, pavements):
         near = exitsigns._nearest(p, roads)
         if near is None or near[0] > min(4., near[2].width / 2.):
             continue
-        _, _, spec, line, segment, _, foot, axis = near
+        _, fid, spec, line, segment, _, foot, axis = near
         if any(dnp.norm(foot - c.point) < 2. for c in result):
             continue
-        result.append(Crossing(str(ident), foot, axis * spec.dir, tags, spec, line, segment))
+        result.append(Crossing(str(ident), foot, axis * spec.dir, tags, spec, line, segment, fid))
     return result
 
 
@@ -417,6 +419,62 @@ def _booth_pad(band, side, depth, at, z, drive, barriers, chunks):
     return None
 
 
+def _divider_pads(band, bands, roof, depth, at, z, drive_rings, barriers, chunks):
+    """A booth on a wide toll lane separator leaves four clear metres around each existing lane centre."""
+    from frtolls import Pad, TOLL_OPENING_M
+
+    crossing = band.crossing
+    spec = crossing.spec
+    count = len(band.lanes)
+    width = (spec.drive_width or spec.width) / count
+    if count < 2 or width < TOLL_OPENING_M + 1.30 + .18 or not signplacement.inside(crossing.point, roof.ring):
+        return
+    protected = [(TOLL_OPENING_M / 2., roads.offset_polyline(crossing.line, spec.drive_offset + offset))
+                 for offset in (np.arange(count) - (count - 1) / 2.) * width]
+    # Protect the full driving ribbon of every other road, including parallel ramps.
+    others = [poly for fid, line, poly in drive_rings
+              if fid != crossing.fid or not np.array_equal(line, crossing.line)]
+    safe = signplacement.pavement(protected, others)
+    lane_pairs = zip(band.lanes, band.lanes[1:])
+    for a, b in lane_pairs:
+        x = (a.x + b.x) / 2.
+        pad = None
+        for length in (min(depth * .64, 6.), 4.5):
+            ys = np.linspace(-length / 2., length / 2., 13)
+            pavement = [_lateral_at(band.road, y, crossing.segment) for y in ys]
+            alignment = [_lateral_at(band.drive, y, crossing.segment) for y in ys]
+            if None in pavement or None in alignment:
+                continue
+            center = len(ys) // 2
+            destination = b.x - alignment[center]  # driver on the lane to the right of the booth sees the terminal
+            for booth_width in (1.50, 1.30):
+                # Overlapping sample discs cover the entire rectangular island and its margin.
+                radius = dnp.hypot(booth_width / 2. + .09, (ys[1] - ys[0]) / 2.)
+                if any(abs(x - centre) + radius > band.paved_width / 2. for centre in pavement):
+                    continue
+                for y, axis_x in zip(ys, alignment):
+                    p = at(x, y)
+                    if (not signplacement.inside(p, roof.ring) or signplacement.distance(p, roof.ring) < radius
+                            or not safe.clear(p, radius) or not barriers.clear(p, radius)
+                            or exitsigns._on_deck(p, chunks, radius)
+                            or not barriers.visible(at(axis_x + destination, y), p, .12)
+                            or any(r is not None and abs(r - x) < radius + .25
+                                   for r in (_estimated_rail(c, y) for c in bands))):
+                        break
+                else:
+                    heights = [z(x, y) for y in ys]
+                    if not np.isfinite(heights).all() or max(heights) - min(heights) > .55:
+                        continue
+                    if abs(heights[center] - z(b.x, 0.)) > .33:
+                        continue
+                    pad = Pad(x, 0., heights[center], length, booth_width, direction=band.direction,
+                              side=band.direction, divider=True)
+                    break
+            if pad is not None:
+                yield pad
+                break
+
+
 def _inner_supports(bands, ys, outside, clear):
     """Intermediate columns of a wide canopy can stand on clear medians between roadway groups."""
     if outside[1] - outside[0] < 32.:
@@ -478,8 +536,9 @@ def _plan(frame, box, elev, chunks, group, roof, pavement, pavements, barriers):
 
     radius = max(25., (high[0] - low[0]) / 2. + 15., max(abs(ln.x) + ln.width / 2. for ln in lanes) + 15.)
     close = exitsigns._near_rows(pavements, mid, radius)
-    drive = signplacement.pavement([((sp.drive_width or w) / 2., _drive_line(line, sp))
-                                    for i in close for _, sp, line, w in [pavements[i]]])
+    drive_rings = [(fid, line, signroads.polygon(_drive_line(line, sp), sp.drive_width or w))
+                   for i in close for fid, sp, line, w in [pavements[i]]]
+    drive = signplacement.Context([poly for _, _, poly in drive_rings])
     outer = min(lanes[0].x - lanes[0].width / 2., -5.), max(lanes[-1].x + lanes[-1].width / 2., 5.)
     roof_half = (high[0] - low[0]) / 2.
     edges = [min(outer[0] - 1., -roof_half + .5), max(outer[1] + 1., roof_half - .5)]
@@ -491,6 +550,9 @@ def _plan(frame, box, elev, chunks, group, roof, pavement, pavements, barriers):
             if pad is not None and all(abs(pad.x - other.x) > (pad.width + other.width) / 2. + .25 for other in pads):
                 pads.append(pad)
                 break
+    if roof is not None:
+        for band in bands:
+            pads.extend(_divider_pads(band, bands, roof, depth, at, z, drive_rings, barriers, chunks))
     supports = []
     near_y = depth / 3.
     for edge, side in zip(edges, (-1., 1.)):
@@ -505,6 +567,8 @@ def _plan(frame, box, elev, chunks, group, roof, pavement, pavements, barriers):
     for x in _inner_supports(bands, (-near_y, near_y), outside, clear):
         supports.extend(Foot(x, y, z(x, y)) for y in (-near_y, near_y))
     for pad in pads:
+        if pad.divider:
+            continue  # Booths occupy narrow islands; canopy columns stay entirely outside road ribbons.
         for y in (-near_y, near_y):
             if (abs(y) - pad.length / 2. > .4 and clear(pad.x, y, .52)
                     and all(abs(pad.x - other.x) >= .8 for other in supports if abs(y - other.y) < .72)):
@@ -613,7 +677,7 @@ def _guide_conflict(sign, gantries):
 
 def _advance(frame, box, elev, site, crossing, side, pavements, pavement, barriers, chunks, blocked):
     import furniture
-    from frtolls import Foot, Lane
+    from frtolls import Foot, Lane, SUPPORT_HALF_M, _across_clear
 
     distances = ADVANCE_STATIONS + ADVANCE_SPARE_STATIONS if blocked else ADVANCE_STATIONS
     chain = list(_upstream(crossing, pavements, max(distances)))
@@ -638,20 +702,22 @@ def _advance(frame, box, elev, site, crossing, side, pavements, pavement, barrie
         lane_width = (spec.drive_width or spec.width) / n
         if not 1 <= n <= 12 or lane_width < LANE_MIN_M:
             continue
+        options = _lane_options(crossing.tags, spec.kmh, n) if crossing_count == str(n) else [('arrow',)] * n
+        driving_centre = -spec.dir * spec.drive_offset
+        lanes = tuple(Lane(driving_centre + (j - (n - 1) / 2.) * lane_width, lane_width, 1, payment)
+                      for j, payment in enumerate(options))
         feet = []
         for lateral in (-1., 1.):
             for reach in (.85, 1.5, 2.5, 4.0):
                 x = lateral * (spec.width / 2. + reach)
+                if not _across_clear(x, SUPPORT_HALF_M, lanes):
+                    continue
                 p = q + x * right
                 if pavement.clear(p, .52) and barriers.clear(p, .52) and not exitsigns._on_deck(p, chunks, .52):
                     feet.append(Foot(x, 0., exitsigns._ground_z(frame, elev, p)))
                     break
         if len(feet) != 2:
             continue
-        options = _lane_options(crossing.tags, spec.kmh, n) if crossing_count == str(n) else [('arrow',)] * n
-        driving_centre = -spec.dir * spec.drive_offset
-        lanes = tuple(Lane(driving_centre + (j - (n - 1) / 2.) * lane_width, lane_width, 1, payment)
-                      for j, payment in enumerate(options))
         ground = [exitsigns._ground_z(frame, elev, q + ln.x * right) for ln in lanes]
         heights = ground + [f.z for f in feet]
         if not np.isfinite(heights).all() or max(heights) - min(heights) > 1.6:

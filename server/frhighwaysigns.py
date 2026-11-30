@@ -13,16 +13,18 @@ import dmath
 import dnp
 import signmesh as sm
 import frdestinations
+from frroadmesh import BOARD_FACE_Y
 import frservices
 
 GAP = .065
 TOLL_BAND = .36
-# Textured glyphs need a stable depth separation from opaque paint as the camera pulls back.
-LEGEND_Y = -.100
-INSET_FACE_Y = -.115
-INSET_LEGEND_Y = -.187
-MATERIALS = sm.MATERIALS + ['bne_fr_highway_blue', 'bne_fr_highway_green', 'bne_fr_highway_glyph_yellow']
-BLUE, GREEN, YELLOW_GLYPH = len(sm.MATERIALS), len(sm.MATERIALS)+1, len(sm.MATERIALS)+2
+# One small separation per printed layer keeps the artwork on its own panel.
+LEGEND_Y = BOARD_FACE_Y - sm.PRINT_GAP_M
+INSET_FACE_Y = LEGEND_Y
+INSET_LEGEND_Y = INSET_FACE_Y - sm.PRINT_GAP_M
+MATERIALS = sm.MATERIALS + ['bne_fr_highway_blue', 'bne_fr_highway_green',
+                           'bne_fr_highway_glyph_yellow', sm.PRINT_PREFIX + 'highway_blue']
+BLUE, GREEN, YELLOW_GLYPH, BLUE_INK = range(len(sm.MATERIALS), len(MATERIALS))
 
 
 def full_label(label):
@@ -364,7 +366,7 @@ def text(mesh, value, x, z, cap, width, colour='white', left=False, italic=False
         height = min(cap, width/max(rbound-lbound, .01))
         stretch = sm.face_font(font)['horizontal_scale']
         origin = x-(lbound+rbound)*height/2
-        material = sm.GLYPH_WHITE if colour in ('blue', 'green') else sm.GLYPH
+        material = sm.print_ink(sm.GLYPH_WHITE if colour in ('blue', 'green') else sm.GLYPH)
         for glyph, cursor, scale in shapes:
             l, b, r, t = glyph['bounds']
             u0, v0, u1, v1 = glyph['uv']
@@ -377,7 +379,7 @@ def text(mesh, value, x, z, cap, width, colour='white', left=False, italic=False
                       [(u0,v0),(u1,v0),(u1,v1),(u0,v1)])
     else:
         mesh.text(value, z, y, cap, width, white=colour in ('blue', 'green'),
-                  font_key=font, x_offset=x, centre_ink=True, uppercase=False)
+                  font_key=font, x_offset=x, centre_ink=True, uppercase=False, printed=True)
     if italic:
         # A geometric slant is an illustration of L4, not a supplied L4 font.
         # The local sign basis is orthonormal, so transposing reverses its rotation.
@@ -394,7 +396,7 @@ def arrow(mesh, x, z, height=.68, side=0, colour='blue'):
     angle = side*np.pi/4 if side else 0.
     cosine, sine = dmath.cos(angle), dmath.sin(angle)
     rot = np.array([[cosine, -sine], [sine, cosine]])
-    mat = sm.WHITE if colour in ('blue', 'green') else sm.BLACK
+    mat = sm.print_ink(sm.WHITE if colour in ('blue', 'green') else sm.BLACK)
     for poly in (shaft, head):
         p = np.asarray(poly)*scale
         if side:
@@ -406,8 +408,9 @@ def arrow(mesh, x, z, height=.68, side=0, colour='blue'):
 
 def inset_board(mesh, width, height, z, colour, edge, radius):
     import frroadmesh as fr
-    fr.board(mesh, width, height, z, colour, edge=edge, r=radius,
-             face_y=INSET_FACE_Y, back_y=fr.BOARD_FACE_Y+.005)
+    ink = BLUE_INK if colour == BLUE else sm.print_ink(colour)
+    fr.board(mesh, width, height, z, ink, edge=sm.print_ink(edge), r=radius,
+             body=False, face_y=INSET_FACE_Y)
 
 
 def exit_badge(mesh, ref, x, z):
@@ -420,7 +423,7 @@ def exit_badge(mesh, ref, x, z):
     for pts in ([(0., -.12), (.04, -.12), (.04, .11), (0., .11)],
                 [(.065, -.12), (.105, -.12), (.105, -.01), (.21, .10), (.18, .14), (.065, .015)],
                 [(.15, .14), (.26, .14), (.26, .035)]):
-        mesh.face(sm.BLACK, [(left+a, INSET_LEGEND_Y, z+b) for a, b in pts])
+        mesh.face(sm.print_ink(sm.BLACK), [(left+a, INSET_LEGEND_Y, z+b) for a, b in pts])
     text(mesh, ref, .14, z, .23, width-.46, y=INSET_LEGEND_Y)
     mesh.offset = anchor
 
@@ -468,7 +471,7 @@ def route_cartouches(mesh, rows, z):
             dark = material == sm.YELLOW
             fr.board(mesh, width, .36, z, material, edge=sm.BLACK if dark else sm.WHITE, r=.014)
             mesh.text(ref, z, LEGEND_Y, .23, width-.12, white=not dark,
-                      font_key='l1' if dark else 'fr_motorway', centre_ink=True)
+                      font_key='l1' if dark else 'fr_motorway', centre_ink=True, printed=True)
             for x in (-width*.28, width*.28):
                 mesh.box(sm.METAL, (x, .05, z-.23), (.018, .035, .10))
             mesh.offset = local
@@ -509,8 +512,8 @@ def draw(mesh, plan, x=0., bottom=0.):
             inset_board(mesh, chip, p['height']-.18, z, sm.BLACK, sm.BLACK, .012)
             start = len(mesh.tm)
             mesh.text(p['names'][0], z, INSET_LEGEND_Y, cap, chip-.12, white=True,
-                      font_key='fr_motorway', centre_ink=True)
-            mesh.tm[start:] = [YELLOW_GLYPH if m == sm.GLYPH_WHITE else m for m in mesh.tm[start:]]
+                      font_key='fr_motorway', centre_ink=True, printed=True)
+            mesh.tm[start:] = [YELLOW_GLYPH] * (len(mesh.tm)-start)
             mesh.offset = local
             continue
         cap = p['cap']

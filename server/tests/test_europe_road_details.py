@@ -195,10 +195,8 @@ class SignsTest(unittest.TestCase):
         m=signmesh.Mesh();faces.guide_panel(m,{'names':['MULHOUSE','ST DIÉ-COLMAR','OFFENBURG'],
                                            'routes':['A35','E25']},5.,3.51,3.51/2)
         p=np.asarray(m.p);tris=np.asarray(m.t);tm=np.asarray(m.tm)
-        arrows=p[tris[tm==signmesh.WHITE]]
-        # White border also occupies the edges; the centre's triangles are arrows.
-        arrows=arrows[(np.max(abs(arrows[:,:,0]),axis=1)<.26)&(arrows[:,:,2].max(1)<1.2)]
-        text=p[tris[tm==signmesh.GLYPH_WHITE]]
+        arrows=p[tris[tm==signmesh.print_ink(signmesh.WHITE)]]
+        text=p[tris[tm==signmesh.print_ink(signmesh.GLYPH_WHITE)]]
         text=text[np.max(text[:,:,2],axis=1)<3.51]  # route cartouches are above
         self.assertLess(arrows[:,:,2].max(),text[:,:,2].min()-.1)
         self.assertEqual(faces.route_colour('N83'),signmesh.RED)

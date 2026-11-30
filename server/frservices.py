@@ -1,16 +1,26 @@
 """French rest-area advance boards and blue service destinations on exit guides."""
+from collections import defaultdict
+from functools import lru_cache
+import hashlib
+import json
+from pathlib import Path
 import re
 
 import numpy as np
 
 import dmath
+import dnp
 import exitsigns
 import frroadmesh
 import signlayout
 import signmesh as sm
+import signshards
 
 SERVICE_NAME = re.compile(r"^aire\s+(?:d(?:e|u|es)\s+|d[’']|pays\b)", re.I)
 DISTANCES = (800., 650., 350.)
+DATA = Path(__file__).with_name('data') / 'fr_service_areas.json'
+VERSION = 2
+SITE_HALO_M = max(DISTANCES) + 100.
 ICONS = {'parking': 'P', 'toilets': 'WC', 'fuel': 'fuel', 'food': 'food', 'information': 'i',
          'charging': 'charging', 'accessible': 'accessible', 'picnic': 'picnic', 'wash': 'wash',
          'lodging': 'lodging'}
@@ -29,6 +39,95 @@ def names(content):
     return list(result.values())
 
 
+@lru_cache(maxsize=1)
+def version():
+    try:
+        return VERSION, hashlib.sha256(DATA.read_bytes()).hexdigest()[:16]
+    except OSError:
+        return VERSION, None
+
+
+@lru_cache(maxsize=1)
+def _catalogue():
+    try:
+        data = json.loads(DATA.read_bytes())
+        if data['format'] != 1:
+            return {}, {}
+        by_tile, by_ramp = defaultdict(list), {}
+        for row in data['sites']:
+            by_ramp[row['ramp_id']] = row
+            if 'fallback' in row:
+                lon, lat = row['junction']
+                by_tile[signshards.tile(lat, lon)].append(row)
+        return dict(by_tile), by_ramp
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}, {}
+
+
+def _matches(frame, extra, row):
+    """The same ramp, carriageway and directed split must still be in use."""
+    approach = extra.get('approach', ())
+    if len(approach) < 2 or not set(extra.get('main_ids', ())).intersection(row['main_ids']):
+        return False
+    a, b, point = exitsigns._xy(frame, [*approach[-2:], row['junction']])
+    tangent = b - a
+    norm = dnp.norm(tangent)
+    return (norm > .1 and dnp.norm(b - point) <= 80.
+            and float(dnp.dot(tangent, row['travel'])) > .85 * norm)
+
+
+def _label(original, row):
+    label = dict(original)
+    if not names(original):
+        label['fr_services'] = [row['name']]
+    if not original.get('fr_service_icons'):
+        label['fr_service_icons'] = row['icons']
+    return label
+
+
+def enrich(objects, frame, box):
+    """Add verified service data to a known exit without replacing its geometry."""
+    _, by_ramp = _catalogue()
+    result = []
+    for obj in objects:
+        extra = obj.get('exit', {})
+        row = by_ramp.get(extra.get('ramp_id'))
+        if row is not None and _matches(frame, extra, row):
+            extra = dict(extra, label=_label(extra['label'], row))
+            obj = dict(obj, exit=extra)
+        result.append(obj)
+    return result
+
+
+def _fallbacks(objects, frame, box):
+    by_tile, _ = _catalogue()
+    if not by_tile:
+        return
+    seen = {obj['exit'].get('ramp_id') for obj in objects if obj.get('exit')}
+    w, s, e, n = box
+    h = SITE_HALO_M
+    lat, lon, _ = frame.enu_to_geodetic(np.array([w-h, e+h, w-h, e+h]),
+                                        np.array([s-h, s-h, n+h, n+h]), 0.)
+    west, east, south, north = min(lon), max(lon), min(lat), max(lat)
+    xa, ya = signshards.tile(north, west)
+    xb, yb = signshards.tile(south, east)
+    for x in range(xa, xb+1):
+        for y in range(ya, yb+1):
+            for row in by_tile.get((x, y), ()):
+                ramp_id = row['ramp_id']
+                lon, lat = row['junction']
+                if ramp_id in seen or not (west <= lon <= east and south <= lat <= north):
+                    continue
+                extra = dict(row['fallback'], fr_bundled=True)
+                extra['label'] = _label(dict(names=[], ref='', routes=[]), row)
+                yield dict(id=-ramp_id, lon=lon, lat=lat, exit=extra)
+
+
+def icons_for(label):
+    mapped = tuple(dict.fromkeys(key for key in label.get('fr_service_icons', ()) if key in ICONS))
+    return mapped or ('parking',)
+
+
 def size(legend, icons):
     count = sum(key != 'accessible' for key in icons)
     rows = (count + 2) // 3
@@ -38,15 +137,14 @@ def size(legend, icons):
 
 def _plate_icon(mesh, key, x, z, width):
     """Original pictograms on a framed white tile."""
-    y = frroadmesh.BOARD_FACE_Y - .002
-    half = width / 2.
-    points = [(x-half, y, z-.316), (x+half, y, z-.316), (x+half, y, z+.316), (x-half, y, z+.316)]
-    mesh.face(sm.BLUE, points)
-    mesh.face(sm.WHITE, [(x+a, y-.002, z+b) for a, b in ((-half+.043, -.273), (half-.043, -.273),
-                                                           (half-.043, .273), (-half+.043, .273))])
+    half, gap = width / 2., sm.PRINT_GAP_M
+    y = frroadmesh.BOARD_FACE_Y
+    mesh.box(sm.BLUE, (x, y+.01, z), (half, .01, .316))
+    mesh.face(sm.print_ink(sm.WHITE), [(x+a, y-gap, z+b) for a, b in ((-half+.043, -.273), (half-.043, -.273),
+                                                                          (half-.043, .273), (-half+.043, .273))])
 
     def shape(points):
-        mesh.face(sm.BLACK, [(x+a, y-.004, z+b) for a, b in points])
+        mesh.face(sm.print_ink(sm.BLACK), [(x+a, y-2*gap, z+b) for a, b in points])
 
     def bar(a, b, c, d):
         shape(((a, c), (b, c), (b, d), (a, d)))
@@ -56,8 +154,8 @@ def _plate_icon(mesh, key, x, z, width):
         bar(.025, .13, -.153, -.11)
         bar(.11, .156, -.155, .106)
         bar(.065, .155, .083, .127)
-        mesh.face(sm.WHITE, [(x+a, y-.006, z+b) for a, b in ((-.117, .040), (-.012, .040),
-                                                              (-.012, .145), (-.117, .145))])
+        mesh.face(sm.print_ink(sm.WHITE), [(x+a, y-3*gap, z+b) for a, b in ((-.117, .040), (-.012, .040),
+                                                                             (-.012, .145), (-.117, .145))])
     elif key == 'charging':
         shape(((-.04, .22), (.12, .22), (.04, .035), (-.102, .035)))
         shape(((-.065, .074), (.137, .074), (.038, -.082), (-.142, -.082)))
@@ -95,7 +193,7 @@ def _plate_icon(mesh, key, x, z, width):
         bar(-.13, .13, -.143, -.033)
         shape(((-.10, -.043), (.10, -.043), (.060, .00), (-.060, .00)))
     else:
-        mesh.text(ICONS[key], z, y-.005, .31, width-.15, x_offset=x, uppercase=False, centre_ink=True)
+        mesh.text(ICONS[key], z, y-2*gap, .31, width-.15, x_offset=x, uppercase=False, centre_ink=True, printed=True)
 
 
 def draw(mesh, sign):
@@ -111,8 +209,8 @@ def draw(mesh, sign):
         top -= .67
     for text in (label, sign['distance']):
         frroadmesh.board(mesh, width, .56, top-.28, sm.BLUE)
-        mesh.text(text, top-.28, frroadmesh.BOARD_FACE_Y-.003, .31, width-.18, white=True, uppercase=False,
-                  font_key='din', centre_ink=True)
+        mesh.text(text, top-.28, frroadmesh.LETTERING_Y, .31, width-.18, white=True, uppercase=False,
+                  font_key='din', centre_ink=True, printed=True)
         top -= .625
     regular = [key for key in icons if key != 'accessible']
     for i in range(0, len(regular), 3):
@@ -128,22 +226,27 @@ def draw(mesh, sign):
         mesh.box(sm.METAL, (offset * width, .11, (low+high)/2.), (.065, .071, (high-low)/2.))
 
 
-def build(frame, objects, context, box, elev, chunks, left_hand, occupied, origin):
-    """Select one clear advance position on a mapped service-area approach."""
+def placements(frame, objects, context, box, elev, chunks, left_hand, occupied):
+    """Select one clear advance position on each locally owned service approach."""
     import euguardrails
 
-    mesh = sm.Mesh(origin)
     placed = list(occupied)
-    for obj in objects:
+    objects = tuple(objects)
+    result = []
+    seen = set()
+    for obj in (*objects, *_fallbacks(objects, frame, box)):
         extra = obj.get('exit')
         if not extra or extra.get('fr_advance_only_m') is not None:
+            continue
+        ramp_id = extra.get('ramp_id', obj['id'])
+        if ramp_id in seen:
             continue
         label = extra['label']
         legends = names(label)
         if not legends:
             continue
         legend = legends[0]
-        icons = tuple(dict.fromkeys(key for key in label.get('fr_service_icons', ()) if key in ICONS))[:7]
+        icons = icons_for(label)
         dimensions = size(legend, icons)
         approach = exitsigns._station(exitsigns._xy(frame, extra['approach']), 1e12)
         if approach is None:
@@ -152,15 +255,33 @@ def build(frame, objects, context, box, elev, chunks, left_hand, occupied, origi
         if distance is None:
             continue
         pavements, mains = exitsigns.source_pavements(frame, obj, context, left_hand)
+        tags = extra.get('main_tags', {})
+        main_classes = exitsigns.MAIN_CLASSES
+        if exitsigns.is_expressway(tags):
+            main_classes = (*main_classes, *exitsigns.EXPRESSWAY_CLASSES)
         choices = exitsigns.place(frame, [obj], (), box, elev, chunks, left_hand, False,
                                   pavements=pavements, ramp_mains=mains, advance_only=True,
                                   advance_stations=((distance, f'{distance:g} m'),), roadside_side=1,
-                                  ground_clearance=1.05, profile=lambda *_: dimensions)
+                                  ground_clearance=1.05, profile=lambda *_: dimensions, main_classes=main_classes)
         if not choices:
             continue
         sign = choices[0]
         if euguardrails.country_at(frame, sign['centre']) != 'FR' or any(signlayout.overlap(sign, other) for other in placed):
             continue
-        draw(mesh, dict(sign, service=legend, icons=icons))
+        sign = dict(sign, service=legend, icons=icons)
         placed.append(sign)
-    return (np.asarray(mesh.p), np.asarray(mesh.t), np.asarray(mesh.uv), sm.MATERIALS, np.asarray(mesh.tm)) if mesh.t else None
+        seen.add(ramp_id)
+        result.append(sign)
+    return result
+
+
+def mesh(placements, origin):
+    shape = sm.Mesh(origin)
+    for sign in placements:
+        draw(shape, sign)
+    return (np.asarray(shape.p), np.asarray(shape.t), np.asarray(shape.uv), sm.MATERIALS,
+            np.asarray(shape.tm)) if shape.t else None
+
+
+def build(frame, objects, context, box, elev, chunks, left_hand, occupied, origin):
+    return mesh(placements(frame, objects, context, box, elev, chunks, left_hand, occupied), origin)

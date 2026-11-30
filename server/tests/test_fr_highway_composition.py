@@ -100,7 +100,7 @@ class CompositionTest(unittest.TestCase):
         mesh = sm.Mesh()
         fr.exit_badge(mesh, '26', 0., 1.)
         p = np.asarray(mesh.p)
-        triangles = np.asarray(mesh.t)[np.asarray(mesh.tm) == sm.BLACK]
+        triangles = np.asarray(mesh.t)[np.asarray(mesh.tm) == sm.print_ink(sm.BLACK)]
         self.assertTrue(len(triangles))
         self.assertLess(p[triangles, 1].max(), -.028)
 
@@ -157,7 +157,7 @@ class PlacementTest(unittest.TestCase):
         self.assertTrue(exitsigns._clear(np.array(decision['centre'][:2]), decision['width']/2 + .5,
                                          exitsigns._outlines(rows)))
         mesh = fr.build([decision], [], (0, 0, 0))
-        self.assertTrue(np.any(mesh[4] == sm.YELLOW))
+        self.assertTrue(np.any(mesh[4] == sm.print_ink(sm.YELLOW)))
         self.assertTrue(np.any(mesh[4] == fr.GREEN))
 
     def test_divided_d_route_has_one_directional_shoulder_board_at_tile_boundary(self):
