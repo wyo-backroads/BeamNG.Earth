@@ -141,11 +141,15 @@ class TollSiteTest(unittest.TestCase):
             spec = road._replace(width=paved_width, link=False, kmh=70., drive_width=16., lanes=4)
             pavements = signroads.Pavements([(fid, spec, line, paved_width)])
             site, = frtollsites.plans(FRAME, BOX, flat, pavements, nodes, [roof])
+            crossing, = frtollsites._crossings(nodes, pavements, roofs=[roof], physical=True)
             pads = [pad for pad in site.pads if pad.divider]
             self.assertEqual(bool(pads), fits)
             if not fits:
                 self.assertTrue(all(lane.passage is None for lane in site.lanes))
+                self.assertIsNone(frtollsites._split_profile(site, crossing))
                 continue
+            self.assertEqual(frtollsites._split_profile(site, crossing),
+                             frtolls.ApproachProfile('split', legend='Mainline toll station'))
             pad, = pads
             painted = sorted(lane.x for lane in site.lanes)
             self.assertAlmostEqual(pad.x, (painted[1] + painted[2]) / 2.)
@@ -158,6 +162,40 @@ class TollSiteTest(unittest.TestCase):
                 self.assertGreaterEqual(b-a, (wa+wb)/2.-1e-9)
             mesh, _ = frtollsites.add_plazas(None, [site], (0., 0., 0.))[0]
             self.assertIn(mesh.materials.index(frtolls.TOLL_MATERIALS['glass']), mesh.tm)
+
+    def test_payment_profiles_only_claim_verified_stopless_lanes_and_vehicle_access(self):
+        road = signroads.Spec(14., 'motorway', True, 1, kmh=70., drive_width=12., lanes=3)
+        line = np.array([[-1250., 0., 0.], [0., 0., 0.], [30., 0., 0.]])
+        roads = signroads.Pavements([('osm:w123:road', road, line, road.width)])
+        access = {'motorcar:lanes': 'yes|yes|yes', 'hgv:lanes': 'no|yes|yes'}
+        known = {'payment:telepeage:lanes': 'only|no|no', 'toll:express:lanes': 'yes|no|no', **access}
+
+        def profile(tags, gate='10000'):
+            crossing, = frtollsites._crossings([(0., 0., 'toll_booth', tags, gate)], roads)
+            return frtollsites._payment_advance_profile(crossing)
+
+        self.assertEqual(profile(known), frtolls.ApproachProfile('stopless', side='left', vehicles=('car',)))
+        self.assertEqual(profile({**known, 'lanes': '4'}, '26410440'), frtolls.ApproachProfile('stopless'))
+        self.assertEqual(profile({**known, 'toll:express:lanes': '', 'maxspeed:lanes': '30|70|70'}),
+                         frtolls.ApproachProfile('telepeage'))
+        self.assertEqual(profile({'payment:telepeage': 'yes'}), frtolls.ApproachProfile('telepeage'))
+        self.assertEqual(profile({'osm_toll_payment': {'123': known}}), profile(known))
+        self.assertIsNone(profile({'osm_toll_payment': {'321': known}}))
+        self.assertIsNone(profile({}))
+
+        nodes = [(0., 0., 'toll_booth', known, '10000')]
+        context = SimpleNamespace(pavements=lambda *_: roads)
+        boxes = [(-790., -40., -600., 40.), (-600., -40., -410., 40.)]
+        with (patch.object(frtollsites.frtollsource, 'nodes', return_value=nodes),
+              patch.object(euguardrails, 'country_at', return_value='FR')):
+            payment = [sign for box in boxes for sign in
+                       frtollsites._countdown_layout(None, FRAME, box, flat, context, (), False, lambda _: False)[0]
+                       if sign.profile]
+        sign, = payment
+        self.assertAlmostEqual(sign.centre[0], -600.)
+        self.assertEqual(sign.distance_m, 600)
+        self.assertEqual(sign.profile, profile(known))
+        self.assertTrue(sign.roadside)
 
     def test_advance_span_uses_one_clear_owner_in_each_direction(self):
         roads, nodes, roofs = station()
@@ -249,7 +287,7 @@ class TollSiteTest(unittest.TestCase):
               patch.object(frtollsites.frtollsource, 'nodes', side_effect=indexed_nodes),
               patch.object(euguardrails, 'country_at', return_value='FR')):
             by_tile = [frtollsites.tile_layout(None, FRAME, b, flat, context, include_sites=False)[1] for b in tiles]
-        signs = [sign for tile in by_tile for sign in tile]
+        signs = [sign for tile in by_tile for sign in tile if not sign.profile]
         expected = {1000: (-840., -480.), 750: (-640., -330.), 500: (-440., -180.), 250: (-240., -30.)}
         self.assertEqual(len(signs), len(expected))
         self.assertEqual({sign.distance_m for sign in signs}, set(expected))
@@ -257,6 +295,9 @@ class TollSiteTest(unittest.TestCase):
             np.testing.assert_allclose(sign.centre[:2], expected[sign.distance_m], atol=1e-6)
             np.testing.assert_allclose(sign.travel, (.8, .6), atol=1e-6)
             self.assertEqual(sign.lanes[0].options, ('arrow',))
+        payment, = (sign for tile in by_tile for sign in tile if sign.profile)
+        self.assertEqual(payment.profile, frtolls.ApproachProfile('telepeage'))
+        self.assertEqual(payment.distance_m, 600)
 
     def test_countdown_skips_unverified_distances_and_does_not_relabel_a_blocked_station(self):
         main = signroads.Spec(6., 'motorway', True, 1, kmh=90., drive_width=5., lanes=1)

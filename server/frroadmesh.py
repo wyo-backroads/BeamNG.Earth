@@ -273,7 +273,7 @@ def roundabout_layout(panels):
     return exits, min(3.65, max(2.78, 1.62 + longest * .16)), 1.92
 
 
-def roundabout(mesh, position, travel, layout):
+def roundabout(mesh, position, travel, layout, *, distance_m=None):
     """A diagrammatic advance board, built with the same lettering and metal as local signs."""
     exits, w, h = layout
     bottom = 1.48
@@ -330,6 +330,8 @@ def roundabout(mesh, position, travel, layout):
                                              (label_x+limit/2,face_y,zz+.088),(label_x-limit/2,face_y,zz+.088)])
             lettering(mesh, name, zz, .138, limit-.09, white=bg is not None,
                       x=label_x, mixed=panel.get('local', False), face_y=face_y)
+    if distance_m is not None:
+        lettering(mesh, f'{distance_m} m', bottom + .24, .17, 1.03, x=w/2-.63, mixed=True)
     for x in (-w*.29, w*.29):
         top = bottom + h - .09
         mesh.box(sm.METAL, (x, .078, top/2), (.055, .054, top/2))

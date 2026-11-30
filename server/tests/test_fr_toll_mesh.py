@@ -81,6 +81,14 @@ class FrenchTollMeshTests(unittest.TestCase):
         faces = np.asarray(mesh.p)[np.asarray(mesh.t)[np.asarray(mesh.tm) == glass]]
         self.assertGreater(len(faces), 0)
         self.assertTrue(np.all(np.abs(faces[:, :, 0]) < pads[0].width / 2))
+        marker = mesh.materials.index(frtolls.TOLL_ISLAND_GREEN)
+        faces = np.asarray(mesh.p)[np.asarray(mesh.t)[np.asarray(mesh.tm) == marker]]
+        self.assertGreater(len(faces), 0)
+        self.assertLess(abs(faces[:, :, 0]).max(), pads[0].width / 2)
+        self.assertGreater(faces[:, :, 1].min(), -pads[0].length / 2)
+        self.assertLess(faces[:, :, 1].max(), -2.5)  # On the island nose facing approaching traffic.
+        self.assertLess(faces[:, :, 2].min(), .18)
+        self.assertGreater(faces[:, :, 2].max(), .55)
 
     def test_narrow_divider_kiosk_uses_checked_slow_lane_opening(self):
         lanes = (frtolls.Lane(-2.24, 4.48), frtolls.Lane(2.24, 4.48))
@@ -104,6 +112,7 @@ class FrenchTollMeshTests(unittest.TestCase):
         self.assertNotIn(m.materials.index(frtolls.TOLL_MATERIALS['roof']), m.tm)
         self.assertIn(m.materials.index(frtolls.TOLL_MATERIALS['glass']), m.tm)
         self.assertNotIn(m.materials.index(frtolls.TOLL_MATERIALS['green']), m.tm)
+        self.assertNotIn(frtolls.TOLL_ISLAND_GREEN, m.materials)
         self.assertNotIn(signmesh.GLYPH_WHITE, m.tm)
         self.assertLess(np.max(np.asarray(m.p)[:, 2]), frtolls.PANEL_CLEARANCE)
 
@@ -183,6 +192,36 @@ class FrenchTollMeshTests(unittest.TestCase):
         beam_top = frtolls.PANEL_CLEARANCE + 1.32 + .14
         self.assertLess(np.min(branches[:, :, 2]), beam_top)
         self.assertGreater(np.max(branches[:, :, 2]), beam_top + frtolls.DISTANCE_HEIGHT)
+
+    def test_roadside_payment_and_split_profiles_render_only_their_verified_legends(self):
+        for profile, labels in (
+            (frtolls.ApproachProfile('telepeage'), ('600 m', 'Télépéage')),
+            (frtolls.ApproachProfile('stopless', side='left', vehicles=('car', 'truck')),
+             ('600 m', 'Voies de gauche', 'Télépéage', 'sans arrêt')),
+            (frtolls.ApproachProfile('split', route='A 26', legend='Péage de Setques'),
+             ('600 m', 'A 26', 'Péage de Setques')),
+        ):
+            with self.subTest(profile=profile.mode):
+                m = signmesh.Mesh()
+                foot = frtolls.Foot(0., 0., 0.)
+                width = frtolls.profile_width(profile)
+                with (mock.patch.object(frroadmesh, 'lettering', wraps=frroadmesh.lettering) as paint,
+                      mock.patch.object(frtolls, '_peage', wraps=frtolls._peage) as peage):
+                    rendered = frtolls.draw_advance(m, (0., 0., 0.), (0., 1.), (), width=width,
+                                                     supports=(foot,), name='PÉAGE', roadside=True,
+                                                     distance_m=600, profile=profile)
+                self.assertTrue(rendered)
+                self.assertEqual(tuple(call.args[1] for call in paint.call_args_list), labels)
+                self.assertEqual(peage.call_count, int(profile.mode == 'split'))
+                faces = np.asarray(m.p)[np.asarray(m.t)]
+                palette = np.asarray(m.tm)
+                steel = faces[palette == signmesh.METAL]
+                self.assertGreaterEqual(np.min(steel[:, :, 1]), frtolls.PLATE_FACE - 1e-10)
+                self.assertAlmostEqual(np.ptp(faces[:, :, 0]), width)
+                hidden = set((signmesh.GLYPH, signmesh.GLYPH_WHITE))
+                self.assertTrue(hidden.isdisjoint(palette))
+                art = faces[np.all(np.isclose(faces[:, :, 1], frtolls.PLATE_FACE), axis=1)]
+                self.assertAlmostEqual(np.min(art[:, :, 2]), frtolls.ROADSIDE_CLEARANCE_M)
 
     def assert_flat_plate(self, mesh, width, height, z):
         faces = np.asarray(mesh.p)[np.asarray(mesh.t)]

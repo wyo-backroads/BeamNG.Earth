@@ -11,7 +11,7 @@ import dmath
 import dnp
 import geotiles
 
-VERSION='eu-road-details-2026-11-v6-fr-verges'
+VERSION='eu-road-details-2026-11-v7-fr-gore-rail-starts'
 VERGE_CONTEXT_M = 32.0
 _VERGE_SPAN = np.array([[-1.5, 0., 0., 1.5, 0., 0.]], np.float64)
 PROFILES={c:('a','red') for c in
@@ -171,6 +171,10 @@ def _verge_clearance(segments):
                               np.zeros(len(a)), float(roadwidth.BUCKET))
 
 
+def road_key(fid, line):
+    return str(fid), tuple(np.round(line[0, :2], 2)), tuple(np.round(line[-1, :2], 2))
+
+
 def sos_access(rows,phones,road_segments=None):
     """Recess existing and estimated steel rails; two sloped ends leave access.
 
@@ -213,7 +217,7 @@ def sos_access(rows,phones,road_segments=None):
     return [r for i,r in enumerate(rows)if i not in removed]+caps
 
 
-def extend(frame,roads,box,elev,mapped,decks=(),*,context=None):
+def extend(frame,roads,box,elev,mapped,decks=(),*,context=None,gore_plans=()):
     """Verge rails with clearance from junctions, bridges and mapped barriers.
 
     Full-feature station origins and half-open ownership keep the rail at tile seams.
@@ -231,12 +235,16 @@ def extend(frame,roads,box,elev,mapped,decks=(),*,context=None):
     deck_segments=g._deck_segments(decks)
     result=[];seen=set()
     french = near_france(frame, box)
+    holds = {}
+    for plan in gore_plans:
+        for rail in plan.rails:
+            holds.setdefault((rail.key, rail.side), []).append(rail)
     for fid,spec,line,*_ in roads:
         if not verge_candidate(spec, french):continue
         french_only = not is_motorway_mainline(spec)
         line=np.asarray(line,float)
         if len(line)<2 or line.shape[1]<3:continue
-        identity=(str(fid),tuple(np.round(line[0,:2],2)),tuple(np.round(line[-1,:2],2)))
+        identity=road_key(fid, line)
         if identity in seen:continue
         seen.add(identity)
         length=f._arclen(line)[-1]
@@ -255,6 +263,13 @@ def extend(frame,roads,box,elev,mapped,decks=(),*,context=None):
             verge = pts.copy()
             verge[:, :2] += normals * (spec.width / 2 + 1.)
             owned = np.flatnonzero(geotiles.box_owns(box, verge[:, 0], verge[:, 1]))
+            reserved = holds.get((identity, side), ())
+            terminals = {}
+            for rail in reserved:
+                owned = owned[(stations[owned] < rail.low) | (stations[owned] >= rail.high)]
+                if rail.terminal:
+                    index = np.searchsorted(stations, rail.high) if rail.forward else np.searchsorted(stations, rail.low) - 1
+                    terminals[index] = 'start' if (side > 0) == rail.forward else 'end'
             if french_only and len(owned):
                 owned = owned[_french_stations(frame, verge[owned])]
             accepted, profile = [], []
@@ -267,10 +282,11 @@ def extend(frame,roads,box,elev,mapped,decks=(),*,context=None):
                 if clearance is not None and not clearance.clear(q[0], q[1], q[2], yaw, _VERGE_SPAN, .55, 0.):continue
                 if len(evidence[0]) and _verge_covered(q,t,n,evidence):continue
                 if deck_segments is not None and g._relate(q[:2],deck_segments,t) is not None:continue
-                if country not in groups:
-                    groups[country] = group_index(country, str(fid))
+                group_key = country, terminals.get(i, 'run') if country == 'FR' else 'run'
+                if group_key not in groups:
+                    groups[group_key] = group_index(country, str(fid), group_key[1])
                 accepted.append(i)
-                profile.append(groups[country])
+                profile.append(groups[group_key])
             if not accepted:
                 continue
             forward = np.column_stack((tans[accepted], (after[accepted, 2] - before[accepted, 2]) / 3.))

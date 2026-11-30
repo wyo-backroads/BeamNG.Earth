@@ -164,6 +164,72 @@ class GoreTest(unittest.TestCase):
         elevated = (*main[:2], main[2] + [0.0, 0.0, 5.0], main[3])
         self.assertEqual(frgore.place(FRAME, [elevated, ramp], (0, -256, 256, 256), FR), [])
 
+    def test_true_mainline_split_and_divided_expressway(self):
+        whole = (0., -256., 256., 256.)
+        for cls in ("motorway", "trunk", "primary"):
+            rr = self.fork()
+            rr = [(fid, sp._replace(cls=cls, link=False, median=16., kmh=90.), line, lon)
+                  for fid, sp, line, lon in rr]
+            (plan,) = frgore.plan(FRAME, rr, whole, FR)
+            self.assertEqual(plan.branch_ids, ("exit",))
+            self.assertEqual(plan.main_ids, ("through",))
+            self.assertEqual(plan.row[0], "fr_j14a")
+            if cls == "primary":
+                plain = [(fid, sp._replace(median=None), line, lon) for fid, sp, line, lon in rr]
+                self.assertEqual(frgore.plan(FRAME, plain, whole, FR), [])
+
+    def test_inner_rails_start_after_marker_in_both_tiles(self):
+        rr = self.fork()
+        complete = (0., -100., 180., 100.)
+        (plan,) = frgore.plan(FRAME, rr, complete, FR)
+        cut = 50.
+        before = (0., -100., cut, 100.)
+        after = (cut, -100., 180., 100.)
+        self.assertEqual(len(frgore.owned_rows([plan], before)), 1)
+        self.assertEqual(frgore.owned_rows([plan], after), [])
+        with patch.dict(os.environ, {"BNE_EU_ROAD_DETAILS": "on"}):
+            def rows(box):
+                plans = frgore.plan(FRAME, rr, box, FR)
+                return euguardrails.extend(FRAME, rr, box, lambda la, lo: np.zeros_like(la), [], gore_plans=plans)
+
+            combined, split = rows(complete), rows(before) + rows(after)
+        key = lambda row: (row[0], *np.round(row[1:3], 6))
+        self.assertEqual(sorted(map(key, combined)), sorted(map(key, split)))
+        inner = [row for row in combined if abs(row[2] + 4.5) < .001 and row[1] > 20.]
+        self.assertTrue(inner)
+        self.assertGreaterEqual(min(row[1] for row in inner) - 1.5, plan.row[1] + frgore.RAIL_SETBACK_M)
+        self.assertIn(euguardrails.group_index("FR", part="end"), {row[0] for row in inner})
+        self.assertTrue(any(20. < row[1] < plan.row[1] and row[2] < -10. for row in combined))
+
+    def test_fork_only_builds_clearance_if_a_directed_split_exists(self):
+        with patch("furniture.RoadClearance", side_effect=AssertionError("no clearance build off a fork")):
+            self.assertFalse(frgore.plan(FRAME, self.fork()[:-1], (-100., -100., 200., 100.), FR))
+
+    def test_reverse_geometry_preserves_marker_and_gore_facing_edges(self):
+        rr = self.fork()
+        reverse = [(fid, sp._replace(dir=-1), line[::-1], lon) for fid, sp, line, lon in rr]
+        tile = (0., -100., 180., 100.)
+        (normal,) = frgore.plan(FRAME, rr, tile, FR)
+        (flipped,) = frgore.plan(FRAME, reverse, tile, FR)
+        self.assertEqual(normal.row, flipped.row)
+        self.assertEqual([slot.side for slot in normal.rails], [-slot.side for slot in flipped.rails])
+        self.assertFalse(frgore.plan(FRAME, rr, tile, FR, candidate_clear=lambda _: False))
+
+    def test_companion_posts_need_cached_dry_cover_and_fit_before_rails(self):
+        rr = self.fork()
+        tile = (0., -100., 180., 100.)
+        for cls, complete, count in ((30, True, 3), (80, True, 0), (30, False, 0), (0, True, 0)):
+            def cover(lat, lon, *, fetch):
+                self.assertFalse(fetch)
+                return np.full_like(lat, cls), complete
+
+            (gore,) = frgore.plan(FRAME, rr, tile, FR, cover_fn=cover)
+            self.assertEqual(len(gore.posts), count)
+            self.assertTrue(all(row[0] == frgore.COMPANION[0] for row in gore.posts))
+            for post in gore.posts:
+                self.assertGreater(post[1], gore.row[1] + frgore.MODELS[0][1])
+                self.assertLess(post[1], gore.row[1] + frgore.MODELS[0][1] + frgore.RAIL_SETBACK_M)
+
 
 class ModelTest(unittest.TestCase):
     def test_reflectors_fit_between_corrugation_crests(self):

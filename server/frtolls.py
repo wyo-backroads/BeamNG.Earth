@@ -12,7 +12,7 @@ import frroadmesh
 import signmesh as sm
 
 
-SIGNATURE = 'fr-tolls-art-3'
+SIGNATURE = 'fr-tolls-art-4'
 ROOF_CLEARANCE = 5.72
 PANEL_CLEARANCE = 5.14
 TOLL_OPENING_M = 4.
@@ -26,6 +26,7 @@ LETTER_FACE = PLATE_FACE - sm.PRINT_GAP_M
 DISTANCE_HEIGHT = .30
 TITLE_HEIGHT = .38
 PLATE_GAP = .035
+TOLL_ISLAND_GREEN = 'bne_fr_j14_green'
 TOLL_MATERIALS = {
     'roof': 'bne_fr_toll_roof',
     'fascia': 'bne_fr_toll_fascia',
@@ -72,6 +73,19 @@ class Foot:
     z: float
 
 
+@dataclass(frozen=True)
+class ApproachProfile:
+    mode: str
+    route: str = ''
+    legend: str = ''
+    side: str = ''
+    vehicles: tuple = ()
+
+
+def profile_width(profile):
+    return 2.42 if profile.mode == 'split' else 2.25
+
+
 def _palette(mesh):
     materials = list(getattr(mesh, 'materials', sm.MATERIALS))
     for name in TOLL_MATERIALS.values():
@@ -79,6 +93,40 @@ def _palette(mesh):
             materials.append(name)
     mesh.materials = materials
     return {key: materials.index(name) for key, name in TOLL_MATERIALS.items()}
+
+
+def _island_beacon(mesh, x, y, z, direction, radius):
+    """A compact green J14a-style separator, baked into the existing island mesh."""
+    palette = mesh.materials
+    if TOLL_ISLAND_GREEN not in palette:
+        palette.append(TOLL_ISLAND_GREEN)
+    green = palette.index(TOLL_ISLAND_GREEN)
+    white = sm.print_ink(sm.WHITE)
+    peak = radius * 2.40
+    top = lambda v: peak - 1.08 * abs(v)
+    pose = lambda u, v, w: (x+direction*u, y+direction*v, z+w)
+    angles = np.linspace(math.pi, math.tau, 13)
+    rim = [(radius*dmath.cos(a), radius*dmath.sin(a)) for a in angles]
+    for (a, b), (c, d) in zip(rim, rim[1:]):
+        mesh.face(green, (pose(a,b,0.), pose(c,d,0.), pose(c,d,top(c)), pose(a,b,top(a))))
+        pts = (pose(a,b,top(a)), pose(c,d,top(c)), pose(c,0.,top(c)), pose(a,0.,top(a)))
+        if abs(b) < 1e-8:
+            pts = pts[:3]
+        elif abs(d) < 1e-8:
+            pts = (pts[0], pts[1], pts[3])
+        mesh.face(green, pts)
+    mesh.face(green, [pose(u,v,0.) for u,v in rim[::-1]])
+    mesh.face(green, [pose(u,0.,h) for u,h in ((radius,0.),(-radius,0.),(-radius,top(radius)),
+                                              (0.,peak),(radius,top(radius)))])
+    for side in (-1., 1.):
+        edge = np.linspace(.16, .86, 8)
+        for a, b in zip(edge, edge[1:]):
+            tips = []
+            for v, high in ((a,False),(b,False),(b,True),(a,True)):
+                f = (v-.16)/.70
+                w = radius*((1.91 if high else .55)*(1.-f)+1.30*f)
+                tips.append(pose(side*radius*v, -radius*math.sqrt(1.-v*v)-.003, w))
+            mesh.face(white, tips if side > 0. else tips[::-1])
 
 
 def _pose(centre, travel):
@@ -186,7 +234,11 @@ def _island(mesh, colors, pad, datum):
         j = (i + 1) % len(top)
         mesh.face(colors['concrete'], [bottom[i], bottom[j], top[j], a])
 
+    marker = pad.divider and pad.booth and pad.width >= .90 and pad.length >= 3.6
     for dy in (-hl + chamfer, hl - chamfer):
+        if marker and dy*pad.direction < 0.:
+            _island_beacon(mesh, x, y-pad.direction*(hl-.40), base+.176, pad.direction, min(.24, hw*.49))
+            continue
         mesh.box(colors['fascia'], (x, y + dy, base + .49), (.08, .085, .31))
         mesh.box(sm.YELLOW, (x, y + dy, base + .68), (.082, .087, .040))
     if not pad.booth or pad.width < .90 or pad.length < 3.6:
@@ -405,7 +457,69 @@ def _distance_plate(mesh, z, width, distance_m):
     frroadmesh.lettering(mesh, text, z, .17, width - .14, mixed=True, face_y=PLATE_FACE)
 
 
-def _roadside_advance(mesh, centre, travel, supports, width, name, distance_m):
+def _payment_profile(mesh, colors, profile, z, width, height):
+    white = colors['white_mark']
+    symbols = ('telepeage', *profile.vehicles)
+    marks = []
+    for i, key in enumerate(symbols):
+        x, block_z = (i-(len(symbols)-1)/2)*.50, z-height/2+.27
+        field = sm.BLACK if key == 'telepeage' else sm.BLUE
+        icon = _symbol(colors, key, x, block_z, .19, field, advance=True)
+        tile = _Paint(field, _rect(x, block_z, .196, .194), icon)
+        marks.append(_Paint(white, _rect(x, block_z, .213, .210), (tile,)))
+    _plate(mesh, width, height, z, sm.BLUE, marks)
+    start = z+height/2-.23
+    frroadmesh.lettering(mesh, 'Télépéage', start, .255, width-.24, white=True, mixed=True, face_y=PLATE_FACE)
+    if profile.mode == 'stopless':
+        frroadmesh.lettering(mesh, 'sans arrêt', start-.32, .235, width-.24,
+                            white=True, mixed=True, face_y=PLATE_FACE)
+
+
+def _split_profile(mesh, colors, profile, z, width):
+    # Both paths lead to the same toll plaza; the fork is the division round its island.
+    path = ((-.057,-.70),(.057,-.70),(.057,-.49),(.55,-.26),(.55,.01),(.43,.01),
+            (.43,-.19),(0.,-.39),(-.43,-.19),(-.43,.01),(-.55,.01),(-.55,-.26),(-.057,-.49))
+    marks = [_Paint(colors['white_mark'], np.asarray([(x,z+h) for x,h in path]))]
+    for x in (-.49, .49):
+        arrow = _symbol(colors, 'arrow', x, z+.13, .078, sm.BLACK)
+        marks.append(_Paint(sm.BLACK, _rect(x, z+.13, .133, .086), arrow))
+    if profile.route:
+        marks.append(_Paint(sm.RED, _rect(0., z+.72, .30, .124)))
+    _plate(mesh, width, 1.82, z, sm.BLUE, marks)
+    if profile.route:
+        frroadmesh.lettering(mesh, profile.route, z+.72, .15, .50, white=True, face_y=PLATE_FACE)
+    frroadmesh.lettering(mesh, profile.legend, z+.43, .19, width-.22, white=True, face_y=PLATE_FACE)
+
+
+def _roadside_profile(mesh, colors, profile, width, distance_m):
+    """Draw the source-qualified registers and return their attachment heights."""
+    z, heights = ROADSIDE_CLEARANCE_M, []
+    if distance_m is not None:
+        at = z+DISTANCE_HEIGHT/2
+        _distance_plate(mesh, at, width, distance_m)
+        heights.append(at)
+        z += DISTANCE_HEIGHT + PLATE_GAP
+    if profile.mode == 'split' or profile.side:
+        at = z+TITLE_HEIGHT/2
+        if profile.mode == 'split':
+            _name_plate(mesh, colors, 'PÉAGE', at, width)
+        else:
+            _plate(mesh, width, TITLE_HEIGHT, at, sm.BLUE)
+            direction = 'Voies de gauche' if profile.side == 'left' else 'Voies de droite'
+            frroadmesh.lettering(mesh, direction, at, .20, width-.18, white=True, mixed=True, face_y=PLATE_FACE)
+        heights.append(at)
+        z += TITLE_HEIGHT + PLATE_GAP
+    height = {'split': 1.82, 'stopless': 1.20, 'telepeage': .90}[profile.mode]
+    at = z+height/2
+    if profile.mode == 'split':
+        _split_profile(mesh, colors, profile, at, width)
+    else:
+        _payment_profile(mesh, colors, profile, at, width, height)
+    heights.append(at)
+    return heights
+
+
+def _roadside_advance(mesh, centre, travel, supports, width, name, distance_m, profile):
     if len(supports) != 1 or not name:
         return False
     foot, = supports
@@ -417,17 +531,20 @@ def _roadside_advance(mesh, centre, travel, supports, width, name, distance_m):
     ground = foot.z - position[2]
     colors = _palette(mesh)
     mesh.transform(position, axis)
-    distance_z = ROADSIDE_CLEARANCE_M + DISTANCE_HEIGHT / 2
-    title_z = ROADSIDE_CLEARANCE_M + TITLE_HEIGHT / 2
-    if distance_m is not None:
-        title_z += DISTANCE_HEIGHT + PLATE_GAP
-    _name_plate(mesh, colors, name, title_z, width)
-    if distance_m is not None:
-        _distance_plate(mesh, distance_z, width, distance_m)
-    # The post and both clamps stop at the cabinet's rear skin.
-    bottom, top = ground-.22, title_z+.06
+    if profile is not None:
+        heights = _roadside_profile(mesh, colors, profile, width, distance_m)
+    else:
+        distance_z = ROADSIDE_CLEARANCE_M + DISTANCE_HEIGHT / 2
+        title_z = ROADSIDE_CLEARANCE_M + TITLE_HEIGHT / 2
+        if distance_m is not None:
+            title_z += DISTANCE_HEIGHT + PLATE_GAP
+            _distance_plate(mesh, distance_z, width, distance_m)
+        _name_plate(mesh, colors, name, title_z, width)
+        heights = (distance_z, title_z) if distance_m is not None else (title_z,)
+    # The post and clamps stop at the plates' rear skins.
+    bottom, top = ground-.22, max(heights)+.06
     mesh.box(sm.METAL, (0., .090, (bottom+top)/2), (.067, .065, (top-bottom)/2))
-    for z in (title_z, distance_z) if distance_m is not None else (title_z,):
+    for z in heights:
         mesh.box(sm.METAL, (0., .044, z), (.09, .037, .066))
     mesh.box(colors['concrete'], (0., .090, ground-.08), (.22, .22, .19))
     return True
@@ -484,10 +601,11 @@ def draw(mesh, centre, travel, lanes, pads=(), *, width=None, depth=9., style='w
     return True
 
 
-def draw_advance(mesh, centre, travel, lanes, *, width=None, supports=(), name='', roadside=False, distance_m=None):
+def draw_advance(mesh, centre, travel, lanes, *, width=None, supports=(), name='', roadside=False, distance_m=None,
+                 profile=None):
     """Blue payment and vehicle-class boards on an independently placed advance gantry."""
     if roadside:
-        return _roadside_advance(mesh, centre, travel, supports, width or ROADSIDE_WIDTH_M, name, distance_m)
+        return _roadside_advance(mesh, centre, travel, supports, width or ROADSIDE_WIDTH_M, name, distance_m, profile)
     lanes = tuple(lanes)
     if not lanes or not (name or any(l.options for l in lanes)):
         return False

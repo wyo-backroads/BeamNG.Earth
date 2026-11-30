@@ -8,6 +8,7 @@ import json
 import logging
 import math
 from pathlib import Path
+import re
 
 import numpy as np
 import dnp
@@ -32,6 +33,10 @@ ADVANCE_SHORT_STATIONS = (48., 36., 28.)
 ADVANCE_GAP_M = 50.
 ADVANCE_MAX_M = max(ADVANCE_SPARE_STATIONS)
 COUNTDOWN_STATIONS = (1000, 750, 500, 250)
+PAYMENT_STATION_M = 600
+# VINCI identifies the two Lançon A7 directions as offering télépéage sans arrêt.
+# https://radio.vinci-autoroutes.com/article/passer-le-peage-presque-sans-s-arreter-4276
+REVIEWED_STOPLESS = {'26410395', '26410440'}
 COUNTDOWN_MARGIN_M = 125.  # Includes neighbours whose candidate sign could conflict across a tile seam.
 # Every candidate stays in view of the tile owning any one of them, even when
 # the chosen advance and the obstructing guide are on opposite sides of a seam.
@@ -45,7 +50,7 @@ TOLL_PASSAGE_SHIFT_M = .92
 TOLL_PASSAGE_TAPER_M = 6.
 log = logging.getLogger('earthd.frtollsites')
 PAYMENTS = {
-    'telepeage': ('payment:telepeage', 'payment:electronic_toll', 'payment:etc'),
+    'telepeage': ('payment:telepeage', 'payment:electronic_toll', 'payment:etc', 'payment:liber-t'),
     'card': ('payment:cards', 'payment:credit_cards', 'payment:debit_cards'),
     'cash': ('payment:cash', 'payment:coins', 'payment:notes'),
 }
@@ -81,6 +86,7 @@ class Advance:
     name: str
     roadside: bool = False
     distance_m: int | None = None
+    profile: object | None = None
 
 
 @dataclass(frozen=True)
@@ -279,6 +285,46 @@ def _lane_options(tags, speed, count):
                     if value.strip() in ('yes', 'designated', 'only') and name not in options[i]:
                         options[i].append(name)
     return tuple(tuple(v + (['30'] if speed == 30 and 'telepeage' in v else [])) or ('arrow',) for v in options)
+
+
+def _lane_tag(tags, key, count):
+    entries = tuple(value.strip().lower() for value in str(tags.get(key, '')).split('|'))
+    return entries if len(entries) == count else ('',)*count
+
+
+def _payment_advance_profile(crossing):
+    from frtolls import ApproachProfile
+
+    way = str(exitsigns._way_id(crossing.fid))
+    mapped = (crossing.tags.get('osm_toll_payment') or {}).get(way)
+    tags = {**mapped, **crossing.tags} if mapped else crossing.tags
+    count = crossing.spec.lanes or 1
+    selected = []
+    raw_count = (tags.get('osm_toll_lanes') or {}).get(way, tags.get('lanes', count))
+    if str(raw_count) == str(count):
+        stopless = _lane_tag(tags, 'toll:express:lanes', count)
+        electronic = [_lane_tag(tags, key+':lanes', count) for key in PAYMENTS['telepeage']]
+        for i, declared in enumerate(zip(*electronic)):
+            if stopless[i] == 'yes' and any(v in ('yes', 'designated', 'only') for v in declared):
+                selected.append(i)
+    side = ''
+    if 0 < len(selected) < count:
+        if selected == list(range(len(selected))):
+            side = 'left'
+        elif selected == list(range(count-len(selected), count)):
+            side = 'right'
+    vehicles = []
+    if side:
+        for key, icon in (('motorcar:lanes', 'car'), ('hgv:lanes', 'truck')):
+            access = _lane_tag(tags, key, count)
+            if all(access[i] in ('yes', 'designated') for i in selected):
+                vehicles.append(icon)
+    if selected or crossing.id in REVIEWED_STOPLESS:
+        return ApproachProfile('stopless', side=side, vehicles=tuple(vehicles))
+    if ('telepeage' in _options(tags, None) or
+            any('telepeage' in options for options in _lane_options(tags, None, count))):
+        return ApproachProfile('telepeage')
+    return None
 
 
 def _mapped_barriers(md, frame, nodes, *, search_box=None):
@@ -950,7 +996,7 @@ def cache_parts(frame, box):
     reach = 2. * ROOF_REACH_M
     halo = (box[0] - reach, box[1] - reach, box[2] + reach, box[3] + reach)
     if frtollsource.nodes(frame, halo) or any(_overlaps(_xy(frame, ref['roof']), halo) for ref in _references()):
-        return ('fr-toll-structures-v4', frtollsource.version())
+        return ('fr-toll-structures-v5', frtollsource.version())
     return ()
 
 
@@ -1159,24 +1205,25 @@ def _advance_span(frame, elev, ident, q, travel, spec, lanes, pavements, pavemen
     return Advance(ident, (*map(float, q), ground), tuple(map(float, travel)), lanes, tuple(feet), width, 'PÉAGE')
 
 
-def _advance_shoulder(frame, elev, ident, q, travel, spec, lanes, pavement, barriers, chunks):
+def _advance_shoulder(frame, elev, ident, q, travel, spec, lanes, pavement, barriers, chunks, *, profile=None):
     """A short ramp with a clear right shoulder can carry a single payment board."""
-    from frtolls import Foot, ROADSIDE_WIDTH_M, SUPPORT_HALF_M
+    from frtolls import Foot, ROADSIDE_WIDTH_M, SUPPORT_HALF_M, profile_width
 
     right = np.array([travel[1], -travel[0]])
     edge = max(spec.width / 2., max(lane.x + lane.width / 2. for lane in lanes))
+    width = ROADSIDE_WIDTH_M if profile is None else profile_width(profile)
     for reach in (1.5, 2.25, 3.25, 4.5):
-        x = edge + ROADSIDE_WIDTH_M / 2. + reach
+        x = edge + width / 2. + reach
         p = q + x * right
-        if not pavement.clear(p, ROADSIDE_WIDTH_M / 2. + .35) or not barriers.clear(p, SUPPORT_HALF_M + .20):
+        if not pavement.clear(p, width / 2. + .35) or not barriers.clear(p, SUPPORT_HALF_M + .20):
             continue
-        if exitsigns._on_deck(p, chunks, ROADSIDE_WIDTH_M / 2. + .3):
+        if exitsigns._on_deck(p, chunks, width / 2. + .3):
             continue
         z = exitsigns._ground_z(frame, elev, p)
         road_z = exitsigns._ground_z(frame, elev, q)
         if np.isfinite([z, road_z]).all() and abs(z - road_z) <= 1.6:
             return Advance(ident, (*map(float, p), max(z, road_z)), tuple(map(float, travel)), (),
-                           (Foot(0., 0., z),), ROADSIDE_WIDTH_M, 'PÉAGE', roadside=True)
+                           (Foot(0., 0., z),), width, 'PÉAGE', roadside=True, profile=profile)
     return None
 
 
@@ -1231,6 +1278,45 @@ def _advance(frame, elev, ident, crossing, connections, pavements, pavement, bar
         candidate = _advance_shoulder(frame, elev, ident, q, travel, spec, lanes, pavement, barriers, chunks)
         if candidate is not None and not blocked(candidate):
             return candidate
+    return None
+
+
+def _split_profile(site, crossing):
+    """Describe the two live passages around a verified divider on this approach."""
+    from frtolls import ApproachProfile
+
+    if site is None or not crossing.spec.oneway or crossing.spec.link:
+        return None
+    name = str(crossing.tags.get('name') or site.name).strip()
+    if not name:
+        return None
+    route = ''.join(str(crossing.tags.get('highway:ref', '')).upper().split())
+    route = route[0]+' '+route[1:] if re.fullmatch(r'A\d{1,3}', route) else ''
+    for module in site.modules or (site,):
+        axis = np.asarray(module.travel)
+        alignment = float(dnp.dot(axis, crossing.travel))
+        if abs(alignment) < AXIS_DOT:
+            continue
+        delta = crossing.point - module.centre[:2]
+        if abs(dnp.dot(delta, axis)) > module.depth/2.:
+            continue
+        x = float(dnp.dot(delta, np.array([axis[1], -axis[0]])))
+        direction = 1 if alignment > 0. else -1
+        for pad in module.pads:
+            if (pad.divider and pad.booth and pad.direction == direction and
+                    abs(pad.x-x)+pad.width/2. < crossing.spec.width/2.):
+                return ApproachProfile('split', route=route, legend=name)
+    return None
+
+
+def _advance_split(frame, elev, ident, crossing, connections, pavement, barriers, chunks, profile, blocked):
+    chain = list(_upstream(crossing, connections, ADVANCE_MAX_M))
+    for distance in (180, 150, 135, 120, 105, 90, 75, 60):
+        station = _advance_station(crossing, chain, distance, chunks, numbered=True)
+        if station is not None:
+            candidate = _advance_shoulder(frame, elev, ident, *station, pavement, barriers, chunks, profile=profile)
+            if candidate is not None and not blocked(candidate):
+                return replace(candidate, distance_m=distance)
     return None
 
 
@@ -1306,20 +1392,26 @@ def _countdown_layout(md, frame, box, elev, context, chunks, left_hand, guide_bl
                 continue
             measured.add(crossing.id)
             if geotiles.box_owns(area, *station[0]):
-                projections.append((f'booth:{crossing.id}:{distance}', distance, station))
+                projections.append((f'booth:{crossing.id}:{distance}', distance, station, None))
+        if profile := _payment_advance_profile(crossing):
+            station = _advance_station(crossing, chain, PAYMENT_STATION_M, (), numbered=True, separated=separated)
+            if station is not None and geotiles.box_owns(area, *station[0]):
+                projections.append((f'booth:{crossing.id}:payment', PAYMENT_STATION_M, station, profile))
     if not projections:
         return [], measured
 
     pavement = signplacement.Context(exitsigns._outlines(pavements))
     barriers = _mapped_barriers(md, frame, anchors, search_box=area + 45. * spread)
     output, peers = [], []
-    for ident, distance, (q, travel, spec, lanes) in projections:
+    for ident, distance, (q, travel, spec, lanes), profile in projections:
         if exitsigns._on_deck(q, chunks, spec.width / 2.):
             continue
         try:
-            candidate = _advance_span(frame, elev, ident, q, travel, spec, lanes, pavements, pavement, barriers, chunks)
+            candidate = (_advance_span(frame, elev, ident, q, travel, spec, lanes, pavements, pavement, barriers, chunks)
+                         if profile is None else None)
             if candidate is None or guide_blocked(candidate):
-                candidate = _advance_shoulder(frame, elev, ident, q, travel, spec, lanes, pavement, barriers, chunks)
+                candidate = _advance_shoulder(frame, elev, ident, q, travel, spec, lanes, pavement, barriers, chunks,
+                                               profile=profile)
         except DemUnavailable:
             revisit.fault(here=True)
             continue
@@ -1371,25 +1463,31 @@ def tile_layout(md, frame, box, elev, context, chunks=(), left_hand=False, *, gu
         return [], advances
     pavement = signplacement.Context(exitsigns._outlines(roads))
     barriers = _mapped_barriers(md, frame, nodes)
-    site_chunks = (*chunks, *local_decks(frame, context, lon_lat)) if include_sites else ()
+    site_chunks = None
     connections = _approach_ends(roads)
     accepted.extend(_advance_descriptor(sign) for sign in advances)
     sites = []
     for group, roof in _groups(crossings, roofs):
-        if include_sites:
+        split = (roof is not None and roof.replaceable and
+                 any(c.spec.oneway and not c.spec.link and (c.spec.lanes or 1) >= 2 for c in group))
+        site = None
+        if include_sites or split:
+            if site_chunks is None:
+                site_chunks = (*chunks, *local_decks(frame, context, lon_lat))
+            site_box = (np.asarray(box) + ADVANCE_MAX_M * np.array([-1., -1., 1., 1.])) if split else box
             try:
-                site = _plan_site(frame, box, elev, site_chunks, group, roof, pavement, roads, barriers, nodes)
+                site = _plan_site(frame, site_box, elev, site_chunks, group, roof, pavement, roads, barriers, nodes)
             except DemUnavailable:
                 revisit.fault(here=True)
-                site = None
-            if site is not None and euguardrails.country_at(frame, site.centre) == 'FR':
+            if (include_sites and site is not None and geotiles.box_owns(box, *site.centre[:2])
+                    and euguardrails.country_at(frame, site.centre) == 'FR'):
                 sites.append(site)
         approaches = sorted(group, key=lambda c: (c.spec.link, -(c.spec.lanes or 1), c.id))
         major = approaches[0]
         base = f'way:{roof.way}' if roof is not None and roof.way else f'booth:{major.id}'
         used_fids, used_sides = set(), set()
         for crossing in approaches:
-            if (not crossing.spec.oneway or crossing.spec.cls == 'service' or crossing.id in measured or crossing.fid in used_fids
+            if (not crossing.spec.oneway or crossing.spec.cls == 'service' or crossing.fid in used_fids
                     or euguardrails.country_at(frame, (*crossing.point, 0.)) != 'FR'):
                 continue
             used_fids.add(crossing.fid)
@@ -1397,7 +1495,11 @@ def tile_layout(md, frame, box, elev, context, chunks=(), left_hand=False, *, gu
             ident = f'{base}:{side}:{crossing.id}' if side in used_sides else f'{base}:{side}'
             used_sides.add(side)
             try:
-                advance = _advance(frame, elev, ident, crossing, connections, roads, pavement, barriers, chunks, blocked)
+                profile = _split_profile(site, crossing)
+                advance = (_advance_split(frame, elev, ident+':split', crossing, connections, pavement, barriers,
+                                          site_chunks or chunks, profile, blocked) if profile is not None else None)
+                if advance is None and crossing.id not in measured:
+                    advance = _advance(frame, elev, ident, crossing, connections, roads, pavement, barriers, chunks, blocked)
             except DemUnavailable:
                 revisit.fault(here=True)
                 continue

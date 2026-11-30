@@ -14,19 +14,37 @@ import geotiles
 import signplacement
 import townsigns
 
-SIGNATURE = 'fr-local-directions-7'      # Checked priority routing and exact-way fallback for older data.
+SIGNATURE = 'fr-local-directions-9'
 CHECKED_ROUTING = 6     # the priority catalogue's routing version whose route faces compare competing turns
-SOURCE_ORDER = {'relation': 0, 'road': 1, 'route': 2}
+SOURCE_ORDER = {'reviewed': -1, 'relation': 0, 'road': 1, 'route': 2}
 LOCAL = frozenset(
     ('primary', 'secondary', 'tertiary', 'unclassified', 'residential', 'living_street')
 )
+RING_ROADS = LOCAL | {'trunk', 'motorway'}
 MATCH_M = 6.0
 LOCAL_STATIONS = (8.0, 12.0, 5.0, 16.0, 21.0, 27.0, 34.0)
 ADVANCE_STATIONS = (100.0, 90.0, 110.0, 80.0, 120.0, 70.0, 65.0)
 ADVANCE_REACH_M = 128.0
+REVIEWED_REACH_M = 246.0
 CONTINUATION_M = 170.0
 THROUGH = LOCAL - {'residential', 'living_street'}
+RING_THROUGH = THROUGH | {'trunk', 'motorway'}
 PLACE_REACH = {'city': 3600.0, 'town': 2200.0, 'village': 1300.0, 'hamlet': 420.0}
+
+# Northbound A216 exit toward Calais-Port. The live directed ways still have to agree.
+# Approach and exit coordinates: OpenStreetMap contributors, ODbL 1.0.
+REVIEWED_ROUNDABOUTS = ({
+    'id': 'calais-a216-port-roundabout', 'reviewed': True, 'junction': 'roundabout', 'advance_m': 200.,
+    'way': 724298546, 'ring_ways': (724298547, 1499100486), 'at': [19061708, 509557424], 'in': [19061602, 509555415],
+    'panels': [
+        {'names': ['Calais-Port'], 'source': 'reviewed', 'colour': 'green', 'way': 4929812,
+         'exit': [19061088, 509566473], 'out': [19059251, 509568334]},
+        {'names': ['Calais-Centre', 'Centre Universitaire'], 'source': 'reviewed', 'way': 49963579,
+         'exit': [19047651, 509564464], 'out': [19044643, 509563577]},
+        {'names': ['Z.A. Marcel Doret', 'Accueil gens du voyage'], 'source': 'reviewed', 'way': 4929871,
+         'exit': [19063495, 509558730], 'out': [19066394, 509559277]},
+    ],
+},)
 
 
 def nearby(frame, box, margin=0.0):
@@ -39,7 +57,8 @@ def nearby(frame, box, margin=0.0):
     if hi[0] < -55_000_000 or lo[0] > 100_000_000 or hi[1] < 410_000_000 or lo[1] > 515_000_000:
         return []
     import regionaldata
-    result = []
+    result = [row for row in REVIEWED_ROUNDABOUTS
+              if _near_box(box, _xy(frame, row['at']), max(margin, REVIEWED_REACH_M))]
     priority = regionaldata.dataset('fr_priority')
     # Routing 6 checks competing turns. Until those cells are published, allow
     # older priority estimates only when the source approach and exit match the live graph.
@@ -129,7 +148,8 @@ class RoadGraph:
         eligible = [
             (fid, sp, line)
             for fid, sp, line, _ in roads
-            if sp.kind == 'paved' and sp.cls in LOCAL and len(line) >= 2
+            if sp.kind == 'paved' and sp.cls in RING_ROADS and len(line) >= 2
+            and (sp.cls != 'motorway' or sp.link or fid in roundabouts)
         ]
         self.ids = [fid for fid, _, _ in eligible]
         self.parts = [
@@ -139,8 +159,15 @@ class RoadGraph:
         self.bounds = np.asarray(
             [(p[:, :2].min(0), p[:, :2].max(0)) for _, p, _, _ in self.parts]
         ).reshape(-1, 2, 2)
+        self._arm_queries = {}
 
     def arms(self, point, reach):
+        key = (float(point[0]), float(point[1]), reach)
+        if key not in self._arm_queries:
+            self._arm_queries[key] = tuple(self._find_arms(point, reach))
+        return self._arm_queries[key]
+
+    def _find_arms(self, point, reach):
         near = np.flatnonzero(
             np.all(point + reach >= self.bounds[:, 0], axis=1)
             & np.all(point - reach <= self.bounds[:, 1], axis=1)
@@ -262,8 +289,8 @@ def _outlets(frame, graph, plan, at, arms, approach, ring_path):
     """Yield the catalogue labels whose outgoing branches exist in the live graph."""
     priority_ring = plan.get('junction') in ('roundabout', 'mini') and bool(ring_path)
     for panel in plan['panels']:
-        exact = panel.get('legacy_priority', False)
-        if exact and approach.way != plan['way']:
+        exact = plan.get('reviewed', False) or panel.get('legacy_priority', False)
+        if panel.get('legacy_priority') and approach.way != plan['way']:
             continue
         hint = _xy(frame, panel['out'])
         if 'exit' in panel:
@@ -286,7 +313,7 @@ def _outlets(frame, graph, plan, at, arms, approach, ring_path):
                 lat, lon, _ = frame.enu_to_geodetic(*leave.vertex)
                 yield leave, dict(panel, exit=[round(lon * 1e7), round(lat * 1e7)])
         else:
-            leave = _match(arms, at, hint, panel.get('way'), True, exact=exact)
+            leave = _match((arm for arm in arms if arm.spec.cls in LOCAL), at, hint, panel.get('way'), True, exact=exact)
             if leave is not None and _connected(approach, leave):
                 yield leave, panel
 
@@ -382,20 +409,33 @@ def _sites(frame, graph, data, box, french):
             continue
         ring_plan = plan.get('junction') in ('roundabout', 'mini')
         arms = list(graph.arms(at, 2 * MATCH_M if ring_plan else MATCH_M))
-        eligible = arms
+        eligible = [arm for arm in arms if ring_plan or arm.spec.cls in LOCAL]
         if ring_plan and any(arm.ring for arm in arms):
             eligible = [
                 arm for arm in arms if not arm.ring and any(
                     entry.ring and entry.allows(True) and _connected(arm, entry) for entry in arms
                 )
             ]
-        approach = _match(eligible, at, _xy(frame, plan['in']), plan.get('way'), False)
+        hint = _xy(frame, plan['in'])
+        reviewed = plan.get('reviewed', False)
+        approach = _match(eligible, at, hint, plan.get('way'), False, exact=reviewed)
+        if approach is None and plan.get('ring_ways'):
+            # Overture can merge the final ramp fragment into its previous way.
+            candidates = [arm for arm in eligible if _length(arm.vertex[:2]-at) <= 2.5]
+            approach = _match(candidates, at, hint, None, False)
+            if approach is not None:
+                station = furniture._project(approach.line, hint[None])
+                near, _ = furniture._at(approach.line, station)
+                if _length(near[0, :2]-hint) > 2.5:
+                    approach = None
         if approach is None:
             continue
         connected = [arm for arm in arms if _connected(arm, approach)]
         entries = [arm for arm in connected if arm.ring and arm.allows(True)]
         entry = min(entries, key=lambda arm: _length(arm.vertex[:2] - approach.vertex[:2]), default=None)
         path, closed = _ring_path(graph, entry) if entry is not None else ([], False)
+        if reviewed and (not closed or plan.get('ring_ways') and {arm.way for arm in path} != set(plan['ring_ways'])):
+            continue
         outlets = list(_outlets(frame, graph, plan, at, arms, approach, path))
         if not outlets:
             continue
@@ -414,7 +454,7 @@ def _sites(frame, graph, data, box, french):
     def complete(approaches, known, ring):
         known = sorted(known, key=lambda row: SOURCE_ORDER[row[1]['source']])
         for arm in approaches:
-            if arm.spec.cls not in THROUGH or not arm.allows(False):
+            if arm.spec.cls not in (RING_THROUGH if ring else THROUGH) or not arm.allows(False):
                 continue
             if not _near_box(box, arm.vertex, ADVANCE_REACH_M if ring else max(LOCAL_STATIONS) + 5.0):
                 continue
@@ -425,7 +465,7 @@ def _sites(frame, graph, data, box, french):
             verified = {leave.key for leave, _ in site.outlets} if checked else None
             inherited = []
             for leave, panel in known:
-                if leave.key == arm.key or panel.get('local') or panel['source'] == 'route':
+                if leave.key == arm.key or panel.get('local') or panel['source'] in ('route', 'reviewed'):
                     continue
                 if not ring and not _connected(arm, leave):
                     continue
@@ -629,7 +669,10 @@ def _position(
             offset = float(dnp.matmul(site - points[0, :2], _right(-outward[0])))
             if half <= offset <= half + 9.0:
                 candidates.append((station, site, None))
-    stations = [s for s in (ADVANCE_STATIONS if advance else LOCAL_STATIONS) if s <= length - 9.0]
+    stations = ADVANCE_STATIONS if advance else LOCAL_STATIONS
+    if advance and (distance := plan.get('advance_m')):
+        stations = (distance, distance - 10., distance + 10., distance - 20., distance + 20., *stations)
+    stations = [s for s in stations if s <= length - 9.0]
     if candidates:
         nominal = candidates[0][1]
     elif stations:
@@ -671,6 +714,8 @@ def _position(
             spots = [fixed]
         else:
             setbacks = (width / 2 + .65, .65, 1.05, width / 2 + 1.35, width / 2 + 2.3, width / 2 + 3.2)
+            if advance and plan.get('reviewed'):
+                setbacks += (width / 2 + 4.5, width / 2 + 5.8)
             spots = [c + right * (half + setback) for setback in setbacks]
         for q in spots:
             if any(float(dnp.matmul(q - eye, into)) < 0.62 * _length(q - eye) for eye in eyes):
@@ -842,6 +887,37 @@ def _exit_boards(frame, graph, rings, places, urban_fn, mesh, clearance):
     return result
 
 
+def _large_island_arrows(graph, rings, roads, mesh, clearance, decks, pavement_rings):
+    """Fit arrows at an explicitly checked circle beyond the geometric island size limit."""
+    import frroundabouts
+    import islands
+
+    result = []
+    for path, known in rings:
+        if not any(panel['source'] == 'reviewed' for _, panel in known):
+            continue
+        poly = np.concatenate([arm.line[:-1, :2] for arm in path])
+        if abs(islands._area(poly)) <= islands.MAX_AREA_M2:
+            continue
+        island = dict(round=True, ring=None, poly=poly,
+                      inner={graph.ids[arm.part]: arm.sense for arm in path})
+        if not frroundabouts.has_island_in_tile([island], clearance.box):
+            continue
+        entries = [(graph.ids[arm.part], arm.spec, arm.line, 0.) for arm in _ring_legs(graph, path)
+                   if arm.end and arm.allows(False)]
+        arrows = frroundabouts.placements(entries, [island], roads, clearance.box,
+                                        obstacles=clearance.obstacles, decks=decks, pavement_rings=pavement_rings)
+        for point, travel in arrows:
+            z = clearance.obstacles.z(point, path[0].vertex[2])
+            if not np.isfinite(z) or not clearance.french(*point, z):
+                continue
+            position = (*map(float, point), float(z))
+            mesh.roundabout_arrow(position, travel)
+            clearance.occupied.append((point, 1.5, None))
+            result.append(dict(kind='fr_roundabout_right', xy=point.tolist(), pos=position, into=travel.tolist()))
+    return result
+
+
 def add(
     frame,
     roads,
@@ -861,12 +937,15 @@ def add(
     context_roads=(),
     pavement_rings=(),
 ):
-    if not roads or not any(sp.cls in LOCAL and sp.kind == 'paved' for _, sp, _, _ in roads):
+    if not roads or not any(sp.cls in RING_ROADS and sp.kind == 'paved' for _, sp, _, _ in roads):
         return []
     data = nearby(frame, box) if data is None else data
     if not data:
         return []
     graph = RoadGraph([*roads, *context_roads], way_ids or {}, roundabouts)
+    sites, rings = _sites(frame, graph, data, box, french)
+    if not sites and not any(known for _, known in rings):
+        return []
     pavement = signplacement.pavement(
         [(sp.width / 2, line) for _, sp, line, _ in roads] + [(half, line) for line, half in decks],
         rings=pavement_rings,
@@ -878,8 +957,9 @@ def add(
     mounts = [(i, r) for i, r in enumerate(props) if r[0] == 'fr_giveway_m9c']
     clearance = Clearance(box, french, pavement, obstacles, rails, occupied)
     places = _settlements(frame, box)
-    sites, rings = _sites(frame, graph, data, box, french)
     result = _exit_boards(frame, graph, rings, places, urban_fn, mesh, clearance)
+    if any(plan.get('reviewed') for plan in data):
+        result.extend(_large_island_arrows(graph, rings, [*roads, *context_roads], mesh, clearance, decks, pavement_rings))
     candidates = []
     for site in sites:
         at = site.approach.vertex
@@ -900,7 +980,7 @@ def add(
             break
         plan, approach = site.plan, site.approach
         local = local_count < 10 and _near_box(box, approach.vertex, max(LOCAL_STATIONS) + 8)
-        advance = advances < 4 and site.ring and approach.spec.cls in THROUGH
+        advance = advances < 4 and site.ring and approach.spec.cls in RING_THROUGH
         layout = frroadmesh.local_layout(panels)
         hit = None
         if local and layout[0]:
@@ -926,7 +1006,8 @@ def add(
             diagram = frroadmesh.roundabout_layout(panels)
             if diagram is None:
                 continue
-            line = _approach_line(graph, approach, reach=146.0, stop_at_junction=True)
+            reach = REVIEWED_REACH_M if plan.get('advance_m') else 146.0
+            line = _approach_line(graph, approach, reach=reach, stop_at_junction=True)
             hit = _position(
                 frame,
                 plan,
@@ -939,7 +1020,7 @@ def add(
             if hit is None:
                 continue
             p, into, _, station, _ = hit
-            frroadmesh.roundabout(mesh, p, into, diagram)
+            frroadmesh.roundabout(mesh, p, into, diagram, distance_m=round(station))
             advances += 1
             occupied.append((p[:2], 18.0, None))
             result.append(
@@ -947,6 +1028,7 @@ def add(
                     'id': plan['id'] + '/roundabout',
                     'kind': 'roundabout-advance',
                     'pos': p.tolist(),
+                    'into': into.tolist(),
                     'name': ' / '.join(', '.join(panel['names']) for panel in diagram[0].values()),
                     'source': panels[0]['source'],
                     'distance_to_entry_m': round(station),

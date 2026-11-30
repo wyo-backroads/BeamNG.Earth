@@ -3534,6 +3534,7 @@ class Server:
             if secrossings.wanted(self.country(anchor), de_nodes) else None
         clearance = [] if self.buildings else None     # (build_tile's RoadClearance, PR #629: the powerlines' too)
         roadside_jobs = []
+        gore_planners = []
         drives = []
         mapped_drives = [] if frontage_country else None
         import euguardrails
@@ -3566,7 +3567,8 @@ class Server:
                                                                                   self.anchor_q(anchor)),
                                      terrain_paint=self.surface is not None, cover_out=cover, marks=marks,
                                      roads_out=near_roads, median_clearance_out=median_clearance,
-                                     roadside_jobs=roadside_jobs, signals=furnituremod.signals_for(self.mapdata, anchor.frame, nkeys),
+                                     roadside_jobs=roadside_jobs, gore_planners=gore_planners,
+                                     signals=furnituremod.signals_for(self.mapdata, anchor.frame, nkeys),
                                      driveways_out=mapped_drives,
                                      nodes=sign_nodes, clearance_out=clearance,
                                      development=developmentmod.for_tile(self.mapdata, anchor.frame, tx, ty), towns=towns,
@@ -3659,6 +3661,7 @@ class Server:
         guardrail_decks = []
         rail_decks = []                 # railways.tile_mesh fills these in below (fences.py stands walls on them)
         mapped_halo = [] if country == "FR" else None
+        paved_drives = [(np.asarray(ch['n']), ch['w'] / 2) for ch in drives if 'n' in ch and 'w' in ch]
         try:
             deck_parts = list(anchor.bridges.parts(cells, (box[0]-10, box[1]-10, box[2]+10, box[3]+10)))
             deck_parts = buildingsmod.bridge_stub_parts(_bridge_fps, deck_parts)
@@ -3668,7 +3671,8 @@ class Server:
                                                        decks=guardrail_decks, parapets=parapets,
                                                        bridge_rails=roadmeshmod.BRIDGE_RAILS,
                                                        supported_decks_out=low_parapet_decks, roads=near_roads,
-                                                       mapped_halo_out=mapped_halo)
+                                                       mapped_halo_out=mapped_halo, gore_planners=gore_planners,
+                                                       gore_pavement=paved_drives)
         except Exception as ex:
             log.warning("mapped guardrails: tile %s_%s: %s: %s", tx, ty, type(ex).__name__, ex)
             # A failed mapped-data pass cannot establish that a bridge needs rails.
@@ -3693,7 +3697,7 @@ class Server:
             anchor.frame, cell_fn, near_roads, sign_nodes, box, elev, urban, self.road_widths, self.left_hand(anchor),
             self.country(anchor), tx, ty, wide)
         for finish in roadside_jobs:
-            finish(guardrail_rows, [(np.asarray(ch['n']), ch['w'] / 2) for ch in drives if 'n' in ch and 'w' in ch])
+            finish(guardrail_rows, paved_drives)
         mesh = roadmeshmod.build(anchor.frame, chunks, elev, (x0, y0, 0.0),
                                  DETAIL_ROAD_LIFT if self.near_visual == "detail" else 0.0,
                                  clip=box, follow=True, q=self.anchor_q(anchor), drawn=drawn)

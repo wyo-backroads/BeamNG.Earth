@@ -74,6 +74,7 @@ def build_tile(md, frame, aid, tx, ty, elev, out_dir, vfs_dir, urban=None, width
     x0, y0, x1, y1 = roads.tile_bbox(tx, ty)
     la, lo, _ = frame.enu_to_geodetic(np.array([x0, x1]), np.array([y0, y1]), 0.)
     us = bool((signstates.states(la, lo) != '').any())
+    french = highwaysigns.french_here(frame, (x0, y0, x1, y1))
     context = source.context(urban, widths)
     feats = context.around(np.c_[lo, la])
     # Conservative deck footprints exclude ground signs on/under overpasses without
@@ -85,11 +86,16 @@ def build_tile(md, frame, aid, tx, ty, elev, out_dir, vfs_dir, urban=None, width
         for ring in roads.bridge_parts(feats, i):
             if len(ring) >= 2:
                 pts = np.column_stack(frame.geodetic_to_enu(ring[:, 1], ring[:, 0], 0.))
-                decks.append({'deck': True, 'n': pts, 'w': spec.width})
+                chunk = {'deck': True, 'n': pts, 'w': spec.width}
+                if french:
+                    import signroads
+                    chunk.update(bridge_id=signroads.feature_id(feats, i), bridge_road=spec)
+                decks.append(chunk)
     # German Autobahn signs: a tile in Germany (real borders, behind a box) whose shards carry the German block
     german = _german(source, frame, tx, ty)
     autobahn = _autobahn(md, frame, tx, ty, elev, context, left_hand) if german else None
-    speeds = _speeds(frame, tx, ty, elev, context, decks, left_hand, mph, speedsigns.style(country, us), dej, towns)
+    speeds = _speeds(frame, tx, ty, elev, context, decks, left_hand, mph, speedsigns.style(country, us), dej, towns,
+                     french=french, source_roads=feats)
     dir_mesh, dir_faces = (_dirs(md, frame, tx, ty, elev, context, decks, left_hand, mph, out_dir, vfs_dir, aid,
                                  autobahn=german) if dirs else (None, {}))
     rsign_mesh = _rsigns(md, frame, tx, ty, elev, context, decks, left_hand, mph, country) if rsigns else None
@@ -109,12 +115,11 @@ def build_tile(md, frame, aid, tx, ty, elev, out_dir, vfs_dir, urban=None, width
                                           vfs_dir, context, decks, country, left_hand)
         if stop_mesh is not None:
             dir_mesh, dir_faces = busstationsign.merge(dir_mesh, stop_mesh), {**dir_faces, **stop_faces}
-    french = highwaysigns.french_here(frame, (x0, y0, x1, y1))
     if not (WORLD or us or french):
         # (not the US: no guide signs)
         return write_tile(out_dir, vfs_dir, aid, tx, ty, (None, None, None, speeds, dir_mesh, rsign_mesh, autobahn), dir_faces)
     exits, miles = highwaysigns.build_tile(md, frame, tx, ty, elev, decks, left_hand, mph, urban, widths, french=french,
-                                         out_dir=out_dir, vfs_dir=vfs_dir, faces=dir_faces)
+                                         out_dir=out_dir, vfs_dir=vfs_dir, faces=dir_faces, road_features=feats if french else None)
     merges = None if french else mergesigns.build_tile(frame, tx, ty, [feats], elev, decks, urban, widths, left_hand, context)
     return write_tile(out_dir, vfs_dir, aid, tx, ty, (exits, miles, merges, speeds, dir_mesh, rsign_mesh, autobahn), dir_faces)
 
@@ -122,13 +127,14 @@ def build_tile(md, frame, aid, tx, ty, elev, out_dir, vfs_dir, urban=None, width
 _warned = -float('inf')
 
 
-def _speeds(frame, tx, ty, elev, context, decks, left_hand, mph, face, de_on=False, towns=None):
+def _speeds(frame, tx, ty, elev, context, decks, left_hand, mph, face, de_on=False, towns=None, *, french=False,
+            source_roads=None):
     """speedsigns.build_tile, or None: optional scenery never stops the other signs (towns: the town signs' towns,
     townentry.Towns.town_state, when they are on)."""
     global _warned
     try:
         return speedsigns.build_tile(frame, tx, ty, elev, context, decks, left_hand, mph, face, de_on=de_on,
-                                     towns=towns)
+                                     towns=towns, french=french, source_roads=source_roads)
     except Exception as error:
         _short()
         now = time.monotonic()

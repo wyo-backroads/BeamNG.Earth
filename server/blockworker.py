@@ -1924,6 +1924,7 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
     drive = drivefeat.tile_inputs(_s.md, frame, near_cells, nodes)
     clearance = [] if buildings else None      # (build_tile's RoadClearance, PR #629: the powerlines' too)
     roadside_jobs = []                  # sign placement after the rendered barriers and driveways
+    gore_planners = []                  # one tile-local marker plan before estimated verge rails
     drives = []
     mapped_drives = [] if frontage_country else None
     import euguardrails
@@ -1960,7 +1961,7 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
                                  terrain_paint=getattr(_s, "surface", None) is not None, cover_out=cover, marks=marks,
                                  roads_out=near_roads, median_clearance_out=median_clearance, skin_margin=skin_margin,
                                  walks_raw=walks_raw,
-                                 pole_profile=pole_profile, signs=signs, roadside_jobs=roadside_jobs,
+                                 pole_profile=pole_profile, signs=signs, roadside_jobs=roadside_jobs, gore_planners=gore_planners,
                                  driveways_out=mapped_drives,
                                  signals=furniture.signals_for(_s.md, frame, near_cells), nodes=nodes, drive=drive,
                                  development=developmentmod.for_tile(_s.md, frame, tx, ty),
@@ -2092,6 +2093,7 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
     guardrail_decks = []
     rail_decks = []                 # railways.tile_mesh fills these in below (fences.py stands walls on them)
     mapped_halo = [] if country == "FR" else None
+    paved_drives = [(np.asarray(ch['n']), ch['w'] / 2) for ch in drives if 'n' in ch and 'w' in ch]
     try:
         deck_parts = list(bridges.parts(cells, (box[0]-10, box[1]-10, box[2]+10, box[3]+10)))
         if _bridge_fps:
@@ -2102,7 +2104,8 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
                                                    decks=guardrail_decks, parapets=parapets,
                                                    bridge_rails=roadmeshmod.BRIDGE_RAILS,
                                                    supported_decks_out=low_parapet_decks, roads=near_roads,
-                                                   mapped_halo_out=mapped_halo)
+                                                   mapped_halo_out=mapped_halo, gore_planners=gore_planners,
+                                                   gore_pavement=paved_drives)
     except Exception as ex:
         log.warning("mapped guardrails: tile %s_%s: %s: %s", tx, ty, type(ex).__name__, ex)
         low_parapet_decks.clear()
@@ -2123,7 +2126,7 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
                                                  country, tx, ty, wide)
     mark("medians")
     for finish in roadside_jobs:
-        finish(guardrail_rows, [(np.asarray(ch['n']), ch['w'] / 2) for ch in drives if 'n' in ch and 'w' in ch])
+        finish(guardrail_rows, paved_drives)
     mark("roadside_signs")
     _piers, _beams = bridges.piers_in(box), bridges.beams_in(box)
     if _bridge_fps:

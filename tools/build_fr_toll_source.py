@@ -16,6 +16,11 @@ import frtollsource
 import roads
 TAG_KEYS = {'access', 'motor_vehicle', 'motorcar', 'vehicle', 'lanes', 'maxspeed', 'name', 'name:fr',
             'operator', 'operator:ref', 'ref', 'highway:ref'}
+TOLL_LANE_KEYS = {'hgv:lanes', 'motorcar:lanes', 'toll:express:lanes'}
+
+
+def _toll_payment_tags(tags):
+    return {k: v for k, v in tags.items() if k in TOLL_LANE_KEYS or k.startswith('payment:')}
 
 
 def booth_nodes(source):
@@ -45,12 +50,14 @@ def crossings(points, main, links, boundaries):
     eligible = {}
     for ident, lon, lat, tags in points:
         if frtollsource.public(tags) and boundaries.at(lat, lon) == 'FR':
-            keep = {k: v for k, v in tags.items() if k in TAG_KEYS or k.startswith('payment:')}
+            keep = {k: v for k, v in tags.items() if k in TAG_KEYS}
+            keep.update(_toll_payment_tags(tags))
             eligible[ident] = [ident, round(lon, 7), round(lat, 7), keep]
     claims = {}
     restricted = set()
     mainline = set()
     wide = {}
+    payments = {}
     for group in (main, links):
         for way, refs, tags in group:
             if tags.get('highway', '').removesuffix('_link') not in frtollsource.ROAD_CLASSES:
@@ -62,6 +69,11 @@ def crossings(points, main, links, boundaries):
             lanes = str(tags.get('lanes', '')).strip()
             if lanes.isdecimal() and int(lanes) > roads.OSM_LANES[1]:
                 wide[way] = int(lanes)
+            toll_tags = _toll_payment_tags(tags)
+            if any(k.startswith('payment:') for k in toll_tags):
+                if lanes.isdecimal():
+                    toll_tags['lanes'] = lanes
+                payments[way] = toll_tags
             for ref in refs:
                 if ref in eligible:
                     claims.setdefault(ref, set()).add(way)
@@ -79,6 +91,8 @@ def crossings(points, main, links, boundaries):
             node[3]['osm_toll_mainline'] = True
         if lane_counts := {str(way): wide[way] for way in ways if way in wide}:
             node[3]['osm_toll_lanes'] = lane_counts
+        if way_payments := {str(way): payments[way] for way in ways if way in payments}:
+            node[3]['osm_toll_payment'] = way_payments
         output.append(node)
     return output
 

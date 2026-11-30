@@ -1271,15 +1271,18 @@ def bridge_rows(parapets, frame=None):
 
 
 def forest_rows(frame, infra_fn, exact, elev, decks=(), parapets=(), bridge_rails=False,
-                supported_decks_out=None, roads=(), mapped_halo_out=None):
+                supported_decks_out=None, roads=(), mapped_halo_out=None, gore_planners=(), gore_pavement=()):
     enabled = euguardrails.enabled()
     context_box = exact
     french = mapped_halo_out is not None or (enabled and euguardrails.near_france(frame, exact))
     has_verge = (enabled or mapped_halo_out is not None) and any(
         euguardrails.verge_candidate(spec, french) for _, spec, *_ in roads)
-    if has_verge:
+    if has_verge or (enabled and gore_planners):
         # A mapped rail in another tile can still suppress a verge or median module.
         pad = euguardrails.VERGE_CONTEXT_M
+        if enabled and gore_planners:
+            import frgore
+            pad = max(pad, frgore.MAPPED_CONTEXT_M)
         x0, y0, x1, y1 = exact
         context_box = x0 - pad, y0 - pad, x1 + pad, y1 + pad
     context = _mapped_forest_rows(frame, infra_fn, context_box, elev, decks, parapets, bridge_rails,
@@ -1294,4 +1297,5 @@ def forest_rows(frame, infra_fn, exact, elev, decks=(), parapets=(), bridge_rail
                 mapped_halo_out.append(row)
     if not enabled:
         return rows
-    return euguardrails.extend(frame, roads, exact, elev, rows, decks, context=context)
+    plans = [plan for planner in gore_planners for plan in planner(context, gore_pavement)]
+    return euguardrails.extend(frame, roads, exact, elev, rows, decks, context=context, gore_plans=plans)

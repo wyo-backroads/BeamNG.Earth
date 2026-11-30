@@ -311,7 +311,9 @@ class PoleTest(unittest.TestCase):
         src = Path(roads.__file__).read_text(encoding="utf-8")
         self.assertIn("rail_beds = railxing.rail_obstacles(frame, cells, own_box)", src)
         self.assertIn("obstacles=rail_beds,", src)
-        for placement in ("frgore.place", "delineators.motorway_verges", "frsafetyboards.place"):
+        self.assertIn("bed = fast.Others(list(rail_beds)) if rail_beds else None", src)
+        self.assertIn("prepared=gore_input, candidate_clear=clear", src)
+        for placement in ("delineators.motorway_verges", "frsafetyboards.place"):
             self.assertIn(f"furniture.off_rail_beds({placement}(", src)
 
     def test_town_street_without_sidewalk_is_lit(self):

@@ -28,7 +28,7 @@ import throughsigns
 import travelboards
 
 log = logging.getLogger('earthd.highwaysigns')
-FRANCE_LAYOUT_VERSION = 10
+FRANCE_LAYOUT_VERSION = 11
 FRANCE_OVERLAY_DIR = Path(__file__).with_name('data') / 'fr_signs'
 FRANCE_MATCH_M = 150.
 FRANCE_MAIN_TAGS = ('highway', 'ref', 'lanes', 'int_ref', 'oneway', 'motorroad', 'expressway')
@@ -216,6 +216,7 @@ class Source:
             import frdistanceboards
             import frinterchange
             import frnextservice
+            import frrappel
             import frroaddecor
             import frscenery
             import frservices
@@ -223,7 +224,7 @@ class Source:
             import frtollsource
             result = (result, FRANCE_LAYOUT_VERSION, frroaddecor.version(), frservices.version(),
                       frdistanceboards.version(), frtollsource.version(), frsos.version(),
-                      frscenery.version(), frnextservice.version(), frinterchange.version())
+                      frscenery.version(), frnextservice.version(), frinterchange.version(), frrappel.version())
         return (result,travelboards.version()) if self.boards is not None else result
 
     def french_overlay_version(self, frame, box):
@@ -420,6 +421,8 @@ def guide_layout(frame, objects, context, box, elev, chunks=(), left_hand=False,
         pavements = throughsigns.source_pavements(frame, obj, context, left_hand)
         contexts[obj['id']], by_id[obj['id']] = pavements, obj
         if french:
+            if obj['through']['label'].get('fr_median') is True:
+                continue
             sides, raised = frmotorway_layout.place_through(frame, obj, pavements, area, elev, chunks)
             exits.extend(sides)
             overheads.extend(raised)
@@ -450,7 +453,7 @@ def _toll_mesh(md, frame, box, elev, context, chunks, left_hand, origin, nearby_
     for sign in advances:
         frtolls.draw_advance(mesh, sign.centre, sign.travel, sign.lanes, width=sign.width,
                              name=sign.name, supports=sign.supports, roadside=sign.roadside,
-                             distance_m=sign.distance_m)
+                             distance_m=sign.distance_m, profile=sign.profile)
     if not mesh.t:
         return None
     return np.asarray(mesh.p), np.asarray(mesh.t), np.asarray(mesh.uv), mesh.materials, np.asarray(mesh.tm)
@@ -469,7 +472,7 @@ def _optional_french(name, build, default, *args, **kwargs):
 
 
 def build_tile(md, frame, tx, ty, elev, chunks=(), left_hand=False, mph=True, urban=None, widths=None, french=False,
-               out_dir=None, vfs_dir=None, faces=None):
+               out_dir=None, vfs_dir=None, faces=None, *, road_features=None):
     """Return (exit mesh, mile-marker mesh); optional scenery cannot stop road generation."""
     source = getattr(md, 'highway_signs', None)
     if source is None:
@@ -487,7 +490,9 @@ def build_tile(md, frame, tx, ty, elev, chunks=(), left_hand=False, mph=True, ur
             import frdistanceboards
             import frhighway_refs
             import frinterchange
+            import frmediansigns
             import frnextservice
+            import frregulatory
             import frroaddecor
             import frroadmesh
             import frscenery
@@ -535,6 +540,12 @@ def build_tile(md, frame, tx, ty, elev, chunks=(), left_hand=False, mph=True, ur
             diagrams = _optional_french('interchange boards', frinterchange.placements, [],
                                         frame, extra, context, box, elev, chunks, left_hand, occupied, noise=noise)
             occupied += diagrams
+            regulatory = _optional_french('exit and bridge signs', frregulatory.placements, [],
+                                          frame, context, road_features, box, elev, chunks, left_hand, occupied)
+            occupied += regulatory
+            median_signs = _optional_french('median direction signs', frmediansigns.placements, [],
+                                           frame, objects, context, box, elev, chunks, left_hand, occupied)
+            occupied += median_signs
             scenery = _optional_french('roadside scenery', frscenery.placements, [],
                                        frame, context, box, elev, chunks, left_hand, occupied, md)
             occupied += scenery
@@ -544,6 +555,8 @@ def build_tile(md, frame, tx, ty, elev, chunks=(), left_hand=False, mph=True, ur
             mesh = plazas.merge(frroadmesh.build_highways(exits, overheads, origin), tolls)
             mesh = plazas.merge(mesh, _optional_french('service board geometry', frservices.mesh, None, services, origin))
             mesh = plazas.merge(mesh, _optional_french('interchange board geometry', frinterchange.mesh, None, diagrams, origin))
+            mesh = plazas.merge(mesh, _optional_french('regulatory geometry', frregulatory.mesh, None, regulatory, origin))
+            mesh = plazas.merge(mesh, _optional_french('median guide geometry', frmediansigns.mesh, None, median_signs, origin))
             mesh = plazas.merge(mesh, _optional_french('roadside scenery geometry', frscenery.mesh, None, scenery, origin))
             mesh = plazas.merge(mesh, _optional_french('next-service geometry', frnextservice.mesh, None, next_service, origin))
             mesh = plazas.merge(mesh, _optional_french('SOS approach boards', frsos.build, None, md, frame, box, elev,

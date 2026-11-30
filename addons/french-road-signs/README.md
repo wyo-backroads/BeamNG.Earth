@@ -21,17 +21,23 @@ BeamNG.drive’s Mod Manager to avoid duplicate signs at the test sites.
 | A26 Setques toll plaza | `50.71905, 2.17249` | Setques, toward the canopy |
 | A10 Saint-Arnoult countdown and plaza | `48.5510581, 1.9232001` | Paris, northeastbound |
 | A7 Lançon-de-Provence toll plaza | `43.5947870, 5.1699259` | Across the plaza, east-southeastbound |
+| A7 Lançon 600 m Télépéage board | `43.5959601, 5.1656391` | Sign location on the eastbound approach |
 | A9 Nîmes 3,000 m notice, diagram and A54 / Exit 25 gantry | `43.7964794, 4.3069822` | Orange / Lyon, northeastbound |
+| A9 Nîmes green split marker | `43.8092935, 4.3428531` | Marker location at the A54 split |
 | A26 Thérouanne SOS advance sign | `50.6691201, 2.2528845` | Northwestbound on the A26 approach |
 | A26 estimated kilometre board | `50.4776122, 2.6945120` | Arras, southbound |
 | Calais A16 / A26 split | `50.9349, 1.8965` | Dunkerque, eastbound |
+| Calais A16 Exit 47 speed and 3.5 t plates | `50.9362988, 1.9120693` | Sign location on the westbound approach |
 | Calais A216 shared advance signs | `50.9455024, 1.9047803` | A16, southbound |
 | Calais Rocade Est Ferry Terminal diagram and sound walls | `50.96386, 1.90436` | Ferry terminal, northbound |
+| Calais roundabout diagram and island arrows | `50.9536259, 1.9062535` | Northbound on the ramp |
+| D301 center-post guide | `50.4528684, 2.5639449` | Sign location, eastbound toward Lens |
 | Calais Rue du Nord water tower | `50.9571147, 1.8761574` | Tower location |
 | N89/E70 Artigues-près-Bordeaux | `44.8687823, -0.5004103` | Bordeaux, westbound |
 | N118 Saclay | `48.7227358, 2.1679996` | Paris, northbound |
 | D751 Port-Saint-Père | `47.1302072, -1.7466757` | D758 exit, westbound |
 | A47 Aire Pays du Gier countdown and variable-message display | `45.4895522, 4.5105217` | Lyon, eastbound |
+| A47 Saint-Chamond 110 RAPPEL | `45.4915773, 4.5183182` | Sign location, facing eastbound traffic |
 | A47 Givors, Lyon and Valence kilometre board | `45.5032472, 4.5655954` | Lyon, eastbound |
 | A7 camera gantry | `45.4098569, 4.8221648` | Valence, southbound |
 | A43 L’Isle-d’Abeau Centre toll plaza | `45.6040116, 5.2332258` | Northbound on the toll ramp |
@@ -121,6 +127,20 @@ The *corridor de sécurité* boards are planned at 300 m intervals on the A7,
 A10, A11 and A62. The 130/110 rain reminder needs an explicitly mapped 130 km/h
 dry limit. Both use the live road and skip shoulders with insufficient
 clearance. [French trial sites](https://www.legifrance.gouv.fr/jorf/id/JORFSCTA000045570830)
+
+## Motorway signs and markers
+
+Eligible motorway exits and expressway splits use green J14a markers. Generated
+rails on the two sides of the gore start beyond the marker. Dry, wide gores
+can also get green and white flexible posts. Exit speed plates point to the
+ramp and use a mapped speed where available. Road bridges and bridge-bound
+exits can receive 3.5 t scenery plates. On verified motorway speed corridors,
+the initial speed sign is followed by a RAPPEL board about every 3 km.
+
+Wide medians can carry single-post destination stacks using mapped directions.
+French roundabout approaches can get a diagram and blue mandatory-direction
+arrows. Fitted toll islands can carry a green nose marker, and the approach
+signs display the measured distance and verified toll options or lane split.
 
 ## Development updates
 

@@ -11,7 +11,9 @@ sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).res
 import frgore  # noqa: E402
 import frlocaldirections as directions
 import frroadmesh
+import frroundabouts
 import geodesy
+import islands
 import mapgeom
 import poleprofiles
 import regionaldata
@@ -282,6 +284,52 @@ class LocalDirectionsTest(unittest.TestCase):
             [],
         )
         self.assertIsNone(frroadmesh.roundabout_layout([dict(plan['panels'][0], turn='left')]))
+
+    def test_reviewed_motorway_link_uses_a_white_roundabout_board_with_200_m_text(self):
+        plan, rows = self.roundabout_case(exit_direction=1)
+        rows[0] = road('in', [(-75., 128.), (175., 128.)], cls='motorway', direction=1, link=True)
+        panel = plan['panels'][1]
+        plan.update(junction='roundabout', reviewed=True, advance_m=200.)
+        for i, other in enumerate(plan['panels'], start=4):
+            other.update(source='reviewed', way=i)
+        panel['colour'] = 'green'
+        self.ways.update(s=6, e=5, n=4)
+        with patch.object(frroadmesh, 'lettering', wraps=frroadmesh.lettering) as letters:
+            mesh, records = self.place(rows, box=(-100., 0., 256., 256.), plan=plan, roundabouts={'ring'})
+        sign, = [record for record in records if record['kind'] == 'roundabout-advance']
+        self.assertEqual(sign['distance_to_entry_m'], 200)
+        self.assertAlmostEqual(sign['pos'][0], -25., delta=.1)
+        self.assertIn('200 m', [call.args[1] for call in letters.call_args_list])
+        self.assertIn(signmesh.WHITE, mesh.tm)
+        self.assertIn(signmesh.print_ink(signmesh.GREEN), mesh.tm)
+        self.ways['in'] = 777
+        self.assertEqual(self.place(rows, box=(-100., 0., 256., 256.), plan=plan, roundabouts={'ring'})[1], [])
+        plan['ring_ways'] = (23,)
+        self.ways['ring'] = 23
+        self.assertTrue(any(record['kind'] == 'roundabout-advance' for record in self.place(
+            rows, box=(-100., 0., 256., 256.), plan=plan, roundabouts={'ring'})[1]))
+        self.ways['ring'] = 24
+        self.assertEqual(self.place(rows, box=(-100., 0., 256., 256.), plan=plan, roundabouts={'ring'})[1], [])
+
+    def test_blue_roundabout_arrow_faces_incoming_traffic_and_clears_pavement(self):
+        angles = np.linspace(0., 2.*np.pi, 41)
+        circle = 18.*np.column_stack((np.cos(angles), np.sin(angles)))
+        circle[-1] = circle[0]
+        ring = road('ring', circle, direction=1, width=6.)
+        entry = road('in', [(-75., 0.), circle[20]], direction=1, width=7.)
+        geometry = [ring, entry]
+        found = islands.find(geometry)
+        box = (-100., -30., 100., 30.)
+        (point, into), = frroundabouts.placements([], found, geometry, box)
+        self.assertGreater(into[0], .9)
+        self.assertLess(point[0], 0.)
+        self.assertTrue(signplacement.inside(point, found[0]['ring'][:, :2]))
+        self.assertEqual(frroundabouts.placements([], found, [ring, road(
+            'in', entry[2][:, :2], direction=-1)], box), [])
+        self.assertEqual(frroundabouts.placements([], found, geometry, (0., -30., 100., 30.)), [])
+        mesh = signmesh.Mesh()
+        mesh.roundabout_arrow((*point, 0.), into)
+        self.assertTrue({signmesh.BLUE, signmesh.WHITE, signmesh.METAL} <= set(mesh.tm))
 
     def test_public_priority_catalogue_restores_a_connected_roundabout(self):
         plan, rows = self.roundabout_case(exit_direction=1)

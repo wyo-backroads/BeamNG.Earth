@@ -11,6 +11,8 @@ drives), in the units posted there (mph rounded to 5, km/h rounded to 5). Built 
 field "speeds", everywhere, not only in the US), render-only, under the highwaySigns switch.
 """
 from functools import lru_cache
+from concurrent.futures import CancelledError
+import logging
 import threading
 
 import numpy as np
@@ -49,6 +51,7 @@ C31_D = (0.60, 0.60, 0.90, 0.90)
 # m from the road to the lower edge: the Vienna mesh's mount(), within 1.0-2.0 m (TSFS 2019:74 1 kap. 13 §)
 C31_MOUNT_RURAL, C31_MOUNT_TOWN, C31_MIN_GROUND = 1.52, 2.0, 1.2
 _lock = threading.Lock()
+log = logging.getLogger('earthd.speedsigns')
 
 
 NO_SIGN_CLASSES = {"track"}     # in the AI's graph (navgraph.DRIVE, GitHub #756) but never signed
@@ -315,7 +318,7 @@ def general(signs, towns):
 
 
 def build_tile(frame, tx, ty, elev, context, decks=(), left_hand=False, mph=True, face=STYLE_VIENNA, de_on=False,
-               towns=None):
+               towns=None, *, french=False, source_roads=None):
     """The mesh (signstream.write_tile's) of road tile (tx, ty)'s speed-limit signs, or None (none). de_on (the German
     junction signs, designs.enabled's): near Germany its zone signs too, in one mesh, and not the 274s they replace
     (dezones.tile); otherwise today's. towns: the town signs' towns (townentry.Towns.town_state) when they are on:
@@ -328,7 +331,26 @@ def build_tile(frame, tx, ty, elev, context, decks=(), left_hand=False, mph=True
     if de_on:                   # (Germany's zone signs: dezones.py)
         import dezones
         signs, extra = dezones.tile(frame, box, elev, context, signs, decks, left_hand, mph)
+    rappels = None
+    if french and not mph and face == STYLE_VIENNA:
+        import frrappel
+        if frrappel.version() is not None:
+            try:
+                plans = frrappel.placements(frame, box, context, elev, decks, source_roads, signs, left_hand)
+                if plans:
+                    import frregulatory
+                    rappels = frregulatory.mesh(plans, (*box[:2], 0.))
+                signs = frrappel.native_repeats(frame, box, signs, context, source_roads, left_hand)
+            except CancelledError:
+                raise
+            except Exception as error:
+                import revisit
+                revisit.fault(here=True)
+                log.warning('French RAPPEL boards unavailable; ordinary speed signs continue: %s', error)
     mesh = _speed_mesh(frame, box, elev, signs, decks, face)
+    if rappels is not None:
+        import dezones
+        mesh = dezones._merged(mesh, rappels)
     return mesh if extra is None else dezones._merged(mesh, extra)
 
 
