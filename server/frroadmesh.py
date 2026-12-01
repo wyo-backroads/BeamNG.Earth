@@ -14,6 +14,7 @@ import signmesh as sm
 
 BOARD_FACE_Y = -.028
 LETTERING_Y = BOARD_FACE_Y - sm.PRINT_GAP_M
+ROUNDABOUT_ROUTE_REF = re.compile(r'(?:[DNME] ?\d{1,4}[A-Z]?|A ?\d{1,4}[A-Z]?(?:-A ?\d{1,4}[A-Z]?)*)')
 
 
 def _outline(w,h,z,r):
@@ -470,25 +471,53 @@ def _roundabout_registers(panel):
     refs = [ref.upper().replace(' ', '') for ref in re.split(r'[;,/–-]', route or '')]
     if refs and all(re.fullmatch(r'A\d{1,4}[A-Z]?', ref) for ref in refs):
         yield '-'.join(dict.fromkeys(refs)), 'blue', 'motorway', False
+    colours = panel.get('colours_by_name') or {}
+    symbols = panel.get('symbols_by_name') or {}
     for name in panel['names']:
         normalized = frdestinations.key(name)
         if not normalized:
             continue
-        explicit = panel.get('symbol') or (panel.get('symbols_by_name') or {}).get(name)
+        explicit = symbols.get(name, panel.get('symbol'))
         if re.fullmatch(r'A ?\d{1,4}[A-Z]?(?: A ?\d{1,4}[A-Z]?)*', normalized):
             routes = re.findall(r'A ?\d{1,4}[A-Z]?', normalized)
             yield '-'.join(ref.replace(' ', '') for ref in routes), 'blue', 'motorway', False
             continue
-        colour = panel.get('colour')
-        if colour not in ('blue', 'green') and normalized in ('TOUTES DIRECTIONS', 'AUTRES DIRECTIONS'):
+        colour = colours.get(name, panel.get('colour'))
+        if name not in colours and colour not in ('blue', 'green') and normalized in ('TOUTES DIRECTIONS', 'AUTRES DIRECTIONS'):
             colour = 'green'
         italic = bool(panel.get('local') or panel.get('italic') or normalized.startswith('TERMINAL '))
         yield sm.clean(name, False), colour, frdestinations.pictogram(name, explicit), italic
 
 
+def _roundabout_stack(registers, network_names):
+    mixed = (any(colour == 'blue' and icon == 'motorway' for _, colour, icon, _ in registers)
+             and any(colour == 'green' for _, colour, _, _ in registers))
+    if not mixed:
+        base = registers[:3]
+        for extra in registers[3:]:
+            if extra[0] in network_names and ROUNDABOUT_ROUTE_REF.fullmatch(extra[0]):
+                return [extra, *base] if extra[1] == 'blue' else [*base, extra]
+        return base
+    bands = {'blue': [], 'green': [], 'white': [], 'brown': []}
+    for register in registers:
+        colour = register[1]
+        bands[colour if colour in bands else 'white'].append(register)
+    # Retain each verified band before filling any remaining space. This keeps
+    # ordinary and tourist destinations visible beneath grouped motorway access.
+    remaining = 4 - sum(bool(rows) for rows in bands.values())
+    stack = []
+    for rows in bands.values():
+        if rows:
+            additional = min(remaining, len(rows) - 1)
+            stack.extend(rows[:1+additional])
+            remaining -= additional
+    return stack
+
+
 def roundabout_layout(panels, *, unlabelled=()):
     exits = {}
-    has_network = False
+    seen_names = {}
+    network_names = {}
     for panel in sorted(panels, key=_is_tourist):
         if 'exit' not in panel:
             continue
@@ -499,14 +528,18 @@ def roundabout_layout(panels, *, unlabelled=()):
         if key in exits and panel['exit'] != exits[key]['exit']:
             continue
         current = exits.setdefault(key, dict(panel, names=[], registers=[]))
+        seen = seen_names.setdefault(key, set())
         for register in _roundabout_registers(panel):
-            if panel['source'] == 'network' and (register[0] in current['names'] or len(current['registers']) < 3):
-                has_network = True
-            if register[0] not in current['names'] and len(current['registers']) < 3:
-                current['names'].append(register[0])
+            if panel['source'] == 'network':
+                network_names.setdefault(key, set()).add(register[0])
+            if register[0] not in seen:
+                seen.add(register[0])
                 current['registers'].append(register)
+    for turn, panel in exits.items():
+        panel['registers'] = _roundabout_stack(panel['registers'], network_names.get(turn, ()))
+        panel['names'] = [row[0] for row in panel['registers']]
     exits = {turn: panel for turn, panel in exits.items() if panel['registers']}
-    if has_network:
+    if any(names.intersection(exits[turn]['names']) for turn, names in network_names.items() if turn in exits):
         for turn in unlabelled:
             if turn in ('left', 'straight', 'right') and turn not in exits:
                 exits[turn] = {'turn': turn, 'source': 'network', 'names': [], 'registers': []}
@@ -540,13 +573,24 @@ def _roundabout_label(mesh, label, x, z, width, detailed):
                        (x+width/2,face_y,z+half_h),(x-width/2,face_y,z+half_h)])
     gap = .25 if icon else 0.
     if icon:
-        pictogram(mesh, icon, x-width/2+.135, z, .208, y=face_y-sm.PRINT_GAP_M, white=bg is not None)
+        icon_x = x-width/2+.135
+        icon_y = face_y-sm.PRINT_GAP_M
+        inset = icon == 'motorway' and colour in ('green', 'white', None)
+        if inset:
+            half = .105
+            mesh.face(sm.print_ink(sm.BLUE), [(icon_x-half, icon_y, z-half), (icon_x+half, icon_y, z-half),
+                                              (icon_x+half, icon_y, z+half), (icon_x-half, icon_y, z+half)])
+            icon_y -= sm.PRINT_GAP_M
+        pictogram(mesh, icon, icon_x, z, .208, y=icon_y, white=inset or bg is not None)
     if italic:
         inside = width-.14-gap
         lines = _tourist_lines(text, .153, inside - .04) if colour == 'brown' else (text,)
         for i, line in enumerate(lines):
             zz = z + (.053-.106*i if len(lines) > 1 else 0.)
             _italic_label(mesh, line, x+gap/2, zz, .091 if len(lines) > 1 else .153, inside, colour, face_y)
+    elif colour == 'green' and icon == 'motorway' and sm.clean(text) in ('TOUTES DIRECTIONS', 'AUTRES DIRECTIONS'):
+        for step, word in zip((.052, -.052), sm.clean(text).split()):
+            lettering(mesh, word, z+step, .095, width-.09-gap, white=True, x=x+gap/2, face_y=face_y)
     else:
         lettering(mesh, text, z, .160 if detailed else .138, width-.09-gap, white=bg is not None,
                   x=x+gap/2, face_y=face_y)

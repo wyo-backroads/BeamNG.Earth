@@ -63,7 +63,7 @@ REVIEWED_ROUNDABOUTS = ({
         {'names': ['Calais-Centre'], 'source': 'reviewed', 'way': 1076669708,
          'exit': [18725846, 509668112], 'out': [18723737, 509667163]},
         {'names': ['A16-A26'], 'source': 'reviewed', 'colour': 'blue', 'diagram_turn': 'right', 'way': 1076669706,
-         'exit': [18731053, 509668090], 'out': [18731969, 509670289]},
+         'symbol': 'motorway', 'exit': [18731053, 509668090], 'out': [18731969, 509670289]},
         {'names': ['TOUTES DIRECTIONS'], 'source': 'reviewed', 'colour': 'green', 'symbol': 'motorway', 'diagram_turn': 'right',
          'way': 1076669706, 'exit': [18731053, 509668090], 'out': [18731969, 509670289]},
         {'names': ['terminal intermodal'], 'source': 'reviewed', 'local': True, 'diagram_turn': 'right', 'way': 1076669706,
@@ -495,49 +495,101 @@ def _route_continuation(graph, branch):
                 or abs(arm.vertex[2]-point[2]) > 1.15 or _length(arm.vertex[:2]-point[:2]) > endpoint_gap):
             continue
         ray = arm.line[1, :2] - arm.vertex[:2]
-        if float(dnp.matmul(travel, ray)) >= .78 * _length(travel) * _length(ray):
+        alignment = .18 if branch.spec.link and arm.spec.cls in ('motorway', 'trunk') else .78
+        if float(dnp.matmul(travel, ray)) >= alignment * _length(travel) * _length(ray):
             forward.append(arm)
-    return forward[0] if len(forward) == 1 else None
+    return forward
+
+
+def _network_legend(kind, ref, name=''):
+    refs = _route_refs(ref)
+    if kind == 'motorway':
+        routes = '-'.join(prefix+number for prefix, number in refs if prefix == 'A')
+        return 0, routes or 'Autoroute', 'blue', 'motorway', kind
+    route = next((prefix+' '+number for prefix, number in refs if prefix in ('N', 'D', 'M')), '')
+    if route or name:
+        return (1 if kind == 'expressway' else 2), route or name, 'white', None, kind
+    return None
 
 
 def _network_panel(frame, graph, leave, route_tags):
     """Resolve numbered direct outlets and motorway/expressway feeders from live roads."""
+    if not leave.allows(True):
+        return None
     branch = leave
     remaining = CONNECTOR_REACH_M
     seen = set()
-    best = None
+    best = linked = signed = None
+    linked_way = None
     for _ in range(6):
-        if branch is None or branch.part in seen:
+        if branch.part in seen:
             break
         seen.add(branch.part)
         tags = route_tags.get(graph.ids[branch.part], {})
-        refs = _route_refs(tags.get('ref', ''))
-        motorway = branch.spec.cls == 'motorway' and not branch.spec.link
-        marked_expressway = bool(tags.get('expressway'))
-        expressway = branch.spec.cls == 'trunk' or marked_expressway
-        if motorway:
-            routes = [prefix+number for prefix, number in refs if prefix == 'A']
-            best = 0, '-'.join(routes) or 'Autoroute', 'blue', 'motorway'
+        ref = tags.get('ref', '')
+        if branch.spec.link and branch.spec.oneway:
+            destination = tags.get('destination_ref', '')
+            if not destination and branch.spec.cls == 'motorway':
+                destination = ref
+            if signed is None and any(prefix == 'A' for prefix, _ in _route_refs(destination)):
+                signed = _network_legend('motorway', destination)
+            proof = tags.get('linked_route') or {}
+            if linked is None and proof.get('kind') in ('motorway', 'expressway'):
+                linked = _network_legend(proof['kind'], proof.get('ref', ''), proof.get('name', ''))
+                linked_way = proof.get('way')
+        elif not branch.spec.link and branch.spec.cls == 'motorway':
+            best = _network_legend('motorway', ref)
+            if linked and linked[0] == 0 and best[1] == 'Autoroute' and branch.way == linked_way and linked_way is not None:
+                best = linked
+            if signed and (best[1] == 'Autoroute' or set(_route_refs(best[1])) & set(_route_refs(signed[1]))):
+                best = signed
             break
-        if expressway or branch.spec.cls in ('primary', 'secondary', 'tertiary') and not branch.spec.link:
-            name = next((prefix+' '+number for prefix, number in refs if prefix in ('N', 'D', 'M')
-                         and (branch.spec.cls != 'tertiary' or expressway or prefix == 'D')), '')
-            rank = 1 if expressway else 2
-            if not name and not branch.spec.link:
-                if expressway or branch.spec.cls == 'secondary':
-                    name = tags.get('name') or ('Voie rapide' if marked_expressway else '')
-            if name and (best is None or rank < best[0]):
-                best = rank, name, 'white', None
+        elif not branch.spec.link:
+            expressway = bool(tags.get('expressway'))
+            cls = branch.spec.cls
+            if expressway or cls in ('trunk', 'primary', 'secondary', 'tertiary'):
+                if cls == 'tertiary' and not expressway:
+                    ref = ';'.join(prefix+number for prefix, number in _route_refs(ref) if prefix == 'D')
+                name = tags.get('name', '') if expressway or cls in ('secondary', 'trunk') else ''
+                legend = _network_legend('expressway' if expressway else 'secondary', ref,
+                                         name or ('Voie rapide' if expressway else ''))
+                if linked and branch.way == linked_way and linked_way is not None and linked[0] == 1 and not ref:
+                    legend = linked
+                if linked and branch.way != linked_way and (expressway or cls == 'trunk'):
+                    linked = None
+                if legend is not None and (best is None or legend[0] < best[0]):
+                    best = legend
         remaining -= float(furniture._arclen(branch.line)[-1])
         if remaining <= 0.0:
             break
-        branch = _route_continuation(graph, branch)
+        onward = _route_continuation(graph, branch)
+        if len(onward) != 1:
+            if onward:
+                linked = None
+            break
+        branch = onward[0]
+    if best is None or best[0] > 0:
+        best = signed or min((p for p in (best, linked) if p is not None), key=lambda p: p[0], default=None)
     if best is None:
         return None
-    _, name, colour, symbol = best
+    _, name, colour, symbol, network_class = best
     lat, lon, _ = frame.enu_to_geodetic(*leave.vertex)
-    return dict(names=[name], source='network', colour=colour, symbol=symbol,
+    return dict(names=[name], source='network', colour=colour, symbol=symbol, network_class=network_class,
                 exit=[round(lon*1.e7), round(lat*1.e7)])
+
+
+def _roundabout_access_symbols(outlets, network):
+    """Give signed all-directions panels the motorway symbol on the verified exit."""
+    motorway = {leave.key for leave, row in network if row.get('network_class') == 'motorway'}
+    for leave, row in outlets:
+        if leave.key in motorway and not row.get('local') and not row.get('symbol'):
+            broad = [name for name in row['names'] if _name(name) in ('toutesdirections', 'autresdirections')]
+            if broad:
+                symbols = dict(row.get('symbols_by_name') or {})
+                for name in broad:
+                    symbols.setdefault(name, 'motorway')
+                row = dict(row, symbols_by_name=symbols)
+        yield leave, row
 
 
 def _network_sites(frame, graph, legs, sites, box, french, route_tags, *, ring=True):
@@ -943,6 +995,7 @@ def _position(
     mounts=(),
     across=False,
     advance_hosts=None,
+    owner_width=None,
 ):
     length = furniture._arclen(line)[-1]
     if across and (mount_distance := plan.get('across_mount_m')):
@@ -976,7 +1029,7 @@ def _position(
         nominal = candidates[0][1]
     elif stations:
         p, outward = furniture._at(line, np.array(stations[:1]))
-        nominal = p[0, :2] + _right(-outward[0]) * (half + width / 2 + 0.65)
+        nominal = p[0, :2] + _right(-outward[0]) * (half + (owner_width or width) / 2 + 0.65)
     else:
         return None
     # The nominal position chooses one owner before obstacle avoidance, even
@@ -1354,8 +1407,10 @@ def add(
             diagram_panels = list(_rural_colours(_panels(at[:2], site.approach, [*outlets, *network], urban, locality))) if network else panels
         else:
             panels = _panels(at[:2], site.approach, site.outlets, urban, locality)
-            diagram_panels = (_panels(at[:2], site.approach, [*site.outlets, *site.network], urban, locality)
-                              if site.network else panels)
+            diagram_panels = panels
+            if site.network:
+                outlets = list(_roundabout_access_symbols(site.outlets, site.network)) if site.ring else site.outlets
+                diagram_panels = _panels(at[:2], site.approach, [*outlets, *site.network], urban, locality)
         if not diagram_panels:
             continue
         turns = {panel['turn'] for panel in diagram_panels}
@@ -1402,6 +1457,7 @@ def add(
             result.append(_direction_record(plan['id'], 'direction', layout, p, surveyed_position,
                                             'yield' if yield_top is not None else None))
         if advance:
+            fallback = None
             if rural:
                 # Avoid drawing a second board for an estimated destination at
                 # a junction whose roads have no corroborating route or sign.
@@ -1412,7 +1468,10 @@ def add(
             else:
                 diagram = frroadmesh.roundabout_layout(diagram_panels, unlabelled=site.unlabelled)
                 width_at = 1
-            if diagram is None:
+                if site.network and panels:
+                    fallback = frroadmesh.roundabout_layout(panels)
+            choices = [layout for layout in (diagram, fallback) if layout is not None]
+            if not choices:
                 continue
             reach = REVIEWED_REACH_M if any(key in plan for key in ('advance_m', 'advance_site', 'advance_anchor')) else 146.0
             approach_graph = graph
@@ -1429,16 +1488,12 @@ def add(
                     continue
                 approach_graph = RoadGraph([*ground_roads, *bridges], way_ids, roundabouts)
             line = _approach_line(approach_graph, approach, reach=reach, stop_at_junction=True)
-            hit = _position(
-                frame,
-                plan,
-                approach,
-                line,
-                diagram[width_at],
-                clearance,
-                advance=True,
-                advance_hosts=hosts,
-            )
+            owner_width = fallback[width_at] if fallback is not None else None
+            for diagram in choices:
+                hit = _position(frame, plan, approach, line, diagram[width_at], clearance, advance=True,
+                                advance_hosts=hosts, owner_width=owner_width)
+                if hit is not None:
+                    break
             if hit is None:
                 continue
             p, into, _, station, _ = hit
@@ -1462,7 +1517,9 @@ def add(
                     'source': diagram_panels[0]['source'],
                     'distance_to_entry_m': round(station),
                     'panels': [
-                        {'names': panel['names'], 'turn': turn, 'source': panel['source']}
+                        {'names': panel['names'], 'turn': turn, 'source': panel['source'],
+                         'registers': [{'name': name, 'colour': colour or 'white', 'symbol': symbol, 'italic': italic}
+                                       for name, colour, symbol, italic in panel['registers']]}
                         for turn, panel in diagram[0].items() if panel['names']
                     ],
                 }

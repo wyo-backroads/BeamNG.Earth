@@ -67,6 +67,7 @@ BeamNG.drive’s Mod Manager to avoid duplicate signs at the test sites.
 | A43 L’Isle-d’Abeau Centre toll plaza | `45.6040116, 5.2332258` | Northbound on the toll ramp |
 | A43 Aire de l’Isle d’Abeau Nord countdown | `45.6082764, 5.2323917` | Lyon, westbound |
 | Bordeaux A630 / A62 | `44.77822, -0.56630` | Exit 19, eastbound |
+| Bordeaux Villenave-d’Ornon Exit 19 roundabout diagram | `44.7779915, -0.5682499` | Head 143° toward the A630 board |
 | Bordeaux A630 Bordeaux-Centre and A62 diagram | `44.7824349, -0.5860718` | Sign location |
 | Bordeaux A630 procedural stack | `44.780618, -0.578787` | Exit 18, east-southeast |
 | Bordeaux A630 Exit 18 wrong-way signs | `44.7805953, -0.5860996` | B1 sign at the lower end of the one-way off-ramp |
@@ -184,11 +185,14 @@ connected approaches to motorway entries.
 Wide medians can carry single-post destination stacks using mapped directions.
 French roundabout entries can get a square J5 marker on the splitter nose and a
 round B21-1 arrow on the central island where each sign fits. Advance diagrams
-can carry motorway symbols, route panels and separately styled destination
-labels. A connected motorway, expressway or mapped secondary route can supply
-a route label when the approach has no destination-sign record. The planner
-checks the roundabout and the actual outgoing connection. Motorway links use
-blue and the motorway pictogram. Other route references use black on white.
+group the route numbers and destinations for each exit on the same board.
+Motorway references use blue panels with the motorway pictogram. A green
+all-directions panel can carry a separate blue motorway pictogram when the
+exit leads to a verified motorway. Expressway and secondary road references
+use black on white. The planner checks the outgoing road direction and can
+use a mapped feeder that continues beyond the loaded road geometry. The
+Rue du Nord diagram in Calais includes the A16–A26 and TOUTES DIRECTIONS
+panels shown in the reference photo.
 Existing rural direction stacks can also carry these route panels, including
 verified feeders. Named tourist destinations can appear on a separate brown
 arrow at the bottom. Motorway advance, exit, gantry, interchange and median

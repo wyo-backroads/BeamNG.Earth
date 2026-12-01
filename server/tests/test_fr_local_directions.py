@@ -346,7 +346,9 @@ class LocalDirectionsTest(unittest.TestCase):
         self.assertEqual([call.args[1] for call in icons.call_args_list], ['motorway', 'motorway'])
         self.assertEqual(styled.call_args.args[1], 'terminal intermodal')
         self.assertTrue(styled.call_args.kwargs['italic'])
-        self.assertNotIn('95 m', [call.args[1] for call in letters.call_args_list])
+        printed = {call.args[1]: call.args[2] for call in letters.call_args_list}
+        self.assertGreater(printed['TOUTES'], printed['DIRECTIONS'])
+        self.assertNotIn('95 m', printed)
         self.assertTrue({signmesh.print_ink(signmesh.BLUE), signmesh.print_ink(signmesh.GREEN)} <= set(mesh.tm))
 
     def test_reviewed_advance_crosses_a_live_bridge_and_stays_on_the_correct_ground_end(self):
@@ -599,6 +601,62 @@ class LocalDirectionsTest(unittest.TestCase):
         self.assertEqual(directions.add(FRAME, rows, BOX, fr, signmesh.Mesh(), **options), [])
         rows[3] = road('e', [(205., 128.), (252., 128.)], 'trunk', 1, z=6.)
         self.assertEqual(directions.add(FRAME, rows, BOX, fr, signmesh.Mesh(), **options), [])
+
+    def test_roundabout_adds_a_verified_motorway_to_the_existing_signed_exit(self):
+        plan, rows = self.roundabout_case(exit_direction=1)
+        plan['junction'] = 'roundabout'
+        plan['panels'][2].update(source='road', names=['TOUTES DIRECTIONS', 'Gare'], colour='green')
+        rows[2] = road('s', [(190., 113.), (190., 60.)], 'motorway', 1, link=True)
+        tags = {'s': {'linked_route': {'kind': 'motorway', 'ref': 'A16;A26'}}}
+        _, records = self.place(rows, plan=plan, roundabouts={'ring'}, route_tags=tags)
+        board, = [r for r in records if r['kind'] == 'roundabout-advance']
+        turns = {p['turn']: p for p in board['panels']}
+        self.assertEqual(turns['left']['names'], ['Épinal'])
+        self.assertEqual(turns['straight']['names'], ['Éloyes'])
+        self.assertEqual(turns['right']['names'], ['A16-A26', 'TOUTES DIRECTIONS', 'Gare'])
+        self.assertEqual([(r['colour'], r['symbol']) for r in turns['right']['registers']],
+                         [('blue', 'motorway'), ('green', 'motorway'), ('green', '')])
+
+        rows[2] = road('s', [(190., 113.), (190., 60.)], 'motorway', -1, link=True)
+        _, records = self.place(rows, plan=plan, roundabouts={'ring'}, route_tags=tags)
+        self.assertFalse(any('A16-A26' in r.get('name', '') for r in records))
+
+    def test_roundabout_uses_the_existing_board_if_the_extra_panels_exceed_clearance(self):
+        plan, rows = self.roundabout_case(exit_direction=1)
+        rows[2] = road('s', [(190., 113.), (190., 60.)], 'motorway', 1, link=True)
+        tags = {'s': {'linked_route': {'kind': 'motorway', 'ref': 'A16;A26'}}}
+        position = directions._position
+        widths = []
+
+        def place(*args, **opts):
+            if opts.get('advance') and opts.get('owner_width') is not None:
+                widths.append((args[4], opts['owner_width']))
+                if args[4] > opts['owner_width']:
+                    return None
+            return position(*args, **opts)
+
+        with patch.object(directions, '_position', side_effect=place):
+            _, records = self.place(rows, plan=plan, roundabouts={'ring'}, route_tags=tags)
+        board, = [r for r in records if r['kind'] == 'roundabout-advance']
+        self.assertEqual({name for p in board['panels'] for name in p['names']}, {'Épinal', 'Éloyes', 'Gare'})
+        self.assertEqual(len(widths), 2)
+        self.assertGreater(widths[0][0], widths[0][1])
+        self.assertEqual(widths[1][0], widths[1][1])
+
+    def test_roundabout_recovers_a_missing_mainline_number_from_the_exact_link(self):
+        plan, rows = self.roundabout_case(exit_direction=1)
+        rows[2] = road('s', [(190., 113.), (190., 60.)], 'motorway', 1, link=True)
+        rows.append(road('m', [(190., 60.), (190., -100.)], 'motorway', 1))
+        tags = {'s': {'linked_route': {'kind': 'motorway', 'ref': 'A 630', 'way': 20}}, 'm': {'ref': ''}}
+
+        def right_labels(way):
+            self.ways['m'] = way
+            _, records = self.place(rows, plan=plan, roundabouts={'ring'}, route_tags=tags)
+            board, = [r for r in records if r['kind'] == 'roundabout-advance']
+            return next(p['names'] for p in board['panels'] if p['turn'] == 'right')
+
+        self.assertCountEqual(right_labels(20), ['A630', 'Gare'])
+        self.assertCountEqual(right_labels(21), ['AUTOROUTE', 'Gare'])
 
     def test_existing_rural_stack_adds_a_connected_route_and_tourist_arrow(self):
         import frscenery_signs

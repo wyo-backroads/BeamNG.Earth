@@ -1,5 +1,9 @@
 """Live route metadata and bounded context for French roundabouts."""
 
+import gzip
+import json
+from pathlib import Path
+import sys
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -11,6 +15,9 @@ import geodesy
 import mapgeom
 import poleprofiles
 import roads
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools'))
+import build_fr_roundabout_link_routes
 
 
 def _mock_ref_layer(ids, refs):
@@ -51,6 +58,60 @@ class FrenchRouteInfoTest(unittest.TestCase):
         self.assertEqual(actual, {'a': {'ref': 'D 86', 'expressway': False, 'name': ''}})
         live = _mock_ref_layer(['a'], ['fr:62|D 95|0.0|1.0'])
         self.assertEqual(frrouteinfo.collect(sources, sources, {'a': 90928454}, [live])['a']['ref'], 'D 95')
+
+    def test_exact_oneway_link_supplement_retains_live_ref(self):
+        f = SimpleNamespace(attrs={'osm_destination_ref': ['A 26']})
+        s = SimpleNamespace(cls='motorway', link=True, oneway=True)
+        ids = {'a': 40, 'b': 41, 'c': 40, 'd': 40}
+        sources = {'a': (f, 0, s), 'b': (f, 0, s),
+                   'c': (f, 0, SimpleNamespace(cls='motorway', link=True, oneway=False)),
+                   'd': (f, 0, SimpleNamespace(cls='motorway', link=False, oneway=True))}
+        layer = _mock_ref_layer(['a'], ['fr:a|A 16|0.0|1.0'])
+        with patch.object(frrouteinfo, 'link_routes', return_value={40: ('motorway', 'A 26', '', 90, 'A 26;A 1')}):
+            rows = frrouteinfo.collect(sources, sources, ids, [layer])
+        self.assertEqual(rows['a']['ref'], 'A 16')
+        self.assertEqual(rows['a']['destination_ref'], 'A 26')
+        self.assertEqual(rows['a']['linked_route'], {'kind': 'motorway', 'ref': 'A 26', 'name': '', 'way': 90})
+        self.assertNotIn('b', rows)
+        self.assertNotIn('c', rows)
+        self.assertNotIn('linked_route', rows['d'])
+
+    def test_link_builder_requires_one_way_and_unambiguous_shared_nodes(self):
+        france = SimpleNamespace(at=lambda *_: 'FR')
+        coords = {n: (2. + n*.00010, 47.) for n in range(1, 6)}
+        coords.update({10: (2.0003, 47.00005), 20: coords[4]})
+        main = [(90, [4, 5], {'highway': 'motorway', 'oneway': 'yes', 'ref': 'A26', 'name': 'Autoroute'})]
+        entry = [(40, [1, 2], {'highway': 'motorway_link', 'oneway': 'yes', 'destination:ref': 'A 26;E15'}),
+                 (41, [4, 3, 2], {'highway': 'motorway_link', 'oneway': '-1', 'destination:ref:forward': 'A 11',
+                                  'destination:ref:backward': 'A 26'})]
+
+        def build(main, links):
+            raw = build_fr_roundabout_link_routes.build(main, links, coords, france, {})
+            return json.loads(gzip.decompress(raw))['links']
+
+        self.assertEqual(build(main, entry),
+                         [[40, 'motorway', 'A 26', 'Autoroute', 90, 'A 26'],
+                          [41, 'motorway', 'A 26', 'Autoroute', 90, 'A 26']])
+        fork = (42, [2, 10], {'highway': 'motorway_link', 'oneway': 'yes'})
+        self.assertEqual([row[0] for row in build(main, [*entry, fork])], [41])
+        opposing = [(90, [4, 5], {'highway': 'motorway', 'oneway': '-1', 'ref': 'A 26'})]
+        self.assertEqual(build(opposing, entry), [])
+        separated = [(90, [20, 5], {'highway': 'motorway', 'oneway': 'yes', 'ref': 'A 26'})]
+        self.assertEqual(build(separated, entry), [])
+
+    def test_link_builder_can_use_a_longer_mapped_ramp_but_bounds_the_total_path(self):
+        france = SimpleNamespace(at=lambda *_: 'FR')
+        main = [(90, [3, 4], {'highway': 'trunk', 'ref': 'N 118'})]
+        links = [(40, [1, 2], {'highway': 'trunk_link', 'oneway': 'yes'}),
+                 (41, [2, 3], {'highway': 'trunk_link', 'oneway': 'yes'})]
+        coords = {1: (2., 47.), 2: (2.006, 47.), 3: (2.009, 47.), 4: (2.010, 47.)}
+        result = build_fr_roundabout_link_routes.build(main, links, coords, france, {})
+        rows = json.loads(gzip.decompress(result))['links']
+        self.assertEqual(rows, [[41, 'expressway', 'N 118', '', 90, '']])
+        coords[1] = (2.001, 47.)
+        result = build_fr_roundabout_link_routes.build(main, links, coords, france, {})
+        rows = json.loads(gzip.decompress(result))['links']
+        self.assertEqual([row[0] for row in rows], [40, 41])
 
     def test_only_near_french_roundabout_opens_the_route_callbacks(self):
         frame = geodesy.EnuFrame(50.4548, 2.54)

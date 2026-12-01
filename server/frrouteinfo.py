@@ -12,6 +12,7 @@ import re
 
 DATA = Path(__file__).with_name('data') / 'fr_roundabout_expressways.json.gz'
 REVIEWED = DATA.with_name('fr_roundabout_reviewed_refs.json')
+LINKS = DATA.with_name('fr_roundabout_link_routes.json.gz')
 SECTION = re.compile(r'(.+)~lanes(\d+)-(\d+)')
 YES = {'yes', 'true', '1'}
 
@@ -42,9 +43,23 @@ def reviewed_refs():
 
 
 @lru_cache(maxsize=1)
+def link_routes():
+    """Exact one-way links that connect to a unique higher-class route in mapped topology."""
+    try:
+        with gzip.open(LINKS, 'rt', encoding='utf-8') as stream:
+            source = json.load(stream)
+        if source.get('format') == 1:
+            return {int(link_id): (kind, ref, name, int(main_id), destinations)
+                    for link_id, kind, ref, name, main_id, destinations in source['links']}
+    except (OSError, ValueError, TypeError, KeyError, EOFError):
+        pass
+    return {}
+
+
+@lru_cache(maxsize=1)
 def signature():
     digest = hashlib.sha256()
-    for path in (DATA, REVIEWED):
+    for path in (DATA, REVIEWED, LINKS):
         digest.update(path.name.encode('utf-8'))
         try:
             digest.update(path.read_bytes())
@@ -123,6 +138,16 @@ def collect(sources, ids, way_ids, layers=()):
             refs = fallback.split(';')
         refs = dict.fromkeys(ref.strip() for ref in refs if ref.strip())
         name = _value(f, i, 'name') or (known[1] if known else '')
-        if refs or flagged or (spec.cls == 'secondary' and name) or (spec.cls == 'motorway' and not spec.link):
-            result[fid] = {'ref': ';'.join(refs), 'expressway': flagged, 'name': name}
+        route = {'ref': ';'.join(refs), 'expressway': flagged, 'name': name}
+        if way is not None and spec.link and getattr(spec, 'oneway', False):
+            linked = link_routes().get(way)
+            if linked:
+                kind, number, destination_name, main_way, mapped_destinations = linked
+                route['linked_route'] = {'kind': kind, 'ref': number, 'name': destination_name, 'way': main_way}
+                destinations = _value(f, i, 'osm_destination_ref') or mapped_destinations
+                if destinations:
+                    route['destination_ref'] = destinations
+        if (refs or flagged or 'linked_route' in route or (spec.cls == 'secondary' and name)
+                or (spec.cls == 'motorway' and not spec.link)):
+            result[fid] = route
     return result

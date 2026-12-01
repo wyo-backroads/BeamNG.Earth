@@ -49,6 +49,60 @@ class FrenchRoundaboutMeshTest(TestCase):
         self.assertEqual(list(frroadmesh._roundabout_registers(dict(labels, names=['A 16'], symbol=''))),
                          [('A 16', None, '', False)])
 
+    def test_mixed_motorway_branch_keeps_the_bands_and_two_ordinary_destinations(self):
+        right = dict(source='road', turn='right', exit=(1, 2))
+        ordinary = ['Fréthun', 'Centre Universitaire']
+        panels = [dict(right, names=ordinary, colour='white'),
+                  dict(right, names=['TOUTES DIRECTIONS'], colour='green', symbol='motorway'),
+                  dict(right, names=['A16-A26'], colour='blue'),
+                  dict(right, names=['Wrong exit'], exit=(2, 1)),
+                  dict(right, names=['Calais-Centre'], turn='left', exit=(10, 1))]
+        layout = frroadmesh.roundabout_layout(panels)
+        right = layout[0]['right']
+        self.assertEqual(right['exit'], (1, 2))
+        self.assertEqual(right['names'], ['A16-A26', 'TOUTES DIRECTIONS', *ordinary])
+        self.assertEqual([r[1] for r in right['registers']], ['blue', 'green', 'white', 'white'])
+        self.assertEqual([r[2] for r in right['registers']], ['motorway', 'motorway', '', ''])
+        self.assertEqual(layout[0]['left']['names'], ['Calais-Centre'])
+
+        mesh = sm.Mesh()
+        with (patch.object(mesh, 'face', wraps=mesh.face) as faces,
+              patch.object(frroadmesh, 'pictogram', wraps=frroadmesh.pictogram) as icons):
+            frroadmesh.roundabout(mesh, (0., 0., 0.), (0., 1.), layout)
+        blue = [call.args[1] for call in faces.call_args_list if call.args[0] == sm.print_ink(sm.BLUE)]
+        green, = [call.args[1] for call in faces.call_args_list if call.args[0] == sm.print_ink(sm.GREEN)]
+        route_face, inset = sorted(blue, key=lambda p: p[0][1], reverse=True)
+        self.assertAlmostEqual(route_face[0][0], green[0][0])
+        self.assertGreaterEqual(inset[0][0], green[0][0])
+        self.assertLessEqual(inset[1][0], green[1][0])
+        self.assertLess(inset[0][1], green[0][1])
+        self.assertAlmostEqual(inset[0][2]+inset[2][2], green[0][2]+green[2][2])
+        self.assertEqual([c.args[1] for c in icons.call_args_list], ['motorway', 'motorway'])
+        self.assertTrue(all(c.kwargs['white'] for c in icons.call_args_list))
+        self.assertLess(icons.call_args.kwargs['y'], inset[0][1])
+
+    def test_per_legend_route_colours_and_symbols_override_the_common_panel_style(self):
+        panel = dict(source='road', names=['A16-A26', 'TOUTES DIRECTIONS', 'terminal intermodal'], colour='blue',
+                     colours_by_name={'TOUTES DIRECTIONS': 'green', 'terminal intermodal': 'white'},
+                     symbols_by_name={'TOUTES DIRECTIONS': 'motorway'})
+        self.assertEqual(list(frroadmesh._roundabout_registers(panel)),
+                         [('A16-A26', 'blue', 'motorway', False), ('TOUTES DIRECTIONS', 'green', 'motorway', False),
+                          ('terminal intermodal', 'white', '', True)])
+
+    def test_numbered_network_outlet_adds_a_route_without_replacing_existing_names(self):
+        common = dict(source='road', turn='right', exit=(1, 2))
+        names = ['Calais', 'Fréthun', 'Sangatte']
+        panels = [dict(common, names=names), dict(common, names=['Old port']),
+                  dict(common, names=['Fretin'], turn='left', exit=(2, 1))]
+        for route, symbol, expected in (('N 216', '', [*names, 'N 216']),
+                                        ('D 301', '', [*names, 'D 301']),
+                                        ('A16-A26', 'motorway', ['A16-A26', *names])):
+            with self.subTest(route=route):
+                network = dict(common, source='network', names=[route], symbol=symbol)
+                layout = frroadmesh.roundabout_layout([*panels, network])
+                self.assertEqual(layout[0]['right']['names'], expected)
+                self.assertEqual(layout[0]['left']['names'], ['Fretin'])
+
     def test_reviewed_five_panel_fingerpost_includes_the_autoroute_and_toll_subline(self):
         reviewed = dict(turn='right', source='reviewed', ref='D 343')
         panels = [dict(reviewed, names=['A 26'], colour='blue', symbol='motorway'),
