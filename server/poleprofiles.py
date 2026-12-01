@@ -110,12 +110,17 @@ def geographic_profile(mode):
         if euguardrails.enabled():
             import frlocaldirections
             import frmotorwaymarkers
+            import frparkingzones
+            import frrouteinfo
             import frsafetyboards
+            import frstreetsigns
+            import frtownprops
             import frwrongway
             import roadphones
             fingerprint += ':'.join(('', euguardrails.VERSION, roadphones.signature(), directionsigns.ROAD_DATA_SHA256,
                                      frlocaldirections.SIGNATURE, frmotorwaymarkers.SIGNATURE, frsafetyboards.SIGNATURE,
-                                     frwrongway.SIGNATURE))
+                                     frwrongway.SIGNATURE, frparkingzones.SIGNATURE, frrouteinfo.signature(),
+                                     frstreetsigns.SIGNATURE, frtownprops.SIGNATURE))
         if mode=='europe':
             import regionalstops
             import delineatorprofiles

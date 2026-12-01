@@ -426,11 +426,14 @@ class Builder:
             except Exception as e:
                 lacks.append(("f:picnic", f"{type(e).__name__}: {e}"))
         if os.path.exists(pin):
+            import picnicsource
             import re
             with open(pin) as fh:
                 etag = fh.read().split("\n")[0]
-            pp = os.path.join(pdir, re.sub(r"[^A-Za-z0-9]+", "_", etag).strip("_"), "cells", str(key.z), str(key.x),
-                              f"{key.y}.json")
+            version_dir = os.path.join(pdir, re.sub(r"[^A-Za-z0-9]+", "_", etag).strip("_"))
+            pp = picnicsource.poi_rows_path(version_dir, key)
+            if not os.path.exists(pp):
+                pp = picnicsource.poi_rows_path(version_dir, key, legacy=True)
             if os.path.exists(pp):
                 with open(pp, "rb") as fh:
                     secs["f:picnic"] = fh.read()

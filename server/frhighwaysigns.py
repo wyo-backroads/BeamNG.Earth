@@ -5,7 +5,11 @@ colours/distances remain unknown; explicit register data takes precedence over
 the conservative generated layout. No US sign dimensions or square filler faces.
 """
 import copy
+from functools import lru_cache
+import hashlib
 from itertools import zip_longest
+import json
+from pathlib import Path
 import re
 
 import numpy as np
@@ -15,10 +19,14 @@ import dnp
 import signmesh as sm
 import frdestinations
 from frroadmesh import BOARD_FACE_Y
+from frscenery_signs import BROWN as SCENIC_BROWN, CREAM as SCENIC_CREAM
 import frservices
 
 GAP = .065
 TOLL_BAND = .36
+TOLL_BADGE_HEIGHT = .46
+TOLL_BADGE_CAP = .29
+TOLL_BADGE_GAP = .05
 PICTOGRAM_WIDTH = .38
 PICTOGRAM_GAP = .065
 MARK_GUTTER = .14
@@ -27,8 +35,14 @@ LEGEND_Y = BOARD_FACE_Y - sm.PRINT_GAP_M
 INSET_FACE_Y = LEGEND_Y
 INSET_LEGEND_Y = INSET_FACE_Y - sm.PRINT_GAP_M
 MATERIALS = sm.MATERIALS + ['bne_fr_highway_blue', 'bne_fr_highway_green',
-                           'bne_fr_highway_glyph_yellow', sm.PRINT_PREFIX + 'highway_blue']
-BLUE, GREEN, YELLOW_GLYPH, BLUE_INK = range(len(sm.MATERIALS), len(MATERIALS))
+                           'bne_fr_highway_glyph_yellow', sm.PRINT_PREFIX + 'highway_blue',
+                           SCENIC_BROWN, SCENIC_CREAM]
+BLUE, GREEN, YELLOW_GLYPH, BLUE_INK, BROWN, CREAM = range(len(sm.MATERIALS), len(MATERIALS))
+LIGHT_LETTERS = ('blue', 'green', 'brown')
+TOURIST_DATA = Path(__file__).with_name('data') / 'fr_tourist_destination_symbols.json'
+# The château's official access directions and the signed OSM A10 Exit 16 ramp
+# both identify this route. Other roads labelled for the commune are independent.
+REVIEWED_TOURISM = {'1135558978': {'Chambord': ['castle']}}
 
 
 def full_label(label):
@@ -109,12 +123,139 @@ def _destination_symbols(source, names):
     return [frdestinations.pictogram(name, symbol) for name, symbol in zip(names, _mapped_symbols(source, names))]
 
 
+@lru_cache(maxsize=1)
+def _tourist_catalogue():
+    try:
+        raw = TOURIST_DATA.read_bytes()
+        data = json.loads(raw)
+        if data['format'] == 1:
+            return hashlib.sha256(raw).hexdigest()[:16], data['ramps'], data.get('mainlines', {})
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return None, {}, {}
+
+
+def tourism_version():
+    return _tourist_catalogue()[0]
+
+
+def _tagged_tourism(tags):
+    if not any(k in tags for k in ('destination:symbol', 'destination:symbol:forward', 'destination:symbol:backward')):
+        return {}
+    import exitsigns
+
+    direction = exitsigns._direction(tags)
+    suffix = {1: ':forward', -1: ':backward'}.get(direction, '')
+    names = symbols = None
+    for key in ('destination', 'destination:street'):
+        plain = tags.get(key)
+        names = tags.get(key+suffix, plain)
+        if names:
+            # A generic symbol list describes the generic names only. A
+            # direction-specific list may select a different set or order.
+            symbols = tags.get('destination:symbol'+suffix,
+                               tags.get('destination:symbol') if names == plain else None)
+            break
+    if (not isinstance(names, str) or not isinstance(symbols, str) or '|' in names or '|' in symbols):
+        return {}
+    names, symbols = names.split(';'), symbols.split(';')
+    if len(names) != len(symbols):
+        return {}
+    return {name: [symbol] for name, symbol in zip(names, symbols) if name.strip() and symbol.strip()}
+
+
+def _annotate_tourism(label, mapped):
+    if not label or not mapped or label.get('fr_blocks') or label.get('route_only'):
+        return label
+    indexed = {frdestinations.key(name): symbols for name, symbols in mapped.items()}
+    approved = dict(label.get('fr_tourist_names') or {})
+    for name in full_label(label).get('names', ()):
+        if name in approved:
+            continue
+        for symbol in indexed.get(frdestinations.key(name), ()):
+            if kind := frdestinations.tourist_kind(name, symbol=symbol):
+                approved[name] = kind
+                break
+    return dict(label, fr_tourist_names=approved) if approved != (label.get('fr_tourist_names') or {}) else label
+
+
+def with_tourist_destinations(obj):
+    """Enrich existing destination names using the same exact directed source ways."""
+    exit, through = obj.get('exit'), obj.get('through')
+    if not (exit or through):
+        return obj
+    _, ramps, mainlines = _tourist_catalogue()
+
+    def main_symbols(way, tags):
+        entry = mainlines.get(str(way), {})
+        if entry and 'oneway' in tags:
+            from exitsigns import _direction
+
+            if _direction(tags) != entry.get('direction'):
+                return {}
+        return entry.get('destinations', {})
+
+    if exit:
+        rid = exit.get('ramp_id')
+        ramp_symbols = ramps.get(str(rid), {}) | _tagged_tourism(exit.get('ramp_tags') or {})
+        ramp_symbols |= REVIEWED_TOURISM.get(str(rid), {})
+        main_tags = exit.get('main_tags') or {}
+        sources = (('label', ramp_symbols),
+                   ('through_label', main_symbols(exit.get('main_id'), main_tags) | _tagged_tourism(main_tags)),
+                   ('fr_through_label', main_symbols(exit.get('fr_continuation_id'), {})))
+        changes = {}
+        for field, mapped in sources:
+            label = exit.get(field)
+            enriched = _annotate_tourism(label, mapped)
+            if enriched is not label:
+                changes[field] = enriched
+        return dict(obj, exit=dict(exit, **changes)) if changes else obj
+
+    # A through station spans several way IDs when its exact attachment point
+    # falls on a split. Only an unambiguous way can supply catalogue metadata.
+    ways = through.get('main_ids', ())
+    if len(ways) == 1:
+        label = through.get('label')
+        enriched = _annotate_tourism(label, main_symbols(ways[0], through.get('main_tags') or {}))
+        if enriched is not label:
+            return dict(obj, through=dict(through, label=enriched))
+    return obj
+
+
+def tourist_names(content):
+    """Attraction styling for individual, already mapped legends."""
+    content = full_label(content) or {}
+    names = content.get('names', ())
+    colour = content.get('colour')
+    approved = {frdestinations.key(n): kind for n, kind in (content.get('fr_tourist_names') or {}).items()}
+    blocks = content.get('fr_blocks') or ()
+    approved.update((frdestinations.key(n), kind) for block in blocks
+                    if block.get('colour') == 'brown'
+                    for n, kind in tourist_names(block).items())
+    if blocks:
+        return {name: approved[k] for name in names if (k := frdestinations.key(name)) in approved}
+    result = {}
+    for name, symbol in zip(names, _mapped_symbols(content, names)):
+        kind = approved.get(frdestinations.key(name)) or frdestinations.tourist_kind(
+            name, colour=colour, symbol=symbol)
+        if kind:
+            result[name] = kind
+    return result
+
+
+def _tourist_symbol(kind):
+    return {'castle': 'chateau', 'monument': 'monument'}.get(kind, '')
+
+
 def reviewed_register(block):
     colour = block.get('colour', 'white')
     register = dict(names=[], colour=colour, italic=bool(block.get('italic')),
                     distances=block.get('distances', ()))
     source_names = block.get('names', ())
     symbols = _destination_symbols(block, source_names)
+    if colour == 'brown':
+        tourist = tourist_names(block)
+        symbols = [symbol or _tourist_symbol(tourist.get(name)) for name, symbol in zip(source_names, symbols)]
     raw_badges = block.get('route_badge', ())
     if isinstance(raw_badges, str):
         raw_badges = [raw_badges]
@@ -154,11 +295,21 @@ def registers(content, exit=False, directional=False):
     symbols = _destination_symbols(content, raw_names)
     destinations = [(i, name) for i, value in enumerate(raw_names)
                     if (name := sm.clean(value)) and name.casefold() not in service_keys][:6]
-    names = [name for _, name in destinations]
     if content.get('route_only'):
         return []                 # a current route number is not a city destination
-    if not names:
-        return service_registers
+    tourist = tourist_names(content)
+    heritage = [(i, name) for i, name in destinations if raw_names[i] in tourist]
+    destinations = [(i, name) for i, name in destinations if raw_names[i] not in tourist]
+    distances = content.get('distances', ())
+
+    def mapped_distances(rows):
+        return [distances[i] for i, _ in rows] if distances and len(distances) == len(raw_names) else ()
+
+    brown = [dict(names=[name for _, name in heritage], colour='brown', italic=False,
+                  distances=mapped_distances(heritage),
+                  symbols=[symbols[i] or _tourist_symbol(tourist[raw_names[i]]) for i, _ in heritage])] if heritage else []
+    if not destinations:
+        return brown + service_registers
     colour = content.get('colour')
     if colour not in ('blue', 'green', 'white', 'yellow'):
         routes = refs(content)
@@ -167,13 +318,12 @@ def registers(content, exit=False, directional=False):
             whites = [(i, n) for i, n in destinations if not frdestinations.is_green(n)]
             return [dict(names=[n for _, n in group], symbols=[symbols[i] for i, _ in group],
                          colour=colour, italic=False, distances=())
-                    for group, colour in ((greens, 'green'), (whites, 'white')) if group] + service_registers
+                    for group, colour in ((greens, 'green'), (whites, 'white')) if group] + brown + service_registers
         colour = 'blue'
-    distances = content.get('distances', ())
     if distances and len(distances) == len(raw_names):
-        distances = [distances[i] for i, _ in destinations]
-    return [dict(names=names, colour=colour, italic=False, distances=distances,
-                 symbols=[symbols[i] for i, _ in destinations])] + service_registers
+        distances = mapped_distances(destinations)
+    return [dict(names=[n for _, n in destinations], colour=colour, italic=False, distances=distances,
+                 symbols=[symbols[i] for i, _ in destinations])] + brown + service_registers
 
 
 def prop_registers(blocks, *, exit, overhead, confirmation):
@@ -246,16 +396,17 @@ def compose(content, exit=False, distance='', lanes=2, roadside=False, confirmat
     pitch = cap*1.55
     arrow_band = .90 if arrow_lanes else 0.
     panels = []
-    # Exit arrows normally belong in the header. An explicitly mapped branch
-    # with its own lanes uses a row of downward arrows in the last register.
+    # Exit arrows normally belong in the header. Lane arrows stay with the
+    # normal destinations when an additional brown register is present.
+    arrow_panel = next((i for i in range(len(blocks)-1, -1, -1) if blocks[i]['colour'] != 'brown'), len(blocks)-1)
     for i, b in enumerate(blocks):
         height = margin*2+len(b['names'])*pitch-(pitch-cap)
         if b.get('toll'):
             height += TOLL_BAND
-        if i == len(blocks)-1:
+        if i == arrow_panel:
             height += arrow_band
         panels.append(dict(b, height=height, cap=cap, margin=margin,
-                           arrow_lanes=arrow_lanes if i == len(blocks)-1 else 0))
+                           arrow_lanes=arrow_lanes if i == arrow_panel else 0))
     header = bool(exit and not branch_lanes and (numbered or route_ref or distance or not roadside))
     if header:
         panels.insert(0, dict(colour='white', names=[], height=.58, header=True,
@@ -334,11 +485,12 @@ def finalize(sign):
     main = [p for p in panels if not p['exit']]
     exits = [p for p in panels if p['exit']]
     if len(main) > 1:
-        names, symbols, routes = [], {}, []
+        names, symbols, routes, tourist = [], {}, [], {}
         for p in main:
             label = full_label(p['label'])
             if not label.get('route_only'):
                 group = label.get('names', ())
+                tourist.update(tourist_names(label))
                 for name, symbol in zip(group, _mapped_symbols(label, group)):
                     if name not in names:
                         names.append(name)
@@ -355,6 +507,8 @@ def finalize(sign):
         mapped = {name: symbols[name] for name in label['names'] if name in symbols}
         if mapped:
             label['symbols_by_name'] = mapped
+        if tourist:
+            label['fr_tourist_names'] = {name: tourist[name] for name in label['names'] if name in tourist}
         first['label'] = label
         plan = compose(first['label'], lanes=first.get('fr_lanes', 2))
         first.update(fr_plan=plan, width=plan['width'], height=plan['height'])
@@ -388,7 +542,7 @@ def finalize(sign):
 
 
 def colour_index(colour):
-    return {'blue': BLUE, 'green': GREEN, 'white': sm.WHITE, 'yellow': sm.YELLOW}.get(colour, sm.WHITE)
+    return {'blue': BLUE, 'green': GREEN, 'white': sm.WHITE, 'yellow': sm.YELLOW, 'brown': BROWN}.get(colour, sm.WHITE)
 
 
 def text(mesh, value, x, z, cap, width, colour='white', left=False, italic=False, right=False, font=None,
@@ -406,7 +560,7 @@ def text(mesh, value, x, z, cap, width, colour='white', left=False, italic=False
         height = min(cap, width/max(rbound-lbound, .01))
         stretch = sm.face_font(font)['horizontal_scale']
         origin = x-(lbound+rbound)*height/2
-        material = sm.print_ink(sm.GLYPH_WHITE if colour in ('blue', 'green') else sm.GLYPH)
+        material = sm.print_ink(sm.GLYPH_WHITE if colour in LIGHT_LETTERS else sm.GLYPH)
         for glyph, cursor, scale in shapes:
             l, b, r, t = glyph['bounds']
             u0, v0, u1, v1 = glyph['uv']
@@ -418,7 +572,7 @@ def text(mesh, value, x, z, cap, width, colour='white', left=False, italic=False
                                  (right_x,y,high_z),(left_x,y,high_z)],
                       [(u0,v0),(u1,v0),(u1,v1),(u0,v1)])
     else:
-        mesh.text(value, z, y, cap, width, white=colour in ('blue', 'green'),
+        mesh.text(value, z, y, cap, width, white=colour in LIGHT_LETTERS,
                   font_key=font, x_offset=x, centre_ink=True, uppercase=False, printed=True)
     if italic:
         # A geometric slant is an illustration of L4, not a supplied L4 font.
@@ -436,7 +590,7 @@ def arrow(mesh, x, z, height=.68, side=0, colour='blue'):
     angle = side*np.pi/4 if side else 0.
     cosine, sine = dmath.cos(angle), dmath.sin(angle)
     rot = np.array([[cosine, -sine], [sine, cosine]])
-    mat = sm.print_ink(sm.WHITE if colour in ('blue', 'green') else sm.BLACK)
+    mat = CREAM if colour == 'brown' else sm.print_ink(sm.WHITE if colour in LIGHT_LETTERS else sm.BLACK)
     for poly in (shaft, head):
         p = np.asarray(poly)*scale
         if side:
@@ -527,10 +681,21 @@ def _draw_destination_mark(mesh, symbol, badge, x, z):
 
 
 def toll_inset(mesh, z):
-    cap = .17
-    width = sm.measure('péage', 'din')[0]*cap+.23
-    inset_board(mesh, width, .27, z, BLUE, sm.WHITE, .020)
-    text(mesh, 'péage', 0., z, cap, width-.14, 'blue', italic=True, font='din', y=INSET_LEGEND_Y)
+    import frroadmesh as fr
+
+    legend = 'péage'
+    width = sm.measure(legend, 'din')[0]*TOLL_BADGE_CAP+.45
+    stroke = .026
+    radius = .055
+    # The blue sign face also supplies the badge's background. Keep the
+    # border and glyphs on one printed layer, with no solid inset between.
+    outer = fr._outline(width, TOLL_BADGE_HEIGHT, z, radius)
+    inner = fr._outline(width-2*stroke, TOLL_BADGE_HEIGHT-2*stroke, z, radius-stroke)
+    for i in range(len(outer)):
+        j = (i+1) % len(outer)
+        mesh.face(sm.print_ink(sm.WHITE), [(x, INSET_LEGEND_Y, local_z)
+                  for x, local_z in (outer[i], outer[j], inner[j], inner[i])])
+    text(mesh, legend, 0., z, TOLL_BADGE_CAP, width-.25, 'blue', italic=True, font='din', y=INSET_LEGEND_Y)
 
 
 def route_cartouches(mesh, rows, z):
@@ -565,7 +730,7 @@ def draw(mesh, plan, x=0., bottom=0.):
     for p in plan['panels']:
         z = bottom+(p['top']+p['bottom'])/2
         fr.board(mesh, width, p['height'], z, colour_index(p['colour']),
-                 edge=sm.WHITE if p['colour'] in ('blue', 'green') else sm.BLACK, r=.035)
+                 edge=CREAM if p['colour'] == 'brown' else sm.WHITE if p['colour'] in LIGHT_LETTERS else sm.BLACK, r=.035)
         if p.get('header'):
             if p['ref']:
                 badge_width = max(.88, .55+sm.measure(p['ref'], 'l1')[0]*.23)
@@ -621,7 +786,7 @@ def draw(mesh, plan, x=0., bottom=0.):
                      p['colour'], right=True)
         if p.get('toll'):
             legend_bottom = first_row-(len(p['names'])-1)*cap*1.55-cap/2
-            toll_inset(mesh, legend_bottom-TOLL_BAND*.62)
+            toll_inset(mesh, legend_bottom-TOLL_BADGE_GAP-TOLL_BADGE_HEIGHT/2)
         n = p.get('arrow_lanes', 0)
         for i in range(n):
             arrow(mesh, width*((i+.5)/n-.5), bottom+p['bottom']+.13, .68, colour=p['colour'])

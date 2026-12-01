@@ -1,9 +1,11 @@
-"""Occasional French motorway boards anchored to documented features and directed roads."""
+"""French scenery boards anchored to documented features and directed roads."""
 from collections import defaultdict
 from functools import lru_cache
+import gzip
 import hashlib
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 
@@ -16,8 +18,11 @@ import signshards
 
 
 DATA = Path(__file__).with_name('data') / 'fr_scenery_sites.json'
+NATIONAL_DATA = DATA.with_name('fr_scenery_national.json.gz')
 HALO_M = 155.
 RELOCATION_M = (0., -18., 18., -36., 36., -54., 54.)
+REGIONAL_OFFSETS_M = (0., 18., 36., 54., 78., 102., 126.)
+REGIONAL_REVIEW_M = 240.
 ROAD_CLASSES = (*exitsigns.MAIN_CLASSES, *exitsigns.EXPRESSWAY_CLASSES)
 NAMED = {'tourist', 'river', 'viaduct', 'regional_welcome'}
 FACILITIES = {'escape_ramp', 'truck_inspection', 'pull_over'}
@@ -27,31 +32,38 @@ KINDS = NAMED | FACILITIES | {'crosswind'}
 @lru_cache(maxsize=1)
 def _catalogue():
     tiles = defaultdict(list)
-    try:
-        content = DATA.read_bytes()
-        data = json.loads(content)
-        if data['format'] != 1:
-            return None, {}
-        for row in data['sites']:
-            lon, lat = row['point']
-            if row['kind'] in KINDS and row.get('source'):
-                tiles[signshards.tile(lat, lon)].append(row)
-    except (OSError, ValueError, TypeError, KeyError):
-        return None, {}
-    return hashlib.sha256(b'fr-scenery-v1\0' + content).hexdigest()[:16], dict(tiles)
+    digest = hashlib.sha256(b'fr-scenery-v2')
+    seen = set()
+    for path in (DATA, NATIONAL_DATA):
+        try:
+            content = path.read_bytes()
+            data = json.loads(gzip.decompress(content) if path.suffix == '.gz' else content)
+            if data['format'] != 1:
+                continue
+            for row in data['sites']:
+                lon, lat = row['point']
+                if row['kind'] in KINDS and row.get('source') and row['id'] not in seen:
+                    tiles[signshards.tile(lat, lon)].append(row)
+                    seen.add(row['id'])
+        except (OSError, ValueError, TypeError, KeyError, EOFError):
+            continue
+        digest.update(content)
+    return digest.hexdigest()[:16] if seen else None, dict(tiles)
 
 
 def version():
-    return _catalogue()[0]
+    import frregionborders
+
+    return _catalogue()[0], frregionborders.version()
 
 
-def records(frame, box):
+def records(frame, box, halo=HALO_M):
     """Fetch only nearby entries from the bundled catalogue."""
     tiles = _catalogue()[1]
     if not tiles:
         return []
     x0, y0, x1, y1 = box
-    h = HALO_M
+    h = halo
     lat, lon, _ = frame.enu_to_geodetic(np.array([x0-h, x0-h, x1+h, x1+h]),
                                         np.array([y0-h, y1+h, y0-h, y1+h]), 0.)
     west, east, south, north = float(min(lon)), float(max(lon)), float(min(lat)), float(max(lat))
@@ -63,17 +75,25 @@ def records(frame, box):
 
 def _road(frame, site, point, axis, pavements):
     """Match the indexed way, or a single replacement ribbon along the surveyed approach."""
+    road_fid = site.get('road_fid')
     ways = set(site.get('road_ids', ()))
     trace = exitsigns._xy(frame, site['approach']) if len(site.get('approach', ())) >= 3 else None
     exact, aligned = [], []
     for i in exitsigns._near_rows(pavements, point, 22.):
         row = pavements[i]
         fid, spec, _, _ = row
-        if spec.link or spec.cls not in ROAD_CLASSES:
+        if spec.link:
             continue
-        matched = exitsigns._way_id(fid) in ways
-        if not spec.oneway and (not matched or spec.cls == 'motorway'):
-            continue
+        if road_fid is not None:
+            if str(fid) != road_fid:
+                continue
+            matched = True
+        else:
+            if spec.cls not in ROAD_CLASSES:
+                continue
+            matched = exitsigns._way_id(fid) in ways
+            if not spec.oneway and (not matched or spec.cls == 'motorway'):
+                continue
         near = exitsigns._nearest(point, [row])
         if near is None or near[0] > 16.:
             continue
@@ -124,7 +144,8 @@ def _facility_matches(frame, site, near, axis, left_hand):
     return 0. <= forward <= 900. and -2. <= lateral <= 180.
 
 
-def _position(frame, site, box, elev, chunks, left_hand, occupied, pavement, barriers, match):
+def _position(frame, site, box, elev, chunks, left_hand, occupied, pavement, barriers, match, footprints=None,
+              region_at=None):
     import euguardrails
     import frmotorway_layout
     import frscenery_signs as art
@@ -134,6 +155,7 @@ def _position(frame, site, box, elev, chunks, left_hand, occupied, pavement, bar
     near, travel, road_width = match
     _, _, _, line, segment, t, _, tangent = near
     kind, legend = site['kind'], site.get('name', '')
+    entering = site['region_codes'][-1] if region_at is not None else None
     detail, distance = site.get('detail', ''), site.get('distance_m')
     width, height = art.size(kind, legend, detail=detail, distance_m=distance)
     if width <= 0. or height <= 0.:
@@ -144,7 +166,10 @@ def _position(frame, site, box, elev, chunks, left_hand, occupied, pavement, bar
     seed = arc[segment] + t * (arc[segment + 1] - arc[segment])
     sign_dir = 1 if dnp.dot(travel, tangent) > 0 else -1
     offsets = (0.,) if distance is not None else RELOCATION_M
-    if kind == 'regional_welcome':
+    if site.get('region_codes'):
+        limit = site.get('max_advance_m', REGIONAL_OFFSETS_M[-1])
+        offsets = tuple(d for d in REGIONAL_OFFSETS_M if d <= limit)
+    elif kind == 'regional_welcome':
         offsets = tuple(d for d in offsets if d >= 0.)
     elif kind in FACILITIES:
         offsets = tuple(d for d in offsets if d <= 0.)
@@ -158,6 +183,8 @@ def _position(frame, site, box, elev, chunks, left_hand, occupied, pavement, bar
         road, direction = points[0], tangents[0] * sign_dir
         if dnp.dot(travel, direction) < .82 or exitsigns._on_deck(road, chunks, 2.):
             continue
+        if region_at is not None and region_at(road) != entering:
+            continue
         across = np.array([direction[1], -direction[0]])
         edge = frmotorway_layout.lane_edge(near, road_width, across * side)
         for verge in (2.25, 1.35, .80, 3.5, 5.25, 7.25):
@@ -165,6 +192,10 @@ def _position(frame, site, box, elev, chunks, left_hand, occupied, pavement, bar
             if not (box[0] <= centre[0] < box[2] and box[1] <= centre[1] < box[3]):
                 continue
             if not pavement.clear(centre, radius) or exitsigns._on_deck(centre, chunks, radius):
+                continue
+            if footprints is not None and not footprints.clear(centre, radius):
+                continue
+            if region_at is not None and region_at(centre) != entering:
                 continue
             feet = [centre + across * width * fraction for fraction in post_offsets]
             if not all(barriers.clear(foot, .30) for foot in feet):
@@ -182,19 +213,53 @@ def _position(frame, site, box, elev, chunks, left_hand, occupied, pavement, bar
     return None
 
 
+def _reviewed_crossing(name, near, travel, reviewed):
+    """Keep a catalogued board on its directed approach when it covers the crossing."""
+    fid, point = near[1], near[6]
+    way = exitsigns._way_id(fid)
+    right = np.array([travel[1], -travel[0]])
+    for legend, other_fid, q, direction in reviewed:
+        delta = q - point
+        if name != legend or dnp.dot(direction, travel) < .87 or dnp.norm(delta) > REGIONAL_REVIEW_M:
+            continue
+        if fid == other_fid or (way is not None and way == exitsigns._way_id(other_fid)):
+            return True
+        if abs(dnp.dot(delta, right)) <= 4.:
+            return True
+    return False
+
+
 def placements(frame, context, box, elev, chunks=(), left_hand=False, occupied=(), md=None, *, sites=None):
     """Share clearance decisions with neighboring tiles, then give each sign one owner."""
     from dem import DemUnavailable
     from frtollsites import _mapped_barriers, local_decks
     import revisit
 
-    sites = records(frame, box) if sites is None else sites
-    if not sites:
+    if sites is None:
+        import frregionborders
+
+        sites = records(frame, box)
+        crossings = frregionborders.records(frame, box, context, left_hand)
+        if crossings:
+            sites = [site for site in sites if site['kind'] != 'regional_welcome']
+            sites.extend(site for site in records(frame, box, HALO_M + REGIONAL_REVIEW_M)
+                         if site['kind'] == 'regional_welcome')
+            sites.extend(crossings)
+    ordered = sorted(sites, key=lambda row: (bool(row.get('region_codes')), row['kind'] not in FACILITIES,
+                                             str(row['id'])))
+    if not ordered:
         return []
-    selected, seen = [], set()
+    selected, seen, reviewed = [], set(), []
     extra = np.array([-1., -1., 1., 1.])
     area = np.asarray(box) + extra * HALO_M
-    for site in sorted(sites, key=lambda row: (row['kind'] not in FACILITIES, str(row['id']))):
+    review_area = area + extra * REGIONAL_REVIEW_M
+    footprints = None
+    region_at = None
+    if any(site.get('region_codes') for site in ordered):
+        import frregionborders
+
+        region_at = frregionborders.region_lookup(frame, box)
+    for site in ordered:
         kind = site['kind']
         if (kind not in KINDS or site['id'] in seen or not site.get('source')
                 or kind in NAMED and not site.get('name')):
@@ -203,7 +268,9 @@ def placements(frame, context, box, elev, chunks=(), left_hand=False, occupied=(
         point, = exitsigns._xy(frame, [site['point']])
         axis = np.asarray(site['travel'], float)
         norm = float(dnp.norm(axis))
-        if not .98 <= norm <= 1.02 or np.any(point < area[:2]) or np.any(point >= area[2:]):
+        generated = bool(site.get('region_codes'))
+        site_area = review_area if kind == 'regional_welcome' and not generated else area
+        if not .98 <= norm <= 1.02 or np.any(point < site_area[:2]) or np.any(point >= site_area[2:]):
             continue
         axis /= norm
         lon_lat = np.asarray([site['point']])
@@ -211,17 +278,29 @@ def placements(frame, context, box, elev, chunks=(), left_hand=False, occupied=(
         match = _road(frame, site, point, axis, pavements)
         if match is None or not _facility_matches(frame, site, match[0], match[1], left_hand):
             continue
+        if generated and _reviewed_crossing(site['name'], match[0], match[1], reviewed):
+            continue
         nearby = (*chunks, *local_decks(frame, context, lon_lat))
         pavement = signplacement.Context(exitsigns._outlines(pavements))
         local_area = (*point, *point)
-        barriers = _mapped_barriers(md, frame, [point], search_box=np.asarray(local_area) + extra * 90.)
+        reach = 155. if generated else 90.
+        barriers = _mapped_barriers(md, frame, [point], search_box=np.asarray(local_area) + extra * reach)
         try:
-            sign = _position(frame, site, area, elev, nearby, left_hand, (*occupied, *selected), pavement, barriers, match)
+            if generated and footprints is None and hasattr(md, 'cell'):
+                import buildings
+
+                footprints = signplacement.Context(buildings.near_rings(frame, SimpleNamespace(box=area), None,
+                                                                        md, margin=8.))
+            sign = _position(frame, site, site_area, elev, nearby, left_hand, (*occupied, *selected),
+                             pavement, barriers, match, footprints if generated else None,
+                             region_at if generated else None)
         except DemUnavailable:
             revisit.fault(here=True)
             continue
         if sign is not None:
             selected.append(sign)
+            if kind == 'regional_welcome' and not generated:
+                reviewed.append((site['name'], match[0][1], sign['road_point'], sign['travel']))
     return [sign for sign in selected if signlayout.owns(box, sign)]
 
 

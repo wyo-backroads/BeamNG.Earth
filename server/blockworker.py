@@ -1739,6 +1739,26 @@ def _de_routes(md, keys):
     return out
 
 
+def _roundabout_roads(md, keys, loaded):
+    """Ground-road sources beyond the drawn tile's normal cell set, only for French roundabout routing."""
+    from concurrent.futures import CancelledError
+
+    out = []
+    for key in keys:
+        if key not in loaded:
+            try:
+                cell = md.cell(key, layers=("roads",), kind="demand")
+                if (layer := cell.layers.get("roads")) is not None:
+                    out.append(layer)
+            except CancelledError:
+                raise
+            except Exception as error:
+                import revisit
+                revisit.fault(here=True)
+                log.debug("roundabout routes of %s: %s", key, error)
+    return out
+
+
 DEM_WARM_MARGIN_M = 250.0   # m round a road tile whose DEM tiles _dem_warm fetches ahead (its roads' overlap, props)
 DEM_WARM_MAX = 64           # DEM tiles at most (a coarse zoom's tile covers the box anyway)
 _dem_warm_ex = None
@@ -1928,6 +1948,8 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
     drives = []
     mapped_drives = [] if frontage_country else None
     import euguardrails
+    french_crossings = [] if signs is not None and country == 'FR' and euguardrails.enabled() else None
+    french_parking_zones = [] if french_crossings is not None else None
     sign_obstacles=None
     if buildings and euguardrails.enabled():
         import signplacement
@@ -1962,8 +1984,13 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
                                  roads_out=near_roads, median_clearance_out=median_clearance, skin_margin=skin_margin,
                                  walks_raw=walks_raw,
                                  pole_profile=pole_profile, signs=signs, roadside_jobs=roadside_jobs, gore_planners=gore_planners,
+                                 route_layers=lambda keys: _de_routes(_s.md, keys),
+                                 route_roads=lambda keys: _roundabout_roads(_s.md, keys, cell_keys),
                                  driveways_out=mapped_drives,
-                                 signals=furniture.signals_for(_s.md, frame, near_cells), nodes=nodes, drive=drive,
+                                 signals=furniture.signals_for(_s.md, frame, near_cells, marked_crossings_out=french_crossings,
+                                                               parking_zones_out=french_parking_zones),
+                                 nodes=nodes, drive=drive, french_crossings=french_crossings,
+                                 french_parking_zones=french_parking_zones,
                                  development=developmentmod.for_tile(_s.md, frame, tx, ty),
                                  clearance_out=clearance, towns=towns, de_on=de_junctions, de_routes=de_routes,
                                  # (the mapped utility poles mappedpoles.tile_poles draws: no guessed ones along them)
@@ -2221,7 +2248,8 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
         try:
             props.extend(fences.rows(frame, infra_fn, box, elev, decks=[{"n": np.column_stack((xy, z)), "w": spec.width}
                                                                         for _f, spec, xy, z, _l in deck_parts] + rail_decks,
-                                     roads=near_roads, french=frontage_country == "FR"))
+                                     roads=near_roads, french=frontage_country == "FR",
+                                     guardrail_rows=guardrail_rows + (mapped_halo or []) if frontage_country == "FR" else ()))
         except Exception as ex:
             log.warning("fences: tile %s_%s: %s: %s", tx, ty, type(ex).__name__, ex)
         import picnic
@@ -2235,18 +2263,25 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
             log.warning("picnic: tile %s_%s: %s: %s", tx, ty, type(ex).__name__, ex)
         import busfurniture
         import shelters
+        french_town = frontage_country == "FR" and euguardrails.enabled()
         try:                            # (not under a bus station's roof, nor in its bays: it has its own)
             props.extend(busfurniture.clear_of_stations(shelters.rows(frame, infra_fn, box, elev, near_roads, lambda k: _s.md.cell(
-                k, layers=("roads",), kind="demand").layers.get("roads"), country=country), frame, _s.md, box))
+                k, layers=("roads",), kind="demand").layers.get("roads"), country="FR" if french_town else country,
+                fr_signs=french_town, obstacles=sign_obstacles), frame, _s.md, box))
         except Exception as ex:
             log.warning("shelters: tile %s_%s: %s: %s", tx, ty, type(ex).__name__, ex)
         import fast
         import areaprops as places
         try:           # (mapped benches, bins, hydrants ...: furniture.place's guessed ones give way to them)
             mapped = {}
-            srows = places.street_rows(frame, box, _s.md, elev, near_roads, country, mapped_out=mapped)
+            srows = places.street_rows(frame, box, _s.md, elev, near_roads, "FR" if french_town else country,
+                                       mapped_out=mapped, french=french_town, obstacles=sign_obstacles)
             props[:] = places.drop_inferred(props, mapped)
             props.extend(srows)
+            if french_town and places.ENABLED:
+                import frtownprops
+
+                props.extend(frtownprops.rows(frame, box, _s.md, elev, near_roads, sign_obstacles, props))
         except fast.NativeMissing:
             raise
         except Exception as ex:

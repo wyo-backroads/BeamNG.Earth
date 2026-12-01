@@ -35,6 +35,10 @@ WALL_LEN, WALL_ALONG, WALL_ACROSS, WALL_H = 4.0, 2.0, 1.25, 2.4
 # French acoustic panels have a centred pivot and clear glazing above a low plinth.
 FR_WALL_HALF_M, FR_WALL_JOIN_M = .16, .04
 FR_WALL_OPAQUE_H, FR_WALL_SINK_M = .34, .35
+FR_WALL_RAIL_CLEAR_M = .25
+FR_WALL_RAIL_SHIFT_M = 3.5
+FR_WALL_TAPER_M = .35     # at most this much crosswise shift between neighbouring 4 m panels
+PANEL_MAX_GRADE = .70     # an abrupt terrain step is not a reason to tip the model onto its side
 # its flat face is the full-height one at local x = 2.5; the other side has a 0.48 m base and a slope up
 # (the mesh: 9.6 m2 of face at +x against 2.0 m2 at -x), so a panel is laid with local +x toward the road.
 # A noise wall stands off the carriageway it runs along, not on the mapped line the way happens to have: the line
@@ -169,9 +173,10 @@ def _place(group, centre, tangent):
             _yaw(ty, -tx))
 
 
-def noise_face(row):
+def noise_face(row, *, endpoint_heights=False):
     """Return the road-facing endpoints and opaque Z limits of an emitted wall row."""
-    group, x, y, z, yaw, scale, *_ = row
+    group, x, y, z, _, _, height, *_ = row
+    scale = height / WALL_H
     if group == G_FR_WALL:
         front, along = FR_WALL_HALF_M, -WALL_ALONG-FR_WALL_JOIN_M
         length, base, top = -2.*along, -FR_WALL_SINK_M, FR_WALL_OPAQUE_H
@@ -179,11 +184,202 @@ def noise_face(row):
         front, along, length, base, top = 2 * WALL_ACROSS, 0., WALL_LEN, 0., WALL_H
     else:
         raise ValueError(f'Not a noise wall: {group}')
-    angle = math.radians(yaw)
+    side, axis, up = _row_basis(row)
+    start = np.array([x, y, z]) + scale*(side*front+axis*along)
+    ends = np.stack((start, start+scale*length*axis))
+    if endpoint_heights:
+        # At a fixed XY on the plane, the top of a tilted plinth shifts along
+        # the wall as well as up. Account for that shift in its height there.
+        return ends[:, :2], ends[:, 2]+scale*base/up[2], ends[:, 2]+scale*top/up[2]
+    return ends[:, :2], ends[:, 2].mean()+scale*base/up[2], ends[:, 2].mean()+scale*top/up[2]
+
+
+def _row_basis(row):
+    if len(row) >= 17:
+        return np.asarray(row[8:17]).reshape(3, 3)
+    angle = math.radians(row[4])
     c, s = dmath.cos(angle), dmath.sin(angle)
-    axis = np.array([-s, c])
-    start = np.array([x, y]) + scale * (np.array([c, s]) * front + axis * along)
-    return np.stack((start, start + scale*length*axis)), z + scale*base, z + scale*top
+    return np.array([[c, s, 0.], [-s, c, 0.], [0., 0., 1.]])
+
+
+def _deck_ends(centres, axes, ends, heights, decks):
+    """Sample the same longitudinally aligned deck that supports the panel centre."""
+    import furniture
+
+    best = np.full(len(centres), np.inf)
+    samples = np.full((len(centres), 2), np.nan)
+    for deck in decks:
+        line = np.asarray(deck.get('n', ()), float)
+        if line.ndim != 2 or line.shape[1] < 3 or len(line) < 2:
+            continue
+        at, direction = furniture._at(line, furniture._project(line, centres))
+        distance = dnp.norm(at[:, :2]-centres, axis=1)
+        match = ((distance < best) & (distance <= float(deck.get('w', 0.))/2+DECK_WIDE_REACH_M)
+                 & (abs(at[:, 2]-heights) < .08) & (abs((axes*direction).sum(1)) >= .6))
+        if match.any():
+            probes = ends[match].reshape(-1, 2)
+            z = furniture._at(line, furniture._project(line, probes))[0][:, 2].reshape(-1, 2)
+            samples[match], best[match] = z, distance[match]
+    return samples
+
+
+def _ground_samples(frame, elev, points):
+    lat, lon, _ = frame.enu_to_geodetic(*points.T, 0.)
+    return np.asarray(frame.geodetic_to_enu(lat, lon, np.asarray(elev(lat, lon), float))[2])
+
+
+def _slope_rows(rows, ground, decks=(), elevated=()):
+    """Fit each rigid panel's base to its longitudinal chord and keep its joins and pivot."""
+    from dem import DemUnavailable
+    import revisit
+
+    shapes = {G_CHAIN: (CHAIN_H, CHAIN_LEN, (-CHAIN_OX, 0., -CHAIN_LIFT), .04, 0.),
+              G_WALL: (WALL_H, WALL_LEN, (WALL_ACROSS, WALL_ALONG, 0.), WALL_ACROSS, 0.),
+              G_FR_WALL: (WALL_H, WALL_LEN, (0., 0., 0.), FR_WALL_HALF_M, FR_WALL_SINK_M-.04)}
+    shapes.update({f'fr_fence_{style}': (height, PANEL_M, (0., 0., 0.), .14, .035)
+                   for style, height in FR_HEIGHTS.items()})
+    panels = [(i, row, shapes[row[0]]) for i, row in enumerate(rows) if row[0] in shapes]
+    if not panels:
+        return rows
+    indices, source, model = zip(*panels)
+    height, length, pivots, depth, sink = map(np.asarray, zip(*model))
+    lifts = np.array([r[0] in WALL_GROUPS for r in source])
+    scale = np.array([r[6] for r in source])/height
+    base = np.array([r[1:4] for r in source])
+    flat = np.array([_row_basis(r) for r in source])
+    centres = base+(pivots[:, :, None]*scale[:, None, None]*flat).sum(axis=1)
+    along = flat[np.arange(len(source)), lifts.astype(int), :2]
+    across = flat[np.arange(len(source)), (~lifts).astype(int), :2]
+    half = scale*length/2
+    ends = centres[:, None, :2] + along[:, None, :]*half[:, None, None]*np.array([-1., 1.])[None, :, None]
+    on_deck = np.asarray(elevated, bool)[np.array(indices)] if len(elevated) else np.zeros(len(indices), bool)
+    samples = np.full((len(source), 2), np.nan)
+    if on_deck.any():
+        samples[on_deck] = _deck_ends(centres[on_deck, :2], along[on_deck], ends[on_deck], centres[on_deck, 2], decks)
+    land = ~on_deck
+    try:
+        if land.any():
+            samples[land] = ground(ends[land].reshape(-1, 2)).reshape(-1, 2)
+        grade = np.clip((samples[:, 1]-samples[:, 0])/(2*half), -PANEL_MAX_GRADE, PANEL_MAX_GRADE)
+        grade[abs(grade) < .006] = 0.
+        ratios = np.sqrt(1.+dnp.sq(np.where(np.isfinite(grade), grade, 0.)))
+        # Keep the deeper, scaled panel's near face at the original road setback.
+        shift = flat[:, 0, :2]*((ratios-1.)*scale*depth*lifts)[:, None]
+        centres[:, :2] -= shift
+        # Lower the plane over irregular or cross-sloped ground wherever the
+        # footprint's lowest point would otherwise expose the panel's base.
+        selected = np.flatnonzero(land & np.isfinite(grade))
+        if len(selected):
+            reach = across[selected]*(depth[selected]*scale[selected]*ratios[selected])[:, None]
+            tips = ends[selected]-shift[selected, None, :]
+            probes = np.stack((tips-reach[:, None], tips+reach[:, None]))
+            terrain = ground(np.concatenate((probes.reshape(-1, 2), centres[selected, :2])))
+            corners = terrain[:-len(selected)].reshape(2, len(selected), 2).min(0)
+            roots = np.minimum(samples[selected].mean(1), terrain[-len(selected):])
+            residual = corners-grade[selected, None]*half[selected, None]*np.array([-1., 1.])
+            centres[selected, 2] = np.fmin(roots, residual.min(1)+sink[selected])
+    except DemUnavailable:
+        # A panel can extend into an unavailable DEM tile even when its pivot
+        # is available. Keep the previously anchored rows and retry this tile.
+        revisit.fault(here=True)
+        return rows
+    rows = list(rows)
+    for j, i in enumerate(indices):
+        g = grade[j]
+        if not np.isfinite(g) or (g == 0. and abs(centres[j, 2]-base[j, 2]-scale[j]*pivots[j, 2]) < .016):
+            continue
+        ratio = ratios[j]
+        size = scale[j]*ratio
+        basis = flat[j].copy()
+        basis[int(lifts[j])] = np.r_[along[j], g]/ratio
+        basis[2] = np.cross(basis[0], basis[1])
+        origin = centres[j]-dnp.matmul(pivots[j]*size, basis)
+        row = list(source[j])
+        row[1:4] = [round(float(v), 2) for v in origin]
+        row[6] = float(height[j]*size)
+        if g:
+            row.extend(round(float(v), 8) for v in basis.ravel())
+        rows[i] = row
+    return rows
+
+
+def _rail_footprints(rows):
+    from guardrails import ALL_GROUPS, G_JERSEY, G_JERSEY_END
+
+    a, b, width = [], [], []
+    for row in rows:
+        if len(row) < 17:
+            continue
+        group = int(row[0])
+        if not 0 <= group < len(ALL_GROUPS) or not ALL_GROUPS[group].startswith(("guardrail", "jersey", "cable")):
+            continue
+        concrete = group in (G_JERSEY, G_JERSEY_END)
+        point = np.asarray(row[1:4], np.float64)
+        arm = np.asarray(row[11:14] if concrete else row[8:11], np.float64) * 1.5
+        a.append(point - arm)
+        b.append(point + arm)
+        width.append(.42 if concrete else .36)
+    return np.asarray(a).reshape(-1, 3), np.asarray(b).reshape(-1, 3), np.asarray(width)
+
+
+def _outside_rails(centre, tangent, outward, z, rails):
+    """Outward movement needed beside rails intersecting this panel's station and level."""
+    a, b, half = rails
+    if not len(a):
+        return 0.
+    margin = FR_WALL_HALF_M + half + FR_WALL_RAIL_CLEAR_M
+    ab = b - a
+    relative = a[:, :2] - centre
+    sa = dnp.matmul(relative, tangent)
+    ds = dnp.matmul(ab[:, :2], tangent)
+    sb = sa + ds
+    reach = WALL_ALONG + FR_WALL_JOIN_M + margin
+    near = ((np.minimum(sa, sb) <= reach) & (np.maximum(sa, sb) >= -reach) &
+            (np.minimum(a[:, 2], b[:, 2]) <= z + WALL_LEVEL_M) &
+            (np.maximum(a[:, 2], b[:, 2]) >= z - WALL_LEVEL_M))
+    if not near.any():
+        return 0.
+    sa, ds, reach, margin = sa[near], ds[near], reach[near], margin[near]
+    moving = abs(ds) > 1e-6
+    safe_ds = np.where(moving, ds, 1.)
+    low = np.where(moving, np.clip((-reach-sa)/safe_ds, 0., 1.), 0.)
+    high = np.where(moving, np.clip((reach-sa)/safe_ds, 0., 1.), 1.)
+    lateral = dnp.matmul(relative[near], outward)
+    step = dnp.matmul(ab[near, :2], outward)
+    first, last = lateral + low*step, lateral + high*step
+    nearest, furthest = np.minimum(first, last), np.maximum(first, last)
+    conflict = (nearest <= margin) & (furthest >= -margin)
+    return max(0., float(np.max((furthest + margin)[conflict], initial=0.)))
+
+
+def _place_french_run(pending, original, moves):
+    """Keep neighbouring panels joined where an individual rail requires extra setback."""
+    if not moves:
+        return
+    indexes, normals, axes, shifts = map(np.asarray, zip(*moves))
+    linked = np.array([b == a+1 and pending[a][7:9] == pending[b][7:9]
+                       for a, b in zip(indexes[:-1], indexes[1:])], bool)
+    linked &= (normals[:-1]*normals[1:]).sum(axis=1) > .9
+    for i in range(1, len(shifts)):
+        if linked[i-1]:
+            shifts[i] = max(shifts[i], shifts[i-1] - FR_WALL_TAPER_M)
+    for i in range(len(shifts)-2, -1, -1):
+        if linked[i]:
+            shifts[i] = max(shifts[i], shifts[i+1] - FR_WALL_TAPER_M)
+    centres = original[indexes] + normals*shifts[:, None]
+    for i, j in enumerate(indexes):
+        a = i-1 if i and linked[i-1] else i
+        b = i+1 if i < len(linked) and linked[i] else i
+        axis = axes[i]
+        if a != b and abs(shifts[b] - shifts[a]) > .01:
+            # Turn only as much as the taper requires. The mapped line and
+            # carriageway can bend at different points at an interchange.
+            along = float(dnp.matmul(original[indexes[b]] - original[indexes[a]], axis))
+            slope = math.copysign(1., along) * (shifts[b] - shifts[a]) / (WALL_LEN * (b-a))
+            axis = (axis + slope*normals[i]) / dmath.sqrt(1. + slope*slope)
+        p = pending[j]
+        px, py, yaw = _place(p[0], centres[i], axis)
+        pending[j] = (p[0], px, py, yaw, px, py) + p[6:10] + tuple(axis)
 
 
 def _in_outlines(rings, pts):
@@ -551,7 +747,7 @@ def inferred_rows(frame, houses, rings, walks, carriageways, barriers, paved, gr
     if not pending:
         return []
     x, y = np.array([(r[1], r[2]) for r in pending]).T
-    return _forest_rows(pending, z_at(x, y))
+    return _slope_rows(_forest_rows(pending, z_at(x, y)), lambda xy: np.asarray(z_at(*xy.T)))
 
 
 
@@ -657,11 +853,12 @@ def french_rows(frame, infra_fn, box, elev, carriageways=(), *, decks=()):
         else:
             pending.append(row)
     result = []
+    def ground(xy):
+        return _ground_samples(frame, elev, xy)
+
     if pending:
         xy = np.array([[p[1], p[2]] for p in pending], np.float64)
-        lat, lon, _ = frame.enu_to_geodetic(xy[:, 0], xy[:, 1], np.zeros(len(xy)))
-        _, _, z = frame.geodetic_to_enu(lat, lon, np.asarray(elev(lat, lon), np.float64))
-        result.extend(_forest_rows(pending, z))
+        result.extend(_slope_rows(_forest_rows(pending, ground(xy)), ground))
     if elevated:
         panels, centres, tangents, lengths = zip(*elevated)
         centres, tangents = np.asarray(centres), np.asarray(tangents)
@@ -673,11 +870,13 @@ def french_rows(frame, infra_fn, box, elev, carriageways=(), *, decks=()):
         offsets = tangents * (np.asarray(lengths) / 2)[:, None]
         for points in (centres, centres - offsets, centres + offsets):
             supported &= ~_on_road(points, z, carriageways)
-        result.extend(_forest_rows([p for p, keep in zip(panels, supported) if keep], z[supported]))
+        placed = _forest_rows([p for p, keep in zip(panels, supported) if keep], z[supported])
+        result.extend(_slope_rows(placed, ground, decks, elevated=[True]*len(placed)))
     return result, taken
 
 
-def rows(frame, infra_fn, box, elev, decks=(), roads=(), french=False, carriageways=None, *, noise_only=False):
+def rows(frame, infra_fn, box, elev, decks=(), roads=(), french=False, carriageways=None, *, noise_only=False,
+         guardrail_rows=()):
     """Forest rows [group, x, y, z, yaw, scale, height, rank] of the chain-link fences and noise walls whose
     centre is inside box (x0, y0, x1, y1). decks ([{"n": (k, 3) XYZ, "w": road width}], as guardrails.forest_rows
     takes them): a wall or fence on a bridge stands on its deck, not on the ground under it (GitHub #775: a noise
@@ -692,8 +891,9 @@ def rows(frame, infra_fn, box, elev, decks=(), roads=(), french=False, carriagew
     wall is laid along the carriageway it runs along, WALL_EDGE_M beyond its painted edge and with its flat face
     toward it, whichever way the way is drawn (a wall farther from every carriageway than WALL_FIT_REACH_M keeps
     its mapped line; one drawn across the carriageway is left out). french (PR #505, a French tile with the European
-    road details on): the fences, garden walls and hedges as french_rows draws them, the rest as here; carriageways:
-    roads' other name (PR #505's). noise_only skips unrelated fences and hedges."""
+    road details on): the fences, garden walls and hedges as french_rows draws them. French acoustic panels keep a
+    clear mapped setback, including guardrail_rows, and rest on the terrain at that setback. carriageways is another
+    name for roads (PR #505). noise_only skips unrelated fences and hedges."""
     if infra_fn is None:
         return []
     if carriageways is not None and not roads:      # (PR #505's name for the same roads_out rows)
@@ -755,14 +955,19 @@ def rows(frame, infra_fn, box, elev, decks=(), roads=(), french=False, carriagew
     if not pending:
         return fr_rows
     near = np.zeros(len(pending), bool)     # (set below: walls laid along a carriageway)
+    near_deck = np.zeros(len(pending), bool)
+    fr_walls = np.array([p[0] == G_FR_WALL for p in pending], bool)
     pz = np.zeros(len(pending))             # (that carriageway's own height there)
     if roads or decks:
         # A noise wall is laid along the carriageway it runs along, WALL_EDGE_M beyond its painted edge, with
         # its flat face (the stock model's local +x) toward it. The mapped line follows the real deck's outer
         # edge, a shoulder beyond the carriageway drawn here, and a way drawn at an angle laid panels over
         # the road; the carriageway decides both.
-        fits = []                   # (polyline, half width): the carriageways a wall can be laid along
+        fits = []                   # (polyline, half width, bridge, estimated verge rail)
         deck_fits = []              # ... the decks alone: a wall tagged on a bridge keeps its own level
+        from euguardrails import enabled as verge_enabled, verge_candidate
+
+        use_verge = fr_walls.any() and verge_enabled()
         for r in roads:
             try:
                 pts = np.asarray(r[2] if len(r) > 2 else r, np.float64)
@@ -775,7 +980,9 @@ def rows(frame, infra_fn, box, elev, decks=(), roads=(), french=False, carriagew
                 except (TypeError, ValueError):
                     wide = 0.0
                 if wide > 0:
-                    fits.append((pts, wide / 2.0, False))
+                    verge = (use_verge and getattr(spec, "cls", None) in ("motorway", "trunk", "primary", "secondary")
+                             and verge_candidate(spec, french=True))
+                    fits.append((pts, wide / 2.0, False, verge))
         for d in decks:
             pts = np.asarray(d.get("n", ()), np.float64)
             if pts.ndim == 2 and pts.shape[1] >= 2 and len(pts) >= 2:
@@ -784,7 +991,7 @@ def rows(frame, infra_fn, box, elev, decks=(), roads=(), french=False, carriagew
                 except (TypeError, ValueError):
                     wide = 0.0
                 if wide > 0:
-                    fits.append((pts, wide / 2.0, True))
+                    fits.append((pts, wide / 2.0, True, False))
                     deck_fits.append((pts, wide / 2.0))
         walls = np.array([p[0] in WALL_GROUPS for p in pending], bool)
         if fits and walls.any():
@@ -830,7 +1037,7 @@ def rows(frame, infra_fn, box, elev, decks=(), roads=(), french=False, carriagew
             if untagged.any():
                 rd = np.full(len(pending), np.inf)
                 rz = np.zeros(len(pending))
-                for line, _half, is_deck in fits:
+                for line, _half, is_deck, _verge in fits:
                     if is_deck:
                         continue
                     xy = line[:, :2]
@@ -862,7 +1069,9 @@ def rows(frame, infra_fn, box, elev, decks=(), roads=(), french=False, carriagew
             pv = np.zeros((len(pending), 2))
             pt = np.zeros((len(pending), 2))
             ph = np.zeros(len(pending))
-            for line, half, is_deck in fits:
+            pe = np.zeros(len(pending), bool)
+            pb = np.zeros(len(pending), bool)
+            for line, half, is_deck, verge in fits:
                 xy = line[:, :2]
                 a, b = xy[:-1], xy[1:]
                 d = b - a
@@ -899,23 +1108,52 @@ def rows(frame, infra_fn, box, elev, decks=(), roads=(), french=False, carriagew
                     pv[take] = q[take, k[take]] - mid[take]
                     pt[take] = seg[take]
                     ph[take] = half
+                    pe[take] = verge
+                    pb[take] = is_deck
                     pz[take] = zq[take]
             near = walls & np.isfinite(pd) & (pd <= WALL_FIT_REACH_M)
+            near_deck = near & pb
             across = walls & np.isfinite(fd) & (fd <= WALL_FIT_REACH_M) & (fd <= fh + 1.0) \
                 & (np.abs((wt * ft).sum(1)) < dmath.cos(math.radians(WALL_ACROSS_DEG)))
+            rails = _rail_footprints(guardrail_rows) if fr_walls.any() else None
+            french_moves = []
             for i in np.flatnonzero(near).tolist():
                 p = pending[i]
                 T = pt[i]
                 left = np.array([-T[1], T[0]])
                 side = 1.0 if float((pv[i] * left).sum()) < 0.0 else -1.0
                 half_depth = FR_WALL_HALF_M if p[0] == G_FR_WALL else WALL_ACROSS
-                here = mid[i] + pv[i] + side * left * (ph[i] + WALL_EDGE_M + half_depth)
                 t_new = side * T
+                outward = side * left
+                target = ph[i] + WALL_EDGE_M + half_depth
+                if p[0] == G_FR_WALL:
+                    # Keep a real mapped setback. The estimated verge rail's design
+                    # offset is stable across tiles, even if its centre belongs next door.
+                    if pe[i]:
+                        target = max(target, ph[i] + 1. + .36 + FR_WALL_RAIL_CLEAR_M + half_depth)
+                    distance = float(dnp.matmul(-pv[i], outward))
+                    shift = max(0., target-distance)
+                    deck_edge = pb[i] and p[6] is True and (inside is None or not inside[i])
+                    if deck_edge:
+                        shift = max(target, min(distance, ph[i] + 1.65)) - distance
+                    moved = mid[i] + shift*outward
+                    if p[9] or (x0-BBOX_PAD_M <= moved[0] <= x1+BBOX_PAD_M and
+                                y0-BBOX_PAD_M <= moved[1] <= y1+BBOX_PAD_M):
+                        guard_shift = _outside_rails(moved, t_new, outward, pz[i], rails)
+                        if (guard_shift > FR_WALL_RAIL_SHIFT_M
+                                or deck_edge and distance+shift+guard_shift > ph[i]+2.-half_depth):
+                            pending[i] = p[:9] + (False,) + p[10:]
+                            continue
+                        shift += guard_shift
+                    french_moves.append((i, outward, t_new, shift))
+                    continue
+                here = mid[i] + pv[i] + outward * target
                 px, py, yaw = _place(p[0], (float(here[0]), float(here[1])),
                                      (float(t_new[0]), float(t_new[1])))
                 keep = x0 <= here[0] < x1 and y0 <= here[1] < y1
                 pending[i] = ((p[0], px, py, yaw, float(here[0]), float(here[1])) + p[6:9]
                               + (keep, float(t_new[0]), float(t_new[1])))
+            _place_french_run(pending, mid, french_moves)
             for i in np.flatnonzero(across).tolist():
                 p = pending[i]
                 pending[i] = p[:9] + (False,) + p[10:]      # (never a panel across the road)
@@ -931,7 +1169,7 @@ def rows(frame, infra_fn, box, elev, decks=(), roads=(), french=False, carriagew
                 probes = (kp, kp + kt * ends[:, None], kp - kt * ends[:, None])
                 kref = ref[keep_ix]
                 on = np.zeros(len(keep_ix), bool)
-                for line, half, is_deck in fits:
+                for line, half, is_deck, _verge in fits:
                     if is_deck:
                         continue
                     xy_l = line[:, :2]
@@ -957,6 +1195,7 @@ def rows(frame, infra_fn, box, elev, decks=(), roads=(), french=False, carriagew
     lat, lon, _ = frame.enu_to_geodetic(xy[:, 0], xy[:, 1], np.zeros(len(xy)))
     _, _, z = frame.geodetic_to_enu(lat, lon, np.asarray(elev(lat, lon), np.float64))
     z = np.asarray(z, np.float64)
+    elevated = np.zeros(len(pending), bool)
     if decks:
         # (the deck's height under the panel's centre on the mapped line: the panel's origin is beside it)
         mid = np.array([[p[4], p[5]] for p in pending], np.float64)
@@ -968,11 +1207,13 @@ def rows(frame, infra_fn, box, elev, decks=(), roads=(), french=False, carriagew
                 edge[edge] = _in_outlines(outlines, mid[edge])
             surf, on = np.where(edge, wide, surf), on | edge
         z = np.where(on, surf, z)
+        elevated |= on
         if walls.any():
             # A wall laid along a carriageway follows that carriageway's own height: the ground beside it can be a
             # bridge's approach fill, and the wall climbed it to the deck's height at the abutments (two end panels
             # stood at the deck where a wall crossed under the Galgenbergstraße bridge).
-            z = np.where(near, pz, z)
+            z = np.where(near & ~fr_walls, pz, z)
+            elevated |= near_deck & ~fr_walls
         # A wall running onto a bridge keeps to its deck: a stretch of its panels that would stand on the
         # ground under the deck, with the panels on both sides of that stretch at the deck's height, is on
         # the bridge (OSM often leaves layer / bridge off a noise wall along one: the wall broke into the
@@ -1000,7 +1241,9 @@ def rows(frame, infra_fn, box, elev, decks=(), roads=(), french=False, carriagew
                 before = at_deck[i0 - 1] if i0 > 0 else None
                 after = at_deck[i1 + 1] if i1 + 1 < len(idx) else None
                 if (before is None or before) and (after is None or after) and (before or after):
-                    z[idx[i0:i1 + 1]] = wide[idx[i0:i1 + 1]]
+                    span = idx[i0:i1 + 1]
+                    z[span] = wide[span]
+                    elevated[span] = True
                 i0 = i1 + 1
         # A barrier running along a bridge's edge for most of its length is the bridge's parapet, whatever its tags
         # say (none here): OSM ways 'barrier=jersey_barrier, fence_type=chain_link' along both sides of SR 103's
@@ -1019,7 +1262,9 @@ def rows(frame, infra_fn, box, elev, decks=(), roads=(), french=False, carriagew
             # nothing under it can be on the ground there)
             if not roads or not _on_road(mid[idx[along]], z[idx[along]], roads).any():
                 continue
-            z[idx[along]] = wide[idx[along]]
+            j = idx[along]
+            z[j] = wide[j]
+            elevated[j] = True
     # and never a chain-link panel standing on a carriageway at its own level (a fence ending at a road is mapped
     # to its edge; one drawn over it is a level the data left out)
     chain_on = [i for i, p in enumerate(pending) if p[0] == G_CHAIN and p[9]]
@@ -1028,8 +1273,8 @@ def rows(frame, infra_fn, box, elev, decks=(), roads=(), french=False, carriagew
         for j in np.flatnonzero(_on_road(cxy, z[chain_on], roads)).tolist():
             p = pending[chain_on[j]]
             pending[chain_on[j]] = p[:9] + (False,) + p[10:]
-    out = list(fr_rows)
-    for p, zz in zip(pending, z):
+    out, deck = [], []
+    for p, zz, above in zip(pending, z, elevated):
         if not p[9]:
             continue
         group, px, py, yaw = p[0], p[1], p[2], p[3]
@@ -1037,7 +1282,8 @@ def rows(frame, infra_fn, box, elev, decks=(), roads=(), french=False, carriagew
         height = CHAIN_H if group == G_CHAIN else WALL_H
         out.append([group, round(px, 2), round(py, 2), round(float(zz) + lift, 2), round(yaw, 1) % 360.0,
                     1.0, height, 0.0])
-    return out
+        deck.append(above)
+    return fr_rows + _slope_rows(out, lambda xy: _ground_samples(frame, elev, xy), decks, deck)
 
 
 # Mapped stone walls (GitHub #938: the field walls along Ireland's and Britain's country roads). OSM's barrier=wall with

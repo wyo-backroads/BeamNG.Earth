@@ -25,6 +25,8 @@ import mapgeom
 log = logging.getLogger("earthd.shelters")
 
 G_SHELTER = "busshelter"
+FR_BUS_SIGN = "fr_bus_c6"
+FR_BUS_SIGN_H = 2.65
 # s_busstop_ecu: x -0.74..0.74 (the signed face reads as the forest mesh's -x), y -1.45..1.44 along the curb,
 # z -0.20..2.70.
 STREET_X = 0.74
@@ -51,6 +53,7 @@ SHELTERS = {
     "tropics": Shelter("busshelter_jri", 1.21, 0.92, 1.55, 0.20, 2.99),
     "other": Shelter("busshelter_wcu", 1.17, 0.43, 1.94, 0.27, 3.12),
 }
+C6_FOOTPRINT = Shelter(FR_BUS_SIGN, .35, .35, .35, 0., FR_BUS_SIGN_H)
 NA_SHELTER = {"US", "CA", "MX", "PR"}
 TROPICS_LAT = 23.5
 EUROPE = set("AD AL AM AT AX AZ BA BE BG BY CH CY CZ DE DK EE ES FI FO FR GB GE GG GI GR HR HU IE IM IS IT JE LI LT "
@@ -110,6 +113,16 @@ def is_shelter(feats, i):
     if tags.get("public_transport", "") == "stop_position" and tags.get("shelter", "") != "yes" and not transit:
         return False            # the place a bus halts, on the road itself: no platform and no mapped shelter
     return bus_stop or transit
+
+
+def is_bus_sign(feats, i):
+    """C6 signs belong to passenger stops, including stops without shelters."""
+    tags = _tags(feats, i)
+    if tags.get('public_transport') == 'stop_position' or tags.get('disused') == 'yes':
+        return False
+    return (_cls(feats, i) == 'bus_stop' or tags.get('highway') == 'bus_stop'
+            or tags.get('amenity') == 'bus_stop'
+            or (tags.get('public_transport') == 'platform' and tags.get('bus') in ('yes', 'designated')))
 
 
 def _yaw(dx, dy):
@@ -378,27 +391,63 @@ def _rails_near(frame, road_cell_fn, box):
         return []
 
 
-def rows(frame, infra_fn, box, elev, roads=(), road_cell_fn=None, country=None):
+def _bus_sign_pose(spot, roads, rails, shelter, obstacles, other_signs):
+    hit = _closest(roads, *spot)
+    if hit is None:
+        return None
+    cx, cy, tx, ty, half = hit
+    side = (spot[0]-cx)*-ty + (spot[1]-cy)*tx
+    if abs(side) < .45:
+        return None
+    sense = math.copysign(1., side)
+    nx, ny = -ty*sense, tx*sense
+    # The white bus faces the carriageway and is visible from its near-side approach.
+    yaw = (_yaw(-nx + .35*tx*sense, -ny + .35*ty*sense) + 90.) % 360.
+    for along in (0., -1.25*sense, 1.25*sense, -2.6*sense, 2.6*sense, -3.8*sense, 3.8*sense):
+        for verge in (.68, 1.06, 1.42):
+            setback = half+verge
+            x, y = cx+nx*setback+tx*along, cy+ny*setback+ty*along
+            if math.hypot(x-spot[0], y-spot[1]) > 7. or any(
+                    math.hypot(x-ox, y-oy) < 1.35 for ox, oy in other_signs):
+                continue
+            if shelter is not None:
+                dx, dy = x-shelter[0], y-shelter[1]
+                if abs(dx*tx+dy*ty) < SHELTERS['eu'].half+.43 and abs(dx*nx+dy*ny) < 1.19:
+                    continue
+            if (obstacles is not None and not obstacles.clear((x, y), .39)
+                    or _intrusion(x, y, yaw, roads, C6_FOOTPRINT) > 0.
+                    or _rail_short(x, y, yaw, rails, C6_FOOTPRINT) > 1.e-3):
+                continue
+            return x, y, yaw
+    return None
+
+
+def rows(frame, infra_fn, box, elev, roads=(), road_cell_fn=None, country=None, *, fr_signs=False, obstacles=None):
     """Forest rows [group, x, y, z, yaw, scale, height, rank] of the bus shelters whose stop is inside box: the
     region's stock shelter (shelter_for: the country, ISO alpha-2; None: the bundled borders at the box's centre)."""
     if infra_fn is None:
         return []
     x0, y0, x1, y1 = (float(v) for v in box)
     la, lo, _ = frame.enu_to_geodetic(np.array([x0, x0, x1, x1]), np.array([y0, y1, y0, y1]), np.zeros(4))
-    try:
-        keys = mapcells.cells_for_points(la, lo, pad_lat=0.00005, pad_lon=0.00005, max_cells=64)
-    except (ValueError, OverflowError):
-        return []
-    pending = []
-    seen = set()
     if not country:
         try:
             import countrybounds
             country = countrybounds.bundled().at(float(np.mean(la)), float(np.mean(lo)))
         except Exception:
             country = None
+    fr_signs = fr_signs and str(country or '').upper() == 'FR'
+    try:
+        pad = 0.00018 if fr_signs else 0.00005
+        keys = mapcells.cells_for_points(la, lo, pad_lat=pad, pad_lon=pad, max_cells=64)
+    except (ValueError, OverflowError):
+        return []
+    pending = []
+    signs = []
+    scan_margin = 8. if fr_signs else 0.
+    seen = set()
     d = shelter_for(country, float(np.mean(la)))
     rails = _rails_near(frame, road_cell_fn, box)
+    owned = []
     for key in keys:
         try:
             feats = infra_fn(key)
@@ -410,32 +459,50 @@ def rows(frame, infra_fn, box, elev, roads=(), road_cell_fn=None, country=None):
         boxes = feats.boxes(frame)
         for i in range(len(feats)):
             fid = str(feats.ids[i])
-            if fid in seen or not is_shelter(feats, i):
+            if fid in seen:
                 continue
             b = boxes[i]
-            if b[2] < x0 or b[0] >= x1 or b[3] < y0 or b[1] >= y1:
+            if b[2] < x0-scan_margin or b[0] >= x1+scan_margin or b[3] < y0-scan_margin or b[1] >= y1+scan_margin:
+                continue
+            want_shelter = is_shelter(feats, i)
+            want_sign = fr_signs and is_bus_sign(feats, i)
+            if not (want_shelter or want_sign):
                 continue
             spot = _spot(feats, frame, i)
-            if spot is None or not (x0 <= spot[0] < x1 and y0 <= spot[1] < y1):
+            if spot is None or not (x0-scan_margin <= spot[0] < x1+scan_margin
+                                    and y0-scan_margin <= spot[1] < y1+scan_margin):
                 continue
             seen.add(fid)
-            pose = _pose(fid, spot[0], spot[1], roads, d)
-            if pose is None:
-                log.debug("shelters: stop %s at (%.1f, %.1f) left out: no spot clear of the carriageways",
-                          fid, spot[0], spot[1])
-                continue
-            if rails:
+            inside = x0 <= spot[0] < x1 and y0 <= spot[1] < y1
+            pose = _pose(fid, *spot, roads, d) if want_shelter and (inside or want_sign) else None
+            if pose is not None and rails:
                 got = _clear_of_rails(pose[0], pose[1], pose[2], roads, rails, d)
-                if got is None:         # (no room between the road and the track: the stop keeps its sign only)
-                    continue
-                pose = (got[0], got[1], pose[2])
-            pending.append(pose)
-    if not pending:
-        return []
-    xy = np.array([[p[0], p[1]] for p in pending], np.float64)
-    zz_all = _base_heights(frame, elev, xy, np.array([p[2] for p in pending], np.float64), d)
+                pose = (*got, pose[2]) if got is not None else None
+            if pose is not None and inside:
+                pending.append(pose)
+            if want_sign:
+                signs.append((fid, spot, pose))
     out = []
-    for (ox, oy, yaw), zz in zip(pending, zz_all):
-        out.append([d.group, round(ox, 2), round(oy, 2), round(float(zz) + d.lift, 2), round(yaw, 1) % 360.0,
-                    1.0, d.h, 0.0])
+    if pending:
+        xy = np.array([[p[0], p[1]] for p in pending], np.float64)
+        zz_all = _base_heights(frame, elev, xy, np.array([p[2] for p in pending], np.float64), d)
+        for (ox, oy, yaw), zz in zip(pending, zz_all):
+            out.append([d.group, round(ox, 2), round(oy, 2), round(float(zz) + d.lift, 2), round(yaw, 1) % 360.0,
+                        1.0, d.h, 0.0])
+    if signs:
+        from geotiles import box_owns
+
+        streets = [row for row in roads if row[1].kind in ('paved', 'cobble') and row[1].cls not in ('motorway', 'trunk')]
+        for _, spot, shelter in sorted(signs, key=lambda item: item[0]):
+            hit = _bus_sign_pose(spot, streets, rails, shelter, obstacles, owned)
+            if hit is None:
+                continue
+            x, y, yaw = hit
+            owned.append((x, y))
+            if box_owns(box, x, y):
+                lat, lon, _ = frame.enu_to_geodetic(x, y, 0.)
+                _, _, z = frame.geodetic_to_enu(lat, lon, elev(lat, lon))
+                if np.isfinite(z):
+                    out.append([FR_BUS_SIGN, round(x, 2), round(y, 2), round(float(z)-.04, 2),
+                                round(yaw, 1) % 360., 1., FR_BUS_SIGN_H, 0.])
     return out

@@ -78,7 +78,7 @@ def _objects(frame, box, records):
                 label = extra['label']
                 label = dict(label, routes=[route, *label.get('routes', ())])
                 obj = dict(obj, exit=dict(extra, label=label))
-        yield obj
+        yield frhighwaysigns.with_tourist_destinations(obj)
 
 
 def _label(content):
@@ -320,17 +320,14 @@ def _station_sign(frame, obj, distance, dimensions, classes, context, left_hand,
 
 
 def _through(frame, extra, rows, terminal, travel, classes, labels):
-    direct = extra.get('fr_through_label') or frmotorway_layout.through_content(extra)
-    if direct and not direct.get('route_only'):
-        routes, names, _ = _label(direct)
-        return routes or _road_refs(extra), names
-    ids = set(extra['main_ids'])
-    if extra.get('fr_continuation_id'):
-        ids.add(extra['fr_continuation_id'])
-    match = throughsigns._candidate(rows, terminal, travel, ids, exact=True, classes=classes)
-    posted = frmotorway_layout.mapped_through_label(frame, rows, match, labels) if match else None
-    routes, names, _ = _label(posted) if posted else ((), (), '')
-    return routes or _road_refs(extra), names
+    content = extra.get('fr_through_label') or frmotorway_layout.through_content(extra)
+    if not content or content.get('route_only'):
+        ids = set(extra['main_ids'])
+        if extra.get('fr_continuation_id'):
+            ids.add(extra['fr_continuation_id'])
+        match = throughsigns._candidate(rows, terminal, travel, ids, exact=True, classes=classes)
+        content = frmotorway_layout.mapped_through_label(frame, rows, match, labels) if match else None
+    return content or {}
 
 
 def _sightline(sign, other):
@@ -401,17 +398,22 @@ def placements(frame, objects, context, box, elev, chunks=(), left_hand=False, o
             routes, names, number = _label(branch['label'])
             motorways = tuple(ref for ref in routes if ref.startswith('A') and ref not in _road_refs(branch))
             branches.append(dict(side=branch['side'], routes=routes, motorways=motorways, names=names,
-                                 number=number, ramp_id=rid))
+                                 number=number, ramp_id=rid,
+                                 tourist={sm.clean(name) for name in frhighwaysigns.tourist_names(branch['label'])}))
         if extra['ramp_id'] not in seen or len(branches) > 3:
             continue
         path, ways = _extend(frame, path, extra['main_ids'], classes, context, left_hand, max(stations))
         extended = dict(first, exit=dict(extra, approach=_lonlat(frame, path), main_ids=sorted(ways), fr_bundled=True))
-        through = _through(frame, extra, rows, terminal, travel, classes, through_labels)
+        through_label = _through(frame, extra, rows, terminal, travel, classes, through_labels)
+        routes, names, _ = _label(through_label)
+        through = routes or _road_refs(extra), names
+        through_tourist = {sm.clean(name) for name in frhighwaysigns.tourist_names(through_label)}
         for style, distances in (('D51', NOTICE_M if motorway else ()), ('D42', DIAGRAM_M)):
             dimensions = _size(style, branches, through)
             if sign := _place_style(frame, extended, style, distances, dimensions, classes, context, elev, left_hand,
                                     occupied, result, noise):
-                result.append(dict(sign, interchange=style, branches=branches, through=through))
+                result.append(dict(sign, interchange=style, branches=branches, through=through,
+                                   through_tourist=through_tourist))
     # Decide which signs can be seen together before assigning any tile owner.
     return [sign for sign in result if signlayout.owns(box, sign)
             and not exitsigns._on_deck(np.asarray(sign['road_point']), chunks, 2.)
@@ -440,6 +442,20 @@ def _text(mesh, value, x, z, width, cap, *, mixed=False, face_y=frroadmesh.BOARD
     font = 'din' if mixed else 'fr_motorway'
     mesh.text(value, z, face_y-sm.PRINT_GAP_M, cap, width, white=True, uppercase=not mixed,
               x_offset=x, font_key=font, centre_ink=True, printed=True)
+
+
+def _direction_legend(mesh, value, x, z, width, cap, tourist):
+    if value not in tourist:
+        _text(mesh, value, x, z, width, cap)
+        return
+    cap = .155     # the inset sits inside the existing vertical legend pitch
+    width = min(width, frhighwaysigns.legend_width(value, 'l1')*cap + .22)
+    anchor = mesh.offset.copy()
+    mesh.offset = anchor+dnp.matmul(np.array([x, 0., 0.]), mesh.axes)
+    frroadmesh.board(mesh, width, .245, z, frhighwaysigns.BROWN, edge=frhighwaysigns.CREAM,
+                     r=.040, body=False, face_y=frhighwaysigns.INSET_FACE_Y)
+    frhighwaysigns.text(mesh, value, 0., z, cap, width-.18, colour='brown', y=frhighwaysigns.INSET_LEGEND_Y)
+    mesh.offset = anchor
 
 
 def _routes(mesh, routes, x, z, column=None):
@@ -485,10 +501,10 @@ def _notice(mesh, sign, bottom):
     _text(mesh, 'ÉCHANGEUR', .61, bottom+height-.35, width-1.55, .37)
     motorway_routes = tuple(dict.fromkeys(ref for branch in sign['branches'] for ref in branch['motorways']))
     _routes(mesh, motorway_routes, .61, bottom+1.14)
-    destination = next((branch['names'][0] for branch in sign['branches'] if branch['names']
-                        and any(ref in motorway_routes for ref in branch['routes'])), '')
-    if destination:
-        _text(mesh, destination, .61, bottom+.78, width-1.54, .23)
+    first = next((branch for branch in sign['branches'] if branch['names']
+                  and any(ref in motorway_routes for ref in branch['routes'])), None)
+    if first:
+        _direction_legend(mesh, first['names'][0], .61, bottom+.78, width-1.54, .23, first.get('tourist', ()))
     _text(mesh, sign['distance'], .61, bottom+.36, width-1.54, .34, mixed=True)
     # Two carriageways and their overbridge form the motorway pictogram.
     y, paint = frhighwaysigns.LEGEND_Y, sm.print_ink(sm.WHITE)
@@ -510,7 +526,8 @@ def _diagram(mesh, sign, bottom):
     top = bottom+height
     _routes(mesh, routes, trunk, top-.30, through_column)
     for i, name in enumerate(through_names[:2]):
-        _text(mesh, name, trunk, top-.59-i*.26, through_column, THROUGH_CAP)
+        _direction_legend(mesh, name, trunk, top-.59-i*.26, through_column, THROUGH_CAP,
+                          sign.get('through_tourist', ()))
     tip = top-.55-.26*min(2, len(through_names))
     _direction_arrow(mesh, [(trunk, bottom+.56), (trunk, tip)])
     _text(mesh, sign['distance'], 0., bottom+.27, width-.40, .28, mixed=True)
@@ -531,7 +548,7 @@ def _diagram(mesh, sign, bottom):
         if branch['routes']:
             _routes(mesh, branch['routes'], label_x, header, label_width)
         for i, name in enumerate(branch['names'][:3]):
-            _text(mesh, name, label_x, header-.32-.28*i, label_width, .245)
+            _direction_legend(mesh, name, label_x, header-.32-.28*i, label_width, .245, branch.get('tourist', ()))
         row += height
 
 
@@ -551,6 +568,7 @@ def draw(mesh, sign):
 
 def mesh(placed, origin):
     shape = sm.Mesh(origin)
+    shape.materials = frhighwaysigns.MATERIALS
     for sign in placed:
         draw(shape, sign)
     if shape.t:

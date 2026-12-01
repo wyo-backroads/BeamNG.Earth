@@ -394,15 +394,25 @@ def mapped_signals(frame, infra_list):
     return np.column_stack([np.asarray(e), np.asarray(n)])
 
 
-def signals_for(md, frame, keys):
+def signals_for(md, frame, keys, *, marked_crossings_out=None, parking_zones_out=None):
     """mapped_signals of the map cells keys (md: mapdata.MapData), None when their infrastructure cannot be read."""
     try:
-        return mapped_signals(frame, [md.cell(k, layers=("infrastructure",), kind="demand").layers.get("infrastructure")
-                                      for k in keys])
+        cells = [md.cell(k, layers=("infrastructure",), kind="demand").layers.get("infrastructure") for k in keys]
+        signals = mapped_signals(frame, cells)
     except Exception as e:      # guessed signals rather than no road tile
         import logging
         logging.getLogger("earthd.furniture").debug("traffic signals: %s: %s", type(e).__name__, e)
         return None
+    if marked_crossings_out is not None:
+        import roadsigns
+
+        tagged = [feats for feats in cells if feats is not None and {'class', 'tags'} <= feats.attrs.keys()]
+        marked_crossings_out.extend(roadsigns.crossings(frame, tagged))
+    if parking_zones_out is not None:
+        import frparkingzones
+
+        parking_zones_out.extend(frparkingzones.mapped(frame, [feats for feats in cells if feats is not None]))
+    return signals
 
 
 def _guess_signalled(arms):

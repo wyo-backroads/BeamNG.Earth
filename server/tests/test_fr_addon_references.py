@@ -4,6 +4,7 @@ from pathlib import Path
 import sys
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
@@ -13,6 +14,7 @@ import frhighway_refs
 import frhighwaysigns
 import geodesy
 import highwaysigns
+import signmesh
 import signroads
 
 
@@ -112,6 +114,28 @@ class FrenchAddonReferenceTest(unittest.TestCase):
         self.assertEqual(left['fr_plan']['panels'][-1]['arrow_lanes'], 2)
         self.assertEqual(right['fr_plan']['panels'][-1]['arrow_lanes'], 2)
         self.assertTrue(all(block['toll'] for block in right['fr_plan']['panels']))
+
+        mesh = signmesh.Mesh()
+        with patch.object(mesh, 'text', wraps=mesh.text) as text:
+            frhighwaysigns.draw(mesh, left['fr_plan'])
+            self.assertFalse(any(call.args[0] == 'péage' for call in text.call_args_list))
+            frhighwaysigns.draw(mesh, right['fr_plan'])
+        fees = [call for call in text.call_args_list if call.args[0] == 'péage']
+        self.assertEqual(len(fees), 3)
+        self.assertTrue(all(call.args[3] >= .28 and call.kwargs['white'] for call in fees))
+        triangles = np.asarray(mesh.p)[np.asarray(mesh.t)]
+        printed = np.all(np.isclose(triangles[:, :, 1], frhighwaysigns.INSET_LEGEND_Y), axis=1)
+        self.assertNotIn(frhighwaysigns.BLUE_INK, np.asarray(mesh.tm)[printed])
+        glyph = printed & (np.asarray(mesh.tm) == signmesh.print_ink(signmesh.GLYPH_WHITE))
+        for call, panel in zip(fees, right['fr_plan']['panels']):
+            z = call.args[1]
+            height = frhighwaysigns.TOLL_BADGE_HEIGHT
+            self.assertGreater(z-height/2, panel['bottom']+(.90 if panel['arrow_lanes'] else 0.))
+            self.assertLess(z+height/2, panel['top']-panel['margin']-panel['cap'])
+            vertices = triangles[glyph & (np.abs(triangles[:, :, 2].mean(axis=1)-z) < .20)]
+            self.assertGreater(len(vertices), 0)
+            winding = np.cross(vertices[:, 1]-vertices[:, 0], vertices[:, 2]-vertices[:, 0])
+            self.assertTrue(np.all(winding[:, 1] < 0.))
 
     def calais_geometry(self):
         split, port = (exit_site(ramp) for ramp in (4133387, 529047049))

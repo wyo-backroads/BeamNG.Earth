@@ -1,0 +1,158 @@
+{
+  "format": 1,
+  "license": "ODbL 1.0, (c) OpenStreetMap contributors",
+  "source": "https://api.openstreetmap.org/api/0.6/map?bbox=2.508,50.437,2.568,50.465",
+  "area": "Pas-de-Calais D86 near Houdain, Divion and Barlin",
+  "ways": [
+    {
+      "way": 90928454,
+      "version": 4,
+      "ref": "D 86"
+    },
+    {
+      "way": 90928455,
+      "version": 15,
+      "ref": "D 86"
+    },
+    {
+      "way": 90928458,
+      "version": 3,
+      "ref": "D 86"
+    },
+    {
+      "way": 90928547,
+      "version": 4,
+      "ref": "D 86"
+    },
+    {
+      "way": 91612102,
+      "version": 8,
+      "ref": "D 86"
+    },
+    {
+      "way": 93207996,
+      "version": 14,
+      "ref": "D 86"
+    },
+    {
+      "way": 103184191,
+      "version": 5,
+      "ref": "D 86"
+    },
+    {
+      "way": 103184192,
+      "version": 8,
+      "ref": "D 86"
+    },
+    {
+      "way": 103184201,
+      "version": 7,
+      "ref": "D 86"
+    },
+    {
+      "way": 184641257,
+      "version": 9,
+      "ref": "D 86"
+    },
+    {
+      "way": 295687791,
+      "version": 9,
+      "ref": "D 86"
+    },
+    {
+      "way": 295687797,
+      "version": 4,
+      "ref": "D 86"
+    },
+    {
+      "way": 303237522,
+      "version": 7,
+      "ref": "D 86"
+    },
+    {
+      "way": 303237524,
+      "version": 13,
+      "ref": "D 86"
+    },
+    {
+      "way": 320304872,
+      "version": 10,
+      "ref": "D 86"
+    },
+    {
+      "way": 320304884,
+      "version": 5,
+      "ref": "D 86"
+    },
+    {
+      "way": 637995633,
+      "version": 5,
+      "ref": "D 86"
+    },
+    {
+      "way": 764456798,
+      "version": 4,
+      "ref": "D 86"
+    },
+    {
+      "way": 764458098,
+      "version": 5,
+      "ref": "D 86"
+    },
+    {
+      "way": 794376629,
+      "version": 4,
+      "ref": "D 86"
+    },
+    {
+      "way": 1216794298,
+      "version": 2,
+      "ref": "D 86"
+    },
+    {
+      "way": 1216794299,
+      "version": 2,
+      "ref": "D 86"
+    },
+    {
+      "way": 1254902442,
+      "version": 1,
+      "ref": "D 86"
+    },
+    {
+      "way": 1254902444,
+      "version": 1,
+      "ref": "D 86"
+    },
+    {
+      "way": 1282207397,
+      "version": 2,
+      "ref": "D 86"
+    },
+    {
+      "way": 1282207401,
+      "version": 2,
+      "ref": "D 86"
+    },
+    {
+      "way": 1443170855,
+      "version": 1,
+      "ref": "D 86"
+    },
+    {
+      "way": 1443170856,
+      "version": 1,
+      "ref": "D 86"
+    },
+    {
+      "way": 1443171517,
+      "version": 1,
+      "ref": "D 86"
+    },
+    {
+      "way": 1443171518,
+      "version": 1,
+      "ref": "D 86"
+    }
+  ]
+}

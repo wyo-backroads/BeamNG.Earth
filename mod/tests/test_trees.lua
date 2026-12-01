@@ -674,6 +674,41 @@ do -- vines on the slope (server vegetation._vine_tilt, a tile of stride 10: pit
   trees.clear()
 end
 
+do -- a roadside tile packs tilted barrier sections with ordinary yaw-only props
+  local roads = require('beamngEarth/roads')
+  files['/t/barriers'] = [[{ chunks = {}, props = { stride = 17, groups = { 'chainlink', 'bench' }, items = {
+    { 0, 10, 10, 5, 0, 1, 2, 0, 0.8, 0, 0.6, 0, 1, 0, -0.6, 0, 0.8 },
+    { 1, 14, 10, 5, 45, 1, 1, 0 },
+  } } }]]
+  local function checkPoses(path)
+    trees.update(9, { x = 12, y = 10 })
+    local pitched, upright
+    for it in pairs(items) do
+      if it.m.c then pitched = math.abs(it.m.c[0].z - 0.6) < 1e-6 end
+      if it.m.e then upright = math.abs(it.m.e.z + math.rad(45)) < 1e-6 end
+    end
+    T.check(count() == 2 and pitched, path .. ': barrier uses its supplied tilted basis')
+    T.check(upright, path .. ': a short row padded to stride 17 preserves its upright yaw')
+  end
+  T.check(roads.onTile({ anchorId = 9, key = '0_0', path = '/t/barriers', n = 0 }, 9), 'roadside tile accepted')
+  checkPoses('legacy tile')
+  roads.clear()
+  trees.clear()
+
+  local gd, gt = require('beamngEarth/geodesy'), require('beamngEarth/geotile')
+  local tx, ty = gt.tileOf(50.96, 1.90)
+  local lat, lon = gt.centre(17, tx, ty)
+  local anchor = gd.newAnchor(lat, lon)
+  local msg = { anchorId = 9, key = gt.key(tx, ty), path = '/t/barriers', n = 0, h = 'barriers' }
+  T.check(roads.onTile(msg, 9, anchor), 'road geotile accepted')
+  checkPoses('geotile')
+  trees.clear()
+  T.check(roads.onTile(msg, 9, anchor), 'same-hash road geotile accepted after clearing its props')
+  checkPoses('reloaded geotile')
+  roads.clear()
+  trees.clear()
+end
+
 -- a group the catalog has no shapes for (a newer server's sign, say): left out and logged, never a tree
 trees.clear()
 files['/t/u'] = '{ groups = { "bench", "nl_unknown_sign" }, items = { {0, 1, 10, 0, 0, 1, 1, 0.0}, {1, 2, 10, 0, 0, 1, 3, 0.0} } }'

@@ -68,6 +68,19 @@ PICTOGRAM_OUTLINES = {
          (.392, -.284), (.392, -.334), (.265, -.308), (.135, -.337), (.002, -.309), (-.134, -.337),
          (-.265, -.308), (-.392, -.334)),
     ),
+    'chateau': (
+        ((-.41, -.36), (-.41, .31), (-.32, .31), (-.32, .21), (-.23, .21), (-.23, .31),
+         (-.14, .31), (-.14, .08), (.14, .08), (.14, .31), (.23, .31), (.23, .21),
+         (.32, .21), (.32, .31), (.41, .31), (.41, -.36), (.10, -.36), (.10, -.13),
+         (0., -.06), (-.10, -.13), (-.10, -.36)),
+    ),
+    'monument': (
+        ((-.40, .13), (0., .37), (.40, .13)),
+        ((-.29, -.26), (-.18, -.26), (-.18, .09), (-.29, .09)),
+        ((-.055, -.26), (.055, -.26), (.055, .09), (-.055, .09)),
+        ((.18, -.26), (.29, -.26), (.29, .09), (.18, .09)),
+        ((-.40, -.37), (.40, -.37), (.40, -.26), (-.40, -.26)),
+    ),
 }
 
 
@@ -188,13 +201,72 @@ def distance_label(metres, estimated=False):
     return f'{km:g}'.replace('.', ',')
 
 
-def local_layout(panels):
+def _is_tourist(panel):
+    return panel.get('colour') == 'brown' or panel.get('source') in ('tourism', 'tourist')
+
+
+def _network_motorway(panel, label):
+    if panel.get('symbol') != 'motorway':
+        return False
+    from frdestinations import key
+
+    route = key(label)
+    return route == 'AUTOROUTE' or bool(re.fullmatch(r'A ?\d{1,4}[A-Z]?(?: A ?\d{1,4}[A-Z]?)*', route))
+
+
+def _local_colour(panel, name):
+    if _is_tourist(panel):
+        return 'brown'
+    if panel.get('source') == 'network':
+        return 'blue' if _network_motorway(panel, name) else 'white'
+    return panel.get('colour', 'white')
+
+
+def _direction_symbol(panel, name):
+    if panel.get('source') == 'network':
+        return 'motorway' if _network_motorway(panel, name) else ''
+    explicit = (panel.get('symbols_by_name') or {}).get(name) or panel.get('symbol')
+    if _is_tourist(panel):
+        from frdestinations import tourist_kind
+
+        kind = tourist_kind(name, colour='brown', symbol=explicit or panel.get('detail'))
+        return {'castle': 'chateau', 'monument': 'monument', 'museum': 'monument'}.get(kind, '')
+    return explicit if explicit in PICTOGRAM_OUTLINES else ''
+
+
+def _direction_colour(mesh, colour, paint=False):
+    if colour == 'brown':
+        from frscenery_signs import BROWN, _colour
+
+        return _colour(mesh, BROWN)
+    material = {'green': sm.GREEN, 'blue': sm.BLUE}.get(colour)
+    return sm.print_ink(material) if paint and material is not None else material
+
+
+def _tourist_lines(name, cap, width):
+    """Prefer an intact short name or a balanced break between words."""
+    if sm.measure(name, 'din')[0] * cap <= width:
+        return (name,)
+    cuts = [(name[:part.end()].strip(), name[part.end():].strip())
+            for part in re.finditer(r'[\s\-‑–]+', name) if part.end() < len(name)]
+    return min(cuts, key=lambda lines: max(sm.measure(line, 'din')[0] for line in lines), default=(name,))
+
+
+def _italic_label(mesh, text, x, z, cap, width, colour, face_y=BOARD_FACE_Y):
+    from frhighwaysigns import text as italic_text
+
+    italic_text(mesh, text, x, z, cap, max(.08, width - .04), colour or 'white',
+                italic=True, font='din', y=face_y-sm.PRINT_GAP_M)
+
+
+def local_layout(panels, *, max_base=None):
     """Panel widths are also used to check clearance before making the mesh."""
     rows = []
     for panel in panels:
         if panel['turn'] not in ('left', 'right'):
             continue
-        mixed = panel.get('local', False)
+        tourist = _is_tourist(panel)
+        mixed = tourist or panel.get('local', False)
         values = panel.get('display_distance', ())
         names = {}
         for i, name in enumerate(panel['names']):
@@ -203,14 +275,30 @@ def local_layout(panels):
                 names.setdefault(name, values[i] if i < len(values) else '')
         key = 'din' if mixed else 'l1'
         labels = list(names)
-        for start in range(0, len(labels), 2):
-            group = labels[start:start+2]
+        subline = sm.clean(panel.get('subline'), False)
+        group_size = 1 if tourist or panel.get('source') == 'network' or subline else 2
+        for start in range(0, len(labels), group_size):
+            group = labels[start:start+group_size]
             distances = [names[name] for name in group]
             distance_w = .15 + .155 * max(sm.measure(d, 'l1')[0] for d in distances) if any(distances) else 0.
-            width = max(1.02, min(3.15, .45 + distance_w + .155 * max(sm.measure(s, key)[0] for s in group)))
-            rows.append((panel, group, width, .32 if len(group) == 1 else .49, mixed, distances, distance_w))
-    rows = rows[:4]
-    refs = {p.get('ref', '') for p, *_ in rows}
+            symbol_w = .25 if any(_direction_symbol(panel, name) for name in group) else 0.
+            margin = .45 + distance_w + symbol_w
+            legend = max(.155 * max(sm.measure(s, key)[0] for s in group), .10 * sm.measure(subline, 'din')[0])
+            width = max(1.02, min(3.15, margin + legend))
+            wrap = tourist and len(_tourist_lines(group[0], .155, width - margin)) > 1
+            height = .49 if len(group) == 2 or subline or wrap else .32
+            rows.append((panel, group, width, height, mixed, distances, distance_w))
+    reviewed = any(row[0].get('source') == 'reviewed' for row in rows)
+    if max_base is None:
+        max_base = 5 if reviewed else 4
+    base = [row for row in rows if row[0].get('source') != 'network' and not _is_tourist(row[0])][:max_base]
+    tourist = [row for row in rows if _is_tourist(row[0])][:min(2, 6-len(base))]
+    network = [row for row in rows if row[0].get('source') == 'network' and not _is_tourist(row[0])]
+    network = network[:min(2, 6-len(base)-len(tourist))]
+    colours = {'blue': 0, 'green': 1, 'white': 2, 'brown': 3}
+    rows = sorted((*base, *network, *tourist), key=lambda row: colours.get(_local_colour(row[0], row[1][0]), 2))
+    refs = {p.get('ref', '') for p, *_ in rows if p.get('source') != 'network'
+            and (p.get('ref') or not (reviewed or _is_tourist(p)))}
     ref = next(iter(refs)) if len(refs) == 1 else ''
     return rows, sm.valid_route(ref), max((r[2] for r in rows), default=0.)
 
@@ -222,7 +310,10 @@ def local_direction(mesh, position, travel, layout, yield_top=None):
     z = 1.78 if yield_top is None else yield_top + .12
     for panel, names, w, h, mixed, distances, distance_w in reversed(rows):
         centre = z + h / 2
-        bg = {'blue': sm.BLUE, 'green': sm.GREEN}.get(panel.get('colour'), sm.WHITE)
+        tourist = _is_tourist(panel)
+        colour = _local_colour(panel, names[0])
+        face = _direction_colour(mesh, colour)
+        bg = sm.WHITE if face is None else face
         ink = sm.BLACK if bg == sm.WHITE else sm.WHITE
         side = 1 if panel['turn'] == 'right' else -1
         tip = min(.24, h * .60)
@@ -240,13 +331,27 @@ def local_direction(mesh, position, travel, layout, yield_top=None):
                             (aa,-.028,centre+bb),(a,-.028,centre+b)])
         mesh.face(bg, [(x,-.028,centre+y) for x,y in inner])
         text_x = -.058 * side
+        subline = sm.clean(panel.get('subline'), False)
         for i, (name, distance) in enumerate(zip(names, distances)):
             zz = centre + (.105-.21*i if len(names) == 2 else 0.)
-            lettering(mesh, name, zz, .155, w-.42-distance_w, white=bg != sm.WHITE,
-                      x=text_x-side*distance_w/2, mixed=mixed)
+            x = text_x-side*distance_w/2
+            width = w-.42-distance_w
+            if symbol := _direction_symbol(panel, name):
+                pictogram(mesh, symbol, x-width/2+.112, zz, .208, white=bg != sm.WHITE)
+                x += .125
+                width -= .25
+            zz += .058 if subline else 0.
+            if tourist or panel.get('italic'):
+                lines = _tourist_lines(name, .155, width - .04) if tourist and h > .32 else (name,)
+                for j, line in enumerate(lines):
+                    _italic_label(mesh, line, x, zz + (.103-.206*j if len(lines) > 1 else 0.), .155, width, colour)
+            else:
+                lettering(mesh, name, zz, .155, width, white=bg != sm.WHITE, x=x, mixed=mixed)
             if distance:
                 x = text_x + side * ((w-.42)/2-distance_w/2)
-                lettering(mesh, distance, zz, .155, distance_w-.09, white=bg != sm.WHITE, x=x)
+                lettering(mesh, distance, zz if len(names) == 2 else centre, .155, distance_w-.09, white=bg != sm.WHITE, x=x)
+        if subline:
+            _italic_label(mesh, subline, text_x-side*distance_w/2, centre-.106, .108, w-.46-distance_w, colour)
         z += h + .032
     if ref:
         cartouche(mesh, ref, z + .125)
@@ -257,30 +362,124 @@ def local_direction(mesh, position, travel, layout, yield_top=None):
     mesh.box(sm.METAL, (0., offset, (z + base) / 2), (half, half, (z - base) / 2))
 
 
-def roundabout_layout(panels):
+def _roundabout_registers(panel):
+    """Keep the source's destinations and route numbers in distinct registers."""
+    import frdestinations
+
+    if _is_tourist(panel):
+        for name in panel['names']:
+            label = sm.clean(name, False)
+            if label:
+                yield label, 'brown', _direction_symbol(panel, label), True
+        return
+    if panel['source'] == 'network':
+        for name in panel['names']:
+            label = sm.clean(name)
+            if not label:
+                continue
+            motorway = _network_motorway(panel, label)
+            # Downstream road refs are directions, not identification cartouches
+            # for the road carrying the sign. Only a proven autoroute is blue.
+            yield label, 'blue' if motorway else None, 'motorway' if motorway else '', False
+        return
+    route = panel.get('motorway_refs') or (panel.get('ref', '') if panel['source'] != 'route' else '')
+    if isinstance(route, (tuple, list)):
+        route = ';'.join(route)
+    refs = [ref.upper().replace(' ', '') for ref in re.split(r'[;,/–-]', route or '')]
+    if refs and all(re.fullmatch(r'A\d{1,4}[A-Z]?', ref) for ref in refs):
+        yield '-'.join(dict.fromkeys(refs)), 'blue', 'motorway', False
+    for name in panel['names']:
+        normalized = frdestinations.key(name)
+        if not normalized:
+            continue
+        explicit = panel.get('symbol') or (panel.get('symbols_by_name') or {}).get(name)
+        if re.fullmatch(r'A ?\d{1,4}[A-Z]?(?: A ?\d{1,4}[A-Z]?)*', normalized):
+            routes = re.findall(r'A ?\d{1,4}[A-Z]?', normalized)
+            yield '-'.join(ref.replace(' ', '') for ref in routes), 'blue', 'motorway', False
+            continue
+        colour = panel.get('colour')
+        if colour not in ('blue', 'green') and normalized in ('TOUTES DIRECTIONS', 'AUTRES DIRECTIONS'):
+            colour = 'green'
+        italic = bool(panel.get('local') or panel.get('italic') or normalized.startswith('TERMINAL '))
+        yield sm.clean(name, False), colour, frdestinations.pictogram(name, explicit), italic
+
+
+def roundabout_layout(panels, *, unlabelled=()):
     exits = {}
-    for panel in panels:
+    has_network = False
+    for panel in sorted(panels, key=_is_tourist):
         if 'exit' not in panel:
             continue
         key = panel['turn']
+        # A surveyed diagram may depict an oblique outlet as a side branch.
+        if panel['source'] == 'reviewed' and panel.get('diagram_turn') == 'right' and panel.get('angle', 0.) < -15.:
+            key = 'right'
         if key in exits and panel['exit'] != exits[key]['exit']:
             continue
-        current = exits.setdefault(key, dict(panel, names=[]))
-        current['names'] = list(dict.fromkeys(current['names'] + panel['names']))[:2]
+        current = exits.setdefault(key, dict(panel, names=[], registers=[]))
+        for register in _roundabout_registers(panel):
+            if panel['source'] == 'network' and (register[0] in current['names'] or len(current['registers']) < 3):
+                has_network = True
+            if register[0] not in current['names'] and len(current['registers']) < 3:
+                current['names'].append(register[0])
+                current['registers'].append(register)
+    exits = {turn: panel for turn, panel in exits.items() if panel['registers']}
+    if has_network:
+        for turn in unlabelled:
+            if turn in ('left', 'straight', 'right') and turn not in exits:
+                exits[turn] = {'turn': turn, 'source': 'network', 'names': [], 'registers': []}
     if len(exits) < 2:
         return None
-    longest = max(sm.measure(sm.clean(name), 'l1')[0] for p in exits.values() for name in p['names'])
-    return exits, min(3.65, max(2.78, 1.62 + longest * .16)), 1.92
+    longest = max(sm.measure(txt if italic else sm.clean(txt), 'din' if italic else 'l1')[0]
+                  for p in exits.values() for txt, _, _, italic in p['registers'])
+    rich = any(len(p['registers']) > 2 or any(icon or italic for _, _, icon, italic in p['registers'])
+               for p in exits.values())
+    if not rich:
+        return exits, min(3.65, max(2.78, 1.62 + longest * .16)), 1.92
+    side, ahead = _roundabout_track_rows(exits)
+    width = min(4.26, max(3.34, 2.00 + longest * .17))
+    height = max(width / 1.42, 1.51 + .27*(side + ahead))
+    return exits, width, height
 
 
-def roundabout(mesh, position, travel, layout, *, distance_m=None):
+def _roundabout_track_rows(exits):
+    side = max((len(panel['registers']) for turn, panel in exits.items() if turn != 'straight'), default=0)
+    return side, len(exits.get('straight', {}).get('registers', ()))
+
+
+def _roundabout_label(mesh, label, x, z, width, detailed):
+    text, colour, icon, italic = label
+    bg = _direction_colour(mesh, colour, paint=True)
+    face_y = BOARD_FACE_Y
+    if bg is not None:
+        face_y = LETTERING_Y
+        half_h = .114 if detailed else .088
+        mesh.face(bg, [(x-width/2,face_y,z-half_h),(x+width/2,face_y,z-half_h),
+                       (x+width/2,face_y,z+half_h),(x-width/2,face_y,z+half_h)])
+    gap = .25 if icon else 0.
+    if icon:
+        pictogram(mesh, icon, x-width/2+.135, z, .208, y=face_y-sm.PRINT_GAP_M, white=bg is not None)
+    if italic:
+        inside = width-.14-gap
+        lines = _tourist_lines(text, .153, inside - .04) if colour == 'brown' else (text,)
+        for i, line in enumerate(lines):
+            zz = z + (.053-.106*i if len(lines) > 1 else 0.)
+            _italic_label(mesh, line, x+gap/2, zz, .091 if len(lines) > 1 else .153, inside, colour, face_y)
+    else:
+        lettering(mesh, text, z, .160 if detailed else .138, width-.09-gap, white=bg is not None,
+                  x=x+gap/2, face_y=face_y)
+
+
+def roundabout(mesh, position, travel, layout, *, distance_m=None, straight_stub=False):
     """A diagrammatic advance board, built with the same lettering and metal as local signs."""
     exits, w, h = layout
     bottom = 1.48
     mesh.transform(position, travel)
     board(mesh, w, h, bottom + h / 2, sm.WHITE, r=.035)
+    detailed = h > 1.92
+    side_rows, ahead_rows = _roundabout_track_rows(exits)
     cx = .31 if 'left' in exits and 'right' not in exits else -.31 if 'right' in exits and 'left' not in exits else 0.
-    cz = bottom + .68
+    cz = bottom + (.86 if detailed else .68)
     ring = np.array([cx, cz])
 
     def ink(points):
@@ -295,12 +494,15 @@ def roundabout(mesh, position, travel, layout, *, distance_m=None):
         n = np.array([-n[1], n[0]]) * (half / max(dnp.norm(n), .001))
         ink([a - n, b - n, b + n, a + n])
 
-    radius = .34
+    radius = .40 if detailed else .34
+    stroke_half = .052 if detailed else .042
     radians = np.deg2rad(np.linspace(-90., 203., 36))
     circle = np.c_[dnp.cos(radians), dnp.sin(radians)]
     for a, b in zip(circle, circle[1:]):
-        ink([ring + a*radius, ring + b*radius, ring + b*.237, ring + a*.237])
-    stroke(np.array([cx, bottom + .043]), ring + np.array([0., -.27]), .042)
+        ink([ring + a*radius, ring + b*radius, ring + b*radius*.697, ring + a*radius*.697])
+    stroke(np.array([cx, bottom + .043]), ring + np.array([0., -.8*radius]), stroke_half)
+    if straight_stub and 'straight' not in exits:
+        stroke(ring + np.array([0., .8*radius]), ring + np.array([0., radius+.22]), stroke_half)
     for turn, panel in exits.items():
         horizontal = -1. if turn == 'left' else 1. if turn == 'right' else 0.
         if horizontal:
@@ -312,24 +514,27 @@ def roundabout(mesh, position, travel, layout, *, distance_m=None):
             label_x = horizontal * (w/2 - .68)
             label_z = bottom + 1.16
             limit = min(1.17, w*.42)
+            if detailed:
+                end = ring + ray * 1.03
+                limit = min(1.92, w / 2 - .22)
+                label_x = horizontal * (w/2-limit/2-.13)
+                label_z = bottom + 1.24 + .27*(len(panel['registers'])-.5)
+                if not ahead_rows:
+                    label_z += .5 * max(0., h - 2.35)
         else:
             ray = np.array([0., 1.])
             end = ring + ray * .69
             label_x, label_z, limit = cx, bottom + 1.65, w - .4 - abs(cx)
+            if detailed:
+                limit = min(2.14, w-.36)
+                label_x = w/2-limit/2-.14
+                label_z = bottom + 1.28 + .27*(side_rows + ahead_rows-.5)
         shaft = end - ray * .10
         normal = np.array([-ray[1], ray[0]]) * .105
-        stroke(ring + ray*.275, shaft, .042)
+        stroke(ring + ray*(.81*radius), shaft, stroke_half)
         ink([shaft + normal, shaft - normal, end])
-        for i, name in enumerate(panel['names']):
-            zz = label_z - i*.19
-            bg = {'green': sm.GREEN, 'blue': sm.BLUE}.get(panel.get('colour'))
-            face_y = BOARD_FACE_Y
-            if bg is not None:
-                face_y = LETTERING_Y
-                mesh.face(sm.print_ink(bg), [(label_x-limit/2,face_y,zz-.088),(label_x+limit/2,face_y,zz-.088),
-                                             (label_x+limit/2,face_y,zz+.088),(label_x-limit/2,face_y,zz+.088)])
-            lettering(mesh, name, zz, .138, limit-.09, white=bg is not None,
-                      x=label_x, mixed=panel.get('local', False), face_y=face_y)
+        for i, label in enumerate(panel['registers']):
+            _roundabout_label(mesh, label, label_x, label_z - i*(.27 if detailed else .19), limit, detailed)
     if distance_m is not None:
         lettering(mesh, f'{distance_m} m', bottom + .24, .17, 1.03, x=w/2-.63, mixed=True)
     for x in (-w*.29, w*.29):

@@ -1062,7 +1062,7 @@ local function geoRows(key, t, data, replacing)
       if type(data.townsigns) == 'table' then
         require('beamngEarth/townsigns').register(require('beamngEarth/trees'), data.townsigns)
       end
-      require('beamngEarth/trees').onGeoRows('p' .. t.gkey, t.gkey, data.props.items, data.props.groups, nil,
+      require('beamngEarth/trees').onGeoRows('p' .. t.gkey, t.gkey, data.props.items, data.props.groups, data.props.stride,
         t.frame, t.rowPivot or 0, t.anchorObj)
     end
     require('beamngEarth/nightlights').onRows(key, M.mapRows(pl, data.props.items, 2, 5), data.props.groups)
@@ -1160,8 +1160,8 @@ function M.onGeoTile(msg, currentAnchor, a)
     -- 2026-10-31)
     local T = require('beamngEarth/trees')
     if type(data.props) == 'table' and type(data.props.items) == 'table' and not T.hasGeo('p' .. old.gkey) then
-      T.onGeoRows('p' .. old.gkey, old.gkey, data.props.items, data.props.groups, nil, old.frame, old.rowPivot or 0,
-        old.anchorObj)
+      T.onGeoRows('p' .. old.gkey, old.gkey, data.props.items, data.props.groups, data.props.stride,
+        old.frame, old.rowPivot or 0, old.anchorObj)
     end
     if type(data.guardrails) == 'table' and type(data.guardrails.items) == 'table' and #data.guardrails.items > 0
         and not T.hasGeo('g' .. old.gkey) then
@@ -1768,7 +1768,8 @@ function M.onTile(msg, currentAnchor, a)
       townsigns.register(trees, data.townsigns)
       townsigns.addSigns(trees, msg.anchorId, data.props.items, data.props.groups)   -- (the trees in front: hidden)
     end
-    require('beamngEarth/trees').onRows(msg.anchorId, 'p' .. tostring(msg.key), data.props.items, data.props.groups)
+    require('beamngEarth/trees').onRows(msg.anchorId, 'p' .. tostring(msg.key),
+      data.props.items, data.props.groups, data.props.stride)
     require('beamngEarth/nightlights').onRows(key, data.props.items, data.props.groups)   -- (the lamps' light)
     tiles[key].props = true
   end

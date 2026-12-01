@@ -111,13 +111,14 @@ RING_ROUND = 0.82           # this round: a ring if RING_ONEWAY_SHARE of it is o
 RING_ONEWAY_SHARE = 0.5
 
 
-def ring_directions(roads_list, left_hand=False):
+def ring_directions(roads_list, left_hand=False, *, large_sign_rings=None):
     """{fid: direction along its geometry} of roundabout rings: small loops round as a circle, or nearly that round and at least
     half one-way, all those driven the same way round (spec.dir: +1 along the geometry, -1 against). A junction on a ring gets no
     signals or stop signs (furniture.junction_controls): a ring entry looked like a crossroads of three major roads,
     and its signal poles stood on the ring (Timisoara 2026-10-15). Shared by the road tiles and the road graph, so
     both decide the same. Mapped one-way directions take precedence; missing directions follow the ring's mapped
-    circulation, or the driving side when none is mapped. Sorting makes inference independent of cell/load order."""
+    circulation, or the driving side when none is mapped. Sorting makes inference independent of cell/load order.
+    The optional large_sign_rings receives larger mostly one-way loops from the same bounded search for signs only."""
     edges, adj = _graph(sorted(roads_list, key=lambda r: r[0]))
     boxes = _edge_boxes(edges)
     out = {}
@@ -127,7 +128,8 @@ def ring_directions(roads_list, left_hand=False):
         poly = np.concatenate([p[:-1, :2] for p in parts])
         signed_area = _area(poly) if len(poly) >= 3 else 0.0
         area = abs(signed_area)
-        if L > RING_MAX_LOOP_M or not (MIN_AREA_M2 <= area <= RING_MAX_AREA_M2):
+        large = area > RING_MAX_AREA_M2
+        if L > RING_MAX_LOOP_M or area < MIN_AREA_M2 or (large and large_sign_rings is None):
             continue
         rnd = 4 * math.pi * area / (L * L)
         ow = [(k, fwd) for k, fwd in cyc if getattr(edges[k][1], "oneway", False) and getattr(edges[k][1], "dir", 0)]
@@ -135,14 +137,17 @@ def ring_directions(roads_list, left_hand=False):
         if along and not (all(along) or not any(along)):
             continue                                                 # one-ways against each other: not a ring
         oneway_ok = along and sum(edges[k][5] for k, _ in ow) >= RING_ONEWAY_SHARE * L
+        if large and not oneway_ok:
+            continue
         if rnd >= RING_ROUND_ANY or (rnd >= RING_ROUND and oneway_ok):
             # A through road makes this a connected road loop, not a roundabout with a central island.
             members = {k for k, _ in cyc}
             if any(_crosses(poly, edges[j][2]) for j in _near_edges(boxes, poly) if j not in members):
                 continue
             forward = along[0] if along else (signed_area > 0) != bool(left_hand)
+            target = large_sign_rings if large else out
             for k, fwd in cyc:
-                out[edges[k][0]] = 1 if fwd == forward else -1
+                target[edges[k][0]] = 1 if fwd == forward else -1
     return out
 
 
@@ -381,7 +386,7 @@ def _splitter_noses(ring):
                 break
 
 
-def splitter_heads(found, runs, roads_list, box):
+def splitter_heads(found, runs, roads_list, box, *, occupied=()):
     """Positions and approach axes for raised traffic separators, owned once per tile."""
     import furniture
     import geotiles
@@ -429,11 +434,11 @@ def splitter_heads(found, runs, roads_list, box):
                     candidates.append((middle, into))
     placed = []
     for point, into in candidates:
-        if not geotiles.box_owns(box, *point):
+        if not geotiles.box_owns((box[0]-3., box[1]-3., box[2]+3., box[3]+3.), *point):
             continue
-        if any(dnp.norm(point - q) < 3. and float(dnp.matmul(into, d)) > .5 for q, d in placed):
+        if any(dnp.norm(point-q) < 3. and dnp.dot(into, d) > .5 for q, d in (*occupied, *placed)):
             continue
         across = .29 * np.array([into[1], -into[0]])
         if not _road_overlap(np.array([[point - across, point + across]]), bounds)[0]:
             placed.append((point, into))
-    return placed
+    return [(point, into) for point, into in placed if geotiles.box_owns(box, *point)]

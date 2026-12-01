@@ -58,6 +58,56 @@ class RailsTest(unittest.TestCase):
             toward_road=np.array([0.,1. if r[2]<0 else -1.])
             self.assertGreater(float(-axes[1,:2]@toward_road),.99)
 
+    def test_estimated_rails_follow_the_shoulder_grade_on_a_flat_road(self):
+        def terrain(lat, lon):
+            x, y, _ = self.frame.geodetic_to_enu(lat, lon, 0.)
+            return np.where(y < 0., .12, -.08)*x
+
+        def place(box):
+            return eu.extend(self.frame, self.roads, box, terrain, [])
+
+        box = (0., -20., 512., 40.)
+        entire = place(box)
+        first, second = place((0., -20., 256., 40.)), place((256., -20., 512., 40.))
+        self.assertEqual(sorted(entire), sorted(first + second))
+        self.assertEqual([(r[0], r[1], r[2]) for r in entire], [(r[0], r[1], r[2]) for r in self.rows(box)])
+        for r in entire:
+            actual = r[10]/r[8]
+            self.assertAlmostEqual(actual, .12 if r[2] < 0. else -.08, delta=.0003)
+            self.assertAlmostEqual(np.linalg.norm(r[8:11]), 1.)
+
+    def test_endcaps_sample_their_one_sided_footprints(self):
+        def terrain(lat, lon):
+            x, _, _ = self.frame.geodetic_to_enu(lat, lon, 0.)
+            return np.maximum(x, 0.)*.15
+
+        sites = [(0, (0., 0., 0.), (1., 0.), 0., part) for part in ('start', 'run', 'end')]
+        rows = eu._verge_forest_rows(self.frame, sites, terrain, 3., 2.8)
+        np.testing.assert_allclose([r[10]/r[8] for r in rows], [0., .075, .15], atol=.000003)
+
+    def test_rail_overlap_survives_abrupt_shoulder_steps_and_missing_endpoint_dem(self):
+        from dem import DemUnavailable
+
+        sites = [(0, (0., 0., 0.), (1., 0.), .10, 'run')]
+
+        def steep(lat, lon):
+            x, _, _ = self.frame.geodetic_to_enu(lat, lon, 0.)
+            return x
+
+        steep_row, = eu._verge_forest_rows(self.frame, sites, steep, 3., 2.8)
+        self.assertAlmostEqual(3.*steep_row[8], 2.8)
+
+        def missing(lat, lon):
+            if len(lat) > 1:
+                raise DemUnavailable('test terrain unavailable beyond pivot')
+            return np.full_like(lat, 8.)
+
+        with mock.patch('revisit.fault') as retry:
+            fallback, = eu._verge_forest_rows(self.frame, sites, missing, 3., 2.8)
+        retry.assert_called_once_with(here=True)
+        self.assertAlmostEqual(fallback[3], 8., places=6)
+        self.assertAlmostEqual(fallback[10]/fallback[8], .10)
+
     def test_country_gate_and_disable(self):
         for country in ('GB', 'IE'):
             with mock.patch.object(eu, 'country_at', return_value=country):

@@ -8,6 +8,7 @@ import numpy as np
 import euguardrails
 import exitsigns
 import frnextservice
+import frregionborders
 import frscenery
 import frscenery_signs
 import geodesy
@@ -78,6 +79,38 @@ class FrenchSceneryTest(TestCase):
         self.assertEqual(len(frscenery.placements(FRAME, context(), BOX, flat, sites=[record])), 1)
         parallel = road('osm:w44:duplicate', MAIN, [(-240., -6.), (350., -6.)])
         self.assertEqual(frscenery.placements(FRAME, context(parallel), BOX, flat, sites=[record]), [])
+
+    def test_default_stream_places_a_generated_crossing_on_a_two_way_local_road(self):
+        fid = 'overture-road'
+        carrier = road(fid, signroads.Spec(6., 'tertiary', False, 0), [(-210., 0.), (320., 0.)])
+        roads = SimpleNamespace(pavements=lambda *_: signroads.Pavements([carrier]))
+        east = source('regional_welcome', id='east', point=ll(16., 0.), name='Grand Est',
+                      road_ids=[], road_fid=fid, region_codes=['27', '44'])
+        west = source('regional_welcome', id='west', point=ll(-16., 0.), travel=[-1., 0.], name='Bourgogne-Franche-Comté',
+                      road_ids=[], road_fid=fid, region_codes=['44', '27'])
+
+        def region_at(point):
+            x, y = point
+            return '44' if x >= 0. and (y >= -1. or x >= 55.) else '27'
+
+        with mock.patch.object(frregionborders, 'records', return_value=[east, west]), \
+                mock.patch.object(frregionborders, 'region_lookup', return_value=region_at), \
+                mock.patch.object(frscenery, 'records', return_value=[]):
+            signs = {sign['id']: sign for sign in frscenery.placements(FRAME, roads, BOX, flat)}
+        self.assertEqual(set(signs), {'east', 'west'})
+        self.assertLess(signs['east']['centre'][1], -3.)
+        self.assertGreater(signs['east']['centre'][0], 55., 'shoulder enters the region after the road centre')
+        self.assertGreater(signs['west']['centre'][1], 3.)
+
+    def test_reviewed_welcome_takes_priority_on_the_same_directed_road(self):
+        reviewed = source('regional_welcome', point=ll(222., -8.), name='Grand Est')
+        inferred = source('regional_welcome', id='inferred', name='Grand Est', point=ll(16., -8.),
+                          road_ids=[], road_fid='osm:w42:east', region_codes=['27', '44'])
+        market = source('regional_welcome', id='other-road', name='Grand Est', point=ll(16., -48.),
+                        road_ids=[], road_fid='other-road', region_codes=['27', '44'])
+        local = road('other-road', signroads.Spec(6., 'unclassified', False, 0), [(-200., -48.), (260., -48.)])
+        signs = frscenery.placements(FRAME, context(local), BOX, flat, sites=[inferred, market, reviewed])
+        self.assertEqual({sign['id'] for sign in signs}, {'verified-test', 'other-road'})
 
     def test_collision_and_deck_prevent_overlapping_boards(self):
         roads = context()

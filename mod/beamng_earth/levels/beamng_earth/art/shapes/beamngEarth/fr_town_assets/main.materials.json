@@ -1,0 +1,182 @@
+{
+  "bne_fr_town_teal": {
+    "name": "bne_fr_town_teal",
+    "mapTo": "bne_fr_town_teal",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "ccb7e1d3-ccec-5652-ad5f-dd00c67f4ef3",
+    "doubleSided": false,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.026,
+          0.23,
+          0.148,
+          1.0
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.44
+      }
+    ]
+  },
+  "bne_fr_town_dark": {
+    "name": "bne_fr_town_dark",
+    "mapTo": "bne_fr_town_dark",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "80132229-319e-528a-91d4-4155dbc10222",
+    "doubleSided": false,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.025,
+          0.031,
+          0.031,
+          1.0
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.7
+      }
+    ]
+  },
+  "bne_fr_town_steel": {
+    "name": "bne_fr_town_steel",
+    "mapTo": "bne_fr_town_steel",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "efbb14de-6143-5fe2-8fe5-81d2c43e0167",
+    "doubleSided": false,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.48,
+          0.51,
+          0.51,
+          1.0
+        ],
+        "metallicFactor": 0.66,
+        "roughnessFactor": 0.45
+      }
+    ]
+  },
+  "bne_fr_town_cream": {
+    "name": "bne_fr_town_cream",
+    "mapTo": "bne_fr_town_cream",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "13245b80-86f3-5af3-b66a-0046d51b58fa",
+    "doubleSided": true,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.78,
+          0.69,
+          0.48,
+          1.0
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.91
+      }
+    ]
+  },
+  "bne_fr_town_ochre": {
+    "name": "bne_fr_town_ochre",
+    "mapTo": "bne_fr_town_ochre",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "1a7e86ba-5bfe-56af-9fa0-e514b7a9efac",
+    "doubleSided": true,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.64,
+          0.51,
+          0.31,
+          1.0
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.87
+      }
+    ]
+  },
+  "bne_fr_town_red": {
+    "name": "bne_fr_town_red",
+    "mapTo": "bne_fr_town_red",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "5999e66e-aa31-5b31-afee-a6e159e435ea",
+    "doubleSided": true,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.36,
+          0.032,
+          0.037,
+          1.0
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.63
+      }
+    ]
+  },
+  "bne_fr_town_wood": {
+    "name": "bne_fr_town_wood",
+    "mapTo": "bne_fr_town_wood",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "1b000aee-506f-5efa-8481-fe6d52af69c5",
+    "doubleSided": false,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.43,
+          0.267,
+          0.125,
+          1.0
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.73
+      }
+    ]
+  },
+  "bne_fr_town_white": {
+    "name": "bne_fr_town_white",
+    "mapTo": "bne_fr_town_white",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "e5eefd3c-b9ec-5673-a835-ec3cdb84fb6a",
+    "doubleSided": false,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.9,
+          0.91,
+          0.91,
+          1.0
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.56
+      }
+    ]
+  },
+  "bne_fr_town_blue": {
+    "name": "bne_fr_town_blue",
+    "mapTo": "bne_fr_town_blue",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "8c27fb4a-71a0-51f1-a3af-c43725ed3e1b",
+    "doubleSided": false,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.016,
+          0.13,
+          0.49,
+          1.0
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.59
+      }
+    ]
+  }
+}

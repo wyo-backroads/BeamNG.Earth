@@ -3436,8 +3436,9 @@ class Server:
             return res[:2]
         self.mapdata.warm(roadsmod.tile_needs(anchor.frame, tx, ty, self.buildings, self.road_widths is not None,
                                               1 + seacarvemod.LINE_CELLS if self.sea is not None else 0))
-        cells = [self.mapdata.cell(k, layers=("roads",), kind="demand").layers.get("roads")
-                 for k in roadsmod.cells_of_tile(anchor.frame, tx, ty, 200 if poleprofiles.kit_enabled(Server.pole_profile(self, anchor)) else roadsmod.OVERLAP)]
+        reach = 200 if poleprofiles.kit_enabled(Server.pole_profile(self, anchor)) else roadsmod.OVERLAP
+        road_keys = roadsmod.cells_of_tile(anchor.frame, tx, ty, reach)
+        cells = [self.mapdata.cell(k, layers=("roads",), kind="demand").layers.get("roads") for k in road_keys]
         zoom = anchor.zooms[0]
         urban = self.surface.urban if self.surface is not None and hasattr(self.surface, "urban") else None
         g = self.grader_for(anchor)
@@ -3538,6 +3539,8 @@ class Server:
         drives = []
         mapped_drives = [] if frontage_country else None
         import euguardrails
+        french_crossings = [] if signs is not None and country == 'FR' and euguardrails.enabled() else None
+        french_parking_zones = [] if french_crossings is not None else None
         sign_obstacles=None
         if self.buildings and euguardrails.enabled():
             import signplacement
@@ -3568,7 +3571,12 @@ class Server:
                                      terrain_paint=self.surface is not None, cover_out=cover, marks=marks,
                                      roads_out=near_roads, median_clearance_out=median_clearance,
                                      roadside_jobs=roadside_jobs, gore_planners=gore_planners,
-                                     signals=furnituremod.signals_for(self.mapdata, anchor.frame, nkeys),
+                                     route_layers=lambda keys: blockworker._de_routes(self.mapdata, keys),
+                                     route_roads=lambda keys: blockworker._roundabout_roads(self.mapdata, keys, road_keys),
+                                     signals=furnituremod.signals_for(self.mapdata, anchor.frame, nkeys,
+                                                                     marked_crossings_out=french_crossings,
+                                                                     parking_zones_out=french_parking_zones),
+                                     french_crossings=french_crossings, french_parking_zones=french_parking_zones,
                                      driveways_out=mapped_drives,
                                      nodes=sign_nodes, clearance_out=clearance,
                                      development=developmentmod.for_tile(self.mapdata, anchor.frame, tx, ty), towns=towns,
@@ -3759,7 +3767,8 @@ class Server:
             try:
                 props.extend(fences.rows(anchor.frame, infra_fn, box, elev, decks=[
                     {"n": np.column_stack((xy, z)), "w": spec.width} for _f, spec, xy, z, _l in deck_parts] + rail_decks,
-                    roads=near_roads, french=frontage_country == "FR"))
+                    roads=near_roads, french=frontage_country == "FR",
+                    guardrail_rows=guardrail_rows + (mapped_halo or []) if frontage_country == "FR" else ()))
             except Exception as ex:
                 log.warning("fences: tile %s_%s: %s: %s", tx, ty, type(ex).__name__, ex)
             import picnic
@@ -3774,10 +3783,13 @@ class Server:
                 log.warning("picnic: tile %s_%s: %s: %s", tx, ty, type(ex).__name__, ex)
             import busfurniture
             import shelters
+            french_town = frontage_country == "FR" and euguardrails.enabled()
             try:                        # (not under a bus station's roof, nor in its bays: it has its own)
                 props.extend(busfurniture.clear_of_stations(
                     shelters.rows(anchor.frame, infra_fn, box, elev, near_roads, lambda k: self.mapdata.cell(
-                        k, layers=("roads",), kind="demand").layers.get("roads"), country=self.country(anchor)),
+                        k, layers=("roads",), kind="demand").layers.get("roads"),
+                        country="FR" if french_town else self.country(anchor), fr_signs=french_town,
+                        obstacles=sign_obstacles),
                     anchor.frame, self.mapdata, box))
             except Exception as ex:
                 log.warning("shelters: tile %s_%s: %s: %s", tx, ty, type(ex).__name__, ex)
@@ -3785,10 +3797,15 @@ class Server:
             import areaprops as places
             try:       # (mapped benches, bins, hydrants ...: furniture.place's guessed ones give way to them)
                 mapped = {}
-                srows = places.street_rows(anchor.frame, box, self.mapdata, elev, near_roads, self.country(anchor),
-                                           mapped_out=mapped)
+                srows = places.street_rows(anchor.frame, box, self.mapdata, elev, near_roads,
+                                           "FR" if french_town else self.country(anchor), mapped_out=mapped,
+                                           french=french_town, obstacles=sign_obstacles)
                 props[:] = places.drop_inferred(props, mapped)
                 props.extend(srows)
+                if french_town and places.ENABLED:
+                    import frtownprops
+
+                    props.extend(frtownprops.rows(anchor.frame, box, self.mapdata, elev, near_roads, sign_obstacles, props))
             except fast.NativeMissing:
                 raise
             except Exception as ex:

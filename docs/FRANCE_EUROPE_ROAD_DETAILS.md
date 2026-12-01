@@ -144,11 +144,17 @@ Occasional roadside panels mark landmarks, rivers, viaducts, regional borders,
 crosswind locations, truck inspection sites and escape ramps. The bundle also
 includes emergency-refuge signs from mapped bays and next-service boards with
 driving distances measured along the signed carriageway to the access ramp.
-The source catalogues record OpenStreetMap attribution. Regional, landmark
-and specialist boards use reviewed sites, and the emergency-refuge and
-next-service catalogues draw from the nationwide November 28, 2026 extract.
-The layout checks road direction, pavement, terrain and nearby boards before
-exporting a sign.
+Regional welcome boards use the 2026 IGN administrative contours and live road
+geometry across mainland France. The layout follows each direction of travel
+to a ground shoulder inside the region being entered. Where a reviewed board
+covers the same approach, the layout uses the reviewed placement.
+
+Landmark and specialist boards use documented sites and compatible approach
+roads. The supplemental catalogue adds named viaducts, signed tourist sites,
+river crossings and escape lanes. Emergency-refuge and next-service boards
+draw from the nationwide November 28, 2026 OpenStreetMap extract. The source
+catalogues record attribution. Placement checks road direction, pavement,
+terrain and spacing before exporting a sign.
 
 The fork's `tools/build_fr_scenery.py` refreshes the emergency-bay catalogue
 from a Geofabrik France extract and the matching signed-road index build

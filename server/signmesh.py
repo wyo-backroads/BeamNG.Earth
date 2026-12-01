@@ -20,6 +20,7 @@ WHITE,RED,BLACK,METAL,YELLOW,GLYPH,BLUE,GREEN,GLYPH_WHITE=range(9)
 COLOUR={key:i for i,key in enumerate(('white','red','black','metal','yellow','glyph','blue','green','glyph_white'))}
 PRINT_GAP_M = .005
 ROUNDABOUT_ARROW_DIAMETER = .65
+ISLAND_MARKER_WIDTH = .50
 PRINT_PREFIX = 'bne_fr_sign_ink_'
 _PRINT_COLOURS = (WHITE, RED, BLACK, YELLOW, GLYPH, BLUE, GREEN, GLYPH_WHITE)
 _PRINT_MATERIALS = dict(zip(_PRINT_COLOURS, range(len(MATERIALS), len(MATERIALS)+len(_PRINT_COLOURS))))
@@ -306,7 +307,7 @@ class Mesh:
         import buildings
 
         self.transform(position, into)
-        size, centre = .5, 1.25
+        size, centre = ISLAND_MARKER_WIDTH, 1.25
         self.box(METAL, (0., .03, .62), (.024, .024, .65))
         self.panel_body(size, size, centre, .018)
         self.rect(WHITE, size, size, centre, -.026, .018)

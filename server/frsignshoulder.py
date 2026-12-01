@@ -56,6 +56,10 @@ def _unobstructed(eye, target, faces):
     t = (delta[:, 0]*edge[:, 1]-delta[:, 1]*edge[:, 0])/denom
     u = (delta[:, 0]*v[1]-delta[:, 1]*v[0])/denom
     z = eye[2]+t*(target[2]-eye[2])
+    if low.ndim == 2:
+        station = np.clip(u, 0., 1.)
+        low = low[:, 0]+station*(low[:, 1]-low[:, 0])
+        high = high[:, 0]+station*(high[:, 1]-high[:, 0])
     return not np.any(active & (t >= 0.) & (t <= 1.) & (u >= -.025) & (u <= 1.025)
                       & (z >= low-.15) & (z <= high+.14))
 
@@ -115,7 +119,7 @@ class NoiseSight:
                 paths.append((fid, spec._replace(width=width), np.column_stack((path, _heights(self.frame, self.elev, path)))))
         rows = fences.rows(self.frame, nearby.get, box, self.elev, decks=self.decks, roads=paths,
                            french=True, noise_only=True)
-        faces = [fences.noise_face(row) for row in rows]
+        faces = [fences.noise_face(row, endpoint_heights=True) for row in rows]
         if not faces:
             return ()
         endpoints, low, high = map(np.asarray, zip(*faces))

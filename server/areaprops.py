@@ -929,7 +929,8 @@ def _street_points(frame, md, keys, box):
     return out
 
 
-def street_rows(frame, box, md, elev, roads=(), country=None, keys=None, mapped_out=None):
+def street_rows(frame, box, md, elev, roads=(), country=None, keys=None, mapped_out=None, *, french=False,
+                obstacles=None):
     """Forest rows of the mapped street furniture in box. mapped_out: a dict filled with kind -> [(x, y)] of every
     mapped one (hidden ones too), for drop_inferred."""
     if md is None or not ENABLED:
@@ -945,7 +946,16 @@ def street_rows(frame, box, md, elev, roads=(), country=None, keys=None, mapped_
     shown = [p for p in pts if not p[1]]
     if not shown:
         return []
-    na = _country(frame, box, country) in NA
+    region = _country(frame, box, country)
+    na = region in NA
+    styles, surface = {}, None
+    if french and region == 'FR':
+        import frtownprops
+        from geotiles import box_owns
+
+        styles = frtownprops.MODELS
+        if any(p[0] in styles for p in shown):
+            surface = frtownprops.pavement(roads)
     seg = _segments(roads)
     fast.require(NATIVE, "places.street_points")
     rows = []
@@ -953,6 +963,10 @@ def street_rows(frame, box, md, elev, roads=(), country=None, keys=None, mapped_
         mine = [p for p in shown if p[0] == kind]
         if not mine:
             continue
+        model = styles.get(kind)
+        group = g_na if na else g_eu
+        if model:
+            group, h, pad, half = model
         xy = np.array([[p[3], p[4]] for p in mine], np.float64)
         got = fast._ef.street_points(xy, seg, float(pad), STREET_REACH_M)
         ok = np.isfinite(got[:, 0]) & np.isfinite(got[:, 1])    # (no spot clear of the carriageways: left out)
@@ -961,7 +975,6 @@ def street_rows(frame, box, md, elev, roads=(), country=None, keys=None, mapped_
             got = got[ok]
             if not mine:
                 continue
-        group = g_na if na else g_eu
         height = h if h is not None else STREET_H[group]
         z = _z(frame, elev, got[:, 0], got[:, 1])
         for (_k, _h, fid, _x, _y, tags), (x, y, toward, edge), zz in zip(mine, got.tolist(), z.tolist()):
@@ -978,8 +991,18 @@ def street_rows(frame, box, md, elev, roads=(), country=None, keys=None, mapped_
                     n = 1
             for k in range(n):
                 # (several stands side by side along the stand's own length: local x)
-                ox, oy = _offset(yaw, (k - (n - 1) / 2.0) * BIKE_STAND_LEN, 0.0)
-                rows.append([group, round(x + ox, 2), round(y + oy, 2), round(zz + lift, 2), round(yaw, 1), 1.0,
+                pitch = 2.27 if model else BIKE_STAND_LEN
+                ox, oy = _offset(yaw, (k - (n - 1) / 2.0) * pitch, 0.0)
+                point = np.array([x+ox, y+oy])
+                if model:
+                    if not box_owns(box, *point):
+                        continue
+                    z = frtownprops.fits(frame, elev, point, yaw, half, surface, obstacles)
+                    if z is None:
+                        continue
+                else:
+                    z = zz+lift
+                rows.append([group, round(x + ox, 2), round(y + oy, 2), round(z, 2), round(yaw, 1), 1.0,
                              height, round(0.3 * _h01(fid, k, "r"), 4)])
     return rows
 

@@ -344,6 +344,48 @@ class SplitterTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {"BNE_ROUNDABOUTS": "off"}):
             self.assertEqual(roundabouts.splitters(self.rs, [(11.7 + 14.0, 0.0)]), [])
 
+    def test_french_j5_uses_the_incoming_end_of_the_raised_refuge(self):
+        import frsplitters
+
+        ref = [(25.7, 0.)]
+        found = islands.find(self.rs)
+        raised = roundabouts.splitters(self.rs, ref)
+        (point, travel, z), = frsplitters.placements(found, raised, self.rs, (0., -40., 60., 40.))
+        self.assertAlmostEqual(point[0], 27.55, delta=.02)
+        self.assertAlmostEqual(travel[0], -1.)
+        self.assertAlmostEqual(z, roundabouts.SPLIT_CURB_H+roundabouts.SPLIT_CURB_W*.015)
+        outward = [(fid, spec._replace(oneway=True, dir=1) if fid == 'e0' else spec, line, lon)
+                   for fid, spec, line, lon in self.rs]
+        refuges = roundabouts.splitters(outward, ref)
+        self.assertFalse(frsplitters.placements(found, refuges, outward, (0., -40., 60., 40.)))
+
+    def test_french_j5_finds_one_live_split_entrance_and_avoids_crossing_pavement(self):
+        import frsplitters
+
+        a = .48
+        rs = [r for r in ring_with_entries(entries=(-a, a, math.pi)) if r[0].startswith('r')]
+        arm = roads.Spec(4., 'paved', False, 'secondary', True, dir=1)
+        upper = (11.7*math.cos(a), 11.7*math.sin(a), 0.)
+        lower = (upper[0], -upper[1], 0.)
+        junction = (50., 0., 0.)
+        rs.extend((('in', arm, np.array([junction, (38., 4.2, 0.), upper]), 0.),
+                   ('out', arm, np.array([lower, (38., -4.2, 0.), junction]), 0.)))
+        found = islands.find(rs)
+        box = (20., -10., 65., 10.)
+        (point, travel, z), = frsplitters.placements(found, (), rs, box)
+        self.assertGreater(point[0], 35.)
+        self.assertLess(travel[0], -.8)
+        self.assertIsNone(z)
+        left_tile = (20., -10., point[0]-4., 10.)
+        right_tile = (point[0]-4., -10., 65., 10.)
+        self.assertFalse(frsplitters.placements(found, (), rs, left_tile))
+        (neighbour, _, _), = frsplitters.placements(found, (), rs, right_tile)
+        np.testing.assert_array_equal(neighbour, point)
+        out_only = [r for r in rs if r[0] != 'in']
+        self.assertFalse(frsplitters.placements(found, (), out_only, box))
+        crossing = ('side', arm._replace(width=40., oneway=False), np.array([[39., -16., 0.], [39., 16., 0.]]), 0.)
+        self.assertFalse(frsplitters.placements(found, (), [*rs, crossing], box))
+
 
 class ClosedLoopTest(unittest.TestCase):
     def test_a_closed_loops_seam_has_one_normal(self):

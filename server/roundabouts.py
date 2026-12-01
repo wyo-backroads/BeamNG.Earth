@@ -416,7 +416,8 @@ def splitters(roads_list, refuges):
             xy = np.asarray(pts, np.float64)
             e0 = float(np.min(dnp.hypot(*(ends - xy[0, :2]).T)))
             e1 = float(np.min(dnp.hypot(*(ends - xy[-1, :2]).T)))
-            line = xy if e0 <= e1 else xy[::-1]           # (from the ring out)
+            ring_at_start = e0 <= e1
+            line = xy if ring_at_start else xy[::-1]      # (from the ring out)
             s = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(line[:, :2], axis=0).T))]
             a, b = line[:-1, :2], line[1:, :2]
             d = b - a
@@ -426,10 +427,11 @@ def splitters(roads_list, refuges):
             k = int(np.argmin(dist))
             at = float(s[k] + t[k] * dnp.hypot(*d[k]))
             if dist[k] <= SPLIT_NODE_M and at <= SPLIT_REACH_M and (best is None or dist[k] < best[0]):
-                best = (float(dist[k]), fid, line, s, at)
+                incoming = not sp.oneway or bool(sp.dir) and (sp.dir > 0) != ring_at_start
+                best = (float(dist[k]), fid, line, s, at, incoming)
         if best is None or best[1] in used:
             continue
-        _d, fid, line, s, sc = best
+        _d, fid, line, s, sc, incoming = best
         near = max(sc - SPLIT_NEAR_M, SPLIT_RING_CLEAR_M)
         far = sc + SPLIT_FAR_M
         if far - near < 3.0 or far >= s[-1]:
@@ -448,5 +450,15 @@ def splitters(roads_list, refuges):
         area = 0.5 * float(dnp.dot(outline[:, 0], np.roll(outline[:, 1], -1)) - dnp.dot(outline[:, 1], np.roll(outline[:, 0], -1)))
         if area < 0:
             poly = poly[::-1]
-        out.append({"outline": poly, "fid": fid})
+        result = {"outline": poly, "fid": fid}
+        if incoming:
+            marker_station = far - .65
+            points = np.column_stack([dnp.interp([marker_station-.6, marker_station, marker_station+.25], s, line[:, k])
+                                      for k in range(3)])
+            axis = points[0, :2]-points[2, :2]
+            if (length := dnp.norm(axis)) > .1:
+                point = points[1].copy()
+                point[2] += SPLIT_CURB_H + SPLIT_CURB_W*.015
+                result['marker'] = (point, axis/length)
+        out.append(result)
     return out

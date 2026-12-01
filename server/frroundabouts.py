@@ -68,36 +68,43 @@ def _candidate(line, spec, found, pavement, obstacles, occupied):
         # Some mapped rings surround a planted island even when the curb inset
         # solver finds no stable interior seed. Require actual pavement clearance.
         rim_width = 0.
-        setbacks = (3., 4.5, 6., 7.5, 9., 11.)
+        setbacks = ((3., 4.5, 6., 7.5, 9., 11.),)
+        if found.get('large_sign_island'):
+            setbacks += ((13., 15., 17.),)
     else:
         layers = roundabouts.island_layers(found, (islands.ISLAND_BAND_M / 2, islands.ISLAND_BAND_M))
         rim_width = max(offset + width / 2 for offset, width, _, _ in layers)
-        setbacks = (.38, .58, .85, 1.4, 2.1)
+        # Prefer the verge of the island. An irregular paved apron may extend
+        # farther inward at one entrance, where a deeper position can stay clear.
+        setbacks = ((.38, .58, .85, 1.4, 2.1), (2.8, 3.7, 4.8, 6.2, 7.8))
     # Prefer the incoming driver's axis. Curved approaches may need a small
     # inward correction to hit the central island within the driver's view.
+    rays = []
     for blend in (0., .35, .70, 1.):
         ray = (1 - blend) * approach + blend * centre
         ray = ray / max(dnp.norm(ray), 1e-9)
         hit = _first_crossing(entry, ray, ring)
-        if hit is None:
-            continue
-        for setback in setbacks:
-            point = entry + (hit + rim_width + setback) * ray
-            travel = point - eye
-            travel = travel / max(dnp.norm(travel), 1e-9)
-            if dnp.dot(travel, -outbound[1]) < .70:
-                continue
-            if any(dnp.norm(point - q) < MIN_SEPARATION_M for q in occupied):
-                continue
-            span = signplacement.span(point, travel, WIDTH)
-            if not all(signplacement.inside(p, ring) and signplacement.distance(p, ring) >= rim_width + EDGE_CLEAR_M
-                       for p in span):
-                continue
-            if not pavement.visible(span[0], span[-1], EDGE_CLEAR_M):
-                continue
-            if obstacles is not None and not obstacles.post(point, travel, WIDTH, [eye]):
-                continue
-            return point, travel
+        if hit is not None:
+            rays.append((ray, hit + rim_width))
+    for option in setbacks:
+        for ray, start in rays:
+            for setback in option:
+                point = entry + (start + setback) * ray
+                travel = point - eye
+                travel = travel / max(dnp.norm(travel), 1e-9)
+                if dnp.dot(travel, -outbound[1]) < .70:
+                    continue
+                if any(dnp.norm(point - q) < MIN_SEPARATION_M for q in occupied):
+                    continue
+                span = signplacement.span(point, travel, WIDTH)
+                if not all(signplacement.inside(p, ring) and signplacement.distance(p, ring) >= rim_width + EDGE_CLEAR_M
+                           for p in span):
+                    continue
+                if not pavement.visible(span[0], span[-1], EDGE_CLEAR_M):
+                    continue
+                if obstacles is not None and not obstacles.post(point, travel, WIDTH, [eye]):
+                    continue
+                return point, travel
     return None
 
 
@@ -141,7 +148,12 @@ def placements(entries, found, roads, box, *, occupied=(), obstacles=None, pavem
     pavement = None
     placed = []
     taken = [np.asarray(p)[:2] for p in occupied]
+    seen = set()
     for fid, spec, line, _ in sorted(entries, key=lambda a: (str(a[0]), *a[2][0, :2])):
+        mouth = (fid, *line[0, :2])
+        if mouth in seen:
+            continue
+        seen.add(mouth)
         candidates = ((signplacement.distance(line[0, :2], f['poly']), f) for f in rings if fid not in f['inner'])
         distance, found_ring = min(candidates, key=lambda candidate: candidate[0], default=(np.inf, None))
         if distance > islands.JOIN_APPROACH_M:
@@ -152,6 +164,7 @@ def placements(entries, found, roads, box, *, occupied=(), obstacles=None, pavem
                 rings=pavement_rings,
             )
         result = _candidate(line, spec, found_ring, pavement, obstacles, taken)
-        if result is not None and all(dnp.norm(result[0] - q) >= MIN_SEPARATION_M for q, _ in placed):
+        if result is not None:
             placed.append(result)
+            taken.append(result[0])
     return [(p, travel) for p, travel in placed if geotiles.box_owns(box, *p)]

@@ -30,6 +30,7 @@ from extract_fr_direction_network import CLASSES, ROUNDABOUT, SEPARATED, PLACES,
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "server"))
 import countrybounds
+import frdestinations
 
 SCALE = np.array([0.00767, 0.01112])  # metres per degree E7 near the centre of France
 CELL = 2_500_000  # 0.25 degree archive shards
@@ -57,9 +58,28 @@ def route_ref(value):
 
 
 def colour(value):
-    return {"green": "green", "#008000": "green", "blue": "blue", "#0000ff": "blue"}.get(
-        str(value).lower(), "white"
-    )
+    value = str(value).strip().casefold()
+    if value in frdestinations.TOURIST_COLOURS:
+        return "brown"
+    return {"green": "green", "#008000": "green", "blue": "blue", "#0000ff": "blue"}.get(value, "white")
+
+
+def _destination_art(names, paint='', symbols=''):
+    colours = str(paint).split(';')
+    if len(colours) == 1:
+        colours *= len(names)
+    if len(colours) != len(names):
+        colours = [''] * len(names)
+    icons = str(symbols).split(';')
+    if len(icons) != len(names):
+        icons = [''] * len(names)
+    kinds = [frdestinations.tourist_kind(name, colour=c, symbol=s) or ''
+             for name, c, s in zip(names, colours, icons)]
+    paints = {colour(c) for c in colours}
+    board = next(iter(paints)) if len(paints) == 1 else 'white'
+    if not str(paint).strip() and kinds and all(kinds):
+        board = 'brown'
+    return board, kinds
 
 
 def mapped_distances(value, names):
@@ -83,20 +103,22 @@ def mapped_distances(value, names):
 
 def _destination(tags, forward, oneway):
     suffix = ":forward" if forward else ":backward"
+    paint = tags.get('destination:colour' + suffix) or tags.get('destination:colour', '')
+    symbols = tags.get('destination:symbol' + suffix) or tags.get('destination:symbol', '')
     for key in ("destination", "destination:street"):
         value = tags.get(key + suffix) or (tags.get(key) if oneway else None)
         if value and (names := labels(value)):
+            board, kinds = _destination_art(names, paint, symbols) if key == 'destination' else (colour(paint), [])
             return (
                 names,
                 route_ref(tags.get("destination:ref" + suffix) or tags.get("destination:ref", "")),
-                colour(
-                    tags.get("destination:colour" + suffix) or tags.get("destination:colour", "")
-                ),
+                board,
                 mapped_distances(
                     tags.get('destination:distance' + suffix)
                     or (tags.get('destination:distance') if oneway else ''),
                     names,
                 ),
+                kinds,
             )
     # A mixed lane list cannot reliably label one outgoing road. Identical
     # non-empty lanes still carry an unambiguous destination for this branch.
@@ -106,7 +128,9 @@ def _destination(tags, forward, oneway):
     if value:
         lanes = {tuple(labels(v)) for v in value.split("|") if labels(v)}
         if len(lanes) == 1:
-            return list(lanes.pop()), route_ref(tags.get("destination:ref", "")), "white", []
+            names = list(lanes.pop())
+            board, kinds = _destination_art(names, paint, symbols)
+            return names, route_ref(tags.get("destination:ref", "")), board, [], kinds
     return None
 
 
@@ -360,7 +384,7 @@ class Graph:
         return "left" if angle > 33 else "right" if angle < -33 else "straight"
 
 
-def _panel(g, edge, names, ref, paint, source, ring=None):
+def _panel(g, edge, names, ref, paint, source, ring=None, *, tourism=()):
     node = g.src[edge]
     return {
         "out": g.leave[edge].tolist(),
@@ -369,6 +393,7 @@ def _panel(g, edge, names, ref, paint, source, ring=None):
         "ref": ref,
         "colour": paint,
         "source": source,
+        **({"tourist_kinds": tourism[:3]} if any(tourism[:3]) else {}),
         **(
             {"exit": g.xy[node].tolist(), "ring": g.leave[ring].tolist()}
             if ring is not None
@@ -477,14 +502,16 @@ def mapped_relations(g, notes):
                 inbound = [ranked[0][1]]
             elif len(inbound) > 1 and len({g.way(e) for e in inbound} & from_ways) != len(inbound):
                 continue
+            paint, tourism = _destination_art(names, tags.get('colour:back', ''), tags.get('destination:symbol', ''))
             for edge in inbound:
                 panel = _panel(
                     g,
                     out,
                     names,
                     route_ref(tags.get("destination:ref", "")),
-                    colour(tags.get("colour:back", "")),
+                    paint,
                     "relation",
+                    tourism=tourism,
                 )
                 panel["relation"] = ident
                 if distances := mapped_distances(
@@ -537,9 +564,9 @@ def add_tagged(g, notes, plans):
                 continue
             if any(item[0] == out for item in plans[incoming]):
                 continue
-            names, ref, paint, distance = tag
+            names, ref, paint, distance, tourism = tag
             ref = ref or route_ref(notes["refs"][g.refs[g.edgeway[out]]])
-            panel = _panel(g, out, names, ref, paint, "road")
+            panel = _panel(g, out, names, ref, paint, "road", tourism=tourism)
             if distance:
                 panel['distance'] = distance
             plans[incoming].append((out, panel, None))
@@ -701,7 +728,8 @@ def infer(g, plans, refs, jobs):
                 _, i = city_tree.query(at * SCALE)
                 centre = city_goals[int(i)] == goal
             ref = route_ref(refs[g.refs[g.edgeway[out]]])
-            panel = _panel(g, out, [name], ref, "white", "route", ring)
+            tourism = [goal.kind] if goal.kind in {'castle', 'museum'} else []
+            panel = _panel(g, out, [name], ref, 'brown' if tourism else 'white', 'route', ring, tourism=tourism)
             if goal.kind not in PLACES:
                 panel['local'] = True
             if (

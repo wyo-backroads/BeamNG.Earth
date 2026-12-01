@@ -1,0 +1,128 @@
+"""Mapped route refs and explicit expressway tags for French roundabout approaches."""
+
+from collections import defaultdict
+from functools import lru_cache
+import gzip
+import hashlib
+import json
+import math
+from pathlib import Path
+import re
+
+
+DATA = Path(__file__).with_name('data') / 'fr_roundabout_expressways.json.gz'
+REVIEWED = DATA.with_name('fr_roundabout_reviewed_refs.json')
+SECTION = re.compile(r'(.+)~lanes(\d+)-(\d+)')
+YES = {'yes', 'true', '1'}
+
+
+@lru_cache(maxsize=1)
+def expressways():
+    """Exact OSM way IDs with a positive motorroad or expressway tag in the pinned snapshot."""
+    try:
+        with gzip.open(DATA, 'rt', encoding='utf-8') as stream:
+            source = json.load(stream)
+        if source.get('format') == 1:
+            return {int(way): (ref, name) for way, ref, name in source['ways']}
+    except (OSError, ValueError, TypeError, KeyError, EOFError):
+        pass
+    return {}
+
+
+@lru_cache(maxsize=1)
+def reviewed_refs():
+    """Exact source refs missing from the public Overture route membership layer."""
+    try:
+        data = json.loads(REVIEWED.read_text(encoding='utf-8'))
+        if data.get('format') == 1:
+            return {int(row['way']): row['ref'] for row in data['ways']}
+    except (OSError, ValueError, TypeError, KeyError):
+        pass
+    return {}
+
+
+@lru_cache(maxsize=1)
+def signature():
+    digest = hashlib.sha256()
+    for path in (DATA, REVIEWED):
+        digest.update(path.name.encode('utf-8'))
+        try:
+            digest.update(path.read_bytes())
+        except OSError:
+            continue
+    return digest.hexdigest()[:16]
+
+
+def _memberships(layers, parents):
+    from dirsigns import parse_routes
+
+    result = defaultdict(list)
+    for layer in layers:
+        text = layer.attrs.get('routes_txt') if layer is not None else None
+        if text is None:
+            continue
+        for fid, value in zip(layer.ids, text):
+            ident = str(fid)
+            if ident in parents:
+                result[ident].extend(row for row in parse_routes(value) if row not in result[ident])
+    return result
+
+
+def _refs(rows, first, last):
+    """Only route memberships covering this road (or its lane section) can label it."""
+    spans = defaultdict(list)
+    for _network, ref, begin, end in rows:
+        if math.isfinite(begin) and math.isfinite(end) and begin < end:
+            spans[ref].append((begin, end))
+    result = []
+    for ref, coverage in spans.items():
+        upto = first
+        for a, b in sorted(coverage):
+            if a > upto + 1e-5:
+                break
+            upto = max(upto, b)
+            if upto >= last - 1e-5:
+                result.append(ref)
+                break
+    return result
+
+
+def _value(fields, row, key):
+    col = fields.attrs.get(key)
+    if col is None or col[row] is None:
+        return ''
+    value = str(col[row]).strip()
+    return value if value.lower() not in ('nan', 'none', 'null') else ''
+
+
+def collect(sources, ids, way_ids, layers=()):
+    """Per feature ref string, verified expressway flag and optional mapped name."""
+    wanted = {}
+    for ident in sorted(ids):
+        if ident not in sources:
+            continue
+        section = SECTION.fullmatch(ident)
+        if section:
+            parent, a, b = section.groups()
+            wanted[ident] = parent, int(a)/1e9, int(b)/1e9
+        else:
+            wanted[ident] = ident, 0., 1.
+    memberships = _memberships(layers, {row[0] for row in wanted.values()})
+    mapped_expressways = expressways()
+    result = {}
+    for fid, (parent, first, last) in wanted.items():
+        f, i, spec = sources[fid]
+        way = way_ids.get(fid)
+        known = mapped_expressways.get(way)
+        flags = [_value(f, i, key).lower() for key in ('osm_motorroad', 'osm_expressway', 'motorroad', 'expressway')]
+        flagged = any(value in YES for value in flags) if any(flags) else known is not None
+        refs = (_value(f, i, 'osm_ref') or _value(f, i, 'ref')).split(';')
+        refs += _refs(memberships.get(parent, ()), first, last)
+        if not any(refs):
+            fallback = known[0] if known and known[0] else reviewed_refs().get(way, '')
+            refs = fallback.split(';')
+        refs = dict.fromkeys(ref.strip() for ref in refs if ref.strip())
+        name = _value(f, i, 'name') or (known[1] if known else '')
+        if refs or flagged or (spec.cls == 'secondary' and name) or (spec.cls == 'motorway' and not spec.link):
+            result[fid] = {'ref': ';'.join(refs), 'expressway': flagged, 'name': name}
+    return result

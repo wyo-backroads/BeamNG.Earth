@@ -311,6 +311,55 @@ class LocalDirectionsTest(unittest.TestCase):
         self.ways['ring'] = 24
         self.assertEqual(self.place(rows, box=(-100., 0., 256., 256.), plan=plan, roundabouts={'ring'})[1], [])
 
+    def test_roundabout_advanced_registers_use_verified_turns_and_stay_on_one_board(self):
+        import frhighwaysigns
+
+        plan, rows = self.roundabout_case(exit_direction=1)
+        plan.update(junction='roundabout', reviewed=True, advance_only=True, show_distance=False,
+                    advance_site=coordinate(80., 121.), straight_stub=True)
+        self.ways.update(s=6, e=5, n=4)
+        left, port, _ = plan['panels']
+        left.update(source='reviewed', way=4, names=['Calais-Centre'])
+        rows[3] = road('e', [(205., 128.), (260., 91.)], direction=1)
+        port.update(source='reviewed', way=5, names=['A16-A26'], out=coordinate(230., 111.), diagram_turn='right')
+        plan['panels'] = [left, port, dict(port, names=['TOUTES DIRECTIONS'], colour='green', symbol='motorway'),
+                          dict(port, names=['terminal intermodal'], local=True)]
+        with (patch.object(frroadmesh, 'pictogram', wraps=frroadmesh.pictogram) as icons,
+              patch.object(frroadmesh, 'lettering', wraps=frroadmesh.lettering) as letters,
+              patch.object(frroadmesh, 'roundabout', wraps=frroadmesh.roundabout) as draw,
+              patch.object(frhighwaysigns, 'text', wraps=frhighwaysigns.text) as styled):
+            mesh, records = self.place(rows, plan=plan, roundabouts={'ring'})
+        self.assertFalse(any(r['kind'] in ('direction', 'direction-exit') for r in records))
+        advance, = [r for r in records if r['kind'] == 'roundabout-advance']
+        self.assertAlmostEqual(advance['pos'][0], 80., delta=.1)
+        self.assertEqual(advance['distance_to_entry_m'], 95)
+        self.assertEqual({p['turn']: p['names'] for p in advance['panels']},
+                         {'left': ['Calais-Centre'], 'right': ['A16-A26', 'TOUTES DIRECTIONS', 'terminal intermodal']})
+        self.assertTrue(draw.call_args.kwargs['straight_stub'])
+        self.assertGreater(draw.call_args.args[3][0]['right']['angle'], -33.)
+        self.assertEqual([call.args[1] for call in icons.call_args_list], ['motorway', 'motorway'])
+        self.assertEqual(styled.call_args.args[1], 'terminal intermodal')
+        self.assertTrue(styled.call_args.kwargs['italic'])
+        self.assertNotIn('95 m', [call.args[1] for call in letters.call_args_list])
+        self.assertTrue({signmesh.print_ink(signmesh.BLUE), signmesh.print_ink(signmesh.GREEN)} <= set(mesh.tm))
+
+    def test_reviewed_advance_crosses_a_live_bridge_and_stays_on_the_correct_ground_end(self):
+        plan, rows = self.roundabout_case(exit_direction=1)
+        rows[0] = road('in', [(120., 128.), (175., 128.)])
+        rows.append(road('upstream', [(2., 128.), (96., 128.)]))
+        bridge = road('deck', [(96., 128.), (120., 128.)])
+        self.ways.update(upstream=41, deck=41)
+        plan.update(junction='roundabout', advance_only=True, advance_anchor=coordinate(55., 128.),
+                    advance_way=41, bridge_ways=(42, 41))
+        self.assertFalse(self.place(rows, plan=plan, roundabouts={'ring'})[1])
+        _, (advance,) = self.place(rows, plan=plan, roundabouts={'ring'}, reviewed_bridges=[bridge])
+        self.assertEqual(advance['kind'], 'roundabout-advance')
+        self.assertAlmostEqual(advance['pos'][0], 55., delta=.1)
+        self.assertEqual(advance['distance_to_entry_m'], 120)
+        # An uphill overpass ending above this ground road is not a continuation.
+        self.assertFalse(self.place(rows, plan=plan, roundabouts={'ring'},
+                                    reviewed_bridges=[road('deck', bridge[2][:, :2], z=4.)])[1])
+
     def test_blue_roundabout_arrow_faces_incoming_traffic_and_clears_pavement(self):
         angles = np.linspace(0., 2.*np.pi, 41)
         circle = 18.*np.column_stack((np.cos(angles), np.sin(angles)))
@@ -330,6 +379,84 @@ class LocalDirectionsTest(unittest.TestCase):
         mesh = signmesh.Mesh()
         mesh.roundabout_arrow((*point, 0.), into)
         self.assertTrue({signmesh.BLUE, signmesh.WHITE, signmesh.METAL} <= set(mesh.tm))
+
+    def test_blue_roundabout_arrow_can_move_inward_past_a_paved_apron(self):
+        angles = np.linspace(0., 2.*np.pi, 41)
+        circle = 18.*np.column_stack((np.cos(angles), np.sin(angles)))
+        circle[-1] = circle[0]
+        ring = road('ring', circle, direction=1, width=6.)
+        entry = road('in', [(-75., 0.), circle[20]], direction=1, width=7.)
+        geometry = [ring, entry]
+        found = islands.find(geometry)
+        box = (-100., -30., 100., 30.)
+        apron = np.array([[-22., -10.], [-6., -10.], [-6., 10.], [-22., 10.]])
+        arm = (entry[0], entry[1], entry[2][::-1], 0.)
+        (point, into), = frroundabouts.placements([arm, arm], found, geometry, box, pavement_rings=[apron])
+        a, _, b = signplacement.span(point, into, frroundabouts.WIDTH)
+        self.assertGreater(point[0], -6. + frroundabouts.EDGE_CLEAR_M)
+        self.assertGreater(into[0], .9)
+        self.assertTrue(signplacement.pavement([], rings=[apron]).visible(a, b, frroundabouts.EDGE_CLEAR_M))
+        apron[1:3, 0] = -3.
+        self.assertEqual(frroundabouts.placements([arm], found, geometry, box, pavement_rings=[apron]), [])
+
+    def test_large_roundabout_arrow_needs_geometry_and_an_incoming_vehicle_not_a_catalogue(self):
+        angles = np.linspace(0., 2.*np.pi, 65)
+        circle = 128.+65.*np.column_stack((np.cos(angles), np.sin(angles)))
+        circle[-1] = circle[0]
+        ring = road('ring', circle, direction=1, width=8.)
+        entry = road('in', [(8., 128.), circle[32]], direction=1)
+        leaving = road('out', [circle[0], (246., 128.)], direction=1)
+        geometry = [ring, entry, leaving]
+        self.assertFalse(islands.find(geometry))
+        large = {}
+        self.assertEqual(islands.ring_directions(geometry, large_sign_rings=large), {})
+        self.assertEqual(large, {'ring': 1})
+
+        def generated(rows, box=BOX, **options):
+            return directions.add(FRAME, rows, box, fr, signmesh.Mesh(), roundabouts={'ring'}, data=[], **options)
+
+        sign, = generated(geometry)
+        self.assertEqual(sign['kind'], 'fr_roundabout_right')
+        self.assertGreater(sign['into'][0], .95)
+        self.assertGreater(sign['pos'][0], 67.)
+        self.assertEqual(generated(geometry, (128., 0., 256., 256.)), [])
+        self.assertEqual(generated([ring, leaving]), [])
+        self.assertEqual(generated(geometry, ground=lambda x, y: 6.), [])
+        shortcut = road('crosses', [(70., 80.), (180., 176.)], direction=1)
+        self.assertEqual(generated([*geometry, shortcut]), [])
+
+        points = np.concatenate([row[2] for row in geometry])
+        lat, lon, _ = FRAME.enu_to_geodetic(*points.T)
+        features = mapgeom.Features(
+            layer='roads', ids=np.array([row[0] for row in geometry]), kind=np.full(3, mapgeom.LINE, np.uint8),
+            part_off=np.arange(4), ring_off=np.arange(4), coord_off=np.cumsum([0, *(len(row[2]) for row in geometry)]),
+            lonlat=np.c_[lon, lat], attrs={'class': np.full(3, 'secondary'), 'subtype': np.full(3, 'road')},
+            rules={'oneway': rules([(i, 1.) for i in range(3)], 'float')},
+        )
+        signs = []
+        with patch.dict(os.environ, {'BNE_EU_ROAD_DETAILS': 'on'}), patch.object(directions, 'nearby', return_value=[]):
+            roads.build_tile(FRAME, 0, 0, [features], lambda lat, lon: np.zeros_like(lat), walks=[], props=[], signs=signs,
+                             pole_profile=poleprofiles.FR_KIT, country='FR')
+        native, = [r for _, records in signs for r in records if r['kind'] == 'fr_roundabout_right']
+        self.assertGreater(native['pos'][0], 75.)  # The native circle has a 24 m rendered carriageway.
+        self.assertGreater(native['into'][0], .95)
+        np.testing.assert_allclose(native['pos'][1:], sign['pos'][1:], atol=.15)
+
+    def test_mapped_roundabout_exit_fingerpost_can_keep_five_confirmed_registers(self):
+        plan, geometry = self.roundabout_case(exit_direction=1)
+        first = plan['panels'][0]
+        plan['junction'] = 'roundabout'
+        names = ['Béthune', 'Saint-Omer', 'Fruges', 'Fauquembergues', 'Aire sur la Lys']
+        plan['panels'] = [dict(first, source='relation', names=[name], colour='white') for name in names]
+        _, signs = self.place(geometry, plan=plan, roundabouts={'ring'})
+        sign, = [s for s in signs if s['kind'] == 'direction-exit']
+        self.assertEqual([p['names'] for p in sign['panels']], [[name.upper()] for name in names])
+        self.assertFalse(sign['surveyed_position'])
+
+        plan['panels'] = [dict(p, source='route') for p in plan['panels']]
+        _, signs = self.place(geometry, plan=plan, roundabouts={'ring'})
+        sign, = [s for s in signs if s['kind'] == 'direction-exit']
+        self.assertEqual(len(sign['panels']), 2)
 
     def test_public_priority_catalogue_restores_a_connected_roundabout(self):
         plan, rows = self.roundabout_case(exit_direction=1)
@@ -420,6 +547,48 @@ class LocalDirectionsTest(unittest.TestCase):
         rows[-1] = road('out', [(252., 128.), (319., 128.)], direction=-1)
         _, records = self.place(rows, plan=plan, roundabouts={'ring'})
         self.assertFalse(any(r['id'].startswith('exit/e/') for r in records))
+
+    def test_roundabout_network_supplements_an_untagged_circle(self):
+        _, rows = self.roundabout_case(exit_direction=1)
+        rows[2] = road('s', [(190., 113.), (190., 60.)], 'motorway', 1, link=True)
+        rows[3] = road('e', [(205., 128.), (252., 128.)], 'trunk', 1)
+        rows.append(road('m', [(190., 60.), (190., -100.)], 'motorway', 1))
+        tags = {'m': {'ref': 'A 75;E 11'}, 'e': {'ref': 'D 301', 'expressway': True}, 'n': {'ref': 'D 42'}}
+        mesh = signmesh.Mesh()
+        board, = directions.add(FRAME, rows, BOX, fr, mesh, data=[], roundabouts={'ring'}, route_tags=tags)
+        self.assertEqual(board['kind'], 'roundabout-advance')
+        self.assertEqual({p['turn']: p['names'] for p in board['panels']},
+                         {'left': ['D 42'], 'straight': ['D 301'], 'right': ['A75']})
+        self.assertIn(signmesh.print_ink(signmesh.BLUE), mesh.tm)
+
+    def test_roundabout_network_requires_a_drivable_outlet(self):
+        _, rows = self.roundabout_case(exit_direction=1)
+        tags = {'e': {'ref': 'D 301', 'expressway': True}}
+        mesh = signmesh.Mesh()
+        options = dict(data=[], roundabouts={'ring'}, route_tags=tags)
+        board, = directions.add(FRAME, rows, BOX, fr, mesh, **options)
+        self.assertEqual(board['name'], 'D 301')
+        self.assertNotIn(signmesh.print_ink(signmesh.BLUE), mesh.tm)
+
+        rows[3] = road('e', [(205., 128.), (252., 128.)], 'trunk', -1)
+        self.assertEqual(directions.add(FRAME, rows, BOX, fr, signmesh.Mesh(), **options), [])
+        rows[3] = road('e', [(205., 128.), (252., 128.)], 'trunk', 1, z=6.)
+        self.assertEqual(directions.add(FRAME, rows, BOX, fr, signmesh.Mesh(), **options), [])
+
+    def test_existing_rural_stack_adds_a_connected_route_and_tourist_arrow(self):
+        import frscenery_signs
+
+        plan = dict(self.plan, panels=[dict(self.plan['panels'][0], names=['Montgon', 'Musée du Canal']),
+                                       self.plan['panels'][1]])
+        motorway = road('m', [(150., 238.), (150., 350.)], 'motorway', 1)
+        rows = [self.incoming, self.north, self.east, motorway]
+        mesh, records = self.place(rows, plan=plan, route_tags={'m': {'ref': 'A 75'}})
+        stack = next(record for record in records if record['id'] == plan['id'] and record['kind'] == 'direction')
+        self.assertEqual(stack['route'], 'D 25')
+        self.assertEqual([name for panel in stack['panels'] for name in panel['names']],
+                         ['A75', 'MONTGON', 'Musée du Canal'])
+        self.assertIn(signmesh.BLUE, mesh.tm)
+        self.assertIn(mesh.materials.index(frscenery_signs.BROWN), mesh.tm)
 
 
 class SplitExitTest(unittest.TestCase):

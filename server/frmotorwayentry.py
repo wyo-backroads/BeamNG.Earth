@@ -83,24 +83,26 @@ def _edge(ident, origin, target, kind, link, path, length):
 class Graph:
     """Read the geometry only of a motorway and the connector arms we visit."""
 
-    def __init__(self, frame, features, context, area, box):
+    def __init__(self, frame, features, context, area, box, *, reach=max(STATIONS)+40.):
         self.frame, self.features, self.context = frame, features, context
         self.nodes = features.rules.get('connectors')
         self.by_node = defaultdict(set)
         self.edges, self.visits, self.specs = {}, {}, {}
         self.main = ()
+        self.transitions = ()
         classes = features.attrs.get('class')
         if classes is None or self.nodes is None:
             return
         bounds = features.boxes(frame)
-        self.main = np.flatnonzero((classes == 'motorway') & _near(box, bounds, max(STATIONS)+40.))
+        self.main = np.flatnonzero((classes == 'motorway') & _near(box, bounds, reach))
         if not len(self.main):
             return
         nearby = _near(area, bounds)
         feature = self.nodes.feature
         motorway = self.nodes.value[((classes == 'motorway') & nearby)[feature]]
         approach = self.nodes.value[(np.isin(classes, APPROACH_CLASSES) & nearby)[feature]]
-        if not len(np.intersect1d(motorway, approach)):
+        self.transitions = tuple(map(str, np.intersect1d(motorway, approach)))
+        if not self.transitions:
             self.main = ()
             return
         eligible = np.isin(classes, tuple(sorted(GRAPH_CLASSES))) & nearby
@@ -328,7 +330,8 @@ def _complete(frame, context, node, motorway, known):
         return memo.setdefault(key, found)
 
 
-def _mount(frame, context, elev, chunks, station, distance, ident):
+def mount_shoulder(frame, context, elev, chunks, station, width, height):
+    """Fit a motorway-class board to the same ground shoulder as its directed source arm."""
     from frtollsites import local_decks
 
     edge, q, travel = station
@@ -349,17 +352,16 @@ def _mount(frame, context, elev, chunks, station, distance, ident):
     edge = frmotorway_layout.lane_edge(near, near[2].width, right)
     outlines = exitsigns._outlines(pavements)
     for verge in (1.6, 2.3, 1.15, 3.2, 4.8, 6.5):
-        centre = q+right*(edge+FACE_M/2+verge)
-        if (not exitsigns._clear(centre, FACE_M/2+.50, outlines)
-                or exitsigns._on_deck(centre, chunks, FACE_M/2+.7)):
+        centre = q+right*(edge+width/2+verge)
+        if (not exitsigns._clear(centre, width/2+.50, outlines)
+                or exitsigns._on_deck(centre, chunks, width/2+.7)):
             continue
-        hold = frsignshoulder.supports(frame, elev, q, centre, direction, FACE_M, (0.,),
+        hold = frsignshoulder.supports(frame, elev, q, centre, direction, width, (0.,),
                                       clearance=1.55, road_clearance=2.25)
         if hold is None or euguardrails.country_at(frame, (*centre, hold[0])) != 'FR':
             continue
         base, _, bottom = hold
-        return dict(kind='motorway_entry', id=ident, centre=(*centre, base), travel=direction, road_point=q,
-                    bottom=bottom, width=FACE_M, height=HEIGHT, advance_m=distance, distance=f'{int(distance)} m')
+        return dict(centre=(*centre, base), travel=direction, road_point=q, bottom=bottom, width=width, height=height)
     return None
 
 
@@ -391,9 +393,10 @@ def placements(frame, context, features, box, elev, chunks=(), left_hand=False, 
         if not _could_own(box, stations):
             continue
         for meters, at in stations:
-            sign = _mount(frame, context, elev, chunks, at, meters, ident)
+            sign = mount_shoulder(frame, context, elev, chunks, at, FACE_M, HEIGHT)
             if sign is not None:
                 if not any(signlayout.overlap(sign, other, clearance=1.4) for other in (*occupied, *planned)):
+                    sign.update(kind='motorway_entry', id=ident, advance_m=meters, distance=f'{int(meters)} m')
                     planned.append(sign)
                 break
     return [sign for sign in planned if signlayout.owns(box, sign)]

@@ -11,6 +11,7 @@ import json
 import logging
 import os
 import re
+import struct
 import threading
 import time
 
@@ -30,6 +31,44 @@ COLUMNS = ("id", "leisure", "amenity", "tourism")
 TABLES = {"picnic_table"}
 SITES = {"picnic_site"}
 GRILLS = {"bbq", "barbecue", "bbq_grill"}
+TERRACE = "outdoor_seating"
+FRANCE = (-5.35, 41.2, 9.8, 51.3)
+
+
+def _french_bounds(bounds):
+    x0, y0, x1, y1 = bounds
+    w, s, e, n = FRANCE
+    return x0 <= e and x1 >= w and y0 <= n and y1 >= s
+
+
+def _tag_filter(bounds):
+    picnic = ("lower(leisure) IN ('picnic_table', 'picnic_site') OR "
+              "lower(amenity) IN ('picnic_table', 'bbq', 'barbecue', 'bbq_grill') OR "
+              "lower(tourism) = 'picnic_site'")
+    if _french_bounds(bounds):
+        return picnic + f" OR lower(leisure) = '{TERRACE}'"
+    return picnic
+
+
+def _terrace(leisure):
+    return str(leisure or '').strip().lower() == TERRACE
+
+
+def _result_rows(rows, geoms):
+    out = []
+    for fid, leisure, amenity, tourism, num, x0, y0, x1, y1 in rows:
+        if _terrace(leisure):
+            # Explicit seating already located by the fetched bbox. Oversized
+            # or ambiguous areas do not imply a specific usable patio centre.
+            width, depth = x1-x0, y1-y0
+            if not (0 <= width <= .00035 and 0 <= depth <= .00025 and width*depth <= 5e-8):
+                continue
+            geom = struct.pack('<BIdd', 1, 1, (x0+x1)/2., (y0+y1)/2.)
+        else:
+            geom = geoms.get(num)
+        if geom is not None:
+            out.append((int(fid), leisure, amenity, tourism, bytes(geom)))
+    return out
 
 
 class Source:
@@ -72,6 +111,26 @@ class Source:
             if (key.z, key.x, key.y) not in self._ready:
                 self._later(key)
 
+    def terrace_cells(self, keys):
+        """Share completed picnic POI reads, without starting additional requests."""
+        coords = [(key.z, key.x, key.y) for key in keys]
+        found = []
+        pending = False
+        with self._lock:
+            for k in coords:
+                feats = self._ready.get(k)
+                if feats is not None and len(feats):
+                    found.append(feats)
+                elif feats is None and k in self._threads and self._threads[k].is_alive():
+                    pending = True
+        if pending:
+            # The worker does not make a tile wait on side data. A rebuild can
+            # use the result once the already-running read is ready.
+            import revisit
+
+            revisit.fault(here=True)
+        return found
+
     def _later(self, key):
         """The background read of cell key (started once): its thread, or None (the file is down)."""
         k = (key.z, key.x, key.y)
@@ -83,7 +142,8 @@ class Source:
                 def run():
                     feats = self._cell(key, "demand")
                     if feats is not None:
-                        self._ready[k] = feats
+                        with self._lock:
+                            self._ready[k] = feats
                 t = self._threads[k] = threading.Thread(target=run, name="picnic-osm", daemon=True)
                 t.start()
             return t
@@ -177,26 +237,13 @@ class Source:
                                f"{groups[rg]['first'] + groups[rg]['n'] - 1}" for rg in cand)
             box = (f"bbox.xmin <= {lon1!r} AND bbox.xmax >= {lon0!r} AND bbox.ymin <= {lat1!r} "
                    f"AND bbox.ymax >= {lat0!r}")
-            mark = ("lower(leisure) IN ('picnic_table', 'picnic_site') OR "
-                    "lower(amenity) IN ('picnic_table', 'bbq', 'barbecue', 'bbq_grill') OR "
-                    "lower(tourism) = 'picnic_site'")
-            rows = con.execute(f"""SELECT id, leisure, amenity, tourism, file_row_number
+            rows = con.execute(f"""SELECT id, leisure, amenity, tourism, file_row_number,
+                bbox.xmin, bbox.ymin, bbox.xmax, bbox.ymax
                 FROM read_parquet({uri}, file_row_number = true)
-                WHERE ({only}) AND {box} AND ({mark})""").fetchall()
+                WHERE ({only}) AND {box} AND ({_tag_filter(bounds)})""").fetchall()
             if not rows:
                 return []
-            hit = sorted({rg for row in rows for rg in cand
-                          if groups[rg]["first"] <= row[4] < groups[rg]["first"] + groups[rg]["n"]})
-            rd._fetch(files, {PATH: [r for rg in hit for span in groups[rg]["cols"].get("geometry", [])
-                                     for r in (span,)]}, kind)
-            try:
-                con.execute("SET enable_geoparquet_conversion = false")
-            except Exception:
-                pass
-            nums = ", ".join(str(int(row[4])) for row in rows)
-            geoms = dict(con.execute(f"""SELECT file_row_number, geometry
-                FROM read_parquet({uri}, file_row_number = true)
-                WHERE file_row_number IN ({nums})""").fetchall())
+            geoms = self._geoms(con, uri, files, groups, cand, (rows,), kind)
         except Exception:
             for e in errors:
                 if isinstance(e, rangeread.Changed):
@@ -204,13 +251,21 @@ class Source:
             raise
         finally:
             con.close()
-        out = []
-        for fid, leisure, amenity, tourism, num in rows:
-            geom = geoms.get(num)
-            if geom is None:
-                continue
-            out.append((int(fid), leisure, amenity, tourism, bytes(geom)))
-        return out
+        return _result_rows(rows, geoms)
+
+    def _geoms(self, con, uri, files, groups, candidates, batches, kind):
+        nums = sorted({int(row[4]) for rows in batches for row in rows if not _terrace(row[1])})
+        if not nums:
+            return {}
+        hit = sorted({rg for n in nums for rg in candidates
+                      if groups[rg]["first"] <= n < groups[rg]["first"] + groups[rg]["n"]})
+        self.reader._fetch(files, {PATH: [span for rg in hit for span in groups[rg]["cols"].get("geometry", [])]}, kind)
+        try:
+            con.execute("SET enable_geoparquet_conversion = false")
+        except Exception:
+            pass
+        return dict(con.execute(f"""SELECT file_row_number, geometry FROM read_parquet({uri}, file_row_number = true)
+            WHERE file_row_number IN ({', '.join(map(str, nums))})""").fetchall())
 
     def store_many(self, keys, kind="demand"):
         """The rows of cells keys read in one scan of their union's row groups and kept as _cell keeps each cell's
@@ -259,27 +314,12 @@ class Source:
                                      for r in rs]}, kind)
             only = " OR ".join(f"file_row_number BETWEEN {groups[rg]['first']} AND "
                                f"{groups[rg]['first'] + groups[rg]['n'] - 1}" for rg in cand)
-            mark = ("lower(leisure) IN ('picnic_table', 'picnic_site') OR "
-                    "lower(amenity) IN ('picnic_table', 'bbq', 'barbecue', 'bbq_grill') OR "
-                    "lower(tourism) = 'picnic_site'")
             con.execute(f"""CREATE TEMP TABLE pu AS SELECT id, leisure, amenity, tourism, file_row_number, bbox
-                FROM read_parquet({uri}, file_row_number = true) WHERE ({only}) AND {box(u)} AND ({mark})""")
-            per = [con.execute(f"""SELECT id, leisure, amenity, tourism, file_row_number FROM pu WHERE {box(b)}
-                ORDER BY file_row_number""").fetchall() for b in bounds_list]
-            nums = sorted({int(row[4]) for rows in per for row in rows})
-            if not nums:
-                return out
-            hit = sorted({rg for n in nums for rg in cand
-                          if groups[rg]["first"] <= n < groups[rg]["first"] + groups[rg]["n"]})
-            rd._fetch(files, {PATH: [r for rg in hit for span in groups[rg]["cols"].get("geometry", [])
-                                     for r in (span,)]}, kind)
-            try:
-                con.execute("SET enable_geoparquet_conversion = false")
-            except Exception:
-                pass
-            geoms = dict(con.execute(f"""SELECT file_row_number, geometry
-                FROM read_parquet({uri}, file_row_number = true)
-                WHERE file_row_number IN ({', '.join(map(str, nums))})""").fetchall())
+                FROM read_parquet({uri}, file_row_number = true) WHERE ({only}) AND {box(u)} AND ({_tag_filter(u)})""")
+            per = [con.execute(f"""SELECT id, leisure, amenity, tourism, file_row_number,
+                    bbox.xmin, bbox.ymin, bbox.xmax, bbox.ymax FROM pu WHERE {box(b)} AND ({_tag_filter(b)})
+                    ORDER BY file_row_number""").fetchall() for b in bounds_list]
+            geoms = self._geoms(con, uri, files, groups, cand, per, kind)
         except Exception:
             for e in errors:
                 if isinstance(e, rangeread.Changed):
@@ -287,14 +327,16 @@ class Source:
             raise
         finally:
             con.close()
-        for i, rows in enumerate(per):
-            out[i] = [(int(fid), le, am, to, bytes(geoms[num])) for fid, le, am, to, num in rows
-                      if geoms.get(num) is not None]
-        return out
+        return [_result_rows(rows, geoms) for rows in per]
+
+
+def poi_rows_path(cache_dir, key, *, legacy=False):
+    storage = "cells-fr-terraces" if not legacy and _french_bounds(key.bounds()) else "cells"
+    return os.path.join(cache_dir, storage, str(key.z), str(key.x), f"{key.y}.json")
 
 
 def _rows_path(remote, key):
-    return os.path.join(remote.cache_dir, "cells", str(key.z), str(key.x), f"{key.y}.json")
+    return poi_rows_path(remote.cache_dir, key)
 
 
 def _rows_load(remote, key):
@@ -345,6 +387,8 @@ def _mark(leisure, amenity, tourism):
         tags["amenity"] = amenity
     if tourism:
         tags["tourism"] = tourism
+    if leisure == TERRACE:
+        return TERRACE, {"leisure": TERRACE}
     if leisure in TABLES or amenity in TABLES:
         return "picnic_table", tags
     if tourism in SITES or leisure in SITES:

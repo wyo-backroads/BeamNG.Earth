@@ -68,6 +68,22 @@ class PlaceTest(unittest.TestCase):
         self.assertAlmostEqual(got[0][1], 50.0, delta=0.02)
         self.assertGreater(got[0][2], 8.0)
 
+    def test_french_bus_platform_has_a_c6_even_without_a_shelter(self):
+        spec = type('S', (), {'width': 8., 'kind': 'paved', 'cls': 'secondary'})()
+        road = ('rd', spec, self.road()[0][2], None)
+        platform = self.stop([[50., 6.]], tags={'public_transport': 'platform', 'shelter': 'no'})
+        elev = lambda lat, lon: np.full_like(lat, 5.)
+        args = (self.frame, lambda key: platform, (0., 0., 100., 100.), elev, [road])
+        sign, = shelters.rows(*args, country='FR', fr_signs=True)
+        self.assertEqual(sign[0], 'fr_bus_c6')
+        self.assertGreater(sign[2], 4.45)
+        self.assertAlmostEqual(sign[3], 4.96, delta=.02)
+        self.assertEqual(shelters.rows(*args, country='BE', fr_signs=True), [])
+
+        waiting_position = self.stop([[50., 5.]], tags={'public_transport': 'stop_position', 'shelter': 'no'})
+        self.assertEqual(shelters.rows(self.frame, lambda key: waiting_position, args[2], elev, [road],
+                                       country='FR', fr_signs=True), [])
+
     def test_the_shelter_stands_clear_of_the_carriageway(self):
         # the signed face (origin - STREET_X) must lie at least CURB_PAD_M past the edge of an 8 m road
         got = self.rows(self.stop([[50.0, 4.2]]), self.road())

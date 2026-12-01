@@ -276,6 +276,39 @@ class PlacesTest(unittest.TestCase):
                  ("b", wide, np.array([[0.0, -100.0, 0.0], [0.0, 100.0, 0.0]]), 0.0)]
         self.assertEqual(places.street_rows(FRAME, BOX, md, flat, paved, "DE", keys=KEYS), [])
 
+    def test_french_mapped_recycling_and_racks_use_grounded_local_models(self):
+        spec = type('S', (), {'width': 8., 'kind': 'paved', 'cls': 'secondary'})()
+        road = [('r', spec, np.array([[-100., 0., 0.], [200., 0., 0.]]), None)]
+        infra = feats('infrastructure', [
+            ('glass', mapgeom.POINT, [[[24., 7.]]], 'recycling', {'recycling_type': 'container'}),
+            ('centre', mapgeom.POINT, [[[40., 7.]]], 'recycling', {'recycling_type': 'centre'}),
+            ('rack', mapgeom.POINT, [[[52., 7.]]], 'bicycle_parking', {'capacity': '4'}),
+        ])
+        md = FakeMD(infrastructure=infra)
+        models = places.street_rows(FRAME, BOX, md, flat, road, 'FR', keys=KEYS, french=True)
+        self.assertEqual({r[0] for r in models}, {'fr_bottle_bank', 'fr_cycle_rack'})
+        self.assertTrue(all(r[2] >= 6.9 and abs(r[3]) <= .01 for r in models))
+        stock = places.street_rows(FRAME, BOX, md, flat, road, 'DE', keys=KEYS, french=True)
+        self.assertEqual({r[0] for r in stock}, {'recyclebin', 'bikestand'})
+
+    def test_french_cafe_set_only_uses_clear_outdoor_seating(self):
+        import frtownprops
+        import signplacement
+
+        spec = type('S', (), {'width': 8., 'kind': 'paved', 'cls': 'residential', 'urban': True})()
+        road = [('r', spec, np.array([[-100., 0., 0.], [200., 0., 0.]]), None)]
+        infra = feats('infrastructure', [
+            ('terrace', mapgeom.POINT, [[[24., 7.]]], 'cafe', {'outdoor_seating': 'yes'}),
+            ('inside', mapgeom.POINT, [[[52., 7.]]], 'cafe', {'outdoor_seating': 'no'}),
+        ])
+        md = FakeMD(infrastructure=infra)
+        occupied = signplacement.Context([rect(15., 5., 33., 10.)])
+        self.assertEqual(frtownprops.rows(FRAME, BOX, md, flat, road, occupied), [])
+        cafe, = frtownprops.rows(FRAME, BOX, md, flat, road)
+        self.assertEqual(cafe[0], 'fr_cafe_set')
+        self.assertAlmostEqual(cafe[1], 24., delta=.03)
+        self.assertGreater(cafe[2] - 4. - 1.16, 1.4)
+
     def test_guessed_furniture_gives_way(self):
         guessed = [["hydrant", 0.0, 0.0, 0.0, 0.0, 1.0, 1.5, 0.0], ["hydrant", 200.0, 0.0, 0.0, 0.0, 1.0, 1.5, 0.0],
                    ["bench", 0.0, 0.0, 0.0, 0.0, 1.0, 0.9, 0.0], ["streetlight", 1.0, 0.0, 0.0, 0.0, 1.0, 9.0, 0.0]]

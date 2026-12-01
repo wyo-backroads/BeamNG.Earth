@@ -1,0 +1,137 @@
+{
+  "format": 1,
+  "license": "ODbL 1.0, (c) OpenStreetMap contributors",
+  "mainlines": {
+    "231906301": {
+      "destinations": {
+        "Luxeuil les Bains": [
+          "historic"
+        ]
+      },
+      "direction": 1
+    },
+    "1351318045": {
+      "destinations": {
+        "Cordes": [
+          "fr:ranked_site"
+        ]
+      },
+      "direction": 1
+    }
+  },
+  "ramps": {
+    "4678898": {
+      "Château du Plessis-Macé": [
+        "historic"
+      ]
+    },
+    "25788540": {
+      "Saint-Cirq-Lapopie": [
+        "historic"
+      ]
+    },
+    "30806515": {
+      "Castelnau-Pégayrols": [
+        "conservation_area"
+      ]
+    },
+    "33131610": {
+      "Centre ville": [
+        "historic"
+      ]
+    },
+    "33840482": {
+      "Saint-Cirq-Lapopie": [
+        "historic"
+      ]
+    },
+    "35217472": {
+      "Cap Fréhel": [
+        "fr:protected_coast"
+      ],
+      "Cap d’Erquy": [
+        "fr:protected_coast"
+      ]
+    },
+    "39179568": {
+      "Parc de la Brière": [
+        "fr:briere_regional_park"
+      ]
+    },
+    "72037366": {
+      "Gouffre de Padirac": [
+        "fr:ranked_site"
+      ],
+      "Rocamadour": [
+        "historic"
+      ]
+    },
+    "106518824": {
+      "Parc Régional de Brière": [
+        "fr:briere_regional_park"
+      ]
+    },
+    "147009736": {
+      "Château des Ravalet": [
+        "historic"
+      ]
+    },
+    "167386947": {
+      "Biriatou": [
+        "fr:ranked_site"
+      ]
+    },
+    "420997107": {
+      "Écomusée de Marquèze": [
+        "fr:gascony_heathland_regional_park"
+      ]
+    },
+    "495627447": {
+      "Mont Sainte Odile": [
+        "historic"
+      ]
+    },
+    "495675597": {
+      "Mont Sainte Odile": [
+        "historic"
+      ]
+    },
+    "518347685": {
+      "Cheverny": [
+        "historic"
+      ]
+    },
+    "538600595": {
+      "Hᵗ Koenigsbourg": [
+        "historic"
+      ]
+    },
+    "718129260": {
+      "Musée des Confluences": [
+        "fr:museum_of_france"
+      ]
+    },
+    "955978462": {
+      "Site Minier 9-9 bis": [
+        "historic",
+        "world_heritage_site"
+      ]
+    },
+    "1330119000": {
+      "Locronan": [
+        "historic"
+      ]
+    },
+    "1416155058": {
+      "Abbaye et Jardins de Valloire": [
+        "historic"
+      ]
+    }
+  },
+  "source": {
+    "country_bands_sha256": "9649e7dc1a951b2351a6f52e7a69ea3f9875e2a2306c2ad4bee5f56c72035b93",
+    "provider": "Geofabrik",
+    "replication_timestamp": "2026-11-28T21:20:38Z",
+    "url": "https://download.geofabrik.de/europe/france/france-261128.osm.pbf"
+  }
+}

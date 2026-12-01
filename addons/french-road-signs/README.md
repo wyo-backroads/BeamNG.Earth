@@ -1,7 +1,7 @@
 # French road signs in BeamNG.Earth
 
 On Windows, launch the fork with `tester_france.bat`. On Linux, run
-`BNE_EU_ROAD_DETAILS=on ./run_server.sh -- --regional-poles europe`.
+`BNE_EU_ROAD_DETAILS=on BNE_FR_ROADS=on BNE_FR_HOUSES=on BNE_FR_HOUSES_INFER=on ./run_server.sh -- --regional-poles europe`.
 Keep **Highway signs** enabled for the motorway guides and PÉAGE approach boards,
 **Buildings** enabled for the toll plaza structures, and **Trees** enabled for the
 roadside safety boards. They all appear automatically as you drive.
@@ -35,8 +35,18 @@ BeamNG.drive’s Mod Manager to avoid duplicate signs at the test sites.
 | Calais Rocade Est Ferry Terminal diagram and sound walls | `50.96386, 1.90436` | Ferry terminal, northbound |
 | Calais N216 900 m advance motorway sign | `50.9633719, 1.9043428` | Sign location, southbound toward the A216 |
 | Calais roundabout diagram and island arrows | `50.9536259, 1.9062535` | Northbound on the ramp |
+| Calais Rue du N roundabout approach | `50.9651136, 1.8742820` | Head 020° toward the advance board and bridge |
+| Hénoville roundabout entry and island arrows | `50.5235535, 1.9622180` | West from the D343 approach |
+| Hénoville D343 and D108 destination stacks | `50.52430, 1.96034` | Head 168° into the roundabout and follow it past both exits |
+| Hénoville village bus stop and green bottle bank | `50.52336, 1.96013` | Beside D129, west of the roundabout |
+| Hénoville D108 pedestrian crossing | `50.5232521, 1.9607339` | Crosswalk sign facing the northbound approach |
+| Calais cycleway entrance sign | `50.9559350, 1.8760608` | Faces southbound cycle traffic |
+| Pont de la Maye bus signs, bottle banks and bicycle racks | `44.78064, -0.56612` | Villenave-d’Ornon |
+| Calais café terrace | `50.95158, 1.85380` | Outside L’innatendu |
+| A10 Exit 16 Chambord tourist signs | `47.7344760, 1.5141095` | Head 237° toward the Mer–Chambord exit |
 | D301 center-post guide | `50.4528684, 2.5639449` | Sign location, eastbound toward Lens |
 | D301 Houdain bend warning and blue chevrons | `50.4592680, 2.5387613` | Bend warning, northeastbound |
+| D301 Houdain-Centre roundabout route diagram | `50.4520839, 2.5469751` | Head 296° toward the roundabout |
 | D301 / D57 no-left-turn sign | `50.4634775, 2.5355995` | Sign location, northwestbound |
 | Calais Rue du Nord water tower | `50.9571147, 1.8761574` | Tower location |
 | N89/E70 Artigues-près-Bordeaux | `44.8687823, -0.5004103` | Bordeaux, westbound |
@@ -127,7 +137,9 @@ the mapped carriageway, bridge clearance, and nearby guide gantries before
 choosing supports.
 
 Mapped French noise walls use transparent glass in slim frames above a low
-concrete base. Interchange boards check visibility from the driver’s approach
+concrete base. Ground panels follow the finished terrain outside the guardrail.
+Fence sections, sound-wall panels and verge guardrails tilt along the grade.
+Interchange boards check visibility from the driver’s approach
 before using a nearby verge. Ordinary mapped farmland can get continuous cereal,
 maize or sunflower rows and a matching generated ground tone. Existing mapped
 crops, vineyards and orchards are preserved. Small groups of cow sprites can
@@ -145,6 +157,10 @@ clearance. [French trial sites](https://www.legifrance.gouv.fr/jorf/id/JORFSCTA0
 
 ## Motorway signs and markers
 
+Regional welcome boards follow actual crossings of mainland France's regional
+boundaries on motorways and ordinary roads. The layout keeps the reviewed
+placements and checks for a clear shoulder inside the region being entered.
+
 Eligible motorway exits and expressway splits use green J14a markers. Generated
 rails on the two sides of the gore start beyond the marker. Dry, wide gores
 can also get green and white flexible posts. At the local-road end of a
@@ -161,9 +177,32 @@ speed limit. Blue motorway symbols with measured distance plaques mark
 connected approaches to motorway entries.
 
 Wide medians can carry single-post destination stacks using mapped directions.
-French roundabout approaches can get a diagram and blue mandatory-direction
-arrows. Fitted toll islands can carry a green nose marker, and the approach
-signs display the measured distance and verified toll options or lane split.
+French roundabout entries can get a square J5 marker on the splitter nose and a
+round B21-1 arrow on the central island where each sign fits. Advance diagrams
+can carry motorway symbols, route panels and separately styled destination
+labels. A connected motorway, expressway or mapped secondary route can supply
+a route label when the approach has no destination-sign record. The planner
+checks the roundabout and the actual outgoing connection. Motorway links use
+blue and the motorway pictogram. Other route references use black on white.
+Existing rural direction stacks can also carry these route panels, including
+verified feeders. Named tourist destinations can appear on a separate brown
+arrow at the bottom. Motorway advance, exit, gantry, interchange and median
+direction signs can show brown registers when the attraction is a verified
+destination on that route. Standalone scenic boards also appear along mapped
+motorway sites.
+The photographed Rue du N approach in Calais also has a no-parking
+zone sign with a 3.5 t plaque. Fitted toll islands can carry a green nose marker.
+Toll approach signs display the measured distance and verified toll options or
+lane split.
+
+### Town furniture and signs
+
+French street tiles can add blue signs at marked crossings, mapped cycle
+facilities and bus stops. C6 bus signs can also appear at stops with no
+shelter. French recycling containers and bicycle parking use regional models,
+and confirmed café terraces can get a table, chairs and a parasol where they
+fit. The Calais A16/A26 motorway gantry carries legible *péage* labels beneath
+Saint-Omer, Arras and Reims–Paris.
 
 ## Development updates
 

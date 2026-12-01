@@ -1,0 +1,93 @@
+"""French direction meshes share verified route, landmark and scenic styles."""
+from unittest import TestCase
+from unittest.mock import patch
+
+import frroadmesh
+import frhighwaysigns
+from frscenery_signs import BROWN
+import signmesh as sm
+
+
+class FrenchRoundaboutMeshTest(TestCase):
+    def test_verified_unlabelled_turns_get_arrowheads_without_more_labels(self):
+        panel = {'source': 'network', 'turn': 'right', 'exit': (1, 2), 'names': ['D 301']}
+        self.assertIsNone(frroadmesh.roundabout_layout([panel]))
+        self.assertIsNone(frroadmesh.roundabout_layout([panel], unlabelled=('right', 'uturn')))
+        self.assertIsNone(frroadmesh.roundabout_layout([dict(panel, source='mapped')], unlabelled=('left',)))
+
+        layout = frroadmesh.roundabout_layout([panel], unlabelled=('right', 'straight', 'left', 'left'))
+        exits, _, _ = layout
+        self.assertEqual({turn: row['names'] for turn, row in exits.items()},
+                         {'right': ['D 301'], 'straight': [], 'left': []})
+        mesh = sm.Mesh()
+        with (patch.object(mesh, 'face', wraps=mesh.face) as faces,
+              patch.object(frroadmesh, 'lettering', wraps=frroadmesh.lettering) as label):
+            frroadmesh.roundabout(mesh, (0., 0., 0.), (0., 1.), layout)
+        self.assertEqual([call.args[1] for call in label.call_args_list], ['D 301'])
+        arrowheads = [call.args[1] for call in faces.call_args_list
+                      if call.args[0] == sm.print_ink(sm.BLACK) and len(call.args[1]) == 3]
+        self.assertEqual(len(arrowheads), 3)
+        self.assertIn(sm.print_ink(sm.GLYPH), mesh.tm)
+        self.assertNotIn(sm.print_ink(sm.BLUE), mesh.tm)
+
+    def test_only_proven_autoroute_references_use_a_blue_symbol_register(self):
+        labels = {'source': 'network', 'names': ['A16-A26', 'N 216', 'D 301', 'E 40'], 'symbol': 'motorway'}
+        self.assertEqual(list(frroadmesh._roundabout_registers(labels)),
+                         [('A16-A26', 'blue', 'motorway', False), ('N 216', None, '', False),
+                          ('D 301', None, '', False), ('E 40', None, '', False)])
+        self.assertEqual(list(frroadmesh._roundabout_registers(dict(labels, names=['A 16'], symbol=''))),
+                         [('A 16', None, '', False)])
+
+    def test_reviewed_five_panel_fingerpost_includes_the_autoroute_and_toll_subline(self):
+        reviewed = dict(turn='right', source='reviewed', ref='D 343')
+        panels = [dict(reviewed, names=['A 26'], colour='blue', symbol='motorway'),
+                  dict(reviewed, names=['Béthune'], colour='green', symbol='motorway', subline='péage'),
+                  dict(reviewed, names=['Saint-Omer'], colour='green'),
+                  dict(reviewed, names=['Fruges', 'Fauquembergues']),
+                  dict(reviewed, names=['Aire sur la Lys'], local=True)]
+        layout = frroadmesh.local_layout(panels)
+        self.assertEqual(len(layout[0]), 5)
+        self.assertEqual(layout[1], 'D 343')
+        self.assertEqual(layout[0][-2][1], ['FRUGES', 'FAUQUEMBERGUES'])
+        self.assertEqual(layout[0][-1][1], ['Aire sur la Lys'])
+        self.assertEqual(layout[0][1][3], .49)
+        mesh = sm.Mesh()
+        with (patch.object(frroadmesh, 'pictogram', wraps=frroadmesh.pictogram) as icons,
+              patch.object(frhighwaysigns, 'text', wraps=frhighwaysigns.text) as text):
+            frroadmesh.local_direction(mesh, (0., 0., 0.), (0., 1.), layout)
+        self.assertEqual([call.args[1] for call in icons.call_args_list], ['motorway', 'motorway'])
+        self.assertEqual(text.call_args.args[1], 'péage')
+        self.assertTrue(text.call_args.kwargs['italic'])
+        self.assertTrue({sm.BLUE, sm.GREEN, sm.WHITE, sm.YELLOW} <= set(mesh.tm))
+
+    def test_tourist_arrow_sits_below_routes_and_wraps_long_mixed_case_name(self):
+        name = 'Château et fortifications historiques de Montreuil-sur-Mer'
+        tourist = dict(source='reviewed', turn='left', names=[name], colour='brown', symbol='chateau')
+        network = dict(source='network', turn='right', names=['D 108', 'A 26'], colour='blue', symbol='motorway')
+        road = dict(source='reviewed', turn='right', names=['Lumbres'], ref='D 108')
+        layout = frroadmesh.local_layout([tourist, road, network])
+        self.assertEqual(layout[1], 'D 108')
+        self.assertEqual([row[1] for row in layout[0]], [['A 26'], ['LUMBRES'], ['D 108'], [name]])
+        self.assertEqual(layout[0][-1][3], .49)
+        mesh = sm.Mesh()
+        with (patch.object(frroadmesh, 'pictogram', wraps=frroadmesh.pictogram) as icons,
+              patch.object(frhighwaysigns, 'text', wraps=frhighwaysigns.text) as text):
+            frroadmesh.local_direction(mesh, (0., 0., 0.), (0., 1.), layout)
+        self.assertEqual([call.args[1] for call in icons.call_args_list], ['chateau', 'motorway'])
+        lines = [call.args[1] for call in text.call_args_list]
+        self.assertEqual(' '.join(lines), name)
+        self.assertTrue(all(call.kwargs['italic'] for call in text.call_args_list))
+        self.assertIn(mesh.materials.index(BROWN), mesh.tm)
+        self.assertIn(sm.print_ink(sm.GLYPH_WHITE), mesh.tm)
+
+    def test_roundabout_tourist_register_uses_the_same_brown_face_and_pictogram(self):
+        tourist = dict(source='reviewed', turn='left', exit=(1, 2), names=['Château de la Lys'],
+                       colour='brown', symbol='chateau')
+        road = dict(source='reviewed', turn='left', exit=(1, 2), names=['Lumbres'])
+        network = dict(source='network', turn='right', exit=(3, 4), names=['D 108'])
+        layout = frroadmesh.roundabout_layout([tourist, road, network])
+        self.assertEqual(layout[0]['left']['names'], ['Lumbres', 'Château de la Lys'])
+        self.assertEqual(layout[0]['left']['registers'][-1], ('Château de la Lys', 'brown', 'chateau', True))
+        mesh = sm.Mesh()
+        frroadmesh.roundabout(mesh, (0., 0., 0.), (0., 1.), layout)
+        self.assertIn(mesh.materials.index(BROWN), mesh.tm)

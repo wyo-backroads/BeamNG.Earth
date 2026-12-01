@@ -28,7 +28,7 @@ import throughsigns
 import travelboards
 
 log = logging.getLogger('earthd.highwaysigns')
-FRANCE_LAYOUT_VERSION = 13
+FRANCE_LAYOUT_VERSION = 17
 FRANCE_OVERLAY_DIR = Path(__file__).with_name('data') / 'fr_signs'
 FRANCE_MATCH_M = 150.
 FRANCE_MAIN_TAGS = ('highway', 'ref', 'lanes', 'int_ref', 'oneway', 'motorroad', 'expressway')
@@ -214,6 +214,7 @@ class Source:
         import euguardrails
         if euguardrails.enabled():
             import frdistanceboards
+            import frhighwaysigns
             import frinterchange
             import frnextservice
             import frrappel
@@ -224,7 +225,8 @@ class Source:
             import frtollsource
             result = (result, FRANCE_LAYOUT_VERSION, frroaddecor.version(), frservices.version(),
                       frdistanceboards.version(), frtollsource.version(), frsos.version(),
-                      frscenery.version(), frnextservice.version(), frinterchange.version(), frrappel.version())
+                      frscenery.version(), frnextservice.version(), frinterchange.version(), frrappel.version(),
+                      frhighwaysigns.tourism_version())
         return (result,travelboards.version()) if self.boards is not None else result
 
     def french_overlay_version(self, frame, box):
@@ -354,13 +356,15 @@ def guide_layout(frame, objects, context, box, elev, chunks=(), left_hand=False,
                  neighbour_margin=0., *, include_neighbours=False):
     """Plan neighbouring panels together, then give each final assembly one owner."""
     if french:
+        import frhighwaysigns
         import frmotorway_layout
         prepared = []
         for obj in objects:
+            obj = frhighwaysigns.with_tourist_destinations(frmotorway_layout.full_exit_destinations(obj))
             extra = obj.get('exit', {})
             if extra.get('fr_through_label') and not extra.get('fr_reference'):
                 obj = dict(obj, exit=dict(extra, through_label=extra['fr_through_label']))
-            prepared.append(frmotorway_layout.full_exit_destinations(obj))
+            prepared.append(obj)
         objects = prepared
         through_labels = frmotorway_layout.index_through_labels(objects)
     else:
@@ -496,10 +500,12 @@ def build_tile(md, frame, tx, ty, elev, chunks=(), left_hand=False, mph=True, ur
             import euguardrails
             import frdistanceboards
             import frhighway_refs
+            import frhighwaysigns
             import frinterchange
             import frinterchangewarnings
             import frmediansigns
             import frmotorwayentry
+            import frmotorwayexit
             import frnextservice
             import frregulatory
             import frroaddecor
@@ -515,6 +521,7 @@ def build_tile(md, frame, tx, ty, elev, chunks=(), left_hand=False, mph=True, ur
                 objects = source.french_mainlines.enrich(objects)
             objects = _optional_french('service-area data', frservices.enrich, objects,
                                        objects, frame, _guide_search_box(box))
+            objects = [frhighwaysigns.with_tourist_destinations(obj) for obj in objects]
             decor_rows = _optional_french('traffic equipment data', frroaddecor.records, (), frame, box)
             decor_margin = frroaddecor.HALO_M if decor_rows else 0.
             planned = None
@@ -568,6 +575,8 @@ def build_tile(md, frame, tx, ty, elev, chunks=(), left_hand=False, mph=True, ur
             motorway_entry = _optional_french('motorway entry boards', frmotorwayentry.placements, [],
                                               frame, context, road_features, box, elev, chunks, left_hand, occupied)
             occupied += motorway_entry
+            motorway_exit = _optional_french('motorway end boards', frmotorwayexit.placements, [],
+                                             frame, context, road_features, box, elev, chunks, left_hand, occupied)
             parts = [frroadmesh.build_highways(exits, overheads, origin), tolls]
             for label, module, placement in (
                 ('service board', frservices, services),
@@ -578,6 +587,7 @@ def build_tile(md, frame, tx, ty, elev, chunks=(), left_hand=False, mph=True, ur
                 ('roadside scenery', frscenery, scenery),
                 ('next-service', frnextservice, next_service),
                 ('motorway entry', frmotorwayentry, motorway_entry),
+                ('motorway end', frmotorwayexit, motorway_exit),
             ):
                 if placement:
                     parts.append(_optional_french(label + ' geometry', module.mesh, None, placement, origin))

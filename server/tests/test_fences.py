@@ -223,7 +223,7 @@ class PlaceTest(unittest.TestCase):
             self.assertTrue(10.0 - 0.1 <= cx <= 90.0 + 0.1)       # (along the road, unmoved)
             self.assertAlmostEqual(r[4], 270.0, delta=0.5)      # (flat face south, toward the road)
 
-    def test_french_acoustic_wall_steps_with_the_road_and_keeps_its_face_clear(self):
+    def test_french_acoustic_wall_keeps_mapped_setback_and_tilts_with_ground(self):
         wall = self.line("wall", {"wall": "noise_barrier"}, [[10.0, 9.0], [90.0, 9.0]])
         spec = type("S", (), {"width": 14.0})()
         road = [("road", spec, np.array([[0., 0., 5.], [100., 0., 11.]]), None)]
@@ -236,19 +236,90 @@ class PlaceTest(unittest.TestCase):
         model = fences.rows(self.frame, lambda key: wall, box, grade, roads=road, french=True, noise_only=True)
         stock = fences.rows(self.frame, lambda key: wall, box, grade, roads=road, noise_only=True)
         self.assertEqual(len(model), len(stock))
-        self.assertTrue(all(row[0] == fences.G_FR_WALL and row[6] == fences.WALL_H for row in model))
+        self.assertTrue(all(row[0] == fences.G_FR_WALL and len(row) == 17 for row in model))
         for row, standard in zip(model, stock):
-            points, base, opaque = fences.noise_face(row)
+            basis = np.array(row[8:]).reshape(3, 3)
+            np.testing.assert_allclose(basis @ basis.T, np.eye(3), atol=2e-8)
+            self.assertAlmostEqual(np.linalg.det(basis), 1., places=7)
+            self.assertAlmostEqual(basis[1, 2]/np.linalg.norm(basis[1, :2]), .06, delta=.003)
+            self.assertAlmostEqual(row[6]/fences.WALL_H, math.hypot(1., .06), delta=.001)
+            points, base, opaque = fences.noise_face(row, endpoint_heights=True)
             standard_points, _, _ = fences.noise_face(standard)
-            np.testing.assert_allclose(points[:, 1], 7.+fences.WALL_EDGE_M, atol=.02)
-            np.testing.assert_allclose(points[:, 1], standard_points[:, 1], atol=.02)
+            np.testing.assert_allclose(points[:, 1], 9.-fences.FR_WALL_HALF_M, atol=.02)
+            np.testing.assert_allclose(standard_points[:, 1], 7.+fences.WALL_EDGE_M, atol=.02)
             self.assertAlmostEqual(row[3], 5.+.06*row[1], delta=.02)
-            self.assertAlmostEqual(opaque-row[3], fences.FR_WALL_OPAQUE_H)
-            self.assertAlmostEqual(row[3]-base, fences.FR_WALL_SINK_M)
+            actual_height = (fences.FR_WALL_OPAQUE_H+fences.FR_WALL_SINK_M)*row[6]/fences.WALL_H/basis[2, 2]
+            np.testing.assert_allclose(opaque-base, actual_height, atol=1e-7)
+            np.testing.assert_allclose(np.diff(base), .06*np.diff(points[:, 0]), atol=.002)
         for a, b in zip(model, model[1:]):
             begin, end = fences.noise_face(a)[0]
             self.assertLess(fences.noise_face(b)[0][0][0], end[0])
             self.assertGreater(begin[0], a[1]-2.05)
+
+    def test_french_wall_grounds_its_whole_plinth_behind_rails_on_a_graded_verge(self):
+        wall = self.line("wall", {"wall": "noise_barrier"}, [[10., 8.], [90., 8.]])
+        spec = type("S", (), {"width": 14.})()
+        road = [("road", spec, np.array([[0., 0., 12.], [100., 0., 12.]]), None)]
+        decks = [{"n": np.array([[100., -20., 20.], [100., 30., 20.]]), "w": 5.}]
+
+        def grade(lat, lon):
+            x, y, _ = self.frame.geodetic_to_enu(lat, lon, np.zeros(np.shape(lat)))
+            return 4. + .20*x - .12*y
+
+        rows = [[0, x, 8.1, z, 0, 1., .9, 0., 1., 0., 0., 0., 1., 0., 0., 0., 1.]
+                for z in (12., 24.) for x in np.arange(9., 93., 2.8)]
+        near, distant = rows[:len(rows)//2], rows[len(rows)//2:]
+
+        def placed(box, rails):
+            return fences.rows(self.frame, lambda _: wall, box, grade, roads=road, decks=decks,
+                               french=True, noise_only=True, guardrail_rows=rails)
+
+        box = (0., 0., 100., 100.)
+        units = placed(box, rows)
+        self.assertEqual(len(units), 20)
+        self.assertEqual(units, placed(box, near))
+        self.assertEqual(units, placed((0., 0., 51., 100.), rows) + placed((51., 0., 100., 100.), rows))
+        for row in units:
+            ends, _, _ = fences.noise_face(row)
+            self.assertGreaterEqual(ends[0, 1], 8.1+.36+fences.FR_WALL_RAIL_CLEAR_M-.01)
+            # Check the actual sloped plinth at all four corners of its footprint.
+            reach = fences.WALL_ALONG+fences.FR_WALL_JOIN_M
+            corners = np.array([[x, y, -fences.FR_WALL_SINK_M]
+                                for x in (-fences.FR_WALL_HALF_M, fences.FR_WALL_HALF_M) for y in (-reach, reach)])
+            basis = np.array(row[8:]).reshape(3, 3)
+            corners = np.array(row[1:4]) + row[6]/fences.WALL_H*(corners @ basis)
+            terrain = 4. + .20*corners[:, 0] - .12*corners[:, 1]
+            np.testing.assert_array_less(corners[:, 2], terrain-.01)
+        self.assertTrue(all(r[2] == 8. for r in placed(box, distant)))
+
+    def test_french_wall_with_a_verified_bridge_keeps_its_deck_height(self):
+        wall = self.line("wall", {"wall": "noise_barrier", "layer": "1"}, [[10., 10.], [90., 10.]])
+        deck = [{"n": np.array([[0., 0., 18.], [100., 0., 18.]]), "w": 14.}]
+        got = fences.rows(self.frame, lambda _: wall, (0., 0., 100., 100.),
+                          lambda la, lo: np.full(np.shape(la), 5.), decks=deck, french=True, noise_only=True)
+        self.assertEqual(len(got), 20)
+        self.assertTrue(all(row[3] == 18. and row[2] < 9. and len(row) == 8 for row in got))
+
+    def test_french_wall_follows_the_grade_of_a_verified_bridge(self):
+        wall = self.line("wall", {"wall": "noise_barrier", "layer": "1"}, [[10., 10.], [90., 10.]])
+        deck = [{"n": np.array([[0., 0., 18.], [100., 0., 23.]]), "w": 14.}]
+        rows = fences.rows(self.frame, lambda _: wall, (0., 0., 100., 100.),
+                           lambda la, lo: np.full(np.shape(la), 5.), decks=deck, french=True, noise_only=True)
+        self.assertEqual(len(rows), 20)
+        for row in rows:
+            self.assertEqual(len(row), 17)
+            np.testing.assert_allclose(row[3], 18.+.05*row[1], atol=.012)
+            self.assertAlmostEqual(row[13]/math.hypot(row[11], row[12]), .05, places=6)
+
+    def test_missing_panel_footprint_dem_keeps_the_anchored_row_for_retry(self):
+        from dem import DemUnavailable
+        from unittest.mock import Mock, patch
+
+        rows = [[fences.G_FR_WALL, 10., 9., 5., 270., 1., fences.WALL_H, 0.]]
+        ground = Mock(side_effect=[np.array([4.8, 5.2]), DemUnavailable()])
+        with patch("revisit.fault") as fault:
+            self.assertEqual(fences._slope_rows(rows, ground), rows)
+        fault.assert_called_once_with(here=True)
 
     def test_noise_only_does_not_load_regional_boundary_panels(self):
         from unittest.mock import patch

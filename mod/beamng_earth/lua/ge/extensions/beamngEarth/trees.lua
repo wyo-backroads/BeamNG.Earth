@@ -636,6 +636,14 @@ for _, g in ipairs({ 'hydrant_eu', 'postbox_eu', 'postbox_us', 'bikestand', 'rec
   M.GROUP_MAX_M[g] = 250
   M.ONE_SPELLING[g] = true
 end
+local FR_TOWN_ASSETS = '/levels/beamng_earth/art/shapes/beamngEarth/fr_town_assets'
+for group, a in pairs({ fr_bottle_bank = {1.72, 175}, fr_cafe_set = {2.48, 130, true},
+                         fr_cycle_rack = {1.18, 145, true}, fr_bus_c6 = {2.65, 235, true} }) do
+  M.CATALOG[group] = { { FR_TOWN_ASSETS .. '/bne_' .. group, a[1] } }
+  M.GROUP_MAX_M[group] = a[2]
+  M.ONE_SPELLING[group] = true
+  if a[3] then M.NO_COLLIDE[group] = true end
+end
 M.GROUP_MAX_M.celltower = 2500
 M.GROUP_MAX_M.watertower = 2000
 M.GROUP_MAX_M.fr_watertower = 2000
@@ -707,6 +715,7 @@ for suffix, height in pairs({ rain_speed_reminder = 3.77, corridor_slow = 2.63,
   M.NO_COLLIDE[group] = true
 end
 local MATERIALS = {
+  FR_TOWN_ASSETS,
   '/levels/beamng_earth/art/shapes/beamngEarth/fr_radars',
   '/levels/beamng_earth/art/shapes/beamngEarth/fr_fences',
   '/levels/beamng_earth/art/shapes/beamngEarth/europe_stops',
@@ -1232,13 +1241,12 @@ local function makeItem(fd, t, i, shape, sc, solid, group, variant)
   else
     itemPos:set(f[b + F_X], f[b + F_Y], f[b + F_Z])
   end
-  if t.s >= 17 and type(f[b + 17]) == 'number' then
-    -- Guardrails carry their orthonormal world-space basis; local X follows the road chord. (A geotile's: in its
-    -- frame, turned by its placement's rotation.)
+  if t.s >= 17 and (f[b + 9] ~= 0 or f[b + 10] ~= 0 or f[b + 11] ~= 0) then
+    -- Sloped barriers carry a basis in the tile frame. Yaw-only rows in the same packet have a zero-filled tail.
     for j = 1, 9 do basis9[j] = f[b + 8 + j] end
     setBasis(m, t.geo and t.madePl and t.madePl.r, basis9)
     m:setPosition(itemPos)
-  elseif t.s >= F_ROLL and (f[b + F_PITCH] ~= 0 or f[b + F_ROLL] ~= 0) then
+  elseif t.s >= F_ROLL and t.s < 17 and (f[b + F_PITCH] ~= 0 or f[b + F_ROLL] ~= 0) then
     -- A vine group on the slope (its pitch and roll, server vegetation._vine_tilt): its basis from the server's yaw,
     -- in the tile's frame (a geotile's turned by its placement, as the guardrails').
     basis9[1], basis9[2], basis9[3], basis9[4], basis9[5], basis9[6], basis9[7], basis9[8], basis9[9] =
@@ -1402,8 +1410,8 @@ function M.onTile(msg, currentAnchor, anchorObj)
   return data
 end
 
--- Rows of a tile ({ { group, x, y, z, yaw, scale, height, rank }, ... }): an older server's vegetation tile, a road
--- tile's street furniture (roads.lua, key "p<tx>_<ty>").
+-- Rows of a tile ({ { group, x, y, z, yaw, scale, height, rank, ... }, ... }): old vegetation tiles and road props.
+-- Props on a grade can append the nine basis coordinates (stride 17).
 function M.onRows(anchorId, tileKey, rows, groups, stride)
   stride = math.floor(tonumber(stride) or M.STRIDE)
   if stride < M.STRIDE then stride = M.STRIDE end

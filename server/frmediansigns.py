@@ -118,7 +118,7 @@ def _registers(label, spec):
             boards.append(dict(colour=block['colour'], names=names, symbols=symbols, route_badge=badges,
                                italic=block.get('italic', False), toll=block.get('toll', False)))
     # Sort route/major/local faces and retain the mapped order within each colour.
-    rank = {'blue': 0, 'green': 1, 'white': 2, 'yellow': 3}
+    rank = {'blue': 0, 'green': 1, 'white': 2, 'yellow': 3, 'brown': 4}
     return dict(label, fr_blocks=boards if supplied else sorted(boards, key=lambda b: rank[b['colour']]))
 
 
