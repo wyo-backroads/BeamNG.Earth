@@ -29,6 +29,7 @@ BeamNG.drive’s Mod Manager to avoid duplicate signs at the test sites.
 | A9 Nîmes green split marker | `43.8092935, 4.3428531` | Marker location at the A54 split |
 | A26 Thérouanne SOS advance sign and phone | `50.6691201, 2.2528845` | Head 331° toward the 200 m sign, then the phone |
 | A26 emergency stopping bay sign | `50.1846267, 3.1021414` | Sign location, facing southbound traffic |
+| A89 Tunnel de Violay entrance and exit | `45.8642208, 4.3782243` | Head 246° westbound toward C111 and through to C112 |
 | Isques D901 priority-road start | `50.6723714, 1.6572788` | Head 318° toward the AB6 sign |
 | Isques no-stopping sign | `50.6732003, 1.6556907` | Head 304° toward the B6d sign |
 | D13 Route d’Allègre end of priority road | `45.2743230, 3.7246147` | Head 023° toward the AB7 sign |
@@ -140,6 +141,11 @@ Orange SOS phones are placed at mapped sites with room on the shoulder and
 work with either town-sign setting. With **Highway signs** enabled, SOS
 advance signs stand 200 m upstream where the carriageway and shoulder can be
 verified. C8 signs mark mapped emergency stopping bays on eligible approaches.
+
+Rendered road tunnels longer than 300 m can receive a blue C111 entrance
+sign with an M2 length plate and a red-striped C112 at the exit. The generator
+measures the continuous covered section between the actual tunnel mouths and
+fits the signs to the shoulder of the connected carriageway.
 
 The traffic fixtures come from `traffic_sign=variable_message` and
 `man_made=surveillance` with `surveillance:zone=traffic` and `camera:mount=gantry`.

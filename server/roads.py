@@ -9838,6 +9838,7 @@ class TunnelProfiles(BridgeProfiles):
         self._hw = {}               # (fid, "g") -> half the carriageway of a ground road in `ground` (_load)
         self.mouths = {}            # sub-part fid -> (its start is a portal, its end is one): not where a low arch
                                     # meets a full tunnel inside the hill (no hole, no portal face there)
+        self.signed_lengths = {}    # sub-part fid -> measured continuous cover between two real mouths
         self._tls = threading.local()   # a thread's solved sections, kept with its parts (_commit) or dropped
         self._drowned = {}          # part id (fid.j) -> its chain has a part under water (drowned)
         self._pins = {}             # part id -> (start, end) geodetic floor heights of its ends inside the hill
@@ -9945,6 +9946,8 @@ class TunnelProfiles(BridgeProfiles):
         secs, subs, underwater = staged[:3]
         for n, h in (staged[3] if len(staged) > 3 else {}).items():
             self.holes[f"{pid}#{n}"] = h
+        if len(staged) > 4:
+            self.signed_lengths.update(staged[4])
         if underwater:
             self._subsea.add(pid)
         self.sections[pid] = secs
@@ -10219,6 +10222,29 @@ class TunnelProfiles(BridgeProfiles):
         la, lo, _ = self.frame.enu_to_geodetic(xy[:, 0], xy[:, 1], 0.0)
         return self.frame.geodetic_to_enu(la, lo, np.asarray(self.ends(la, lo), np.float64))[2]
 
+    def _stage_signed_lengths(self, comp, pool, floors):
+        from frtunnelsigns import section_lengths
+
+        staged = self._tls.staged
+        rows, owners = [], {}
+        for k, z in zip(comp, floors):
+            record = staged.get(k)
+            if record is None or not np.isfinite(z).all():
+                continue
+            secs, subs = record[:2]
+            xy = np.asarray(pool[k][1], np.float64)
+            for n, (a, b, kind) in enumerate(secs):
+                if kind and b > a:
+                    fid = f"{self._part_id(k)}#{n}"
+                    owners[fid] = k
+                    rows.append((fid, np.c_[xy[a:b+1], z[a:b+1]], tuple(subs[n][3])))
+        grouped = {}
+        for fid, length in section_lengths(rows).items():
+            grouped.setdefault(owners[fid], {})[fid] = length
+        for k, values in grouped.items():
+            record = staged[k]
+            staged[k] = (*record[:3], record[3] if len(record) > 3 else {}, values)
+
     def _solve(self, comp, pool, ground):
         """Per part: the floor (the hull of the ungraded ground, its ends at the roads' graded height at its portals,
         where the approaches arrive) and its sections; a low arch's tube under the thin part of the cover over its
@@ -10249,6 +10275,7 @@ class TunnelProfiles(BridgeProfiles):
                         floor = self._observed_floor(k, pool, xy, s, floor, secs, (False, False))
                         self._tls.staged[k] = (secs, subs, False, holes)
                         out.append(floor)
+                    self._stage_signed_lengths(comp, pool, out)
                     return out
                 tunnelrec._count("fallback")
         underwater_floors = {}
@@ -10379,6 +10406,7 @@ class TunnelProfiles(BridgeProfiles):
                 subs[n] = (kd, th, ups, mouths, caps)
             self._tls.staged[k] = (secs, subs, underwater)
             out.append(floor)
+        self._stage_signed_lengths(comp, pool, out)
         return out
 
     def _race_dig(self, spec, xy, s, floor, kinds, ground):
@@ -10572,6 +10600,10 @@ class TunnelProfiles(BridgeProfiles):
         with self.lock:
             return self.mouths.get(fid, (True, True))
 
+    def signed_length(self, fid):
+        with self.lock:
+            return self.signed_lengths.get(fid)
+
     def _split(self, parts):
         """parts (whole map parts) as their sections' sub-parts (fid#n, spec, xy, z, lon)."""
         out = []
@@ -10618,6 +10650,7 @@ class TunnelProfiles(BridgeProfiles):
         def mine(d):
             return {k: v for k, v in d.items() if str(k).split("#")[0] in pids}
         return {"sections": mine(self.sections), "heights": mine(self.heights), "ups": mine(self.ups),
+                "signed_lengths": mine(self.signed_lengths),
                 "holes": mine(self.holes),
                 "caps": mine(self.caps), "mouths": mine(self.mouths), "open": {o for o in self.open
                                                                                if o.split("#")[0] in pids},
@@ -10627,7 +10660,7 @@ class TunnelProfiles(BridgeProfiles):
     def _adopt_take(self, extra):
         if not extra:
             return
-        for name in ("sections", "heights", "ups", "caps", "mouths", "holes"):
+        for name in ("sections", "heights", "ups", "caps", "mouths", "holes", "signed_lengths"):
             for k, v in extra.get(name, {}).items():
                 getattr(self, name).setdefault(k, v)
         self.open.update(extra["open"])
@@ -11047,6 +11080,9 @@ class ChainView:
 
     def mouth(self, fid):
         return self._sub("mouth", fid, (True, True))
+
+    def signed_length(self, fid):
+        return self._sub("signed_length", fid, None)
 
 
 def wet_run_inside(xy, wet):
@@ -15332,6 +15368,14 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                 if french:
                     import frregulatorysigns
                     import frstreetsigns
+                    if tunnels is not None and getattr(tunnels, 'mouth', None) is not None:
+                        import frtunnelsigns
+
+                        added.extend(frtunnelsigns.add(
+                            tunnels, cells, [*roads, *advance_context], own_box, mesh,
+                            country_at=country_at, ground=ground, obstacles=sign_obstacles,
+                            decks=terrain_decks, guardrails=guardrail_rows, pavement_rings=pavement_rings,
+                            occupied=[r['pos'][:2] for r in (*sign_records, *added) if 'pos' in r]))
 
                     added.extend(frparkingzones.add(
                         frame, roads, own_box, mesh, way_ids=way_ids, ground=ground, obstacles=sign_obstacles,
