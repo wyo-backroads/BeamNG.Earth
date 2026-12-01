@@ -49,6 +49,10 @@ BeamNG.drive’s Mod Manager to avoid duplicate signs at the test sites.
 | D301 Houdain bend warning and blue chevrons | `50.4592680, 2.5387613` | Bend warning, northeastbound |
 | D301 Houdain-Centre roundabout route diagram | `50.4525325, 2.5460155` | Sign on the westbound shoulder. Start at `50.4520839, 2.5469751`, head 296°, and drive about 85 m |
 | D301 / D57 no-left-turn sign | `50.4634775, 2.5355995` | Sign location, northwestbound |
+| N94 Camping Le Verger | `44.7570493, 6.5738761` | Sign on the southbound approach to the campsite turn |
+| N94 / D38 La Roche-de-Rame advance board | `44.7565665, 6.5741956` | Sign on the southbound N94 approach |
+| D38 / N94 La Roche-de-Rame direction stack | `44.7550089, 6.5753753` | Faces the eastbound D38 approach |
+| N85 / D944 Puymonbeau priority warning | `44.5869070, 6.0813835` | Head north at 355° toward D944 |
 | Calais Rue du Nord water tower | `50.9571147, 1.8761574` | Tower location |
 | N89/E70 Artigues-près-Bordeaux | `44.8687823, -0.5004103` | Bordeaux, westbound |
 | N118 Saclay | `48.7227358, 2.1679996` | Paris, northbound |
@@ -195,6 +199,23 @@ The photographed Rue du N approach in Calais also has a no-parking
 zone sign with a 3.5 t plaque. Fitted toll islands can carry a green nose marker.
 Toll approach signs display the measured distance and verified toll options or
 lane split.
+
+### Rural junctions and village churches
+
+Rural junctions across metropolitan France and Corsica can add rectangular
+advance stacks with straight-ahead and turning destinations. Route cartouches
+sit with the direction they identify. Named local attractions can have their
+own panel. Smaller service stacks point to mapped campsites and other local
+destinations when their access road can be matched. The blue camping panels
+follow the site's mapped tent and caravan facilities. Triangular AB2 priority
+warnings come from mapped signs or confirmed controls at the next junction.
+
+The France tester builds stone naves, chapels and several bell tower variants
+from eligible mapped church footprints. The walls and roof follow the
+footprint, and the tower is fitted inside it. Models use regional slate or
+clay roofing and are grounded against the same terrain as other buildings.
+Examples include Église Saint-Omer in Setques (50.71266, 2.16229) and
+Chapelle Saint-Symphorien in Lançon-Provence (43.58853, 5.16811).
 
 ### Town furniture and signs
 

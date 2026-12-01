@@ -15,13 +15,15 @@ import geotiles
 import signplacement
 import townsigns
 
-SIGNATURE = 'fr-local-directions-13'
+SIGNATURE = 'fr-local-directions-14'
 CHECKED_ROUTING = 6     # the priority catalogue's routing version whose route faces compare competing turns
 SOURCE_ORDER = {'reviewed': -1, 'relation': 0, 'road': 1, 'route': 2, 'legacy_route': 3, 'network': 4}
 LOCAL = frozenset(
     ('primary', 'secondary', 'tertiary', 'unclassified', 'residential', 'living_street')
 )
 RING_ROADS = LOCAL | {'trunk', 'motorway'}
+RURAL_ADVANCE = {'trunk', 'primary', 'secondary'}
+LOCAL_DECISIONS = LOCAL | {'trunk'}
 MATCH_M = 6.0
 LOCAL_STATIONS = (8.0, 12.0, 5.0, 16.0, 21.0, 27.0, 34.0)
 ADVANCE_STATIONS = (100.0, 90.0, 110.0, 80.0, 120.0, 70.0, 65.0)
@@ -97,6 +99,39 @@ REVIEWED_EXIT_STACKS = ({
     ],
 },)
 
+# Signed faces from the N94/D38 photographs, tied to directed OSM movements.
+REVIEWED_RURAL = ({
+    'id': 'n94-d38-southbound-advance', 'reviewed': True, 'junction': 'intersection',
+    'advance_only': True, 'route_cartouches': False,
+    'way': 1162988843, 'at': [65748064, 447556771], 'in': [65744749, 447562603],
+    'panels': [
+        {'names': ['Gap', 'Sisteron'], 'colour': 'green', 'source': 'reviewed', 'survey_turn': 'straight',
+         'way': 1558372129, 'out': [65750845, 447552204]},
+        {'names': ['La Roche de Rame', 'Embrun'], 'colour': 'white', 'source': 'reviewed', 'survey_turn': 'straight',
+         'way': 1558372129, 'out': [65750845, 447552204]},
+        {'names': ['Freissinières', 'Champcella'], 'colour': 'white', 'source': 'reviewed', 'survey_turn': 'right',
+         'way': 305542810, 'out': [65749039, 447554464]},
+    ],
+}, {
+    'id': 'd38-n94-eastbound-fingerposts', 'reviewed': True, 'junction': 'intersection', 'local_only': True,
+    'across_mount_m': 11.,
+    'way': 1007078673, 'at': [65752541, 447549479], 'in': [65751623, 447549318],
+    'panels': [
+        {'names': ['Briançon'], 'colour': 'green', 'source': 'reviewed', 'ref': 'N 94',
+         'way': 1162988845, 'out': [65752762, 447550570]},
+        {'names': ["L’Argentière-La Bessée"], 'colour': 'white', 'source': 'reviewed', 'ref': 'N 94',
+         'way': 1162988845, 'out': [65752762, 447550570]},
+        {'names': ['Sisteron', 'Gap'], 'colour': 'green', 'source': 'reviewed', 'ref': 'N 94',
+         'way': 305542809, 'out': [65755664, 447544816]},
+        {'names': ['Embrun', 'La Roche de Rame'], 'colour': 'white', 'source': 'reviewed', 'ref': 'N 94',
+         'way': 305542809, 'out': [65755664, 447544816]},
+        {'names': ['Place Forte de Montdauphin', 'Parc naturel régional du Queyras'], 'colour': 'white',
+         'symbols_by_name': {'Parc naturel régional du Queyras': 'park'},
+         'source': 'reviewed', 'local': True, 'italic': True, 'ref': 'N 94',
+         'way': 305542809, 'out': [65755664, 447544816]},
+    ],
+},)
+
 
 def nearby(frame, box, margin=0.0):
     x0, y0, x1, y1 = box
@@ -108,7 +143,7 @@ def nearby(frame, box, margin=0.0):
     if hi[0] < -55_000_000 or lo[0] > 100_000_000 or hi[1] < 410_000_000 or lo[1] > 515_000_000:
         return []
     import regionaldata
-    result = [row for row in (*REVIEWED_ROUNDABOUTS, *REVIEWED_EXIT_STACKS)
+    result = [row for row in (*REVIEWED_ROUNDABOUTS, *REVIEWED_EXIT_STACKS, *REVIEWED_RURAL)
               if _near_box(box, _xy(frame, row['at']), max(margin, REVIEWED_REACH_M))]
     priority = regionaldata.dataset('fr_priority')
     # Routing 6 checks competing turns. Until those cells are published, allow
@@ -362,7 +397,7 @@ def _outlets(frame, graph, plan, at, arms, approach, ring_path):
                 lat, lon, _ = frame.enu_to_geodetic(*leave.vertex)
                 yield leave, dict(panel, exit=[round(lon * 1e7), round(lat * 1e7)])
         else:
-            leave = _match((arm for arm in arms if arm.spec.cls in LOCAL), at, hint, panel.get('way'), True, exact=exact)
+            leave = _match((arm for arm in arms if arm.spec.cls in LOCAL_DECISIONS), at, hint, panel.get('way'), True, exact=exact)
             if leave is not None and _connected(approach, leave):
                 yield leave, panel
 
@@ -558,7 +593,7 @@ def _sites(frame, graph, data, box, french, route_tags=None):
             continue
         ring_plan = plan.get('junction') in ('roundabout', 'mini')
         arms = list(graph.arms(at, 2 * MATCH_M if ring_plan else MATCH_M))
-        eligible = [arm for arm in arms if ring_plan or arm.spec.cls in LOCAL]
+        eligible = [arm for arm in arms if ring_plan or arm.spec.cls in LOCAL_DECISIONS]
         if ring_plan and any(arm.ring for arm in arms):
             eligible = [
                 arm for arm in arms if not arm.ring and any(
@@ -583,7 +618,7 @@ def _sites(frame, graph, data, box, french, route_tags=None):
         entries = [arm for arm in connected if arm.ring and arm.allows(True)]
         entry = min(entries, key=lambda arm: _length(arm.vertex[:2] - approach.vertex[:2]), default=None)
         path, closed = _ring_path(graph, entry) if entry is not None else ([], False)
-        if reviewed and (not closed or plan.get('ring_ways') and {arm.way for arm in path} != set(plan['ring_ways'])):
+        if reviewed and ring_plan and (not closed or plan.get('ring_ways') and {arm.way for arm in path} != set(plan['ring_ways'])):
             continue
         outlets = list(_outlets(frame, graph, plan, at, arms, approach, path))
         if not outlets:
@@ -771,6 +806,48 @@ def _rural_routes(panels, expanded):
             yield dict(panel, names=names)
 
 
+def _rural_outlets(graph, outlets, tags):
+    """Bind a route cartouche to the catalogue movement or its exact outgoing road."""
+    for leave, panel in outlets:
+        if leave.spec.link:
+            # The interchange planner owns slip ramps and grade separations.
+            continue
+        direct = _route_refs(tags.get(graph.ids[leave.part], {}).get('ref', ''))
+        signed = NUMBERED_ROUTES.fullmatch(str(panel.get('ref') or '').strip().upper())
+        ref = ' '.join(signed.groups()) if signed else ''
+        if not ref and len(direct) == 1:
+            ref = ' '.join(direct[0])
+        yield leave, dict(panel, cartouche=ref)
+
+
+def _rural_colours(panels):
+    """Use green for an otherwise uncoloured legend in the official inventory."""
+    from frdestinations import is_green
+
+    for panel in panels:
+        paint = panel.get('colour')
+        if (paint and (paint != 'white' or panel['source'] != 'route')
+                or panel.get('local') or panel['source'] == 'network'):
+            yield panel
+            continue
+        names = zip(panel['names'], panel['display_distance'])
+        groups = {}
+        for name, distance in names:
+            colour = 'green' if is_green(name) else 'white'
+            groups.setdefault(colour, []).append((name, distance))
+        for colour, matched in groups.items():
+            names, distances = zip(*matched)
+            yield dict(panel, names=names, display_distance=distances, colour=colour)
+
+
+def _rural_choice(site, urban, graph, route_tags):
+    """Only ordinary major-road decisions with an eligible, directed outlet."""
+    return ((not urban or site.plan.get('reviewed')) and not site.ring and site.plan.get('junction') == 'intersection'
+            and site.approach.spec.cls in RURAL_ADVANCE and not site.approach.spec.link
+            and not route_tags.get(graph.ids[site.approach.part], {}).get('expressway')
+            and any(not leave.spec.link for leave, _ in site.outlets))
+
+
 def _incoming_direction(approach):
     incoming, _ = furniture._at(approach.line, np.array([12.0]))
     return approach.vertex[:2] - incoming[0, :2]
@@ -797,6 +874,8 @@ def _panels(at, approach, outlets, urban, locality):
         if approach.key == leave.key:
             continue
         turn, angle = _turn(at, travel, leave, 'exit' in panel)
+        if panel['source'] == 'reviewed':
+            turn = panel.get('survey_turn', turn)
         if turn is None:
             continue
         panel = _display(panel, urban, locality)
@@ -866,6 +945,8 @@ def _position(
     advance_hosts=None,
 ):
     length = furniture._arclen(line)[-1]
+    if across and (mount_distance := plan.get('across_mount_m')):
+        return _across(approach, line, width, clearance, owner_distance=mount_distance)
     if length < 15.0:
         if across and geotiles.box_owns(clearance.box, *approach.vertex[:2]):
             return _across(approach, line, width, clearance)
@@ -956,13 +1037,15 @@ def _near_host(point, line, tolerance=.6):
     return _length(nearest[0, :2] - point) < tolerance
 
 
-def _across(approach, line, width, clearance):
+def _across(approach, line, width, clearance, owner_distance=None):
     """A stem of a T can face its drivers across the priority road."""
     length = furniture._arclen(line)[-1]
     if length < 8.0:
         return None
     points, outward = furniture._at(line, np.array([0., min(length * .55, 11.), min(length, 23.)]))
     into = -outward[0]
+    if owner_distance is not None and not geotiles.box_owns(clearance.box, *(points[0, :2]+into*owner_distance)):
+        return None
     right = _right(into)
     eyes = [p[:2] + _right(-d) * min(1.35, approach.spec.width * .20)
             for p, d in zip(points[1:], outward[1:])]
@@ -996,6 +1079,7 @@ def _direction_record(ident, kind, layout, position, surveyed=False, support=Non
         'panels': [
             {
                 'names': names, 'turn': panel['turn'], 'source': panel['source'],
+                **({'route': panel['cartouche']} if panel.get('cartouche') else {}),
                 **({'distance_km': distances} if any(distances) else {}),
             }
             for panel, names, _, _, _, distances, _ in layout[0]
@@ -1234,6 +1318,7 @@ def add(
             return []
     way_ids = way_ids or {}
     ground_roads = [*roads, *context_roads]
+    route_tags = route_tags or {}
     graph = RoadGraph(ground_roads, way_ids, roundabouts, route_tags)
     sites, rings = _sites(frame, graph, data, box, french, route_tags)
     large_rings = list(_large_islands(graph, rings, ground_roads, box))
@@ -1257,9 +1342,20 @@ def add(
         at = site.approach.vertex
         urban = _urban(frame, at, site.approach.spec, urban_fn)
         locality = _settlement(at[:2], urban, places)
-        panels = _panels(at[:2], site.approach, site.outlets, urban, locality)
-        diagram_panels = (_panels(at[:2], site.approach, [*site.outlets, *site.network], urban, locality)
-                          if site.network else panels)
+        rural = _rural_choice(site, urban, graph, route_tags)
+        if rural:
+            outlets = [(leave, p) for leave, p in site.outlets if p['source'] == 'reviewed'] if site.plan.get('reviewed') else site.outlets
+            if site.plan.get('route_cartouches', True):
+                outlets = list(_rural_outlets(graph, outlets, route_tags))
+            announced = {(leave.key, _name(panel['cartouche'])) for leave, panel in outlets if panel.get('cartouche')}
+            network = [(leave, panel) for leave, panel in site.network if not leave.spec.link
+                       if not all((leave.key, _name(name)) in announced for name in panel['names'])]
+            panels = list(_rural_colours(_panels(at[:2], site.approach, outlets, urban, locality)))
+            diagram_panels = list(_rural_colours(_panels(at[:2], site.approach, [*outlets, *network], urban, locality))) if network else panels
+        else:
+            panels = _panels(at[:2], site.approach, site.outlets, urban, locality)
+            diagram_panels = (_panels(at[:2], site.approach, [*site.outlets, *site.network], urban, locality)
+                              if site.network else panels)
         if not diagram_panels:
             continue
         turns = {panel['turn'] for panel in diagram_panels}
@@ -1269,21 +1365,21 @@ def add(
                     min(_source_priority(panel) for panel in diagram_panels), -len(turns),
                     'junction' not in site.plan, site.plan['id'])
         extra = list(_rural_routes(panels, diagram_panels)) if panels and not urban else []
-        candidates.append((priority, site, panels, diagram_panels, extra))
+        candidates.append((priority, site, panels, diagram_panels, extra, rural))
     local_count = advances = 0
-    for _, site, panels, diagram_panels, extra in sorted(candidates, key=lambda row: row[0]):
+    for _, site, panels, diagram_panels, extra, rural in sorted(candidates, key=lambda row: row[0]):
         if local_count >= 10 and advances >= 4:
             break
         plan, approach = site.plan, site.approach
         local = (local_count < 10 and not plan.get('advance_only')
                  and _near_box(box, approach.vertex, max(LOCAL_STATIONS) + 8))
-        advance = advances < 4 and site.ring and approach.spec.cls in RING_THROUGH
+        advance = advances < 4 and not plan.get('local_only') and (site.ring and approach.spec.cls in RING_THROUGH or rural)
         hit = None
         if local and panels:
             line = _approach_line(graph, approach)
             choices = ([*panels, *extra], panels) if extra else (panels,)
             for candidate in choices:
-                layout = frroadmesh.local_layout(candidate)
+                layout = frroadmesh.local_layout(candidate, separate_routes=rural)
                 if not layout[0]:
                     continue
                 hit = _position(
@@ -1306,7 +1402,16 @@ def add(
             result.append(_direction_record(plan['id'], 'direction', layout, p, surveyed_position,
                                             'yield' if yield_top is not None else None))
         if advance:
-            diagram = frroadmesh.roundabout_layout(diagram_panels, unlabelled=site.unlabelled)
+            if rural:
+                # Avoid drawing a second board for an estimated destination at
+                # a junction whose roads have no corroborating route or sign.
+                if not any(p.get('cartouche') or p['source'] in ('reviewed', 'relation', 'road') for p in panels):
+                    continue
+                diagram = frroadmesh.rural_advance_layout(diagram_panels)
+                width_at = 2
+            else:
+                diagram = frroadmesh.roundabout_layout(diagram_panels, unlabelled=site.unlabelled)
+                width_at = 1
             if diagram is None:
                 continue
             reach = REVIEWED_REACH_M if any(key in plan for key in ('advance_m', 'advance_site', 'advance_anchor')) else 146.0
@@ -1329,7 +1434,7 @@ def add(
                 plan,
                 approach,
                 line,
-                diagram[1],
+                diagram[width_at],
                 clearance,
                 advance=True,
                 advance_hosts=hosts,
@@ -1337,11 +1442,16 @@ def add(
             if hit is None:
                 continue
             p, into, _, station, _ = hit
+            advances += 1
+            occupied.append((p[:2], 18.0, None))
+            if rural:
+                frroadmesh.rural_advance(mesh, p, into, diagram)
+                result.append(dict(_direction_record(plan['id']+'/advance', 'direction-advance', diagram, p),
+                                   into=into.tolist(), distance_to_entry_m=round(station)))
+                continue
             frroadmesh.roundabout(mesh, p, into, diagram,
                                   distance_m=round(station) if plan.get('show_distance', True) else None,
                                   straight_stub=plan.get('straight_stub', False))
-            advances += 1
-            occupied.append((p[:2], 18.0, None))
             result.append(
                 {
                     'id': plan['id'] + '/roundabout',

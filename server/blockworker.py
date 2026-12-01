@@ -1740,7 +1740,7 @@ def _de_routes(md, keys):
 
 
 def _roundabout_roads(md, keys, loaded):
-    """Ground-road sources beyond the drawn tile's normal cell set, only for French roundabout routing."""
+    """Ground-road sources beyond the drawn tile's normal cell set for French sign placement and routing."""
     from concurrent.futures import CancelledError
 
     out = []
@@ -1755,8 +1755,43 @@ def _roundabout_roads(md, keys, loaded):
             except Exception as error:
                 import revisit
                 revisit.fault(here=True)
-                log.debug("roundabout routes of %s: %s", key, error)
+                log.debug("French sign roads of %s: %s", key, error)
     return out
+
+
+def _french_roadside_inputs(md, frame, tx, ty, pole_profile, keys):
+    """Share the mapped sign-node request and defer rural service data until the road tile can use it."""
+    import euguardrails
+    import poleprofiles
+    import roads as roadsmod
+
+    if not (md is not None and euguardrails.enabled() and poleprofiles.kit_enabled(pole_profile)
+            and euguardrails.near_france(frame, roadsmod.tile_bbox(tx, ty))):
+        return keys, None, None
+
+    import frprioritywarning
+
+    def service_sources():
+        import frruralservices
+        from concurrent.futures import CancelledError
+
+        land_use, places = [], []
+        readers = ((land_use, lambda key: md.cell(key, layers=('land_use',), kind='demand').layers.get('land_use')),
+                   (places, lambda key: mapdatamod.places_of(md, key)))
+        for key in roadsmod.cells_of_tile(frame, tx, ty, frruralservices.SOURCE_MARGIN_M):
+            for values, read in readers:
+                try:
+                    if (layer := read(key)) is not None:
+                        values.append(layer)
+                except CancelledError:
+                    raise
+                except Exception as error:
+                    import revisit
+                    revisit.fault(here=True)
+                    log.debug('French rural services of %s: %s', key, error)
+        return land_use, places
+
+    return roadsmod.cells_of_tile(frame, tx, ty, max(SIGNALS_MARGIN_M, frprioritywarning.MARGIN_M)), [], service_sources
 
 
 DEM_WARM_MARGIN_M = 250.0   # m round a road tile whose DEM tiles _dem_warm fetches ahead (its roads' overlap, props)
@@ -1950,6 +1985,8 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
     import euguardrails
     french_crossings = [] if signs is not None and country == 'FR' and euguardrails.enabled() else None
     french_parking_zones = [] if french_crossings is not None else None
+    signal_cells, french_priority_warnings, rural_services = _french_roadside_inputs(
+        _s.md, frame, tx, ty, pole_profile, near_cells) if signs is not None else (near_cells, None, None)
     sign_obstacles=None
     if buildings and euguardrails.enabled():
         import signplacement
@@ -1987,10 +2024,12 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
                                  route_layers=lambda keys: _de_routes(_s.md, keys),
                                  route_roads=lambda keys: _roundabout_roads(_s.md, keys, cell_keys),
                                  driveways_out=mapped_drives,
-                                 signals=furniture.signals_for(_s.md, frame, near_cells, marked_crossings_out=french_crossings,
-                                                               parking_zones_out=french_parking_zones),
+                                 signals=furniture.signals_for(_s.md, frame, signal_cells, marked_crossings_out=french_crossings,
+                                                               parking_zones_out=french_parking_zones,
+                                                               priority_warnings_out=french_priority_warnings),
                                  nodes=nodes, drive=drive, french_crossings=french_crossings,
                                  french_parking_zones=french_parking_zones,
+                                 french_priority_warnings=french_priority_warnings, rural_services_sources=rural_services,
                                  development=developmentmod.for_tile(_s.md, frame, tx, ty),
                                  clearance_out=clearance, towns=towns, de_on=de_junctions, de_routes=de_routes,
                                  # (the mapped utility poles mappedpoles.tile_poles draws: no guessed ones along them)

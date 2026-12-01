@@ -9,6 +9,17 @@ import signmesh as sm
 
 
 class FrenchRoundaboutMeshTest(TestCase):
+    def test_fingerpost_cartouches_follow_the_verified_routes_of_each_turn(self):
+        panels = [dict(source='road', names=['Briançon'], colour='green', cartouche='N 94', turn='left'),
+                  dict(source='road', names=['L’Argentière-la-Bessée'], colour='white', cartouche='N 94', turn='left'),
+                  dict(source='road', names=['Freissinières'], colour='white', cartouche='D 38', turn='right')]
+        layout = frroadmesh.local_layout(panels, separate_routes=True)
+        mesh = sm.Mesh()
+        with patch.object(frroadmesh, 'cartouche', wraps=frroadmesh.cartouche) as cartouches:
+            frroadmesh.local_direction(mesh, (0., 0., 0.), (0., 1.), layout)
+        self.assertEqual([call.args[1] for call in cartouches.call_args_list], ['D 38', 'N 94'])
+        self.assertTrue({sm.RED, sm.YELLOW, sm.GREEN, sm.WHITE} <= set(mesh.tm))
+
     def test_verified_unlabelled_turns_get_arrowheads_without_more_labels(self):
         panel = {'source': 'network', 'turn': 'right', 'exit': (1, 2), 'names': ['D 301']}
         self.assertIsNone(frroadmesh.roundabout_layout([panel]))

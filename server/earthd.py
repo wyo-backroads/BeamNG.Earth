@@ -3541,6 +3541,9 @@ class Server:
         import euguardrails
         french_crossings = [] if signs is not None and country == 'FR' and euguardrails.enabled() else None
         french_parking_zones = [] if french_crossings is not None else None
+        pole_profile = Server.pole_profile(self, anchor)
+        signal_keys, french_priority_warnings, rural_services = blockworker._french_roadside_inputs(
+            self.mapdata, anchor.frame, tx, ty, pole_profile, nkeys) if signs is not None else (nkeys, None, None)
         sign_obstacles=None
         if self.buildings and euguardrails.enabled():
             import signplacement
@@ -3563,7 +3566,7 @@ class Server:
                                      walk_cuts=fuel_cuts,    # (the stations' made-up driveways: no sidewalk across them)
                                      widths=self.road_widths, props=props, lines=lines, wires=wires, town=town, park=park,
                                      left_hand=self.left_hand(anchor), mph=self.mph(anchor), buried=self.buried(anchor),
-                                     lamp_region=self.lamp_region(anchor), country=self.country(anchor), pole_profile=Server.pole_profile(self, anchor), signs=signs,
+                                     lamp_region=self.lamp_region(anchor), country=country, pole_profile=pole_profile, signs=signs,
                                      structures=buildingsmod.centres(items, tx, ty) if items else (),
                                      tunnels=anchor.tunnels, walls=rwalls,
                                      ground=lambda x, y: roadmeshmod.drawn_ground(anchor.frame, drawn, np.c_[x, y],
@@ -3573,10 +3576,12 @@ class Server:
                                      roadside_jobs=roadside_jobs, gore_planners=gore_planners,
                                      route_layers=lambda keys: blockworker._de_routes(self.mapdata, keys),
                                      route_roads=lambda keys: blockworker._roundabout_roads(self.mapdata, keys, road_keys),
-                                     signals=furnituremod.signals_for(self.mapdata, anchor.frame, nkeys,
+                                     signals=furnituremod.signals_for(self.mapdata, anchor.frame, signal_keys,
                                                                      marked_crossings_out=french_crossings,
-                                                                     parking_zones_out=french_parking_zones),
+                                                                     parking_zones_out=french_parking_zones,
+                                                                     priority_warnings_out=french_priority_warnings),
                                      french_crossings=french_crossings, french_parking_zones=french_parking_zones,
+                                     french_priority_warnings=french_priority_warnings, rural_services_sources=rural_services,
                                      driveways_out=mapped_drives,
                                      nodes=sign_nodes, clearance_out=clearance,
                                      development=developmentmod.for_tile(self.mapdata, anchor.frame, tx, ty), towns=towns,

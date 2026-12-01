@@ -173,6 +173,12 @@ class LocalDirectionsTest(unittest.TestCase):
         self.assertGreater(sign['pos'][0], 153.5)
         self.assertEqual({p['turn'] for p in sign['panels']}, {'left', 'right'})
 
+        self.plan['across_mount_m'] = 11.
+        _, before = self.place([stem, self.north, south], box=(100., 0., 156., 256.))
+        _, after = self.place([stem, self.north, south], box=(156., 0., 256., 256.))
+        self.assertFalse(any(row['id'] == self.plan['id'] for row in before))
+        self.assertEqual(sum(row['id'] == self.plan['id'] for row in after), 1)
+
     def test_production_tile_defers_and_publishes_the_mesh_with_the_diagnostics(self):
         lonlat = [
             coordinate(*p) for row in (self.incoming, self.north, self.east) for p in row[2][:, :2]
@@ -498,6 +504,25 @@ class LocalDirectionsTest(unittest.TestCase):
         labels = {n for r in records for p in r['panels'] for n in p['names']}
         self.assertIn('MONTGON', labels)
         self.assertNotIn('OLD ESTIMATE', labels)
+
+    def test_verified_rural_turn_has_a_separate_rectangular_advance_stack(self):
+        self.plan['junction'] = 'intersection'
+        self.plan['panels'] = [dict(self.plan['panels'][0], source='road', names=['Freissinières'], ref='D38'),
+                               dict(self.plan['panels'][1], source='route', names=['Gap', 'Embrun'], colour='white', ref='N94')]
+        with patch.object(frroadmesh, 'rural_advance', wraps=frroadmesh.rural_advance) as draw:
+            _, signs = self.place()
+        sign, = [s for s in signs if s['kind'] == 'direction-advance']
+        self.assertEqual(sign['distance_to_entry_m'], 100)
+        self.assertAlmostEqual(sign['pos'][0], 50., delta=.01)
+        expected = [('D 38', 'left', ['FREISSINIÈRES']), ('N 94', 'straight', ['GAP']),
+                    ('N 94', 'straight', ['EMBRUN'])]
+        self.assertCountEqual([(p['route'], p['turn'], p['names']) for p in sign['panels']], expected)
+        colours = [(panel['colour'], names) for panel, names, *_ in draw.call_args.args[-1][0] if panel['turn'] == 'straight']
+        self.assertEqual(colours, [('green', ['GAP']), ('white', ['EMBRUN'])])
+        _, urban = self.place(urban_fn=lambda lat, lon: np.ones_like(lat, bool))
+        self.assertFalse(any(s['kind'] == 'direction-advance' for s in urban))
+        _, neighbour = self.place(box=(120., 0., 260., 256.))
+        self.assertFalse(any(s['kind'] == 'direction-advance' for s in neighbour))
 
     def test_checked_priority_catalogue_excludes_older_route_estimates(self):
         north, east = self.plan['panels']

@@ -296,17 +296,24 @@ PLACES_SLIM_MB = 32     # the slim places kept per process (a Manhattan cell's ~
 
 def slim_places(f):
     """places layer f cut down to its fuel stations' candidates (gasstations._candidates), EV chargers'
-    (evchargers._ev_candidates) and pedestrian places (development._pois), in their order, one point each (its first:
+    (evchargers._ev_candidates), pedestrian places and French rural services, in their order, one point each (its first:
     where their readers take it), those findings kept on it in its rows (its attrs left out: nothing else reads them).
     f itself when one of those rows has no point of its own."""
     if f is None or not len(f):
         return f
     import development
     import evchargers
+    import euguardrails
     import gasstations
     fuel, ev, pois = gasstations._candidates(f), evchargers._ev_candidates(f), development._pois(f)
+    services = ()
+    if euguardrails.enabled():
+        import frruralservices
+
+        services = frruralservices.place_candidates(f)
     rows = np.unique(np.concatenate([np.asarray([r[0] for r in fuel], np.int64),
-                                     np.asarray([r[0] for r in ev], np.int64), np.asarray(pois, np.int64)]))
+                                     np.asarray([r[0] for r in ev], np.int64), np.asarray(pois, np.int64),
+                                     np.asarray([r[0] for r in services], np.int64)]))
     part_off, ring_off = np.asarray(f.part_off, np.int64), np.asarray(f.ring_off, np.int64)
     coord_off = np.asarray(f.coord_off, np.int64)
     p0 = part_off[rows]
@@ -325,6 +332,8 @@ def slim_places(f):
     out.__dict__["_fuel_candidates"] = [(int(pos[r[0]]),) + tuple(r[1:]) for r in fuel]
     out.__dict__["_ev_candidates"] = [(int(pos[r[0]]),) + tuple(r[1:]) for r in ev]
     out.__dict__["_development_pois"] = pos[np.asarray(pois, np.int64)]
+    out.__dict__["_fr_rural_services"] = [(int(pos[i]), name, category, code)
+                                         for i, name, category, code in services]
     cid = f.__dict__.get("_bnge_cell")
     if cid is not None:     # (its own facts' key: the whole layer's findings are by its rows)
         out.__dict__["_bnge_cell"] = (cid[0], "places_slim", cid[2])
@@ -334,9 +343,11 @@ def slim_places(f):
 def _slim_nbytes(f):
     if f is None:
         return 1024
+    services = f.__dict__.get("_fr_rural_services", ())
     return int(sum(getattr(v, "nbytes", 0) for v in (f.ids, f.kind, f.lonlat, f.en, f.own, f.clipped,
                                                     f.__dict__.get("_development_pois")))
                + sum(getattr(v, "nbytes", 0) for v in f.attrs.values())       # (the whole layer when kept as it is)
+               + sum(160 + 4 * len(name) for _, name, _, _ in services)
                + 200 * (len(f.__dict__.get("_fuel_candidates", ())) + len(f.__dict__.get("_ev_candidates", ())))) + 1024
 
 

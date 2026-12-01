@@ -14,6 +14,7 @@ its windows a whole number of bays along every wall (no window cut at a corner).
 footprints and a ground-height function; no game state.
 """
 from runtimeprofiler import step as profile_step
+import json
 import os
 import math
 
@@ -850,7 +851,7 @@ class Spec:
     """What is built for one footprint (decided by plan())."""
     __slots__ = ("ring", "floors", "floor_h", "height", "roof", "roof_mat", "facade", "band", "shop", "plain", "min_h", "wall", "door", "windows", "front", "steeple", "stoop",
                  "sign", "porch", "cls", "seed", "deck", "pitch", "portal", "gring", "ship", "fr_house", "across", "hi",
-                 "roof_h", "hf", "holes", "skel", "skel_cap", "tank", "street", "slope_dir", "ml", "pp")
+                 "roof_h", "hf", "holes", "skel", "skel_cap", "tank", "street", "slope_dir", "ml", "pp", "fr_church")
 
     def __init__(self, **kw):
         for k in self.__slots__:
@@ -1024,6 +1025,32 @@ def _landmark_tokens():
 
 def _landmark_token(spec):
     return (MATERIALS.index(LANDMARK_MATERIALS[landmarks.material(spec.facade)]), landmarks.colour(spec.facade))
+
+
+def _french_church_profile(spec, attrs, lat, lon):
+    """The French kit styles explicit worship footprints with compatible geometry."""
+    if not francehouses.ON or spec.cls not in CHURCH_CLASSES:
+        return None
+    if (attrs.get("_fr_part") or attrs.get("_parts_drawn") or attrs.get("_holes") or attrs.get("has_parts")
+            or attrs.get("building_height") is not None or attrs.get("portal")
+            or (attrs.get("min_height") or 0) > .5):
+        return None
+    religion = str(attrs.get("religion") or "").strip().lower()
+    roof = str(attrs.get("roof_shape") or "").strip().lower()
+    if religion not in ("", "christian") or roof not in ("", "gabled"):
+        return None
+    lat, lon = attrs.get("_fr_location", (lat, lon))
+    from house_regions import profile
+    region = profile(lat, lon, attrs.get("_fr_altitude"))
+    if region is None and lat is not None and lon is not None and np.isfinite((lat, lon)).all():
+        import countrybounds
+        if countrybounds.bundled().at(lat, lon) == "FR":
+            region = "central"
+    if region is not None:
+        import frchurches
+        if not frchurches.fits(spec):
+            return None
+    return region
 
 
 @profile_step('Building plan')
@@ -1608,6 +1635,11 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
                 skel_cap=skel_cap, slope_dir=_slope_dir(roof, attrs.get("roof_direction")))
     if skel:
         spec.pitch = skel_pitch
+    spec.fr_church = _french_church_profile(spec, attrs, lat, lon)
+    if spec.fr_church and h_src in ML_HEIGHT_SOURCES:
+        # Street-level churches can be taller than their satellite height estimates.
+        min_eave = 3.4 if spec.cls == "chapel" else 4.5
+        spec.height = max(spec.height, min_eave)
     return francehouses.adapt(spec, attrs, lat, lon)
 
 
@@ -1995,7 +2027,7 @@ def drawn_ring(spec):
     porch go on these walls (on the map's outline they stood off a box wall at an angle, or inside it, only the
     door's frame showing: Stelvio pass, the user's reports 2026-10-17)."""
     ring = spec.ring
-    if spec.roof != "flat" and spec.roof not in DOME_ROOFS and not getattr(spec, "hf", False):
+    if not spec.fr_church and spec.roof != "flat" and spec.roof not in DOME_ROOFS and not getattr(spec, "hf", False):
         # (a dome stands on its own round drum; a heightfield roof on the outline itself)
         if spec.fr_house:
             import francehouse_mesh
@@ -3032,6 +3064,10 @@ def build(specs_and_ground, lite=False):
             landmarks.build(m, spec, gmin, _landmark_token(spec), lite, _landmark_tokens())
             continue
         mat_idx = _Looks(spec.seed)
+        if spec.fr_church:
+            import frchurches
+            if frchurches.draw(m, spec, gmin, gmax, mat_idx, lite=lite):
+                continue
         if spec.fr_house:
             import francehouse_mesh
             francehouse_mesh.draw(m, spec, gmin, gmax, mat_idx, lite)
@@ -3131,6 +3167,10 @@ def collision_mesh(specs_and_ground):
     tok = (MATERIALS.index(PANEL), (128, 128, 128, 255))
     zero = (0.0, 0.0)
     for spec, gmin, gmax in specs_and_ground:
+        if spec.fr_church:
+            import frchurches
+            if frchurches.draw(m, spec, gmin, gmax, _Looks(spec.seed), collision=True):
+                continue
         if spec.fr_house:
             import francehouse_mesh
             francehouse_mesh.draw(m, spec, gmin, gmax, _Looks(spec.seed), collision=True)
@@ -4517,7 +4557,7 @@ def _split_passages(items, split, seg, half, frame, x0, y0, elev, count, drop):
                 fl = max(1, int(round(h / max(spec.floor_h or FLOOR_M, 1.0))))
                 body.append((_spec_copy(spec, ring=p, gring=gp, height=h, roof="flat", holes=None, floors=fl,
                                         floor_h=h / fl, door=None, porch=False, stoop=None, sign=None, steeple=False,
-                                        tank=False, hf=False, skel=False, fr_house=False),
+                                        tank=False, hf=False, skel=False, fr_house=False, fr_church=None),
                              float(gp.min()), g1 if tall else float(gp.max())))   # (tall: its top meets the part over)
             if tall:
                 items[k] = (_spec_copy(spec, min_h=ROAD_CLEAR_PASSAGE_H, height=spec.height - ROAD_CLEAR_PASSAGE_H,
@@ -5151,6 +5191,17 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
                   ("class", "subtype", "height", "num_floors", "min_height", "roof_shape", "roof_height", "name",
                    "facade_material", "facade_color", "roof_material", "roof_color", "roof_orientation",
                    "roof_direction", "height_src", "roof_rise")}
+            if francehouses.ON and str(at["class"] or "").lower() in CHURCH_CLASSES:
+                at["has_parts"] = bool(a["has_parts"][i]) if "has_parts" in a else False
+                if "religion" in a:
+                    at["religion"] = a["religion"][i]
+                if "tags" in a and not at.get("religion"):
+                    try:
+                        tags = json.loads(str(a["tags"][i]))
+                    except (TypeError, ValueError):
+                        tags = None
+                    if isinstance(tags, dict):
+                        at["religion"] = tags.get("religion")
             if row_cols is not None and row_cols[i] != (None, None):
                 at = osmcolours.fill_from(at, row_cols[i])
             if pp_records and a.get("src_record") is not None:
@@ -5181,6 +5232,8 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
                 continue                # a mapped area, not a building (the Golden Gate toll plaza's 0.01 m footprint
                                         # drew a slab with a rim round the booths, 2026-10-21)
             bparts = parts_of.get(str(key)) if key is not None else None
+            if bparts and francehouses.ON and str(at["class"] or "").lower() in CHURCH_CLASSES:
+                at["has_parts"] = True
             nyc_group = None
             if not bparts and nyc_rows and i in nyc_rows and nycmassing.takes(a, i):
                 # (no parts of its own: New York's measured setbacks, a band per roof level, its bulkheads too; its
@@ -7408,6 +7461,10 @@ def _sky_mesh(items, day=False):
         if spec.cls == landmarks.LANDMARK:      # (its far-away model, not a box of its footprint's size)
             landmarks.build(m, spec, gmin, _landmark_token(spec), lite=True, tokens=_landmark_tokens())
             continue
+        if spec.fr_church:
+            import frchurches
+            if frchurches.draw(m, spec, gmin, gmax, _Looks(spec.seed), lite=True):
+                continue
         if spec.cls in POWER_CLASSES:          # (a cooling tower's waist, a chimney's bands: the shell, lite)
             f = 1.0 + JITTER * (2.0 * _hash01(spec.seed, "jit") - 1.0)
             _power_shell(m, spec, gmin, None, True,
@@ -7514,6 +7571,9 @@ def _sky_simplify(items, copy=False):
     for spec, gmin, gmax in items:
         if copy:
             spec = copymod.copy(spec)
+        if spec.fr_church:
+            out.append((spec, gmin, gmax))
+            continue
         ring = np.asarray(spec.ring, np.float64)
         if len(ring) > 4 and abs(_area2(ring)) / 2 < SKY_BOX_AREA_M2:
             c, u, hl, hw = oriented_box(ring)
@@ -7544,7 +7604,7 @@ def pack_meshes(items, style=None):
         # and the dome's / gable's / skillion's rise came off the walls' height in plan(), so every sloped form needed
         # its own height rule (nine review rounds, each a new form 2-350 m off: mapped skillions, skeleton pyramids,
         # greenhouses, steeples ...): sloped, domed and steepled buildings keep the lite mesh, flat ones lose nothing.
-        return (s.cls != landmarks.LANDMARK and not s.fr_house and s.cls not in BRIDGE_CLASSES and s.cls != "ship"
+        return (s.cls != landmarks.LANDMARK and not s.fr_house and not s.fr_church and s.cls not in BRIDGE_CLASSES and s.cls != "ship"
                 and s.cls not in CANOPY_CLASSES and s.cls != "toll_booth" and s.roof in (None, "flat")
                 and not s.steeple)
     sky = [it for it in items if boxy(it[0]) and (style == "sky" or int(it[0].floors or 0) > PACK_SKY_FLOORS)]

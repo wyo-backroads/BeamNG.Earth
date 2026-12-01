@@ -96,7 +96,7 @@ class HouseTest(unittest.TestCase):
 
     def test_known_nonhouses_retain_exact_specs_and_meshes(self):
         kinds = {"apartments", "office", "retail", "commercial", "school", "civic", "hotel", "hospital",
-                 "warehouse", "industrial", "garage", "garages", "shed", "church", "farm", "barn", "roof"}
+                 "warehouse", "industrial", "garage", "garages", "shed", "farm", "barn", "roof"}
         for kind in sorted(kinds):
             with self.subTest(kind=kind):
                 attrs = {"class": kind, "height": 8., "num_floors": 2, "seed_id": "same", "_fr_residential": True}
@@ -112,6 +112,18 @@ class HouseTest(unittest.TestCase):
                         self.assertEqual(a, c, field)
                 for a, c in zip(b.build([(old, 0, 0)]), b.build([(new, 0, 0)])):
                     np.testing.assert_array_equal(a, c)
+
+    def test_mapped_church_uses_its_regional_church_model(self):
+        attrs = {"class": "church", "height": 8., "num_floors": 2, "seed_id": "same", "_fr_residential": True}
+        with patch.object(fr, "ON", False):
+            old = b.plan(rect(), attrs, lat=48.77, lon=7.85)
+        new = b.plan(rect(), attrs, lat=48.77, lon=7.85)
+        self.assertIsNone(old.fr_church)
+        self.assertIsNone(new.fr_house)
+        self.assertEqual(new.fr_church, "alsace")
+        np.testing.assert_array_equal(new.ring, old.ring)
+        old_mesh, new_mesh = (b.build([(spec, 0., 0.)]) for spec in (old, new))
+        self.assertGreater(len(new_mesh[2]), len(old_mesh[2]))
 
     def test_unknown_requires_residential_land_and_small_house_geometry(self):
         self.assertIsNone(self.plan(**{"class": "", "_fr_residential": False}).fr_house)

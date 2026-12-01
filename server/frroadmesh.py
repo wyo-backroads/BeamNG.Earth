@@ -81,6 +81,10 @@ PICTOGRAM_OUTLINES = {
         ((.18, -.26), (.29, -.26), (.29, .09), (.18, .09)),
         ((-.40, -.37), (.40, -.37), (.40, -.26), (-.40, -.26)),
     ),
+    'park': (
+        ((-.41, -.29), (-.18, .07), (-.03, -.11), (.19, .33), (.43, -.29)),
+        ((-.41, -.37), (.43, -.37), (.43, -.32), (-.41, -.32)),
+    ),
 }
 
 
@@ -103,7 +107,7 @@ def _pictogram_triangles(kind):
 
 def pictogram(mesh, kind, x, z, size, *, y=LETTERING_Y, white=False):
     """Paint a flat original destination symbol with consistent front-facing winding."""
-    material = sm.print_ink(sm.WHITE if white else sm.BLACK)
+    material = sm.print_ink(sm.WHITE if white else sm.RED if kind == 'park' else sm.BLACK)
     for triangle in _pictogram_triangles(kind):
         mesh.face(material, [(x+dx*size, y, z+dz*size) for dx, dz in triangle])
 
@@ -259,11 +263,16 @@ def _italic_label(mesh, text, x, z, cap, width, colour, face_y=BOARD_FACE_Y):
                 italic=True, font='din', y=face_y-sm.PRINT_GAP_M)
 
 
-def local_layout(panels, *, max_base=None):
+def _cartouche_group(panel):
+    ref = panel.get('cartouche', '')
+    return (panel['turn'], ref) if ref else None
+
+
+def local_layout(panels, *, max_base=None, separate_routes=False, advance=False):
     """Panel widths are also used to check clearance before making the mesh."""
     rows = []
     for panel in panels:
-        if panel['turn'] not in ('left', 'right'):
+        if panel['turn'] not in ('left', 'right') and not (advance and panel['turn'] == 'straight'):
             continue
         tourist = _is_tourist(panel)
         mixed = tourist or panel.get('local', False)
@@ -297,6 +306,14 @@ def local_layout(panels, *, max_base=None):
     network = network[:min(2, 6-len(base)-len(tourist))]
     colours = {'blue': 0, 'green': 1, 'white': 2, 'brown': 3}
     rows = sorted((*base, *network, *tourist), key=lambda row: colours.get(_local_colour(row[0], row[1][0]), 2))
+    if separate_routes and any(_cartouche_group(panel) for panel, *_ in rows):
+        # Keep the green and white panels of each signed outlet together so its
+        # cartouche cannot be mistaken for the route of a neighbouring turn.
+        groups = {}
+        for row in rows:
+            groups.setdefault(_cartouche_group(row[0]), []).append(row)
+        rows = [row for group in groups.values() for row in group]
+        return rows, '', max(r[2] for r in rows)
     refs = {p.get('ref', '') for p, *_ in rows if p.get('source') != 'network'
             and (p.get('ref') or not (reviewed or _is_tourist(p)))}
     ref = next(iter(refs)) if len(refs) == 1 else ''
@@ -308,7 +325,7 @@ def local_direction(mesh, position, travel, layout, yield_top=None):
     rows, ref, _ = layout
     mesh.transform(position, travel)
     z = 1.78 if yield_top is None else yield_top + .12
-    for panel, names, w, h, mixed, distances, distance_w in reversed(rows):
+    for row_number, (panel, names, w, h, mixed, distances, distance_w) in enumerate(reversed(rows), 1):
         centre = z + h / 2
         tourist = _is_tourist(panel)
         colour = _local_colour(panel, names[0])
@@ -353,6 +370,10 @@ def local_direction(mesh, position, travel, layout, yield_top=None):
         if subline:
             _italic_label(mesh, subline, text_x-side*distance_w/2, centre-.106, .108, w-.46-distance_w, colour)
         z += h + .032
+        if (group := _cartouche_group(panel)) and (
+                row_number == len(rows) or _cartouche_group(rows[-row_number-1][0]) != group):
+            cartouche(mesh, group[1], z + .125)
+            z += .28
     if ref:
         cartouche(mesh, ref, z + .125)
         z += .25
@@ -360,6 +381,67 @@ def local_direction(mesh, position, travel, layout, yield_top=None):
     base = 0.0 if yield_top is None else yield_top - .23
     offset, half = (.062, .046) if yield_top is None else (0.0, .032)
     mesh.box(sm.METAL, (0., offset, (z + base) / 2), (half, half, (z - base) / 2))
+
+
+def rural_advance_layout(panels):
+    """D43 rectangles for a signed turn at an ordinary rural junction."""
+    rows, ref, width = local_layout([dict(panel, display_distance=()) for panel in panels],
+                                    max_base=5, separate_routes=True, advance=True)
+    if not any(panel['turn'] != 'straight' for panel, *_ in rows):
+        return None
+    return rows, ref, max(2.1, width + .42)
+
+
+def _rural_arrow(mesh, x, z, turn, ink):
+    toward = {'left': (-1., 0.), 'right': (1., 0.), 'straight': (0., 1.)}[turn]
+    dx, dz = toward
+    for shape in (((-.035, -.123), (.035, -.123), (.035, .020), (-.035, .020)),
+                  ((-.093, .018), (.093, .018), (0., .132))):
+        mesh.face(sm.print_ink(ink), [(x+a*dz+b*dx, LETTERING_Y, z-a*dx+b*dz) for a, b in shape])
+
+
+def rural_advance(mesh, position, travel, layout):
+    """Draw a roadside stack of rectangular route and destination plates."""
+    rows, ref, width = layout
+    mesh.transform(position, travel)
+    z = 1.65
+    for i, (panel, names, _, height, mixed, _, _) in enumerate(reversed(rows), 1):
+        height += .095
+        centre = z + height/2
+        colour = _local_colour(panel, names[0])
+        bg = _direction_colour(mesh, colour) or sm.WHITE
+        white = bg != sm.WHITE
+        side = 1. if panel['turn'] == 'right' else -1.
+        board(mesh, width, height, centre, bg, sm.WHITE if white else sm.BLACK)
+        _rural_arrow(mesh, side*(width/2-.24), centre, panel['turn'], sm.WHITE if white else sm.BLACK)
+        subline = sm.clean(panel.get('subline'), False)
+        for index, name in enumerate(names):
+            zz = centre + (.11-.22*index if len(names) == 2 else 0.)
+            zz += .065 if subline else 0.
+            symbol = _direction_symbol(panel, name)
+            text_width = width-.67
+            x = -side*.20
+            if symbol:
+                pictogram(mesh, symbol, x-text_width/2+.12, zz, .22, white=white)
+                x += .125
+                text_width -= .25
+            if _is_tourist(panel) or panel.get('italic'):
+                lines = _tourist_lines(name, .178, text_width-.04)
+                for j, line in enumerate(lines):
+                    _italic_label(mesh, line, x, zz + (.098-.196*j if len(lines) > 1 else 0.), .178, text_width, colour)
+            else:
+                lettering(mesh, name, zz, .178, text_width, white=white, x=x, mixed=mixed)
+        if subline:
+            _italic_label(mesh, subline, -side*.20, centre-.120, .11, width-.67, colour)
+        z += height+.04
+        if (group := _cartouche_group(panel)) and (i == len(rows) or _cartouche_group(rows[-i-1][0]) != group):
+            cartouche(mesh, group[1], z+.125)
+            z += .29
+    if ref:
+        cartouche(mesh, ref, z+.125)
+        z += .25
+    for x in (-width*.32, width*.32):
+        mesh.box(sm.METAL, (x, .07, (z-.12)/2), (.044, .038, (z+.12)/2))
 
 
 def _roundabout_registers(panel):
