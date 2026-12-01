@@ -15089,10 +15089,14 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
     if props is not None and walks is not None:     # street lights and utility poles (furniture.py)
         # (the speed-limit signs are the sign tiles' since 2026-10-28: speedsigns.py)
         import railxing
+        import roadrecovery
+
         rail_beds = railxing.rail_obstacles(frame, cells, own_box)
         if sign_obstacles is not None:
             sign_obstacles.ground = ground
-        props.extend(furniture.place(roads, walks, own_box, wires=wires, town=bool(town), left_hand=left_hand,
+        detail_wires = list(wires) if wires is not None else None
+        placed = roadrecovery.detail('junction and street furniture', furniture.place, roads, walks, own_box,
+                                     wires=detail_wires, town=bool(town), left_hand=left_hand,
                                      decks=[(p, h) for p, h, _depth in traffic_decks], clearance=clearance,
                                      signals=signals, buried=buried, region=lamp_region, country=country,
                                      priority=priority, ground=ground, development=development,
@@ -15101,7 +15105,11 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                                      obstacles=rail_beds,
                                      de_on=de_on, de_ctx=de_ctx, de_ctl=de_ctl,
                                      lighting={fid: str(f.attrs["osm_lit"][i]).strip().lower()
-                                               for fid, (f, i, _sp) in seen.items() if "osm_lit" in f.attrs}))
+                                               for fid, (f, i, _sp) in seen.items() if "osm_lit" in f.attrs})
+        if placed is not None:
+            props.extend(placed)
+            if wires is not None:
+                wires[:] = detail_wires
     if props is not None and walks is not None and isl and roundabouts.enabled():     # what grows on an island's planting
         def _island_ground(xy):
             xy = np.asarray(xy, np.float64)
@@ -15443,6 +15451,20 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                 obstacles=sign_obstacles, occupied=props, speed_130=explicit_130,
                 pavement_rings=(np.asarray(ch['poly'])[:, :2] for ch in chunks if len(ch.get('poly', ())) >= 3),
             ), rail_beds))
+            return True
+
+        def finish_roadside_detail(guardrail_rows, extra_pavement=()):
+            import roadrecovery
+
+            outputs = [props, sign_records]
+            if signs is not None:
+                outputs.append(signs)
+            if sign_mesh is not None:
+                outputs.extend((sign_mesh.p, sign_mesh.uv, sign_mesh.t, sign_mesh.tm))
+            starts = [len(out) for out in outputs]
+            if not roadrecovery.detail('roadside signs and markers', finish_roadside, guardrail_rows, extra_pavement):
+                for out, start in zip(outputs, starts):
+                    del out[start:]
 
         import frgore
         import frwrongway
@@ -15502,9 +15524,9 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
         if wrongway_input and gore_planners is not None:
             gore_planners.append(plan_wrongway)
         if roadside_jobs is None:
-            finish_roadside(())
+            finish_roadside_detail(())
         else:
-            roadside_jobs.append(finish_roadside)
+            roadside_jobs.append(finish_roadside_detail)
     if towns is not None and props is not None and walks is not None:     # town entry and exit signs (townentry.py)
         import townentry
         c = townentry.CLEAR_M                   # (the signs of the next tiles clear this one's edge too)
@@ -16292,11 +16314,13 @@ def write_tile(out_dir, vfs_dir, aid, tx, ty, chunks, walks=None, road_mesh=None
                        tri_materials=part[4], collision_only=True)
             data[what] = {"shape": f"{vfs_dir}/{shape}", "pos": [x0, y0, 0.0]}
     if signs:
+        import roadrecovery
+
         x0, y0, _, _ = tile_bbox(tx, ty)
         shape = f"signs_{aid}_{tx}_{ty}.cdae"
-        signs[0][0].write(os.path.join(out_dir, shape))
-        data["signs"] = {"shape": f"{vfs_dir}/{shape}", "pos": [x0, y0, 0.0]}
-        data["regionalSigns"] = signs[0][1]
+        if roadrecovery.detail('regional sign mesh', signs[0][0].write, os.path.join(out_dir, shape)):
+            data["signs"] = {"shape": f"{vfs_dir}/{shape}", "pos": [x0, y0, 0.0]}
+            data["regionalSigns"] = signs[0][1]
     if walks:
         x0, y0, _, _ = tile_bbox(tx, ty)
         b = sidewalks.Builder((x0, y0, 0.0), collision=True, ground=walk_ground)

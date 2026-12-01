@@ -1846,6 +1846,7 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
     import parking as parkingmod
     import rails as railsmod
     import roadmesh as roadmeshmod
+    import roadrecovery
     import roads as roadsmod
     import poleprofiles
     import streetfront
@@ -2228,7 +2229,8 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
             fra_kits = _s.fra.kits(frame, roadsmod.cells_of_tile(frame, tx, ty))
         except Exception as e:
             log.debug("fra kits: %s: %s", type(e).__name__, e)
-    rr_kits = railways.crossing_props(frame, tx, ty, rcells, rground, left_hand, fra_kits, country)   # level crossings
+    rr_kits = roadrecovery.detail('railway crossing props', railways.crossing_props,
+                                  frame, tx, ty, rcells, rground, left_hand, fra_kits, country)
     if rr_kits:
         props = (props or []) + rr_kits
     import catenary
@@ -2379,8 +2381,9 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
                         + industry.power_plant_sound_rows(frame, tx, ty, _s.md, elev))
         mark("powerlines")
     import windturbines
-    turbine_rows = windturbines.tile_turbines(
-        frame, tx, ty, elev, windturbines.worldcover_built_fn(_s.md) if getattr(_s, "md", None) is not None else None)
+    turbine_rows = roadrecovery.detail(
+        'wind turbines', windturbines.tile_turbines, frame, tx, ty, elev,
+        windturbines.worldcover_built_fn(_s.md) if getattr(_s, "md", None) is not None else None, fallback=[])
     if getattr(_s, "md", None) is not None:
         import golf
         try:
@@ -2391,7 +2394,8 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
         except Exception as ex:
             log.warning("golf: tile %s_%s: %s: %s", tx, ty, type(ex).__name__, ex)
     import radars                   # (PR #505's French speed cameras: BNE_FR_ROADS)
-    radar_props, P.speed_traps = radars.tile_rows(frame, box, _s.md, elev, _s.widths, urban)
+    radar_props, P.speed_traps = roadrecovery.detail(
+        'speed camera props', radars.tile_rows, frame, box, _s.md, elev, _s.widths, urban, fallback=([], []))
     if radar_props:
         props = (props or []) + radar_props
     import racedig                  # (BNE_RACEWAY_DIG: no prop, pole or wire end on a racetrack's band)
@@ -2642,6 +2646,8 @@ def _write_geo_content(out_dir, vfs_dir, tile, P):
         text = json.dumps(data, separators=(",", ":"), sort_keys=True)
         _write_bytes(os.path.join(out_dir, names["json"]), text.encode("utf-8"))
         inputs = {"chunks": P.chunks, "ctx": P.ctx, "walks": P.walks_raw, "h": h}
+        if getattr(P, 'recovered', ()):
+            inputs['recovered'] = tuple(P.recovered)
         if getattr(P, "cliff", None) is not None:
             inputs["cliff_strips"] = P.cliff.strip_inputs
         if getattr(P, "surface_short", False):
@@ -2792,6 +2798,7 @@ def _geo_content(gx, gy, zoom, out_dir, vfs_dir, buildings, left_hand, mph, gas_
     code; no anchor, no height quantum, no lift) or built in its own frame. (vfs path, chunks, info, fuel pads)."""
     import geotiles
     import revisit
+    import roadrecovery
     tile = geotiles.geobox(gx, gy)
     names = geo_names(tile.key)
     k = _geo_content_key(tile.key, zoom, buildings, left_hand, mph, gas_stations, buried, lamp_region, country,
@@ -2807,7 +2814,7 @@ def _geo_content(gx, gy, zoom, out_dir, vfs_dir, buildings, left_hand, mph, gas_
         return (f"{vfs_dir}/{names['json']}", int(extra.get("n", 0)), extra.get("info") or {},
                 [(sid, [(np.asarray(la), np.asarray(lo)) for la, lo in rs]) for sid, rs in extra.get("pads", [])])
     _stages, mark = _stage_clock()
-    with revisit.scope() as f0:         # (this build's faults alone: revisit.scope)
+    with revisit.scope() as f0, roadrecovery.scope(tile.key) as omitted:
         g = _frame_grader(tile.frame)
         walks_raw = []
         P = _tile_parts(mark, tile.frame, tile, zoom, g, buildings, left_hand, mph, gas_stations, buried, lamp_region,
@@ -2815,8 +2822,11 @@ def _geo_content(gx, gy, zoom, out_dir, vfs_dir, buildings, left_hand, mph, gas_
                         pole_profile=pole_profile, cache_dir=os.path.dirname(out_dir), out_dir=out_dir,
                         vfs_dir=vfs_dir, de_junctions=de_junctions, towns_on=towns_on, wear=wear)
         P.walks_raw = walks_raw
+        P.recovered = omitted
         path, n, info = _write_geo_content(out_dir, vfs_dir, tile, P)
     info = dict(info or {}, fuel_tried=[list(t) for t in getattr(P, "fuel_tried", ())])     # (the station finder)
+    if P.recovered:
+        info['recovered'] = tuple(P.recovered)
     mark("write")
     _geo_stats["content_built"] += 1
     keep, until = f0.kept_until()      # (keep: nothing it read failed or was missing; until: an answer it read expires)
@@ -2901,6 +2911,9 @@ def _skin_inputs(key, out_dir, content):
     if got is not None and got.get("surface_short"):
         import revisit
         revisit.fault()
+    elif got is not None and got.get('recovered'):
+        import revisit
+        revisit.fault(here=True)
     return got
 
 

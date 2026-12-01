@@ -221,6 +221,16 @@ class RailXingTest(unittest.TestCase):
         for c in cs:
             self.assertLessEqual(c[-1][0] - c[0][0], railxing.MAX_SPAN_M + 1e-6)
 
+    def test_crossing_at_a_shared_vertex_places_one_pair(self):
+        track = np.array([[80., 100.], [120., 100.], [160., 100.]])
+        road = np.array([[120., 60.], [120., 100.], [120., 160.]])
+        spec = roads.Spec(width=8., kind="paved", urban=False, cls="secondary", oneway=False)
+        rows = railxing.crossing_rows((0, 0, 256, 256), [("rail", track, "standard_gauge")],
+                                     [("road", spec, road)], flat, country="FR")
+        before, after = sorted(row[2] for row in rows)
+        self.assertLess(before, 100.)
+        self.assertGreater(after, 100.)
+
     def test_style_of(self):
         self.assertEqual(railxing.style_of("UA"), "su")
         self.assertEqual(railxing.style_of("us"), "us")

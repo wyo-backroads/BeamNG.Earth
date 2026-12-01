@@ -4,6 +4,8 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 
+import numpy as np
+
 import frroadmesh
 import frservices
 import railtags
@@ -188,6 +190,20 @@ class FrenchServiceAreasTest(unittest.TestCase):
         known = tuple(frservices.ICONS)
         self.assertEqual(frservices.icons_for({'fr_service_icons': known}), known)
         self.assertLess(frservices.size('Aire de Test', known)[1], 4.3)
+
+    def test_offekerque_curly_apostrophe_draws_the_same_board_as_a_straight_one(self):
+        def render(service):
+            icons = ('parking', 'coffee', 'fuel')
+            width, height = frservices.size(service, icons)
+            sign = dict(service=service, distance='925 m', icons=icons, width=width, height=height,
+                        centre=(0., 0., 3.), travel=(0., 1.), bottom=5., post_offsets=(-.32, .32),
+                        bases=(3., 3.18))
+            return frservices.mesh([sign], (0., 0., 0.))
+
+        curly = render('Aire d’Offekerque')
+        straight = render("Aire d'Offekerque")
+        for actual, expected in zip(curly, straight):
+            np.testing.assert_array_equal(actual, expected)
 
     def test_amenity_rows_are_mounted_to_grounded_uprights(self):
         def intersects(a, b):

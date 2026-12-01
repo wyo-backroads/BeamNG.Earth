@@ -191,10 +191,18 @@ def span(q, front, width):
 
 
 def pavement(lines, rings=()):
-    """Use the rendered ribbon's widths and mitres, including bridge decks."""
+    """Use rendered ribbon widths and mitres. Half-widths can vary by deck segment."""
     import signroads
 
-    outlines = [signroads.polygon(np.asarray(line), 2 * half) for half, line in lines if len(line) >= 2]
+    outlines = []
+    for half, line in lines:
+        if len(line) < 2:
+            continue
+        width = 2 * np.asarray(half)
+        if width.ndim:
+            # Each join must cover the wider of its two adjacent segments.
+            width = np.concatenate((width[:1], np.maximum(width[:-1], width[1:]), width[-1:]))
+        outlines.append(signroads.polygon(np.asarray(line), width))
     return Context([*outlines, *rings])
 
 

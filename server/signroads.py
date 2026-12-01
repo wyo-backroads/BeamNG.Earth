@@ -104,8 +104,9 @@ def outline(value, line, frame=None, left_hand=False, link=False):
 
 
 def polygon(line, width):
-    """The closed pavement outline of a centre line (exitsigns._outline)."""
-    offset = cross(line) * width / 2
+    """The closed pavement outline of a centre line with a scalar or per-vertex width."""
+    widths = np.asarray(width)
+    offset = cross(line) * (widths / 2 if widths.ndim == 0 else widths[:, None] / 2)
     a, b = line[:, :2] + offset, line[:, :2] - offset
     return np.vstack([a, b[::-1], a[:1]])
 

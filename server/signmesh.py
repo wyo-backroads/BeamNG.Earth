@@ -56,16 +56,26 @@ def face_font(key=None):
     return data.get('fonts',{}).get(key,data)
 
 
+def _font_character(ch, glyphs, aliases):
+    ch = aliases.get(ch, ch)
+    if ch in ('’', '‘', 'ʼ', '＇') and ch not in glyphs:
+        return aliases.get("'", "'")
+    return ch
+
+
 def glyph_for(ch,key=None):
     face=face_font(key)
-    ch=face.get('aliases',{}).get(ch,ch)
+    ch=_font_character(ch, face['glyphs'], face.get('aliases', {}))
     g=face['glyphs'].get(ch)
     if g is None:g=face_font('fallback')['glyphs'].get(ch)
     return g if g is not None else face['glyphs'].get('?',face_font('fallback')['glyphs']['?'])
 
 
 def font_text(text,key=None):
-    f=face_font(key);aliases=f.get('aliases',{});text=''.join(aliases.get(c,c)for c in text)
+    f=face_font(key)
+    aliases=f.get('aliases', {})
+    glyphs=f['glyphs']
+    text=''.join(_font_character(c, glyphs, aliases) for c in text)
     context=f.get('hyphen_context')
     if context:
         text=''.join(context['glyph']if c=='-' and 0<i<len(text)-1 and text[i-1]in context['left']and text[i+1]in context['right']else c for i,c in enumerate(text))

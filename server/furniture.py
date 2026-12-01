@@ -613,7 +613,7 @@ def junction_props(roads, box, curb_h=0.15, left_hand=False, decks=(), signals=N
     of minor roads (the minor arms meeting a major road; the stem of a T; half the four-way ones, hashed).
     Each on the approach's kerb side (left where traffic drives on the left), at the junction's edge, facing the
     drivers who come in. decks: [(centreline (k, 3),
-    half width)] of the bridge decks near (signal_spot).
+    scalar half width or one per segment)] of the bridge decks near (signal_spot).
     Sweden: junction_controls' rules, and the give-way signs in the country too.
     Germany (de_on, de_ctx: the tile's designs.context, and the junction's point inside Germany: designs.inside): the
     kernel's signs (designs.controls, designs.junction_rows) in town and out of town, and none where it decides none
@@ -700,7 +700,7 @@ def junction_props(roads, box, curb_h=0.15, left_hand=False, decks=(), signals=N
                 import signplacement
                 if paved is None:
                     paved = signplacement.pavement([(w, ln[:, :2]) for w, ln in lines] +
-                                                   [(float(h), np.asarray(pts, np.float64)[:, :2]) for pts, h in decks
+                                                   [(h, np.asarray(pts, np.float64)[:, :2]) for pts, h in decks
                                                     if len(pts) >= 2])
                     arm_lines = {}
                     for afid, _, ap, _ in roads:

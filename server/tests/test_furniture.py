@@ -524,6 +524,24 @@ class JunctionTest(unittest.TestCase):
         self.assertLess(rows[0][2], 100.0, "on the southern stem")
         self.assertGreater(rows[0][1], 100.0, "on its right for northbound drivers (east side)")
 
+    def test_stop_sign_clearance_uses_tapered_bridge_widths(self):
+        import signplacement
+
+        arms = [self.arm("east", "residential", 1, 0), self.arm("west", "residential", -1, 0),
+                self.arm("south", "residential", 0, -1)]
+        box = (0, 0, 256, 256)
+        obstacles = signplacement.Context()
+        expected, = furniture.junction_props(arms, box, country="FR", sign_obstacles=obstacles)
+        x, y = expected[1:3]
+        centreline = [[x + 3., y - 130., 7.], [x + 3., y - 85., 7.],
+                      [x + 3., y - 30., 7.], [x + 3., y + 30., 7.]]
+        narrow, widths, _ = roads._deck_clearance({"n": centreline, "w": 14., "ws": [14., 2., 2., 2.]})
+        self.assertEqual(furniture.junction_props(arms, box, country="FR", sign_obstacles=obstacles,
+                                                 decks=[(narrow, widths)]), [expected])
+        wide, widths, _ = roads._deck_clearance({"n": centreline, "w": 14., "ws": [2., 2., 2., 14.]})
+        self.assertNotIn(expected, furniture.junction_props(arms, box, country="FR", sign_obstacles=obstacles,
+                                                           decks=[(wide, widths)]))
+
     def test_sweden_has_give_way_where_a_street_meets_a_main_road(self):
         rs = [self.arm("e", "primary", 1, 0), self.arm("w", "primary", -1, 0), self.arm("s", "residential", 0, -1)]
         self.assertEqual([r[0] for r in furniture.junction_props(rs, (0, 0, 256, 256))], [furniture.G_STOP])

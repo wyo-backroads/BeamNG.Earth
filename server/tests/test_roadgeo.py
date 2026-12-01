@@ -287,6 +287,49 @@ class GeoTrackerRebaseTest(unittest.TestCase):
               f"{len(content_after)}, skins after {len(skins_after)}, parts back to base {sum(len(m['parts']) for m in base)}")
 
 
+class SceneRecoveryTest(unittest.TestCase):
+    def test_failed_sign_export_keeps_tile_and_marks_its_skin_incomplete(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+
+        import blockworker
+        import revisit
+        import roadrecovery
+
+        tile = geotiles.geobox(*geotiles.tile_of(LAT, LON))
+        mesh = Mock()
+        mesh.write.side_effect = ValueError('oversize sign mesh')
+        parts = SimpleNamespace(chunks=[], ctx=[], walks_raw=[], dmesh=None, bld=None, props=None, wires=None,
+                                park=None, tmesh=None, fuel=None, rmesh=None, guardrail_rows=None, garage_sound=(),
+                                wells=[], signs=[(mesh, [])])
+        with tempfile.TemporaryDirectory() as folder:
+            with revisit.scope() as content, roadrecovery.scope(tile.key) as omitted:
+                parts.recovered = omitted
+                path, _, _ = blockworker._write_geo_content(folder, '/v', tile, parts)
+            data = json.loads(Path(folder, os.path.basename(path)).read_text())
+            self.assertEqual(omitted, ['regional sign mesh'])
+            self.assertNotIn('signs', data)
+            self.assertFalse(content.complete)
+            with revisit.scope() as skin:
+                inputs = blockworker._skin_inputs(tile.key, folder, lambda: self.fail('unexpected second content build'))
+            self.assertEqual(inputs['recovered'], ('regional sign mesh',))
+            self.assertFalse(skin.complete)
+
+    def test_cancelled_or_incompatible_workers_are_not_recovery(self):
+        from unittest.mock import Mock
+
+        import pools
+        import revisit
+        import roadrecovery
+
+        with revisit.scope() as state, roadrecovery.scope('test') as omitted:
+            for error in (pools.Abandoned(), fast.NativeMissing('native module too old'), revisit.StaleMiss()):
+                with self.assertRaises(type(error)):
+                    roadrecovery.detail('signs', Mock(side_effect=error))
+        self.assertEqual(omitted, [])
+        self.assertTrue(state.complete)
+
+
 @unittest.skipUnless(HAVE_DATA, "the map data cache (~/.cache/beamng-earth)")
 class RealDataTest(unittest.TestCase):
     def test_content_identical_from_two_anchors(self):
