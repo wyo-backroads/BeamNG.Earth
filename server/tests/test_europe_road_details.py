@@ -206,6 +206,13 @@ class RailsTest(unittest.TestCase):
         with mock.patch.object(roadphones,'nearby',return_value=[self.phone(y=0.)]):
             self.assertEqual(roadphones.on_highways(self.frame,self.roads,(0,-20,512,40)),[])
 
+    def test_phone_under_a_deck_does_not_recess_ground_rail(self):
+        deck = {'deck': True, 'n': np.array([[100., -20., 6.], [100., 10., 6.]]), 'w': 6.}
+        with (mock.patch.object(roadphones, 'nearby', return_value=[self.phone()]),
+              mock.patch.object(eu, 'sos_access', wraps=eu.sos_access) as recess):
+            eu.extend(self.frame, self.roads, (0., -20., 512., 40.), flat, [], [deck])
+        self.assertEqual(recess.call_args.args[1], [])
+
     def test_fallback_rails_do_not_span_a_crossing_road(self):
         sp=roads.Spec(6.,'paved',False,'secondary',False)
         cross=('cross',sp,np.array([[100.,-50,0],[100.,50,0]]),7.7)
@@ -270,11 +277,11 @@ class SignsTest(unittest.TestCase):
         self.assertIn('bne_fr_road_orange',m.materials)
 
     def test_mapped_sos_is_actually_emitted_by_tile_placement(self):
-        frame=geodesy.EnuFrame(48.6,7.7);m=signmesh.Mesh();lat,lon,_=frame.enu_to_geodetic(100,-7,0)
+        frame=geodesy.EnuFrame(48.6,7.7);lat,lon,_=frame.enu_to_geodetic(100,-7,0)
         phone={'id':3,'lat':float(lat),'lon':float(lon),'point':np.array([100.,-7.,0.])}
         with mock.patch.object(roadphones,'nearby',return_value=[phone]):
-            posts,records=frstreets.place(frame,[highway()],(0,-20,256,30),lambda *p:'FR',m)
-        self.assertEqual([r[0]for r in posts],['fr_sos_phone']);self.assertEqual([r['id']for r in records],['sos:3'])
+            posts=roadphones.forest_props(frame,[highway()],(0,-20,256,30),flat)
+        self.assertEqual([r[0]for r in posts],['fr_sos_phone'])
         self.assertAlmostEqual(abs(posts[0][4]),180.)
         self.assertEqual(sum(map(len,assets.sos_collision().tri.values())),12)
 

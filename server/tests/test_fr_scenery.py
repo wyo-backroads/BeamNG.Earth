@@ -148,6 +148,20 @@ class FrenchSceneryTest(TestCase):
         deck = {'deck': True, 'n': np.array([[-140., -8.], [43., -8.]]), 'w': 5.}
         self.assertEqual(frscenery.placements(FRAME, roads, BOX, flat, chunks=[deck], sites=[close_bay]), [])
 
+    def test_refuge_c8_uses_dashed_lane_and_continuous_bay_outline(self):
+        shape = signmesh.Mesh()
+        with (mock.patch.object(frscenery_signs, '_rect', wraps=frscenery_signs._rect) as dash,
+              mock.patch.object(frscenery_signs, '_paint', wraps=frscenery_signs._paint) as outline):
+            frscenery_signs._refuge(shape, 0., '')
+        dashes = [call.args[2:] for call in dash.call_args_list]
+        self.assertEqual(len(dashes), 4)
+        self.assertTrue(all(x0 < x1 < 0. for x0, x1, _, _ in dashes))
+        self.assertTrue(all(a[3] < b[2] for a, b in zip(dashes, dashes[1:])))
+        outline.assert_called_once()
+        points = np.asarray(outline.call_args.args[2])
+        self.assertGreater(points[:, 0].min(), 0.)
+        self.assertGreater(np.ptp(points[:, 1]), .7)
+
     def test_escape_ramp_entrance_follows_the_same_road_around_a_curve(self):
         main = road('osm:w42:east', MAIN, [(-240., -8.), (35., -8.), (95., -1.), (150., 14.), (350., 38.)])
         ramp_spec = signroads.Spec(4.5, 'service', False, 0)

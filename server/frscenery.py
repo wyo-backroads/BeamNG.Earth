@@ -32,7 +32,7 @@ KINDS = NAMED | FACILITIES | {'crosswind'}
 @lru_cache(maxsize=1)
 def _catalogue():
     tiles = defaultdict(list)
-    digest = hashlib.sha256(b'fr-scenery-v2')
+    digest = hashlib.sha256(b'fr-scenery-v3')
     seen = set()
     for path in (DATA, NATIONAL_DATA):
         try:

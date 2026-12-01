@@ -27,7 +27,11 @@ BeamNG.drive’s Mod Manager to avoid duplicate signs at the test sites.
 | A7 Lançon 600 m Télépéage board | `43.5959601, 5.1656391` | Sign location on the eastbound approach |
 | A9 Nîmes 3,000 m notice, diagram and A54 / Exit 25 gantry | `43.7964794, 4.3069822` | Orange / Lyon, northeastbound |
 | A9 Nîmes green split marker | `43.8092935, 4.3428531` | Marker location at the A54 split |
-| A26 Thérouanne SOS advance sign | `50.6691201, 2.2528845` | Northwestbound on the A26 approach |
+| A26 Thérouanne SOS advance sign and phone | `50.6691201, 2.2528845` | Head 331° toward the 200 m sign, then the phone |
+| A26 emergency stopping bay sign | `50.1846267, 3.1021414` | Sign location, facing southbound traffic |
+| Isques D901 priority-road start | `50.6723714, 1.6572788` | Head 318° toward the AB6 sign |
+| Isques no-stopping sign | `50.6732003, 1.6556907` | Head 304° toward the B6d sign |
+| D13 Route d’Allègre end of priority road | `45.2743230, 3.7246147` | Head 023° toward the AB7 sign |
 | A26 estimated kilometre board | `50.4776122, 2.6945120` | Arras, southbound |
 | Calais A16 / A26 split | `50.9349, 1.8965` | Dunkerque, eastbound |
 | Calais A16 Exit 47 speed and 3.5 t plates | `50.9362988, 1.9120693` | Sign location on the westbound approach |
@@ -132,8 +136,10 @@ the same approach where suitable mounting space is available. A sign moved for
 spacing shows its updated distance. Coffee and fuel symbols are game scenery
 defaults. Other symbols follow mapped amenities.
 
-SOS advance signs stand 200 m before mapped emergency phones where their
-carriageway and shoulder can be verified.
+Orange SOS phones are placed at mapped sites with room on the shoulder and
+work with either town-sign setting. With **Highway signs** enabled, SOS
+advance signs stand 200 m upstream where the carriageway and shoulder can be
+verified. C8 signs mark mapped emergency stopping bays on eligible approaches.
 
 The traffic fixtures come from `traffic_sign=variable_message` and
 `man_made=surveillance` with `surveillance:zone=traffic` and `camera:mount=gantry`.
@@ -232,6 +238,13 @@ shelter. French recycling containers and bicycle parking use regional models,
 and confirmed café terraces can get a table, chairs and a parasol where they
 fit. The Calais A16/A26 motorway gantry carries legible *péage* labels beneath
 Saint-Omer, Arras and Reims–Paris.
+
+Mapped roadside signs can show priority-road starts and ends, priority to the
+right, no stopping, vehicle bans, mandatory directions, and junction and
+hazard warnings. They can also show parking, one-way, and dead-end indications.
+The bundled OpenStreetMap sign snapshot covers mainland France and Corsica.
+The renderer checks the driven carriageway and uses mapped directions and
+supported distance or extent plaques.
 
 ## Development updates
 

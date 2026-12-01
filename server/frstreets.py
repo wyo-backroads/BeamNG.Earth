@@ -1,13 +1,11 @@
-"""French street plaques on safe posts and suitable rendered facades, plus SOS.
+"""French street plaques on safe posts and suitable rendered facades.
 
 Names come from the map. Plaque placement is scenery inferred from the junction,
 its drivable approaches and adjacent buildings; actual mounts are not mapped.
 """
 
-import math
 import hashlib
 import numpy as np
-import dmath
 import dnp
 import geotiles
 import frroadmesh
@@ -15,7 +13,6 @@ import frroadmesh
 
 def place(frame, roads, box, country_at, mesh, names=None, ground=None, obstacles=None, decks=()):
     import furniture as f
-    from roadphones import on_highways
     from signplacement import Context, arm_line, pavement, span
 
     obstacles = obstacles if obstacles is not None else Context()
@@ -109,26 +106,6 @@ def place(frame, roads, box, country_at, mesh, names=None, ground=None, obstacle
                 break
         if len(records) >= 24:
             break
-    # Phones only beside a compatible ground highway, not on the opposite bridge.
-    for phone in on_highways(frame, roads, box, 20):
-        p = phone["point"].copy()
-        if not geotiles.box_owns(box, *p[:2]) or country_at(*p) != "FR":
-            continue
-        if ground is not None:
-            p[2] = float(np.asarray(ground(np.array([p[0]]), np.array([p[1]]))).ravel()[0])
-        inward = phone["roadpoint"][:2] - p[:2]
-        inward /= max(dnp.norm(inward), 1e-9)
-        # The asset faces -local Y, with a separate near-field collision box.
-        travel = -inward
-        yaw = math.degrees(dmath.atan2(-travel[0], travel[1]))
-        posts.append(["fr_sos_phone", *map(float, p), yaw, 1.0, 1.825, 0.0])
-        records.append(
-            {
-                "id": "sos:" + str(phone["id"]),
-                "source": "mapped-emergency-phone / ground-highway-filter",
-                "pos": p.tolist(),
-            }
-        )
     return posts, records
 
 

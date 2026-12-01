@@ -1,0 +1,90 @@
+"""French warning and information plates contribute valid shared-material faces."""
+
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import TestCase
+from unittest.mock import patch
+
+import numpy as np
+
+import cdae
+import frroadmesh
+import frwarningsmesh as signs
+import signmesh as sm
+
+
+def vertices(mesh, material):
+    used = {i for triangle, ink in zip(mesh.t, mesh.tm) if ink == material for i in triangle}
+    return np.array([mesh.p[i] for i in sorted(used)])
+
+
+class FrenchWarningMeshTest(TestCase):
+    def test_each_plate_fits_and_writes_through_the_regional_cdae_path(self):
+        mesh = sm.Mesh()
+        for i, code in enumerate(sorted(signs.CODES)):
+            with self.subTest(code=code):
+                width, height = signs.dimensions(code, size=.90)
+                start = len(mesh.p)
+                mesh.transform((float(i) * 2, 0., 0.), (0., 1.))
+                self.assertTrue(signs.draw(mesh, code.lower(), size=.90, centre_z=2.30, speed=70))
+                points = np.array(mesh.p[start:]) - (float(i) * 2, 0., 2.30)
+                self.assertTrue(np.isfinite(points).all())
+                self.assertLessEqual(np.max(np.abs(points[:, 0])), width / 2 + 1e-9)
+                self.assertLessEqual(np.max(np.abs(points[:, 2])), height / 2 + 1e-9)
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp, 'signs.cdae')
+            self.assertTrue(mesh.write(path))
+            materials = {material['name'] for material in cdae.read(path)['materials']}
+        self.assertTrue({'bne_sign_blue', 'bne_sign_metal', 'bne_sign_red', 'bne_sign_white',
+                         'bne_fr_sign_ink_black', 'bne_fr_sign_ink_green'} <= materials)
+
+    def test_warning_pictograms_stay_inside_the_white_panel(self):
+        inner = signs._triangle_rings()[-1]
+        for code in signs.TRIANGLES:
+            with self.subTest(code=code):
+                mesh = sm.Mesh()
+                signs.draw(mesh, code, size=1., centre_z=0.)
+                printed = {i for triangle, material in zip(mesh.t, mesh.tm)
+                           if sm.printed_material(sm.MATERIALS[material]) for i in triangle}
+                self.assertTrue(printed)
+                for i in printed:
+                    x, y, z = mesh.p[i]
+                    self.assertLess(y, frroadmesh.BOARD_FACE_Y)
+                    for (a, b), (c, d) in zip(inner, np.roll(inner, -1, axis=0)):
+                        self.assertGreaterEqual((c - a) * (z - b) - (d - b) * (x - a), -1e-9)
+
+    def test_lamps_are_coloured_top_to_bottom_and_two_way_arrows_are_black(self):
+        lights = sm.Mesh()
+        signs.draw(lights, 'A17', size=1., centre_z=0.)
+        red, orange, green = [vertices(lights, sm.print_ink(ink)) for ink in (sm.RED, sm.YELLOW, sm.GREEN)]
+        self.assertGreater(red[:, 2].min(), orange[:, 2].max())
+        self.assertGreater(orange[:, 2].min(), green[:, 2].max())
+        self.assertLess(red[0, 1], vertices(lights, sm.print_ink(sm.BLACK))[0, 1])
+
+        opposing = sm.Mesh()
+        signs.draw(opposing, 'A18', size=1., centre_z=0.)
+        self.assertNotIn(sm.print_ink(sm.RED), opposing.tm)
+        tips = [np.array([opposing.p[i] for i in triangle]) for triangle, material in zip(opposing.t, opposing.tm)
+                if material == sm.print_ink(sm.BLACK)]
+        self.assertEqual(len(tips), 6)
+        left, right = tips[2], tips[5]
+        self.assertLess(left[np.argsort(left[:, 0])[1], 2], left[:, 2].mean())
+        self.assertGreater(right[np.argsort(right[:, 0])[1], 2], right[:, 2].mean())
+
+    def test_recommended_speed_needs_a_valid_legend_and_ends_with_a_red_overprint(self):
+        for code, speed in (('A24', 50), ('C4A', None), ('C4A', 70.5), ('C4B', 200), ('C4B', 'unknown')):
+            with self.subTest(code=code, speed=speed):
+                mesh = sm.Mesh()
+                self.assertFalse(signs.draw(mesh, code, speed=speed))
+                self.assertFalse(mesh.p)
+        for code in ('C4A', 'C4B'):
+            mesh = sm.Mesh()
+            with patch.object(frroadmesh, 'lettering', wraps=frroadmesh.lettering) as lettering:
+                self.assertTrue(signs.draw(mesh, code, speed='70'))
+            self.assertEqual(lettering.call_args.args[1], '70')
+            red = vertices(mesh, sm.print_ink(sm.RED))
+            if code == 'C4B':
+                white = vertices(mesh, sm.print_ink(sm.GLYPH_WHITE))
+                self.assertLess(red[0, 1], white[0, 1])
+            else:
+                self.assertEqual(len(red), 0)

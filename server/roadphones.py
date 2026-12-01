@@ -3,8 +3,10 @@ from functools import lru_cache
 import gzip
 import hashlib
 import json
+import math
 from pathlib import Path
 import numpy as np
+import dmath
 import dnp
 
 DATA=Path(__file__).with_name('data')/'fr_sos_phones.json.gz'
@@ -12,7 +14,9 @@ DATA=Path(__file__).with_name('data')/'fr_sos_phones.json.gz'
 
 @lru_cache(maxsize=1)
 def signature():
-    return hashlib.sha256(DATA.read_bytes()).hexdigest()
+    digest = hashlib.sha256(b'fr-sos-phones-v2')
+    digest.update(DATA.read_bytes())
+    return digest.hexdigest()
 
 
 @lru_cache(maxsize=1)
@@ -46,11 +50,16 @@ def on_highways(frame,roads,box,pad=25.,*,phones=None):
     """
     from furniture import _seg_dist_min
     import countrybounds
-    all_lines=[(sp.width/2,np.asarray(line)[:,:2])for _,sp,line,*_ in roads if len(line)>1]
     highways=[r for r in roads if r[1].cls in {'motorway','trunk'} and r[1].kind=='paved'
               and not r[1].link and len(r[2])>1]
+    if not highways:
+        return []
+    phones = nearby(frame, box, pad) if phones is None else phones
+    if not phones:
+        return []
+    all_lines=[(sp.width/2,np.asarray(line)[:,:2])for _,sp,line,*_ in roads if len(line)>1]
     out=[]
-    for phone in nearby(frame,box,pad) if phones is None else phones:
+    for phone in phones:
         if countrybounds.bundled().at(phone['lat'],phone['lon'])!='FR':continue
         p=phone['point'].copy();best=None
         for fid,sp,line,*_ in highways:
@@ -66,3 +75,35 @@ def on_highways(frame,roads,box,pad=25.,*,phones=None):
         p[2]=q[2];n=p[:2]-q[:2];n/=max(dnp.norm(n),1e-9)
         out.append(dict(phone,point=p,roadpoint=q,travel=t,normal=n,road_id=fid))
     return out
+
+
+def forest_props(frame, roads, box, elev, ground=None, decks=()):
+    """Emit each mapped SOS phone in its owning physical road tile."""
+    from dem import DemUnavailable
+    from furniture import _seg_dist_min
+    from geotiles import box_owns
+    import revisit
+
+    posts = []
+    for phone in on_highways(frame, roads, box, pad=1.):
+        p = phone['point'].copy()
+        if not box_owns(box, *p[:2]):
+            continue
+        if any(_seg_dist_min(p[:2], np.asarray(line)[:, :2]) < half + .65 for line, half in decks):
+            continue
+        try:
+            if ground is None:
+                alt = np.asarray(elev(np.array([phone['lat']]), np.array([phone['lon']]))).item()
+                p[2] = frame.geodetic_to_enu(phone['lat'], phone['lon'], alt)[2]
+            else:
+                p[2] = np.asarray(ground(np.array([p[0]]), np.array([p[1]]))).item()
+        except DemUnavailable:
+            revisit.fault(here=True)
+            continue
+        if not np.isfinite(p[2]):
+            continue
+        # The orange phone faces the user's road through the local -Y face.
+        travel = phone['normal']
+        yaw = math.degrees(dmath.atan2(-travel[0], travel[1]))
+        posts.append(['fr_sos_phone', *map(float, p), yaw, 1., 1.825, 0.])
+    return posts

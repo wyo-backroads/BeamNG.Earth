@@ -3544,6 +3544,7 @@ class Server:
         pole_profile = Server.pole_profile(self, anchor)
         signal_keys, french_priority_warnings, rural_services = blockworker._french_roadside_inputs(
             self.mapdata, anchor.frame, tx, ty, pole_profile, nkeys) if signs is not None else (nkeys, None, None)
+        french_regulatory_signs = [] if french_priority_warnings is not None else None
         sign_obstacles=None
         if self.buildings and euguardrails.enabled():
             import signplacement
@@ -3579,9 +3580,11 @@ class Server:
                                      signals=furnituremod.signals_for(self.mapdata, anchor.frame, signal_keys,
                                                                      marked_crossings_out=french_crossings,
                                                                      parking_zones_out=french_parking_zones,
-                                                                     priority_warnings_out=french_priority_warnings),
+                                                                     priority_warnings_out=french_priority_warnings,
+                                                                     regulatory_signs_out=french_regulatory_signs),
                                      french_crossings=french_crossings, french_parking_zones=french_parking_zones,
                                      french_priority_warnings=french_priority_warnings, rural_services_sources=rural_services,
+                                     french_regulatory_signs=french_regulatory_signs,
                                      driveways_out=mapped_drives,
                                      nodes=sign_nodes, clearance_out=clearance,
                                      development=developmentmod.for_tile(self.mapdata, anchor.frame, tx, ty), towns=towns,

@@ -291,13 +291,14 @@ def _escape(mesh, z, detail):
 def _refuge(mesh, z, detail):
     sign = -1. if detail.casefold() == 'left' else 1.
     white = sm.print_ink(sm.WHITE)
-    _rect(mesh, white, -.043, .043, z-.349, z+.349)
-    edge = ((.081, -.349), (.133, -.349), (.133, -.258), (.338, -.151), (.338, .152),
-            (.133, .257), (.133, .349), (.081, .349), (.081, .226), (.282, .118), (.282, -.117), (.081, -.224))
+    # C8 shows the dashed lane marking, plus a continuous edge widened on the bay side.
+    low, high = sorted((sign * -.148, sign * -.085))
+    for start, end in ((-.383, -.258), (-.181, -.034), (.044, .196), (.274, .370)):
+        _rect(mesh, white, low, high, z+start, z+end)
+    edge = ((.006, -.372), (.070, -.372), (.070, -.220), (.229, -.145), (.229, .145),
+            (.070, .220), (.070, .372), (.006, .372), (.006, .205), (.165, .101),
+            (.165, -.101), (.006, -.205))
     _paint(mesh, white, [(sign*x, z+a) for x, a in edge])
-    car = ((.180, -.08), (.231, -.08), (.246, -.061), (.246, .061),
-           (.228, .081), (.183, .081), (.165, .060), (.165, -.061))
-    _paint(mesh, white, [(sign*x, z+a) for x, a in car])
 
 
 def _truck(mesh, z, width):

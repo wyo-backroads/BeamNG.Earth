@@ -111,6 +111,7 @@ def geographic_profile(mode):
             import frlocaldirections
             import frmotorwaymarkers
             import frparkingzones
+            import frregulatorysigns
             import frrouteinfo
             import frsafetyboards
             import frstreetsigns
@@ -120,7 +121,8 @@ def geographic_profile(mode):
             fingerprint += ':'.join(('', euguardrails.VERSION, roadphones.signature(), directionsigns.ROAD_DATA_SHA256,
                                      frlocaldirections.SIGNATURE, frmotorwaymarkers.SIGNATURE, frsafetyboards.SIGNATURE,
                                      frwrongway.SIGNATURE, frparkingzones.SIGNATURE, frrouteinfo.signature(),
-                                     frstreetsigns.SIGNATURE, frtownprops.SIGNATURE))
+                                     frstreetsigns.SIGNATURE, frtownprops.SIGNATURE,
+                                     frregulatorysigns.version() or 'no-mapped-regulatory-index'))
         if mode=='europe':
             import regionalstops
             import delineatorprofiles

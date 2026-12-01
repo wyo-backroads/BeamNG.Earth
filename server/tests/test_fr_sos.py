@@ -1,4 +1,6 @@
 """SOS advance scenery uses the same phone and its verified ground approach."""
+import json
+from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest import TestCase, mock
@@ -9,7 +11,10 @@ import frroadmesh
 import frsos
 import frtollsites
 import geodesy
+import mapgeom
+import poleprofiles
 import roadphones
+import roads
 import signmesh
 import signplacement
 import signroads
@@ -93,3 +98,43 @@ class FrenchSosTest(TestCase):
         with mock.patch.object(roadphones, 'nearby', return_value=[]):
             self.assertEqual(frsos.placements(None, FRAME, BOX, flat, context), [])
         context.pavements.assert_not_called()
+
+    def test_phone_streams_with_both_town_sign_paths(self):
+        x = np.array([-160., 410.])
+        y = np.full(2, 65.)
+        lat, lon, _ = FRAME.enu_to_geodetic(x, y, 0.)
+        layer = mapgeom.build('roads', np.array(['a26']),
+                              [(mapgeom.LINE, [[np.column_stack((lon, lat))]])])
+        layer.attrs.update({'class': np.array(['motorway']), 'subtype': np.array(['road'])})
+        recorded = phone(x=100., y=53.)
+        with (mock.patch.object(roadphones, 'nearby', return_value=[recorded]),
+              mock.patch('euguardrails.enabled', return_value=True),
+              mock.patch('frlocaldirections.nearby', return_value=[]),
+              mock.patch('townsigns.place', wraps=__import__('townsigns').place) as legacy):
+            for towns in (None, mock.Mock(return_value=[])):
+                with self.subTest(application_town_signs=towns is not None):
+                    posts, walks, deferred = [], [], []
+                    chunks = roads.build_tile(FRAME, 0, 0, [layer], flat, signs=[], walks=walks, props=posts,
+                                              pole_profile=poleprofiles.FR_KIT, towns=towns,
+                                              ground=lambda x, y: np.full_like(x, .75), roadside_jobs=deferred)
+                    self.assertFalse(any(r[0] == 'fr_sos_phone' for r in posts))
+                    for finish in deferred:
+                        finish(())
+                    (row,) = [r for r in posts if r[0] == 'fr_sos_phone']
+                    np.testing.assert_allclose(row[1:4], [100., 53., .75])
+                    with TemporaryDirectory() as tmp:
+                        vfs, _ = roads.write_tile(tmp, '/qa', 1, 0, 0, chunks, props=posts)
+                        data = json.loads((Path(tmp) / Path(vfs).name).read_text())
+                    kinds = (data['props']['groups'][int(r[0])] for r in data['props']['items'])
+                    self.assertEqual(list(kinds).count('fr_sos_phone'), 1)
+            legacy.assert_called_once()
+
+    def test_phone_tile_ownership_and_deck_clearance(self):
+        rows = [road('phone', MAIN, [(-100., 0.), (340., 0.)])]
+        own = (0., -40., 210., 40.)
+        other = (210., -40., 400., 40.)
+        deck = [(np.array([(210., -28.), (210., 5.)]), 2.5)]
+        with mock.patch.object(roadphones, 'nearby', return_value=[phone()]):
+            self.assertEqual(roadphones.forest_props(FRAME, rows, own, flat), [])
+            self.assertEqual(roadphones.forest_props(FRAME, rows, other, flat, decks=deck), [])
+            self.assertEqual(len(roadphones.forest_props(FRAME, rows, other, flat)), 1)

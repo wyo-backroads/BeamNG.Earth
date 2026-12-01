@@ -1,0 +1,234 @@
+"""Additional French warning and information faces, in local metres.
+
+The sign types follow Articles 3, 3-1 and 5 of the French road sign order
+of 24 November 1967. Pictograms are drawn into the shared sign mesh.
+"""
+
+from functools import lru_cache
+import math
+
+import numpy as np
+
+import dmath
+import frroadmesh as fr
+import signmesh as sm
+from frscenery_signs import _triangle_outline
+
+
+TRIANGLES = frozenset(('AB1', 'AB25', 'A3', 'A3A', 'A3B', 'A13A', 'A13B', 'A14',
+                       'A15A1', 'A15A2', 'A15B', 'A17', 'A18'))
+INFORMATION = frozenset(('C1A', 'C4A', 'C4B', 'C12', 'C13A'))
+CODES = TRIANGLES | INFORMATION
+ADVISORY_SPEED = frozenset(('C4A', 'C4B'))
+TRIANGLE_RATIO = .8660254037844386
+
+
+def _code(code):
+    return str(code).strip().upper()
+
+
+def dimensions(code, size=.70):
+    """Nominal (width, height) for a plate of the given horizontal size."""
+    code = _code(code)
+    if code not in CODES or not math.isfinite(size) or size < .10:
+        return None
+    return size, size * TRIANGLE_RATIO if code in TRIANGLES else size
+
+
+def advisory_speed(speed):
+    """Return an explicit whole km/h legend, or None when it cannot be read."""
+    try:
+        value = float(speed)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if 5 <= value <= 130 and value.is_integer():
+        return int(value)
+    return None
+
+
+@lru_cache(maxsize=1)
+def _triangle_rings():
+    outer = np.asarray(list(_triangle_outline(1., TRIANGLE_RATIO, 0.)))
+    pivot = np.array((0., -TRIANGLE_RATIO / 6))
+    return outer, *(pivot + (outer - pivot) * scale for scale in (.97, .74))
+
+
+def _triangle(mesh, size, z):
+    face_y = fr.BOARD_FACE_Y
+    outer, trim, inner = _triangle_rings()
+    front = [(x * size, face_y, z + h * size) for x, h in outer]
+    back = [(x * size, .025, z + h * size) for x, h in outer]
+    mesh.face(sm.METAL, back[::-1])
+    for i, point in enumerate(front):
+        j = (i + 1) % len(front)
+        mesh.face(sm.METAL, (point, back[i], back[j], front[j]))
+    for a, b, colour in ((outer, trim, sm.WHITE), (trim, inner, sm.RED)):
+        for i, point in enumerate(a):
+            j = (i + 1) % len(a)
+            mesh.face(colour, [(x * size, face_y, z + h * size) for x, h in (point, a[j], b[j], b[i])])
+    mesh.face(sm.WHITE, [(x * size, face_y, z + h * size) for x, h in inner])
+
+
+class _Ink:
+    """Convex pictogram pieces in units of one sign width."""
+
+    def __init__(self, mesh, size, z):
+        self.mesh, self.size, self.z = mesh, size, z
+
+    def polygon(self, points, colour=sm.BLACK, layer=0):
+        area = sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(points, (*points[1:], points[0])))
+        if area < 0.:
+            points = points[::-1]
+        y = fr.LETTERING_Y - layer * sm.PRINT_GAP_M
+        self.mesh.face(sm.print_ink(colour), [(x * self.size, y, self.z + h * self.size) for x, h in points])
+
+    def rect(self, left, bottom, right, top, colour=sm.BLACK):
+        self.polygon(((left, bottom), (right, bottom), (right, top), (left, top)), colour)
+
+    def stroke(self, points, width, colour=sm.BLACK, layer=0):
+        for (x, z), (xx, zz) in zip(points, points[1:]):
+            dx, dz = xx - x, zz - z
+            scale = .5 * width / dmath.sqrt(dx * dx + dz * dz)
+            ox, oz = -dz * scale, dx * scale
+            self.polygon(((x - ox, z - oz), (xx - ox, zz - oz), (xx + ox, zz + oz), (x + ox, z + oz)),
+                         colour, layer)
+
+    def disc(self, x, z, radius, colour=sm.BLACK, layer=0):
+        self.polygon(tuple((x + radius * dx, z + radius * dz) for dx, dz in _circle()), colour, layer)
+
+    def arrow(self, x, bottom, top, width, head, colour=sm.BLACK):
+        stem_end = top - (head if top > bottom else -head)
+        self.rect(x - width / 2, min(bottom, stem_end), x + width / 2, max(bottom, stem_end), colour)
+        self.polygon(((x - head, stem_end), (x + head, stem_end), (x, top)), colour)
+
+
+@lru_cache(maxsize=1)
+def _circle():
+    return tuple((dmath.cos(a), dmath.sin(a)) for a in (i * math.tau / 12 for i in range(12)))
+
+
+def _roundabout(ink):
+    for start in (0., math.tau / 3, math.tau * 2 / 3):
+        angles = [start + i * .22 for i in range(7)]
+        points = [(.133 * dmath.cos(a), -.091 + .133 * dmath.sin(a)) for a in angles]
+        ink.stroke(points, .034)
+        x, z = points[-1]
+        dx, dz = dmath.cos(angles[-1]), dmath.sin(angles[-1])
+        ink.polygon(((x - .044 * dx, z - .044 * dz), (x + .044 * dx, z + .044 * dz),
+                     (x - .065 * dz, z + .065 * dx)))
+
+
+def _narrowing(ink, code):
+    for side, narrows in ((-1, code != 'A3A'), (1, code != 'A3B')):
+        x = side * (.072 if narrows else .101)
+        ink.stroke(((side * .101, -.272), (side * .101, -.120), (x, -.029), (x, .071)), .035)
+
+
+def _person(ink, x, z, scale):
+    def limb(points, width):
+        ink.stroke(tuple((x + a * scale, z + b * scale) for a, b in points), width * scale)
+
+    ink.disc(x + .018 * scale, z + .149 * scale, .040 * scale)
+    limb(((-.012, -.033), (.021, .092)), .064)
+    limb(((.013, .066), (-.049, .037), (-.098, -.021)), .029)
+    limb(((.018, .070), (.074, .017), (.115, .020)), .029)
+    limb(((-.018, -.022), (-.045, -.100), (-.100, -.175)), .038)
+    limb(((-.006, -.030), (.063, -.084), (.088, -.175)), .038)
+
+
+def _pedestrians(ink, code):
+    if code == 'A13A':
+        _person(ink, -.085, -.084, 1.)
+        _person(ink, .106, -.125, .70)
+    else:
+        _person(ink, 0., -.061, .90)
+        for x in (-.148, -.074, 0., .074, .148):
+            ink.polygon(((x - .029, -.274), (x + .016, -.274),
+                         (x + .028, -.247), (x - .017, -.247)))
+
+
+def _livestock(ink, sheep):
+    # The cow's low head and horns separate it from the woolly sheep face.
+    if sheep:
+        for x in (-.114, -.060, -.004, .049):
+            ink.disc(x, -.101, .069)
+    else:
+        ink.polygon(((-.180, -.046), (.051, -.052), (.104, -.093), (.083, -.166),
+                     (-.132, -.167), (-.185, -.115)))
+    ink.stroke(((.056, -.084), (.107, -.128), (.164, -.127)), .061 if sheep else .055)
+    for x in (-.140, -.087, .019, .071):
+        ink.stroke(((x, -.149), (x - .010, -.248)), .025)
+    if not sheep:
+        ink.stroke(((-.170, -.067), (-.209, -.133), (-.204, -.192)), .018)
+        ink.stroke(((.144, -.112), (.175, -.076), (.170, -.054)), .016)
+        ink.stroke(((.134, -.111), (.127, -.080), (.111, -.067)), .015)
+
+
+def _deer(ink):
+    ink.polygon(((-.154, -.143), (-.033, -.087), (.064, -.087), (.108, -.115),
+                 (.041, -.156), (-.099, -.182)))
+    ink.stroke(((.052, -.119), (.105, -.042), (.157, -.050)), .047)
+    ink.stroke(((.115, -.043), (.101, .025), (.061, .084)), .016)
+    ink.stroke(((.099, .004), (.124, .027), (.117, .053)), .014)
+    ink.stroke(((.083, .050), (.054, .054)), .014)
+    for points in (((-.125, -.153), (-.144, -.205), (-.210, -.240)),
+                   ((-.108, -.151), (-.157, -.174), (-.208, -.192)),
+                   ((.026, -.136), (.107, -.170), (.192, -.234)),
+                   ((.038, -.124), (.121, -.139), (.190, -.173))):
+        ink.stroke(points, .023)
+    ink.stroke(((-.140, -.149), (-.193, -.126)), .018)
+
+
+def _warning(ink, code):
+    if code == 'AB1':
+        for side in (-1, 1):
+            ink.stroke(((side * .133, -.253), (-side * .133, .013)), .061)
+    elif code == 'AB25':
+        _roundabout(ink)
+    elif code in ('A3', 'A3A', 'A3B'):
+        _narrowing(ink, code)
+    elif code in ('A13A', 'A13B'):
+        _pedestrians(ink, code)
+    elif code == 'A14':
+        ink.polygon(((-.029, -.133), (.029, -.133), (.044, .100), (-.044, .100)))
+        ink.disc(0., -.214, .041)
+    elif code in ('A15A1', 'A15A2'):
+        _livestock(ink, code == 'A15A2')
+    elif code == 'A15B':
+        _deer(ink)
+    elif code == 'A17':
+        ink.rect(-.071, -.265, .071, .117)
+        for z, colour in ((.048, sm.RED), (-.073, sm.YELLOW), (-.194, sm.GREEN)):
+            ink.disc(0., z, .047, colour, layer=1)
+    elif code == 'A18':
+        ink.arrow(-.077, .081, -.263, .035, .063)
+        ink.arrow(.077, -.263, .081, .035, .063)
+
+
+def _information(ink, code, speed):
+    if code == 'C12':
+        ink.arrow(0., -.302, .310, .112, .196, sm.WHITE)
+    elif code == 'C13A':
+        ink.rect(-.060, -.304, .060, .165, sm.WHITE)
+        ink.rect(-.186, .165, .186, .303, sm.RED)
+    else:
+        legend = 'P' if code == 'C1A' else str(speed)
+        fr.lettering(ink.mesh, legend, ink.z, ink.size * .58, ink.size * .74, white=True)
+        if code == 'C4B':
+            ink.stroke(((-.381, -.381), (.381, .381)), .116, sm.RED, layer=1)
+
+
+def draw(mesh, code, *, size=.70, centre_z=2.20, speed=None):
+    """Draw only the face in the active local frame. Return whether drawn."""
+    code = _code(code)
+    speed = advisory_speed(speed) if code in ADVISORY_SPEED else None
+    if dimensions(code, size) is None or (code in ADVISORY_SPEED and speed is None):
+        return False
+    ink = _Ink(mesh, size, centre_z)
+    if code in TRIANGLES:
+        _triangle(mesh, size, centre_z)
+        _warning(ink, code)
+    else:
+        fr.board(mesh, size, size, centre_z, sm.BLUE, r=min(.055, size / 8.))
+        _information(ink, code, speed)
+    return True

@@ -32,7 +32,7 @@ HANDSET = np.array([
 
 
 def version():
-    return ('fr-sos-ce2a-v2', roadphones.signature())
+    return ('fr-sos-ce2a-v3', roadphones.signature())
 
 
 def _advance(phone, paths, ends, left_hand):
@@ -65,8 +65,10 @@ def placements(md, frame, box, elev, context, chunks=(), left_hand=False, occupi
     """Use the phone's own road match and its connected approach, then choose one clear shoulder."""
     import euguardrails
     import frsignshoulder
+    import revisit
     import signplacement
-    from frtollsites import _approach_ends, _mapped_barriers
+    from dem import DemUnavailable
+    from frtollsites import _approach_ends, _mapped_barriers, local_decks
 
     candidates = roadphones.nearby(frame, box, HALO_M)
     if not candidates:
@@ -78,6 +80,7 @@ def placements(md, frame, box, elev, context, chunks=(), left_hand=False, occupi
     phones = roadphones.on_highways(frame, pavements, box, phones=candidates)
     if not phones:
         return []
+    chunks = (*chunks, *local_decks(frame, context, points))
     ends = _approach_ends(pavements)
     paths = {}
     for row in pavements:
@@ -107,8 +110,12 @@ def placements(md, frame, box, elev, context, chunks=(), left_hand=False, occupi
             if (not ground.clear(point, PANEL_RADIUS) or not barriers.clear(point, .20)
                     or exitsigns._on_deck(point, chunks, PANEL_RADIUS)):
                 continue
-            support = frsignshoulder.supports(frame, elev, q, point, travel, WIDTH, (0.,),
-                                             clearance=BASE, road_clearance=2.35)
+            try:
+                support = frsignshoulder.supports(frame, elev, q, point, travel, WIDTH, (0.,),
+                                                 clearance=BASE, road_clearance=2.35)
+            except DemUnavailable:
+                revisit.fault(here=True)
+                continue
             if support is None:
                 continue
             z, _, bottom = support

@@ -1987,6 +1987,7 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
     french_parking_zones = [] if french_crossings is not None else None
     signal_cells, french_priority_warnings, rural_services = _french_roadside_inputs(
         _s.md, frame, tx, ty, pole_profile, near_cells) if signs is not None else (near_cells, None, None)
+    french_regulatory_signs = [] if french_priority_warnings is not None else None
     sign_obstacles=None
     if buildings and euguardrails.enabled():
         import signplacement
@@ -2026,10 +2027,12 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
                                  driveways_out=mapped_drives,
                                  signals=furniture.signals_for(_s.md, frame, signal_cells, marked_crossings_out=french_crossings,
                                                                parking_zones_out=french_parking_zones,
-                                                               priority_warnings_out=french_priority_warnings),
+                                                               priority_warnings_out=french_priority_warnings,
+                                                               regulatory_signs_out=french_regulatory_signs),
                                  nodes=nodes, drive=drive, french_crossings=french_crossings,
                                  french_parking_zones=french_parking_zones,
                                  french_priority_warnings=french_priority_warnings, rural_services_sources=rural_services,
+                                 french_regulatory_signs=french_regulatory_signs,
                                  development=developmentmod.for_tile(_s.md, frame, tx, ty),
                                  clearance_out=clearance, towns=towns, de_on=de_junctions, de_routes=de_routes,
                                  # (the mapped utility poles mappedpoles.tile_poles draws: no guessed ones along them)

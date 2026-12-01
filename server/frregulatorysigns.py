@@ -1,0 +1,341 @@
+"""Mapped French roadside signs, matched to the driven carriageway."""
+from collections import defaultdict
+from dataclasses import dataclass
+from functools import lru_cache
+import gzip
+import hashlib
+import json
+import math
+from pathlib import Path
+import re
+
+import numpy as np
+
+import dnp
+import frlocaldirections as local
+import frprioritywarning
+import frregulatorymesh
+import frroadmesh
+import furniture
+import geotiles
+import mapgeom
+import signmesh as sm
+import signplacement
+import signshards
+
+
+DATA = Path(__file__).with_name('data') / 'fr_regulatory_signs.json.gz'
+HALO_M = 22.
+TAG_SIDES = {'forward': 1, 'backward': -1}
+DIRECTED_TAGS = ('traffic_sign:forward', 'traffic_sign:backward')
+TAG_SPLIT = re.compile(r'[;,](?![^\[]*\])')
+TOKEN = re.compile(r'([A-Z0-9]+(?:-[0-9]+)?)(?:\[([^\[\]]+)\])?')
+LENGTH = re.compile(r'([1-9]\d{0,4}(?:[.,]\d{1,2})?)\s*(KM|M)?')
+DRIVABLE = frozenset(('paved', 'cobble', 'gravel', 'dirt', 'sand'))
+NUMERIC = frozenset(('B25', 'B43', 'C4A', 'C4B'))
+# Shared crossing / cycle sign planners can emit these elsewhere already.
+OWNED_BY_STREET_SIGNS = frozenset(('C6', 'C20A'))
+METRIC = frozenset(('M1', 'M2'))
+
+
+@dataclass(frozen=True)
+class Face:
+    code: str
+    speed: int | None = None
+    plate: tuple | None = None
+
+
+@dataclass(frozen=True)
+class Site:
+    ident: str
+    xy: tuple
+    faces: tuple
+    side: int = 0
+    bearing: float | None = None
+    way: int | None = None
+
+
+def _renderer(code):
+    if code in OWNED_BY_STREET_SIGNS:
+        return None
+    if code in frregulatorymesh.CODES:
+        return frregulatorymesh
+    import frwarningsmesh
+
+    return frwarningsmesh if code in frwarningsmesh.CODES else None
+
+
+def _faces(text):
+    """Read ordered French signs and any supported supplementary plate."""
+    groups = []
+    for word in TAG_SPLIT.split(str(text).upper()):
+        raw = word.strip()
+        raw = raw.removeprefix('FR:')
+        if raw.startswith('[') and groups:
+            # Free-text exemptions belong to the preceding sign. Applying
+            # its restriction without the omitted qualification changes it.
+            groups[-1][2].append(('', None))
+            continue
+        token = TOKEN.fullmatch(raw)
+        if token is None:
+            continue
+        code, value = token.groups()
+        if code.startswith('M'):
+            if groups:
+                groups[-1][2].append((code, value))
+        else:
+            groups.append((code, value, []))
+    rows = []
+    for code, value, plates in groups:
+        if _renderer(code) is None:
+            continue
+        speed = None
+        if code in NUMERIC:
+            if not (value and value.isascii() and value.isdigit() and 5 <= int(value) <= 130):
+                continue
+            speed = int(value)
+        elif value:
+            continue
+        plate = None
+        if plates:
+            (supplement, length), *others = plates
+            number = LENGTH.fullmatch(length.strip()) if length else None
+            if others or supplement not in METRIC or number is None:
+                continue
+            value, unit = number.groups()
+            plate = (supplement, value.replace('.', ',')+' '+(unit or 'M').lower())
+        face = Face(code, speed, plate)
+        if face not in rows:
+            rows.append(face)
+    return tuple(rows)
+
+
+def _directions(tags):
+    # Explicit per-direction sign lists describe a way-relative installation.
+    # A numeric direction on a freestanding sign describes the front of its face.
+    directions = {}
+    for key, side in zip(DIRECTED_TAGS, TAG_SIDES.values()):
+        if names := _faces(tags.get(key, '')):
+            directions[(side, None)] = names
+    if names := _faces(tags.get('traffic_sign', '')):
+        direct = str(tags.get('traffic_sign:direction', tags.get('direction', ''))).strip().lower()
+        side = TAG_SIDES.get(direct, 0)
+        bearing = frprioritywarning._bearing(direct)
+        if not direct or side or bearing is not None:
+            if not directions or (side or bearing is not None) and (side, bearing) not in directions:
+                directions[(side, bearing)] = names
+    return directions
+
+
+@lru_cache(maxsize=1)
+def _bundle():
+    buckets = defaultdict(list)
+    try:
+        content = DATA.read_bytes()
+        source = json.loads(gzip.decompress(content))
+        if source.get('format') != 1:
+            return {}, None
+        for ident, lon, lat, tags, way in source['sites']:
+            x, y = lon / 1.e7, lat / 1.e7
+            code = str(ident)
+            ident = code if code.startswith('n') else 'n'+code
+            for (side, bearing), faces in _directions(tags).items():
+                buckets[signshards.tile(y, x)].append((ident, (x, y), faces, side, bearing, way))
+        return dict(buckets), hashlib.sha256(content).hexdigest()[:16]
+    except (OSError, ValueError, TypeError, KeyError, EOFError):
+        return {}, None
+
+
+def version():
+    return _bundle()[1]
+
+
+def _in_frame(frame, rows):
+    if not rows:
+        return []
+    lon, lat = np.array([r[1] for r in rows]).T
+    x, y, _ = frame.geodetic_to_enu(lat, lon, 0.)
+    return [Site(ident, (float(a), float(b)), faces, side, bearing, way)
+            for a, b, (ident, _, faces, side, bearing, way) in zip(x, y, rows)]
+
+
+def nearby(frame, box):
+    """Return dated exact sign nodes within the mounting halo."""
+    buckets = _bundle()[0]
+    if not buckets:
+        return []
+    x0, y0, x1, y1 = box
+    lat, lon, _ = frame.enu_to_geodetic(np.array([x0-HALO_M, x0-HALO_M, x1+HALO_M, x1+HALO_M]),
+                                        np.array([y0-HALO_M, y1+HALO_M, y0-HALO_M, y1+HALO_M]), 0.)
+    south, north = min(lat), max(lat)
+    west, east = min(lon), max(lon)
+    xa, ya = signshards.tile(north, west)
+    xb, yb = signshards.tile(south, east)
+    return _in_frame(frame, [row for a in range(xa, xb+1) for b in range(ya, yb+1)
+                             for row in buckets.get((a, b), ())
+                             if west <= row[1][0] <= east and south <= row[1][1] <= north])
+
+
+def _mapped_rows(feats):
+    from shelters import _tags
+
+    cached = feats.__dict__.get('_fr_regulatory_nodes')
+    if cached is not None:
+        return cached
+    rows = []
+    source = feats.attrs.get('src_record', feats.ids)
+    raw = feats.attrs.get('tags')
+    if raw is not None:
+        for i in np.flatnonzero(feats.kind == mapgeom.POINT):
+            if 'traffic_sign' not in str(raw[i]):
+                continue
+            parts = feats.parts(int(i))
+            if not parts or not parts[0] or len(parts[0][0]) != 1:
+                continue
+            ident = str(source[i]).partition('@')[0]
+            if not re.fullmatch(r'n\d+', ident):
+                ident = str(feats.ids[i])
+            lonlat = tuple(map(float, parts[0][0][0, :2]))
+            for (side, bearing), faces in _directions(_tags(feats, int(i))).items():
+                rows.append((ident, lonlat, faces, side, bearing, None))
+    feats.__dict__['_fr_regulatory_nodes'] = rows
+    return rows
+
+
+def mapped(frame, cells):
+    """Use explicit live sign tags from the already-read infrastructure."""
+    rows = {}
+    for features in cells:
+        for row in _mapped_rows(features):
+            rows[(row[0], row[3], row[4])] = row
+    return _in_frame(frame, tuple(rows.values()))
+
+
+def _road_candidates(roads):
+    return [(fid, spec, line, line[:, :2].min(0), line[:, :2].max(0)) for fid, spec, line, _ in roads
+            if spec.kind in DRIVABLE and len(line) > 1]
+
+
+def _match(site, roads, way_ids):
+    at = np.asarray(site.xy)
+    best = []
+    for fid, spec, line, lo, hi in roads:
+        if site.way is not None and site.way != way_ids.get(fid):
+            continue
+        reach = min(15., spec.width/2 + 5.)
+        if ((at < lo-reach) | (at > hi+reach)).any():
+            continue
+        station, point, axis, distance = frprioritywarning._course(line, at)
+        if distance > reach:
+            continue
+        total = float(furniture._arclen(line)[-1])
+        for sense in (spec.dir,) if spec.oneway else (-1, 1):
+            travel = axis * sense
+            if not sense or not frprioritywarning._direction(site, travel, sense):
+                continue
+            offset = float(dnp.dot(at-point[:2], local._right(travel)))
+            explicit = bool(site.side or site.bearing is not None)
+            if (offset < -1.0 and not explicit) or (not explicit and not spec.oneway and offset < 1.10):
+                continue
+            # A sign at the start of a way legitimately has no road behind
+            # it on this line. The projected point still identifies the post.
+            eyes, _ = furniture._at(line, np.clip(station-sense*np.array([12., 22.]), 0., total))
+            best.append((float(distance), str(fid), spec, point, travel, offset, eyes[:, :2]))
+    if not best:
+        return None
+    best.sort(key=lambda row: row[:2])
+    distance, _, spec, point, travel, offset, eyes = best[0]
+    for gap, _, _, other, direction, _, _ in best[1:]:
+        if gap-distance >= 1.15:
+            break
+        if dnp.norm(point[:2]-other[:2]) > 1.1 or dnp.dot(travel, direction) < .96:
+            return None
+    return spec, point, travel, offset, eyes
+
+
+def _draw(mesh, position, travel, faces, size):
+    # Set each sign above normal roadside clearance. Plates remain attached
+    # to the particular sign they qualify.
+    height = 1.36
+    mesh.transform(position, travel)
+    for face in reversed(faces):
+        renderer = _renderer(face.code)
+        w, h = renderer.dimensions(face.code, size=size)
+        if face.plate:
+            _, text = face.plate
+            plate_w = max(.47, w*.70)
+            z = height+.114
+            frroadmesh.board(mesh, plate_w, .228, z, sm.WHITE, sm.BLACK, r=.026)
+            frroadmesh.lettering(mesh, text, z, .143, plate_w-.17, mixed=True)
+            if face.plate[0] == 'M2':
+                for x in (-plate_w/2+.055, plate_w/2-.055):
+                    y = frroadmesh.LETTERING_Y
+                    colour = sm.print_ink(sm.BLACK)
+                    mesh.face(colour, [(x-.020, y, z+.020), (x+.020, y, z+.020), (x, y, z+.064)])
+                    mesh.face(colour, [(x-.007, y, z-.061), (x+.007, y, z-.061),
+                                       (x+.007, y, z+.024), (x-.007, y, z+.024)])
+            height += .263
+        renderer.draw(mesh, face.code, size=size, centre_z=height+h/2, speed=face.speed)
+        height += h+.046
+    mesh.box(sm.METAL, (0., .064, (height-.19)/2), (.033, .034, (height+.13)/2))
+    return [face.code for face in faces]
+
+
+def add(frame, roads, box, mesh, *, way_ids, country_at, mapped_sites=(), ground=None, obstacles=None,
+        decks=(), guardrails=(), pavement_rings=(), occupied=(), roundabout_arrows=(), sites=None):
+    """Fit verified regulatory/information signs to the visible shoulder."""
+    pins = {}
+    bundled = nearby(frame, box) if sites is None else sites
+    for site in (*bundled, *mapped_sites):
+        if local._near_box(box, site.xy, HALO_M):
+            key = site.ident, site.side, site.bearing
+            if key in pins and site.way is None:
+                site = Site(site.ident, site.xy, site.faces, site.side, site.bearing, pins[key].way)
+            pins[key] = site
+    if not pins:
+        return []
+    rows = _road_candidates(roads)
+    if not rows:
+        return []
+    pavement = signplacement.pavement([(sp.width/2, line) for _, sp, line, *_ in rows]
+                                      + [(half, line) for line, half in decks], rings=pavement_rings)
+    clearance = local.Clearance(box, lambda x, y, z: country_at(x, y, z) == 'FR', pavement,
+                                obstacles or signplacement.Context(ground=ground),
+                                local.barrier_context(guardrails),
+                                [(np.asarray(p)[:2], 2.9, None) for p in occupied])
+    result = []
+    for site in sorted(pins.values(), key=lambda row: (row.ident, row.side, row.bearing or 0.)):
+        found = _match(site, rows, way_ids)
+        if found is None:
+            continue
+        spec, road, travel, offset, eyes = found
+        sign_size = .93 if spec.cls in ('motorway', 'trunk') else .75
+        faces = site.faces[:3]
+        if any(face.code == 'B21-1' for face in faces) and any(
+                dnp.norm(np.asarray(pos)[:2] - site.xy) <= 6. and dnp.dot(travel, into) >= .91
+                for pos, into in roundabout_arrows):
+            faces = tuple(face for face in faces if face.code != 'B21-1')
+            if not faces:
+                continue
+        width = max(_renderer(r.code).dimensions(r.code, size=sign_size)[0] for r in faces)
+        right = local._right(travel)
+        side = -1. if offset < -1.8 else 1.
+        edge = spec.width/2+max(.65, width*.54)
+        near = max(side*offset, edge)
+        nominal = road[:2]+side*right*near
+        if not geotiles.box_owns(box, *nominal):
+            continue
+        for distance in (near, max(near+.8, edge+1.3), max(near+1.7, edge+2.25), max(near+2.6, edge+3.3)):
+            point = road[:2]+side*right*distance
+            if not clearance.face(point, road[2], travel, width, eyes):
+                continue
+            z = clearance.obstacles.z(point, road[2])
+            if not math.isfinite(z) or abs(z-road[2]) > 1.8:
+                continue
+            pos = (float(point[0]), float(point[1]), float(z))
+            codes = _draw(mesh, pos, travel, faces, sign_size)
+            clearance.occupied.append((point, 2.9, None))
+            result.append({'id': site.ident, 'kind': 'fr-mapped-sign', 'code': codes[0],
+                           'codes': codes, 'pos': list(pos), 'into': travel.tolist()})
+            break
+    return result

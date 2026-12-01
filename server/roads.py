@@ -14185,7 +14185,8 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                sign_obstacles=None, roadside_jobs=None, towns=None, mapped_poles=None, de_on=False, de_routes=(),
                driveways_out=None, mapped_lamps=None, wear=None, cover_fn=None, sheet_marks=None, v3=None,
                drive=None, median_clearance_out=None, gore_planners=None, route_layers=None, route_roads=None,
-               french_crossings=None, french_parking_zones=(), french_priority_warnings=(), rural_services_sources=None):
+               french_crossings=None, french_parking_zones=(), french_priority_warnings=(), rural_services_sources=None,
+               french_regulatory_signs=()):
     """The chunks of one tile. cells: the mapgeom.Features of the "roads" layer of every cell touching
     the tile; elev(lat, lon) -> metres (the DEM); urban_fn: as road_specs. Features in several cells are
     taken once (by id). The carriageways, then each road's sidewalks / gutters / markings (extras), cut
@@ -15301,6 +15302,11 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
             import frsafetyboards
             import signmesh
 
+            if french:
+                import roadphones
+
+                props.extend(furniture.off_rail_beds(roadphones.forest_props(
+                    frame, roads, own_box, elev, ground, [*sign_decks, *extra_pavement]), rail_beds))
             if walks is not None:
                 import delineators
 
@@ -15324,6 +15330,7 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                     reviewed_bridges=reviewed_bridges, route_tags=route_tags,
                     pavement_rings=pavement_rings))
                 if french:
+                    import frregulatorysigns
                     import frstreetsigns
 
                     added.extend(frparkingzones.add(
@@ -15348,6 +15355,13 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                             ground=ground, obstacles=sign_obstacles, decks=terrain_decks, guardrails=guardrail_rows,
                             pavement_rings=pavement_rings,
                             occupied=[r['pos'][:2] for r in (*sign_records, *added) if 'pos' in r]))
+                    added.extend(frregulatorysigns.add(
+                        frame, [*roads, *advance_context], own_box, mesh, way_ids=way_ids, country_at=country_at,
+                        mapped_sites=french_regulatory_signs or (), ground=ground, obstacles=sign_obstacles,
+                        decks=terrain_decks, guardrails=guardrail_rows, pavement_rings=pavement_rings,
+                        occupied=[r['pos'][:2] for r in (*sign_records, *added) if 'pos' in r],
+                        roundabout_arrows=[(r['pos'], r['into']) for r in (*sign_records, *added)
+                                           if r.get('kind') == 'fr_roundabout_right']))
                     if rural_context:
                         import frruralservices
 

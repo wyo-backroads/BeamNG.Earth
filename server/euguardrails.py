@@ -273,6 +273,10 @@ def extend(frame,roads,box,elev,mapped,decks=(),*,context=None,gore_plans=()):
     import guardrails as g
     from roadphones import on_highways
     phones=on_highways(frame,roads,box,50)
+    if phones and decks:
+        from exitsigns import _on_deck
+
+        phones = [phone for phone in phones if not _on_deck(phone['point'][:2], decks, .65)]
     rsegs=g._road_segments(roads)
     clearance = _verge_clearance(rsegs) if rsegs is not None else None
     evidence=_verge_evidence(mapped if context is None else context)
