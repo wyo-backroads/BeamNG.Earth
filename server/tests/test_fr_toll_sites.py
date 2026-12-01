@@ -440,6 +440,35 @@ class TollSiteTest(unittest.TestCase):
                 _, signs = frtollsites.tile_layout(None, FRAME, box, flat, context, decks, include_sites=False)
                 self.assertEqual([(a.distance_m, a.centre[0]) for a in signs], expected)
 
+    def test_short_notice_returns_if_the_nearest_countdown_cannot_be_mounted(self):
+        spec = signroads.Spec(6., 'motorway', True, 1, kmh=70., drive_width=5., lanes=1)
+        line = np.array([[-600., 0.], [0., 0.], [100., 0.]])
+        pavements = signroads.Pavements([('osm:w17:road', spec, line, spec.width)])
+        context = SimpleNamespace(pavements=lambda *_: pavements)
+        nodes = [(0., 0., 'toll_booth', {'osm_toll_ways': [17]}, '117')]
+        tiles = [(-560., -100., -140., 100.), (-140., -100., 100., 100.)]
+        bridge = {'deck': True, 'n': np.array([[-250., -20.], [-250., 20.]]), 'w': 5.}
+        with (patch.object(frtollsites, '_source', return_value=(nodes, [])),
+              patch.object(frtollsites.frtollsource, 'nodes', return_value=nodes),
+              patch.object(euguardrails, 'country_at', return_value='FR')):
+            for decks, expected in [((), [(500, -500.), (250, -250.)]),
+                                    ([bridge], [(500, -500.), (None, -105.)])]:
+                signs = [sign for tile in tiles for sign in
+                         frtollsites.tile_layout(None, FRAME, tile, flat, context, decks, include_sites=False)[1]]
+                self.assertEqual([(sign.distance_m, sign.centre[0]) for sign in signs], expected)
+
+    def test_reviewed_private_service_spur_is_not_an_alternative_to_the_toll(self):
+        main = signroads.Spec(8., 'motorway', True, 1, kmh=90.)
+        motorway = ('osm:w17:road', main, np.array([[-500., 0.], [-56., 0.], [0., 0.], [50., 0.]]), main.width)
+        spur = np.array([[-56., 0.], [-56., 30.]])
+        service = signroads.Spec(5., 'service', False, 0)
+        nodes = [(0., 0., 'toll_booth', {'osm_toll_ways': [17]}, '117')]
+        for way, length in [(111773606, 500.), (111773607, 56.)]:
+            pavements = signroads.Pavements([motorway, (f'osm:w{way}:spur', service, spur, service.width)])
+            crossing, = frtollsites._crossings(nodes, pavements)
+            chain = list(frtollsites._upstream(crossing, frtollsites._approach_ends(pavements), 500.))
+            self.assertEqual(chain[0][1][-1], length)
+
     def test_countdown_traces_across_a_bridge_but_does_not_plant_on_it(self):
         spec = signroads.Spec(6., 'motorway', True, 1, kmh=90., drive_width=5., lanes=1)
         incoming = ('osm:w17:main', spec, np.array([[-1300., 0.], [-800., 0.]]), 6.)
@@ -509,6 +538,35 @@ class TollSiteTest(unittest.TestCase):
         guide = dict(centre=(x + 4., y, z), travel=sign.travel, width=2.)
         self.assertTrue(frtollsites._guide_conflict(sign, [guide]))
         self.assertFalse(frtollsites._guide_conflict(sign, [dict(guide, centre=(x + 12., y, z))]))
+
+    def test_two_way_toll_boards_follow_both_verified_approaches(self):
+        road = signroads.Spec(8., 'secondary', False, 0, kmh=50.)
+        before = np.array([[-160., 0.], [-60., 0.], [0., 0.]])
+        after = np.array([[0., 0.], [160., 0.]])
+        branch = np.array([[-60., 0.], [-60., 35.]])
+        pavements = signroads.Pavements([('osm:w41:west', road, before, road.width),
+                                        ('osm:w42:east', road, after, road.width),
+                                        ('osm:w43:bypass', road, branch, road.width)])
+        context = SimpleNamespace(pavements=lambda *_: pavements)
+        tiles = [(-260., -100., 0., 100.), (0., -100., 260., 100.)]
+        nodes = [(0., 0., 'toll_booth', {'osm_toll_ways': [41, 42]}, '116')]
+        with (patch.object(frtollsites, '_source', return_value=(nodes, [])),
+              patch.object(euguardrails, 'country_at', return_value='FR')):
+            signs = [sign for tile in tiles for sign in
+                     frtollsites.tile_layout(None, FRAME, tile, flat, context, include_sites=False)[1]]
+            nodes[0][3]['access'] = 'private'
+            self.assertEqual(frtollsites.tile_layout(None, FRAME, BOX, flat, context, include_sites=False), ([], []))
+            nodes[0][3].update(osm_toll_ways=[43], access='yes')
+            self.assertEqual(frtollsites.tile_layout(None, FRAME, BOX, flat, context, include_sites=False), ([], []))
+
+        self.assertEqual(len(signs), 2)
+        west, east = signs
+        self.assertAlmostEqual(west.centre[0], -48.)
+        self.assertAlmostEqual(east.centre[0], 105.)
+        self.assertLess(west.centre[1], -road.width / 2.)
+        self.assertGreater(east.centre[1], road.width / 2.)
+        self.assertEqual((west.travel, east.travel), ((1., 0.), (-1., 0.)))
+        self.assertTrue(all(sign.roadside and sign.name == 'PÉAGE' and not sign.lanes for sign in signs))
 
     def test_toll_group_keeps_distinct_approaches_and_collapses_same_ribbon(self):
         ramp = signroads.Spec(6., 'motorway', True, 1, True, 50., drive_width=5., lanes=1)

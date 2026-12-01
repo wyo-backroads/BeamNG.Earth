@@ -37,7 +37,11 @@ PAYMENT_STATION_M = 600
 # VINCI identifies the two Lançon A7 directions as offering télépéage sans arrêt.
 # https://radio.vinci-autoroutes.com/article/passer-le-peage-presque-sans-s-arreter-4276
 REVIEWED_STOPLESS = {'26410395', '26410440'}
-COUNTDOWN_MARGIN_M = 125.  # Includes neighbours whose candidate sign could conflict across a tile seam.
+# The A7 Lançon operations spur is private and gated (OSM n2430619384).
+# Overture retains the way id but does not carry access on its road ribbon.
+PRIVATE_SERVICE_WAYS = {111773606}
+# The short notice's tile also checks the 250 m board and its immediate competitors across a seam.
+COUNTDOWN_MARGIN_M = 315.
 # Every candidate stays in view of the tile owning any one of them, even when
 # the chosen advance and the obstructing guide are on opposite sides of a seam.
 ADVANCE_GUIDE_HALO_M = ADVANCE_MAX_M - min(ADVANCE_SHORT_STATIONS) + ADVANCE_GAP_M + 20.
@@ -372,7 +376,7 @@ def _mapped_barriers(md, frame, nodes, *, search_box=None):
     return signplacement.pavement(lines)
 
 
-def _crossings(nodes, pavements, roofs=(), *, physical=False):
+def _crossings(nodes, pavements, roofs=(), *, physical=False, two_way=False):
     outlines = exitsigns._outlines(pavements)
     result = []
     for x, y, kind, tags, ident in sorted(nodes, key=lambda row: (not str(row[4]).isdecimal(), str(row[4]))):
@@ -382,14 +386,18 @@ def _crossings(nodes, pavements, roofs=(), *, physical=False):
         close = np.flatnonzero(np.all(p + 4. >= outlines.lo, axis=1) & np.all(p - 4. <= outlines.hi, axis=1))
         under_roof = any(roof.replaceable and signplacement.inside(p, roof.ring) for roof in roofs)
         ways = set(tags.get('osm_toll_ways', ()))
+        if two_way and (historical := HISTORICAL_CROSSINGS.get(str(ident))) is not None:
+            ways.add(historical)
         roads, exact = [], []
         for i in close:
             row = pavements[i]
             fid, spec, _, _ = row
             direct = spec.oneway and spec.dir
-            if spec.cls not in frtollsource.ROAD_CLASSES or (not physical and not direct):
+            exact_way = exitsigns._way_id(fid) in ways
+            if (spec.cls not in frtollsource.ROAD_CLASSES or
+                    not (physical or direct or (two_way and not spec.oneway and exact_way))):
                 continue
-            if exitsigns._way_id(fid) in ways:
+            if exact_way:
                 exact.append(row)
             if spec.link or spec.cls in ('motorway', 'trunk') or (physical and spec.cls != 'unknown'):
                 roads.append(row)
@@ -1180,7 +1188,8 @@ def _approach_ends(pavements, grade_separated=()):
 
     starts, ends = defaultdict(list), defaultdict(list)
     for fid, spec, points, _ in chain(pavements, grade_separated):
-        if spec.cls not in DRIVE or len(points) < 2:
+        if (spec.cls not in DRIVE or len(points) < 2 or
+                (spec.cls == 'service' and exitsigns._way_id(fid) in PRIVATE_SERVICE_WAYS)):
             continue
         directions = (spec.dir,) if spec.oneway and spec.dir else (1, -1)
         for direction in directions:
@@ -1302,7 +1311,7 @@ def _advance_shoulder(frame, elev, ident, q, travel, spec, lanes, pavement, barr
     from frtolls import Foot, ROADSIDE_WIDTH_M, SUPPORT_HALF_M, profile_width
 
     right = np.array([travel[1], -travel[0]])
-    edge = max(spec.width / 2., max(lane.x + lane.width / 2. for lane in lanes))
+    edge = max(spec.width / 2., max((lane.x + lane.width / 2. for lane in lanes), default=0.))
     width = ROADSIDE_WIDTH_M if profile is None else profile_width(profile)
     for reach in (1.5, 2.25, 3.25, 4.5):
         x = edge + width / 2. + reach
@@ -1371,6 +1380,41 @@ def _advance(frame, elev, ident, crossing, connections, pavements, pavement, bar
         if candidate is not None and not blocked(candidate):
             return candidate
     return None
+
+
+def _two_way_advances(frame, elev, ident, crossing, connections, pavements, pavement, barriers, chunks, blocked):
+    """Mark both approaches to an exact public two-way crossing with roadside boards."""
+    from dem import DemUnavailable
+    import furniture
+    import revisit
+
+    crossing, sources, _ = _joined_crossing(crossing, pavements)
+    corridor = {(id(line), direction) for _, line in sources for direction in (1, -1)}
+    starts, _ = connections
+    for direction in (1, -1):
+        spec = crossing.spec._replace(dir=direction)
+        approach = replace(crossing, travel=direction * crossing.travel, spec=spec)
+        chain = _upstream(approach, (starts, {}), max(ADVANCE_STATIONS) + 1., corridor)
+        part = next(chain, None)
+        if part is None:
+            continue
+        _, arc, line, _, _ = part
+        for distance in (*ADVANCE_STATIONS, *ADVANCE_SHORT_STATIONS):
+            if distance >= arc[-1] - .01:
+                continue
+            points, heading = furniture._at(line, np.array([distance]))
+            q, travel = points[0], -heading[0]
+            if exitsigns._on_deck(q, chunks, spec.width / 2.):
+                continue
+            try:
+                sign = _advance_shoulder(frame, elev, f'{ident}:{direction}', q, travel, spec, (), pavement,
+                                         barriers, chunks)
+            except DemUnavailable:
+                revisit.fault(here=True)
+                continue
+            if sign is not None and not blocked(sign):
+                yield sign
+                break
 
 
 def _split_profile(site, crossing):
@@ -1508,17 +1552,17 @@ def _countdown_layout(md, frame, box, elev, context, chunks, left_hand, guide_bl
     area = np.asarray(box) + COUNTDOWN_MARGIN_M * spread
     anchors = frtollsource.nodes(frame, area + (limit + 12.) * spread)
     if not anchors:
-        return [], set()
+        return [], [], set()
     ax, ay = np.asarray([row[:2] for row in anchors]).T
     lat, lon, _ = frame.enu_to_geodetic(ax, ay, 0.)
     points = np.column_stack((lon, lat))
     margin = limit + COUNTDOWN_MARGIN_M
     pavements = _toll_pavements(context, frame, points, left_hand, margin, paint=False)
     if not pavements:
-        return [], set()
+        return [], [], set()
     crossings = _crossings(anchors, pavements)
     if not crossings:
-        return [], set()
+        return [], [], set()
     grade_separated = _approach_spans(frame, context, points, margin, left_hand)
     separated = {fid for fid, _, _, _ in grade_separated}
     connections = _approach_ends(pavements, grade_separated)
@@ -1532,7 +1576,7 @@ def _countdown_layout(md, frame, box, elev, context, chunks, left_hand, guide_bl
         start = crossing.line[0 if crossing.spec.dir > 0 else -1, :2]
         if dnp.norm(chain[0][2][-1] - start) <= 1.5:
             outlets[name].append(crossing)
-    projections, measured = [], set()
+    projections = []
     for crossing in sorted(crossings, key=lambda c: (c.spec.link, -(c.spec.lanes or 1), c.id)):
         name = str(crossing.tags.get('name') or crossing.tags.get('operator:ref') or '').strip().casefold()
         # An alternate lane is through to the same local toll only if its mapped start has a
@@ -1542,24 +1586,22 @@ def _countdown_layout(md, frame, box, elev, context, chunks, left_hand, guide_bl
         chain = list(_upstream(crossing, connections, limit + 1., peers)) if peers else chains[crossing.id]
         for distance in COUNTDOWN_STATIONS:
             station = _advance_station(crossing, chain, distance, (), numbered=True, separated=separated)
-            if station is None:
-                continue
-            measured.add(crossing.id)
-            if geotiles.box_owns(area, *station[0]):
-                projections.append((f'booth:{crossing.id}:{distance}', distance, station, None))
+            if station is not None and geotiles.box_owns(area, *station[0]):
+                projections.append((crossing.id, distance, station, None))
         if profile := _payment_advance_profile(crossing):
             station = _advance_station(crossing, chain, PAYMENT_STATION_M, (), numbered=True, separated=separated)
             if station is not None and geotiles.box_owns(area, *station[0]):
-                projections.append((f'booth:{crossing.id}:payment', PAYMENT_STATION_M, station, profile))
+                projections.append((crossing.id, PAYMENT_STATION_M, station, profile))
     if not projections:
-        return [], measured
+        return [], [], set()
 
     pavement = signplacement.Context(exitsigns._outlines(pavements))
     barriers = _mapped_barriers(md, frame, anchors, search_box=area + 45. * spread)
-    output, peers = [], []
-    for ident, distance, (q, travel, spec, lanes), profile in projections:
+    output, peers, placed, covered = [], [], [], set()
+    for crossing_id, distance, (q, travel, spec, lanes), profile in projections:
         if exitsigns._on_deck(q, chunks, spec.width / 2.):
             continue
+        ident = f"booth:{crossing_id}:{'payment' if profile is not None else distance}"
         try:
             candidate = (_advance_span(frame, elev, ident, q, travel, spec, lanes, pavements, pavement, barriers, chunks)
                          if profile is None else None)
@@ -1574,10 +1616,15 @@ def _countdown_layout(md, frame, box, elev, context, chunks, left_hand, guide_bl
         competing = _guide_conflict(candidate, peers)
         # A candidate only needs its immediate peers. Its priority therefore
         # does not change with the tiles that happen to be loaded around it.
-        peers.append(_advance_descriptor(candidate))
-        if not competing and geotiles.box_owns(box, *candidate.centre[:2]):
-            output.append(replace(candidate, distance_m=distance))
-    return output, measured
+        descriptor = _advance_descriptor(candidate)
+        peers.append(descriptor)
+        if not competing:
+            placed.append(descriptor)
+            if distance == min(COUNTDOWN_STATIONS):
+                covered.add(crossing_id)
+            if geotiles.box_owns(box, *candidate.centre[:2]):
+                output.append(replace(candidate, distance_m=distance))
+    return output, placed, covered
 
 
 def _advance_descriptor(sign):
@@ -1602,7 +1649,7 @@ def tile_layout(md, frame, box, elev, context, chunks=(), left_hand=False, *, gu
     def blocked(sign):
         return guide_blocked(sign) or _guide_conflict(sign, accepted)
 
-    advances, measured = _countdown_layout(md, frame, box, elev, context, chunks, left_hand, guide_blocked)
+    advances, countdown, covered = _countdown_layout(md, frame, box, elev, context, chunks, left_hand, guide_blocked)
     nodes, roofs = _source(md, frame, box, context, margin=max(ROOF_REACH_M, HALO_M + ADVANCE_MAX_M))
     if not nodes:
         return [], advances
@@ -1612,15 +1659,22 @@ def tile_layout(md, frame, box, elev, context, chunks=(), left_hand=False, *, gu
     roads = _toll_pavements(context, frame, lon_lat, left_hand)
     if not roads:
         return [], advances
-    crossings = _crossings(nodes, roads, roofs, physical=include_sites)
+    crossings = _crossings(nodes, roads, roofs, physical=include_sites, two_way=True)
     if not crossings:
         return [], advances
     pavement = signplacement.Context(exitsigns._outlines(roads))
     barriers = _mapped_barriers(md, frame, nodes)
     site_chunks = None
     connections = _approach_ends(roads)
-    accepted.extend(_advance_descriptor(sign) for sign in advances)
+    accepted.extend(countdown)
     sites = []
+
+    def keep(advance):
+        if euguardrails.country_at(frame, advance.centre) == 'FR':
+            accepted.append(_advance_descriptor(advance))
+            if geotiles.box_owns(box, *advance.centre[:2]):
+                advances.append(advance)
+
     for group, roof in _groups(crossings, roofs):
         split = (roof is not None and roof.replaceable and
                  any(c.spec.oneway and not c.spec.link and (c.spec.lanes or 1) >= 2 for c in group))
@@ -1641,10 +1695,16 @@ def tile_layout(md, frame, box, elev, context, chunks=(), left_hand=False, *, gu
         base = f'way:{roof.way}' if roof is not None and roof.way else f'booth:{major.id}'
         used_fids, used_sides = set(), set()
         for crossing in approaches:
-            if (not crossing.spec.oneway or crossing.spec.cls == 'service' or crossing.fid in used_fids
+            if (crossing.spec.cls == 'service' or crossing.fid in used_fids
                     or euguardrails.country_at(frame, (*crossing.point, 0.)) != 'FR'):
                 continue
             used_fids.add(crossing.fid)
+            if not crossing.spec.oneway:
+                if _exact_crossing(crossing):
+                    for sign in _two_way_advances(frame, elev, f'{base}:two-way:{crossing.id}', crossing,
+                                                  connections, roads, pavement, barriers, chunks, blocked):
+                        keep(sign)
+                continue
             side = 1 if dnp.dot(crossing.travel, major.travel) > 0. else -1
             ident = f'{base}:{side}:{crossing.id}' if side in used_sides else f'{base}:{side}'
             used_sides.add(side)
@@ -1652,14 +1712,11 @@ def tile_layout(md, frame, box, elev, context, chunks=(), left_hand=False, *, gu
                 profile = _split_profile(site, crossing)
                 advance = (_advance_split(frame, elev, ident+':split', crossing, connections, pavement, barriers,
                                           site_chunks or chunks, profile, blocked) if profile is not None else None)
-                if advance is None and crossing.id not in measured:
+                if advance is None and crossing.id not in covered:
                     advance = _advance(frame, elev, ident, crossing, connections, roads, pavement, barriers, chunks, blocked)
             except DemUnavailable:
                 revisit.fault(here=True)
                 continue
-            if advance is None or euguardrails.country_at(frame, advance.centre) != 'FR':
-                continue
-            accepted.append(_advance_descriptor(advance))
-            if geotiles.box_owns(box, *advance.centre[:2]):
-                advances.append(advance)
+            if advance is not None:
+                keep(advance)
     return sites, advances

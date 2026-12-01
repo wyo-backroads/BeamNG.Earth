@@ -21,6 +21,7 @@ BeamNG.drive’s Mod Manager to avoid duplicate signs at the test sites.
 | A26 Exit 4 ramp toll | `50.66824, 2.25616` | Thérouanne, off Exit 4 |
 | A26 Setques toll plaza | `50.71905, 2.17249` | Setques, toward the canopy |
 | A26 Setques divider booths | `50.7198164, 2.1712241` | Southeastbound toward the canopy |
+| D205 Mer toll approach | `47.7292681, 1.5076823` | Head 143° toward the first PÉAGE board and the plaza |
 | A10 Saint-Arnoult countdown and plaza | `48.5510581, 1.9232001` | Paris, northeastbound |
 | A7 Lançon-de-Provence toll plaza | `43.5947870, 5.1699259` | Across the plaza, east-southeastbound |
 | A7 Lançon-de-Provence westbound booth | `43.5928579, 5.1782286` | West-northwest toward the canopy |
@@ -126,8 +127,10 @@ for both passages. Narrow lane groups can use a booth just outside the painted
 edge. At blocked sites the planner draws modules with safe foundations and
 clearance.
 Verified toll-bound approaches have countdown boards at 1,000 m, 750 m, 500 m
-and 250 m where the connected road and ground offer enough clearance. Short
-ramps can use a closer PÉAGE board. Payment icons follow mapped lane tags.
+and 250 m where the connected road and ground offer enough clearance. An
+approach can use a closer PÉAGE board when the 250 m board cannot be fitted.
+Verified two-way toll roads, including D205 at Mer, can have a roadside PÉAGE
+board on each approach. Payment icons follow mapped lane tags.
 
 Mapped rest and service areas can get a blue exit strip and advance boards at
 1,000 m, 750 m, 500 m and 250 m along the directed motorway approach. The boards
