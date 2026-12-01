@@ -61,14 +61,66 @@ class FrenchCropTests(unittest.TestCase):
         self.assertEqual(styles[poly[50, 86]-1], 0)
         self.assertEqual(kinds[poly[50, 86]-1], genground.VINEYARD)
 
-    def test_cap_keeps_compact_patches_in_each_field(self):
+    def test_cap_keeps_continuous_furrows_in_each_field(self):
         points = np.array([(i, j) for i in range(15) for j in range(15)], dtype=float)
+        axis, scales = np.array([1., 0.]), np.ones(len(points))
         with patch.object(frcrops, 'CELL_MAX', 50):
-            a, b = frcrops._budget([(points, 'first'), (points+50, 'second')])
+            a, b = frcrops._budget([(points, 'first', 1, axis, 0, scales),
+                                     (points+50, 'second', 2, axis, 0, scales)])
         self.assertEqual((len(a[0]), len(b[0])), (25, 25))
         self.assertEqual((a[1], b[1]), ('first', 'second'))
-        self.assertLessEqual(np.abs(a[0]-7.).max(), 3.)
+        self.assertEqual(np.count_nonzero(a[0][:, 1] == 7.), 15)
+        self.assertLessEqual(np.abs(a[0][:, 1]-7.).max(), 1.)
         np.testing.assert_equal(a[0], b[0]-50.)
+
+    def test_field_lanes_stagger_and_reduced_footprints_fit_the_margin(self):
+        from polygon import Path
+
+        field = np.array([[-100., -60.], [100., -60.], [100., 60.], [-100., 60.]])
+        axis, turn = np.array([1., 0.]), np.array([0., 1.])
+        points = frcrops._staggered(field, (), axis, 35., 20., (.2, .4))
+        np.testing.assert_allclose(np.unique(points[:, 0] % 35.), [7., 24.5])
+        self.assertTrue(all(len(np.unique(points[points[:, 1] == y, 0] % 35.)) == 1 for y in set(points[:, 1])))
+        chm = SimpleNamespace(x0=-120., y0=80., dx=1., dy=1.)
+        mask = np.zeros((160, 240), bool)
+        points = np.array([[0., 54.], [40., 51.]])
+        full = frcrops._plantable(points, Path(field), (), axis, turn, 1., 1., chm, mask)
+        margin = frcrops._plantable(points, Path(field), (), axis, turn, 1., frcrops.FRINGE_SCALE, chm, mask)
+        np.testing.assert_array_equal(full, [False, False])
+        np.testing.assert_array_equal(margin, [False, True])
+
+    def test_rotated_footprint_excludes_only_actual_road_pixels(self):
+        chm = SimpleNamespace(x0=-40., y0=40., dx=1., dy=1.)
+        cells = np.zeros((80, 80), bool)
+        axis = np.array([1., 1.])/np.sqrt(2.)
+        turn = np.array([-axis[1], axis[0]])
+        p = np.zeros((1, 2))
+        cells[53, 53] = True                 # diagonal corner of the bounding box, outside the rows
+        self.assertTrue(frcrops._clear(p, axis, turn, 17.75, 10.15, chm, cells)[0])
+        cells[40, 40] = True                 # the road runs into the actual field stand
+        self.assertFalse(frcrops._clear(p, axis, turn, 17.75, 10.15, chm, cells)[0])
+
+    def test_fringe_tilt_matches_the_decimetre_scale_sent_to_the_forest(self):
+        heights = np.array(frcrops.FRINGE_HEIGHTS, np.float32)
+        zeros = np.zeros(len(heights))
+        ones = np.ones(len(heights), np.float32)
+        frame = geodesy.EnuFrame(43.59, 5.17)
+        items = veg.Items(zeros, zeros, heights, ones, ones.astype(np.uint8), np.array(veg.CROP_GROUPS, np.uint8),
+                          zeros.astype(np.float32), zeros.astype(np.float32), ones)
+        east, north = np.arange(len(heights))*40., zeros
+        probes = None
+
+        def ground(lat, lon):
+            nonlocal probes
+            probes = frame.geodetic_to_enu(lat, lon, 0.)[0]
+            return np.zeros_like(lat)
+
+        tilts = veg._vine_tilt(frame, items, east, north, ground)
+        rows = veg._tile_rows(items, east, north, zeros, tilts, False, frame.lat0, frame.lon0)
+        sent = np.array([row[6] for row in rows])
+        self.assertEqual(tuple(sent), frcrops.FRINGE_HEIGHTS)
+        np.testing.assert_allclose(probes[:len(east)]-east,
+                                   sent/np.array(frcrops.HEIGHTS)*(frcrops.HALF_ALONG_M-.45), atol=1e-5)
 
     def test_tint_preserves_openings_and_other_ground(self):
         kinds = np.array([[genground.CROP, genground.CROP], [genground.PAVED, genground.VINEYARD]])

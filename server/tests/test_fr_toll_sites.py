@@ -83,6 +83,54 @@ class TollSiteTest(unittest.TestCase):
         self.assertTrue(safe_site.pads)
         self.assertEqual(blocked_site.pads, ())
 
+    def test_single_lane_ramp_booth_uses_the_verge_without_narrowing_the_painted_lane(self):
+        spec = signroads.Spec(8.3, 'motorway', True, 1, True, drive_width=8., lanes=1, paint_offset=0.)
+        line = np.array([[-80., 0.], [0., 0.], [80., 0.]])
+        roads = signroads.Pavements([('osm:w9:link', spec, line, spec.width)])
+        nodes = [(0., 0., 'toll_booth', {'osm_toll_ways': [9]}, 'ramp')]
+        site, = frtollsites.plans(FRAME, BOX, flat, roads, nodes)
+        lane, = site.lanes
+        pad, = site.pads
+        self.assertEqual((lane.x, lane.width, lane.passage), (0., 8., None))
+        self.assertGreater(abs(pad.x) - pad.width / 2., spec.width / 2.)
+        self.assertLess(abs(pad.x) + pad.width / 2., site.width / 2.)
+        self.assertTrue(all(abs(foot.x - pad.x) > pad.width / 2. + frtolls.SUPPORT_HALF_M
+                            or abs(foot.y - pad.y) > pad.length / 2. + .36 for foot in site.supports))
+        mesh, _ = frtollsites.add_plazas(None, [site], (0., 0., 0.))[0]
+        self.assertIn(frtolls.TOLL_MATERIALS['glass'], {mesh.materials[i] for i in mesh.tm})
+
+        barriers = signplacement.pavement([(0.06, np.array([[-30., y], [30., y]])) for y in (-4.21, 4.21)])
+        blocked, = frtollsites.plans(FRAME, BOX, flat, roads, nodes, barriers=barriers)
+        self.assertEqual(blocked.pads, ())
+
+    def test_exact_two_way_link_join_keeps_both_lanes_and_frontages_open(self):
+        spec = signroads.Spec(8.3, 'motorway', False, 0, True)
+        paths = signroads.Pavements([
+            ('osm:w9:link', spec, np.array([[-100., 0.], [0., 0.]]), spec.width),
+            ('osm:w10:reverse-digitization', spec, np.array([[100., 0.], [0., 0.]]), spec.width),
+        ])
+        nodes = [(0., 0., 'toll_booth', {'osm_toll_ways': [9, 10]}, 'ramp')]
+        site, = frtollsites.plans(FRAME, BOX, flat, paths, nodes)
+        self.assertEqual([(lane.direction, lane.width, lane.options) for lane in site.lanes],
+                         [(-1, 4.15, ('arrow',)), (1, 4.15, ('arrow',))])
+        self.assertEqual({pad.direction for pad in site.pads}, {-1, 1})
+        self.assertTrue(all(lane.passage is None for lane in site.lanes))
+        self.assertTrue(all(abs(pad.x) - pad.width / 2. > spec.width / 2. for pad in site.pads))
+
+        unrelated, = frtollsites.plans(FRAME, BOX, flat, paths, [(0., 0., 'toll_booth', {'osm_toll_ways': [9]}, 'ramp')])
+        self.assertEqual(unrelated.pads, ())
+        self.assertEqual(sum(bool(lane.options) for lane in unrelated.lanes), 1)
+
+    def test_mer_keeps_the_booths_on_its_historical_native_ribbon(self):
+        spec = signroads.Spec(13.1, 'motorway', False, 0, True)
+        line = np.array([[-100., .29], [100., .29]])
+        paths = signroads.Pavements([('osm:w446900301:link', spec, line, spec.width)])
+        tags = {'osm_toll_ways': [38115596, 684461675]}
+        site, = frtollsites.plans(FRAME, BOX, flat, paths, [(0., 0., 'toll_booth', tags, '448438837')])
+        self.assertEqual({pad.direction for pad in site.pads}, {-1, 1})
+        unrelated, = frtollsites.plans(FRAME, BOX, flat, paths, [(0., 0., 'toll_booth', tags, 'other')])
+        self.assertEqual(unrelated.pads, ())
+
     def test_lane_signs_follow_the_generated_lane_grid_and_crossing_skew(self):
         road = signroads.Spec(13., 'motorway', True, 1, True, 30., drive_width=11.6, lanes=2, drive_offset=.875)
         roads = signroads.Pavements([

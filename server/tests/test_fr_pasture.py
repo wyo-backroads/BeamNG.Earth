@@ -1,5 +1,6 @@
 """Cow sprites stay within mapped grass pasture and the streaming budget."""
 
+import json
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
@@ -56,10 +57,18 @@ class FrenchPastureTest(unittest.TestCase):
             countries.return_value.at.return_value = 'BE'
             self.assertEqual(len(build(grass)), 0)
 
-    def test_sprite_is_four_triangles_with_no_collision_mesh(self):
+    def test_sprite_is_one_upright_double_sided_plane_with_no_collision_mesh(self):
         root = Path(__file__).resolve().parents[2]
         asset = root/'mod/beamng_earth/levels/beamng_earth/art/shapes/beamngEarth/fr_farm_animals/bne_fr_cow.dae'
         model = ElementTree.parse(asset)
         ns = {'dae': 'http://www.collada.org/2005/11/COLLADASchema'}
-        self.assertEqual(sum(int(p.get('count')) for p in model.findall('.//dae:triangles', ns)), 4)
+        self.assertEqual(sum(int(p.get('count')) for p in model.findall('.//dae:triangles', ns)), 2)
+        positions = model.find('.//dae:float_array[@id="bne_fr_cow2-g-p-a"]', ns)
+        self.assertIsNotNone(positions)
+        points = np.fromstring(positions.text, sep=' ').reshape(-1, 3)
+        np.testing.assert_array_equal(points, [(-1.45, 0., -.07), (1.45, 0., -.07),
+                                               (1.45, 0., 1.43), (-1.45, 0., 1.43)])
         self.assertFalse(any(node.get('name', '').startswith('Colmesh') for node in model.findall('.//dae:node', ns)))
+        material = json.loads(asset.with_name('main.materials.json').read_text())['bne_fr_cow']
+        self.assertTrue(material['doubleSided'])
+        self.assertTrue(material['alphaTest'])

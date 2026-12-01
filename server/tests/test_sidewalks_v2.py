@@ -1,8 +1,11 @@
 """Sidewalks v2 (sidewalks.V2, BNE_SIDEWALK_V2; the road revamp's P1d): the walk's own profile, rolled kerbs, walks
 across driveways, vanilla's curb return radii, corner slabs meeting the runs. The switch is read at import, so these
 tests set sidewalks.V2 for their own run; off, every builder is v1's (test_sidewalk_collision and the tile tests)."""
+import json
 import os
+from pathlib import Path
 import sys
+from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
@@ -10,6 +13,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import fast  # noqa: E402
+import cdae  # noqa: E402
 import geodesy  # noqa: E402
 import junctions  # noqa: E402
 import roads  # noqa: E402
@@ -69,6 +73,23 @@ class MeshTest(unittest.TestCase):
         (_, _, _, tagged), _ = self.build(self.walk(brick=True, town_mat=1))
         self.assertIn(sidewalks.BRICK, inferred)
         self.assertNotIn(sidewalks.BRICK, tagged)
+
+    def test_patch_mesh_slot_has_a_bundled_material_and_texture(self):
+        builder = sidewalks.Builder((0., 0., 0.), collision=True)
+        builder.add_walk(self.walk(marks=[(.40, .43, 2., 0., 1.)]), 2.5)
+        with TemporaryDirectory() as tmp:
+            mesh = Path(tmp) / 'walk.cdae'
+            builder.write(mesh)
+            names = {row['name'] for row in cdae.read(mesh)['materials']}
+        asset = Path(__file__).resolve().parents[2] / 'mod'
+        roadwear = asset / 'beamng_earth/levels/beamng_earth/art/shapes/beamngEarth/roadwear.materials.json'
+        repair = json.loads(roadwear.read_text())['bne_sidewalk_repair']
+        self.assertEqual(repair['mapTo'], 'repair1_west_coast_usa')
+        self.assertIn(repair['mapTo'], names)
+        sources = asset / 'texture_sources'
+        textures = json.loads((sources / 'textures.json').read_text())['textures']
+        texture = repair['Stages'][0]['baseColorMap'].lstrip('/')
+        self.assertTrue((sources / textures[texture]['source']).is_file())
 
     def test_per_vertex_reveal(self):
         hv = np.linspace(0.08, 0.20, 41)

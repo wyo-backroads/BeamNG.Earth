@@ -1,6 +1,6 @@
 -- luajit mod/tests/test_roadmapto.lua
--- roads.fixMapTo: a stock material whose mapTo is not its name (repair1_west_coast_usa, "unmapped_mat") never matched
--- the town sidewalk's patch mark (red NO MATERIAL, report 3 of 2026-11-28); its mapTo is set to its name, once.
+-- The mod-owned binding matches the current and cached sidewalk patch slot.
+-- On an older install that lacks it, the stock material can still be remapped.
 local dir = (arg[0]:match('^(.*)[/\\]') or '.')
 local T = dofile(dir .. '/testlib.lua')
 local S = dofile(dir .. '/stubs.lua')
@@ -20,4 +20,9 @@ T.check(roads.fixMapTo(function(n) return all[n] end) == #roads.MAPTO_FIX, 'all 
 T.check(all.repair1_west_coast_usa.f.mapTo == 'repair1_west_coast_usa', 'mapTo is the name')
 T.check(roads.fixMapTo(function(n) return all[n] end) == 0, 'second call changes nothing')
 T.check(roads.fixMapTo(function() return nil end) == 0, 'missing material: nothing')
+all.repair1_west_coast_usa = mat('unmapped_mat')
+all.bne_sidewalk_repair = mat('repair1_west_coast_usa')
+T.check(roads.fixMapTo(function(n) return all[n] end) == 0, 'mod material already binds the mesh slot')
+T.check(all.repair1_west_coast_usa.f.mapTo == 'unmapped_mat' and all.repair1_west_coast_usa.flushed == 0,
+  'a bundled binding leaves the stock material alone')
 T.done('roadmapto')

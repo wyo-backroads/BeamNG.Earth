@@ -2,9 +2,10 @@
 
 On Windows, launch the fork with `tester_france.bat`. On Linux, run
 `BNE_EU_ROAD_DETAILS=on BNE_FR_ROADS=on BNE_FR_HOUSES=on BNE_FR_HOUSES_INFER=on ./run_server.sh -- --regional-poles europe`.
-Keep **Highway signs** enabled for the motorway guides and PÉAGE approach boards,
-**Buildings** enabled for the toll plaza structures, and **Trees** enabled for the
-roadside safety boards. They all appear automatically as you drive.
+Keep **Highway signs** enabled for motorway guides and PÉAGE approach boards,
+**Buildings** enabled for toll plaza structures and local direction boards, and
+**Trees** enabled for roadside safety boards. They appear automatically as you
+drive.
 
 If the earlier French road signs ZIP is still installed, deactivate it in
 BeamNG.drive’s Mod Manager to avoid duplicate signs at the test sites.
@@ -46,7 +47,7 @@ BeamNG.drive’s Mod Manager to avoid duplicate signs at the test sites.
 | A10 Exit 16 Chambord tourist signs | `47.7344760, 1.5141095` | Head 237° toward the Mer–Chambord exit |
 | D301 center-post guide | `50.4528684, 2.5639449` | Sign location, eastbound toward Lens |
 | D301 Houdain bend warning and blue chevrons | `50.4592680, 2.5387613` | Bend warning, northeastbound |
-| D301 Houdain-Centre roundabout route diagram | `50.4520839, 2.5469751` | Head 296° toward the roundabout |
+| D301 Houdain-Centre roundabout route diagram | `50.4525325, 2.5460155` | Sign on the westbound shoulder. Start at `50.4520839, 2.5469751`, head 296°, and drive about 85 m |
 | D301 / D57 no-left-turn sign | `50.4634775, 2.5355995` | Sign location, northwestbound |
 | Calais Rue du Nord water tower | `50.9571147, 1.8761574` | Tower location |
 | N89/E70 Artigues-près-Bordeaux | `44.8687823, -0.5004103` | Bordeaux, westbound |

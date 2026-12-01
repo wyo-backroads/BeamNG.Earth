@@ -70,28 +70,38 @@ def texture(kind):
     return img
 
 
+def _ribbon(mesh, material, points, phase):
+    for (x, y, top), (xx, yy, tt) in zip(points[:-1], points[1:]):
+        u0, u1 = phase + x*.233, phase + xx*.233
+        mesh.face(material, ((x, y, -.75), (xx, yy, -.75), (xx, yy, tt), (x, y, top)),
+                  ((u0, 0.), (u1, 0.), (u1, 1.), (u0, 1.)))
+
+
 def module(material, height, near):
     m = Mesh()
-    y_rows = (-9.30, -7.75, -6.20, -4.65, -3.10, -1.55, 0., 1.55, 3.10, 4.65, 6.20, 7.75, 9.30)
-    if not near:
-        y_rows = y_rows[::2]
-    # Sink the ends on uneven ground while keeping the authored crop height.
-    low = -.75
-    # Texture repeats keep stalk spacing without subdividing the full-length cards.
-    for i, y in enumerate(y_rows):
-        drift = .30 if i % 2 else -.30
-        phase = i * .173
-        uv = ((phase, 0.), (8.+phase, 0.), (8.+phase, 1.), (phase, 1.))
-        m.face(material, ((-17.2, y, low), (17.2, y+drift, low),
-                          (17.2, y+drift, height), (-17.2, y, height)), uv)
-    crosses = (-15.5, -11.1, -6.7, -2.3, 2.1, 6.5, 10.9, 15.3)
-    if not near:
-        crosses = crosses[::2]
-    for i, x in enumerate(crosses):
-        phase = i * .233
-        uv = ((phase, 0.), (4.+phase, 0.), (4.+phase, 1.), (phase, 1.))
-        m.face(material, ((x, -9.7, low), (x-.64, 9.7, low),
-                          (x-.64, 9.7, height), (x, -9.7, height)), uv)
+    seeds = Random(104)
+    row_count = 21 if material.endswith('cereal') else 19
+    for i in range(row_count):
+        # Each row has its own density, broken ends, bends and crown height.
+        # There are no transverse walls across an entire crop stand.
+        y = 19.4*((i+.5)/row_count-.5) + seeds.uniform(-.10, .10)
+        xa, xb = -17.38+seeds.uniform(0., 1.05), 17.38-seeds.uniform(0., 1.05)
+        phase = seeds.random()
+        top = height*seeds.uniform(.80, 1.02)
+        sway = seeds.uniform(-.35, .35)
+        points = [(xa, y, top),
+                  (-6.+seeds.uniform(-1.4, 1.4), y+sway, top*seeds.uniform(.92, 1.05)),
+                  (6.+seeds.uniform(-1.4, 1.4), y-sway, top*seeds.uniform(.91, 1.06)),
+                  (xb, y, top*seeds.uniform(.92, 1.05))]
+        offset = seeds.uniform(-12., 12.)
+        wing = seeds.uniform(.26, .39)
+        if near:
+            _ribbon(m, material, points, phase)
+            # One short diagonal leaf cluster lends the furrow depth when
+            # viewed end-on, without filling the bare space between rows.
+            _ribbon(m, material, [(offset-.48, y-wing, top*.96), (offset+.52, y+wing, top*.92)], phase+.41)
+        elif i % 2 == 0:
+            _ribbon(m, material, (points[0], points[-1]), phase)
     return m
 
 

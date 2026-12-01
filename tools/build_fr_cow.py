@@ -1,4 +1,4 @@
-"""Build a two-plane Holstein sprite for the streamed French pasture props."""
+"""Build a double-sided Holstein sprite for the streamed French pasture props."""
 
 import argparse
 import json
@@ -35,9 +35,10 @@ def build():
     shape = Mesh()
     half, bottom = 1.45, -.07
     uv = ((0., 0.), (1., 0.), (1., 1.), (0., 1.))
-    for x, y in ((half, 0.), (0., half)):
-        shape.face(NAME, ((-x, -y, bottom), (x, y, bottom),
-                          (x, y, HEIGHT), (-x, -y, HEIGHT)), uv)
+    # The same alpha-tested silhouette is visible from either flank. A
+    # second upright plane would cross the body and show an extra cow at angles.
+    shape.face(NAME, ((-half, 0., bottom), (half, 0., bottom),
+                      (half, 0., HEIGHT), (-half, 0., HEIGHT)), uv)
     write_dae(out/f'{NAME}.dae', NAME, [(2, shape)], Mesh())
     vfs = '/' + ASSET.as_posix()
     material = {'name': NAME, 'mapTo': NAME, 'class': 'Material', 'version': 1.5,

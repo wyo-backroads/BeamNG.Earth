@@ -433,6 +433,29 @@
       {}
     ]
   },
+  "bne_sidewalk_repair": {
+    "name": "bne_sidewalk_repair",
+    "mapTo": "repair1_west_coast_usa",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "b1e0d002-0015-4a11-9c01-000000000015",
+    "annotation": "ASPHALT",
+    "translucent": true,
+    "translucentZWrite": false,
+    "translucentRecvShadows": true,
+    "castShadows": false,
+    "Stages": [
+      {
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/eu_surfaces/light_asphalt.color.dds",
+        "baseColorFactor": [0.72, 0.72, 0.72, 0.84],
+        "metallicFactor": 0,
+        "roughnessFactor": 0.98
+      },
+      {},
+      {},
+      {}
+    ]
+  },
   "bne_edge_gravel": {
     "name": "bne_edge_gravel",
     "mapTo": "bne_edge_gravel",

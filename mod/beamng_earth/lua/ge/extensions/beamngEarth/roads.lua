@@ -349,12 +349,13 @@ function M.loadWalkMaterials(walk)
   end
 end
 
--- Stock materials whose mapTo is not their own name: a mesh finds a material by its mapTo, so a shape naming one of these
--- got the engine's red NO MATERIAL (2026-11-28 report 3: the town sidewalk's patch mark, stock repair1_west_coast_usa
--- has mapTo "unmapped_mat"; 438 "[NO-MATERIAL] Unable to find material mapping" lines in a Fells Point drive).
--- Their mapTo is set to the name once the files are loaded.
+-- Both cached and new sidewalk meshes name this stock slot. The mod's material
+-- maps it directly, independent of the stock object advertising "unmapped_mat".
+-- Retain stock remapping as a fallback if the bundled material was not loaded.
 M.MAPTO_FIX = { 'repair1_west_coast_usa' }
 function M.fixMapTo(find)
+  local patch = find('bne_sidewalk_repair')
+  if patch and patch:getField('mapTo', 0) == 'repair1_west_coast_usa' then return 0 end
   local fixed = 0
   for _, name in ipairs(M.MAPTO_FIX) do
     local m = find(name)

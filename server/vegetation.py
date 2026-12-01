@@ -2153,8 +2153,12 @@ def _vine_tilt(frame, it, e, n, elev):
     yaw = np.radians(np.asarray(it.yaw, np.float64)[k])
     c, s = dnp.cos(yaw), dnp.sin(yaw)
     a = np.where(single, 0.5 * VINE_SEG_M - 0.3, 0.5 * VINE_ALONG_M - 1.0)
-    a = np.where(crop[k], frcrops.HALF_ALONG_M-.45, a)
-    w = np.where(crop[k], frcrops.HALF_ACROSS_M-.35, VINE_ROW_M)
+    w = np.full(len(k), VINE_ROW_M)
+    growing = crop[k]
+    crop_index = grp[k[growing]] - CROP_GROUPS[0]
+    size = np.asarray(it.height[k[growing]], np.float64) / np.asarray(frcrops.HEIGHTS)[crop_index]
+    a[growing] = (frcrops.HALF_ALONG_M-.45)*size
+    w[growing] = (frcrops.HALF_ACROSS_M-.35)*size
     ex = np.concatenate([e[k] + a * c, e[k] - a * c, e[k] - w * s, e[k] + w * s])
     ny = np.concatenate([n[k] + a * s, n[k] - a * s, n[k] + w * c, n[k] - w * c])
     la, lo, _ = frame.enu_to_geodetic(ex, ny, np.zeros(len(ex)))

@@ -10,11 +10,11 @@
 </library_materials>
 <library_geometries>
 <geometry id="bne_fr_cow2-g"><mesh>
-<source id="bne_fr_cow2-g-p"><float_array id="bne_fr_cow2-g-p-a" count="24">-1.45 -0 -0.07 1.45 0 -0.07 1.45 0 1.43 -1.45 -0 1.43 -0 -1.45 -0.07 0 1.45 -0.07 0 1.45 1.43 -0 -1.45 1.43</float_array><technique_common><accessor source="#bne_fr_cow2-g-p-a" count="8" stride="3"><param name="X" type="float"/><param name="Y" type="float"/><param name="Z" type="float"/></accessor></technique_common></source>
-<source id="bne_fr_cow2-g-n"><float_array id="bne_fr_cow2-g-n-a" count="24">0 -1 0 0 -1 0 0 -1 0 0 -1 0 1 0 0 1 0 0 1 0 0 1 0 0</float_array><technique_common><accessor source="#bne_fr_cow2-g-n-a" count="8" stride="3"><param name="X" type="float"/><param name="Y" type="float"/><param name="Z" type="float"/></accessor></technique_common></source>
-<source id="bne_fr_cow2-g-uv"><float_array id="bne_fr_cow2-g-uv-a" count="16">0 0 1 0 1 1 0 1 0 0 1 0 1 1 0 1</float_array><technique_common><accessor source="#bne_fr_cow2-g-uv-a" count="8" stride="2"><param name="S" type="float"/><param name="T" type="float"/></accessor></technique_common></source>
+<source id="bne_fr_cow2-g-p"><float_array id="bne_fr_cow2-g-p-a" count="12">-1.45 0 -0.07 1.45 0 -0.07 1.45 0 1.43 -1.45 0 1.43</float_array><technique_common><accessor source="#bne_fr_cow2-g-p-a" count="4" stride="3"><param name="X" type="float"/><param name="Y" type="float"/><param name="Z" type="float"/></accessor></technique_common></source>
+<source id="bne_fr_cow2-g-n"><float_array id="bne_fr_cow2-g-n-a" count="12">0 -1 0 0 -1 0 0 -1 0 0 -1 0</float_array><technique_common><accessor source="#bne_fr_cow2-g-n-a" count="4" stride="3"><param name="X" type="float"/><param name="Y" type="float"/><param name="Z" type="float"/></accessor></technique_common></source>
+<source id="bne_fr_cow2-g-uv"><float_array id="bne_fr_cow2-g-uv-a" count="8">0 0 1 0 1 1 0 1</float_array><technique_common><accessor source="#bne_fr_cow2-g-uv-a" count="4" stride="2"><param name="S" type="float"/><param name="T" type="float"/></accessor></technique_common></source>
 <vertices id="bne_fr_cow2-g-v"><input semantic="POSITION" source="#bne_fr_cow2-g-p"/></vertices>
-<triangles count="4" material="bne_fr_cow-mat"><input semantic="VERTEX" source="#bne_fr_cow2-g-v" offset="0"/><input semantic="NORMAL" source="#bne_fr_cow2-g-n" offset="0"/><input semantic="TEXCOORD" source="#bne_fr_cow2-g-uv" offset="0" set="0"/><p>0 1 2 0 2 3 4 5 6 4 6 7</p></triangles>
+<triangles count="2" material="bne_fr_cow-mat"><input semantic="VERTEX" source="#bne_fr_cow2-g-v" offset="0"/><input semantic="NORMAL" source="#bne_fr_cow2-g-n" offset="0"/><input semantic="TEXCOORD" source="#bne_fr_cow2-g-uv" offset="0" set="0"/><p>0 1 2 0 2 3</p></triangles>
 </mesh></geometry>
 </library_geometries>
 <library_visual_scenes><visual_scene id="scene" name="scene">
