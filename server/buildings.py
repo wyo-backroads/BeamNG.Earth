@@ -851,7 +851,8 @@ class Spec:
     """What is built for one footprint (decided by plan())."""
     __slots__ = ("ring", "floors", "floor_h", "height", "roof", "roof_mat", "facade", "band", "shop", "plain", "min_h", "wall", "door", "windows", "front", "steeple", "stoop",
                  "sign", "porch", "cls", "seed", "deck", "pitch", "portal", "gring", "ship", "fr_house", "across", "hi",
-                 "roof_h", "hf", "holes", "skel", "skel_cap", "tank", "street", "slope_dir", "ml", "pp", "fr_church")
+                 "roof_h", "hf", "holes", "skel", "skel_cap", "tank", "street", "slope_dir", "ml", "pp", "fr_church",
+                 "fr_church_finish")
 
     def __init__(self, **kw):
         for k in self.__slots__:
@@ -1040,7 +1041,7 @@ def _french_church_profile(spec, attrs, lat, lon):
     if religion not in ("", "christian") or roof not in ("", "gabled"):
         return None
     lat, lon = attrs.get("_fr_location", (lat, lon))
-    from house_regions import profile
+    from house_regions import department, profile
     region = profile(lat, lon, attrs.get("_fr_altitude"))
     if region is None and lat is not None and lon is not None and np.isfinite((lat, lon)).all():
         import countrybounds
@@ -1050,6 +1051,14 @@ def _french_church_profile(spec, attrs, lat, lon):
         import frchurches
         if not frchurches.fits(spec):
             return None
+        if region in ('central', 'mediterranean', 'alpine'):
+            dep = department(lat, lon)
+            if dep in ('15', '43', '63'):
+                return 'auvergne'
+            if dep in ('2A', '2B'):
+                return 'corsica'
+            if region == 'alpine' and dep in ('04', '05'):
+                return 'southern_alps'
     return region
 
 
@@ -1636,10 +1645,17 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
     if skel:
         spec.pitch = skel_pitch
     spec.fr_church = _french_church_profile(spec, attrs, lat, lon)
-    if spec.fr_church and h_src in ML_HEIGHT_SOURCES:
-        # Street-level churches can be taller than their satellite height estimates.
-        min_eave = 3.4 if spec.cls == "chapel" else 4.5
-        spec.height = max(spec.height, min_eave)
+    if spec.fr_church:
+        body = spec.wall if fm and spec.wall else 'bne_brick_red' if fm == 'brick' else None
+        finish = parse_color(attrs.get('facade_color'))
+        if finish is not None and body:
+            body = custom_look(LOOKS[body][0], facade_tone(finish))
+        mapped_roof = spec.roof_mat if (rmat or parse_color(attrs.get('roof_color')) is not None) else None
+        spec.fr_church_finish = (body, mapped_roof, facade_tone(finish) if finish is not None else None)
+        if h_src in ML_HEIGHT_SOURCES:
+            # Street-level churches can be taller than their satellite height estimates.
+            min_eave = 3.4 if spec.cls == "chapel" else 4.5
+            spec.height = max(spec.height, min_eave)
     return francehouses.adapt(spec, attrs, lat, lon)
 
 

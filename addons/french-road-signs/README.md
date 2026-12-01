@@ -210,12 +210,15 @@ destinations when their access road can be matched. The blue camping panels
 follow the site's mapped tent and caravan facilities. Triangular AB2 priority
 warnings come from mapped signs or confirmed controls at the next junction.
 
-The France tester builds stone naves, chapels and several bell tower variants
-from eligible mapped church footprints. The walls and roof follow the
-footprint, and the tower is fitted inside it. Models use regional slate or
-clay roofing and are grounded against the same terrain as other buildings.
-Examples include Église Saint-Omer in Setques (50.71266, 2.16229) and
-Chapelle Saint-Symphorien in Lançon-Provence (43.58853, 5.16811).
+The France tester fits churches and chapels to eligible mapped footprints.
+Regional designs include brick and slate spires in the north, granite and open
+belfries in Brittany, sandstone towers with two-slope roofs in Alsace, metal
+onion domes in the Alps, clay-tiled bell walls in Toulouse and Provence,
+low hipped towers in the Basque Country, and dark masonry in Auvergne. At street
+level, the models have recessed doors, glazing, carved stone surrounds, and
+visible bells or timber louvres. They share the building materials and terrain
+grounding used elsewhere in the world. Examples include Église Saint-Omer in
+Setques (50.71266, 2.16229) and Église Saint-Nicolas in Combloux (45.89609, 6.64192).
 
 ### Town furniture and signs
 

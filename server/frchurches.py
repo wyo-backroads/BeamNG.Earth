@@ -5,6 +5,8 @@ import numpy as np
 
 import dmath
 import dnp
+from frchurchfacades import Detail, wall
+from frchurchprofiles import for_region
 from polygon import contains_points
 
 
@@ -14,7 +16,7 @@ def fits(spec):
 
     ring = np.asarray(spec.ring)
     return (not spec.holes and not spec.portal and (spec.min_h or 0.) <= .5
-            and (spec.height or 0.) >= 2.5 and 3 <= len(ring) <= 48
+            and (spec.height or 0.) >= 2.5 and 3 <= len(ring) <= 96
             and np.isfinite(ring).all() and abs(b._area2(ring)) >= 32.)
 
 
@@ -58,62 +60,6 @@ def _nave_roof(mesh, ring, faces, centre, axis, across, half, eave, rise, materi
     return roof
 
 
-def _wall(mesh, p, q, base, roof, masonry, trim, shade, footprint, windows=(), ridge=None):
-    """Build an exterior wall with shallow arched recesses cut into its face."""
-    direction = q-p
-    length = math.hypot(*direction)
-    tangent = direction/length
-    inward = np.array([-tangent[1], tangent[0]])
-
-    def at(x, z, inset=0.):
-        a = p+x*tangent+inset*inward
-        return (float(a[0]), float(a[1]), z)
-
-    def top(x):
-        return roof(p+x*tangent)
-
-    def strip(a, b, low_a, low_b, high_a, high_b, material=masonry):
-        if b-a <= 1e-5 or max(high_a-low_a, high_b-low_b) <= 1e-5:
-            return
-        uv = ((a/2.4, low_a/2.4), (b/2.4, low_b/2.4), (b/2.4, high_b/2.4), (a/2.4, high_a/2.4))
-        mesh.quad(at(a, low_a), at(b, low_b), at(b, high_b), at(a, high_a), *uv, material)
-
-    def above(a, b, low_a, low_b):
-        if ridge is not None and a+1e-5 < ridge < b-1e-5:
-            lower = low_a+(low_b-low_a)*(ridge-a)/(b-a)
-            strip(a, ridge, low_a, lower, top(a), top(ridge))
-            strip(ridge, b, lower, low_b, top(ridge), top(b))
-        else:
-            strip(a, b, low_a, low_b, top(a), top(b))
-
-    start = 0.
-    for at_x, width, sill, spring, radius in windows:
-        half = width/2
-        left, right = at_x-half, at_x+half
-        if left < start or right > length or min(top(left), top(right)) < spring+radius+.12:
-            continue
-        recess_depth = .062
-        inner = p+np.array([left, at_x, right])[:, None]*tangent+recess_depth*inward
-        if not contains_points(footprint, inner).all():
-            continue
-        above(start, left, base, base)
-        strip(left, right, base, base, sill, sill)
-        arch = [(at_x+half*x, spring+radius*dmath.sqrt(1.-abs(x)))
-                for x in (-1., -.52, 0., .52, 1.)]
-        for (a, za), (b, zb) in zip(arch[:-1], arch[1:]):
-            above(a, b, za, zb)
-        outline = [(left, sill), (right, sill), *reversed(arch)]
-        face = [at(x, z) for x, z in outline]
-        recess = [at(x, z, recess_depth) for x, z in outline]
-        for i, a in enumerate(face):
-            j = (i+1) % len(face)
-            mesh.quad(a, face[j], recess[j], recess[i], (0., 0.), (1., 0.), (1., .1), (0., .1), trim)
-        for a, b in zip(recess[1:-1], recess[2:]):
-            mesh.tri(recess[0], a, b, (0., 0.), (.5, .9), (1., 1.), shade)
-        start = right
-    above(start, length, base, base)
-
-
 def _rect(centre, axis, across, a, b):
     return np.array([centre+axis*x+across*y for x, y in ((-a, -b), (a, -b), (a, b), (-a, b))])
 
@@ -136,38 +82,150 @@ def _inside_rectangle(ring, centre, axis, across, depth, width):
     return True
 
 
-def _tower_fit(ring, centre, axis, across, half_length, half_width, seed, chapel):
-    side = min(2.65, max(1.15, half_width*.50))
+def _tower_fit(ring, centre, axis, across, half_length, half_width, seed, crown):
+    side = min(3.20, max(1.15, half_width*.51))
     end = 1. if seed < .52 else -1.
     offset = 0. if seed < .69 else (-.34 if seed < .87 else .34)*half_width
-    gable = chapel and (half_width < 3.5 or seed < .23)
+    wall_belfry = crown in ('bell_wall', 'stepped_wall')
     for side in (side, .74*side):
-        depth, width = (.31, min(1.32, side)) if gable else (side, side)
+        depth, width = (.32, side) if wall_belfry else (side, side)
         for direction, shift, factor in ((end, offset, 1.), (end, 0., 1.), (-end, 0., 1.),
                                          (end, 0., .57), (-end, 0., .57), (end, 0., .16)):
             p = centre+axis*(direction*max(0., half_length-depth-.22)*factor)+across*shift
             if _inside_rectangle(ring, p, axis, across, depth+.10, width+.10):
-                return p, depth, width, gable
+                return p, depth, width
     return None
 
 
-def _spire(mesh, square, centre, top, height, slate):
-    # A square base becomes an octagonal slate spire above a short skirt.
-    octagon = [corner+fraction*(square[(i+1) % 4]-corner)
-               for i, corner in enumerate(square) for fraction in (.20, .80)]
-    shoulders = np.asarray(octagon)*.77+centre*.23
-    tip = (float(centre[0]), float(centre[1]), top+height)
-    for i, a in enumerate(octagon):
-        j = (i+1) % 8
-        b, c, d = octagon[j], shoulders[j], shoulders[i]
-        upper = top+height*.23
-        width = math.hypot(*(b-a))
-        mesh.quad((*a, top), (*b, top), (*c, upper), (*d, upper),
-                  (0., 0.), (width/1.6, 0.), (width/1.6, height*.23/1.6), (0., height*.23/1.6), slate)
-        mesh.tri((*d, upper), (*c, upper), tip, (0., 0.), (width/1.6, 0.), (width/3.2, height/1.6), slate)
+def _octagon(square):
+    return np.array([corner + f*(square[(i+1) % 4]-corner)
+                     for i, corner in enumerate(square) for f in (.27, .73)])
+
+
+def _ring_section(mesh, lower, z0, upper, z1, material, repeat):
+    for i, a in enumerate(lower):
+        j = (i+1) % len(lower)
+        b, c, d = lower[j], upper[j], upper[i]
+        u, v = math.hypot(*(b-a))/repeat, math.hypot(*(c-d))/repeat
+        h = math.hypot(math.hypot(*((c+d-a-b)*.5)), z1-z0)/repeat
+        if v < 1e-8:
+            mesh.tri((*a, z0), (*b, z0), (*d, z1), (0., 0.), (u, 0.), (u*.5, h), material)
+        else:
+            offset = (u-v)*.5
+            mesh.quad((*a, z0), (*b, z0), (*c, z1), (*d, z1),
+                      (0., 0.), (u, 0.), (offset+v, h), (offset, h), material)
+
+
+def _square_shoulders(mesh, square, octagon, z, material):
+    import buildings as b
+
     for i, corner in enumerate(square):
-        mesh.tri((*corner, top), (*octagon[i*2], top), (*octagon[(i*2-1) % 8], top),
-                 (0., 0.), (.4, .1), (.1, .4), slate)
+        points = [corner, octagon[2*i], octagon[(2*i-1) % 8]]
+        _surface(mesh, points, lambda _: z, material, lambda p: (p[0]/b.ROOF_UV_M, p[1]/b.ROOF_UV_M))
+
+
+def _crown_roof(mesh, square, centre, z, height, material, form):
+    import buildings as b
+
+    octagon = _octagon(square)
+    _square_shoulders(mesh, square, octagon, z, material)
+    outline = octagon-centre
+    shapes = {
+        'needle': ((0., 1.), (.21, .77), (1., 0.)),
+        'spire': ((0., 1.), (.12, .93), (1., 0.)),
+        'onion': ((0., 1.), (.16, .72), (.29, .84), (.46, .95), (.62, .77),
+                  (.76, .43), (.88, .19), (.95, .14), (1., 0.)),
+        'octagon': ((0., 1.), (.16, .93), (.30, .82), (1., 0.)),
+    }[form]
+    for (lo, outer), (hi, inner) in zip(shapes, shapes[1:]):
+        _ring_section(mesh, centre+outline*outer, z+lo*height, centre+outline*inner, z+hi*height,
+                      material, b.ROOF_UV_M)
+
+
+def _hip_roof(mesh, square, centre, axis, depth, width, z, rise, material):
+    import buildings as b
+
+    ridge = axis*max(depth*.14, depth-width*.68)
+    upper = np.array((centre-ridge, centre+ridge, centre+ridge, centre-ridge))
+    _ring_section(mesh, square, z, upper, z+rise, material, b.ROOF_UV_M)
+
+
+def _cross(mesh, centre, axis, z, height, material):
+    import buildings as b
+
+    if height <= .2:
+        return
+    b._box_tiled(mesh, centre, axis, .026, .026, z-.03, z+height, material)
+    b._box_tiled(mesh, centre, axis, height*.30, .026, z+height*.62, z+height*.70, material)
+
+
+def _bell(mesh, centre, z, radius, material):
+    import buildings as b
+
+    shape = np.array([[dmath.cos(i*math.tau/8), dmath.sin(i*math.tau/8)] for i in range(8)])
+    for (lo, outer), (hi, inner) in zip(((0., 1.), (.28, .81), (1.13, .53)),
+                                       ((.28, .81), (1.13, .53), (1.42, .12))):
+        _ring_section(mesh, centre+radius*outer*shape, z+radius*lo,
+                      centre+radius*inner*shape, z+radius*hi, material, b.SIDING_UV_M)
+
+
+def _bell_stage(mesh, centre, axis, across, depth, width, z, height, stone, trim, metal, detailed):
+    import buildings as b
+
+    b._box_tiled(mesh, centre, axis, depth, width, z, z+.13, trim)
+    if detailed:
+        post = min(depth, width)*.25
+        for p in _rect(centre, axis, across, depth-post, width-post):
+            b._box_tiled(mesh, p, axis, post, post, z+.13, z+height-.17, stone)
+        b._box_tiled(mesh, centre, axis, depth-.03, .075, z+height-.39, z+height-.23, trim)
+        radius = min(.47, width*.31)
+        bottom = z+.49
+        _bell(mesh, centre, bottom, radius, metal)
+        b._box_tiled(mesh, centre, axis, .028, .028, bottom+1.37*radius, z+height-.32, metal)
+    else:
+        b._box_tiled(mesh, centre, axis, depth*.97, width*.97, z+.13, z+height-.17, stone)
+    b._box_tiled(mesh, centre, axis, depth, width, z+height-.17, z+height, trim)
+
+
+def _bell_wall(mesh, point, axis, across, depth, width, z, nave_roof, style, stones, cover, details):
+    import buildings as b
+
+    masonry, trim, shade, metal = stones
+    stepped = style.crown == 'stepped_wall'
+    peak = z+2.15
+    # Two facing apertures meet at the middle of the thin masonry wall.
+    square = _rect(point, axis, across, depth, width)
+    base = min(nave_roof(p) for p in square)-.18
+    counts = 3 if stepped and width > 1.95 else 2 if width > 1.35 else 1
+    roof = _nave_roof(mesh, square, b.triangulate(square), point, axis, across, width,
+                      peak, .18 if stepped else min(.83, width*.45), cover, b.ROOF_UV_M)
+    for j, a in enumerate(square):
+        q = square[(j+1) % 4]
+        size = math.hypot(*(q-a))
+        opening = Detail('open_belfry', None, shade, trim, pointed=style.pointed, depth=depth) if details else None
+        windows = [(size*(k+1)/(counts+1), min(.96, size/(counts+1)*.72), z+.28, z+1.28, .37)
+                   for k in range(counts)] if details and j % 2 else ()
+        wall(mesh, a, q, base, roof, masonry, trim, shade, square, windows,
+             size/2 if j % 2 else None, detail=opening)
+    if details:
+        for k in range(counts):
+            p = point+across*(-width+2*width*(k+1)/(counts+1))
+            _bell(mesh, p, z+.54, .22, metal)
+            b._box_tiled(mesh, p, axis, .025, .025, z+.84, z+1.67, metal)
+    peak = roof(point)
+    if stepped:
+        upper_width = width*.48
+        storey = _rect(point, axis, across, depth, upper_width)
+        top = peak+1.18
+        for j, a in enumerate(storey):
+            q = storey[(j+1) % 4]
+            size = math.hypot(*(q-a))
+            windows = ((size*.50, min(.71, size*.54), peak+.14, peak+.65, .22),) if details and j % 2 else ()
+            wall(mesh, a, q, peak-.21, lambda _: top, masonry, trim, shade, storey, windows,
+                 detail=Detail('open_belfry', None, shade, trim, pointed=True, depth=depth) if windows else None)
+        peak = top+.21
+        _hip_roof(mesh, storey, point, axis, depth, upper_width, top, .21, cover)
+    return peak
 
 
 def draw(mesh, spec, gmin, gmax, looks, lite=False, collision=False):
@@ -187,18 +245,33 @@ def draw(mesh, spec, gmin, gmax, looks, lite=False, collision=False):
     ground = b.base_z(spec, gmin, gmax)
     base = gmin-(b.FOUNDATION_M if collision else b.SKIRT_LITE_M if lite else b.SKIRT_M)
     eave = ground+float(spec.min_h or 0.)+float(spec.height)
-    profile = getattr(spec, 'fr_church', None)
-    clay = profile in ('mediterranean', 'toulouse', 'southwest', 'basque')
-    stone = looks[b.custom_look(b.STONE, (.86, .79, .67) if clay else (.77, .74, .65))]
-    trim = looks[b.custom_look(b.STONE, (.94, .92, .85))]
-    shade = looks[b.custom_look(b.STONE, (.14, .13, .12))]
-    slate = looks[f'{b.ROOF_SLATE_DARK}|0']
-    rise = min(7.4, max(.2, float(spec.roof_h or half*(.56 if clay else .83))))
-    roof = _nave_roof(mesh, ring, faces, centre, axis, across, half, eave, rise,
-                      looks[f'{b.ROOF_TILES}|0'] if clay else slate, 1.2 if clay else 1.6)
+    style = for_region(spec.fr_church)
+    walls = {'stone': b.STONE, 'rubble': b.STONE_RUBBLE, 'brick': b.BRICK_WALL, 'plaster': b.STUCCO}
+    roofs = {'clay': b.ROOF_TILES, 'slate': b.ROOF_SLATE_DARK,
+             'scale': b.ROOF_SLATE_ROUND, 'metal': b.ROOF_METAL}
+    body_override, roof_override, tint = spec.fr_church_finish or (None, None, None)
+    stone = looks[body_override or b.custom_look(walls[style.masonry], tint or style.wall_tint)]
+    trim = looks[b.custom_look(b.STONE, style.trim_tint)]
+    shade = looks[b.custom_look(b.STONE, (.20, .18, .15))]
+    crown_roof = looks[f'{roofs[style.crown_roof]}|0']
+    nave_roof = looks[roof_override or f'{roofs[style.roof]}|0']
+    rise = min(7.4, max(.2, float(spec.roof_h or half*style.pitch)))
+    roof = _nave_roof(mesh, ring, faces, centre, axis, across, half, eave, rise, nave_roof, b.ROOF_UV_M)
     seed = b._hash01(spec.seed, 'fr-church-tower')
-    tower = _tower_fit(ring, centre, axis, across, length, half, seed, spec.cls == 'chapel')
+    crown = style.crown
+    if spec.cls == 'chapel' and half < 3.5 and crown != 'stepped_wall':
+        crown = 'bell_wall'
+    tower = _tower_fit(ring, centre, axis, across, length, half, seed, crown)
     details = not (lite or collision)
+    metal = looks[b.custom_look('bne_fr_house_metal', (.38, .30, .20))]
+    door = window = belfry = None
+    if details:
+        wood = looks[b.custom_look('bne_fr_house_wood', (.40, .29, .22))]
+        glass = looks[b.custom_look('bne_fr_house_glass', (.38, .47, .53))]
+        plinth = looks[b.custom_look(b.STONE, tuple(t*.83 for t in style.trim_tint))]
+        door = Detail('door', ground, wood, metal, plinth, style.dressed, style.pointed)
+        window = Detail('window', ground, glass, trim, plinth, style.dressed, style.pointed)
+        belfry = Detail('belfry', None, shade, wood, pointed=style.pointed)
     edges = np.roll(ring, -1, axis=0)-ring
     direction = 1. if seed < .52 else -1.
     normal = np.column_stack((edges[:, 1], -edges[:, 0]))
@@ -214,29 +287,66 @@ def draw(mesh, spec, gmin, gmax, looks, lite=False, collision=False):
         windows = ()
         if details and budget and size >= 3.6:
             if i == end:
-                windows = [(size*.50, min(1.8, size*.41), ground+.04, ground+1.66, .68)]
+                windows = [(size*.50, min(1.84, size*.41), ground+.04, ground+1.68, .68)]
+                if size >= 5.4 and spec.height >= 4.3:
+                    sill = ground+max(2.9, min(4.7, spec.height*.49))
+                    windows.append((size*.50, min(1.32, size*.27), sill, sill+.86, .43, window))
             else:
                 count = min(3, budget, max(1, int(size/5.0)))
                 sill = ground+min(2.65, float(spec.height)*.35)
-                windows = [(size*(j+1)/(count+1), min(1.04, size*.25), sill, sill+1.20, .52) for j in range(count)]
+                spring = sill+min(1.83, .91+spec.height*.10)
+                windows = [(size*(j+1)/(count+1), min(1.32, size*.26), sill, spring, .56) for j in range(count)]
             budget -= len(windows)
-        _wall(mesh, p, p+edge, base, roof, stone, trim, shade, ring, windows, ridge)
+        wall(mesh, p, p+edge, base, roof, stone, trim, shade, ring, windows, ridge,
+             detail=door if i == end else window)
     if tower is None:
         return True
-    p, depth, width, gable = tower
+    p, depth, width = tower
+    upper = eave+rise
+    if crown in ('bell_wall', 'stepped_wall'):
+        peak = _bell_wall(mesh, p, axis, across, depth, width, upper, roof, style,
+                          (stone, trim, shade, metal), crown_roof, details)
+        _cross(mesh, p, across, peak, .54, metal)
+        return True
+
     square = _rect(p, axis, across, depth, width)
-    if gable:
-        beam = eave+rise+2.0
-        corners = b.triangulate(square)
-        top = _nave_roof(mesh, square, corners, p, axis, across, width, beam, .95, slate, 1.6)
+    beam = upper+max(2.4, width*(1.65 if crown == 'needle' else 1.28))
+    open_stage = crown in ('belfry', 'lantern')
+    if open_stage:
+        beam = upper+max(1.36, width*.65)
+    top = lambda _: beam
+    finish = beam
+    if crown == 'saddleback':
+        rise_tower = max(1.12, width*.94)
+        top = _nave_roof(mesh, square, b.triangulate(square), p, axis, across, width,
+                        beam, rise_tower, crown_roof, b.ROOF_UV_M)
+        finish += rise_tower
+    elif crown == 'hip':
+        rise_tower = max(.88, width*.69)
+        _hip_roof(mesh, square, p, axis, depth, width, beam, rise_tower, crown_roof)
+        finish += rise_tower
     else:
-        beam = eave+rise+max(3.5, width*1.85)
-        top = lambda p: beam
-        _spire(mesh, square, p, beam, max(3.6, 3.0*width), slate)
+        if open_stage:
+            stage = max(1.85, width*.86)
+            _bell_stage(mesh, p, axis, across, depth, width, beam, stage, stone, trim, metal, details)
+            finish += stage
+        form = 'spire' if open_stage else crown
+        ratio = {'needle': 3., 'belfry': 2.36, 'lantern': 1.10, 'onion': 1.95, 'octagon': 1.56}[crown]
+        rise_tower = max(1.55, width*ratio)
+        _crown_roof(mesh, square, p, finish, rise_tower, crown_roof, form)
+        finish += rise_tower
+
     for j, a in enumerate(square):
         c = square[(j+1) % 4]
         size = math.hypot(*(c-a))
-        windows = [(size/2, min(.95, .44*size), beam-2.03, beam-.87, .43)] if details and size >= 1.9 else ()
-        ridge = size/2 if gable else None
-        _wall(mesh, a, c, eave-.18, top, stone, trim, shade, square, windows, ridge)
+        windows = ()
+        if details and not open_stage and size >= 1.9:
+            count = 2 if size > 3.85 and style.dressed else 1
+            windows = [(size*(k+1)/(count+1), min(.84, .44*size), beam-1.95, beam-.88, .39)
+                       for k in range(count)]
+        ridge = size/2 if j % 2 and crown == 'saddleback' else None
+        wall(mesh, a, c, eave-.18, top, stone, trim, shade, square, windows, ridge, detail=belfry)
+    if details and not open_stage:
+        b._box_tiled(mesh, p, axis, depth+.058, width+.058, beam-.29, beam-.12, trim)
+    _cross(mesh, p, across, finish, min(.78, .36*width), metal)
     return True

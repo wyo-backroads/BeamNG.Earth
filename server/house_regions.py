@@ -25,6 +25,10 @@ def _index(member):
     return countrybounds.BandIndex(DATA / f"fr_house_{member}.bin")
 
 
+def department(lat, lon):
+    return _index('departments').at(lat, lon)
+
+
 def profile(lat, lon, altitude=None):
     if lat is None or lon is None or not (math.isfinite(lat) and math.isfinite(lon)):
         return None
@@ -35,7 +39,7 @@ def profile(lat, lon, altitude=None):
         x0, y0, x1, y1 = meta["bounds"][special]
         if x0 <= lon <= x1 and y0 <= lat <= y1 and _index(special).at(lat, lon):
             return special
-    dep = _index("departments").at(lat, lon)
+    dep = department(lat, lon)
     if dep in {"67", "68"}:
         return "alsace"
     if dep in {"22", "29", "35", "56"}:

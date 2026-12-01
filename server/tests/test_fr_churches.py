@@ -5,6 +5,7 @@ import numpy as np
 
 import buildings as b
 import frchurches
+import frchurchprofiles
 from polygon import contains_points
 
 
@@ -31,7 +32,7 @@ class FrenchChurchMeshTest(unittest.TestCase):
         self.assertAlmostEqual(projected.sum()/2, b._area2(ring)/2, places=6)
         self.assertGreater(roof[:, :, 2].max(), 25.)
         self.assertAlmostEqual(vertices[:, 2].min(), 5.-b.SKIRT_M)
-        self.assertLess(len(faces), 650)
+        self.assertLess(len(faces), 1300)
 
     def test_lite_and_collision_keep_the_silhouette_with_fewer_faces(self):
         ring = [(0., 0.), (21., 0.), (21., 8.), (0., 8.)]
@@ -57,3 +58,13 @@ class FrenchChurchMeshTest(unittest.TestCase):
         along, across = np.array([1., 0.]), np.array([0., 1.])
         self.assertFalse(frchurches._inside_rectangle(ring, np.zeros(2), along, across, 1.5, 1.5))
         self.assertTrue(frchurches._inside_rectangle(ring, np.array([-2., 0.]), along, across, 1.5, 1.5))
+
+    def test_all_regional_crowns_keep_a_fitted_lite_silhouette(self):
+        ring = np.array([(0., 0.), (26., 0.), (26., 10.), (0., 10.)])
+        for region in frchurchprofiles.STYLES:
+            with self.subTest(region=region):
+                detailed, triangles, _ = self.draw(ring, fr_church=region)
+                lite, reduced, _ = self.draw(ring, fr_church=region, lite=True)
+                np.testing.assert_allclose(detailed.max(0), lite.max(0), atol=1e-6)
+                self.assertLess(len(triangles), 2000)
+                self.assertLess(len(reduced), len(triangles)/3)
