@@ -211,6 +211,7 @@ class StreamingTest(unittest.IsolatedAsyncioTestCase):
         self.pending = []
         def queue(*args):
             future = asyncio.get_running_loop().create_future()
+            future.tile = args[-2:]
             self.pending.append(future)
             return future
         self.loop = SimpleNamespace(run_in_executor=queue)
@@ -299,6 +300,17 @@ class StreamingTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.conn.sent)
         self.pose({(0, 0)}, aid=2)
         self.assertEqual(len(self.pending), signstream.WORKERS + 1)
+
+    async def test_prefetch_prefers_the_driving_direction_after_adjacent_signs(self):
+        self.conn.vel = (45.0, 0.0)
+        ready = {(0, 0), (-1, 0), (2, 0)}
+        self.pose(ready, x=170.0, y=128.0)
+        self.assertEqual(self.pending[0].tile, (0, 0))
+        self.pose(ready, x=170.0, y=128.0)
+        self.assertEqual(len(self.pending), signstream.WORKERS)
+        await self.finish(n=1)
+        self.pose(ready, x=170.0, y=128.0)
+        self.assertEqual(self.pending[1].tile, (2, 0))
 
     async def test_departed_tile_and_closed_connection_reject_completed_work(self):
         self.pose({(0, 0)})

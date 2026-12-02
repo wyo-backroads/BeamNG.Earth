@@ -1,0 +1,437 @@
+{
+  "bne_fr_shop_body": {
+    "name": "bne_fr_shop_body",
+    "mapTo": "bne_fr_shop_body",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "ed42e742-b575-5bb7-b86b-9139e51f55d2",
+    "doubleSided": false,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.069,
+          0.082,
+          0.077,
+          1.0
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.78,
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_shop_props/wear.color.dds"
+      }
+    ]
+  },
+  "bne_fr_shop_rubber": {
+    "name": "bne_fr_shop_rubber",
+    "mapTo": "bne_fr_shop_rubber",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "73ad2276-02e4-5200-9070-32e454de20e7",
+    "doubleSided": false,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.02,
+          0.023,
+          0.022,
+          1.0
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.89
+      }
+    ]
+  },
+  "bne_fr_shop_steel": {
+    "name": "bne_fr_shop_steel",
+    "mapTo": "bne_fr_shop_steel",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "327f4027-768a-5f36-a0f3-527842594c20",
+    "doubleSided": false,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.42,
+          0.44,
+          0.45,
+          1.0
+        ],
+        "metallicFactor": 0.66,
+        "roughnessFactor": 0.58,
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_shop_props/wear.color.dds"
+      }
+    ]
+  },
+  "bne_fr_shop_green": {
+    "name": "bne_fr_shop_green",
+    "mapTo": "bne_fr_shop_green",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "c56ef861-06bc-55e4-b1f9-e602c573542a",
+    "doubleSided": false,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.033,
+          0.34,
+          0.102,
+          1.0
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.6,
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_shop_props/wear.color.dds"
+      }
+    ]
+  },
+  "bne_fr_shop_blue": {
+    "name": "bne_fr_shop_blue",
+    "mapTo": "bne_fr_shop_blue",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "bb0d48f2-d3f9-5b5f-a0ec-0948ba1b0052",
+    "doubleSided": false,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.023,
+          0.211,
+          0.61,
+          1.0
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.59,
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_shop_props/wear.color.dds"
+      }
+    ]
+  },
+  "bne_fr_shop_yellow": {
+    "name": "bne_fr_shop_yellow",
+    "mapTo": "bne_fr_shop_yellow",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "4b25f6a6-0bac-5cee-b76a-5f78bd17838a",
+    "doubleSided": false,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.81,
+          0.52,
+          0.027,
+          1.0
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.6,
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_shop_props/wear.color.dds"
+      }
+    ]
+  },
+  "bne_fr_shop_skip": {
+    "name": "bne_fr_shop_skip",
+    "mapTo": "bne_fr_shop_skip",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "cd2a6995-782a-5e51-a0cc-eb8b9a128a67",
+    "doubleSided": false,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.62,
+          0.242,
+          0.042,
+          1.0
+        ],
+        "metallicFactor": 0.22,
+        "roughnessFactor": 0.75,
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_shop_props/wear.color.dds"
+      }
+    ]
+  },
+  "bne_fr_shop_inside": {
+    "name": "bne_fr_shop_inside",
+    "mapTo": "bne_fr_shop_inside",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "7f11c7d7-f0d3-587d-b9b2-bf4ec3043df8",
+    "doubleSided": false,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.18,
+          0.08,
+          0.034,
+          1.0
+        ],
+        "metallicFactor": 0.26,
+        "roughnessFactor": 0.83,
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_shop_props/wear.color.dds"
+      }
+    ]
+  },
+  "bne_fr_shop_white": {
+    "name": "bne_fr_shop_white",
+    "mapTo": "bne_fr_shop_white",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "c53bbfa6-775e-548a-8798-0bf23f95f5f4",
+    "doubleSided": false,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.77,
+          0.77,
+          0.67,
+          1.0
+        ],
+        "metallicFactor": 0.02,
+        "roughnessFactor": 0.61
+      }
+    ]
+  },
+  "bne_fr_shop_red": {
+    "name": "bne_fr_shop_red",
+    "mapTo": "bne_fr_shop_red",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "07e78570-f720-5f8e-a5d2-6f14867bf78b",
+    "doubleSided": false,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.64,
+          0.043,
+          0.027,
+          1.0
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.65,
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_shop_props/wear.color.dds"
+      }
+    ]
+  },
+  "bne_fr_shop_wood": {
+    "name": "bne_fr_shop_wood",
+    "mapTo": "bne_fr_shop_wood",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "33a8c4bd-0e76-5b40-b7f8-3ee28af4fa3c",
+    "doubleSided": false,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.7,
+          0.465,
+          0.251,
+          1.0
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.84,
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_shop_props/wood.color.dds"
+      }
+    ]
+  },
+  "bne_fr_shop_wicker": {
+    "name": "bne_fr_shop_wicker",
+    "mapTo": "bne_fr_shop_wicker",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "c04c01c9-9a6e-5f76-bd7e-c5efe7b59ba1",
+    "doubleSided": false,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.58,
+          0.355,
+          0.152,
+          1.0
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.9,
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_shop_props/weave.color.dds"
+      }
+    ]
+  },
+  "bne_fr_shop_crust": {
+    "name": "bne_fr_shop_crust",
+    "mapTo": "bne_fr_shop_crust",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "94e3cfeb-4d47-50aa-afe2-82e40f18d481",
+    "doubleSided": false,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.41,
+          0.162,
+          0.043,
+          1.0
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.85,
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_shop_props/wear.color.dds"
+      }
+    ]
+  },
+  "bne_fr_shop_bread": {
+    "name": "bne_fr_shop_bread",
+    "mapTo": "bne_fr_shop_bread",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "d500f4b3-a598-5849-be04-721023725ecd",
+    "doubleSided": false,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.82,
+          0.435,
+          0.143,
+          1.0
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.88,
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_shop_props/wear.color.dds"
+      }
+    ]
+  },
+  "bne_fr_shop_score": {
+    "name": "bne_fr_shop_score",
+    "mapTo": "bne_fr_shop_score",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "969e9650-2fe0-55e4-856a-ca20bcf57852",
+    "doubleSided": false,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.91,
+          0.7,
+          0.38,
+          1.0
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.96,
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_shop_props/wear.color.dds"
+      }
+    ]
+  },
+  "bne_fr_shop_leaf": {
+    "name": "bne_fr_shop_leaf",
+    "mapTo": "bne_fr_shop_leaf",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "0d8a1c16-06c5-5b38-b9a3-8dd1fff3a01a",
+    "doubleSided": false,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.036,
+          0.185,
+          0.043,
+          1.0
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.84
+      }
+    ]
+  },
+  "bne_fr_shop_apple": {
+    "name": "bne_fr_shop_apple",
+    "mapTo": "bne_fr_shop_apple",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "b3e91c93-09df-5eb4-96e7-f2fcab95839c",
+    "doubleSided": false,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.58,
+          0.036,
+          0.022,
+          1.0
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.54,
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_shop_props/wear.color.dds"
+      }
+    ]
+  },
+  "bne_fr_shop_citrus": {
+    "name": "bne_fr_shop_citrus",
+    "mapTo": "bne_fr_shop_citrus",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "63a766e5-5739-5c3b-a4fe-309ee36c2fda",
+    "doubleSided": false,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.92,
+          0.288,
+          0.018,
+          1.0
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.64,
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_shop_props/wear.color.dds"
+      }
+    ]
+  },
+  "bne_fr_shop_pink": {
+    "name": "bne_fr_shop_pink",
+    "mapTo": "bne_fr_shop_pink",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "cd9a058c-3d0b-59bf-9b5b-e828e98c959d",
+    "doubleSided": true,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.8,
+          0.12,
+          0.25,
+          1.0
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.78
+      }
+    ]
+  },
+  "bne_fr_shop_violet": {
+    "name": "bne_fr_shop_violet",
+    "mapTo": "bne_fr_shop_violet",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "d4e78547-b034-5b61-b15f-4bc363ee096e",
+    "doubleSided": true,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.32,
+          0.075,
+          0.57,
+          1.0
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.78
+      }
+    ]
+  },
+  "bne_fr_shop_petal": {
+    "name": "bne_fr_shop_petal",
+    "mapTo": "bne_fr_shop_petal",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "208c33a6-b2f4-5049-a82a-30f0061c43dc",
+    "doubleSided": true,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.94,
+          0.667,
+          0.048,
+          1.0
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.78
+      }
+    ]
+  }
+}

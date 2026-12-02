@@ -20,6 +20,7 @@ cell's map data and VERSION; its random choices (species, yaw, size, thinning ra
 - Farmland: shrubs in a line down the gap between the dirt crop rows.
 """
 import functools
+import json
 import logging
 import math
 import os
@@ -76,10 +77,10 @@ GROUPS = ("deciduous", "conifer", "shrub", "rock", "pine_west", "palm", "juniper
 BASE_GROUPS = GROUPS
 NATURAL_GROUPS = ("oak", "beech", "birch", "pine", "fir", "redwood", "cypress", "olive", "holm_oak", "cliff",
                   "leafoff_n", "leafoff_s")
-GROUPS = BASE_GROUPS + NATURAL_GROUPS + frcrops.GROUPS + (frpasture.GROUP,)
+GROUPS = BASE_GROUPS + NATURAL_GROUPS + frcrops.GROUPS + (frpasture.GROUP, 'fr_round_straw_bale')
 (G_OAK, G_BEECH, G_BIRCH, G_PINE, G_FIR, G_REDWOOD, G_CYPRESS, G_OLIVE, G_HOLM_OAK, G_CLIFF, G_LEAFOFF_N,
  G_LEAFOFF_S) = range(len(BASE_GROUPS), len(BASE_GROUPS)+len(NATURAL_GROUPS))
-G_FR_COW = len(GROUPS)-1
+G_FR_COW, G_FR_STRAW = range(len(GROUPS)-2, len(GROUPS))
 CROP_GROUPS = tuple(range(G_FR_COW-len(frcrops.GROUPS), G_FR_COW))
 (G_DECIDUOUS, G_CONIFER, G_SHRUB, G_ROCK, G_PINE_WEST, G_PALM, G_JUNIPER, G_DESERT_SHRUB, G_DESERT_ROCK,
  G_OAK_WEST, G_TROPICAL, G_MEDITERRANEAN, G_CONIFER_CLUMP, G_DECIDUOUS_CLUMP, G_OAK_WEST_CLUMP,
@@ -443,9 +444,10 @@ class Vegetation:
 
     def _path(self, x, y):
         rel = f'{getattr(self.md, "release", "x")}{natural.veg_key()}'     # (a switch's cells their own folder)
-        if frcrops.enabled() and frcrops.relevant(mapcells.CellKey(mapcells.ZOOM, x, y).bounds()):
+        if (key := french_bale_key(mapcells.CellKey(mapcells.ZOOM, x, y).bounds())) is not None:
             rel += frcrops.CACHE_KEY
             rel += frpasture.CACHE_KEY
+            rel += key
         return os.path.join(self.dir, str(rel), str(x), f"{y}.npz") if self.dir else None
 
     def _load(self, x, y):
@@ -670,14 +672,18 @@ class Vegetation:
         bounds = (lon0, lat0, lon1, lat1)
         planted = orchard_items(lu, chm, blocked, bounds)
         rows = vineyard_items(lu, chm, blocked, bounds, self._heights if self.dem is not None else None)
-        bales = bale_items(lu, chm, blocked, bounds)
+        french_fields = frcrops.relevant(bounds)
+        harvested = set()
+        bales = bale_items(lu, chm, blocked, bounds, french=french_fields, harvested=harvested,
+                           crop_blocked=field_exclusions | (hs >= 1.2) if french_fields else None)
         crops, crop_fields = _empty(), frozenset()
-        if frcrops.relevant(bounds):
-            crops, crop_fields = frcrops.items(lu, chm, field_exclusions, hs, bounds, bales, groups=CROP_GROUPS)
+        if french_fields:
+            crops, crop_fields = frcrops.items(lu, chm, field_exclusions, hs, bounds, bales,
+                                                groups=CROP_GROUPS, harvested=harvested)
         cows = _empty()
         if frpasture.relevant(bounds):
             cows = frpasture.items(lu, chm, field_exclusions, hs, lc, bounds, bales, group=G_FR_COW)
-        hedges = farm_foliage(lu, chm, blocked, bounds, skip=crop_fields)
+        hedges = farm_foliage(lu, chm, blocked, bounds, skip=crop_fields | harvested)
         extra = []
         if mapped is not None:
             extra.append(self._mapped_items(mapped, lc, leaf, chm, near_water, (lat0 + lat1) / 2))
@@ -1586,14 +1592,123 @@ BALE_JITTER_M = 9.0
 BALE_H_M = 1.25             # the shapes' height (trees.lua CATALOG.straw_* / silage_*)
 BALE_MIN_M2 = 3000.0
 BALE_CELL_MAX = 6000
-BALE_GROUPS = (G_STRAW_N, G_STRAW_S, G_SILAGE_N, G_SILAGE_S)
+BALE_GROUPS = (G_STRAW_N, G_STRAW_S, G_SILAGE_N, G_SILAGE_S, G_FR_STRAW)
 BALE_CLASSES = {"farmland": (G_STRAW_N, G_STRAW_S), "meadow": (G_SILAGE_N, G_SILAGE_S)}
+FR_BALE_CACHE_KEY = '-fr-straw2'
+FR_BALE_H_M = 1.53
+FR_BALE_ALONG_M = 52.
+FR_BALE_ACROSS_M = 39.
+FR_BALE_EDGE_M = 12.
+FR_BALE_SHARE = .46
+FR_BALE_FIELD_MAX = 24
+FR_BALE_CELL_MAX = 64
+FR_BALE_HALF_M = 1.2  # circumscribes the scaled cylinder, plus mounting clearance
+FR_STRAW_CROPS = frozenset({'barley', 'cereal', 'cereals', 'grain', 'oats', 'rye', 'spelt', 'triticale', 'wheat'})
 
 
-def bale_items(feats, chm, blocked, bounds=None):
+def french_bale_key(bounds):
+    if not frcrops.relevant(bounds):
+        return None
+    import countrybounds
+
+    return f'{FR_BALE_CACHE_KEY}-{_fid_key(countrybounds.signature()):016x}'
+
+
+def _straw_crops(feats):
+    """Source-defined grains and open fields eligible for the same cereal inference as frcrops."""
+    result = {}
+    if feats is None or not len(feats) or feats.attrs.get('class') is None:
+        return result
+    generic, _ = frcrops.open_fields(feats)
+    result.update((str(feats.ids[i]), None) for i in np.flatnonzero(generic))
+    raw = feats.attrs.get('tags')
+    if raw is None:
+        return result
+    farm = (feats.kind == 3) & (feats.attrs['class'] == 'farmland')
+    subtype = feats.attrs.get('subtype')
+    for i in np.flatnonzero(farm & ~generic):
+        if subtype is not None and subtype[i] in ('orchard', 'vineyard', 'plant_nursery', 'market_garden'):
+            continue
+        try:
+            tags = json.loads(str(raw[i]))
+        except ValueError:
+            continue
+        if isinstance(tags, dict) and not (tags.get('trees') or tags.get('orchard')):
+            tokens = str(tags.get('crop') or tags.get('produce') or '').lower().replace(',', ';').split(';')
+            if tokens and all(token.strip() in FR_STRAW_CROPS for token in tokens):
+                result[str(feats.ids[i])] = True
+    return result
+
+
+def _fr_straw_field(xy, holes, sec, key, seeds, bounds, chm, blocked, countries):
+    """Bounded windrows with phases and per-field limits chosen before ownership clipping."""
+    from polygon import Path
+
+    axis = _edge_axis(xy)
+    cross = np.array([-axis[1], axis[0]])
+    along, across = FR_BALE_ALONG_M*sec, FR_BALE_ACROSS_M*sec
+    pts = _lattice(xy, holes, axis, along, across, along*seeds[0], across*seeds[1], max_steps=180)
+    if pts is None or not len(pts):
+        return _empty(), False
+    idx = np.arange(len(pts), dtype=np.uint64)
+    dist = (_hash01(np.full(len(pts), key), idx, 711)-.5)*13.*sec
+    pts = pts+dist[:, None]*axis
+    path = Path(xy)
+    edges = FR_BALE_EDGE_M*sec*np.array((axis, -axis, cross, -cross))
+    probes = (pts[:, None, :]+edges[None]).reshape(-1, 2)
+    keep = path.contains_points(pts) & path.contains_points(probes).reshape(-1, 4).all(axis=1)
+    # Model-sized footprint also stays outside waterways or clearings that
+    # were cut out of the mapped field as inner rings.
+    footprint = FR_BALE_HALF_M*sec*np.array(((0., 0.), (1., 1.), (1., -1.), (-1., 1.), (-1., -1.)))
+    for h in holes:
+        ring = np.asarray(h)
+        if len(ring) >= 3:
+            hole = Path(np.column_stack(_to3857(ring[:, 0], ring[:, 1])))
+            nearby = (pts[:, None, :]+footprint[None]).reshape(-1, 2)
+            keep &= ~hole.contains_points(nearby).reshape(-1, len(footprint)).any(axis=1)
+    pts, idx = pts[keep], idx[keep]
+    if not len(pts):
+        return _empty(), False
+    value = _hash01(np.full(len(pts), key), idx, 712)
+    if len(pts) > FR_BALE_FIELD_MAX:
+        pick = np.sort(np.argsort(value, kind='stable')[:FR_BALE_FIELD_MAX])
+        pts, idx = pts[pick], idx[pick]
+    value = _hash01(np.full(len(pts), key), idx, 713)
+    lon, lat = _to4326(pts[:, 0], pts[:, 1])
+    if bounds is not None:
+        west, south, east, north = bounds
+        keep = (lon >= west) & (lon < east) & (lat > south) & (lat <= north)
+        pts, value, lon, lat = pts[keep], value[keep], lon[keep], lat[keep]
+    if blocked is not None and len(pts):
+        half = FR_BALE_HALF_M*sec
+        keep = frcrops._clear(pts, np.array([1., 0.]), np.array([0., 1.]), half, half, chm, blocked)
+        pts, value, lon, lat = pts[keep], value[keep], lon[keep], lat[keep]
+    if not len(pts):
+        return _empty(), True
+    x, y = (pts[:, None, :]+footprint[None]).reshape(-1, 2).T
+    lon_check, lat_check = _to4326(x, y)
+    keep = (np.asarray(countries.codes_at(np.column_stack((lat_check, lon_check)))) == 'FR').reshape(-1, len(footprint)).all(1)
+    lon, lat, value = lon[keep], lat[keep], value[keep]
+    n = len(lon)
+    yaw = math.degrees(dmath.atan2(float(axis[1]), float(axis[0])))+90.+(value-.5)*34.
+    grid = np.floor(pts[keep]).astype(np.int64).astype(np.uint64)
+    rank = .22*_hash01(grid[:, 0]^key, grid[:, 1], 714)
+    return Items(lon, lat, (FR_BALE_H_M*(.97+.17*value)).astype(np.float32), np.full(n, .96, np.float32),
+                 np.full(n, KIND_BUSH, np.uint8), np.full(n, G_FR_STRAW, np.uint8),
+                 rank.astype(np.float32), yaw.astype(np.float32), np.ones(n, np.float32)), True
+
+
+def bale_items(feats, chm, blocked, bounds=None, *, french=False, harvested=None, crop_blocked=None):
     """Round bales on a share of the fields (BALE_*): items of the BALE_GROUPS by the field's class and hemisphere.
     blocked: the canopy grid's buildings, roads and water; bounds (lon0, lat0, lon1, lat1) keeps a bale in this cell."""
     xs, ys, yaws, gs, us = [], [], [], [], []
+    french_bales = []
+    country = None
+    if french and feats is not None and len(feats):
+        import countrybounds
+
+        country = countrybounds.bundled()
+        straw_crops = _straw_crops(feats)
     for cls_name, (g_north, g_south) in BALE_CLASSES.items():
         for fid, xy, holes, area in _field_rings(feats, cls_name, BALE_MIN_M2):
             lat = float(_to4326(xy[:1, 0], xy[:1, 1])[1][0])
@@ -1602,6 +1717,19 @@ def bale_items(feats, chm, blocked, bounds=None):
             sec = 1.0 / max(dmath.cos(math.radians(lat)), 0.05)
             if area > BALE_FIELD_MAX_M2 * sec * sec:
                 continue                    # (many fields in one polygon: no field's edges to follow)
+            if country is not None and cls_name == 'farmland':
+                choice = frcrops._field_choice(fid, xy, country)
+                if choice is not None:
+                    fid_name = str(fid)
+                    if fid_name in straw_crops and (straw_crops[fid_name] or choice[0] == 0):
+                        _, _, key, seeds = choice
+                        if _hash01(np.array([key]), [0], 710)[0] < FR_BALE_SHARE:
+                            items, cut = _fr_straw_field(xy, holes, sec, key, seeds, bounds, chm,
+                                                         blocked if crop_blocked is None else crop_blocked, country)
+                            french_bales.append(items)
+                            if cut and harvested is not None:
+                                harvested.add(fid_name)
+                    continue
             key = np.uint64(_fid_key(fid))
             if float(_hash01(np.array([key]), np.array([0], np.uint64), 42)[0]) >= BALE_SHARE:
                 continue
@@ -1636,8 +1764,11 @@ def bale_items(feats, chm, blocked, bounds=None):
             yaws.append(yaw0 + 90.0 + (uh - 0.5) * 50.0)
             gs.append(np.full(len(pts), g_north if lat >= 0 else g_south, np.uint8))
             us.append(uh)
+    french_items = _concat_all(french_bales) if french_bales else _empty()
+    if len(french_items) > FR_BALE_CELL_MAX:
+        french_items = french_items.take(np.sort(np.argsort(french_items.rank, kind='stable')[:FR_BALE_CELL_MAX]))
     if not xs:
-        return _empty()
+        return french_items
     x, y, yaw, g, u = (np.concatenate(a) for a in (xs, ys, yaws, gs, us))
     rank = (u * 0.3).astype(np.float32)
     if len(x) > BALE_CELL_MAX:
@@ -1646,8 +1777,9 @@ def bale_items(feats, chm, blocked, bounds=None):
     lon, lat = _to4326(x, y)
     n = len(lon)
     h = (BALE_H_M * (0.95 + 0.25 * u)).astype(np.float32)      # (1.2-1.5 m bales)
-    return Items(lon, lat, h, np.full(n, 0.8, np.float32), np.full(n, KIND_BUSH, np.uint8), g, rank,
-                 yaw.astype(np.float32), np.ones(n, np.float32))
+    stock = Items(lon, lat, h, np.full(n, 0.8, np.float32), np.full(n, KIND_BUSH, np.uint8), g, rank,
+                  yaw.astype(np.float32), np.ones(n, np.float32))
+    return _concat(stock, french_items) if len(french_items) else stock
 
 
 def farm_foliage(feats, chm, blocked, bounds=None, *, skip=frozenset()):
@@ -2145,7 +2277,8 @@ def _vine_tilt(frame, it, e, n, elev):
     and does not roll (World-to-BeamNG's segments: upright across the row). Everything else 0 (upright)."""
     grp = np.asarray(it.group)
     crop = np.isin(grp, CROP_GROUPS)
-    tilted = (grp == G_VINE) | (grp == G_VINE_ROW) | crop
+    bale = grp == G_FR_STRAW
+    tilted = (grp == G_VINE) | (grp == G_VINE_ROW) | crop | bale
     if not tilted.any():
         return None
     k = np.flatnonzero(tilted)
@@ -2159,6 +2292,8 @@ def _vine_tilt(frame, it, e, n, elev):
     size = np.asarray(it.height[k[growing]], np.float64) / np.asarray(frcrops.HEIGHTS)[crop_index]
     a[growing] = (frcrops.HALF_ALONG_M-.45)*size
     w[growing] = (frcrops.HALF_ACROSS_M-.35)*size
+    size = np.asarray(it.height[k[bale[k]]], np.float64)/FR_BALE_H_M
+    a[bale[k]], w[bale[k]] = .6*size, .72*size
     ex = np.concatenate([e[k] + a * c, e[k] - a * c, e[k] - w * s, e[k] + w * s])
     ny = np.concatenate([n[k] + a * s, n[k] - a * s, n[k] + w * c, n[k] - w * c])
     la, lo, _ = frame.enu_to_geodetic(ex, ny, np.zeros(len(ex)))

@@ -135,3 +135,84 @@ class FrenchCropTests(unittest.TestCase):
         self.assertEqual(frcrops._kind(2.18, 50.71, .65), 0)
         self.assertEqual(frcrops._kind(-.6, 47.5, .65), 1)
         self.assertEqual(frcrops._kind(3.6, 44.0, .84), 2)
+
+
+class FrenchStrawTests(unittest.TestCase):
+    def setUp(self):
+        self.frame = geodesy.EnuFrame(50.71494, 2.17982)
+        plots = [self.polygon(-410., -170., -100., 170.), self.polygon(-80., -170., 80., 170.),
+                 self.polygon(100., -170., 410., 170.)]
+        pond = self.polygon(-300., 18., -214., 88.)
+        self.fields = mapgeom.build('land_use', np.array(['wheat', 'maize', 'unknown']),
+                                    [(mapgeom.POLYGON, [[plots[0], pond]])]
+                                    + [(mapgeom.POLYGON, [[plot]]) for plot in plots[1:]])
+        self.fields.attrs.update({'class': np.array(['farmland']*3),
+                                  'tags': np.array(['{"crop":"wheat"}', '{"crop":"maize"}', '{}'])})
+        extent = self.polygon(-448., -209., 448., 209.)
+        self.bounds = (*extent.min(0), *extent.max(0))
+        x0, y0 = veg._to3857(*self.bounds[:2])
+        x1, y1 = veg._to3857(*self.bounds[2:])
+        self.raster = SimpleNamespace(x0=x0, y0=y1, dx=2., dy=2.)
+        self.cover = np.zeros((int((y1-y0)/2.)+2, int((x1-x0)/2.)+2))
+        self.countries = SimpleNamespace(at=lambda *_: 'FR', codes_at=lambda points: ['FR'] * len(points))
+
+    def polygon(self, x0, y0, x1, y1):
+        x = np.array([x0, x1, x1, x0, x0])
+        y = np.array([y0, y0, y1, y1, y0])
+        lat, lon, _ = self.frame.enu_to_geodetic(x, y, np.zeros(5))
+        return np.column_stack((lon, lat))
+
+    def test_cereal_bales_have_sparse_windrows_clear_of_road_holes_and_cell_seams(self):
+        west, south, east, north = self.bounds
+        _, road_y = veg._to3857(self.frame.lon0, self.frame.lat0)
+        blocked = self.cover.astype(bool)
+        road_row = int((self.raster.y0-road_y)/self.raster.dy)
+        blocked[road_row-5:road_row+6] = True
+        harvested = set()
+        with (patch('countrybounds.bundled', return_value=self.countries), patch.object(veg, 'FR_BALE_SHARE', 1.),
+              patch.object(frcrops, '_kind', return_value=0)):
+            bales = veg.bale_items(self.fields, self.raster, blocked, self.bounds, french=True, harvested=harvested)
+            split = self.frame.lon0
+            left = veg.bale_items(self.fields, self.raster, blocked, (west, south, split, north), french=True)
+            right = veg.bale_items(self.fields, self.raster, blocked, (split, south, east, north), french=True)
+        self.assertEqual(harvested, {'wheat', 'unknown'})
+        x, y, _ = self.frame.geodetic_to_enu(bales.lat, bales.lon, np.zeros(len(bales)))
+        self.assertTrue(4 <= len(bales) <= 2*veg.FR_BALE_FIELD_MAX)
+        self.assertTrue(np.all(bales.group == veg.G_FR_STRAW))
+        self.assertTrue(np.all((x < -110.) | (x > 110.)))
+        self.assertTrue(np.all(np.abs(y) > 6.))
+        self.assertFalse(np.any((x > -300.) & (x < -214.) & (y > 18.) & (y < 88.)))
+        self.assertEqual(np.c_[bales.lon, bales.lat, bales.yaw].tolist(),
+                         np.c_[np.r_[left.lon, right.lon], np.r_[left.lat, right.lat], np.r_[left.yaw, right.yaw]].tolist())
+
+    def test_harvested_fields_omit_crops_and_filler_while_other_cereals_keep_their_rows(self):
+        self.fields.attrs['tags'][1] = '{}'
+        harvested = {'unknown'}
+        blocked = self.cover.astype(bool)
+        with (patch.object(frcrops.franceroads, 'ON', True), patch('countrybounds.bundled', return_value=self.countries),
+              patch.object(frcrops, '_kind', return_value=0)):
+            full, _ = frcrops.items(self.fields, self.raster, blocked, self.cover, self.bounds,
+                                    veg._empty(), groups=veg.CROP_GROUPS)
+            crops, fields = frcrops.items(self.fields, self.raster, blocked, self.cover, self.bounds,
+                                         veg._empty(), groups=veg.CROP_GROUPS, harvested=harvested)
+        self.assertGreater(len(crops), 0)
+        self.assertGreater(len(full), len(crops))
+        self.assertEqual(fields, {'maize'})
+        e, _, _ = self.frame.geodetic_to_enu(full.lat, full.lon, 0.)
+        np.testing.assert_array_equal(np.c_[crops.lon, crops.lat, crops.group],
+                                      np.c_[full.lon, full.lat, full.group][e < 80.])
+        foliage = veg.farm_foliage(self.fields, self.raster, blocked, self.bounds, skip=fields | harvested)
+        self.assertGreater(len(foliage), 0)
+        e, _, _ = self.frame.geodetic_to_enu(foliage.lat, foliage.lon, 0.)
+        self.assertTrue(np.all(e < -99.))
+
+    def test_border_probes_can_reject_the_actual_bale_footprint(self):
+        def border(points):
+            # The centre alone would pass, but one corner falls outside France.
+            return ['BE' if i % 5 == 1 else 'FR' for i in range(len(points))]
+
+        self.countries.codes_at = border
+        with (patch('countrybounds.bundled', return_value=self.countries), patch.object(veg, 'FR_BALE_SHARE', 1.),
+              patch.object(frcrops, '_kind', return_value=0)):
+            result = veg.bale_items(self.fields, None, None, self.bounds, french=True)
+        self.assertEqual(len(result), 0)

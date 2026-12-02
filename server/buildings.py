@@ -7055,6 +7055,44 @@ def centres(items, tx, ty):
     return [(float(s.ring[:, 0].mean() + x0), float(s.ring[:, 1].mean() + y0)) for s, _, _ in items]
 
 
+def storefront_faces(items, x0, y0):
+    """Known level storefront walls of the normal solid mesh, for signs before collision is ready."""
+    rows, mixed_use = [], []
+    origin = np.array([x0, y0])
+    for spec, gmin, gmax in items:
+        mapped_shop = spec.shop or spec.cls in RESTAURANT_CLASSES
+        # A mapped business POI can occupy a generic flat-front building in an old town centre.
+        generic_front = not spec.cls and spec.roof == "flat" and len(mixed_use) < 48
+        if (not (mapped_shop or generic_front) or not spec.street
+                or spec.fr_house or spec.fr_church or spec.deck or spec.plain
+                or spec.portal or spec.porch or spec.holes or spec.wall or (spec.min_h or 0.) > .05
+                or spec.cls in CANOPY_CLASSES or spec.cls in BRIDGE_CLASSES or spec.cls in POWER_CLASSES
+                or spec.cls in {"ship", "toll_booth", landmarks.LANDMARK}
+                or spec.height < 3.6 or gmax - gmin > .9):
+            continue
+        ring = drawn_ring(spec) + origin
+        raw = spec.ring + origin
+        raw_bounds = (*raw.min(0), *raw.max(0))
+        # A ground-floor band over the door. Preserve any raised shop sign above it.
+        for j in spec.street:
+            if j >= len(ring):
+                continue
+            if j == spec.sign and spec.roof == "flat":
+                sign_top = (min(GROUND_FLOOR_SHOP_M + 1.15, spec.height) if spec.windows is False else
+                            spec.height - (spec.floors - 1) * spec.floor_h)
+                if sign_top - .15 - SIGN_H < 3.35:
+                    continue
+            a, b = ring[j], ring[(j + 1) % len(ring)]
+            if float(dnp.norm(b - a)) < 3.3:
+                continue
+            (rows if mapped_shop else mixed_use).append([round(float(v), 3) for v in (*a, *b, gmax + 2.85, *raw_bounds)])
+            if len(rows) >= 128:
+                return rows
+            if not mapped_shop and len(mixed_use) >= 48:
+                break
+    return rows + mixed_use[:128 - len(rows)]
+
+
 def road_tile(
     frame,
     tx,
@@ -7098,11 +7136,15 @@ def road_tile(
     if props is not None and lines:
         props.extend(doors(items, lines, x0, y0))
     meshes = build_parts(items, with_lod=True)
-    bld = (
-        (meshes, collider_boxes(items, x0, y0), collision_mesh(items))
-        if meshes
-        else None
-    )
+    bld = (meshes, collider_boxes(items, x0, y0), collision_mesh(items)) if meshes else None
+    if meshes and len(meshes) == 1:  # one visible object owns every exported face
+        import franceroads
+        import streetfront
+
+        if franceroads.ON and streetfront.country_at_tile(frame, (x0, y0, x1, y1)) == 'FR':
+            faces = storefront_faces(items, x0, y0)
+            if faces:
+                bld += (faces,)
     return bld, entries
 
 

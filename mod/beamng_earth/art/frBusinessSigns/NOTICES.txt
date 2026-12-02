@@ -1,0 +1,13 @@
+French storefront art and Lua helper code from BeamNG.Earth Business Signs v0.2.4.
+https://github.com/wyo-backroads/Beamngearth-Business-Signs/releases/tag/v0.2.4
+Release source commit: 2d9ddfe3e75e9f98eb75780790553677b0eb9196.
+The shipped helpers use independent French asset, material and scene names.
+The original French catalogue is copied unchanged. See LICENSE. A supplementary
+catalogue adds fictional storefront names and glyphs for actual locality names.
+
+Storefront lettering is derived from Roboto Condensed Bold and Google's Noto
+fonts, distributed under the SIL Open Font License 1.1. See RobotoCondensed-OFL.txt
+and FONT-OFL.txt. The add-on bundles shaped lettering as geometry.
+
+Roboto Condensed source:
+https://github.com/google/fonts/tree/ae50998cbcab558ae1f047ad5c724ec7261980ca/ofl/robotocondensed

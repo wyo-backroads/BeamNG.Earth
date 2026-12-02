@@ -3,12 +3,13 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest import TestCase
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 import struct
 import threading
 
 import frtownprops
 import mapcells
+import mapdata
 import mapfixtures
 import mapgeom
 import overture
@@ -64,6 +65,52 @@ class FrenchTerracesTest(TestCase):
         building = signplacement.Context([rect(15., 55., 33., 70.)])
         self.assertEqual(frtownprops.rows(FRAME, BOX, md, flat, road, building), [])
 
+    def test_venue_centre_inside_building_can_move_to_its_frontage(self):
+        md = FakeMD(infrastructure=feats('infrastructure', [
+            ('cafe', mapgeom.POINT, [[[24., 11.]]], 'cafe', {'outdoor_seating': 'yes'}),
+        ]))
+        spec = SimpleNamespace(width=8., kind='paved', cls='secondary', urban=True)
+        street = [('street', spec, np.array([[-100., 0., 0.], [100., 0., 0.]]), None)]
+        building = signplacement.Context([rect(15., 8.6, 33., 16.)])
+        (model,) = frtownprops.rows(FRAME, BOX, md, flat, street, building)
+        self.assertEqual(model[0:3], ['fr_cafe_set', 24., 6.62])
+
+    def test_terrace_past_the_road_endpoint_keeps_its_station(self):
+        md = FakeMD(infrastructure=feats('infrastructure', [
+            ('cafe', mapgeom.POINT, [[[24., 7.]]], 'cafe', {'outdoor_seating': 'yes'}),
+        ]))
+        spec = SimpleNamespace(width=8., kind='paved', cls='secondary', urban=True)
+        street = [('street', spec, np.array([[-100., 0., 0.], [12., 0., 0.]]), None)]
+        (model,) = frtownprops.rows(FRAME, BOX, md, flat, street)
+        self.assertEqual(model[0:3], ['fr_cafe_set', 24., 7.])
+
+    def test_mapped_cafe_fallback_needs_a_paved_square_and_respects_explicit_no(self):
+        square = feats('land_use', [
+            ('square', mapgeom.POLYGON, [rect(10., 4., 58., 16.)], 'plaza', {'surface': 'sett'}),
+            ('grass', mapgeom.POLYGON, [rect(68., 4., 112., 16.)], 'plaza', {'surface': 'grass'}),
+        ])
+        square.attrs['subtype'] = np.array(['pedestrian', 'pedestrian'])
+        cafes = feats('places', [
+            ('coffee', mapgeom.POINT, [[[24., 8.]]], 'coffee_shop', {}),
+            ('declines', mapgeom.POINT, [[[48., 8.]]], 'cafe', {'outdoor_seating': 'no'}),
+            ('grass', mapgeom.POINT, [[[76., 8.]]], 'cafe', {}),
+            ('ordinary', mapgeom.POINT, [[[-24., 8.]]], 'cafe', {}),
+        ])
+        cafes.attrs['basic_category'] = cafes.attrs.pop('class')
+        alternate = feats('infrastructure', [
+            ('declines-no-info', mapgeom.POINT, [[[48.6, 8.]]], 'cafe', {}),
+        ])
+        spec = SimpleNamespace(width=8., kind='paved', cls='secondary', urban=True)
+        street = [('street', spec, np.array([[-100., 0., 0.], [100., 0., 0.]]), None)]
+        with patch('euguardrails.enabled', return_value=True):
+            slim = mapdata.slim_places(cafes)
+        self.assertEqual(frtownprops.place_candidates(slim)[1], (1, 'no'))
+        md = FakeMD(land_use=square, places=slim, infrastructure=alternate)
+        (model,) = frtownprops.rows(FRAME, BOX, md, flat, street)
+        self.assertEqual(model[0:3], ['fr_cafe_set', 24., 8.])
+        obstacle = signplacement.Context([rect(8., 4., 36., 16.)])
+        self.assertEqual(frtownprops.rows(FRAME, BOX, md, flat, street, obstacle), [])
+
     def test_background_result_marks_revisit_and_never_starts_a_request(self):
         source = picnicsource.Source.__new__(picnicsource.Source)
         source._lock, source._ready, source._threads = threading.Lock(), {}, {}
@@ -105,3 +152,81 @@ class FrenchTerracesTest(TestCase):
             layer = source._cell(key, 'demand')
             self.assertEqual(list(layer.attrs['class']), ['outdoor_seating'])
             self.assertIsNone(picnic.marked(layer, 0))
+
+
+class FrenchTownAssetsTest(TestCase):
+    def setUp(self):
+        spec = SimpleNamespace(width=8., kind='paved', cls='service', urban=True)
+        self.street = [('street', spec, np.array([[-125., 0., 0.], [125., 0., 0.]]), None)]
+
+    @staticmethod
+    def walk(y, width):
+        return {'pts': np.array([[-122., y, 0.], [122., y, 0.]]), 'side': 1, 'w': width, 'height': .12}
+
+    def models(self, md, obstacles=None, *, walks=(), countries_at=lambda points: ['FR'] * len(points)):
+        return frtownprops.rows(FRAME, BOX, md, flat, self.street, obstacles, walks=walks, countries_at=countries_at)
+
+    def test_communal_bin_and_skip_require_distinct_mapped_evidence(self):
+        infra = feats('infrastructure', [
+            ('household', mapgeom.POINT, [[[-48., 6.]]], 'waste_disposal', {'waste': 'household'}),
+            ('household-duplicate', mapgeom.POINT, [[[-47.5, 6.2]]], 'waste_disposal', {'waste': 'household'}),
+            ('street-basket', mapgeom.POINT, [[[-25., 8.]]], 'waste_basket', {}),
+            ('underground', mapgeom.POINT, [[[-21., 8.]]], 'waste_disposal', {'location': 'underground'}),
+            ('glass-bank', mapgeom.POINT, [[[-7., 8.]]], 'recycling', {'recycling:glass_bottles': 'yes'}),
+        ])
+        land = feats('land_use', [
+            ('site', mapgeom.POLYGON, [rect(41., 6., 63., 21.)], 'industrial', {'industrial': 'waste_management'}),
+            ('generic-industry', mapgeom.POLYGON, [rect(73., 6., 100., 21.)], 'industrial', {}),
+        ])
+        md = FakeMD(infrastructure=infra, land_use=land)
+        first = self.models(md, walks=[self.walk(6., 2.)])
+        self.assertEqual(len(first), 2)
+        bin_row, skip = first
+        self.assertTrue(bin_row[0].startswith('fr_wheelie_dumpster_'))
+        self.assertGreaterEqual(bin_row[2]-.47, 7.)
+        self.assertEqual(skip[0:3], ['fr_rolloff_skip', 52., 13.5])
+        self.assertEqual(first, self.models(md, walks=[self.walk(6., 2.)]))
+
+    def test_shop_displays_use_exact_types_and_keep_the_frontage_passable(self):
+        source = feats('places', [
+            ('bread', mapgeom.POINT, [[[20., 9.]]], 'bakery', {}),
+            ('fruit', mapgeom.POINT, [[[47., 9.]]], 'greengrocer', {}),
+            ('flower', mapgeom.POINT, [[[69., 9.]]], 'florist', {}),
+            ('market', mapgeom.POINT, [[[92., 9.]]], 'supermarket', {}),
+            ('indoor', mapgeom.POINT, [[[110., 9.]]], 'bakery', {'indoor': 'yes'}),
+        ])
+        source.attrs['basic_category'] = source.attrs.pop('class')
+        with patch('euguardrails.enabled', return_value=True):
+            slim = mapdata.slim_places(source)
+        self.assertEqual([family for _, family in frtownprops.shop_candidates(slim)], ['bakery', 'produce', 'florist'])
+        obstacles = signplacement.Context([rect(x-7., 6.7, x+7., 13.) for x in (20., 47., 69., 92., 110.)])
+        md = FakeMD(places=slim)
+        rows = self.models(md, obstacles, walks=[self.walk(5.35, 2.7)])
+        self.assertEqual([row[0] for row in rows], ['fr_baguette_display', 'fr_flower_buckets', 'fr_produce_crates'])
+        self.assertTrue(all(row[3] == .12 for row in rows))
+        old = self.models(md, obstacles, walks=[self.walk(5.8, 1.8)])
+        self.assertEqual(old, [])
+
+    def test_display_does_not_move_to_a_neighbouring_shop_or_cross_a_driveway(self):
+        source = feats('places', [
+            ('coffee', mapgeom.POINT, [[[20., 9.]]], 'bakery', {}),
+        ])
+        source.attrs['basic_category'] = source.attrs.pop('class')
+        md = FakeMD(places=source)
+        obstacles = signplacement.Context([rect(13., 6.7, 27., 13.)])
+        walkway = dict(self.walk(5.35, 2.7), drives=((137., 148.),))
+        self.assertEqual(self.models(md, obstacles, walks=[walkway]), [])
+        nearby = signplacement.Context([rect(24., 6.7, 39., 13.)])
+        self.assertEqual(self.models(md, nearby, walks=[self.walk(5.35, 2.7)]), [])
+
+    def test_bin_footprint_cannot_extend_over_a_national_boundary(self):
+        md = FakeMD(infrastructure=feats('infrastructure', [
+            ('household', mapgeom.POINT, [[[-48., 8.]]], 'waste_disposal', {}),
+        ]))
+        self.assertEqual(len(self.models(md)), 1)
+
+        def border(points):
+            x, _, _ = FRAME.geodetic_to_enu(points[:, 0], points[:, 1], np.zeros(len(points)))
+            return ['FR' if a < -47.5 else 'BE' for a in x]
+
+        self.assertEqual(self.models(md, countries_at=border), [])

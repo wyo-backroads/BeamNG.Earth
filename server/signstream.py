@@ -12,11 +12,13 @@ from runtimeprofiler import TileJobs
 import fast
 import json
 import logging
+import math
 import os
 import time
 
 import numpy as np
 
+import exitsigns
 import highwaysigns
 import mergesigns
 import roadmesh
@@ -32,6 +34,23 @@ log = logging.getLogger('earthd.signs')
 KINDS = ('exits', 'mileposts', 'merges', 'speeds', 'dirs', 'rsigns', 'autobahn')
 WORKERS = 1                     # sign tiles in flight per connection (Tracker): a road tile waits behind one at most
 WORLD = os.environ.get("BNE_SIGNS_WORLD") == "1"
+ORDER_MS = 5.0                  # m/s: favour the direction of travel once the car is moving steadily
+
+
+def _order(x, y, vel):
+    """Keep adjacent signs first, then favour ready tiles along a short driving projection."""
+    vx, vy = vel
+    speed = math.hypot(vx, vy)
+    lead = min(roads.SIGN_LEAD_S, roads.TILE / speed) if speed >= ORDER_MS else 0.0
+    px, py = x + vx * lead, y + vy * lead
+
+    def key(tile):
+        d = roads.tile_distance(*tile, x, y)
+        if d <= roads.INSURE_M:
+            return 0, d, tile
+        return 1, roads.tile_distance(*tile, px, py), tile
+
+    return key
 
 
 def _short():
@@ -86,7 +105,7 @@ def build_tile(md, frame, aid, tx, ty, elev, out_dir, vfs_dir, urban=None, width
         for ring in roads.bridge_parts(feats, i):
             if len(ring) >= 2:
                 pts = np.column_stack(frame.geodetic_to_enu(ring[:, 1], ring[:, 0], 0.))
-                chunk = {'deck': True, 'n': pts, 'w': spec.width}
+                chunk = exitsigns.deck_chunk(pts, spec.width)
                 if french:
                     import signroads
                     chunk.update(bridge_id=signroads.feature_id(feats, i), bridge_road=spec)
@@ -259,17 +278,39 @@ class Tracker:
     def on_pose(self, conn, aid, x, y, loop, build, ready, version=None):
         """ready: the road tiles the mod has (roads.Tracker.sent); version: the sign data's build known now
         (SignTags.known(): no network): a new one rebuilds the tiles sent."""
-        fast.require(551, "sign_tiles")
-        jobs, drops = fast._ef.sign_tiles(self, aid, (x, y), ready, version, roads.TILE, roads.DROP_M,
-                                          WORKERS, time.monotonic())
-        for key in drops:
+        if self.closed:
+            return
+        if self.version != version:
+            self.refresh()
+            self.version = version
+        if self.aid != aid:
+            self.aid = aid
+            self.sent.clear()
+            self.stale.clear()
+            self.retry.clear()
+        self.wanted = set(ready)
+        self.wanted.update(key for key in self.sent - self.wanted if roads.tile_distance(*key, x, y) <= roads.DROP_M)
+        for key in self.sent - self.wanted:
             conn.send({'type': 'roads_drop', 'anchorId': aid, 'key': f's{key[0]}_{key[1]}'})
-        if jobs and self.pool is None:
+        self.sent.intersection_update(self.wanted)
+        self.stale.intersection_update(self.wanted)
+        self.retry = {key: t for key, t in self.retry.items() if key in self.wanted}
+        if len(self.jobs) >= WORKERS:
+            return
+        now = time.monotonic()
+        # Refresh a visible sign once its road is ready again. Keeping an old sign through a road refresh
+        # does not make that tile eligible for a rebuild or a new worker job.
+        candidates = (key for key in ready if (key not in self.sent or key in self.stale)
+                      and self.retry.get(key, 0.0) <= now)
+        key = min(candidates, default=None, key=_order(x, y, getattr(conn, 'vel', (0.0, 0.0))))
+        if key is None:
+            return
+        if self.pool is None:
             self.pool = TileJobs(WORKERS, 'highway-signs')
-        for key in jobs:
-            future = loop.run_in_executor(self.pool, build, aid, *key)
-            self.jobs[aid, key] = future
-            future.add_done_callback(lambda f, a=aid, k=key, r=self.revision: self._built(conn, a, k, r, f))
+        future = loop.run_in_executor(self.pool, build, aid, *key)
+        self.jobs[aid, key] = future
+        revision = self.revision
+        future.add_done_callback(lambda f: self._built(conn, aid, key, revision, f))
 
     def _built(self, conn, aid, key, revision, future):
         self.jobs.pop((aid, key), None)

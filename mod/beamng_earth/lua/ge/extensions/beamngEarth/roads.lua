@@ -76,6 +76,8 @@ M.enabled = true
 -- (signData) to show again at once
 M.signsEnabled = true
 M.SIGN_WHATS = { 'exits', 'mileposts', 'merges', 'speeds', 'dirs', 'rsigns', 'autobahn' }
+local signParts = { signs = true }       -- permanent geotile signs and the optional streamed shapes
+for _, what in ipairs(M.SIGN_WHATS) do signParts[what] = true end
 -- be:reloadCollision() at most this often: every rebuild is a ~20 ms physics frame (2026-10-13, the
 -- engine's frame metrics), and while driving new sidewalk tiles arrive all the time. They arrive ~640 m
 -- ahead (11 s at 58 m/s), so a few seconds before they collide do not matter. A terrain commit rebuilds
@@ -161,6 +163,8 @@ M.DUE_S = 10
 M.DUE_MIN_M = 150
 M.ORDER_MS = 5
 M.RENDER_AFTER_M = 200
+M.SIGN_PRIORITY_M = 640
+M.SIGN_RENDER_AFTER_M = 40
 M.URGENT_SURFACES = true
 M.URGENT_SURFACE_S = 4
 M.URGENT_SURFACE_MIN_M = 40
@@ -752,23 +756,29 @@ local function behindTile(p, t, extra)
   return M.behindBy(p, dir, t.cx, t.cy, M.TILE_M * 0.5) >= M.BEHIND_M + (((extra or 0) > 0) and M.BEHIND_HYST_M or 0)
 end
 
--- Is tile t's centre within the collision radius of the player? (no car or no centre: yes)
-function M.collideNear(t, extra)
-  if not t or not t.cx then return true end
-  local veh = getPlayerVehicle and getPlayerVehicle(0)
-  if not veh then return true end
-  local p = veh:getPosition()
+local function collideNearAt(t, extra, p)
+  if not p or not t or not t.cx then return true end
   local r = M.radiusToward(p, t.cx, t.cy, lastRadius, lastDir)
   local bdir = (M.AHEAD_LEAD_S or 0) > 0 and M.behindDir()
   if bdir then
     local ahead = math.min(M.AHEAD_MAX_M, lastSpeed * M.AHEAD_LEAD_S)
     if ahead > r then r = math.max(r, M.radiusToward(p, t.cx, t.cy, ahead, bdir)) end
   end
-  if not behindTile(p, t, extra) and M.nearPlayer(vec3(t.cx, t.cy, 0), r + (extra or 0) + M.TILE_M * 0.71) then
+  local halo = M.TILE_M * 0.71
+  local reach = r + (extra or 0) + halo
+  local dx, dy = t.cx - p.x, t.cy - p.y
+  if not behindTile(p, t, extra) and dx * dx + dy * dy <= reach * reach then
     return true
   end
   -- or near another vehicle's collision island (collisionfoci.lua: other players' cars, traffic)
-  return #foci > 0 and collisionfoci.near(foci, t.cx, t.cy, (extra or 0) + M.TILE_M * 0.71) or false
+  return #foci > 0 and collisionfoci.near(foci, t.cx, t.cy, (extra or 0) + halo) or false
+end
+
+-- Is tile t's centre within the collision radius of the player? (no car or no centre: yes)
+function M.collideNear(t, extra)
+  if not t or not t.cx then return true end
+  local veh = getPlayerVehicle and getPlayerVehicle(0)
+  return collideNearAt(t, extra, veh and veh:getPosition())
 end
 
 -- Other vehicles' collision foci (collisionfoci.lua, through core.lua): their tiles' colliders are made too.
@@ -793,9 +803,9 @@ local function updateCollideRange()
   sinceCollideCheck = stopwatch.new()
   local veh = getPlayerVehicle and getPlayerVehicle(0)
   local v = veh and veh.getVelocity and veh:getVelocity()
+  local pos = veh and veh:getPosition()
   local sp = v and math.sqrt(v.x * v.x + v.y * v.y) or 0
-  if veh and v then
-    local pos = veh:getPosition()
+  if pos and v then
     M.behindStep(behindState, pos.x, pos.y, v.x, v.y, dtMs, holdActive)
   else behindState.dir, behindState.slowMs, behindState.x = nil, 0, nil end
   lastRadius = M.collideRadius(sp)
@@ -807,22 +817,22 @@ local function updateCollideRange()
     for _, q in ipairs(parked) do
       local t = tiles[q.key]
       if t then
-        if M.collideNear(t) then walkQ[#walkQ + 1] = q else keep[#keep + 1] = q end
+        if collideNearAt(t, nil, pos) then walkQ[#walkQ + 1] = q else keep[#keep + 1] = q end
       end
     end
     parked = keep
   end
   for sq, d in pairs(dirtyAt) do      -- other modules' deferred spots (markCollisionDirty with a position)
     if reloads >= d[1] then dirtyAt[sq] = nil
-    elseif M.collideNear({ cx = d[2], cy = d[3] }, M.TILE_M) then dirtyAt[sq] = nil; markDirty('spot') end
+    elseif collideNearAt({ cx = d[2], cy = d[3] }, M.TILE_M, pos) then dirtyAt[sq] = nil; markDirty('spot') end
   end
   local dropped = nil       -- ids of colliders dropped here (BEHIND / UNCOLLIDE_M): none of them is due any more
   for key, t in pairs(tiles) do
     if t.colDirty then      -- deferred collider dirt (markTileCollider): solid after any rebuild, promoted near
       if reloads >= t.colDirty then t.colDirty = nil
-      elseif M.collideNear(t, M.TILE_M) then t.colDirty = nil; markDirty('tileNear') end
+      elseif collideNearAt(t, M.TILE_M, pos) then t.colDirty = nil; markDirty('tileNear') end
     end
-    if t.cq and not M.collideNear(t, M.UNCOLLIDE_M) then
+    if t.cq and not collideNearAt(t, M.UNCOLLIDE_M, pos) then
       for what, q in pairs(t.cq) do
         if t[what] then
           farDeletes[t[what]] = true; dropped = dropped or {}; dropped[t[what]] = true
@@ -968,7 +978,7 @@ end
 
 -- Rows of a road tile's content mapped into its placement (exact: geotile.apply with the shear): parking spots
 -- [x, y, z, heading], pump jacks [x, y, z, yaw], sound rows (flat, 8 a row: kind, x, y, z, l, w, h, yaw rad),
--- station records (props / areas pos + yaw, area icons), furniture rows [group, x, y, z, yaw, ...] (the lamps).
+-- station records (props / areas pos + yaw, area icons), speed trap rows (props and measurement positions).
 local function mapPt(pl, p)
   local x, y, z = geotile.apply(pl, p[1], p[2], p[3])
   return { x, y, z }
@@ -1066,7 +1076,7 @@ local function geoRows(key, t, data, replacing)
       require('beamngEarth/trees').onGeoRows('p' .. t.gkey, t.gkey, data.props.items, data.props.groups, data.props.stride,
         t.frame, t.rowPivot or 0, t.anchorObj)
     end
-    require('beamngEarth/nightlights').onRows(key, M.mapRows(pl, data.props.items, 2, 5), data.props.groups)
+    require('beamngEarth/nightlights').onRows(key, data.props.items, data.props.groups, pl)
     t.props = true
   end
   if type(data.guardrails) == 'table' and type(data.guardrails.items) == 'table' and #data.guardrails.items > 0 then
@@ -1211,6 +1221,7 @@ function M.onGeoTile(msg, currentAnchor, a)
   end
   t.rowPivot = np > 0 and pivots / np or 0
   t.data = data
+  t.storefrontFaces = data.storefrontFaces
   protectWater(t, data, a)
   M.placeGeoTile(t, a)
   tiles[key] = t
@@ -1740,7 +1751,8 @@ function M.onTile(msg, currentAnchor, a)
   end
   local road = type(data.road) == 'table' and data.road.shape and type(data.road.pos) == 'table' and data.road
   tiles[key] = { anchor = msg.anchorId, objs = {}, queued = road and 0 or #data.chunks,
-    colliders = type(data.colliders) == 'table' and data.colliders or {}, slots = slots, at = now(), colWant = {} }
+    colliders = type(data.colliders) == 'table' and data.colliders or {}, storefrontFaces = data.storefrontFaces,
+    slots = slots, at = now(), colWant = {} }
   if clifftalus.enabled then
     local parts = {}
     for _, what in ipairs(M.CLIFF_WHATS) do
@@ -3248,7 +3260,13 @@ function M.nextWalk(q)
     end
     if not behind and (not nearest or k < nearest) then nearest = k end
     if (e.renderOnly or e.what == 'wire') and not (M.SURFACE_FIRST and (e.what == 'road' or e.what == 'walk')) then
-      k = k + (M.RENDER_AFTER_M or 1e6)
+      local penalty = M.RENDER_AFTER_M
+      -- Give signs on the nearby approach time to appear before the other scenery. They still use the normal
+      -- import budget, and the road surface and colliders of the same tile still come first.
+      if penalty and M.SURFACE_FIRST and signParts[e.what] and not behind and k <= M.SIGN_PRIORITY_M then
+        penalty = math.min(penalty, M.SIGN_RENDER_AFTER_M)
+      end
+      k = k + (penalty or 1e6)
     end
     if e.what == 'deck' or e.what == 'tunnel' then k = math.max(0, k - M.DRIVE_FIRST_M) end
     if k < bestKey then best, bestKey = i, k end
@@ -3557,6 +3575,52 @@ function M.buildingBoxesNear(x, y, r, out)
     for gy = math.floor((y - r) / n), math.floor((y + r) / n) do
       local t = tiles[tileKey(anchorId, gx .. '_' .. gy)]
       if t and not t.ghost then add(t, nil) end
+    end
+  end
+  return out
+end
+
+-- Exact storefront wall spaces are available with their visible building mesh.
+-- Read on demand by the storefront extension; the brackets share that mesh's rebase transform.
+function M.storefrontFacesNear(x, y, r)
+  local out = {}
+  if not M.enabled or not anchorId then return out end
+  local function add(t, pp)
+    if not t.bld or type(t.storefrontFaces) ~= 'table' then return end
+    local faces = t.storefrontFaces
+    if pp then
+      if not t.storefrontFrame or t.storefrontFrame ~= anchorObj then
+        t.storefrontFrame, t.worldStorefrontFaces = anchorObj, {}
+        for i, f in ipairs(faces) do
+          local a, b, z = pp.xf:apply(f[1], f[2], f[5])
+          local c, d, zz = pp.xf:apply(f[3], f[4], f[5])
+          local x0, y0 = pp.xf:apply(f[6], f[7], f[5])
+          local x1, y1 = pp.xf:apply(f[8], f[9], f[5])
+          t.worldStorefrontFaces[i] = {a, b, c, d, (z + zz) / 2, x0, y0, x1, y1}
+        end
+      end
+      faces = t.worldStorefrontFaces
+    end
+    for _, f in ipairs(faces) do
+      if math.max(f[1], f[3]) >= x - r and math.min(f[1], f[3]) <= x + r
+          and math.max(f[2], f[4]) >= y - r and math.min(f[2], f[4]) <= y + r then
+        out[#out + 1] = f
+      end
+    end
+  end
+  if M.geo then
+    for _, k in ipairs(M.geoKeysNear(x, y, r)) do
+      local t = tiles[geoKey(k)]
+      local pp = t and t.pls and t.pls.bld
+      if pp and t.anchorObj == anchorObj and not t.orphan then add(t, pp) end
+    end
+  else
+    local n = M.TILE_M
+    for gx = math.floor((x - r) / n), math.floor((x + r) / n) do
+      for gy = math.floor((y - r) / n), math.floor((y + r) / n) do
+        local t = tiles[tileKey(anchorId, gx .. '_' .. gy)]
+        if t and not t.ghost then add(t) end
+      end
     end
   end
   return out

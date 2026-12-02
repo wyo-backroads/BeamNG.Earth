@@ -23,6 +23,35 @@ T.check(nl.status().lenses == 1, 'its tile goes: its lenses')
 nl.onRows('1:1_0', { { 0, 1, 1, 1 } }, { 'streetlight' })
 T.check(nl.status().lenses == 0, 'a tile without lenses: none kept')
 
+do
+  local geotile = require('beamngEarth/geotile')
+  local apply, mapped = geotile.apply, 0
+  geotile.apply = function(...)
+    mapped = mapped + 1
+    return apply(...)
+  end
+  local placement = { r = { 0, -1, 0, 1, 0, 0, 0, 0, 1 }, t = { 100, 200, 300 },
+                      c = { .01, .02, .03 }, pz = 6 }
+  local props = {
+    { 0, 10, 20, 16, 20, 1, 3, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1 },
+    { 1, 10, 20, 16, 20, 1, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+    { 2, 11, 20, 16 },
+  }
+  nl.onRows('geo', props, { 'guardrail', 'lamplens_white', 'fr_lantern_light' }, placement)
+  local placed = nl.nearest(80.1, 210.2, 5, 2)
+  T.check(mapped == 2 and #placed == 2 and props[2][2] == 10 and props[2][5] == 20,
+    'only the two lenses of a mixed-basis packet are mapped without changing source rows')
+  T.near(placed[1][1], 80.1, 1e-9, 'a geotile lens applies shear to x')
+  T.near(placed[1][2], 210.2, 1e-9, 'a geotile lens applies shear to y')
+  T.near(placed[1][3], 316.3, 1e-9, 'a geotile lens applies shear to z')
+  T.check(placed[1][4] == 110 and placed[1][7] == 'LIGHT_WHITE',
+    'a geotile lens carries both adjusted yaw and its mapped lamp profile')
+  T.check(placed[2][4] == nil and placed[2][5], 'a geotile lens with no yaw keeps its lantern profile')
+  nl.onRows('geo', props, { 'guardrail', 'pole', 'fr_wheelie_dumpster_green' }, placement)
+  T.check(mapped == 2 and nl.status().lenses == 0, 'a replacement without lenses clears its old lights with no mapping')
+  geotile.apply = apply
+end
+
 core_environment = { getLightState = function() return { isNight = true } end }
 T.check(nl.isNight() == true, 'night from the stock environment')
 core_environment = nil

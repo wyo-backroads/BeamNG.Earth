@@ -12,6 +12,33 @@ import roads  # noqa: E402
 
 
 class SignReadyTest(unittest.TestCase):
+    def test_forward_sign_reach_only_uses_ready_road_tiles(self):
+        frame = geodesy.EnuFrame(50.95, 1.86)
+        geo = roads.GeoTracker()
+        x, y = 160.0, 128.0
+        ahead = (4, 0)
+        behind = (-4, 0)
+
+        def coverage(key):
+            tx, ty = key
+            reach = roads.TILE / 2 * 2 ** 0.5
+            return {(a, b) for a, b, _ in geotiles.tiles_near(
+                frame, (tx + 0.5) * roads.TILE, (ty + 0.5) * roads.TILE, reach, exact=True)}
+
+        ahead_geo = coverage(ahead)
+        geo.sent = geo.skins = ahead_geo | coverage(behind)
+        self.assertNotIn(ahead, geo.ready_tiles(frame, x, y, roads.SEND_M))
+        geo.sign_heading = (1.0, 0.0, 45.0)
+        candidate = geo.ready_tiles(frame, x, y, roads.SEND_M)
+        self.assertIn(ahead, candidate)
+        self.assertNotIn(behind, candidate)
+        self.assertTrue(all(roads.tile_distance(*k, x, y) <= roads.DROP_M for k in candidate))
+        del_skin = next(iter(ahead_geo))
+        geo.skins = geo.skins - {del_skin}
+        self.assertNotIn(ahead, geo.ready_tiles(frame, x, y, roads.SEND_M))
+        geo.reskinning.add(del_skin)
+        self.assertIn(ahead, geo.ready_tiles(frame, x, y, roads.SEND_M))
+
     def test_per_tile(self):
         frame = geodesy.EnuFrame(39.2950, -76.6100)
         g = roads.GeoTracker()

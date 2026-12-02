@@ -524,6 +524,17 @@ do
 end
 trees.clear()
 
+do -- a cap change at an unrelated distance does not rescan a settled tile
+  trees.GROUP_MAX_M.unrelated_prop = 430
+  trees.onRows(4, '0_0', {{0, 10, 10, 0, 0, 1, 12, 0}}, {'deciduous'})
+  trees.update(4, { x = 50, y = 646 })
+  local scanned = trees.rowsTotal
+  trees.update(4, { x = 50, y = 726 })
+  T.check(count() == 1 and trees.rowsTotal == scanned, 'unrelated catalogue cap leaves an existing tile alone')
+  trees.GROUP_MAX_M.unrelated_prop = nil
+  trees.clear()
+end
+
 -- batching: work every EVERY_N-th update with N times the items
 trees.clear()
 trees.EVERY_N = 3
@@ -705,6 +716,32 @@ do -- a roadside tile packs tilted barrier sections with ordinary yaw-only props
   trees.clear()
   T.check(roads.onTile(msg, 9, anchor), 'same-hash road geotile accepted after clearing its props')
   checkPoses('reloaded geotile')
+  roads.clear()
+  trees.clear()
+end
+
+do -- a changed road geotile may arrive before its old Forest rows have drained
+  local roads = require('beamngEarth/roads')
+  local gd, gt = require('beamngEarth/geodesy'), require('beamngEarth/geotile')
+  local tx, ty = gt.tileOf(50.96, 1.90)
+  local lat, lon = gt.centre(17, tx, ty)
+  local anchor = gd.newAnchor(lat, lon)
+  local function send(hash, group, rows)
+    return roads.onTile({ anchorId = 19, key = gt.key(tx, ty), h = hash,
+      data = { props = { groups = { group }, items = rows } } }, 19, anchor)
+  end
+  local player = { x = 10, y = 5 }
+  T.check(send('first', 'fr_cafe_set', { {0, 20, 5, 0, 0, 1, 2.48, 0}, {0, 30, 5, 0, 0, 1, 2.48, 0} }),
+    'initial road geotile accepted')
+  trees.update(19, player)
+  T.check(count() == 2, 'both original Forest props are live')
+
+  T.check(send('replacement', 'fr_cycle_rack', { {0, 60, 5, 0, 0, 1, 1.18, 0} }),
+    'changed road geotile replaces the stored tile')
+  for _ = 1, 4 do trees.update(19, player) end
+  local only = next(items)
+  T.check(count() == 1 and only and only.d.fields.shapeFile:match('/bne_fr_cycle_rack%.dae$')
+    and math.abs(only.m.p.x - 60) < .01, 'replacement shows its new model at its own position and drops the old tail')
   roads.clear()
   trees.clear()
 end
@@ -942,6 +979,24 @@ do -- roadside delineators stay traversable, even in the solid near-car pool
   trees.update(14, { x = 30, y = 20 })
   T.check(count() == 3 and solidCount() == 0, 'J1 J3 J6: a revisit never enables collisions')
 end
+do -- French props use the custom group names sent by road tiles.
+  trees.clear()
+  local groups = { 'fr_wheelie_dumpster_green', 'fr_baguette_display', 'fr_farm_tractor', 'fr_farm_milk_churns' }
+  local rows = {
+    {0, 20, 20, 0, 0, 1, 1.24, 0}, {1, 30, 20, 0, 0, 1, 1.22, 0},
+    {2, 40, 20, 0, 0, 1, 2.14, 0}, {3, 50, 20, 0, 0, 1, .70, 0},
+  }
+  trees.onRows(16, 'p0_0', rows, groups)
+  for _ = 1, 8 do trees.update(16, { x = 35, y = 20 }) end
+  T.check(count() == 4 and solidCount() == 2, 'French props: bins and tractors collide, small displays do not')
+  for i, group in ipairs(groups) do
+    local shape, scale = trees.pick(group, rows[i][7], 0)
+    local folder = i < 3 and 'fr_shop_props' or 'fr_farm_props'
+    local suffix = folder .. '/bne_' .. group
+    T.check(shape:sub(-#suffix) == suffix and scale == 1 and trees.ONE_SPELLING[group],
+      group .. ': original model at authored scale')
+  end
+end
 do -- country-specific delineators use the same non-solid pools on revisit
   trees.clear()
   files['/t/eubalises'] = '{ groups = { "eu_marker_de", "eu_marker_pl", "eu_marker_gb" }, items = { {0, 20, 20, 0, 0, 1, 1.15, 0}, {1, 30, 20, 0, 0, 1, 1.15, 0}, {2, 40, 20, 0, 0, 1, 1.15, 0} } }'
@@ -992,7 +1047,7 @@ do
   end
   local w = off(gt.placement(tf, A, 0, 0, 60))
   T.check(w < 1e-6, 'each item at its row placed into the anchor\'s world: ' .. w)
-  local made = trees.made
+  local made, flushed = trees.made, trees.geoFlushed
   -- a rebase: the new anchor at the tile
   local B = gd.newAnchor(cl, cn)
   local xf = A:worldTransformTo(B, px, py, 60)
@@ -1006,14 +1061,14 @@ do
   for _, o in pairs(S.objects) do if o.class == 'Forest' and o.pos and math.abs(o.pos.x) > 1 then f = o end end
   T.check(f ~= nil, 'its Forest took the move')
   for _ = 1, 4 do trees.update(21, { x = 1000, y = 0 }) end
-  T.check(trees.geoFlushed == 1 and trees.made == made + 35 and count() == 35,
+  T.check(trees.geoFlushed == flushed + 1 and trees.made == made + 35 and count() == 35,
     'far: made again (once) at the new placement: ' .. tostring(trees.geoFlushed) .. ' ' .. (trees.made - made))
   f = nil
   for _, o in pairs(S.objects) do if o.class == 'Forest' and o.pos and math.abs(o.pos.x) > 1 then f = o end end
   T.check(f == nil, 'its Forest back at the origin')
   -- the player at it: it collides, its higher ranks made too, not made again
   for _ = 1, 4 do trees.update(21, { x = 0, y = 0 }) end
-  T.check(trees.geoFlushed == 1 and count() == 50, 'near: its higher ranks added, no second flush')
+  T.check(trees.geoFlushed == flushed + 1 and count() == 50, 'near: its higher ranks added, no second flush')
   w = off(gt.placement(tf, B, 0, 0, 60))
   T.check(w < 1e-6, 'at the new placement: ' .. w)
   -- its drop by key, whatever the anchor
@@ -1121,6 +1176,19 @@ do -- the mapped natural features' groups (server natural.py, BNE_NATURAL_*): sp
   trees.applySeason(5)
   T.check(trees.CATALOG.leafoff_n == trees.CATALOG.deciduous and trees.CATALOG.leafoff_s == trees.CATALOG.deciduous,
     'May: both leafy')
+end
+
+do -- French straw fields stay harvested even when stock bales are out of season
+  for month = 1, 12 do
+    trees.applySeason(month)
+    T.check(not trees.groupOff.fr_round_straw_bale and trees.groupOff.fr_crop_cereal_preharvest,
+      'French bales visible and old standing crop hidden in month ' .. month)
+    T.check((not trees.groupOff.straw_n) == (month >= 7 and month <= 9),
+      'stock northern straw keeps its season in month ' .. month)
+  end
+  local shape, scale = trees.pick('fr_round_straw_bale', 1.53, 0)
+  T.check(shape:match('/bne_fr_round_straw_bale$') and scale == 1 and not trees.NO_COLLIDE.fr_round_straw_bale,
+    'French round bales use their grounded model with nearby collision')
 end
 
 do -- a pin flag (server golf.py): the mesh height, so scale 1 is 1:1, and it is not a barrier

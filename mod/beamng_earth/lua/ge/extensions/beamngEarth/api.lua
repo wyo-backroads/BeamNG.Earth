@@ -485,7 +485,8 @@ local function placesRequest(lat, lon, opts, callback, buildings)
   net.send({ type = 'places', id = placeReqId, lat = lat, lon = lon, radius = tonumber(opts.radius),
     categories = cats, limit = tonumber(opts.limit), cursor = type(opts.cursor) == 'string' and opts.cursor or nil,
     buildings = buildings or opts.buildings == true, minConfidence = tonumber(opts.minConfidence),
-    cachedOnly = opts.cachedOnly == true })
+    cachedOnly = opts.cachedOnly == true, countryCode = type(opts.countryCode) == 'string' and opts.countryCode or nil,
+    townSubtitles = opts.townSubtitles == true or nil })
   return placeReqId
 end
 
@@ -494,11 +495,14 @@ end
 --   'group:food' }: Overture basic_category values, prefixes ending in '*', or the map's icon groups), limit
 --   (default 50, at most 200), cursor (a result's next: the next page), minConfidence (0..1), buildings (true: the
 --   footprints too, as api.buildings), cachedOnly (1.8: only the cells the app already has, see below).
+--   countryCode limits the query and its returned places and building outlines to one ISO alpha-2 territory.
+--   townSubtitles=true with countryCode='FR' adds a place's verified French commune to its row as town, when found.
 -- callback(result) for each answer: { places = { { id, name, category, lat, lon, confidence, open }... } nearest first
 -- (open: Overture's operating_status, '' when not known), buildings (asked only), complete (every map cell round the
 -- point was read), pending (another answer for this request is coming), next (the next page's cursor, nil on the
 -- last), truncated (1.8: the reach was cut back to the app's cell cap), error (why there are none: no map data, bad
 -- request, timed out) }. Returns the request's id, or nil and why.
+-- A scoped answer echoes its countryCode when the companion supports the filter.
 -- Only places in map cells the app has or fetches in the background: nothing is downloaded ahead of the world.
 -- cachedOnly = true asks for no cell the app does not already have on disk: it queues no download of its own, the
 -- first answer is the only one (pending false, complete false where cells were missing), and radius may go to 25 km.
@@ -549,6 +553,7 @@ function M._onPlaces(msg)
   local result = { places = type(msg.places) == 'table' and msg.places or {}, complete = msg.complete == true,
     pending = msg.pending == true, next = type(msg.next) == 'string' and msg.next or nil,
     error = type(msg.error) == 'string' and msg.error or nil, truncated = msg.truncated == true,
+    countryCode = type(msg.countryCode) == 'string' and msg.countryCode or nil,
     buildings = type(msg.buildings) == 'table' and msg.buildings or nil }
   if not result.pending then placeReqs[msg.id] = nil end
   placesCall(r, result)

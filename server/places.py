@@ -7,13 +7,14 @@ labels read, maplabels.near_cells); a request never adds a source or a download 
 answers from the cells on disk at once and, when some were missing, once more after they came (the same way as
 map_labels), each answer saying whether it was complete.
 
-Request {type="places", id, lat, lon, radius, categories, limit, cursor, buildings, minConfidence, cachedOnly} ->
-places_result {id, places, buildings, complete, pending, next, truncated, error}:
+Request {type="places", id, lat, lon, radius, categories, limit, cursor, buildings, minConfidence, cachedOnly,
+         countryCode} -> places_result {id, places, buildings, complete, pending, next, truncated, error, countryCode}:
   places     [{id, name, category, lat, lon, confidence, open}, ...]   nearest first; `open` is Overture's
              operating_status ("open", "temporarily_closed", "permanently_closed", "" not known)
   buildings  [{id, lat, lon, height, levels, name, class, outline}, ...] with buildings=true only; outline the
              footprint's outer ring [[lat, lon], ...]
   next       the cursor of the next page (absent on the last)
+  countryCode (optional) limits the query to one ISO alpha-2 territory in the regional border index
 Rows are sorted by (distance, id), and a cursor is the key of a page's last row, so a page asked again after more
 cells came neither repeats nor skips the rows of the pages before it (a nearer place come since is not in them).
 
@@ -98,6 +99,10 @@ def request(msg):
     cursor = msg.get("cursor")
     if cursor is not None and (not isinstance(cursor, str) or len(cursor) > CURSOR_MAX_LEN or _cursor_key(cursor) is None):
         return None, "bad cursor"
+    country = msg.get("countryCode")
+    if country is not None and (not isinstance(country, str) or len(country) != 2
+                                or not country.isascii() or not country.isalpha()):
+        return None, "countryCode must be a two-letter country code"
     cached = msg.get("cachedOnly") is True
     cats = [c.strip().lower() for c in cats if c.strip()]
     radius = max(1.0, min(radius, RADIUS_WIDE_MAX_M if cached else RADIUS_MAX_M))
@@ -108,7 +113,9 @@ def request(msg):
     reach, cut = cached_reach(lat, lon, radius) if cached else (radius, False)
     return {"lat": lat, "lon": lon, "radius": reach, "truncated": cut,
             "limit": int(max(1, min(limit, LIMIT_MAX))), "categories": cats, "cached_only": cached,
-            "cursor": cursor, "buildings": msg.get("buildings") is True, "min_conf": max(0.0, min(min_conf, 1.0))}, None
+            "cursor": cursor, "buildings": msg.get("buildings") is True, "min_conf": max(0.0, min(min_conf, 1.0)),
+            "country": country.upper() if country is not None else None,
+            "town_subtitles": country is not None and country.upper() == "FR" and msg.get("townSubtitles") is True}, None
 
 
 def matcher(categories):
@@ -195,10 +202,10 @@ def _f(v):
     return round(v, 1) if math.isfinite(v) else None
 
 
-def building_rows(cells, lat, lon, radius_m, limit=BUILDINGS_MAX):
+def building_rows(cells, lat, lon, radius_m, limit=BUILDINGS_MAX, within=None):
     """[{id, lat, lon, height, levels, name, class, outline}, ...] of the buildings in cells (mapdata Features of the
     buildings layer) whose centre is within radius_m, nearest first, at most limit; height (m) and levels (Overture's
-    num_floors) None where not mapped."""
+    num_floors) None where not mapped. A scoped request checks every vertex before thinning the returned outline."""
     radius_m = min(radius_m, BUILDINGS_RADIUS_MAX_M)
     found, seen = [], set()
     for f in cells:
@@ -216,10 +223,14 @@ def building_rows(cells, lat, lon, radius_m, limit=BUILDINGS_MAX):
             found.append((round(float(d[i]), 2), bid, f, i))
     found.sort(key=lambda r: (r[0], r[1]))
     out = []
-    for _, bid, f, i in found[:limit]:
+    for _, bid, f, i in (found if within is not None else found[:limit]):
+        if len(out) >= limit:
+            break
         a, n = f.attrs, len(f.ids)
         r = f.ring_off[f.part_off[i]]               # (the first part's outer ring)
         ring = f.lonlat[int(f.coord_off[r]):int(f.coord_off[r + 1])]
+        if within is not None and (len(ring) < 3 or not all(within(ring[:, ::-1]))):
+            continue
         if len(ring) > OUTLINE_MAX_POINTS:
             ring = ring[np.linspace(0, len(ring) - 1, OUTLINE_MAX_POINTS).round().astype(np.int64)]
         height = a.get("height")

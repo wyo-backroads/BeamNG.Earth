@@ -5,6 +5,7 @@
 -- the stock maps' night lights follow), checked every CHECK_S, and swaps the window maps for fewer lit windows late at
 -- night (M.MAPS): a material set again only when something changes, a few times a night, no per-frame cost.
 local M = {}
+local geotile = require('beamngEarth/geotile')
 
 M.CHECK_S = 1.0
 -- the materials and their night glow (emissive factor, nits: West Coast USA's highrise windows glow at 200)
@@ -180,18 +181,27 @@ local function apply(night, step)
   M.nightStep = night and step or nil
 end
 
--- A road tile's furniture rows (roads.lua: { group index, x, y, z, yaw, ... } with its groups): its lenses.
-function M.onRows(key, items, groups)
+-- Keep the lenses from a road tile's furniture rows. A geotile supplies its placement so only lenses need mapping.
+function M.onRows(key, items, groups, placement)
+  if type(items) ~= 'table' then lenses[key] = nil; return end
   local groupsById = {}
   for i, g in ipairs(type(groups) == 'table' and groups or {}) do
     if g == 'lamplens' or g == 'high_mast_light' or g == 'fr_lantern_light' or LENS_PROFILE[g] then groupsById[i - 1] = g end
   end
-  if type(items) ~= 'table' then lenses[key] = nil; return end
+  if not next(groupsById) then lenses[key] = nil; return end
+  local dyaw = placement and geotile.yawOf(placement)
   local out = {}
   for _, r in ipairs(items) do
-    if type(r) == 'table' and groupsById[r[1]] and r[2] and r[3] and r[4] then
-      out[#out + 1] = { r[2], r[3], r[4], r[5], groupsById[r[1]] == 'fr_lantern_light', groupsById[r[1]] == 'high_mast_light',
-                        LENS_PROFILE[groupsById[r[1]]] }
+    local group = type(r) == 'table' and groupsById[r[1]]
+    if group and r[2] and r[3] and r[4] then
+      local x, y, z, yaw = r[2], r[3], r[4], r[5]
+      if placement then
+        if type(x) == 'number' and type(y) == 'number' and type(z) == 'number' then
+          x, y, z = geotile.apply(placement, x, y, z)
+        end
+        if type(yaw) == 'number' then yaw = yaw + dyaw end
+      end
+      out[#out + 1] = { x, y, z, yaw, group == 'fr_lantern_light', group == 'high_mast_light', LENS_PROFILE[group] }
     end
   end
   lenses[key] = #out > 0 and out or nil

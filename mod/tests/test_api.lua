@@ -276,6 +276,16 @@ T.check(api.buildings(39.2847, -76.5925, function(r) bl = r end) and sent[#sent]
 api._onPlaces({ id = sent[#sent].id, places = {}, complete = true, buildings = { { id = 'b1', lat = 39.28, lon = -76.59,
   height = 12, outline = { { 39.28, -76.59 }, { 39.281, -76.59 }, { 39.281, -76.591 } } } } })
 T.check(bl and bl.buildings[1].height == 12 and #bl.buildings[1].outline == 3, 'buildings: footprints in the result')
+local scoped
+local scopedID = api.buildings(50.704, 2.889, { countryCode = 'FR', townSubtitles = true }, function(r) scoped = r end)
+T.check(scopedID and sent[#sent].buildings and sent[#sent].countryCode == 'FR', 'buildings: optional country sent')
+T.check(sent[#sent].townSubtitles == true, 'buildings: opt-in town subtitles are sent only when selected')
+api._onPlaces({ id = scopedID, places = {{town = 'Paris'}}, buildings = {}, complete = true, pending = false, countryCode = 'FR' })
+T.check(scoped and scoped.countryCode == 'FR' and scoped.complete and scoped.places[1].town == 'Paris',
+  'buildings: applied country and confirmed locality surfaced')
+api.places(39.28, -76.59, function() end)
+T.check(sent[#sent].countryCode == nil, 'places: ordinary requests do not set a country')
+T.check(sent[#sent].townSubtitles == nil, 'places: ordinary requests do not ask for town subtitles')
 -- 1.8: a wide search over only the cells the app has (cachedOnly), and the truncated it can answer with
 T.check(api.has('cachedPlaces') and select(2, api.version()) >= 8, 'cachedPlaces: has()')
 T.check(sent[#sent].cachedOnly == false, 'places: cachedOnly false unless asked')

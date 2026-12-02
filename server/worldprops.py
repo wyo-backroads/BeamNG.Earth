@@ -20,6 +20,7 @@ import logging
 import math
 import os
 import re
+from concurrent.futures import CancelledError
 
 import numpy as np
 
@@ -125,8 +126,9 @@ def tile_props(frame, tx, ty, md, elev, lamps=None):
         _aim_lamps(mapped, lambda: _lamp_roads(frame, _layer(md, roads.cells_of_tile(frame, tx, ty, margin=reach), "roads"),
                                                (x0 - reach, y0 - reach, x1 + reach, y1 + reach)))
         placed.extend(mapped)
+    farm = _farm_rows(frame, tx, ty, md, elev, box, land, blds, placed)
     if not placed:
-        return [], skip
+        return farm, skip
     lat = np.array([p["lat"] for p in placed], np.float64)
     lon = np.array([p["lon"] for p in placed], np.float64)
     _, _, z = frame.geodetic_to_enu(lat, lon, np.asarray(elev(lat, lon), np.float64))
@@ -138,7 +140,26 @@ def tile_props(frame, tx, ty, md, elev, lamps=None):
         if p.get("light"):              # (BNE_LAMP_TAGS: its mapped colour, for its lens: furniture.lamp_lenses)
             row.append(p["light"])
         (lamps if "lamp_id" in p else rows).append(row)
-    return rows, skip
+    return rows + farm, skip
+
+
+def _farm_rows(frame, tx, ty, md, elev, box, land, blds, placed):
+    import fast
+    import frfarmprops
+    import pools
+    import revisit
+    import roads
+
+    keys = _Once(lambda: roads.cells_of_tile(frame, tx, ty, margin=frfarmprops.CONTEXT_M))
+    try:
+        return frfarmprops.tile_rows(frame, box, land, blds,
+                                     lambda name: _layer(md, keys(), name, strict=True, dedup=name == 'roads'), elev, placed)
+    except (CancelledError, pools.Abandoned, revisit.StaleMiss, fast.NativeMissing, MemoryError, SystemError):
+        raise
+    except Exception as ex:
+        revisit.fault(here=True)
+        log.warning("French farm props: %s: %s", type(ex).__name__, ex)
+        return []
 
 
 # Mapped street lamps (OpenStreetMap highway=street_lamp nodes, everywhere; PR #981 by wyo-backroads): each at its
@@ -380,18 +401,20 @@ def _memo(feats, name, frame, make):
     return got
 
 
-def _layer(md, keys, name):
+def _layer(md, keys, name, *, strict=False, dedup=True):
     """[(feats, rows)] of the cells' layers: rows the ones not in an earlier cell (ascending), None for all."""
     out, seen = [], []
     for key in keys:
         try:
             feats = md.cell(key, layers=(name,), kind="demand").layers.get(name)
         except Exception:
+            if strict:
+                raise
             continue
         if feats is None or len(getattr(feats, "kind", ())) == 0:
             continue
         ids = getattr(feats, "ids", None)
-        if ids is None:
+        if ids is None or not dedup:
             out.append((feats, None))
             continue
         # (each id once over the cells, the first cell's: as a numpy test, not a set per row: a Manhattan tile's
@@ -697,9 +720,9 @@ def _barns(frame, feats, rows, box, placed, skip):
     if cls is None:
         return
     ids = getattr(feats, "ids", None)
-    want = buildings.BARN_CLASSES
-    got = _memo(feats, "barns", frame, lambda: _centres(frame, feats, [
-        i for i in range(len(feats.kind)) if str(cls[i]) in want and int(feats.kind[i]) == mapgeom.POLYGON], 3))
+    candidates = _memo(feats, "barn_candidates", None, lambda: np.flatnonzero(
+        np.isin(cls, tuple(buildings.BARN_CLASSES)) & (np.asarray(feats.kind) == mapgeom.POLYGON)))
+    got = _memo(feats, "barns", frame, lambda: _centres(frame, feats, candidates, 3))
     pick = _picked(feats, rows, [g[0] for g in got])
     for k, (i, x, y) in enumerate(got):
         if pick is not None and not pick[k]:

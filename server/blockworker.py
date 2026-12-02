@@ -799,6 +799,7 @@ def veg_geo(aid, lat, lon, zoom, gx, gy, out_dir, vfs_dir, flat=False):
     layers (the user, 2026-11-01: "trees, poles, sidewalks struggle to keep up")."""
     import geotiles
     import revisit
+    import vegetation
     if _s.md is None:
         return None
     # (kept in the revisit cache, kind "vegg", since 2026-11-13: no anchor in a geotile's trees; an older generation's
@@ -807,7 +808,10 @@ def veg_geo(aid, lat, lon, zoom, gx, gy, out_dir, vfs_dir, flat=False):
         return _veg_geo(aid, lat, lon, zoom, gx, gy, out_dir, vfs_dir, flat)
     tkey = geotiles.key(gx, gy)
     name = f"veg_{tkey}.flat.json" if flat else f"veg_{tkey}.json"
-    k = revisit.key("vegg", str(tkey), int(zoom), bool(flat), _md_versions(), ("rules", _ground_rules()))
+    _, _, south, west, north, east = geotiles.info(gx, gy)
+    straw = vegetation.french_bale_key((west, south, east, north))
+    k = revisit.key("vegg", str(tkey), int(zoom), bool(flat), _md_versions(), ("rules", _ground_rules()),
+                    *((straw,) if straw is not None else ()))
     got = revisit.load(_s.cache_dir, "vegg", k)
     if got is not None:
         blobs, extra = got
@@ -2325,7 +2329,8 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
             if french_town and places.ENABLED:
                 import frtownprops
 
-                props.extend(frtownprops.rows(frame, box, _s.md, elev, near_roads, sign_obstacles, props))
+                props.extend(frtownprops.rows(frame, box, _s.md, elev, near_roads, sign_obstacles, props,
+                                             walks=frontage_walks if items is not None else ()))
         except fast.NativeMissing:
             raise
         except Exception as ex:

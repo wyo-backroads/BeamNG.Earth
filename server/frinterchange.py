@@ -256,7 +256,12 @@ def _extend(frame, path, current_ids, classes, context, left_hand, target):
 
     def connected(rows, end, heading):
         choices = []
-        for candidate, spec, line, _ in rows:
+        # A valid endpoint connects within 2 m. Use the existing ribbon
+        # bounds in a pavement neighbourhood to avoid checking distant roads.
+        source = rows
+        if getattr(rows, 'outlines', None):
+            source = (rows[i] for i in exitsigns._near_rows(rows, end, 2.000001))
+        for candidate, spec, line, _ in source:
             wid = exitsigns._way_id(candidate)
             if (wid is None or spec.cls not in classes or spec.link or not spec.oneway or not spec.dir
                     or len(line) < 2 or identity(candidate, line) in used):

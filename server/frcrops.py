@@ -211,7 +211,7 @@ def _budget(batches):
     return kept
 
 
-def items(feats, chm, blocked, canopy, bounds, existing, *, groups):
+def items(feats, chm, blocked, canopy, bounds, existing, *, groups, harvested=()):
     """Crop placements plus generic farmland IDs whose synthetic shrub filler can be skipped."""
     import countrybounds
     from polygon import Path
@@ -220,6 +220,10 @@ def items(feats, chm, blocked, canopy, bounds, existing, *, groups):
     if not relevant(bounds) or feats is None or not len(feats):
         return v._empty(), frozenset()
     generic, known = open_fields(feats)
+    if harvested:
+        harvested_rows = np.isin(feats.ids.astype(str), tuple(harvested))
+        generic &= ~harvested_rows
+        known |= harvested_rows
     if not generic.any():
         return v._empty(), frozenset()
     mask = blocked | (canopy >= 1.2)

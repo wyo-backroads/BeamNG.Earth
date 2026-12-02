@@ -461,10 +461,27 @@ def _ground_z(frame, elev, point):
     return float(frame.geodetic_to_enu(la, lo, h)[2])
 
 
+def deck_chunk(points, width):
+    """A deck ribbon with bounds for repeated sign-clearance checks."""
+    xy = np.asarray(points, float)[:, :2]
+    half_width = float(width) / 2.
+    bounds = tuple(xy.min(axis=0) - half_width) + tuple(xy.max(axis=0) + half_width)
+    return {'deck': True, 'n': points, 'w': width, '_sign_bounds': bounds}
+
+
 def _on_deck(point, chunks, radius):
+    # The projected ribbon can only reach a point within these bounds. Keep
+    # the original projection for nearby decks and chunks from other callers.
+    x, y = point[:2]
+    pad = radius + 1e-9
     for chunk in chunks:
         if not chunk.get('deck') or len(chunk.get('n', ())) < 2:
             continue
+        bounds = chunk.get('_sign_bounds')
+        if bounds is not None:
+            x0, y0, x1, y1 = bounds
+            if x + pad < x0 or x - pad > x1 or y + pad < y0 or y - pad > y1:
+                continue
         line = np.asarray(chunk['n'], float)
         ab = np.diff(line[:, :2], axis=0)
         l2 = np.maximum((ab * ab).sum(1), 1e-12)
@@ -536,17 +553,15 @@ def place(frame, objects, roads, box, elev, chunks=(), left_hand=False, mph=True
                                          or sp.cls in (*LINK_CLASSES, *EXPRESSWAY_LINKS)))
             p, width = roadlanes.pavement(sp, line, frame, left_hand)
             pavements.append((fid, sp, p, width))
-    is_main = [sp.cls in main_classes and not sp.link for _, sp, _, _ in pavements]
     ramp_mains = ramp_mains or {}
     out, seen = [], set()
 
     def nearest(q, direction, limit, way_ids):
         found = []
         for i in _near_rows(pavements, q, limit):
-            if not is_main[i]:
-                continue
             row = pavements[i]
-            if way_ids and _way_id(row[0]) not in way_ids:
+            fid, spec, _, _ = row
+            if spec.cls not in main_classes or spec.link or (way_ids and _way_id(fid) not in way_ids):
                 continue
             near = _nearest(q, [row])
             if near is None or near[0] > limit:

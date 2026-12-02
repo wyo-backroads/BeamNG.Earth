@@ -637,12 +637,25 @@ for _, g in ipairs({ 'hydrant_eu', 'postbox_eu', 'postbox_us', 'bikestand', 'rec
   M.ONE_SPELLING[g] = true
 end
 local FR_TOWN_ASSETS = '/levels/beamng_earth/art/shapes/beamngEarth/fr_town_assets'
-for group, a in pairs({ fr_bottle_bank = {1.72, 175}, fr_cafe_set = {2.48, 130, true},
-                         fr_cycle_rack = {1.18, 145, true}, fr_bus_c6 = {2.65, 235, true} }) do
-  M.CATALOG[group] = { { FR_TOWN_ASSETS .. '/bne_' .. group, a[1] } }
-  M.GROUP_MAX_M[group] = a[2]
-  M.ONE_SPELLING[group] = true
-  if a[3] then M.NO_COLLIDE[group] = true end
+local FR_SHOP_PROPS = '/levels/beamng_earth/art/shapes/beamngEarth/fr_shop_props'
+local FR_FARM_PROPS = '/levels/beamng_earth/art/shapes/beamngEarth/fr_farm_props'
+for folder, props in pairs({
+  [FR_TOWN_ASSETS] = { fr_bottle_bank = {1.72, 175}, fr_cafe_set = {2.48, 130, true},
+                      fr_cycle_rack = {1.18, 145, true}, fr_bus_c6 = {2.65, 235, true} },
+  [FR_SHOP_PROPS] = { fr_wheelie_dumpster_green = {1.24, 175}, fr_wheelie_dumpster_blue = {1.24, 175},
+                     fr_wheelie_dumpster_yellow = {1.24, 175}, fr_rolloff_skip = {1.32, 225},
+                     fr_baguette_display = {1.22, 105, true}, fr_produce_crates = {.80, 105, true},
+                     fr_flower_buckets = {1.13, 105, true} },
+  [FR_FARM_PROPS] = { fr_farm_tractor = {2.14, 325}, fr_farm_hay_trailer = {2.10, 300},
+                     fr_farm_square_bales = {1.65, 225}, fr_farm_covered_firewood = {1.53, 175},
+                     fr_farm_milk_churns = {.70, 105, true} },
+}) do
+  for group, a in pairs(props) do
+    M.CATALOG[group] = { { folder .. '/bne_' .. group, a[1] } }
+    M.GROUP_MAX_M[group] = a[2]
+    M.ONE_SPELLING[group] = true
+    if a[3] then M.NO_COLLIDE[group] = true end
+  end
 end
 M.GROUP_MAX_M.celltower = 2500
 M.GROUP_MAX_M.watertower = 2000
@@ -661,6 +674,11 @@ for suffix, height in pairs({ cereal = .9, maize = 1.7, sunflower = 1.3 }) do
   M.NO_COLLIDE[group] = true
   M.ONE_SPELLING[group] = true
 end
+M.CATALOG.fr_crop_cereal_preharvest = M.CATALOG.fr_crop_cereal  -- retained only to recognize old cached rows
+local FR_STRAW_BALES = '/levels/beamng_earth/art/shapes/beamngEarth/fr_straw_bales'
+M.CATALOG.fr_round_straw_bale = { { FR_STRAW_BALES .. '/bne_fr_round_straw_bale', 1.53 } }
+M.GROUP_MAX_M.fr_round_straw_bale = 400
+M.ONE_SPELLING.fr_round_straw_bale = true
 M.CATALOG.fr_cow = { { '/levels/beamng_earth/art/shapes/beamngEarth/fr_farm_animals/bne_fr_cow', 1.43 } }
 M.GROUP_MAX_M.fr_cow = 245
 M.NO_COLLIDE.fr_cow = true
@@ -669,8 +687,7 @@ M.GROUP_MAX_M.creosote = 250       -- (as the other shrubs)
 M.NO_COLLIDE.creosote = true
 M.CATALOG.straw_s, M.CATALOG.silage_s = M.CATALOG.straw_n, M.CATALOG.silage_n
 for _, g in ipairs({ 'straw_n', 'straw_s', 'silage_n', 'silage_s' }) do M.GROUP_MAX_M[g] = 400; M.ONE_SPELLING[g] = true end
--- The months (1-12) a group shows in (server vegetation.bale_items: the bales after the harvest; the south's six months
--- on). Out of season its group is off (M.applySeason at setup: the date's month).
+-- Stock bale months (1-12) by hemisphere. French straw fields stay visible year-round.
 M.SEASON = { straw_n = { 7, 8, 9 }, straw_s = { 1, 2, 3 }, silage_n = { 5, 6, 7, 8, 9 }, silage_s = { 11, 12, 1, 2, 3 } }
 -- Pure: whether a group is a road barrier's (guard rails, jersey and cable barriers): continuous runs, not thinned
 -- below the tile cap.
@@ -716,6 +733,9 @@ for suffix, height in pairs({ rain_speed_reminder = 3.77, corridor_slow = 2.63,
 end
 local MATERIALS = {
   FR_TOWN_ASSETS,
+  FR_SHOP_PROPS,
+  FR_FARM_PROPS,
+  FR_STRAW_BALES,
   '/levels/beamng_earth/art/shapes/beamngEarth/fr_radars',
   '/levels/beamng_earth/art/shapes/beamngEarth/fr_fences',
   '/levels/beamng_earth/art/shapes/beamngEarth/europe_stops',
@@ -803,7 +823,7 @@ M.forests = 0
 -- Groups the player turned off (settings: Rocks off, GitHub #5): not shown, removed where made. (After
 -- MihneaTeodorStoica's PR #321.)
 -- (lampglow: the lamps' far glow, night only: nightlights.lua turns it on after dusk)
-M.groupOff = { lampglow = true }
+M.groupOff = { lampglow = true, fr_crop_cereal_preharvest = true }
 -- The settings' tree density (settings.lua 'trees', the quality presets): scales of the rings' ranks (how many of a
 -- tile's items show at a distance) and of the tiles' item caps; and the tree draw distance (settings 'treeDistance',
 -- split from the density 2026-10-28, the user: "give player much more control in the graphics settings"): the rings'
@@ -1340,6 +1360,9 @@ local function addTile(anchorId, tileKey, flat, stride, groups, geo, count)
   end
   t.id = key
   t.furn = tostring(tileKey):match('^[pg]g%d') ~= nil or tostring(tileKey):match('^p') ~= nil  -- (street furniture, rails)
+  -- A road replacement can drop and refill the same key before a Forest pass.
+  -- Flush the old handles under the frame budget before using the new row indices.
+  if old and (old.flush or t.furn and old.drop and next(old.made) ~= nil) then t.flush = true end
   setTile(key, t)
   dirty = true
   if M.onKeepupTile then M.onKeepupTile(key, t) end       -- (keepup.lua: a debug recorder, off unless a tool starts it)
@@ -1453,6 +1476,13 @@ local function threshold(d)
   return 0
 end
 
+local function tileRowCap(d)
+  for _, limit in ipairs(M.TILE_CAP) do
+    if d <= limit[1] then return limit[2] end
+  end
+  return math.huge
+end
+
 -- The rank tile t shows below at distance d: threshold(d), lowered to keep it within M.TILE_CAP (the cap-th lowest
 -- of its rows' ranks: exact whatever share of the area's items the server sent, vegetation.TILE_ROWS_MAX).
 -- The ranks are those of the rows shown at that side of CLUMP_M: within it every row but the far clumps (FAR_ONLY),
@@ -1510,6 +1540,7 @@ local function hidden(g, x, y, anchor, t, z)
 end
 -- Pure but for its cache (t.hasGroup): does tile t hold an item of group g?
 function M.tileHasGroup(t, g)
+  if t.groupsComplete then return t.presentGroups[g] == true end
   t.hasGroup = t.hasGroup or {}
   local has = t.hasGroup[g]
   if has == nil then
@@ -1541,25 +1572,57 @@ function M.refreshNear(anchor, x, y, r)
   end
 end
 
--- Which capped groups a tile still shows (changes re-run its rows). Sort their caps once per pass so newly
--- registered groups are included, then use the matching prefix sum for each tile.
-local bandCaps, bandSums = {}, { [0] = 0 }
+-- Only a distance boundary belonging to a group in a tile can change its rows.
+-- Until its first row pass discovers those groups, use the shared catalogue.
+local bandCaps, bandSums, capValues = {}, { [0] = 0 }, {}
+local capRevision, capCount, cliffCap = 0, 0, false
 local function fartherFirst(a, b) return a > b end
 local function bandCapsUpdate()
-  local n = 0
-  for _, cap in pairs(M.GROUP_MAX_M) do n = n + 1; bandCaps[n] = cap end
+  local n, changed = 0, false
+  for group, cap in pairs(M.GROUP_MAX_M) do
+    n = n + 1
+    if capValues[group] ~= cap then changed = true end
+  end
+  local cliff = clifftalus.enabled and clifftalus.MAX_DISTANCE_M or false
+  if not changed and n == capCount and cliff == cliffCap then return end
+  capCount, cliffCap, capRevision = n, cliff, capRevision + 1
+  capValues = {}
+  n = 0
+  for group, cap in pairs(M.GROUP_MAX_M) do
+    n = n + 1
+    bandCaps[n], capValues[group] = cap, cap
+  end
   for i = n + 1, #bandCaps do bandCaps[i] = nil end
   table.sort(bandCaps, fartherFirst)
   for i = 1, n do bandSums[i] = bandSums[i - 1] + bandCaps[i] end
 end
 
-local function groupBand(d)
+local function groupCap(group)
+  return M.GROUP_MAX_M[group] or (clifftalus.enabled and clifftalus.isGroup(group) and clifftalus.MAX_DISTANCE_M)
+end
+
+local function groupBand(t, d, physicalDistance)
+  local clump = physicalDistance > M.CLUMP_M and 0.5 or 0
+  if t.groupsComplete then
+    if t.capRevision ~= capRevision or d <= t.capLower or d > t.capUpper then
+      local lower, upper, sum = -math.huge, math.huge, 0
+      for group in pairs(t.presentGroups) do
+        local cap = groupCap(group)
+        if cap then
+          if d <= cap then upper, sum = math.min(upper, cap), sum + cap
+          else lower = math.max(lower, cap) end
+        end
+      end
+      t.capLower, t.capUpper, t.capSum, t.capRevision = lower, upper, sum, capRevision
+    end
+    return t.capSum + clump
+  end
   local low, high = 1, #bandCaps + 1
   while low < high do
     local mid = math.floor((low + high) * 0.5)
     if d > bandCaps[mid] then high = mid else low = mid + 1 end
   end
-  return bandSums[low - 1] + (d > M.CLUMP_M and 0.5 or 0)  -- (caps are whole metres)
+  return bandSums[low - 1] + clump
 end
 
 -- Origin rebase (core.lua finishRebase): each shown tile's Forest takes the rebase's transform (p_new = R*p + t), so
@@ -1892,11 +1955,11 @@ function M.update(anchorId, player, view, frameMs, fill)
         else left = true end
       end
       if not left and t.flush and not t.drop then
-        -- (a moved geotile emptied: made again at its placement, the Forest back where it was made)
+        -- (the old rows are gone: make the tile at its current placement)
         if f then f:setPosRot(0, 0, 0, 0, 0, 0, 1) end
         t.flush, t.moved, t.madePl, t.madeYaw = nil, nil, t.pl, nil
         t.shown, t.band, t.near, t.pending, t.scan = 0, nil, nil, true, nil
-        M.geoFlushed = M.geoFlushed + 1
+        if t.geo then M.geoFlushed = M.geoFlushed + 1 end
         dirty = true
       elseif not left then
         releaseForest(t)
@@ -1960,7 +2023,7 @@ function M.update(anchorId, player, view, frameMs, fill)
       if leadM > 0 and t.furn and (t.cx - player.x) * lhx + (t.cy - player.y) * lhy > -(t.half or 128) then
         capD = math.max(0, dist - leadM)
       end
-      local band = groupBand(capD)
+      local band = groupBand(t, capD, dist)
       local nearD = dCar <= reachR or (t.near and dCar <= reachR + M.SOLID_HYST_M)
       local isBehind = nearD and behind(t)
       -- (a tile within SOLID_M kept from solid only by BEHIND: its items made solid again are all sent with a box,
@@ -2081,6 +2144,12 @@ function M.update(anchorId, player, view, frameMs, fill)
       end
       rowsScanned = rowsScanned + math.max(0, t.n - from + 1)
       local skipped = nil
+      local rowCap
+      local present
+      if not t.groupsComplete then
+        t.presentGroups = t.presentGroups or {}
+        present = t.presentGroups
+      end
       for i = from, t.n do
         if (i - from) % CHECK_ROWS == CHECK_ROWS - 1 and elapsed() > limit then
           stop(t, i, skipped, want, band, near); return
@@ -2088,17 +2157,15 @@ function M.update(anchorId, player, view, frameMs, fill)
         local b = (i - 1) * s
         local r = f[b + F_RANK]
         local g = names[f[b + F_GROUP] + 1]
-        local cap = g and (M.GROUP_MAX_M[g] or ((clifftalus.enabled and clifftalus.isGroup(g)) and clifftalus.MAX_DISTANCE_M))
+        if present and g then present[g] = true end
+        local cap = g and groupCap(g)
         local isGuardrail = M.isBarrier(g)
         if isGuardrail then
           -- Preserve continuous 3 m runs until a tile cap actually requires thinning.
-          local rowCap
-          for _, limit in ipairs(M.TILE_CAP) do
-            if dist <= limit[1] then rowCap = limit[2]; break end
-          end
+          rowCap = rowCap or tileRowCap(dist)
           if cap and capDist > cap then
             r = 2
-          elseif not rowCap or t.n <= rowCap then
+          elseif t.n <= rowCap then
             r = 0
           end
         elseif cap and capDist > cap then
@@ -2212,6 +2279,10 @@ function M.update(anchorId, player, view, frameMs, fill)
         t.reach = { x = player.x, y = player.y, r = reachR, dx = bdir and bdir.x, dy = bdir and bdir.y,
           all = not bdir and far <= reachR }
       end
+      if present then
+        t.groupsComplete = true
+        band = groupBand(t, capDist, dist)
+      end
       t.band = band
       t.near = near
       if skipped then t.pending = true; t.scan = { from = skipped, want = want, band = band, near = near }; dirty = true end
@@ -2285,17 +2356,17 @@ function M.keepupMissing(px, py, r)
         ly = -(px - ox) * ay + (py - oy) * ax
       end
       local r2 = (r + 5) * (r + 5)
+      local rowCap
       for i = 1, t.n do
         local b = (i - 1) * s
         local x, y = f[b + F_X], f[b + F_Y]
         if (x - lx) * (x - lx) + (y - ly) * (y - ly) <= r2 and not t.made[i] then
           local g = names[f[b + F_GROUP] + 1]
           local rk = f[b + F_RANK]
-          local cap = g and (M.GROUP_MAX_M[g] or ((clifftalus.enabled and clifftalus.isGroup(g)) and clifftalus.MAX_DISTANCE_M))
+          local cap = g and groupCap(g)
           if M.isBarrier(g) then
-            local rowCap
-            for _, lim in ipairs(M.TILE_CAP) do if dist <= lim[1] then rowCap = lim[2]; break end end
-            if cap and dist > cap then rk = 2 elseif not rowCap or t.n <= rowCap then rk = 0 end
+            rowCap = rowCap or tileRowCap(dist)
+            if cap and dist > cap then rk = 2 elseif t.n <= rowCap then rk = 0 end
           elseif cap and dist > cap then rk = 2 end
           if g and M.FAR_ONLY[g] then
             if dist <= M.CLUMP_M then rk = 2 end

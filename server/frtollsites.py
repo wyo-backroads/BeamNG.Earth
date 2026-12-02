@@ -1082,7 +1082,7 @@ def local_decks(frame, context, lon_lat):
     feats = context.around(lon_lat)
     if feats is None:
         return []
-    return [{'deck': True, 'n': _xy(frame, line), 'w': spec.width}
+    return [exitsigns.deck_chunk(_xy(frame, line), spec.width)
             for i, spec in enumerate(roads.bridge_specs(feats)) if spec is not None
             for line in roads.bridge_parts(feats, i) if len(line) >= 2]
 

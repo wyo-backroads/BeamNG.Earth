@@ -76,6 +76,7 @@ SIDE_PENALTY = 4.0      # a tile off the path counts this many times its sideway
 # in the tree's order, but the ones within INSURE_M of the car first, by their distance (a wrong guess at a junction,
 # a U-turn: the ground right round the car is never left to the tree's chances)
 INSURE_M = TILE / 2
+SIGN_LEAD_S = 6.0       # a short sign lead within the road tracker's existing coverage
 
 # class -> (width m, paved by default). Classes not here (footway, path, steps, cycleway, ...) are
 # left out for now.
@@ -15132,8 +15133,10 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
     if signs is not None and props is not None and poleprofiles.kit_enabled(pole_profile):
         import townsigns
         import osmtags
-        way_ids = {fid: osmtags.way_id(str(f.attrs.get("src_record", [""] * len(f))[i]))
-                   for fid, (f, i, sp) in seen.items()}
+        way_ids = {}
+        for fid, (feats, i, _spec) in seen.items():
+            sources = feats.attrs.get("src_record")
+            way_ids[fid] = osmtags.way_id(str(sources[i])) if sources is not None else None
         local_plans = []
         advance_context = []
         reviewed_bridges = []
@@ -15887,13 +15890,20 @@ class GeoTracker:
         Before (2026-10-29) the signs waited until every road geotile round the car was in, which while driving it
         seldom was: signs came only once the car slowed down or stopped, one tile at a time, right next to it."""
         fast.require(551, "road_ready")
-        held = self.reskinning
-        if not held:
-            return fast._ef.road_ready(self, frame, (x, y), r, TILE)
         skins = self.skins                  # (a skin reskin asked for again: the mod has its old one, still ready)
-        self.skins = skins | held
+        if self.reskinning:
+            self.skins = skins | self.reskinning
         try:
-            return fast._ef.road_ready(self, frame, (x, y), r, TILE)
+            ready = fast._ef.road_ready(self, frame, (x, y), r, TILE)
+            heading = getattr(self, "sign_heading", None)
+            # The road tracker already streams much farther along the way at speed. Check one small forward
+            # region as its roads become available, inside the existing sign unload distance.
+            if heading is not None and r == SEND_M and DROP_M > r:
+                ux, uy, speed = heading
+                reach = min(TILE, speed * SIGN_LEAD_S, DROP_M - r) / 2
+                ahead = r + reach
+                ready.update(fast._ef.road_ready(self, frame, (x + ux * ahead, y + uy * ahead), reach, TILE))
+            return ready
         finally:
             self.skins = skins
 
@@ -15987,6 +15997,9 @@ class GeoTracker:
 
         fast.require(588, "road_geo")
         velocity = (float(vel[0]), float(vel[1])) if vel else (0., 0.)
+        speed = math.hypot(*velocity)
+        self.sign_heading = ((velocity[0] / speed, velocity[1] / speed, speed)
+                             if speed >= FAST_MS and getattr(conn, "signs_on", False) else None)
         fast._ef.road_geo(self, conn, aid, frame, (x, y), velocity, tuple(view) if view else None, foci, tree,
                           ground_busy, now, start, stuck, drop_tile)
 
@@ -16372,6 +16385,8 @@ def write_tile(out_dir, vfs_dir, aid, tx, ty, chunks, walks=None, road_mesh=None
             buildings.write(os.path.join(out_dir, shape), bld[2], collision_only=True)
             data["bldcol"] = {"shape": f"{vfs_dir}/{shape}", "pos": [x0, y0, 0.0]}
             boxes["bldcol"] = bld[1]
+        if len(bld) > 3:
+            data["storefrontFaces"] = bld[3]
     if boxes:
         data["colliders"] = boxes
     if wires:                       # utility pole wires (furniture.wire_mesh), render-only

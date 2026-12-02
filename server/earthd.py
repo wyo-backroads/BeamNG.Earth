@@ -3813,7 +3813,8 @@ class Server:
                 if french_town and places.ENABLED:
                     import frtownprops
 
-                    props.extend(frtownprops.rows(anchor.frame, box, self.mapdata, elev, near_roads, sign_obstacles, props))
+                    props.extend(frtownprops.rows(anchor.frame, box, self.mapdata, elev, near_roads, sign_obstacles, props,
+                                                 walks=walks))
             except fast.NativeMissing:
                 raise
             except Exception as ex:
@@ -9068,6 +9069,16 @@ class Connection:
         where its reach was cut back to placesmod.CACHED_CELLS_MAX cells (the cells past it were not read either)."""
         md = self.s.mapdata
         lat, lon = req["lat"], req["lon"]
+        country = req.get("country")
+        within = None
+        if country:
+            import countrybounds
+            borders = countrybounds.bundled()
+            if borders.at(lat, lon) != country:
+                return [], [] if req["buildings"] else None, True
+
+            def within(points):
+                return [code == country for code in borders.codes_at(points)]
         fetch = fetch and not req["cached_only"]
         complete = not req["truncated"]
         layers = (("places", req["radius"]),)
@@ -9103,13 +9114,22 @@ class Connection:
             got[layer] = cells
         keyed = placesmod.place_rows(got["places"], lat, lon, req["radius"], placesmod.matcher(req["categories"]),
                                      req["min_conf"])
-        blds = placesmod.building_rows(got["buildings"], lat, lon, req["radius"]) if req["buildings"] else None
+        if within is not None:
+            inside = within([(row["lat"], row["lon"]) for _, row in keyed])
+            keyed = [entry for entry, keep in zip(keyed, inside) if keep]
+        blds = (placesmod.building_rows(got["buildings"], lat, lon, req["radius"], within=within)
+                if req["buildings"] else None)
+        if req.get("town_subtitles"):
+            import frbusinessplaces
+            # Work off the main loop, and only classify the actual one-page answer.
+            visible, _ = placesmod.page(keyed, req["cursor"], req["limit"])
+            frbusinessplaces.annotate(visible)
         return keyed, blds, complete and state["complete"]
 
     async def places(self, msg):
         """The modding API's places {"id", "lat", "lon", "radius", "categories", "limit", "cursor", "buildings",
-        "minConfidence", "cachedOnly"} -> places_result {"id", "places", "buildings", "complete", "pending", "next",
-        "truncated", "error"}
+        "minConfidence", "cachedOnly", "countryCode", "townSubtitles"} -> places_result {"id", "places", "buildings", "complete",
+        "pending", "next", "truncated", "error", "countryCode"}
         (places.py; api.places in the mod). The cells on disk answer at once; when some are missing they are fetched
         as background jobs (never ahead of the world's own downloads) and one more answer follows once they came
         (or after PLACES_TRIES, still incomplete); "pending" says whether another answer is still to come. Its own
@@ -9139,6 +9159,8 @@ class Connection:
                 out["next"] = nxt
             if req["truncated"]:
                 out["truncated"] = True
+            if req["country"]:
+                out["countryCode"] = req["country"]
             if error:
                 out["error"] = error
             self.send(out)

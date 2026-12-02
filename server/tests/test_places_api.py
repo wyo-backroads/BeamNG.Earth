@@ -12,6 +12,7 @@ import sys
 import types
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 
@@ -164,6 +165,12 @@ class RequestTest(unittest.TestCase):
             self.assertIsNone(req, msg)
             self.assertTrue(why, msg)
 
+    def test_country_code_refuses_invalid_filters(self):
+        for value in (True, 250, ['FR'], '', 'France'):
+            req, why = places.request({'lat': LAT, 'lon': LON, 'countryCode': value})
+            self.assertIsNone(req, value)
+            self.assertTrue(why, value)
+
 
 class MatchTest(unittest.TestCase):
     def test_exact_prefix_group(self):
@@ -238,6 +245,20 @@ class BuildingsTest(unittest.TestCase):
         self.assertEqual(len(rows[0]["outline"]), places.OUTLINE_MAX_POINTS)
         self.assertEqual(rows[0]["outline"][0], rows[0]["outline"][-1])     # (still closed)
 
+    def test_country_scope_filters_raw_rings_before_thinning_and_limiting(self):
+        crossing = self.square(-20, side_m=4, n=places.OUTLINE_MAX_POINTS * 2)
+        # Thinning retains vertex 0 and skips vertex 1, the sole point across the border.
+        crossing[1] = (LON, LAT + 15 * M_LAT)
+        foreign = [self.square(20 + i * 0.1, side_m=4) for i in range(places.BUILDINGS_MAX)]
+        inside = self.square(-150, side_m=5)
+        cell = building_cell([crossing, *foreign, inside])
+
+        def within(points):
+            return [lat <= LAT for lat, _ in points]
+
+        rows = places.building_rows([cell], LAT, LON, 250, within=within)
+        self.assertEqual([row['id'] for row in rows], [f'b{1 + places.BUILDINGS_MAX}'])
+
 
 class FakeMapData:
     """mapdata.MapData's has / cell over places cells: on disk or not; a fetch (kind "background") puts it there.
@@ -302,6 +323,77 @@ class EarthdPlacesTest(unittest.TestCase):
         self.assertNotIn("truncated", sent[0])               # (nothing new on the wire without cachedOnly)
         self.assertEqual(set(md.kinds), {"background"})
         self.assertEqual(conn._map_labels_seq, 7)                    # (the map's labels' answers not cancelled)
+
+    def test_country_scope_excludes_foreign_places_and_border_crossing_footprints(self):
+        from countrybounds import BandIndex
+
+        # The country fixture crosses the street near Le Bizet.
+        border = BandIndex(Path(__file__).parent / 'fixtures' / 'regional' / 'country_bands.bin')
+        lat, lon = 50.704, 2.889
+
+        def at(north):
+            return lat + north * M_LAT
+
+        def ring(south, north):
+            return [(lon, at(south)), (lon + 0.00005, at(south)), (lon + 0.00005, at(north)),
+                    (lon, at(north)), (lon, at(south))]
+
+        query = {'lat': at(-60), 'lon': lon, 'radius': 250, 'buildings': True, 'limit': 1}
+        keys = [str(k) for k in places.near_cells(query['lat'], lon, query['radius'])]
+        md = FakeMapData({'places': {keys[0]: place_cell([
+            ('foreign', 'Belgian café', 'cafe', 5, 0.9, 'open'),
+            ('near', 'French bakery', 'bakery', -145, 0.9, 'open'),
+            ('far', 'French pharmacy', 'pharmacy', -200, 0.9, 'open'),
+        ], lat, lon)}, 'buildings': {keys[0]: building_cell([ring(-100, -90), ring(10, 20), ring(-105, 15)])}})
+
+        with patch('countrybounds.bundled', return_value=border):
+            first, _ = self.run_places([dict(query, id=1, countryCode='FR')], md)
+            plain, _ = self.run_places([dict(query, id=2)], md)
+            second, _ = self.run_places([dict(query, id=3, countryCode='FR', cursor=first[0].get('next'))], md)
+
+        self.assertEqual([r['id'] for r in plain[0]['places']], ['foreign'])
+        self.assertEqual({r['id'] for r in plain[0]['buildings']}, {'b0', 'b1', 'b2'})
+        self.assertNotIn('countryCode', plain[0])
+        self.assertEqual([r['id'] for r in first[0]['places']], ['near'])
+        self.assertEqual([r['id'] for r in first[0]['buildings']], ['b0'])
+        self.assertEqual(first[0]['countryCode'], 'FR')
+        self.assertIn('next', first[0])
+        self.assertEqual([r['id'] for r in second[0]['places']], ['far'])
+        self.assertNotIn('next', second[0])
+
+    def test_country_scope_outside_center_returns_empty_without_reading_cells(self):
+        from countrybounds import Absent, BandIndex
+
+        border = BandIndex(Path(__file__).parent / 'fixtures' / 'regional' / 'country_bands.bin')
+        for lat, lon, index in ((50.704, 2.889, border), (50.958, 1.85, Absent())):
+            with self.subTest(lat=lat, lon=lon), patch('countrybounds.bundled', return_value=index):
+                md = FakeMapData({})
+                sent, _ = self.run_places([{'id': 1, 'lat': lat, 'lon': lon,
+                                            'countryCode': 'FR', 'buildings': True}], md)
+                self.assertEqual(len(sent), 1)
+                self.assertTrue(sent[0]['complete'])
+                self.assertFalse(sent[0]['pending'])
+                self.assertEqual(sent[0]['countryCode'], 'FR')
+                self.assertEqual(sent[0]['places'], [])
+                self.assertEqual(sent[0]['buildings'], [])
+                self.assertEqual(md.kinds, [])
+
+    def test_town_subtitles_are_opt_in_and_limited_to_the_returned_french_page(self):
+        from countrybounds import BandIndex
+
+        border = BandIndex(Path(__file__).parent / 'fixtures' / 'regional' / 'country_bands.bin')
+        keys = places.near_cells(48.8584, 2.2945, 250)
+        md = FakeMapData({'places': {str(keys[0]): place_cell([
+            ('near', 'Café', 'cafe', 10, .9, 'open'), ('far', 'Librairie', 'shop', 90, .9, 'open')], 48.8584, 2.2945)}})
+        query = {'lat': 48.8584, 'lon': 2.2945, 'radius': 250, 'limit': 1}
+
+        with patch('countrybounds.bundled', return_value=border):
+            a, _ = self.run_places([dict(query, id=1, countryCode='FR', townSubtitles=True)], md)
+            b, _ = self.run_places([dict(query, id=2, townSubtitles=True)], md)
+            c, _ = self.run_places([dict(query, id=3, countryCode='FR')], md)
+        self.assertEqual([(r['id'], r['town']) for r in a[0]['places']], [('near', 'Paris')])
+        self.assertNotIn('town', b[0]['places'][0])
+        self.assertNotIn('town', c[0]['places'][0])
 
     def test_missing_cells_second_answer(self):
         keys = self.keys()

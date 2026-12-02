@@ -81,6 +81,7 @@ car.x, car.y = A:geodeticToWorld(clat, clon, 0)
 local content = string.format([[{ v = 1, key = "%s", frame = { %.10f, %.10f }, h = "abc",
   bldcol = { shape = "/s/rg_bldcol.cdae", pos = { -118, -118, 0 }, pivot = 20, relief = 30 },
   bld = { shape = "/s/rg_bld.cdae", pos = { -118, -118, 0 }, pivot = 20, relief = 30 },
+  storefrontFaces = {{ 50, 50, 60, 50, 8, 50, 50, 60, 60 }},
   deck = { shape = "/s/rg_deck.cdae", pos = { -118, -118, 0 }, pivot = 12, relief = 2 },
   signs = { shape = "/s/rg_signs.cdae", pos = { -118, -118, 0 }, pivot = 2, relief = 1 },
   colliders = { deck = { { -10, -10, 5, 10, 10, 15 } }, bldcol = { { 50, 50, 0, 60, 60, 30 } } },
@@ -115,6 +116,7 @@ end
 -- the content into anchor A: its parts placed at their pivots, its rows mapped exactly
 T.check(roads.onTile({ anchorId = 1, key = key, path = '/s/rg.json', n = 0, frame = { clat, clon }, h = 'abc' }, 1, A),
   'a geotile accepted')
+T.check(#roads.storefrontFacesNear(car.x, car.y, 300) == 0, 'storefront plane hidden until its building part is made')
 run(1, A)
 do  -- the deck guard's grid (deckguard.lua scanSpan): this tile in, its neighbour missing, in the geotiles' own cells
   local fx, fy = roads.deckGrid.xy(car.x, car.y)
@@ -135,6 +137,11 @@ do
   T.near(bc[1].pos.x, x, 1e-9, 'bldcol placed: x')
   T.near(bc[1].pos.y, y, 1e-9, 'bldcol placed: y')
   T.near(bc[1].pos.z, z, 1e-9, 'bldcol placed: z')
+  local storefront = roads.storefrontFacesNear(car.x, car.y, 300)[1]
+  local sx, sy, sz = xf:apply(50, 50, 8)
+  local _, _, endZ = xf:apply(60, 50, 8)
+  T.check(storefront and math.abs(storefront[1] - sx) < 1e-9 and math.abs(storefront[2] - sy) < 1e-9
+    and math.abs(storefront[5] - (sz + endZ) / 2) < 1e-9, 'storefront wall uses its visual part’s transform')
   -- a point of the part at its pivot height lands where the exact world map puts it (rigid at the pivot)
   local ex, ey, ez = geotile.worldMap(frame, A, 50, 60, 20)
   local rx, ry, rz = xf:apply(50, 60, 20)
@@ -151,6 +158,11 @@ do
 end
 T.check(#called('trees', 'onGeoRows') == 1 and #called('pumpjacks', 'onRows') == 1 and #called('ambience', 'onSpaces') == 1,
   'furniture, wells, sound handed on')
+local props = called('trees', 'onGeoRows')[1][5]
+do
+  local lamp = called('nightlights', 'onRows')[1]
+  T.check(lamp and lamp[4] == props and lamp[6], 'night lighting receives the same untransformed props and the placement')
+end
 -- its 3dmr models (b3dmr): each made once, placed as the parts are (the bld part's placement), a model bridge's
 -- drawn mesh without collision, its deck slab a collision mesh
 local function placedAt(a, o)
@@ -198,6 +210,14 @@ calls = {}
 car.x, car.y = B:geodeticToWorld(clat, clon, 0)
 local n = roads.replace(B, 2)
 run(2, B)
+do
+  local bx, by = B:geodeticToWorld(clat, clon, 0)
+  local front = roads.storefrontFacesNear(bx, by, 300)[1]
+  local pl = geotile.placement(frame, B, 0, 0, 20)
+  local x, y = geodesy.transformOf(pl.r, pl.t):apply(50, 50, 8)
+  T.check(front and math.abs(front[1] - x) < 1e-9 and math.abs(front[2] - y) < 1e-9,
+    'a rebase invalidates the cached visual wall transform')
+end
 T.check(n == 1, 'one geotile re-placed')
 T.check((S.calls['createObject_TSStatic'] or 0) == made0 and (S.calls['delete_TSStatic'] or 0) == del0,
   'no object made or deleted at the rebase')
@@ -221,6 +241,13 @@ do
   T.near(o.rot.w, qw, 1e-12, 'bldcol re-placed: rotation')
 end
 T.check(#called('parking', 'onRows') == 1 and #called('trees', 'onGeoRows') == 0, 'rows mapped again (trees: its own)')
+do
+  local lamp = called('nightlights', 'onRows')[1]
+  local x = lamp and lamp[6] and geotile.apply(lamp[6], 1, 2, 3)
+  local ex = geotile.worldMap(frame, B, 1, 2, 3)
+  T.check(lamp and lamp[4] == props and x and math.abs(x - ex) < 1e-3,
+    'rebasing supplies the new placement alongside the original props for light mapping')
+end
 do
   local m, d = objsWith('threedmr_22.cdae'), objsWith('threedmr_22_deck')
   T.check(#m == 1 and #d == 1 and placedAt(B, m[1]) and placedAt(B, d[1]), '3dmr models moved into B, not made again')

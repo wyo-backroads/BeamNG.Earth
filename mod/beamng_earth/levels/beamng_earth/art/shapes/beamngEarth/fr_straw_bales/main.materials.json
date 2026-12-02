@@ -1,0 +1,42 @@
+{
+  "bne_fr_round_straw_bale_side": {
+    "name": "bne_fr_round_straw_bale_side",
+    "mapTo": "bne_fr_round_straw_bale_side",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "78ff57a3-5392-58fb-928f-e3713ee21bb7",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          1.03,
+          0.98,
+          0.84,
+          1.0
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.93,
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_farm_props/straw.color.dds"
+      }
+    ]
+  },
+  "bne_fr_round_straw_bale_end": {
+    "name": "bne_fr_round_straw_bale_end",
+    "mapTo": "bne_fr_round_straw_bale_end",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "0f98d191-c96e-54c0-a926-58ca2b4c5b01",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          1.02,
+          0.99,
+          0.88,
+          1.0
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.93,
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_straw_bales/rolled_end.color.dds"
+      }
+    ]
+  }
+}
