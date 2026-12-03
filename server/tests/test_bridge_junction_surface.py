@@ -8,7 +8,9 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import revisit
 import roadmesh
+import roadrecovery
 import roads
 from test_roads import FRAME, flat
 
@@ -68,6 +70,58 @@ def fixture():
 
 
 class BridgeJunctionSurfaceTest(unittest.TestCase):
+    def test_optional_bridge_mesh_failures_keep_the_solved_collider(self):
+        chunks = fork()
+        origin = (0., 0., 0.)
+        pier = (4., 2., 1., 0., 18., 4., 8.)
+        beam = ((-30., 0., 22.), (-21., 0., 26.), .7, .5)
+
+        def broken_member(_row, _origin, points, *_):
+            points.append(np.zeros((2, 3)))
+            raise RuntimeError('interrupted member geometry')
+
+        cases = [
+            ('parapet_runs', RuntimeError('parapet input'), {}, {'parapets': []}, 'bridge parapet planning'),
+            ('barrier_solid', RuntimeError('parapet geometry'), {}, {'parapets': []}, 'bridge parapet mesh'),
+            ('_pier', broken_member, {'piers': [pier], 'beams': [beam]}, {'beams': [beam]}, 'bridge pier mesh'),
+            ('_beams', broken_member, {'piers': [pier], 'beams': [beam]}, {'piers': [pier]}, 'bridge truss mesh'),
+        ]
+        for name, failure, inputs, fallback, layer in cases:
+            with self.subTest(layer=layer):
+                expected = roadmesh.deck(chunks, origin, **fallback)
+                with revisit.scope() as fresh, roadrecovery.scope('bridge-fixture') as omitted:
+                    with self.assertLogs('earthd.roads', level='WARNING'):
+                        with mock.patch.object(roadmesh, name, side_effect=failure):
+                            deck = roadmesh.deck(chunks, origin, **inputs)
+                self.assertFalse(fresh.kept_until()[0])
+                self.assertTrue(omitted)
+                self.assertEqual(set(omitted), {layer})
+                for actual, previous in zip(deck, expected):
+                    np.testing.assert_array_equal(actual, previous)
+                self.assertTrue(all(len(z) for z in heights(deck, [(-20., 0.), (0., 0.), (20., 4.)],
+                                                            material=roadmesh.DECK_TOP)))
+
+    def test_bridge_lane_marking_failure_preserves_pinned_chunks(self):
+        parts, _chunks, _context, _pads, _ground = fixture()
+        box = (-150., -70., 20., 70.)
+        expected = roads._deck_chunks(parts, box, marks_of=lambda *_: [])
+
+        def broken_markings(*_):
+            raise ValueError('invalid lane tags')
+
+        with revisit.scope() as fresh, roadrecovery.scope('bridge-fixture') as omitted:
+            with self.assertLogs('earthd.roads', level='WARNING'):
+                actual = roads._deck_chunks(parts, box, marks_of=broken_markings)
+        self.assertEqual(actual, expected)
+        self.assertEqual(set(omitted), {'bridge lane markings'})
+        self.assertFalse(fresh.kept_until()[0])
+
+    def test_core_bridge_geometry_failure_is_visible(self):
+        with roadrecovery.scope('bridge-fixture') as omitted, self.assertRaisesRegex(ValueError, 'broken ribbon'):
+            with mock.patch.object(roadmesh, 'trim_overlaps', side_effect=ValueError('broken ribbon')):
+                roadmesh.deck(fork(), (0., 0., 0.))
+        self.assertEqual(omitted, [])
+
     def test_close_free_abutments_keep_their_pinned_heights(self):
         parts = [chunk('in', [(-25, 0, 21), (0, 0, 20)]),
                  chunk('exit1', [(0, 0, 20), (25, 5, 19)]),

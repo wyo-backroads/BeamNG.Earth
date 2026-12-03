@@ -250,6 +250,18 @@ local far = {}              -- far buildings (server buildings.far_tile): key "a
 local farSeen = {}          -- far tile keys that arrived (with buildings or none): the skyline tiles' test
 local farQ = {}             -- keys of far tiles to make
 local lastError = nil
+local function optionalTileWork(key, what, fn, ...)
+  local ok, result = pcall(fn, ...)
+  if not ok then
+    lastError = 'road tile ' .. tostring(key) .. ' ' .. what .. ': ' .. tostring(result)
+    log('W', 'beamngEarth.roads', lastError)
+  end
+  return ok, result
+end
+
+local function readTileFile(path)
+  return jsonDecode(readFile(path) or '')
+end
 local sinceChange = stopwatch.new()  -- ms since a tile arrived / went or a road was made / deleted
 local sinceReload = stopwatch.new()
 local collisionDirty = false
@@ -470,6 +482,11 @@ local function msgSlot(msg, what)
   local n, serial = slotOf(e[1]), tonumber(e[2])
   if not n or not serial then return nil end
   return { n, serial, session, path = e[1] }
+end
+local function dropMessageSlots(msg)
+  if type(msg.slots) == 'table' then
+    for what in pairs(msg.slots) do slotDrop(msgSlot(msg, what)) end
+  end
 end
 
 -- The [slot, serial] pairs gone since the last call, for server session `sess`.
@@ -1058,63 +1075,86 @@ function M.mapTurbines(pl, recs)
   return out
 end
 
--- The rows of tile t (key) handed to their modules, mapped into its current placement (made: replaced in place).
-local function geoRows(key, t, data, replacing)
-  local pl = t.rowPl.pl
-  if not replacing and type(data.talus) == 'table' and type(data.talus.items) == 'table' then
-    require('beamngEarth/trees').onGeoRows('t'..t.gkey, t.gkey, data.talus.items, data.talus.groups, 17,
-      t.frame, t.rowPivot or 0, t.anchorObj)
-    t.talus = true
-  end
-  if type(data.props) == 'table' and type(data.props.items) == 'table' then   -- street lights, poles (trees.lua)
-    -- (at a rebase trees.lua places its own geotiles: trees.transform)
-    if not replacing then
-      -- the town signs' faces: their Materials and shapes first (townsigns.lua)
-      if type(data.townsigns) == 'table' then
-        require('beamngEarth/townsigns').register(require('beamngEarth/trees'), data.townsigns)
-      end
-      require('beamngEarth/trees').onGeoRows('p' .. t.gkey, t.gkey, data.props.items, data.props.groups, data.props.stride,
-        t.frame, t.rowPivot or 0, t.anchorObj)
+-- Optional scenery handlers can fail separately from the tile's deck, roads and permanent signs.
+local function contentRows(key, t, data, tileKey, replacing)
+  local pl = t.geo and t.rowPl.pl
+  local function forestRows(prefix, rows, stride)
+    local trees = require('beamngEarth/trees')
+    if pl then
+      trees.onGeoRows(prefix .. tileKey, tileKey, rows.items, rows.groups, stride, t.frame, t.rowPivot or 0, t.anchorObj)
+    else
+      trees.onRows(t.anchor, prefix .. tileKey, rows.items, rows.groups, stride)
     end
-    require('beamngEarth/nightlights').onRows(key, data.props.items, data.props.groups, pl)
+  end
+  if not replacing and type(data.talus) == 'table' and type(data.talus.items) == 'table' then
+    t.talus = true
+    optionalTileWork(key, 'talus', forestRows, 't', data.talus, 17)
+  end
+  if type(data.props) == 'table' and type(data.props.items) == 'table' then
     t.props = true
+    if not replacing then
+      if type(data.townsigns) == 'table' then
+        optionalTileWork(key, 'town signs', function()
+          local townsigns, trees = require('beamngEarth/townsigns'), require('beamngEarth/trees')
+          townsigns.register(trees, data.townsigns)
+          if not pl then townsigns.addSigns(trees, t.anchor, data.props.items, data.props.groups) end
+        end)
+      end
+      optionalTileWork(key, 'props', forestRows, 'p', data.props, data.props.stride)
+    end
+    optionalTileWork(key, 'lamp rows', function()
+      require('beamngEarth/nightlights').onRows(key, data.props.items, data.props.groups, pl or nil)
+    end)
   end
   if type(data.guardrails) == 'table' and type(data.guardrails.items) == 'table' and #data.guardrails.items > 0 then
-    if not replacing then
-      require('beamngEarth/trees').onGeoRows('g' .. t.gkey, t.gkey, data.guardrails.items, data.guardrails.groups,
-        17, t.frame, t.rowPivot or 0, t.anchorObj)
-    end
-    t.guardrails = true
-    t.guardrailRows = #data.guardrails.items
+    t.guardrails, t.guardrailRows = true, #data.guardrails.items
+    if not replacing then optionalTileWork(key, 'guardrails', forestRows, 'g', data.guardrails, 17) end
   end
   if type(data.park) == 'table' and data.park[1] then
-    require('beamngEarth/parking').onRows(t.anchor, key, M.mapRows(pl, data.park, 1, 4))
     t.park = true
+    optionalTileWork(key, 'parking rows', function()
+      require('beamngEarth/parking').onRows(t.anchor, key, pl and M.mapRows(pl, data.park, 1, 4) or data.park)
+    end)
   end
   if type(data.speedTraps) == 'table' and data.speedTraps[1] then
-    local rows = M.mapRows(pl, data.speedTraps, 2, 5)
-    speedtraps.onRows(key, M.mapRows(pl, rows, 8))
     t.speedTraps = true
+    optionalTileWork(key, 'speed traps', function()
+      local rows = data.speedTraps
+      if pl then rows = M.mapRows(pl, M.mapRows(pl, rows, 2, 5), 8) end
+      speedtraps.onRows(key, rows)
+    end)
   end
   if type(data.fuel) == 'table' and data.fuel[1] then
-    require('beamngEarth/gasstations').onRows(t.anchor, key, M.mapStations(pl, data.fuel))
     t.fuel = true
+    optionalTileWork(key, 'fuel rows', function()
+      require('beamngEarth/gasstations').onRows(t.anchor, key, pl and M.mapStations(pl, data.fuel) or data.fuel)
+    end)
   end
   if type(data.wells) == 'table' and data.wells[1] then
-    local pj = require('beamngEarth/pumpjacks')
-    local rows = M.mapRows(pl, data.wells, 1, 4)
-    if t.wells and pj.placeRows then pj.placeRows(key, rows) else pj.onRows(key, rows) end
-    t.wells = true
+    optionalTileWork(key, 'well rows', function()
+      local pj = require('beamngEarth/pumpjacks')
+      local rows = pl and M.mapRows(pl, data.wells, 1, 4) or data.wells
+      local place = t.wells and pj.placeRows or pj.onRows
+      t.wells = true
+      place(key, rows)
+    end)
   end
-  local turbines = require('beamngEarth/windturbines')
-  local turbineRows = M.mapTurbines(pl, data.turbines)
-  if replacing then turbines.placeRows(key, turbineRows) else turbines.onRows(key, turbineRows) end
-  t.turbines = #turbineRows > 0
+  optionalTileWork(key, 'turbine rows', function()
+    local turbines = require('beamngEarth/windturbines')
+    local rows = type(data.turbines) == 'table' and data.turbines or {}
+    if pl then rows = M.mapTurbines(pl, rows) end
+    t.turbines = #rows > 0 or t.turbines
+    if replacing then turbines.placeRows(key, rows) else turbines.onRows(key, rows) end
+    t.turbines = #rows > 0
+  end)
   if type(data.sound) == 'table' and data.sound[1] then
-    local amb = require('beamngEarth/ambience')
-    local flat = M.mapFlat(pl, data.sound, 8, 2, 8)
-    if t.sound and amb.placeSpaces then amb.placeSpaces(key, flat) else amb.onSpaces(key, flat) end
-    t.sound = true
+    optionalTileWork(key, 'sound rows', function()
+      local amb = require('beamngEarth/ambience')
+      local flat = pl and M.mapFlat(pl, data.sound, 8, 2, 8) or data.sound
+      local place = t.sound and amb.placeSpaces or amb.onSpaces
+      t.sound = true
+      place(key, flat)
+    end)
   end
 end
 
@@ -1152,8 +1192,9 @@ function M.onGeoTile(msg, currentAnchor, a)
   if not a then return false end
   anchorObj = a
   local ok, data = true, msg.data
-  if type(data) ~= 'table' then ok, data = pcall(jsonDecode, readFile(msg.path) or '') end
+  if type(data) ~= 'table' then ok, data = pcall(readTileFile, msg.path) end
   if not ok or type(data) ~= 'table' then
+    dropMessageSlots(msg)
     lastError = 'unreadable road geotile ' .. tostring(msg.path)
     return false
   end
@@ -1162,34 +1203,36 @@ function M.onGeoTile(msg, currentAnchor, a)
   local h = msg.h or data.h
   if old and old.geo and h and old.h == h and not filesGone(old.parts, old.exactShape) then
     -- the same content again (a server restart): its objects stay; the new message's slots are not used
-    if type(msg.slots) == 'table' then
-      for w in pairs(msg.slots) do slotDrop(msgSlot(msg, w)) end
-    end
+    dropMessageSlots(msg)
     old.anchor, old.orphan = currentAnchor, nil
     -- (its furniture and guard rails again where trees.lua has them no more: a disconnect clears them all, trees.clear;
     -- the poles near the car were gone after a server restart, their wires, part of the tile, still up: the Stelvio,
     -- 2026-10-31)
     local T = require('beamngEarth/trees')
     if type(data.props) == 'table' and type(data.props.items) == 'table' and not T.hasGeo('p' .. old.gkey) then
-      T.onGeoRows('p' .. old.gkey, old.gkey, data.props.items, data.props.groups, data.props.stride,
+      optionalTileWork(key, 'props', T.onGeoRows, 'p' .. old.gkey, old.gkey, data.props.items, data.props.groups, data.props.stride,
         old.frame, old.rowPivot or 0, old.anchorObj)
     end
     if type(data.guardrails) == 'table' and type(data.guardrails.items) == 'table' and #data.guardrails.items > 0
         and not T.hasGeo('g' .. old.gkey) then
-      T.onGeoRows('g' .. old.gkey, old.gkey, data.guardrails.items, data.guardrails.groups, 17, old.frame,
+      optionalTileWork(key, 'guardrails', T.onGeoRows, 'g' .. old.gkey, old.gkey, data.guardrails.items, data.guardrails.groups, 17, old.frame,
         old.rowPivot or 0, old.anchorObj)
     end
     if type(data.talus) == 'table' and type(data.talus.items) == 'table' and not T.hasGeo('t'..old.gkey) then
-      T.onGeoRows('t'..old.gkey, old.gkey, data.talus.items, data.talus.groups, 17,
+      optionalTileWork(key, 'talus', T.onGeoRows, 't'..old.gkey, old.gkey, data.talus.items, data.talus.groups, 17,
         old.frame, old.rowPivot or 0, old.anchorObj)
       old.talus = true
     end
     M.geoStats.kept = M.geoStats.kept + 1
     return true
   end
-  if old then dropTile(key) end         -- (new content: its skin comes with it, roads.GeoTracker)
   local frame = geotile.frameOf({ frame = msg.frame or data.frame, key = msg.key })
-  if not frame then lastError = 'road geotile without a frame: ' .. tostring(msg.key); return false end
+  if not frame then
+    dropMessageSlots(msg)
+    lastError = 'road geotile without a frame: ' .. tostring(msg.key)
+    return false
+  end
+  if old then dropTile(key) end         -- (new content: its skin comes with it, roads.GeoTracker)
   local t = { anchor = currentAnchor, geo = true, gkey = msg.key, frame = frame, h = h, objs = {}, queued = 0,
     colliders = {}, slots = {}, at = now(), colWant = {}, parts = {}, exactShape = {}, exactOf = {} }
   -- (its buildings and their footprint share, server blockworker: the scene complexity, M.scene)
@@ -1226,6 +1269,7 @@ function M.onGeoTile(msg, currentAnchor, a)
   M.placeGeoTile(t, a)
   tiles[key] = t
   sinceChange = stopwatch.new()
+  queueGeoParts(key, t, data)
   -- the tile's baked 3dmr.eu models: their pos is in the tile's own frame, transformed
   -- into the current anchor's world exactly like the content parts (M.geoWalk's xf)
   -- (only here: geoRows runs again at every rebase, and spawning there left a second, untransformed copy of every
@@ -1234,16 +1278,17 @@ function M.onGeoTile(msg, currentAnchor, a)
     t.customAt = {}
     for _, ci in ipairs(data.b3dmr) do
       if type(ci) == 'table' and type(ci.shape) == 'string' and type(ci.pos) == 'table' then
-        local pp = t.pls.bld or t.rowPl
-        local pos = { ci.pos[1], ci.pos[2], ci.pos[3] or 0 }
-        local x, y, z = pp.xf:apply(pos[1], pos[2], pos[3])
-        local id = spawnCustom(key, ci.shape, { x, y, z }, pp.q, ci.col)
-        if id then t.customAt[#t.customAt + 1] = { id = id, pos = pos } end
+        optionalTileWork(key, 'custom model ' .. ci.shape, function()
+          local pp = t.pls.bld or t.rowPl
+          local pos = { ci.pos[1], ci.pos[2], ci.pos[3] or 0 }
+          local x, y, z = pp.xf:apply(pos[1], pos[2], pos[3])
+          local id = spawnCustom(key, ci.shape, { x, y, z }, pp.q, ci.col)
+          if id then t.customAt[#t.customAt + 1] = { id = id, pos = pos } end
+        end)
       end
     end
   end
-  geoRows(key, t, data)
-  queueGeoParts(key, t, data)
+  contentRows(key, t, data, t.gkey)
   if M.onKeepupTile then M.onKeepupTile(t, false) end
   M.geoStats.tiles = M.geoStats.tiles + 1
   return true
@@ -1254,7 +1299,7 @@ end
 function M.onSkin(msg, currentAnchor)
   local t = tiles[geoKey(msg.key)]
   local function release()
-    if type(msg.slots) == 'table' then for w in pairs(msg.slots) do slotDrop(msgSlot(msg, w)) end end
+    dropMessageSlots(msg)
     -- (a skin of the running generation swap that cannot be staged: the swap must not commit without it)
     if msg.swap ~= nil and swapState and swapState.gen == msg.swap then
       swapState.failed = 'skin ' .. tostring(msg.key) .. ' could not be staged'
@@ -1262,7 +1307,7 @@ function M.onSkin(msg, currentAnchor)
   end
   if not t or msg.anchorId ~= currentAnchor then release(); return false end
   local ok, data = true, msg.data
-  if type(data) ~= 'table' then ok, data = pcall(jsonDecode, readFile(msg.path) or '') end
+  if type(data) ~= 'table' then ok, data = pcall(readTileFile, msg.path) end
   if not ok or type(data) ~= 'table' then release(); lastError = 'unreadable road skin ' .. tostring(msg.path); return false end
   -- a generation swap's skin (msg.swap, M.swapBegin): staged. Its parts are made hidden and without collision, the
   -- old skin stays as it is, and M.swapCommit shows them all in the frame the swap's terrain is committed
@@ -1301,7 +1346,7 @@ function M.onSkin(msg, currentAnchor)
   t.skin = { anchor = msg.anchorId, anchorObj = anchorObj, pending = 0,
     pivot = { tonumber(pv[1]) or t.cx or 0, tonumber(pv[2]) or t.cy or 0, tonumber(pv[3]) or 0 }, q = tonumber(data.q) or 0 }
   local road = type(data.road) == 'table' and data.road.shape and type(data.road.pos) == 'table' and data.road
-  M.loadWalkMaterials(data.walk)
+  optionalTileWork(msg.key, 'walk materials', M.loadWalkMaterials, data.walk)
   local leanWalk = type(data.walkcol) == 'table' and data.walkcol.shape ~= nil
   for _, what in ipairs(M.SKIN_WHATS) do
     local w = data[what]
@@ -1650,7 +1695,7 @@ function M.replace(a, aid)
           end
         end
       end
-      if t.data then geoRows(key, t, t.data, true) end
+      if t.data then contentRows(key, t, t.data, t.gkey, true) end
       n = n + 1
     end
   end
@@ -1725,16 +1770,17 @@ function M.onTile(msg, currentAnchor, a)
   if geotile.isKey(msg.key) then return M.onGeoTile(msg, currentAnchor, a) end
   if msg.anchorId ~= currentAnchor then return false end
   local key = tileKey(msg.anchorId, msg.key)
-  if tiles[key] then dropTile(key) end
   -- the file's JSON in the message (server staging.inline_json: Windows' first read of a file the server just wrote took
   -- up to 0.5 s in the frame), else the file
   local ok, data = true, msg.data
-  if type(data) ~= 'table' then ok, data = pcall(jsonDecode, readFile(msg.path) or '') end
+  if type(data) ~= 'table' then ok, data = pcall(readTileFile, msg.path) end
   if not ok or type(data) ~= 'table' or type(data.chunks) ~= 'table' then
+    dropMessageSlots(msg)
     lastError = 'unreadable road tile ' .. tostring(msg.path)
     return false
   end
-  M.loadWalkMaterials(data.walk)
+  if tiles[key] then dropTile(key) end
+  optionalTileWork(key, 'walk materials', M.loadWalkMaterials, data.walk)
   -- pooled shape files: the server's slot paths instead of the tile's own files
   local slots = {}
   for _, what in ipairs(withCliffs({ 'road', 'deck', 'walk', 'walkcol', 'bld', 'bld2', 'bld3', 'bld4', 'bldcol', 'wire', 'signs', 'tunnel', 'rail', 'rail2', 'rail3',
@@ -1761,54 +1807,11 @@ function M.onTile(msg, currentAnchor, a)
     if next(parts) then tiles[key].cliffParts = parts end
   end
   protectWater(tiles[key], data, a)
-  if type(data.speedTraps) == 'table' and data.speedTraps[1] then
-    speedtraps.onRows(key, data.speedTraps)
-    tiles[key].speedTraps = true
-  end
   sinceChange = stopwatch.new()
   if road then                -- the tile's road mesh replaces its DecalRoads (server/roadmesh.py)
     walkQ[#walkQ + 1] = { key = key, walk = road, what = 'road', tile = tiles[key] }
   else
     for _, c in ipairs(data.chunks) do createQ[#createQ + 1] = { key = key, chunk = c } end
-  end
-  if type(data.talus) == 'table' and type(data.talus.items) == 'table' then
-    require('beamngEarth/trees').onRows(msg.anchorId, 't'..tostring(msg.key), data.talus.items, data.talus.groups, 17)
-    tiles[key].talus = true
-  end
-  if type(data.props) == 'table' and type(data.props.items) == 'table' then   -- street lights, poles (trees.lua)
-    if type(data.townsigns) == 'table' then   -- the town signs' faces: their Materials and shapes first (townsigns.lua)
-      local townsigns, trees = require('beamngEarth/townsigns'), require('beamngEarth/trees')
-      townsigns.register(trees, data.townsigns)
-      townsigns.addSigns(trees, msg.anchorId, data.props.items, data.props.groups)   -- (the trees in front: hidden)
-    end
-    require('beamngEarth/trees').onRows(msg.anchorId, 'p' .. tostring(msg.key),
-      data.props.items, data.props.groups, data.props.stride)
-    require('beamngEarth/nightlights').onRows(key, data.props.items, data.props.groups)   -- (the lamps' light)
-    tiles[key].props = true
-  end
-  if type(data.guardrails) == 'table' and type(data.guardrails.items) == 'table' and #data.guardrails.items > 0 then
-    require('beamngEarth/trees').onRows(msg.anchorId, 'g' .. tostring(msg.key),
-      data.guardrails.items, data.guardrails.groups, 17)
-    tiles[key].guardrails = true
-    tiles[key].guardrailRows = #data.guardrails.items
-  end
-  if type(data.park) == 'table' and data.park[1] then      -- curbside parking spots (parking.lua)
-    require('beamngEarth/parking').onRows(msg.anchorId, key, data.park)
-    tiles[key].park = true
-  end
-  if type(data.fuel) == 'table' and data.fuel[1] then      -- gas stations: pumps, refuel areas (gasstations.lua)
-    require('beamngEarth/gasstations').onRows(msg.anchorId, key, data.fuel)
-    tiles[key].fuel = true
-  end
-  if type(data.wells) == 'table' and data.wells[1] then    -- oil wells' pump jacks (pumpjacks.lua)
-    require('beamngEarth/pumpjacks').onRows(key, data.wells)
-    tiles[key].wells = true
-  end
-  require('beamngEarth/windturbines').onRows(key, type(data.turbines) == 'table' and data.turbines or {})
-  tiles[key].turbines = type(data.turbines) == 'table' and #data.turbines > 0
-  if type(data.sound) == 'table' and data.sound[1] then    -- tunnels' and bridges' sound spaces (ambience.lua)
-    require('beamngEarth/ambience').onSpaces(key, data.sound)
-    tiles[key].sound = true
   end
   if type(data.signs) == 'table' and data.signs.shape and type(data.signs.pos) == 'table' then
     walkQ[#walkQ + 1] = { key = key, walk = data.signs, what = 'signs', renderOnly = true, tile = tiles[key] }
@@ -1820,7 +1823,9 @@ function M.onTile(msg, currentAnchor, a)
   tiles[key].signOnly = tostring(msg.key):match('^s%-?%d+_') ~= nil
   tiles[key].signData = {}
   if type(data.dirs_faces) == 'table' then       -- the direction boards' Materials, before their shape (dirsigns.lua)
-    require('beamngEarth/dirsigns').register(data.dirs_faces)
+    optionalTileWork(key, 'direction materials', function()
+      require('beamngEarth/dirsigns').register(data.dirs_faces)
+    end)
   end
   for _, what in ipairs(M.SIGN_WHATS) do
     local sign = data[what]
@@ -1859,6 +1864,7 @@ function M.onTile(msg, currentAnchor, a)
       if q.renderOnly or M.collideNear(tiles[key]) then walkQ[#walkQ + 1] = q else parked[#parked + 1] = q end
     end
   end
+  contentRows(key, tiles[key], data, tostring(msg.key))
   return true
 end
 
@@ -3596,7 +3602,7 @@ function M.storefrontFacesNear(x, y, r)
           local c, d, zz = pp.xf:apply(f[3], f[4], f[5])
           local x0, y0 = pp.xf:apply(f[6], f[7], f[5])
           local x1, y1 = pp.xf:apply(f[8], f[9], f[5])
-          t.worldStorefrontFaces[i] = {a, b, c, d, (z + zz) / 2, x0, y0, x1, y1}
+          t.worldStorefrontFaces[i] = {a, b, c, d, (z + zz) / 2, x0, y0, x1, y1, f[10]}
         end
       end
       faces = t.worldStorefrontFaces

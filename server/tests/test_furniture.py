@@ -32,6 +32,25 @@ class ConstantDevelopment:
 
 
 class SignalSpotTest(unittest.TestCase):
+    def test_invalid_mapped_signs_keep_signals_and_other_sign_types(self):
+        import frparkingzones
+        import frprioritywarning
+        import roadrecovery
+
+        layer = object()
+        md = SimpleNamespace(cell=lambda *_, **__: SimpleNamespace(layers={'infrastructure': layer}))
+        signals = np.array([[5., 6.]])
+        parking, priority = [], []
+        with (roadrecovery.scope('test') as omitted,
+              mock.patch.object(furniture, 'mapped_signals', return_value=signals),
+              mock.patch.object(frparkingzones, 'mapped', side_effect=ValueError('malformed sign')),
+              mock.patch.object(frprioritywarning, 'mapped', return_value=[(1., 2.)])):
+            self.assertIs(furniture.signals_for(md, None, [1], parking_zones_out=parking,
+                                                priority_warnings_out=priority), signals)
+        self.assertEqual(omitted, ['mapped parking signs'])
+        self.assertEqual(parking, [])
+        self.assertEqual(priority, [(1., 2.)])
+
     def test_off_a_deck(self):
         """A ramp's deck coming down beside the approach (Fallsway, Baltimore): the signal moves off it."""
         u, right = np.array([0.0, 1.0]), np.array([1.0, 0.0])

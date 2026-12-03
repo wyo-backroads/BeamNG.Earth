@@ -1,4 +1,6 @@
 """French toll meshes keep the surveyed traffic openings clear."""
+from concurrent.futures import CancelledError
+from dataclasses import replace
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -8,12 +10,80 @@ from unittest import mock
 import numpy as np
 
 import buildings
+import fast
 import frroadmesh
 import frtolls
+import revisit
+import roadrecovery
 import signmesh
 
 
 class FrenchTollMeshTests(unittest.TestCase):
+    def test_failed_optional_art_rolls_back_and_keeps_the_canopy_booth_and_other_lane(self):
+        centre, travel = (5., 20., 2.), (.6, .8)
+        lanes = (frtolls.Lane(-3.2, 6.4, options=('card',)), frtolls.Lane(3.2, 6.4, options=('arrow',)))
+        pads = (frtolls.Pad(0., 0., 2., 6., 1.3, divider=True),)
+        feet = (frtolls.Foot(-7.5, 0., 2.), frtolls.Foot(7.5, 0., 2.))
+        expected, actual = signmesh.Mesh(), signmesh.Mesh()
+        for mesh in (expected, actual):
+            mesh.box(signmesh.METAL, (0., 0., 0.), (.15, .15, .15))
+        with mock.patch.object(frtolls, '_island_beacon', return_value=False):
+            self.assertTrue(frtolls.draw(expected, centre, travel, (replace(lanes[0], options=()), lanes[1]),
+                                         pads, supports=feet))
+
+        def fail_after(draw):
+            def build(*args, **kwargs):
+                draw(*args, **kwargs)
+                raise ValueError('incomplete artwork')
+            return build
+
+        sign = frtolls._sign
+
+        def lane_sign(mesh, colors, lane):
+            return (fail_after(sign) if lane == lanes[0] else sign)(mesh, colors, lane)
+
+        with (revisit.scope() as state, roadrecovery.scope('test') as omitted,
+              self.assertLogs('earthd.roads', level='WARNING'),
+              mock.patch.object(frtolls, '_island_beacon', side_effect=fail_after(frtolls._island_beacon)),
+              mock.patch.object(frtolls, '_name_plate', side_effect=fail_after(frtolls._name_plate)),
+              mock.patch.object(frtolls, '_sign', side_effect=lane_sign)):
+            self.assertTrue(frtolls.draw(actual, centre, travel, lanes, pads, supports=feet, name='PÉAGE'))
+
+        self.assertEqual(omitted, ['toll island beacon', 'toll canopy nameplates', 'toll canopy lane sign'])
+        self.assertFalse(state.complete)
+        for buffer in ('p', 'uv', 't', 'tm', 'offset', 'axes'):
+            np.testing.assert_array_equal(getattr(actual, buffer), getattr(expected, buffer))
+        self.assertEqual(actual.materials, expected.materials)
+        self.assertIn(actual.materials.index(frtolls.TOLL_MATERIALS['glass']), actual.tm)
+        self.assertIn(actual.materials.index(frtolls.TOLL_MATERIALS['roof']), actual.tm)
+        self.assertIn(actual.materials.index(frtolls.TOLL_MATERIALS['green']), actual.tm)
+
+    def test_optional_mesh_transaction_reraises_cancellation_and_native_failure(self):
+        for error, scoped in ((CancelledError('cancelled'), True), (fast.NativeMissing('native'), True),
+                              (ValueError('unscoped'), False)):
+            with self.subTest(error=error):
+                mesh = signmesh.Mesh()
+                offset, axes = mesh.offset, mesh.axes
+
+                def fail(mesh):
+                    frtolls._palette(mesh)
+                    mesh.transform((3., 4., 5.), (1., 0.))
+                    mesh.box(signmesh.METAL, (0., 0., 0.), (.15, .15, .15))
+                    raise error
+
+                with self.assertRaises(type(error)):
+                    if scoped:
+                        with roadrecovery.scope('test') as omitted:
+                            frtolls.mesh_detail('toll canopy module', mesh, fail)
+                    else:
+                        frtolls.mesh_detail('toll canopy module', mesh, fail)
+                if scoped:
+                    self.assertEqual(omitted, [])
+                self.assertEqual((mesh.p, mesh.uv, mesh.t, mesh.tm), ([], [], [], []))
+                self.assertFalse(hasattr(mesh, 'materials'))
+                self.assertIs(mesh.offset, offset)
+                self.assertIs(mesh.axes, axes)
+
     def test_canopy_and_booth_keep_both_senses_open(self):
         lanes = (frtolls.Lane(-4.2, 3.15, -1, ('telepeage', 'arrow'), -4.38),
                  frtolls.Lane(0., 3.2, 1, ('card',)),

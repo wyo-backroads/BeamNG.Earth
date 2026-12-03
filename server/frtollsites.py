@@ -1096,7 +1096,7 @@ def cache_parts(frame, box):
     reach = 2. * ROOF_REACH_M
     halo = (box[0] - reach, box[1] - reach, box[2] + reach, box[3] + reach)
     if frtollsource.nodes(frame, halo) or any(_overlaps(_xy(frame, ref['roof']), halo) for ref in _references()):
-        return ('fr-toll-structures-v7', frtollsource.version())
+        return ('fr-toll-structures-v8', frtollsource.version())
     return ()
 
 
@@ -1120,13 +1120,19 @@ def tile_plans(md, frame, box, elev, context, chunks=(), left_hand=False, *, sto
 
 def building_plazas(md, frame, box, elev, cells, out, urban=None, widths=None, left_hand=False, *, stock_roofs=()):
     """Owned toll modules for the permanent tile and only the exact roofs they replace."""
+    import fast
+    import pools
+    import revisit
+    import roadrecovery
+
     try:
-        modules, replacements = _building_plazas(md, frame, box, elev, cells, urban, widths, left_hand, stock_roofs)
-    except CancelledError:
+        modules, replacements = roadrecovery.detail(
+            'toll plaza planning', _building_plazas, md, frame, box, elev, cells, urban, widths, left_hand,
+            stock_roofs, fallback=((), frozenset()),
+        )
+    except (CancelledError, pools.Abandoned, revisit.StaleMiss, fast.NativeMissing, MemoryError, SystemError):
         raise
     except Exception as error:
-        import revisit
-
         revisit.fault(here=True)
         log.debug('French toll canopy unavailable; keeping mapped buildings: %s', error)
         return frozenset()
@@ -1169,11 +1175,15 @@ def add_plazas(signs, plazas, origin):
     import signmesh
 
     mesh, records = signs[0] if signs else (signmesh.Mesh(origin), [])
+
+    def draw_module(mesh, module):
+        return frtolls.draw(mesh, module.centre, module.travel, module.lanes, module.pads,
+                            width=module.width, depth=module.depth, style=module.style, name=module.name,
+                            supports=module.supports, existing_roof=module.roof_id is not None and not module.replaces_roof)
+
     for site in plazas:
         for module in site.modules or (site,):
-            frtolls.draw(mesh, module.centre, module.travel, module.lanes, module.pads, width=module.width,
-                         depth=module.depth, style=module.style, name=module.name, supports=module.supports,
-                         existing_roof=module.roof_id is not None and not module.replaces_roof)
+            frtolls.mesh_detail('toll canopy module', mesh, draw_module, module)
     return [(mesh, records)] if mesh.t else signs
 
 

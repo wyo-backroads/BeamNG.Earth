@@ -426,6 +426,7 @@ def _road_lookup(roads):
 
 def _site_rows(frame, box, elev, streets, closest, squares, walks, shops, waste, surface, obstacles, used, countries_at):
     from signplacement import Context
+    from worldprops import _Once
 
     if not shops and not waste:
         return []
@@ -436,14 +437,15 @@ def _site_rows(frame, box, elev, streets, closest, squares, walks, shops, waste,
     service_lookup = _road_lookup(row for row in streets
                                   if row[1].cls in ('service', 'living_street', 'residential', 'unclassified')) if waste else None
     # Bins belong in a servicing recess, clear of the footway or plaza.
-    paved_walks = Context([ring for ring, *_ in walks] + [ring for ring, _ in squares]) if waste else None
-    walk_bounds = [(*walk, _bounds(walk[0])) for walk in walks] if shops else ()
+    walk_data = _Once(lambda: tuple(_walks(walks)))
+    paved_walks = _Once(lambda: Context([ring for ring, *_ in walk_data()] + [ring for ring, _ in squares]))
+    walk_bounds = _Once(lambda: [(*walk, _bounds(walk[0])) for walk in walk_data()])
     square_bounds = [(ring, holes, _bounds(ring)) for ring, holes in squares] if shops else ()
     result, seen, accepted = [], set(), []
     for ident, point, (group, height, half), site in sorted((*shops, *waste), key=lambda item: item[0]):
         if len(result) >= MAX_TOWN_PROPS:
             break
-        if ident in seen or not geotiles.box_owns(box, *point):
+        if ident in seen:
             continue
         shop = group in SHOP_GROUPS
         family = group if shop or site is not None else 'wheelie'
@@ -460,14 +462,14 @@ def _site_rows(frame, box, elev, streets, closest, squares, walks, shops, waste,
                 continue
             probes = _samples(q, axis, outward, half, PASSAGE_M if shop else 0.)
             if shop:
-                lift = _walk_lift(q, probes, walk_bounds, square_bounds)
-                if lift is None or any(not surface.clear(p, .12) or not obstacles.clear(p, .09) for p in probes):
+                lift = _walk_lift(q, probes, walk_bounds(), square_bounds)
+                if lift is None or any(not surface().clear(p, .12) or not obstacles.clear(p, .09) for p in probes):
                     continue
             else:
                 lift = 0.
-                if any(not paved_walks.clear(p, .12) for p in probes) or site is not None and not _within_site(probes, site):
+                if any(not paved_walks().clear(p, .12) for p in probes) or site is not None and not _within_site(probes, site):
                     continue
-            z = fits(frame, elev, q, yaw, half, surface, obstacles)
+            z = fits(frame, elev, q, yaw, half, surface(), obstacles)
             if z is None:
                 continue
             footprint = _samples(q, axis, outward, half) if shop else probes
@@ -485,6 +487,8 @@ def _site_rows(frame, box, elev, streets, closest, squares, walks, shops, waste,
 
 def rows(frame, box, md, elev, roads, obstacles=None, occupied=(), *, walks=(), countries_at=None):
     """One small set per terrace and the photographed bottle bank, on clear ground."""
+    from worldprops import _Once
+
     streets = [row for row in roads if row[1].kind in ('paved', 'cobble') and row[1].cls not in ('motorway', 'trunk')]
     if not streets:
         return []
@@ -502,10 +506,12 @@ def rows(frame, box, md, elev, roads, obstacles=None, occupied=(), *, walks=(), 
         nearby.extend((ident, point, CAFE, True) for ident, point, state in venues
                       if not state and not any(dnp.norm(point-p) < 3.5 for p in refused))
     nearby = [item for item in nearby if _near(box, item[1])]
+    shops = [item for item in shops if geotiles.box_owns(box, *item[1])]
+    waste = [item for item in waste if geotiles.box_owns(box, *item[1])]
     if not (nearby or shops or waste):
         return []
     closest = _road_lookup(streets)
-    surface = pavement(roads)
+    surface = _Once(lambda: pavement(roads))
     used = [(r[0], np.asarray(r[1:3])) for r in occupied if isinstance(r[0], str)]
     result, seen, terraces = [], set(), []
     # Exact reviewed sites take precedence, then mapped infrastructure, then
@@ -549,7 +555,7 @@ def rows(frame, box, md, elev, roads, obstacles=None, occupied=(), *, walks=(), 
             if (dnp.norm(q-point) > MAX_SHIFT_M or (inferred and not _on_square(q, squares))
                     or any(dnp.norm(q-p) < (3.3 if kind == group else 1.55) for kind, p in used)):
                 continue
-            z = fits(frame, elev, q, yaw, half, surface, obstacles)
+            z = fits(frame, elev, q, yaw, half, surface(), obstacles)
             if z is None:
                 continue
             seen.add(ident)
@@ -562,6 +568,6 @@ def rows(frame, box, md, elev, roads, obstacles=None, occupied=(), *, walks=(), 
                                round(yaw, 1) % 360., 1., height, .15])
             break
     if shops or waste:
-        result.extend(_site_rows(frame, box, elev, streets, closest, squares, tuple(_walks(walks)), shops, waste,
+        result.extend(_site_rows(frame, box, elev, streets, closest, squares, walks, shops, waste,
                                  surface, obstacles, used, countries_at))
     return result

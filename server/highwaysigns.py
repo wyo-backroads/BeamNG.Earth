@@ -28,7 +28,7 @@ import throughsigns
 import travelboards
 
 log = logging.getLogger('earthd.highwaysigns')
-FRANCE_LAYOUT_VERSION = 18
+FRANCE_LAYOUT_VERSION = 20
 FRANCE_OVERLAY_DIR = Path(__file__).with_name('data') / 'fr_signs'
 FRANCE_MATCH_M = 150.
 FRANCE_MAIN_TAGS = ('highway', 'ref', 'lanes', 'int_ref', 'oneway', 'motorroad', 'expressway')
@@ -105,6 +105,8 @@ def _same_directed_station(a, b, kind):
 
 def _supplement_french_exit(official, local, country):
     current, supplemental = official['exit'], local['exit']
+    if current.get('fr_mapped_fallback') and _same_directed_station(official, local, 'exit'):
+        return dict(local, id=official['id'])
     if current.get('fr_bundled') or current.get('fr_reference'):
         return official
     main_ids = set(current.get('main_ids', ()))
@@ -184,6 +186,67 @@ def _merge_french(live, local, country):
     return keep
 
 
+def _destination_fallbacks(objects, bounds):
+    """Use the directed offline graph only after collecting published and reviewed destinations."""
+    import frdestinationfallbacks
+    from frmotorway_layout import _has_destinations
+
+    candidates = list(frdestinationfallbacks.query(bounds))
+    if not candidates:
+        return objects
+
+    result = list(objects)
+    by_id = {obj['id'] for obj in result}
+    exits, through = {}, {}
+    for i, obj in enumerate(result):
+        if extra := obj.get('exit'):
+            exits.setdefault(extra['ramp_id'], []).append(i)
+        elif extra := obj.get('through'):
+            for wid in extra['main_ids']:
+                through.setdefault(wid, []).append(i)
+
+    for obj in candidates:
+        if extra := obj.get('exit'):
+            ramp = extra['ramp_id']
+            if ramp in exits:
+                for i in exits[ramp]:
+                    current = result[i]['exit']
+                    inferred = extra['label']
+                    names = _has_destinations(inferred)
+                    routes = inferred.get('routes') if not current['label'].get('routes') else None
+                    if (current.get('fr_reference') or current.get('fr_bundled') or
+                            _has_destinations(current['label']) or not (names or routes) or
+                            not _same_directed_station(result[i], obj, 'exit')):
+                        continue
+                    label = dict(current['label'])
+                    if names:
+                        label.update(names=inferred['names'])
+                        label.pop('route_only', None)
+                        for field in ('fr_full_names', 'symbols_by_name'):
+                            if inferred.get(field) and not label.get(field):
+                                label[field] = inferred[field]
+                    if routes:
+                        label['routes'] = routes
+                    result[i] = dict(result[i], exit=dict(current, label=label,
+                                                         fr_inferred_destination=extra['fr_inferred_destination']))
+                continue
+            if obj['id'] in by_id:
+                continue
+            exits[ramp] = [len(result)]
+            obj = dict(obj, exit=dict(extra, fr_bundled=True, fr_only=True))
+        else:
+            extra = obj['through']
+            neighbours = {i for wid in extra['main_ids'] for i in through.get(wid, ())}
+            if (obj['id'] in by_id or any(_same_directed_station(result[i], obj, 'through') for i in neighbours)):
+                continue
+            for wid in extra['main_ids']:
+                through.setdefault(wid, []).append(len(result))
+            obj = dict(obj, through=dict(extra, fr_bundled=True, fr_only=True))
+        by_id.add(obj['id'])
+        result.append(obj)
+    return result
+
+
 class Source:
     """The sign records (SignTags) and the stable road neighbourhoods signs are placed in (signroads.Context)."""
 
@@ -213,6 +276,7 @@ class Source:
         result = (version, legacy) if legacy else version
         import euguardrails
         if euguardrails.enabled():
+            import frdestinationfallbacks
             import frdistanceboards
             import frhighwaysigns
             import frinterchange
@@ -226,7 +290,7 @@ class Source:
             result = (result, FRANCE_LAYOUT_VERSION, frroaddecor.version(), frservices.version(),
                       frdistanceboards.version(), frtollsource.version(), frsos.version(),
                       frscenery.version(), frnextservice.version(), frinterchange.version(), frrappel.version(),
-                      frhighwaysigns.tourism_version())
+                      frhighwaysigns.tourism_version(), frdestinationfallbacks.version())
         return (result,travelboards.version()) if self.boards is not None else result
 
     def french_overlay_version(self, frame, box):
@@ -316,18 +380,20 @@ def tile_objects(source, frame, tx, ty, french=False):
         import frhighway_refs
 
         live = frhighway_refs.supplement(live, frame, box)
+        bounds = _query_bounds(frame, box)
         overlay = getattr(source, 'french_overlay', None)
         if overlay is not None:
             import countrybounds
 
             try:
-                local = overlay.query(*_query_bounds(frame, box), kinds=('exit', 'through'))
+                local = overlay.query(*bounds, kinds=('exit', 'through'))
                 if local:
-                    return _merge_french(live, local, countrybounds.bundled())
+                    live = _merge_french(live, local, countrybounds.bundled())
             except CancelledError:
                 raise
             except (OSError, EOFError, ValueError, KeyError, TypeError) as error:
                 log.debug('Bundled French sign index unavailable: %s', error)
+        return _destination_fallbacks(live, bounds)
     return live
 
 
@@ -349,7 +415,8 @@ def _interchange_objects(source, frame, box, nearby):
     index = getattr(source, 'french_overlay', None) or getattr(source, 'tags', None)
     extra = index.query(*bounds, kinds=('exit', 'through')) if index is not None else []
     objects = _merge_french(nearby, extra, countrybounds.bundled())
-    return frhighway_refs.enrich(frhighway_refs.supplement(objects, frame, area))
+    primary = frhighway_refs.supplement(objects, frame, area)
+    return frhighway_refs.enrich(_destination_fallbacks(primary, bounds))
 
 
 def guide_layout(frame, objects, context, box, elev, chunks=(), left_hand=False, mph=True, french=False,
@@ -428,15 +495,25 @@ def guide_layout(frame, objects, context, box, elev, chunks=(), left_hand=False,
                 overheads.append(assembly)
                 replaced.add(key)
         exits.extend(s for s in roadside if (s['id'], s['kind'], s['distance']) not in replaced)
+    recovered_through = []
     for obj in sorted({o['id']: o for o in objects if o.get('through')}.values(), key=lambda o: o['id']):
+        extra = obj['through']
+        inferred = french and extra.get('fr_inferred_destination')
+        if inferred:
+            x, y = exitsigns._xy(frame, [extra['point']])[0]
+            if not (area[0]-45. <= x <= area[2]+45. and area[1]-45. <= y <= area[3]+45.):
+                continue
         pavements = throughsigns.source_pavements(frame, obj, context, left_hand)
         contexts[obj['id']], by_id[obj['id']] = pavements, obj
         if french:
-            if obj['through']['label'].get('fr_median') is True:
+            if extra['label'].get('fr_median') is True:
                 continue
             sides, raised = frmotorway_layout.place_through(frame, obj, pavements, area, elev, chunks)
-            exits.extend(sides)
-            overheads.extend(raised)
+            if inferred:
+                recovered_through.extend(sides + raised)
+            else:
+                exits.extend(sides)
+                overheads.extend(raised)
         else:
             overheads.extend(throughsigns.place(frame, [obj], pavements, area, elev, chunks, mph))
     exits, overheads = signlayout.arrange(frame, exits, overheads, contexts, by_id, elev, chunks, forks=forks)
@@ -446,6 +523,9 @@ def guide_layout(frame, objects, context, box, elev, chunks=(), left_hand=False,
         exits, overheads = frhighway_refs.share_gantries(frame, exits, overheads, by_id, contexts, area, elev, chunks)
         overheads = frgantries.share_opposite(frame, overheads, by_id, contexts, elev, chunks)
         exits = frmotorway_layout.advance_cantilevers(frame, exits, overheads, by_id, contexts, elev, chunks, area=area)
+        for sign in recovered_through:
+            if frmotorway_layout._support_clear(sign, exits + overheads):
+                (overheads if 'panels' in sign else exits).append(sign)
     if neighbour_margin or include_neighbours:
         return exits, overheads
     return ([s for s in exits if signlayout.owns(box, s)], [s for s in overheads if signlayout.owns(box, s)])

@@ -981,5 +981,74 @@
       {}
     ],
     "translucent": false
+  },
+  "bne_fr_urban_stone": {
+    "name": "bne_fr_urban_stone",
+    "mapTo": "bne_fr_urban_stone",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "b5a1e29b-a493-5695-b896-2efd800675e9",
+    "Stages": [
+      {
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_urban/stone.color.dds",
+        "emissiveMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_urban/windows.emissive.dds",
+        "emissiveFactor": [
+          0,
+          0,
+          0
+        ],
+        "emissiveIntensity": 100,
+        "roughnessFactor": 0.87,
+        "metallicFactor": 0,
+        "vertColor": true
+      }
+    ],
+    "translucent": false
+  },
+  "bne_fr_urban_brick": {
+    "name": "bne_fr_urban_brick",
+    "mapTo": "bne_fr_urban_brick",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "db61bbcc-03e8-5646-b01a-1bd334f8813f",
+    "Stages": [
+      {
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_urban/brick.color.dds",
+        "emissiveMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_urban/windows.emissive.dds",
+        "emissiveFactor": [
+          0,
+          0,
+          0
+        ],
+        "emissiveIntensity": 100,
+        "roughnessFactor": 0.87,
+        "metallicFactor": 0,
+        "vertColor": true
+      }
+    ],
+    "translucent": false
+  },
+  "bne_fr_urban_render": {
+    "name": "bne_fr_urban_render",
+    "mapTo": "bne_fr_urban_render",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "3de7d756-b8e2-5383-98eb-c57ad1f489e5",
+    "Stages": [
+      {
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_urban/render.color.dds",
+        "emissiveMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_urban/windows.emissive.dds",
+        "emissiveFactor": [
+          0,
+          0,
+          0
+        ],
+        "emissiveIntensity": 100,
+        "roughnessFactor": 0.87,
+        "metallicFactor": 0,
+        "vertColor": true
+      }
+    ],
+    "translucent": false
   }
 }

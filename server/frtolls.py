@@ -12,7 +12,7 @@ import frroadmesh
 import signmesh as sm
 
 
-SIGNATURE = 'fr-tolls-art-4'
+SIGNATURE = 'fr-tolls-art-5'
 ROOF_CLEARANCE = 5.72
 PANEL_CLEARANCE = 5.14
 TOLL_OPENING_M = 4.
@@ -40,6 +40,7 @@ TOLL_MATERIALS = {
     'white_mark': 'bne_fr_toll_white_mark',
     'black_mark': 'bne_fr_toll_black_mark',
 }
+_MESH_FAILED = object()
 
 
 @dataclass(frozen=True)
@@ -95,6 +96,33 @@ def _palette(mesh):
     return {key: materials.index(name) for key, name in TOLL_MATERIALS.items()}
 
 
+def mesh_detail(layer, mesh, build, *args, fallback=None, **kwargs):
+    """Append one optional part, undoing partial writes if its builder raises."""
+    import roadrecovery
+
+    buffers = (mesh.p, mesh.uv, mesh.t, mesh.tm)
+    sizes = tuple(map(len, buffers))
+    materials = getattr(mesh, 'materials', _MESH_FAILED)
+    num_materials = len(materials) if materials is not _MESH_FAILED else 0
+    offset, axes = mesh.offset, mesh.axes
+    result = _MESH_FAILED
+    try:
+        result = roadrecovery.detail(layer, build, mesh, *args, fallback=_MESH_FAILED, **kwargs)
+    finally:
+        if result is _MESH_FAILED:
+            for buf, size in zip(buffers, sizes):
+                del buf[size:]
+            mesh.offset, mesh.axes = offset, axes
+            if materials is _MESH_FAILED:
+                if hasattr(mesh, 'materials'):
+                    del mesh.materials
+            else:
+                if len(materials) > num_materials:
+                    del materials[num_materials:]
+                mesh.materials = materials
+    return fallback if result is _MESH_FAILED else result
+
+
 def _island_beacon(mesh, x, y, z, direction, radius):
     """A compact green J14a-style separator, baked into the existing island mesh."""
     palette = mesh.materials
@@ -127,6 +155,7 @@ def _island_beacon(mesh, x, y, z, direction, radius):
                 w = radius*((1.91 if high else .55)*(1.-f)+1.30*f)
                 tips.append(pose(side*radius*v, -radius*math.sqrt(1.-v*v)-.003, w))
             mesh.face(white, tips if side > 0. else tips[::-1])
+    return True
 
 
 def _pose(centre, travel):
@@ -171,7 +200,7 @@ def _feet(lanes, supports, datum, max_y):
 
 def _roof(mesh, colors, left, right, depth, style):
     """A shallow raised roof and fascia. The underside clears the widest vehicle."""
-    count = max(4, min(24, int((right - left) / 2.35))) if style == 'wave' else 1
+    count = max(4 if style == 'wave' else 1, min(24, int((right - left) / 2.35)))
     y = depth / 2
     # The shallow crown rises across the middle of the canopy.
     samples = []
@@ -179,13 +208,23 @@ def _roof(mesh, colors, left, right, depth, style):
         wave = .39 * (1. - dmath.cos(math.tau * i / count)) if style == 'wave' else 0.
         underside = ROOF_CLEARANCE + .14 * wave
         samples.append((float(x), underside, underside + .87 + wave))
-    for (a, za, ta), (b, zb, tb) in zip(samples, samples[1:]):
-        mesh.face(colors['roof'], [(a, -y, ta), (b, -y, tb), (b, y, tb), (a, y, ta)])
+    for i, ((a, za, ta), (b, zb, tb)) in enumerate(zip(samples, samples[1:])):
+        if i:
+            # Sheet joints divide the existing roof surface without raising its silhouette.
+            seam = min(.038, (b-a)*.12)
+            tz = ta + (tb-ta) * (seam/(b-a))
+            mesh.face(colors['fascia'], [(a, -y, ta), (a+seam, -y, tz), (a+seam, y, tz), (a, y, ta)])
+            ar, tar = a+seam, tz
+        else:
+            ar, tar = a, ta
+        mesh.face(colors['roof'], [(ar, -y, tar), (b, -y, tb), (b, y, tb), (ar, y, tar)])
         mesh.face(colors['booth'], [(a, y, za), (b, y, zb), (b, -y, zb), (a, -y, za)])
         for side in (-1, 1):
             edge = y * side
             bands = ((za, zb, za + .16, zb + .16, 'booth'),
-                     (za + .16, zb + .16, ta - .14, tb - .14, 'fascia'),
+                     (za + .16, zb + .16, za + .32, zb + .32, 'fascia'),
+                     (za + .32, zb + .32, za + .365, zb + .365, 'roof'),
+                     (za + .365, zb + .365, ta - .14, tb - .14, 'fascia'),
                      (ta - .14, tb - .14, ta, tb, 'booth'))
             for low_a, low_b, high_a, high_b, color in bands:
                 strip = [(a, edge, low_a), (b, edge, low_b), (b, edge, high_b), (a, edge, high_a)]
@@ -214,9 +253,29 @@ def _column(mesh, colors, x, y, ground_z, ceiling):
         # The footing crosses the terrain datum, including the graded tile's small offsets.
         mesh.box(colors['concrete'], (x, y, ground_z - .29), (SUPPORT_HALF_M, .36, .49))
         beam_base = ground_z + .10
+        mesh.box(colors['roof'], (x, y, beam_base + .025), (.22, .25, .035))
         mesh.box(colors['booth'], (x, y, (beam_base + ceiling) / 2), (.16, .18, (ceiling - beam_base) / 2))
         mesh.box(colors['fascia'], (x, y, beam_base + .13), (.18, .20, .10))
         mesh.box(colors['fascia'], (x, y, ceiling - .13), (.23, .24, .11))
+        mesh.box(colors['roof'], (x+.075, y+.203, (beam_base+ceiling)/2.), (.039, .041, (ceiling-beam_base)/2.-.07))
+
+
+def _booth_details(mesh, colors, x, y, base, bw, bl, direction, side):
+    """Frame the booth's service window and rear maintenance door within the pad."""
+    # A shelf and two split-window rails sit flush against the tinted booth glazing.
+    service = x + side*(bw-.025)
+    mesh.box(colors['fascia'], (service, y-.26*bl, base+1.365), (.041, bl*.52, .022))
+    mesh.box(colors['booth'], (service-side*.009, y, base+1.562), (.017, bl-.075, .017))
+    mesh.box(colors['booth'], (service-side*.009, y-.62*bl, base+1.731), (.017, .020, .172))
+    access = y + direction*(bl-.009)
+    door = min(.29, bw*.77)
+    # The shadow line outlines the lower door leaf. The upper inset stays on
+    # the glazing plane and the slim jamb ties the two portions together.
+    mesh.box(colors['fascia'], (x, access, base+.76), (door, .012, .35))
+    mesh.box(colors['booth'], (x, access+direction*.013, base+.76), (door-.021, .010, .318))
+    for side in (-1., 1.):
+        mesh.box(colors['fascia'], (x+side*(door-.014), access, base+1.52), (.014, .013, .365))
+    mesh.box(colors['fascia'], (x+door*.63, access+direction*.027, base+.99), (.048, .012, .016))
 
 
 def _island(mesh, colors, pad, datum):
@@ -237,8 +296,9 @@ def _island(mesh, colors, pad, datum):
     marker = pad.divider and pad.booth and pad.width >= .90 and pad.length >= 3.6
     for dy in (-hl + chamfer, hl - chamfer):
         if marker and dy*pad.direction < 0.:
-            _island_beacon(mesh, x, y-pad.direction*(hl-.40), base+.176, pad.direction, min(.24, hw*.49))
-            continue
+            if mesh_detail('toll island beacon', mesh, _island_beacon, x, y-pad.direction*(hl-.40),
+                           base+.176, pad.direction, min(.24, hw*.49)):
+                continue
         mesh.box(colors['fascia'], (x, y + dy, base + .49), (.08, .085, .31))
         mesh.box(sm.YELLOW, (x, y + dy, base + .68), (.082, .087, .040))
     if not pad.booth or pad.width < .90 or pad.length < 3.6:
@@ -257,11 +317,13 @@ def _island(mesh, colors, pad, datum):
     mesh.box(colors['booth'], (x, y, base + 2.221), (min(hw, bw + .10), bl + .13, .065))
     terminal_y = y - pad.direction * (bl + min(.28, (hl - bl) * .32))
     side = pad.side or pad.direction
+    _booth_details(mesh, colors, x, y, base, bw, bl, pad.direction, side)
     terminal_x = x + side * (hw - .26)
     mesh.box(colors['fascia'], (terminal_x, terminal_y, base + .62), (.10, .13, .47))
     mesh.box(colors['booth'], (terminal_x, terminal_y, base + 1.13), (.17, .19, .21))
     mesh.box(colors['fascia'], (terminal_x + side * .166, terminal_y, base + 1.19), (.016, .135, .118))
     mesh.box(colors['glass'], (terminal_x + side * .179, terminal_y, base + 1.22), (.009, .082, .049))
+    mesh.box(colors['white_mark'], (terminal_x+side*.179, terminal_y, base+1.126), (.006, .040, .008))
 
 
 # Each pictogram is a flat colour region in the plane of the plate.
@@ -550,6 +612,12 @@ def _roadside_advance(mesh, centre, travel, supports, width, name, distance_m, p
     return True
 
 
+def _canopy_lane(mesh, colors, lane, front, axis):
+    mesh.transform(front, axis * lane.direction)
+    if _sign(mesh, colors, lane):
+        mesh.box(colors['fascia'], (0., .025, ROOF_CLEARANCE + .235), (.072, .023, .112))
+
+
 def draw(mesh, centre, travel, lanes, pads=(), *, width=None, depth=9., style='wave', name='', supports=(),
          existing_roof=False):
     """Draw a toll canopy with lane signs and booths on verified pads (absolute z).
@@ -586,18 +654,19 @@ def draw(mesh, centre, travel, lanes, pads=(), *, width=None, depth=9., style='w
         mesh.box(colors['fascia'], (lane.x, 0., soffit - .027), (.15, .52, .045))
         mesh.box(colors['white_mark'], (lane.x, 0., soffit - .073), (.11, .45, .011))
     if name:
-        title_z = ROOF_CLEARANCE + .55
-        w = min(right_x - left - .40, max(1.46, sm.measure(name, 'l1')[0] * .24 + .30))
-        for direction in sorted({lane.direction for lane in lanes}):
-            fascia = position - direction * forward * (depth / 2 + PLATE_BACK - .002)
-            mesh.transform(fascia, axis * direction)
-            _name_plate(mesh, colors, name, title_z, w)
+        def titles(mesh):
+            title_z = ROOF_CLEARANCE + .55
+            w = min(right_x - left - .40, max(1.46, sm.measure(name, 'l1')[0] * .24 + .30))
+            for direction in sorted({lane.direction for lane in lanes}):
+                fascia = position - direction * forward * (depth / 2 + PLATE_BACK - .002)
+                mesh.transform(fascia, axis * direction)
+                _name_plate(mesh, colors, name, title_z, w)
+
+        mesh_detail('toll canopy nameplates', mesh, titles)
     for lane in lanes:
         x = lane.x if lane.front_x is None else lane.front_x
         front = position + right * x - lane.direction * forward * (depth / 2 + .031)
-        mesh.transform(front, axis * lane.direction)
-        if _sign(mesh, colors, lane):
-            mesh.box(colors['fascia'], (0., .025, ROOF_CLEARANCE + .235), (.072, .023, .112))
+        mesh_detail('toll canopy lane sign', mesh, _canopy_lane, colors, lane, front, axis)
     return True
 
 

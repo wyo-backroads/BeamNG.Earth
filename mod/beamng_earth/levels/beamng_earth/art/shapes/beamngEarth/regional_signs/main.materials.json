@@ -241,6 +241,22 @@
     "doubleSided": false,
     "translucent": false
   },
+  "bne_fr_sign_cyan_route": {
+    "name": "bne_fr_sign_cyan_route",
+    "mapTo": "bne_fr_sign_cyan_route",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [0.02, 0.39, 0.58, 1],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.45
+      }
+    ],
+    "persistentId": "0dbdef2f-3548-5458-b0d8-a2a4427e5da8",
+    "doubleSided": false,
+    "translucent": false
+  },
   "bne_sign_green": {
     "name": "bne_sign_green",
     "mapTo": "bne_sign_green",

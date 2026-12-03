@@ -80,9 +80,13 @@ def bottle_bank(detail):
     if detail:
         # A small unbranded collection plaque and a pair of bottle silhouettes.
         mesh.box(CREAM, (0., -.752, .82), (.104, .013, .073))
+        for x in (-.094, .094):
+            for z in (.762, .876):
+                mesh.disc_y(STEEL, x, -.767, z, .007)
         for x in (-.038, .038):
             mesh.box(TEAL, (x, -.766, .81), (.016, .001, .031))
             mesh.box(TEAL, (x, -.767, .850), (.008, .001, .012))
+        mesh.cylinder(STEEL, 0., 0., 1.633, 1.663, .077)
     return mesh
 
 
@@ -102,6 +106,10 @@ def chair(mesh, side, detail):
         beam(mesh, DARK, point(x*1.15, -.178, 0.), point(x, -.158, .846), .015)
     for z in ((.71, .804) if detail else (.77,)):
         mesh.box(WOOD, point(0., -.151, z), (.18, .019, .028 if detail else .071), axes)
+    if detail:
+        for z in (.71, .804):
+            for x in (-.138, .138):
+                mesh.box(STEEL, point(x, -.172, z), (.007, .004, .007), axes)
 
 
 def cafe_set(detail):
@@ -111,6 +119,13 @@ def cafe_set(detail):
     mesh.cylinder(WOOD, 0., 0., .727, .765, .42)
     for side in (-1, 1):
         chair(mesh, side, detail)
+    if detail:
+        mesh.cylinder(DARK, 0., 0., .707, .735, .404)
+        for x, y in ((-.22, -.12), (.20, .11)):
+            mesh.cylinder(CREAM, x, y, .765, .775, .052)
+            mesh.cylinder(WHITE, x, y, .774, .828, .031)
+            mesh.cylinder(DARK, x, y, .828, .830, .023)
+            mesh.box(WHITE, (x, y+.034, .805), (.013, .010, .010))
 
     # Visible fabric facets over the ribs, with a low contrasting valance.
     canopy = polar(8)
@@ -173,6 +188,13 @@ def cycle_rack(detail):
             mesh.box(DARK, (-.12, y+side*.108, .269+side*.052), (.043, .03, .010))
         mesh.box(CREAM, (.445, y, .96), (.021, .029, .027))
         mesh.box(RED, (-.651, y, .63), (.021, .027, .019))
+        for x in (-.43, .43):
+            for offset in (-.035, .035):
+                mesh.cylinder(DARK, x, .18 + offset, .017, .026, .009)
+        cable = ((.395, y+.070, 1.107), (.29, y+.042, .994), (.196, y+.028, .835),
+                 (-.265, y+.022, .780), (-.478, y+.021, .500))
+        for a, b in zip(cable, cable[1:]):
+            beam(mesh, DARK, a, b, .0035)
     return mesh
 
 
@@ -206,6 +228,11 @@ def bus_c6(detail):
     for x in (-.121, .121):
         stripe(WHITE, x-.032, x+.032, -.158, -.097)
         mesh.disc_y(BLUE, x, -.053, centre-.044, .018)
+    if detail:
+        for z in (centre-.17, centre+.17):
+            mesh.box(DARK, (0., .023, z), (.124, .014, .026))
+            for x in (-.086, .086):
+                mesh.box(STEEL, (x, .039, z), (.012, .009, .012))
     return mesh
 
 

@@ -22,6 +22,15 @@ from test_sign_layout import FRAME, BOX, fixture, flat, ll
 
 
 class CompositionTest(unittest.TestCase):
+    def test_corsican_territorial_route_cartouches_use_cyan(self):
+        materials = Path(__file__).resolve().parents[2] / 'mod/beamng_earth/levels/beamng_earth/art/shapes/beamngEarth/regional_signs/main.materials.json'
+        self.assertEqual(fr.refs(dict(routes=['T 20', 'D3'])), ['T20', 'D3'])
+        self.assertEqual(frroadmesh.route_colour('T 20'), sm.CYAN_ROUTE)
+        self.assertIn(sm.MATERIALS[sm.CYAN_ROUTE], materials.read_text(encoding='utf-8'))
+        mesh = sm.Mesh()
+        frroadmesh.cartouche(mesh, 'T 20', 1.)
+        self.assertIn(sm.CYAN_ROUTE, mesh.tm)
+
     def test_destination_symbols_are_conservative_and_follow_their_rows(self):
         label = dict(names=['Orly', 'Aéroport de Lyon', 'Port autonome', 'A 26',
                             'Car Ferry', 'Rue de l’Aéroport'], routes=['A4'])

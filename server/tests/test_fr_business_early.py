@@ -33,6 +33,23 @@ class EarlyStorefrontTest(unittest.TestCase):
         spec.min_h = 1.5
         self.assertEqual(buildings.storefront_faces([(spec, 3., 3.25)], x0, y0), [])
 
+    def test_only_a_clear_historic_frontage_gets_overhang_depth(self):
+        x0, y0 = self.tile.box[:2]
+        a, b = buildings.drawn_ring(self.spec)[:2] + [x0, y0]
+        axis = (b - a) / np.linalg.norm(b - a)
+        outward = np.asarray([axis[1], -axis[0]])
+        road = SimpleNamespace(width=5., kind='paved')
+
+        def build(gap, spec):
+            road_line = np.asarray([a - 4. * axis, b + 4. * axis]) + outward * (gap + road.width / 2)
+            return buildings.storefront_faces([(spec, 3., 3.25)], x0, y0, [(1, road, road_line, 0.)])[0]
+
+        self.assertAlmostEqual(build(2.3, self.spec)[9], 1.75)
+        self.assertEqual(len(build(.6, self.spec)), 9)
+        modern = buildings.plan(rect(15., 14., 18., 12.), {'class': 'restaurant', '_year': 2015}, 0, 50.959, 1.85)
+        modern.street = (0,)
+        self.assertEqual(len(build(2.3, modern)), 9)
+
     def test_old_cached_legacy_and_native_serialization(self):
         items = [(self.spec, 3., 3.25)]
         tile = self.tile

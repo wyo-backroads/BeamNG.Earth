@@ -9,6 +9,8 @@ import dnp
 PAVEMENT_CLEARANCE_M = 2.65
 GROUND_CLEARANCE_M = 1.95
 MAX_POST_M = 4.35
+WALL_MEMO_AREAS = 6
+WALL_MEMO_SAMPLES = 16384
 
 
 def supports(frame, elev, road, centre, travel, width, offsets, *, clearance=GROUND_CLEARANCE_M,
@@ -89,10 +91,9 @@ class NoiseSight:
         return self._cells[key]
 
     def _walls(self, key, pavements):
+        import euguardrails
         import fences
-        import grading
         import mapcells
-        import roads
 
         x, y = np.asarray(key)*128.
         box = (x-110., y-110., x+238., y+238.)
@@ -110,14 +111,61 @@ class NoiseSight:
         if not nearby:
             return ()
 
+        plans = getattr(pavements, 'plans', None)
+        if plans is None:
+            return self._render_walls(box, nearby, pavements, self.elev)
+
+        # Neighbouring sign tiles often inspect exactly the same wall area. The
+        # source pavement context is stable and owns the small memo.
+        site = (key, self.frame.lat0, self.frame.lon0, self.frame.h0, euguardrails.enabled())
+        source = tuple(nearby.items())
+        ribbons = [(float(deck.get('w', 0.)), np.asarray(deck.get('n', ()), float)) for deck in self.decks]
+        decks = tuple((width, line.shape, line.tobytes()) for width, line in ribbons)
+        with pavements.gore_lock:
+            walls = plans.setdefault('fr-noise-sight', {})
+            saved = walls.get(site)
+        if saved is not None:
+            cells, old_decks, probes, faces = saved
+            if (decks == old_decks and len(cells) == len(source)
+                    and all(cell == prev and feats is old for (cell, feats), (prev, old) in zip(source, cells))
+                    and all(np.array_equal(self.elev(lat, lon), z, equal_nan=True) for lat, lon, z in probes)):
+                return faces
+
+        # Different tiles can have different elevation callbacks. Before reusing
+        # faces, replay the exact DEM inputs used to fit and ground those faces.
+        probes = []
+        samples = 0
+
+        def remember(lat, lon):
+            nonlocal samples
+            z = self.elev(lat, lon)
+            samples += np.size(lat)
+            if samples <= WALL_MEMO_SAMPLES:
+                probes.append((np.array(lat, copy=True), np.array(lon, copy=True), np.array(z, copy=True)))
+            return z
+
+        faces = self._render_walls(box, nearby, pavements, remember)
+        if samples <= WALL_MEMO_SAMPLES:
+            with pavements.gore_lock:
+                if site not in walls and len(walls) >= WALL_MEMO_AREAS:
+                    walls.pop(next(iter(walls)))
+                walls[site] = (source, decks, probes, faces)
+        return faces
+
+    def _render_walls(self, box, nearby, pavements, elev):
+        import fences
+        import grading
+        import roads
+
+        x0, y0, x1, y1 = box
         paths = []
         for fid, spec, line, width in pavements:
             if not (line[:, 0].min() < x1 and line[:, 0].max() > x0 and line[:, 1].min() < y1 and line[:, 1].max() > y0):
                 continue
             for part in roads.clip_polyline(line[:, :2], *box):
                 path, _ = grading.resample(part, 12.)
-                paths.append((fid, spec._replace(width=width), np.column_stack((path, _heights(self.frame, self.elev, path)))))
-        rows = fences.rows(self.frame, nearby.get, box, self.elev, decks=self.decks, roads=paths,
+                paths.append((fid, spec._replace(width=width), np.column_stack((path, _heights(self.frame, elev, path)))))
+        rows = fences.rows(self.frame, nearby.get, box, elev, decks=self.decks, roads=paths,
                            french=True, noise_only=True)
         faces = [fences.noise_face(row, endpoint_heights=True) for row in rows]
         if not faces:

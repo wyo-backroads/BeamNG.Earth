@@ -614,7 +614,10 @@ def _slab_edges(walk):
     if walk.get("front_widths"):
         a, b = fitted_edges(walk)
         return a[:, :2], b[:, :2]
-    curb, out = run_geometry(walk["pts"], walk.get("side", 1), walk["w"])
+    # The roundabout band is clipped out of a continuous curb. In V2 the
+    # sweep uses the saved whole-path mitre where that clip lands on a bend.
+    ends = walk.get("end_n") if V2 and walk.get("roundabout_curb") else None
+    curb, out = run_geometry(walk["pts"], walk.get("side", 1), walk["w"], ends)
     return curb[:, :2], curb[:, :2] + walk["w"] * out
 
 

@@ -1093,11 +1093,38 @@ do
   T.check(trees.tileHasGroup(a, 'signal') and not trees.tileHasGroup(b, 'signal'), 'refresh: which tile holds signals')
   trees.refresh('signal')
   T.check(a.pending == true and not b.pending, 'refresh: only the tile with signals again')
+  for _ = 1, 30 do trees.update(31, { x = 0, y = 0 }) end
+  local signalOff, unusedOff = trees.groupOff.signal, trees.groupOff.unused_test
+  trees.groupOff.signal, trees.groupOff.unused_test = nil, nil
+  T.check(trees.setGroupEnabled({ 'signal', 'unused_test' }, false) and a.pending and not b.pending,
+    'toggling groups refreshes only the tiles that contain their rows')
+  T.check(not trees.setGroupEnabled({ 'signal', 'unused_test' }, false), 'repeating a group setting has no effect')
+  trees.groupOff.signal, trees.groupOff.unused_test = signalOff, unusedOff
   trees.refresh()
   T.check(b.pending == true, 'refresh: no group: every tile')
   trees.onDrop({ anchorId = 31, key = 'sigA' })
   trees.onDrop({ anchorId = 31, key = 'treeB' })
   for _ = 1, 30 do trees.update(31, { x = 0, y = 0 }) end
+end
+
+do
+  local seen = {}
+  trees.suppress = function(_, x) seen[x] = true; return false end
+  local disabled = trees.groupOff.lampglow
+  trees.groupOff.lampglow = true
+  trees.onRows(32, 'p0_0', {
+    { 0, 1, 2, 0, 0, 1, 5, 0 },
+    { 0, 2, 2, 0, 0, 1, 5, 2 },
+    { 1, 3, 2, 0, 0, 1, 5, 0 },
+  }, { 'signal', 'lampglow' })
+  trees.onRows(32, 'p1_0', { { 0, 300, 2, 0, 0, 1, 5, 0 } }, { 'door' })
+  for _ = 1, 30 do trees.update(32, { x = 0, y = 0 }) end
+  T.check(seen[1] and not seen[2] and not seen[3] and not seen[300],
+    'visibility callbacks only run on rows eligible for the current distance and settings')
+  trees.groupOff.lampglow, trees.suppress = disabled, nil
+  trees.onDrop({ anchorId = 32, key = 'p0_0' })
+  trees.onDrop({ anchorId = 32, key = 'p1_0' })
+  for _ = 1, 30 do trees.update(32, { x = 0, y = 0 }) end
 end
 
 -- the pass order's sort keys: nearer first, the index only between equal quarter metres, the index recoverable

@@ -288,6 +288,133 @@ class GeoTrackerRebaseTest(unittest.TestCase):
 
 
 class SceneRecoveryTest(unittest.TestCase):
+    def set_up_live_retry(self):
+        from concurrent.futures import Future
+        from types import SimpleNamespace
+
+        key = geotiles.tile_of(LAT, LON)
+        frame = geodesy.EnuFrame(*geotiles.centre(*key))
+        tracker = roads.GeoTracker()
+        tracker.aid, tracker.frame = 1, frame
+        tracker.frames[1] = frame
+        tracker.sent = {(gx, gy) for gx, gy, _ in geotiles.tiles_near(frame, 0., 0., roads.SEND_M)}
+        tracker.skins = tracker.sent.copy()
+        tracker.need = {(k, 1): {} for k in tracker.sent}
+        jobs, messages = [], []
+        now = [10.]
+
+        def enqueue(_pool, _fn, *args):
+            future = Future()
+            jobs.append((args, future))
+            return future
+
+        loop = SimpleNamespace(now=lambda: now[0], run_in_executor=enqueue)
+        conn = SimpleNamespace(send=messages.append)
+        tracker.clock = loop.now
+
+        def pose(at, *, busy=False):
+            now[0] = at
+            tracker.on_pose(conn, 1, 0., 0., loop, self.fail, ground_busy=busy, frame=frame)
+
+        first = Future()
+        first.set_result(self.geotile_result('partial', ('regional signs',)))
+        tracker._built(conn, 1, key, first, True, True, 'auto', 0)
+        self.addCleanup(tracker.close)
+        return tracker, key, frame, jobs, messages, pose
+
+    @staticmethod
+    def geotile_result(digest, omitted=(), skin=True):
+        info = {'h': digest, 'parts': {}, 'recovered': omitted}
+        return {'content': ('/v/rg.json', 1, info, []),
+                'skin': ('/v/rs.json', {'h': 'same-skin'}) if skin else None, 'exact': {}}
+
+    def test_live_retry_waits_for_normal_work_and_resends_skin_for_complete_changed_content(self):
+        tracker, key, frame, jobs, messages, pose = self.set_up_live_retry()
+        before = tracker.ready_tiles(frame, 0., 0., roads.SEND_M)
+        pose(24.)
+        pose(25., busy=True)
+        tracker.building.update(sorted(tracker.sent - {key})[:roads.BUILD_PER_POSE])
+        pose(25.)
+        self.assertFalse(jobs)
+        tracker.building.clear()
+        pose(25.)
+        self.assertEqual(jobs[0][0], (1, *key, True, True, 'auto'))
+        self.assertEqual(tracker.ready_tiles(frame, 0., 0., roads.SEND_M), before)
+        jobs[0][1].set_exception(TimeoutError('temporary sign source failure'))
+        self.assertEqual(len(messages), 2)
+        self.assertNotIn(key, tracker.retry)
+        pose(69.)
+        self.assertEqual(len(jobs), 1)
+        pose(70.)
+        jobs[1][1].set_result(self.geotile_result('complete'))
+        self.assertEqual([m['type'] for m in messages], ['roads_tile', 'roads_skin'] * 2)
+        self.assertEqual(messages[-2]['h'], 'complete')
+        self.assertEqual(tracker.ready_tiles(frame, 0., 0., roads.SEND_M), before)
+        self.assertNotIn(key, tracker.recovery_due)
+
+    def test_partial_or_missing_skin_keeps_visible_tile_and_retries_are_bounded(self):
+        tracker, key, _frame, jobs, messages, pose = self.set_up_live_retry()
+        for at, result in ((25., self.geotile_result('different', ('buildings',))),
+                           (70., self.geotile_result('complete', skin=False)),
+                           (190., None)):
+            pose(at)
+            jobs[-1][1].set_result(result)
+        pose(1000.)
+        self.assertEqual(len(jobs), 3)
+        self.assertEqual(len(messages), 2)
+        self.assertEqual(tracker.info[key]['h'], 'partial')
+        self.assertIn(key, tracker.sent)
+        self.assertIn(key, tracker.skins)
+
+    def test_complete_retry_with_same_digest_sends_nothing(self):
+        tracker, key, _frame, jobs, messages, pose = self.set_up_live_retry()
+        pose(25.)
+        jobs[0][1].set_result(self.geotile_result('partial'))
+        pose(1000.)
+        self.assertEqual((len(jobs), len(messages)), (1, 2))
+        self.assertFalse(tracker.info[key]['recovered'])
+
+    def test_corrupt_skin_inputs_are_rebuilt_from_content(self):
+        import pickle
+
+        import blockworker
+
+        tile = geotiles.geobox(*geotiles.tile_of(LAT, LON))
+        expected = {'h': 'complete', 'chunks': [], 'ctx': [], 'walks': []}
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, blockworker.geo_names(tile.key)['inputs'])
+            for invalid in (b'', pickle.dumps([])):
+                with self.subTest(invalid=invalid):
+                    path.write_bytes(invalid)
+                    rebuilt = []
+
+                    def content():
+                        rebuilt.append(True)
+                        blockworker._write_bytes(path, pickle.dumps(expected))
+
+                    self.assertEqual(blockworker._skin_inputs(tile.key, folder, content), expected)
+                    self.assertEqual(rebuilt, [True])
+
+    def test_changed_toll_artwork_with_the_same_bounds_changes_tile_hash(self):
+        from types import SimpleNamespace
+
+        import blockworker
+        import signmesh
+
+        tile = geotiles.geobox(*geotiles.tile_of(LAT, LON))
+        parts = SimpleNamespace(chunks=[], ctx=[], walks_raw=[], dmesh=None, bld=None, props=None, wires=None,
+                                park=None, tmesh=None, fuel=None, rmesh=None, guardrail_rows=None, garage_sound=(),
+                                wells=[])
+        with tempfile.TemporaryDirectory() as folder:
+            hashes = []
+            for color in (signmesh.BLACK, signmesh.WHITE):
+                mesh = signmesh.Mesh()
+                mesh.face(color, [(0., 0., 0.), (1., 0., 0.), (0., 1., 0.)])
+                parts.signs = [(mesh, [])]
+                _, _, info = blockworker._write_geo_content(folder, '/v', tile, parts)
+                hashes.append(info['h'])
+        self.assertNotEqual(*hashes)
+
     def test_failed_sign_export_keeps_tile_and_marks_its_skin_incomplete(self):
         from types import SimpleNamespace
         from unittest.mock import Mock

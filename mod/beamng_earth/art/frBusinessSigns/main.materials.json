@@ -40,5 +40,78 @@
     "class": "Material",
     "version": 1.5,
     "Stages": [{"baseColorFactor": [0.97, 0.94, 0.84, 1], "roughnessFactor": 0.72}]
+  },
+  "bneFrBusinessSigns_fascia_brass": {
+    "name": "bneFrBusinessSigns_fascia_brass",
+    "mapTo": "bneFrBusinessSigns_fascia_brass",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [{"baseColorFactor": [0.58, 0.39, 0.17, 1], "metallicFactor": 0.43, "roughnessFactor": 0.62}]
+  },
+  "bneFrBusinessSigns_cloth_rust": {
+    "name": "bneFrBusinessSigns_cloth_rust",
+    "mapTo": "bneFrBusinessSigns_cloth_rust",
+    "class": "Material",
+    "version": 1.5,
+    "doubleSided": true,
+    "Stages": [{"baseColorFactor": [0.61, 0.086, 0.034, 1], "roughnessFactor": 0.92}]
+  },
+  "bneFrBusinessSigns_cloth_wine": {
+    "name": "bneFrBusinessSigns_cloth_wine",
+    "mapTo": "bneFrBusinessSigns_cloth_wine",
+    "class": "Material",
+    "version": 1.5,
+    "doubleSided": true,
+    "Stages": [{"baseColorFactor": [0.38, 0.055, 0.090, 1], "roughnessFactor": 0.92}]
+  },
+  "bneFrBusinessSigns_cloth_green": {
+    "name": "bneFrBusinessSigns_cloth_green",
+    "mapTo": "bneFrBusinessSigns_cloth_green",
+    "class": "Material",
+    "version": 1.5,
+    "doubleSided": true,
+    "Stages": [{"baseColorFactor": [0.07, 0.27, 0.20, 1], "roughnessFactor": 0.92}]
+  },
+  "bneFrBusinessSigns_cloth_cream": {
+    "name": "bneFrBusinessSigns_cloth_cream",
+    "mapTo": "bneFrBusinessSigns_cloth_cream",
+    "class": "Material",
+    "version": 1.5,
+    "doubleSided": true,
+    "Stages": [{"baseColorFactor": [0.84, 0.74, 0.54, 1], "roughnessFactor": 0.92}]
+  },
+  "bneFrBusinessSigns_cloth_frame": {
+    "name": "bneFrBusinessSigns_cloth_frame",
+    "mapTo": "bneFrBusinessSigns_cloth_frame",
+    "class": "Material",
+    "version": 1.5,
+    "doubleSided": true,
+    "Stages": [{"baseColorFactor": [0.095, 0.077, 0.068, 1], "metallicFactor": 0.18, "roughnessFactor": 0.71}]
+  },
+  "bneFrBusinessSigns_led_case": {
+    "name": "bneFrBusinessSigns_led_case",
+    "mapTo": "bneFrBusinessSigns_led_case",
+    "class": "Material",
+    "version": 1.5,
+    "doubleSided": true,
+    "Stages": [{"baseColorFactor": [0.024, 0.081, 0.059, 1], "metallicFactor": 0.09, "roughnessFactor": 0.56}]
+  },
+  "bneFrBusinessSigns_led_green": {
+    "name": "bneFrBusinessSigns_led_green",
+    "mapTo": "bneFrBusinessSigns_led_green",
+    "class": "Material",
+    "version": 1.5,
+    "castShadows": false,
+    "Stages": [{
+      "baseColorMap": "/art/frBusinessSigns/pharmacy-led.color.png",
+      "baseColorFactor": [0.25, 0.61, 0.28, 1],
+      "emissiveMap": "/art/frBusinessSigns/pharmacy-led.color.png",
+      "emissiveFactor": [0.38, 1, 0.35],
+      "emissiveIntensityNits": 230,
+      "roughnessFactor": 0.78,
+      "animFlags": 1,
+      "scrollDir": [-1, 0],
+      "scrollSpeed": 0.51
+    }]
   }
 }

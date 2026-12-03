@@ -1,5 +1,8 @@
 """French toll structures share the permanent scenery tile with regional signs."""
 from dataclasses import replace
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest import TestCase, mock
 
@@ -11,6 +14,8 @@ import frtollsites
 import frtolls
 import mapgeom
 import railtags
+import roadrecovery
+import roads as roadmeshes
 import signmesh
 import signplacement
 import signroads
@@ -18,6 +23,45 @@ from test_fr_toll_sites import BOX, FRAME, flat, station
 
 
 class PermanentTollPlazasTest(TestCase):
+    def test_combined_sign_export_failure_still_publishes_toll_geometry(self):
+        roads, nodes, roofs = station(5., 9.8)
+        (site,) = frtollsites.plans(FRAME, BOX, flat, roads, nodes, roofs)
+        origin = (*roadmeshes.tile_bbox(0, 0)[:2], 0.)
+        failed = mock.Mock()
+        failed.write.side_effect = ValueError('combined sign mesh exceeded its vertex budget')
+        with TemporaryDirectory() as folder, roadrecovery.scope('test') as omitted:
+            path, _ = roadmeshes.write_tile(folder, '/v', 0, 0, 0, [], decals=False,
+                                            signs=[(failed, ['stale marker'])], toll_plazas=[site])
+            data = json.loads(Path(folder, Path(path).name).read_text())
+            self.assertEqual(omitted, ['regional sign mesh'])
+            self.assertEqual(data['regionalSigns'], [])
+            actual = Path(folder, Path(data['signs']['shape']).name)
+            expected = Path(folder, 'toll.cdae')
+            (toll, _), = frtollsites.add_plazas(None, [site], origin)
+            self.assertTrue(toll.write(expected))
+            self.assertIn(frtolls.TOLL_MATERIALS['glass'], {toll.materials[i] for i in toll.tm})
+            self.assertEqual(actual.read_bytes(), expected.read_bytes())
+
+    def test_failed_toll_module_leaves_other_modules_visible(self):
+        roads, nodes, roofs = station(5., 9.8)
+        (site,) = frtollsites.plans(FRAME, BOX, flat, roads, nodes, roofs)
+        origin = (*BOX[:2], 0.)
+        (healthy, _), = frtollsites.add_plazas(None, [site], origin)
+        draw = frtolls.draw
+
+        def flaky(mesh, *args, name='', **kwargs):
+            if name == 'invalid':
+                mesh.face(signmesh.BLACK, [(0., 0., 0.), (1., 0., 0.), (0., 1., 0.)])
+                raise ValueError('malformed canopy')
+            return draw(mesh, *args, name=name, **kwargs)
+
+        with mock.patch.object(frtolls, 'draw', flaky), roadrecovery.scope('test') as omitted:
+            (actual, _), = frtollsites.add_plazas(None, [replace(site, name='invalid'), site], origin)
+        self.assertEqual(omitted, ['toll canopy module'])
+        np.testing.assert_array_equal(actual.p, healthy.p)
+        self.assertEqual(actual.t, healthy.t)
+        self.assertEqual(actual.tm, healthy.tm)
+
     def test_exact_stock_swap_requires_a_complete_permanent_module(self):
         roads, nodes, roofs = station()
         roof = replace(roofs[0], way='2417', id='mapped-generic-roof')
@@ -81,26 +125,47 @@ class PermanentTollPlazasTest(TestCase):
         self.assertEqual({round(spec.ring[:, 0].mean()) for spec, *_ in revised}, {188})
         self.assertEqual({round(spec.ring[:, 0].mean()) for spec, *_ in retained}, original_roof_x)
 
-    def test_small_stock_roof_stays_hidden_even_when_a_replacement_cannot_load(self):
+    def test_small_stock_roof_recovers_only_with_clear_grounded_posts(self):
         roof = np.array([[120., 120.], [136., 120.], [136., 136.], [120., 136.], [120., 120.]])
         lat, lon, _ = FRAME.enu_to_geodetic(*roof.T, 0.)
         layer = mapgeom.build('buildings', np.array(['small-stock-roof']),
                               [(mapgeom.POLYGON, [[np.column_stack((lon, lat))]])])
         layer.attrs['class'] = np.array(['roof'])
         layer.attrs['height'] = np.array([5.])
-        cell = SimpleNamespace(layers={'buildings': layer})
+        east, north = np.array([128., 128.]), np.array([50., 210.])
+        rlat, rlon, _ = FRAME.enu_to_geodetic(east, north, 0.)
+        street = mapgeom.build('roads', np.array(['local-road']),
+                               [(mapgeom.LINE, [[np.column_stack((rlon, rlat))]])])
+        street.attrs['class'] = np.array(['secondary'])
+        cell = SimpleNamespace(layers={'buildings': layer, 'roads': street})
         md = SimpleNamespace(cell=lambda *_, **__: cell)
         nodes = [(128., 128., 'toll_booth', {'osm_toll_ways': [501]}, '42')]
         with (mock.patch.object(railtags, 'SIGNS_ON', True),
               mock.patch.object(euguardrails, 'enabled', return_value=True),
               mock.patch.object(frtollsites.frtollsource, 'nodes', return_value=nodes),
-              mock.patch.object(frtollsites, 'building_plazas', return_value=frozenset())):
+              mock.patch.object(frtollsites, 'building_plazas', return_value=frozenset()) as planner):
             old, _ = buildings.road_tile_items(FRAME, 0, 0, md, flat)
             near, _ = buildings.road_tile_items(FRAME, 0, 0, md, flat, toll_plazas=[])
             far, _, _ = buildings.far_items(FRAME, 0, 0, md, flat)
+            bridge = [(np.column_stack((east, north)), np.full(2, 6.), 10.)]
+            elevated, _ = buildings.road_tile_items(FRAME, 0, 0, md, flat, toll_plazas=[], decks=bridge)
+            all_posts_in_road = (np.array([[128., 50., 128., 210.]]), np.array([12.]))
+            with mock.patch.object(buildings, 'carriageway_segments', return_value=all_posts_in_road):
+                blocked, _ = buildings.road_tile_items(FRAME, 0, 0, md, flat, toll_plazas=[])
+            planner.return_value = {'small-stock-roof'}
+            replaced, _ = buildings.road_tile_items(FRAME, 0, 0, md, flat, toll_plazas=[])
         self.assertEqual(len(old), 1)
-        self.assertEqual(near, [])
+        spec, _, _ = near[0]
+        self.assertEqual(len(near), 1)
+        self.assertEqual(spec.min_h, 0.)
+        self.assertGreaterEqual(spec.height - buildings.CANOPY_SLAB_M, 5.7)
+        self.assertGreaterEqual(len(spec.toll_posts), 4)
+        self.assertTrue(np.all(np.abs(spec.toll_posts[:, 0] - 128.) > 4.5))
+        self.assertIsNotNone(buildings.collision_mesh(near))
         self.assertEqual(far, [])
+        self.assertEqual(elevated, [])
+        self.assertEqual(blocked, [])
+        self.assertEqual(replaced, [])
 
     def test_grounded_wide_roof_and_modules_use_only_rendered_lanes(self):
         roads, nodes, _ = station()

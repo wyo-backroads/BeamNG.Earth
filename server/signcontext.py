@@ -21,17 +21,19 @@ def merge(cells):
         if feats is not None:
             for i, fid in enumerate(feats.ids):
                 rows.setdefault(str(fid), (feats, i))
-    ordered = [rows[fid] for fid in sorted(rows)]
-    out = mapgeom.build('roads', np.array(sorted(rows), dtype=str),
+    ids = sorted(rows)
+    ordered = [rows[fid] for fid in ids]
+    sources = list({id(feats): feats for feats, _ in ordered}.values())
+    out = mapgeom.build('roads', np.array(ids, dtype=str),
                         [(int(f.kind[i]), f.parts(i)) for f, i in ordered])
-    for name in sorted({k for f, _ in ordered for k in f.attrs}):
-        dtype = np.result_type(*[f.attrs[name].dtype for f, _ in ordered if name in f.attrs])
+    for name in sorted({k for f in sources for k in f.attrs}):
+        dtype = np.result_type(*[f.attrs[name].dtype for f in sources if name in f.attrs])
         missing = '' if dtype.kind in 'US' else (np.nan if dtype.kind in 'fc' else 0)
         out.attrs[name] = np.array([f.attrs[name][i] if name in f.attrs else missing
                                     for f, i in ordered], dtype=dtype)
-    for name in sorted({k for f, _ in ordered for k in f.rules}):
+    for name in sorted({k for f in sources for k in f.rules}):
         fi, values, starts, ends = [], [], [], []
-        dtype = np.result_type(*[f.rules[name].value.dtype for f, _ in ordered if name in f.rules])
+        dtype = np.result_type(*[f.rules[name].value.dtype for f in sources if name in f.rules])
         for j, (f, i) in enumerate(ordered):
             table = f.rules.get(name)
             if table is None:

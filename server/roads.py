@@ -3469,9 +3469,14 @@ def _road_specs(feats, urban_fn, left_hand, towns=None):
     import germanroads          # (Germany's surveyed widths, lanes and surfaces where the map has none)
     de = germanroads.adjust_specs(feats, out)
     surveyed = {i for i, (x, y) in enumerate(zip(out, de)) if x is not None and y is not None and x.width != y.width}
-    out = franceroads.adjust_specs(feats, de)
+    fitted = set()
+    out = franceroads.adjust_specs(feats, de, fitted_widths=fitted)
     if european:
         out = _eu_street_pass(feats, out, d["frontage"], surveyed, urban_fn)
+    # This width is a cap on the existing street treatment. A village road
+    # with an already narrower lane must stay narrow.
+    if fitted:
+        franceroads.cap_roundabout_approaches(out, fitted)
     return out
 
 
@@ -7570,9 +7575,9 @@ def lane_tag_parts(feats, i):
     return [(0.0, 1.0, railtags.way_id(str(rec[i])) if rec is not None else None, lane_tags(feats, i))]
 
 
-def mark_poly(pts):
+def mark_poly(pts, material="line_white"):
     """A white painted shape's road chunk: pts (k, 2 or 3), a convex polygon (draped by roadmesh: its z doesn't count)."""
-    return {"m": "line_white", "w": 0.0, "tl": EDGE_LINE["tl"], "p": CENTRE["p"], "layer": "mark",
+    return {"m": material, "w": 0.0, "tl": EDGE_LINE["tl"], "p": CENTRE["p"], "layer": "mark",
             "poly": [[round(float(v), 3) for v in q] for q in pts], "uvq": [[0.5, 0.5]] * len(pts), "n": []}
 
 
@@ -13610,7 +13615,7 @@ def _deck_chunks(decks, exact, ground_fn=None, depths=None, walks=None, shift_of
     (_deck_shape_ends), no junction surface. sheet_marks (BNE_ROADSHAPE=sheet): a list that gets the forks' nodes round
     the tile, deck_pads' skip (_sheet_marks). profiled (BNE_ROADSHAPE=profile, P3b): the part ids at their chain's
     joint profile (its sheet couplings held there: no tile-time pins)."""
-    import rampmerges, roadmarkings
+    import rampmerges, roadmarkings, roadrecovery
     def geometry(fid, spec, pts):
         sh = shift_of(fid, pts) if shift_of else None
         pts = offset_polyline(pts, sh) if sh is not None else pts
@@ -13619,7 +13624,15 @@ def _deck_chunks(decks, exact, ground_fn=None, depths=None, walks=None, shift_of
     sheet_recs = []
     if roadshape.SHEET and surface_cuts is None:     # (road revamp v2 P2b: an exit off a bridge one deck with its road; its heights pinned first)
         sheet_recs, decks = _sheet_plan(decks, walks, shapes, sheet_wide, sheet_marks, profiled)
-    layouts = [] if surface_cuts is not None else rampmerges.plans(decks, geometry=geometry, pavement=geometry)
+    layouts = [] if surface_cuts is not None else roadrecovery.detail(
+        'bridge ramp paint layout', rampmerges.plans, decks, geometry=geometry, pavement=geometry, fallback=[])
+
+    def deck_markings(fid, spec, pts, lon, ws):
+        ex = marks_of(fid, spec, pts, lon, ws) if marks_of else extras(spec, pts, lon, ws=ws, defer_dashes=True)
+        # No ground details beside a deck.
+        return [(look, w, line) for look, w, line in rampmerges.trim(fid, ex, layouts)
+                if look["m"] not in (SIDEWALK["m"], GUTTER["m"], EDGE_DECAL["m"])]
+
     walks = walks or {}
     out = []
     abut = {}
@@ -13722,10 +13735,7 @@ def _deck_chunks(decks, exact, ground_fn=None, depths=None, walks=None, shift_of
         dw, dc = _deck_frame(spec, walks.get(fid))
         lines = [({**_deck_look(spec), "deck": True}, dw, offset_polyline(pts, dc) if dc else pts)]
         ws = width_of(fid, pts) if width_of else None
-        ex = marks_of(fid, spec, pts, lon, ws) if marks_of else extras(spec, pts, lon, ws=ws, defer_dashes=True)
-        for look, w, line in rampmerges.trim(fid, ex, layouts):
-            if look["m"] not in (SIDEWALK["m"], GUTTER["m"], EDGE_DECAL["m"]):     # (no ground beside a deck)
-                lines.append((look, w, line))
+        lines.extend(roadrecovery.detail('bridge lane markings', deck_markings, fid, spec, pts, lon, ws, fallback=[]))
         if walks.get(fid):                      # its sidewalks, flush on the deck beside the carriageway
             wm, sides = walks[fid]
             for side in sides:
@@ -13796,8 +13806,9 @@ def _deck_chunks(decks, exact, ground_fn=None, depths=None, walks=None, shift_of
         cuts, wide_cuts = surface_cuts
         out = [c for c in out if c.get("deck")] + [
             dict(c, fixed=True) for c in roadsurf3.cut_chunks(marks, cuts, wide_cuts, roadsurf3._is_edge)]
-    out.extend(rampmerges.chunks(layouts, exact, fixed=True))
-    return roadmarkings.paint(out)
+    out.extend(roadrecovery.detail('bridge ramp markings', rampmerges.chunks, layouts, exact, fixed=True, fallback=[]))
+    painted = roadrecovery.detail('bridge dashed markings', roadmarkings.paint, out)
+    return painted if painted is not None else [ch for ch in out if 'dash' not in ch]
 
 
 # m round a tile the slab's reach is worked out along its decks' lines (_deck_reach): every part coming within
@@ -14223,7 +14234,7 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                driveways_out=None, mapped_lamps=None, wear=None, cover_fn=None, sheet_marks=None, v3=None,
                drive=None, median_clearance_out=None, gore_planners=None, route_layers=None, route_roads=None,
                french_crossings=None, french_parking_zones=(), french_priority_warnings=(), rural_services_sources=None,
-               french_regulatory_signs=()):
+               french_regulatory_signs=(), french_roundabout_refuges=None):
     """The chunks of one tile. cells: the mapgeom.Features of the "roads" layer of every cell touching
     the tile; elev(lat, lon) -> metres (the DEM); urban_fn: as road_specs. Features in several cells are
     taken once (by id). The carriageways, then each road's sidewalks / gutters / markings (extras), cut
@@ -14532,6 +14543,9 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
     crosswalk_look = junctions.CROSSWALK
     trams = []                                  # ... and what no raised sidewalk or median runs over (rails.tram_lines)
     roundabout_entries = None
+    french_rings = ()
+    french_entry_paint = []
+    import franceroads
     rail_cuts = []                              # ... nor over a railway crossing the road at grade (GitHub #579)
     if walks is not None:
         import railways
@@ -14576,8 +14590,11 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
         import roundabouts as _rb
         if signs is not None and european_walks and str(country or '').upper() == 'FR':
             roundabout_entries = []
+        if franceroads.ON and _rb.enabled() and str(line_country or '').upper() == 'FR' and not left_hand:
+            french_rings = ring_dir
         rb_marks, rb_cuts = _rb.entry_marks(roads, signals, country, priority, crosswalks, left_hand,
-                                           entries_out=roundabout_entries)
+                                           entries_out=roundabout_entries, french_rings=french_rings,
+                                           french_marks_out=french_entry_paint)
         teeth = teeth + rb_marks
         for fid_, cut_ in rb_cuts.items():
             jlines.setdefault(fid_, []).extend(cut_)
@@ -14587,11 +14604,26 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
     import islands
     import roundabouts
     isl = islands.find(roads, structures=structures) if walks is not None else []
+    import frroundaboutjoins
+    french_paved_rings, french_roundabout_joins = frroundaboutjoins.plan(
+        roads, isl if walks is not None else None, wexact)
+    if not french_paved_rings:
+        french_roundabout_joins = None
     inner = islands.inner_sides(isl)
+    french_curb_rounds = []
+    french_curb_half_widths = {}
+    french_curb_checks = []
     if walks is not None:
+        town_ring_arms = {fid for fid, (_, _, sp) in seen.items() if has_sidewalks(sp) or sp.urban} if french_paved_rings else ()
         for f in isl:
             # the ring's outside curb between its entries (towns: roundabouts.outer_curbs)
-            for run0 in roundabouts.outer_curbs(f, roads, offset_polyline, densify):
+            joins = french_roundabout_joins if f['inner'].keys() <= french_paved_rings else None
+            if joins is None:
+                curb_runs = roundabouts.outer_curbs(f, roads, offset_polyline, densify)
+            else:
+                french_curb_rounds.append(f)
+                curb_runs = ()
+            for run0 in curb_runs:
                 run0 = simplify(run0, tol=0.08)
                 for piece in clip_polyline(run0, *wexact):
                     run = densify(piece, spacing=3.0)
@@ -14624,10 +14656,12 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
             if fill is not None and _box_meets(fill[0], wexact):
                 walks.append({"disc": {"ring": fill[0], "apex": fill[1], "mat": fill[2], "h": fill[3], "dome": fill[4]},
                               "fid": "island"})
+    mapped_splitter_outlines = []
     if walks is not None and drive is not None and drive.get("nodes"):
         # BNE_CALMING: the mapped islands, chokers and chicanes as kerbed islands (drivefeat.tile_kerbs)
         import drivefeat as _df
-        for out_ in _df.tile_kerbs(roads, drive["nodes"]):
+        mapped_splitter_outlines = _df.tile_kerbs(roads, drive["nodes"])
+        for out_ in mapped_splitter_outlines:
             mid_ = offset_polyline(np.vstack([out_[-1:], out_, out_[:2]]), roundabouts.SPLIT_CURB_W / 2)[1:-1]
             band_ = simplify(np.vstack([mid_, mid_[:1]]), tol=0.05)
             for piece in clip_polyline(band_, *wexact):
@@ -14636,23 +14670,32 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                     walks.append({"pts": run, "side": 1, "caps": (False, False), "ramps": [],
                                   "w": roundabouts.SPLIT_CURB_W, "fid": "splitter", "h": roundabouts.SPLIT_CURB_H,
                                   "brick": True, "mat": 7})
+    def splitter_walk(spec):
+        outline = spec["outline"]
+        closed = np.vstack([outline[-1:], outline, outline[:2]])
+        mid = offset_polyline(closed, roundabouts.SPLIT_CURB_W / 2)[1:-1]
+        band = simplify(np.vstack([mid, mid[:1]]), tol=0.05)
+        for piece in clip_polyline(band, *wexact):
+            run = densify(piece, spacing=2.0)
+            if len(run) >= 2:
+                walks.append({"pts": run, "side": 1, "caps": (False, False), "ramps": [], "w": roundabouts.SPLIT_CURB_W,
+                              "fid": "splitter", "h": roundabouts.SPLIT_CURB_H, "brick": True, "mat": 7})
+        inner_ = offset_polyline(closed, roundabouts.SPLIT_CURB_W)[1:-1]
+        if _box_meets(inner_, wexact):
+            walks.append({"disc": {"ring": inner_, "apex": inner_.mean(0), "mat": 7,
+                                   "h": roundabouts.SPLIT_CURB_H + roundabouts.SPLIT_CURB_W * 0.015, "dome": 0.0},
+                          "fid": "splitter"})
+
     roundabout_splitters = []
-    if walks is not None and nodes is not None and isl:        # splitter islands where the map has a refuge (roundabouts.splitters)
-        roundabout_splitters = roundabouts.splitters(roads, nodes.get("islands"))
+    french_splitters = european_walks and not left_hand and bool(isl) and str(country or "").upper() == "FR"
+    if walks is not None and isl and (nodes is not None or french_splitters):
+        refuges = nodes.get("islands") if nodes is not None else None
+        if french_splitters and french_roundabout_refuges is not None and len(french_roundabout_refuges):
+            refuges = (french_roundabout_refuges if refuges is None or not len(refuges)
+                       else np.vstack((refuges, french_roundabout_refuges)))
+        roundabout_splitters = roundabouts.splitters(roads, refuges, allow_oneway=not french_splitters)
         for sp_ in roundabout_splitters:
-            out_ = sp_["outline"]
-            mid_ = offset_polyline(np.vstack([out_[-1:], out_, out_[:2]]), roundabouts.SPLIT_CURB_W / 2)[1:-1]
-            band_ = simplify(np.vstack([mid_, mid_[:1]]), tol=0.05)
-            for piece in clip_polyline(band_, *wexact):
-                run = densify(piece, spacing=2.0)
-                if len(run) >= 2:
-                    walks.append({"pts": run, "side": 1, "caps": (False, False), "ramps": [], "w": roundabouts.SPLIT_CURB_W,
-                                  "fid": "splitter", "h": roundabouts.SPLIT_CURB_H, "brick": True, "mat": 7})
-            inner_ = offset_polyline(np.vstack([out_[-1:], out_, out_[:2]]), roundabouts.SPLIT_CURB_W)[1:-1]
-            if _box_meets(inner_, wexact):
-                walks.append({"disc": {"ring": inner_, "apex": inner_.mean(0), "mat": 7,
-                                       "h": roundabouts.SPLIT_CURB_H + roundabouts.SPLIT_CURB_W * 0.015, "dome": 0.0},
-                              "fid": "splitter"})
+            splitter_walk(sp_)
     cornered = set()                            # road pairs whose sidewalks meet at a curb return
     if walks is not None:
         cornered = _cornered(jcuts, roads)
@@ -14719,6 +14762,9 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
     for tri in teeth:
         if skin_own(*tri[:2].mean(0)[:2]):
             chunks.append(mark_poly(tri))
+    for quad in french_entry_paint:
+        if skin_own(*quad.mean(0)[:2]):
+            chunks.append(mark_poly(quad, franceroads.PAINT_MATERIAL))
     gore_look = {"m": "line_white", "tl": EDGE_LINE["tl"], "p": CENTRE["p"]}
     for kind_, gw, gl in markings.gores(roads):     # ramp gores: channelizing lines and stripes (MUTCD 3B.08 / 3B.25)
         if kind_ == "fill":
@@ -14743,7 +14789,8 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
     import roadcorners
     corner_chunks, corner_cuts = roadcorners.tile(
         roads, box, not ROADS_IN_GROUND, line_country, left_hand,
-        rings={fid for fid, (f, i, sp) in seen.items() if is_ring(f, i)}, no_decal=lot_aisles, exact=wexact)
+        rings=french_paved_rings | {fid for fid, (f, i, sp) in seen.items() if is_ring(f, i)},
+        no_decal=lot_aisles, exact=wexact, roundabout_joins=french_roundabout_joins or ())
     chunks.extend(corner_chunks)
     import rampmerges, roadmarkings
     merge_layouts = rampmerges.ground(frame, cells, urban_fn, widths, left_hand)
@@ -14756,7 +14803,6 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
     whole |= sec_whole
     going_on |= sec_straight
     traffic_lines = []
-    import franceroads
     paint_continuations = franceroads.continuations(roads) if franceroads.ON else set()
     paint_joins = rampmerges.through_joins(roads, going_on)
     # (the cut lists below as masks of the tile's roads packed once, _RoadCuts: a list of every other road per cut kind
@@ -14794,6 +14840,8 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                 tla, tlo, _ = frame.enu_to_geodetic(pts[:, 0], pts[:, 1], 0.0)
                 ws = taper_widths(spec.width, tp, tlo, tla)
         half = spec.width / 2 if ws is None else (ws[:-1] + ws[1:]) / 4  # surface paints each segment at its mean
+        if french_curb_rounds:
+            french_curb_half_widths[id(pts)] = half if ws is None else ws / 2.
         if median_clearance_out is not None and ws is not None and np.any(ws > spec.width + .01):
             median_clearance_out.append((np.maximum(ws[:-1], ws[1:]) / 2., pts[:, :2]))
         traffic_lines.append((half, pts))
@@ -14805,7 +14853,12 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                 sh = shift_at(ls, slo, sla)
         import lanesections
         phase = lanesections.phase(*seen[fid][:2]) if fid in seen else 0.
-        ex = extras(spec, pts, lon, left_hand, line_country, lane_tags(*seen[fid][:2]) if fid in seen else None, ws,
+        paint_spec = spec
+        if fid in french_rings and franceroads.enabled(spec) and not spec.lanes and spec.width < RING_LANE_M + RING_EXTRA_LANE_M:
+            # A single circulating lane is deliberately wider for swept paths.
+            # Do not split it lengthwise merely because two very narrow lanes fit.
+            paint_spec = spec._replace(lanes=1)
+        ex = extras(paint_spec, pts, lon, left_hand, line_country, lane_tags(*seen[fid][:2]) if fid in seen else None, ws,
                     sh, defer_dashes=True, phase=phase) if fid not in jinternal or fid in whole else []    # inside a junction: none
         if fid in jinternal:                    # (a through road's piece between two close junctions: its lines only)
             ex = [e for e in ex if e[0].get("kind")]
@@ -14936,6 +14989,51 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                     for c in split(densify(simplify(run))):
                         if len(c) >= 2:
                             chunks.append(_chunk(look, w, c))
+    if french_curb_rounds:
+        import frroundaboutcurbs
+        import roadrecovery
+
+        reserved = [(line, style.width) for _, line, style in mapped_walks]
+        reserved.extend((np.asarray([cw["a"], cw["b"]]), cw["w"] + .4) for cw in crosswalks if not cw.get("stop"))
+        for ring in french_curb_rounds:
+            runs, pavement, affected = roadrecovery.detail(
+                'French roundabout curb sweep', frroundaboutcurbs.plan, ring, roads, french_roundabout_joins,
+                town_ring_arms, roundabouts.OUTER_W, roundabouts.OUTER_H, french_curb_half_widths, reserved,
+                fallback=((), None, ()))
+            walks.extend(frroundaboutcurbs.records(runs, wexact, roundabouts.OUTER_W, roundabouts.OUTER_H))
+            if affected:
+                french_curb_checks.append((pavement, affected))
+    if french_splitters:
+        import frsplitters
+        import roadrecovery
+        import signroads
+
+        def splitter_ground(east, north):
+            if ground is not None:
+                return ground(east, north)
+            lat, lon, _ = frame.enu_to_geodetic(east, north, 0.)
+            return frame.geodetic_to_enu(lat, lon, elev(lat, lon))[2]
+
+        def paired_splitters():
+            excluded = [*mapped_splitter_outlines, *(c["fill"] for c in (french_roundabout_joins or ())
+                                                     if c.get("fill") is not None)]
+            excluded.extend(ch["poly"] for ch in chunks if ch["m"] in (LOOK["paved"]["m"], CONCRETE["m"])
+                            and len(ch.get("poly", ())) >= 3)
+            excluded.extend(signroads.polygon(np.asarray((c["a"], c["b"])), c["w"]+.4) for c in crosswalks)
+            occupied = [*traffic_lines, *((float(d["w"])/2., np.asarray(d["n"])) for d in decks_near),
+                        *((half, line) for line, half in (*walk_cuts, *rail_cuts)),
+                        *((style.width / 2., line) for _, line, style in mapped_walks)]
+            forks = []
+            raised = frsplitters.physical(isl, roundabout_splitters, roads, wexact, splitter_ground,
+                                          pavement=occupied, exclusions=excluded, obstacles=sign_obstacles,
+                                          forks_out=forks)
+            return raised, forks
+
+        pair_rows, divided_forks = roadrecovery.detail("French roundabout raised splitters", paired_splitters,
+                                                      fallback=((), ()))
+        roundabout_splitters.extend(pair_rows)
+        for sp_ in pair_rows:
+            splitter_walk(sp_)
     if wear and roads:                          # road wear (roadwear.py): pieces of the road mesh, cut at the other
         import roadwear                         # carriageways but a road's straight continuation and a ramp's merge
         spec_of = {f: sp for f, sp, _, _ in roads}
@@ -14956,6 +15054,17 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
         runs_near = join_walk_ends(runs_near, [(p2[:, :2], s2.width / 2) for _, s2, p2, _ in roads]
                                    + list(walk_cuts) + rail_cuts    # (a cut's gap stays open: a driveway, a railway)
                                    + [(mapped[:, :2], 2.9) for _, mapped, _ in mapped_walks])
+        for pavement, affected in french_curb_checks:
+            kept = []
+            for rn in runs_near:
+                fid = rn['fid']
+                if fid in affected and not rn.get('median') and fid in seen:
+                    f, i, spec = seen[fid]
+                    if spec.sides is None and _osm(f, 'sidewalk', i) not in ('yes', 'both', 'left', 'right', 'separate'):
+                        kept.extend(frroundaboutcurbs.safe_ordinary(rn, pavement))
+                        continue
+                kept.append(rn)
+            runs_near = kept
         for fid, run, style in mapped_walks:
             runs_near.append({"fid": fid, "pts": run, "w": style.width, "side": 1,
                               "j": (False, False), "footway": style, "mapped": True})
@@ -15065,6 +15174,19 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
         walks[:] = _without_median_returns(walks)
         import sidewalks
         walks[:] = sidewalks.clear_overlaps(walks)
+        if french_splitters:
+            joins = french_roundabout_joins or ()
+            loops = [f for f in isl if f.get('round')]
+            rings = {fid for f in loops for fid in f['inner']}
+            approaches = islands.ring_approaches(roads, rings)
+            approaches.update(c['approach_fid'] for c in joins if c.get('approach_fid') is not None)
+            ring_curbs = [f['ring'] for f in loops if f.get('ring') is not None]
+            pavement = [(half, part) for (fid, sp, _, _), (half, part) in zip(roads, traffic_lines)
+                        if sp.kind in BUILT and (fid in rings or fid in approaches)]
+            edge_mats = {look['m'] for look in (EDGE_DECAL, GRASS_EDGE_DECAL, GRAVEL_EDGE_DECAL) if look is not None}
+            chunks = roadrecovery.detail("French roundabout verge clearance", frsplitters.trim_verges,
+                                         chunks, walks, roundabout_splitters, ring_curbs, approaches, joins, pavement,
+                                         wexact, verge=edge_mats, tracks=DIRT_MATERIALS, forks=divided_forks, fallback=chunks)
         drain_runs = [(wk, wk.pop("drain_ends")) for wk in walks if "drain_ends" in wk]
         if walks_raw is not None:               # (the skin's: put on its anchor's ground there)
             import copy
@@ -15141,6 +15263,7 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
         advance_context = []
         reviewed_bridges = []
         route_tags = {}
+        town_entries = ()
         direction_sources = seen
         direction_margin = 0.0
         guide_rings = {**ring_dir, **large_sign_rings}
@@ -15159,6 +15282,9 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                 (local_plans and any(not sp.urban and sp.cls in frlocaldirections.RING_THROUGH for _, sp, _, _ in roads))
                 or _french_roundabout_near(frame, own_box, seen, guide_rings,
                                           poleprofiles.kit_selector(pole_profile, frame), reach))
+            destination_site = near_france and frlocaldirections.fallback_context(roads, own_box)
+            if destination_site or route_site:
+                town_entries = frlocaldirections.destination_entries(frame, own_box)
             if local_plans:
                 reviewed_ring_ways = {way for plan in local_plans for way in plan.get('ring_ways', ())}
                 ring_data = guide_rings or any(plan.get('junction') in ('roundabout', 'mini')
@@ -15201,6 +15327,10 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                             direction_sources[fid] = (feats, i, specs[i])
                             if src is not None:
                                 way_ids[fid] = osmtags.way_id(str(src[i]))
+            if destination_site and town_entries:
+                # Extend only the ground context already in memory. The
+                # existing route provider's read above keeps its old margin.
+                direction_margin = max(direction_margin, reach + frlocaldirections.DESTINATION_REACH_M)
         else:
             route_site = False
         # Short features need their neighbours to test a sustained town approach.
@@ -15375,7 +15505,7 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                     guardrails=guardrail_rows, roundabouts=roundabouts, props=props, records=sign_records,
                     urban_fn=urban_fn, data=local_plans, context_roads=advance_context,
                     reviewed_bridges=reviewed_bridges, route_tags=route_tags,
-                    pavement_rings=pavement_rings))
+                    pavement_rings=pavement_rings, town_entries=town_entries))
                 if french:
                     import frregulatorysigns
                     import frstreetsigns
@@ -15749,6 +15879,8 @@ class Tracker:
 
 
 TILE_RETRY_S = 3.0              # s before a road tile whose build failed is built again (Tracker._built)
+RECOVERED_TILE_RETRY_S = (15., 45., 120.)  # retries of optional content on a live tile, after fresh work
+RECOVERED_TILE_GAP_S = 2.0      # pace retries across nearby tiles with the same failing detail
 TILE_STUCK_S = 90.0             # s a road tile's build may take before the log says it may be stuck
 TILE_FAILS_WARN = 5             # a tile's builds failed in a row before an expected kind of failure is logged as a warning
 _FAILS_SEEN = set()             # the kinds of road tile failures logged in full (Tracker._built)
@@ -15830,6 +15962,9 @@ class GeoTracker:
                       "content_cpu": 0.0, "skin_cpu": 0.0, "redo": 0, "redo_same": 0}
         self.closed = False
         self.redo = set()       # (gx, gy) sent, to be asked for again (redo_all): sent again only where they changed
+        self.recovery_due = {}  # (gx, gy) -> (next retry time, delay index) for live tiles missing optional content
+        self.recovering = None
+        self.recovery_next = 0.
         self.swap, self.swap_held, self.swap_staged = None, [], 0      # (swap_begin)
         self.skin_h = {}        # (gx, gy) -> the digest of the skin sent (blockworker._geo_skin's "h")
         self.skin_gen = 0       # (reskin) bumped when every skin is due again: a skin started before is not counted
@@ -15914,6 +16049,7 @@ class GeoTracker:
         for k in set(keys) & self.sent:
             self.sent.discard(k)
             self.skins.discard(k)
+            self.recovery_due.pop(k, None)
             self.need = {nk: v for nk, v in self.need.items() if nk[0] != k}
 
     def exact_need(self, key, aid=None, frame=None):
@@ -15946,6 +16082,7 @@ class GeoTracker:
             for f in self.futs.values():
                 f.cancel()
             self.aid, self.frame, self.building, self.futs = aid, frame, set(), {}
+            self.recovering = None
             self.frames[aid] = frame
             while len(self.frames) > 4:
                 old = min(a for a in self.frames if a != aid)
@@ -15960,7 +16097,7 @@ class GeoTracker:
         self.clock = getattr(loop, "now", None) or time.monotonic
         now = self.clock()
 
-        def start(k, content, skin, make):
+        def start(k, content, skin, make, recover=False):
             self.building.add(k)
             self.started[k] = now
             # (the content's and the skin's files read in the worker, not on the event loop)
@@ -15970,7 +16107,7 @@ class GeoTracker:
                 job = functools.partial(staging.prepare_shapes, conn.s, "roads", True, aid, k, job)
             fut = self.futs[k] = loop.run_in_executor(self.pool, job, aid, k[0], k[1], content, skin, make)
             fut.add_done_callback(lambda f, kk=k, a=aid, c=content, sk=skin, m=make, g=self.skin_gen:
-                                  self._built(conn, a, kk, f, c, sk, m, g))
+                                  self._built(conn, a, kk, f, c, sk, m, g, recover=recover))
 
         def stuck():
             for k in list(self.building):    # (a snapshot: a tile's done callback or a start can change it meanwhile)
@@ -15987,6 +16124,7 @@ class GeoTracker:
             self.skin_h.pop(k, None)
             self.reskinning.discard(k)
             self.redo.discard(k)
+            self.recovery_due.pop(k, None)
             self.info.pop(k, None)
             self.shown.pop(k, None)
             self.need = {nk: v for nk, v in self.need.items() if nk[0] != k}
@@ -16003,13 +16141,32 @@ class GeoTracker:
         fast._ef.road_geo(self, conn, aid, frame, (x, y), velocity, tuple(view) if view else None, foci, tree,
                           ground_busy, now, start, stuck, drop_tile)
 
-    def _built(self, conn, aid, key, fut, content, skin, make, gen=None):
+        if (self.recovery_due and now >= self.recovery_next and self.recovering is None
+                and self.swap is None and not ground_busy
+                and len(self.building) < BUILD_PER_POSE):
+            ready = (k for k, (due, _) in self.recovery_due.items()
+                     if due <= now and self.wanted_at.get(k) == now and k in self.sent and k in self.skins
+                     and k not in self.building and k not in self.redo)
+            key = min(ready, key=lambda k: (self.car_m.get(k, float('inf')), k), default=None)
+            if key is not None:
+                _, delay = self.recovery_due.pop(key)
+                delay += 1
+                if delay < len(RECOVERED_TILE_RETRY_S):
+                    self.recovery_due[key] = (now + RECOVERED_TILE_RETRY_S[delay], delay)
+                self.recovering = key
+                self.recovery_next = now + RECOVERED_TILE_GAP_S
+                start(key, True, True, "auto", recover=True)
+
+    def _built(self, conn, aid, key, fut, content, skin, make, gen=None, *, recover=False):
         import geotiles
-        if self.futs.get(key) is fut:
+        current = self.futs.get(key) is fut
+        if current:
             self.building.discard(key)
             self.futs.pop(key, None)
+            if recover:
+                self.recovering = None
             t0 = self.started.pop(key, None)
-            if t0 is not None and fut.done() and not fut.cancelled() and fut.exception() is None \
+            if not recover and t0 is not None and fut.done() and not fut.cancelled() and fut.exception() is None \
                     and _unwrap(fut.result()) is not None:
                 # (the order's build time, queue included: reach.order_key)
                 took = getattr(self, "clock", time.monotonic)() - t0
@@ -16017,9 +16174,15 @@ class GeoTracker:
                 self.build_s = took if old is None else 0.8 * old + 0.2 * took
         if self.closed or fut.cancelled():
             return
+        if recover and (not current or aid != self.aid or self.swap is not None or key in self.redo
+                        or key not in self.sent or key not in self.skins or gen != self.skin_gen):
+            return
         try:
             res = fut.result()
         except Exception as e:
+            if recover:
+                log.debug("road geotile %s: optional content retry failed: %s", key, e)
+                return
             kind = f"{type(e).__name__}: {e}"[:200]
             fails = self.fails[key] = self.fails.get(key, 0) + 1
             if kind not in _FAILS_SEEN and not isinstance(e, (OSError, TimeoutError)):
@@ -16036,8 +16199,25 @@ class GeoTracker:
         if pre is not None:
             res = pre.res
         if res is None:
-            self.retry[key] = time.monotonic() + TILE_RETRY_S
+            if not recover:
+                self.retry[key] = time.monotonic() + TILE_RETRY_S
             return
+        c = res.get("content")
+        if recover:
+            if c is None or (c[2] or {}).get("recovered") or res.get("stale") or res.get("skin") is None:
+                return
+            self.recovery_due.pop(key, None)
+            old_info = self.info.get(key) or {}
+            if old_info.get("h") is not None and old_info["h"] == (c[2] or {}).get("h"):
+                # The existing content, skin and exact variants already match.
+                self.info[key] = c[2]
+                return
+        elif c is not None:
+            if (c[2] or {}).get("recovered") and not res.get("stale"):
+                self.recovery_due.setdefault(key, (getattr(self, "clock", time.monotonic)()
+                                                    + RECOVERED_TILE_RETRY_S[0], 0))
+            else:
+                self.recovery_due.pop(key, None)
         self.fails.pop(key, None)
         gkey = geotiles.key(*key)
         s = getattr(conn, "s", None)
@@ -16046,7 +16226,6 @@ class GeoTracker:
         tm = res.get("time") or {}
         self.stats["content_cpu"] += float(tm.get("content_cpu", 0.0))
         self.stats["skin_cpu"] += float(tm.get("skin_cpu", 0.0))
-        c = res.get("content")
         ex = (res.get("exact") or {}) if aid == self.aid else {}
         again = key in self.redo and not res.get("stale")
         held_content = False
@@ -16255,7 +16434,7 @@ def write_tile(out_dir, vfs_dir, aid, tx, ty, chunks, walks=None, road_mesh=None
                props=None, wires=None, park=None, tunnel_mesh=None, fuel=None,
                rail_mesh=None, garage_sound=(), wells=(), guardrail_rows=None, custom_entries=None, decals=True,
                bld_none=False, barrier_mesh=None, barrier_chunks=(), turbines=(), signs=None, towns=None,
-               walk_ground=None, speed_traps=(), bus_col=None, cliff_mesh=None):
+               walk_ground=None, speed_traps=(), bus_col=None, cliff_mesh=None, *, toll_plazas=None):
     """Write a tile's chunks (atomically), its sidewalk mesh (walks: build_tile's runs, if any:
     `walks_<a>_<tx>_<ty>.cdae`, announced in the tile as "walk": {shape, pos}) and its road mesh
     (road_mesh: roadmesh.build's result: `road_<a>_<tx>_<ty>.cdae`, "road": {shape, pos}; the mod then
@@ -16331,9 +16510,20 @@ def write_tile(out_dir, vfs_dir, aid, tx, ty, chunks, walks=None, road_mesh=None
 
         x0, y0, _, _ = tile_bbox(tx, ty)
         shape = f"signs_{aid}_{tx}_{ty}.cdae"
-        if roadrecovery.detail('regional sign mesh', signs[0][0].write, os.path.join(out_dir, shape)):
+        shape_path = os.path.join(out_dir, shape)
+        mesh, records = signs[0]
+        written = roadrecovery.detail('regional sign mesh', mesh.write, shape_path)
+        if not written and toll_plazas:
+            # A bad sign or an over-budget combined mesh must not remove the physical toll plaza.
+            import frtollsites
+
+            tolls = frtollsites.add_plazas(None, toll_plazas, (x0, y0, 0.))
+            if tolls:
+                mesh, records = tolls[0]
+                written = roadrecovery.detail('toll structure mesh', mesh.write, shape_path)
+        if written:
             data["signs"] = {"shape": f"{vfs_dir}/{shape}", "pos": [x0, y0, 0.0]}
-            data["regionalSigns"] = signs[0][1]
+            data["regionalSigns"] = records
     if walks:
         x0, y0, _, _ = tile_bbox(tx, ty)
         b = sidewalks.Builder((x0, y0, 0.0), collision=True, ground=walk_ground)

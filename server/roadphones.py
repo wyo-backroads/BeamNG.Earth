@@ -10,6 +10,7 @@ import dmath
 import dnp
 
 DATA=Path(__file__).with_name('data')/'fr_sos_phones.json.gz'
+ROAD_REACH_M = 22.
 
 
 @lru_cache(maxsize=1)
@@ -41,6 +42,41 @@ def nearby(frame,box,pad=20.):
     return out
 
 
+def _highway(spec):
+    return spec.cls in ('motorway', 'trunk') and spec.kind == 'paved' and not spec.link
+
+
+def _road_search(roads):
+    """Centreline bounds expanded by the exact projection and clearance limits."""
+    memo = getattr(roads, 'plans', {})
+    if (result := memo.get('frsos_road_search')) is not None:
+        return result
+    highways, lines, low, high, clearance = [], [], [], [], []
+    for row in roads:
+        _, spec, line, *_ = row
+        if len(line) < 2:
+            continue
+        xy = np.asarray(line)[:, :2]
+        if _highway(spec):
+            highways.append(len(lines))
+        lines.append(row)
+        low.append(xy.min(0))
+        high.append(xy.max(0))
+        clearance.append(spec.width / 2. + .5)
+    highway_rows = np.asarray(highways, dtype=np.intp)
+    lo, hi = (np.array(bounds).reshape(-1, 2) for bounds in (low, high))
+    margin = np.asarray(clearance)[:, None]
+    # Include the boundary in the broad phase, and keep its exact test below.
+    fuzz = 1e-9
+    return memo.setdefault('frsos_road_search', (lines, highway_rows,
+        lo[highway_rows] - (ROAD_REACH_M + fuzz), hi[highway_rows] + (ROAD_REACH_M + fuzz),
+        lo - (margin + fuzz), hi + (margin + fuzz)))
+
+
+def _near_line_bounds(p, lo, hi):
+    return np.flatnonzero(~np.any((p[:2] < lo) | (p[:2] > hi), axis=1))
+
+
 def on_highways(frame,roads,box,pad=25.,*,phones=None):
     """Surveyed phones outside ground carriageways, with an unambiguous road side.
 
@@ -50,28 +86,32 @@ def on_highways(frame,roads,box,pad=25.,*,phones=None):
     """
     from furniture import _seg_dist_min
     import countrybounds
-    highways=[r for r in roads if r[1].cls in {'motorway','trunk'} and r[1].kind=='paved'
-              and not r[1].link and len(r[2])>1]
-    if not highways:
-        return []
-    phones = nearby(frame, box, pad) if phones is None else phones
+    if phones is None:
+        if not any(len(line) > 1 and _highway(spec) for _, spec, line, *_ in roads):
+            return []
+        phones = nearby(frame, box, pad)
     if not phones:
         return []
-    all_lines=[(sp.width/2,np.asarray(line)[:,:2])for _,sp,line,*_ in roads if len(line)>1]
+    lines, highways, highway_lo, highway_hi, lo, hi = _road_search(roads)
+    if not len(highways):
+        return []
     out=[]
     for phone in phones:
         if countrybounds.bundled().at(phone['lat'],phone['lon'])!='FR':continue
         p=phone['point'].copy();best=None
-        for fid,sp,line,*_ in highways:
+        for i in highways[_near_line_bounds(p, highway_lo, highway_hi)]:
+            fid,sp,line,*_ = lines[i]
             line=np.asarray(line,float);d=np.diff(line,axis=0);l2=(d[:,:2] * d[:,:2]).sum(1)
             u=np.clip(((p[:2]-line[:-1,:2])*d[:,:2]).sum(1)/np.maximum(l2,1e-9),0,1)
             q=line[:-1]+u[:,None]*d;ds=dnp.norm(q[:,:2]-p[:2],axis=1);k=int(ds.argmin())
-            if ds[k]>22 or ds[k]<sp.width/2+.5 or l2[k]<1e-9:continue
+            if ds[k]>ROAD_REACH_M or ds[k]<sp.width/2+.5 or l2[k]<1e-9:continue
             key=(float(ds[k]),str(fid))
             if best is None or key<best[0]:best=(key,fid,q[k],d[k,:2]/np.sqrt(l2[k]))
         if best is None:continue
         _,fid,q,t=best
-        if any(_seg_dist_min(p[:2],line)<half+.5 for half,line in all_lines):continue
+        blockers = (lines[i] for i in _near_line_bounds(p, lo, hi))
+        if any(_seg_dist_min(p[:2], np.asarray(line)[:, :2]) < sp.width/2+.5
+               for _, sp, line, *_ in blockers):continue
         p[2]=q[2];n=p[:2]-q[:2];n/=max(dnp.norm(n),1e-9)
         out.append(dict(phone,point=p,roadpoint=q,travel=t,normal=n,road_id=fid))
     return out

@@ -62,7 +62,7 @@ def refs(content):
     result = []
     for value in content.get('routes', ()):
         value = re.sub(r'\s+', '', sm.clean(value))
-        if re.fullmatch(r'[ADNME]\d{1,4}[A-Z]?', value) and value not in result:
+        if re.fullmatch(r'[ADNMET]\d{1,4}[A-Z]?', value) and value not in result:
             result.append(value)
     return result[:4]
 
@@ -706,7 +706,7 @@ def route_cartouches(mesh, rows, z):
         for ref, width in zip(row, sizes):
             local = mesh.offset.copy()
             mesh.offset = local+dnp.matmul(np.array([cursor+width/2, 0., 0.]), mesh.axes)
-            material = {'E': GREEN, 'D': sm.YELLOW, 'M': BLUE}.get(ref[0], sm.RED)
+            material = {'E': GREEN, 'D': sm.YELLOW, 'M': BLUE, 'T': sm.CYAN_ROUTE}.get(ref[0], sm.RED)
             dark = material == sm.YELLOW
             fr.board(mesh, width, .36, z, material, edge=sm.BLACK if dark else sm.WHITE, r=.014)
             mesh.text(ref, z, LEGEND_Y, .23, width-.12, white=not dark,

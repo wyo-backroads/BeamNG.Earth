@@ -31,6 +31,62 @@ def exit_site(ramp_id):
 
 
 class FrenchAddonReferenceTest(unittest.TestCase):
+    def test_dijon_guides_use_the_verified_westbound_carriageway(self):
+        expected = {
+            1482090049: 'ZAE Bois Guillaume',
+            1482395468: 'Couternon',
+            1482090054: 'Varois-et-Chaignot',
+        }
+        for ramp, name in expected.items():
+            with self.subTest(ramp=ramp):
+                site = exit_site(ramp)
+                source = site['source']
+                lon, lat = site['review']['junction']
+                frame = geodesy.EnuFrame(lat, lon)
+                obj = next(o for o in frhighway_refs.supplement([], frame, SIZE) if o['id'] == -ramp)
+                obj, = frhighway_refs.enrich([obj])
+                self.assertEqual(obj['exit']['label']['names'], [name])
+                self.assertEqual(obj['exit']['label']['ref'], '')
+                self.assertEqual(obj['exit']['side'], 1)
+
+                def row(way, path, link):
+                    xy = exitsigns._xy(frame, path)
+                    spec = signroads.Spec(10. if not link else 6., 'trunk', True, 1, link)
+                    return f'osm:w{way}:0', spec, np.c_[xy, np.zeros(len(xy))], spec.width
+
+                main = row(source['main_id'], source['approach'], False)
+                link = row(ramp, source['ramp'], True)
+                toward = main[2][-1, :2] - main[2][-2, :2]
+                left = 11. * np.array([-toward[1], toward[0], 0.]) / np.linalg.norm(toward)
+                opposite = ('osm:w9000:0', main[1], main[2][::-1] + left, main[3])
+                context = SimpleNamespace(pavements=lambda *_: [main, opposite, link])
+                _, raised = highwaysigns.guide_layout(frame, [obj], context, SIZE, flat, mph=False, french=True)
+                decisions = [s for s in raised if any(p.get('kind') == 'decision' for p in s['panels'])]
+                sign, = decisions
+                self.assertLess(sign['travel'][0], 0.)
+
+                wrong = (main[0], main[1], main[2][::-1], main[3])
+                context = SimpleNamespace(pavements=lambda *_: [wrong, opposite, link])
+                _, raised = highwaysigns.guide_layout(frame, [obj], context, SIZE, flat, mph=False, french=True)
+                self.assertFalse(raised)
+
+                mapped = dict(obj, exit=dict(source, label=dict(source['label'], names=['Mapped destination'])))
+                merged = frhighway_refs.supplement([mapped], frame, SIZE)
+                current, = [o for o in merged if o.get('exit', {}).get('ramp_id') == ramp]
+                self.assertIs(current, mapped)
+                self.assertEqual(frhighway_refs.enrich([current]), [mapped])
+                country = SimpleNamespace(codes_at=lambda points: ['FR'] * len(points))
+                self.assertEqual(highwaysigns._merge_french([obj], [mapped], country), [mapped])
+
+    def test_couternon_spelling_correction_matches_the_existing_legend(self):
+        site = exit_site(4954700)
+        source = site['source']
+        for before, after in ((['Courternon'], ['Couternon']),
+                              (['Couternon', 'Another mapped destination'], ['Couternon', 'Another mapped destination'])):
+            obj = dict(id=-4954700, exit=dict(source, label=dict(source['label'], names=before)))
+            corrected, = frhighway_refs.enrich([obj])
+            self.assertEqual(corrected['exit']['label']['names'], after)
+
     def test_d941_uses_exact_directed_ramp_and_retains_industrial_panel(self):
         site = exit_site(192012422)
         source = site['source']

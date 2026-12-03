@@ -86,6 +86,17 @@ def init_sign_worker(raw_dir):
 
 
 class PipelineTest(unittest.TestCase):
+    def test_sign_dispatch_only_pins_the_weekly_index_in_the_coordinator(self):
+        tags = mock.Mock()
+        source = SimpleNamespace(tags=tags, version=mock.Mock())
+        srv = server(SimpleNamespace(highway_signs=source), '/unused')
+        srv.sign_pool = object()
+        with mock.patch.object(earthd.Server, '_signs_in_pool', return_value=('signs.json', 1)) as build:
+            self.assertEqual(earthd.Server.build_signs_tile(srv, 1, 0, 0), ('signs.json', 1))
+        tags.version.assert_called_once_with()
+        source.version.assert_not_called()
+        build.assert_called_once_with(srv, 1, srv.anchors[1], 0, 0)
+
     def test_spawned_sign_pool_matches_thread_fallback(self):
         with tempfile.TemporaryDirectory() as root:
             md = fixture(root)

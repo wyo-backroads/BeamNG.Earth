@@ -392,8 +392,9 @@ class SplitTest(unittest.TestCase):
         # a near tile's shape draws the far tiles' lite mesh while it is small on screen (camera LOD)
         items = [(bld.plan(rect(x * 30, 0, 20, 12), {"class": ""}), 0.0, 0.0) for x in range(4)]
         (part,) = bld.build_parts(items, with_lod=True)
-        lite = bld.build(items, lite=True)
-        self.assertEqual(len(part[6][2]), len(lite[2]))
+        lite = bld._concat([bld.build([item], lite=True) for item in items])
+        for combined, per_building in zip(part[6], lite):
+            np.testing.assert_array_equal(combined, per_building)
         with tempfile.TemporaryDirectory() as d:
             bld.write(os.path.join(d, "t.cdae"), part)
             shape = cdae.read(os.path.join(d, "t.cdae"))

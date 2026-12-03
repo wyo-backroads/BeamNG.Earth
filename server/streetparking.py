@@ -273,7 +273,7 @@ def adjust_walks(walks, bays, protected, barriers):
     wall = streetfront._walls(protected, barriers)
     moved = False
     for wk in walks:
-        if ("pts" not in wk or wk.get("mapped") or wk.get("median") or wk.get("detached")
+        if ("pts" not in wk or wk.get("mapped") or wk.get("roundabout_curb") or wk.get("median") or wk.get("detached")
                 or not wk.get("europe") or wk.get("ramps")):
             continue
         original = np.asarray(wk["pts"], np.float64)

@@ -81,7 +81,7 @@ def beam(m, a, d, out, s0, z0, s1, z1, material, width=.13, coarse=False):
         face(m, pts, material, mid)
 
 
-def window(m, a, d, out, s, bottom, width, height, mats, style, seed, lite=False, attic=False):
+def window(m, a, d, out, s, bottom, width, height, mats, style, seed, lite=False, attic=False, dressed=False):
     import buildings as b
     trim = mats[style["trim"]]
     lit = b._hash01(seed, round(s, 4), "lit")
@@ -115,8 +115,22 @@ def window(m, a, d, out, s, bottom, width, height, mats, style, seed, lite=False
                   bottom + height * (1 - fraction), bottom + height, shutter, .075)
     else:
         for sign in (-1, 1):
-            c = a + d * (s + sign * (width * .75 + .10)) + out * .065
+            shutter_s = s + sign * (width * .75 + .10)
+            c = a + d * shutter_s + out * .065
             box(m, c, d, width * .235, .033, bottom - .02, bottom + height + .02, shutter)
+            if dressed:
+                hinge = mats[b.custom_look('bne_fr_house_metal', (.26, .25, .23))]
+                for z in (bottom+.19, bottom+height-.18):
+                    hinge_s = shutter_s-sign*width*.095
+                    panel(m, a, d, out, hinge_s-width*.115, hinge_s+width*.115, z-.022, z+.022, hinge, .105)
+    if dressed and style['family'] in ('brick', 'stone', 'granite', 'meuliere', 'limestone'):
+        # The lintel shallows over a low storey and stays entirely outside the window glass.
+        cap = bottom+height+.068
+        box(m, a+d*s+out*.043, d, width*.5+.11, .084, cap, cap+.045, trim)
+
+
+def _half_hip_dimensions(length, width):
+    return width * .42, min(width * .45, length * .40)
 
 
 def roof(m, spec, ze, mats):
@@ -151,8 +165,7 @@ def roof(m, spec, ze, mats):
             facet([(sign * L, -W, z), (sign * L, W, z), (sign * r, 0, top)])
         return
     half = spec.roof == "half-hipped"
-    cut = W * .42 if half else 0.
-    inset = min(W * .45, L * .40) if half else 0.
+    cut, inset = _half_hip_dimensions(L, W) if half else (0., 0.)
     zcut = top - cut * tangent
     for sign in (-1, 1):
         stz = [(-L, sign * W, z), (L, sign * W, z)]
@@ -192,7 +205,7 @@ def balcony(m, a, d, out, length, base, mats, style):
         box(m, c + d * sign * width / 2 + out * depth / 2, out, depth / 2, .035, base + .88, base + .96, rail)
 
 
-def roof_details(m, spec, ze, mats):
+def roof_details(m, spec, base, ze, mats):
     import buildings as b
     if spec.roof == "flat":
         return
@@ -208,7 +221,17 @@ def roof_details(m, spec, ze, mats):
             z = ze + (W - abs(y)) * tangent
             if spec.roof == "hipped":
                 z = ze + min(W - abs(y), L - abs(x)) * tangent
-            box(m, c + u * x + v * y, u, .28, .25, z - .15, z + .95, brick)
+            bottom = z - .15
+            if spec.roof == "half-hipped":
+                outer_length = L + st["eave"]
+                cut, inset = _half_hip_dimensions(outer_length, W + st["eave"])
+                ridge_end = outer_length - inset
+                hip_slope = cut * tangent / inset
+                # The lower of the two roof planes supports each corner of the stack.
+                contacts = [min(peak - abs(y + dy) * tangent, peak - (abs(x + dx) - ridge_end) * hip_slope)
+                            for dx in (-.28, .28) for dy in (-.25, .25)]
+                bottom, z = min(contacts) - .075, max(contacts)
+            box(m, c + u * x + v * y, u, .28, .25, bottom, z + .95, brick)
             box(m, c + u * x + v * y, u, .34, .31, z + .94, z + 1.04, mats[st["trim"]])
     if st["dormer"] and L >= 4 and W >= 3:
         y = -W * .57
@@ -223,10 +246,21 @@ def roof_details(m, spec, ze, mats):
                        (* (center + u * sign * .80 + v * .55), z + 1.04),
                        (* (center + v * .55), z + 1.48), (* (center - v * .55), z + 1.48)]
                 face(m, pts, mats[spec.roof_mat], (0, 0, 1))
-    # Gutters/downpipes are small, opaque geometry; omitted from the coarse LOD.
+    # Gutters follow the actual low edge of the roof slope. One downpipe meets
+    # the wall just below it and anchors above the mapped ground.
     gutter = mats[b.custom_look("bne_fr_house_metal", (.48, .49, .47))]
+    edge_z = ze-st['eave']*tangent
     for sign in (-1, 1):
-        box(m, c + v * sign * (W + st["eave"]), u, L + st["eave"], .045, ze - .13, ze - .045, gutter)
+        box(m, c + v * sign * (W + st['eave']), u, L + st['eave'], .045, edge_z-.10, edge_z-.025, gutter)
+    if W >= 2.2 and L >= 2.6 and edge_z - base >= 2.2:
+        side = -v if b._hash01(spec.seed, 'downpipe') < .5 else v
+        end = -1. if b._hash01(spec.seed, 'rainwater corner') < .5 else 1.
+        p = c+u*(end*(L-.32))+side*(W+.052)
+        box(m, p, u, .041, .041, base+.24, edge_z-.19, gutter)
+        short = max(.05, st['eave']-.02)
+        box(m, p+side*short*.5, u, .041, short*.5+.023, edge_z-.23, edge_z-.09, gutter)
+        for z in (base+.76, edge_z-.53):
+            box(m, p, u, .052, .053, z-.034, z+.034, gutter)
 
 
 def draw(m, spec, gmin, gmax, mats, lite=False, collision=False):
@@ -258,7 +292,8 @@ def draw(m, spec, gmin, gmax, mats, lite=False, collision=False):
                 width = min(1.15, length / n * .46)
                 height = min(1.45 if not st["roller"] else 1.25, spec.floor_h - 1.0)
                 low = base + floor * spec.floor_h + .85
-                window(m, a, d, out, s, low, width, height, mats, st, (spec.seed, i, floor), lite)
+                window(m, a, d, out, s, low, width, height, mats, st, (spec.seed, i, floor), lite,
+                       dressed=(not lite and i == front and j < 4 and spec.floor_h >= 2.38))
         if i == front:
             trim, door = mats[st["trim"]], mats[st["shutter"]]
             panel(m, a, d, out, door_s - .60, door_s + .60, base + .08, base + 2.27, trim, .035)
@@ -266,6 +301,9 @@ def draw(m, spec, gmin, gmax, mats, lite=False, collision=False):
             if not lite:
                 for z in (.50, 1.35):
                     panel(m, a, d, out, door_s - .39, door_s + .39, base + z, base + z + .50, trim, .06)
+                if length >= 4.2:
+                    metal = mats[b.custom_look('bne_fr_house_metal', (.29, .26, .21))]
+                    panel(m, a, d, out, door_s+.30, door_s+.40, base+1.0, base+1.063, metal, .079)
                 if st["balcony"]:
                     balcony(m, a, d, out, length, base + spec.floor_h + .08, mats, st)
         if st["family"] in {"timber", "basque_frame"}:
@@ -302,38 +340,4 @@ def draw(m, spec, gmin, gmax, mats, lite=False, collision=False):
                     if spec.roof == "gabled":
                         for edge in (0., 2 * W):
                             beam(m, a, v, u * sign, edge, top + .05, W, end_top - .10, mats[st["timber"]])
-    roof_details(m, spec, top, mats)
-
-
-def prepared_parts(items, lite, with_lod, max_verts):
-    """Keep the existing four native mesh slots; simplify houses before any drop.
-
-    Other buildings' meshes are unchanged. The regional silhouette/materials
-    remain on the coarse model; only small details are reduced on dense tiles.
-    """
-    import buildings as b
-    import roads
-    prepared = []
-    for item in items:
-        high = b.build([item], lite)
-        low = b.build([item], True) if not lite and (with_lod or item[0].fr_house) else None
-        prepared.append([high, low])
-    if lite:
-        return prepared
-    def slots():
-        used, count = 0, 0
-        for high, _ in prepared:
-            n = len(high[0]) if high is not None else 0
-            if n:
-                if not count or used + n > max_verts:
-                    count += 1
-                    used = 0
-                used += n
-        return count
-    candidates = [(len(high[0]) - len(low[0]), i) for i, ((spec, _, _), (high, low)) in
-                  enumerate(zip(items, prepared)) if spec.fr_house and high is not None and low is not None]
-    for _, i in sorted(candidates, reverse=True):
-        if slots() <= roads.BLD_PARTS_MAX:
-            break
-        prepared[i][0] = prepared[i][1]
-    return prepared
+    roof_details(m, spec, base, top, mats)

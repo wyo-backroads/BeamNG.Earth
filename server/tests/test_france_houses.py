@@ -94,7 +94,7 @@ class HouseTest(unittest.TestCase):
         mapped = self.plan(facade_color="#f7d4d9")
         np.testing.assert_allclose(b.LOOKS[mapped.facade][1], np.array([247, 212, 217]) / 255.)
 
-    def test_known_nonhouses_retain_exact_specs_and_meshes(self):
+    def test_known_nonhouses_retain_base_models_with_optional_near_details(self):
         kinds = {"apartments", "office", "retail", "commercial", "school", "civic", "hotel", "hospital",
                  "warehouse", "industrial", "garage", "garages", "shed", "farm", "barn", "roof"}
         for kind in sorted(kinds):
@@ -105,13 +105,67 @@ class HouseTest(unittest.TestCase):
                 new = b.plan(rect(), attrs, lat=48.77, lon=7.85)
                 self.assertIsNone(new.fr_house)
                 for field in b.Spec.__slots__:
+                    if field in ('fr_detail', 'fr_office', 'fr_apartment', 'fr_apartment_front', 'fr_commercial'):
+                        continue
                     a, c = getattr(old, field), getattr(new, field)
                     if isinstance(a, np.ndarray):
                         np.testing.assert_array_equal(a, c)
                     else:
                         self.assertEqual(a, c, field)
-                for a, c in zip(b.build([(old, 0, 0)]), b.build([(new, 0, 0)])):
+                item = (new, 0, 0)
+                original = (old, 0, 0)
+                for a, c in zip(b.build([original], lite=True), b.build([item], lite=True)):
                     np.testing.assert_array_equal(a, c)
+                for a, c in zip(b.collision_mesh([original]), b.collision_mesh([item])):
+                    np.testing.assert_array_equal(a, c)
+                new.fr_detail = None
+                for a, c in zip(b.build([original]), b.build([item], variety=False)):
+                    np.testing.assert_array_equal(a, c)
+
+    def test_building_editions_use_mapped_use_and_stay_out_of_collision(self):
+        choices = (
+            ({'class': 'office', '_osm_year': 1934, 'facade_material': 'brick', 'roof_material': 'zinc'}, 'fr_office', 'O12'),
+            ({'class': 'apartments', '_osm_year': 1978}, 'fr_apartment', 'A7'),
+            ({'class': 'warehouse', 'name': 'Dépôt frigorifique', 'height': 7., 'num_floors': 1}, 'fr_commercial', 5),
+        )
+        for values, slot, expected in choices:
+            with self.subTest(use=values['class']):
+                attrs = {'height': 16., 'num_floors': 5, 'roof_shape': 'flat', **values}
+                ring = rect(w=29., d=15.)
+                current = b.plan(ring, attrs, lat=48.86, lon=2.35)
+                abroad = b.plan(ring, attrs, lat=49., lon=8.2)
+                fit = getattr(current, slot)
+                self.assertEqual(getattr(fit, 'style', getattr(fit, 'number', fit)), expected)
+                self.assertIsNone(getattr(abroad, slot))
+                current.street = (0,)
+                item = (current, 0., 0.)
+                old_near = b.build([item], variety=False)
+                new_near = b.build([item])
+                self.assertFalse(np.array_equal(old_near[0], new_near[0]))
+                old_lite = b.build([item], lite=True, variety=False)
+                part, = b.build_parts([item], with_lod=True)
+                for a, c in zip(old_lite, part[6]):
+                    np.testing.assert_array_equal(a, c)
+                shallow = copy.copy(current)
+                setattr(shallow, slot, None)
+                for a, c in zip(b.collision_mesh([item]), b.collision_mesh([(shallow, 0., 0.)])):
+                    np.testing.assert_array_equal(a, c)
+
+    def test_french_building_detail_failure_keeps_the_base_building(self):
+        import frcommercial_offices
+        import roadrecovery
+
+        spec = b.plan(rect(w=26., d=16.), {'class': 'office', 'height': 16., 'num_floors': 5,
+                                           'roof_shape': 'flat', '_osm_year': 1932}, lat=48.86, lon=2.35)
+        self.assertIsNotNone(spec.fr_office)
+        item = (spec, 0., 0.)
+        expected = b.build([item], variety=False)
+        with patch.object(frcommercial_offices, 'draw_walls', side_effect=ValueError('bad trim')), \
+                roadrecovery.scope('sample') as omitted, self.assertLogs('earthd.roads', level='WARNING'):
+            part, = b.build_parts([item])
+        self.assertEqual(omitted, ['French building variety'])
+        for a, c in zip(expected, part):
+            np.testing.assert_array_equal(a, c)
 
     def test_mapped_church_uses_its_regional_church_model(self):
         attrs = {"class": "church", "height": 8., "num_floors": 2, "seed_id": "same", "_fr_residential": True}
@@ -201,6 +255,42 @@ class HouseTest(unittest.TestCase):
             centre = p[t].mean(axis=1)[:, :2] - [5., 5.]
             self.assertTrue((np.sum(normal[vertical, :2] * centre[vertical], axis=1) >= -1e-8).all())
             self.assertTrue((normal[~vertical, 2] > 0).all())
+
+    def test_alsace_half_hip_chimney_meets_every_roof_corner(self):
+        for width, depth, angle in ((12., 9., 0.), (14., 11., 32.), (16., 6., -43.), (8., 5., 17.)):
+            with self.subTest(width=width, depth=depth, angle=angle):
+                cos, sin = math.cos(math.radians(angle)), math.sin(math.radians(angle))
+                ring = (rect(w=width, d=depth) - [width / 2, depth / 2]) @ [[cos, sin], [-sin, cos]]
+                for seed in range(64):
+                    spec = b.plan(ring, {"class": "house", "height": 8.8, "num_floors": 2,
+                                         "_osm_year": 1892, "seed_id": f"half-hip-chimney-{seed}"},
+                                  lat=48.77, lon=7.85)
+                    if spec.roof == "half-hipped" and spec.fr_house["chimney"]:
+                        break
+                else:
+                    self.fail("Expected an Alsace half-hip house with a chimney")
+
+                P, _, T, M, _, C = b.build([(spec, -1.1, 2.8)])
+                roof_mat, _ = b._Looks(spec.seed)[spec.roof_mat]
+                brick, tint = b._Looks(spec.seed)[b.custom_look("bne_fr_house_brick", (.65, .42, .33))]
+                roof = P[T[M == roof_mat]]
+                stack = P[np.unique(T[(M == brick) & np.all(C[T] == tint, axis=(1, 2))])]
+                corners = np.unique(stack[:, :2], axis=0)
+                self.assertEqual(len(corners), 4)
+                roof_z = []
+                for xy in corners:
+                    heights = []
+                    for a, p, q in roof:
+                        frame = np.column_stack((p[:2] - a[:2], q[:2] - a[:2]))
+                        if abs(np.linalg.det(frame)) < 1e-10:
+                            continue
+                        s, t = np.linalg.solve(frame, xy - a[:2])
+                        if min(s, t) >= -1e-8 and s + t <= 1. + 1e-8:
+                            heights.append(a[2] + s * (p[2] - a[2]) + t * (q[2] - a[2]))
+                    self.assertTrue(heights, "Chimney corner must lie over a rendered roof facet")
+                    roof_z.append(max(heights))
+                self.assertAlmostEqual(stack[:, 2].min(), min(roof_z) - .075, places=5)
+                self.assertAlmostEqual(stack[:, 2].max(), max(roof_z) + .95, places=5)
 
     def test_no_flicker_in_window_states_when_ground_or_anchor_moves(self):
         s = self.plan(seed_id="0")

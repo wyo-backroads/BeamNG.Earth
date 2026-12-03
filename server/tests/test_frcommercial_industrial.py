@@ -1,0 +1,82 @@
+"""Native geometry checks for the twelve approved French business frontages."""
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+import numpy as np
+
+import buildings as b
+import frcommercial_industrial as kits
+from test_buildings import rect
+
+
+class CommercialFrontageTest(unittest.TestCase):
+    def setUp(self):
+        self.country = patch('countrybounds.bundled', return_value=SimpleNamespace(at=lambda *_: 'FR'))
+        self.country.start()
+        self.addCleanup(self.country.stop)
+
+    def make_spec(self, cls, name='', facade=None, look=.04):
+        attrs = dict(class_=cls, name=name, roof_shape='flat', height=6.4, num_floors=1)
+        attrs['class'] = attrs.pop('class_')
+        if facade:
+            attrs['facade_material'] = facade
+        spec = b.plan(rect(0., 0., 34., 22.), attrs, lat=48., lon=2., look=look)
+        spec.fr_commercial = kits.profile(spec, attrs, 48., 2.)
+        return spec, attrs
+
+    def test_profiles_are_distinct_stable_and_bounded_in_geometry(self):
+        cases = (
+            ('warehouse', '', None), ('retail', '', None), ('manufacture', '', None),
+            ('commercial', '', None), ('warehouse', 'Entrepôt frigorifique', None), ('warehouse', '', 'brick'),
+            ('warehouse', 'Dépôt de messagerie', None), ('retail', 'Jardinerie', None),
+            ('industrial', 'Laboratoire', None), ('manufacture', 'Menuiserie', None),
+            ('commercial', 'Le dépôt de matériaux', None), ('industrial', 'Services techniques', None),
+        )
+        shapes = set()
+        for index, case in enumerate(cases, 1):
+            with self.subTest(kit=index):
+                spec, _ = self.make_spec(*case)
+                self.assertEqual(spec.fr_commercial.number, index)
+                meshes = [b.Mesh(), b.Mesh()]
+                for mesh in meshes:
+                    self.assertTrue(kits.walls(mesh, spec, spec.ring, -1.8, 6.4, b._Looks(spec.seed)))
+                results = [mesh.arrays() for mesh in meshes]
+                for first, second in zip(*results):
+                    np.testing.assert_array_equal(first, second)
+                vertices, _, tris, _, colors = results[0]
+                self.assertGreater(len(tris), 16)
+                self.assertLessEqual(len(tris), 120)
+                self.assertAlmostEqual(vertices[:, 2].max(), 6.4)
+                self.assertAlmostEqual(vertices[:, 2].min(), -1.8)
+                self.assertTrue((vertices[:, :2].min(0) >= spec.ring.min(0) - .12).all())
+                self.assertTrue((vertices[:, :2].max(0) <= spec.ring.max(0) + .12).all())
+                shapes.add((vertices.tobytes(), colors.tobytes()))
+        self.assertEqual(len(shapes), 12)
+
+    def test_native_paint_physics_and_lite_fallback(self):
+        spec, attrs = self.make_spec('warehouse', facade='brick')
+        attrs['facade_color'] = 'brown'
+        spec.fr_commercial = kits.profile(spec, attrs, 48., 2.)
+        self.assertEqual(b.LOOKS[spec.fr_commercial.paint], (b.BRICK_WALL, b.facade_tone(b.COLOR_NAMES['brown'])))
+        items = [(spec, 0., 0.)]
+        collider = b.collision_mesh(items)
+        lite = b.build(items, lite=True)
+        spec.fr_commercial = None
+        for expected, actual in ((collider, b.collision_mesh(items)), (lite, b.build(items, lite=True))):
+            for a, q in zip(expected[:4], actual[:4]):
+                np.testing.assert_array_equal(a, q)
+
+    def test_untyped_foreign_glass_parts_and_invalid_fronts_fall_back(self):
+        spec, attrs = self.make_spec('warehouse')
+        with patch('countrybounds.bundled', return_value=SimpleNamespace(at=lambda *_: 'BE')):
+            self.assertIsNone(kits.profile(spec, attrs, 50.8, 4.3))
+        self.assertIsNone(kits.profile(spec, dict(attrs, facade_material='glass'), 48., 2.))
+        self.assertIsNone(kits.profile(spec, dict(attrs, building_height=9.), 48., 2.))
+        invalid_ring = spec.ring.copy()
+        invalid_ring[0, 0] = np.nan
+        mesh = b.Mesh()
+        self.assertFalse(kits.walls(mesh, spec, invalid_ring, 0., 6.4, b._Looks(spec.seed)))
+        self.assertEqual(mesh.n, 0)
+        spec.cls = ''
+        self.assertIsNone(kits.profile(spec, dict(attrs, _land='industrial'), 48., 2.))

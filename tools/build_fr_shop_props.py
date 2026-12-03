@@ -16,6 +16,7 @@ import numpy as np
 
 from build_fr_town_props import beam, loft, polar
 from build_rail_crossing_props import Mesh, write_dae
+from fr_prop_texture import write_normal
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -308,6 +309,7 @@ def materials():
         stage = {'baseColorFactor': [*color, 1.], 'metallicFactor': metal, 'roughnessFactor': rough}
         if tile:
             stage['baseColorMap'] = f'{VFS}/{tile}.color.dds'
+            stage['normalMap'] = f'{VFS}/{tile}.normal.dds'
         result[name] = {'name': name, 'mapTo': name, 'class': 'Material', 'version': 1.5,
                         'persistentId': str(uuid.uuid5(uuid.NAMESPACE_URL, 'beamng-earth:'+name)),
                         'doubleSided': name in (PINK, VIOLET, PETAL), 'Stages': [stage]}
@@ -337,6 +339,7 @@ def textures(out):
         chain = bc7.mips(image)
         body = b''.join(bc7.encode(level) for level in chain)
         (out/(name+'.color.dds')).write_bytes(bc7.header(n, n, len(chain))+body)
+        write_normal(out / f'{name}.normal.dds', image, {'wear': .45, 'wood': .85, 'weave': 1.1}[name])
 
 
 def build(out=OUT):

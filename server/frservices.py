@@ -1,6 +1,7 @@
 """French rest-area advance boards and blue service destinations on exit guides."""
 from collections import defaultdict
 from functools import lru_cache
+import gzip
 import hashlib
 import json
 from pathlib import Path
@@ -19,7 +20,10 @@ import signshards
 SERVICE_NAME = re.compile(r"^aire\s+(?:d(?:e|u|es)\s+|d[’']|pays\b)", re.I)
 DISTANCES = (1000, 750, 500, 250)
 DATA = Path(__file__).with_name('data') / 'fr_service_areas.json'
-VERSION = 6
+APPROACH_DATA = DATA.with_name('fr_service_approaches.json.gz')
+VERSION = 7
+APPROACH_SAMPLE_M = (0., 12., 24., 36.)
+APPROACH_MATCH_M = 4.
 ALTERNATES_M = (0, -25, 25, -50, 50)
 GUIDE_GAP_M = 60.
 SPACING_ALTERNATES_M = (-75, 75, -100, 100)
@@ -51,10 +55,13 @@ def names(content):
 
 @lru_cache(maxsize=1)
 def version():
-    try:
-        return VERSION, hashlib.sha256(DATA.read_bytes()).hexdigest()[:16]
-    except OSError:
-        return VERSION, None
+    def fingerprint(path):
+        try:
+            return hashlib.sha256(path.read_bytes()).hexdigest()[:16]
+        except OSError:
+            return None
+
+    return VERSION, fingerprint(DATA), fingerprint(APPROACH_DATA)
 
 
 @lru_cache(maxsize=1)
@@ -74,16 +81,50 @@ def _catalogue():
         return {}, {}
 
 
+@lru_cache(maxsize=1)
+def _approach_index():
+    try:
+        doc = json.loads(gzip.decompress(APPROACH_DATA.read_bytes()))
+        if doc['format'] == 1 and doc['service_sha256'] == version()[1]:
+            return doc['approaches']
+    except (OSError, ValueError, KeyError, TypeError, EOFError):
+        pass
+    return {}
+
+
+def same_approach(frame, current, historical):
+    """A replacement way ID must still match the final directed road to the gore."""
+    import furniture
+
+    offsets = np.array(APPROACH_SAMPLE_M)
+    sampled = []
+    for approach in (current, historical):
+        if len(approach) < 2:
+            return False
+        line = exitsigns._xy(frame, approach)
+        arc = furniture._arclen(line)
+        if arc[-1] < offsets[-1]:
+            return False
+        sampled.append(furniture._at(line, arc[-1] - offsets))
+    (first, first_travel), (second, second_travel) = sampled
+    return (bool(np.all(dnp.norm(first - second, axis=1) <= APPROACH_MATCH_M))
+            and bool(np.all(np.sum(first_travel * second_travel, axis=1) >= .94)))
+
+
 def _matches(frame, extra, row):
-    """The same ramp, carriageway and directed split must still be in use."""
+    """After matching the exact ramp ID, verify its directed approach."""
     approach = extra.get('approach', ())
-    if len(approach) < 2 or not set(extra.get('main_ids', ())).intersection(row['main_ids']):
+    if len(approach) < 2:
         return False
     a, b, point = exitsigns._xy(frame, [*approach[-2:], row['junction']])
     tangent = b - a
     norm = dnp.norm(tangent)
-    return (norm > .1 and dnp.norm(b - point) <= 80.
-            and float(dnp.dot(tangent, row['travel'])) > .85 * norm)
+    if norm <= .1 or dnp.norm(b - point) > 80. or dnp.dot(tangent, row['travel']) <= .85 * norm:
+        return False
+    if set(extra.get('main_ids', ())).intersection(row['main_ids']):
+        return True
+    historical = row.get('fallback', {}).get('approach') or _approach_index().get(str(row['ramp_id']), ())
+    return same_approach(frame, approach, historical)
 
 
 def _label(original, row):

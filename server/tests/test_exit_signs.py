@@ -2,6 +2,7 @@
 import sys
 import copy
 import unittest
+from unittest import mock
 from pathlib import Path
 
 import numpy as np
@@ -80,6 +81,20 @@ def test_index_records_uses_real_destination_tags_and_skips_entries():
 
 
 class ExitSignsTest(unittest.TestCase):
+    def test_gore_cache_shares_legends_but_distinguishes_geometry(self):
+        _, data = fixture()
+        extra = data['exit']
+        approach, ramp = (exitsigns._xy(FRAME, extra[key]) for key in ('approach', 'ramp'))
+        pavements = roadcontext.Pavements()
+        changed_label = dict(extra, label={'ref': '', 'names': ['Changed'], 'routes': []})
+        with mock.patch.object(exitsigns, '_compute_gore') as compute:
+            exitsigns._gore(extra, approach, ramp, pavements, {}, 3.)
+            exitsigns._gore(changed_label, approach, ramp, pavements, {}, 3.)
+            self.assertEqual(compute.call_count, 1)
+            exitsigns._gore(changed_label, approach, ramp + [0., 1.], pavements, {}, 3.)
+            exitsigns._gore(dict(extra, side=-1), approach, ramp, pavements, {}, 3.)
+            self.assertEqual(compute.call_count, 3)
+
     def test_existing_sign_mesh_and_advance_distances(self):
         test_advance_and_gore_signs_follow_existing_road_geometry()
 

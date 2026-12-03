@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 import numpy as np
 
+import exitsigns
 import frdistanceboards
 import frinterchange
 import signmesh
@@ -86,7 +87,9 @@ class InterchangeTest(unittest.TestCase):
         self.assertEqual((short['interchange'], short['distance']), ('D42', '1500 m'))
         alternate = ('osm:w111:0', signroads.Spec(12., 'motorway', True, 1),
                      np.array([[-3800., 25., 0.], [-2000., 0., 0.]]), 12.)
-        result = self.plan([self.fork], rows=[*self.rows, alternate])
+        rows = [*self.rows, alternate]
+        pavements = signroads.Pavements(rows, [signroads.polygon(line, width) for _, _, line, width in rows])
+        result = self.plan([self.fork], rows=pavements)
         self.assertEqual(result, [short])
 
     def test_stale_osm_ids_require_a_unique_matching_directed_trace(self):
@@ -128,7 +131,7 @@ class InterchangeTest(unittest.TestCase):
         self.assertAlmostEqual(relocated['road_point'][0], -1925., delta=.1)
 
     def test_notice_keeps_measured_distance_when_3000_m_is_on_a_deck(self):
-        deck = dict(deck=True, n=[[-3000., -20., 7.], [-3000., 20., 7.]], w=10.)
+        deck = exitsigns.deck_chunk([[-3000., -20., 7.], [-3000., 20., 7.], [-2880., 40., 7.]], 10.)
         with patch('frtollsites.local_decks', return_value=[deck]):
             kept, diagram = self.plan([self.fork])
         self.assertEqual((kept['interchange'], kept['distance']), ('D51', '2950 m'))

@@ -20,6 +20,7 @@ import frsignshoulder
 import highwaysigns
 import roads
 import signlayout
+import signroads
 import throughsigns
 from test_sign_layout import FRAME, BOX, fixture, flat, ll
 
@@ -146,6 +147,51 @@ def french_fixture(tags=None):
 class FrenchMotorwayTest(unittest.TestCase):
     def layout(self, objects, context, **kw):
         return highwaysigns.guide_layout(FRAME, objects, context, BOX, flat, mph=False, french=True, **kw)
+
+    def test_mainline_fallback_preserves_posted_legends_and_rejects_a_conflict(self):
+        _, rows, _ = french_fixture()
+        match = throughsigns._candidate(rows, np.array([0., 0.]), np.array([1., 0.]), [100])
+
+        def candidate(ident, names, x, inferred=False):
+            return dict(id=ident, through=dict(main_ids=[100], point=ll(x, 0.),
+                        approach=[ll(x-40., 0.), ll(x+40., 0.)],
+                        label=dict(names=[names], routes=['A4']), fr_inferred_destination=inferred))
+
+        inferred = candidate(1, 'Inferred', -20., True)
+        posted = candidate(2, 'Posted', -400.)
+        conflict = candidate(3, 'Conflict', -300.)
+        for objects, expected in (([inferred], ['Inferred']), ([inferred, posted], ['Posted']),
+                                  ([inferred, posted, conflict], None)):
+            labels = frmotorway_layout.index_through_labels(objects)
+            result = frmotorway_layout.mapped_through_label(FRAME, rows, match, labels)
+            self.assertEqual(result['names'] if result else None, expected)
+
+    def test_mainline_fallback_fits_a_divided_secondary_expressway(self):
+        extra = dict(main_ids=[100], point=ll(0., 0.), approach=[ll(-80., 0.), ll(80., 0.)],
+                     label=dict(names=['Beauvais'], routes=['D6'], ref=''),
+                     main_tags=dict(highway='secondary', oneway='yes', motorroad='yes'),
+                     fr_bundled=True, fr_inferred_destination=True)
+        spec = signroads.Spec(10., 'secondary', True, 1, False)
+        line = np.array([[-500., 0., 0.], [500., 0., 0.]])
+        rows = [('osm:w100:0', spec, line, 10.), ('osm:w101:0', spec, line[::-1]+[0., 15., 0.], 10.)]
+        obj = dict(id=50, through=extra)
+        roadside, raised = frmotorway_layout.place_through(FRAME, obj, rows, BOX, flat)
+        self.assertEqual(len(roadside), 1)
+        self.assertEqual(roadside[0]['travel'][0], 1.)
+        self.assertTrue(roadside[0]['label']['fr_d62a'])
+        self.assertFalse(raised)
+        self.assertEqual(frmotorway_layout.place_through(FRAME, obj, rows[:1], BOX, flat), ([], []))
+
+    def test_a_recovered_board_cannot_move_an_existing_gantry(self):
+        _, rows, context = french_fixture()
+        extra = dict(main_ids=[100], point=ll(-200., 0.), approach=[ll(-280., 0.), ll(-120., 0.)],
+                     label=dict(ref='', names=['Posted'], routes=['A4']))
+        posted = dict(id=1, through=extra)
+        inferred = dict(id=2, through=dict(extra, label=dict(extra['label'], names=['Recovered']),
+                                           fr_inferred_destination=True))
+        wanted = self.layout([posted], context)
+        self.assertEqual(len(wanted[1]), 1)
+        self.assertEqual(self.layout([posted, inferred], context), wanted)
 
     def test_nearby_same_fork_decisions_join_only_on_the_same_pavement(self):
         objects, rows, _ = fixture()

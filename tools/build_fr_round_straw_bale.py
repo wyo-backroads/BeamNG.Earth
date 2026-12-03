@@ -16,6 +16,7 @@ import npyfirst  # noqa: F401
 import numpy as np
 
 from build_rail_crossing_props import Mesh, write_dae
+from fr_prop_texture import write_normal
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -100,19 +101,26 @@ def _rolled_texture(out):
     rgb = np.rint(np.clip(fibers*light[:, :, None]*np.array([1.035, 1.016, .93]), 0., 255.)).astype(np.uint8)
     mips = bc7.mips(rgb)
     (out/'rolled_end.color.dds').write_bytes(bc7.header(n, n, len(mips))+b''.join(bc7.encode(m) for m in mips))
+    normal = np.asarray(Image.fromarray(rgb).resize((128, 128), Image.Resampling.LANCZOS))
+    write_normal(out/'rolled_end.normal.dds', normal, 1.3)
 
 
-def build(out=OUT):
-    out.mkdir(parents=True, exist_ok=True)
+def materials():
     mats = {}
     for name, texture, tone in ((SIDE, FARM_STRAW, (1.03, .98, .84)),
                                (END, VFS+'/rolled_end.color.dds', (1.02, .99, .88))):
         mats[name] = {'name': name, 'mapTo': name, 'class': 'Material', 'version': 1.5,
                       'persistentId': str(uuid.uuid5(uuid.NAMESPACE_URL, 'beamng-earth:'+name)),
                       'Stages': [{'baseColorFactor': [*tone, 1.], 'metallicFactor': 0.,
-                                  'roughnessFactor': .93, 'baseColorMap': texture}]}
+                                  'roughnessFactor': .93, 'baseColorMap': texture,
+                                  'normalMap': texture.removesuffix('.color.dds') + '.normal.dds'}]}
+    return mats
+
+
+def build(out=OUT):
+    out.mkdir(parents=True, exist_ok=True)
     write_dae(out/f'{NAME}.dae', NAME, [(40, _bale(24)), (6, _bale(12))], _bale(8, collision=True))
-    (out/'main.materials.json').write_text(json.dumps(mats, indent=2)+'\n', encoding='utf-8')
+    (out/'main.materials.json').write_text(json.dumps(materials(), indent=2)+'\n', encoding='utf-8')
     _rolled_texture(out)
 
 

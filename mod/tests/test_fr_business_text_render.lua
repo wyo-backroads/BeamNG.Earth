@@ -9,7 +9,7 @@ jsonReadFile = function(path)
   if path:match('fr%-expanded%.json$') then
     return {format = 1, labels = {cafe = {'Étape'}}, glyphs = glyphs}
   end
-  return {labels = {cafe = {'Original'}}, shapes = {Original = cafe}}
+  return {labels = {cafe = {'Original'}, pharmacy = {'Pharmacie'}}, shapes = {Original = cafe, Pharmacie = cafe}}
 end
 
 local text = require('beamngEarth/frBusinessSigns/text')
@@ -78,6 +78,45 @@ for _, object in pairs(objects) do
 end
 T.check(value:find('bneFrBusinessSigns_ink', 1, true) and board and board.fields.collisionType == 'None',
   'accented subtitle uses the render-only sign mesh')
+local oldCount = #writes
+boards[1].awning = 1.40
+T.check(renderer.replace(boards) and #writes == oldCount + 1
+  and writes[#writes][2]:find('bneFrBusinessSigns_cloth_cream', 1, true), 'sloped striped canvas stays in its sign batch')
+local frontage = {id = 'awning', category = 'cafe', language = 'fr', variant = 2,
+  x = 10, y = 20, z = 3, dx = 1, dy = 0, width = 5, height = .75, awning = 1.40, town = 'Suzé'}
+T.check(renderer.replace({frontage}), 'a fitted cafe has one shaped storefront mesh')
+local canvas = writes[#writes][2]
+T.check(canvas:find('triangles material="bneFrBusinessSigns_fascia_brass" count="16"', 1, true)
+  and canvas:find('triangles material="bneFrBusinessSigns_cloth_cream" count="32"', 1, true)
+  and canvas:find('triangles material="bneFrBusinessSigns_cloth_frame" count="22"', 1, true),
+  'eight beveled edging sections, curved striped cloth and mounted struts share the same render shape')
+local coordinates = canvas:match('id="position%-data" count="%d+">([^<]+)')
+local low, deepest, rear, left, right = math.huge, 0, 0, 0, 0
+local heights = {}
+for x, y, z in coordinates:gmatch('(%S+) (%S+) (%S+)') do
+  x, y, z = tonumber(x), tonumber(y), tonumber(z)
+  low, deepest, rear, left, right = math.min(low, z), math.min(deepest, y), math.max(rear, y), math.min(left, x), math.max(right, x)
+  heights[#heights + 1] = z
+end
+T.check(low == -.54 and deepest == -1.40 and rear >= .035 and left == -2.5 and right == 2.5,
+  'the whole storefront remains within the measured span and overhang while the back reaches the wall')
+local inkIndices = canvas:match('triangles material="bneFrBusinessSigns_ink"[^>]*>.-<p>([^<]+)')
+local inkBottom = math.huge
+for index in inkIndices:gmatch('(%d+) %d+') do
+  inkBottom = math.min(inkBottom, heights[tonumber(index) + 1])
+end
+T.check(inkBottom > -.205 and inkBottom < -.1, 'locality lettering fits above the rear canvas mount')
+local chemist = {id = 'pharmacy', category = 'pharmacy', language = 'fr', variant = 1,
+  x = 0, y = 0, z = 3, dx = 1, dy = 0, width = 3.5, height = .75}
+T.check(renderer.replace({chemist}), 'a mapped pharmacy without curb clearance renders')
+local flush = writes[#writes][2]
+T.check(flush:find('bneFrBusinessSigns_led_case', 1, true)
+  and flush:find('triangles material="bneFrBusinessSigns_led_green" count="10"', 1, true),
+  'the flush sign has five outward-wave LED panels on one face')
+chemist.pharmacyBlade = true
+T.check(renderer.replace({chemist}), 'clearance change refreshes its shape')
+T.check(writes[#writes][2]:find('triangles material="bneFrBusinessSigns_led_green" count="20"', 1, true),
+  'the projected blade has bright LED panels on both sides')
 renderer.clear()
 T.check(not next(files) and not objects.BeamNGFrBusinessSigns, 'mission cleanup removes all batch files and the scene group')
 

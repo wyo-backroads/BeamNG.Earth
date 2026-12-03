@@ -125,6 +125,20 @@ class PavementTest(unittest.TestCase):
         garden = rectangle(0., 4.6, 24., 8.2)
         self.assertFalse(streetfront.widen_walks([beside_garden], photo, [house], [garden], [], STREETS))
 
+    def test_roundabout_curb_keeps_its_checked_footprint(self):
+        photo = streetfront.PhotoPaving(np.full((128, 128, 3), 139, np.uint8), -10., -12., 40.)
+        house = rectangle(0., 8.3, 24., 16.)
+        points = np.array([[1., 3.75, 0.], [20., 3.75, 0.]])
+        walk = {"pts": points, "side": 1, "w": 1.5, "europe": True, "roundabout_curb": True}
+        self.assertFalse(streetfront.widen_walks([walk], photo, [house], [], [], STREETS))
+        self.assertEqual(streetfront.widen_city_walks([walk], [house], [house], [], [], STREETS), 0)
+        bays = [("street", {}, (rectangle(4., 3.4, 12., 4.8),), False)]
+        ordinary = dict(walk, roundabout_curb=False)
+        self.assertTrue(streetparking.adjust_walks([ordinary], bays, [], []))
+        self.assertFalse(streetparking.adjust_walks([walk], bays, [], []))
+        np.testing.assert_array_equal(walk["pts"], points)
+        self.assertEqual(walk["w"], 1.5)
+
     def test_pending_road_paint_can_refresh_after_the_data_arrives(self):
         pending = set()
         cached = SimpleNamespace(roads=lambda la, lo: ([], False))

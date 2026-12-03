@@ -58,6 +58,9 @@ def _number(value):
 def eligible(spec, attrs):
     import buildings as b
     cls = str(attrs.get("class") or "").lower()
+    built = b._year_of(attrs.get('_year') or attrs.get('_osm_year') or attrs.get('start_date'))
+    if built is not None and built >= 1945:
+        return False
     if cls not in HOUSE_CLASSES | UNTYPED or attrs.get("_fr_part") or attrs.get("building_height"):
         return False
     if any(k in str(attrs.get("name") or "").lower() for k in NONHOUSE_NAMES):

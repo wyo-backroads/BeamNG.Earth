@@ -1,0 +1,142 @@
+{
+  "bne_fr_fountain_stone": {
+    "name": "bne_fr_fountain_stone",
+    "class": "Material",
+    "mapTo": "bne_fr_fountain_stone",
+    "version": 1.5,
+    "persistentId": "b7b47832-161e-5089-b66c-2b264cfddeb7",
+    "doubleSided": false,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.51,
+          0.48,
+          0.42,
+          1.0
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.89
+      }
+    ]
+  },
+  "bne_fr_fountain_trim": {
+    "name": "bne_fr_fountain_trim",
+    "class": "Material",
+    "mapTo": "bne_fr_fountain_trim",
+    "version": 1.5,
+    "persistentId": "c79f6a83-d88f-58f2-85bf-c8be5d4efcef",
+    "doubleSided": false,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.67,
+          0.63,
+          0.55,
+          1.0
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.8
+      }
+    ]
+  },
+  "bne_fr_fountain_base": {
+    "name": "bne_fr_fountain_base",
+    "class": "Material",
+    "mapTo": "bne_fr_fountain_base",
+    "version": 1.5,
+    "persistentId": "9da99a30-0420-50da-b448-8d6bf08a9064",
+    "doubleSided": false,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.35,
+          0.34,
+          0.31,
+          1.0
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.88
+      }
+    ]
+  },
+  "bne_fr_fountain_bronze": {
+    "name": "bne_fr_fountain_bronze",
+    "class": "Material",
+    "mapTo": "bne_fr_fountain_bronze",
+    "version": 1.5,
+    "persistentId": "4a91f74e-dc19-556a-a121-b3c5e5847472",
+    "doubleSided": false,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.12,
+          0.22,
+          0.18,
+          1.0
+        ],
+        "metallicFactor": 0.62,
+        "roughnessFactor": 0.46
+      }
+    ]
+  },
+  "bne_fr_fountain_water": {
+    "name": "bne_fr_fountain_water",
+    "class": "Material",
+    "mapTo": "bne_fr_fountain_water",
+    "version": 1.5,
+    "persistentId": "912fe669-7ebc-5e34-a798-a414ae473cab",
+    "doubleSided": false,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.039,
+          0.19,
+          0.21,
+          1.0
+        ],
+        "metallicFactor": 0.11,
+        "roughnessFactor": 0.22
+      }
+    ]
+  },
+  "bne_fr_fountain_ripple": {
+    "name": "bne_fr_fountain_ripple",
+    "class": "Material",
+    "mapTo": "bne_fr_fountain_ripple",
+    "version": 1.5,
+    "persistentId": "8c235b20-a36c-50b0-9923-5529eba49ab0",
+    "doubleSided": false,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.1,
+          0.3,
+          0.31,
+          1.0
+        ],
+        "metallicFactor": 0.09,
+        "roughnessFactor": 0.24
+      }
+    ]
+  },
+  "bne_fr_fountain_jet": {
+    "name": "bne_fr_fountain_jet",
+    "class": "Material",
+    "mapTo": "bne_fr_fountain_jet",
+    "version": 1.5,
+    "persistentId": "d18bbc52-594d-5d4f-9e1b-6ebcdeb27f1d",
+    "doubleSided": true,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.37,
+          0.6,
+          0.63,
+          1.0
+        ],
+        "metallicFactor": 0.04,
+        "roughnessFactor": 0.3
+      }
+    ]
+  }
+}

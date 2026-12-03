@@ -10,8 +10,8 @@ from polygon import contains_points
 
 
 class FrenchChurchMeshTest(unittest.TestCase):
-    def draw(self, ring, *, cls='church', seed=.4, lite=False, collision=False, **details):
-        spec = b.Spec(ring=np.asarray(ring, float), cls=cls, seed=seed, height=8., **details)
+    def draw(self, ring, *, cls='church', seed=.4, height=8., lite=False, collision=False, **details):
+        spec = b.Spec(ring=np.asarray(ring, float), cls=cls, seed=seed, height=height, **details)
         mesh = b.Mesh()
         self.assertTrue(frchurches.draw(mesh, spec, 5., 7., b._Looks(seed), lite=lite, collision=collision))
         vertices, _, faces, materials, _ = mesh.arrays()
@@ -59,6 +59,25 @@ class FrenchChurchMeshTest(unittest.TestCase):
         self.assertFalse(frchurches._inside_rectangle(ring, np.zeros(2), along, across, 1.5, 1.5))
         self.assertTrue(frchurches._inside_rectangle(ring, np.array([-2., 0.]), along, across, 1.5, 1.5))
 
+    def test_taller_nave_raises_and_stretches_its_windows(self):
+        ring = [(0., 0.), (26., 0.), (26., 10.), (0., 10.)]
+        glass = b.MATERIALS.index('bne_fr_house_glass')
+        wood = b.MATERIALS.index('bne_fr_house_wood')
+
+        def facade(height):
+            vertices, faces, materials = self.draw(ring, fr_church='southern_alps', height=height)
+            glazing = vertices[faces[materials == glass]].reshape(-1, 3)
+            side = glazing[(glazing[:, 1] < .5) | (glazing[:, 1] > 9.5), 2]
+            front = glazing[(glazing[:, 0] < .5) | (glazing[:, 0] > 25.5), 2]
+            return (side, front), vertices[faces[materials == wood]]
+
+        short_openings, short_door = facade(8.)
+        tall_openings, tall_door = facade(18.)
+        for short, tall in zip(short_openings, tall_openings):
+            self.assertGreater(tall.min(), short.min()+2.)
+            self.assertGreater(np.ptp(tall), 2.*np.ptp(short))
+        np.testing.assert_array_equal(tall_door, short_door)
+
     def test_all_regional_crowns_keep_a_fitted_lite_silhouette(self):
         ring = np.array([(0., 0.), (26., 0.), (26., 10.), (0., 10.)])
         for region in frchurchprofiles.STYLES:
@@ -66,5 +85,19 @@ class FrenchChurchMeshTest(unittest.TestCase):
                 detailed, triangles, _ = self.draw(ring, fr_church=region)
                 lite, reduced, _ = self.draw(ring, fr_church=region, lite=True)
                 np.testing.assert_allclose(detailed.max(0), lite.max(0), atol=1e-6)
-                self.assertLess(len(triangles), 2000)
+                # The carved near wall can carry the extra courses and mullions;
+                # the distant shell still uses only its original silhouette.
+                self.assertLess(len(triangles), 2500)
                 self.assertLess(len(reduced), len(triangles)/3)
+
+    def test_tall_church_crowns_gain_height_above_the_nave_at_every_detail_level(self):
+        ring = [(0., 0.), (26., 0.), (26., 10.), (0., 10.)]
+        for region in frchurchprofiles.STYLES:
+            with self.subTest(region=region):
+                short, _, _ = self.draw(ring, fr_church=region)
+                tall, _, _ = self.draw(ring, fr_church=region, height=18.)
+                lite, _, _ = self.draw(ring, fr_church=region, height=18., lite=True)
+                collision, _, _ = self.draw(ring, fr_church=region, height=18., collision=True)
+                self.assertGreater(tall[:, 2].max()-short[:, 2].max(), 11.)
+                np.testing.assert_allclose(tall.max(0), lite.max(0), atol=1e-6)
+                np.testing.assert_allclose(tall.max(0), collision.max(0), atol=1e-6)

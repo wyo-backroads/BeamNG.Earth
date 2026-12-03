@@ -8,6 +8,7 @@ import sys
 import uuid
 
 from build_rail_crossing_props import Mesh, write_dae
+from fr_prop_texture import write_normal
 import numpy as np
 from PIL import Image, ImageDraw
 
@@ -336,14 +337,16 @@ def collision(name):
     return mesh
 
 
-def textures():
+def textures(out=OUT):
     sys.path.insert(0, str(ROOT / 'server'))
     import bc7
 
     def store(texture, image):
         levels = bc7.mips(np.asarray(image))
         data = b''.join(bc7.encode(level) for level in levels)
-        (OUT / f'{texture}.color.dds').write_bytes(bc7.header(*image.size, len(levels)) + data)
+        (out / f'{texture}.color.dds').write_bytes(bc7.header(*image.size, len(levels)) + data)
+        normal = np.asarray(image.resize((128, 128), Image.Resampling.LANCZOS))
+        write_normal(out / f'{texture}.normal.dds', normal, 1.4 if texture == 'straw' else .9)
 
     rng = random.Random(1277)
     size = 256
@@ -373,17 +376,22 @@ def textures():
     store('end_grain', grain)
 
 
-def build():
-    OUT.mkdir(parents=True, exist_ok=True)
+def materials():
     materials = {}
     for key, (color, metallic, roughness, texture) in MATERIALS.items():
         name = material(key)
         stage = dict(baseColorFactor=[*color, 1.], roughnessFactor=roughness, metallicFactor=metallic)
         if texture:
             stage['baseColorMap'] = f'{VFS}/{texture}.color.dds'
+            stage['normalMap'] = f'{VFS}/{texture}.normal.dds'
         materials[name] = dict(name=name, mapTo=name, **{'class':'Material'}, version=1.5, Stages=[stage],
                                persistentId=str(uuid.uuid5(uuid.NAMESPACE_URL, 'beamng-earth:'+name)))
-    (OUT / 'main.materials.json').write_text(json.dumps(materials, indent=2)+'\n', encoding='utf-8')
+    return materials
+
+
+def build():
+    OUT.mkdir(parents=True, exist_ok=True)
+    (OUT / 'main.materials.json').write_text(json.dumps(materials(), indent=2)+'\n', encoding='utf-8')
     textures()
     for model in (tractor, hay_trailer, square_bales, covered_firewood, milk_churns):
         name = 'bne_fr_farm_' + model.__name__

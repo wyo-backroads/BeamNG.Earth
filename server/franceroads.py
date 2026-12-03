@@ -12,7 +12,7 @@ import dmath
 import dnp
 
 ON = os.environ.get("BNE_FR_ROADS", "off").lower() in {"on", "1", "true"}
-VERSION = "fr-roads-signs-v6-median-strip"
+VERSION = "fr-roads-signs-v7-roundabout-arms"
 PAINT_MATERIAL = "line_bne_fr_white"
 RURAL_WIDTH = {"primary": 7.0, "secondary": 6.0, "tertiary": 5.0,
                "unclassified": 4.5, "residential": 5.0, "service": 3.5}
@@ -95,11 +95,12 @@ def _median_pavement_width(feats, i, spec):
     return width
 
 
-def adjust_specs(feats, specs):
+def adjust_specs(feats, specs, *, fitted_widths=None):
     import roads
     if not ON:
         return specs
     out = list(specs)
+    unmeasured = set()
     for i, sp in enumerate(out):
         if sp is None or sp.kind != "paved" or not french_feature(feats, i):
             continue
@@ -108,6 +109,7 @@ def adjust_specs(feats, specs):
         if mapped is None:
             mapped = roads.mapped_osm_width(feats, i, *roads.OSM_WIDTH_M)
         if mapped is None:
+            unmeasured.add(i)
             sp = sp._replace(width=_median_pavement_width(feats, i, sp))
         if (not sp.urban and not sp.link and not sp.median and not getattr(sp, "mountain", False)
                 and not roads.is_ring(feats, i)
@@ -121,7 +123,23 @@ def adjust_specs(feats, specs):
                 width = 3.5 if sp.oneway else RURAL_WIDTH[sp.cls]
             sp = sp._replace(width=width)
         out[i] = sp
+    if unmeasured:
+        import frroundaboutwidths
+
+        fitted = frroundaboutwidths.fit(feats, out, unmeasured)
+        if fitted_widths is None:
+            cap_roundabout_approaches(out, fitted)
+        else:
+            fitted_widths.update(fitted)
     return out
+
+
+def cap_roundabout_approaches(specs, fitted):
+    import frroundaboutwidths
+
+    for i in fitted:
+        sp = specs[i]
+        specs[i] = sp._replace(width=min(sp.width, frroundaboutwidths.CONNECTOR_WIDTH_M), parking=False)
 
 
 def enabled(spec):

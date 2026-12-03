@@ -15,6 +15,10 @@ local WALL_START = 3.5
 local FOOTPRINT_MATCH_M = 0.23
 local DRAWN_SEAT_M = 0.035
 local EMPTY = {}
+local awningVenue = {
+  bar = true, bakery = true, cafe = true, convenience = true, fast_food = true,
+  pub = true, restaurant = true, shop = true,
+}
 
 -- Stock near road tiles start adding building colliders at 320 m from the car.
 M.MAX_DISTANCE = 300
@@ -181,6 +185,7 @@ local function drawnFacades(host, place, drawn)
         dx, dy = dx / length, dy / length
         local along = clamp((place.x - x) * dx + (place.y - y) * dy, 0, length)
         walls[#walls + 1] = {index = -i, a = {x = x, y = y}, dx = dx, dy = dy, nx = dy, ny = -dx,
+          overhang = finite(row[10]) and row[10] or nil,
           length = length, along = along, drawnZ = row[5], score = squared(place.x - x - along * dx, place.y - y - along * dy)}
       end
     end
@@ -229,9 +234,12 @@ local function panel(ray, host, buildings, wall, slot, place, z)
   local y = wall.a.y + wall.dy * slot.center
   if not clearApproach(buildings, host, wall, x, y, slot.width) then return end
   if wall.drawnZ then
+    local depth = wall.overhang
     return {id = place.id, category = place.category, variant = place.variant, x = x + wall.nx * DRAWN_SEAT_M,
       y = y + wall.ny * DRAWN_SEAT_M, z = wall.drawnZ, dx = wall.dx, dy = wall.dy,
-      width = slot.width, height = PANEL_HEIGHT, town = place.town}
+      width = slot.width, height = PANEL_HEIGHT, town = place.town,
+      awning = depth and slot.width >= 2.7 and awningVenue[place.category] and depth or nil,
+      pharmacyBlade = depth and depth >= 1.05 and place.category == 'pharmacy' or nil}
   end
   local reference = wall.roadZ or z
   local high = reference + 38

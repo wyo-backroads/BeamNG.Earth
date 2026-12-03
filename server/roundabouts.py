@@ -36,10 +36,28 @@ OUTER_NEAR_M = 60.0     # m round the ring the entry roads are looked for
 TEETH_COUNTRIES = ("US", "CA")          # where the yield line is a row of triangles
 DOUBLE_COUNTRIES = ("GB", "IE")         # where it is two dashed lines (UK TSRGD diagram 1003: 0.45 m apart, 150 mm)
 DOUBLE_GAP_M = 0.45
+FR_YIELD_DASH_M, FR_YIELD_GAP_M, FR_YIELD_DEPTH_M = .50, .50, .50
+FR_MOUTH_STEP_M, FR_MOUTH_REACH_M = .20, 28.
+FR_MOUTH_CLEAR_M = .13
 
 
 def enabled():
     return os.environ.get("BNE_ROUNDABOUTS", "").strip().lower() not in ("off", "0", "false", "no")
+
+
+def mapped_refuges(frame, cells):
+    """The map's explicit pedestrian refuges, shared with the French infrastructure read."""
+    import json
+    import roadsigns
+
+    def has_island(raw):
+        try:
+            tags = json.loads(raw)
+        except (TypeError, ValueError):
+            return False
+        return isinstance(tags, dict) and str(tags.get('crossing:island', '')).lower() == 'yes'
+
+    return roadsigns.points(frame, cells, {'crossing': has_island})
 
 
 def _area(xy):
@@ -119,12 +137,14 @@ def _dist_to_line(points, line):
     return dnp.hypot(q[:, :, 0] - points[:, None, 0], q[:, :, 1] - points[:, None, 1]).min(1)
 
 
-def outer_curbs(found, roads_list, offset, densify):
+def outer_curbs(found, roads_list, offset, densify, *, joins=None, town_ids=()):
     """[run (k, 3)] of the curb along the outside of one roundabout's ring (counter-clockwise: its outside is the right of
     the way), between the entries, in towns only (an approach with sidewalks round it). found: islands.find's result;
     roads_list: the tile's [(fid, spec, pts, lon)]; offset, densify: roads' helpers. A run's z is the loop's mean."""
     if not enabled() or not found.get("round"):
         return []
+    if joins is not None:
+        return _french_outer_curbs(found, roads_list, joins, town_ids)
     poly = np.asarray(found["poly"], np.float64)
     ring_ids = set(found["inner"])
     hw = max((sp.width / 2.0 for fid, sp, _p, _l in roads_list if fid in ring_ids), default=0.0)
@@ -191,6 +211,13 @@ def outer_curbs(found, roads_list, offset, densify):
     return out
 
 
+def _french_outer_curbs(found, roads_list, joins, town_ids):
+    """Build the same exterior sweep as roads.build_tile, with nominal widths."""
+    import frroundaboutcurbs
+
+    return frroundaboutcurbs.plan(found, roads_list, joins, town_ids, OUTER_W, OUTER_H)[0]
+
+
 def _corner(p, d, entry, ring_hw):
     """(n, 2) points continuing a curb run that ends at p heading d (away from the run) to the edge of the entry road entry (xy
     from the ring out, half width, urban): a quadratic Bezier from p, its control point where the run's tangent meets the road's
@@ -229,21 +256,120 @@ def entry_arms(roads_list, signals=None, country=None, priority=None):
     return [a for a in furniture.give_way_arms(roads_list, signals, country, priority) if a[0] in app]
 
 
-def entry_marks(roads_list, signals, country, priority, crosswalks, left_hand=False, *, entries_out=None):
+def _french_yield(arms, ring_roads, crosswalks):
+    """French T'2 blocks just outside the actual paved mouth, across the incoming lanes."""
+    import fast
+    import furniture
+    import markings
+    import roads
+
+    dashes, cuts = [], {}
+    if not arms:
+        return dashes, cuts
+    fast.require(0, 'polyline_dist')
+    distance_to = fast._ef.polyline_dist
+    strips = [(line[:, :2], spec.width / 2, line[:, :2].min(0), line[:, :2].max(0))
+              for _, spec, line, _ in ring_roads]
+    for fid, spec, line, _ in arms:
+        length = furniture._arclen(line)[-1]
+        if length < 1.:
+            continue
+        drive = min(spec.width, roads.lane_layout(spec)[0])
+        half = drive / 2
+        lo, hi = ((.26 - half, half - .26) if spec.oneway else (.18, half - .26))
+        pitch = FR_YIELD_DASH_M + FR_YIELD_GAP_M
+        count = int((hi - lo + FR_YIELD_GAP_M) // pitch)
+        if count < 1:
+            continue
+        stations = np.arange(0., min(FR_MOUTH_REACH_M, length - .60), FR_MOUTH_STEP_M)
+        centre, axis = furniture._at(line, stations)
+        right = np.column_stack((-axis[:, 1], axis[:, 0]))
+        across = np.linspace(lo, hi, int(math.ceil((hi - lo) / .25)) + 1)
+        probes = centre[:, None, :2] + right[:, None, :] * across[None, :, None]
+        cloud = probes.reshape(-1, 2)
+        lower, upper = cloud.min(0), cloud.max(0)
+        clear = np.ones(len(stations), bool)
+        # A distance margin covers the dashes' longitudinal thickness and
+        # the gap between the transverse probes at a skew approach.
+        margin = FR_YIELD_DEPTH_M / 2 + .125 + FR_MOUTH_CLEAR_M
+        for ring, radius, low, high in strips:
+            reach = radius + margin
+            if np.any(high + reach < lower) or np.any(low - reach > upper):
+                continue
+            clear &= (distance_to(ring, cloud).reshape(probes.shape[:2]) >= reach).all(1)
+        outside = np.flatnonzero(clear & (stations >= FR_YIELD_DEPTH_M))
+        if not len(outside):
+            continue
+        at = markings._past_crossing(centre, stations, crosswalks, spec, stations[outside[0]], .35, .30)
+        outside = outside[stations[outside] >= at]
+        if not len(outside):
+            continue
+        i = outside[0]
+        direction = np.r_[axis[i], 0.] * (FR_YIELD_DEPTH_M / 2)
+        lateral = np.r_[right[i], 0.]
+        start = lo + (hi - lo - (count * pitch - FR_YIELD_GAP_M)) / 2
+        face = []
+        for j in range(count):
+            a = centre[i] + lateral * (start + j * pitch)
+            b = a + lateral * FR_YIELD_DASH_M
+            face.append(np.stack((a - direction, a + direction, b + direction, b - direction)))
+        # Tight curvature must not place a transverse strip off its approach.
+        corners = np.concatenate(face)[:, :2]
+        if (distance_to(line[:, :2], corners) > spec.width / 2 - .025).any():
+            continue
+        dashes.extend(face)
+        mouth = line[0, :2]
+        stop = float(dnp.dot(centre[i, :2] + direction[:2] - mouth, axis[i]))
+        cuts.setdefault(fid, []).append((mouth, axis[i], stop))
+    return dashes, cuts
+
+
+def entry_marks(roads_list, signals, country, priority, crosswalks, left_hand=False, *, entries_out=None,
+                french_rings=(), french_marks_out=None):
     """(mark polygons [(4, 3) quads or (3, 3) triangles], line cuts {fid: [...]}) of the entries' give-way lines outside
     Sweden and Germany (their own paint is markings.give_way_lines' and designs'). Nothing when switched off."""
     if not enabled():
         return [], {}
     arms = entry_arms(roads_list, signals, country, priority)
+    dashes, cuts = [], {}
+    if french_rings:
+        import franceroads
+        import frroundabouts
+        import islands
+
+        ring_roads = [row for row in roads_list if row[0] in french_rings and franceroads.enabled(row[1])]
+        if ring_roads:
+            ring_ids = {row[0] for row in ring_roads}
+            vertices = np.concatenate([row[2][:, :2] for row in ring_roads])
+            french_arms, other_arms = [], []
+            for arm in arms:
+                if (franceroads.enabled(arm[1])
+                        and dnp.norm(vertices - arm[2][0, :2], axis=1).min() < islands.JOIN_APPROACH_M):
+                    french_arms.append(arm)
+                else:
+                    other_arms.append(arm)
+            interior = frroundabouts._interior_entries(arms, ({'inner': ring_ids},), roads_list)
+            french_arms.extend(a for a in interior if franceroads.enabled(a[1]))
+            french_arms = [a for a in french_arms if not a[1].oneway or a[1].dir]
+            dashes, cuts = _french_yield(french_arms, ring_roads, crosswalks)
+            if french_marks_out is not None:
+                french_marks_out.extend(dashes)
+                dashes = []
+            if entries_out is not None:
+                entries_out.extend(french_arms)
+            arms = other_arms
     if entries_out is not None:
         entries_out.extend(arms)
     if not arms:
-        return [], {}
+        return dashes, cuts
     import markings
     if str(country or "").upper() in TEETH_COUNTRIES:
         teeth, _gone = markings.give_way_lines(arms, crosswalks, left_hand)
         return list(teeth), {}
-    dashes, cuts = markings.wait_lines(arms, crosswalks, left_hand)
+    other, other_cuts = markings.wait_lines(arms, crosswalks, left_hand)
+    dashes.extend(other)
+    for fid, spans in other_cuts.items():
+        cuts.setdefault(fid, []).extend(spans)
     if str(country or "").upper() in DOUBLE_COUNTRIES:
         moved = [(fid, sp, _from(line, DOUBLE_GAP_M), wide) for fid, sp, line, wide in arms]
         more, _cuts = markings.wait_lines([a for a in moved if a[2] is not None], crosswalks, left_hand)
@@ -393,7 +519,7 @@ SPLIT_CURB_W = 0.35
 SPLIT_CURB_H = 0.15
 
 
-def splitters(roads_list, refuges):
+def splitters(roads_list, refuges, *, allow_oneway=True):
     """[{"outline": (k, 3) counter-clockwise, "fid"}] of the splitter islands of the roundabout approaches of roads_list
     ([(fid, spec, pts, lon)]) at the refuge nodes refuges [(x, y)] (secrossings.nodes' "islands"): along the approach's
     centreline from its crossing (the node's foot on it) SPLIT_FAR_M out to SPLIT_NEAR_M towards the ring, SPLIT_HALF_M wide
@@ -411,7 +537,7 @@ def splitters(roads_list, refuges):
     for node in np.asarray(refuges, np.float64).reshape(-1, 2):
         best = None
         for fid, sp, pts, _l in roads_list:
-            if fid not in app or sp.width < SPLIT_MIN_ROAD_M or len(pts) < 2:
+            if fid not in app or sp.width < SPLIT_MIN_ROAD_M or len(pts) < 2 or (sp.oneway and not allow_oneway):
                 continue
             xy = np.asarray(pts, np.float64)
             e0 = float(np.min(dnp.hypot(*(ends - xy[0, :2]).T)))

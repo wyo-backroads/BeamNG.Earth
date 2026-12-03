@@ -95,6 +95,35 @@ class FrenchChurchFacadeTest(unittest.TestCase):
         self.assertGreater(louvres[:, :, 1].min(), 0.)
         self.assertAlmostEqual(louvres[:, :, 1].max(), detail.depth)
 
+    def test_level_four_dresses_two_windows_without_extending_the_wall(self):
+        ring = np.array([(0., 0.), (14., 0.), (14., 6.), (0., 6.)])
+        detail = fc.Detail('window', 0., self.glass, self.metal, self.trim, dressed=True, pointed=True,
+                           depth=.28, relief='nave')
+        fc.wall(self.mesh, ring[0], ring[1], -2., lambda _: 8., self.stone, self.trim, self.shade, ring,
+                [(4., 1.35, 2.4, 4.6, .69), (10., 1.35, 2.4, 4.6, .69)], detail=detail)
+        tris, mats, _ = self.geometry()
+        self.assertEqual(float(tris[:, :, 1].min()), 0.)
+        self.assertAlmostEqual(float(tris[:, :, 1].max()), .28)
+        self.assertGreater((mats == self.metal[0]).sum(), 45)
+        # The stepped stone on the central bay is carved around a deeper reveal.
+        buttress = tris[(np.ptp(tris[:, :, 1], axis=1) > .082)
+                        & (np.abs(tris[:, :, 0]-7.).max(axis=1) < .45)]
+        self.assertGreater(len(buttress), 8)
+        self.assertGreater(np.ptp(buttress[:, :, 2]), 4.5)
+        self.assertLess(len(tris), 570)
+
+    def test_level_four_thin_wall_uses_the_same_shallow_joinery(self):
+        self.ring[2:, 1] = .095
+        data = []
+        for relief in ('', 'nave'):
+            with self.subTest(relief=relief):
+                self.mesh = b.Mesh()
+                detail = fc.Detail('window', 0., self.glass, self.metal, self.trim, dressed=True,
+                                   depth=.28, relief=relief)
+                self.wall(detail, (4., 1.14, 1.65, 2.95, .51))
+                data.append(self.geometry()[0])
+        np.testing.assert_array_equal(*data)
+
     def test_detailed_church_shell_closes_only_on_horizontal_bases(self):
         ring = np.array([(0., 0.), (28., 0.), (28., 15.), (0., 15.)])
         for profile in ('north', 'toulouse'):

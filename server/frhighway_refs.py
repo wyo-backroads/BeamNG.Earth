@@ -93,6 +93,7 @@ def enrich(objects):
         travel = delta/max(dnp.norm(delta), 1e-9)
         matches = [r for r in references if ('ramp_id' not in r or r['ramp_id'] == extra.get('ramp_id'))
                    and (not r.get('fallback_only') or extra.get('fr_bundled'))
+                   and ('match_names' not in r or r['match_names'] == extra['label'].get('names'))
                    and str(r['exit_ref']) == extra['label'].get('ref', '')
                    and dnp.norm((p-r['junction'])*scale) <= r.get('radius_m', 140.)
                    and dnp.matmul(travel, np.asarray(r['travel'])) > .85]

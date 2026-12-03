@@ -217,6 +217,69 @@ def _shift_max(a, r):
     return fast._ef.disc_max(np.ascontiguousarray(a, np.float32), int(r))
 
 
+_CROWN_BANDS = ((BUSH_MIN_M, TREE_MIN_M, 1), (TREE_MIN_M, 8., 2), (8., 15., 3), (15., 1e9, 4))
+
+
+@functools.lru_cache(maxsize=24)
+def _outer_disc(radius, stride):
+    """Flattened disc offsets after the central 3×3 square has been tested."""
+    return np.asarray([y * stride + x for y in range(-radius, radius + 1) for x in range(-radius, radius + 1)
+                       if max(abs(x), abs(y)) > 1 and x*x + y*y <= radius*(radius + 1)], dtype=np.intp)
+
+
+def _canopy_tops(heights, merc_scale):
+    """Same zoned disc maxima, with wider comparisons limited to possible crowns on sparse rasters."""
+    radii = tuple(max(1, int(round(r * merc_scale))) for _, _, r in _CROWN_BANDS)
+    widest = radii[-1]
+    tops = np.zeros(heights.shape, bool)
+    if not heights.size:
+        return tops
+
+    possible = padded = None
+    if widest <= 8:
+        lowest, highest = heights.min(), heights.max()
+        if lowest == highest:
+            tops.fill(BUSH_MIN_M <= lowest < 1e9)
+            return tops
+        if np.isfinite(lowest) and np.isfinite(highest):
+            # Every disc includes the central 3×3 square. Drop strictly
+            # shorter pixels here while keeping tied, flat canopy tops.
+            column = heights.copy()
+            np.maximum(column[1:], heights[:-1], out=column[1:])
+            np.maximum(column[:-1], heights[1:], out=column[:-1])
+            possible = heights >= column
+            possible[:, 1:] &= heights[:, 1:] >= column[:, :-1]
+            possible[:, :-1] &= heights[:, :-1] >= column[:, 1:]
+            del column
+
+    for (lo, hi, _), radius in zip(_CROWN_BANDS, radii):
+        band = (heights >= lo) & (heights < hi)
+        if possible is not None:
+            band &= possible
+        count = np.count_nonzero(band)
+        if not count:
+            continue
+        if possible is not None and radius == 1:
+            tops |= band
+        elif possible is None or count * radius * (radius + 1) > heights.size:
+            padded = None
+            tops |= band & (heights >= _shift_max(heights, radius))
+        else:
+            if padded is None:
+                padded = np.pad(heights, widest, constant_values=-np.inf).ravel()
+            stride = heights.shape[1] + 2 * widest
+            offsets = _outer_disc(radius, stride)
+            yy, xx = np.nonzero(band)
+            pixels = (yy + widest) * stride + xx + widest
+            # Bound the temporary gather, even across wide flat crowns.
+            for start in range(0, count, 1024):
+                block = slice(start, start + 1024)
+                indices = pixels[block]
+                outer = padded[indices[:, None] + offsets].max(axis=1)
+                tops[yy[block], xx[block]] = padded[indices] >= outer
+    return tops
+
+
 def _dilate(m, r):
     """Bool mask grown by r pixels (a square window, separable)."""
     out = m.copy()
@@ -541,12 +604,8 @@ class Vegetation:
         # smoothed heights (3 x 3 mean), then the local maxima by height band
         p = np.pad(h, 1, mode="edge")
         hs = sum(p[a:a + n_r, b:b + n_c] for a in range(3) for b in range(3)) / 9.0
-        tops = np.zeros(h.shape, bool)
         k = _merc_k((lat0 + lat1) / 2)     # (the radii below in pixels at MERC_REF_LAT: scaled to the ground's)
-        for lo_m, hi_m, r in ((BUSH_MIN_M, TREE_MIN_M, 1), (TREE_MIN_M, 8.0, 2), (8.0, 15.0, 3), (15.0, 1e9, 4)):
-            band = (hs >= lo_m) & (hs < hi_m)
-            if band.any():
-                tops |= band & (hs >= _shift_max(hs, max(1, int(round(r * k)))))
+        tops = _canopy_tops(hs, k)
         tops &= ~blocked
         tops[~rj, :] = False
         tops[:, ~ci] = False

@@ -1,0 +1,64 @@
+# French Scenery test checklist
+
+This development build runs on BeamNG.Earth **1.10.1-beta**. It includes the changes made since the public French Scenery 1.0.2 release.
+
+## Launch on Windows
+
+1. Close BeamNG.drive and any BeamNG.Earth launcher or server.
+2. Extract the test branch ZIP into a new folder. Open the folder containing `tester_france.bat`.
+3. Run `tester_france.bat` and follow the prompts. Select your active BeamNG.drive user folder if asked.
+4. Leave the server window open. Start BeamNG.drive and choose **Freeroam → BeamNG.Earth**.
+
+The tester replaces the installed BeamNG.Earth mod in the selected user folder. The official TecnaGamer launcher switches that installation back to its official build when it runs against the same user folder. Run `tester_france.bat` again to return to the French test build. Disable the standalone Business Signs mod in Mods Manager if you have it installed, since this build includes the French edition.
+
+## Buildings and architecture
+
+- **14 office styles.** The original precast courtyard and ribbon-window business-park offices are joined by timber pavilions, terraced offices, brick conversions, glazed towers, limestone mansard conversions, Art Deco, postwar concrete, and 1960s–70s administration blocks.
+- **11 apartment styles.** Look for estate slabs, point towers, interwar brick, reconstruction blocks, staggered blocks, terraces, loggias, timber and zinc, and brick infill. Confirmed street fronts can get real balcony slabs and rails, including tall blocks whose storefronts have no generated door.
+- **12 industrial and retail frontages.** Look for warehouses, cold storage, brick depots, parcel buildings, workshop and trade units, garden centres, laboratories, joineries, builders' merchants, and municipal depots. The new models leave loading areas clear of static vehicles.
+- **Fit and mapped finishes.** Models reuse mapped footprints, heights, floors, roofs and use. Office styles can follow façade and roof material and colour tags. A mapped construction year helps choose an office or apartment era. More specific massing follows the supplied geometry.
+- **Regional homes and historic centres.** Check adapted Paris stone façades and mansards, regional brick and render, shutters, sill and lintel profiles, fitted windows, chimneys, gutters and local roof textures. Alsace half-hip chimneys now sit into the sloped roof.
+- **Churches and landmarks.** Check Level 4 masonry, arches, window surrounds and bell details on regional churches. Large mapped landmarks use the existing cathedral, keep, château and manor families.
+- **Close-range detail.** The current level of detail gives older city façades shallow stone balcony projections on eligible frontage. Open-work Paris balcony and extra landmark concept renders are design studies. The new apartment balconies are part of the running build.
+
+## Streets, storefronts and rural scenery
+
+- **Paris and town centres.** Look for small stock BeamNG trees, awnings, black sidewalk bollards, corner rails, cobbled squares, fountain variants, cafés and animated green pharmacy crosses. Furniture needs a suitable mapped location and clear space away from road lanes and ramps.
+- **Shopfronts and business signs.** Check fitter awnings, café tables and chairs where there is room, produce and baguette displays, readable signs and optional town names. The French catalog and storefront placement use the existing French Business Signs integration.
+- **Rural props and details.** Look for tractors and trailers near barns, firewood, milk churns, dumpsters, bottle banks, C6 bus-stop signs, cycle racks, and round bales that remain in selected fields year-round. The Level 4 pass adds finish and wear detail to these assets.
+- **Tolls and water towers.** Check fitted huts and clearance at toll plazas, roof seams and edges, lighting and payment details. On concrete water towers, look for panel seams, louvres and access details.
+
+## Roads, signs and loading
+
+- **Dijon D700 guides.** Drive both approaches at the Varois-et-Chaignot and Couternon exits. Approach-specific signs now use directional destination fallbacks for the affected connections.
+- **Nationwide destination fallback.** Where evidence is available, check motorway and ordinary road route numbers, directional arrows, place names, motorway panels, service destinations and names. Start at the Marck A16 approach and then try a similar route elsewhere in France.
+- **French rural and motorway details.** Look for campsites, service and toll approaches, route panels, priority signs, emergency phones and shoulder lay-bys, tunnel entrance and exit signs, and local attractions. Their placement depends on available map data.
+- **Roundabout approaches.** Check smoother entry and exit pavement, give-way paint, splitter islands, and curved sidewalk returns. Raised curbs and gravel should stay out of the driving lanes at splits.
+- **Tile recovery.** Optional detail can fall back while the main geometry loads; background retries are bounded. Revisit the A43 at La Tour-du-Pin where the earlier report showed 40 of 42 road and building tiles loaded. Pay attention to the bridge deck, road surface and whether the count completes.
+- **Performance.** Close-range façade work uses bounded meshes. Distant buildings are batched, and the existing collision meshes are preserved. The church and sidewalk-furniture passes do less work. Nine cached geotile replays retained 507 buildings and verified distant/collision parity. Server timing does not measure in-game FPS, RAM use or visual pop-in.
+
+## Places to inspect
+
+Coordinates point to the feature or an approach area. Choose a nearby driving lane for the spawn point.
+
+| Area | Latitude, longitude | What to look for |
+| --- | --- | --- |
+| Paris Hôtel de Ville | `48.85699, 2.35002` | Historic street walls, one office and an apartment treatment |
+| La Défense | `48.89250, 2.23700` | Courtyard/infill and plain ribbon-window offices, terraced and civic treatments |
+| Lyon Cordeliers | `45.76470, 4.83540` | Apartment balcony details in dense city blocks |
+| Wisques industrial area | `50.72514, 2.16942` | Workshop and municipal industrial frontages |
+| L’Isle-d’Abeau | `45.60001, 5.23453` | Retail halls and commercial frontages |
+| Setques church and A26 toll | `50.71266, 2.16229` / `50.71905, 2.17249` | Stone and window detail, then the toll canopy and booths |
+| Combloux | `45.89609, 6.64192` | Alpine church, roof and regional building details |
+| Calais water tower and bakery | `50.9571147, 1.8761574` / `50.9578848, 1.8495759` | Tower surface detail and storefront display |
+| Leulinghem field | `50.7171765, 2.1869934` | Look east from Rue de Wisques for round bales |
+| Dijon D700 | `47.3445220, 5.1521456` | Start on heading 283°, then drive the opposing approach |
+| Marck A16 | `50.9346909, 1.9852743` | Heading 279° for destination fallback boards |
+| La Roche-de-Rame N94 | `44.7570493, 6.5738761` | Rural directions, campsite signs and local destinations |
+| Calais Rue du N | `50.9651136, 1.8742820` | Heading 020° for sidewalk sweep and splitter clearance |
+| Hénoville roundabout | `50.5235535, 1.9622180` | Westbound approach, walkway ends, paint and gravel clearance |
+| La Tour-du-Pin A43 | `45.56163, 5.42990` | Reload the reported 99% tile area and inspect the crossing |
+| A89 Violay | `45.8642208, 4.3782243` | Heading 246° for tunnel signs |
+| A26 Thérouanne | `50.6691201, 2.2528845` | Heading 331° for the roadside SOS installation |
+
+For a bug report, note coordinates, heading, whether the area was already cached, and what happened when driving the opposite approach or revisiting the tile. A screenshot and the matching server-log timestamp help identify the affected tile.

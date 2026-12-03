@@ -161,18 +161,20 @@ def _has_destinations(label):
 
 
 def index_through_labels(objects):
-    """Posted mainline legends by their mapped OSM way, without using ramp destinations."""
+    """Mainline legends by their mapped OSM way, with the inferred records marked."""
     labels = {}
     for obj in objects:
         if extra := obj.get('through'):
             ids, label, point = extra['main_ids'], extra['label'], extra['point']
+            inferred = bool(extra.get('fr_inferred_destination'))
         elif (extra := obj.get('exit')) and extra.get('main_id') is not None:
             ids, label, point = (extra['main_id'],), through_content(extra), extra['approach'][-1]
+            inferred = False
         else:
             continue
         if _has_destinations(label):
             for wid in ids:
-                labels.setdefault(wid, []).append((obj['id'], point, extra['approach'], label))
+                labels.setdefault(wid, []).append((obj['id'], point, extra['approach'], label, inferred))
     return labels
 
 
@@ -185,8 +187,8 @@ def mapped_through_label(frame, pavements, match, labels_by_way):
     _, fid, near, travel, _ = match
     way = exitsigns._way_id(fid)
     records = labels_by_way.get(way, ())
-    labels, nearest = set(), None
-    for oid, point, path, label in records:
+    labels = ({}, {})  # explicit legends always take precedence over inferred ones
+    for oid, point, path, label, inferred in records:
         q, = exitsigns._xy(frame, [point])
         distance = dnp.norm(q-near[6])
         if distance > 1500.:
@@ -199,11 +201,12 @@ def mapped_through_label(frame, pavements, match, labels_by_way):
             continue
         label = frhighwaysigns.full_label(label)
         names = tuple(signmesh.clean(name) for name in label.get('names', ()))
-        labels.add(names)
         found = (distance, oid, label)
+        nearest = labels[inferred].get(names)
         if nearest is None or found[:2] < nearest[:2]:
-            nearest = found
-    return nearest[2] if len(labels) == 1 else None
+            labels[inferred][names] = found
+    matching = labels[0] or labels[1]
+    return next(iter(matching.values()))[2] if len(matching) == 1 else None
 
 
 def full_exit_destinations(obj):
@@ -681,13 +684,17 @@ def place_through(frame, obj, pavements, area, elev, chunks=()):
         return [], []
     travel = near[7]
     median = content.get('fr_median') is True
+    tags = extra.get('main_tags', {})
+    expressway = exitsigns.is_expressway(tags)
     if not median and content.get('distances') and len(content['distances']) == len(content['names']):
         sign = confirmation(frame, obj, pavements, q, travel, area, elev, chunks)
         return ([sign] if sign else []), []
     if frhighwaysigns.departmental(content) and not content.get('distances'):
-        found = throughsigns._candidate(pavements, q, travel, extra['main_ids'],
-                                        exact=extra.get('fr_bundled', False))
-        opposite = opposing_trunk(pavements, found)
+        classes = (tags['highway'],) if expressway else exitsigns.MAIN_CLASSES
+        found = throughsigns._candidate(pavements, q, travel, extra['main_ids'], classes=classes,
+                                        exact=extra.get('fr_bundled', False) or expressway)
+        opposite = (opposing_carriageway(pavements, found) if expressway and found is not None else
+                    opposing_trunk(pavements, found))
         if opposite is not None:
             content = dict(content, fr_d62a=True)
             obj = dict(obj, through=dict(extra, label=content))
@@ -696,10 +703,15 @@ def place_through(frame, obj, pavements, area, elev, chunks=()):
             return ([sign] if sign else []), []
     if median:
         return [], []
-    lanes = frhighwaysigns.lane_count(pavements, q, travel, extra['main_ids'], extra.get('main_tags'))
+    lanes = frhighwaysigns.lane_count(pavements, q, travel, extra['main_ids'], tags)
+    if expressway:
+        content = dict(content, fr_expressway=True)
     boards = frhighwaysigns.planned_panels(content, None, lanes, '', 1)
     if not boards:
         return [], []
+    if expressway:
+        for panel in boards:
+            panel['fr_expressway'] = True
     assembly = throughsigns._assembly(frame, obj, pavements, q, travel, area, elev, chunks,
                                       None, branch_panels=boards)
     return [], [assembly] if assembly else []

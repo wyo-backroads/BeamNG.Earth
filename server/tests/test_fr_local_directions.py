@@ -129,6 +129,18 @@ class LocalDirectionsTest(unittest.TestCase):
         self.assertFalse(self.place(box=(150.0, 0.0, 406.0, 256.0))[1])
         self.assertEqual(len(self.place()[1]), 1)
 
+    def test_clearance_shares_a_yield_pole_and_sees_newly_placed_signs(self):
+        empty = signplacement.Context()
+        occupied = [(np.array([121., 120.]), 1., 4),
+                    (np.array([121.8, 121.8]), 1., None)]
+        clear = directions.Clearance(BOX, fr, empty, empty, empty, occupied)
+        spot, facing = np.array([120.5, 120.]), np.array([0., -1.])
+        self.assertFalse(clear.face(spot, 0., facing, 2., []))
+        self.assertTrue(clear.face(spot, 0., facing, 2., [], share=4))
+        self.assertTrue(clear.face(np.array([120., 120.]), 0., facing, 2., []))  # exactly one metre
+        occupied.append((spot, 1., None))
+        self.assertFalse(clear.face(spot, 0., facing, 2., [], share=4))
+
     def test_current_village_and_unmapped_town_hall_are_filtered(self):
         north, east = self.plan['panels']
         north = dict(north, names=['Lembach', 'Mairie'], local=True)
@@ -672,6 +684,65 @@ class LocalDirectionsTest(unittest.TestCase):
                          ['A75', 'MONTGON', 'Musée du Canal'])
         self.assertIn(signmesh.BLUE, mesh.tm)
         self.assertIn(mesh.materials.index(frscenery_signs.BROWN), mesh.tm)
+
+    @staticmethod
+    def entry(x, y, name, way, direction):
+        lat, lon, _ = FRAME.enu_to_geodetic(x, y, 0.)
+        return dict(lat=lat, lon=lon, name=name, way=way, direction=direction, kind='begin')
+
+    def test_unlisted_rural_junction_recovers_straight_names_in_both_driving_directions(self):
+        roads = [self.incoming, self.north, road('e', [(150., 120.), (305., 120.)])]
+        entries = [self.entry(77., 120., 'Valmont', 1, 'E'), self.entry(240., 120., 'Montbois', 3, 'W')]
+        records = directions.add(FRAME, roads, BOX, fr, signmesh.Mesh(), self.ways, data=[], town_entries=entries)
+        boards = [r for r in records if r['kind'] == 'direction-advance']
+        self.assertEqual(len(boards), 2)
+        self.assertCountEqual([(p['turn'], p['names'][0]) for r in boards for p in r['panels']],
+                              [('straight', 'MONTBOIS'), ('straight', 'VALMONT')])
+        self.assertTrue(all(r['distance_to_entry_m'] == 100 for r in boards))
+        self.assertTrue(any(r['into'][0] < -.95 for r in boards))
+        self.assertTrue(any(r['into'][0] > .95 for r in boards))
+
+    def test_partial_rural_stack_keeps_signed_names_and_fills_only_the_missing_branch(self):
+        plan = dict(self.plan, junction='intersection', panels=self.plan['panels'][:1])
+        entries = [self.entry(225., 120., 'Semuy', 3, 'W'), self.entry(150., 196., 'Other place', 2, 'S')]
+        _, records = self.place(plan=plan, town_entries=entries)
+        stack = next(r for r in records if r['kind'] == 'direction-advance' and r['id'].startswith(plan['id']))
+        names = [n for p in stack['panels'] for n in p['names']]
+        self.assertCountEqual(names, ['MONTGON', 'LE CHESNE', 'SEMUY'])
+        _, reviewed = self.place(plan=dict(plan, reviewed=True), town_entries=entries)
+        self.assertNotIn('SEMUY', {n for r in reviewed if r['id'].startswith(plan['id'])
+                                    for p in r['panels'] for n in p['names']})
+
+        def narrow(*args, **opts):
+            previous = opts.get('owner_width')
+            if previous is not None and args[4] > previous:
+                return None
+            return mount(*args, **opts)
+
+        mount = directions._position
+        entries = [self.entry(225., 120., 'Montbois-les-Jardins', 3, 'W')]
+        with patch.object(directions, '_position', side_effect=narrow):
+            _, cramped = self.place(plan=plan, town_entries=entries)
+        board = next(r for r in cramped if r['kind'] == 'direction-advance')
+        self.assertEqual([n for p in board['panels'] for n in p['names']], ['MONTGON', 'LE CHESNE'])
+
+    def test_roundabout_single_verified_town_gets_a_diagram_and_exit_legend(self):
+        _, rows = self.roundabout_case(exit_direction=1)
+        options = dict(data=[], roundabouts={'ring'}, town_entries=[self.entry(238., 128., 'Altwiller', 3, 'W')])
+        boards = directions.add(FRAME, rows, BOX, fr, signmesh.Mesh(), self.ways, **options)
+        advance, = [r for r in boards if r['kind'] == 'roundabout-advance']
+        self.assertEqual([(p['turn'], p['names']) for p in advance['panels']], [('straight', ['Altwiller'])])
+        exit_board, = [r for r in boards if r['kind'] == 'direction-exit']
+        self.assertEqual(exit_board['panels'][0]['names'], ['ALTWILLER'])
+        # A nearby entry on a different OSM way or for the opposite direction
+        # cannot supply a name even if it projects onto the same geometry.
+        for way, heading in ((99, 'W'), (3, 'E')):
+            rejected = dict(options, town_entries=[self.entry(238., 128., 'Altwiller', way, heading)])
+            self.assertEqual(directions.add(FRAME, rows, BOX, fr, signmesh.Mesh(), self.ways, **rejected), [])
+
+    def test_corsican_territorial_ref_is_a_verified_numbered_outlet(self):
+        self.assertEqual(directions._route_refs('E 25;T20'), (('E', '25'), ('T', '20')))
+        self.assertEqual(directions._network_legend('secondary', 'E 25;T20')[1], 'T 20')
 
 
 class SplitExitTest(unittest.TestCase):

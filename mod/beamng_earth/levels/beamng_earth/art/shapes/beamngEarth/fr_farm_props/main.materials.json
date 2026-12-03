@@ -261,7 +261,8 @@
         ],
         "roughnessFactor": 0.91,
         "metallicFactor": 0.0,
-        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_farm_props/straw.color.dds"
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_farm_props/straw.color.dds",
+        "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_farm_props/straw.normal.dds"
       }
     ],
     "persistentId": "2d23c058-ebb6-52c4-aa8d-9028f4ee5204"
@@ -281,7 +282,8 @@
         ],
         "roughnessFactor": 0.92,
         "metallicFactor": 0.0,
-        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_farm_props/straw.color.dds"
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_farm_props/straw.color.dds",
+        "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_farm_props/straw.normal.dds"
       }
     ],
     "persistentId": "e0893345-1c33-570d-b075-1d869b677f9e"
@@ -301,7 +303,8 @@
         ],
         "roughnessFactor": 0.94,
         "metallicFactor": 0.0,
-        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_farm_props/straw.color.dds"
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_farm_props/straw.color.dds",
+        "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_farm_props/straw.normal.dds"
       }
     ],
     "persistentId": "8ad7cd6f-b8fc-5391-921a-a104b0dee16e"
@@ -378,7 +381,8 @@
         ],
         "roughnessFactor": 0.91,
         "metallicFactor": 0.0,
-        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_farm_props/end_grain.color.dds"
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_farm_props/end_grain.color.dds",
+        "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_farm_props/end_grain.normal.dds"
       }
     ],
     "persistentId": "4964f6dd-76ad-56af-b85e-c7a48370c900"
@@ -398,7 +402,8 @@
         ],
         "roughnessFactor": 0.93,
         "metallicFactor": 0.0,
-        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_farm_props/end_grain.color.dds"
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_farm_props/end_grain.color.dds",
+        "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_farm_props/end_grain.normal.dds"
       }
     ],
     "persistentId": "d0c86e9f-7662-56d8-8031-497f65aeb9f2"

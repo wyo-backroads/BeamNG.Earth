@@ -16,7 +16,8 @@
         ],
         "metallicFactor": 0.0,
         "roughnessFactor": 0.78,
-        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_shop_props/wear.color.dds"
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_shop_props/wear.color.dds",
+        "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_shop_props/wear.normal.dds"
       }
     ]
   },
@@ -57,7 +58,8 @@
         ],
         "metallicFactor": 0.66,
         "roughnessFactor": 0.58,
-        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_shop_props/wear.color.dds"
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_shop_props/wear.color.dds",
+        "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_shop_props/wear.normal.dds"
       }
     ]
   },
@@ -78,7 +80,8 @@
         ],
         "metallicFactor": 0.0,
         "roughnessFactor": 0.6,
-        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_shop_props/wear.color.dds"
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_shop_props/wear.color.dds",
+        "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_shop_props/wear.normal.dds"
       }
     ]
   },
@@ -99,7 +102,8 @@
         ],
         "metallicFactor": 0.0,
         "roughnessFactor": 0.59,
-        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_shop_props/wear.color.dds"
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_shop_props/wear.color.dds",
+        "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_shop_props/wear.normal.dds"
       }
     ]
   },
@@ -120,7 +124,8 @@
         ],
         "metallicFactor": 0.0,
         "roughnessFactor": 0.6,
-        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_shop_props/wear.color.dds"
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_shop_props/wear.color.dds",
+        "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_shop_props/wear.normal.dds"
       }
     ]
   },
@@ -141,7 +146,8 @@
         ],
         "metallicFactor": 0.22,
         "roughnessFactor": 0.75,
-        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_shop_props/wear.color.dds"
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_shop_props/wear.color.dds",
+        "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_shop_props/wear.normal.dds"
       }
     ]
   },
@@ -162,7 +168,8 @@
         ],
         "metallicFactor": 0.26,
         "roughnessFactor": 0.83,
-        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_shop_props/wear.color.dds"
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_shop_props/wear.color.dds",
+        "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_shop_props/wear.normal.dds"
       }
     ]
   },
@@ -203,7 +210,8 @@
         ],
         "metallicFactor": 0.0,
         "roughnessFactor": 0.65,
-        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_shop_props/wear.color.dds"
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_shop_props/wear.color.dds",
+        "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_shop_props/wear.normal.dds"
       }
     ]
   },
@@ -224,7 +232,8 @@
         ],
         "metallicFactor": 0.0,
         "roughnessFactor": 0.84,
-        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_shop_props/wood.color.dds"
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_shop_props/wood.color.dds",
+        "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_shop_props/wood.normal.dds"
       }
     ]
   },
@@ -245,7 +254,8 @@
         ],
         "metallicFactor": 0.0,
         "roughnessFactor": 0.9,
-        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_shop_props/weave.color.dds"
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_shop_props/weave.color.dds",
+        "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_shop_props/weave.normal.dds"
       }
     ]
   },
@@ -266,7 +276,8 @@
         ],
         "metallicFactor": 0.0,
         "roughnessFactor": 0.85,
-        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_shop_props/wear.color.dds"
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_shop_props/wear.color.dds",
+        "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_shop_props/wear.normal.dds"
       }
     ]
   },
@@ -287,7 +298,8 @@
         ],
         "metallicFactor": 0.0,
         "roughnessFactor": 0.88,
-        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_shop_props/wear.color.dds"
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_shop_props/wear.color.dds",
+        "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_shop_props/wear.normal.dds"
       }
     ]
   },
@@ -308,7 +320,8 @@
         ],
         "metallicFactor": 0.0,
         "roughnessFactor": 0.96,
-        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_shop_props/wear.color.dds"
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_shop_props/wear.color.dds",
+        "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_shop_props/wear.normal.dds"
       }
     ]
   },
@@ -349,7 +362,8 @@
         ],
         "metallicFactor": 0.0,
         "roughnessFactor": 0.54,
-        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_shop_props/wear.color.dds"
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_shop_props/wear.color.dds",
+        "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_shop_props/wear.normal.dds"
       }
     ]
   },
@@ -370,7 +384,8 @@
         ],
         "metallicFactor": 0.0,
         "roughnessFactor": 0.64,
-        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_shop_props/wear.color.dds"
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_shop_props/wear.color.dds",
+        "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_shop_props/wear.normal.dds"
       }
     ]
   },

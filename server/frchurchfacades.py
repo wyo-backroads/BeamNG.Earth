@@ -23,6 +23,7 @@ class Detail:
     dressed: bool = False
     pointed: bool = False
     depth: float = .20
+    relief: str = ''
 
 
 def _arch(centre, half, sill, spring, rise, pointed):
@@ -86,11 +87,14 @@ def _joinery(mesh, at, rim, depth, shade, detail, tile):
     # Closed fittings end at the same plane as the backing.
     back = depth
     if kind == 'belfry':
-        for f in (.18, .40, .62, .84):
+        carved = detail.relief and depth >= .14
+        blade_relief = min(.14, depth*.72) if carved else relief
+        fractions = (.11, .265, .42, .575, .73, .885) if carved else (.18, .40, .62, .84)
+        for f in fractions:
             z = sill+f*height
-            blade = min(.043, height*.068)
+            blade = min(.043, height*(.057 if carved else .068))
             _raised_member(mesh, at, left+.01, right-.01, z-blade, z+blade,
-                           back, relief, relief*.60, detail.framing, tile)
+                           back, blade_relief, blade_relief*.58, detail.framing, tile)
     elif kind == 'door':
         seam = min(.023, width*.06)
         _raised_member(mesh, at, centre-seam, centre+seam, sill+.013, crown-.09,
@@ -103,12 +107,22 @@ def _joinery(mesh, at, rim, depth, shade, detail, tile):
                            back, relief, 0., detail.framing, tile)
     elif kind == 'window':
         mullion = min(.048, width*.09)
+        carved = detail.relief and depth >= .14
+        mullion_relief = min(.10, depth*.58) if carved else relief
         _raised_member(mesh, at, centre-mullion, centre+mullion, sill+.01, crown-.065,
-                       back, relief, 0., detail.framing, tile)
-        if detail.dressed:
-            z = sill+.58*height
-            for a, b in ((left+.014, centre-mullion-.005), (centre+mullion+.005, right-.014)):
-                _raised_member(mesh, at, a, b, z-.027, z+.027, back, relief*.74, 0., detail.framing, tile)
+                       back, mullion_relief, 0., detail.framing, tile)
+        if detail.dressed or carved:
+            fractions = (.42, .73) if carved and width >= .64 else (.58,)
+            for f in fractions:
+                z = sill+f*height
+                if carved:
+                    # The crossing is under the deeper mullion, making a single bar sufficient.
+                    _raised_member(mesh, at, left+.014, right-.014, z-.023, z+.023,
+                                   back, mullion_relief*.65, 0., detail.framing, tile)
+                else:
+                    for a, b in ((left+.014, centre-mullion-.005), (centre+mullion+.005, right-.014)):
+                        _raised_member(mesh, at, a, b, z-.027, z+.027,
+                                       back, relief*.74, 0., detail.framing, tile)
 
 
 def _stone_inlays(length, top, ground, openings, detail, trim):
@@ -143,7 +157,129 @@ def _stone_inlays(length, top, ground, openings, detail, trim):
     return inlays
 
 
-def wall(mesh, p, q, base, roof, masonry, trim, shade, footprint, windows=(), ridge=None, *, detail=None):
+def _bounds(outline):
+    xs, zs = zip(*outline)
+    return min(xs), max(xs), min(zs), max(zs)
+
+
+def _clear(bounds, occupied, gap=.025):
+    left, right, low, high = bounds
+    return all(right+gap < a or b+gap < left or high+gap < c or d+gap < low for a, b, c, d in occupied)
+
+
+def _mouldings(openings, length, top, base):
+    """Fit a dressing around an actual opening, with space for its full stone border."""
+    bounds = [_bounds(outline) for outline, _, _ in openings]
+    outer = []
+    for i, (outline, depth, joinery) in enumerate(openings):
+        dressing = None
+        if joinery and joinery.relief and depth >= .105:
+            left, sill = outline[0]
+            right = outline[1][0]
+            centre, crown = outline[4]
+            spring = outline[2][1]
+            half = (right-left)*.5
+            margin = min(half*.36, .20 if joinery.kind == 'door' else .125)
+            candidate = _arch(centre, half+margin, sill-margin*.43, spring,
+                              crown-spring+margin*.74, joinery.pointed)
+            b0, b1, lo, hi = _bounds(candidate)
+            if (b0 > .06 and b1 < length-.06 and lo > base+.02
+                    and min(top(b0), top(b1), top(centre)) > hi+.075
+                    and _clear((b0, b1, lo, hi), bounds[:i]+bounds[i+1:])):
+                dressing = candidate
+                bounds[i] = (b0, b1, lo, hi)
+        outer.append(dressing)
+    return outer
+
+
+def _ring_course(mesh, at, outer, inner, outside, inside, material, tile):
+    """Build a stone slope between two face rings at different depths."""
+    front = [at(x, z, outside) for x, z in outer]
+    back = [at(x, z, inside) for x, z in inner]
+    for i, (x, z) in enumerate(outer):
+        j = (i+1) % len(outer)
+        u, v = outer[j]
+        ra, rb = inner[i], inner[j]
+        run = math.hypot(u-x, v-z)/tile
+        v0 = math.hypot(inside-outside, math.hypot(ra[0]-x, ra[1]-z))/tile
+        v1 = math.hypot(inside-outside, math.hypot(rb[0]-u, rb[1]-v))/tile
+        mesh.quad(front[i], front[j], back[j], back[i],
+                  (0., 0.), (run, 0.), (run, v1), (0., v0), material)
+
+
+def _facade_inlays(length, top, detail, openings, inlays, valid_inset):
+    """Cut relief into mapped wall planes, leaving their original exterior and clearance intact."""
+    if not detail or not detail.relief or not openings or length < 1.55:
+        return ()
+    occupied = [_bounds(outline) for outline in openings]
+    occupied += [_bounds(outline) for outline, _ in inlays]
+    carved = []
+
+    def place(outline):
+        left, right, low, high = _bounds(outline)
+        if (left >= .08 and right <= length-.08 and high-low > .065 and right-left > .16
+                and min(top(left), top(right), top((left+right)*.5)) > high+.055
+                and _clear((left, right, low, high), occupied) and valid_inset(left, right, .102)):
+            carved.append(outline)
+            occupied.append((left, right, low, high))
+
+    def rect(left, right, low, high):
+        place([(left, low), (right, low), (right, high), (left, high)])
+
+    x0, x1 = .10, length-.10
+    eave = min(top(x0), top(x1))
+    ground = detail.ground
+    if ground is None:
+        if openings:
+            sill = min(_bounds(opening)[2] for opening in openings)
+            rect(x0, x1, sill-.25, sill-.10)
+        return carved
+
+    height = eave-ground
+    if height < 3.1:
+        return carved
+    rect(x0, x1, eave-.48, eave-.30)
+    if detail.relief in ('fort', 'estate') and height >= 5.:
+        rect(x0, x1, ground+.52, ground+.69)
+
+    # The jambs and corner blocks are cut into the wall's own skin.
+    for l, r, sill, crown in [b for b in occupied if b[2] <= ground+.11 and b[3] > ground+1.1][:1]:
+        rect(l-.29, l-.07, ground+.16, crown-.36)
+        rect(r+.07, r+.29, ground+.16, crown-.36)
+    if detail.dressed and length >= 4.1 and height >= 4.2:
+        z = ground+1.72
+        rect(x0, x0+.37, z, z+.38)
+        rect(x1-.37, x1, z, z+.38)
+
+    if detail.relief in ('nave', 'cathedral') and length >= 9. and height >= 5. and len(openings) >= 2:
+        apertures = sorted(_bounds(opening) for opening in openings)
+        candidates = [(right[0]-left[1], (right[0]+left[1])*.5)
+                      for left, right in zip(apertures, apertures[1:]) if right[0]-left[1] >= 1.42]
+        foot, shoulder = ground+.43, ground+height*.34
+        high = min(eave-.74, ground+height*.70)
+        for _, x in sorted(candidates, reverse=True)[:2]:
+            place([(x-.39, foot), (x+.39, foot), (x+.39, shoulder), (x+.24, shoulder),
+                   (x+.24, high), (x-.24, high), (x-.24, shoulder), (x-.39, shoulder)])
+    return carved
+
+
+def _carved_course(mesh, at, outline, material, shade, z0, tile):
+    """A shaded bevel around the face of a stone course within the mapped wall."""
+    points = np.asarray(outline, np.float64)
+    centre = points.mean(0)
+    if len(points) == 4:
+        rim = centre+(points-centre)*np.array((.90, .81))
+        _ring_course(mesh, at, outline, rim.tolist(), 0., .055, shade, tile)
+        _wall_surface(mesh, at, rim, (), material, .055, z0, tile)
+    else:
+        trench = centre+(points-centre)*np.array((.84, .90))
+        face = centre+(points-centre)*np.array((.70, .80))
+        _ring_course(mesh, at, outline, trench.tolist(), 0., .099, shade, tile)
+        _ring_course(mesh, at, trench.tolist(), face.tolist(), .099, .017, material, tile)
+        _wall_surface(mesh, at, face, (), material, .017, z0, tile)
+
+
+def wall(mesh, p, q, base, roof, masonry, trim, shade, footprint, windows=(), ridge=None, *, detail=None, breaks=()):
     """Build a footprint-fitted wall. Openings can override its detail or role as a sixth value."""
     from buildings import SIDING_UV_M
 
@@ -154,13 +290,19 @@ def wall(mesh, p, q, base, roof, masonry, trim, shade, footprint, windows=(), ri
     tangent = delta/length
     inward = np.array([-tangent[1], tangent[0]])
     ground = detail.ground if detail else None
+    px, py = map(float, p)
+    tx, ty = map(float, tangent)
+    nx, ny = -ty, tx
 
     def at(x, z, inset=0.):
-        a = p+x*tangent+inset*inward
-        return float(a[0]), float(a[1]), z
+        return px + x*tx + inset*nx, py + x*ty + inset*ny, z
 
     def top(x):
         return roof(p+x*tangent)
+
+    def valid_inset(left, right, depth):
+        samples = p+np.linspace(left, right, 5)[:, None]*tangent
+        return contains_points(footprint, samples+depth*inward).all()
 
     openings = []
     bounds = []
@@ -179,30 +321,34 @@ def wall(mesh, p, q, base, roof, masonry, trim, shade, footprint, windows=(), ri
         if isinstance(joinery, str):
             joinery = replace(detail, kind=joinery) if detail else None
         depth = joinery.depth if joinery else .062
-        samples = np.linspace(left, right, 5)
-        inner = p+samples[:, None]*tangent
-        if not contains_points(footprint, inner+(depth-.0001)*inward).all():
+        if not valid_inset(left, right, depth-.0001):
             depth = .062
-            if not contains_points(footprint, inner+depth*inward).all():
+            if not valid_inset(left, right, depth):
                 continue
         outline = _arch(centre, half, sill, spring, rise, joinery.pointed if joinery else True)
         openings.append((outline, depth, joinery))
         bounds.append((left, right, sill, crown))
 
-    apertures = [h for h, _, _ in openings]
+    dressings = _mouldings(openings, length, top, base) if detail and detail.relief else [None]*len(openings)
+    dressings = [d if d is not None and valid_inset(d[0][0], d[1][0], .08) else None for d in dressings]
+    apertures = [d or h for d, (h, _, _) in zip(dressings, openings)]
     inlays = _stone_inlays(length, top, ground, apertures, detail, trim)
+    carved = _facade_inlays(length, top, detail, apertures, inlays, valid_inset)
     boundary = [(0., base), (length, base), (length, top(length))]
     if ridge is not None and 1e-5 < ridge < length-1e-5:
         boundary.append((ridge, top(ridge)))
+    boundary.extend((x, top(x)) for x in reversed(breaks))
     boundary.append((0., top(0.)))
     tile = SIDING_UV_M
     wall_z = ground if ground is not None else base
-    holes = apertures + [h for h, _ in inlays]
+    holes = apertures + [h for h, _ in inlays] + list(carved)
     _wall_surface(mesh, at, boundary, holes, masonry, 0., wall_z, tile)
     for outline, material in inlays:
         _wall_surface(mesh, at, outline, (), material, 0., wall_z, tile)
+    for outline in carved:
+        _carved_course(mesh, at, outline, trim, detail.plinth or masonry, wall_z, tile)
 
-    for outline, depth, joinery in openings:
+    for dressing, (outline, depth, joinery) in zip(dressings, openings):
         left, sill = outline[0]
         right, _ = outline[1]
         centre, crown = outline[4]
@@ -212,13 +358,14 @@ def wall(mesh, p, q, base, roof, masonry, trim, shade, footprint, windows=(), ri
         back_sill = sill if joinery and joinery.kind == 'door' else sill+bevel*.61
         rim = _arch(centre, (right-left)/2-bevel, back_sill, spring, crown-spring-bevel*.72,
                     joinery.pointed if joinery else True)
-        for i, (x, z) in enumerate(outline):
-            j = (i+1) % len(outline)
-            u, v = outline[j]
-            ra, rb = rim[i], rim[j]
-            run = math.hypot(u-x, v-z)/tile
-            v0 = math.hypot(depth, math.hypot(ra[0]-x, ra[1]-z))/tile
-            v1 = math.hypot(depth, math.hypot(rb[0]-u, rb[1]-v))/tile
-            mesh.quad(at(x, z), at(u, v), at(*rb, depth), at(*ra, depth),
-                      (0., 0.), (run, 0.), (run, v1), (0., v0), trim)
+        start = 0.
+        if dressing is not None:
+            start = min(.075, depth*.46)
+            if joinery.kind == 'door':
+                ledge = [((x+u)*.50, (z+v)*.50) for (x,z), (u,v) in zip(dressing, outline)]
+                _ring_course(mesh, at, dressing, ledge, 0., start*.35, trim, tile)
+                _ring_course(mesh, at, ledge, outline, start*.35, start, joinery.plinth or masonry, tile)
+            else:
+                _ring_course(mesh, at, dressing, outline, 0., start, trim, tile)
+        _ring_course(mesh, at, outline, rim, start, depth, trim, tile)
         _joinery(mesh, at, rim, depth, shade, joinery, tile)

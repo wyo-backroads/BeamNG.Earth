@@ -15,7 +15,8 @@
         ],
         "metallicFactor": 0.0,
         "roughnessFactor": 0.93,
-        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_farm_props/straw.color.dds"
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_farm_props/straw.color.dds",
+        "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_farm_props/straw.normal.dds"
       }
     ]
   },
@@ -35,7 +36,8 @@
         ],
         "metallicFactor": 0.0,
         "roughnessFactor": 0.93,
-        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_straw_bales/rolled_end.color.dds"
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_straw_bales/rolled_end.color.dds",
+        "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_straw_bales/rolled_end.normal.dds"
       }
     ]
   }

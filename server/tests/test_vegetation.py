@@ -304,6 +304,26 @@ class LatitudeTest(unittest.TestCase):
         self.assertAlmostEqual(veg._merc_k(69.0), 2.137, places=2)
         self.assertAlmostEqual(veg._merc_k(-69.0), veg._merc_k(69.0), places=12)
 
+    def test_candidate_crown_filter_matches_native_discs(self):
+        rng = np.random.default_rng(142)
+        sparse = np.zeros((41, 73), np.float32)
+        sparse[0, 0] = 12.
+        sparse[5:8, 1:9] = 4.5
+        sparse[38:, -10:] = 16.
+        sparse[20, 20], sparse[23, 21] = 18., 17.
+        nonfinite = sparse.copy()
+        nonfinite[22, 21] = np.nan
+        cases = (sparse, np.ones_like(sparse) * 12., nonfinite,
+                 rng.integers(0, 24, size=sparse.shape).astype(np.float32))
+        for heights in cases:
+            for scale in (.78, 1., 1.6, 2.4):
+                expected = np.zeros(heights.shape, bool)
+                for lo, hi, r in ((veg.BUSH_MIN_M, veg.TREE_MIN_M, 1), (veg.TREE_MIN_M, 8., 2),
+                                  (8., 15., 3), (15., 1e9, 4)):
+                    highest = veg._shift_max(heights, max(1, int(round(r*scale))))
+                    expected |= (heights >= lo) & (heights < hi) & (heights >= highest)
+                np.testing.assert_array_equal(veg._canopy_tops(heights, scale), expected)
+
 
 class RegionalTest(unittest.TestCase):
     def g(self, group, h, lat, lon, lcls, u=0.9):

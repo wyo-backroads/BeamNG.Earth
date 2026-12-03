@@ -136,12 +136,16 @@ def paving(surface_value, lat, lon):
     """(material, m per repeat) of a square with this mapped surface at (lat, lon), None for an unpaved one."""
     if surface_value in UNPAVED:
         return None
+    if surface_value is None and 41.2 <= lat <= 51.3 and -5.4 <= lon <= 9.7:
+        import europewalks
+
+        if europewalks.enabled() and europewalks.country_for(lon, lat) == 'FR':
+            return STONE
     import buildings
     us = buildings.region_style(lat, lon).name.startswith("us_")
     if us and surface_value in (None, "paving_stones"):     # (red brick or grey pavers by the photo: mesh's photo)
         return US_AMBIGUOUS
-    # (no surface mapped elsewhere: flat stone pavers, the Zocalo's slabs, most squares' finish; setts and cobbles
-    # only where mapped)
+    # Elsewhere, or when the source explicitly describes flat pavers, use the mapped look or stone tiles.
     return PAVING.get(surface_value, PAVERS) if surface_value is not None else PAVERS
 
 

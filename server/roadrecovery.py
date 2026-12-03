@@ -36,7 +36,8 @@ def detail(layer, build, *args, fallback=None, **kwargs):
         if active is None:
             raise
         key, omitted = active
-        omitted.append(layer)
         revisit.fault(here=True)
-        log.warning('road geotile %s: omitted %s after %s: %s', key, layer, type(exc).__name__, exc)
+        if layer not in omitted:
+            omitted.append(layer)
+            log.warning('road geotile %s: omitted %s after %s: %s', key, layer, type(exc).__name__, exc)
         return fallback

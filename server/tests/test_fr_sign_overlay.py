@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import countrybounds
 import euguardrails
+import frdestinationfallbacks
 import frhighway_refs
 import geodesy
 import highwaysigns
@@ -78,6 +79,58 @@ class FrenchOverlayTest(unittest.TestCase):
 
     def source(self):
         return highwaysigns.Source(SimpleNamespace(cache_dir=None, fetcher=None), french_dir=self.folder / 'fr')
+
+    def test_national_fallback_only_fills_the_same_directed_ramp(self):
+        missing = guide(-22, 10, 'Reached village', fr_inferred_destination='shared_connector')
+        inferred = guide(-20, 10, 'Inferred', fr_inferred_destination='onward_destination')
+        inferred['exit']['label']['routes'] = ['D99']
+        authored = guide(-19, 10, 'Posted', fr_reference='checked')
+        wrong = guide(-21, 11, 'Wrong approach', reverse=True, fr_inferred_destination='onward_destination')
+        live = guide(-20, 10, '')
+        live['exit']['label'].update(names=[], routes=['D6'])
+        other = guide(-21, 11, '')
+        other['exit']['label']['names'] = []
+        with mock.patch.object(frdestinationfallbacks, 'query', return_value=[inferred, wrong, missing]):
+            rows = highwaysigns._destination_fallbacks([authored, live, other], (4., 48., 4.5, 48.5))
+        self.assertIs(rows[0], authored)
+        self.assertEqual(rows[1]['exit']['label'], dict(ref='7', routes=['D6'], names=['Inferred']))
+        self.assertEqual(live['exit']['label']['names'], [])
+        self.assertIs(rows[2], other)
+        self.assertTrue(rows[3]['exit']['fr_bundled'])
+        self.assertTrue(rows[3]['exit']['fr_only'])
+
+    def test_national_through_fallback_skips_a_posted_station_on_the_same_approach(self):
+        posted = guide(1, 10, 'Posted', kind='through')
+        duplicate = guide(2, 10, 'Inferred', kind='through', lon=LON+.0001, fr_inferred_destination=True)
+        opposite = guide(3, 11, 'Opposite', kind='through', reverse=True, fr_inferred_destination=True)
+        with mock.patch.object(frdestinationfallbacks, 'query', return_value=[duplicate, opposite]):
+            rows = highwaysigns._destination_fallbacks([posted], (4., 48., 4.5, 48.5))
+        self.assertEqual([r['id'] for r in rows], [1, 3])
+        self.assertIs(rows[0], posted)
+        self.assertTrue(rows[1]['through']['fr_bundled'])
+
+    def test_national_data_is_lazy_and_optional(self):
+        obj = guide(-20, 10, 'Indexed', fr_inferred_destination='shared_connector')
+        data = {'format': 1, 'exits': [obj]}
+        with gzip.open(self.folder / frdestinationfallbacks.FILES['exit'], 'wt', encoding='utf-8') as fh:
+            json.dump(data, fh)
+        self.addCleanup(frdestinationfallbacks._load.cache_clear)
+        frdestinationfallbacks._load.cache_clear()
+        with mock.patch.object(frdestinationfallbacks, 'DATA', self.folder):
+            self.assertEqual(list(frdestinationfallbacks.query((LON-.01, LAT-.01, LON+.01, LAT+.01))), [obj])
+            self.assertEqual(list(frdestinationfallbacks.query((0., 40., .05, 40.05))), [])
+            stamp, missing = frdestinationfallbacks.version()
+            self.assertIsNotNone(stamp)
+            self.assertIsNone(missing)
+
+    def test_national_fallback_can_add_a_proven_route_to_a_numbered_exit(self):
+        current = guide(-20, 10, '')
+        current['exit']['label']['names'] = []
+        fallback = guide(-20, 10, '', fr_inferred_destination='connected_route')
+        fallback['exit']['label'].update(ref='8', names=[], routes=['A88'])
+        with mock.patch.object(frdestinationfallbacks, 'query', return_value=[fallback]):
+            got, = highwaysigns._destination_fallbacks([current], (4., 48., 4.5, 48.5))
+        self.assertEqual(got['exit']['label'], dict(ref='7', names=[], routes=['A88']))
 
     def test_regional_runtime_preserves_the_global_local_override_and_adds_only_french_guides(self):
         current = guide(-20, 10, 'Current', main_tags={'ref': 'A26', 'lanes': ''})

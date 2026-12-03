@@ -14,7 +14,7 @@ import signmesh as sm
 
 BOARD_FACE_Y = -.028
 LETTERING_Y = BOARD_FACE_Y - sm.PRINT_GAP_M
-ROUNDABOUT_ROUTE_REF = re.compile(r'(?:[DNME] ?\d{1,4}[A-Z]?|A ?\d{1,4}[A-Z]?(?:-A ?\d{1,4}[A-Z]?)*)')
+ROUNDABOUT_ROUTE_REF = re.compile(r'(?:[DNMET] ?\d{1,4}[A-Z]?|A ?\d{1,4}[A-Z]?(?:-A ?\d{1,4}[A-Z]?)*)')
 
 
 def _outline(w,h,z,r):
@@ -115,16 +115,18 @@ def pictogram(mesh, kind, x, z, size, *, y=LETTERING_Y, white=False):
 
 def route_colour(ref):
     ref=ref.upper().replace(' ','')
+    if re.fullmatch(r'T\d+[A-Z]?', ref):
+        return sm.CYAN_ROUTE
     return sm.RED if re.fullmatch(r'[AN]\d+[A-Z]?',ref) else sm.GREEN if re.fullmatch(r'E\d+',ref) else sm.YELLOW if ref.startswith('D') else sm.BLUE if ref.startswith('M') else sm.WHITE
 
 
 def cartouche(mesh,ref,z,x=0.):
     ref=sm.clean(ref)
-    if not re.fullmatch(r'[ADNME]\s*\d{1,4}[A-Z]?',ref):return 0.
+    if not re.fullmatch(r'[ADNMET]\s*\d{1,4}[A-Z]?',ref):return 0.
     bg=route_colour(ref);w=max(.55,sm.measure(ref,'l1')[0]*.15+.14)
     anchor=mesh.offset.copy();mesh.offset=anchor+dnp.matmul(np.array([x,0,0]), mesh.axes)
     board(mesh,w,.25,z,bg,r=.02)
-    lettering(mesh,ref,z,.15,w-.12,white=bg in (sm.RED,sm.GREEN,sm.BLUE))
+    lettering(mesh,ref,z,.15,w-.12,white=bg in (sm.RED,sm.GREEN,sm.BLUE,sm.CYAN_ROUTE))
     mesh.offset=anchor
     return w
 
@@ -388,7 +390,7 @@ def rural_advance_layout(panels):
     """D43 rectangles for a signed turn at an ordinary rural junction."""
     rows, ref, width = local_layout([dict(panel, display_distance=()) for panel in panels],
                                     max_base=5, separate_routes=True, advance=True)
-    if not any(panel['turn'] != 'straight' for panel, *_ in rows):
+    if not any(panel['turn'] != 'straight' or panel.get('live_destination') for panel, *_ in rows):
         return None
     return rows, ref, max(2.1, width + .42)
 
@@ -539,7 +541,8 @@ def roundabout_layout(panels, *, unlabelled=()):
         panel['registers'] = _roundabout_stack(panel['registers'], network_names.get(turn, ()))
         panel['names'] = [row[0] for row in panel['registers']]
     exits = {turn: panel for turn, panel in exits.items() if panel['registers']}
-    if any(names.intersection(exits[turn]['names']) for turn, names in network_names.items() if turn in exits):
+    if (any(panel.get('live_destination') for panel in exits.values())
+            or any(names.intersection(exits[turn]['names']) for turn, names in network_names.items() if turn in exits)):
         for turn in unlabelled:
             if turn in ('left', 'straight', 'right') and turn not in exits:
                 exits[turn] = {'turn': turn, 'source': 'network', 'names': [], 'registers': []}
@@ -727,7 +730,7 @@ def guide_panel(mesh,content,w,h,z,exit=False,distance='',side=1):
     else:arrow(mesh,0,z-h/2+(1.03 if not exit else .40),.65,exit,side)
     if distance:lettering(mesh,distance,z-h/2+.22,.20,w-.40,bg!=sm.WHITE,mixed=True)
     # Route cartouches above each block; uniformly sized, never US shields.
-    valid=[] if content.get('route_only') else [r for r in refs[:2] if re.fullmatch(r'[ADNME]\s*\d{1,4}[A-Z]?',sm.clean(r))]
+    valid=[] if content.get('route_only') else [r for r in refs[:2] if re.fullmatch(r'[ADNMET]\s*\d{1,4}[A-Z]?',sm.clean(r))]
     sizes=[max(.55,sm.measure(sm.clean(r),'l1')[0]*.15+.14)for r in valid]
     cursor=-(sum(sizes)+.045*max(0,len(sizes)-1))/2
     for ref,rw in zip(valid,sizes):

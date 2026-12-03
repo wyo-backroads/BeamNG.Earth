@@ -34,6 +34,18 @@ Tools: `tools/fetch_fr_sign_data.py`, `tools/build_fr_sign_data.py`,
 explicit developer acquisition; players never query it for these bundled signs.
 Refreshing OSM data changes content; inspect it and update the runtime SHA pins.
 
+`fr_exit_fallbacks.json.gz` and `fr_through_fallbacks.json.gz` use the Geofabrik
+France extract `france-261128.osm.pbf`. They retain connected, directed road
+paths, mapped destination names and evidence for each recovered guide. The
+runtime uses published and reviewed legends first. `fr_service_approaches.json.gz`
+contains short approach samples for comparing service ramps across map snapshots.
+The compressed data includes source metadata. The companion build tools are
+`build_fr_exit_fallbacks.py`, `build_fr_through_fallbacks.py` and
+`build_fr_service_approaches.py` in `tools/`.
+
+Corsican territorial route cartouches are styled after the
+[photographed T301 directional sign](https://commons.wikimedia.org/wiki/File:Route_territoriale_301_-_Corse.jpg).
+
 - https://wiki.openstreetmap.org/wiki/Tag:traffic_sign=city_limit
 - https://wiki.openstreetmap.org/wiki/Key:direction
 - https://wiki.openstreetmap.org/wiki/Relation:destination_sign

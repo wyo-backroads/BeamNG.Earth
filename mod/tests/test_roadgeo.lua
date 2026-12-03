@@ -476,4 +476,84 @@ do
   T.check(#drops==1 and drops[1][3]=='g:t'..key, 'geotile drop removes its rock population')
   roads.configureCliffs(nil)
 end
+
+do
+  roads.reset()
+  roads.setSession('optional-tests')
+  calls = {}
+  local trees = package.loaded['beamngEarth/trees']
+  local parking = package.loaded['beamngEarth/parking']
+  local geoRows, oldLog = trees.onGeoRows, log
+  local logs = {}
+  log = function(_, _, message) logs[#logs + 1] = message end
+  rawset(trees, 'onGeoRows', function(name, cell, rows, ...)
+    if rows[1][2] == 'bad coord' then error('invalid prop coordinate') end
+    geoRows(name, cell, rows, ...)
+  end)
+  local msg = { anchorId = 1, key = key, h = 'optional-failures', data = {
+    frame = { clat, clon }, deck = { shape = '/s/optional_deck.cdae', pos = { 0, 0, 0 } },
+    signs = { shape = '/s/optional_toll.cdae', pos = { 0, 0, 0 } },
+    b3dmr = {
+      { shape = '/s/optional_bad.dae', pos = { 'bad coord', 1, 0 } },
+      { shape = '/s/optional_valid.dae', pos = { 20, 20, 0 }, col = false },
+    },
+    props = { groups = { 'pole' }, items = { { 0, 'bad coord', 2, 3 } } },
+    park = { { 10, 20, 3, 90 } }, sound = { 1, 5, 6, 7, 20, 10, 5, 0.5 },
+  } }
+  car.x, car.y = A:geodeticToWorld(clat, clon, 0)
+  T.check(roads.onTile(msg, 1, A), 'geotile accepted despite malformed optional rows')
+  run(1, A)
+  local deck, toll = objsWith('optional_deck')[1], objsWith('optional_toll')[1]
+  T.check(deck and deck.fields.collisionType ~= 'None' and toll and toll.fields.collisionType == 'None',
+    'valid bridge deck and toll render mesh both import')
+  T.check(#objsWith('optional_bad') == 0 and #objsWith('optional_valid') == 1 and #called('parking', 'onRows') == 1,
+    'a malformed model or prop neither registers bad data nor prevents subsequent optional content')
+  local badModel, badProps
+  for _, detail in ipairs(logs) do
+    if detail:find(key, 1, true) then
+      badModel = badModel or detail:find('optional_bad', 1, true)
+      badProps = badProps or detail:find('invalid prop coordinate', 1, true)
+    end
+  end
+  T.check(badModel and badProps, 'optional content failures keep their tile and part diagnostics')
+  T.check(roads.onTile(msg, 1, A) and objsWith('optional_deck')[1] == deck and objsWith('optional_toll')[1] == toll,
+    'a same-hash repeat still keeps its successfully imported structures')
+  rawset(parking, 'onRows', function() error('invalid parking on rebase') end)
+  calls = {}
+  car.x, car.y = B:geodeticToWorld(clat, clon, 0)
+  T.check(roads.replace(B, 2) == 1 and #called('ambience', 'onSpaces') == 1 and objsWith('optional_deck')[1] == deck,
+    'optional rebase failure does not abort placement or later groups')
+  T.check(roads.status().error:find('invalid parking on rebase', 1, true), 'rebase failure is recorded')
+  roads.onDrop({anchorId = 2, key = key})
+  run(2, B)
+  T.check(#objsWith('optional_') == 0, 'dropping the tile cleans up its successfully loaded meshes')
+  rawset(trees, 'onGeoRows', nil)
+  rawset(parking, 'onRows', nil)
+  log = oldLog
+
+  local oldRows = trees.onRows
+  rawset(trees, 'onRows', function() error('malformed legacy props') end)
+  car.x, car.y = 100, 100
+  local legacy = { anchorId = 2, key = '0_0', data = {
+    chunks = {},
+    deck = { shape = '/s/legacy_deck.cdae', pos = { 0, 0, 0 } },
+    signs = { shape = '/s/legacy_toll.cdae', pos = { 0, 0, 0 } },
+    props = { items = { { 0, 'bad coord', 0, 0 } }, groups = { 'pole' } },
+  } }
+  T.check(roads.onTile(legacy, 2, B), 'legacy road tile accepts its independently valid content')
+  run(2, B)
+  toll = objsWith('legacy_toll')[1]
+  T.check(toll and #objsWith('legacy_deck') == 1, 'legacy optional failure leaves its structures intact')
+  local originalRead = readFile
+  readFile = function(path) if path == '/s/broken_tile' then error('temporary read failure') end return originalRead(path) end
+  local rejected = {anchorId = 2, key = '0_0', path = '/s/broken_tile', slots = {signs = {'/s/slot_123.cdae', 456}}}
+  T.check(not roads.onTile(rejected, 2, B), 'unreadable legacy replacement rejected')
+  readFile = originalRead
+  run(2, B)
+  local released = roads.takeSlotsGone('optional-tests')
+  T.check(objsWith('legacy_toll')[1] == toll and #released == 1 and released[1][1] == 123 and released[1][2] == 456,
+    'a rejected replacement keeps old geometry and releases its unused slot')
+  rawset(trees, 'onRows', oldRows)
+  roads.reset()
+end
 T.done('test_roadgeo')

@@ -15,11 +15,17 @@ local MAX_QUADS = 2048
 local MAX_BATCHES = 8
 local BUCKETS = 4
 local MAX_LETTER_QUADS = 384
+local FASCIA_QUADS = 19
+local AWNING_FITTING_QUADS = 13
 local boardColors = {
   bakery = 'brick', cafe = 'brick', restaurant = 'brick', fast_food = 'brick',
   pharmacy = 'green', convenience = 'green', hospital = 'green',
   bar = 'wine', pub = 'wine',
   supermarket = 'blue', police = 'blue',
+}
+local framedFrontage = {
+  bakery = true, bar = true, cafe = true, convenience = true,
+  pharmacy = true, pub = true, restaurant = true, shop = true,
 }
 local ink = MATERIAL .. 'ink'
 local active, written = {}, {}
@@ -84,7 +90,7 @@ local function point(batch, sign, u, z, depth)
   }
 end
 
-local function quad(batch, material, a, b, c, d)
+local function quad(batch, material, a, b, c, d, uv)
   local i = #batch.positions
   for _, p in ipairs({a, b, c, d}) do
     batch.positions[#batch.positions + 1] = string.format('%.4f %.4f %.4f', p[1], p[2], p[3])
@@ -96,7 +102,12 @@ local function quad(batch, material, a, b, c, d)
     batch.materials[#batch.materials + 1] = material
   end
   -- COLLADA uses counter-clockwise faces and indexes a shared, four-vertex UV square.
-  stream[#stream + 1] = string.format('%d 0 %d 1 %d 2 %d 0 %d 2 %d 3', i, i+1, i+2, i, i+2, i+3)
+  if uv then
+    stream[#stream + 1] = string.format('%d %d %d %d %d %d %d %d %d %d %d %d',
+      i, uv[1], i+1, uv[2], i+2, uv[3], i, uv[1], i+2, uv[3], i+3, uv[4])
+  else
+    stream[#stream + 1] = string.format('%d 0 %d 1 %d 2 %d 0 %d 2 %d 3', i, i+1, i+2, i, i+2, i+3)
+  end
 end
 
 local function rectangle(batch, sign, material, left, bottom, right, top, depth)
@@ -104,36 +115,162 @@ local function rectangle(batch, sign, material, left, bottom, right, top, depth)
        point(batch, sign, right, top, depth), point(batch, sign, left, top, depth))
 end
 
-local function printLine(batch, sign, lettering, scale, height)
-  local centerX, centerY = lettering.width / 2, lettering.height / 2
+local function printLine(batch, sign, lettering, scale, height, shift)
+  local centerX, centerY = lettering.width / 2 - shift / scale, lettering.height / 2
   for _, p in ipairs(lettering.rects) do
     rectangle(batch, sign, ink, (p[1] - centerX) * scale, (centerY - p[4]) * scale + height,
               (p[3] - centerX) * scale, (centerY - p[2]) * scale + height, DEPTH + LETTER_LIFT)
   end
 end
 
+local function canvasStyle(sign)
+  local scalloped = sign.category == 'cafe' or sign.category == 'bakery'
+  local striped = scalloped or (sign.variant or 1) % 3 == 1
+  return striped and 9 or 1, scalloped
+end
+
+local function awning(batch, sign)
+  local half, depth = (sign.width - .04) / 2, sign.awning
+  local color = boardColors[sign.category]
+  local cloth = MATERIAL .. (color == 'brick' and 'cloth_rust' or color == 'green' and 'cloth_green' or 'cloth_wine')
+  local n, scalloped = canvasStyle(sign)
+  local trim = MATERIAL .. 'cloth_frame'
+  local mount, middle, outer, tip = -.21, -.338, -.435, -.54
+  local crease, rail = depth * .52, depth - .024
+  local function p(u, z, d) return point(batch, sign, u, z, d) end
+  for i = 1, n do
+    local a, b = half * (2 * (i - 1) / n - 1), half * (2 * i / n - 1)
+    local material = i % 2 == 0 and MATERIAL .. 'cloth_cream' or cloth
+    quad(batch, material, p(a, mount, -.02), p(a, middle, crease), p(b, middle, crease), p(b, mount, -.02))
+    quad(batch, material, p(a, middle, crease), p(a, outer, depth), p(b, outer, depth), p(b, middle, crease))
+    if scalloped then
+      local inset = (b - a) * .22
+      rectangle(batch, sign, material, a, tip + .026, b, outer, depth)
+      quad(batch, material, p(a + inset, tip, depth), p(b - inset, tip, depth),
+           p(b, tip + .026, depth), p(a, tip + .026, depth))
+    else
+      rectangle(batch, sign, material, a, tip + .012, b, outer, depth)
+    end
+  end
+  rectangle(batch, sign, trim, -half, mount - .033, half, mount + .025, .027)
+  rectangle(batch, sign, trim, -half, outer - .032, half, outer - .009, rail)
+  quad(batch, trim, p(-half, outer - .032, rail - .027), p(half, outer - .032, rail - .027),
+       p(half, outer - .032, rail), p(-half, outer - .032, rail))
+  for _, side in ipairs({-1, 1}) do
+    local u = side * (half - .105)
+    local left, right = u - .017, u + .017
+    local base = mount - .155
+    rectangle(batch, sign, trim, u - .038, base - .051, u + .038, base + .051, .018)
+    for _, edge in ipairs({left, right}) do
+      quad(batch, trim, p(edge, base - .018, -.037), p(edge, outer - .033, rail),
+           p(edge, outer - .006, rail), p(edge, base + .018, -.037))
+    end
+    quad(batch, trim, p(left, base - .018, -.037), p(right, base - .018, -.037),
+         p(right, outer - .033, rail), p(left, outer - .033, rail))
+    local edge = side * half
+    quad(batch, cloth, p(edge, mount, -.02), p(edge, middle, crease),
+         p(edge, outer, depth), p(edge, mount - .128, -.02))
+  end
+end
+
+local function framedFascia(batch, sign, w, h, color)
+  local edge = MATERIAL .. 'fascia_brass'
+  local function outline(x, y, c)
+    return {{-x+c,-y}, {x-c,-y}, {x,-y+c}, {x,y-c},
+      {x-c,y}, {-x+c,y}, {-x,y-c}, {-x,-y+c}}
+  end
+  local rim, face = outline(w, h, .048), outline(w - .022, h - .022, .033)
+  local function at(pair, d) return point(batch, sign, pair[1], pair[2], d) end
+  for i, a in ipairs(rim) do
+    local j = i % #rim + 1
+    local b = rim[j]
+    quad(batch, color, at(a, -.036), at(b, -.036), at(b, .026), at(a, .026))
+    quad(batch, edge, at(a, .026), at(b, .026), at(face[j], DEPTH), at(face[i], DEPTH))
+  end
+  local x, y = face[3][1], face[3][2]
+  rectangle(batch, sign, color, -x, y, x, -y, DEPTH)
+  quad(batch, color, at(face[1], DEPTH), at(face[2], DEPTH), at(face[3], DEPTH), at(face[8], DEPTH))
+  quad(batch, color, at(face[7], DEPTH), at(face[4], DEPTH), at(face[5], DEPTH), at(face[6], DEPTH))
+end
+
+-- Five panels form the front and back of a cross. Each arm maps the LED wave outward.
+local CROSS_PANELS = {
+  {-1, -0.34, -0.34, 0.34, {1, 0, 3, 2}},
+  {-0.34, -0.34, 0.34, 0.34},
+  {0.34, -0.34, 1, 0.34},
+  {-0.34, -1, 0.34, -0.34, {1, 2, 3, 0}},
+  {-0.34, 0.34, 0.34, 1, {3, 0, 1, 2}},
+}
+local CROSS_EDGE = {
+  {-1, -.34}, {-.34, -.34}, {-.34, -1}, {.34, -1}, {.34, -.34}, {1, -.34},
+  {1, .34}, {.34, .34}, {.34, 1}, {-.34, 1}, {-.34, .34}, {-1, .34},
+}
+local function pharmacyCross(batch, sign)
+  local blade = sign.pharmacyBlade
+  local edge = blade and sign.width * .5 - .21 or .43 - sign.width * .5
+  local radius, lift = blade and .42 or .28, blade and .16 or 0
+  local half = blade and .055 or .019
+  local box, leds = MATERIAL .. 'led_case', MATERIAL .. 'led_green'
+  local function p(u, z, d)
+    if blade then return point(batch, sign, edge - d, z * radius + lift, .51 + u * radius) end
+    return point(batch, sign, edge + u * radius, z * radius, DEPTH + half + d + .005)
+  end
+  for i, a in ipairs(CROSS_EDGE) do
+    local b = CROSS_EDGE[i % #CROSS_EDGE + 1]
+    quad(batch, box, p(a[1], a[2], -half), p(b[1], b[2], -half), p(b[1], b[2], half), p(a[1], a[2], half))
+  end
+  for _, a in ipairs(CROSS_PANELS) do
+    local l, b, r, t, uv = a[1], a[2], a[3], a[4], a[5]
+    local pad = .045
+    quad(batch, box, p(l, b, half), p(r, b, half), p(r, t, half), p(l, t, half))
+    quad(batch, leds, p(l + pad, b + pad, half + .003), p(r - pad, b + pad, half + .003),
+         p(r - pad, t - pad, half + .003), p(l + pad, t - pad, half + .003), uv)
+    if blade then
+      quad(batch, box, p(r, b, -half), p(l, b, -half), p(l, t, -half), p(r, t, -half))
+      quad(batch, leds, p(r - pad, b + pad, -half - .003), p(l + pad, b + pad, -half - .003),
+           p(l + pad, t - pad, -half - .003), p(r - pad, t - pad, -half - .003), uv)
+    end
+  end
+  if blade then
+    -- The short blade bracket meets the building and sits behind the case.
+    local u, z = edge - .040, lift
+    quad(batch, box, point(batch, sign, u, z - .045, -.025), point(batch, sign, u, z - .045, .19),
+         point(batch, sign, u, z + .045, .19), point(batch, sign, u, z + .045, -.025))
+  end
+end
+
 local function panel(batch, sign, lettering, subtitle, subtitleScale)
   local w, h = sign.width * 0.5, sign.height * 0.5
   local color = MATERIAL .. (boardColors[sign.category] or 'slate')
-  local a = point(batch, sign, -w, -h, DEPTH)
-  local b = point(batch, sign, w, -h, DEPTH)
-  local c = point(batch, sign, w, h, DEPTH)
-  local d = point(batch, sign, -w, h, DEPTH)
-  local e = point(batch, sign, -w, -h, 0)
-  local f = point(batch, sign, w, -h, 0)
-  local g = point(batch, sign, w, h, 0)
-  local j = point(batch, sign, -w, h, 0)
-  quad(batch, color, a, b, c, d)
-  quad(batch, color, e, f, b, a)
-  quad(batch, color, b, f, g, c)
-  quad(batch, color, d, c, g, j)
-  quad(batch, color, e, a, d, j)
-
-  local scale = math.min(sign.width * 0.87 / lettering.width, sign.height * (subtitle and 0.47 or 0.69) / lettering.height)
-  printLine(batch, sign, lettering, scale, subtitle and sign.height * 0.15 or 0.)
-  if subtitle then
-    printLine(batch, sign, subtitle, subtitleScale, -sign.height * 0.22)
+  if framedFrontage[sign.category] then
+    framedFascia(batch, sign, w, h, color)
+  else
+    local a = point(batch, sign, -w, -h, DEPTH)
+    local b = point(batch, sign, w, -h, DEPTH)
+    local c = point(batch, sign, w, h, DEPTH)
+    local d = point(batch, sign, -w, h, DEPTH)
+    local e = point(batch, sign, -w, -h, 0)
+    local f = point(batch, sign, w, -h, 0)
+    local g = point(batch, sign, w, h, 0)
+    local j = point(batch, sign, -w, h, 0)
+    quad(batch, color, a, b, c, d)
+    quad(batch, color, e, f, b, a)
+    quad(batch, color, b, f, g, c)
+    quad(batch, color, d, c, g, j)
+    quad(batch, color, e, a, d, j)
   end
+
+  local badge = sign.category == 'pharmacy' and not sign.pharmacyBlade
+  local scale = math.min((sign.width * 0.87 - (badge and .74 or 0)) / lettering.width,
+    sign.height * (subtitle and 0.47 or 0.69) / lettering.height)
+  local shift = badge and .36 or 0
+  printLine(batch, sign, lettering, scale, subtitle and sign.height * (sign.awning and .20 or .15) or 0., shift)
+  if subtitle then
+    -- Keep the commune name above the canvas when a canopy joins the fascia.
+    printLine(batch, sign, subtitle, subtitleScale, -sign.height * (sign.awning and .155 or .22), shift)
+  end
+  if sign.awning then awning(batch, sign) end
+  if sign.category == 'pharmacy' then pharmacyCross(batch, sign) end
 end
 
 local document = [[<?xml version="1.0" encoding="utf-8"?>
@@ -176,6 +313,7 @@ local function signKey(sign)
   local coords = string.format('%.3f %.3f %.3f %.6f %.6f %.3f %.3f',
                                sign.x, sign.y, sign.z, sign.dx, sign.dy, sign.width, sign.height)
   return table.concat({tostring(sign.id), sign.category or '', sign.language or '', sign.variant or 1,
+    sign.awning or 0, sign.pharmacyBlade and 'blade' or '',
     sign.town or '', coords}, '\0')
 end
 
@@ -191,10 +329,20 @@ local function batchEntries(signs)
     local lettering = text.plan(sign.category, sign.language, sign.variant)
     if lettering and lettering.width > 0 and lettering.height > 0 and #lettering.rects <= MAX_LETTER_QUADS then
       local subtitle = sign.town and text.subtitle(sign.town)
-      local subtitleScale = subtitle and math.min(sign.width * 0.81 / subtitle.width, sign.height * 0.24 / subtitle.height)
+      local badge = sign.category == 'pharmacy' and not sign.pharmacyBlade
+      local subtitleScale = subtitle and math.min((sign.width * 0.81 - (badge and .74 or 0)) / subtitle.width,
+        sign.height * (sign.awning and .19 or .24) / subtitle.height)
       if subtitleScale and subtitleScale * subtitle.height < 0.105 then subtitle = nil end
+      local decorationQuads = 0
+      if sign.awning then
+        local strips, scalloped = canvasStyle(sign)
+        decorationQuads = AWNING_FITTING_QUADS + strips * (scalloped and 4 or 3)
+      elseif sign.category == 'pharmacy' then
+        decorationQuads = sign.pharmacyBlade and 33 or 22
+      end
       entries[#entries + 1] = {key = signKey(sign), sign = sign, lettering = lettering, subtitle = subtitle,
-        subtitleScale = subtitleScale, quads = 5 + #lettering.rects + (subtitle and #subtitle.rects or 0),
+        subtitleScale = subtitleScale, quads = (framedFrontage[sign.category] and FASCIA_QUADS or 5)
+          + #lettering.rects + (subtitle and #subtitle.rects or 0) + decorationQuads,
         bucket = bucketOf(tostring(sign.id))}
     end
   end

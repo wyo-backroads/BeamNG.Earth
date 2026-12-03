@@ -369,7 +369,7 @@ def squares(tile, ground, md=None):
     x0, y0, x1, y1 = tile.box
     # (every building of the tile's blob: the index put each in one tile, by its bbox centre)
     items = B.tile_buildings(frame, x0, y0, x1, y1, [bf], ground, min_size=MIN_SIZE, own=_AllOwned(tile.box),
-                             part_layers=[pf] if len(pf) else (), parts_min_top=B.SKY_PARTS_MIN_M)
+                             part_layers=[pf] if len(pf) else (), parts_min_top=B.SKY_PARTS_MIN_M, variety=False)
     if not items:
         return {}
     # (each building in the skyline square of its outline's centre: the square whose skyline tile shows it)

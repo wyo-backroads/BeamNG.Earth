@@ -57,5 +57,25 @@
       }
     ],
     "persistentId": "ff4b6fc5-a45b-53ac-b712-0dacefe0a48d"
+  },
+  "bne_fr_water_tower_joint": {
+    "name": "bne_fr_water_tower_joint",
+    "mapTo": "bne_fr_water_tower_joint",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.5,
+          0.49,
+          0.46,
+          1.0
+        ],
+        "roughnessFactor": 0.87,
+        "metallicFactor": 0.0,
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/regional_poles/concrete_grain.dds"
+      }
+    ],
+    "persistentId": "d5e248d3-fcc8-5b89-8182-8735c2ac8261"
   }
 }

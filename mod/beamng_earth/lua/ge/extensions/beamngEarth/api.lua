@@ -486,7 +486,8 @@ local function placesRequest(lat, lon, opts, callback, buildings)
     categories = cats, limit = tonumber(opts.limit), cursor = type(opts.cursor) == 'string' and opts.cursor or nil,
     buildings = buildings or opts.buildings == true, minConfidence = tonumber(opts.minConfidence),
     cachedOnly = opts.cachedOnly == true, countryCode = type(opts.countryCode) == 'string' and opts.countryCode or nil,
-    townSubtitles = opts.townSubtitles == true or nil })
+    townSubtitles = opts.townSubtitles == true or nil,
+    storefronts = opts.storefronts == true or nil })
   return placeReqId
 end
 

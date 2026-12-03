@@ -2076,6 +2076,8 @@ def deck(chunks, origin, piers=(), context=(), beams=(), ground=(), parapets=Non
     bridgetypes.truss_members) in painted steel (TRUSS_STEEL). (positions, tris, uvs, materials, tri
     material index) or None. ground: the tile's ground carriageways (roads.build_tile cover_out) for the parapet
     test, drawn or not (with the roads painted into the ground the chunks have none). Pure."""
+    import roadrecovery
+
     chunks, context = _slab_chunks(_shown(chunks)), _slab_chunks(_shown(context))
     dch = [c for c in chunks if c.get("deck")]
     junctions = _junction_surfaces(chunks, context)
@@ -2087,13 +2089,44 @@ def deck(chunks, origin, piers=(), context=(), beams=(), ground=(), parapets=Non
         return None
     low_parapet_decks = set(low_parapet_decks or ())
     if parapets is None:
-        parapets = parapet_runs(chunks, context, _rb=rb, ground=ground, pads=pads)
+        parapets = roadrecovery.detail('bridge parapet planning', parapet_runs,
+                                      chunks, context, _rb=rb, ground=ground, pads=pads, fallback=[])
     parapets_by_deck = {}
     for parapet in parapets:
         parapets_by_deck.setdefault(parapet["deck"], []).append(parapet)
     mats, P, UV, T, M = [], [], [], [], []
     nv = 0
     active_field = None
+
+    def optional_mesh(layer, render, *args):
+        nonlocal nv
+        # The renderers append to these arrays in order and may fail partway.
+        # Keep prior slabs and unrelated parts together with valid indices.
+        buffers = (P, T, UV, M, mats)
+        counts = [len(a) for a in buffers]
+
+        def emit():
+            render(*args)
+            return True
+
+        if roadrecovery.detail(layer, emit):
+            nv += sum(len(a) for a in P[counts[0]:])
+        else:
+            for array, count in zip(buffers, counts):
+                del array[count:]
+
+    def add_barrier(edge, out, z, h, v=None):
+        bp, bt, buv = barrier_solid(edge, -out, z, h, v)
+        P.append(bp - origin)
+        UV.append(buv)
+        T.append(bt + nv)
+        M.append(np.full(len(bt), side))
+
+    def add_parapet(run, field, cap):
+        h = np.minimum(parapet_heights(run["mid"], run["ends"]), cap)
+        edge = run["edge"]
+        z = run["z"] if field is None else field.at(edge)
+        add_barrier(edge, run["out"], z, h, run["v"])
 
     def quads(a, b, ua, ub, va, vb, mi, up):
         """A strip between point rows a and b (k, 3); `up`: the side its faces look to (3,) or (k, 3)."""
@@ -2216,16 +2249,8 @@ def deck(chunks, origin, piers=(), context=(), beams=(), ground=(), parapets=Non
         # a parapet on each free edge (parapet_runs: not where another deck goes on beside it, a ramp leaving, a
         # carriageway); a low curb under the rail where mapped guard rails put stock rail modules on it (guardrails)
         for parapet in parapets_by_deck.get(n, ()):
-            h = parapet_heights(parapet["mid"], parapet["ends"])
-            h = np.minimum(h, BRIDGE_CURB_H if BRIDGE_RAILS and n in low_parapet_decks and not parapet.get("nose")
-                           else parapet_h)
-            pz = active_field.at(parapet['edge']) if active_field is not None else parapet['z']
-            bp, bt_, buv = barrier_solid(parapet["edge"], -parapet["out"], pz, h, parapet["v"])
-            P.append(bp - origin)
-            UV.append(buv)
-            T.append(bt_ + nv)
-            M.append(np.full(len(bt_), side))
-            nv += len(bp)
+            cap = BRIDGE_CURB_H if BRIDGE_RAILS and n in low_parapet_decks and not parapet.get("nose") else parapet_h
+            optional_mesh('bridge parapet mesh', add_parapet, parapet, active_field, cap)
     for c in faces:
         pp = np.column_stack((c["xy"], c["deck_z"]))
         # (BNE_ROADSYS=surface, M5: the structure's whole depth, its floors' (the user 2026-11-24: the underside where the
@@ -2240,19 +2265,26 @@ def deck(chunks, origin, piers=(), context=(), beams=(), ground=(), parapets=Non
         nv += len(pp)
     for run in parapets:
         if run["deck"] < 0:
-            h = np.minimum(parapet_heights(run["mid"], run["ends"]), BRIDGE_CURB_H if BRIDGE_RAILS and run["deck"] in low_parapet_decks else parapet_h)
-            bp, bt, buv = barrier_solid(run["edge"], -run["out"], run["z"], h, run["v"])
-            P.append(bp - origin)
-            UV.append(buv)
-            T.append(bt + nv)
-            M.append(np.full(len(bt), side))
-            nv += len(bp)
+            cap = BRIDGE_CURB_H if BRIDGE_RAILS and run["deck"] in low_parapet_decks else parapet_h
+            optional_mesh('bridge parapet mesh', add_parapet, run, None, cap)
     if tops:                # (the tops of a deck's pieces closed together: their shared end rows weld, no wall between)
         P, T, UV, M = _slabs_from_tops(P, T, UV, M, tops, side)
         nv = sum(len(a) for a in P)
-    for p in _piers_clear(piers, rb):
-        _pier(p, origin, P, T, UV, M, side)
-        nv = sum(len(a) for a in P)
+    if piers:
+        def add_piers():
+            for p in _piers_clear(piers, rb):
+                _pier(p, origin, P, T, UV, M, side)
+
+        optional_mesh('bridge pier mesh', add_piers)
+
+    def add_pad_barrier(pts, out, field):
+        pts = np.asarray(pts, np.float64)
+        out = np.asarray(out, np.float64)
+        edge = pts[:, :2] + out * (JERSEY_HALF_W + 0.02)
+        h = parapet_heights(edge, [tuple(edge[0]), tuple(edge[-1])])
+        pz = field.at(edge) if field is not None else pts[:, 2] - PAD_DROP
+        add_barrier(edge, out, pz, h)
+
     for pad in pads:                # (junction pads on bridges: roads.deck_pads; their rim's railings)
         start_p, start_t, start_uv, start_m, start_nv = len(P), len(T), len(UV), len(M), nv
         ring, centre = pad[0], pad[1]
@@ -2267,18 +2299,7 @@ def deck(chunks, origin, piers=(), context=(), beams=(), ground=(), parapets=Non
         _pad(ring, centre, origin, P, T, UV, M, top, side, field)
         nv = sum(len(a) for a in P)
         for pts, out in (pad[2] if len(pad) > 2 else ()):
-            pts = np.asarray(pts, np.float64)
-            out = np.asarray(out, np.float64)
-            edge = pts[:, :2] + out * (JERSEY_HALF_W + 0.02)
-            ends = [tuple(edge[0]), tuple(edge[-1])]
-            h = parapet_heights(edge, ends)
-            pz = field.at(edge) if field is not None else pts[:, 2] - PAD_DROP
-            bp, bt_, buv = barrier_solid(edge, -out, pz, h)
-            P.append(bp - origin)
-            UV.append(buv)
-            T.append(bt_ + nv)
-            M.append(np.full(len(bt_), side))
-            nv += len(bp)
+            optional_mesh('bridge junction parapet mesh', add_pad_barrier, pts, out, field)
         if field is None:
             continue
         pp, tt, uu, mm = _pad_without_ground(np.concatenate(P[start_p:]), np.concatenate(T[start_t:]) - start_nv,
@@ -2287,9 +2308,13 @@ def deck(chunks, origin, piers=(), context=(), beams=(), ground=(), parapets=Non
         P[start_p:], T[start_t:], UV[start_uv:], M[start_m:] = [pp], [tt + start_nv], [uu], [mm]
         nv = start_nv + len(pp)
     if len(beams):
-        for pt in sorted({b[4] if len(b) > 4 else "grey" for b in beams}):
-            mats.append(steel(pt))
-            _beams([b for b in beams if (b[4] if len(b) > 4 else "grey") == pt], origin, P, T, UV, M, len(mats) - 1)
+        def add_trusses():
+            for pt in sorted({b[4] if len(b) > 4 else "grey" for b in beams}):
+                mats.append(steel(pt))
+                _beams([b for b in beams if (b[4] if len(b) > 4 else "grey") == pt],
+                       origin, P, T, UV, M, len(mats) - 1)
+
+        optional_mesh('bridge truss mesh', add_trusses)
     if not P:
         return None
     pp, tt, uu = np.concatenate(P), np.concatenate(T), np.concatenate(UV)

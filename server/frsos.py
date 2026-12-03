@@ -12,7 +12,7 @@ import signmesh as sm
 
 DISTANCE_M = 200.
 SHOULDER_LIMIT_M = 35.
-HALO_M = DISTANCE_M + 22. + SHOULDER_LIMIT_M + 8.
+HALO_M = DISTANCE_M + roadphones.ROAD_REACH_M + SHOULDER_LIMIT_M + 8.
 WIDTH = 1.10
 TAB_HEIGHT = .38
 GAP = .055
@@ -61,6 +61,19 @@ def _advance(phone, paths, ends, left_hand):
     return None
 
 
+def _approaches(pavements):
+    from frtollsites import _approach_ends
+
+    # The directed graph depends only on this immutable source neighbourhood.
+    memo = getattr(pavements, 'plans', {})
+    if (result := memo.get('frsos_approaches')) is None:
+        paths = {}
+        for row in pavements:
+            paths.setdefault(row[0], []).append(row)
+        result = memo.setdefault('frsos_approaches', (paths, _approach_ends(pavements)))
+    return result
+
+
 def placements(md, frame, box, elev, context, chunks=(), left_hand=False, occupied=()):
     """Use the phone's own road match and its connected approach, then choose one clear shoulder."""
     import euguardrails
@@ -68,7 +81,7 @@ def placements(md, frame, box, elev, context, chunks=(), left_hand=False, occupi
     import revisit
     import signplacement
     from dem import DemUnavailable
-    from frtollsites import _approach_ends, _mapped_barriers, local_decks
+    from frtollsites import _mapped_barriers, local_decks
 
     candidates = roadphones.nearby(frame, box, HALO_M)
     if not candidates:
@@ -81,16 +94,15 @@ def placements(md, frame, box, elev, context, chunks=(), left_hand=False, occupi
     if not phones:
         return []
     chunks = (*chunks, *local_decks(frame, context, points))
-    ends = _approach_ends(pavements)
-    paths = {}
-    for row in pavements:
-        paths.setdefault(row[0], []).append(row)
-    ground = signplacement.Context(exitsigns._outlines(pavements))
     area = np.asarray(box) + SHOULDER_LIMIT_M * np.array([-1., -1., 1., 1.])
     plans = []
+    approaches = None
     for phone in sorted(phones, key=lambda row: row['id']):
         if exitsigns._on_deck(phone['point'][:2], chunks, .65):
             continue
+        if approaches is None:
+            approaches = _approaches(pavements)
+        paths, ends = approaches
         station = _advance(phone, paths[phone['road_id']], ends, left_hand)
         if station is None:
             continue
@@ -99,6 +111,7 @@ def placements(md, frame, box, elev, context, chunks=(), left_hand=False, occupi
             plans.append((phone, q, travel, width))
     if not plans:
         return []
+    ground = signplacement.Context(exitsigns._outlines(pavements))
     barriers = _mapped_barriers(md, frame, [phone['point'] for phone, *_ in plans], search_box=area)
     selected = []
     for phone, q, travel, width in plans:

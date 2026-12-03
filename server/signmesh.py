@@ -25,6 +25,8 @@ PRINT_PREFIX = 'bne_fr_sign_ink_'
 _PRINT_COLOURS = (WHITE, RED, BLACK, YELLOW, GLYPH, BLUE, GREEN, GLYPH_WHITE)
 _PRINT_MATERIALS = dict(zip(_PRINT_COLOURS, range(len(MATERIALS), len(MATERIALS)+len(_PRINT_COLOURS))))
 MATERIALS.extend(PRINT_PREFIX+MATERIALS[i].removeprefix('bne_sign_') for i in _PRINT_COLOURS)
+CYAN_ROUTE = len(MATERIALS)
+MATERIALS.append('bne_fr_sign_cyan_route')
 
 
 def print_ink(material):

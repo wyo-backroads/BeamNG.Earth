@@ -100,6 +100,57 @@ class WidthTest(FrenchTest):
         got = roads.road_specs(f)[0]
         self.assertEqual(got.width, roads.ring_width(None))
 
+    @staticmethod
+    def split_ring(*, open_ring=False, opposed=True, widths=(), levels=()):
+        angle = np.radians(np.arange(0, 361, 10))
+        circle = (16. * np.c_[np.cos(angle), np.sin(angle)]).tolist()
+        circle[-1] = circle[0]
+        incoming = [(-45., 0.), (-32., -4.), circle[20]]
+        # Reversed source geometry with a negative mapped direction.
+        outgoing = [(-45., 0.), (-32., 4.), circle[16]]
+        arcs = [circle[:10], circle[9:17], circle[16:21], circle[20:29], circle[28:]]
+        if open_ring:
+            arcs = arcs[:-1]
+        lines = [incoming, outgoing, *arcs]
+        feats = french_features(lines, ["secondary"] * len(lines), widths=widths, levels=levels)
+        feats.rules["oneway"] = rules([(0, 1), (1, -1 if opposed else 1)], "float")
+        return feats
+
+    def test_paired_oneway_approaches_use_one_width_in_specs_and_ai(self):
+        f = self.split_ring()
+        urban = lambda lat, lon: np.ones(np.shape(lat), bool)
+        with patch('europewalks.enabled', return_value=True), \
+                patch('europewalks._locality', return_value=('Town', 'town')):
+            first, second, *_ = roads.road_specs(f, urban)
+            measured = roads.road_specs(f, urban, lambda fid, ll: (7., 1.5))[:2]
+        self.assertEqual((first.dir, second.dir), (1, -1))
+        for s in (first, second, *measured):
+            self.assertEqual(s.width, 4.)
+            self.assertEqual(roads.lane_layout(s), (4., 1))
+            self.assertFalse(s.parking)
+
+    def test_connector_cap_keeps_existing_narrow_village_width(self):
+        f = self.split_ring()
+        urban = lambda lat, lon: np.ones(np.shape(lat), bool)
+        with patch('europewalks.enabled', return_value=True), \
+                patch('europewalks.country_for', return_value='FR'), \
+                patch('europewalks._locality', return_value=('Village', 'village')):
+            variants = roads.road_specs(f, urban)[:2]
+        self.assertEqual([spec.width for spec in variants], [3.1, 3.1])
+
+    def test_preserve_authoritative_or_unverified_roundabout_approaches(self):
+        f = self.split_ring()
+        f.attrs["osm_lanes"] = np.array([2, *([None] * (len(f)-1))], object)
+        clipped = self.split_ring()
+        clipped.clipped = np.array([True, *([False] * (len(clipped)-1))])
+        urban = lambda lat, lon: np.ones(np.shape(lat), bool)
+        candidates = (f, clipped, self.split_ring(open_ring=True), self.split_ring(opposed=False),
+                      self.split_ring(widths=[(0, 5.3)]), self.split_ring(levels=[(0, 1)]))
+        with patch('europewalks.enabled', return_value=True):
+            for roads_in in candidates:
+                decision = roads.road_specs(roads_in, urban)
+                self.assertTrue(all(s is None or s.parking for s in decision[:2]))
+
     def test_excess_inferred_pavement_leaves_room_on_a_divided_motorway(self):
         road = [[(0, 0), (200, 4), (400, 5)], [(400, 19), (200, 18), (0, 14)]]
         f = french_features(road, ["motorway"] * 2)

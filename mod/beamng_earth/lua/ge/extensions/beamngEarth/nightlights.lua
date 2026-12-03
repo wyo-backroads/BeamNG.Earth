@@ -11,6 +11,9 @@ M.CHECK_S = 1.0
 -- the materials and their night glow (emissive factor, nits: West Coast USA's highrise windows glow at 200)
 M.MATERIALS = {
   bne_fr_house_glass_lit = { '1 0.82 0.60', 60 },
+  bne_fr_urban_stone = { '1 0.85 0.68', 115 },
+  bne_fr_urban_brick = { '1 0.85 0.68', 115 },
+  bne_fr_urban_render = { '1 0.85 0.68', 115 },
   bne_bld_facade = { '1 1 1', 200 },
   -- (offices: 150 nits drew Manhattan's curtain-wall towers as white lanterns, TGForever Discord 2026-10-28)
   bne_bld_office = { '0.95 0.97 1', 70 },
@@ -59,6 +62,9 @@ M.MAPS = {
   bne_bld_sky = steps('bne_sky_night_e', '.dds'),
   bne_bld_skywin = steps('bne_sky_night_e', '.dds'),
   bne_fr_house_glass_lit = steps('fr_houses/glass', '.emissive.dds'),
+  bne_fr_urban_stone = steps('fr_urban/windows', '.emissive.dds'),
+  bne_fr_urban_brick = steps('fr_urban/windows', '.emissive.dds'),
+  bne_fr_urban_render = steps('fr_urban/windows', '.emissive.dds'),
 }
 M.LATE = { { 23.25, 2 }, { 3, 3 }, { 6.5, 1 } }
 

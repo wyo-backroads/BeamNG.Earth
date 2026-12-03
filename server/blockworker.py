@@ -1990,6 +1990,12 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
     import euguardrails
     french_crossings = [] if signs is not None and country == 'FR' and euguardrails.enabled() else None
     french_parking_zones = [] if french_crossings is not None else None
+    french_roundabout_refuges = None
+    if country == 'FR' and not left_hand and euguardrails.enabled():
+        import roundabouts
+
+        if roundabouts.enabled():
+            french_roundabout_refuges = []
     signal_cells, french_priority_warnings, rural_services = _french_roadside_inputs(
         _s.md, frame, tx, ty, pole_profile, near_cells) if signs is not None else (near_cells, None, None)
     french_regulatory_signs = [] if french_priority_warnings is not None else None
@@ -2033,8 +2039,10 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
                                  signals=furniture.signals_for(_s.md, frame, signal_cells, marked_crossings_out=french_crossings,
                                                                parking_zones_out=french_parking_zones,
                                                                priority_warnings_out=french_priority_warnings,
-                                                               regulatory_signs_out=french_regulatory_signs),
+                                                               regulatory_signs_out=french_regulatory_signs,
+                                                               roundabout_refuges_out=french_roundabout_refuges),
                                  nodes=nodes, drive=drive, french_crossings=french_crossings,
+                                 french_roundabout_refuges=french_roundabout_refuges,
                                  french_parking_zones=french_parking_zones,
                                  french_priority_warnings=french_priority_warnings, rural_services_sources=rural_services,
                                  french_regulatory_signs=french_regulatory_signs,
@@ -2078,7 +2086,7 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
         margin = streetfront.BUILT_FRONT_M + 2. if frontage_country else streetfront.CITY_FRONT_M + 2. if city else 2.
         rings = buildingsmod.near_rings(frame, tx, ty, _s.md, margin=margin, skip=skip)
         props[:] = furniture.off_buildings(props, rings)     # (no street tree in a house)
-        if natural.TREES:               # (nor a made-up one by a mapped tree, natural.py)
+        if natural.TREES and frontage_country != "FR":   # French streets check both tree groups after frontage placement
             props[:] = natural.off_mapped(props, frame, tx, ty, _s.md, (furniture.G_STREET_TREE,))
         props.extend(buildingsmod.doors(items, lines, x0, y0, drives, infer_fences=frontage_country != "FR"))
         props.extend(buildingsmod.toll_booth_rows(items, x0, y0))
@@ -2094,7 +2102,12 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
         paving, spots = streetfront.finish(frame, tx, ty, _s.md, frontage_walks, rings, items, near_roads,
                                            mapped_drives, drives, lambda x, y: roadmeshmod.drawn_ground(
                                                frame, drawn, np.c_[x, y], q), frontage_country, left_hand,
-                                           redrape=walks_raw is None, props=props, grass=front_grass)
+                                           redrape=walks_raw is None, props=props, grass=front_grass,
+                                           furniture_clearance=clearance[0] if clearance else None)
+        if frontage_country == "FR" and natural.TREES:
+            import frurbanfurniture
+
+            props[:] = natural.off_mapped(props, frame, tx, ty, _s.md, (furniture.G_STREET_TREE, frurbanfurniture.TREE))
         chunks += paving
         if city:        # (the sidewalks widened to the city's buildings: their slabs, raised, with collision)
             try:
@@ -2159,7 +2172,8 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
     if any(c.get("rs_face") for c in chunks):     # (BNE_ROADSYS=surface: the decks' junctions are the faces' zones)
         pads_near = []
     pads = [p for p in pads_near if roadsmod.box_owns(box, float(p[1][0]), float(p[1][1]))]
-    parapets = roadmeshmod.parapet_runs(chunks, ctx, ground=cover, pads=pads_near)
+    parapets = roadrecovery.detail('bridge parapet planning', roadmeshmod.parapet_runs,
+                                  chunks, ctx, ground=cover, pads=pads_near, fallback=[])
     import guardrails as guardrailsmod
     infra_fn = lambda key: _s.md.cell(key, layers=("infrastructure",), kind="demand").layers.get("infrastructure")
     low_parapet_decks = set()
@@ -2202,9 +2216,11 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
     for finish in roadside_jobs:
         finish(guardrail_rows, paved_drives)
     mark("roadside_signs")
-    _piers, _beams = bridges.piers_in(box), bridges.beams_in(box)
-    if _bridge_fps:
-        _piers, _beams = buildingsmod.bridge_stub_piers(_bridge_fps, _piers, _beams)
+    def bridge_members():
+        piers, beams = bridges.piers_in(box), bridges.beams_in(box)
+        return buildingsmod.bridge_stub_piers(_bridge_fps, piers, beams) if _bridge_fps else (piers, beams)
+
+    _piers, _beams = roadrecovery.detail('bridge support and truss layout', bridge_members, fallback=((), ()))
     P.dmesh = roadmeshmod.deck(chunks, (x0, y0, 0.0), _piers, ctx, _beams, ground=cover,
                                parapets=parapets, low_parapet_decks=low_parapet_decks, pads=pads)
     mark("deck_mesh")
@@ -2280,7 +2296,8 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
                                                                   road_ends=_bridge_ends, items=items,
                                                                   origin=(x0, y0))
         bld, _entries = buildingsmod.road_tile(frame, tx, ty, _s.md, elev, None, None, items, custom=_custom,
-                                               out_dir=out_dir, vfs_dir=vfs_dir, entries=_entries, radii=_radii)
+                                               out_dir=out_dir, vfs_dir=vfs_dir, entries=_entries, radii=_radii,
+                                               near_roads=near_roads)
         mark("bld")
         garage_sound = buildingsmod.garage_sound_boxes(items, *box[:2], roadsmod.SOUND_GARAGE)
         oil_wells = oilwells.tile_wells(frame, tx, ty, elev)     # (the mod's pump jacks)
@@ -2408,7 +2425,7 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
     if toll_plazas:
         import frtollsites
         signs = frtollsites.add_plazas(signs, toll_plazas, (x0, y0, 0.))
-    P.signs = signs
+    P.signs, P.toll_plazas = signs, toll_plazas
     P.chunks, P.ctx, P.walks, P.box, P.origin = chunks, ctx, walks, box, (x0, y0, 0.0)
     P.custom, P.custom_entries = _custom, _entries
     P.bld, P.props, P.wires, P.park, P.fuel, P.fuel_pads = bld, props, wires, park, fuel, fuel_pads
@@ -2592,7 +2609,8 @@ def _write_geo_content(out_dir, vfs_dir, tile, P):
         _, n = roadsmod.write_tile(tmpdir, vfs_dir, 0, tile, None, P.chunks, None, None, P.dmesh, P.bld, P.props,
                                    P.wires, P.park, tunnel_mesh=P.tmesh, fuel=P.fuel, rail_mesh=P.rmesh,
                                    guardrail_rows=P.guardrail_rows, garage_sound=P.garage_sound,
-                                   signs=getattr(P, "signs", None), custom_entries=getattr(P, "custom_entries", None), wells=P.wells,
+                                   signs=getattr(P, "signs", None), toll_plazas=getattr(P, "toll_plazas", None),
+                                   custom_entries=getattr(P, "custom_entries", None), wells=P.wells,
                                    decals=False, barrier_mesh=getattr(P, "barrier_mesh", None),
                                    barrier_chunks=getattr(P, "barrier_chunks", ()),
                                    turbines=getattr(P, "turbines", ()), towns=getattr(P, "town_faces", None),
@@ -2612,9 +2630,8 @@ def _write_geo_content(out_dir, vfs_dir, tile, P):
             with open(src, "rb") as fh:
                 shape = fh.read()
             _write_bytes(os.path.join(out_dir, dst), shape)
-            if what == "deck" and _profiled_deck_slabs():
-                # Lua keeps an existing collider when the tile hash matches. A different cap can have
-                # identical bounds, pivot and relief, so the mesh must participate in that hash.
+            if what in ("deck", "signs"):
+                # Recovered bridge details or toll artwork can change the mesh without changing its bounds.
                 e["meshHash"] = hashlib.sha1(shape).hexdigest()[:16]
             e["shape"] = f"{vfs_dir}/{dst}"
             e.update(info)
@@ -2901,7 +2918,9 @@ def _skin_inputs(key, out_dir, content):
             with open(p, "rb") as f:
                 st = os.fstat(f.fileno())
                 got = pickle.load(f)
-        except (OSError, EOFError, pickle.UnpicklingError):
+        except (OSError, EOFError, pickle.UnpicklingError, ValueError):
+            return None
+        if not isinstance(got, dict):
             return None
         with _geo_lock:
             _geo_inputs[key] = ((st.st_mtime_ns, st.st_size, st.st_ino), got)
@@ -2910,7 +2929,7 @@ def _skin_inputs(key, out_dir, content):
         return got
 
     got = read()
-    if (got is None and _file_sig(p) is None) or (got is not None and got.get("surface_short")):
+    if got is None or got.get("surface_short"):
         content()
         got = read()
     if got is not None and got.get("surface_short"):

@@ -10,13 +10,13 @@ from frchurchprofiles import for_region
 from polygon import contains_points
 
 
-def fits(spec):
+def fits(spec, max_corners=96):
     """The detailed model needs a sound, grounded exterior without a courtyard."""
     import buildings as b
 
     ring = np.asarray(spec.ring)
     return (not spec.holes and not spec.portal and (spec.min_h or 0.) <= .5
-            and (spec.height or 0.) >= 2.5 and 3 <= len(ring) <= 96
+            and (spec.height or 0.) >= 2.5 and 3 <= len(ring) <= max_corners
             and np.isfinite(ring).all() and abs(b._area2(ring)) >= 32.)
 
 
@@ -205,7 +205,8 @@ def _bell_wall(mesh, point, axis, across, depth, width, z, nave_roof, style, sto
     for j, a in enumerate(square):
         q = square[(j+1) % 4]
         size = math.hypot(*(q-a))
-        opening = Detail('open_belfry', None, shade, trim, pointed=style.pointed, depth=depth) if details else None
+        opening = Detail('open_belfry', None, shade, trim, pointed=style.pointed, depth=depth,
+                         relief='tower') if details else None
         windows = [(size*(k+1)/(counts+1), min(.96, size/(counts+1)*.72),
                     z+.28*scale, z+1.28*scale, .37*scale)
                    for k in range(counts)] if details and j % 2 else ()
@@ -229,7 +230,8 @@ def _bell_wall(mesh, point, axis, across, depth, width, z, nave_roof, style, sto
                 if details and j % 2 else ()
             )
             wall(mesh, a, q, peak-.21*scale, lambda _: top, masonry, trim, shade, storey, windows,
-                 detail=Detail('open_belfry', None, shade, trim, pointed=True, depth=depth) if windows else None)
+                 detail=Detail('open_belfry', None, shade, trim, pointed=True, depth=depth,
+                               relief='tower') if windows else None)
         rise = .21*scale
         peak = top+rise
         _hip_roof(mesh, storey, point, axis, depth, upper_width, top, rise, cover)
@@ -240,7 +242,7 @@ def draw(mesh, spec, gmin, gmax, looks, lite=False, collision=False):
     """Append a church to a building tile, or leave the normal renderer in charge."""
     import buildings as b
 
-    if not fits(spec):
+    if not fits(spec, 384 if spec.fr_landmark else 96):
         return False
     ring = np.asarray(spec.ring, np.float64)
     if b._area2(ring) < 0.:
@@ -248,6 +250,9 @@ def draw(mesh, spec, gmin, gmax, looks, lite=False, collision=False):
     faces = b.triangulate(ring)
     if len(faces) < len(ring)-2:
         return False
+    if spec.fr_landmark:
+        import frlandmarkbuildings
+        return frlandmarkbuildings.draw(mesh, spec, gmin, gmax, looks, ring, faces, lite=lite, collision=collision)
     centre, axis, length, half = b.oriented_box(ring)
     across = np.array([-axis[1], axis[0]])
     ground = b.base_z(spec, gmin, gmax)
@@ -278,9 +283,12 @@ def draw(mesh, spec, gmin, gmax, looks, lite=False, collision=False):
         wood = looks[b.custom_look('bne_fr_house_wood', (.40, .29, .22))]
         glass = looks[b.custom_look('bne_fr_house_glass', (.38, .47, .53))]
         plinth = looks[b.custom_look(b.STONE, tuple(t*.83 for t in style.trim_tint))]
-        door = Detail('door', ground, wood, metal, plinth, style.dressed, style.pointed)
-        window = Detail('window', ground, glass, trim, plinth, style.dressed, style.pointed)
-        belfry = Detail('belfry', None, shade, wood, pointed=style.pointed)
+        relief = 'nave' if spec.fr_church else ''
+        depth = .27 if relief else .20
+        door = Detail('door', ground, wood, metal, plinth, style.dressed, style.pointed, depth, relief)
+        window = Detail('window', ground, glass, trim, plinth, style.dressed, style.pointed, depth, relief)
+        belfry = Detail('belfry', None, shade, wood, pointed=style.pointed, depth=depth,
+                        relief='tower' if relief else '')
     edges = np.roll(ring, -1, axis=0)-ring
     direction = 1. if seed < .52 else -1.
     normal = np.column_stack((edges[:, 1], -edges[:, 0]))

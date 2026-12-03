@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "source": "Approach paths, ramp IDs and road destinations from November 2026 OpenStreetMap extracts. Register colors, lettering, and subsets transcribed from the Rocade Minière, Laon, Calais, Bordeaux, Thérouanne, and A47/Pays du Gier references. The A47 distance legend is transcribed from the supplied photograph and placed on a verified eastbound carriageway for testing; the original post location is approximate. A47 site amenities are cross-checked against OpenStreetMap way 451322230. Positions are planned against the loaded road network. The A5 distance face uses the photographed values and route tabs at a test station on OSM way 413385630, which has the same five destinations. The photographed post was not surveyed.",
+  "source": "Approach paths, ramp IDs and road destinations from November 2026 OpenStreetMap extracts. Register colors, lettering, and subsets transcribed from the Rocade Minière, Laon, Calais, Bordeaux, Thérouanne, and A47/Pays du Gier references. The A47 distance legend is transcribed from the supplied photograph and placed on a verified eastbound carriageway for testing; the original post location is approximate. A47 site amenities are cross-checked against OpenStreetMap way 451322230. Positions are planned against the loaded road network. The A5 distance face uses the photographed values and route tabs at a test station on OSM way 413385630, which has the same five destinations. The photographed post was not surveyed. The D700/M700 destinations near Dijon use verified December 2026 OpenStreetMap ramp and local-road connections. They are generated guides based on mapped access.",
   "license": "Road data © OpenStreetMap contributors, ODbL 1.0. https://www.openstreetmap.org/copyright",
   "shared_gantries": [
     {"split": "a16-a26-calais-split", "advance": "a16-calais-port-east", "advance_m": 500}
@@ -1156,6 +1156,436 @@
           [1.9097516, 50.9359215]
         ],
         "main_tags": {"highway": "motorway", "ref": "A 216", "lanes": "3", "oneway": "yes"}
+      }
+    },
+    {
+      "review": {
+        "id": "dijon-m700-bois-guillaume-west",
+        "junction": [5.1157161, 47.3362736],
+        "ramp_id": 1482090049,
+        "travel": [-0.980616, -0.195941],
+        "exit_ref": "",
+        "exit": {
+          "ref": "",
+          "names": [
+            "ZAE Bois Guillaume"
+          ],
+          "routes": []
+        },
+        "fallback_only": true,
+        "radius_m": 30
+      },
+      "source": {
+        "label": {
+          "ref": "",
+          "names": [
+            "ZAE Bois Guillaume"
+          ],
+          "routes": []
+        },
+        "approach": [
+          [5.1373292, 47.3436328],
+          [5.1346698, 47.3417988],
+          [5.1317679, 47.3397562],
+          [5.1308088, 47.339129],
+          [5.1302007, 47.3387952],
+          [5.1292718, 47.3383472],
+          [5.1284477, 47.3380165],
+          [5.1280306, 47.3378749],
+          [5.1274041, 47.337676],
+          [5.1265015, 47.3374339],
+          [5.1259981, 47.3373242],
+          [5.1251315, 47.3371661],
+          [5.1242421, 47.3370472],
+          [5.1227725, 47.3369157],
+          [5.1183977, 47.3365556],
+          [5.1166958, 47.3364072],
+          [5.1157161, 47.3362736]
+        ],
+        "ramp": [
+          [5.1157161, 47.3362736],
+          [5.1146201, 47.3361288],
+          [5.1138328, 47.3359981],
+          [5.1135883, 47.3359685],
+          [5.1133389, 47.3359495],
+          [5.1131576, 47.3359458],
+          [5.112774, 47.3359594],
+          [5.1124029, 47.3360038],
+          [5.1122405, 47.3360307],
+          [5.1120748, 47.3360678],
+          [5.1115821, 47.3362041]
+        ],
+        "main_ids": [
+          154191505,
+          406456709,
+          827846277
+        ],
+        "ramp_id": 1482090049,
+        "main_id": 827846277,
+        "main_tags": {
+          "highway": "trunk",
+          "ref": "M 700",
+          "lanes": "2",
+          "oneway": "yes",
+          "motorroad": "yes"
+        },
+        "side": 1,
+        "fr_continuation_id": 827846277,
+        "fr_continuation_tags": {
+          "highway": "trunk",
+          "lanes": "2",
+          "motorroad": "yes",
+          "name": "L'Arc",
+          "oneway": "yes",
+          "ref": "M 700",
+          "maxspeed": "110",
+          "old_ref": "D 700",
+          "surface": "asphalt"
+        },
+        "fr_mapped_fallback": true
+      },
+      "proof": {
+        "westbound_public_main_way": 827846277,
+        "outgoing_directed_link_chain": [
+          1482090049,
+          60299443,
+          70735489
+        ],
+        "path_terminus_way": 132672201,
+        "verified_connection_at_node": 32661652,
+        "opposite_signed_ramp_evidence_only": 4954433,
+        "opposite_mapped_legend": "ZAE Bois Guillaume",
+        "connected_way_name": "Rond-Point Bois Guillaume",
+        "connected_way_ref": null,
+        "supporting_way_ids": [
+          4954432,
+          4958459,
+          291325436
+        ],
+        "legend_provenance": "Exact geographic access, not a transcription of the physical westbound sign.",
+        "ramp_right_of_curved_main_metres": [
+          6.78,
+          8.61,
+          10.16,
+          12.47
+        ],
+        "approach_metres": 1902.14
+      }
+    },
+    {
+      "review": {
+        "id": "dijon-d700-couternon-west",
+        "junction": [5.1308088, 47.339129],
+        "ramp_id": 1482395468,
+        "travel": [-0.731063, -0.68231],
+        "exit_ref": "",
+        "exit": {
+          "ref": "",
+          "names": [
+            "Couternon"
+          ],
+          "routes": []
+        },
+        "fallback_only": true,
+        "radius_m": 30
+      },
+      "source": {
+        "label": {
+          "ref": "",
+          "names": [
+            "Couternon"
+          ],
+          "routes": []
+        },
+        "approach": [
+          [5.152072, 47.3445323],
+          [5.1458287, 47.345597],
+          [5.1449939, 47.3457261],
+          [5.1444548, 47.3457915],
+          [5.1439708, 47.3458318],
+          [5.1435604, 47.345847],
+          [5.1432744, 47.3458487],
+          [5.1426785, 47.3458241],
+          [5.1422172, 47.3457781],
+          [5.1418047, 47.3457221],
+          [5.1411606, 47.3455927],
+          [5.1407469, 47.3454829],
+          [5.140373, 47.3453654],
+          [5.1399222, 47.3451978],
+          [5.1394982, 47.3450096],
+          [5.139082, 47.3447948],
+          [5.1387443, 47.3445934],
+          [5.1384348, 47.3443981],
+          [5.1378255, 47.3439856],
+          [5.1373292, 47.3436328],
+          [5.1346698, 47.3417988],
+          [5.1317679, 47.3397562],
+          [5.1308088, 47.339129]
+        ],
+        "ramp": [
+          [5.1308088, 47.339129],
+          [5.1298528, 47.3386891],
+          [5.1296075, 47.33859],
+          [5.1293831, 47.3385299],
+          [5.1291952, 47.338491],
+          [5.1290665, 47.3384863],
+          [5.1289117, 47.3384922],
+          [5.1286721, 47.3385426],
+          [5.1283707, 47.3386584],
+          [5.1280907, 47.3388191]
+        ],
+        "main_ids": [154191505, 406456709],
+        "ramp_id": 1482395468,
+        "main_id": 406456709,
+        "main_tags": {
+          "highway": "trunk",
+          "ref": "D 700",
+          "lanes": "2",
+          "oneway": "yes",
+          "motorroad": "yes"
+        },
+        "side": 1,
+        "fr_continuation_id": 406456709,
+        "fr_continuation_tags": {
+          "highway": "trunk",
+          "lanes": "2",
+          "motorroad": "yes",
+          "name": "L'Arc",
+          "oneway": "yes",
+          "ref": "D 700",
+          "maxspeed": "110",
+          "surface": "asphalt"
+        },
+        "fr_mapped_fallback": true
+      },
+      "proof": {
+        "westbound_public_main_way": 406456709,
+        "outgoing_directed_link_chain": [1482395468, 4970305],
+        "path_terminus_way": 4970304,
+        "verified_connection_at_node": 32928282,
+        "opposite_signed_ramp_evidence_only": 4954700,
+        "opposite_mapped_legend": "Courternon",
+        "connected_way_name": "Route de Couternon",
+        "connected_way_ref": "D 107d",
+        "supporting_way_ids": [
+          1482395498,
+          1300180697,
+          4970306,
+          1300180696,
+          1300180695
+        ],
+        "legend_provenance": "Exact geographic access, not a transcription of the physical westbound sign.",
+        "ramp_right_of_curved_main_metres": [
+          5.2
+        ],
+        "approach_metres": 1908.44
+      }
+    },
+    {
+      "review": {
+        "id": "dijon-d700-varois-chaignot-west",
+        "junction": [5.1439708, 47.3458318],
+        "ramp_id": 1482090054,
+        "travel": [-0.994335, 0.106291],
+        "exit_ref": "",
+        "exit": {
+          "ref": "",
+          "names": [
+            "Varois-et-Chaignot"
+          ],
+          "routes": []
+        },
+        "fallback_only": true,
+        "radius_m": 30
+      },
+      "source": {
+        "label": {
+          "ref": "",
+          "names": [
+            "Varois-et-Chaignot"
+          ],
+          "routes": []
+        },
+        "approach": [
+          [5.1555502, 47.3448804],
+          [5.1554334, 47.3448062],
+          [5.1552486, 47.3447274],
+          [5.1550991, 47.3446733],
+          [5.1547766, 47.3445793],
+          [5.1544567, 47.3445061],
+          [5.1542898, 47.3444752],
+          [5.1539571, 47.3444297],
+          [5.1537788, 47.3444148],
+          [5.1534428, 47.3443997],
+          [5.152957, 47.3444145],
+          [5.1525845, 47.3444525],
+          [5.152072, 47.3445323],
+          [5.1464, 47.3455002],
+          [5.145266, 47.3456865],
+          [5.1444548, 47.3457915],
+          [5.1439708, 47.3458318]
+        ],
+        "ramp": [
+          [5.1439708, 47.3458318],
+          [5.1437628, 47.3458505],
+          [5.1433813, 47.3458714],
+          [5.143097, 47.3458778],
+          [5.1426627, 47.3458679],
+          [5.1421346, 47.3458274],
+          [5.1416183, 47.3458006],
+          [5.1414239, 47.3458042],
+          [5.1411892, 47.3458328],
+          [5.1409236, 47.3458905],
+          [5.1408125, 47.3459245],
+          [5.140699, 47.3459678],
+          [5.1405843, 47.3460223],
+          [5.1404665, 47.3460915],
+          [5.1400234, 47.3463898]
+        ],
+        "main_ids": [
+          4968209,
+          154191502,
+          154191505
+        ],
+        "ramp_id": 1482090054,
+        "main_id": 154191505,
+        "main_tags": {
+          "highway": "trunk",
+          "ref": "D 700",
+          "lanes": "2",
+          "oneway": "yes",
+          "motorroad": "yes"
+        },
+        "side": 1,
+        "fr_continuation_id": 154191505,
+        "fr_continuation_tags": {
+          "highway": "trunk",
+          "lanes": "2",
+          "motorroad": "yes",
+          "name": "L'Arc",
+          "oneway": "yes",
+          "ref": "D 700",
+          "maxspeed": "90",
+          "shoulder": "right",
+          "surface": "asphalt"
+        },
+        "fr_mapped_fallback": true
+      },
+      "proof": {
+        "westbound_public_main_way": 154191505,
+        "outgoing_directed_link_chain": [1482090054, 70735495],
+        "path_terminus_way": 70735491,
+        "verified_connection_at_node": 843650086,
+        "opposite_signed_ramp_evidence_only": 622905573,
+        "opposite_mapped_legend": "Varois et Chaignot",
+        "connected_way_name": null,
+        "connected_way_ref": null,
+        "supporting_way_ids": [
+          70735501,
+          70735498,
+          70735488
+        ],
+        "legend_provenance": "Exact geographic access, not a transcription of the physical westbound sign.",
+        "ramp_right_of_curved_main_metres": [
+          0.97,
+          2.58,
+          3.75,
+          4.96
+        ],
+        "approach_metres": 903.55
+      }
+    },
+    {
+      "review": {
+        "id": "dijon-d700-couternon-east-spelling",
+        "ramp_id": 4954700,
+        "exit_ref": "",
+        "junction": [5.1293639, 47.3382745],
+        "travel": [0.853549, 0.521013],
+        "radius_m": 30.0,
+        "match_names": [
+          "Courternon"
+        ],
+        "exit": {
+          "names": [
+            "Couternon"
+          ]
+        }
+      },
+      "source": {
+        "label": {
+          "ref": "",
+          "names": [
+            "Couternon"
+          ],
+          "routes": []
+        },
+        "approach": [
+          [5.107786, 47.332468],
+          [5.107998, 47.332675],
+          [5.108445, 47.333077],
+          [5.108862, 47.333411],
+          [5.109158, 47.33363],
+          [5.110061, 47.334218],
+          [5.110564, 47.334501],
+          [5.111131, 47.334788],
+          [5.111644, 47.335019],
+          [5.112223, 47.335251],
+          [5.112546, 47.335369],
+          [5.112681, 47.335402],
+          [5.113258, 47.335591],
+          [5.113381, 47.335648],
+          [5.114303, 47.335897],
+          [5.11522, 47.336089],
+          [5.1159, 47.336207],
+          [5.116562, 47.33629],
+          [5.117559, 47.336387],
+          [5.121314, 47.336696],
+          [5.124198, 47.336948],
+          [5.125154, 47.33707],
+          [5.126094, 47.337242],
+          [5.126621, 47.337361],
+          [5.127143, 47.337494],
+          [5.127614, 47.337632],
+          [5.128311, 47.33786],
+          [5.128866, 47.338068],
+          [5.129364, 47.338274]
+        ],
+        "ramp": [
+          [5.129364, 47.338274],
+          [5.129491, 47.338269],
+          [5.12995, 47.338456],
+          [5.13023, 47.338549],
+          [5.130472, 47.338597],
+          [5.130646, 47.338607],
+          [5.130862, 47.338596],
+          [5.131031, 47.338572],
+          [5.131292, 47.338504],
+          [5.132021, 47.338261],
+          [5.132156, 47.338224],
+          [5.132251, 47.338228],
+          [5.132346, 47.338258],
+          [5.132482, 47.338341]
+        ],
+        "main_ids": [
+          406642268,
+          622905575,
+          622905576,
+          622905578,
+          622905579,
+          622905580,
+          827846278
+        ],
+        "ramp_id": 4954700,
+        "side": 1,
+        "through_label": null,
+        "main_tags": {
+          "highway": "trunk",
+          "ref": "D 700",
+          "lanes": "3"
+        },
+        "main_id": 622905575,
+        "fr_mapped_fallback": true
       }
     }
   ],

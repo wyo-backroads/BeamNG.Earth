@@ -178,18 +178,21 @@ def _bridges(frame, context, point, left_hand, classes):
             for line in roads.bridge_parts(data, i) if len(line) >= 2]
 
 
-def _may_own(box, path, length, distances):
+def _may_own(box, path, geometry, distances):
+    length = float(geometry[2][-1])
     for distance in distances:
-        point, _, _ = exitsigns._station(path, length-distance)
+        point, _, _ = exitsigns._station(path, length-distance, geometry)
         radius = max(0., distance-length) + 55.
         if box[0]-radius <= point[0] <= box[2]+radius and box[1]-radius <= point[1] <= box[3]+radius:
             return True
     return False
 
 
-def _corridor_match(pavements, path, station, ids, classes=None, *, link=False):
+def _corridor_match(pavements, path, station, ids, classes=None, *, link=False, geometry=None):
     """Prefer exact ways and reconcile stale map IDs only along a unique matching path."""
-    point, travel, length = exitsigns._station(path, station)
+    if geometry is None:
+        geometry = exitsigns._station_data(path)
+    point, travel, length = exitsigns._station(path, station, geometry)
     candidates = []
     for i in exitsigns._near_rows(pavements, point, 12.):
         row = pavements[i]
@@ -206,7 +209,7 @@ def _corridor_match(pavements, path, station, ids, classes=None, *, link=False):
     if length < 24.:
         return None
     at = min(length, max(0., station))
-    samples = [exitsigns._station(path, s)[0] for s in np.linspace(max(0., at-27.), min(length, at+27.), 5)]
+    samples = [exitsigns._station(path, s, geometry)[0] for s in np.linspace(max(0., at-27.), min(length, at+27.), 5)]
     fitted = [found for row, found in candidates if found[0] <= 2. and dnp.dot(found[3], travel) >= .96
               and all(exitsigns._nearest(p, [row])[0] <= 2. for p in samples)]
     return fitted[0] if len(fitted) == 1 else None
@@ -299,17 +302,17 @@ def _extend(frame, path, current_ids, classes, context, left_hand, target):
     return np.vstack((upstream[:0:-1], path)) if len(upstream) > 1 else path, ids
 
 
-def _station_sign(frame, obj, distance, dimensions, classes, context, left_hand, elev, noise=None):
+def _station_sign(frame, obj, approach, distance, dimensions, classes, context, left_hand, elev, noise=None):
     from frtollsites import local_decks
 
-    path = exitsigns._xy(frame, obj['exit']['approach'])
-    _, _, length = exitsigns._station(path, 1e12)
+    path, geometry = approach
+    length = float(geometry[2][-1])
     if length < distance + 20.:
         return None
-    point, _, _ = exitsigns._station(path, length-distance)
+    point, _, _ = exitsigns._station(path, length-distance, geometry)
     lon_lat = _lonlat(frame, [point])
     rows = context.pavements(frame, lon_lat, left_hand)
-    match = _corridor_match(rows, path, length-distance, obj['exit']['main_ids'], classes)
+    match = _corridor_match(rows, path, length-distance, obj['exit']['main_ids'], classes, geometry=geometry)
     if match is None or (wid := exitsigns._way_id(match[1])) is None:
         return None
     obj = dict(obj, exit=dict(obj['exit'], main_ids=[wid]))
@@ -344,14 +347,15 @@ def _sightline(sign, other):
             and abs(dnp.dot(delta, [travel[1], -travel[0]])) < 12.)
 
 
-def _place_style(frame, obj, style, distances, dimensions, classes, context, elev, left_hand, occupied, accepted, noise):
+def _place_style(frame, obj, approach, style, distances, dimensions, classes, context, elev, left_hand,
+                 occupied, accepted, noise):
     from dem import DemUnavailable
     import euguardrails
     import revisit
 
     def trial(distance):
         try:
-            return _station_sign(frame, obj, distance, dimensions, classes, context, left_hand, elev, noise)
+            return _station_sign(frame, obj, approach, distance, dimensions, classes, context, left_hand, elev, noise)
         except DemUnavailable:
             revisit.fault(here=True)
             return None
@@ -381,9 +385,10 @@ def placements(frame, objects, context, box, elev, chunks=(), left_hand=False, o
     for first, group, motorway in _groups(frame, objects):
         extra = first['exit']
         path = exitsigns._xy(frame, extra['approach'])
-        terminal, travel, length = exitsigns._station(path, 1e12)
+        geometry = exitsigns._station_data(path)
+        terminal, travel, length = exitsigns._station(path, 1e12, geometry)
         stations = (*NOTICE_M, *DIAGRAM_STATIONS) if motorway else DIAGRAM_STATIONS
-        if not _may_own(area, path, length, stations):
+        if not _may_own(area, path, geometry, stations):
             continue
         classes = (*exitsigns.MAIN_CLASSES, *exitsigns.EXPRESSWAY_CLASSES) if exitsigns.is_expressway(
             extra.get('main_tags', {})) else exitsigns.MAIN_CLASSES
@@ -391,7 +396,7 @@ def placements(frame, objects, context, box, elev, chunks=(), left_hand=False, o
         seen = set()
         rows = _local(frame, context, [*path[-2:], *(p for obj in group
                       for p in exitsigns._xy(frame, obj['exit']['ramp'])[:3])], left_hand)
-        match = _corridor_match(rows, path, length, extra['main_ids'], classes)
+        match = _corridor_match(rows, path, length, extra['main_ids'], classes, geometry=geometry)
         if match is None or motorway and match[2][2].cls != 'motorway':
             continue
         for obj in group:
@@ -409,13 +414,15 @@ def placements(frame, objects, context, box, elev, chunks=(), left_hand=False, o
             continue
         path, ways = _extend(frame, path, extra['main_ids'], classes, context, left_hand, max(stations))
         extended = dict(first, exit=dict(extra, approach=_lonlat(frame, path), main_ids=sorted(ways), fr_bundled=True))
+        projected = exitsigns._xy(frame, extended['exit']['approach'])
+        approach = (projected, exitsigns._station_data(projected))
         through_label = _through(frame, extra, rows, terminal, travel, classes, through_labels)
         routes, names, _ = _label(through_label)
         through = routes or _road_refs(extra), names
         through_tourist = {sm.clean(name) for name in frhighwaysigns.tourist_names(through_label)}
         for style, distances in (('D51', NOTICE_M if motorway else ()), ('D42', DIAGRAM_M)):
             dimensions = _size(style, branches, through)
-            if sign := _place_style(frame, extended, style, distances, dimensions, classes, context, elev, left_hand,
+            if sign := _place_style(frame, extended, approach, style, distances, dimensions, classes, context, elev, left_hand,
                                     occupied, result, noise):
                 result.append(dict(sign, interchange=style, branches=branches, through=through,
                                    through_tourist=through_tourist))

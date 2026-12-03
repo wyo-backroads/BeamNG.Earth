@@ -2810,7 +2810,8 @@ class Server:
         source = getattr(self.mapdata, "highway_signs", None)
         if anchor is None or source is None:
             return None
-        source.version()            # (the sign data's build, learnt here off the event loop: Connection.on_pose)
+        # The pose tracker follows the weekly index. Regional catalogues are opened by the actual sign builder.
+        source.tags.version()
         if Server.is_abandoned(self, aid):      # (through the class: the tests' stand-in servers)
             return None
         if self.sign_pool is not None:
@@ -9113,16 +9114,21 @@ class Connection:
                     complete = False
             got[layer] = cells
         keyed = placesmod.place_rows(got["places"], lat, lon, req["radius"], placesmod.matcher(req["categories"]),
-                                     req["min_conf"])
+                                     req["min_conf"], storefronts=req.get("storefronts", False))
         if within is not None:
             inside = within([(row["lat"], row["lon"]) for _, row in keyed])
             keyed = [entry for entry, keep in zip(keyed, inside) if keep]
-        blds = (placesmod.building_rows(got["buildings"], lat, lon, req["radius"], within=within)
+        visible = []
+        if req.get("storefronts") or req.get("town_subtitles"):
+            visible, _ = placesmod.page(keyed, req["cursor"], req["limit"])
+        blds = (placesmod.building_rows(
+            got["buildings"], lat, lon, req["radius"], within=within,
+            storefronts=[row for row in visible if row["open"] not in {"closed", "permanently_closed", "temporarily_closed"}]
+            if req.get("storefronts") else ())
                 if req["buildings"] else None)
         if req.get("town_subtitles"):
             import frbusinessplaces
             # Work off the main loop, and only classify the actual one-page answer.
-            visible, _ = placesmod.page(keyed, req["cursor"], req["limit"])
             frbusinessplaces.annotate(visible)
         return keyed, blds, complete and state["complete"]
 

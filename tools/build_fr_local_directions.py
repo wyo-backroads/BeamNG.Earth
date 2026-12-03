@@ -38,7 +38,7 @@ MAJOR = CLASSES.index("unclassified")
 LOCAL = CLASSES.index("living_street")
 RADIUS = {"city": 7500, "town": 5200, "village": 3400, "hamlet": 2100, "suburb": 2500}
 PRIORITY = {"relation": 0, "road": 1, "route": 2}
-ROUTE = re.compile(r"[ADNME]\s*\d{1,4}[A-Z]?", re.I)
+ROUTE = re.compile(r"[ADNMET]\s*\d{1,4}[A-Z]?", re.I)
 DISTANCE = re.compile(r"(\d{1,4}(?:[.,]\d{1,2})?)\s*(km|m)?", re.I)
 
 

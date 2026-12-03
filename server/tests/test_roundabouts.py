@@ -39,6 +39,29 @@ def place_with(slot):
     raise AssertionError("no place for the planting")
 
 
+class MappedRefugeTest(unittest.TestCase):
+    def test_existing_infrastructure_pass_reads_explicit_refuges(self):
+        from types import SimpleNamespace
+
+        import furniture
+        import geodesy
+        import mapgeom
+
+        frame = geodesy.EnuFrame(50.52352, 1.96074)
+        lat, lon, _ = frame.enu_to_geodetic(np.array([2., 5., 10.]), np.array([3., 7., 16.]), 0.)
+        layer = mapgeom.build('infrastructure', np.array(['refuge', 'plain', 'broken']),
+                              [(mapgeom.POINT, [[np.array([[lo, la]])]]) for lo, la in zip(lon, lat)])
+        layer.own = np.ones(3, dtype=bool)
+        layer.attrs.update({'class': np.array(['crossing'] * 3),
+                            'tags': np.array(['{"crossing:island":"yes"}', '{"crossing:island":"no"}', '{'])})
+        cell = SimpleNamespace(layers={'infrastructure': layer})
+        md = SimpleNamespace(cell=mock.Mock(return_value=cell))
+        out = []
+        furniture.signals_for(md, frame, [1], roundabout_refuges_out=out)
+        md.cell.assert_called_once()
+        np.testing.assert_allclose(out, [[2., 3.]], atol=.0001)
+
+
 class IslandLayersTest(unittest.TestCase):
     def found(self, **kw):
         f = islands.find(ring_with_entries(**kw))
@@ -102,6 +125,20 @@ class IslandLayersTest(unittest.TestCase):
 
 
 class OuterCurbTest(unittest.TestCase):
+    def test_french_curb_face_stays_out_of_approach_and_ring_pavement(self):
+        import signplacement
+        import sidewalks
+
+        rows = ring_with_entries(town=False)
+        found = islands.find(rows)[0]
+        towns = {fid for fid, _, _, _ in rows[3:]}
+        curbs = roundabouts.outer_curbs(found, rows, roads.offset_polyline, roads.densify, joins=[], town_ids=towns)
+        self.assertGreaterEqual(len(curbs), 3)
+        road = signplacement.pavement([(spec.width / 2, line) for _, spec, line, _ in rows])
+        for run in curbs:
+            face, _ = sidewalks.run_geometry(run, -1, roundabouts.OUTER_W)
+            self.assertTrue(all(road.clear(q, .03) for q in face))
+
     def runs(self, town=True, entries=(0.0, math.pi / 2, math.pi)):
         rs = ring_with_entries(town=town, entries=entries)
         f = islands.find(rs)[0]
@@ -148,6 +185,45 @@ class OuterCurbTest(unittest.TestCase):
 
 
 class EntryMarkTest(unittest.TestCase):
+    def test_french_dashes_follow_the_actual_paved_mouth_and_only_the_arriving_half(self):
+        rs = ring_with_entries(r=15., ring_w=5.5)
+        rs = [(fid, spec._replace(france=True), line, lon) for fid, spec, line, lon in rs]
+        rings = {fid for fid, *_ in rs if fid.startswith('r')}
+        with mock.patch('franceroads.ON', True):
+            marks, cuts = roundabouts.entry_marks(rs, None, 'FR', None, [], french_rings=rings)
+        east = [mark for mark in marks if mark[:, 0].min() >= 15.]
+        self.assertEqual(len(east), 4)
+        self.assertEqual(set(cuts), {'e0', 'e1', 'e2'})
+        for dash in east:
+            self.assertAlmostEqual(np.ptp(dash[:, 0]), .50)
+            self.assertAlmostEqual(np.ptp(dash[:, 1]), .50)
+            self.assertGreater(dash[:, 1].min(), 0.)
+            self.assertLess(dash[:, 1].max(), 4.50)
+            self.assertGreater(dash[:, 0].min(), 17.75)
+            self.assertLess(dash[:, 0].max(), 19.)  # The wide entry must not determine the ring's edge.
+        offsets = sorted(float(dash[:, 1].min()) for dash in east)
+        np.testing.assert_allclose(np.diff(offsets), 1.)
+        mouth, axis, station = cuts['e0'][0]
+        np.testing.assert_allclose(mouth + station * axis, (east[0][:, 0].max(), 0.))
+
+    def test_french_closed_ring_connects_at_interior_vertices_and_ignores_the_exit(self):
+        ring = arc(15., 0., 2. * math.pi, 25)
+        spec = roads.Spec(5.5, 'paved', False, 'primary', True, dir=1, france=True)
+        incoming = np.vstack((ring[6], ring[6] * 4.))
+        outgoing = np.vstack((ring[12], ring[12] * 4.))
+        rows = [('ring', spec, ring, 0.), ('in', spec._replace(dir=-1), incoming, 0.), ('out', spec, outgoing, 0.)]
+        entry, french = [], []
+        with mock.patch('franceroads.ON', True):
+            marks, cuts = roundabouts.entry_marks(rows, None, 'FR', None, [], entries_out=entry,
+                                                  french_rings={'ring'}, french_marks_out=french)
+        self.assertEqual(marks, [])
+        self.assertEqual([arm[0] for arm in entry], ['in'])
+        self.assertEqual(set(cuts), {'in'})
+        self.assertEqual(len(french), 5)
+        self.assertTrue(all(dash[:, 1].min() > 17.75 for dash in french))
+        self.assertTrue(any(dash[:, 0].max() > 1. for dash in french))
+        self.assertTrue(any(dash[:, 0].min() < -1. for dash in french))
+
     def test_dashes_across_every_entry_in_czechia(self):
         rs = ring_with_entries()
         marks, cuts = roundabouts.entry_marks(rs, None, "CZ", None, [])
@@ -385,6 +461,42 @@ class SplitterTest(unittest.TestCase):
         self.assertFalse(frsplitters.placements(found, (), out_only, box))
         crossing = ('side', arm._replace(width=40., oneway=False), np.array([[39., -16., 0.], [39., 16., 0.]]), 0.)
         self.assertFalse(frsplitters.placements(found, (), [*rs, crossing], box))
+
+    def test_french_raised_splitter_stays_between_mapped_lanes_and_keeps_one_nose(self):
+        import frsplitters
+        import signplacement
+        from streetfront import _green_overlap, _walls
+
+        a = .48
+        roads_list = [r for r in ring_with_entries(entries=(-a, a, math.pi)) if r[0].startswith('r')]
+        arm = roads.Spec(4., 'paved', False, 'secondary', True, dir=1)
+        upper = (11.7*math.cos(a), 11.7*math.sin(a), 0.)
+        lower = (upper[0], -upper[1], 0.)
+        junction = (50., 0., 0.)
+        roads_list.extend((('in', arm, np.array([junction, (38., 4.2, 0.), upper]), 0.),
+                           ('out', arm, np.array([lower, (38., -4.2, 0.), junction]), 0.)))
+        found = islands.find(roads_list)
+        box = (20., -10., 65., 10.)
+        ribbons = [(spec.width/2, line) for _, spec, line, _ in roads_list]
+        ground = lambda x, y: 2. + .015*x                         # noqa: E731
+        island, = frsplitters.physical(found, (), roads_list, box, ground, pavement=ribbons)
+        xy = island['outline'][:, :2]
+        blockers = signplacement.pavement(ribbons).rings
+        self.assertFalse(_green_overlap(xy[None], blockers, _walls(blockers))[0])
+        self.assertGreater(np.ptp(xy[:, 0]), 5.)
+        p, n, z = frsplitters.placements(found, (island,), roads_list, box)[0]
+        self.assertEqual(len(frsplitters.placements(found, (island,), roads_list, box)), 1)
+        self.assertAlmostEqual(z, ground(*p) + roundabouts.SPLIT_CURB_H + roundabouts.SPLIT_CURB_W*.015)
+        self.assertLess(n[0], -.8)
+        for left, right in ((20., 36.), (36., 65.)):
+            same, = frsplitters.physical(found, (), roads_list, (left, -10., right, 10.), ground, pavement=ribbons)
+            np.testing.assert_array_equal(same['outline'], island['outline'])
+        widened = [(5.5, line) for _, line in ribbons]
+        self.assertFalse(frsplitters.physical(found, (), roads_list, box, ground, pavement=widened))
+        crossing = np.array([[12., -2.], [48., -2.], [48., 2.], [12., 2.]])
+        self.assertFalse(frsplitters.physical(found, (), roads_list, box, ground, pavement=ribbons,
+                                              exclusions=[crossing]))
+        self.assertFalse(frsplitters.physical(found, (island,), roads_list, box, ground, pavement=ribbons))
 
 
 class ClosedLoopTest(unittest.TestCase):

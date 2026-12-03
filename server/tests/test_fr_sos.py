@@ -48,9 +48,11 @@ class FrenchSosTest(TestCase):
         ])
         context = SimpleNamespace(pavements=lambda *_: rows)
         tiles = [(-128., -50., 10., 50.), (10., -50., 256., 50.)]
-        with mock.patch.object(roadphones, 'nearby', return_value=[phone()]):
+        with (mock.patch.object(roadphones, 'nearby', return_value=[phone()]),
+              mock.patch.object(frtollsites, '_approach_ends', wraps=frtollsites._approach_ends) as graph):
             (matched,) = roadphones.on_highways(FRAME, rows, BOX)
             signs = [sign for tile in tiles for sign in frsos.placements(None, FRAME, tile, flat, context)]
+        graph.assert_called_once_with(rows)
         self.assertEqual(matched['road_id'], 'phone')
         self.assertEqual(len(signs), 1)
         (sign,) = signs
@@ -59,6 +61,33 @@ class FrenchSosTest(TestCase):
         np.testing.assert_allclose(sign['road_point'], (10., 0.), atol=1e-6)
         np.testing.assert_allclose(sign['centre'][:2], (10., -7.6), atol=1e-6)
         np.testing.assert_allclose(sign['travel'], (1., 0.))
+
+    def test_phone_match_keeps_the_exact_reach_and_wide_road_clearance(self):
+        main = road('main', MAIN, [(0., 0.), (400., 0.)])
+        secondary = MAIN._replace(cls='secondary', width=71.)
+        edge = road('wide', secondary, [(175., -58.), (250., -58.)])
+        blocked = road('wide', secondary._replace(width=72.), [(175., -58.), (250., -58.)])
+        candidates = [phone(y=-22.)]
+        (match,) = roadphones.on_highways(FRAME, [main, edge], BOX, phones=candidates)
+        self.assertEqual(match['road_id'], 'main')
+        self.assertEqual(roadphones.on_highways(FRAME, [main, blocked], BOX, phones=candidates), [])
+        self.assertEqual(roadphones.on_highways(FRAME, [main], BOX, phones=[phone(y=-22.001)]), [])
+
+    def test_indexed_clearance_normalizes_nearby_polygons_and_preserves_ring_indices(self):
+        square = np.array([(-1., -1.), (-1., 1.), (1., 1.), (1., -1.), (-1., -1.)])
+        invalid = np.array([(-1., 0.), (0., 0.), (1., 0.), (-1., 0.)])
+        outlines = signroads.Outlines([invalid, square, square + 400.])
+        with mock.patch.object(signplacement, 'ring_of', wraps=signplacement.ring_of) as normalize:
+            context = signplacement.Context(outlines)
+            normalize.assert_not_called()
+            self.assertFalse(context.clear((0., 0.)))
+            self.assertFalse(context.visible((-3., 0.), (3., 0.)))
+            self.assertEqual(normalize.call_count, 2)
+            (index,) = context._near((-2., -2.), (2., 2.))
+            self.assertEqual(index, 0)
+            self.assertEqual(len(context.rings), 2)
+            self.assertEqual(normalize.call_count, 3)
+        np.testing.assert_array_equal(context.rings[index], signplacement.ring_of(square))
 
     def test_unrelated_phone_unverified_fork_and_overpass_are_omitted(self):
         lower = road('east', MAIN, [(-320., 0.), (140., 0.), (330., 0.)])

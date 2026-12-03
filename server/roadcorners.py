@@ -198,7 +198,9 @@ def _entry(cells, urban=None, widths=None, frame=None, left_hand=False, bounds=N
         return pending.result()
     try:
         rows, rings = _rows(cells, specs, frame, bounds, anchor)
-        entry = [frame, rows, find(rows, bounds, rings)]
+        import frroundaboutjoins
+        protected, entries = frroundaboutjoins.plan(rows, bounds=bounds)
+        entry = [frame, rows, find(rows, bounds, rings | protected) + entries]
         import drivefeat
         if drivefeat.ENDS:          # (BNE_ROAD_ENDS: the turning circles' bulbs and passing places as fills: roadends.py)
             import roadends
@@ -374,7 +376,8 @@ def _cut_decal(piece, blockers):
     return roads.cut_outside(piece, blockers, 0.5)
 
 
-def tile(rows, box, draw_pavement, country=None, left_hand=False, rings=(), no_decal=(), exact=None):
+def tile(rows, box, draw_pavement, country=None, left_hand=False, rings=(), no_decal=(), exact=None,
+         roundabout_joins=()):
     """(chunks, cuts) of a road tile: the corners' fill polygons (draw_pavement: the roads are meshes, not painted into
     the ground; each corner by the tile its arc's middle is in, exact (x0, y0, x1, y1)), the gravel edge decal along each
     arc and, where both roads have edge lines, the curved edge line, clipped to box; cuts {(fid, side): [(node xy, u,
@@ -388,6 +391,13 @@ def tile(rows, box, draw_pavement, country=None, left_hand=False, rings=(), no_d
     by_id = {fid: sp for fid, sp, _, _ in rows}
     x0, y0, x1, y1 = box
     ex0, ey0, ex1, ey1 = exact if exact is not None else box
+    if draw_pavement:
+        for c in roundabout_joins:
+            p = np.asarray(c["fill"], np.float64)
+            if roads._box_meets(p, (ex0, ey0, ex1, ey1)):
+                look = roads._corner_look(np.asarray(c["arc"])[len(c["arc"]) // 2], rows)
+                chunks.append({"m": look["m"], "w": 0.0, "tl": look["tl"], "p": look["p"],
+                               "poly": np.round(p, 3).tolist(), "n": []})
     st = markings.style(country, float(np.mean([r[3] for r in rows])))
     packed = None
     for c in find(rows, box, rings):

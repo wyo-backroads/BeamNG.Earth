@@ -395,8 +395,10 @@ def mapped_signals(frame, infra_list):
 
 
 def signals_for(md, frame, keys, *, marked_crossings_out=None, parking_zones_out=None,
-                priority_warnings_out=None, regulatory_signs_out=None):
+                priority_warnings_out=None, regulatory_signs_out=None, roundabout_refuges_out=None):
     """mapped_signals of the map cells keys (md: mapdata.MapData), None when their infrastructure cannot be read."""
+    import roadrecovery
+
     try:
         cells = [md.cell(k, layers=("infrastructure",), kind="demand").layers.get("infrastructure") for k in keys]
         signals = mapped_signals(frame, cells)
@@ -404,23 +406,34 @@ def signals_for(md, frame, keys, *, marked_crossings_out=None, parking_zones_out
         import logging
         logging.getLogger("earthd.furniture").debug("traffic signals: %s: %s", type(e).__name__, e)
         return None
+    present = [feats for feats in cells if feats is not None]
+    if marked_crossings_out is not None or roundabout_refuges_out is not None:
+        tagged = [feats for feats in present if {'class', 'tags'} <= feats.attrs.keys()]
     if marked_crossings_out is not None:
         import roadsigns
 
-        tagged = [feats for feats in cells if feats is not None and {'class', 'tags'} <= feats.attrs.keys()]
-        marked_crossings_out.extend(roadsigns.crossings(frame, tagged))
+        marked_crossings_out.extend(roadrecovery.detail('mapped crossing signs', roadsigns.crossings, frame, tagged,
+                                                        fallback=()))
+    if roundabout_refuges_out is not None:
+        import roundabouts
+
+        roundabout_refuges_out.extend(roadrecovery.detail('mapped roundabout refuges', roundabouts.mapped_refuges,
+                                                         frame, tagged, fallback=()))
     if parking_zones_out is not None:
         import frparkingzones
 
-        parking_zones_out.extend(frparkingzones.mapped(frame, [feats for feats in cells if feats is not None]))
+        parking_zones_out.extend(roadrecovery.detail('mapped parking signs', frparkingzones.mapped, frame, present,
+                                                     fallback=()))
     if priority_warnings_out is not None:
         import frprioritywarning
 
-        priority_warnings_out.extend(frprioritywarning.mapped(frame, [feats for feats in cells if feats is not None]))
+        priority_warnings_out.extend(roadrecovery.detail('mapped priority signs', frprioritywarning.mapped, frame, present,
+                                                        fallback=()))
     if regulatory_signs_out is not None:
         import frregulatorysigns
 
-        regulatory_signs_out.extend(frregulatorysigns.mapped(frame, [feats for feats in cells if feats is not None]))
+        regulatory_signs_out.extend(roadrecovery.detail('mapped regulatory signs', frregulatorysigns.mapped, frame, present,
+                                                        fallback=()))
     return signals
 
 
@@ -860,6 +873,11 @@ COLLISION_BOXES = {
     # the classic lantern on its post (bne_fr_lantern, 5.4 m): its lantern head's footprint over the post's height (the
     # Colmesh alone is the 0.12 m post to 4.65 m); the France kit's lamp (place: "fr_lantern")
     "fr_lantern": (5.4, ((-0.30, -0.30, -0.01, 0.30, 0.30, 5.41),)),
+    # French sidewalk furniture; tree clearance tracks the trunk and full height.
+    "fr_street_tree": (7.0, ((-.20, -.20, -.02, .20, .20, 7.0),)),
+    "fr_urban_bollard": (.94, ((-.075, -.075, -.05, .075, .075, .94),)),
+    "fr_corner_rail": (.95, ((-.73, -.07, -.05, .73, .07, .95),)),
+    "fr_corner_rail_yellow": (.95, ((-.73, -.07, -.05, .73, .07, .95),)),
     # the game's wooden power pole (powerlines.G_POLE): its Colmesh, the trunk and the cross-arm's head
     "hvpole": (9.96, ((-0.162, -0.162, -0.083, 0.162, 0.162, 5.803),
                       (-0.731, -0.189, 5.803, 0.769, 0.162, 9.948))),

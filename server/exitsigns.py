@@ -274,10 +274,14 @@ def _xy(frame, lonlat):
     return np.c_[e, n]
 
 
-def _station(path, distance):
+def _station_data(path):
     ab = np.diff(path[:, :2], axis=0)
     lengths = dnp.norm(ab, axis=1)
-    arc = np.r_[0., np.cumsum(lengths)]
+    return ab, lengths, np.r_[0., np.cumsum(lengths)]
+
+
+def _station(path, distance, geometry=None):
+    ab, lengths, arc = _station_data(path) if geometry is None else geometry
     if len(arc) < 2 or arc[-1] < 1e-3:
         return None
     s = float(np.clip(distance, 0., arc[-1]))
@@ -358,7 +362,10 @@ def _gore(extra, approach, ramp, pavements, ramp_mains, width_panel):
     # The source ribbons already identify anchor, map data, driving side and
     # width settings. Cache only the canonical horizontal search, never heights,
     # tile ownership or bridge clearance, which are still checked for each tile.
-    key = (json.dumps(extra,sort_keys=True),json.dumps(ramp_mains,sort_keys=True),float(width_panel))
+    # Legends, inferred destination evidence and other sign-only attributes cannot change a gore.
+    key = (tuple(extra.get('ramp_ids', (extra['ramp_id'],))), tuple(extra['main_ids']), extra['side'],
+           is_expressway(extra.get('main_tags', {})), approach.tobytes(), ramp.tobytes(),
+           json.dumps(ramp_mains, sort_keys=True) if ramp_mains else '', float(width_panel))
     with pavements.gore_lock:
         if key in cache:
             cache.move_to_end(key)
@@ -375,11 +382,13 @@ def _compute_gore(extra, approach, ramp, pavements, ramp_mains, width_panel, max
     import signroads as roadlanes
     classes = (*MAIN_CLASSES, *EXPRESSWAY_CLASSES) if is_expressway(extra.get('main_tags', {})) else MAIN_CLASSES
     ramp_ids = set(extra.get('ramp_ids', [extra['ramp_id']]))
+    ramp_geometry = _station_data(ramp)
+    length = float(ramp_geometry[2][-1])
     ramp_rows = [r for r in pavements if r[1].link and _way_id(r[0]) in ramp_ids]
     if not ramp_rows:
         # A ramp segment without its OSM way id (not from OSM, or the map data's OSM differs from the
         # sign shards' week): the spatial association, requiring both proximity and the ramp's direction.
-        q, direction, _ = _station(ramp, min(45., _station(ramp, 1e12)[2]*.35))
+        q, direction, _ = _station(ramp, min(45., length*.35), ramp_geometry)
         choices = []
         for fid, sp, line, _ in pavements:
             if not sp.link or sp.cls not in classes:
@@ -399,10 +408,9 @@ def _compute_gore(extra, approach, ramp, pavements, ramp_mains, width_panel, max
     ramp_polys = [_outline(r[2], r[3]) for r in ramp_rows]
     polygons = ramp_polys+[_outline(r[2], r[3]) for r in main_rows]
     direction = _station(approach, 1e12)[1]
-    length = _station(ramp, 1e12)[2]
     radius = width_panel/2+clearance
     for distance in np.arange(8., min(max_distance, length)+.01, 2.):
-        q = _station(ramp, distance)[0]
+        q = _station(ramp, distance, ramp_geometry)[0]
         choices = []
         for fid, sp, line, width in main_rows:
             near = _nearest(q, [(fid, sp, line, 0.)])
@@ -579,8 +587,9 @@ def place(frame, objects, roads, box, elev, chunks=(), left_hand=False, mph=True
             continue
         seen.add(obj['id'])
         approach, ramp = _xy(frame, extra['approach']), _xy(frame, extra['ramp'])
-        full, ramp_end = _station(approach, 1e12), _station(ramp, 1e12)
-        if full is None or ramp_end is None:
+        geometry = _station_data(approach)
+        length = float(geometry[2][-1])
+        if length < 1e-3 or _station(ramp, 1e12) is None:
             continue
         label, side = extra['label'], int(extra['side'])
         way_ids = set(extra['main_ids']) if extra.get('fr_bundled') or extra.get('fr_only') else ()
@@ -590,9 +599,9 @@ def place(frame, objects, roads, box, elev, chunks=(), left_hand=False, mph=True
         if not advance_only:
             stations = (*stations, (DECISION_M, ''))
         for distance, text in stations:
-            if full[2] < distance + 20.:
+            if length < distance + 20.:
                 continue
-            q, direction, _ = _station(approach, full[2] - distance)
+            q, direction, _ = _station(approach, length - distance, geometry)
             candidate = nearest(q, direction, 40., way_ids)
             if candidate is None:
                 continue

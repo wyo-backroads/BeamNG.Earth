@@ -109,7 +109,7 @@ local function requestPlaces(api, pose)
 
   local id, why = api.buildings(center.lat, center.lon, {
     radius = QUERY_RADIUS, limit = 200, categories = places.categories, countryCode = COUNTRY,
-    townSubtitles = townSubtitle or nil,
+    townSubtitles = townSubtitle or nil, storefronts = true,
   }, function(result)
     if request ~= query then return end
     if result.countryCode ~= COUNTRY then

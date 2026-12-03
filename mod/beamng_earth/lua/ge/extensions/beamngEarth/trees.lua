@@ -203,6 +203,10 @@ M.CATALOG = {
     { ECA .. 'trees/trees_beech/tree_beech_large_c', 17.4 }, { ECA .. 'trees/trees_aspen/tree_aspen_forest_b', 18.5 },
     { ECA .. 'trees/trees_beech/tree_beech_forest_a', 20.2 }, { ECA .. 'trees/trees_beech/tree_beech_large_b', 21.1 },
   },
+  fr_street_tree = {
+    { ECA .. 'trees/trees_oak/tree_oak_sml_a', 8.6 }, { ECA .. 'trees/trees_oak/tree_oak_sml_b', 9.5 },
+    { ECA .. 'trees/trees_aspen/tree_aspen_small_a', 8.3 }, { ECA .. 'trees/trees_beech/tree_beech_small_c', 9.9 },
+  },
   -- low ground plants of a roundabout island's planting (server roundabouts.plant_rows): patches of clover and daisies, ferns
   -- (Hirochi's groundcover shapes, measured 2026-11-10: a patch 2.3 / 1.45 m wide, 0.17 / 0.11 high; ferns 0.62 .. 1.49 high)
   tuft = { { HIR .. 'groundcover/daisies_closetop', 0.11 }, { HIR .. 'groundcover/Clover_closetop', 0.17 } },
@@ -639,6 +643,7 @@ end
 local FR_TOWN_ASSETS = '/levels/beamng_earth/art/shapes/beamngEarth/fr_town_assets'
 local FR_SHOP_PROPS = '/levels/beamng_earth/art/shapes/beamngEarth/fr_shop_props'
 local FR_FARM_PROPS = '/levels/beamng_earth/art/shapes/beamngEarth/fr_farm_props'
+local FR_CIVIC_PROPS = '/levels/beamng_earth/art/shapes/beamngEarth/fr_civic_props'
 for folder, props in pairs({
   [FR_TOWN_ASSETS] = { fr_bottle_bank = {1.72, 175}, fr_cafe_set = {2.48, 130, true},
                       fr_cycle_rack = {1.18, 145, true}, fr_bus_c6 = {2.65, 235, true} },
@@ -649,6 +654,8 @@ for folder, props in pairs({
   [FR_FARM_PROPS] = { fr_farm_tractor = {2.14, 325}, fr_farm_hay_trailer = {2.10, 300},
                      fr_farm_square_bales = {1.65, 225}, fr_farm_covered_firewood = {1.53, 175},
                      fr_farm_milk_churns = {.70, 105, true} },
+  [FR_CIVIC_PROPS] = { fr_fountain_round = {2.38, 350}, fr_fountain_octagonal = {2.65, 350},
+                      fr_fountain_mirror = {.20, 320, true} },
 }) do
   for group, a in pairs(props) do
     M.CATALOG[group] = { { folder .. '/bne_' .. group, a[1] } }
@@ -731,10 +738,20 @@ for suffix, height in pairs({ rain_speed_reminder = 3.77, corridor_slow = 2.63,
   M.ONE_SPELLING[group] = true
   M.NO_COLLIDE[group] = true
 end
+local FR_URBAN_FURNITURE = '/levels/beamng_earth/art/shapes/beamngEarth/fr_urban_furniture'
+for group, height in pairs({ fr_urban_bollard = .94, fr_corner_rail = .95, fr_corner_rail_yellow = .95 }) do
+  M.CATALOG[group] = { { FR_URBAN_FURNITURE .. '/bne_' .. group, height } }
+  M.GROUP_MAX_M[group] = 260
+  M.ONE_SPELLING[group] = true
+end
+M.GROUP_MAX_M.fr_street_tree = 600
+
 local MATERIALS = {
+  FR_URBAN_FURNITURE,
   FR_TOWN_ASSETS,
   FR_SHOP_PROPS,
   FR_FARM_PROPS,
+  FR_CIVIC_PROPS,
   FR_STRAW_BALES,
   '/levels/beamng_earth/art/shapes/beamngEarth/fr_radars',
   '/levels/beamng_earth/art/shapes/beamngEarth/fr_fences',
@@ -897,17 +914,22 @@ function M.setDistance(level)
 end
 
 function M.setGroupEnabled(groups, on)
-  local changed = false
+  local changed, cliffChanged
   for _, g in ipairs(groups) do
-    if (M.groupOff[g] == true) == (on == true) then M.groupOff[g] = (not on) or nil; changed = true end
+    if (M.groupOff[g] == true) == (on == true) then
+      M.groupOff[g] = (not on) or nil
+      changed = changed or {}
+      changed[#changed + 1] = g
+      if g == 'cliff_rock' then cliffChanged = true end   -- also controls the procedural talus groups
+    end
   end
   if changed then
-    M.refresh()
+    M.refresh(not cliffChanged and changed or nil)
     -- (their colliding items near the car: a collision rebuild once they are gone)
     local ok, roads = pcall(require, 'beamngEarth/roads')
     if ok and roads.requestCollision then roads.requestCollision() end
   end
-  return changed
+  return changed ~= nil
 end
 
 -- Pure: the n-th pool Forest's name.
@@ -1515,8 +1537,8 @@ local function tileThreshold(d, t)
 end
 M.tileThreshold = tileThreshold
 
--- M.suppress(group, x, y) -> true hides that item (set by navgraph.lua); M.refresh(group) re-runs the rows of every
--- tile with an item of that group (every tile without one) after it changes. navgraph applies its signals every time
+-- M.suppress(group, x, y) -> true hides that item (set by navgraph.lua). M.refresh takes a group or list of groups;
+-- no argument refreshes every tile. navgraph applies its signals every time
 -- its graph changes, a few times a minute while driving: all 5,300 tiles of a drive through LA rescanned each time
 -- kept the tree passes at their time limit, the new tiles' trees waiting behind (2026-11-02).
 M.suppress = nil
@@ -1558,8 +1580,17 @@ function M.tileHasGroup(t, g)
   return has
 end
 function M.refresh(group)
+  local multiple = type(group) == 'table'
   for _, t in pairs(tiles) do
-    if group == nil or M.tileHasGroup(t, group) then t.pending, t.scan = true, nil end   -- (every row again)
+    local matches = group == nil
+    if multiple then
+      for _, name in ipairs(group) do
+        if M.tileHasGroup(t, name) then matches = true; break end
+      end
+    elseif group then
+      matches = M.tileHasGroup(t, group)
+    end
+    if matches then t.pending, t.scan = true, nil end
   end
   dirty = true
 end
@@ -2113,6 +2144,7 @@ function M.update(anchorId, player, view, frameMs, fill)
     end
     return fd
   end
+  local haveHiders = M.suppress or next(M.hiders)
   for oi = 1, nOrder do
     local at = oSort[oi] % ORDER_SLOTS
     local dist = oD[at]
@@ -2186,9 +2218,8 @@ function M.update(anchorId, player, view, frameMs, fill)
             log('W', 'beamngEarth.trees', 'no shapes for group ' .. g)
           end
         end
-        -- an item something else stands in for (navgraph.lua's switchable signal heads), or one in the way of
-        -- something (townsigns.lua: a tree in front of a town sign); no call at all when nothing hides (every row)
-        if g and (M.suppress or next(M.hiders)) and hidden(g, f[b + F_X], f[b + F_Y], t.anchor, t, f[b + F_Z]) then r = 2 end
+        -- Only eligible rows need a visibility check. A capped, disabled or thinned item may already be due for removal.
+        if r < want and haveHiders and g and hidden(g, f[b + F_X], f[b + F_Y], t.anchor, t, f[b + F_Z]) then r = 2 end
         if (clifftalus.enabled and clifftalus.isGroup(g)) then
           if not clifftalus.available(g) or M.groupOff.cliff_rock then r = 2 end
           if r < want and not t.made[i] then

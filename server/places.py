@@ -44,6 +44,8 @@ CATEGORIES_MAX = 32
 # footprints are bigger than places (~20 vertices each) and fill a town's centre quickly: a smaller reach and count
 BUILDINGS_RADIUS_MAX_M = 500.0
 BUILDINGS_MAX = 100
+STOREFRONT_POINTS_MAX = 128
+PHARMACY_CATEGORIES = {"pharmacy", "drugstore", "pharmacy_and_drug_store"}
 OUTLINE_MAX_POINTS = 200        # (a building's outer ring longer than this is thinned evenly: a stadium's 600)
 CURSOR_MAX_LEN = 200
 
@@ -115,6 +117,7 @@ def request(msg):
             "limit": int(max(1, min(limit, LIMIT_MAX))), "categories": cats, "cached_only": cached,
             "cursor": cursor, "buildings": msg.get("buildings") is True, "min_conf": max(0.0, min(min_conf, 1.0)),
             "country": country.upper() if country is not None else None,
+            "storefronts": country is not None and country.upper() == "FR" and msg.get("storefronts") is True,
             "town_subtitles": country is not None and country.upper() == "FR" and msg.get("townSubtitles") is True}, None
 
 
@@ -142,7 +145,7 @@ def _col(a, name, n):
     return v if v is not None else np.full(n, "")
 
 
-def place_rows(cells, lat, lon, radius_m, match=None, min_conf=0.0):
+def place_rows(cells, lat, lon, radius_m, match=None, min_conf=0.0, *, storefronts=False):
     """[((distance m, id), row), ...] of the named places in cells (mapdata Features of the places layer, None
     skipped) within radius_m that match, nearest first; a place in two cells' copies taken once."""
     match = match or matcher([])
@@ -161,15 +164,17 @@ def place_rows(cells, lat, lon, radius_m, match=None, min_conf=0.0):
         for i in np.flatnonzero(ok):
             pid = str(f.ids[i])
             name = maplabels.clean(names[i])
-            if not name or pid in seen:
-                continue
             cat, tax = str(cats[i]).lower(), str(taxes[i]).lower()
+            pharmacy = storefronts and (cat in PHARMACY_CATEGORIES or tax in PHARMACY_CATEGORIES)
+            if pid in seen or (not name and not pharmacy):
+                continue
             if not match(cat, tax):
                 continue
             seen.add(pid)
             c = float(conf[i])
             out.append(((round(float(d[i]), 2), pid),
-                        {"id": pid, "name": name, "category": cat or tax, "lat": round(float(cy[i]), 6),
+                        {"id": pid, "name": name or "Pharmacie", "category": "pharmacy" if pharmacy else cat or tax,
+                         "lat": round(float(cy[i]), 6),
                          "lon": round(float(cx[i]), 6), "confidence": round(c, 3) if math.isfinite(c) else None,
                          "open": str(status[i])}))
     out.sort(key=lambda r: r[0])
@@ -202,7 +207,28 @@ def _f(v):
     return round(v, 1) if math.isfinite(v) else None
 
 
-def building_rows(cells, lat, lon, radius_m, limit=BUILDINGS_MAX, within=None):
+def _frontage_ring(feature, index):
+    ring = feature.ring_off[feature.part_off[index]]
+    return feature.lonlat[int(feature.coord_off[ring]):int(feature.coord_off[ring + 1])]
+
+
+def _frontage_rank(raw, points):
+    """Rank a building by its nearest requested POI contained in the true outline."""
+    if len(raw) < 3:
+        return len(points)
+    nearby = np.flatnonzero(np.all((points >= raw.min(0)) & (points <= raw.max(0)), axis=1))
+    if not len(nearby):
+        return len(points)
+    a, b = raw, np.roll(raw, -1, axis=0)
+    dy = b[:, 1] - a[:, 1]
+    px, py = points[nearby, 0, None], points[nearby, 1, None]
+    crosses = ((a[:, 1] > py) != (b[:, 1] > py)) & (
+        px < a[:, 0] + (b[:, 0] - a[:, 0]) * (py - a[:, 1]) / np.where(dy != 0., dy, 1.))
+    inside = nearby[crosses.sum(axis=1) % 2 == 1]
+    return int(inside[0]) if len(inside) else len(points)
+
+
+def building_rows(cells, lat, lon, radius_m, limit=BUILDINGS_MAX, within=None, storefronts=()):
     """[{id, lat, lon, height, levels, name, class, outline}, ...] of the buildings in cells (mapdata Features of the
     buildings layer) whose centre is within radius_m, nearest first, at most limit; height (m) and levels (Overture's
     num_floors) None where not mapped. A scoped request checks every vertex before thinning the returned outline."""
@@ -221,14 +247,18 @@ def building_rows(cells, lat, lon, radius_m, limit=BUILDINGS_MAX, within=None):
                 continue
             seen.add(bid)
             found.append((round(float(d[i]), 2), bid, f, i))
-    found.sort(key=lambda r: (r[0], r[1]))
+    if storefronts and len(found) > limit:
+        # The normal distance cap can omit the very building the add-on needs in dense city centres.
+        points = np.asarray([(row["lon"], row["lat"]) for row in storefronts[:STOREFRONT_POINTS_MAX]])
+        found.sort(key=lambda r: (_frontage_rank(_frontage_ring(r[2], r[3]), points), r[0], r[1]))
+    else:
+        found.sort(key=lambda r: (r[0], r[1]))
     out = []
     for _, bid, f, i in (found if within is not None else found[:limit]):
         if len(out) >= limit:
             break
         a, n = f.attrs, len(f.ids)
-        r = f.ring_off[f.part_off[i]]               # (the first part's outer ring)
-        ring = f.lonlat[int(f.coord_off[r]):int(f.coord_off[r + 1])]
+        ring = _frontage_ring(f, i)
         if within is not None and (len(ring) < 3 or not all(within(ring[:, ::-1]))):
             continue
         if len(ring) > OUTLINE_MAX_POINTS:

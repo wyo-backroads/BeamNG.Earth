@@ -3,6 +3,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
@@ -91,6 +92,25 @@ class LeanMeshTest(unittest.TestCase):
 
     def test_without_collision_no_lean_builder(self):
         self.assertIsNone(sidewalks.Builder((0.0, 0.0, 0.0)).col)
+
+    def test_roundabout_slab_uses_the_v2_sweep_end_mitre(self):
+        pts = np.array([(0., 0., 0.), (10., 0., 0.)])
+        walk = dict(pts=pts, w=.6, side=1, caps=(False, False), roundabout_curb=True,
+                    end_n=(None, (pts[-1, :2], np.array([-1., 1.]))))
+        with patch.object(sidewalks, 'V2', True):
+            sweep = sidewalks.Builder((0., 0., 0.), collision=True)
+            sweep.add_walk(walk, walk['w'])
+            _, actual_curb, actual_normal, *_ = sweep.pieces[0]
+            curb, back = sidewalks._slab_edges(walk)
+            np.testing.assert_array_equal(curb, actual_curb[:, :2])
+            np.testing.assert_array_equal(back, actual_curb[:, :2] + walk['w'] * actual_normal)
+            self.assertAlmostEqual(curb[-1, 0], 10.3)
+            self.assertAlmostEqual(back[-1, 0], 9.7)
+            default_curb, _ = sidewalks._slab_edges(dict(walk, roundabout_curb=False))
+            self.assertEqual(default_curb[-1, 0], 10.)
+        with patch.object(sidewalks, 'V2', False):
+            default_curb, _ = sidewalks._slab_edges(walk)
+            self.assertEqual(default_curb[-1, 0], 10.)
 
 
 class NormalsTest(unittest.TestCase):

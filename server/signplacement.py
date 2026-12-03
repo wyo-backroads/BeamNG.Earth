@@ -63,12 +63,22 @@ class Context:
             self._set_footprints(rings, walls)
 
     def _set_footprints(self, rings, walls):
-        self.rings = [r for p in rings if (r := ring_of(p)) is not None]
-        self.lo = np.asarray([r.min(0) for r in self.rings]).reshape(-1, 2)
-        self.hi = np.asarray([r.max(0) for r in self.rings]).reshape(-1, 2)
+        if hasattr(rings, 'lo') and hasattr(rings, 'hi'):
+            # A raw outline's box still contains its normalized ring. Roads can
+            # supply thousands of immutable, already indexed outlines here.
+            self._rings, self.lo, self.hi = rings, rings.lo, rings.hi
+            self._normalized = {}
+        else:
+            self._store_rings([r for p in rings if (r := ring_of(p)) is not None])
         self._walls = list(walls)
         self.wall_lo = np.asarray([w.ring.min(0) for w in self._walls]).reshape(-1, 2)
         self.wall_hi = np.asarray([w.ring.max(0) for w in self._walls]).reshape(-1, 2)
+
+    def _store_rings(self, rings):
+        self._rings = rings
+        self.lo = np.asarray([r.min(0) for r in rings]).reshape(-1, 2)
+        self.hi = np.asarray([r.max(0) for r in rings]).reshape(-1, 2)
+        self._normalized = None
 
     def _load_footprints(self):
         if self._get_footprints is not None:
@@ -80,15 +90,34 @@ class Context:
         self._load_footprints()
         return self._walls
 
-    def _near(self, lo, hi):
+    @property
+    def rings(self):
+        """The normalized list used by callers that inspect individual footprints."""
+        self._load_footprints()
+        if self._normalized is not None:
+            self._store_rings([r for i in range(len(self._rings)) if (r := self._ring(i)) is not None])
+        return self._rings
+
+    def _near_bounds(self, lo, hi):
         self._load_footprints()
         return np.flatnonzero(np.all(self.lo <= hi, axis=1) & np.all(self.hi >= lo, axis=1))
 
+    def _near(self, lo, hi):
+        self.rings  # Restore the public list's indices when source rings were deferred.
+        return self._near_bounds(lo, hi)
+
+    def _ring(self, i):
+        if self._normalized is None:
+            return self._rings[i]
+        if i not in self._normalized:
+            self._normalized[i] = ring_of(self._rings[i])
+        return self._normalized[i]
+
     def clear(self, point, pad=0.15):
         p = np.asarray(point)[:2]
-        for i in self._near(p - pad, p + pad):
-            r = self.rings[i]
-            if inside(p, r) or distance(p, r) < pad:
+        for i in self._near_bounds(p - pad, p + pad):
+            r = self._ring(i)
+            if r is not None and (inside(p, r) or distance(p, r) < pad):
                 return False
         return True
 
@@ -98,8 +127,10 @@ class Context:
         v = b - a
         lo = np.minimum(a, b) - pad
         hi = np.maximum(a, b) + pad
-        for i in self._near(lo, hi):
-            r = self.rings[i]
+        for i in self._near_bounds(lo, hi):
+            r = self._ring(i)
+            if r is None:
+                continue
             if inside(a, r) or inside(b, r):
                 return False
             e = np.roll(r, -1, axis=0) - r

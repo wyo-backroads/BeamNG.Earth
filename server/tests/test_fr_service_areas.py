@@ -48,6 +48,25 @@ class FrenchServiceAreasTest(unittest.TestCase):
         self.assertEqual(frservices.names(applied['exit']['label']), ['Aire de Test'])
         self.assertEqual(frservices.icons_for(applied['exit']['label']), ('fuel', 'toilets', 'coffee'))
 
+    def test_service_metadata_survives_a_mainline_id_split_only_on_the_same_approach(self):
+        extra = self.exit['exit']
+        path = extra['approach']
+        split = dict(self.exit, exit=dict(extra, main_ids=[911]))
+        other_ramp = dict(split, exit=dict(split['exit'], ramp_id=extra['ramp_id']+1))
+        parallel = dict(split, exit=dict(split['exit'], approach=[ll(-600., 5.), ll(0., 5.)]))
+        confluent = dict(split, exit=dict(split['exit'], approach=[ll(-600., 14.), ll(-40., 12.), ll(0., 0.)]))
+        reversed_source = dict(split, exit=dict(split['exit'], approach=path[::-1]))
+        bundle = ({}, {self.row['ramp_id']: self.row})
+        with (patch.object(frservices, '_catalogue', return_value=bundle),
+              patch.object(frservices, '_approach_index', return_value={str(self.row['ramp_id']): path})):
+            live, *skipped = frservices.enrich([split, other_ramp, parallel, confluent, reversed_source],
+                                              FRAME, (-600., -100., 100., 100.))
+        self.assertEqual(skipped, [other_ramp, parallel, confluent, reversed_source])
+        self.assertEqual(live['exit']['main_ids'], [911])
+        self.assertIs(live['exit']['approach'], path)
+        self.assertEqual(frservices.names(live['exit']['label']), ['Aire de Test'])
+        self.assertEqual(live['exit']['label']['ref'], '15')
+
     def test_verified_fallback_draws_full_countdown_once_across_tile_edges(self):
         row = dict(self.row, fallback=dict(self.exit['exit'], main_tags={'highway': 'motorway'}))
         tile = signshards.tile(*reversed(row['junction']))
