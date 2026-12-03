@@ -46,8 +46,8 @@ Coordinates point to the feature or an approach area. Choose a nearby driving la
 
 | Area | Latitude, longitude | What to look for |
 | --- | --- | --- |
-| Paris Hôtel de Ville | `48.85699, 2.35002` | Historic street walls, one office and an apartment treatment |
-| La Défense | `48.89250, 2.23700` | Courtyard/infill and plain ribbon-window offices, terraced and civic treatments |
+| Paris Hôtel de Ville | `48.85699, 2.35002` | Historic street walls, a courtyard office and an apartment treatment |
+| La Défense | `48.89250, 2.23700` | Ribbon-window offices with pale cladding, stone and bronze, or brick |
 | Lyon Cordeliers | `45.76470, 4.83540` | Apartment balcony details in dense city blocks |
 | Wisques industrial area | `50.72514, 2.16942` | Workshop and municipal industrial frontages |
 | L’Isle-d’Abeau | `45.60001, 5.23453` | Retail halls and commercial frontages |
@@ -71,4 +71,4 @@ Coordinates point to the feature or an approach area. Choose a nearby driving la
 | A89 Violay | `45.8642208, 4.3782243` | Heading 246° for tunnel signs |
 | A26 Thérouanne | `50.6691201, 2.2528845` | Heading 331° for the roadside SOS installation |
 
-For a bug report, note coordinates, heading, whether the area was already cached, and what happened when driving the opposite approach or revisiting the tile. A screenshot and the matching server-log timestamp help identify the affected tile.
+For a bug report, note coordinates, heading, whether the area was already cached, and what happened when driving the opposite approach or revisiting the tile. A screenshot and the matching server-log timestamp help identify the affected tile. Saved performance reports are in `beamngEarth/reports/` inside the active BeamNG user folder.
