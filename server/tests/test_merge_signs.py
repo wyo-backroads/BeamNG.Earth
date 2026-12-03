@@ -53,6 +53,25 @@ def fixture(entry=True,reverse=False):
 
 
 class PlacementTest(unittest.TestCase):
+    def test_source_merge_keeps_duplicate_priority_and_rule_order(self):
+        _, feats = fixture()
+        first, second = subset(feats, [0, 1]), subset(feats, [0, 2])
+        first.attrs['example'] = np.array(['original', 'through'], dtype='U8')
+        second.attrs['example'] = np.array(['other source', 'continuation'], dtype='U12')
+        second.attrs['width'] = np.array([10., 14.], np.float32)
+        first.rules['lanes'] = mapgeom.RuleTable(np.array([0, 1, 0], np.int32),
+                                                np.array([2., 3., 4.], np.float32),
+                                                np.array([.6, 0., 0.], np.float32),
+                                                np.array([1., 1., .6], np.float32))
+        second.rules['lanes'] = rules([(0, 8.), (1, 5.)], 'float')
+        merged = signcontext.merge([first, second])
+        self.assertEqual(merged.ids.tolist(), ['after', 'before', 'upstream'])
+        self.assertEqual(merged.attrs['example'].tolist(), ['continuation', 'through', 'original'])
+        np.testing.assert_equal(merged.attrs['width'], np.array([14., np.nan, np.nan], np.float32))
+        self.assertEqual(merged.rules['lanes'].feature.tolist(), [0, 1, 2, 2])
+        self.assertEqual(merged.rules['lanes'].value.tolist(), [5., 3., 2., 4.])
+        np.testing.assert_array_equal(merged.rules['lanes'].start, np.array([0., 0., .6, 0.], np.float32))
+
     def test_entrance_is_upstream_between_pavements_facing_freeway(self):
         frame,f=fixture()
         plans=mergesigns.plans(frame,[f])

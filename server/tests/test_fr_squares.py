@@ -2,8 +2,10 @@
 
 import json
 import math
+from pathlib import Path
 from unittest import TestCase
 from unittest.mock import patch
+import xml.etree.ElementTree as ET
 
 import numpy as np
 
@@ -33,6 +35,20 @@ def level(x, y):
 
 
 class SquaresTest(TestCase):
+    def test_stone_fountains_keep_basin_and_centre_in_both_detail_levels(self):
+        directory = (Path(__file__).resolve().parents[2] /
+                     'mod/beamng_earth/levels/beamng_earth/art/shapes/beamngEarth/fr_civic_props')
+        for name in ('round', 'octagonal'):
+            shape = ET.parse(directory / f'bne_fr_fountain_{name}.dae')
+            mesh = shape.findall('.//{*}geometry')
+            for lod in ('48-g', '6-g'):
+                level = next(g for g in mesh if g.attrib['id'].endswith(lod))
+                materials = {t.attrib['material'] for t in level.findall('.//{*}triangles')}
+                self.assertTrue({'bne_fr_fountain_water-mat', 'bne_fr_fountain_stone-mat',
+                                 'bne_fr_fountain_bronze-mat'} <= materials)
+                self.assertNotIn('bne_fr_fountain_jet-mat', materials)
+            self.assertTrue(any(g.attrib['id'].endswith('-col-g') for g in mesh))
+
     def test_frontage_places_one_mapped_fountain_and_respects_carriageways(self):
         circle = np.linspace(0., math.tau, 21)
         basin = feature('round', np.column_stack((2.4 * np.cos(circle), 2.4 * np.sin(circle))),

@@ -2,11 +2,11 @@
 beside the building materials (mod/.../art/shapes/beamngEarth/), each in three steps of the night (STEPS: the evening's,
 from 23:15 and from 3:00; nightlights.lua M.LATE swaps a material's map between them):
 
-  bne_facade_night_e*.png  the plaster window sheet (m_highrise_plaster, bne_bld_facade): about 40 % of its windows lit
+  bne_facade_night_e*.webp the plaster window sheet (m_highrise_plaster, bne_bld_facade): about 40 % of its windows lit
                           in the evening (West Coast USA at night: most of its windows dark), each at its own level,
                           a room's light (warm, now and then cool white), brighter toward the ceiling, through the
                           curtains the sheet draws (the stock map lights only one row of it, four windows)
-  bne_office_night_e*.png  the metal sheet (offices' curtain walls and shopfronts, bne_bld_office / bne_bld_shop): the
+  bne_office_night_e*.webp the metal sheet (offices' curtain walls and shopfronts, bne_bld_office / bne_bld_shop): the
                           curtain walls' panes lit room by room, the shopfronts unit by unit, each at its own level
 
 Each window or room has its own level (the user, 2026-11-08: "the brightness of windows should be randomized at
@@ -31,9 +31,10 @@ except ImportError:     # (loaded by its path into another process, a test: that
     pass
 import numpy as np
 from PIL import Image
+from window_palette import natural_glow
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-OUT = os.path.join(HERE, "..", "mod", "beamng_earth", "levels", "beamng_earth", "art", "shapes", "beamngEarth")
+OUT = os.path.join(HERE, "..", "mod", "texture_sources", "levels", "beamng_earth", "art", "shapes", "beamngEarth")
 PLASTER = "assets/materials/trim/plaster/t_highrise_plaster/t_highrise_plaster_b.color.dds"
 METAL_E = "assets/materials/trim/metal/t_highrise_metal/t_highrise_metal_e.color.dds"
 # the night's steps: a map's file name suffix (nightlights.lua M.MAPS); a window with out k (> 0) is dark from step k
@@ -188,8 +189,8 @@ def main():
     rooms = office_rooms(stock)
     for step, suffix in enumerate(STEPS):
         for img, name in ((facade(base, step), "bne_facade_night_e"), (office(stock, rooms, step), "bne_office_night_e")):
-            p = os.path.join(OUT, name + suffix + ".png")
-            img.save(p, optimize=True)
+            p = os.path.join(OUT, name + suffix + ".webp")
+            natural_glow(img).save(p, lossless=True)
             lit = (np.asarray(img).max(2) > 8).mean()
             print(p, img.size, os.path.getsize(p), "bytes,", f"{lit:.1%} of pixels lit")
 

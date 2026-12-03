@@ -7,6 +7,7 @@ import uuid
 
 from PIL import Image, ImageDraw, ImageFilter
 import numpy as np
+from window_palette import natural_glow
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -163,7 +164,7 @@ def main():
     for key, image in images.items():
         (out / (key + '.color.dds')).write_bytes(bc7.dds(np.asarray(image)))
     for name, image in zip(('windows', 'windows_late', 'windows_dawn'), lights):
-        (out / (name + '.emissive.dds')).write_bytes(bc7.dds(np.asarray(image)))
+        (out / (name + '.emissive.dds')).write_bytes(bc7.dds(np.asarray(natural_glow(image))))
     path = BASE / 'buildings.materials.json'
     mats = json.loads(path.read_text())
     for name in images:

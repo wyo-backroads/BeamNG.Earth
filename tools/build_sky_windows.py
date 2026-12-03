@@ -1,8 +1,8 @@
 """build_sky_windows.py: the skyline buildings' lit windows at night (buildings.py _sky_mesh, material bne_bld_sky;
-nightlights.lua turns them on after dusk): bne_sky_night_e.png beside the building materials, an emissive map of
+nightlights.lua turns them on after dusk): bne_sky_night_e.webp in the texture sources, an emissive map of
 BAYS x FLOORS windows (SKY_BAY_M x SKY_FLOOR_M each in the skyline's wall UVs), about LIT of them lit, each a room's
 light (warm, now and then cool white) at its own level, and fewer of them late at night (the night's steps, as
-tools/build_night_windows.py: bne_sky_night_e_late.png from 23:15, _dawn.png from 3:00, each lighting a subset of the
+tools/build_night_windows.py: bne_sky_night_e_late.webp from 23:15, _dawn.webp from 3:00, each lighting a subset of the
 one before; the skyline never goes dark: about three fifths of the evening's at 3 am). The skyline is 1-3 miles
 off (the user, 2026-10-27: "extend the street and window lights as far as the buildings render"): its windows are a
 pixel or less there, the map's mip levels their mean, a wall's soft speckled glow. Deterministic.
@@ -18,10 +18,11 @@ except ImportError:     # (loaded by its path into another process, a test: that
     pass
 import numpy as np
 from PIL import Image
+from window_palette import natural_glow
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-OUT = os.path.join(HERE, "..", "mod", "beamng_earth", "levels", "beamng_earth", "art", "shapes", "beamngEarth",
-                   "bne_sky_night_e{}.png")
+OUT = os.path.join(HERE, "..", "mod", "texture_sources", "levels", "beamng_earth", "art", "shapes", "beamngEarth",
+                   "bne_sky_night_e{}.webp")
 STEPS = ("", "_late", "_dawn")    # (build_night_windows.STEPS)
 BAYS, FLOORS = 16, 16       # windows across and up the map (buildings.py SKY_BAY_M, SKY_FLOOR_M)
 CELL = 16                   # px a window's cell
@@ -68,7 +69,7 @@ def main():
                 if out == 0 or step < out:
                     img[y0 + WIN[1]:y0 + WIN[3], x0 + WIN[0]:x0 + WIN[2]] = np.clip(c, 0, 255).astype(np.uint8)
     for img, suffix in zip(imgs, STEPS):
-        Image.fromarray(img).save(OUT.format(suffix))
+        natural_glow(Image.fromarray(img)).save(OUT.format(suffix), lossless=True)
         print(OUT.format(suffix), img.shape, f"{(img.max(2) > 0).mean():.1%} of pixels lit")
 
 

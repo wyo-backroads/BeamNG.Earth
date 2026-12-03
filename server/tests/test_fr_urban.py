@@ -38,7 +38,7 @@ class UrbanFacadesTest(unittest.TestCase):
         self.assertEqual(mansards[0].floors, 5)
         self.assertGreater(mansards[0].floor_h, 2.4)
 
-    def test_modern_and_unmapped_offices_keep_their_existing_appearance(self):
+    def test_modern_buildings_keep_their_native_roof_and_skip_historic_styling(self):
         for attrs in ({'_osm_year': 2006}, {'_year': 1974}, {'facade_material': 'glass'},
                       {'facade_material': 'concrete'}, {'roof_shape': 'flat'},
                       {'class': 'office'}, {'class': 'school'}, {'building_height': 28.}):
@@ -46,7 +46,10 @@ class UrbanFacadesTest(unittest.TestCase):
                 s = self.plan(**attrs)
                 with patch.object(francehouses, 'ON', False):
                     baseline = self.plan(**attrs)
-                self.assertEqual((s.facade, s.roof, s.roof_mat), (baseline.facade, baseline.roof, baseline.roof_mat))
+                self.assertEqual((s.roof, s.roof_mat), (baseline.roof, baseline.roof_mat))
+                self.assertNotEqual(s.fr_detail, 'historic')
+                if not s.fr_apartment:
+                    self.assertEqual(s.facade, baseline.facade)
 
     def test_city_palettes_and_mapped_materials(self):
         tests = {'paris': frurban.STONE, 'toulouse': frurban.BRICK, 'lille': frurban.BRICK, 'bordeaux': frurban.STONE,

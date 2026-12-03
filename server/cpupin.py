@@ -139,12 +139,11 @@ def player_settings(user_dir):
         out["teleport_full"] = env == "1"
     if d.get("models3dmr") is False:
         out["models3dmr"] = False
-    ram = str(d.get("maxRamGb", "auto"))       # the settings page's Max RAM for BeamNG.Earth (budget.SETTING_ENV)
-    try:
-        if ram != "auto" and 0 < float(ram) < 1e6:
-            out["max_ram_gb"] = float(ram)
-    except ValueError:
-        pass
+    import budget
+
+    ram = budget.parse_ram_setting(d.get("maxRamGb"))
+    if ram:
+        out["max_ram_gb"] = ram
     # the Low / Medium presets' lighter ground (heightmap.ground_square); a file from before the setting existed follows
     # its quality preset, as the mod's settings do (settings.lua: a knob a file lacks takes its preset's value)
     grid = d.get("groundGrid")
@@ -160,6 +159,8 @@ def apply_player_settings(user_dir, nice, default_nice, environ=None):
     BNGE_SERVER_CORES in environ (default os.environ; split reads it), "normal" priority as niceness 0 when nice is
     still default_nice (a --nice given wins), the 3dmr.eu models off as BNE_3DMR=off (threedmr.enabled). Returns (the
     niceness to use, [what changed] for the log)."""
+    import budget
+
     environ = os.environ if environ is None else environ
     chosen, notes = player_settings(user_dir), []
     if chosen.get("cores") and not environ.get("BNGE_SERVER_CORES"):
@@ -168,9 +169,10 @@ def apply_player_settings(user_dir, nice, default_nice, environ=None):
     if chosen.get("priority") == "normal" and nice == default_nice:
         nice = 0
         notes.append("normal priority")
-    if chosen.get("max_ram_gb") and not environ.get("BNGE_MAX_RAM_GB"):
-        environ["BNGE_MAX_RAM_GB"] = f"{chosen['max_ram_gb']:g}"   # (budget.SETTING_ENV; the workers inherit it)
-        notes.append(f"at most {chosen['max_ram_gb']:g} GB of memory")
+    ram = chosen.get("max_ram_gb")
+    if ram and not environ.get(budget.SETTING_ENV):
+        environ[budget.SETTING_ENV] = f"{ram:g}"
+        notes.append("use available RAM" if ram == budget.AVAILABLE_RAM else f"at most {ram:g} GB of memory")
     if chosen.get("models3dmr") is False and not environ.get("BNE_3DMR"):
         environ["BNE_3DMR"] = "off"            # (threedmr.enabled; the worker processes inherit it)
         notes.append("no 3dmr.eu models")

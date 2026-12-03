@@ -3245,27 +3245,38 @@ function M.nextWalk(q)
   if not p then return 1 end
   local dir = orderDir
   local best, bestKey, nearest = 1, math.huge, nil
+  -- A tile normally queues several adjacent mesh parts. Share their position
+  -- costs within this scan only. The part penalties and tie order still apply per entry.
+  local previousKey, t, tileCost, tileBehind, cameraCost = nil, nil, 1e9, false, nil
   for i, e in ipairs(q) do
-    local t = tiles[e.key]
-    local k = 1e9
-    local behind = false
-    if t and t.cx then
-      local dx, dy = t.cx - p.x, t.cy - p.y
-      k = math.sqrt(dx * dx + dy * dy)
-      if dir then         -- moving: by the way along the path ahead, sideways counting SIDE_PENALTY times (the server's
-        local along = dx * dir.x + dy * dir.y               -- roads.path_key); behind the car after all of those
-        local side = math.abs(dx * dir.y - dy * dir.x)
-        if along < -M.TILE_M / 2 then k, behind = k * 3 + M.LEAD_MAX_M, true     -- (its centre half a tile behind: left behind)
-        else k = math.max(0, along) + M.SIDE_PENALTY * math.max(0, side - M.TILE_M / 2) end
-      end
-      if viewAt and (e.renderOnly or e.what == 'wire') then
-        local vx, vy = t.cx - viewAt.x, t.cy - viewAt.y
-        local kv = math.sqrt(vx * vx + vy * vy)
-        if kv < k then k, behind = kv, false end
+    if e.key ~= previousKey then
+      previousKey, t = e.key, tiles[e.key]
+      tileCost, tileBehind, cameraCost = 1e9, false, nil
+      if t and t.cx then
+        local dx, dy = t.cx - p.x, t.cy - p.y
+        if dir then
+          -- Moving: the way along the planned path, with its sideways penalty.
+          local along = dx * dir.x + dy * dir.y
+          if along < -M.TILE_M / 2 then
+            tileCost, tileBehind = math.sqrt(dx * dx + dy * dy) * 3 + M.LEAD_MAX_M, true
+          else
+            local side = math.abs(dx * dir.y - dy * dir.x)
+            tileCost = math.max(0, along) + M.SIDE_PENALTY * math.max(0, side - M.TILE_M / 2)
+          end
+        else tileCost = math.sqrt(dx * dx + dy * dy) end
       end
     end
+    local k, behind = tileCost, tileBehind
+    local drawn = e.renderOnly or e.what == 'wire'
+    if viewAt and drawn and t and t.cx then
+      if cameraCost == nil then
+        local vx, vy = t.cx - viewAt.x, t.cy - viewAt.y
+        cameraCost = math.sqrt(vx * vx + vy * vy)
+      end
+      if cameraCost < k then k, behind = cameraCost, false end
+    end
     if not behind and (not nearest or k < nearest) then nearest = k end
-    if (e.renderOnly or e.what == 'wire') and not (M.SURFACE_FIRST and (e.what == 'road' or e.what == 'walk')) then
+    if drawn and not (M.SURFACE_FIRST and (e.what == 'road' or e.what == 'walk')) then
       local penalty = M.RENDER_AFTER_M
       -- Give signs on the nearby approach time to appear before the other scenery. They still use the normal
       -- import budget, and the road surface and colliders of the same tile still come first.

@@ -27,6 +27,7 @@ local anchorLat, anchorLon
 local request, response, previousResponse, lastPlacement, shown
 local variantMemory = names.new()
 local prepared, preparedLabels, sceneDirty, nearGeometryDirty
+local enabled = false
 local townSubtitle = false
 local apiReason = 'waiting for BeamNG.Earth'
 local placedCount = 0
@@ -35,7 +36,7 @@ local rendererResult, rendererError
 local function clearResult()
   response, previousResponse, lastPlacement = nil, nil, nil
   prepared, preparedLabels, sceneDirty, nearGeometryDirty = nil, nil, nil, nil
-  if shown then renderer.clear() end
+  renderer.clear()
   shown = nil
   placedCount, rendererResult, rendererError = 0, nil, nil
 end
@@ -207,8 +208,7 @@ local function updateSigns(api, pose)
     sign.language = LANGUAGE
     if not townSubtitle then sign.town = nil end
   end
-  rendererResult, rendererError = nil, nil
-  if #signs > 0 or shown then
+  if #signs > 0 or shown or rendererResult == 'failed' then
     local ok, errorMessage = renderer.replace(signs)
     rendererResult = ok and 'accepted' or 'failed'
     rendererError = errorMessage
@@ -223,6 +223,24 @@ function M.setTownSubtitle(value)
   if enabled then
     if request then nextQuery = math.max(clock, request.time + QUERY_MIN_SECONDS) end
     request = nil
+  end
+end
+
+function M.setEnabled(value)
+  local on = value == true
+  if on == enabled then return end
+  enabled = on
+  reset()
+end
+
+function M.hasWork()
+  return enabled and renderer.hasWork()
+end
+
+function M.drainOne()
+  local ok, failure = renderer.drainOne()
+  if not ok then
+    rendererResult, rendererError = 'failed', failure
   end
 end
 
@@ -242,6 +260,7 @@ function M.onBeamNGEarthContentChanged(info)
 end
 
 function M.onUpdate(dtReal)
+  if not enabled then return end
   clock = clock + (dtReal or 0)
   if clock < nextPoll then return end
   nextPoll = clock + POLL_SECONDS
@@ -267,7 +286,8 @@ end
 
 function M.status()
   local phase
-  if apiReason then phase = 'waiting for API or world'
+  if not enabled then phase = 'disabled'
+  elseif apiReason then phase = 'waiting for API or world'
   elseif rendererResult == 'failed' then phase = 'renderer failed'
   elseif shown then phase = 'signs accepted by renderer'
   elseif request and request.error then phase = 'map request failed'
@@ -279,6 +299,7 @@ function M.status()
     places = response and #response.places or 0, buildings = response and #response.buildings or 0,
     requestPlaces = request and request.places, requestBuildings = request and request.buildings,
     placed = placedCount, renderer = rendererResult, rendererError = rendererError, townSubtitle = townSubtitle,
+    enabled = enabled, renderWork = renderer.stats(),
   }
 end
 
@@ -288,7 +309,10 @@ M.onClientEndMission = reset
 function M.onExtensionLoaded()
   renderer.clear()
   local settings = rawget(_G, 'beamngEarth_settings')
-  if settings and settings.get then M.setTownSubtitle(settings.get('frBusinessTownSubtitle')) end
+  if settings and settings.get then
+    M.setEnabled(settings.get('frBusinessSigns') == true)
+    M.setTownSubtitle(settings.get('frBusinessTownSubtitle'))
+  end
   if log then log('I', 'frBusinessSigns', 'French Business Signs ' .. version .. ' loaded') end
 end
 M.onExtensionUnloaded = reset

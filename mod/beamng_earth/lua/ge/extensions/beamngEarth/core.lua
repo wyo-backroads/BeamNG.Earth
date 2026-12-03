@@ -378,6 +378,11 @@ local function anchorTerrain(msg)
   if type(tr.heightmap) ~= 'string' or not FS:fileExists(tr.heightmap) then
     return nil, 'heightmap not found: ' .. tostring(tr.heightmap)
   end
+  local ready = st.refreshLater
+  if ready and ready.anchorId == msg.anchorId and ready.cx == tr.cx and ready.cy == tr.cy
+      and ready.size == tr.size and type(ready.heightmap) == 'string' and FS:fileExists(ready.heightmap) then
+    return ready
+  end
   return tr
 end
 
@@ -403,19 +408,27 @@ local function loadBlock(tr, aid)
   -- its ground), else the level's flat base (false). nil (left as it was) kept the block before's photo on the
   -- materials, drawn on this block where it had moved: the ground of 128 m or more away, its painted roads beside the
   -- real ones, since photo-less blocks are drawn again (PHOTOLESS_FAR_GROUND).
-  local base = nil
+  local base, baseSize = nil, tonumber(tr.baseSize)
   if nearVisual == 'detail' then
     base = false
-    if type(tr.base) == 'string' and FS:fileExists(tr.base) then
+    local hasPhoto = type(tr.base) == 'string' and FS:fileExists(tr.base)
+    if hasPhoto then
       base = tr.base
     elseif aid == st.anchorId and st.anchorSession == st.sessionId and st.block and
         st.block.cx == tr.cx and st.block.cy == tr.cy and not st.photoMissing then
       base = terrain.base() or false  -- a same-place regrade can keep the correctly aligned photograph
       if base and not FS:fileExists(base) then base = false end
     end
+    -- A late photo for this exact block can ride on the regrade's material binding.
+    local photo = M._baseLater
+    if not hasPhoto and photo and photo.anchorId == aid and photo.cx == tr.cx and photo.cy == tr.cy
+        and (not photo.deferFast or st.player and (st.player.speed or 0) <= M.BASE_NOW_MS)
+        and FS:fileExists(photo.base) then
+      base, baseSize = photo.base, photo.size
+    end
   end
   local ter = M.TER_SWAP and type(tr.ter) == 'string'
-  if ter and terrain.swap(tr.ter, sq, maxH, x, y, tr.zBase, layers, base, tonumber(tr.baseSize)) then
+  if ter and terrain.swap(tr.ter, sq, maxH, x, y, tr.zBase, layers, base, baseSize) then
     M._rewetDrop(tr.ter)
     st.blockLoads = (st.blockLoads or 0) + 1      -- (M.groundSerial)
     roads.terrainSwapped()      -- its collision follows by itself next frame: no other rebuild meanwhile
@@ -424,8 +437,8 @@ local function loadBlock(tr, aid)
     st.blockMsg = tr            -- (the block in use, as it was sent: a generation swap's rollback installs it again)
     return true, nil, true
   end
-  local ok, err = terrain.load(tr.heightmap, sq, maxH, x, y, tr.zBase, layers, base, tonumber(tr.baseSize))
-  if ok and ter and terrain.swap(tr.ter, sq, maxH, x, y, tr.zBase, layers, base, tonumber(tr.baseSize)) then
+  local ok, err = terrain.load(tr.heightmap, sq, maxH, x, y, tr.zBase, layers, base, baseSize)
+  if ok and ter and terrain.swap(tr.ter, sq, maxH, x, y, tr.zBase, layers, base, baseSize) then
     roads.terrainSwapped()
   end
   -- every block import / move drops all the grass on it; rebuild it before this frame is drawn
@@ -628,6 +641,7 @@ local function commitTeleport(msg)
   local sw = stopwatch.new()
   local ok
   if tr then ok, err = loadBlock(tr, msg.anchorId) end
+  if ok and tr == st.refreshLater then st.refreshLater = nil end
   -- a new place: grass made fresh (with tools/gcpatch the engine keeps it across block moves)
   if ok then groundcover.rebuild() end
   if not ok then
@@ -713,6 +727,7 @@ local function finishRebase()
   local ok, err = true, nil
   if tr then
     ok, err = loadBlock(tr, msg.anchorId)
+    if ok and tr == st.refreshLater then st.refreshLater = nil end
     -- the world shifts under the grass: made fresh (with tools/gcpatch the engine would keep it)
     groundcover.rebuild()
   end
@@ -948,6 +963,11 @@ local COMMIT_LOG = 20
 local COMMIT_SLOW_MS = 300     -- a commit frame this slow is logged with its materials
 local frameTimer = hptimer and hptimer() or nil
 
+function M._noteTerrainWork(kind, ms)
+  local report = rawget(_G, 'beamngEarth_report')
+  if report and report.noteTerrainWork then report.noteTerrainWork(kind, ms) end
+end
+
 local function commitTerrain(msg, quiet)
   local sw = stopwatch.new()
   local ok, err, swapped = loadBlock(msg, msg.anchorId)
@@ -975,8 +995,23 @@ local function commitTerrain(msg, quiet)
   net.send({ type = 'commit_terrain', anchorId = st.anchorId, cx = msg.cx, cy = msg.cy })
   st.lastFollowMs = sw()
   st.followCount = st.followCount + 1
+  M._noteTerrainWork(quiet and 'refresh' or 'block', st.lastFollowMs)
   log('I', 'beamngEarth', string.format('terrain block now at (%d, %d), %.1f ms', msg.cx, msg.cy, st.lastFollowMs))
   return true
+end
+
+-- The server can refine the same block more than once while the next one is preparing.
+-- Keep the newest refinement and let terrain-follow and rebases have first claim on the heavy slot.
+function M._applyTerrainRefresh()
+  local msg = st.deferredRefresh
+  if not msg then return end
+  local b = st.block
+  if msg.anchorId ~= st.anchorId or not b or msg.cx ~= b.cx or msg.cy ~= b.cy then
+    st.deferredRefresh = nil
+  elseif not (st.viewFrame or st.rebasing or st.swap or gov.blocked or windowMinimized()) and gov:requestHeavy() then
+    st.deferredRefresh = nil
+    commitTerrain(msg, true)
+  end
 end
 
 -- A generation swap's frame step (server stale_swap; swapgen.lua has the rules, in seconds as st.clock): the skins
@@ -1244,18 +1279,27 @@ function M.photoGateOpen(msg, shown, mode)
   if mode ~= 'detail' or shown == nil or type(msg) ~= 'table' then return true end
   return type(msg.base) == 'string'
 end
--- A block's refreshed base photo (block_base) waits while the car is faster than BASE_LATER_MS, and is applied once it
--- is slower than BASE_NOW_MS, if that block is still the one in use (a later block brings its own photo)
+-- Installing a base photo rebinds every terrain material and can also stall the next render. Queue the latest
+-- photo for this block so that terrain moves and other streaming work do not stack with the photo's rebind.
 M.BASE_LATER_MS, M.BASE_NOW_MS = 35, 30         -- m/s (78 / 67 mph; the server skips a block's photo wait over 89 mph)
 M._baseLater = nil
-function M.applyBaseLater()
+function M.applyBaseLater(budget)
   local bl, pl = M._baseLater, st.player
-  if not bl or not pl or (pl.speed or 0) > M.BASE_NOW_MS then return false end
-  M._baseLater = nil
+  if not bl then return false end
   local b = st.block
-  if bl.anchorId ~= st.anchorId or not b or b.cx ~= bl.cx or b.cy ~= bl.cy or not FS:fileExists(bl.base) then return false end
-  terrain.setBase(bl.base, bl.size)
+  if bl.anchorId ~= st.anchorId or not b or b.cx ~= bl.cx or b.cy ~= bl.cy or not FS:fileExists(bl.base) then
+    M._baseLater = nil
+    return false
+  end
+  if bl.deferFast ~= false and (not pl or (pl.speed or 0) > M.BASE_NOW_MS) then return false end
+  if budget and (budget.frame == bl.receivedFrame or budget.blocked or st.swap or st.rebasing or st.viewFrame or windowMinimized()
+      or not budget:requestHeavy()) then return false end
+  M._baseLater = nil
+  local ms = stopwatch.new()
+  if not terrain.setBase(bl.base, bl.size) then return false end
+  M._blockPhotoInstalled(bl.base)
   st.baseRefreshes = (st.baseRefreshes or 0) + 1
+  M._noteTerrainWork('photo', ms())
   return true
 end
 -- The loading cover after a teleport: the governor's loading mode (its 8 ms budget), every server message handled and
@@ -1386,7 +1430,7 @@ local function onMessage(msg)
       or nil
     pcall(mpsession.setRelease, M._relpin.pinned(M._relpinState))     -- (the level's: BeamMP poses carry it)
     M._trafficvisuals.session(msg.sessionId, msg.trafficVisuals == M._trafficvisuals.PROTO)
-    st.refreshLater = nil       -- (a restarted server numbers its anchors from 1 again)
+    st.refreshLater, st.deferredRefresh, M._baseLater = nil, nil, nil  -- (a restarted server numbers its anchors from 1 again)
     roads.setSession(msg.sessionId)   -- the road / building tiles' pooled shape files belong to this server
     lastHello = {}           -- the server's version and options, for the reports' hardware.json
     for k, v in pairs(msg) do if k ~= 'attribution' and type(v) ~= 'table' then lastHello[k] = v end end
@@ -1631,7 +1675,7 @@ local function onMessage(msg)
     elseif msg.anchorId ~= st.anchorId then
       st.refreshLater = msg
     elseif st.block and msg.cx == st.block.cx and msg.cy == st.block.cy and msg.size == terrain.SIZE then
-      if windowMinimized() then st.deferredRefresh = msg else commitTerrain(msg) end
+      st.deferredRefresh = msg
     elseif p and p.ready and p.msg and msg.cx == p.cx and msg.cy == p.cy and msg.size == terrain.SIZE then
       p.msg = msg
     end
@@ -1713,15 +1757,10 @@ local function onMessage(msg)
         -- ready at speed) takes its first at once; deferred, the ground stayed brown until the car slowed down)
         local pl, shown = st.player, terrain.base()
         -- A cold teleport can have a slope-coloured ground stand-in before its first aerial.
-        if pl and (pl.speed or 0) > M.BASE_LATER_MS and not st.photoMissing and shown and not shown:match('_base_g%d+%.') then
-          M._baseLater = { anchorId = msg.anchorId, cx = msg.cx, cy = msg.cy, base = msg.base, size = tonumber(msg.baseSize) }
-        else
-          M._baseLater = nil
-          if terrain.setBase(msg.base, tonumber(msg.baseSize)) then
-            M._blockPhotoInstalled(msg.base)
-            st.baseRefreshes = (st.baseRefreshes or 0) + 1
-          end
-        end
+        local defer = pl and (pl.speed or 0) > M.BASE_LATER_MS and not st.photoMissing
+            and shown and not shown:match('_base_g%d+%.')
+        M._baseLater = { anchorId = msg.anchorId, cx = msg.cx, cy = msg.cy, base = msg.base,
+          size = tonumber(msg.baseSize), deferFast = not not defer, receivedFrame = gov.frame }
       end
       if tp and tp.msg and tp.msg.cx == msg.cx and tp.msg.cy == msg.cy then tp.msg.base, tp.msg.baseSize = msg.base, msg.baseSize end
     end
@@ -2247,14 +2286,6 @@ local function updateWorld(dt)
     log('I', 'beamngEarth', minimized and 'window minimized: terrain moves wait' or 'window restored: terrain moves resume')
   end
   if minimized then return end
-  M.applyBaseLater()
-  local dr = st.deferredRefresh
-  if dr then
-    st.deferredRefresh = nil
-    if dr.anchorId == st.anchorId and st.block and dr.cx == st.block.cx and dr.cy == st.block.cy then
-      commitTerrain(dr)
-    end
-  end
   if mapOpen and action == 'prefetch' then action = nil end
   if (action == 'commit' or action == 'resync') and st.paused and not mapOpen then action = nil end -- vehicles move only with physics running
   if action == 'prefetch' then
@@ -2913,9 +2944,9 @@ function M._psum.sample()
   if okS and sc then s.buildings = sc.buildings; loaded.roadTiles = sc.tiles; loaded.buildings = sc.buildings end
   local okR, rs = pcall(roads.status)
   if okR and rs then s.roadsQueued = (rs.queued or 0) + (rs.walksQueued or 0); loaded.farBuildings = rs.farBuildings end
-  local okT, ts = pcall(trees.status)
-  if okT and ts then loaded.trees = ts.items end
-  local okF, fs = pcall(farfield.stats)
+  local okT, items = pcall(trees.itemCount)
+  if okT then loaded.trees = items end
+  local okF, fs = pcall(farfield.brief, true)
   if okF and fs then loaded.farTiles = fs.live end
   local P = rawget(_G, 'beamngEarth_parking') or package.loaded['beamngEarth/parking']
   local okP, ps = pcall(function() return P and P.status() end)
@@ -2978,7 +3009,7 @@ function M._psum.tags(gc)
       if k:sub(1, 4) == 'road' then note('roads')
       elseif k == 'retex' then note('retex')
       elseif k == 'trafficVisuals' then note('traffic')
-      elseif k ~= 'fuel' then note('far') end
+      elseif k ~= 'fuel' and k ~= 'storefront' then note('far') end
     end
   end
 end
@@ -3191,7 +3222,9 @@ local function onUpdate(dtReal, dtSim)
   gov:setFarCap(governor.FAR_CAP_MS)    -- (PR #1128's far cap; FAR_CAP_MS 0: off, the old behaviour as a whole)
   gov:setLoading(cover or st.slowFor > SLOW_S)
   gov:setCover(cover and M._cover.GOV)   -- (governor.lua: the cover's budget, frame cap and heavy slots)
-  gov:beginFrame(farfield.hasWork() or roads.hasWork() or M._trafficvisuals.hasWork())
+  local storefronts = rawget(_G, 'beamngEarth_frBusinessSigns')
+  gov:beginFrame(farfield.hasWork() or roads.hasWork() or M._trafficvisuals.hasWork()
+    or storefronts and storefronts.hasWork and storefronts.hasWork())
   gov:chargeEngine(engineTickMs())     -- what the engine spent on last frame's new tiles (governor.lua)
   -- The server's messages, in order, up to a budget a frame (NET_BUDGET_MS; NET_BUSY_MS while NET_BUSY_N or more wait;
   -- none while loading), at least one: a burst was handled in one frame, 40-170 ms "net" hitches on a 120 mph drive,
@@ -3277,7 +3310,12 @@ local function onUpdate(dtReal, dtSim)
   local rl = st.refreshLater
   if rl and rl.anchorId == st.anchorId then     -- (its anchor committed: see 'terrain_refresh')
     st.refreshLater = nil
-    if st.block and rl.cx == st.block.cx and rl.cy == st.block.cy and rl.size == terrain.SIZE then commitTerrain(rl) end
+    if st.block and rl.cx == st.block.cx and rl.cy == st.block.cy and rl.size == terrain.SIZE then
+      local queued = st.deferredRefresh
+      if not queued or queued.anchorId ~= rl.anchorId or queued.cx ~= rl.cx or queued.cy ~= rl.cy then
+        st.deferredRefresh = rl
+      end
+    end
   end
   if st.recouple then                   -- a rebase's trailers hitched again over a few seconds (rebase.lua)
     local okR, plan = pcall(rebase.recoupleTick, st.recouple, st.clock)
@@ -3300,6 +3338,8 @@ local function onUpdate(dtReal, dtSim)
     end
     t = mark('player', t)
     updateWorld(dtReal)
+    M._applyTerrainRefresh()
+    M.applyBaseLater(gov)
     t = mark('world', t)
     -- the roads before the far tiles: they share the governor's budget and the first to ask gets it; after a
     -- teleport the far field's hundreds of tiles took it frame after frame and the road meshes under the car
@@ -3316,6 +3356,15 @@ local function onUpdate(dtReal, dtSim)
       if c and pl and pl.active() then pl.update(dtReal, c.x, c.y, c.z) end
     end
     t = mark('roads', t)
+    -- Storefronts can wait for a streaming slot after nearby roads and buildings have had their turn.
+    if storefronts and storefronts.hasWork and storefronts.hasWork() and gov:try('storefront', 'mid') then
+      local t0 = hitchClock()
+      storefronts.drainOne()
+      t = mark('storefront', t0)
+      gov:charge('storefront', t - t0, 'mid')
+      local report = rawget(_G, 'beamngEarth_report')
+      if report and report.noteStorefrontWork then report.noteStorefrontWork(t - t0) end
+    end
     farfield.update(gov, (gov.w1 or dtReal * 1000) / 1000, st.cam, st.player)
     t = mark('far', t)
     sea.update(st.anchorId, st.player)
@@ -3851,6 +3900,13 @@ function M.serverHello()
   local c = {}
   for k, v in pairs(lastHello) do c[k] = v end
   return c
+end
+
+-- A drive profile samples only these fields once a second. Keep the detailed status dumps at its endpoints.
+function M.profileSample()
+  local p = st.player
+  return { lat = p and p.lat, lon = p and p.lon, far = farfield.brief(true), trees = trees.itemCount(),
+    sea = sea.status().tiles, pacerWait = M._pacer.stats().wait }
 end
 
 function M.status()

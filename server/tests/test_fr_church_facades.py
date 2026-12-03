@@ -1,4 +1,4 @@
-"""The French church details share their facade and never widen its footprint."""
+"""French church joinery and the fit of close-range masonry."""
 import unittest
 
 import numpy as np
@@ -95,22 +95,36 @@ class FrenchChurchFacadeTest(unittest.TestCase):
         self.assertGreater(louvres[:, :, 1].min(), 0.)
         self.assertAlmostEqual(louvres[:, :, 1].max(), detail.depth)
 
-    def test_level_four_dresses_two_windows_without_extending_the_wall(self):
+    def test_level_four_attaches_a_capped_stepped_buttress_between_windows(self):
         ring = np.array([(0., 0.), (14., 0.), (14., 6.), (0., 6.)])
         detail = fc.Detail('window', 0., self.glass, self.metal, self.trim, dressed=True, pointed=True,
                            depth=.28, relief='nave')
         fc.wall(self.mesh, ring[0], ring[1], -2., lambda _: 8., self.stone, self.trim, self.shade, ring,
                 [(4., 1.35, 2.4, 4.6, .69), (10., 1.35, 2.4, 4.6, .69)], detail=detail)
         tris, mats, _ = self.geometry()
-        self.assertEqual(float(tris[:, :, 1].min()), 0.)
+        self.assertAlmostEqual(float(tris[:, :, 1].min()), -.42)
         self.assertAlmostEqual(float(tris[:, :, 1].max()), .28)
         self.assertGreater((mats == self.metal[0]).sum(), 45)
-        # The stepped stone on the central bay is carved around a deeper reveal.
-        buttress = tris[(np.ptp(tris[:, :, 1], axis=1) > .082)
-                        & (np.abs(tris[:, :, 0]-7.).max(axis=1) < .45)]
-        self.assertGreater(len(buttress), 8)
-        self.assertGreater(np.ptp(buttress[:, :, 2]), 4.5)
+        buttress = tris[(tris[:, :, 1] < -1e-6).any(axis=1)]
+        self.assertEqual(len(buttress), 22)
+        self.assertLess(np.abs(buttress[:, :, 0]-7.).max(), .40)
+        self.assertLess(buttress[:, :, 2].min(), 0.)
+        cap = buttress[(buttress[:, :, 2] > 5.44).all(axis=1)]
+        self.assertEqual(len(cap), 2)
+        self.assertTrue((np.ptp(cap[:, :, 1], axis=1) > .40).all())
+        self.assertTrue((np.cross(cap[:, 1]-cap[:, 0], cap[:, 2]-cap[:, 0])[:, 2] > 0.).all())
         self.assertLess(len(tris), 570)
+
+    def test_buttress_leaves_clearance_from_an_adjacent_footprint_wall(self):
+        ring = np.array([(0., 0.), (14., 0.), (14., 6.), (-2., 6.),
+                         (-2., -3.), (10., -3.), (10., -.44), (0., -.44)])
+        detail = fc.Detail('window', 0., self.glass, self.metal, self.trim, dressed=True, pointed=True,
+                           depth=.28, relief='cathedral')
+        fc.wall(self.mesh, ring[0], ring[1], -2., lambda _: 8., self.stone, self.trim, self.shade, ring,
+                [(4., 1.35, 2.4, 4.6, .69), (10., 1.35, 2.4, 4.6, .69)], detail=detail)
+        tris, mats, _ = self.geometry()
+        self.assertGreater((mats == self.metal[0]).sum(), 45)
+        self.assertTrue((tris[:, :, 1] >= 0.).all())
 
     def test_level_four_thin_wall_uses_the_same_shallow_joinery(self):
         self.ring[2:, 1] = .095
@@ -136,3 +150,13 @@ class FrenchChurchFacadeTest(unittest.TestCase):
                 caps = closed_verts[closed_tris[len(tris):]]
                 self.assertLess(len(caps), 65)
                 self.assertTrue((np.ptp(caps[:, :, 2], axis=1) < 1e-6).all())
+
+    def test_buttresses_do_not_extend_lite_or_collision_meshes(self):
+        ring = np.array([(0., 0.), (28., 0.), (28., 15.), (0., 15.)])
+        spec = b.Spec(ring=ring, cls='church', seed=.4, height=8., fr_church='north')
+        for flags in ({}, {'lite': True}, {'collision': True}):
+            with self.subTest(flags=flags):
+                geom = b.Mesh()
+                self.assertTrue(frchurches.draw(geom, spec, 0., 0., self.looks, **flags))
+                verts = geom.arrays()[0]
+                self.assertAlmostEqual(verts[:, 1].min(), 0. if flags else -.42)

@@ -37,6 +37,7 @@ class OfficePlan:
     style: str
     wall: str
     roof: str
+    compact: bool = False
 
 
 # Width, depth and storey envelopes come from the approved concepts. Recesses
@@ -169,13 +170,13 @@ def select(spec, attrs, built):
         return None
     floors, height = spec.floors or 0, spec.height or 0.
     ring = spec.ring
-    if (not 1 <= floors <= 28 or not math.isfinite(height) or height / floors < 2.2
-            or not 4 <= len(ring) <= 14
-            or len(ring) * (3*floors + 1) + 12*RELIEF_FLOORS + 6*ACCENTS_MAX > MAX_WALL_QUADS):
+    edges = len(ring)
+    if (not 1 <= floors <= 44 or not math.isfinite(height) or height / floors < 2.2
+            or edges < 3 or edges * (floors + 1) > MAX_WALL_QUADS):
         return None
     _, axis, half_width, half_depth = b.oriented_box(ring)
     width, depth = 2*float(half_width), 2*float(half_depth)
-    if not 8 <= depth <= 65 or not 13 <= width <= 90:
+    if depth < 5. or width < 8.:
         return None
     area = float(b._area2(ring))
     if abs(area) < 2.:
@@ -220,14 +221,23 @@ def select(spec, attrs, built):
             return form == style.form
         return form != 'court'
 
-    matches = [code for code, style in STYLES.items() if fits(code, style)]
+    compact = edges * (3*floors + 1) + 12*RELIEF_FLOORS + 6*ACCENTS_MAX > MAX_WALL_QUADS
+    matches = [code for code, style in STYLES.items() if fits(code, style)] if not compact else []
     if not matches:
-        return None
-    specific = [code for code in matches if STYLES[code].form not in ('simple', 'rect')]
-    choices = specific or matches
+        # The facade palette is independent of the shape that inspired it. Use the period's cladding and
+        # window rhythm on wider, angled or courtyard footprints with their existing roof and floor count.
+        if built is not None and built < 1948:
+            matches = ['O6'] if masonry in ('brick', 'bricks') else ['O11' if built < 1925 else 'O12']
+        elif built is not None and built < 1980:
+            matches = ['O13' if built < 1963 else 'O14']
+        elif masonry in ('brick', 'bricks'):
+            matches = ['O9']
+        else:
+            matches = ['O2', 'O4', 'O8']
+    choices = [code for code in matches if STYLES[code].form not in ('simple', 'rect')] or matches
     code = choices[int(b._hash01(spec.seed, 'French office design') * len(choices))]
     wall, roof = _finish(b, spec, attrs, STYLES[code])
-    return OfficePlan(code, wall, roof)
+    return OfficePlan(code, wall, roof, compact)
 
 
 def _quad(points, tex, slots, left, right, low, high, u, v0, v1, slot, u0=0.):
@@ -329,7 +339,7 @@ def draw_walls(mesh, spec, ring, z0, z_eave, looks, *, lite=False):
         near_right = (c[0]-dx*border, c[1]-dy*border)
         inner_left = (near_left[0]-dy*deep, near_left[1]+dx*deep)
         inner_right = (near_right[0]-dy*deep, near_right[1]+dx*deep)
-        show_relief = i in sides and length >= 3.0 and all(b._inside(ring, q) for q in (
+        show_relief = not plan.compact and not spec.holes and i in sides and length >= 3.0 and all(b._inside(ring, q) for q in (
             inner_left, inner_right, ((inner_left[0]+inner_right[0])/2, (inner_left[1]+inner_right[1])/2)
         ))
         if i == front and show_relief:
@@ -337,12 +347,19 @@ def draw_walls(mesh, spec, ring, z0, z_eave, looks, *, lite=False):
         for floor in range(spec.floors):
             start = base + floor*height
             stop = z_eave if floor+1 == spec.floors else base + (floor+1)*height
+            shift = (i+floor+int((spec.seed or 0.)*37)) % bays
+            if length < 1.45 or plan.compact:
+                # One atlas strip per floor keeps deep and highly segmented footprints within the same cap.
+                if length < 1.45:
+                    _quad(p, uv, mid, left, right, start, stop, repeat, 0., height/b.SIDING_UV_M, 0)
+                else:
+                    _quad(p, uv, mid, left, right, start, stop, n/bays, vbottom, vtop, 2, shift/bays)
+                continue
             entry = floor == 0 and i == front and plan.style not in ('O6', 'O11')
             sill = start + height*(.08 if entry else style.sill)
             lintel = start + height*(.91 if entry else style.head)
             lower_trim = 1 if floor == 0 and plan.style in ('O1', 'O4', 'O9', 'O11', 'O12', 'O14') else 0
             upper_trim = 1 if plan.style in ('O2', 'O4', 'O5', 'O8', 'O10', 'O13') else 0
-            shift = (i+floor+int((spec.seed or 0.)*37)) % bays
             w_u, w0, w1, win = (max(1, round(length/6.8)), .004, .496, 3) if entry else (n/bays, vbottom, vtop, 2)
             if not show_relief or floor >= RELIEF_FLOORS:
                 _quad(p, uv, mid, left, right, start, sill, repeat, 0., (sill-start)/b.SIDING_UV_M, lower_trim)

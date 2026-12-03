@@ -70,8 +70,11 @@ def french_feature(feats, i):
     if not ((ll[:, 0] > -5.3) & (ll[:, 0] < 9.8) & (ll[:, 1] > 41.3) & (ll[:, 1] < 51.2)).all():
         return False
     idx = countrybounds.bundled()
-    return all(idx.at(float(lat), float(lon)) == "FR"
-               for lon, lat in np.vstack([ll, (ll[:-1] + ll[1:]) / 2]))
+    points = np.vstack([ll, (ll[:-1] + ll[1:]) / 2])
+    try:
+        return all(code == "FR" for code in idx.codes_at(points[:, ::-1]))
+    except (TypeError, ValueError):
+        return False
 
 
 def _median_pavement_width(feats, i, spec):

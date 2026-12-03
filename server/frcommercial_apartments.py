@@ -34,16 +34,29 @@ MAX_TRIS = MAX_BOXES * 12
 ROAD_CLEARANCE_M = 4.7
 
 
+def eligible_use(spec, attrs):
+    if spec.cls in APARTMENT_CLASSES:
+        return True
+    # Some accurately measured estate blocks have no building-use tag. Treat their walls like an
+    # apartment block where residential land and the measured shell agree, without rewriting the map class.
+    return (spec.cls in ('', 'yes', 'building', 'residential') and attrs.get('_fr_residential') is True
+            and not (attrs.get('name') or attrs.get('subtype') or attrs.get('_land')) and spec.roof == 'flat'
+            and attrs.get('height_src') in ('ign_bdtopo', 'ign_bdtopo_eave')
+            and 3 <= spec.floors <= 12 and 8.5 <= spec.height <= 43.)
+
+
 def variant_for(spec, attrs, built=None):
     """Choose a design for a France-gated building, preserving prewar Paris blocks."""
-    if (spec.cls not in APARTMENT_CLASSES or spec.windows is False or spec.plain or spec.deck or spec.fr_house
+    if (not eligible_use(spec, attrs) or spec.windows is False or spec.plain or spec.deck or spec.fr_house
             or spec.fr_church or attrs.get('_fr_part') or attrs.get('building_height') is not None
-            or attrs.get('_holes') or spec.floors < 3 or spec.floor_h < 2.25 or spec.height > 67.):
+            or spec.floors < 3 or spec.floor_h < 2.25 or spec.height > 67.):
         return None
     import buildings as b
 
     _, _, long, wide = b.oriented_box(spec.ring)
-    if not 3.2 <= wide <= long <= 25. or b._area2(spec.ring) < 145.:
+    if wide < 3.2 or b._area2(spec.ring) < 145.:
+        return None
+    if spec.cls not in APARTMENT_CLASSES and (wide < 4.25 or long < 9.):
         return None
     if built is None:
         built = b._year_of(attrs.get('_year') or attrs.get('_osm_year') or attrs.get('start_date'))
@@ -51,10 +64,14 @@ def variant_for(spec, attrs, built=None):
         return None
     material = str(attrs.get('facade_material') or '').lower()
     if built is None:
-        if getattr(spec, 'fr_detail', None) == 'historic' or spec.roof != 'flat':
+        if getattr(spec, 'fr_detail', None) == 'historic':
             return None
         if material in ('wood', 'timber'):
             return 'A11'
+        if spec.roof != 'flat':
+            return 'A4' if material in ('brick', 'bricks', 'stone') else None
+        if long > wide * 2.2:
+            return 'A1'
         if spec.floors >= 7:
             return 'A2' if long < wide*1.4 else 'A1'
         return 'A3' if material in ('brick', 'bricks') else 'A10'
@@ -75,6 +92,26 @@ def variant_for(spec, attrs, built=None):
     return 'A3' if material in ('brick', 'bricks') or spec.seed < .27 and material not in ('wood', 'timber') else 'A11'
 
 
+def apply_skin(spec, attrs, variant):
+    """Use smaller window bays on each measured wall, using the existing batched wall atlas."""
+    import buildings as b
+    import frurban
+
+    material = str(attrs.get('facade_material') or '').lower()
+    if spec.wall or (material and material not in frurban.HISTORIC_MASONRY):
+        return
+    if material in ('brick', 'bricks') or not material and variant in ('A3', 'A7'):
+        sheet = frurban.BRICK
+    elif (material and material not in ('plaster', 'stucco')) or (not material and variant in ('A4', 'A5')):
+        sheet = frurban.STONE
+    else:
+        sheet = frurban.RENDER
+    colour = b.parse_color(attrs.get('facade_color'))
+    tone = b.facade_tone(colour) if colour is not None else PROFILES[variant].trim
+    spec.facade = b.custom_look(sheet, tone)
+    spec.band = (1 if variant in ('A1', 'A2', 'A6') else 3, 4)
+
+
 def _front(spec, ring):
     recorded = getattr(spec, 'fr_apartment_front', None) or spec.street or ()
     street = tuple(i for i in recorded if 0 <= i < len(ring))
@@ -84,7 +121,7 @@ def _front(spec, ring):
     lengths = dnp.hypot(*edges.T)
     idx = max(street, key=lambda i: (lengths[i], -i))
     length = float(lengths[idx])
-    if not 4.6 <= length <= 45.:
+    if length < 4.6:
         return None
     direction = edges[idx] / length
     return ring[idx], direction, np.array([direction[1], -direction[0]]), length

@@ -63,7 +63,7 @@ class ParseTest(unittest.TestCase):
     def test_records_and_what_they_give(self):
         lon, lat = 5.4474, 43.5297
         feats = [
-            # an Aix town house: 14.2 m to the eaves, 2 m roof rise, 4 storeys, stone walls, tiles
+            # an Aix apartment building: 14.2 m to the eaves, 2 m roof rise, 4 storeys, stone walls, tiles
             feature(square(lon, lat), hauteur=14.2, altitude_minimale_toit=209.0, altitude_maximale_toit=211.0,
                     nombre_d_etages=4, nombre_de_logements=6, materiaux_des_murs="10", materiaux_de_la_toiture="10",
                     usage_1="Résidentiel"),
@@ -90,7 +90,7 @@ class ParseTest(unittest.TestCase):
         self.assertAlmostEqual(a["height"][0], 16.2, places=4)         # eaves + rise
         self.assertAlmostEqual(a["height"][1], 6.0, places=4)          # flat: the eaves'
         self.assertTrue(a["eave_only"][2] and not a["eave_only"][0])
-        self.assertEqual(list(a["cls"]), ["", "house", "commercial", "church", "shed"])
+        self.assertEqual(list(a["cls"]), ["apartments", "house", "commercial", "church", "shed"])
         self.assertEqual(list(a["facade_material"][:2]), ["stone", "brick"])
         self.assertEqual(list(a["roof_material"][:3]), ["tile", "concrete", "zinc"])
         self.assertEqual(int(a["num_floors"][0]), 4)
@@ -144,6 +144,16 @@ class JoinTest(unittest.TestCase):
     def test_no_match_no_new_attrs(self):
         self.assertIsNone(bdtopo.join(layer([square(6.0, 44.0)]), self.recs))
         self.assertIsNone(bdtopo.join(layer([square(self.lon, self.lat)]), bdtopo.EMPTY))
+
+    def test_apartments_require_measured_residential_use_floors_and_dwellings(self):
+        rings = [square(self.lon + i * .001, self.lat) for i in range(5)]
+        attrs = {"usage_1": "Résidentiel", "nombre_d_etages": 4, "nombre_de_logements": 14}
+        overrides = ({}, {"nombre_d_etages": 2}, {"nombre_de_logements": None},
+                     {"usage_1": "Industriel"}, {"construction_legere": True})
+        recs = bdtopo.Records(bdtopo.parse([feature(ring, **(attrs | override))
+                                           for ring, override in zip(rings, overrides)]))
+        joined = bdtopo.join(layer(rings + rings[:1], **{"class": ["yes", "", "", "", "", "office"]}), recs)
+        self.assertEqual(list(joined["class"]), ["apartments", "", "", "industrial", "shed", "office"])
 
 
 class PlanTest(unittest.TestCase):

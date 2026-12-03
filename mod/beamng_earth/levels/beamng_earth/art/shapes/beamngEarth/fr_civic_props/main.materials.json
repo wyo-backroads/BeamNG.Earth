@@ -118,25 +118,5 @@
         "roughnessFactor": 0.24
       }
     ]
-  },
-  "bne_fr_fountain_jet": {
-    "name": "bne_fr_fountain_jet",
-    "class": "Material",
-    "mapTo": "bne_fr_fountain_jet",
-    "version": 1.5,
-    "persistentId": "d18bbc52-594d-5d4f-9e1b-6ebcdeb27f1d",
-    "doubleSided": true,
-    "Stages": [
-      {
-        "baseColorFactor": [
-          0.37,
-          0.6,
-          0.63,
-          1.0
-        ],
-        "metallicFactor": 0.04,
-        "roughnessFactor": 0.3
-      }
-    ]
   }
 }

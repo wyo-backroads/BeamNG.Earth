@@ -6,6 +6,7 @@ import numpy as np
 
 import buildings
 import countrybounds
+from frchurchfacades import BUTTRESS_DEPTH_M
 import frchurchprofiles
 import geodesy
 import mapgeom
@@ -148,10 +149,10 @@ class FrenchChurchGeographicTest(unittest.TestCase):
                 self.assertGreater(len(near[2]), len(lite[2]))
                 self.assertGreater(len(near[2]), len(collision[2]))
                 self.assertGreater(len(collision[2]), 0)
-                for mesh in (near, lite, collision):
+                for mesh, allowance in ((near, BUTTRESS_DEPTH_M+.01), (lite, .36), (collision, .36)):
                     self.assertTrue(np.isfinite(mesh[0]).all())
-                    self.assertTrue(np.all(mesh[0][:, :2].min(0) >= self.ring.min(0) - .36))
-                    self.assertTrue(np.all(mesh[0][:, :2].max(0) <= self.ring.max(0) + .36))
+                    self.assertTrue(np.all(mesh[0][:, :2].min(0) >= self.ring.min(0) - allowance))
+                    self.assertTrue(np.all(mesh[0][:, :2].max(0) <= self.ring.max(0) + allowance))
                     self.assertAlmostEqual(mesh[0][:, 2].max(), lite[0][:, 2].max(), places=4)
                     self.assertTrue(set(palette) <= {mesh[4][int(i)] for i in mesh[3]})
                 silhouettes.add(tuple(np.unique(lite[0][:, 2].round(3))))

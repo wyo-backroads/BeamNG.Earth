@@ -1,4 +1,4 @@
-"""Recessed church joinery and dressed masonry on the native building mesh."""
+"""Church joinery and close-range masonry on the native building mesh."""
 from dataclasses import dataclass, replace
 import math
 
@@ -10,6 +10,8 @@ from polygon import contains_points
 
 
 MASONRY_GAP_M = .08
+BUTTRESS_DEPTH_M = .42
+CATHEDRAL_BUTTRESS_DEPTH_M = .54
 
 
 @dataclass(frozen=True)
@@ -32,7 +34,7 @@ def _arch(centre, half, sill, spring, rise, pointed):
     return [(centre-half, sill), (centre+half, sill), *reversed(arch)]
 
 
-def _wall_surface(mesh, at, boundary, holes, material, depth, z0, tile):
+def _wall_surface(mesh, at, boundary, holes, material, depth, z0, tile, *, reverse=False):
     """Triangulate the whole face so each recess has a continuous boundary."""
     import buildings as b
 
@@ -42,6 +44,8 @@ def _wall_surface(mesh, at, boundary, holes, material, depth, z0, tile):
         points, triangles = fast._ef.triangulate_holes(ring, [np.asarray(h, np.float64) for h in holes])
     else:
         points, triangles = ring, b.triangulate(ring)
+    if reverse:
+        triangles = triangles[:, ::-1]
     vertices = [at(x, z, depth) for x, z in points]
     uv = [(x/tile, (z-z0)/tile) for x, z in points]
     for a, c, d in triangles.tolist():
@@ -207,6 +211,55 @@ def _ring_course(mesh, at, outer, inner, outside, inside, material, tile):
                   (0., 0.), (run, 0.), (run, v1), (0., v0), material)
 
 
+def _buttresses(length, top, base, detail, openings, clear):
+    """Choose up to two clear piers between dressed openings on a nave wall."""
+    if (not detail or detail.relief not in ('nave', 'cathedral') or length < 9.
+            or detail.ground is None or base > detail.ground-.35 or len(openings) < 2):
+        return []
+    ground = detail.ground
+    eave = min(top(.10), top(length-.10))
+    height = eave-ground
+    if height < 5.:
+        return []
+
+    apertures = sorted(_bounds(opening) for opening in openings)
+    gaps = [(right[0]-left[1], (right[0]+left[1])*.5) for left, right in zip(apertures, apertures[1:])]
+    foot, shoulder = base+.15, ground+height*.34
+    high = min(eave-.74, ground+height*.70)
+    depth = CATHEDRAL_BUTTRESS_DEPTH_M if detail.relief == 'cathedral' else BUTTRESS_DEPTH_M
+    piers = []
+    for width, x in sorted(gaps, reverse=True):
+        left, right = x-.39, x+.39
+        if (width >= 1.42 and min(top(left), top(x), top(right)) > high+.055
+                and _clear((left, right, foot, high), apertures, MASONRY_GAP_M)
+                and clear(left, right, depth)):
+            outline = [(left, foot), (right, foot), (right, shoulder-.12), (x+.24, shoulder),
+                       (x+.24, high), (x-.24, high), (x-.24, shoulder), (left, shoulder-.12)]
+            piers.append((outline, depth))
+            if len(piers) == 2:
+                break
+    return piers
+
+
+def _projection_clear(p, tangent, footprint, left, right, depth):
+    """Reject the pier if its padded envelope meets another edge of the mapped shell."""
+    tx, ty = tangent
+    xy = np.asarray(footprint)-p
+    a = np.column_stack((xy[:, 0]*tx + xy[:, 1]*ty, xy[:, 0]*ty - xy[:, 1]*tx))
+    b = np.roll(a, -1, axis=0)
+    lo = np.array((left-.10, .004))   # ignore the host wall at depth zero
+    hi = np.array((right+.10, depth+.12))
+    spans = ((np.maximum(a, b) >= lo) & (np.minimum(a, b) <= hi)).all(axis=1)
+    if not spans.any():
+        return True
+    # The box axes test the segment bounds. Its normal checks any diagonal that clears the corners.
+    segment = b[spans]-a[spans]
+    normal = np.column_stack((segment[:, 1], -segment[:, 0]))
+    distance = np.abs(np.sum(normal*(a[spans]-(lo+hi)*.5), axis=1))
+    radius = np.sum(np.abs(normal)*((hi-lo)*.5), axis=1)
+    return not (distance <= radius).any()
+
+
 def _facade_inlays(length, top, detail, openings, inlays, valid_inset):
     """Cut relief into mapped wall planes, leaving their original exterior and clearance intact."""
     if not detail or not detail.relief or not openings or length < 1.55:
@@ -251,15 +304,6 @@ def _facade_inlays(length, top, detail, openings, inlays, valid_inset):
         rect(x0, x0+.37, z, z+.38)
         rect(x1-.37, x1, z, z+.38)
 
-    if detail.relief in ('nave', 'cathedral') and length >= 9. and height >= 5. and len(openings) >= 2:
-        apertures = sorted(_bounds(opening) for opening in openings)
-        candidates = [(right[0]-left[1], (right[0]+left[1])*.5)
-                      for left, right in zip(apertures, apertures[1:]) if right[0]-left[1] >= 1.42]
-        foot, shoulder = ground+.43, ground+height*.34
-        high = min(eave-.74, ground+height*.70)
-        for _, x in sorted(candidates, reverse=True)[:2]:
-            place([(x-.39, foot), (x+.39, foot), (x+.39, shoulder), (x+.24, shoulder),
-                   (x+.24, high), (x-.24, high), (x-.24, shoulder), (x-.39, shoulder)])
     return carved
 
 
@@ -267,16 +311,20 @@ def _carved_course(mesh, at, outline, material, shade, z0, tile):
     """A shaded bevel around the face of a stone course within the mapped wall."""
     points = np.asarray(outline, np.float64)
     centre = points.mean(0)
-    if len(points) == 4:
-        rim = centre+(points-centre)*np.array((.90, .81))
-        _ring_course(mesh, at, outline, rim.tolist(), 0., .055, shade, tile)
-        _wall_surface(mesh, at, rim, (), material, .055, z0, tile)
-    else:
-        trench = centre+(points-centre)*np.array((.84, .90))
-        face = centre+(points-centre)*np.array((.70, .80))
-        _ring_course(mesh, at, outline, trench.tolist(), 0., .099, shade, tile)
-        _ring_course(mesh, at, trench.tolist(), face.tolist(), .099, .017, material, tile)
-        _wall_surface(mesh, at, face, (), material, .017, z0, tile)
+    rim = centre+(points-centre)*np.array((.90, .81))
+    _ring_course(mesh, at, outline, rim.tolist(), 0., .055, shade, tile)
+    _wall_surface(mesh, at, rim, (), material, .055, z0, tile)
+
+
+def _raised_buttress(mesh, at, outline, depth, stone, trim, z0, tile):
+    """Close a stepped pier, with its back embedded just inside the host wall."""
+    centre = (outline[0][0]+outline[1][0])*.5
+    bevel = (.035, .035, -.05, -.06, -.15, -.15, -.06, -.05)
+    face = [(centre+(x-centre)*.86, z+dz) for (x, z), dz in zip(outline, bevel)]
+    rear = .014
+    _ring_course(mesh, at, outline, face, rear, -depth, trim, tile)
+    _wall_surface(mesh, at, face, (), stone, -depth, z0, tile)
+    _wall_surface(mesh, at, outline, (), stone, rear, z0, tile, reverse=True)
 
 
 def wall(mesh, p, q, base, roof, masonry, trim, shade, footprint, windows=(), ridge=None, *, detail=None, breaks=()):
@@ -303,6 +351,9 @@ def wall(mesh, p, q, base, roof, masonry, trim, shade, footprint, windows=(), ri
     def valid_inset(left, right, depth):
         samples = p+np.linspace(left, right, 5)[:, None]*tangent
         return contains_points(footprint, samples+depth*inward).all()
+
+    def clear_projection(left, right, depth):
+        return valid_inset(left, right, .102) and _projection_clear(p, tangent, footprint, left, right, depth)
 
     openings = []
     bounds = []
@@ -332,6 +383,7 @@ def wall(mesh, p, q, base, roof, masonry, trim, shade, footprint, windows=(), ri
     dressings = _mouldings(openings, length, top, base) if detail and detail.relief else [None]*len(openings)
     dressings = [d if d is not None and valid_inset(d[0][0], d[1][0], .08) else None for d in dressings]
     apertures = [d or h for d, (h, _, _) in zip(dressings, openings)]
+    piers = _buttresses(length, top, base, detail, apertures, clear_projection)
     inlays = _stone_inlays(length, top, ground, apertures, detail, trim)
     carved = _facade_inlays(length, top, detail, apertures, inlays, valid_inset)
     boundary = [(0., base), (length, base), (length, top(length))]
@@ -347,6 +399,8 @@ def wall(mesh, p, q, base, roof, masonry, trim, shade, footprint, windows=(), ri
         _wall_surface(mesh, at, outline, (), material, 0., wall_z, tile)
     for outline in carved:
         _carved_course(mesh, at, outline, trim, detail.plinth or masonry, wall_z, tile)
+    for outline, depth in piers:
+        _raised_buttress(mesh, at, outline, depth, masonry, trim, wall_z, tile)
 
     for dressing, (outline, depth, joinery) in zip(dressings, openings):
         left, sill = outline[0]

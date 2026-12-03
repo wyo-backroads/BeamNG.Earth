@@ -535,6 +535,25 @@ do -- a cap change at an unrelated distance does not rescan a settled tile
   trees.clear()
 end
 
+do -- retirement still catches a late old-anchor tile and drains drops over multiple passes
+  trees.clear()
+  local player = { x = 50, y = 50 }
+  local rows = {{0, 10, 10, 0, 0, 1, 12, 0}, {0, 11, 10, 0, 0, 1, 12, 0}}
+  trees.onRows(4, '0_0', rows, {'deciduous'})
+  trees.update(4, player)
+  trees.onRows(3, '1_0', rows, {'deciduous'})
+  trees.update(4, player)
+  T.check(count() == 2 and trees.status().tiles == 1, 'a tile arriving for the old anchor is retired immediately')
+  local savedBudget = trees.PER_FRAME
+  trees.PER_FRAME = 1
+  trees.dropKey('4:0_0')
+  trees.update(4, player)
+  T.check(count() == 1 and trees.status().tiles == 1, 'the drop stays pending after its item budget is spent')
+  trees.update(4, player)
+  T.check(count() == 0 and trees.status().tiles == 0, 'the next pass finishes retiring the dropped tile')
+  trees.PER_FRAME = savedBudget
+end
+
 -- batching: work every EVERY_N-th update with N times the items
 trees.clear()
 trees.EVERY_N = 3
@@ -1125,6 +1144,21 @@ do
   trees.onDrop({ anchorId = 32, key = 'p0_0' })
   trees.onDrop({ anchorId = 32, key = 'p1_0' })
   for _ = 1, 30 do trees.update(32, { x = 0, y = 0 }) end
+end
+
+do -- a repeated group's static rules are resolved once per run, without skipping its rows
+  trees.clear()
+  local oldBarrier, checks = trees.isBarrier, 0
+  trees.isBarrier = function(g) checks = checks + 1; return oldBarrier(g) end
+  local rows = {}
+  for i = 1, 30 do
+    rows[i] = {i > 10 and i <= 20 and 1 or 0, i, 2, 0, 0, 1, 12, 0}
+  end
+  trees.onRows(32, '0_0', rows, {'deciduous', 'conifer'})
+  trees.update(32, {x = 0, y = 0})
+  T.check(checks == 2 and count() == 30, 'only two group checks for three runs of ten eligible rows')
+  trees.isBarrier = oldBarrier
+  trees.clear()
 end
 
 -- the pass order's sort keys: nearer first, the index only between equal quarter metres, the index recoverable

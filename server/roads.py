@@ -746,6 +746,10 @@ def _facts_key(feats, kind, extra):
     # (MAPPED_RANGES: the facts of the mapped ranges, apart from everyone else's)
     if MAPPED_RANGES():
         kind = f"{kind}.mapped"
+    import frtollsource
+
+    if frtollsource.open_canopy_cell(cid):
+        extra = (extra, frtollsource.OPEN_CANOPY_VERSION)
     return revisit.format_key("cellfacts", FACTS_FORMAT, kind, cid, extra)
 
 
@@ -780,6 +784,10 @@ def _facts_baked(feats, kind, extra):
         return None
     cid = feats.__dict__.get("_bnge_cell")
     if cid is None or revisit.CACHE_DIR is None:
+        return None
+    import frtollsource
+
+    if frtollsource.open_canopy_cell(cid):
         return None
     import bakepack
     try:
@@ -1533,11 +1541,17 @@ def _tag_flat(feats):
     got = feats.__dict__.get("_tag_flat")
     if got is None:
         import fast
+        import frtollsource
+
         fast.require(169, "tag_level_ranges")
         ll = np.asarray(feats.lonlat, np.float64)
+        flags = _tag_rule_rows(feats.rules.get("flags"), "flags")
+        levels = _tag_rule_rows(feats.rules.get("level"), "level")
+        if passages := frtollsource.open_canopy_spans(feats):
+            flags = frtollsource.without_open_canopy_tunnels(flags, passages)
+            levels = frtollsource.without_open_canopy_tunnels(levels, passages)
         got = feats.__dict__["_tag_flat"] = fast._ef.tag_level_ranges(
-            len(feats), *_tag_rule_rows(feats.rules.get("flags"), "flags"),
-            *_tag_rule_rows(feats.rules.get("level"), "level"), *_src_way_rows(feats.rules.get("src_ways")),
+            len(feats), *flags, *levels, *_src_way_rows(feats.rules.get("src_ways")),
             np.ascontiguousarray(ll),
             np.ascontiguousarray(feats.coord_off, np.int64), np.ascontiguousarray(feats.ring_off, np.int64),
             np.ascontiguousarray(feats.part_off, np.int64), PASSAGE_M)

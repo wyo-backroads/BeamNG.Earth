@@ -606,12 +606,8 @@ class MeshTest(unittest.TestCase):
             P, UV, T, M, mats, C = bld.build([(spec, 0.0, 0.0)])
         self.assertEqual(shells.open_loops(P, T), [], "a closed solid")
         self.assertAlmostEqual(P[:, 2].min(), -bld.SKIRT_M)      # its bottom closed at the skirt's foot
-        close = shells.close        # the faces as drawn before closing (the closing's own caps face the backs)
-        shells.close = lambda P, T, TM=None, per_vertex=(), **k: (P, T, TM, list(per_vertex))
-        try:
+        with mock.patch.object(shells, "ON", False):    # the ordinary render faces without enclosed trim interiors
             P, UV, T, M, mats, C = bld.build([(spec, 0.0, 0.0)])
-        finally:
-            shells.close = close
         c = np.append(ring.mean(0), spec.height / 2)
         n = np.cross(P[T[:, 1]] - P[T[:, 0]], P[T[:, 2]] - P[T[:, 0]])
         mid = P[T].mean(1)
@@ -632,6 +628,22 @@ class MeshTest(unittest.TestCase):
         # the walls reach SKIRT_M under the ground (hidden; fills the gap where the far field's coarse ground runs lower)
         self.assertAlmostEqual(P[:, 2].min(), -bld.SKIRT_M)
         self.assertAlmostEqual(bld.build([(spec, 0.0, 0.0)], lite=True)[0][:, 2].min(), -bld.SKIRT_LITE_M)
+
+    def test_watertight_cornice_leaves_one_flat_roof_surface(self):
+        import shells
+
+        # An irregular roof outline near Rue Sainte-Croix de la Bretonnerie.
+        ring = np.array([(0., 0.), (7.085, -3.14), (12.203, 5.887), (18.501, 2.748), (40.937, 43.174),
+                         (30.309, 47.884), (9.054, 8.635), (7.479, 9.42), (6.298, 7.065), (4.724, 7.85)])
+        spec = bld.plan(ring, {"class": "apartments", "num_floors": 5, "height": 16.8, "roof_shape": "flat"})
+        self.assertFalse(spec.plain)
+        with mock.patch.object(shells, "ON", True):
+            points, _, tris, _, _, _ = bld.build([(spec, 0., 0.)])
+        on_roof = points[tris]
+        on_roof = on_roof[np.all(np.isclose(on_roof[:, :, 2], spec.height), axis=1)]
+        areas = np.cross(on_roof[:, 1] - on_roof[:, 0], on_roof[:, 2] - on_roof[:, 0])[:, 2] / 2.
+        self.assertAlmostEqual(float(np.maximum(areas, 0.).sum()), bld._area2(ring) / 2., places=6)
+        self.assertEqual(shells.open_loops(points, tris), [])
 
     def test_gabled_and_hipped(self):
         for shape in ("gabled", "hipped"):
@@ -976,6 +988,29 @@ class DoorTest(unittest.TestCase):
                     self.assertAlmostEqual(y, -0.35, places=2, msg="on the south (street) wall")
                     self.assertLess(z + h / 2, spec.height + 0.01)
         self.assertGreater(seen, 3)
+
+    def test_french_boxes_skip_stock_advertising_but_keep_the_facade(self):
+        import countrybounds
+        from geodesy import EnuFrame
+
+        frame = EnuFrame(50.72403, 2.17114)
+        road = (np.array([[-50., -10.], [200., -10.]]), 3., 'service', False)
+        border = mock.Mock()
+        with (mock.patch.object(countrybounds, 'bundled', return_value=border),
+              mock.patch.object(bld, '_hash01', return_value=.1)):
+            for kind, wall, group in (('industrial', bld.METALWALL, 'wallsign_logistics'),
+                                      ('retail', bld.PANEL, 'wallsign_lemon'),
+                                      ('restaurant', bld.PANEL, 'wallsign_turboburger')):
+                with self.subTest(kind=kind):
+                    spec = bld.Spec(ring=rect(0., 0., 60., 40.), floor_h=7., floors=1, height=7.,
+                                    roof='flat', wall=wall, windows=False, cls=kind)
+                    border.at.return_value = 'FR'
+                    rows = bld.doors([(spec, 0., 0.)], [road], 0., 0., frame=frame)
+                    self.assertEqual([p[0] for p in rows], [group] if kind == 'restaurant' else [])
+                    self.assertEqual(spec.front, 0)
+                    self.assertEqual(spec.sign, 0)
+                    border.at.return_value = 'BE'
+                    self.assertEqual([p[0] for p in bld.doors([(spec, 0., 0.)], [road], 0., 0., frame=frame)], [group])
 
     def test_no_door_without_a_road(self):
         spec = bld.plan(rect(0, 0, 10, 8), {"class": "house"})

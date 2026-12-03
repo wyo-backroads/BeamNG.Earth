@@ -30,6 +30,7 @@ names.assign({options[2], options[1]}, memory, labels)
 T.check(options[1].variant == choice, 'reverse response order keeps established names')
 
 local files, objects, writes = {}, {}, {}
+local failWrite = false
 function vec3(x, y, z) return {x = x, y = y, z = z} end
 FS = {
   directoryExists = function() return true end,
@@ -37,6 +38,7 @@ FS = {
   removeFile = function(_, path) files[path] = nil end,
 }
 function writeFile(path, value)
+  if failWrite then return false end
   writes[#writes + 1] = {path, value}
   files[path] = value
   return true
@@ -60,17 +62,43 @@ function loadJsonMaterialsFile(path)
 end
 
 local renderer = require('beamngEarth/frBusinessSigns/renderer')
+local function live()
+  local rows = {}
+  for _, object in pairs(objects) do
+    if type(object) == 'table' and object.kind == 'TSStatic' then rows[#rows + 1] = object end
+  end
+  return rows
+end
+local function drain()
+  local steps = 0
+  while renderer.hasWork() and steps < 16 do
+    local before = renderer.stats()
+    local ok = renderer.drainOne()
+    local after = renderer.stats()
+    T.check(ok and after.imports - before.imports + after.removals - before.removals == 1
+      and #live() <= 8, 'each drain does one page operation and keeps the live-page cap')
+    steps = steps + 1
+  end
+  T.check(not renderer.hasWork(), 'the bounded queue reaches its target')
+end
+local function show(signs)
+  local before = #writes
+  local ok = renderer.replace(signs)
+  T.check(#writes == before, 'a replacement queues work without importing')
+  drain()
+  return ok
+end
 local boards, reversed = {}, {}
 for i = 1, 12 do
   boards[i] = {id = tostring(i), category = 'cafe', language = 'fr', variant = 2,
     x = i * 5, y = 0, z = 3, dx = 1, dy = 0, width = 5, height = .75}
   reversed[13 - i] = boards[i]
 end
-T.check(renderer.replace(boards) and #writes > 1, 'renderer loads several bounded batches')
+T.check(show(boards) and #writes > 1, 'renderer loads several bounded batches')
 local initial = #writes
-T.check(renderer.replace(reversed) and #writes == initial, 'nearest order changes alone do not reimport the scene')
+T.check(show(reversed) and #writes == initial, 'nearest order changes alone do not reimport the scene')
 boards[1].town = 'Suzé'
-T.check(renderer.replace(boards) and #writes == initial + 1, 'adding a locality reimports only the containing batch')
+T.check(show(boards) and #writes == initial + 1, 'adding a locality reimports only the containing batch')
 local value, path = writes[#writes][2], writes[#writes][1]
 local board = nil
 for _, object in pairs(objects) do
@@ -80,11 +108,11 @@ T.check(value:find('bneFrBusinessSigns_ink', 1, true) and board and board.fields
   'accented subtitle uses the render-only sign mesh')
 local oldCount = #writes
 boards[1].awning = 1.40
-T.check(renderer.replace(boards) and #writes == oldCount + 1
+T.check(show(boards) and #writes == oldCount + 1
   and writes[#writes][2]:find('bneFrBusinessSigns_cloth_cream', 1, true), 'sloped striped canvas stays in its sign batch')
 local frontage = {id = 'awning', category = 'cafe', language = 'fr', variant = 2,
   x = 10, y = 20, z = 3, dx = 1, dy = 0, width = 5, height = .75, awning = 1.40, town = 'Suzé'}
-T.check(renderer.replace({frontage}), 'a fitted cafe has one shaped storefront mesh')
+T.check(show({frontage}), 'a fitted cafe has one shaped storefront mesh')
 local canvas = writes[#writes][2]
 T.check(canvas:find('triangles material="bneFrBusinessSigns_fascia_brass" count="16"', 1, true)
   and canvas:find('triangles material="bneFrBusinessSigns_cloth_cream" count="32"', 1, true)
@@ -108,16 +136,68 @@ end
 T.check(inkBottom > -.205 and inkBottom < -.1, 'locality lettering fits above the rear canvas mount')
 local chemist = {id = 'pharmacy', category = 'pharmacy', language = 'fr', variant = 1,
   x = 0, y = 0, z = 3, dx = 1, dy = 0, width = 3.5, height = .75}
-T.check(renderer.replace({chemist}), 'a mapped pharmacy without curb clearance renders')
+T.check(show({chemist}), 'a mapped pharmacy without curb clearance renders')
 local flush = writes[#writes][2]
 T.check(flush:find('bneFrBusinessSigns_led_case', 1, true)
   and flush:find('triangles material="bneFrBusinessSigns_led_green" count="10"', 1, true),
   'the flush sign has five outward-wave LED panels on one face')
 chemist.pharmacyBlade = true
-T.check(renderer.replace({chemist}), 'clearance change refreshes its shape')
+T.check(show({chemist}), 'clearance change refreshes its shape')
 T.check(writes[#writes][2]:find('triangles material="bneFrBusinessSigns_led_green" count="20"', 1, true),
   'the projected blade has bright LED panels on both sides')
+
+local original = live()[1]
+local failureCount = renderer.stats().failures
+failWrite = true
+chemist.pharmacyBlade = nil
+T.check(renderer.replace({chemist}) and live()[1] == original, 'queuing keeps the active pharmacy visible')
+local ok, why = renderer.drainOne()
+T.check(not ok and why:find('could not write sign mesh', 1, true) and live()[1] == original
+  and renderer.stats().failures == failureCount + 1 and not renderer.hasWork(), 'a failed import keeps the active page')
+failWrite = false
+T.check(show({chemist}) and live()[1] ~= original and not objects[original.name], 'the same target can retry and swap')
+
+local before = #writes
+T.check(renderer.replace({frontage}) and renderer.replace({chemist}) and not renderer.hasWork(),
+  'a newer snapshot can cancel a queued change')
+renderer.drainOne()
+T.check(#writes == before, 'a cancelled page is never imported')
+
 renderer.clear()
-T.check(not next(files) and not objects.BeamNGFrBusinessSigns, 'mission cleanup removes all batch files and the scene group')
+local one, two = boards[1], boards[2]
+local start = #writes
+T.check(renderer.replace({one, two}) and renderer.drainOne(), 'the first page can drain before the next snapshot')
+one.x = one.x + 2
+T.check(renderer.replace({one, two}) and renderer.drainOne() and #writes == start + 2,
+  'refreshed early pages leave one slot for the next page')
+local servedTwo = false
+for _, item in ipairs(live()) do servedTwo = servedTwo or item.position.x == two.x end
+T.check(servedTwo, 'the other page is served even when the first one changes again')
+local expectedX = one.x
+one.x = one.x + 2
+drain()
+local snapshotted = false
+for _, item in ipairs(live()) do snapshotted = snapshotted or item.position.x == expectedX end
+T.check(snapshotted, 'the queued geometry remains the snapshot matching its key')
+
+local oldPlan = text.plan
+local letters = {width = 20, height = 10, rects = {}}
+for i = 1, 360 do letters.rects[i] = cafe.rects[1] end
+text.plan = function() return letters end
+local dense = {}
+for i = 1, 36 do
+  dense[i] = {id = 'dense ' .. i, category = 'cafe', language = 'fr', variant = 1,
+    x = i * 5, y = 0, z = 3, dx = 1, dy = 0, width = 5, height = .75, awning = 1.40}
+end
+T.check(show(dense) and #live() == 8, 'dense scenery stays within the eight-page cap')
+text.plan = oldPlan
+T.check(renderer.replace({}) and #live() == 8, 'an empty snapshot queues removals')
+T.check(renderer.drainOne() and #live() == 7 and renderer.hasWork(), 'one update removes one obsolete page')
+T.check(renderer.replace({frontage}) and renderer.hasWork(), 'queued removals accept the latest target')
+before = #writes
+renderer.clear()
+T.check(renderer.drainOne() and #writes == before and not renderer.hasWork()
+  and not next(files) and not objects.BeamNGFrBusinessSigns,
+  'mission cleanup cancels pending imports and removes batch files and the scene group')
 
 T.done('French storefront lettering and rendering')

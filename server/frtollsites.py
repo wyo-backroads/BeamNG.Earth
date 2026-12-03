@@ -880,7 +880,7 @@ def _plan(frame, box, elev, chunks, group, roof, pavement, pavements, barriers, 
                     reserved_pads.append(pad)
                 if band.direction:
                     break
-        if len(lanes) == 1 and band.direction and band.crossing.id not in served:
+        if len(band.lanes) == 1 and band.direction and band.crossing.id not in served:
             for side in sides:
                 pad = _booth_pad(band, side, depth, at, z, drive, barriers, chunks, outside_pavement=True)
                 if attach(band, pad):
@@ -1096,7 +1096,7 @@ def cache_parts(frame, box):
     reach = 2. * ROOF_REACH_M
     halo = (box[0] - reach, box[1] - reach, box[2] + reach, box[3] + reach)
     if frtollsource.nodes(frame, halo) or any(_overlaps(_xy(frame, ref['roof']), halo) for ref in _references()):
-        return ('fr-toll-structures-v8', frtollsource.version())
+        return ('fr-toll-structures-v9', frtollsource.version())
     return ()
 
 

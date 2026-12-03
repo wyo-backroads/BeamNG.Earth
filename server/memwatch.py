@@ -44,6 +44,8 @@ ON = os.environ.get("BNGE_MEMWATCH", "on").lower() not in ("off", "0", "false", 
 # ~2.5 GB, a 4 GB one's 1.5 GB, and a 3 GB setting was lowered to 1.2 GB while the computer was short of memory). The
 # settings page's smallest choice (3 GB) for the same reason (22b6f42e: 2 GB held 2.5-2.8 GB)
 FLOOR_MB = 3072.0
+# Available RAM leaves at least 4 GiB of current free memory for the game and OS.
+AVAILABLE_RESERVE_MB = 4096.0
 # Over the limit in force this long in spite of the sheds and replacements: the limit is too low for this place, said
 # once in the log and in the status line (too_low) until the server is back under it
 TOO_LOW_S = 180.0
@@ -138,6 +140,12 @@ def _avail_mb():
     return gb * 1e9 / 2 ** 20 if gb is not None else -1.0
 
 
+def _setting_label(gb):
+    if gb == budget.AVAILABLE_RAM:
+        return "Available RAM"
+    return f"{gb:g} GB set" if gb else "Auto"
+
+
 def start(limit_mb=None):
     """The watchdog's thread (the server's main process, after its pools exist). False when off or without a limit."""
     global _thread
@@ -152,7 +160,7 @@ def start(limit_mb=None):
     _thread = threading.Thread(target=_loop, daemon=True, name="memwatch")
     _thread.start()
     log.info("memory: the server's limit %.1f GB (%s; settings page: Max RAM for BeamNG.Earth), tier %s",
-             limit_mb / 1024, f"{_state['setting']:g} GB set" if _state["setting"] else "Auto", budget.TIER)
+             limit_mb / 1024, _setting_label(_state["setting"]), budget.TIER)
     if limit_mb < FLOOR_MB:
         log.warning("memory: %.1f GB is less than the %.1f GB the server needs at the least: held to %.1f GB (the "
                     "world loads more slowly on a low limit)", limit_mb / 1024, FLOOR_MB / 1024, FLOOR_MB / 1024)
@@ -171,6 +179,9 @@ def too_low():
             return ""
         set_gb = _state["setting"]
         limit, eff = floored(_state["limit"]), float(_state.get("eff") or 0.0)
+    if set_gb == budget.AVAILABLE_RAM:
+        return ("memory: the server has reached its available RAM budget and the world loads slowly "
+                "(lower draw distances or close other programs)")
     which = f"Max RAM ({set_gb:g} GB)" if set_gb else "Max RAM (Auto)"
     if limit and eff and eff < 0.9 * limit:
         # (the PC itself short of free memory: ram_effective_mb held the server under its setting, so raising Max RAM
@@ -181,19 +192,14 @@ def too_low():
 
 
 def set_setting(gb):
-    """The settings page's Max RAM changed while the server runs (gb: GB, 0 Auto): the watchdog's limit now (the
-    processes and caches follow it from the next start). Returns the new limit in MB."""
-    try:
-        gb = float(gb or 0.0)
-    except (TypeError, ValueError):
-        gb = 0.0
-    gb = gb if 0 < gb < 1e6 else 0.0
+    """Apply the settings page's memory choice now. Caches and pools are sized at their next start."""
+    gb = budget.parse_ram_setting(gb)
     mb = budget.limit_mb(setting=gb)
     with _lock:
         _state["setting"], _state["limit"] = gb, mb
     os.environ[budget.SETTING_ENV] = str(gb) if gb else "auto"     # (a pool's new processes size their caches by it)
     budget.LIMIT_MB = mb
-    log.info("memory: the server's limit now %.1f GB (%s)", mb / 1024, f"{gb:g} GB set" if gb else "Auto")
+    log.info("memory: the server's limit now %.1f GB (%s)", mb / 1024, _setting_label(gb))
     if _thread is None and ON and mb:
         start(mb)
     return mb
@@ -234,7 +240,9 @@ class _Watch:
         now = self.clock()
         with _lock:
             limit = floored(_state["limit"])
+            setting = _state["setting"]
         reserve = budget.LOW_FREE_GB * 1e9 / 2 ** 20
+        available_mode = setting == budget.AVAILABLE_RAM
         cands = []
         for p in pools:
             try:
@@ -243,8 +251,15 @@ class _Watch:
                 pids = []
             big = max([mbs.get(pid, 0.0) for pid in pids] or [0.0])
             cands.append((big, p.inflight > p.workers))
-        eff = fast.ram_effective_mb(limit, total, avail, reserve) if limit else 0.0
         w_limit, w_avail = limit, avail
+        if available_mode and limit:
+            reserve = max(reserve, AVAILABLE_RESERVE_MB)
+            if avail >= 0.0:
+                w_limit = min(limit, max(FLOOR_MB, total + avail - reserve))
+                w_avail = -1.0  # the limit already reserves free memory for the host
+            else:
+                w_limit = min(limit, floored(budget.limit_mb(setting=0.0)) or FLOOR_MB)
+        eff = fast.ram_effective_mb(w_limit, total, w_avail, reserve) if w_limit else 0.0
         if limit and eff < FLOOR_MB:        # (the system short of memory: lowered at most to FLOOR_MB)
             w_limit, w_avail, eff = FLOOR_MB, -1.0, FLOOR_MB
         if limit and total >= eff:
@@ -257,9 +272,13 @@ class _Watch:
                                           now - self.last_rotate, cands)
         if over_s >= TOO_LOW_S and not self.too_low_said:
             self.too_low_said = True
-            log.warning("memory: the server over its limit of %.0f MB for %.0f s in spite of its sheds and "
-                        "replacements (%.0f MB in %d processes): the limit is too low for this place, the world "
-                        "loads slowly (settings page: Max RAM for BeamNG.Earth)", eff, over_s, total, len(mbs))
+            if available_mode:
+                log.warning("memory: the server at its available RAM budget of %.0f MB for %.0f s "
+                            "(%.0f MB in %d processes): the world loads slowly", eff, over_s, total, len(mbs))
+            else:
+                log.warning("memory: the server over its limit of %.0f MB for %.0f s in spite of its sheds and "
+                            "replacements (%.0f MB in %d processes): the limit is too low for this place, the world "
+                            "loads slowly (settings page: Max RAM for BeamNG.Earth)", eff, over_s, total, len(mbs))
         elif self.over_since is None and self.too_low_said:
             self.too_low_said = False
             log.info("memory: the server back under its limit (%.0f MB of %.0f)", total, eff)
@@ -268,8 +287,9 @@ class _Watch:
         # server to 27.3 GB, sheds and replacements after it; Daytona session 2026-11-19); under Auto at least what the
         # system has free past the reserve and the game's share (Auto's 24 GB cap kept a 64 GB PC with 16-26 GB
         # available on 3 far-tile processes through two teleports, Baltimore 2026-11-26). None room: none
-        room = (float(fast._ef.ram_burst_room_mb(eff, total, avail if avail is not None else -1.0, reserve,
-                                                 not _state["setting"])) if limit else None)
+        room = float(fast._ef.ram_burst_room_mb(eff, total, avail, reserve, setting == 0.0)) if limit else None
+        if available_mode and room is not None and avail >= 0.0:
+            room = min(room, avail - reserve)
         budget.ROOM_MB = room
         budget.OVER = room is not None and room <= 0.0     # (no far-tile burst processes at all)
         sizes = {}

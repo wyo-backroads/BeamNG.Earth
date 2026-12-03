@@ -23,28 +23,45 @@ def merge(cells):
                 rows.setdefault(str(fid), (feats, i))
     ids = sorted(rows)
     ordered = [rows[fid] for fid in ids]
-    sources = list({id(feats): feats for feats, _ in ordered}.values())
+    by_source = {}
+    for dst, (feats, src) in enumerate(ordered):
+        _, dsts, srcs = by_source.setdefault(id(feats), (feats, [], []))
+        dsts.append(dst)
+        srcs.append(src)
+    sources = []
+    for feats, dsts, srcs in by_source.values():
+        remap = np.full(len(feats), -1, np.int32)
+        remap[srcs] = dsts
+        sources.append((feats, np.asarray(dsts), np.asarray(srcs), remap))
+
     out = mapgeom.build('roads', np.array(ids, dtype=str),
                         [(int(f.kind[i]), f.parts(i)) for f, i in ordered])
-    for name in sorted({k for f in sources for k in f.attrs}):
-        dtype = np.result_type(*[f.attrs[name].dtype for f in sources if name in f.attrs])
+    for name in sorted({k for f, _, _, _ in sources for k in f.attrs}):
+        cols = [(f.attrs[name], dsts, srcs) for f, dsts, srcs, _ in sources if name in f.attrs]
+        dtype = np.result_type(*[col.dtype for col, _, _ in cols])
         missing = '' if dtype.kind in 'US' else (np.nan if dtype.kind in 'fc' else 0)
-        out.attrs[name] = np.array([f.attrs[name][i] if name in f.attrs else missing
-                                    for f, i in ordered], dtype=dtype)
-    for name in sorted({k for f in sources for k in f.rules}):
+        merged = np.full(len(ids), missing, dtype=dtype)
+        for col, dsts, srcs in cols:
+            merged[dsts] = col[srcs]
+        out.attrs[name] = merged
+    for name in sorted({k for f, _, _, _ in sources for k in f.rules}):
         fi, values, starts, ends = [], [], [], []
-        dtype = np.result_type(*[f.rules[name].value.dtype for f in sources if name in f.rules])
-        for j, (f, i) in enumerate(ordered):
-            table = f.rules.get(name)
-            if table is None:
-                continue
-            r = table.rows(i)
-            fi.extend([j] * len(r))
-            values.extend(table.value[r])
-            starts.extend(table.start[r])
-            ends.extend(table.end[r])
-        out.rules[name] = mapgeom.RuleTable(np.array(fi, np.int32), np.array(values, dtype=dtype),
-                                          np.array(starts, np.float32), np.array(ends, np.float32))
+        tables = [(f.rules[name], remap) for f, _, _, remap in sources if name in f.rules]
+        for table, remap in tables:
+            rows = np.flatnonzero((table.feature >= 0) & (table.feature < len(remap)))
+            index = remap[table.feature[rows]]
+            keep = index >= 0
+            rows = rows[keep]
+            fi.append(index[keep])
+            values.append(table.value[rows])
+            starts.append(table.start[rows])
+            ends.append(table.end[rows])
+        fi = np.concatenate(fi)
+        order = np.argsort(fi, kind='stable')
+        # Stable sorting groups the selected features without reordering their own rule rows.
+        out.rules[name] = mapgeom.RuleTable(fi[order], np.concatenate(values)[order],
+                                          np.concatenate(starts, dtype=np.float32)[order],
+                                          np.concatenate(ends, dtype=np.float32)[order])
     return out
 
 

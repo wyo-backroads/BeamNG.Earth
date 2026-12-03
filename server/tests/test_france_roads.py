@@ -85,6 +85,16 @@ class WidthTest(FrenchTest):
         f.lonlat[-1] = [7.79547, 49.06593]
         self.assertFalse(roads.road_specs(f)[0].france)
 
+    def test_batched_gate_checks_vertices_and_foreign_midpoint(self):
+        f = french_features([[(0, 0), (200, 0)]], ["tertiary"])
+        with patch("countrybounds.bundled") as bounds:
+            codes = bounds.return_value.codes_at
+            codes.return_value = ["FR", "FR", "DE"]
+            self.assertFalse(fr.french_feature(f, 0))
+            codes.assert_called_once()
+            expected = np.vstack([f.lonlat, f.lonlat.mean(axis=0)])[:, ::-1]
+            np.testing.assert_array_equal(codes.call_args.args[0], expected)
+
     def test_off_and_on_have_distinct_in_memory_spec_caches(self):
         f = french_features([[(0, 0), (200, 0)]], ["tertiary"])
         on = roads.road_specs(f)[0]

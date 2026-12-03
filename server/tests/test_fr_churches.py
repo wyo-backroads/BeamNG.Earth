@@ -4,6 +4,7 @@ import unittest
 import numpy as np
 
 import buildings as b
+from frchurchfacades import BUTTRESS_DEPTH_M
 import frchurches
 import frchurchprofiles
 from polygon import contains_points
@@ -39,8 +40,9 @@ class FrenchChurchMeshTest(unittest.TestCase):
         detailed, triangles, _ = self.draw(ring)
         lite, reduced, _ = self.draw(ring, lite=True)
         collision, solid, _ = self.draw(ring, collision=True)
-        np.testing.assert_allclose(detailed.max(0), lite.max(0))
-        np.testing.assert_allclose(detailed.max(0), collision.max(0))
+        self.assertAlmostEqual(detailed[:, 2].max(), lite[:, 2].max())
+        np.testing.assert_allclose(lite.max(0), collision.max(0))
+        self.assertTrue(np.all(detailed[:, :2].max(0) <= lite[:, :2].max(0)+BUTTRESS_DEPTH_M+1e-6))
         self.assertEqual(len(reduced), len(solid))
         self.assertLess(len(reduced), len(triangles)/3)
         self.assertAlmostEqual(collision[:, 2].min(), 5.-b.FOUNDATION_M)
@@ -84,9 +86,10 @@ class FrenchChurchMeshTest(unittest.TestCase):
             with self.subTest(region=region):
                 detailed, triangles, _ = self.draw(ring, fr_church=region)
                 lite, reduced, _ = self.draw(ring, fr_church=region, lite=True)
-                np.testing.assert_allclose(detailed.max(0), lite.max(0), atol=1e-6)
-                # The carved near wall can carry the extra courses and mullions;
-                # the distant shell still uses only its original silhouette.
+                self.assertAlmostEqual(detailed[:, 2].max(), lite[:, 2].max())
+                self.assertTrue(np.all(detailed[:, :2].max(0) <= lite[:, :2].max(0)+BUTTRESS_DEPTH_M+1e-6))
+                # Close walls carry buttresses, extra courses and mullions.
+                np.testing.assert_allclose(lite[:, :2].max(0), ring.max(0), atol=1e-6)
                 self.assertLess(len(triangles), 2500)
                 self.assertLess(len(reduced), len(triangles)/3)
 
@@ -99,5 +102,6 @@ class FrenchChurchMeshTest(unittest.TestCase):
                 lite, _, _ = self.draw(ring, fr_church=region, height=18., lite=True)
                 collision, _, _ = self.draw(ring, fr_church=region, height=18., collision=True)
                 self.assertGreater(tall[:, 2].max()-short[:, 2].max(), 11.)
-                np.testing.assert_allclose(tall.max(0), lite.max(0), atol=1e-6)
-                np.testing.assert_allclose(tall.max(0), collision.max(0), atol=1e-6)
+                self.assertAlmostEqual(tall[:, 2].max(), lite[:, 2].max())
+                np.testing.assert_allclose(lite.max(0), collision.max(0), atol=1e-6)
+                self.assertTrue(np.all(tall[:, :2].max(0) <= lite[:, :2].max(0)+BUTTRESS_DEPTH_M+1e-6))

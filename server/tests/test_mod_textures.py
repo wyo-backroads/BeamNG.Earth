@@ -68,6 +68,31 @@ def check_pow2_mips(test, data, what):
 
 
 class ModTexturesTest(unittest.TestCase):
+    def test_night_window_atlases_use_white_and_amber_light(self):
+        import numpy as np
+        from PIL import Image
+
+        assets = LEVEL / 'art' / 'shapes' / 'beamngEarth'
+        sources = ROOT / 'mod' / 'texture_sources' / assets.relative_to(MOD)
+        families = [(sources, f'bne_{kind}_night_e{{}}.webp') for kind in ('facade', 'office', 'sky')]
+        families.append((assets / 'fr_urban', 'windows{}.emissive.dds'))
+        for directory, name in families:
+            if not (directory / name.format('')).is_file() and directory.name == 'fr_urban':
+                continue  # This family is supplied by the French scenery pack.
+            pixels = []
+            for step in ('', '_late', '_dawn'):
+                path = directory / name.format(step)
+                with self.subTest(path.name), Image.open(path) as image:
+                    rgb = np.asarray(image.convert('RGB'))
+                    peak = rgb.max(axis=2)
+                    lit = peak > 30
+                    pixels.append(lit.sum())
+                    self.assertTrue(lit.any())
+                    self.assertTrue(np.all(rgb.min(axis=2)[lit] >= .70 * peak[lit]))
+                    self.assertGreater((peak <= 5).sum(), lit.sum())
+            self.assertGreater(pixels[0], pixels[1])
+            self.assertGreater(pixels[1], pixels[2])
+
     def test_cliff_materials_not_loaded_by_the_engine(self):
         """The engine loads every *.materials.json under the level at each level load: the cliffs' materials (their DDS
         made only with BNE_CLIFFS) carry another name, read by cliffmaterials.lua by path when cliffs are on."""

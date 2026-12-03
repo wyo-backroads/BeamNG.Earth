@@ -1489,29 +1489,44 @@ local function peekImport(cam)
     local pen2 = M.VIEW_PENALTY * M.VIEW_PENALTY
     local cov2 = M.COVERED_PENALTY * M.COVERED_PENALTY
     local screen = M.SCREEN_ORDER and blockShown()   -- (mesh mode: the tiles are the near ground, nearest first)
+    local camX, camY = cam.x, cam.y
     local best, bd = nil, huge
+    local stale = 0
     for i = mH, mT do
       local inst = mainQ[i]
       if pending[inst.key] == inst and inst.queued then
-        local dx = max(inst.x0 - cam.x, 0, cam.x - inst.x1)
-        local dy = max(inst.y0 - cam.y, 0, cam.y - inst.y1)
+        local x0, y0, x1, y1 = inst.x0, inst.y0, inst.x1, inst.y1
+        local dx = max(x0 - camX, 0, camX - x1)
+        local dy = max(y0 - camY, 0, camY - y1)
         local d = dx * dx + dy * dy
         if screen then
           -- by its size on screen (2026-11-13): distance over edge, so the coarse tiles of the horizon come with the
           -- near ones of the same apparent size instead of after every near tile; a tile under the shown block
           -- (hidden or sunk there) after the seen ones
-          local s = max(inst.x1 - inst.x0, inst.y1 - inst.y0, 1)
+          local s = max(x1 - x0, y1 - y0, 1)
           d = d / (s * s)
           if d == 0 then d = 1e-6 * (s * s) / 65536 end   -- (tiles round the camera: finest first, as by distance)
           if coverOf(inst) == 'interior' then d = (d + 1) * cov2 end
         end
         if cosmax and d > 0 then
-          local cx, cy = (inst.x0 + inst.x1) / 2 - cam.x, (inst.y0 + inst.y1) / 2 - cam.y
+          local cx, cy = (x0 + x1) / 2 - camX, (y0 + y1) / 2 - camY
           local r = sqrt(cx * cx + cy * cy)
-          if r > inst.x1 - inst.x0 and (cx * fx + cy * fy) / r < cosmax then d = d * pen2 end
+          if r > x1 - x0 and (cx * fx + cy * fy) / r < cosmax then d = d * pen2 end
         end
         if d < bd then best, bd = inst, d end
+      else
+        stale = stale + 1
       end
+    end
+    -- Camera-first imports can leave many completed or withdrawn entries behind a live queue head.
+    -- Repack only when stale entries dominate a large scan, retaining arrival order for ties and FIFO.
+    if stale >= 64 and stale * 2 >= mT - mH + 1 then
+      local kept = {}
+      for i = mH, mT do
+        local inst = mainQ[i]
+        if pending[inst.key] == inst and inst.queued then kept[#kept + 1] = inst end
+      end
+      mainQ, mH, mT = kept, 1, #kept
     end
     return best, true
   end
@@ -1689,9 +1704,9 @@ function M.update(gov, dt, cam, player)
   --    own imagery material gets the Material first, as a separate unit (satmat.lua); a re-sent key
   --    or a sibling sharing the name re-uses it for free.
   local imported = false
-  while true do
-    local inst = peekImport(cam)
-    if not inst then break end
+  -- Material setup changes only the selected tile's readiness. Keep its rank between the two units.
+  local inst = peekImport(cam)
+  while inst do
     if inst.material and not inst.mat and not inst.matFailed then
       if not satmat.exists(inst.material) then
         if not gov:try('material', 'far') then break end
@@ -1729,6 +1744,7 @@ function M.update(gov, dt, cam, player)
       slowUnit('spawn', inst.importMs, string.format('%s %s, material %s', kind, tostring(inst.key), tostring(inst.mat or inst.material)))
       units = units + 1
       imported = true
+      inst = peekImport(cam)
     end
   end
 
@@ -1942,7 +1958,14 @@ function M.anchorId() return anchorId end
 function M.counters() return counters end -- read-only
 -- The import queue and whether the anchor's tile list is complete, without stats()'s walk over every tile (core's
 -- hitch lines and the status bar's loading line: a frame after a hitch should not add to it).
-function M.brief() return { queued = nQueued, done = doneReceived } end
+function M.brief(withLive)
+  local n
+  if withLive then
+    n = 0
+    for _ in pairs(live) do n = n + 1 end
+  end
+  return { queued = nQueued, done = doneReceived, live = n }
+end
 
 -- Every tile instance with an object (pending, live and previous anchors'; not the delete queue).
 function M.eachTile(fn)

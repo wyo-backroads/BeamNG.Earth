@@ -173,6 +173,7 @@ M.SCHEMA = {
   -- the town entry and exit signs where a road enters a town's built-up land, each country's own (server townentry.py;
   -- the message town_signs; BNE_TOWNSIGNS=on / off forces it)
   townSigns = { kind = 'bool', default = true, label = 'Town signs' },
+  frBusinessSigns = { kind = 'bool', default = false, label = 'French storefront signs' },
   frBusinessTownSubtitle = { kind = 'bool', default = false, label = 'Town names on French business signs' },
   -- the traffic's amount by the place (navgraph.lua M.ADAPTIVE, server traffic.py; PR #728 / #773, ProxyFirewall202):
   -- more cars in cities, fewer in the country, never more than the player's own amount
@@ -287,7 +288,7 @@ M.SCHEMA = {
   -- the most memory the world server may hold, all its processes together (server budget.py / memwatch.py; read from
   -- this file when it starts, cpupin.player_settings, and sent at once when changed: core.memorySetLimit). 'auto': a
   -- third of the RAM (at least 1.5 GB), 60 % of it on a 24 GB or bigger machine (at most 24 GB)
-  maxRamGb = { kind = 'enum', default = 'auto', values = { 'auto', '3', '4', '6', '8', '12', '16', '24', '32' },
+  maxRamGb = { kind = 'enum', default = 'auto', values = { 'auto', '3', '4', '6', '8', '12', '16', '24', '32', 'available' },
     label = 'Max RAM for BeamNG.Earth' },
   -- the GPS route's data fetched ahead (the server's route_download; sent with each route): none, the next 12 miles
   -- (20 km), or the whole route (up to 300 miles)
@@ -307,7 +308,7 @@ M.ORDER = { 'quality', 'naturalCliffs', 'cliffRoadCuts', 'cliffDetail', 'cliffTe
   'viewDistanceMode', 'viewDistanceKm', 'hazeStrength', 'skyMode', 'clouds',
   'weatherMode', 'weatherPreset', 'weatherIntensity', 'weatherChange', 'weatherPrecip', 'rainVisibility', 'weatherStormLight',
   'weatherLightning', 'weatherStreaks', 'weatherWetLook', 'weatherWetGrip', 'weatherPuddleLook', 'weatherSoundSource', 'weatherThunderSound', 'weatherRainSound', 'weatherWindSound', 'realClouds',
-  'realFog', 'realWind', 'realPrecip', 'fogLimit', 'realGravity', 'lowFuelPrompt', 'groundCover', 'groundCoverDensity', 'rocks', 'powerPlants', 'plumeDetail', 'roads', 'highwaySigns', 'directionSigns', 'roadSigns', 'germanJunctionSigns', 'rumbleStrips', 'softDrag', 'deckGuard', 'townSigns', 'frBusinessTownSubtitle', 'adaptiveTraffic', 'stationBuses', 'airTraffic', 'airTrafficRoutes', 'airTrafficRangeNm', 'airTrafficLabels', 'airTrafficContrails', 'airTrafficSounds', 'airTrafficVolume', 'airTrafficGround', 'airTrafficSizeBoost', 'airTrafficMaxModels', 'airTrafficMap', 'autodriveObstacles', 'autodriveOncomingPass', 'models3dmr',
+  'realFog', 'realWind', 'realPrecip', 'fogLimit', 'realGravity', 'lowFuelPrompt', 'groundCover', 'groundCoverDensity', 'rocks', 'powerPlants', 'plumeDetail', 'roads', 'highwaySigns', 'directionSigns', 'roadSigns', 'germanJunctionSigns', 'rumbleStrips', 'softDrag', 'deckGuard', 'townSigns', 'frBusinessSigns', 'frBusinessTownSubtitle', 'adaptiveTraffic', 'stationBuses', 'airTraffic', 'airTrafficRoutes', 'airTrafficRangeNm', 'airTrafficLabels', 'airTrafficContrails', 'airTrafficSounds', 'airTrafficVolume', 'airTrafficGround', 'airTrafficSizeBoost', 'airTrafficMaxModels', 'airTrafficMap', 'autodriveObstacles', 'autodriveOncomingPass', 'models3dmr',
   'dashboardSatellite',
   'hudVisible', 'statusBar', 'profilerMode', 'runtimeProfiler',
   'placeNamesOnline', 'telemetry', 'telemetryPerf', 'telemetryNet', 'mapStyle', 'mapPause', 'creditsVisible', 'beammpOnLaunch',
@@ -559,20 +560,34 @@ function M.get(key) return values[key] end
 
 -- The download cache's cap for the server: GB, 0 = unlimited.
 function M.cacheCapGb() return math.max(0, tonumber(values.cacheCapGb) or 0) end
--- The world server's memory limit in GB (0: Auto)
-function M.maxRamGb() return math.max(0, tonumber(values.maxRamGb) or 0) end
+-- The world server's memory limit in GB (0: Auto, -1: use available RAM).
+function M.maxRamGb()
+  if values.maxRamGb == 'available' then return -1 end
+  return math.max(0, tonumber(values.maxRamGb) or 0)
+end
 
 -- The page's "World server memory" line from the server's 'memory' message (core.memoryState()).
 function M.memoryLine(m)
   if type(m) ~= 'table' then return 'no information from the server' end
   local function gb(mb) return string.format('%.1f GB', (tonumber(mb) or 0) / 1024) end
-  local line = gb(m.usedMB) .. ' of ' .. gb(m.limitMB)
-  if (tonumber(m.setting) or 0) > 0 then line = line .. ' (set)' else line = line .. ' (Auto)' end
-  if (tonumber(m.effMB) or 0) > 0 and (tonumber(m.effMB) or 0) < (tonumber(m.limitMB) or 0) - 1 then
+  local setting, limit, effective = tonumber(m.setting) or 0, tonumber(m.limitMB) or 0, tonumber(m.effMB) or 0
+  local available = setting == -1
+  local line = gb(m.usedMB) .. ' of ' .. gb(available and effective > 0 and effective or limit)
+  if available then
+    line = line .. ' (Use available RAM)'
+  elseif setting > 0 then
+    line = line .. ' (set)'
+  else
+    line = line .. ' (Auto)'
+  end
+  if not available and effective > 0 and effective < limit - 1 then
     line = line .. ', lowered to ' .. gb(m.effMB) .. ' while the computer is short of memory'
   end
   line = line .. string.format(', %d processes', tonumber(m.processes) or 0)
-  if m.tooLow then line = line .. '. Too low for this place: the world loads slowly, raise it' end
+  if m.tooLow then
+    line = line .. (available and '. Memory pressure is slowing world loading'
+      or '. Too low for this place: the world loads slowly, raise it')
+  end
   if m.restart then line = line .. '. Restart BeamNG.Earth to resize its caches and processes' end
   return line
 end
@@ -815,6 +830,10 @@ M.APPLY = {
   townSigns = function(v)
     local core = ext('beamngEarth_core')
     if core and core.setTownSigns then core.setTownSigns(v) end
+  end,
+  frBusinessSigns = function(v)
+    local signs = ext('beamngEarth_frBusinessSigns')
+    if signs and signs.setEnabled then signs.setEnabled(v) end
   end,
   frBusinessTownSubtitle = function(v)
     local signs = ext('beamngEarth_frBusinessSigns')

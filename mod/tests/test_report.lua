@@ -170,10 +170,19 @@ local function frameAfter(ms)
 end
 frameAfter(0)
 wallMs = wallMs + 3
+local fullSnapshots = 0
+beamngEarth_core = {
+  status = function() fullSnapshots = fullSnapshots + 1; return '{}' end,
+  profileSample = function() return { lat = 48.9, lon = 2.1, far = { live = 650, queued = 12 }, trees = 1024 } end,
+}
+beamngEarth_frBusinessSigns = { status = function() return { enabled = true, placed = 15 } end }
 report.profiler(0.14)
 frameAfter(10)
 frameAfter(16)
-frameAfter(110)
+wallMs = wallMs + 68
+report.noteStorefrontWork(68)
+report.noteTerrainWork('photo', 23)
+frameAfter(42)
 frameAfter(16)
 local bench = data and data.bench
 T.check(bench and bench.frames == 3 and bench.p50 == 16 and bench.maxMs == 110 and bench.over100 == 1,
@@ -186,6 +195,18 @@ T.check(hitch and hitch.fpsLimit.windowFocused == false and hitch.fpsLimit.backg
 local endState = data and data.endState
 T.check(endState and endState.recentFrames.maxMs == 110 and endState.frames60.maxMs == 110,
   'both frame histories use wall time')
+local storefrontWork = bench and bench.storefrontWork
+T.check(storefrontWork and #storefrontWork == 1 and storefrontWork[1].ms == 68
+    and math.abs(storefrontWork[1].t - 0.094) < 1e-9,
+  'storefront work is recorded inside its hitch interval on the profiler clock')
+local terrainWork = bench and bench.terrainWork
+T.check(terrainWork and #terrainWork == 1 and terrainWork[1].kind == 'photo' and terrainWork[1].ms == 23
+    and math.abs(terrainWork[1].t - 0.094) < 1e-9,
+  'terrain changes use the same clock as the recorded frames')
+T.check(data and data.storefronts.enabled and endState.storefronts.placed == 15,
+  'storefront status is saved at both ends of the profile')
+T.check(fullSnapshots == 2 and data.track[1].far.live == 650 and data.track[1].lat == 48.9,
+  'interior samples record the light counters and avoid full scene dumps')
 
 report.saveNote('Completed profile', 'perf', 'Hitch')
 report.profiler(30)

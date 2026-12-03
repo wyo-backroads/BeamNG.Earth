@@ -13,6 +13,7 @@ local PANEL_FLATNESS = 0.018
 local PANEL_HEIGHT = 0.75
 local WALL_START = 3.5
 local FOOTPRINT_MATCH_M = 0.23
+local FACE_BIN_M = 2
 local DRAWN_SEAT_M = 0.035
 local EMPTY = {}
 local awningVenue = {
@@ -173,28 +174,83 @@ local function clearApproach(buildings, host, wall, x, y, width)
   return true
 end
 
-local function drawnFacades(host, place, drawn)
-  local walls = {}
+local function indexFacades(prepared, drawn)
+  -- Only the row indices are cached. Read the current face, bounds and clearance
+  -- from the live manifest on every fit, even when a bin's membership stays the same.
+  local minima = prepared.faceMinima
+  if minima and #minima == #drawn then
+    local same = true
+    for i, row in ipairs(drawn) do
+      if minima[i] ~= (finite(row[6]) and row[6] or false) then
+        same = false
+        break
+      end
+    end
+    if same then return prepared.faceBins end
+  end
+  local bins = {}
+  minima = {}
   for i, row in ipairs(drawn) do
-    if math.abs(row[6] - host.minX) <= FOOTPRINT_MATCH_M and math.abs(row[7] - host.minY) <= FOOTPRINT_MATCH_M
-        and math.abs(row[8] - host.maxX) <= FOOTPRINT_MATCH_M and math.abs(row[9] - host.maxY) <= FOOTPRINT_MATCH_M then
-      local x, y = row[1], row[2]
-      local dx, dy = row[3] - x, row[4] - y
-      local length = math.sqrt(squared(dx, dy))
-      if length >= MIN_WIDTH + 2 * EDGE_CLEARANCE then
-        dx, dy = dx / length, dy / length
-        local along = clamp((place.x - x) * dx + (place.y - y) * dy, 0, length)
-        walls[#walls + 1] = {index = -i, a = {x = x, y = y}, dx = dx, dy = dy, nx = dy, ny = -dx,
-          overhang = finite(row[10]) and row[10] or nil,
-          length = length, along = along, drawnZ = row[5], score = squared(place.x - x - along * dx, place.y - y - along * dy)}
+    local x = finite(row[6]) and row[6] or false
+    minima[i] = x
+    if x then
+      local k = math.floor(x / FACE_BIN_M)
+      local bin = bins[k]
+      if not bin then bin = {}; bins[k] = bin end
+      bin[#bin + 1] = i
+    end
+  end
+  prepared.faceMinima, prepared.faceBins, prepared.faceAxes = minima, bins, {}
+  return bins
+end
+
+local function hostFacades(host, drawn, bins, axes)
+  local walls = {}
+  local first = math.floor((host.minX - FOOTPRINT_MATCH_M) / FACE_BIN_M)
+  local last = math.floor((host.minX + FOOTPRINT_MATCH_M) / FACE_BIN_M)
+  for k = first, last do
+    for _, i in ipairs(bins[k] or EMPTY) do
+      local row = drawn[i]
+      if math.abs(row[6] - host.minX) <= FOOTPRINT_MATCH_M and math.abs(row[7] - host.minY) <= FOOTPRINT_MATCH_M
+          and math.abs(row[8] - host.maxX) <= FOOTPRINT_MATCH_M and math.abs(row[9] - host.maxY) <= FOOTPRINT_MATCH_M then
+        local wall = axes[i]
+        local x, y = row[1], row[2]
+        local x1, y1 = row[3], row[4]
+        if not wall or wall.a.x ~= x or wall.a.y ~= y or wall.x1 ~= x1 or wall.y1 ~= y1 then
+          local dx, dy = x1 - x, y1 - y
+          local length = math.sqrt(squared(dx, dy))
+          wall = nil
+          if length >= MIN_WIDTH + 2 * EDGE_CLEARANCE then
+            dx, dy = dx / length, dy / length
+            wall = {index = -i, a = {x = x, y = y}, x1 = x1, y1 = y1, dx = dx, dy = dy, nx = dy, ny = -dx, length = length}
+          end
+          axes[i] = wall
+        end
+        if wall then
+          wall.overhang, wall.drawnZ = finite(row[10]) and row[10] or nil, row[5]
+          walls[#walls + 1] = wall
+        end
       end
     end
   end
-  table.sort(walls, function(a, b)
-    if a.score == b.score then return a.index < b.index end
-    return a.score < b.score
-  end)
   return walls
+end
+
+local function faceOrder(walls, place)
+  for _, wall in ipairs(walls) do
+    local x, y = place.x - wall.a.x, place.y - wall.a.y
+    wall.along = clamp(x * wall.dx + y * wall.dy, 0, wall.length)
+    wall.score = squared(x - wall.along * wall.dx, y - wall.along * wall.dy)
+  end
+  table.sort(walls, function(a, b)
+    if a.score ~= b.score then return a.score < b.score end
+    if a.a.x ~= b.a.x then return a.a.x < b.a.x end
+    if a.a.y ~= b.a.y then return a.a.y < b.a.y end
+    if a.dx ~= b.dx then return a.dx < b.dx end
+    if a.dy ~= b.dy then return a.dy < b.dy end
+    if a.length ~= b.length then return a.length < b.length end
+    return a.index < b.index
+  end)
 end
 
 local function confirmWall(ray, wall, x, y, z, width)
@@ -300,6 +356,44 @@ local function hostOf(place, buildings)
   return host
 end
 
+local function nearest(a, b)
+  if a.distance2 == b.distance2 then return a.id < b.id end
+  return a.distance2 < b.distance2
+end
+
+-- On verified multi-tenant frontage, POI identity determines who claims a shared
+-- slot first. A car moving between two shops should never swap their signs.
+local function stableFrontages(prepared, candidates, buildings, drawn)
+  local bins, faces, first = indexFacades(prepared, drawn), {}, {}
+  local grouped = false
+  for i, place in ipairs(candidates) do
+    local host = hostOf(place, buildings)
+    place.frontOrder = i
+    if host then
+      local walls = faces[host]
+      if not walls then
+        walls = hostFacades(host, drawn, bins, prepared.faceAxes)
+        faces[host] = walls
+      end
+      if #walls > 0 then
+        if first[host] then
+          place.frontOrder = first[host]
+          grouped = true
+        else
+          first[host] = i
+        end
+      end
+    end
+  end
+  if grouped then
+    table.sort(candidates, function(a, b)
+      if a.frontOrder == b.frontOrder then return a.id < b.id end
+      return a.frontOrder < b.frontOrder
+    end)
+  end
+  return faces, grouped
+end
+
 -- Return the panel back center and a unit tangent which points right when viewed from outside.
 function M.place(api, places, rows, pose, labels, prepared, drawn)
   local signs = {}
@@ -318,12 +412,15 @@ function M.place(api, places, rows, pose, labels, prepared, drawn)
     end
   end
   if #candidates == 0 then return signs end
-  table.sort(candidates, function(a, b)
-    if a.distance2 == b.distance2 then return a.id < b.id end
-    return a.distance2 < b.distance2
-  end)
-  local graph = static and map and type(map.getMap) == 'function' and type(map.findClosestRoad) == 'function' and map.getMap()
-  local nodes = graph and graph.nodes
+  table.sort(candidates, nearest)
+  local frontages, grouped = EMPTY, false
+  if #drawn > 0 then
+    frontages, grouped = stableFrontages(prepared, candidates, buildings, drawn)
+  else
+    prepared.faceMinima, prepared.faceBins, prepared.faceAxes = nil, nil, nil
+  end
+  local haveGraph = static and map and type(map.getMap) == 'function' and type(map.findClosestRoad) == 'function'
+  local triedGraph, nodes = false, nil
   local probes, probeLimit = 0, MAX_PROBES
   local function ray(x, y, z, dx, dy, dz, reach)
     if probes >= probeLimit then return end
@@ -344,8 +441,16 @@ function M.place(api, places, rows, pose, labels, prepared, drawn)
       end
       probeLimit = math.min(MAX_PROBES, probes + MAX_PROBES_PER_PLACE)
       local sign
-      local walls = #drawn > 0 and drawnFacades(host, place, drawn) or EMPTY
-      if #walls == 0 and static and probes < MAX_PROBES then walls = facades(host, place, nodes, pose.z) end
+      local walls = frontages[host] or EMPTY
+      if #walls > 0 then
+        faceOrder(walls, place)
+      elseif static and probes < MAX_PROBES then
+        if haveGraph and not triedGraph then
+          local graph = map.getMap()
+          nodes, triedGraph = graph and graph.nodes, true
+        end
+        walls = facades(host, place, nodes, pose.z)
+      end
       for _, wall in ipairs(walls) do
         local slots = held.slots[wall.index] or {}
         for _, slot in ipairs(freeSlots(slots, wall, place.width)) do
@@ -356,6 +461,7 @@ function M.place(api, places, rows, pose, labels, prepared, drawn)
             table.sort(slots, function(a, b) return a.first < b.first end)
             held.slots[wall.index] = slots
             signs[#signs + 1] = sign
+            if grouped then sign.distance2 = place.distance2 end
             held.pins[#held.pins + 1], seen[place.id] = place, true
             break
           end
@@ -364,6 +470,7 @@ function M.place(api, places, rows, pose, labels, prepared, drawn)
       end
     end
   end
+  if grouped then table.sort(signs, nearest) end
   return signs
 end
 

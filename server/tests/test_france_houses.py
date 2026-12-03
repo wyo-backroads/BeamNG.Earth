@@ -122,6 +122,43 @@ class HouseTest(unittest.TestCase):
                 for a, c in zip(b.build([original]), b.build([item], variety=False)):
                     np.testing.assert_array_equal(a, c)
 
+    def test_small_french_industrial_yard_outlines_do_not_get_office_windows(self):
+        # Calais cadastral yard strip and an untyped footprint at the Rue des Sétives roundabout.
+        cases = ((50.95265, 1.91592, 15.9, 5.0, "051875d9-14cc-4dce-ad3a-d84d36f28f9b", 1, False),
+                 (45.56675, 5.42536, 7.6, 5.0, "fd0f85ce-987b-4698-8e62-65400427f603", 0, True))
+        for lat, lon, width, depth, ident, neighbours, dense in cases:
+            with self.subTest(location=(lat, lon)):
+                ring = rect(w=width, d=depth)
+                attrs = {"class": "", "_land": "industrial", "seed_id": ident, "height": np.nan, "num_floors": np.nan}
+                spec = b.plan(ring, attrs, neighbours=neighbours, lat=lat, lon=lon, dense=dense)
+                self.assertEqual(spec.floors, 1)
+                self.assertLess(spec.height, 5.)
+                self.assertTrue(spec.plain)
+                self.assertFalse(spec.windows or spec.shop)
+                self.assertIsNone(spec.fr_office)
+                np.testing.assert_array_equal(b.drawn_ring(spec), ring)
+                for lite in (False, True):
+                    _, _, _, slots, mats, _ = b.build([(spec, 0., 0.)], lite=lite)
+                    self.assertIn(b.METALWALL, {mats[i] for i in slots})
+
+    def test_yard_context_preserves_mapped_heights_floors_and_offices(self):
+        ring, lat, lon = rect(w=16., d=8.), 50.95278, 1.91576
+        context = {"_land": "industrial", "height": 14.8, "roof_shape": "flat"}
+        utility = b.plan(ring, dict(context, facade_material="concrete"), lat=lat, lon=lon, dense=True)
+        self.assertEqual((utility.height, utility.floors), (14.8, 1))
+        self.assertTrue(utility.plain)
+        self.assertTrue(utility.facade.startswith(b.CONCRETE))
+        mapped = b.plan(ring, dict(context, num_floors=3), lat=lat, lon=lon, dense=True)
+        self.assertEqual((mapped.height, mapped.floors, mapped.windows), (14.8, 3, True))
+        for cls, subtype in (("office", "commercial"), ("commercial", "office")):
+            attrs = {"class": cls, "subtype": subtype, "height": 7.8, "num_floors": 2, "roof_shape": "flat"}
+            standard = b.plan(ring, attrs, lat=lat, lon=lon)
+            on_campus = b.plan(ring, dict(attrs, _land="industrial"), lat=lat, lon=lon)
+            self.assertEqual(on_campus.cls, standard.cls)
+            self.assertEqual((on_campus.height, on_campus.floors, on_campus.facade, on_campus.fr_office),
+                             (standard.height, standard.floors, standard.facade, standard.fr_office))
+            self.assertTrue(on_campus.windows)
+
     def test_building_editions_use_mapped_use_and_stay_out_of_collision(self):
         choices = (
             ({'class': 'office', '_osm_year': 1934, 'facade_material': 'brick', 'roof_material': 'zinc'}, 'fr_office', 'O12'),
@@ -255,6 +292,26 @@ class HouseTest(unittest.TestCase):
             centre = p[t].mean(axis=1)[:, :2] - [5., 5.]
             self.assertTrue((np.sum(normal[vertical, :2] * centre[vertical], axis=1) >= -1e-8).all())
             self.assertTrue((normal[~vertical, 2] > 0).all())
+
+    def test_hip_roof_uvs_cover_both_directions(self):
+        for width, depth in ((12., 9.), (10., 10.)):
+            for form in ("gabled", "hipped", "half-hipped"):
+                with self.subTest(width=width, depth=depth, form=form):
+                    spec = b.plan(rect(w=width, d=depth), {"class": "house", "num_floors": 2},
+                                  lat=48.77, lon=7.85)
+                    self.assertIsNotNone(spec.fr_house)
+                    spec.roof = form
+                    looks = b._Looks(spec.seed)
+                    mesh = b.Mesh()
+                    fm.roof(mesh, spec, 7.5, looks)
+                    P, UV, T, M, _ = mesh.arrays()
+                    roof = T[M == looks[spec.roof_mat][0]]
+                    edge = P[roof[:, 1:]] - P[roof[:, :1]]
+                    uv_edge = UV[roof[:, 1:]] - UV[roof[:, :1]]
+                    area = np.linalg.norm(np.cross(edge[:, 0], edge[:, 1]), axis=1)
+                    uv_area = abs(uv_edge[:, 0, 0]*uv_edge[:, 1, 1] - uv_edge[:, 0, 1]*uv_edge[:, 1, 0])
+                    # Each facet maps both directions at the same world texel scale.
+                    np.testing.assert_allclose(uv_area, area / 2.4**2, rtol=1e-6)
 
     def test_alsace_half_hip_chimney_meets_every_roof_corner(self):
         for width, depth, angle in ((12., 9., 0.), (14., 11., 32.), (16., 6., -43.), (8., 5., 17.)):

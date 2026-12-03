@@ -192,6 +192,23 @@ local saved = files[settings.FILE]
 vals = settings.load()
 T.check(vals.rebaseDistance == 9000 and vals.skyMode == 'manual' and vals.clouds == false, 'save -> load round trip')
 T.check(saved.hudVisible == false and saved.devOutlineKm == 3, 'every value is written')
+-- Available RAM uses the numeric memory protocol and displays its live budget.
+do
+  local limit
+  beamngEarth_core.memorySetLimit = function(gb) limit = gb end
+  T.check(settings.get('maxRamGb') == 'auto' and settings.maxRamGb() == 0, 'memory defaults to Auto')
+  T.check(settings.set('maxRamGb', 'available').ok and limit == -1, 'available RAM sends its protocol value')
+  T.check(settings.load().maxRamGb == 'available' and settings.maxRamGb() == -1, 'available RAM survives reload')
+  local line = settings.memoryLine({ setting = -1, usedMB = 32 * 1024, limitMB = 54 * 1024, effMB = 40 * 1024,
+    processes = 15, tooLow = true, restart = true })
+  T.check(line:find('32.0 GB of 40.0 GB (Use available RAM)', 1, true) ~= nil, 'available RAM shows the effective budget')
+  T.check(line:find('Memory pressure is slowing world loading', 1, true) ~= nil
+    and line:find('Restart BeamNG.Earth', 1, true) ~= nil and line:find('raise it', 1, true) == nil,
+    'available RAM describes pressure and retains the restart notice')
+  T.check(settings.set('maxRamGb', '32').ok and limit == 32, 'fixed RAM limit stays numeric')
+  T.check(settings.set('maxRamGb', 'auto').ok and limit == 0, 'Auto restores its existing protocol value')
+  beamngEarth_core.memorySetLimit = nil
+end
 -- real weather and gravity: through beamngEarth_weather (defaults = its own: real, gravity on)
 T.check(settings.get('weatherMode') == 'real' and settings.get('realGravity') == true, 'weather defaults: real, real gravity on')
 local wCalls, wMode = {}, 'real'

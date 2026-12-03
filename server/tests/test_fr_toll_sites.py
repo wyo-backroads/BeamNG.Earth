@@ -13,6 +13,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 import euguardrails
 import franceroads
 import frtollsites
+import frtollsource
 import frtolls
 import geodesy
 import mapgeom
@@ -102,6 +103,41 @@ class TollSiteTest(unittest.TestCase):
         barriers = signplacement.pavement([(0.06, np.array([[-30., y], [30., y]])) for y in (-4.21, 4.21)])
         blocked, = frtollsites.plans(FRAME, BOX, flat, roads, nodes, barriers=barriers)
         self.assertEqual(blocked.pads, ())
+
+    def test_two_single_lane_ramps_can_serve_separate_booths_under_one_roof(self):
+        pavement, nodes, roofs = station(8., 8.3)
+        pavement = signroads.Pavements([(fid, spec._replace(lanes=1), line, width)
+                                        for fid, spec, line, width in pavement])
+        site, = frtollsites.plans(FRAME, BOX, flat, pavement, nodes, roofs)
+        self.assertTrue(site.replaces_roof)
+        self.assertEqual({(lane.direction, lane.width, lane.passage) for lane in site.lanes},
+                         {(-1, 8., None), (1, 8., None)})
+        self.assertEqual(len(site.pads), 2)
+        self.assertEqual({pad.direction for pad in site.pads}, {-1, 1})
+        for pad in site.pads:
+            lane = next(lane for lane in site.lanes if lane.direction == pad.direction)
+            self.assertGreater(pad.side * (lane.x - pad.x) - pad.width / 2., 4.)
+            self.assertLess(pad.side * (lane.x - pad.x) - pad.width / 2., 4. + frtollsites.ACCESS_MAX_M)
+        mesh, _ = frtollsites.add_plazas(None, [site], (0., 0., 0.))[0]
+        self.assertIn(frtolls.TOLL_MATERIALS['glass'], {mesh.materials[i] for i in mesh.tm})
+
+    def test_reviewed_open_canopy_does_not_remove_neighbouring_tunnels(self):
+        line = np.array([[5.427, 45.562], [5.430, 45.562]])
+        layer = mapgeom.build('roads', np.array(['merged', 'other']),
+                              [(mapgeom.LINE, [[line]]), (mapgeom.LINE, [[line]])])
+        layer.__dict__['_bnge_cell'] = ('14/8439/5857', 'roads', '{}')
+        layer.attrs['src_record'] = np.array(['w558294849@5', 'w7970720@7'])
+        layer.rules['src_ways'] = mapgeom.RuleTable(np.array([0, 0, 0, 0, 0]),
+            np.array(['w258@1', 'w371653214@2', 'w7970720@6', 'w418@1', 'w21212@1']),
+            np.array([0., .20, .30, .40, .88]), np.array([.20, .30, .40, .88, 1.]))
+        layer.rules['flags'] = mapgeom.RuleTable(np.array([0, 0, 1]), np.array(['is_tunnel'] * 3),
+                                               np.array([.20, .69, .30]), np.array([.40, .88, .73]))
+        layer.rules['level'] = mapgeom.RuleTable(np.array([0, 0]), np.array([-1., 1.]),
+                                               np.array([.20, .46]), np.array([.40, .49]))
+        self.assertEqual(roadmeshes.tag_level_ranges(layer, 0), [(.46, .49, 'bridge'), (.69, .88, 'tunnel')])
+        self.assertEqual(roadmeshes.tag_level_ranges(layer, 1), [(.30, .73, 'tunnel')])
+        self.assertEqual(len(roadmeshes.quick_ground_parts(layer, 0)), 3)
+        self.assertTrue(frtollsource.open_canopy_cell(layer.__dict__['_bnge_cell']))
 
     def test_exact_two_way_link_join_keeps_both_lanes_and_frontages_open(self):
         spec = signroads.Spec(8.3, 'motorway', False, 0, True)

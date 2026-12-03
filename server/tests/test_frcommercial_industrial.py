@@ -67,6 +67,20 @@ class CommercialFrontageTest(unittest.TestCase):
             for a, q in zip(expected[:4], actual[:4]):
                 np.testing.assert_array_equal(a, q)
 
+    def test_short_street_edge_does_not_hide_a_fitting_frontage(self):
+        spec, _ = self.make_spec('warehouse')
+        spec.ring = rect(0., 0., 9.15, 42.)
+        for street, expected_edge in (((0, 3), 'left'), ((0,), 'right')):
+            with self.subTest(street=street):
+                spec.street = street
+                mesh = b.Mesh()
+                self.assertTrue(kits.walls(mesh, spec, spec.ring, -1.8, 6.4, b._Looks(spec.seed)))
+                x = mesh.arrays()[0][:, 0]
+                if expected_edge == 'left':
+                    self.assertLess(x.min(), -.01)
+                else:
+                    self.assertGreater(x.max(), 9.16)
+
     def test_untyped_foreign_glass_parts_and_invalid_fronts_fall_back(self):
         spec, attrs = self.make_spec('warehouse')
         with patch('countrybounds.bundled', return_value=SimpleNamespace(at=lambda *_: 'BE')):

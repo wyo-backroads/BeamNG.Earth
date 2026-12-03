@@ -9,16 +9,17 @@ local geotile = require('beamngEarth/geotile')
 
 M.CHECK_S = 1.0
 -- the materials and their night glow (emissive factor, nits: West Coast USA's highrise windows glow at 200)
+-- Building atlases already carry their room colours; avoid another strong warm tint on top of the map.
 M.MATERIALS = {
-  bne_fr_house_glass_lit = { '1 0.82 0.60', 60 },
-  bne_fr_urban_stone = { '1 0.85 0.68', 115 },
-  bne_fr_urban_brick = { '1 0.85 0.68', 115 },
-  bne_fr_urban_render = { '1 0.85 0.68', 115 },
+  bne_fr_house_glass_lit = { '1 1 1', 60 },
+  bne_fr_urban_stone = { '1 1 1', 115 },
+  bne_fr_urban_brick = { '1 1 1', 115 },
+  bne_fr_urban_render = { '1 1 1', 115 },
   bne_bld_facade = { '1 1 1', 200 },
   -- (offices: 150 nits drew Manhattan's curtain-wall towers as white lanterns, TGForever Discord 2026-10-28)
-  bne_bld_office = { '0.95 0.97 1', 70 },
+  bne_bld_office = { '1 1 1', 70 },
   -- (shopfronts: their whole band lights up; at 320 nits, then 90, a grey-white strip along every street)
-  bne_bld_shop = { '1 0.80 0.58', 30 },
+  bne_bld_shop = { '1 0.96 0.90', 30 },
   -- the skyline's walls (buildings.py _sky_mesh, tools/build_sky_windows.py: 1-3 miles off)
   bne_bld_sky = { '1 1 1', 200 },
   bne_bld_skywin = { '1 1 1', 200 },     -- (the same walls with day windows: the far packs' sky style)

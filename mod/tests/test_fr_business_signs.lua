@@ -3,7 +3,7 @@ local dir = (arg[0]:match('^(.*)[/\\]') or '.')
 local T = dofile(dir .. '/testlib.lua')
 
 local queries, renders, labels = {}, {}, {}
-local clears, preparations = 0, 0
+local clears, preparations, drained = 0, 0, 0
 package.loaded['beamngEarth/frBusinessSigns/placement'] = {
   MAX_DISTANCE = 300,
   prepare = function(_, places, buildings, _, catalog)
@@ -21,6 +21,9 @@ package.loaded['beamngEarth/frBusinessSigns/placement'] = {
 package.loaded['beamngEarth/frBusinessSigns/renderer'] = {
   clear = function() clears = clears + 1 end,
   replace = function(signs) renders[#renders + 1] = signs; return true end,
+  hasWork = function() return true end,
+  drainOne = function() drained = drained + 1; return false, 'test page import failure' end,
+  stats = function() return {} end,
 }
 local catalog = { cafe = { 'known-cafe' } }
 package.loaded['beamngEarth/frBusinessSigns/text'] = {
@@ -50,6 +53,9 @@ local rows = {
 }
 local buildings = {{ id = 'building' }}
 
+signs.onUpdate(1)
+T.check(#queries == 0 and signs.status().phase == 'disabled', 'optional storefronts issue no Places request by default')
+signs.setEnabled(true)
 signs.onUpdate(1)
 T.check(#queries == 1 and queries[1].opts.countryCode == 'FR', 'begin with a scoped Places request')
 T.check(queries[1].opts.townSubtitles == nil, 'town subtitle disabled by default')
@@ -103,5 +109,19 @@ T.check(#queries == 3 and #renders == renderCount, 'the standalone add-on owns s
 beamngBusinessSigns = nil
 signs.onUpdate(1)
 T.check(#queries == 4 and queries[4].opts.countryCode == 'FR', 'bundled signs resume after standalone unload')
+
+T.check(signs.hasWork(), 'scheduled storefronts expose render work to the governor')
+signs.drainOne()
+T.check(drained == 1 and signs.status().rendererError == 'test page import failure',
+  'a deferred import failure reaches the extension retry state')
+clearCount = clears
+signs.setEnabled(false)
+queries[4].callback({ places = rows, buildings = buildings, countryCode = 'FR', complete = true })
+signs.onUpdate(60)
+T.check(clears > clearCount and #queries == 4 and #renders == renderCount and not signs.hasWork()
+    and signs.status().phase == 'disabled', 'disabling cancels lookups and discards their late responses')
+signs.setEnabled(true)
+signs.onUpdate(1)
+T.check(#queries == 5 and signs.status().enabled, 're-enable starts a fresh lookup immediately')
 
 T.done('French business signs')

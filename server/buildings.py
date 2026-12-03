@@ -793,6 +793,9 @@ GARAGE_MIN_M2 = 400.0       # a "parking" building this big is a parking structu
 INDUSTRIAL_CLASSES = {"industrial", "warehouse", "manufacture", "factory", "hangar"}
 INDUSTRIAL_LAND = {"industrial", "port", "depot"}     # land-use classes whose plain buildings are industrial ...
 INDUSTRIAL_LAND_CLASSES = {"", "yes", "industrial", "commercial", "service", "warehouse", "office"}   # ... these
+FR_YARD_GENERIC = {"", "yes", "building", "service", "utility"}
+FR_YARD_MAX_AREA = 160.0
+FR_YARD_MAX_WIDTH = 11.0
 
 
 def _hash01(*vals):
@@ -1079,7 +1082,7 @@ def _fr_building_variety(spec, attrs, lat, lon, year):
     """Attach a close-up façade design using the building's existing data."""
     cls = spec.cls
     office = cls == 'office' or cls in ('commercial', 'civic') and str(attrs.get('subtype') or '').lower() == 'office'
-    apartment = cls in frcommercial_apartments.APARTMENT_CLASSES
+    apartment = frcommercial_apartments.eligible_use(spec, attrs)
     if not (office or apartment or cls in frcommercial_industrial.COMMERCIAL or cls in frcommercial_industrial.INDUSTRIAL):
         return
     lat, lon = attrs.get('_fr_location', (lat, lon))
@@ -1095,6 +1098,8 @@ def _fr_building_variety(spec, attrs, lat, lon, year):
         return
     if apartment:
         spec.fr_apartment = frcommercial_apartments.variant_for(spec, attrs, year)
+        if spec.fr_apartment:
+            frcommercial_apartments.apply_skin(spec, attrs, spec.fr_apartment)
     else:
         spec.fr_office = frcommercial_offices.select(spec, attrs, year)
         if spec.fr_office:
@@ -1154,7 +1159,8 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
     industrial = cls in INDUSTRIAL_CLASSES or (area > 2500 and cls in ("", "commercial"))
     # (on industrial land, industrial_rings: a refinery's or a port's control rooms and stores, not houses with porches
     # and chimneys; Pernis, Rotterdam, against its aerial photo, 2026-11-10)
-    industrial = industrial or (attrs.get("_land") == "industrial" and cls in INDUSTRIAL_LAND_CLASSES)
+    industrial_site = attrs.get("_land") == "industrial"
+    industrial = industrial or (industrial_site and cls in INDUSTRIAL_LAND_CLASSES)
     industrial = industrial and not (garage or terminal)
 
     h = attrs.get("height")
@@ -1172,6 +1178,27 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
     if h is not None and nf is not None and str(attrs.get("height_src") or "") in ML_HEIGHT_SOURCES \
             and not (ML_FLOOR_M[0] <= h / nf <= ML_FLOOR_M[1]):
         h = None            # (an ML height, the footprint's average, against the map's own floors: the floors)
+    yard_service = False
+    if francehouses.ON and industrial_site:
+        mapped_office = cls == "office" or (cls in ("commercial", "civic") and attrs.get("subtype") == "office")
+        utility_candidate = (nf is None and not name and area <= FR_YARD_MAX_AREA and 2.0 * hw <= FR_YARD_MAX_WIDTH
+                             and (cls in FR_YARD_GENERIC or cls in INDUSTRIAL_CLASSES)
+                             and not (part or church or garage or attrs.get("_fr_part") or attrs.get("_parts_drawn")
+                                      or attrs.get("_fr_residential") or attrs.get("bridge_part") or attrs.get("portal"))
+                             and str(attrs.get("facade_material") or "").lower() != "glass")
+        hlat, hlon = attrs.get("_fr_location", (lat, lon))
+        if ((mapped_office or utility_candidate) and hlat is not None and hlon is not None
+                and 41.3 < hlat < 51.2 and -5.3 < hlon < 9.8):
+            import countrybounds
+
+            if countrybounds.bundled().at(hlat, hlon) == "FR":
+                yard_service = utility_candidate
+                if mapped_office:
+                    industrial = False
+    if yard_service:
+        # A compact yard outline without mapped floors is a utility shell. Adjoining sheds and dense tiles
+        # otherwise made it a row house, with 3–4 guessed floors of office-like windows.
+        row, shed, shop, industrial, nf = False, False, False, True, 1
     rh = attrs.get("roof_height")
     rh = float(rh) if rh is not None and np.isfinite(rh) else None
     if ((attrs.get("roof_shape") or "").lower() == "pyramidal" and h is not None and rh is not None
@@ -1275,6 +1302,8 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
     floor_h = FLOOR_M
     if industrial:
         floor_h = 4.5
+    if yard_service:
+        floor_h = 3.2 if area < 45.0 else 4.0
     if church:
         floor_h = 7.5
     # (a big shed is a barn; a row of garages, a carport or a canopy is not)
@@ -1589,7 +1618,7 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
     elif garage:
         facade, band, plain = FACADE_TINTS[3], BAND_PANEL, False
     windows = True
-    if not (shed or barn or row or house or terminal or garage or church) and nf <= 2 and roof == "flat" \
+    if not (shed or barn or row or house or terminal or garage or church or yard_service) and nf <= 2 and roof == "flat" \
             and (area >= BIG_BOX_M2 or industrial) \
             and cls not in HOUSE_CLASSES and cls != "apartments":
         kind = METALWALL if industrial else PANEL
@@ -1671,6 +1700,13 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
             facade = f"{SIDING}|w{int(_hash01(seed, 'wc') * len(WOOD_TINTS))}"
         else:
             facade = f"{SIDING}|{int(_hash01(seed, 'sc') * (len(tints) - 2))}"
+    if yard_service:
+        if wall is not None and not stone_hut:
+            facade = wall
+        else:
+            material = BRICK_WALL if fm == "brick" else METALWALL
+            facade = custom_look(material, fc) if fc is not None else f"{material}|0"
+        band, plain, wall, windows = None, True, None, False
     # a front porch (the photos of Lancaster, Ocean City, Frederick, Moab: most houses have one): pitched-roof
     # houses, a regional share; doors() puts it on the front door's wall
     porch = (house and roof != "flat" and not barn and not shed and area < 300
@@ -1755,7 +1791,7 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
         if francehouses.ON and not (spec.fr_house or spec.fr_landmark_part or shed or barn or garage or terminal
                                      or industrial or church or part or attrs.get('_fr_part') or attrs.get('bridge_part')):
             spec.fr_detail = frurban.detail_style(spec, attrs, lat, lon, built)
-    if variety and francehouses.ON and not (spec.fr_house or spec.fr_landmark_part or garage or terminal or part
+    if variety and francehouses.ON and not (spec.fr_house or spec.fr_landmark_part or garage or terminal or part or yard_service
                                              or attrs.get('_fr_part') or attrs.get('_parts_drawn') or attrs.get('bridge_part')):
         _fr_building_variety(spec, attrs, lat, lon, built)
     return spec
@@ -1876,8 +1912,49 @@ def _cornice(m, spec, ring, z_eave, mat_idx):
     """A box moulding round a flat roof's edge (row houses' cornices, parapets), the plain white plaster; with the lip's
     inner face above the roof (seen from on the roof it was missing: the user's report, 2026-10-14). In Rust
     (earthfast.bld_cornice)."""
-    _bld.bld_cornice(m, np.asarray(ring, np.float64), float(z_eave), mat_idx["bne_bld_fac_white"],
-                     float(CORNICE_OUT_M), float(CORNICE_DOWN_M), float(CORNICE_UP_M))
+    import shells
+
+    mat = mat_idx["bne_bld_fac_white"]
+    if shells.ON:
+        _solid_cornice(m, ring, z_eave, mat)
+    else:
+        _bld.bld_cornice(m, np.asarray(ring, np.float64), float(z_eave), mat,
+                         float(CORNICE_OUT_M), float(CORNICE_DOWN_M), float(CORNICE_UP_M))
+
+
+def _solid_cornice(m, ring, eave, mat):
+    """Closed roof trim, with the inner wall continuing below the roof.
+
+    The open render trim ends directly at the already closed wall-to-roof
+    edge. Treating this three-way join as an opening adds a second roof cap.
+    """
+    z0, z1 = eave - CORNICE_DOWN_M, eave + CORNICE_UP_M
+    uv = ((.002, .995), (.012, .995), (.012, .999), (.002, .999))
+    outer = eave_ring(ring, CORNICE_OUT_M)
+    for i, a in enumerate(ring):
+        j = (i + 1) % len(ring)
+        b = ring[j]
+        if outer is not None:
+            p, q = outer[i], outer[j]
+        else:
+            # A sharp turn or short reflex edge can fold an offset ring.
+            # Trim those spans separately with a short clearance at each end.
+            d = b - a
+            length = float(dnp.hypot(*d))
+            if length < .30:
+                continue
+            u = d / length
+            edge = min(.44 * length, CORNICE_OUT_M)
+            a, b = a + u * edge, b - u * edge
+            n = CORNICE_OUT_M * np.array((u[1], -u[0]))
+            p, q = a + n, b + n
+        m.quad((*a, z1), (*p, z1), (*q, z1), (*b, z1), *uv, mat)
+        m.quad((*b, z0), (*q, z0), (*p, z0), (*a, z0), *uv, mat)
+        m.quad((*p, z0), (*q, z0), (*q, z1), (*p, z1), *uv, mat)
+        m.quad((*b, z0), (*a, z0), (*a, z1), (*b, z1), *uv, mat)
+        if outer is None:
+            m.quad((*a, z0), (*p, z0), (*p, z1), (*a, z1), *uv, mat)
+            m.quad((*q, z0), (*b, z0), (*b, z1), (*q, z1), *uv, mat)
 
 
 def _inside(ring, p):
@@ -3289,7 +3366,7 @@ def build(specs_and_ground, lite=False, *, variety=True):
             if variety and not lite and mh <= .5:
                 if spec.fr_office:
                     walls_drawn = frcommercial_offices.draw_walls(m, spec, ring, z0, z_eave, mat_idx)
-                elif spec.fr_commercial and not spec.holes:
+                elif spec.fr_commercial:
                     walls_drawn = frcommercial_industrial.walls(m, spec, ring, z0, z_eave, mat_idx)
                 elif spec.fr_apartment and not spec.holes:
                     apartment_details = frcommercial_apartments.add_details(
@@ -6107,12 +6184,13 @@ DRIVEWAY_W = 3.2            # m
 DRIVEWAY = {"m": "road_asphalt_2lane", "tl": 11.0, "p": 19}     # a road tile chunk's look (roads.LOOK)
 
 
-def doors(items, lines, x0, y0, drives=None, infer_fences=True):
+def doors(items, lines, x0, y0, drives=None, infer_fences=True, *, frame=None):
     """Prop rows (trees.lua rows, group "door") of a front door per house: on the wall whose middle is
     nearest a road and faces it, a row house's to one side, others' in the middle. lines: [(centreline
     (k, 2) in the anchor frame, half width[, class, urban])]. A building close to an urban main street gets
     a shopfront ground floor instead (spec.shop, most of them). drives (a list) gets a driveway chunk (road
-    tile chunk dicts, draped by roadmesh) from each detached house's front to the road's edge."""
+    tile chunk dicts, draped by roadmesh) from each detached house's front to the road's edge.
+    frame supplies the actual country of a generated stock box sign."""
     if not lines:
         return []
     segs, smain, shalf, sminor = [], [], [], []
@@ -6198,7 +6276,7 @@ def doors(items, lines, x0, y0, drives=None, infer_fences=True):
             spec.front = edge                   # a big box: its storefront faces the road
             if storefront:
                 spec.sign = edge
-            rows.extend(_sign_in_open(_wall_sign(spec, a, d, Le, out, gmax), spec, d, out, others))
+            rows.extend(_sign_in_open(_wall_sign(spec, a, d, Le, out, gmax, frame=frame), spec, d, out, others))
             continue
         if spec.cls in RESTAURANT_CLASSES and spec.floors == 1:
             rows.extend(_sign_in_open(_wall_sign(spec, a, d, Le, out, gmax), spec, d, out, others))
@@ -6276,7 +6354,7 @@ def _sign_in_open(rows, spec, d, out, others):
     return rows
 
 
-def _wall_sign(spec, a, d, Le, out, gmax):
+def _wall_sign(spec, a, d, Le, out, gmax, *, frame=None):
     """A company sign centred high on a big box's or restaurant's street wall (WALL_SIGNS), if it fits."""
     if _hash01(spec.seed, "wallsign") >= WALL_SIGN_SHARE:
         return []
@@ -6293,6 +6371,12 @@ def _wall_sign(spec, a, d, Le, out, gmax):
         return []
     zc = gmax + spec.height - 0.6 - h / 2               # its top 0.6 m under the parapet
     p = a + d * (Le / 2) + out * 0.35
+    if key != "burger" and frame is not None and 41.0 <= frame.lat0 <= 51.5 and -5.6 <= frame.lon0 <= 10.1:
+        import countrybounds
+
+        lat, lon, _ = frame.enu_to_geodetic(*p, 0.)
+        if countrybounds.bundled().at(lat, lon) == "FR":
+            return []                   # fictional West Coast ads on French warehouse-style facades
     # the logo faces the model's local -x (Lemon, Logistics, Rentabox: seen in game 2026-10-14) or its -y
     yaw = math.degrees(dmath.atan2(out[1], out[0])) + (180.0 if thin_x else 90.0)
     return [[group, round(float(p[0]), 2), round(float(p[1]), 2), round(float(zc), 2), round(yaw % 360.0, 1), 1.0,
@@ -7619,6 +7703,8 @@ def far_items(frame, tile, ty, md, ground, lamp_region=None, urban_fn=None, widt
                            colours=colours, variety=False,
                            skip=skip,
                            house_land_layers=[c.layers.get("land_use") for c in cds],
+                           industrial=industrial_rings(frame, [c.layers.get("land_use") for c in cds],
+                                                       x0, y0, size=max(x1 - x0, y1 - y0)),
                            roofs=measured_roofs(md, frame, x0, y0, x1, y1),
                            west_town=district_town(frame, tile, ty, md),
                            garages_xy=garage_rings(frame, [c.layers.get("infrastructure") for c in cds], x0, y0),

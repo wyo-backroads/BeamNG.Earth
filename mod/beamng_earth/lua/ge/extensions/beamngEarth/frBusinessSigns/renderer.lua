@@ -29,7 +29,9 @@ local framedFrontage = {
 }
 local ink = MATERIAL .. 'ink'
 local active, written = {}, {}
-local lastKey, activeOverflow
+local lastKey, activeOverflow, pending
+local lastPage = 0
+local imports, removals, failures = 0, 0, 0
 local nextWarning = 0
 
 local function pathFor(bank, batch)
@@ -60,8 +62,11 @@ end
 
 function M.clear()
   local group = scenetree and scenetree.findObject(GROUP)
-  if group then group:delete() end
-  active, lastKey, activeOverflow = {}, nil, false
+  if group then
+    group:delete()
+    for _ in pairs(active) do removals = removals + 1 end
+  end
+  active, lastKey, activeOverflow, pending, lastPage = {}, nil, false, nil, 0
   for i in pairs(written) do
     for bank = 1, 2 do
       local base = pathFor(bank, i)
@@ -340,7 +345,9 @@ local function batchEntries(signs)
       elseif sign.category == 'pharmacy' then
         decorationQuads = sign.pharmacyBlade and 33 or 22
       end
-      entries[#entries + 1] = {key = signKey(sign), sign = sign, lettering = lettering, subtitle = subtitle,
+      local saved = {}
+      for key, value in pairs(sign) do saved[key] = value end
+      entries[#entries + 1] = {key = signKey(sign), sign = saved, lettering = lettering, subtitle = subtitle,
         subtitleScale = subtitleScale, quads = (framedFrontage[sign.category] and FASCIA_QUADS or 5)
           + #lettering.rects + (subtitle and #subtitle.rects or 0) + decorationQuads,
         bucket = bucketOf(tostring(sign.id))}
@@ -426,59 +433,126 @@ local function keyFor(signs, nearFirst)
   return table.concat(fields, '\n')
 end
 
--- Signs arrive nearest-first. A full batch is capped and unchanged placements skip importing.
+local function nextPage()
+  local first
+  for _, page in ipairs(pending.pages) do
+    local old = active[page.id]
+    if not old or old.key ~= page.key then
+      if page.id > lastPage then return page end
+      first = first or page
+    end
+  end
+  return first
+end
+
+local function obsolete()
+  local first
+  for id in pairs(active) do
+    if not pending.wanted[id] and (not first or id < first) then first = id end
+  end
+  return first
+end
+
+local function finishIfIdle()
+  if not nextPage() and not obsolete() then
+    lastKey, activeOverflow = pending.key, pending.overflow
+    pending = nil
+  end
+end
+
+local function failed(why)
+  pending = nil
+  failures = failures + 1
+  why = tostring(why or 'storefront sign update failed')
+  warn(why)
+  return false, why
+end
+
+-- Capture the latest placements. The governor drains their changed pages on later frames.
 function M.replace(signs)
-  if #signs == 0 then
-    if lastKey or scenetree and scenetree.findObject(GROUP) then M.clear() end
+  if #signs > 0 then
+    if not scenetree or not scenetree.MissionGroup then return failed('sign scene is not ready') end
+    if next(active) and not scenetree.findObject(GROUP) then active, lastKey = {}, nil end
+    local ready, why = text.ready(signs[1].language)
+    if not ready then return failed(why) end
+  end
+  local nearFirst = activeOverflow
+  if pending then nearFirst = pending.overflow end
+  local key = keyFor(signs, nearFirst)
+  if pending and key == pending.key then return true end
+  if key == lastKey then
+    pending = nil
     return true
   end
-  if not scenetree or not scenetree.MissionGroup then return false end
-  if next(active) and not scenetree.findObject(GROUP) then
-    active, lastKey, activeOverflow = {}, nil, false
+  local ok, pages, overflow = pcall(batchesFor, signs)
+  if not ok or (#pages == 0 and #signs > 0) then
+    return failed(not ok and pages or 'no sign lettering could be built')
   end
-  local ready, why = text.ready(signs[1].language)
-  if not ready then
-    warn(why)
-    return false, why
+  table.sort(pages, function(a, b) return a.id < b.id end)
+  local wanted = {}
+  for _, page in ipairs(pages) do wanted[page.id] = true end
+  pending = {key = overflow ~= nearFirst and keyFor(signs, overflow) or key, overflow = overflow,
+    pages = pages, wanted = wanted}
+  finishIfIdle()
+  return true
+end
+
+function M.hasWork() return pending ~= nil end
+
+-- Import or remove one page. A successful import replaces its old object in the same update.
+function M.drainOne()
+  if not pending then return true end
+  if not scenetree or not scenetree.MissionGroup then return failed('sign scene is not ready') end
+  if next(active) and not scenetree.findObject(GROUP) then active, lastKey = {}, nil end
+  local page = nextPage()
+  if not page then
+    local id = obsolete()
+    if id then
+      local obj = active[id].object
+      local ok, why = pcall(obj.delete, obj)
+      if not ok then return failed(why) end
+      active[id], lastKey = nil, nil
+      removals = removals + 1
+    end
+    finishIfIdle()
+    return true
   end
-  local key = keyFor(signs, activeOverflow)
-  if key == lastKey then return true end
-  local new, current, overflow = {}, {}, false
-  -- Only change batches whose contents changed. Keep all old meshes until import succeeds.
+
+  local id, old = page.id, active[page.id]
+  local retire = old and id
+  if not old then
+    local count = 0
+    for _ in pairs(active) do count = count + 1 end
+    if count >= MAX_BATCHES then retire = obsolete() end
+  end
+  local new, object = {}, nil
+  local bank = old and old.bank == 1 and 2 or 1
   local ok, failure = pcall(function()
-    local batches
-    batches, overflow = batchesFor(signs)
-    if #batches == 0 then error('no sign lettering could be built') end
     if not FS:directoryExists(FOLDER) then FS:directoryCreate(FOLDER, true) end
     if not scenetree.findObject(ink) then
       loadJsonMaterialsFile(MATERIAL_FILE)
       if not scenetree.findObject(ink) then error('could not load sign materials ' .. MATERIAL_FILE) end
     end
-    local group = sceneGroup()
-    for _, page in ipairs(batches) do
-      local old = active[page.id]
-      if old and old.key == page.key then
-        current[page.id] = old
-      else
-        local batch = newBatch(page.entries[1].sign)
-        for _, entry in ipairs(page.entries) do
-          panel(batch, entry.sign, entry.lettering, entry.subtitle, entry.subtitleScale)
-        end
-        local bank = old and old.bank == 1 and 2 or 1
-        current[page.id] = {key = page.key, bank = bank, object = render(batch, bank, page.id, group, new)}
-      end
+    local batch = newBatch(page.entries[1].sign)
+    for _, entry in ipairs(page.entries) do
+      panel(batch, entry.sign, entry.lettering, entry.subtitle, entry.subtitleScale)
     end
+    object = render(batch, bank, id, sceneGroup(), new)
+    if retire then active[retire].object:delete() end
   end)
   if not ok then
     for _, obj in ipairs(new) do pcall(obj.delete, obj) end
-    warn(failure)
-    return false, failure
+    return failed(failure)
   end
-  for i, old in pairs(active) do
-    if current[i] ~= old then old.object:delete() end
-  end
-  active, lastKey, activeOverflow = current, overflow ~= activeOverflow and keyFor(signs, overflow) or key, overflow
+  if retire then active[retire] = nil end
+  active[id], lastKey, lastPage = {key = page.key, bank = bank, object = object}, nil, id
+  imports = imports + 1
+  finishIfIdle()
   return true
+end
+
+function M.stats()
+  return {imports = imports, removals = removals, failures = failures, pending = M.hasWork()}
 end
 
 return M

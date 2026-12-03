@@ -302,6 +302,35 @@ end
 serverSend({ type = 'far_remove', anchorId = 1, key = '1_5_0' })
 T.check(pumpUntil(function() return #S.liveOf('TSStatic') == 4 end, 50), 'far_remove applied')
 
+do
+  local remaining, drains, samples = 3, {}, {}
+  local governor = core._governor()
+  local oldTry, oldCharge = governor.try, governor.charge
+  local allow, charged = false, 0
+  governor.try = function(self, kind, lane)
+    if kind == 'storefront' then return allow and lane == 'mid' end
+    return oldTry(self, kind, lane)
+  end
+  governor.charge = function(self, kind, ms, lane)
+    if kind == 'storefront' then charged = charged + 1; return end
+    oldCharge(self, kind, ms, lane)
+  end
+  beamngEarth_frBusinessSigns = {
+    hasWork = function() return remaining > 0 end,
+    drainOne = function() remaining = remaining - 1; drains[#drains + 1] = frameNo end,
+  }
+  local oldReport = beamngEarth_report
+  beamngEarth_report = { noteStorefrontWork = function(ms) samples[#samples + 1] = ms end }
+  frame()
+  T.check(remaining == 3, 'storefront work waits for a governor slot')
+  allow = true
+  frames(4)
+  T.check(remaining == 0 and #drains == 3 and drains[1] < drains[2] and drains[2] < drains[3]
+      and charged == 3 and #samples == 3, 'one storefront operation per frame, charged and profiled')
+  beamngEarth_report, beamngEarth_frBusinessSigns = oldReport, nil
+  governor.try, governor.charge = oldTry, oldCharge
+end
+
 -- poses at ~2 Hz, with velocity
 veh.vel = vec3(20, 1, 0)
 local p0 = #received('pose')
@@ -397,20 +426,34 @@ veh.vel = vec3(58, 0, 0)
 serverSend({ type = 'block_base', anchorId = 1, cx = 0, cy = 0, base = '/old.jpg', baseSize = 2048 })
 frames(2)
 T.check(not tb.renderEnabled, 'late photo of the previous block leaves the far tiles visible')
+local photosBefore = core._state().baseRefreshes or 0
+serverSend({ type = 'block_base', anchorId = 1, cx = 256, cy = 0, base = '/intermediate.jpg', baseSize = 2048 })
 serverSend({ type = 'block_base', anchorId = 1, cx = 256, cy = 0, base = '/current.jpg', baseSize = 2048 })
-frames(2)
+T.check(pumpUntil(function() return terrainmod.base() == '/current.jpg' end, 80), 'the late base photo gets a heavy slot')
 T.check(tb.renderEnabled and not farfield.rawView() and require('beamngEarth/terrain').base() == '/current.jpg',
   'first photo replaces the far ground even at 130 mph')
+T.check(core._state().baseRefreshes == photosBefore + 1 and core._governor():isHeavyFrame(),
+  'a burst of late photos installs only the newest one and leaves the rest of the scenery budget idle')
 core.PHOTOLESS_FAR_GROUND = false
 core._blockPhotoInstalled(nil)
 T.check(tb.renderEnabled and not farfield.rawView(), 'by default a photo-less block is drawn, its far tiles covered')
 core._blockPhotoInstalled('/current.jpg')
 veh.vel = vec3(0, 0, 0)
+frames(2)
+local afterFirstPhoto = core._state().baseRefreshes
+local grade = { type = 'terrain_refresh', anchorId = 1, cx = 256, cy = 0, heightmap = '/regrade.png',
+  size = 1024, squareSize = SQ, zBase = 1110, maxHeight = 1024, q = 1 / 64 }
+serverSend({ type = 'block_base', anchorId = 1, cx = 256, cy = 0, base = '/graded.jpg', baseSize = 2048 })
+serverSend(grade)
+T.check(pumpUntil(function() return tb.lastImport.path == grade.heightmap end, 80), 'the current ground is regraded')
+T.check(terrainmod.base() == '/graded.jpg' and core._state().baseRefreshes == afterFirstPhoto,
+  'the late photo rides on the terrain refresh instead of rebinding the base separately')
 core.setNearVisual('terrain')
 -- stale / foreign answers are ignored
+local importsBeforeStale = calls.importMaps
 serverSend({ type = 'terrain_ready', requestId = 999, anchorId = 1, cx = 0, cy = 0, heightmap = '/x.png', size = 1024 })
 frames(5)
-T.check(calls.importMaps == imports + 1, 'stale terrain_ready ignored')
+T.check(calls.importMaps == importsBeforeStale, 'stale terrain_ready ignored')
 
 ------------------------------------------------------------------------------------------
 -- origin rebase at 10 km (its anchor at the player, unsnapped: the frame change's geometry; snapped below)
@@ -755,7 +798,7 @@ T.check(lattice.N == 512 and lattice.HALF == 512 and follow.GRID == 128 and foll
 local rq = last('prepare_anchor')
 T.check(rq.cx % 128 == 0 and rq.cy % 128 == 0 and math.abs(rq.cx - veh.pos.x) <= follow.MIN_LEAD + 64, 'resync hint on the 128 m grid (at most MIN_LEAD ahead)')
 local imp512 = calls.importMaps
--- the graded block (terrain_refresh) can come before its anchor's commit: kept and swapped in after it
+-- The graded block can arrive first. Import it with the anchor, saving a second terrain commit.
 serverSend({ type = 'terrain_refresh', anchorId = 7, cx = rq.cx, cy = rq.cy, heightmap = '/temp/beamngEarth/s5/hm_7g.png',
   size = 512, squareSize = SQ, zBase = 1120, maxHeight = 1024, q = 1 / 64 })
 frames(2)
@@ -765,11 +808,21 @@ serverSend({ type = 'anchor_ready', requestId = rq.requestId, anchorId = 7, lat 
     zBase = 1120, maxHeight = 1024, q = 1 / 64 } })
 T.check(pumpUntil(function() return calls.importMaps >= imp512 + 1 end, 10), '512: the size-512 anchor terrain is accepted and imported')
 frames(2)
-T.check(calls.importMaps == imp512 + 2 and tb.lastImport.path == '/temp/beamngEarth/s5/hm_7g.png',
-  'the graded block that came first is swapped in once its anchor is committed')
+T.check(calls.importMaps == imp512 + 1 and tb.lastImport.path == '/temp/beamngEarth/s5/hm_7g.png',
+  'the graded block that came first is the only import for the new anchor')
 T.check(last('commit_anchor').anchorId == 7, '512: resync committed')
 T.check(tb.pos.x == rq.cx - 512 and tb.pos.y == rq.cy - 512, '512: block position = (cx-512, cy-512)')
 T.check(tb.lastImport.maps[1].path:match('beamngEarth_layer_512%.png$') ~= nil, '512: the 512 layer map with the 512 heightmap')
+do
+  for _, variant in ipairs({ 'first', 'latest' }) do
+    serverSend({ type = 'terrain_refresh', anchorId = 7, cx = rq.cx, cy = rq.cy,
+      heightmap = '/temp/beamngEarth/' .. variant .. '.png', size = 512, squareSize = SQ,
+      zBase = 1120, maxHeight = 1024, q = 1 / 64 })
+  end
+  T.check(pumpUntil(function() return calls.importMaps == imp512 + 2 end, 100), 'current block refresh eventually commits')
+  T.check(core._governor():isHeavyFrame() and tb.lastImport.path == '/temp/beamngEarth/latest.png',
+    'only the latest refresh imports, in its own heavy slot')
+end
 -- terrain-follow on the 512 table: prepare past 128 m, a 1024² answer is refused
 veh.pos = vec3(rq.cx + 140, rq.cy, 1200)
 veh.vel = vec3(30, 0, 0)

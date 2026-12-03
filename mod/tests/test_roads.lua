@@ -402,6 +402,17 @@ do
     local _, ordinaryKey = roads.nextWalk({ { key = key, what = 'bld', renderOnly = true } })
     T.check(signKey == ordinaryKey, 'far and behind signage keeps the normal render priority')
   end
+  roads.update(gov, 2, nil, { x = 128, y = 128 })
+  local behind = { key = '2:0_0', what = 'walkcol' }
+  local cameraBoard = { key = behind.key, what = 'exits', renderOnly = true }
+  local cameraSign = { key = behind.key, what = 'signs', renderOnly = true }
+  q = { behind, cameraBoard, cameraSign, behind, { key = '2:2_0', what = 'walkcol' } }
+  local cameraPick, cameraPriority, cameraGap = roads.nextWalk(q)
+  T.check(cameraPick == 2 and cameraPriority == roads.SIGN_RENDER_AFTER_M and cameraGap == 0,
+    'adjacent parts of one tile keep the camera policy per part and preserve ties')
+  q[2], q[3] = behind, behind
+  T.check(roads.nextWalk(q) == 5, 'camera distance does not promote colliders from the same tile')
+  roads.update(gov, 2)
   roads.SURFACE_FIRST = false
   function car:getVelocity() return vec3(0, 0, 0) end
   roads.update(gov, 2)

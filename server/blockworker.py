@@ -1644,7 +1644,7 @@ TILE_STAGE_KIND = {"warm": "shared", "anchor": "shared", "profiles": "shared", "
                    "build_tile": "content", "rails": "content", "airports": "content", "doors_park": "content",
                    "markings": "content", "guardrails": "content", "medians": "content", "mesh": "skin",
                    "plazas": "skin", "deck_mesh": "content", "tunnel_mesh": "content", "railways": "content",
-                   "bld": "content", "powerlines": "content", "write": "skin"}
+                   "bld": "content", "powerlines": "content", "road_write": "skin", "puddles": "skin", "write": "skin"}
 _tile_stages = threading.local()
 
 
@@ -2088,7 +2088,7 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
         props[:] = furniture.off_buildings(props, rings)     # (no street tree in a house)
         if natural.TREES and frontage_country != "FR":   # French streets check both tree groups after frontage placement
             props[:] = natural.off_mapped(props, frame, tx, ty, _s.md, (furniture.G_STREET_TREE,))
-        props.extend(buildingsmod.doors(items, lines, x0, y0, drives, infer_fences=frontage_country != "FR"))
+        props.extend(buildingsmod.doors(items, lines, x0, y0, drives, infer_fences=frontage_country != "FR", frame=frame))
         props.extend(buildingsmod.toll_booth_rows(items, x0, y0))
         drives.extend(buildingsmod.garage_drives(items, lines, x0, y0))
         chunks += drives
@@ -3229,6 +3229,7 @@ def _geo_skin_build(aid, lat, lon, zoom, gx, gy, out_dir, vfs_dir, sidewalks, li
     if mesh is not None:
         roadmeshmod.write(os.path.join(out_dir, names["road"]), mesh)
         data["road"] = {"shape": f"{vfs_dir}/{names['road']}", "pos": list(origin)}
+        mark("road_write")
         # the puddles (roadwear.puddle_chunks): a mesh of their own, draped as the road's, which the mod draws only
         # while the ground is wet (roads.lua setPuddles)
         pmesh = roadmeshmod.build(frame, chunks, elev, origin, lift, clip=bbox, follow=True, q=q, drawn=drawn,

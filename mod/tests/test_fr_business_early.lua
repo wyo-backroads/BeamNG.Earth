@@ -48,4 +48,26 @@ expected[1][10] = nil
 local flush = placement.place(api, nil, nil, pose, labels, pharmacy, expected)
 T.check(flush[1] and not flush[1].pharmacyBlade, 'the display stays on the board where clearance is unknown')
 
+local tenants = {
+  {id = 'a', category = 'bakery', lat = 201, lon = 9},
+  {id = 'b', category = 'bakery', lat = 203, lon = 9},
+}
+local shared = placement.prepare(api, tenants, buildings, pose, labels)
+local left = {x = 192, y = -4, z = 8}
+local right = {x = 216, y = -4, z = 8}
+local graphReads = 0
+map = {
+  getMap = function() graphReads = graphReads + 1; return nil end,
+  findClosestRoad = function() return nil end,
+}
+probes, ready = 0, false
+local before = placement.place(api, nil, nil, left, labels, shared, expected)
+local after = placement.place(api, nil, nil, right, labels, shared, expected)
+T.check(#before == 2 and #after == 2 and before[1].id == after[2].id and before[2].id == after[1].id,
+  'co-tenants remain nearest first when the vehicle moves past their shared frontage')
+T.check(before[1].x == after[2].x and before[2].x == after[1].x and probes == 0 and graphReads == 0,
+  'reversing camera priority preserves both exact sign slots without probing the road graph or collisions')
+T.check(#placement.place(api, nil, nil, right, labels, shared) == 0 and probes > 0 and graphReads == 1,
+  'a previously measured wall does not replace live proof after its visible tile goes away')
+
 T.done('Early French storefront façade placement')

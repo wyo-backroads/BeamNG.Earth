@@ -4,6 +4,7 @@ from unittest.mock import patch
 import numpy as np
 
 import buildings
+from frchurchfacades import CATHEDRAL_BUTTRESS_DEPTH_M
 import frlandmarkbuildings as landmarks
 import geodesy
 import mapgeom
@@ -48,12 +49,17 @@ class FrenchLandmarkTest(unittest.TestCase):
                     self.assertLess(len(lite[2]), len(near[2]))
                     self.assertLess(len(collision[2]), len(near[2]))
                     self.assertGreater(len(collision[2]), 0)
+                    allowance = CATHEDRAL_BUTTRESS_DEPTH_M+.01 if family == 'cathedral' else .04
                     for mesh in (near, lite, collision):
                         vertices = mesh[0]
+                        margin = allowance if mesh is near else .04
                         self.assertTrue(np.isfinite(vertices).all())
                         self.assertAlmostEqual(float(vertices[:, 2].max()), spec.fr_landmark[1], places=4)
-                        self.assertTrue(np.all(vertices[:, :2].min(0) >= spec.ring.min(0)-.04))
-                        self.assertTrue(np.all(vertices[:, :2].max(0) <= spec.ring.max(0)+.04))
+                        self.assertTrue(np.all(vertices[:, :2].min(0) >= spec.ring.min(0)-margin))
+                        self.assertTrue(np.all(vertices[:, :2].max(0) <= spec.ring.max(0)+margin))
+                    if family == 'cathedral':
+                        self.assertAlmostEqual(float(spec.ring.min(0)[1]-near[0][:, 1].min()),
+                                               CATHEDRAL_BUTTRESS_DEPTH_M, places=4)
                     profiles.append(tuple(np.unique(lite[0][:, 2].round(3))))
             self.assertEqual(len(set(profiles)), len(target))
 

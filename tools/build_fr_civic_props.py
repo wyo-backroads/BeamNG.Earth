@@ -1,7 +1,6 @@
 """Original low-poly French stone fountain basins. Build from the repository root."""
 
 import json
-import math
 from pathlib import Path
 import uuid
 
@@ -10,8 +9,8 @@ from build_fr_town_props import beam, loft, polar
 
 
 OUT = Path(__file__).resolve().parents[1] / 'mod/beamng_earth/levels/beamng_earth/art/shapes/beamngEarth/fr_civic_props'
-STONE, TRIM, BASE, METAL, WATER, RIPPLE, JET = ('bne_fr_fountain_' + m for m in (
-    'stone', 'trim', 'base', 'bronze', 'water', 'ripple', 'jet',
+STONE, TRIM, BASE, METAL, WATER, RIPPLE = ('bne_fr_fountain_' + m for m in (
+    'stone', 'trim', 'base', 'bronze', 'water', 'ripple',
 ))
 PALETTE = {
     STONE: ((.51, .48, .42), 0., .89),
@@ -20,7 +19,6 @@ PALETTE = {
     METAL: ((.12, .22, .18), .62, .46),
     WATER: ((.039, .19, .21), .11, .22),
     RIPPLE: ((.10, .30, .31), .09, .24),
-    JET: ((.37, .60, .63), .04, .30),
 }
 
 
@@ -48,24 +46,6 @@ def water_plane(mesh, circle, radius, z, detail):
     mesh.face(WATER, ring(.22, z, circle))
 
 
-def arc(mesh, angle, start, end, rise, detail):
-    """Two narrow crossed strips make a readable water jet from either side."""
-    dx, dy = math.cos(angle), math.sin(angle)
-    segments = 7 if detail else 3
-    for blade in (0, 1):
-        last = None
-        for i in range(segments + 1):
-            t = i / segments
-            r = start[0] + (end[0] - start[0]) * t
-            z = start[1] + (end[1] - start[1]) * t + 4 * rise * t * (1 - t)
-            a = .025 - .013 * t
-            d = (-dy * a, dx * a, 0.) if blade == 0 else (0., 0., a)
-            edge = ((dx * r - d[0], dy * r - d[1], z - d[2]), (dx * r + d[0], dy * r + d[1], z + d[2]))
-            if last is not None:
-                mesh.face(JET, [last[0], last[1], edge[1], edge[0]])
-            last = edge
-
-
 def fountain(octagon, detail):
     mesh = Mesh(12 if detail else 8)
     sides = 8 if octagon else 28 if detail else 12
@@ -90,9 +70,6 @@ def fountain(octagon, detail):
             # A narrow recess between coping stones.
             beam(mesh, BASE, (2.107*u, 2.107*v, rim_top+.001),
                  (2.30*u, 2.30*v, rim_top+.001), .008)
-    for x, y in polar((6 if octagon else 4) if detail else 2):
-        arc(mesh, math.atan2(y, x), (.17, 1.67), (1.63, rim_top - .065), .22 if octagon else .15, detail)
-    arc(mesh, .45, (.045, 1.80), (.60, 1.51), .88 if octagon else .63, detail)
     return mesh
 
 
@@ -129,7 +106,7 @@ def build(out=OUT):
     write_dae(out / f'{name}.dae', name, [(38, mirror(True)), (5, mirror(False))], Mesh())
     materials = {name: {'name': name, 'class': 'Material', 'mapTo': name, 'version': 1.5,
                         'persistentId': str(uuid.uuid5(uuid.NAMESPACE_URL, 'beamng-earth:' + name)),
-                        'doubleSided': name == JET,
+                        'doubleSided': False,
                         'Stages': [{'baseColorFactor': [*color, 1.], 'metallicFactor': metal, 'roughnessFactor': rough}]}
                  for name, (color, metal, rough) in PALETTE.items()}
     (out / 'main.materials.json').write_text(json.dumps(materials, indent=2) + '\n', encoding='utf-8')

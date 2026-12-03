@@ -8,6 +8,7 @@ INDUSTRIAL = frozenset(('industrial', 'warehouse', 'manufacture', 'factory', 'ha
 RETAIL = frozenset(('retail', 'supermarket', 'shop', 'mall', 'hardware', 'garden_centre', 'doityourself'))
 COMMERCIAL = RETAIL | frozenset(('commercial', 'laboratory', 'research'))
 TYPED = INDUSTRIAL | COMMERCIAL
+MIN_FRONTAGE_M = 10.5
 
 
 class Fit(NamedTuple):
@@ -82,9 +83,9 @@ def profile(spec, attrs, lat, lon):
     """Only typed businesses qualify. An industrial land-use polygon alone proves no building use."""
     cls = spec.cls
     if cls not in TYPED or spec.fr_detail == 'historic' or attrs.get('building_height') is not None or attrs.get('_parts_drawn') \
-            or attrs.get('_fr_part') or attrs.get('bridge_part') or spec.holes or spec.deck or spec.portal or spec.porch \
+            or attrs.get('_fr_part') or attrs.get('bridge_part') or spec.deck or spec.portal or spec.porch \
             or (spec.min_h or 0.) > .05 or not 3.6 <= spec.height <= 16. or (spec.floors or 1) > 3 \
-            or not 4 <= len(spec.ring) <= 16:
+            or not 3 <= len(spec.ring) <= 64:
         return None
     lat, lon = attrs.get('_fr_location', (lat, lon))
     if lat is None or lon is None or not 41.3 < lat < 51.2 or not -5.3 < lon < 9.8:
@@ -99,7 +100,7 @@ def profile(spec, attrs, lat, lon):
     lengths = [dmath.hypot(float(q[0]-p[0]), float(q[1]-p[1]))
                for p, q in zip(spec.ring, (*spec.ring[1:], spec.ring[0]))]
     wide = max(lengths)
-    if not all(map(dmath.isfinite, lengths)) or wide < 10.5:
+    if not all(map(dmath.isfinite, lengths)) or wide < MIN_FRONTAGE_M:
         return None
     designation = ' '.join((cls, str(attrs.get('subtype') or ''), str(attrs.get('name') or ''))).casefold()
     for number, words in NAMED:
@@ -231,10 +232,10 @@ def walls(mesh, spec, ring, z0, z_eave, looks, *, lite=False):
         if not dmath.isfinite(length):
             return False
         edges.append((x, y, u/length, v/length, length) if length > .01 else (x, y, 0., 0., 0.))
-    front = next((i for i in spec.street or () if 0 <= i < len(edges) and edges[i][4] >= 8.5), None)
+    front = next((i for i in spec.street or () if 0 <= i < len(edges) and edges[i][4] >= MIN_FRONTAGE_M), None)
     if front is None:
         front = max(range(len(edges)), key=lambda i: edges[i][4])
-    if edges[front][4] < 10.5:
+    if edges[front][4] < MIN_FRONTAGE_M:
         return False
     import buildings as b
 

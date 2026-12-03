@@ -151,18 +151,24 @@ def roof(m, spec, ze, mats):
     def p(s, t, h):
         xy = c + u * s + v * t
         return (*xy, h)
-    def facet(stz):
+    def facet(stz, end_pitch=None):
         stz = [entry for i, entry in enumerate(stz) if i == 0 or entry != stz[i - 1]]
         if stz[-1] == stz[0]:
             stz.pop()
-        uv = [(s / 2.4, (W - abs(t)) / max(dmath.cos(math.radians(spec.pitch)), .1) / 2.4) for s, t, _ in stz]
+        if end_pitch is None:
+            uv = [(s / 2.4, (W - abs(t)) / max(dmath.cos(math.radians(spec.pitch)), .1) / 2.4) for s, t, _ in stz]
+        else:
+            # The hip's eave runs across the ridge axis. Its two corners
+            # have the same s and |t|, so a side-slope UV collapses the face.
+            scale = float(dnp.hypot(1., end_pitch)) / 2.4
+            uv = [(t / 2.4, (L - abs(s)) * scale) for s, t, _ in stz]
         face(m, [p(*r) for r in stz], rm, (0, 0, 1), uv)
     if spec.roof == "hipped":
         r = 0. if L - W < .01 else L - W
         facet([(-L, -W, z), (L, -W, z), (r, 0, top), (-r, 0, top)])
         facet([(L, W, z), (-L, W, z), (-r, 0, top), (r, 0, top)])
         for sign in (-1, 1):
-            facet([(sign * L, -W, z), (sign * L, W, z), (sign * r, 0, top)])
+            facet([(sign * L, -W, z), (sign * L, W, z), (sign * r, 0, top)], rise / (L - r))
         return
     half = spec.roof == "half-hipped"
     cut, inset = _half_hip_dimensions(L, W) if half else (0., 0.)
@@ -176,7 +182,7 @@ def roof(m, spec, ze, mats):
         facet(stz)
     for sign in (-1, 1):
         if half:
-            facet([(sign * L, -cut, zcut), (sign * L, cut, zcut), (sign * (L - inset), 0, top)])
+            facet([(sign * L, -cut, zcut), (sign * L, cut, zcut), (sign * (L - inset), 0, top)], cut * tangent / inset)
             # The wall's truncation follows the underside of that little hip.
             f = min(eave / max(inset, .001), 1.)
             end_z, end_w = zcut + (top - zcut) * f, cut * (1 - f)

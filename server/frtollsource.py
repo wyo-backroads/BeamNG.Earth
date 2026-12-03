@@ -16,6 +16,58 @@ ROAD_CLASSES = frozenset(('motorway', 'trunk', 'primary', 'secondary', 'tertiary
                           'residential', 'living_street', 'service', 'unknown'))
 PRIVATE = frozenset(('no', 'private', 'customers', 'permit', 'delivery'))
 
+# A43 La Tour-du-Pin: these four `tunnel=building_passage` ways cross the
+# open-sided toll roof w65329430 (`building=roof`, `wall=no`, `barrier=toll_booth`).
+# Overture converts the passages' `layer=-1` into underground road spans.
+# Match the reviewed versions so a future enclosed structure cannot inherit it.
+# https://www.openstreetmap.org/way/65329430
+OPEN_CANOPY_WAYS = frozenset(('w371653214@2', 'w7970720@6', 'w371653217@2', 'w8268944@9'))
+OPEN_CANOPY_CELLS = frozenset(f'14/{x}/{y}' for x in (8438, 8439, 8440) for y in (5856, 5857, 5858))
+OPEN_CANOPY_VERSION = 'fr-open-toll-canopy-v1'
+
+
+def open_canopy_cell(cell):
+    return cell is not None and cell[0] in OPEN_CANOPY_CELLS
+
+
+def open_canopy_spans(feats):
+    """Reviewed OSM spans within merged roads, without reclassifying other tunnels."""
+    cell = feats.__dict__.get('_bnge_cell')
+    if cell is not None and not open_canopy_cell(cell):
+        return {}
+    spans = defaultdict(list)
+    sources = feats.rules.get('src_ways')
+    if sources is not None:
+        for i, way, start, end in zip(sources.feature, sources.value, sources.start, sources.end):
+            if way in OPEN_CANOPY_WAYS:
+                spans[int(i)].append((float(start), float(end)))
+    records = feats.attrs.get('src_record')
+    if records is not None:
+        for i, way in enumerate(records):
+            if way in OPEN_CANOPY_WAYS and (sources is None or not len(sources.rows(i))):
+                spans[i].append((0., 1.))
+    for parts in spans.values():
+        parts.sort()
+    return spans
+
+
+def without_open_canopy_tunnels(rows, spans):
+    """Retain a range unless its whole tunnel extent is verified as open canopy."""
+    features, starts, ends, kinds = rows
+    keep = None
+    for i in np.flatnonzero(kinds == 2):
+        after = starts[i]
+        for start, end in spans.get(features[i], ()):
+            if start > after + 1e-7:
+                break
+            after = max(after, end)
+            if after >= ends[i] - 1e-7:
+                if keep is None:
+                    keep = np.ones(len(kinds), bool)
+                keep[i] = False
+                break
+    return rows if keep is None else tuple(col[keep] for col in rows)
+
 
 def public(tags):
     access = next((str(tags[k]).lower() for k in ('motorcar', 'motor_vehicle', 'vehicle', 'access') if tags.get(k)), '')

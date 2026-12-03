@@ -227,6 +227,8 @@ local function capture()
       d.anchorId = st.anchorId
     end
   end
+  local storefronts = rawget(_G, 'beamngEarth_frBusinessSigns')
+  if storefronts and storefronts.status then d.storefronts = safe(storefronts.status) end
   local veh = getPlayerVehicle and getPlayerVehicle(0)
   if veh then
     local p, v, f = veh:getPosition(), veh:getVelocity(), veh:getDirectionVector()
@@ -342,10 +344,24 @@ function M.profiler(seconds)
     pcall(sender.askContext, rel, start)
   end
   prof = { t0 = now(), dur = tonumber(seconds) or M.BENCH_S, dts = {}, held = {}, track = {}, hitches = {}, dir = rel,
+    storefrontWork = {}, terrainWork = {},
     lastSample = -1, start = start, form = pending }
   toast, toastUntil = string.format('Performance profiler: recording %d s (keep driving)', prof.dur), now() + 3
 end
 M.benchmark = M.profiler   -- the input action (beamngEarth_reportBench) and older console calls
+
+-- The same elapsed clock as the frame intervals lets us compare streaming work with each hitch.
+function M.noteStorefrontWork(ms)
+  if not prof then return end
+  local work = prof.storefrontWork
+  work[#work + 1] = { t = now() - prof.t0, ms = ms }
+end
+
+function M.noteTerrainWork(kind, ms)
+  if not prof then return end
+  local work = prof.terrainWork
+  work[#work + 1] = { t = now() - prof.t0, kind = kind, ms = ms }
+end
 
 -- Ctrl+Shift+E while the profiler runs: the report window opens when it ends.
 function M.profilerAttach()
@@ -377,15 +393,9 @@ local function profFrame(frameAtMs, prevFrameAtMs, why)
     local p = veh and veh:getPosition()
     local s = { t = math.floor(t), pos = p and { p.x, p.y, p.z } or nil,
       speedMph = veh and veh:getVelocity():length() * 2.23694 or nil }
-    if core and core.status then
-      local ok, st = pcall(function() return loadstring('return ' .. core.status())() end)
-      if ok and type(st) == 'table' then
-        s.lat, s.lon = st.player and st.player.lat, st.player and st.player.lon
-        s.far = st.far and { live = st.far.live, queued = st.far.queued } or nil
-        s.trees = st.trees and st.trees.items or nil
-        s.sea = st.sea and st.sea.tiles or nil
-        s.pacerWait = st.pacer and st.pacer.wait or nil     -- (the frame pacer's sleep, inside the engine's LuaPre)
-      end
+    if core and core.profileSample then
+      local ok, sample = pcall(core.profileSample)
+      if ok then for key, value in pairs(sample) do s[key] = value end end
     end
     s.metrics = metrics or engineMetrics()
     b.track[#b.track + 1] = s
@@ -396,6 +406,8 @@ local function profFrame(frameAtMs, prevFrameAtMs, why)
     data.bench = stats(b.dts, b.held)
     data.bench.seconds = t
     data.bench.hitches = b.hitches
+    data.bench.storefrontWork = b.storefrontWork
+    data.bench.terrainWork = b.terrainWork
     data.track = b.track
     data.endState = capture()
     prof = nil

@@ -207,7 +207,10 @@ def interpret(r):
     cls[use == USES.index("Industriel")] = "industrial"
     cls[use == USES.index("Agricole")] = "farm_auxiliary"
     cls[((use == USES.index("Annexe")) | r["light"]) & (area < SHED_MAX_M2)] = "shed"
-    cls[(use == USES.index("Résidentiel")) & (r["dwell"] == 1) & (r["floors"] <= 3) & (area < HOUSE_MAX_M2)] = "house"
+    residential = use == USES.index("Résidentiel")
+    cls[residential & (r["dwell"] == 1) & (r["floors"] <= 3) & (area < HOUSE_MAX_M2)] = "house"
+    # Missing levels or dwellings leave the use unresolved. Explicit map classes still win in join().
+    cls[residential & (r["dwell"] >= 3) & (r["floors"] >= 3) & ~r["light"]] = "apartments"
     cls[nat == NATURES.index("Serre")] = "greenhouse"
     cls[nat == NATURES.index("Silo")] = "silo"
     cls[nat == NATURES.index("Eglise")] = "church"
