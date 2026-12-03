@@ -1,5 +1,8 @@
 """Representative village church materials and bell-tower forms for France."""
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from functools import lru_cache
+
+from frchurchera import construction_period, era_from
 
 
 @dataclass(frozen=True)
@@ -36,5 +39,24 @@ STYLES = {
 }
 
 
-def for_region(region):
-    return STYLES.get(region, STYLES['central'])
+@lru_cache(maxsize=128)
+def for_region(region, era=None):
+    """Keep regional masonry and roofing while selecting the forms of a mapped architectural era."""
+    style = STYLES.get(region, STYLES['central'])
+    local_gable = style.crown in ('bell_wall', 'stepped_wall', 'saddleback')
+    if era == 'romanesque':
+        return replace(style, crown=style.crown if local_gable else 'hip', pitch=min(style.pitch, .76),
+                       pointed=False, dressed=False)
+    if era == 'gothic':
+        return replace(style, crown='gothic_needle', pointed=True, dressed=True)
+    if era == 'renaissance':
+        return replace(style, crown=style.crown if local_gable else 'lantern', pointed=False, dressed=True)
+    if era == 'baroque':
+        crown = style.crown if local_gable or style.crown == 'onion' else 'lantern'
+        return replace(style, crown=crown, pointed=False, dressed=True)
+    if era == 'neoclassical':
+        return replace(style, crown=style.crown if local_gable else 'hip', pitch=min(style.pitch, .68),
+                       pointed=False, dressed=True)
+    if era == 'revival':
+        return replace(style, dressed=True)
+    return style

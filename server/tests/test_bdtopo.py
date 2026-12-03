@@ -100,6 +100,12 @@ class ParseTest(unittest.TestCase):
                           feature(square(5.01, 43.0), hauteur=9.0, materiaux_des_murs="30", usage_1="Industriel")])
         self.assertEqual(list(bdtopo.interpret(r)["facade_material"]), ["plaster", "concrete"])
 
+    def test_construction_dates_use_only_valid_appearance_dates(self):
+        dates = ("1750-01-01Z", "1996-01-01", None, False, "0000-01-01Z", "9999-01-01Z", "2001-02-29Z", "bad")
+        r = bdtopo.parse([feature(square(AIX[1] + i * .001, AIX[0]), date_d_apparition=date,
+                                  date_creation="2010-08-17T10:50:14.594Z") for i, date in enumerate(dates)])
+        self.assertEqual(r["year"].tolist(), [1750, 1996, 0, 0, 0, 0, 0, 0])
+
 
 class JoinTest(unittest.TestCase):
     def setUp(self):
@@ -144,6 +150,17 @@ class JoinTest(unittest.TestCase):
     def test_no_match_no_new_attrs(self):
         self.assertIsNone(bdtopo.join(layer([square(6.0, 44.0)]), self.recs))
         self.assertIsNone(bdtopo.join(layer([square(self.lon, self.lat)]), bdtopo.EMPTY))
+
+    def test_join_keeps_construction_date_provenance_and_missing_rows(self):
+        rings = [square(self.lon + i * .001, self.lat) for i in range(3)]
+        f = layer(rings)
+        f.attrs["_osm_year"] = np.array([1773., np.nan, np.nan], np.float32)
+        recs = bdtopo.Records(bdtopo.parse([feature(rings[0], date_d_apparition="1800-01-01Z"), feature(rings[1])]))
+        a = bdtopo.join(f, recs)
+        self.assertEqual(a["_bdtopo_year"][0], 1800)
+        self.assertTrue(np.isnan(a["_bdtopo_year"][1:]).all())
+        self.assertEqual(a["_osm_year"][0], 1773)
+        self.assertNotIn("_bdtopo_year", f.attrs)
 
     def test_apartments_require_measured_residential_use_floors_and_dwellings(self):
         rings = [square(self.lon + i * .001, self.lat) for i in range(5)]
@@ -202,6 +219,7 @@ class FakeFetcher:
     def get(self, url, kind="demand", lane=None, headers=None):
         import json
         self.calls += 1
+        self.url = url
         time.sleep(self.delay)
         if self.fail:
             raise IOError("offline")
@@ -219,15 +237,34 @@ class SourceTest(unittest.TestCase):
     def test_downloaded_once_kept_on_disk_and_joined(self):
         key = mapcells.cell_of(*AIX)
         with tempfile.TemporaryDirectory() as d:
-            fx = FakeFetcher([feature(square(AIX[1], AIX[0]), hauteur=12.0)])
+            ring = square(AIX[1], AIX[0])
+            fx = FakeFetcher([feature(ring, hauteur=12.0, date_d_apparition="1880-01-01Z")])
             s = bdtopo.Source(d, fx)
             self.assertTrue(s.wait([key]))
             self.assertEqual(fx.calls, 1)
+            self.assertIn(",date_d_apparition&BBOX=", fx.url)
             self.assertTrue(os.path.exists(s.path(key)))
             s2 = bdtopo.Source(d, FakeFetcher([], fail=True))
             self.assertEqual(s2.cached(key).n, 1)
+            self.assertEqual(bdtopo.join(layer([ring]), s2.cached(key))["_bdtopo_year"][0], 1880)
             self.assertTrue(bdtopo.credited_near(d, AIX[0], AIX[1], 1500.0))
             self.assertFalse(bdtopo.credited_near(d, 39.29, -76.61, 1500.0))
+
+    def test_older_cell_stays_useful_without_a_refresh_request(self):
+        key = mapcells.cell_of(*AIX)
+        with tempfile.TemporaryDirectory() as d:
+            fx = FakeFetcher([], fail=True)
+            s = bdtopo.Source(d, fx)
+            ring = square(AIX[1], AIX[0])
+            original = bdtopo.parse([feature(ring, hauteur=12.0)])
+            p = s.path(key)
+            os.makedirs(os.path.dirname(p))
+            np.savez_compressed(p, **{name: original[name] for name in bdtopo.FIELDS_NPZ})
+            self.assertTrue(s.wait([key]))
+            a = bdtopo.join(layer([ring]), s.cached(key))
+            self.assertEqual(a["height"][0], 12.)
+            self.assertNotIn("_bdtopo_year", a)
+            self.assertEqual(fx.calls, 0)
 
     def test_a_slow_answer_is_waited_for_at_most_the_bound(self):
         key = mapcells.cell_of(*AIX)

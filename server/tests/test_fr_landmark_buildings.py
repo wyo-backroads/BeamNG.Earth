@@ -81,6 +81,45 @@ class FrenchLandmarkTest(unittest.TestCase):
         self.assertIsNone(self.plan('cathedral', 'a', religion='muslim').fr_landmark)
         self.assertIsNone(self.plan('cathedral', 'a', has_parts=True).fr_landmark)
 
+    def test_gothic_cathedrals_keep_distinct_fitted_towers_at_mapped_height(self):
+        variants = {}
+        for seed in range(40):
+            spec = self.plan('cathedral', seed, architecture='gothic', height=52.)
+            variants[spec.fr_landmark[0]] = spec
+        self.assertEqual(set(variants), {'gothic_needle', 'gothic_flanked', 'gothic_twin_spire'})
+        heights = set()
+        for variant, spec in variants.items():
+            with self.subTest(variant=variant):
+                item = (spec, -1., 2.)
+                near, = buildings.build_parts([item], with_lod=True)
+                lite = near[6]
+                collision = buildings.collision_mesh([item])
+                self.assertLess(len(near[2]), 4500)
+                self.assertLess(len(lite[2]), 400)
+                for mesh in (near, lite, collision):
+                    self.assertAlmostEqual(mesh[0][:, 2].max(), 54.)
+                    self.assertTrue(np.isfinite(mesh[0]).all())
+                self.assertTrue(np.all(lite[0][:, :2].min(0) >= spec.ring.min(0)-1e-6))
+                self.assertTrue(np.all(lite[0][:, :2].max(0) <= spec.ring.max(0)+1e-6))
+                tips = lite[0][lite[0][:, 2] > 53.95, :2]
+                if variant == 'gothic_twin_spire':
+                    self.assertGreater(float(np.ptp(tips, axis=0).max()), 6.)
+                else:
+                    self.assertLess(float(np.ptp(tips, axis=0).max()), 1.)
+                heights.add(tuple(np.unique(lite[0][:, 2].round(4))))
+        self.assertEqual(len(heights), 3)
+
+    def test_other_dated_cathedrals_choose_round_arch_designs(self):
+        for year, name in ((1080, 'romanesque'), (1570, 'classical_cathedral'), (1710, 'classical_cathedral')):
+            with self.subTest(year=year):
+                spec = self.plan('cathedral', 'historic', _osm_year=year, height=36.)
+                self.assertEqual(spec.fr_landmark[0], name)
+                self.assertFalse(landmarks.DESIGNS[name].pointed)
+                near = buildings.build([(spec, 0., 0.)])
+                lite = buildings.build([(spec, 0., 0.)], lite=True)
+                self.assertEqual(float(near[0][:, 2].max()), 36.)
+                self.assertEqual(float(lite[0][:, 2].max()), 36.)
+
     def test_mapped_parts_keep_their_shapes_and_get_near_detail(self):
         frame = geodesy.EnuFrame(*self.site)
 

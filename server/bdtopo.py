@@ -8,7 +8,8 @@ and the IGN road heights (roadz.py) flow: nothing on a tile's path waits seriall
   "ign_wfs" lane of netfetch: its rate limit, User-Agent and host policy; gzip; 5 000 a page, a central Paris cell is
   ~5 400 buildings, ~0.6 MB gzipped a page). Kept on disk as one small record per building (BDTOPO_DIR/<z>/<x>/<y>.npz:
   a point inside its outline, its area, eave height, roof rise, storeys, dwellings, wall / roof material codes, use,
-  nature), the outlines dropped (earthfast.bdtopo_points). A cell with no French building is kept as an empty record
+  nature, the construction year where supplied), the outlines dropped (earthfast.bdtopo_points). A cell with no French
+  building is kept as an empty record
   set; a failed request is not kept (asked again after RETRY_S), so the predicted buildings are never cached for good.
 - When: MapData.warm / prefetch of a cell's buildings layer starts the cell's download in the background (THREADS at
   once, one process per cell: xproc lock), so it runs beside the Overture download of the same cell. A road or far
@@ -36,6 +37,7 @@ import threading
 import time
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
+from datetime import date
 
 import numpy as np
 
@@ -47,13 +49,13 @@ log = logging.getLogger("earthd.bdtopo")
 
 ON = os.environ.get("BNE_BDTOPO", "on") != "off"
 NATIVE = 183                    # earthfast.VERSION of bdtopo_points / bdtopo_match
-VERSION = 1                     # the records' layout on disk (BDTOPO_DIR)
+VERSION = 1                     # the required records' layout on disk; the optional year field can be absent
 WFS_URL = "https://data.geopf.fr/wfs/ows"
 LANE = "ign_wfs"                # (roadz's lane: one bucket for IGN's WFS)
 PAGE = 5000                     # the Geoplateforme's most features a request
 PAGES = 12
 FIELDS = ("geometrie,nature,usage_1,construction_legere,nombre_d_etages,nombre_de_logements,materiaux_des_murs,"
-          "materiaux_de_la_toiture,hauteur,altitude_minimale_toit,altitude_maximale_toit")
+          "materiaux_de_la_toiture,hauteur,altitude_minimale_toit,altitude_maximale_toit,date_d_apparition")
 THREADS = 4                     # background cell downloads at once per process (the host allows 12, roadz shares it)
 # (BNGE_: not part of the revisit cache's code key; the wait changes when a tile is built, not what)
 WAIT_S = float(os.environ.get("BNGE_BDTOPO_WAIT", "4"))
@@ -137,12 +139,25 @@ def _code(v):
     return int(s) if s.isdigit() and len(s) <= 2 else 255
 
 
+def _construction_year(value):
+    # IGN's building appearance date comes from a construction date in MAJIC.
+    # The separately published date_creation describes the database record.
+    if not isinstance(value, str):
+        return 0
+    try:
+        year = date.fromisoformat(value.removesuffix("Z")).year
+    except ValueError:
+        return 0
+    return year if 1000 <= year <= 2100 else 0
+
+
 def parse(features):
     """The records (dict of arrays) of BD TOPO `batiment` GeoJSON features (CRS:84): one per building with an outline
     of 3 points or more. Pure (but for the native points)."""
     fast.require(NATIVE, "bdtopo_points")
     coords, off = [], [0]
     h, rise, floors, dwell, wall, roof, use, nat, light = [], [], [], [], [], [], [], [], []
+    years = []
     for f in features or ():
         if not isinstance(f, dict):
             continue
@@ -176,6 +191,7 @@ def parse(features):
         n_ = str(p.get("nature") or "")
         nat.append(NATURES.index(n_) if n_ in NATURES else 0)
         light.append(bool(p.get("construction_legere")))
+        years.append(_construction_year(p.get("date_d_apparition")))
     if coords:
         pts, area = fast._ef.bdtopo_points(np.asarray(off, np.int64), np.ascontiguousarray(np.concatenate(coords)))
     else:
@@ -185,7 +201,7 @@ def parse(features):
             "rise": np.asarray(rise, np.float32), "floors": np.asarray(floors, np.int16),
             "dwell": np.asarray(dwell, np.int16), "wall": np.asarray(wall, np.uint8),
             "roof": np.asarray(roof, np.uint8), "use": np.asarray(use, np.uint8), "nature": np.asarray(nat, np.uint8),
-            "light": np.asarray(light, bool)}
+            "light": np.asarray(light, bool), "year": np.asarray(years, np.uint16)}
 
 
 FIELDS_NPZ = ("lon", "lat", "area", "h", "rise", "floors", "dwell", "wall", "roof", "use", "nature", "light")
@@ -247,6 +263,7 @@ def join(feats, recs):
     if not m.any():
         return None
     j = idx[m]
+    matched_rows = np.flatnonzero(m)
     a = dict(feats.attrs)
     it = recs.attrs
 
@@ -265,14 +282,14 @@ def join(feats, recs):
     rec_h = it["height"][j]
     take = ~np.isfinite(height[m]) | ml[m]
     take &= np.isfinite(rec_h)
-    rows = np.flatnonzero(m)[take]
+    rows = matched_rows[take]
     height[rows] = rec_h[take]
     src[rows] = np.where(it["eave_only"][j][take], "ign_bdtopo_eave", "ign_bdtopo")
     a["height"], a["height_src"] = height, mapgeom.text_column(src.tolist())
     floors = num_col("num_floors")
     rec_f = it["num_floors"][j]
     t = ~np.isfinite(floors[m]) & np.isfinite(rec_f)
-    floors[np.flatnonzero(m)[t]] = rec_f[t]
+    floors[matched_rows[t]] = rec_f[t]
     a["num_floors"] = floors
     # the measured rise (plan: a pitched or flat roof where the map names none), and the roof's own height
     rise = np.full(n, np.nan, np.float32)
@@ -281,14 +298,23 @@ def join(feats, recs):
     rh = num_col("roof_height")
     rec_r = it["roof_rise"][j]
     t = ~np.isfinite(rh[m]) & np.isfinite(rec_r) & (rec_r >= RISE_FLAT_M)
-    rh[np.flatnonzero(m)[t]] = rec_r[t]
+    rh[matched_rows[t]] = rec_r[t]
     a["roof_height"] = rh
     for name, key in (("facade_material", "facade_material"), ("roof_material", "roof_material"), ("class", "cls")):
         col = text(name)
         rec_v = it[key][j]
         t = np.isin(np.char.lower(col[m].astype(str)), GENERIC_CLASSES if name == "class" else ("",)) & (rec_v != "")
-        col[np.flatnonzero(m)[t]] = rec_v[t]
+        col[matched_rows[t]] = rec_v[t]
         a[name] = mapgeom.text_column(col.tolist())
+    years = recs.raw.get("year")
+    if years is not None:
+        matched_years = years[j]
+        dated = matched_years > 0
+        if dated.any():
+            # Keep IGN provenance separate so an OSM construction date can take precedence in the planner.
+            col = num_col("_bdtopo_year")
+            col[matched_rows[dated]] = matched_years[dated]
+            a["_bdtopo_year"] = col
     return a
 
 
@@ -348,7 +374,13 @@ class Source:
             return None
         try:
             with np.load(p, allow_pickle=False) as z:
-                got = Records({f: z[f] for f in FIELDS_NPZ}) if "lon" in z.files else EMPTY
+                if "lon" in z.files:
+                    arrays = {f: z[f] for f in FIELDS_NPZ}
+                    if "year" in z.files:
+                        arrays["year"] = z["year"]
+                    got = Records(arrays)
+                else:
+                    got = EMPTY
         except Exception as e:          # (cut short, an older layout: fetched again)
             log.debug("bdtopo read %s: %s", p, e)
             return None
@@ -438,7 +470,7 @@ class Source:
                 import staging
                 tmp = staging.tmp_for(p)
                 with open(tmp, "wb") as fh:
-                    np.savez_compressed(fh, **({f: arrays[f] for f in FIELDS_NPZ} if got.n else {"empty": np.zeros(0)}))
+                    np.savez_compressed(fh, **(arrays if got.n else {"empty": np.zeros(0)}))
                 staging.replace_cached(tmp, p)
             with self._lock:
                 self.stats["cells"] += 1

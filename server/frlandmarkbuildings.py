@@ -19,11 +19,18 @@ class Design:
     masonry: str
     tint: tuple[float, ...]
     clay: bool = False
+    pointed: bool = True
 
 
 DESIGNS = {
     'gothic': Design('cathedral', 'gable', ('square', 'square'), .46, .67, 'stone', (.88, .84, .75)),
     'asymmetric': Design('cathedral', 'gable', ('spire', 'short'), .43, .61, 'stone', (.92, .86, .75)),
+    'gothic_needle': Design('cathedral', 'gable', ('gothic_needle', 'short'), .45, .65, 'stone', (.89, .85, .77)),
+    'gothic_flanked': Design('cathedral', 'gable', ('gothic_flanked',), .46, .67, 'stone', (.94, .89, .79)),
+    'gothic_twin_spire': Design('cathedral', 'gable', ('gothic_twin_spire', 'gothic_twin_spire'),
+                               .43, .64, 'stone', (.91, .85, .76)),
+    'romanesque': Design('cathedral', 'gable', ('bell', 'bell'), .61, .78, 'rubble', (.81, .77, .69), pointed=False),
+    'classical_cathedral': Design('cathedral', 'gable', ('bell',), .64, .81, 'stone', (.92, .86, .76), pointed=False),
     'southern': Design('cathedral', 'gable', ('bell',), .55, .70, 'brick', (.90, .76, .65), True),
     'round_keep': Design('fort', 'terrace', ('round', 'round'), .67, .72, 'rubble', (.76, .73, .64)),
     'square_keep': Design('fort', 'terrace', ('square_keep', 'short_keep'), .63, .71, 'rubble', (.68, .66, .57)),
@@ -73,6 +80,7 @@ def kind(attrs):
 def profile(spec, attrs, region, category, half, length, area):
     """Choose a stable silhouette and a height envelope for a validated exterior."""
     import buildings as b
+    from frchurchprofiles import era_from
 
     measured = attrs.get('height')
     measured = float(measured) if measured is not None and np.isfinite(measured) and measured > 0 else None
@@ -83,7 +91,21 @@ def profile(spec, attrs, region, category, half, length, area):
     if category == 'cathedral':
         if area < 390. or length < 11. or half < 4.0:
             return None
-        if region in SOUTH and b._hash01(spec.seed, 'cathedral-region') < .68:
+        era = getattr(spec, 'fr_church_era', None) or era_from(attrs)
+        source = attrs.get('height_src')
+        if era == 'gothic' and (measured is None or measured >= 18. or source == 'ign_bdtopo_eave'
+                                or source in b.ML_HEIGHT_SOURCES):
+            variation = b._hash01(spec.seed, 'Gothic cathedral spires')
+            variant = 'gothic_needle'
+            if variation < .60 and half >= 5.5:
+                variant = 'gothic_flanked'
+            if variation < .36 and half >= 6.3 and _twin_sites_fit(spec):
+                variant = 'gothic_twin_spire'
+        elif era == 'romanesque':
+            variant = 'romanesque'
+        elif era in ('renaissance', 'baroque', 'neoclassical'):
+            variant = 'classical_cathedral'
+        elif region in SOUTH and b._hash01(spec.seed, 'cathedral-region') < .68:
             variant = 'southern'
         else:
             variant = 'asymmetric' if b._hash01(spec.seed, 'cathedral-towers') < .48 else 'gothic'
@@ -186,6 +208,25 @@ def _tower_sites(ring, centre, axis, across, length, half, forms, family, end):
             break
 
 
+def _west(axis, seed):
+    return -1. if axis[0] > .12 else 1. if axis[0] < -.12 else (-1. if seed < .5 else 1.)
+
+
+def _separate_towers(towers):
+    return len(towers) == 2 and math.hypot(*(towers[0][2]-towers[1][2])) > math.sqrt(2.)*(towers[0][3]+towers[1][3])
+
+
+def _twin_sites_fit(spec):
+    import buildings as b
+
+    ring = np.asarray(spec.ring, np.float64)
+    centre, axis, length, half = b.oriented_box(ring)
+    across = np.array((-axis[1], axis[0]))
+    forms = DESIGNS['gothic_twin_spire'].towers
+    towers = list(_tower_sites(ring, centre, axis, across, length, half, forms, 'cathedral', _west(axis, spec.seed)))
+    return _separate_towers(towers)
+
+
 def _ornamental_cap(mesh, centre, axis, across, size, top, mat, circular=False):
     """Capped crenellations used on fortified keeps and the towers of Gothic fronts."""
     import buildings as b
@@ -232,12 +273,13 @@ def _rose(mesh, a, q, minimum, top, stone, glass):
 
 def _towers(mesh, towers, axis, across, base, eave, roof_cap, total_top, looks, detail, windows):
     import buildings as b
-    from frchurches import _crown_roof, _cross, _hip_roof, _rect, _ring_section, _surface
+    from frchurches import GOTHIC_CROWNS, _crown_roof, _cross, _gothic_crown, _hip_roof, _rect, _ring_section, _surface
 
     stone, trim, shade, cover, metal = looks
     for _, form, p, size in towers:
         top = total_top if form not in ('short', 'short_keep') else roof_cap+.47*(total_top-roof_cap)
-        lower = base if form in ('square', 'short', 'round', 'square_keep', 'short_keep', 'spire') else eave-.32
+        lower = (base if form in GOTHIC_CROWNS or form in ('square', 'short', 'round', 'square_keep', 'short_keep',
+                                                          'spire') else eave-.32)
         square = _rect(p, axis, across, size, size)
         if form == 'round':
             cap = min(.75, size*.39)
@@ -257,6 +299,12 @@ def _towers(mesh, towers, axis, across, base, eave, roof_cap, total_top, looks, 
             head = top-cap
             _ornamental_cap(mesh, p, axis, across, size, top, trim)
             _surface(mesh, square, lambda _: head, trim, lambda q: (q[0]/6., q[1]/6.))
+        elif form in GOTHIC_CROWNS:
+            cross = min(.75, size*.27)
+            head = max(roof_cap+.27, top-cross-(top-eave)*.59)
+            rise = top-cross-head
+            _gothic_crown(mesh, square, p, axis, across, size, head, rise, cover, trim, form, detail=detail)
+            _cross(mesh, p, across, top-cross, cross, metal)
         else:
             cross = min(.61, size*.21) if form in ('spire', 'bell') else 0.
             rise = max(.52, (top-eave)*(.46 if form in ('spire', 'pavilion') else .16))
@@ -294,10 +342,11 @@ def draw(mesh, spec, gmin, gmax, looks, ring, faces, *, lite=False, collision=Fa
     total_top = ground + top
     crown = ground + min(top, spec.height + top*(design.ridge-design.eave))
     cathedral = design.family == 'cathedral'
-    end = (-1. if axis[0] > .12 else 1. if axis[0] < -.12 else (-1. if spec.seed < .5 else 1.))
+    pointed = cathedral and design.pointed
+    end = _west(axis, spec.seed)
     towers = list(_tower_sites(ring, centre, axis, across, length, half, design.towers, design.family, end))
     # A narrow wing can force both towers towards the same centre. Keep just the stronger silhouette there.
-    if len(towers) == 2 and math.hypot(*(towers[0][2]-towers[1][2])) <= math.sqrt(2.)*(towers[0][3]+towers[1][3]):
+    if len(towers) == 2 and not _separate_towers(towers):
         towers.pop()
     if not towers:
         crown = total_top
@@ -322,11 +371,11 @@ def draw(mesh, spec, gmin, gmax, looks, ring, faces, *, lite=False, collision=Fa
     detail = not (lite or collision)
     glass = looks[b.custom_look('bne_fr_house_glass', (.33, .41, .50))]
     wood = looks[b.custom_look('bne_fr_house_wood', (.40, .31, .25))]
-    windows = Detail('window', ground, glass, trim, stone, dressed=True, pointed=cathedral,
+    windows = Detail('window', ground, glass, trim, stone, dressed=True, pointed=pointed,
                      depth=.30, relief=design.family)
-    door = Detail('door', ground, wood, metal, stone, dressed=True, pointed=cathedral,
+    door = Detail('door', ground, wood, metal, stone, dressed=True, pointed=pointed,
                   depth=.30, relief=design.family)
-    bells = Detail('belfry', None, shade, wood, pointed=cathedral, depth=.26, relief='tower')
+    bells = Detail('belfry', None, shade, wood, pointed=pointed, depth=.26, relief='tower')
     edges = np.roll(ring, -1, axis=0)-ring
     normals = np.column_stack((edges[:, 1], -edges[:, 0]))
     # A west front is typical. North-south church footprints use their stable mapped seed.
@@ -361,7 +410,7 @@ def draw(mesh, spec, gmin, gmax, looks, ring, faces, *, lite=False, collision=Fa
         joints = _hip_joints(planes, a-centre, edge, size) if planes else ()
         wall(mesh, a, a+edge, base, roof, stone, trim, shade, ring, cuts, ridge,
              detail=windows if detail else None, breaks=joints)
-        if detail and cathedral and i == front:
+        if detail and pointed and i == front:
             _rose(mesh, a, a+edge, ground, min(roof(a), roof(a+edge)), trim, glass)
     _towers(mesh, towers, axis, across, base, eave, crown, total_top, (stone, trim, shade, cover, metal), detail, bells)
     return True

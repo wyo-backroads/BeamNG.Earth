@@ -35,6 +35,7 @@ import francehouses
 import frcommercial_apartments
 import frcommercial_industrial
 import frcommercial_offices
+import frchurchprofiles
 import frurban
 
 FLOOR_M = 3.0               # m per storey (residential)
@@ -859,7 +860,8 @@ class Spec:
     __slots__ = ("ring", "floors", "floor_h", "height", "roof", "roof_mat", "facade", "band", "shop", "plain", "min_h", "wall", "door", "windows", "front", "steeple", "stoop",
                  "sign", "porch", "cls", "seed", "deck", "pitch", "portal", "gring", "ship", "fr_house", "across", "hi",
                  "roof_h", "hf", "holes", "skel", "skel_cap", "tank", "street", "slope_dir", "ml", "pp", "fr_church",
-                 "fr_church_finish", "fr_landmark", "fr_landmark_part", "toll_posts", "fr_awning", "fr_detail",
+                 "fr_church_finish", "fr_church_era", "fr_church_top", "fr_landmark", "fr_landmark_part", "fr_historic",
+                 "toll_posts", "fr_awning", "fr_detail",
                  "fr_office", "fr_apartment", "fr_apartment_front", "fr_commercial")
 
     def __init__(self, **kw):
@@ -1013,13 +1015,13 @@ def tree_line_m(lat):
     return max(0.0, 3600.0 - 110.0 * max(0.0, abs(float(lat)) - 32.0))
 
 
-def landmark_spec(ring, name):
-    """The Spec of landmark `name` (landmarks.WAYS) on its footprint ring: drawn by landmarks.build, no walls."""
-    h = landmarks.height(name)
+def landmark_spec(ring, name, historic=None):
+    """A custom landmark on its own footprint, without the standard building walls."""
+    h = historic.height if historic is not None else landmarks.height(name)
     return Spec(ring=np.asarray(ring, np.float64), floors=1, floor_h=h, height=h, roof="flat", roof_mat=ROOF_FLAT,
                 facade=name, band=0, shop=False, plain=True, min_h=0.0, wall=None, door=None, windows=None, front=None,
                 steeple=False, stoop=False, sign=None, porch=False, cls=landmarks.LANDMARK, seed=0.5, deck=False,
-                pitch=0.0, portal=False)
+                pitch=0.0, portal=False, fr_historic=historic)
 
 
 LANDMARK_MATERIALS = {"iron": LANDMARK_IRON, "stone": LANDMARK_STONE, "floodlit": LANDMARK_FLOODLIT}
@@ -1037,25 +1039,30 @@ def _landmark_token(spec):
 
 
 def _french_church_profile(spec, attrs, lat, lon, category=None):
-    """Choose regional masonry for a French church or historic standalone landmark."""
+    """Choose the region and construction era for a church or historic standalone landmark."""
     if not francehouses.ON or (spec.cls not in CHURCH_CLASSES and category is None):
-        return None
+        return None, None
     if (attrs.get("_fr_part") or attrs.get("_parts_drawn") or attrs.get("_holes") or attrs.get("has_parts")
             or attrs.get("building_height") is not None or attrs.get("portal")
             or (attrs.get("min_height") or 0) > .5):
-        return None
+        return None, None
     religion = str(attrs.get("religion") or "").strip().lower()
     roof = str(attrs.get("roof_shape") or "").strip().lower()
     if category in ("fort", "estate"):
         allowed_roofs = ("", "flat", "gabled", "hipped", "half-hipped", "half_hipped", "mansard", "pyramidal")
+        year = _year_of(attrs.get("_year") or attrs.get("_osm_year") or attrs.get("start_date"))
+        era = None
     else:
         allowed_roofs = ("", "gabled")
+        period = frchurchprofiles.construction_period(attrs)
+        year = period[0] if period else None
+        era = frchurchprofiles.era_from(attrs)
     fm = str(attrs.get("facade_material") or "").lower()
-    built = _year_of(attrs.get("_year") or attrs.get("_osm_year") or attrs.get("start_date"))
     if (religion not in ("", "christian") or roof not in allowed_roofs or (fm and fm in STEEL_MATERIALS)
-            or fm == "glass" or (built is not None and built >= 1950)):
-        return None
-    return _fr_landmark_region(attrs, lat, lon)
+            or fm == "glass" or era == "modern" or (year is not None and year >= 1950)):
+        return None, None
+    region = _fr_landmark_region(attrs, lat, lon)
+    return region, era if region else None
 
 
 def _fr_landmark_region(attrs, lat, lon):
@@ -1114,6 +1121,8 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
     covers it, garage_rings) and the number of buildings
     sharing a wall with it. Height and roof are predicted when not given. west_town: a small town of the
     arid West (district_town): single-storey main streets and ranch houses."""
+    if historic := attrs.get("_fr_historic"):
+        return landmark_spec(ring, historic.profile, historic)
     if attrs.get("landmark"):           # (landmarks.py: its own model, no prediction)
         return landmark_spec(ring, attrs["landmark"])
     area = _area2(ring) / 2
@@ -1747,10 +1756,14 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
                       and not str(spec.facade or "").startswith((OFFICE, PANEL))
                       and fm not in ("glass", "metal", "steel", "aluminium")
                       and spec.windows is not False and 3.6 <= spec.height <= 29.)
-    spec.fr_church = _french_church_profile(spec, attrs, lat, lon, landmark_kind)
+    spec.fr_church, spec.fr_church_era = _french_church_profile(spec, attrs, lat, lon, landmark_kind)
     if spec.fr_church:
         import frchurches
 
+        top = attrs.get("height")
+        if (spec.fr_church_era == "gothic" and top is not None and np.isfinite(top) and top > 0
+                and h_src not in ML_HEIGHT_SOURCES and h_src != "ign_bdtopo_eave"):
+            spec.fr_church_top = float(top)
         if frchurches.fits(spec, 384 if landmark_kind else 96):
             if landmark_kind:
                 custom = frlandmarkbuildings.profile(spec, attrs, spec.fr_church, landmark_kind, hw, hl, abs(area))
@@ -2021,6 +2034,8 @@ def _twin_rank(at, mh):
     """footprint_twins' rank of a footprint: a mapped height or floor count before one machine-learned from photos
     (ML_HEIGHT_SOURCES: Berners Street's twin had Microsoft's 25.8 m, an office tower's glass, over a 5-storey stone
     store mapped with its floors), then the taller."""
+    if at.get("_fr_historic") is not None:
+        return float("inf")
     h, nf = at.get("height"), at.get("num_floors")
     h = float(h) if h is not None and np.isfinite(h) and h > 0 else None
     nf = float(nf) if nf is not None and np.isfinite(nf) and nf > 0 else None
@@ -3328,7 +3343,7 @@ def build(specs_and_ground, lite=False, *, variety=True):
         if spec.cls == "toll_booth":        # a stock prop (toll_booth_rows)
             continue
         if spec.cls == landmarks.LANDMARK:
-            landmarks.build(m, spec, gmin, _landmark_token(spec), lite, _landmark_tokens())
+            _draw_landmark(m, spec, gmin, gmax, lite)
             continue
         mat_idx = _Looks(spec.seed)
         if spec.fr_church:
@@ -3440,6 +3455,18 @@ def _steel_frame(m, spec, gmin, mat, lite=False, legs_only=False):
                 _box(m, c + v * sy * (hw - t), u, hl - 2 * t, b, z - b, z + b, mat)
 
 
+def _draw_landmark(m, spec, gmin, gmax, lite=False, collision=False):
+    if spec.fr_historic is not None:
+        import frhistoric_landmarks
+
+        frhistoric_landmarks.draw(m, spec.fr_historic, gmin, gmax, _Looks(spec.seed),
+                                  lite=lite, collision=collision)
+    elif collision:
+        landmarks.collision(m, spec, gmin, (MATERIALS.index(PANEL), (128, 128, 128, 255)))
+    else:
+        landmarks.build(m, spec, gmin, _landmark_token(spec), lite, _landmark_tokens())
+
+
 def collision_mesh(specs_and_ground):
     """The tile's buildings for physics only: one quad per wall and a flat lid at the eaves (pitched roofs on their
     oriented box), parking decks as drawn; (positions, uvs, tris, tri materials, MATERIALS, colours) or None.
@@ -3461,7 +3488,7 @@ def collision_mesh(specs_and_ground):
             _steel_frame(m, spec, gmin, tok, True, legs_only=True)
             continue
         if spec.cls == landmarks.LANDMARK:      # (its legs and decks: walked and driven under)
-            landmarks.collision(m, spec, gmin, tok)
+            _draw_landmark(m, spec, gmin, gmax, collision=True)
             continue
         if spec.cls in CANOPY_CLASSES and not spec.deck and (spec.min_h or 0.0) <= 0.5:   # (driven under)
             _canopy(m, spec, gmin, gmax, tok, tok)
@@ -4083,7 +4110,8 @@ def _passages(rings, attrs, looks, mins, bridges_xy, decks=None, ground_at=None)
     lines = [d[0] for d in decks] if decks else bridges_xy
     for ring, at, look, mh in zip(rings, attrs, looks, mins):
         bridge_own = bool(at.get("bridge_part") or at.get("bridge_masonry"))
-        if not lines or road_through(ring, lines) < 3.0 or (not decks and (not bridge_own or mh > PASSAGE_BOTTOM_M)):
+        if at.get("_fr_historic") is not None or not lines or road_through(ring, lines) < 3.0 \
+                or (not decks and (not bridge_own or mh > PASSAGE_BOTTOM_M)):
             R.append(ring), A.append(at), L.append(look), M.append(mh)
             continue
         c = ring.mean(0)
@@ -4265,7 +4293,7 @@ def _road_passages(rings, attrs, looks, mins, lines):
         h = at.get("height")
         r = np.asarray(ring, np.float64)
         spans = []
-        if (look is None and mh <= 0.5 and h is not None and np.isfinite(h)
+        if (at.get("_fr_historic") is None and look is None and mh <= 0.5 and h is not None and np.isfinite(h)
                 and not any(at.get(k) for k in ROAD_PASSAGE_SKIP_ATTRS)
                 and not (at.get("garage") and abs(_area2(r)) / 2 <= ROAD_PASSAGE_GARAGE_M2)):
             lo, hi = r.min(0), r.max(0)
@@ -5295,6 +5323,21 @@ def _tank_items(frame, x0, y0, x1, y1, elev, tanks, used, own=None):
 
 
 SMALL_MARGIN = 0.5         # _small_rows' slack: under half the threshold's height and area (its sums are not the loop's)
+FR_HISTORIC_FIELDS = ("religion", "historic", "castle_type", "ruins", "building", "wikidata",
+                      "ref:mhs", "start_date", "construction_date", "construction:date", "building:architecture",
+                      "architecture", "architectural_style", "building:style", "_bdtopo_year")
+FR_HISTORIC_SITE_TOLERANCE_M = 40.
+
+
+def _historic_site_matches(historic, profile, frame, cx, cy):
+    site = historic.SITES.get(profile)
+    if site is not None:
+        ex, ny, _ = frame.geodetic_to_enu(*site.centre, 0.0)
+        return math.hypot(cx - ex, cy - ny) <= FR_HISTORIC_SITE_TOLERANCE_M
+    import countrybounds
+
+    lat, lon, _ = frame.enu_to_geodetic(cx, cy, 0.0)
+    return countrybounds.bundled().at(lat, lon) == "FR"
 
 
 def _small_rows(f, frame, a, min_size):
@@ -5400,11 +5443,18 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
         tunnels_xy = RoadLines(tunnels_xy)          # (a plain list of lines: no widths, ROAD_PASSAGE_W)
     # (the mapped chimneys: those OSM maps as buildings by their way, the others drawn after the loop)
     pp_records, pp_free = _power_structures(frame, x0, y0, x1, y1, structures)
+    historic = None
+    if francehouses.ON and 40.8 < frame.lat0 < 51.7 and -5.8 < frame.lon0 < 10.3:
+        import frhistoric_landmarks as historic
+
     rings, attrs, looks, mins = [], [], [], []
     for f in layers:
         if f is None or len(f.kind) == 0:
             continue
         a = f.attrs
+        historic_columns = [(field, a[field]) for field in FR_HISTORIC_FIELDS if field in a] if francehouses.ON else ()
+        source_records = a.get("src_record")
+        tags_col = a.get("tags") if francehouses.ON else None
         ids = getattr(f, "ids", None)
         rows = range(len(f.kind))
         ml_c = None
@@ -5427,8 +5477,8 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
         nyc_rows = nyc_idx.match_layer(f, frame, rows) if nyc_idx is not None and isinstance(f, mapgeom.Features) \
             else None
         # (OSM's construction years of the rows' ways: osmyears.py)
-        row_years = dict(zip(rows, osmyears.lookup(year_idx, [a["src_record"][i] for i in rows]).tolist())) \
-            if year_idx is not None and a.get("src_record") is not None else None
+        row_years = dict(zip(rows, osmyears.lookup(year_idx, [source_records[i] for i in rows]).tolist())) \
+            if year_idx is not None and source_records is not None else None
         # (and OSM's colours where Overture dropped them: osmcolours.py)
         row_cols = dict(zip(rows, col_idx.lookup([a["src_record"][i] for i in rows]))) \
             if col_idx is not None and col_idx.c is not None and a.get("src_record") is not None else None
@@ -5453,8 +5503,10 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
             if ml_c is not None and not np.isnan(ml_c[0][i]):
                 cx, cy = float(ml_c[0][i]), float(ml_c[1][i])
             edge = not (x0 <= cx < x1 and y0 <= cy < y1) if own is None else not own.owns(cx, cy)
+            src_record = source_records[i] if source_records is not None else None
+            lm = landmarks.of(src_record)
             if edge and (min_size is not None or float(dnp.hypot(np.ptp(e), np.ptp(n))) < SPLIT_MIN_L
-                         or (a.get("src_record") is not None and landmarks.of(a["src_record"][i]) is not None)
+                         or lm is not None
                          or (key is not None and parts_of.get(str(key)))
                          or (nyc_rows and i in nyc_rows and nycmassing.takes(a, i))):
                 continue                # (its centre's tile's: only a long one's pieces may be this tile's)
@@ -5476,16 +5528,16 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
             if francehouses.ON:
                 if "has_parts" in a and a["has_parts"][i]:
                     at["has_parts"] = True
-                for field in ("religion", "historic", "castle_type", "ruins"):
-                    if field in a and a[field][i]:
-                        at[field] = a[field][i]
-                if "tags" in a:
+                for field, values in historic_columns:
+                    if values[i]:
+                        at[field] = values[i]
+                if tags_col is not None:
                     try:
-                        tags = json.loads(str(a["tags"][i]))
+                        tags = json.loads(str(tags_col[i]))
                     except (TypeError, ValueError):
                         tags = None
                     if isinstance(tags, dict):
-                        for field in ("religion", "historic", "castle_type", "ruins", "building"):
+                        for field in FR_HISTORIC_FIELDS:
                             if field in tags and field not in at:
                                 at[field] = tags[field]
             if row_cols is not None and row_cols[i] != (None, None):
@@ -5502,7 +5554,6 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
                 at["_year" if OSM_YEARS_ALL_ERAS else "_osm_year"] = int(row_years[i])
             if roofs is not None:
                 roofs.fill(at, e, n)
-            lm = landmarks.of(a["src_record"][i]) if a.get("src_record") is not None else None
             if lm is not None:          # a landmark (landmarks.py): its own model on its footprint, its parts left out
                 ring = clean_ring(np.stack([e - x0, n - y0], 1))
                 if ring is not None:
@@ -5513,6 +5564,19 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
                     if key is not None:
                         seen.add(key)
                 continue
+            if historic is not None and not edge and len(parts) == 1 and len(parts[0]) == 1:
+                profile = historic.select(src_record, at)
+                if profile is not None and _historic_site_matches(historic, profile, frame, cx, cy):
+                    ring = clean_ring(np.stack([e - x0, n - y0], 1))
+                    gate = historic.plan(profile, ring, at) if ring is not None else None
+                    if gate is not None:
+                        rings.append(ring)
+                        attrs.append({"_fr_historic": gate, "height": gate.height})
+                        looks.append(None)
+                        mins.append(0.0)
+                        if key is not None:
+                            seen.add(key)
+                        continue
             hh_ = at.get("height")
             if hh_ is not None and np.isfinite(hh_) and 0 < hh_ < FLAT_FOOTPRINT_M and not parts_of.get(str(key)):
                 continue                # a mapped area, not a building (the Golden Gate toll plaza's 0.01 m footprint
@@ -7923,7 +7987,7 @@ def _sky_mesh(items, day=False):
     for spec, gmin, gmax in items:
         starts.append(m.n)
         if spec.cls == landmarks.LANDMARK:      # (its far-away model, not a box of its footprint's size)
-            landmarks.build(m, spec, gmin, _landmark_token(spec), lite=True, tokens=_landmark_tokens())
+            _draw_landmark(m, spec, gmin, gmax, lite=True)
             continue
         if spec.fr_church:
             import frchurches
@@ -8035,7 +8099,7 @@ def _sky_simplify(items, copy=False):
     for spec, gmin, gmax in items:
         if copy:
             spec = copymod.copy(spec)
-        if spec.fr_church:
+        if spec.fr_church or spec.fr_historic is not None:
             out.append((spec, gmin, gmax))
             continue
         ring = np.asarray(spec.ring, np.float64)

@@ -10,6 +10,13 @@ from frchurchprofiles import for_region
 from polygon import contains_points
 
 
+GOTHIC_CROWNS = {
+    'gothic_needle': ((0., 1.), (.10, .95), (.21, .77), (1., 0.)),
+    'gothic_flanked': ((0., .73), (.13, .73), (.24, .67), (1., 0.)),
+    'gothic_twin_spire': ((0., 1.), (.15, .89), (.24, .85), (1., 0.)),
+}
+
+
 def fits(spec, max_corners=96):
     """The detailed model needs a sound, grounded exterior without a courtyard."""
     import buildings as b
@@ -142,6 +149,40 @@ def _crown_roof(mesh, square, centre, z, height, material, form):
                       material, b.ROOF_UV_M)
 
 
+def _gothic_crown(mesh, square, centre, axis, across, size, z, height, cover, stone, form, *, detail):
+    """Octagonal fleches with a masonry broach and fitted corner pinnacles."""
+    import buildings as b
+
+    rim = _octagon(square)
+    outline = rim-centre
+    sections = GOTHIC_CROWNS[form]
+    _square_shoulders(mesh, square, rim, z, stone)
+    if form == 'gothic_flanked':
+        _ring_section(mesh, rim, z, centre+outline*sections[0][1], z, stone, b.SIDING_UV_M)
+        for corner in square:
+            point = centre + (corner-centre)*.78
+            radius = size*.14
+            pinnacle = _rect(point, axis, across, radius, radius)
+            tip_height = min(height*.34, size*1.72)
+            # Leave a recognizable small spire at distance. Only the stepped
+            # shoulder of each corner pinnacle is additional near geometry.
+            if detail:
+                chamfer = point+(pinnacle-point)*.72
+                lower = z+tip_height*.24
+                _ring_section(mesh, pinnacle, z, chamfer, lower, stone, b.SIDING_UV_M)
+                pinnacle = chamfer
+            else:
+                lower = z
+            _ring_section(mesh, pinnacle, lower, np.repeat(point[None, :], 4, axis=0), z+tip_height,
+                          stone, b.SIDING_UV_M)
+    if not detail and form != 'gothic_flanked':
+        sections = (sections[0], sections[-2], sections[-1])
+    for i, ((lo, outer), (hi, inner)) in enumerate(zip(sections, sections[1:])):
+        shell = stone if form != 'gothic_needle' and i == 0 else cover
+        _ring_section(mesh, centre+outline*outer, z+lo*height, centre+outline*inner, z+hi*height,
+                      shell, b.ROOF_UV_M if shell == cover else b.SIDING_UV_M)
+
+
 def _hip_roof(mesh, square, centre, axis, depth, width, z, rise, material):
     import buildings as b
 
@@ -259,7 +300,7 @@ def draw(mesh, spec, gmin, gmax, looks, lite=False, collision=False):
     base = gmin-(b.FOUNDATION_M if collision else b.SKIRT_LITE_M if lite else b.SKIRT_M)
     wall_height = float(spec.height)
     eave = ground+float(spec.min_h or 0.)+wall_height
-    style = for_region(spec.fr_church)
+    style = for_region(spec.fr_church, getattr(spec, 'fr_church_era', None))
     walls = {'stone': b.STONE, 'rubble': b.STONE_RUBBLE, 'brick': b.BRICK_WALL, 'plaster': b.STUCCO}
     roofs = {'clay': b.ROOF_TILES, 'slate': b.ROOF_SLATE_DARK,
              'scale': b.ROOF_SLATE_ROUND, 'metal': b.ROOF_METAL}
@@ -269,13 +310,28 @@ def draw(mesh, spec, gmin, gmax, looks, lite=False, collision=False):
     shade = looks[b.custom_look(b.STONE, (.20, .18, .15))]
     crown_roof = looks[f'{roofs[style.crown_roof]}|0']
     nave_roof = looks[roof_override or f'{roofs[style.roof]}|0']
-    rise = min(7.4, max(.2, float(spec.roof_h or half*style.pitch)))
-    roof = _nave_roof(mesh, ring, faces, centre, axis, across, half, eave, rise, nave_roof, b.ROOF_UV_M)
     seed = b._hash01(spec.seed, 'fr-church-tower')
     crown = style.crown
     if spec.cls == 'chapel' and half < 3.5 and crown != 'stepped_wall':
         crown = 'bell_wall'
     tower = _tower_fit(ring, centre, axis, across, length, half, seed, crown)
+    rise = min(7.4, max(.2, float(spec.roof_h or half*style.pitch)))
+    mapped_top = getattr(spec, 'fr_church_top', None)
+    if crown in GOTHIC_CROWNS:
+        if mapped_top is not None and (not math.isfinite(mapped_top) or mapped_top <= 0.):
+            mapped_top = None
+        if mapped_top is not None:
+            # The mapped height includes the tower. Fit the eave and nave
+            # inside that envelope before assigning the belfry and spire.
+            if mapped_top < 6.:
+                tower = None
+            wall_height = min(wall_height, mapped_top*(.48 if tower is not None else .88))
+            eave = ground+wall_height
+            available = mapped_top-wall_height
+            rise = min(rise, available*.30) if tower is not None else min(rise, available)
+        if tower is not None and tower[2] >= 1.85 and b._hash01(spec.seed, 'Gothic church crown') < .40:
+            crown = 'gothic_flanked'
+    roof = _nave_roof(mesh, ring, faces, centre, axis, across, half, eave, rise, nave_roof, b.ROOF_UV_M)
     details = not (lite or collision)
     metal = looks[b.custom_look('bne_fr_house_metal', (.38, .30, .20))]
     door = window = belfry = None
@@ -337,7 +393,20 @@ def draw(mesh, spec, gmin, gmax, looks, lite=False, collision=False):
         beam = upper+max(1.36, width*.65)*tower_scale
     top = lambda _: beam
     finish = beam
-    if crown == 'saddleback':
+    cross = min(.78, .36*width)
+    if crown in GOTHIC_CROWNS:
+        rise_tower = max(2.6, width*(3.75 if crown == 'gothic_needle' else 3.27))*tower_scale
+        finish = beam+rise_tower
+        if mapped_top is not None:
+            apex = ground+mapped_top
+            span = apex-eave
+            beam = min(beam, eave+.41*span)
+            cross = min(cross, .10*span)
+            finish = apex-cross
+            rise_tower = finish-beam
+        _gothic_crown(mesh, square, p, axis, across, width, beam, rise_tower,
+                      looks[roof_override] if roof_override else crown_roof, trim, crown, detail=details)
+    elif crown == 'saddleback':
         rise_tower = max(1.12, width*.94)*tower_scale
         top = _nave_roof(mesh, square, b.triangulate(square), p, axis, across, width,
                         beam, rise_tower, crown_roof, b.ROOF_UV_M)
@@ -370,5 +439,5 @@ def draw(mesh, spec, gmin, gmax, looks, lite=False, collision=False):
         wall(mesh, a, c, eave-.18, top, stone, trim, shade, square, windows, ridge, detail=belfry)
     if details and not open_stage:
         b._box_tiled(mesh, p, axis, depth+.058, width+.058, beam-.29, beam-.12, trim)
-    _cross(mesh, p, across, finish, min(.78, .36*width), metal)
+    _cross(mesh, p, across, finish, cross, metal)
     return True

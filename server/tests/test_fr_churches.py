@@ -105,3 +105,29 @@ class FrenchChurchMeshTest(unittest.TestCase):
                 self.assertAlmostEqual(tall[:, 2].max(), lite[:, 2].max())
                 np.testing.assert_allclose(lite.max(0), collision.max(0), atol=1e-6)
                 self.assertTrue(np.all(tall[:, :2].max(0) <= lite[:, :2].max(0)+BUTTRESS_DEPTH_M+1e-6))
+
+    def test_gothic_parish_crowns_fit_the_mapped_tip(self):
+        ring = np.array([(0., 0.), (30., 0.), (30., 11.), (0., 11.)])
+        profiles = []
+        for flanked in (False, True):
+            seed = next(i/100 for i in range(1, 100) if
+                        (b._hash01(i/100, 'Gothic church crown') < .40) == flanked)
+            for ground_height in (17., 29.):
+                settings = dict(fr_church='paris_basin', fr_church_era='gothic', fr_church_top=ground_height,
+                                seed=seed, height=12.)
+                with self.subTest(flanked=flanked, total_height=ground_height):
+                    near, faces, _ = self.draw(ring, **settings)
+                    lite, low_faces, _ = self.draw(ring, **settings, lite=True)
+                    collision, _, _ = self.draw(ring, **settings, collision=True)
+                    self.assertAlmostEqual(near[:, 2].max(), 7.+ground_height)
+                    np.testing.assert_allclose(lite.max(0), collision.max(0), atol=1e-6)
+                    self.assertEqual(lite[:, 2].max(), near[:, 2].max())
+                    self.assertLess(len(faces), 2300)
+                    self.assertLess(len(low_faces), 225)
+                    self.assertTrue((lite[:, :2].min(0) >= ring.min(0)-1e-6).all())
+                    self.assertTrue((lite[:, :2].max(0) <= ring.max(0)+1e-6).all())
+                    if ground_height == 29.:
+                        profiles.append(tuple(np.unique(lite[:, 2].round(4))))
+        self.assertEqual(len(set(profiles)), 2)
+        low, _, _ = self.draw(ring, fr_church='paris_basin', fr_church_era='gothic', fr_church_top=5.)
+        self.assertAlmostEqual(low[:, 2].max(), 12.)
