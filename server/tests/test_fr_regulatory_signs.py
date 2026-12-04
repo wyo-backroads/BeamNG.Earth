@@ -44,6 +44,18 @@ class FrenchMappedSignsTest(unittest.TestCase):
         self.assertEqual([c.args[1] for c in lettering.call_args_list],
                          ['FIN DE ZONE', 'RAPPEL', 'du 01/11 au 31/03', 'ZONE'])
 
+    def test_photo_style_chain_stack_has_a_blue_three_line_conditional_plate(self):
+        faces = signs._faces('FR:A4,M9z[VERGLAS FRÉQUENT];FR:B26,M9z[EN CAS DE NEIGE OU DE VERGLAS]')
+        stack = sm.Mesh()
+        with (patch.object(signs.frroadmesh, 'board', wraps=signs.frroadmesh.board) as board,
+              patch.object(signs.frroadmesh, 'lettering', wraps=signs.frroadmesh.lettering) as lettering):
+            self.assertEqual(signs._draw(stack, (0., 0., 0.), (0., 1.), faces, .75), ['A4', 'B26'])
+        self.assertEqual([c.args[4:6] for c in board.call_args_list], [(sm.BLUE, sm.WHITE), (sm.WHITE, sm.BLACK)])
+        self.assertEqual([(c.args[1], c.kwargs['white']) for c in lettering.call_args_list],
+                         [('EN CAS DE NEIGE', True), ('OU', True), ('DE VERGLAS', True),
+                          ('VERGLAS', False), ('FRÉQUENT', False)])
+        self.assertIn(sm.print_ink(sm.GLYPH_WHITE), stack.tm)
+
     def test_vehicle_face_in_bundle_obeys_way_and_carriageway_geometry(self):
         sign = signs.Site('n7', (50., 35.), (signs.Face('B7A'),), side=1, way=20)
         args = dict(country_at=lambda *_: 'FR', sites=[sign])
@@ -113,6 +125,29 @@ class FrenchMappedSignsTest(unittest.TestCase):
         row, = signs._source_rows(data, inferred=True)
         self.assertEqual(row[2], (signs.Face('A4'),))
         self.assertTrue(row[-1])
+
+    def test_zone_and_reviewed_chain_sources_are_explicit_and_directional(self):
+        data = {'sites': [
+            ['post', 60000000, 450000000, {'traffic_sign': 'FR:B26;B59;B58,M9z[RAPPEL]', 'direction': '270'}, 20],
+            ['chain', 60000000, 450000000, {'traffic_sign': 'FR:B26,M9z[SUR ROUTES ENNEIGÉES]', 'direction': '270'}, 20],
+            ['missing-direction', 60000000, 450000000, {'traffic_sign': 'FR:B59'}, 20],
+        ]}
+        zone, = signs._source_rows(data, inferred=True, allowed=signs.ZONE_CODES)
+        self.assertEqual(zone[2], (signs.Face('B59'), signs.Face('B58', plate=('M9Z', 'RAPPEL'))))
+        chain, = signs._source_rows(data, inferred=True, allowed=signs.CHAIN_CODES)
+        self.assertEqual(chain[2], (signs.Face('B26', plate=('M9Z', 'SUR ROUTES ENNEIGÉES')),))
+
+    def test_winter_area_entry_and_exit_face_their_own_travel_directions(self):
+        sites = [signs.Site('zone-in', (57., 40.), (signs.Face('B58'),), bearing=270., way=20, inferred=True),
+                 signs.Site('zone-out', (35., 40.), (signs.Face('B59'),), bearing=90., way=20, inferred=True)]
+        args = dict(way_ids={'road': 20}, country_at=lambda *_: 'FR')
+        rows = signs.add(FRAME, roads(), BOX, sm.Mesh(), sites=sites, **args)
+        self.assertEqual([(r['code'], r['into']) for r in rows], [('B58', [1., 0.]), ('B59', [-1., -0.])])
+        self.assertLess(rows[0]['pos'][1], 40.)
+        self.assertGreater(rows[1]['pos'][1], 40.)
+        mapped = signs.Site('n12', (54., 35.), (signs.Face('B58'),), bearing=270., way=20)
+        rows = signs.add(FRAME, roads(), BOX, sm.Mesh(), sites=[*reversed(sites), mapped], **args)
+        self.assertEqual([(r['id'], r['code']) for r in rows], [('n12', 'B58'), ('zone-out', 'B59')])
 
 
 if __name__ == '__main__':

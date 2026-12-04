@@ -799,9 +799,9 @@ def french_rows(frame, infra_fn, box, elev, carriageways=(), *, decks=()):
             if not (cls in {"fence", "wall", "hedge", *CHAIN_TYPES} or tags.get("barrier") in {"fence", "wall", "hedge"}):
                 continue
             group = kind_of(feats, i, tags)
-            if group == G_WALL or (STONE_ON and stone_height(feats, i) is not None):
-                continue
             bridge = _fence_deck_hint(feats, i) is True
+            if group == G_WALL or (STONE_ON and _stone_wall(feats, i, None if bridge else 'FR', tags) is not None):
+                continue
             if bridge and group == G_CHAIN:
                 continue
             la_, lo_, _ = frame.enu_to_geodetic(*boxes[i].reshape(2, 2).mean(axis=0), 0.)
@@ -1300,25 +1300,44 @@ def rows(frame, infra_fn, box, elev, decks=(), roads=(), french=False, carriagew
 # wall mapped to the road's centre line at a gate or a junction would block it). BNE_STONE_WALLS=off: none.
 STONE_ON = os.environ.get("BNE_STONE_WALLS", "on") != "off"
 STONE_TYPES = {"dry_stone", "drystone", "dry_stone_wall", "stone", "field_stone", "fieldstone", "flint", "rubble",
-               "stone_wall"}
-STONE_MATERIALS = {"stone", "dry_stone", "granite", "limestone", "sandstone", "slate", "flint"}
+               "stone_wall", "cobblestone", "cobblestones"}
+FIELDSTONE_TYPES = {"dry_stone", "drystone", "dry_stone_wall", "field_stone", "fieldstone", "rubble",
+                    "cobblestone", "cobblestones", "pebblestone"}
+STONE_MATERIALS = FIELDSTONE_TYPES | {"stone", "granite", "limestone", "sandstone", "slate", "flint", "schist", "basalt"}
+STONE_CLASSES = {"wall", "retaining_wall"}
+STONE_GATE_TYPES = {"gate", "lift_gate", "swing_gate", "kissing_gate"}
 STONE_H_M = 1.1
+STONE_LOCAL_H_M = .9
+STONE_LOCAL_MAX_H_M = 1.65
 STONE_H_RANGE = (0.4, 2.5)
 STONE_THICK_M = 0.5         # (roadmesh.WALL_COPING_M: all of its top is stone, no strip of soil)
 STONE_FOOT_M = 0.3
 STONE_STEP_M = 1.0
 STONE_ROAD_GAP_M = 0.6
+STONE_GATE_GAP_M = 1.6
+STONE_CONTEXT_M = 5.0
 
 
 def stone_height(feats, i):
-    """The height (m) of mapped stone wall i, or None when it is not one (STONE_TYPES / STONE_MATERIALS)."""
+    """The height (m) of an explicitly mapped stone wall."""
+    wall = _stone_wall(feats, i)
+    return None if wall is None else wall[0]
+
+
+def _stone_wall(feats, i, country=None, tags=None):
+    """Height and masonry for an explicitly stone wall or a low, untyped European wall."""
+    from europeinfra import COUNTRIES
+
     classes = feats.attrs.get("class")
     cls = str(classes[i]).strip().lower() if classes is not None else ""
-    tags = _tags(feats, i)
-    if tags.get("barrier", cls) != "wall" and cls != "wall":
+    tags = _tags(feats, i) if tags is None else tags
+    barrier = tags.get("barrier") or cls
+    if barrier not in STONE_CLASSES:
         return None
-    wall = tags.get("wall", "")
-    if not (wall in STONE_TYPES or (not wall and tags.get("material", "") in STONE_MATERIALS)):
+    wall, material = tags.get("wall", ""), tags.get("material", "")
+    mapped = (wall in STONE_TYPES or wall in ('', 'retaining_wall', 'boundary') and material in STONE_MATERIALS)
+    local = country in COUNTRIES and barrier == 'wall' and not wall and not material
+    if not (mapped or local):
         return None
     try:                            # Overture's height, else the OSM tag
         h = float(np.asarray(feats.attrs.get("height"))[i])
@@ -1329,54 +1348,54 @@ def stone_height(feats, i):
             h = float(tags.get("height", "").replace("m", "").strip())
         except ValueError:
             h = float("nan")
-    return h if STONE_H_RANGE[0] <= h <= STONE_H_RANGE[1] else STONE_H_M
+    if local and not mapped:
+        if math.isfinite(h) and not STONE_H_RANGE[0] <= h <= STONE_LOCAL_MAX_H_M:
+            return None
+        return h if math.isfinite(h) else STONE_LOCAL_H_M, 'fieldstone'
+    masonry = 'fieldstone' if wall in FIELDSTONE_TYPES or material in FIELDSTONE_TYPES else None
+    return h if STONE_H_RANGE[0] <= h <= STONE_H_RANGE[1] else STONE_H_M, masonry
 
 
 def _resample(line, step):
-    """Points every ~step m along a polyline, its own end points kept."""
-    seg = dnp.hypot(*np.diff(line, axis=0).T)
+    """Points every ~step m along a polyline, keeping its mapped corners and distance along it."""
+    delta = np.diff(line, axis=0)
+    seg = dnp.hypot(*delta.T)
     arc = np.concatenate(([0.0], np.cumsum(seg)))
     if arc[-1] < 1e-6:
-        return line[:1]
-    n = max(int(math.ceil(arc[-1] / step)), 1)
-    s = np.linspace(0.0, arc[-1], n + 1)
-    return np.column_stack((dnp.interp(s, arc, line[:, 0]), dnp.interp(s, arc, line[:, 1])))
+        return line[:1], arc[:1]
+    # Resample each original edge separately so two near-coincident measurements cannot sandwich a corner.
+    count = np.where(seg >= 1.e-6, np.ceil(seg / step).astype(np.intp), 0)
+    end = np.cumsum(count)
+    edges = np.repeat(np.arange(len(seg)), count)
+    share = (np.arange(end[-1]) - (end - count)[edges]) / count[edges]
+    xy = line[edges] + share[:, None] * delta[edges]
+    return np.concatenate((xy, line[-1:])), np.r_[arc[edges] + share * seg[edges], arc[-1]]
 
 
-def _near_road(xy, roads):
-    """(n,) bool: the points within a ground road's half width + STONE_ROAD_GAP_M of its centre line."""
-    hit = np.zeros(len(xy), bool)
-    lo, hi = xy.min(0), xy.max(0)
-    for _fid, spec, pts, *_r in roads:
-        line = np.asarray(pts, np.float64)[:, :2]
-        if len(line) < 2:
-            continue
-        reach = float(getattr(spec, "width", 0.0) or 0.0) / 2 + STONE_ROAD_GAP_M
-        if (line.min(0) > hi + reach).any() or (line.max(0) < lo - reach).any():
-            continue
-        a, d = line[:-1], np.diff(line, axis=0)
-        dd = np.maximum((d * d).sum(1), 1e-12)
-        t = np.clip(((xy[:, None, :] - a[None]) * d[None]).sum(2) / dd[None], 0.0, 1.0)
-        foot = a[None] + t[..., None] * d[None]
-        dist = dnp.hypot(foot[..., 0] - xy[:, None, 0], foot[..., 1] - xy[:, None, 1]).min(1)
-        hit |= dist < reach
-    return hit
+def _wall_runs(keep):
+    return np.flatnonzero(np.diff(np.r_[False, keep, False])).reshape(-1, 2)
 
 
-def stone_walls(frame, infra_fn, box, elev, roads=()):
+def stone_walls(frame, infra_fn, box, elev, roads=(), *, country=None, context_out=None):
     """The mapped stone walls in box (x0, y0, x1, y1) as roads.retaining_walls' wall dicts (base, top, foot, toward,
     thick, back_top, parapet), for roadmesh.tunnel's stone: each mapped line's pieces whose segments' middles are in
     the box (a wall split across tiles meets at the edge, not drawn twice), cut where a ground road (roads: build_tile's
-    roads_out, (fid, spec, pts, ...)) runs. elev(lat, lon) -> the ground's height."""
+    roads_out, (fid, spec, pts, ...)) runs or a gate stands. If supplied, context_out includes a small halo for other
+    barriers' clearance. elev(lat, lon) -> the ground's height."""
     if infra_fn is None or not STONE_ON:
         return []
+    import geotiles
+
     x0, y0, x1, y1 = map(float, box)
-    la, lo, _ = frame.enu_to_geodetic(np.array([x0, x0, x1, x1]), np.array([y0, y1, y0, y1]), np.zeros(4))
+    pad = STONE_CONTEXT_M if context_out is not None else 0.0
+    lo_xy, hi_xy = np.asarray([x0, y0]), np.asarray([x1, y1])
+    la, lo, _ = frame.enu_to_geodetic(np.array([x0-pad, x0-pad, x1+pad, x1+pad]),
+                                      np.array([y0-pad, y1+pad, y0-pad, y1+pad]), np.zeros(4))
     try:
         keys = mapcells.cells_for_points(la, lo, pad_lat=0.00005, pad_lon=0.00005, max_cells=64)
     except (ValueError, OverflowError):
         return []
-    runs, seen = [], set()
+    lines, gates, seen = [], [], set()
     for key in keys:
         try:
             feats = infra_fn(key)
@@ -1386,16 +1405,26 @@ def stone_walls(frame, infra_fn, box, elev, roads=()):
         if feats is None or not len(feats) or feats.attrs.get("class") is None and feats.attrs.get("tags") is None:
             continue
         boxes = feats.boxes(frame)
-        for i in range(len(feats)):
+        margin = pad + STONE_GATE_GAP_M + STONE_STEP_M
+        nearby = ((boxes[:, 2:] >= lo_xy - margin) & (boxes[:, :2] <= hi_xy + margin)).all(axis=1)
+        classes = feats.attrs.get('class')
+        for i in np.flatnonzero(nearby):
             fid = str(feats.ids[i])
-            if fid in seen or int(feats.kind[i]) not in (mapgeom.LINE, mapgeom.POLYGON):
+            if fid in seen:
                 continue
-            b = boxes[i]
-            if b[2] < x0 - BBOX_PAD_M or b[0] > x1 + BBOX_PAD_M or b[3] < y0 - BBOX_PAD_M or b[1] > y1 + BBOX_PAD_M:
+            kind = int(feats.kind[i])
+            if kind == mapgeom.POINT:
+                cls = str(classes[i]).strip().lower() if classes is not None else ''
+                if cls in STONE_GATE_TYPES or _tags(feats, i).get('barrier') in STONE_GATE_TYPES:
+                    gates.append(boxes[i, :2])
+                    seen.add(fid)
                 continue
-            h = stone_height(feats, i)
-            if h is None:
+            if kind not in (mapgeom.LINE, mapgeom.POLYGON):
                 continue
+            wall = _stone_wall(feats, i, country)
+            if wall is None:
+                continue
+            h, masonry = wall
             seen.add(fid)
             if _deck_level_hint(feats, i):
                 continue
@@ -1403,49 +1432,76 @@ def stone_walls(frame, infra_fn, box, elev, roads=()):
                 lv = float(np.asarray(feats.attrs.get("level"))[i])
             except (TypeError, ValueError, IndexError):
                 lv = 0.0
-            if lv > 0:
+            if lv != 0 and math.isfinite(lv):
                 continue
             for part in feats.parts(i):
                 if not part or len(part[0]) < 2:
                     continue
                 e, n = mapgeom.enu_xy(feats, frame, np.asarray(part[0], np.float64))
-                xy = _resample(np.column_stack((e, n)), STONE_STEP_M)
+                xy, along = _resample(np.column_stack((e, n)), STONE_STEP_M)
                 if len(xy) < 2:
                     continue
                 mid = (xy[:-1] + xy[1:]) / 2
-                keep = (mid[:, 0] >= x0) & (mid[:, 0] < x1) & (mid[:, 1] >= y0) & (mid[:, 1] < y1)
-                if not keep.any():
-                    continue
-                if roads:
-                    blocked = _near_road(xy, roads)
-                    keep &= ~(blocked[:-1] | blocked[1:])
-                j = 0
-                while j < len(keep):            # each run of kept segments is a piece
-                    if not keep[j]:
-                        j += 1
-                        continue
-                    k = j
-                    while k < len(keep) and keep[k]:
-                        k += 1
-                    runs.append((xy[j:k + 1], h))
-                    j = k
+                in_halo = ((mid >= lo_xy - pad) & (mid < hi_xy + pad)).all(axis=1)
+                if in_halo.any():
+                    d = np.gradient(xy, axis=0)
+                    if len(xy) > 2 and np.max(abs(xy[0] - xy[-1])) < 1e-6:
+                        d[0] = d[-1] = xy[1] - xy[-2]
+                    d /= np.maximum(dnp.hypot(*d.T), 1e-9)[:, None]
+                    normal = np.column_stack((-d[:, 1], d[:, 0]))
+                    for a, b in _wall_runs(in_halo):
+                        sl = slice(a, b+1)
+                        lines.append((xy[sl], along[sl], normal[sl], h, masonry))
+    if not lines:
+        return []
+
+    from roads import _Segs
+
+    road_index = _Segs({i: (pts, float(getattr(spec, 'width', 0.) or 0.) / 2)
+                        for i, (_fid, spec, pts, *_rest) in enumerate(roads)})
+    gates = np.asarray(gates).reshape(-1, 2)
+    probes_by_line = [np.concatenate((xy, (xy[:-1] + xy[1:]) / 2)) for xy, *_rest in lines]
+    all_blocked = road_index.near(np.concatenate(probes_by_line), STONE_ROAD_GAP_M)
+    runs = []
+    offset = 0
+    for (xy, along, normal, h, masonry), probes in zip(lines, probes_by_line):
+        blocked = all_blocked[offset:offset + len(probes)]
+        offset += len(probes)
+        if len(gates):
+            close = gates[((gates >= probes.min(0) - STONE_GATE_GAP_M) &
+                           (gates <= probes.max(0) + STONE_GATE_GAP_M)).all(axis=1)]
+            if len(close):
+                distances = probes[:, None] - close
+                blocked |= ((distances * distances).sum(axis=2) < STONE_GATE_GAP_M * STONE_GATE_GAP_M).any(axis=1)
+        keep = ~(blocked[:len(xy)-1] | blocked[1:len(xy)] | blocked[len(xy):])
+        for a, b in _wall_runs(keep):
+            sl = slice(a, b+1)
+            runs.append((xy[sl], along[sl], normal[sl], h, masonry))
     if not runs:
         return []
-    allxy = np.concatenate([r for r, _h in runs])
+    allxy = np.concatenate([r[0] for r in runs])
     lat, lon, _ = frame.enu_to_geodetic(allxy[:, 0], allxy[:, 1], np.zeros(len(allxy)))
     _, _, z = frame.geodetic_to_enu(lat, lon, np.asarray(elev(lat, lon), np.float64))
     z = np.asarray(z, np.float64)
     out, k = [], 0
-    for xy, h in runs:
+    for xy, along, normal, h, masonry in runs:
         zz = z[k:k + len(xy)]
         k += len(xy)
-        d = np.gradient(xy, axis=0)
-        d /= np.maximum(dnp.hypot(*d.T), 1e-9)[:, None]
-        nl = np.column_stack((-d[:, 1], d[:, 0]))
-        top = zz + h
-        out.append({"base": xy + nl * (STONE_THICK_M / 2), "toward": nl, "top": top, "back_top": top.copy(),
-                    "foot": zz - STONE_FOOT_M, "thick": np.full(len(xy), STONE_THICK_M), "parapet": True,
-                    "concrete": False, "mountain": False, "rock": False})
+        finite = np.isfinite(zz)
+        mid = (xy[:-1] + xy[1:]) / 2
+        inside = geotiles.box_owns(box, *mid.T)
+        valid = finite[:-1] & finite[1:]
+        options = [(out, inside & valid)]
+        if context_out is not None:
+            options.append((context_out, valid))
+        for sink, have in options:
+            for a, b in _wall_runs(have):
+                sl = slice(a, b+1)
+                nl, top = normal[sl], zz[sl] + h
+                sink.append({"base": xy[sl] + nl * (STONE_THICK_M / 2), "toward": nl, "top": top, "back_top": top,
+                             "foot": zz[sl] - STONE_FOOT_M, "thick": np.full(len(top), STONE_THICK_M), "parapet": True,
+                             "concrete": False, "mountain": False, "rock": False, "masonry": masonry,
+                             "uv_along": along[sl]})
     return out
 
 

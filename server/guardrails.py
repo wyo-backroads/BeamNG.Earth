@@ -1271,18 +1271,21 @@ def bridge_rows(parapets, frame=None):
 
 
 def forest_rows(frame, infra_fn, exact, elev, decks=(), parapets=(), bridge_rails=False,
-                supported_decks_out=None, roads=(), mapped_halo_out=None, gore_planners=(), gore_pavement=()):
+                supported_decks_out=None, roads=(), mapped_halo_out=None, gore_planners=(), gore_pavement=(), *,
+                mapped_halo_m=None):
     enabled = euguardrails.enabled()
     context_box = exact
-    french = mapped_halo_out is not None or (enabled and euguardrails.near_france(frame, exact))
+    french = (mapped_halo_out is not None and mapped_halo_m is None) or (enabled and euguardrails.near_france(frame, exact))
     has_verge = (enabled or mapped_halo_out is not None) and any(
         euguardrails.verge_candidate(spec, french) for _, spec, *_ in roads)
+    pad = (5.0 if mapped_halo_out is not None else 0.0) if mapped_halo_m is None else mapped_halo_m
     if has_verge or (enabled and gore_planners):
         # A mapped rail in another tile can still suppress a verge or median module.
-        pad = euguardrails.VERGE_CONTEXT_M
+        pad = max(pad, euguardrails.VERGE_CONTEXT_M)
         if enabled and gore_planners:
             import frgore
             pad = max(pad, frgore.MAPPED_CONTEXT_M)
+    if pad > 0:
         x0, y0, x1, y1 = exact
         context_box = x0 - pad, y0 - pad, x1 + pad, y1 + pad
     context = _mapped_forest_rows(frame, infra_fn, context_box, elev, decks, parapets, bridge_rails,

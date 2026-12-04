@@ -335,18 +335,24 @@ def build_tile(frame, tx, ty, elev, context, decks=(), left_hand=False, mph=True
     if french and not mph and face == STYLE_VIENNA:
         import frregulatory
         import frrappel
-        if frrappel.version() is not None:
-            try:
-                repeats = frrappel.placements(frame, box, context, elev, decks, source_roads, signs, left_hand)
-                if repeats:
-                    supplementary.append(frregulatory.mesh(repeats, (*box[:2], 0.)))
-                signs = frrappel.native_repeats(frame, box, signs, context, source_roads, left_hand)
-            except CancelledError:
-                raise
-            except Exception as error:
-                import revisit
-                revisit.fault(here=True)
-                log.warning('French RAPPEL boards unavailable; ordinary speed signs continue: %s', error)
+        try:
+            ordinary = signs
+            indexed = []
+            if frrappel.version() is not None:
+                indexed = frrappel.placements(frame, box, context, elev, decks, source_roads, signs, left_hand)
+                ordinary = frrappel.native_repeats(frame, box, signs, context, source_roads, left_hand)
+            ordinary, local_faces = frrappel.local_repeats(frame, box, ordinary, context, elev, decks, source_roads,
+                                                        left_hand)
+            faces = [*indexed, *local_faces]
+            if faces:
+                supplementary.append(frregulatory.mesh(faces, (*box[:2], 0.)))
+            signs, repeats = ordinary, faces
+        except CancelledError:
+            raise
+        except Exception as error:
+            import revisit
+            revisit.fault(here=True)
+            log.warning('French RAPPEL boards unavailable; ordinary speed signs continue: %s', error)
         try:
             import frovertaking
             signs, stack_mesh, stacks = frovertaking.combine(frame, box, context, elev, decks, source_roads,

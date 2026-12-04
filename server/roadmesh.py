@@ -3077,6 +3077,8 @@ TUNNEL_SOIL = "bne_tunnel_soil"     # grass on the ground over the masonry: a re
                                     # a low arch's top (stone slabs on the grass, the user 2026-10-17: "blend the
                                     # stone and terrain better")
 WALL_SCREE = "bne_wall_scree"       # ... a mountain pass road's: rocky ground (the terrain's bngEarthGroundRock detail)
+WALL_FIELDSTONE = "bne_wall_fieldstone"
+FIELDSTONE_UV_M = 2.6
 SCREE_UV_M = 2.0           # m per repeat of the scree (bngEarthGroundRock's detail size)
 SOIL_UV_M = 1.0            # m per repeat of the grass (the terrain's detail texture: bngEarthGroundGrass, size 1)
 WALL_COPING_M = 0.5        # m of a retaining wall's top in stone (its coping), the rest of it soil
@@ -3129,17 +3131,23 @@ WALL_THICK_M = 2.4         # a retaining wall's top: over the grading's flat str
 
 
 def _retaining_walls(walls, origin, P, T, UV, M, nv):
-    """roads.retaining_walls' walls as stone (material index 2): the face toward the road, the top, the ends;
-    appended to P, T, UV, M. Returns the new vertex count."""
+    """Append solid retaining walls and roadside parapets to the existing collision mesh."""
     for w in walls:
         b = np.asarray(w["base"], np.float64)
         top, foot, tw = np.asarray(w["top"]), np.asarray(w["foot"]), np.asarray(w["toward"], np.float64)
         k = len(b)
         if k < 2:
             continue
-        s = np.concatenate(([0.0], np.cumsum(dnp.hypot(*np.diff(b, axis=0).T))))
+        s = w.get("uv_along")
+        if s is None:
+            s = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(b, axis=0).T))]
         thick = np.asarray(w.get("thick", np.full(k, WALL_THICK_M)), np.float64)    # (roads.retaining_walls)
-        face_m, face_uv = (0, CONCRETE_UV_M) if w.get("concrete") else (2, STONE_UV_M)  # (a major road's: concrete)
+        if w.get("concrete"):
+            face_m, face_uv = 0, CONCRETE_UV_M
+        elif w.get("masonry") == "fieldstone":
+            face_m, face_uv = 8, FIELDSTONE_UV_M
+        else:
+            face_m, face_uv = 2, STONE_UV_M
         back = b - tw * thick[:, None]
         # (its top behind the coping up to the ground at its back edge: roads.retaining_walls' back_top)
         btop = np.maximum(np.asarray(w.get("back_top", top), np.float64), top)
@@ -3382,7 +3390,7 @@ def tunnel(chunks, origin, walls=()):
                 nv = _arch_cap(P, T, UV, M, nv, mid, u, z, at, k, float(np.max(o[:, 0])), float(o[:, 1].max()), th, origin,
                                LOW_CAP_M if cap_m is None else min(LOW_CAP_M, float(cap_m)), 2 if stone else 0)
     allm = [TUNNEL_SIDE, TUNNEL_LIGHT, TUNNEL_STONE, TUNNEL_STONE_IN, TUNNEL_SOIL, TUNNEL_INNER, WALL_SCREE,
-            PORTAL_COLLAR]
+            PORTAL_COLLAR, WALL_FIELDSTONE]
     Tall = np.concatenate(T)
     Mall = np.concatenate([np.full(len(t), m, np.int64) for t, m in zip(T, M)]) if M else np.zeros(len(Tall), np.int64)
     used = sorted(set(int(v) for v in np.unique(Mall)) | {0, 1})     # (concrete and lamps first, as before)

@@ -399,6 +399,16 @@
    "format": "BC7",
    "role": "color"
   },
+  "levels/beamng_earth/art/shapes/beamngEarth/bne_wall_fieldstone.color.dds": {
+   "source": "levels/beamng_earth/art/shapes/beamngEarth/bne_wall_fieldstone.color.webp",
+   "format": "BC7_SRGB",
+   "role": "color"
+  },
+  "levels/beamng_earth/art/shapes/beamngEarth/bne_wall_fieldstone.normal.dds": {
+   "source": "levels/beamng_earth/art/shapes/beamngEarth/bne_wall_fieldstone.normal.webp",
+   "format": "BC5",
+   "role": "normal"
+  },
   "levels/beamng_earth/art/shapes/beamngEarth/cliff/arid_far.normal.dds": {
    "source": "levels/beamng_earth/art/shapes/beamngEarth/cliff/arid_far.normal.webp",
    "format": "BC5",

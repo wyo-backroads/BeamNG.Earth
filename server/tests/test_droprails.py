@@ -131,5 +131,89 @@ class PlaceTest(unittest.TestCase):
         self.assertTrue(np.allclose(np.sort(both[:, 1]), np.sort(whole[:, 1])))
 
 
+class StoneTest(unittest.TestCase):
+    def place(self, elev=None, *, road=SPEC, box=BOX, steel=False, mapped=(), walls=(), drives=(), decks=()):
+        output = []
+        with mock.patch.dict(os.environ, {"BNE_DROP_RAILS": "on" if steel else "off"}):
+            rails = droprails.tile_rows(Frame, [("a", road, line(), 0.0)], box, elev or cliff(), mapped, decks,
+                                        stone_out=output, walls=walls, drives=drives)
+        return output, rails
+
+    def test_european_detail_gate_and_cache(self):
+        with mock.patch.dict(os.environ, {"BNE_EU_ROAD_DETAILS": "on", "BNE_DROP_RAILS": "off"}):
+            self.assertEqual(droprails.key("IT"), (droprails.STONE_VERSION,))
+            self.assertEqual(droprails.key("CA"), ())
+            with mock.patch("fences.STONE_ON", False):
+                self.assertEqual(droprails.key("FR"), ())
+        with mock.patch.dict(os.environ, {"BNE_EU_ROAD_DETAILS": "off", "BNE_DROP_RAILS": "off"}):
+            self.assertEqual(droprails.key("IT"), ())
+
+    def test_grounded_low_masonry_replaces_steel_on_a_safe_ledge(self):
+        walls, rails = self.place(steel=True)
+        self.assertEqual(len(walls), 1)
+        self.assertEqual(rails, [])
+        wall = walls[0]
+        self.assertEqual(wall["masonry"], "fieldstone")
+        self.assertTrue(wall["parapet"])
+        self.assertFalse((wall["concrete"] or wall["rock"]))
+        self.assertTrue(np.allclose(wall["top"], ROAD_Z + droprails.STONE_HEIGHT_M))
+        self.assertTrue((wall["foot"] < ROAD_Z).all())
+        self.assertTrue(np.allclose(wall["base"][:, 1], -SPEC.width / 2 - droprails.STONE_OFF_M))
+        self.assertTrue(np.allclose(wall["toward"], [0, 1]))
+
+    def test_no_wall_on_flat_land_exposed_foot_or_fast_divided_roads(self):
+        for elev in (cliff(below=0), cliff(y_edge=-4.0)):
+            self.assertEqual(self.place(elev)[0], [])
+        for road in (SPEC._replace(urban=True), SPEC._replace(cls="trunk"), SPEC._replace(link=True),
+                     SPEC._replace(median=14), SPEC._replace(kmh=110)):
+            self.assertEqual(self.place(road=road)[0], [])
+
+    def test_mapped_barrier_and_masonry_exclude_inferred_runs(self):
+        mapped = rows([("a", SPEC, line(), 0.0)], cliff())
+        self.assertEqual(self.place(steel=True, mapped=mapped), ([], []))
+        existing, _ = self.place()
+        self.assertIn("masonry", existing[0])
+        self.assertEqual(self.place(steel=True, walls=existing), ([], []))
+
+    def test_mapped_wall_splits_only_an_overlapping_estimated_parapet(self):
+        old = self.place()[0][0]
+        surveyed = {k: v[30:50].copy() if isinstance(v, np.ndarray) else v for k, v in old.items()}
+        for control in ({**surveyed, "foot": surveyed["foot"] + 3.0},
+                        {**surveyed, "base": surveyed["base"] + [0.0, 1.0]}):
+            self.assertIs(droprails.prefer_mapped_parapets([old], [control])[0], old)
+        for control in ({**old, "parapet": False}, {**old, "parapet": False, "concrete": True}):
+            self.assertIs(droprails.prefer_mapped_parapets([control], [surveyed])[0], control)
+        kept = droprails.prefer_mapped_parapets([old], [surveyed])
+        self.assertEqual(len(kept), 2)
+        self.assertLessEqual(kept[0]["base"][-1, 0], surveyed["base"][0, 0])
+        self.assertGreaterEqual(kept[1]["base"][0, 0], surveyed["base"][-1, 0])
+        self.assertEqual(kept[0]["base"][0, 0], old["base"][0, 0])
+        self.assertEqual(kept[1]["base"][-1, 0], old["base"][-1, 0])
+
+    def test_driveway_and_bridge_open_the_entire_wall_footprint(self):
+        driveway = (np.array([[100.0, -25.0], [100.0, 0.0]]), 2.0)
+        deck = {"n": np.array([[210.0, -25.0], [210.0, 0.0]]), "w": 6.0}
+        walls, _ = self.place(drives=[driveway], decks=[deck])
+        self.assertEqual(len(walls), 3)
+        for w in walls:
+            x = w["base"][:, 0]
+            for center, half_width in ((100, 2), (210, 3)):
+                self.assertTrue(x.max() < center - half_width or x.min() > center + half_width)
+
+    def test_seam_shares_endpoints_and_keeps_steel_outside_wall(self):
+        def elev(la, lo):
+            return np.where(la < np.where(lo < 170, -4.5, -4.0), ROAD_Z - 10, ROAD_Z)
+
+        whole, steel = self.place(elev, steel=True)
+        west, _ = self.place(elev, box=(-2000, -2000, 125, 2000), steel=True)
+        east, _ = self.place(elev, box=(125, -2000, 2000, 2000), steel=True)
+        self.assertEqual([len(w) for w in (whole, west, east)], [1, 1, 1])
+        for key in ("base", "top", "foot", "toward", "thick"):
+            self.assertTrue(np.allclose(west[0][key][-1], east[0][key][0]))
+            self.assertTrue(np.allclose(np.concatenate([west[0][key], east[0][key][1:]]), whole[0][key]))
+        first_post = min(r[1] for r in steel if r[0] == droprails.G_RAIL)
+        self.assertLess(whole[0]["base"][-1, 0], first_post - droprails.MODULE_LENGTH_M / 2)
+
+
 if __name__ == "__main__":
     unittest.main()

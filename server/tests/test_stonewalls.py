@@ -34,9 +34,9 @@ class StoneWallTest(unittest.TestCase):
             part_off=np.array([0, 1], np.int64), ring_off=np.array([0, 1], np.int64),
             coord_off=np.array([0, len(xy)], np.int64), lonlat=np.column_stack((lon, lat)), attrs=attrs)
 
-    def walls(self, feats, box=(0.0, 0.0, 100.0, 100.0), roads=()):
+    def walls(self, feats, box=(0.0, 0.0, 100.0, 100.0), roads=(), **options):
         return fences.stone_walls(self.frame, lambda key: feats, box,
-                                  lambda la, lo: np.full(np.shape(la), GROUND), roads=roads)
+                                  lambda la, lo: np.full(np.shape(la), GROUND), roads=roads, **options)
 
     def test_stone_wall_types(self):
         f = lambda tags, cls="wall": self.line(tags, [[0.0, 0.0], [10.0, 0.0]], cls=cls)  # noqa: E731
@@ -74,6 +74,33 @@ class StoneWallTest(unittest.TestCase):
         finally:
             fences.STONE_ON = old
 
+    def test_low_untyped_walls_use_regional_fieldstone(self):
+        def wall(tags, cls='wall'):
+            return self.line(tags, [[10., 50.], [90., 50.]], cls=cls)
+
+        unknown = wall({'barrier': 'wall'})
+        self.assertEqual(self.walls(unknown, country='US'), [])
+        for country in ('FR', 'IT'):
+            low, = self.walls(unknown, country=country)
+            self.assertEqual(low['masonry'], 'fieldstone')
+            np.testing.assert_allclose(low['top'], GROUND + fences.STONE_LOCAL_H_M, atol=.01)
+        for tags in ({'material': 'brick'}, {'wall': 'noise_barrier'}, {'height': '2.4'}):
+            self.assertEqual(self.walls(wall(tags), country='IT'), [])
+        stone, = self.walls(wall({'material': 'cobblestone', 'barrier': 'retaining_wall'}, cls='retaining_wall'))
+        self.assertEqual(stone['masonry'], 'fieldstone')
+
+    def test_mapped_gates_break_the_physical_wall(self):
+        wall = self.line({'barrier': 'wall'}, [[10., 50.], [90., 50.]])
+        lat, lon, _ = self.frame.enu_to_geodetic(42., 50., 0.)
+        gate = mapgeom.Features(
+            layer='infrastructure', ids=np.array(['gate-1']), kind=np.array([mapgeom.POINT], np.uint8),
+            part_off=np.array([0, 1], np.int64), ring_off=np.array([0, 1], np.int64),
+            coord_off=np.array([0, 1], np.int64), lonlat=np.array([[lon, lat]]),
+            attrs={'subtype': np.array(['barrier']), 'class': np.array(['gate']), 'tags': np.array(['{}'])})
+        a, b = self.walls(mapgeom.concat(gate, wall), country='FR')
+        self.assertLess(a['base'][-1, 0], 42. - fences.STONE_GATE_GAP_M)
+        self.assertGreater(b['base'][0, 0], 42. + fences.STONE_GATE_GAP_M)
+
     def test_a_wall_on_a_bridge_is_left_out(self):
         for tags, level in (({"bridge": "yes"}, None), ({"layer": "1"}, None), ({}, 1.0)):
             feats = self.line(dict({"barrier": "wall", "wall": "dry_stone"}, **tags), [[10.0, 50.0], [90.0, 50.0]],
@@ -100,6 +127,18 @@ class StoneWallTest(unittest.TestCase):
         self.assertAlmostEqual(float(a[0]["base"][-1, 0]), float(b[0]["base"][0, 0]), delta=1e-6)   # they meet
         self.assertLessEqual(float(a[0]["base"][-2, 0]), 100.0)
         self.assertGreaterEqual(float(b[0]["base"][1, 0]), 100.0)
+
+    def test_wall_keeps_mapped_corners_and_texture_alignment_at_tile_join(self):
+        wall = self.line({'wall': 'dry_stone'}, [[10., 40.], [99.7, 51.], [103.3, 60.], [120., 67.]])
+        halo = []
+        left, = self.walls(wall, box=(0., 0., 100., 100.), context_out=halo)
+        right, = self.walls(wall, box=(100., 0., 200., 100.))
+        self.assertGreater(halo[0]['base'][-1, 0], 103.)
+        self.assertLess(halo[0]['base'][-1, 0], 106.)
+        np.testing.assert_allclose(left['base'][-1], right['base'][0], atol=1e-6)
+        self.assertAlmostEqual(left['uv_along'][-1], right['uv_along'][0], places=8)
+        center = left['base'] - left['toward'] * fences.STONE_THICK_M / 2
+        self.assertLess(np.linalg.norm(center - (99.7, 51.), axis=1).min(), 1e-6)
 
     def test_the_mesh_is_a_closed_stone_solid(self):
         got = self.walls(self.line({"barrier": "wall", "wall": "dry_stone"}, [[10.0, 50.0], [40.0, 60.0], [90.0, 40.0]]))

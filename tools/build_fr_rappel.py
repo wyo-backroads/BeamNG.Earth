@@ -17,7 +17,7 @@ import countrybounds
 import exitsigns
 
 
-CADENCE_M = 3000.
+CADENCE_M = 2000.
 MERGE_M = 300.  # same motorway entrance offset as earthfast.speed_sign_place
 CHANGE_M = 5.
 FINAL_CLEARANCE_M = 1000.
@@ -80,11 +80,11 @@ def _merge_stations(chain, arc, joined):
 def _stations(chain, arc, start, end, anchors, kmh, boundaries, coverage):
     bounds = [*anchors[anchors.searchsorted(start):anchors.searchsorted(end)], end]
     for initial, limit in zip(bounds, bounds[1:]):
-        planned_any = False
+        previous = initial
         for planned in np.arange(initial+CADENCE_M, limit-FINAL_CLEARANCE_M, CADENCE_M):
             for offset in ALTERNATES_M:
                 station = planned+offset
-                if station >= limit-FINAL_CLEARANCE_M or station-start < CADENCE_M-480.:
+                if station >= limit-FINAL_CLEARANCE_M or station-previous < CADENCE_M-480.:
                     continue
                 i = int(arc.searchsorted(station, side='right'))-1
                 way = chain[i]
@@ -96,9 +96,9 @@ def _stations(chain, arc, start, end, anchors, kmh, boundaries, coverage):
                 yield dict(point=p.round(7).tolist(), approach=approach.round(7).tolist(), main_ids=[way['id']],
                            **{'class': way['route'][0]}, route=way['route'][1], kmh=kmh,
                            since_initial_m=round(station-initial))
-                planned_any = True
+                previous = station
                 break
-        if planned_any and coverage is not None:
+        if previous > initial and coverage is not None:
             # Collect whole source ways within the known repeat interval. Partial
             # pieces stay on the existing speed-sign logic at a change or junction.
             lo, hi = int(arc.searchsorted(initial)), int(arc.searchsorted(limit, side='right'))-1

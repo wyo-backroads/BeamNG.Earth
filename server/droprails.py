@@ -12,7 +12,8 @@ on another road's carriageway (a junction opens the rail), near a mapped barrier
 (its parapet) or in town (spec.urban). The smooth face is toward the road. Only stations within WINDOW_M of the tile
 are looked at, the tile keeps the modules it owns (geotiles.box_owns).
 
-BNE_DROP_RAILS=on turns them on (off by default until they are checked in game)."""
+BNE_DROP_RAILS=on enables steel rails. European road details can also build low masonry parapets on eligible
+country roads where a supported ledge remains between the pavement and the drop."""
 import hashlib
 import math
 import os
@@ -24,7 +25,9 @@ import dnp
 import geotiles
 
 VERSION = "drop-rails-1"
+STONE_VERSION = "drop-parapets-1"
 CLASSES = {"motorway", "trunk", "primary", "secondary", "tertiary", "unclassified"}
+STONE_CLASSES = {"primary", "secondary", "tertiary", "unclassified"}
 OUT_M = 0.75                # m from the carriageway's edge to the rail's line
 DROP_M = 3.0                # m the ground falls below the road ...
 DROP_REACH_M = (2.0, 4.0, 6.0, 8.0)     # ... at one of these distances beyond the rail
@@ -38,15 +41,28 @@ WINDOW_M = 60.0             # m round the tile whose stations are looked at (mor
 CLEAR_M = 0.55              # m a module keeps from another carriageway (euguardrails._clear's margin)
 MAPPED_M = 2.5              # m: a mapped barrier this near stands for the rail
 G_RAIL, G_START, G_END = 0, 1, 2     # guardrails.GROUPS: Italy's rail and its caps
+STONE_OFF_M = 0.85          # m from the carriageway edge to the face
+STONE_WIDTH_M = 0.44
+STONE_HEIGHT_M = 0.84
+STONE_SEGMENT_MAX_M = 4.0
 
 
 def enabled():
     return os.environ.get("BNE_DROP_RAILS", "off").lower() in {"1", "on", "true"}
 
 
-def key():
-    """The road tiles' revisit key part: VERSION while on, nothing otherwise (every key built without them unchanged)."""
-    return (VERSION,) if enabled() else ()
+def stone_enabled(country):
+    if country is None:
+        return False
+    import euguardrails
+    import fences
+    return country in euguardrails.PROFILES and euguardrails.enabled() and fences.STONE_ON
+
+
+def key(country=None):
+    """Versions of enabled drop-side treatments in road tiles' revisit keys."""
+    steel = (VERSION,) if enabled() else ()
+    return steel + ((STONE_VERSION,) if stone_enabled(country) else ())
 
 
 def wanted(spec):
@@ -103,6 +119,133 @@ def _ground(frame, elev, xy):
     return np.asarray(frame.geodetic_to_enu(la, lo, h)[2], np.float64).reshape(-1)
 
 
+def _existing_walls(walls):
+    """Segments and widths of the solid mapped and inferred walls already planned for the road mesh."""
+    samples = []
+    for wall in walls:
+        if wall.get("rock") or len(wall["base"]) < 2:
+            continue
+        depth = np.broadcast_to(np.asarray(wall["thick"]), (len(wall["base"]),))
+        center = wall["base"] - wall["toward"] * depth[:, None] * 0.5
+        samples.append((center[:-1], center[1:], np.maximum(depth[:-1], depth[1:]) * 0.5))
+    if not samples:
+        return np.empty((0, 2)), np.empty((0, 2)), np.empty(0)
+    return tuple(np.concatenate(columns) for columns in zip(*samples))
+
+
+def prefer_mapped_parapets(inferred, mapped):
+    """Prefer a mapped solid where it physically overlaps an estimated parapet on the same level."""
+    if not mapped or not any(wall.get("parapet") for wall in inferred):
+        return inferred
+    a, b, half = _existing_walls(mapped)
+    if not len(a):
+        return inferred
+    foot_a = np.concatenate([wall["foot"][:-1] for wall in mapped])
+    foot_b = np.concatenate([wall["foot"][1:] for wall in mapped])
+    axes = b - a
+    lengths = dnp.hypot(*axes.T)
+    unit = axes / np.maximum(lengths, 1e-9)[:, None]
+    out = []
+    for wall in inferred:
+        if not wall.get("parapet"):
+            out.append(wall)
+            continue
+        p, q, thickness = _existing_walls([wall])
+        if not len(p):
+            out.append(wall)
+            continue
+        d = q - p
+        tangent = d / np.maximum(dnp.hypot(*d.T), 1e-9)[:, None]
+        parallel = np.abs(dnp.matmul(tangent, unit.T)) > 0.87
+        keep = np.ones(len(p), bool)
+        for fraction in (0.15, 0.5, 0.85):
+            v = (p + d * fraction)[:, None, :] - a[None]
+            along = np.clip((v * unit[None]).sum(2) / np.maximum(lengths, 1e-9)[None], 0, 1)
+            delta = v - along[..., None] * axes[None]
+            distance = dnp.hypot(delta[..., 0], delta[..., 1])
+            feet = wall["foot"][:-1] * (1 - fraction) + wall["foot"][1:] * fraction
+            other_feet = foot_a + along * (foot_b - foot_a)
+            overlap = parallel & (np.abs(feet[:, None] - other_feet) < 1.5)
+            keep &= ~(overlap & (distance < thickness[:, None] + half[None] + 0.15)).any(1)
+        if keep.all():
+            out.append(wall)
+            continue
+        edges = np.flatnonzero(np.diff(np.r_[False, keep, False]))
+        for first, last in edges.reshape(-1, 2):
+            count = len(wall["base"])
+            part = {key: value[first:last + 1] if isinstance(value, np.ndarray) and value.shape[:1] == (count,)
+                    else value for key, value in wall.items()}
+            if "at" in wall:
+                part["at"] = (wall["at"][0] + first, wall["at"][0] + last + 1)
+            out.append(part)
+    return out
+
+
+def _section_points(line, arc, s):
+    return np.column_stack([dnp.interp(s, arc, col) for col in line[:, :3].T])
+
+
+def _stone_sections(frame, elev, box, line, arc, s, side, half, cover, pavement, steel, out):
+    """Emit covered, grounded wall sections. Return all replaced slots, including the cross-tile context."""
+    bounds = np.r_[s - MODULE_STEP_M / 2, min(arc[-1], s[-1] + MODULE_STEP_M / 2)]
+    ids = np.flatnonzero(cover)
+    boundary_ids = np.unique(np.r_[ids, ids + 1])
+    stations = bounds[boundary_ids]
+    center = _section_points(line, arc, stations)
+    tangent = _section_points(line, arc, stations + 0.5)[:, :2] - _section_points(line, arc, stations - 0.5)[:, :2]
+    toward = np.c_[tangent[:, 1], -tangent[:, 0]] * side
+    toward /= np.maximum(dnp.hypot(*toward.T), 1e-9)[:, None]
+    front = center[:, :2] - toward * (half + STONE_OFF_M)
+    back = front - toward * STONE_WIDTH_M
+    starts = np.searchsorted(boundary_ids, ids)
+    ends = np.searchsorted(boundary_ids, ids + 1)
+    middle = (front + back) / 2
+    # The swept centreline and radius enclose the complete footprint, wider at angled joins.
+    span = dnp.hypot(*(middle[ends] - middle[starts]).T)
+    tilt = (toward[starts] * toward[ends]).sum(1)
+    valid = (tilt > 0.94) & (span > 0.4) & (span <= STONE_SEGMENT_MAX_M)
+    fraction = np.linspace(0.0, 1.0, 7)[None, :, None]
+    p = middle[starts, None] * (1 - fraction) + middle[ends, None] * fraction
+    margin = STONE_WIDTH_M / 2 + STONE_SEGMENT_MAX_M / 12 + 0.16
+    valid &= ~pavement.near(p.reshape(-1, 2), margin).reshape(len(ids), -1).any(1)
+    # Both faces and the middle of each foot must be supported and kept close to the driving surface.
+    probes = np.concatenate([front, back, (front[starts] + front[ends]) / 2, (back[starts] + back[ends]) / 2])
+    front_z, back_z, mid_front_z, mid_back_z = np.split(_ground(frame, elev, probes),
+                                                        [len(front), 2 * len(front), 2 * len(front) + len(ids)])
+    z = center[:, 2]
+    foot_ground = np.minimum(front_z, back_z)
+    supported = (foot_ground >= z - 1.2) & (np.maximum(front_z, back_z) <= z + 0.42)
+    mid_z = (z[starts] + z[ends]) / 2
+    valid &= supported[starts] & supported[ends]
+    valid &= ((np.minimum(mid_front_z, mid_back_z) >= mid_z - 1.2)
+              & (np.maximum(mid_front_z, mid_back_z) <= mid_z + 0.42))
+
+    selected = np.zeros_like(cover)
+    selected[ids[valid]] = True
+    selected &= runs(selected, gap=0, min_len=MIN_STATIONS, lead=0)
+    owner = (middle[starts] + middle[ends]) / 2
+    owned = geotiles.box_owns(box, owner[:, 0], owner[:, 1])
+    chosen = np.flatnonzero(owned & selected[ids])
+    cuts = np.flatnonzero(np.diff(ids[chosen]) > 1) + 1
+    for run in np.split(chosen, cuts):
+        if not len(run):
+            continue
+        a, b = starts[run[0]], ends[run[-1]]
+        base, top, foot, face = (values[a:b + 1].copy() for values in (front, z + STONE_HEIGHT_M,
+                                                                      foot_ground - 0.25, toward))
+        if steel:
+            # Legacy steel modules overlap their lattice slot by 10 cm. Leave space at material transitions.
+            before, after = ids[run[0]] - 1, ids[run[-1]] + 1
+            for at, neighbor, slot in ((0, 1, before), (-1, -2, after)):
+                if 0 <= slot < len(cover) and cover[slot] and not selected[slot]:
+                    for values in (base, top, foot, face):
+                        values[at] = values[at] * 0.94 + values[neighbor] * 0.06
+        out.append({"base": base, "top": top, "foot": foot, "toward": face,
+                    "thick": np.full(len(base), STONE_WIDTH_M), "concrete": False,
+                    "rock": False, "parapet": True, "masonry": "fieldstone"})
+    return selected
+
+
 def _row(group, p, a, b, za, zb, z, rank):
     forward = np.array([b[0] - a[0], b[1] - a[1], zb - za], np.float64)
     forward /= max(float(dnp.norm(forward)), 1e-9)
@@ -115,11 +258,12 @@ def _row(group, p, a, b, za, zb, z, rank):
             *map(float, forward), *map(float, back), *map(float, up)]
 
 
-def tile_rows(frame, near_roads, box, elev, mapped=(), decks=()):
+def tile_rows(frame, near_roads, box, elev, mapped=(), decks=(), *, stone_out=None, walls=(), drives=()):
     """Forest rows (guardrails.forest_rows' layout and GROUPS) of road tile box: near_roads build_tile's roads_out
     (fid, spec, centreline (k, 3), ...), elev(lat, lon) the ground, mapped the tile's barrier rows so far, decks
-    guardrails' deck dicts. [] when off."""
-    if not enabled():
+    guardrails' deck dicts. A stone_out list opts in to low masonry on eligible roads and receives wall mesh runs."""
+    steel = enabled()
+    if not steel and stone_out is None:
         return []
     import euguardrails
     import guardrails
@@ -127,9 +271,20 @@ def tile_rows(frame, near_roads, box, elev, mapped=(), decks=()):
     rsegs = guardrails._road_segments(near_roads)
     ra, rb = euguardrails._rail_segments(mapped)
     deck_segs = guardrails._deck_segments(decks)
+    wa, wb, depth = _existing_walls(walls) if stone_out is not None else ((), (), 0.0)
+    pavement = None
+    if stone_out is not None:
+        from roads import _Segs
+        lanes = [(line, float(spec.width) / 2) for _, spec, line, *_ in near_roads if spec is not None]
+        edges = [(deck["n"], float(deck["w"]) / 2) for deck in decks]
+        pavement = _Segs(dict(enumerate([*lanes, *edges, *drives])))
     out, seen = [], set()
     for fid, spec, line, *_ in near_roads:
         if not wanted(spec):
+            continue
+        stone = (stone_out is not None and spec.cls in STONE_CLASSES and not spec.link and not spec.median
+                 and (not spec.kmh or spec.kmh <= 90))
+        if not steel and not stone:
             continue
         line = np.asarray(line, np.float64)
         if line.ndim != 2 or len(line) < 2 or line.shape[1] < 3:
@@ -163,13 +318,23 @@ def tile_rows(frame, near_roads, box, elev, mapped=(), decks=()):
         for side in (1.0, -1.0):        # (+1: the left of the line's direction)
             n = left * side
             q, a, b = p[:, :2] + n * off, ca + n * off, cb + n * off
-            ground = np.stack([_ground(frame, elev, q + n * d) for d in DROP_REACH_M], 1)
+            probes = q[:, None, :] + n[:, None, :] * np.asarray(DROP_REACH_M)[None, :, None]
+            ground = _ground(frame, elev, probes.reshape(-1, 2)).reshape(len(q), -1)
             drop = (p[:, 2:3] - ground).max(1)
+            danger = drop >= DROP_M
+            if not danger.any():
+                continue
             ok = _clear(q, rsegs, CLEAR_M) & ~_near(q, ra, rb, MAPPED_M)
+            ok &= ~_near(q, wa, wb, MAPPED_M + depth)
             if deck_segs is not None:
                 ok &= np.array([guardrails._relate(qq, deck_segs, tt) is None for qq, tt in zip(q, t)], bool)
-            cover = runs((drop >= DROP_M) & ok) & ok
+            cover = runs(danger & ok) & ok
             if not cover.any():
+                continue
+            if stone:
+                cover &= ~_stone_sections(frame, elev, box, line, arc, s, side, float(spec.width) / 2,
+                                           cover, pavement, steel, stone_out)
+            if not steel or not cover.any():
                 continue
             za, zb, zq = _ground(frame, elev, a), _ground(frame, elev, b), _ground(frame, elev, q)
             # the smooth face (-back, the right of forward) toward the road: forward along the line on its left side

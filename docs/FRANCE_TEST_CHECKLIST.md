@@ -40,7 +40,9 @@ Install **French Plates avec départements** by psioptimus in BeamNG's Mods Mana
 - **Dijon D700 guides.** Drive both approaches at the Varois-et-Chaignot and Couternon exits. Approach-specific signs now use directional destination fallbacks for the affected connections.
 - **Nationwide destination fallback.** Where evidence is available, check motorway and ordinary road route numbers, directional arrows, place names, motorway panels, service destinations and names. Start at the Marck A16 approach and then try a similar route elsewhere in France.
 - **French rural and motorway details.** Look for campsites, service and toll approaches, route panels, priority signs, emergency phones and shoulder lay-bys, tunnel entrance and exit signs, and local attractions. Their placement depends on available map data.
-- **Winter signs.** Look for chain signs and winter-equipment zones at mapped sites. Selected mountain-pass approaches also get a slippery-road triangle with a **Verglas fréquent** plate. A manual report or drive profile records whether the tile’s sign mesh loaded.
+- **Speed reminders.** Check for more frequent **RAPPEL** plates below confirmed speed limits on motorways and selected rural roads. Drive the posted direction to see the front of the board.
+- **Winter signs.** Look for the blue chain requirement and its crossed-out end sign on the same route. Winter-equipment zones have separate entry and exit boards, with **RAPPEL** along longer approaches. Selected passes get a slippery-road triangle with a **Verglas fréquent** plate. A manual report or drive profile records whether the tile’s sign mesh loaded.
+- **Stone walls.** Look for rounded fieldstone on mapped low walls around European villages and on selected cliff-side backroads. Check room at gates, driveways, bends, and junctions.
 - **Headlight reflection.** At night, approach a speed-limit sign, a town-entry board, and a motorway direction sign. Compare the faces with the headlights off and on.
 - **French plate departments.** With **Dynamic License Plates** enabled in BeamNG.drive, spawn a fresh vehicle with a stock configuration in Moulin d’Épuyer (74), Paris (75), Lyon (69), Dijon (21) or Calais (62). Check the pack’s lettering and the local badge on the right. After the plate appears, use Vehicle Config to pick a different plate design and text. Check both after the vehicle reloads.
 - **Roundabout approaches.** Check smoother entry and exit pavement, give-way paint, splitter islands, and curved sidewalk returns. Raised curbs and gravel should stay out of the driving lanes at splits.
@@ -80,7 +82,14 @@ Coordinates point to the feature or an approach area. Choose a nearby driving la
 | Dijon D700 | `47.3445220, 5.1521456` | Start on heading 283°, then drive the opposing approach |
 | Marck A16 | `50.9346909, 1.9852743` | Heading 279° for destination fallback boards |
 | La Roche-de-Rame N94 | `44.7570493, 6.5738761` | Rural directions, campsite signs and local destinations |
+| A47 eastbound | `45.4871530, 4.5047807` | Start at heading 051° and drive about 180 m to the 110 km/h **RAPPEL** board |
+| Route du Val-Fleury westbound | `45.5228189, 4.4992638` | Start at heading 246° and follow the bend to the 80 km/h **RAPPEL** board |
+| Trémouille D22, Route de l’Artense | `45.4050024, 2.6814711` | Four short fieldstone walls beside the roundabout |
+| Gavrelle D33, Rue de Rœux | `50.3286460, 2.8861118` | Low fieldstone walls along the village road |
+| Route de La Planta, Les Sept Laux | `45.2674414, 5.9543443` | Drive southwest to a new colliding fieldstone parapet on the downhill shoulder |
 | Moulin d’Épuyer, D236 | `46.23015, 6.53233` | Start heading 152° and follow the bend southeast. The blue chain sign faces this approach from the right shoulder near `46.22993, 6.53248`. Check that the house beside the bend clears the road. |
+| Col de Bussang, N66 | `47.8724859, 6.8351238` / `47.8815681, 6.9497785` | Eastbound chain start with **Verglas fréquent**, then the crossed-out chain sign at the end of the section |
+| D250, Route des 7 Laux | `45.2704227, 5.9515182` / `45.2701939, 5.9569565` / `45.2705471, 5.9511422` | Drive east for the winter-zone entry and **RAPPEL**. Return west for **FIN DE ZONE**. |
 | Col de la Ramaz south approach | `46.15661, 6.58032` | Frequent-ice warning when driving north-northeast |
 | Calais Rue du N | `50.9651136, 1.8742820` | Heading 020° for sidewalk sweep and splitter clearance |
 | Hénoville roundabout | `50.5235535, 1.9622180` | Westbound approach, walkway ends, paint and gravel clearance |

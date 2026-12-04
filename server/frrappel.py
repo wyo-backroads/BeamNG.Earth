@@ -1,4 +1,4 @@
-"""French RAPPEL plates on verified, uniformly signed motorway corridors."""
+"""French RAPPEL plates on verified motorway corridors and mapped rural limits."""
 from functools import lru_cache
 from collections import defaultdict
 import gzip
@@ -15,10 +15,12 @@ import signlayout
 
 
 DATA = Path(__file__).with_name('data') / 'fr_rappel.json.gz'
-CADENCE_M = 3000
+CADENCE_M = 2000
 HALO_M = 64.
 SHOULDER_STEPS = (0., -23., 23.)
 VERGES_M = (1.5, 2., 2.6, 3.4, 4.4)
+LOCAL_CLASSES = {3: 'tertiary', 4: 'secondary', 5: 'primary', 6: 'trunk'}
+LOCAL_STABLE_M = 55.
 
 
 @lru_cache(maxsize=1)
@@ -32,7 +34,7 @@ def _load():
                 covered[limit].add(way)
             for row in payload['stations']:
                 covered[row['kmh']].update(row['main_ids'])
-            return ('fr-rappel1:' + hashlib.sha256(raw).hexdigest()[:16], frdistanceboards.Index(payload['stations']),
+            return ('fr-rappel2:' + hashlib.sha256(raw).hexdigest()[:16], frdistanceboards.Index(payload['stations']),
                     dict(covered))
     except (OSError, ValueError, TypeError, KeyError, EOFError):
         pass
@@ -51,7 +53,7 @@ def records(frame, box):
     return _load()[1].query(float(lon.min()), float(lat.min()), float(lon.max()), float(lat.max()))
 
 
-def _live_limit(frame, feats, fid, point, kmh):
+def _live_limit(frame, feats, fid, point, kmh, stable_m=0.):
     """Require explicit matching live data at the station, with no nearby speed break on its road piece."""
     if feats is None:
         return False
@@ -74,7 +76,10 @@ def _live_limit(frame, feats, fid, point, kmh):
         return False
     k, t = near[4:6]
     station = float(lengths[:k].sum()+t*lengths[k])
-    lo, hi = max(0., station-12.)/total, min(total, station+12.)/total
+    if stable_m and min(station, total-station) < stable_m:
+        return False
+    window = max(12., stable_m)
+    lo, hi = max(0., station-window)/total, min(total, station+window)/total
     intervals = []
     for r in speed.rows(i):
         a, b = float(speed.start[r]), float(speed.end[r])
@@ -182,3 +187,62 @@ def native_repeats(frame, box, rows, context, source_roads, left_hand):
         drop[i] = (match is not None and match[0] <= 1.5 and euguardrails.country_at(frame, vals[:2]) == 'FR'
                    and _live_limit(frame, source_roads, match[1], match[2][6], vals[4]))
     return rows[~drop]
+
+
+def _local_road(pavements, at, travel, cls):
+    matches = {}
+    for i in exitsigns._near_rows(pavements, at, 1.5):
+        fid, spec, _, _ = pavement = pavements[i]
+        near = exitsigns._nearest(at, [pavement])
+        if near is None or near[0] > 1.5:
+            continue
+        alignment = dnp.dot(near[7], travel)
+        if (alignment*(spec.dir or 1) if spec.oneway else abs(alignment)) < .94:
+            continue
+        if fid not in matches or near[0] < matches[fid][0]:
+            matches[fid] = near
+    ordered = sorted(matches.values(), key=lambda near: (near[0], near[1]))
+    if not ordered or (len(ordered) > 1 and ordered[1][0] < ordered[0][0]+.85):
+        return None
+    best = ordered[0]
+    spec = best[2]
+    return best if spec.cls == cls and not spec.oneway and not spec.link and spec.kind == 'paved' else None
+
+
+def local_repeats(frame, box, rows, context, elev, decks, source_roads, left_hand):
+    """Upgrade existing rural grid repeaters where the live signed limit is stable."""
+    import euguardrails
+    import frregulatory
+    import frsignshoulder
+
+    if source_roads is None or rows.shape[1] < 12 or 'max_speed_kmh' not in source_roads.rules:
+        return rows, []
+    eligible = np.flatnonzero((rows[:, 9] == 3) & (rows[:, 8] == 0) & (rows[:, 4] >= 50.) & (rows[:, 4] <= 110.)
+                               & (rows[:, 11] >= 3) & (rows[:, 11] <= 6))
+    if not len(eligible):
+        return rows, []
+    x0, y0, x1, y1 = box
+    lat, lon, _ = frame.enu_to_geodetic(np.array([x0, x1, x0, x1]), np.array([y0, y0, y1, y1]), 0.)
+    pavements = context.pavements(frame, np.column_stack((lon, lat)), left_hand)
+    outlines = exitsigns._outlines(pavements)
+    width = frregulatory.WIDTH
+    radius = width/2+.32
+    drop = np.zeros(len(rows), bool)
+    placed = []
+    for i in eligible:
+        row = rows[i]
+        centre, travel, road = row[:2], row[2:4], row[6:8]
+        found = _local_road(pavements, road, travel, LOCAL_CLASSES[row[11]])
+        if (found is None or exitsigns._on_deck(road, decks, 3.) or exitsigns._on_deck(centre, decks, radius+.5)
+                or not exitsigns._clear(centre, radius, outlines)
+                or euguardrails.country_at(frame, centre) != 'FR'
+                or not _live_limit(frame, source_roads, found[1], road, row[4], LOCAL_STABLE_M)):
+            continue
+        mount = frsignshoulder.supports(frame, elev, road, centre, travel, width, (0.,), clearance=1.52,
+                                        road_clearance=2. if row[5] >= 2 else 1.52)
+        if mount is not None:
+            datum, _, bottom = mount
+            placed.append(dict(kind='rappel', centre=[*centre, datum], travel=travel, bottom=bottom, width=width,
+                               height=frregulatory.HEIGHT, kmh=row[4], road_point=road, road_id=found[1]))
+            drop[i] = True
+    return rows[~drop] if placed else rows, placed

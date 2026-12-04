@@ -4144,7 +4144,7 @@ function M.regionalSignReport(lat, lon)
     box = object and objectBox(id) or nil }
   local records = {}
   for _, r in ipairs(data.regionalSigns or {}) do
-    if (r.kind == 'fr-mapped-sign' or r.kind == 'fr-winter-warning') and type(r.pos) == 'table' then
+    if (r.kind == 'fr-mapped-sign' or r.kind == 'fr-winter-warning' or r.kind == 'fr-winter-sign') and type(r.pos) == 'table' then
       local a, b = t.frame:worldToGeodetic(r.pos[1], r.pos[2], r.pos[3])
       records[#records + 1] = { id = r.id, codes = r.codes, lat = a, lon = b, z = r.pos[3] }
       if #records == 16 then break end

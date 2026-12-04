@@ -3677,12 +3677,14 @@ class Server:
         pads = [p for p in pads_near if roadsmod.box_owns(box, float(p[1][0]), float(p[1][1]))]
         parapets = roadmeshmod.parapet_runs(chunks, ctx, ground=cover, pads=pads_near)
         import guardrails as guardrailsmod
+        import droprails
         infra_fn = lambda key: self.mapdata.cell(key, layers=("infrastructure",), kind="demand").layers.get("infrastructure")
         low_parapet_decks = set()
         deck_parts = []                 # the bridges' parts near the tile (the median barriers' on joined decks too)
         guardrail_decks = []
         rail_decks = []                 # railways.tile_mesh fills these in below (fences.py stands walls on them)
-        mapped_halo = [] if country == "FR" else None
+        stone_drops = droprails.stone_enabled(country)
+        mapped_halo = [] if country == "FR" or stone_drops else None
         paved_drives = [(np.asarray(ch['n']), ch['w'] / 2) for ch in drives if 'n' in ch and 'w' in ch]
         try:
             deck_parts = list(anchor.bridges.parts(cells, (box[0]-10, box[1]-10, box[2]+10, box[3]+10)))
@@ -3694,7 +3696,8 @@ class Server:
                                                        bridge_rails=roadmeshmod.BRIDGE_RAILS,
                                                        supported_decks_out=low_parapet_decks, roads=near_roads,
                                                        mapped_halo_out=mapped_halo, gore_planners=gore_planners,
-                                                       gore_pavement=paved_drives)
+                                                       gore_pavement=paved_drives,
+                                                       mapped_halo_m=5.0 if stone_drops and country != "FR" else None)
         except Exception as ex:
             log.warning("mapped guardrails: tile %s_%s: %s: %s", tx, ty, type(ex).__name__, ex)
             # A failed mapped-data pass cannot establish that a bridge needs rails.
@@ -3707,8 +3710,15 @@ class Server:
         guardrail_rows = guardrail_rows + blockworker._median_rows(
             anchor.frame, near_roads, box, elev, self.left_hand(anchor), country, guardrail_rows + (mapped_halo or []), tx, ty,
             deck_parts, barrier_chunks, widened=median_clearance)
+        stones, wall_context = blockworker._stone_walls(anchor.frame, infra_fn, box, elev, near_roads, country,
+                                                        tx, ty, stone_drops)
+        if stone_drops:
+            rwalls = droprails.prefer_mapped_parapets(rwalls, wall_context)
+        drop_walls = [] if stone_drops else None
         guardrail_rows = guardrail_rows + blockworker._drop_rows(
-            anchor.frame, near_roads, box, elev, guardrail_rows, tx, ty, guardrail_decks)
+            anchor.frame, near_roads, box, elev, guardrail_rows + (mapped_halo or []), tx, ty, guardrail_decks,
+            stone_out=drop_walls, walls=rwalls + wall_context, drives=paved_drives)
+        rwalls = rwalls + stones + (drop_walls or [])
         wide = {}                       # (the wider cells' ways, both of these want the same)
         guardrail_rows = guardrail_rows + blockworker._motesfri_rows(
             anchor.frame, cell_fn, near_roads, box, elev, urban, self.road_widths, self.left_hand(anchor),
@@ -3733,11 +3743,6 @@ class Server:
         dmesh = roadmeshmod.deck(chunks, (x0, y0, 0.0), _piers, ctx, _beams,
                                  ground=cover, parapets=parapets,
                                  low_parapet_decks=low_parapet_decks, pads=pads)
-        import fences
-        try:                        # the mapped stone walls (GitHub #938), in the retaining walls' stone
-            rwalls = rwalls + fences.stone_walls(anchor.frame, infra_fn, box, elev, roads=near_roads)
-        except Exception as ex:
-            log.warning("stone walls: tile %s_%s: %s: %s", tx, ty, type(ex).__name__, ex)
         tmesh = roadmeshmod.tunnel(chunks, (x0, y0, 0.0), rwalls)
         import railways
         rail_props = []                 # (buffer stops and the walk signs at footway crossings: railways.tile_mesh's furniture)

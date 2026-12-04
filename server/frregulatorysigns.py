@@ -27,11 +27,16 @@ import signshards
 DATA = Path(__file__).with_name('data') / 'fr_regulatory_signs.json.gz'
 WINTER_DATA = DATA.with_name('fr_winter_signs.json.gz')
 WINTER_PASSES = DATA.with_name('fr_winter_passes.json.gz')
+WINTER_ZONES = DATA.with_name('fr_winter_zones.json.gz')
+WINTER_CHAIN = DATA.with_name('fr_winter_chain_sections.json.gz')
 HALO_M = 22.
 WINTER_WARNING_CLEARANCE_M = 55.
 PASS_WAY_REMAP_M = 2.5
 PASS_STATION_OFFSETS_M = (6., -6., 13., -13.)
-WINTER_CODES = frozenset(('A4', 'B26', 'B44', 'B58', 'B59'))
+ICE_CODES = frozenset(('A4',))
+CHAIN_CODES = frozenset(('B26', 'B44'))
+ZONE_CODES = frozenset(('B58', 'B59'))
+WINTER_CODES = ICE_CODES | CHAIN_CODES | ZONE_CODES
 PASS_CLASSES = frozenset(('primary', 'secondary', 'tertiary', 'unclassified'))
 TAG_SIDES = {'forward': 1, 'backward': -1}
 DIRECTED_TAGS = ('traffic_sign:forward', 'traffic_sign:backward')
@@ -47,6 +52,7 @@ WINTER_PERIOD = ('M11B1', 'du 01/11 au 31/03')
 WINTER_LEGENDS = {
     'A4': {'VERGLAS FREQUENT': 'VERGLAS FRÉQUENT', 'RISQUE DE VERGLAS': 'RISQUE DE VERGLAS'},
     'B26': {'EN CAS DE NEIGE OU DE VERGLAS': 'EN CAS DE NEIGE OU DE VERGLAS',
+             'SUR ROUTES ENNEIGEES': 'SUR ROUTES ENNEIGÉES',
              'CHAINES A NEIGE OBLIGATOIRES': 'CHAÎNES À NEIGE OBLIGATOIRES',
              'PNEUS NEIGE ADMIS': 'PNEUS NEIGE ADMIS'},
     'B58': {'RAPPEL': 'RAPPEL',
@@ -54,7 +60,8 @@ WINTER_LEGENDS = {
 }
 _WINTER_LINES = {
     'VERGLAS FRÉQUENT': ('VERGLAS', 'FRÉQUENT'),
-    'EN CAS DE NEIGE OU DE VERGLAS': ('EN CAS DE NEIGE', 'OU DE VERGLAS'),
+    'EN CAS DE NEIGE OU DE VERGLAS': ('EN CAS DE NEIGE', 'OU', 'DE VERGLAS'),
+    'SUR ROUTES ENNEIGÉES': ('SUR ROUTES', 'ENNEIGÉES'),
     'CHAÎNES À NEIGE OBLIGATOIRES': ('CHAÎNES À NEIGE', 'OBLIGATOIRES'),
     "SUR L’ENSEMBLE DU DÉPARTEMENT": ('SUR L’ENSEMBLE', 'DU DÉPARTEMENT'),
 }
@@ -167,7 +174,7 @@ def _directions(tags):
     return directions
 
 
-def _source_rows(source, inferred):
+def _source_rows(source, inferred, allowed=ICE_CODES):
     rows = []
     for ident, lon, lat, tags, way in source['sites']:
         x, y = lon / 1.e7, lat / 1.e7
@@ -175,12 +182,14 @@ def _source_rows(source, inferred):
         if not inferred and not ident.startswith('n'):
             ident = 'n'+ident
         for (side, bearing), faces in _directions(tags).items():
-            # Only a warning is generated for an approach. Legal requirements
-            # enter through the mapped sign feeds alone.
             if inferred:
                 if way is None or bearing is None:
                     continue
-                faces = tuple(face for face in faces if face.code == 'A4')
+                # Source rules keep the heuristic pass warnings separate from
+                # the prescribed winter zones and the reviewed chain sections.
+                faces = tuple(face for face in faces if face.code in allowed and
+                              (face.code != 'B26' or face.plate in (('M9Z', 'SUR ROUTES ENNEIGÉES'),
+                                                                   ('M9Z', 'EN CAS DE NEIGE OU DE VERGLAS'))))
             if faces:
                 rows.append((ident, (x, y), faces, side, bearing, way, inferred))
     return rows
@@ -190,13 +199,15 @@ def _source_rows(source, inferred):
 def _bundle():
     buckets = defaultdict(list)
     digests = []
-    for path, inferred in ((DATA, False), (WINTER_DATA, False), (WINTER_PASSES, True)):
+    sources = ((DATA, None), (WINTER_DATA, None), (WINTER_PASSES, ICE_CODES), (WINTER_ZONES, ZONE_CODES),
+               (WINTER_CHAIN, CHAIN_CODES | ICE_CODES))
+    for path, allowed in sources:
         try:
             content = path.read_bytes()
             source = json.loads(gzip.decompress(content))
             if not isinstance(source, dict) or source.get('format') != 1:
                 continue
-            rows = _source_rows(source, inferred)
+            rows = _source_rows(source, inferred=allowed is not None, allowed=allowed)
         except (OSError, ValueError, TypeError, KeyError, EOFError):
             continue
         digests.append(hashlib.sha256(content).hexdigest())
@@ -281,14 +292,16 @@ def _road_candidates(roads):
 def _match(site, roads, way_ids):
     at = np.asarray(site.xy)
     best = []
+    chain_section = site.inferred and any(face.code in CHAIN_CODES for face in site.faces)
     for fid, spec, line, lo, hi in roads:
         exact = site.way is None or site.way == way_ids.get(fid)
         if not exact and not site.inferred:
             continue
-        if site.inferred and (spec.cls not in PASS_CLASSES or spec.kind != 'paved' or getattr(spec, 'link', False)):
+        good_class = spec.cls in PASS_CLASSES or chain_section and spec.cls == 'trunk'
+        if site.inferred and (not good_class or spec.kind != 'paved' or getattr(spec, 'link', False)):
             continue
-        # Overture can merge or split the OSM way. A warning pin derived
-        # from its centreline can still use a unique nearby alignment.
+        # A centreline pin can survive an Overture way merge or split when
+        # there is a single nearby alignment in the signed direction.
         reach = min(15., spec.width/2 + 5.) if exact else PASS_WAY_REMAP_M
         if ((at < lo-reach) | (at > hi+reach)).any():
             continue
@@ -339,13 +352,15 @@ def _draw_plate(mesh, width, height, plate):
     kind, text = plate
     lines = _WINTER_LINES.get(text, (text,))
     winter = kind in ('M9Z', 'M11B1')
+    blue = kind == 'M9Z' and text == 'EN CAS DE NEIGE OU DE VERGLAS'
     plate_w = max(.47, width*(.90 if winter else .70))
     plate_h = .228 + .080*(len(lines)-1)
     z = height+plate_h/2
-    frroadmesh.board(mesh, plate_w, plate_h, z, sm.WHITE, sm.BLACK, r=.026)
+    bg, border = (sm.BLUE, sm.WHITE) if blue else (sm.WHITE, sm.BLACK)
+    frroadmesh.board(mesh, plate_w, plate_h, z, bg, border, r=.026)
     for i, line in enumerate(lines):
         frroadmesh.lettering(mesh, line, z+.047*(len(lines)-1-2*i), .143 if len(lines) == 1 else .080,
-                             plate_w-(.13 if winter else .17), mixed=True)
+                             plate_w-(.13 if winter else .17), mixed=True, white=blue)
     if kind == 'M2':
         for x in (-plate_w/2+.055, plate_w/2-.055):
             y = frroadmesh.LETTERING_Y
@@ -374,6 +389,22 @@ def _draw(mesh, position, travel, faces, size):
     return [face.code for face in faces]
 
 
+def _covered_by_mapping(site, mapped, xy):
+    if not len(xy):
+        return False
+    codes = {face.code for face in site.faces}
+    if codes <= ICE_CODES:
+        return bool(np.any(dnp.norm(xy-site.xy, axis=1) < WINTER_WARNING_CLEARANCE_M))
+    family = CHAIN_CODES if codes & CHAIN_CODES else ZONE_CODES
+    for i in np.flatnonzero(dnp.norm(xy-site.xy, axis=1) < WINTER_WARNING_CLEARANCE_M):
+        other = mapped[i]
+        if not any(face.code in family for face in other.faces):
+            continue
+        if other.bearing is None or site.bearing is None or abs((other.bearing-site.bearing+180.) % 360.-180.) < 80.:
+            return True
+    return False
+
+
 def add(frame, roads, box, mesh, *, way_ids, country_at, mapped_sites=(), ground=None, obstacles=None,
         decks=(), guardrails=(), pavement_rings=(), occupied=(), roundabout_arrows=(), sites=None):
     """Fit verified regulatory/information signs to the visible shoulder."""
@@ -397,14 +428,15 @@ def add(frame, roads, box, mesh, *, way_ids, country_at, mapped_sites=(), ground
                                 local.barrier_context(guardrails),
                                 [(np.asarray(p)[:2], 2.9, None) for p in occupied])
     result = []
-    actual_winter = ()
+    actual_winter, actual_xy = (), ()
     if any(site.inferred for site in pins.values()):
         nearby_posts = nearby(frame, box, HALO_M+WINTER_WARNING_CLEARANCE_M) if sites is None else bundled
-        actual_winter = np.asarray([site.xy for site in (*nearby_posts, *mapped_sites)
-                                   if not site.inferred and any(face.code in WINTER_CODES for face in site.faces)])
-    for site in sorted(pins.values(), key=lambda row: (row.inferred, row.ident, row.side, row.bearing or 0.)):
-        if site.inferred and len(actual_winter) and np.any(
-                dnp.norm(actual_winter-site.xy, axis=1) < WINTER_WARNING_CLEARANCE_M):
+        actual_winter = [site for site in (*nearby_posts, *mapped_sites)
+                         if not site.inferred and any(face.code in WINTER_CODES for face in site.faces)]
+        actual_xy = np.asarray([site.xy for site in actual_winter])
+    for site in sorted(pins.values(), key=lambda row: (row.inferred, row.ident.startswith('pass-'), row.ident,
+                                                       row.side, row.bearing or 0.)):
+        if site.inferred and _covered_by_mapping(site, actual_winter, actual_xy):
             continue
         found = _match(site, rows, way_ids)
         if found is None:
@@ -438,7 +470,8 @@ def add(frame, roads, box, mesh, *, way_ids, country_at, mapped_sites=(), ground
                 pos = (float(point[0]), float(point[1]), float(z))
                 codes = _draw(mesh, pos, travel, faces, sign_size)
                 clearance.occupied.append((point, 2.9, None))
-                result.append({'id': site.ident, 'kind': 'fr-winter-warning' if site.inferred else 'fr-mapped-sign',
+                kind = ('fr-winter-warning' if codes == ['A4'] else 'fr-winter-sign') if site.inferred else 'fr-mapped-sign'
+                result.append({'id': site.ident, 'kind': kind,
                                'code': codes[0], 'codes': codes, 'pos': list(pos), 'into': travel.tolist()})
                 break
             else:

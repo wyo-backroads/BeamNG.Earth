@@ -66,8 +66,9 @@ BeamNG.drive’s Mod Manager to avoid duplicate signs at the test sites.
 | D751 Port-Saint-Père | `47.1302072, -1.7466757` | D758 exit, westbound |
 | A47 Aire Pays du Gier countdown and variable-message display | `45.4895522, 4.5105217` | Lyon, eastbound |
 | A26 Leulinghem pasture | `50.7102091, 2.1861788` | Cow sprite location in a mapped meadow |
-| A47 Saint-Chamond 110 RAPPEL | `45.4915773, 4.5183182` | Sign location, facing eastbound traffic |
-| A43 paired 130 RAPPEL | `45.6139064, 5.2031854` | East-southeast toward Chambéry |
+| A47 Saint-Chamond 110 RAPPEL | `45.4879754, 4.5067499` | Sign location, facing eastbound traffic |
+| A43 paired 130 RAPPEL | `45.6166090, 5.1929708` | East-southeast toward Chambéry |
+| Route du Val-Fleury 80 RAPPEL | `45.5228901, 4.4964563` | Sign location, facing westbound traffic |
 | A47 Givors, Lyon and Valence kilometre board | `45.5032472, 4.5655954` | Lyon, eastbound |
 | A7 camera gantry | `45.4098569, 4.8221648` | Valence, southbound |
 | A43 L’Isle-d’Abeau Centre toll plaza | `45.6040116, 5.2332258` | Northbound on the toll ramp |
@@ -190,9 +191,11 @@ way. Generated guardrails start farther into the ramp. Approaches can also use
 triangular bend warnings, blue chevrons, and mapped turn restrictions or yields.
 Exit speed plates point to the
 ramp and use a mapped speed where available. Road bridges and bridge-bound
-exits can receive 3.5 t scenery plates. On verified motorway speed corridors,
-the initial speed sign is followed by a RAPPEL board about every 3 km. A divided
-road can carry the same speed sign on its shoulder and in its median where both
+exits can receive 3.5 t scenery plates. On verified motorway and expressway
+speed corridors, the initial speed sign is followed by a RAPPEL board about
+every 2 km. Existing rural repeaters can also display RAPPEL where the mapped
+speed is steady and there is room for the wider plate. A divided road can carry
+the same speed sign on its shoulder and in its median where both
 can fit. Mapped no-overtaking restrictions can share a post with the verified
 speed limit. Blue motorway symbols with measured distance plaques mark
 connected approaches to motorway entries.

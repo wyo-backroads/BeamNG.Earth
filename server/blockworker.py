@@ -1479,14 +1479,14 @@ def _stack_watch(what):
     return stackdump.watch(STACK_DUMP_S, f"{what} still building after {STACK_DUMP_S:.0f} s")
 
 
-def _radar_key():
+def _radar_key(country=None):
     """PR #505's French speed cameras in the road tiles' revisit keys: their catalogue's digest while they are on
     (BNE_FR_ROADS), and the drop side's estimated rails' version while they are on (BNE_DROP_RAILS); nothing otherwise
     (the keys of every tile built without them unchanged)."""
     import radars
     sig = radars.signature()
     import droprails
-    return (() if sig is None else (sig,)) + droprails.key()
+    return (() if sig is None else (sig,)) + droprails.key(country)
 
 
 def _roads_tile_cached(aid, lat, lon, zoom, tx, ty, out_dir, vfs_dir, sidewalks, lift, buildings, left_hand, mph, q,
@@ -1507,7 +1507,7 @@ def _roads_tile_cached(aid, lat, lon, zoom, tx, ty, out_dir, vfs_dir, sidewalks,
                     bool(buildings), bool(left_hand), bool(mph), None if q is None else float(q), bool(gas_stations),
                     _md_versions(bool(buildings)), float(buried), lamp_region, country, *cliff_settings.cache_parts,
                     pole_profile, threedmr.FEATURE_VERSION, threedmr.local_signature(os.path.dirname(out_dir)),
-                    *_radar_key(), bool(towns_on), roadwear.wear_key(wear, lat), bool(roadsmod.ROADS_IN_GROUND),
+                    *_radar_key(country), bool(towns_on), roadwear.wear_key(wear, lat), bool(roadsmod.ROADS_IN_GROUND),
                     *_surf_tags(frame, *box), _nyc_key(frame, box) if buildings else None,
                     *(frtollsites.cache_parts(frame, box) if buildings else ()),
                     *(frgondolas.cache_parts(frame, box) if buildings else ()),
@@ -2203,12 +2203,14 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
     parapets = roadrecovery.detail('bridge parapet planning', roadmeshmod.parapet_runs,
                                   chunks, ctx, ground=cover, pads=pads_near, fallback=[])
     import guardrails as guardrailsmod
+    import droprails
     infra_fn = lambda key: _s.md.cell(key, layers=("infrastructure",), kind="demand").layers.get("infrastructure")
     low_parapet_decks = set()
     deck_parts = []                 # the bridges' parts near the tile (the median barriers' on joined decks too)
     guardrail_decks = []
     rail_decks = []                 # railways.tile_mesh fills these in below (fences.py stands walls on them)
-    mapped_halo = [] if country == "FR" else None
+    stone_drops = droprails.stone_enabled(country)
+    mapped_halo = [] if country == "FR" or stone_drops else None
     paved_drives = [(np.asarray(ch['n']), ch['w'] / 2) for ch in drives if 'n' in ch and 'w' in ch]
     try:
         deck_parts = list(bridges.parts(cells, (box[0]-10, box[1]-10, box[2]+10, box[3]+10)))
@@ -2221,7 +2223,8 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
                                                    bridge_rails=roadmeshmod.BRIDGE_RAILS,
                                                    supported_decks_out=low_parapet_decks, roads=near_roads,
                                                    mapped_halo_out=mapped_halo, gore_planners=gore_planners,
-                                                   gore_pavement=paved_drives)
+                                                   gore_pavement=paved_drives,
+                                                   mapped_halo_m=5.0 if stone_drops and country != "FR" else None)
     except Exception as ex:
         log.warning("mapped guardrails: tile %s_%s: %s: %s", tx, ty, type(ex).__name__, ex)
         low_parapet_decks.clear()
@@ -2233,7 +2236,14 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
     guardrail_rows = guardrail_rows + _median_rows(frame, near_roads, box, elev, left_hand, country,
                                                    guardrail_rows + (mapped_halo or []), tx, ty, deck_parts, barrier_chunks,
                                                    widened=median_clearance)
-    guardrail_rows = guardrail_rows + _drop_rows(frame, near_roads, box, elev, guardrail_rows, tx, ty, guardrail_decks)
+    stones, wall_context = _stone_walls(frame, infra_fn, box, elev, near_roads, country, tx, ty, stone_drops)
+    if stone_drops:
+        rwalls = droprails.prefer_mapped_parapets(rwalls, wall_context)
+    drop_walls = [] if stone_drops else None
+    guardrail_rows = guardrail_rows + _drop_rows(frame, near_roads, box, elev, guardrail_rows + (mapped_halo or []),
+                                                tx, ty, guardrail_decks, stone_out=drop_walls,
+                                                walls=rwalls + wall_context, drives=paved_drives)
+    rwalls = rwalls + stones + (drop_walls or [])
     wide = {}                           # (the wider cells' ways, both of these want the same)
     guardrail_rows = guardrail_rows + _motesfri_rows(frame, cell_fn, near_roads, box, elev, urban, _s.widths, left_hand,
                                                      country, guardrail_rows, tx, ty, chunks, wide)
@@ -2252,11 +2262,6 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
     P.dmesh = roadmeshmod.deck(chunks, (x0, y0, 0.0), _piers, ctx, _beams, ground=cover,
                                parapets=parapets, low_parapet_decks=low_parapet_decks, pads=pads)
     mark("deck_mesh")
-    import fences
-    try:                            # the mapped stone walls (GitHub #938), in the retaining walls' stone
-        rwalls = rwalls + fences.stone_walls(frame, infra_fn, box, elev, roads=near_roads)
-    except Exception as ex:
-        log.warning("stone walls: tile %s_%s: %s: %s", tx, ty, type(ex).__name__, ex)
     P.tmesh = roadmeshmod.tunnel(chunks, (x0, y0, 0.0), rwalls)
     mark("tunnel_mesh")
     from cliffsettings import SETTINGS as cliff_settings
@@ -2748,7 +2753,7 @@ def _geo_content_key(key, zoom, buildings, left_hand, mph, gas_stations, buried,
     return revisit.key("roadsg", str(key), int(zoom), bool(buildings), bool(left_hand), bool(mph), bool(gas_stations),
                        _md_versions(bool(buildings)) if md is None else md, float(buried), lamp_region, country,
                        GEO_SKIN_MARGIN_M, *cliff_settings.cache_parts,
-                       pole_profile, threedmr.FEATURE_VERSION, threedmr.local_signature(models_dir), *_radar_key(),
+                       pole_profile, threedmr.FEATURE_VERSION, threedmr.local_signature(models_dir), *_radar_key(country),
                        bool(towns_on), roadwear.wear_key(wear, _geo_lat(key)), *_surf_tags(tile.frame, *tile.box[:4]),
                        # (the ground rules: rules, the server's own when it asks, earthd.Server.geo_content_key)
                        ("rules", _ground_rules() if rules is None else rules),
@@ -3622,15 +3627,32 @@ def _median_rows(frame, near_roads, box, elev, left_hand, country, mapped, tx, t
         return []
 
 
-def _drop_rows(frame, near_roads, box, elev, mapped, tx, ty, decks=()):
-    """The estimated rails on a drop's side of a rural road (droprails.tile_rows, BNE_DROP_RAILS), [] if off or they
-    fail (logged)."""
+def _stone_walls(frame, infra_fn, box, elev, near_roads, country, tx, ty, with_context):
+    """Mapped stone and its nearby extent, from the same infrastructure pass."""
+    import fences
+    context = [] if with_context else None
+    try:
+        walls = fences.stone_walls(frame, infra_fn, box, elev, roads=near_roads, country=country, context_out=context)
+        return walls, context if context is not None else walls
+    except Exception as ex:
+        log.warning("stone walls: tile %s_%s: %s: %s", tx, ty, type(ex).__name__, ex)
+        return [], []
+
+
+def _drop_rows(frame, near_roads, box, elev, mapped, tx, ty, decks=(), *, stone_out=None, walls=(), drives=()):
+    """Estimated drop-side barriers, with masonry runs returned separately for the solid road mesh."""
     import droprails
-    if not droprails.enabled():
+    if stone_out is None and not droprails.enabled():
         return []
     try:
         import euguardrails
-        return euguardrails.localize(frame, droprails.tile_rows(frame, near_roads, box, elev, mapped, decks))
+        planned = [] if stone_out is not None else None
+        rows = droprails.tile_rows(frame, near_roads, box, elev, mapped, decks,
+                                   stone_out=planned, walls=walls, drives=drives)
+        rows = euguardrails.localize(frame, rows)
+        if stone_out is not None:
+            stone_out.extend(planned)
+        return rows
     except Exception as ex:
         log.warning("drop rails: tile %s_%s: %s: %s", tx, ty, type(ex).__name__, ex)
         return []

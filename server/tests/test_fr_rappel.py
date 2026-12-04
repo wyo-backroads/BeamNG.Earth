@@ -44,12 +44,12 @@ class FrenchRepeaterTest(unittest.TestCase):
         main = [(501, [1, 2], route), (502, [2, 3, 4, 5, 6, 7], route)]
         tags = {501: {'maxspeed': '110'}, 502: {'maxspeed': '130'}}
         rows = list(_source.stations(main, [], coords, tags, FRANCE))
-        self.assertEqual([r['since_initial_m'] for r in rows], [3000, 6000, 9000, 12000])
+        self.assertEqual([r['since_initial_m'] for r in rows], [2000, 4000, 6000, 8000, 10000, 12000])
         self.assertEqual({r['kmh'] for r in rows}, {130})
         self.assertTrue(all(r['main_ids'] == [502] for r in rows))
-        first, = exitsigns._xy(FRAME, [rows[0]['point']])
-        self.assertGreater(first[1], 1100.)
-        self.assertLess(np.linalg.norm(first), 2850.)
+        second, = exitsigns._xy(FRAME, [rows[1]['point']])
+        self.assertGreater(second[1], 2000.)
+        self.assertLess(np.linalg.norm(second), 3300.)
         tags[502]['maxspeed:conditional'] = '90 @ (wet)'
         self.assertFalse(list(_source.stations(main, [], coords, tags, FRANCE)))
         self.assertFalse(list(_source.stations(main, [], coords, {502: {'maxspeed': '130'}}, FRANCE)))
@@ -62,8 +62,8 @@ class FrenchRepeaterTest(unittest.TestCase):
         main = [(501, [1, 2, 3, 4], route)]
         tags = {501: {'maxspeed': '110'}}
         rows = list(_source.stations(main, [(44, [5, 2], ramp)], coords, tags, FRANCE))
-        self.assertEqual([r['since_initial_m'] for r in rows], [3000, 6000, 9000])
-        self.assertAlmostEqual(exitsigns._xy(FRAME, [rows[0]['point']])[0][0], 4300., delta=22.)
+        self.assertEqual([r['since_initial_m'] for r in rows], [2000, 4000, 6000, 8000, 10000])
+        self.assertAlmostEqual(exitsigns._xy(FRAME, [rows[0]['point']])[0][0], 3300., delta=22.)
         self.assertFalse(list(_source.stations(main, [(44, [2, 5], ramp)], coords, tags, FRANCE)))
 
     def test_live_limit_checks_fraction_and_opposite_direction(self):
@@ -104,6 +104,41 @@ class FrenchRepeaterTest(unittest.TestCase):
             kept = frrappel.native_repeats(FRAME, BOX, signs, context, None, False)
         self.assertEqual(kept[:, 9].tolist(), [0, 1, 2, 3])
         self.assertEqual(kept[-1, 11], 4)
+
+    def test_only_stable_rural_reminders_get_panonceaux(self):
+        raw = np.array([[-200., 0., 0.], [200., 0., 0.]])
+        src = mapgeom.build('roads', np.array(['country']), [(mapgeom.LINE, [[ll(raw[:, :2])]])])
+        limits = mapgeom.RuleTable(np.array([0], np.int32), np.array([80.]),
+                                   np.array([0.], np.float32), np.array([1.], np.float32))
+        src.rules['max_speed_kmh'] = limits
+        rd = signroads.Spec(8., 'secondary', False, 0)
+        carriageway = ('osm:w24:country', rd, raw, 8.)
+        context = SimpleNamespace(pavements=lambda *_: signroads.Pavements([carriageway]))
+        eastbound = [20., -6., 1., 0., 80., 1., 20., 0., 0., 3., 0., 4.]
+        westbound = [20., 6., -1., 0., 80., 1., 20., 0., 0., 3., 0., 4.]
+        rows = np.array([eastbound, westbound, eastbound, eastbound, eastbound, eastbound])
+        rows[2, 9] = 0          # a new limit
+        rows[3, 8] = 1          # an urban repeater
+        rows[4, 4] = 90         # a different limit in current data
+        rows[5, 1] = -4.1       # a wider plaque clips the pavement
+
+        def place(test_rows=rows, decks=()):
+            return frrappel.local_repeats(FRAME, BOX, test_rows, context, flat, decks, src, False)
+
+        with patch('euguardrails.country_at', return_value='FR'):
+            kept, signs = place()
+            np.testing.assert_array_equal(kept, rows[2:])
+            self.assertEqual([(s['kind'], s['kmh'], s['travel'][0], s['centre'][1]) for s in signs],
+                             [('rappel', 80, 1., -6.), ('rappel', 80, -1., 6.)])
+            deck = exitsigns.deck_chunk(np.array([[0., 0.], [40., 0.]]), 8.)
+            self.assertFalse(place(rows[:1], [deck])[1])
+            other = ('osm:w25:nearby', rd, raw + [0., .5, 0.], 8.)
+            with patch.object(context, 'pavements', return_value=signroads.Pavements([carriageway, other])):
+                self.assertFalse(place(rows[:1])[1])
+            limits.end[0] = .60  # the speed stops just 20 m past the station
+            self.assertFalse(place(rows[:1])[1])
+        with patch('euguardrails.country_at', return_value='BE'):
+            self.assertFalse(place(rows[:1])[1])
 
     def test_normal_speed_mesh_keeps_its_initial_plate_with_the_repeat_panel(self):
         ordinary = np.array([[20., 12., 1., 0., 110., 3., 20., 20., 0., 0., 130., 7.]])

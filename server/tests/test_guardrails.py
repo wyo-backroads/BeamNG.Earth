@@ -87,7 +87,7 @@ class GuardrailStockAssetTest(unittest.TestCase):
         self.assertIn("M.GROUP_MAX_M.guardrail = 4000", source)
         # (its basis: one reused vec3, column by column; a road geotile's turned by its placement)
         self.assertIn("itemVec:set(vx, vy, vz); m:setColumn(c, itemVec)", source)
-        self.assertIn("local isGuardrail = M.isBarrier(g)", source)
+        self.assertIn("rules.cap, rules.barrier, rules.farOnly = groupCap(g), M.isBarrier(g), M.FAR_ONLY[g]", source)
         # the median barriers' and mapped jersey / cable barriers' groups (guardrails.GROUPS)
         for g in guardrails.GROUPS:
             if not g.startswith("se_"):     # (a table's, test_sesigns)
@@ -95,7 +95,7 @@ class GuardrailStockAssetTest(unittest.TestCase):
         self.assertIn("/art/shapes/objects/jerseybarrier_3m", source)
         self.assertTrue(os.path.isfile(os.path.join(root, "mod", "beamng_earth", "levels", "beamng_earth", "art", "shapes",
                                                     "beamngEarth", "bne_cable_barrier.dae")))
-        self.assertIn("elseif not rowCap or t.n <= rowCap then", source)
+        self.assertIn("elseif t.n <= rowCap then", source)
 
 
 class GuardrailForestTest(unittest.TestCase):

@@ -663,6 +663,23 @@
     "groundType": "ASPHALT",
     "translucent": false
   },
+  "bne_wall_fieldstone": {
+    "name": "bne_wall_fieldstone",
+    "mapTo": "bne_wall_fieldstone",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "fbe38bc4-f598-4505-bae2-2701874f2dd4",
+    "Stages": [
+      {
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/bne_wall_fieldstone.color.dds",
+        "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/bne_wall_fieldstone.normal.dds",
+        "metallicFactor": 0,
+        "roughnessFactor": 0.88
+      }
+    ],
+    "groundType": "ROCK",
+    "translucent": false
+  },
   "bne_wall_scree": {
     "name": "bne_wall_scree",
     "mapTo": "bne_wall_scree",
