@@ -12,8 +12,30 @@ grass:setField('baseColorDetailTex', 0, RC)
 grass:setField('baseColorMacroTex', 0, RCM)
 local mud = S.newObject('TerrainMaterial'); mud:registerObject('bngEarthGroundMud')
 mud:setField('baseColorDetailTex', 0, '/temp/beamngEarth/terraintex/bne_rc_mud__mud__t_mud_b.png')
-FS = { fileExists = function(_, p) return p ~= RC and p ~= RCM end }   -- grass's copies missing, mud's there
-terrain.checkTileTextures()
+local cobble = S.newObject('TerrainMaterial'); cobble:registerObject('bngEarthGroundCobble')
+local pavers = S.newObject('TerrainMaterial'); pavers:registerObject('bngEarthGroundPavers')
+local brick = S.newObject('TerrainMaterial'); brick:registerObject('bngEarthGroundBrick')
+local cobbleLook = terrain.LOOKS.bngEarthGroundCobble
+local paversLook = terrain.LOOKS.bngEarthGroundPavers
+local brickLook = terrain.LOOKS.bngEarthGroundBrick
+cobble:setField('baseColorDetailTex', 0, cobbleLook.baseColorDetailTex)
+cobble:setField('roughnessDetailTex', 0, cobbleLook.roughnessDetailTex)
+cobble:setField('groundmodelName', 0, 'COBBLESTONE')
+pavers:setField('baseColorDetailTex', 0, paversLook.baseColorDetailTex)
+brick:setField('baseColorDetailTex', 0, brickLook.baseColorDetailTex)
+FS = { fileExists = function(_, p)
+  return p ~= RC and p ~= RCM and p ~= cobbleLook.normalDetailTex and p ~= brickLook.baseColorDetailTex
+end }
+local fell = terrain.checkTileTextures()
+T.check(#fell == 1 and fell[1] == 'bngEarthGroundBrick'
+  and brick:getField('baseColorDetailTex', 0) ~= brickLook.baseColorDetailTex,
+  'missing paving colour uses the full fallback')
+T.check(cobble:getField('baseColorDetailTex', 0) == cobbleLook.baseColorDetailTex
+  and cobble:getField('roughnessDetailTex', 0) == cobbleLook.roughnessDetailTex
+  and cobble:getField('normalDetailTex', 0) == terrain.TILE_FALLBACK.bngEarthGroundCobble.normalDetailTex
+  and cobble:getField('groundmodelName', 0) == 'COBBLESTONE', 'a missing map keeps the cobble colour and sound')
+T.check(pavers:getField('baseColorDetailTex', 0) == paversLook.baseColorDetailTex, 'pre-extracted tile detail stays')
+T.check(#terrain.checkTileTextures() == 0, 'checks once before the first block')
 T.check(grass:getField('baseColorDetailTex', 0) == '/assets/materials/terrain/grass/t_grass_01/t_grass_01_b.png'
   and grass:getField('baseColorMacroTex', 0) == '/assets/materials/terrain/soil/macro_clumply/t_macro_clumpy_b.png',
   'missing copies: the stock textures')

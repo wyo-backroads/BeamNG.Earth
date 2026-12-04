@@ -11,14 +11,21 @@ It uses the Python in .venv (made by install.py) and the BeamNG.drive user folde
 
 import argparse
 import os
+from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
+from tempfile import NamedTemporaryFile
+from zipfile import BadZipFile, ZipFile
 
 import install
 
 ROOT = install.ROOT
 EARTHD = os.path.join(ROOT, "server", "earthd.py")
+FRENCH_PLATE_PACK = "frenchlicenseplatesmod.zip"
+FRENCH_PLATE_ART = ("vehicles/common/licenseplates/eu_plates_bg/plate_75_eu.png",
+                    "vehicles/common/licenseplates/us_plates_bg/plate_75_us.png")
 
 # The recommended options. Ones the server does not know (an older or newer server) are left out.
 RECOMMENDED = [
@@ -44,12 +51,61 @@ def has_flag(help_text, flag):
     return re.search(re.escape(flag) + r"(?![\w-])", help_text) is not None
 
 
+def install_french_plate_pack(user_dir):
+    """Install the French tester's separately distributed plate pack before the game starts."""
+    source = Path(ROOT) / FRENCH_PLATE_PACK
+    mods = Path(user_dir) / "mods"
+
+    def is_plate_pack(path):
+        try:
+            with ZipFile(path) as archive:
+                for name in FRENCH_PLATE_ART:
+                    archive.getinfo(name)
+                return True
+        except (OSError, BadZipFile, KeyError):
+            return False
+
+    unpacked = mods / "unpacked" / Path(FRENCH_PLATE_PACK).stem
+    if all((unpacked / name).is_file() for name in FRENCH_PLATE_ART):
+        return
+    for root in (mods, mods / "repo"):
+        for path in root.glob("*.zip"):
+            name = path.stem.lower()
+            if ("french" in name or "mj3zkrq2s" in name) and is_plate_pack(path):
+                return
+    if not is_plate_pack(source):
+        install.say("For regional plates, install French Plates avec départements in BeamNG's Mods Manager.")
+        return
+
+    dest = mods / FRENCH_PLATE_PACK
+    if dest.exists():
+        dest = mods / ("BeamNG-Earth-" + FRENCH_PLATE_PACK)
+    if dest.exists():
+        install.say(f"Check the existing French plate pack at {dest}.")
+        return
+    tmp_path = None
+    try:
+        mods.mkdir(parents=True, exist_ok=True)
+        with source.open("rb") as src, NamedTemporaryFile(dir=mods, suffix=".tmp", delete=False) as tmp:
+            tmp_path = Path(tmp.name)
+            shutil.copyfileobj(src, tmp)
+        tmp_path.replace(dest)
+    except OSError as error:
+        install.say(f"Could not install the French plate pack ({error}).")
+    else:
+        install.say(f"Installed the French plate pack as {dest.name}.")
+    finally:
+        if tmp_path is not None:
+            tmp_path.unlink(missing_ok=True)
+
+
 def main():
     ap = argparse.ArgumentParser(description="Start the BeamNG.Earth world server with the recommended options.")
     ap.add_argument("--update-mod", action="store_true", help="(the default now) copy the mod into the game when it differs")
     ap.add_argument("--keep-mod", action="store_true", help="leave the game's copy of the mod as it is")
     ap.add_argument("--user-dir", help="BeamNG.drive user folder (default: the one install.py found)")
     ap.add_argument("--yes", "-y", action="store_true", help="with --update-mod: replace the installed mod without asking")
+    ap.add_argument("--french-plate-pack", action="store_true", help="install the French tester's plate pack if present")
     ap.add_argument("extra", nargs=argparse.REMAINDER, help="after --: more options for server/earthd.py")
     args = ap.parse_args()
 
@@ -65,6 +121,8 @@ def main():
     # folder's packages, without running the installer again (2026-10-15: easy setup)
     if not args.keep_mod:
         install.install_mod(user_dir, True, dry_run=False)
+        if args.french_plate_pack:
+            install_french_plate_pack(user_dir)
 
     py = install.venv_python()
     if not os.path.isfile(py):
@@ -127,6 +185,15 @@ def run_restarting(cmd, user_dir, base_env, run=None, limiter=None, pick=None):
     import time
     import cliffstock
     from launcher import game_install_dir
+
+    base_env = dict(base_env)
+    if not base_env.get("BNGEARTH_GAME_DIR"):
+        try:
+            game_dir = game_install_dir()
+            if game_dir:
+                base_env["BNGEARTH_GAME_DIR"] = str(game_dir)
+        except Exception:
+            pass
     sr = _srvrestart()
     run = run or (lambda c, path, e: run_logged(c, path, e))
     limiter = limiter or sr.Limiter()
@@ -135,11 +202,10 @@ def run_restarting(cmd, user_dir, base_env, run=None, limiter=None, pick=None):
         env, ids = server_env(user_dir, base_env, limiter.times, pick.release() if pick is not None else None)
         if first and pick is not None:
             install.say(f"  Map data: Overture {pick.release()} ({pick.why})")
-        # Use the same lazy game lookup and private cache as the app launcher.
-        # Complete conversion before the child starts, also on --keep-mod/restart.
+        # Share the game location with the server's terrain textures and the cliff preparation.
         if pick is not None and env.get("BNE_CLIFFS", "off").strip().lower() in {"1", "on", "true"}:
             env["BNGE_CACHE_DIR"] = pick.cache_dir
-        cliffstock.prepare_enabled(game_install_dir, user_dir, env=env, diagnostic=install.say)
+        cliffstock.prepare_enabled(env.get("BNGEARTH_GAME_DIR"), user_dir, env=env, diagnostic=install.say)
         if not first and ids:
             install.say("  Experimental features on (the settings page): " + ", ".join(ids))
         first = False

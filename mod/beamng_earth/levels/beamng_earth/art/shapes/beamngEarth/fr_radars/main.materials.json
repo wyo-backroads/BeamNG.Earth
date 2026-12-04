@@ -102,7 +102,8 @@
     "Stages": [
       {
         "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_radars/sr3a_512.color.dds",
-        "roughnessFactor": 0.7
+        "roughnessFactor": 0.7,
+        "retroreflectivity": 0.8
       }
     ],
     "persistentId": "0799c756-0eae-5097-b664-1e76513762b4"
@@ -115,7 +116,8 @@
     "Stages": [
       {
         "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_radars/sr3b_512.color.dds",
-        "roughnessFactor": 0.7
+        "roughnessFactor": 0.7,
+        "retroreflectivity": 0.8
       }
     ],
     "persistentId": "4ee3c804-815d-560d-8132-da0343156bb6"

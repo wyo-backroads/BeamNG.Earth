@@ -104,6 +104,7 @@ TEXTURES = {
     "bne_cobble_ao.png": ("assets/materials/tileable/paving/t_italy_cobblestone/t_italy_cobblestone_d.color.dds",
                           "luma_ao"),
 }
+TILEABLE_NAMES = frozenset(TEXTURES)
 TEXTURES = {n: v + (ARCHIVE,) for n, v in TEXTURES.items()}
 TEXTURES.update({rc_name(s): (STOCK_TERRAIN + s + ".png", "recentre", TERRAIN_ARCHIVE) for s in RECENTRED_STEMS})
 SIZE = 1024             # the texture set's detail size (a mismatch costs a resize at every material rebuild)
@@ -165,16 +166,20 @@ def convert(data, kind):
     return out
 
 
-def ensure(user_dir, game_dir):
+def ensure(user_dir, game_dir, *, tileables_only=False):
     """Write the TEXTURES missing under out_dir(user_dir) from game_dir's archives. -> the names written; never
     raises. A file is rewritten only when it is missing or the stamp of this VERSION is (the game watches files it
-    has loaded)."""
+    has loaded). Tileables alone are needed before the first terrain block; their stamp also serves the full pass."""
     done = []
     if not user_dir or not game_dir or os.environ.get("BNGE_TERRAINTEX") == "off":
         return done
     d = out_dir(user_dir)
     stamp = os.path.join(d, f"v{VERSION}")
-    missing = [n for n in TEXTURES if not (os.path.exists(stamp) and os.path.exists(os.path.join(d, n)))]
+    tile_stamp = os.path.join(d, f"v{VERSION}-tileables")
+    stamped = os.path.exists(stamp)
+    tile_stamped = stamped or os.path.exists(tile_stamp)
+    missing = [n for n, (_, _, arch) in TEXTURES.items() if (not tileables_only or arch == ARCHIVE)
+               and not ((tile_stamped if arch == ARCHIVE else stamped) and os.path.exists(os.path.join(d, n)))]
     if not missing:
         return done
     by_archive = {}
@@ -194,15 +199,19 @@ def ensure(user_dir, game_dir):
                         log.warning("terrain textures: %s not in %s", member, path)
                         continue
                     tmp = os.path.join(d, n + ".tmp")
-                    convert(z.read(real), kind).save(tmp, "PNG")
-                    os.replace(tmp, os.path.join(d, n))
+                    try:
+                        convert(z.read(real), kind).save(tmp, "PNG")
+                        os.replace(tmp, os.path.join(d, n))
+                    except (OSError, ValueError) as e:
+                        log.warning("terrain textures: %s: %s", member, e)
+                        continue
                     done.append(n)
         except Exception as e:              # (a layer without its texture rather than no server)
             log.warning("terrain textures from %s: %s", path, e)
             ok = False
     if ok:
         try:
-            open(stamp, "w").close()
+            open(tile_stamp if tileables_only else stamp, "w").close()
         except OSError:
             pass
     return done

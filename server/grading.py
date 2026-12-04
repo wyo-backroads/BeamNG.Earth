@@ -611,6 +611,8 @@ DECK_GROUND_JOINT_M = 3.0               # m from a deck's end to another deck's 
 DECK_GROUND_RETRY_S = 20.0             # s a correction made while something it read failed is used before it is made again
 DECK_GROUND_KEPT = 8192                # decks' corrections a planner keeps (_deck_patches; most are None)
 DECK_GROUND_PACKS_KEPT = 256            # cell sets' corrected decks kept (_deck_pack_cells)
+APPROACH_WATER_MIN_FILL_M = 1.5        # correct substantial fills beside a bridge end
+APPROACH_WATER_ROAD_MARGIN_M = 0.5     # keep existing road edges and their collision surface
 UNDER_DECK_MAX_M = 30.0     # m along the road a deck covers at most either side of the crossing (an oblique one)
 UNDER_DECK_PAD_M = 3.0 * SIGMA_MAJOR_M + PROFILE_STEP + UNDER_DECK_SIDE_M + UNDER_DECK_MAX_M    # m round a cell: the
                             # farthest its plans' samples reach past its box (their extensions), and a deck's window
@@ -7722,6 +7724,8 @@ class _Planner:
                 if keep is not None:
                     d[keep] = 0.0
                 out = out + d
+        if self.water is not None and plans and not roads_only:
+            _keep_water_by_approaches(pack, e, n, lat.ravel(), lon.ravel(), base.ravel(), out, self.water)
         return out.reshape(shape)
 
     def road_band(self, lat, lon, reach, planned_only=False):
@@ -8708,6 +8712,42 @@ def grade_points(px, py, base, plans, lift=0.0, batter=None):
         # (batter::combine: v + w (g0 - v), today's alone at 1: batter_apply's own arithmetic, a NaN's bits too)
         out[sub] = fast._ef.batter_combine(np.ascontiguousarray(v[sub]), np.ascontiguousarray(w[sub]), g0)
     return out
+
+
+def _keep_water_by_approaches(pack, x, y, lat, lon, base, graded, water):
+    """Keep the wet bed where an abutment's side grading would raise it above the water."""
+    if not pack.n:
+        return
+    near_end = np.flatnonzero(pack.ab)
+    if not len(near_end):
+        return
+    raised = np.flatnonzero(graded > base + APPROACH_WATER_MIN_FILL_M)
+    if not len(raised):
+        return
+    import fast
+    points = np.column_stack((x[raised], y[raised]))
+    near_segments = fast._ef.points_near_segments
+    near = near_segments(points, pack.a[near_end], pack.b[near_end], pack.h[near_end] + T_MAX)
+    raised = raised[near]
+    if not len(raised):
+        return
+    try:
+        depth, level = water(lat[raised], lon[raised])
+    except Exception as ex:
+        _caught(ex)
+        return   # the graded ground stands in while the water source is unavailable
+    wet = (depth > 0.0) & (base[raised] < level) & (graded[raised] >= level)
+    raised = raised[wet]
+    if not len(raised):
+        return
+    points = points[near][wet]
+    reach = float(np.max(pack.rh)) + APPROACH_WATER_ROAD_MARGIN_M
+    segments = pack.near(points[:, 0].min() - reach, points[:, 1].min() - reach,
+                         points[:, 0].max() + reach, points[:, 1].max() + reach)
+    if segments is not None:
+        road = near_segments(points, segments[0], segments[1], segments[5] + APPROACH_WATER_ROAD_MARGIN_M)
+        raised = raised[~road]
+    graded[raised] = base[raised]
 
 
 _BATTER_TOKENS = itertools.count(1)       # (each planner's own: BatterMemo's rows of it)

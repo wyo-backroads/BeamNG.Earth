@@ -92,6 +92,7 @@ M.SCHEMA = {
   -- cast theirs, the block did not, so a ridge's shadow stopped at the block's edge and its shaded slopes were lit). Each
   -- block move redraws the sun's cached shadow map (~6-14 ms once): off on the Low and Medium presets
   terrainShadows = { kind = 'bool', default = true, label = 'Ground shadows' },
+  softTerrainSwaps = { kind = 'bool', default = false, label = 'Smooth ground swaps' },
   -- the grass's reach (groundcover.lua DISTANCE)
   grassDistance = { kind = 'enum', default = 'normal', values = { 'near', 'normal', 'far' }, label = 'Grass draw distance' },
   -- the engine's shape detail in our level (enginepref.lua: $pref::TS::detailAdjust; 'game': the game's Mesh Quality)
@@ -173,8 +174,6 @@ M.SCHEMA = {
   -- the town entry and exit signs where a road enters a town's built-up land, each country's own (server townentry.py;
   -- the message town_signs; BNE_TOWNSIGNS=on / off forces it)
   townSigns = { kind = 'bool', default = true, label = 'Town signs' },
-  frBusinessSigns = { kind = 'bool', default = false, label = 'French storefront signs' },
-  frBusinessTownSubtitle = { kind = 'bool', default = false, label = 'Town names on French business signs' },
   -- the traffic's amount by the place (navgraph.lua M.ADAPTIVE, server traffic.py; PR #728 / #773, ProxyFirewall202):
   -- more cars in cities, fewer in the country, never more than the player's own amount
   adaptiveTraffic = { kind = 'bool', default = false, label = 'Adaptive traffic amount' },
@@ -303,12 +302,12 @@ M.SCHEMA = {
   updateDismissed = { kind = 'string', default = '', maxLen = 40, label = 'Update notice dismissed (version)' },
   devNoticeSeen = { kind = 'string', default = '', maxLen = 40, label = 'Development build notice seen (version)' },
 }
-M.ORDER = { 'quality', 'naturalCliffs', 'cliffRoadCuts', 'cliffDetail', 'cliffTextures', 'terrainDetail', 'lodPx', 'groundPhoto', 'groundSource', 'groundGrid', 'terrainShadows', 'trees', 'treeDistance', 'buildingDistance', 'objectDetail',
+M.ORDER = { 'quality', 'naturalCliffs', 'cliffRoadCuts', 'cliffDetail', 'cliffTextures', 'terrainDetail', 'lodPx', 'groundPhoto', 'groundSource', 'groundGrid', 'terrainShadows', 'softTerrainSwaps', 'trees', 'treeDistance', 'buildingDistance', 'objectDetail',
   'grassDistance', 'nightLights', 'roadDetail', 'distantTraffic', 'distantTrafficWithoutTraffic', 'distantTrafficQuality', 'rebaseDistance',
   'viewDistanceMode', 'viewDistanceKm', 'hazeStrength', 'skyMode', 'clouds',
   'weatherMode', 'weatherPreset', 'weatherIntensity', 'weatherChange', 'weatherPrecip', 'rainVisibility', 'weatherStormLight',
   'weatherLightning', 'weatherStreaks', 'weatherWetLook', 'weatherWetGrip', 'weatherPuddleLook', 'weatherSoundSource', 'weatherThunderSound', 'weatherRainSound', 'weatherWindSound', 'realClouds',
-  'realFog', 'realWind', 'realPrecip', 'fogLimit', 'realGravity', 'lowFuelPrompt', 'groundCover', 'groundCoverDensity', 'rocks', 'powerPlants', 'plumeDetail', 'roads', 'highwaySigns', 'directionSigns', 'roadSigns', 'germanJunctionSigns', 'rumbleStrips', 'softDrag', 'deckGuard', 'townSigns', 'frBusinessSigns', 'frBusinessTownSubtitle', 'adaptiveTraffic', 'stationBuses', 'airTraffic', 'airTrafficRoutes', 'airTrafficRangeNm', 'airTrafficLabels', 'airTrafficContrails', 'airTrafficSounds', 'airTrafficVolume', 'airTrafficGround', 'airTrafficSizeBoost', 'airTrafficMaxModels', 'airTrafficMap', 'autodriveObstacles', 'autodriveOncomingPass', 'models3dmr',
+  'realFog', 'realWind', 'realPrecip', 'fogLimit', 'realGravity', 'lowFuelPrompt', 'groundCover', 'groundCoverDensity', 'rocks', 'powerPlants', 'plumeDetail', 'roads', 'highwaySigns', 'directionSigns', 'roadSigns', 'germanJunctionSigns', 'rumbleStrips', 'softDrag', 'deckGuard', 'townSigns', 'adaptiveTraffic', 'stationBuses', 'airTraffic', 'airTrafficRoutes', 'airTrafficRangeNm', 'airTrafficLabels', 'airTrafficContrails', 'airTrafficSounds', 'airTrafficVolume', 'airTrafficGround', 'airTrafficSizeBoost', 'airTrafficMaxModels', 'airTrafficMap', 'autodriveObstacles', 'autodriveOncomingPass', 'models3dmr',
   'dashboardSatellite',
   'hudVisible', 'statusBar', 'profilerMode', 'runtimeProfiler',
   'placeNamesOnline', 'telemetry', 'telemetryPerf', 'telemetryNet', 'mapStyle', 'mapPause', 'creditsVisible', 'beammpOnLaunch',
@@ -791,6 +790,7 @@ M.APPLY = {
   end,
   grassDistance = function(v) require('beamngEarth/groundcover').setDistance(v) end,
   terrainShadows = function(v) require('beamngEarth/terrain').setCastShadows(v) end,
+  softTerrainSwaps = function(v) require('beamngEarth/terrain').setSoftTerrainSwaps(v) end,
   objectDetail = function(v) require('beamngEarth/enginepref').setLevel(v, inOurLevel()) end,
   nightLights = function(v) require('beamngEarth/nightlights').setLightCount(v) end,
   distantTraffic = function(v) require('beamngEarth/trafficvisuals').setEnabled(v) end,
@@ -830,14 +830,6 @@ M.APPLY = {
   townSigns = function(v)
     local core = ext('beamngEarth_core')
     if core and core.setTownSigns then core.setTownSigns(v) end
-  end,
-  frBusinessSigns = function(v)
-    local signs = ext('beamngEarth_frBusinessSigns')
-    if signs and signs.setEnabled then signs.setEnabled(v) end
-  end,
-  frBusinessTownSubtitle = function(v)
-    local signs = ext('beamngEarth_frBusinessSigns')
-    if signs and signs.setTownSubtitle then signs.setTownSubtitle(v == true) end
   end,
   adaptiveTraffic = function(v) require('beamngEarth/navgraph').setAdaptive(v) end,
   rumbleStrips = function(v) require('beamngEarth/rumble').setEnabled(v) end,

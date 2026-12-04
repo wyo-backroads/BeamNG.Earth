@@ -11,8 +11,20 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import grading  # noqa: E402
 import roadmesh  # noqa: E402
 import roads  # noqa: E402
+from test_roads import features  # noqa: E402
 
 Spec = roads.Spec
+
+
+class ParkingTunnels(unittest.TestCase):
+    def test_garage_aisles_keep_ground_access_without_cutting_a_tunnel(self):
+        f = features([[(0, y), (60, y)] for y in range(0, 45, 15)], ["service"] * 3,
+                     flags=[(0, "is_tunnel", 0.2, 1.0), (1, "is_tunnel"), (2, "is_tunnel")],
+                     subclasses=[(1, "parking_aisle")])
+        f.attrs["subclass"] = np.array(["parking_aisle", "", ""])
+        self.assertEqual([s is not None for s in roads.tunnel_specs(f)], [False, False, True])
+        self.assertEqual([bool(roads.tunnel_parts(f, i)) for i in range(3)], [False, False, True])
+        self.assertEqual([bool(roads.ground_parts(f, i)) for i in range(3)], [True, False, False])
 
 
 def line(x0, x1, step=4.0, y=0.0):

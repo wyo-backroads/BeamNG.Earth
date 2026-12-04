@@ -1,6 +1,6 @@
 -- luajit mod/tests/test_townsigns.lua  (the town entry and exit signs' faces: townsigns.lua, 2026-10-28)
 -- A road tile's "townsigns" register each face once: its catalog entry (the shape without its extension, the model's
--- height), its Material (mapTo its name, the texture its colorMap; a missing file: a white plate), and the body every
+-- height), its Material (mapTo its name, the texture its baseColorMap; a missing file: a white plate), and the body every
 -- town sign shares (an entry face's only: the exit face is on its back), which alone collides. A malformed entry is
 -- skipped.
 local dir = (arg[0]:match('^(.*)[/\\]') or '.')
@@ -27,9 +27,11 @@ T.check(trees.CATALOG.broken == nil, 'nothing for the malformed entry')
 
 local m = scenetree.findObject('bne_townin_a1')
 T.check(m ~= nil and m.fields.mapTo == 'bne_townin_a1', 'the face\'s Material, mapped to its name')
-T.check(m.fields.colorMap == '/temp/beamngEarth/s/townin_a1.png', 'its texture')
+T.check(m.fields.baseColorMap == '/temp/beamngEarth/s/townin_a1.png', 'its texture')
+T.check(m.fields.version == '1.5' and tonumber(m.fields.retroreflectivity) > 0,
+  'the town sign face returns headlights')
 local w = scenetree.findObject('bne_townout_a1')
-T.check(w ~= nil and w.fields.colorMap == nil and w.fields.diffuseColor == townsigns.FALLBACK_COLOR,
+T.check(w ~= nil and w.fields.baseColorMap == '' and w.fields.baseColorFactor == townsigns.FALLBACK_COLOR,
   'a missing texture: a white plate')
 
 local before = townsigns.count
@@ -41,7 +43,7 @@ exists['/temp/beamngEarth/t/townin_a1.png'] = true
 townsigns.register(trees, { townin_a1 = { shape = '/temp/beamngEarth/t/townin_a1.dae',
                                           texture = '/temp/beamngEarth/t/townin_a1.png', material = 'bne_townin_a1' } })
 T.check(townsigns.count == before, 'still one Material')
-T.check(m.fields.colorMap == '/temp/beamngEarth/t/townin_a1.png', 'pointed at the new session\'s texture')
+T.check(m.fields.baseColorMap == '/temp/beamngEarth/t/townin_a1.png', 'pointed at the new session\'s texture')
 
 T.check(townsigns.body('townin_a1') == townsigns.BODY, 'an entry face gets the shared body')
 T.check(townsigns.body('townout_a1') == nil, 'an exit face none: it is on the entry sign\'s back')

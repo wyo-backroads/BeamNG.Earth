@@ -142,6 +142,27 @@ class PlazaMeshTest(unittest.TestCase):
         self.assertTrue((np.hypot(n[:, 0], n[:, 1]) <= plazas.MAX_SLOPE * n[:, 2] + 1e-9).all(), "no steep face")
         self.assertGreater(_area(e), 50 * 30 - 12 * 12, "the rest paved")
 
+    def test_paving_follows_the_collision_lattice(self):
+        import roadmesh
+
+        square = ring([(8.3, 8.2), (24.4, 8.2), (24.4, 22.9), (8.3, 22.9)])
+        q = 1 / 32
+
+        def elev(la, lo):
+            x, y, _ = FRAME.geodetic_to_enu(la, lo, 0.0)
+            # A smooth rise between the collision block's lattice corners must never lift the paving.
+            return 0.18 * np.sin(np.pi * x / roadmesh.GRID_M) ** 2 + 0.062 * y
+
+        origin = (8.0, 8.0, 1.0)
+        vertices, triangles, _, mats, indices = plazas.mesh(
+            FRAME, (0.0, 0.0, 32.0, 32.0), [(square, [], "sett")], elev, origin, q=q)
+        samples = np.concatenate((vertices, vertices[triangles].mean(axis=1))) + np.asarray(origin)
+        ground = roadmesh.drawn_ground(FRAME, elev, samples[:, :2], q)
+        self.assertLessEqual(float(np.max(np.abs(samples[:, 2] - ground - plazas.LIFT_M))),
+                             roadmesh.FOLLOW_TOL + 1e-6)
+        self.assertEqual(mats, [plazas.STONE[0]])
+        self.assertTrue((indices == 0).all())
+
     def test_split_between_tiles(self):
         sq = ring([(-20, 10), (20, 10), (20, 30), (-20, 30)])
         flat = lambda la, lo: np.zeros(np.shape(la))    # noqa: E731

@@ -13,7 +13,8 @@
           1
         ],
         "roughnessFactor": 0.65,
-        "metallicFactor": 0.0
+        "metallicFactor": 0.0,
+        "retroreflectivity": 0.8
       },
       {},
       {},
@@ -35,7 +36,8 @@
           1
         ],
         "roughnessFactor": 0.65,
-        "metallicFactor": 0.0
+        "metallicFactor": 0.0,
+        "retroreflectivity": 0.8
       },
       {},
       {},
@@ -57,7 +59,8 @@
           1
         ],
         "roughnessFactor": 0.65,
-        "metallicFactor": 0.0
+        "metallicFactor": 0.0,
+        "retroreflectivity": 0.8
       },
       {},
       {},
@@ -79,7 +82,8 @@
           1
         ],
         "roughnessFactor": 0.65,
-        "metallicFactor": 0.0
+        "metallicFactor": 0.0,
+        "retroreflectivity": 0.8
       },
       {},
       {},
@@ -101,7 +105,8 @@
           1
         ],
         "roughnessFactor": 0.65,
-        "metallicFactor": 0.0
+        "metallicFactor": 0.0,
+        "retroreflectivity": 0.8
       },
       {},
       {},
@@ -147,7 +152,8 @@
         "roughnessFactor": 0.65,
         "metallicFactor": 0.0,
         "opacityMap": "/levels/beamng_earth/art/shapes/beamngEarth/roadside/sign_letters_o.data.dds",
-        "opacityFactor": 1.0
+        "opacityFactor": 1.0,
+        "retroreflectivity": 0.8
       },
       {},
       {},
@@ -172,7 +178,8 @@
           1
         ],
         "roughnessFactor": 0.65,
-        "metallicFactor": 0.0
+        "metallicFactor": 0.0,
+        "retroreflectivity": 0.8
       },
       {},
       {},
@@ -194,7 +201,8 @@
           1
         ],
         "roughnessFactor": 0.65,
-        "metallicFactor": 0.0
+        "metallicFactor": 0.0,
+        "retroreflectivity": 0.8
       },
       {},
       {},
@@ -240,7 +248,8 @@
         "roughnessFactor": 0.65,
         "metallicFactor": 0.0,
         "opacityMap": "/levels/beamng_earth/art/shapes/beamngEarth/roadside/sign_letters_o.data.dds",
-        "opacityFactor": 1.0
+        "opacityFactor": 1.0,
+        "retroreflectivity": 0.8
       },
       {},
       {},
@@ -287,7 +296,8 @@
       {
         "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/bne_signs_vienna.color.dds",
         "roughnessFactor": 0.65,
-        "metallicFactor": 0.0
+        "metallicFactor": 0.0,
+        "retroreflectivity": 0.8
       },
       {},
       {},
@@ -304,7 +314,8 @@
       {
         "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/bne_signs_vienna.color.dds",
         "roughnessFactor": 0.65,
-        "metallicFactor": 0.0
+        "metallicFactor": 0.0,
+        "retroreflectivity": 0.8
       },
       {},
       {},
@@ -321,7 +332,8 @@
       {
         "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/bne_se_signs.dds",
         "roughnessFactor": 0.65,
-        "metallicFactor": 0.0
+        "metallicFactor": 0.0,
+        "retroreflectivity": 0.8
       },
       {},
       {},
@@ -338,7 +350,8 @@
       {
         "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/bne_se_signs2.dds",
         "roughnessFactor": 0.65,
-        "metallicFactor": 0.0
+        "metallicFactor": 0.0,
+        "retroreflectivity": 0.8
       },
       {},
       {},
@@ -355,7 +368,8 @@
       {
         "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/bne_de_signs.dds",
         "roughnessFactor": 0.65,
-        "metallicFactor": 0.0
+        "metallicFactor": 0.0,
+        "retroreflectivity": 0.8
       },
       {},
       {},
@@ -372,7 +386,8 @@
       {
         "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/bne_de_zones.dds",
         "roughnessFactor": 0.65,
-        "metallicFactor": 0.0
+        "metallicFactor": 0.0,
+        "retroreflectivity": 0.8
       },
       {},
       {},
@@ -394,7 +409,8 @@
           1.0
         ],
         "roughnessFactor": 0.75,
-        "metallicFactor": 0.0
+        "metallicFactor": 0.0,
+        "retroreflectivity": 0.8
       },
       {},
       {},

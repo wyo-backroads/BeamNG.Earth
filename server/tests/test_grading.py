@@ -17,6 +17,24 @@ import roads  # noqa: E402
 from test_roads import features, rules, LAT, LON, FRAME  # noqa: E402
 
 
+class WaterfrontApproachTest(unittest.TestCase):
+    def test_bridge_fill_keeps_bed_clear_beside_pavement(self):
+        approach = grading.Plan(np.array([[-12., 0.], [0., 0.]]), np.full(2, 7.),
+                                half=5., abut=(False, True), road_half=3.)
+        ford = grading.Plan(np.array([[-12., 8.], [0., 8.]]), np.full(2, 3.), half=2.)
+        pack = grading.PlanPack([approach, ford])
+        xy = np.array([[2., -4.], [-1., 0.], [-1., 8.], [50., 0.], [3., 5.], [3., -5.]])
+        base = np.zeros(len(xy))
+        graded = np.array([7., 7., 7., 7., 1., 7.])
+
+        def water(x, y):
+            # shallow bank, plus a cut and graded approach that are already clear of the water
+            return np.where(y == -5., -0.01, 2.), np.full(len(x), 2.)
+
+        grading._keep_water_by_approaches(pack, *xy.T, *xy.T, base, graded, water)
+        np.testing.assert_array_equal(graded, [0., 7., 7., 7., 1., 7.])
+
+
 class ProfileTest(unittest.TestCase):
     def test_smoothing_keeps_grades_removes_bumps(self):
         s = np.arange(0, 400, 2.0)

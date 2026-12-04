@@ -5,11 +5,13 @@ This development build runs on BeamNG.Earth **1.10.1-beta**. It includes the cha
 ## Launch on Windows
 
 1. Close BeamNG.drive and any BeamNG.Earth launcher or server.
-2. Extract the test branch ZIP into a new folder. Open the folder containing `tester_france.bat`. On a fresh setup, install Python 3.10 or later and add it to PATH if the launcher prompts for it.
+2. Extract the tester ZIP into a new folder. Open the folder containing `tester_france.bat`. On a fresh setup, install Python 3.10 or later and add it to PATH if the launcher prompts for it.
 3. Run `tester_france.bat` and follow the prompts. Select your active BeamNG.drive user folder if asked.
 4. Leave the server window open. Start BeamNG.drive and choose **Freeroam → BeamNG.Earth**.
 
-The tester replaces the installed BeamNG.Earth mod in the selected user folder. The official TecnaGamer launcher switches that installation back to its official build when it runs against the same user folder. Run `tester_france.bat` again to return to the French test build. Disable the standalone Business Signs mod in Mods Manager if you have it installed, since this build includes the French edition.
+The tester replaces the installed BeamNG.Earth mod in the selected user folder. The official TecnaGamer launcher switches that installation back to its official build when it runs against the same user folder. Run `tester_france.bat` again to return to the French test build. If you previously installed the standalone Business Signs mod, turn it off in Mods Manager for these tests.
+
+The tester installs the included **French Plates avec départements** pack by psioptimus, or uses a copy you have already installed. If the ZIP came from the source branch, install the pack in BeamNG's Mods Manager. [Original plate pack](https://www.beamng.com/resources/french-plates-avec-d%C3%A9partements.34019/)
 
 ## Buildings and architecture
 
@@ -19,15 +21,16 @@ The tester replaces the installed BeamNG.Earth mod in the selected user folder. 
 - **Fit and mapped finishes.** Models reuse mapped footprints, heights, floors, roofs and use. Office styles can follow façade and roof material and colour tags. A mapped construction year helps choose an office or apartment era. More specific massing follows the supplied geometry.
 - **Regional homes and historic centres.** Check adapted Paris stone façades and mansards, regional brick and render, shutters, sill and lintel profiles, fitted windows, chimneys, gutters and local roof textures. Alsace half-hip chimneys now sit into the sloped roof.
 - **Churches and landmarks.** Check Level 4 masonry, arches, window surrounds and bell details on regional churches. Large mapped landmarks use the existing cathedral, keep, château and manor families.
-- **Church construction eras.** The regional church profiles use mapped architecture first, then construction dates from OpenStreetMap or IGN where available. Look for Romanesque round arches and Gothic needle, pinnacle and twin-spire designs on compatible footprints. Where the date is unclear, use the regional style as the comparison.
+- **Church construction eras.** The regional church profiles use mapped architecture first, then construction dates from OpenStreetMap or IGN where available. Look for Romanesque round arches and Gothic needle, pinnacle, twin-spire and crossing-spire designs. Dijon’s Saint-Bénigne has the documented 93 m central spire and two lower west towers. Notre-Dame has its own lower roofline and central belfry.
 - **Historic gates.** Look for the vaulted memorial recess and slate roof at Grenoble's Porte de France and the open passages at Porte Saint-Laurent and Dijon’s Porte Guillaume. Verify that each appears once on its mapped footprint. At Porte de France, follow the road beside the memorial.
 - **Close-range detail.** The current level of detail gives older city façades shallow stone balcony projections on eligible frontage. Open-work Paris balcony and extra landmark concept renders are design studies. The new apartment balconies are part of the running build.
 
-## Streets, storefronts and rural scenery
+## Streets, shopfronts and rural scenery
 
-- **Paris and town centres.** Look for small stock BeamNG trees, awnings, black sidewalk bollards, corner rails, cobbled squares, fountain variants, cafés and animated green pharmacy crosses. Furniture needs a suitable mapped location and clear space away from road lanes and ramps.
-- **Shopfronts and business signs.** Check fitted awnings, café tables and chairs where there is room, produce and baguette displays, readable signs and optional town names. Turn on **French storefront signs** under **BeamNG.Earth Settings → World** to test business lettering, sign-mounted awnings and pharmacy crosses. The setting defaults to off for performance testing.
-- **Rural props and details.** Look for tractors and trailers near barns, firewood, milk churns, dumpsters, bottle banks, C6 bus-stop signs, cycle racks, and round bales that remain in selected fields year-round. The Level 4 pass adds finish and wear detail to these assets.
+- **Paris and town centres.** Look for small stock BeamNG trees, awnings, black sidewalk bollards, corner rails, cobbled squares, still-water fountains and café seating. Furniture needs a suitable mapped location and clear space away from road lanes and ramps.
+- **Shopfronts.** Check fitted awnings, café tables and chairs, produce and baguette displays. This tester removes generated storefront signs and their streaming work.
+- **Paris fixes.** Listen and look for cobbles on Avenue de Ségur. Check that the dome at Hôtel des Invalides is seated on its base and that the Eiffel Tower lighting comes on at night.
+- **Rural props and details.** Look for tractors and trailers near barns, firewood, milk churns, dumpsters, bottle banks, C6 bus-stop signs, and cycle racks. Round bales now appear in roughly 70% of eligible cereal fields before placement and density limits, and stay year-round.
 - **Tolls and water towers.** Check fitted huts and clearance at toll plazas, roof seams and edges, lighting and payment details. On concrete water towers, look for panel seams, louvres and access details.
 
 ## Roads, signs and loading
@@ -35,9 +38,11 @@ The tester replaces the installed BeamNG.Earth mod in the selected user folder. 
 - **Dijon D700 guides.** Drive both approaches at the Varois-et-Chaignot and Couternon exits. Approach-specific signs now use directional destination fallbacks for the affected connections.
 - **Nationwide destination fallback.** Where evidence is available, check motorway and ordinary road route numbers, directional arrows, place names, motorway panels, service destinations and names. Start at the Marck A16 approach and then try a similar route elsewhere in France.
 - **French rural and motorway details.** Look for campsites, service and toll approaches, route panels, priority signs, emergency phones and shoulder lay-bys, tunnel entrance and exit signs, and local attractions. Their placement depends on available map data.
+- **Headlight reflection.** At night, approach a speed-limit sign, a town-entry board, and a motorway direction sign. Compare the faces with the headlights off and on.
+- **French plate departments.** With **Dynamic License Plates** enabled in BeamNG.drive, spawn a fresh vehicle in Paris (75), Lyon (69), Dijon (21) and Calais (62). Check the registration format and the local badge on the right. A car keeps its registration when it crosses into another department. Explicitly customized plates keep their chosen registration and design.
 - **Roundabout approaches.** Check smoother entry and exit pavement, give-way paint, splitter islands, and curved sidewalk returns. Raised curbs and gravel should stay out of the driving lanes at splits.
 - **Tile recovery.** Optional detail can fall back while the main geometry loads; background retries are bounded. Revisit the A43 at La Tour-du-Pin where the earlier report showed 40 of 42 road and building tiles loaded. Pay attention to the bridge deck, road surface and whether the count completes.
-- **Performance.** This build reduces repeated work in distant tiles, vegetation, road sign data, parking and terrain photos. Use the same RAM limit as your earlier runs and leave **Closed 3D models** and **French storefront signs** off for the first comparison. Drive the route once to generate tiles, then press `Ctrl+Shift+Y` on a second pass to record 30 seconds of frame times, terrain loading, regrading and photo updates. For a separate comparison, repeat the same stretch with storefront signs enabled. Test **Use available RAM** under **Max RAM for BeamNG.Earth** on its own pass so the RAM setting is the only change.
+- **Performance.** Use the same RAM and graphics settings as your earlier runs. Drive a route once to generate tiles, then press `Ctrl+Shift+Y` on a second pass to record 30 seconds of frame times. With **Ground shadows** enabled, compare repeat drives with **Graphics → Smooth ground swaps** off and on. Compare the count of frames over 50 ms. Keep the RAM limit fixed during that comparison, then test **Use available RAM** separately.
 - **Scenery fixes.** Check the huts at La Tour-du-Pin, smaller structures around industrial sites, warehouse walls without stock billboards, and the previously overlapping roofs in Paris. Look for warm or neutral lit windows at night and fountains with still water. Office, apartment and industrial façades can follow irregular mapped footprints.
 
 ## Places to inspect
@@ -49,6 +54,8 @@ Coordinates point to the feature or an approach area. Choose a nearby driving la
 | Paris Hôtel de Ville | `48.85699, 2.35002` | Historic street walls, a courtyard office and an apartment treatment |
 | La Défense | `48.89250, 2.23700` | Ribbon-window offices with pale cladding, stone and bronze, or brick |
 | Lyon Cordeliers | `45.76470, 4.83540` | Apartment balcony details in dense city blocks |
+| Lyon Pont Alphonse Juin | `45.76332, 4.82955` | Saône water coverage, the quay and both bridge approaches |
+| Paris Avenue de Ségur | `48.85028, 2.30851` | Cobbled road surface and tire audio |
 | Wisques industrial area | `50.72514, 2.16942` | Workshop and municipal industrial frontages |
 | L’Isle-d’Abeau | `45.60001, 5.23453` | Retail halls and commercial frontages |
 | Calais industrial area | `50.95278, 1.91576` | Small industrial structures should read as utility buildings. Check warehouse walls for stock billboards. |
@@ -56,10 +63,13 @@ Coordinates point to the feature or an approach area. Choose a nearby driving la
 | Combloux | `45.89609, 6.64192` | Alpine church, roof and regional building details |
 | Grenoble Porte de France and Porte Saint-Laurent | `45.19360, 5.71943` / `45.19795, 5.73177` | Gate openings, roof shapes and adjacent roads |
 | Dijon Porte Guillaume and Notre-Dame | `47.32329, 5.03473` / `47.32266, 5.04157` | Triumphal arch and Gothic church silhouette |
+| Dijon Saint-Bénigne | `47.32149, 5.03442` | Central spire and lower west towers |
+| Dijon Place Notre-Dame | `47.32264, 5.04107` | Wheel contact on the paved square. If tires appear to sink, a manual `Ctrl+Shift+E` report records the ground and collision heights. |
 | Dijon former Église Saint-Jean and Saint-Michel | `47.32033, 5.03619` / `47.32104, 5.04526` | Compare Saint-Jean’s Gothic needle and Saint-Michel’s Renaissance treatment with Notre-Dame. |
 | Calais water tower and bakery | `50.9571147, 1.8761574` / `50.9578848, 1.8495759` | Tower surface detail and storefront display |
-| Calais café | `50.95158, 1.85380` | Outdoor seating where the frontage has room. Enable French storefront signs to check the lettering. |
+| Calais café | `50.95158, 1.85380` | Outdoor seating where the frontage has room |
 | Leulinghem field | `50.7171765, 2.1869934` | Look east from Rue de Wisques for round bales |
+| Calais eastern fields | `50.95742, 1.92249` | Check the newly selected field from a nearby road for year-round round bales |
 | Dijon D700 | `47.3445220, 5.1521456` | Start on heading 283°, then drive the opposing approach |
 | Marck A16 | `50.9346909, 1.9852743` | Heading 279° for destination fallback boards |
 | La Roche-de-Rame N94 | `44.7570493, 6.5738761` | Rural directions, campsite signs and local destinations |

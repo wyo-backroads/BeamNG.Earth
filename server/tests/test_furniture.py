@@ -1,6 +1,7 @@
 """furniture: street lights along sidewalk runs at fixed stations of their road, utility poles and their
 wires along country roads; the same stations whichever tile draws them."""
 import ast
+import json
 import math
 import re
 import sys
@@ -634,6 +635,32 @@ class SignAssetsTest(unittest.TestCase):
         for n in [str(k) + "kph" for k in furniture.SIGN_KMH] + ["_none"]:
             __import__('sys').path.insert(0, __import__('os').path.join(__import__('os').path.dirname(__import__('os').path.abspath(__file__)), '..', '..', 'tools')); import mod_textures_dds as _mt
             self.assertTrue((art / f"sign_speed{n}.dae").exists() and _mt.is_shipped(art / f"sign_speed{n}.dds"), n)
+
+    def test_reflective_speed_faces_share_the_original_round_cutout(self):
+        from PIL import Image
+
+        art = "levels/beamng_earth/art/shapes/beamngEarth"
+        sources = self.ROOT / "mod/texture_sources"
+        manifest = json.loads((sources / "textures.json").read_text(encoding="utf-8"))["textures"]
+        mats = self.ROOT / "mod/beamng_earth" / art / "sign_speed.materials.json"
+        mats = json.loads(mats.read_text(encoding="utf-8"))
+        opacity = f"{art}/sign_round_face_opacity.data.dds"
+        self.assertEqual(manifest[opacity]["format"], "BC4")
+        with Image.open(sources / manifest[opacity]["source"]) as mask:
+            cutout = mask.getchannel("R").tobytes()
+        self.assertNotIn("retroreflectivity", mats["sign_metal"]["Stages"][0])
+        for name, mat in mats.items():
+            if not name.startswith("sign_speed"):
+                continue
+            with self.subTest(face=name):
+                stage = mat["Stages"][0]
+                self.assertEqual(mat["version"], 1.5)
+                self.assertTrue(mat["alphaTest"])
+                self.assertFalse(mat.get("translucent"))
+                self.assertGreater(stage["retroreflectivity"], 0)
+                self.assertEqual(stage["opacityMap"], f"/{opacity}")
+                with Image.open(sources / manifest[stage["baseColorMap"].lstrip("/")]["source"]) as face:
+                    self.assertEqual(face.getchannel("A").tobytes(), cutout)
 
 
 class RoundaboutTest(unittest.TestCase):

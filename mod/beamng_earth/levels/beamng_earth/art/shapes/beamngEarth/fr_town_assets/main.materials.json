@@ -175,7 +175,29 @@
           1.0
         ],
         "metallicFactor": 0.0,
-        "roughnessFactor": 0.59
+        "roughnessFactor": 0.59,
+        "retroreflectivity": 0.8
+      }
+    ]
+  },
+  "bne_fr_town_bus_white": {
+    "name": "bne_fr_town_bus_white",
+    "mapTo": "bne_fr_town_bus_white",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "abfdadb6-5656-5d96-a7ff-36cbb6932bdd",
+    "doubleSided": false,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.9,
+          0.91,
+          0.91,
+          1.0
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.56,
+        "retroreflectivity": 0.8
       }
     ]
   }

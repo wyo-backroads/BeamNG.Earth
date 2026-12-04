@@ -54,31 +54,15 @@ def building_cell(rings, heights=None):
 
 
 class RequestTest(unittest.TestCase):
-    def test_opt_in_prioritizes_poi_footprints_at_the_payload_cap(self):
+    def test_building_payload_keeps_the_nearest_footprints(self):
         rings = []
         for distance in (15, 30, 150):
             y = LAT + distance * M_LAT
             rings.append([(LON, y), (LON + 10 * M_LAT, y), (LON + 10 * M_LAT, y + 10 * M_LAT),
                           (LON, y + 10 * M_LAT), (LON, y)])
         layer = building_cell(rings)
-        poi = {"lat": LAT + 154 * M_LAT, "lon": LON + 4 * M_LAT}
-        default = places.building_rows([layer], LAT, LON, 300, limit=2)
-        preferred = places.building_rows([layer], LAT, LON, 300, limit=2, storefronts=[poi])
-        self.assertEqual([r["id"] for r in default], ["b0", "b1"])
-        self.assertEqual([r["id"] for r in preferred], ["b2", "b0"])
-        request, _ = places.request({"lat": LAT, "lon": LON, "storefronts": True, "countryCode": "FR"})
-        self.assertTrue(request["storefronts"])
-        request, _ = places.request({"lat": LAT, "lon": LON, "storefronts": True, "countryCode": "BE"})
-        self.assertFalse(request["storefronts"])
-
-    def test_opt_in_keeps_unnamed_pharmacies_with_exact_taxonomy(self):
-        layer = place_cell([("pharmacy", "", "health", 1, .9, "open"), ("clinic", "", "health", 2, .9, "open")])
-        layer.attrs["taxonomy"] = np.array(["pharmacy", "clinic"])
-        match = places.matcher(["pharmacy"])
-        self.assertEqual(places.place_rows([layer], LAT, LON, 50, match), [])
-        rows = places.place_rows([layer], LAT, LON, 50, match, storefronts=True)
-        self.assertEqual([(r["id"], r["category"], r["name"]) for _, r in rows],
-                         [("pharmacy", "pharmacy", "Pharmacie")])
+        rows = places.building_rows([layer], LAT, LON, 300, limit=2)
+        self.assertEqual([row["id"] for row in rows], ["b0", "b1"])
 
     def test_caps_and_defaults(self):
         req, why = places.request({"lat": LAT, "lon": LON, "radius": 1e6, "limit": 1e6})
@@ -404,22 +388,20 @@ class EarthdPlacesTest(unittest.TestCase):
                 self.assertEqual(sent[0]['buildings'], [])
                 self.assertEqual(md.kinds, [])
 
-    def test_town_subtitles_are_opt_in_and_limited_to_the_returned_french_page(self):
+    def test_retired_shop_requests_use_normal_scoped_places(self):
         from countrybounds import BandIndex
 
         border = BandIndex(Path(__file__).parent / 'fixtures' / 'regional' / 'country_bands.bin')
         keys = places.near_cells(48.8584, 2.2945, 250)
         md = FakeMapData({'places': {str(keys[0]): place_cell([
-            ('near', 'Café', 'cafe', 10, .9, 'open'), ('far', 'Librairie', 'shop', 90, .9, 'open')], 48.8584, 2.2945)}})
-        query = {'lat': 48.8584, 'lon': 2.2945, 'radius': 250, 'limit': 1}
-
+            ('unnamed', '', 'pharmacy', 5, .9, 'open'), ('near', 'Café', 'cafe', 10, .9, 'open'),
+            ('far', 'Librairie', 'shop', 90, .9, 'open')], 48.8584, 2.2945)}})
+        query = {'lat': 48.8584, 'lon': 2.2945, 'radius': 250, 'limit': 1, 'countryCode': 'FR'}
         with patch('countrybounds.bundled', return_value=border):
-            a, _ = self.run_places([dict(query, id=1, countryCode='FR', townSubtitles=True)], md)
-            b, _ = self.run_places([dict(query, id=2, townSubtitles=True)], md)
-            c, _ = self.run_places([dict(query, id=3, countryCode='FR')], md)
-        self.assertEqual([(r['id'], r['town']) for r in a[0]['places']], [('near', 'Paris')])
-        self.assertNotIn('town', b[0]['places'][0])
-        self.assertNotIn('town', c[0]['places'][0])
+            legacy, _ = self.run_places([dict(query, id=1, townSubtitles=True, storefronts=True)], md)
+            normal, _ = self.run_places([dict(query, id=2)], md)
+        self.assertEqual(legacy[0]['places'], normal[0]['places'])
+        self.assertEqual([r['id'] for r in legacy[0]['places']], ['near'])
 
     def test_missing_cells_second_answer(self):
         keys = self.keys()

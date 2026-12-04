@@ -127,6 +127,8 @@ def pictogram_mask(path, ink):
 
 
 def material(name, stage):
+    if name not in ("bne_de_black", "bne_de_letters_black"):
+        stage["retroreflectivity"] = 0.8
     return {"name": name, "mapTo": name, "class": "Material", "version": 1.5,
             "persistentId": str(uuid.uuid5(uuid.NAMESPACE_URL, "beamng-earth/" + name)),
             "Stages": [stage, {}, {}, {}], "castShadows": False}

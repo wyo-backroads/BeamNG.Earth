@@ -2088,7 +2088,8 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
         props[:] = furniture.off_buildings(props, rings)     # (no street tree in a house)
         if natural.TREES and frontage_country != "FR":   # French streets check both tree groups after frontage placement
             props[:] = natural.off_mapped(props, frame, tx, ty, _s.md, (furniture.G_STREET_TREE,))
-        props.extend(buildingsmod.doors(items, lines, x0, y0, drives, infer_fences=frontage_country != "FR", frame=frame))
+        props.extend(buildingsmod.doors(items, lines, x0, y0, drives, infer_fences=frontage_country != "FR",
+                                       frame=frame, show_shop_signs=frontage_country != "FR"))
         props.extend(buildingsmod.toll_booth_rows(items, x0, y0))
         drives.extend(buildingsmod.garage_drives(items, lines, x0, y0))
         chunks += drives
@@ -2296,8 +2297,7 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
                                                                   road_ends=_bridge_ends, items=items,
                                                                   origin=(x0, y0))
         bld, _entries = buildingsmod.road_tile(frame, tx, ty, _s.md, elev, None, None, items, custom=_custom,
-                                               out_dir=out_dir, vfs_dir=vfs_dir, entries=_entries, radii=_radii,
-                                               near_roads=near_roads)
+                                               out_dir=out_dir, vfs_dir=vfs_dir, entries=_entries, radii=_radii)
         mark("bld")
         garage_sound = buildingsmod.garage_sound_boxes(items, *box[:2], roadsmod.SOUND_GARAGE)
         oil_wells = oilwells.tile_wells(frame, tx, ty, elev)     # (the mod's pump jacks)
@@ -2454,7 +2454,7 @@ def _roads_tile(aid, lat, lon, zoom, tx, ty, out_dir, vfs_dir, sidewalks, lift, 
                              context=P.ctx)
     mark("mesh")
     if not lift:                    # (detail mode, the road lift over the drawn block: the block draws the squares)
-        mesh = _with_plazas(mesh, frame, P.box, P.elev, P.origin, getattr(_s, "surface", None))
+        mesh = _with_plazas(mesh, frame, P.box, P.drawn, P.origin, getattr(_s, "surface", None), q=q)
     mesh = _with_stations(mesh, frame, P.box, P.elev, P.origin, getattr(_s, "md", None),
                           drawn_fn=lambda xy: roadmeshmod.drawn_ground(frame, P.drawn, xy, q), dem=_s.dem)
     mesh = _with_rail_stations(mesh, frame, P.box, P.elev, P.origin, getattr(_s, "md", None),
@@ -3206,7 +3206,7 @@ def _geo_skin_build(aid, lat, lon, zoom, gx, gy, out_dir, vfs_dir, sidewalks, li
                              context=ctx, clip_poly=quad)
     mark("mesh")
     if not lift:                    # (detail mode, the road lift over the drawn block: the block draws the squares)
-        mesh = _with_plazas(mesh, frame, bbox, elev, origin, getattr(_s, "surface", None), quad=quad)
+        mesh = _with_plazas(mesh, frame, bbox, drawn, origin, getattr(_s, "surface", None), quad=quad, q=q)
     mesh = _with_rail_stations(mesh, frame, bbox, elev, origin, getattr(_s, "md", None), quad=quad,
                                drawn_fn=lambda xy: roadmeshmod.drawn_ground(frame, drawn, xy, q))
     mark("plazas")
@@ -3726,7 +3726,7 @@ def _us_square_looks(frame):
     return looks
 
 
-def _with_plazas(mesh, frame, box, elev, origin, surface, quad=None):
+def _with_plazas(mesh, frame, box, drawn, origin, surface, quad=None, *, q=None):
     """The road mesh with the tile's squares and pedestrian areas paved (plazas.py) over box (x0, y0, x1, y1), from the
     cached land use (none when it is not cached yet: surface.Surface.lots never waits). quad (4, 2): a geotile's skin:
     the plazas made PLAZA_GEO_MARGIN_M past the box and cut exactly at the quad (as its road mesh). The mesh
@@ -3752,7 +3752,7 @@ def _with_plazas(mesh, frame, box, elev, origin, surface, quad=None):
             photo = _bld.roof_photo(frame, box[0], box[1], box[2], box[3], getattr(_s, "cache_dir", None), online=False)
         except Exception:
             photo = None
-        pm = plazas.mesh(frame, tuple(box), rings, elev, origin, cover, photo=photo)
+        pm = plazas.mesh(frame, tuple(box), rings, drawn, origin, cover, photo=photo, q=q)
         if quad is not None:
             pm = _clip_mesh(pm, origin, quad)
         return plazas.merge(mesh, pm)

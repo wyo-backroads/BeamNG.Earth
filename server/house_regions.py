@@ -29,6 +29,10 @@ def department(lat, lon):
     return _index('departments').at(lat, lon)
 
 
+def departments(points):
+    return _index('departments').codes_at(points)
+
+
 def profile(lat, lon, altitude=None):
     if lat is None or lon is None or not (math.isfinite(lat) and math.isfinite(lon)):
         return None

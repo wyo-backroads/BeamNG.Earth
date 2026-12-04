@@ -116,7 +116,7 @@ end
 -- the content into anchor A: its parts placed at their pivots, its rows mapped exactly
 T.check(roads.onTile({ anchorId = 1, key = key, path = '/s/rg.json', n = 0, frame = { clat, clon }, h = 'abc' }, 1, A),
   'a geotile accepted')
-T.check(#roads.storefrontFacesNear(car.x, car.y, 300) == 0, 'storefront plane hidden until its building part is made')
+T.check(roads.storefrontFacesNear == nil, 'older tile metadata does not expose storefront work')
 run(1, A)
 do  -- the deck guard's grid (deckguard.lua scanSpan): this tile in, its neighbour missing, in the geotiles' own cells
   local fx, fy = roads.deckGrid.xy(car.x, car.y)
@@ -137,11 +137,6 @@ do
   T.near(bc[1].pos.x, x, 1e-9, 'bldcol placed: x')
   T.near(bc[1].pos.y, y, 1e-9, 'bldcol placed: y')
   T.near(bc[1].pos.z, z, 1e-9, 'bldcol placed: z')
-  local storefront = roads.storefrontFacesNear(car.x, car.y, 300)[1]
-  local sx, sy, sz = xf:apply(50, 50, 8)
-  local _, _, endZ = xf:apply(60, 50, 8)
-  T.check(storefront and math.abs(storefront[1] - sx) < 1e-9 and math.abs(storefront[2] - sy) < 1e-9
-    and math.abs(storefront[5] - (sz + endZ) / 2) < 1e-9, 'storefront wall uses its visual part’s transform')
   -- a point of the part at its pivot height lands where the exact world map puts it (rigid at the pivot)
   local ex, ey, ez = geotile.worldMap(frame, A, 50, 60, 20)
   local rx, ry, rz = xf:apply(50, 60, 20)
@@ -210,14 +205,6 @@ calls = {}
 car.x, car.y = B:geodeticToWorld(clat, clon, 0)
 local n = roads.replace(B, 2)
 run(2, B)
-do
-  local bx, by = B:geodeticToWorld(clat, clon, 0)
-  local front = roads.storefrontFacesNear(bx, by, 300)[1]
-  local pl = geotile.placement(frame, B, 0, 0, 20)
-  local x, y = geodesy.transformOf(pl.r, pl.t):apply(50, 50, 8)
-  T.check(front and math.abs(front[1] - x) < 1e-9 and math.abs(front[2] - y) < 1e-9,
-    'a rebase invalidates the cached visual wall transform')
-end
 T.check(n == 1, 'one geotile re-placed')
 T.check((S.calls['createObject_TSStatic'] or 0) == made0 and (S.calls['delete_TSStatic'] or 0) == del0,
   'no object made or deleted at the rebase')

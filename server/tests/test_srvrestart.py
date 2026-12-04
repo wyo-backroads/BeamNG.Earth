@@ -556,9 +556,11 @@ class RestartExtraTest(unittest.TestCase):
 
 class StartPyTest(unittest.TestCase):
     def test_loop(self):
+        import launcher
         import start
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(start.install, "say"), \
-                mock.patch.object(start, "server_log_path", return_value=None):
+                mock.patch.object(start, "server_log_path", return_value=None), \
+                mock.patch.object(launcher, "game_install_dir", return_value="/stock game") as discover:
             write_settings(folder, {"version": 3})
             base = {"PATH": "x"}
             runs = []
@@ -570,16 +572,29 @@ class StartPyTest(unittest.TestCase):
                     return srvrestart.EXIT_CODE
                 return 0
             self.assertEqual(start.run_restarting(["server"], folder, base, run=run), 0)
+            discover.assert_called_once_with()
         self.assertEqual(len(runs), 2)
         self.assertNotIn("BNE_CATENARY", runs[0])
         self.assertEqual(runs[1].get("BNE_CATENARY"), "1", "the restarted server's environment made anew")
         self.assertEqual(runs[1]["PATH"], "x")
+        self.assertTrue(all(r["BNGEARTH_GAME_DIR"] == "/stock game" for r in runs))
         self.assertTrue(all(r[srvrestart.ENV] == "1" for r in runs))
         self.assertEqual(base, {"PATH": "x"}, "the base environment untouched")
         # (Codex 2026-11-15: start.py never applied Ground grid) the restarted source server gets the 2 m ground
         self.assertNotIn(srvrestart.GROUND_ENV, runs[0])
         self.assertEqual(runs[1].get(srvrestart.GROUND_ENV), "2")
         self.assertEqual(len(runs[1][srvrestart.TIMES_ENV].split(",")), 1)
+
+    def test_explicit_game_install_is_passed_through_without_discovery(self):
+        import launcher
+        import start
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(start, "server_log_path", return_value=None), \
+                mock.patch.object(launcher, "game_install_dir") as discover:
+            envs = []
+            self.assertEqual(start.run_restarting(["server"], folder, {"BNGEARTH_GAME_DIR": "/custom game"},
+                                                  run=lambda _c, _p, e: envs.append(e) or 0), 0)
+            discover.assert_not_called()
+        self.assertEqual(envs[0]["BNGEARTH_GAME_DIR"], "/custom game")
 
     def test_ground_grid_by_hand_wins_and_is_fixed(self):
         import start

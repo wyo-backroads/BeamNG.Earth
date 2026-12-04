@@ -48,12 +48,13 @@ T.check(ok, 'collectHardware without the engine APIs: ' .. tostring(hw))
 T.check(ok and hw.os == nil and hw.gpu == nil and hw.graphicsApi == nil, 'missing APIs leave fields out')
 
 -- 2) the engine APIs (field names as core/hardwareinfo.lua uses them), one of them throwing
+local cpuCalls, memoryCalls = 0, 0
 Engine = {
   Platform = {
     getOSInfo = function() return { fullname = 'Linux', type = 'linux', bits = 64 } end,
-    getCPUInfo = function() return { name = 'Test CPU', coresPhysical = 6, nested = { x = 1 } } end,
+    getCPUInfo = function() cpuCalls = cpuCalls + 1; return { name = 'Test CPU', coresPhysical = 6, nested = { x = 1 } } end,
     getGPUInfo = function() error('no gpu api') end,
-    getMemoryInfo = function() return { osPhysAvailable = 16 * 1073741824, osPhysUsed = 1 } end,
+    getMemoryInfo = function() memoryCalls = memoryCalls + 1; return { osPhysAvailable = 16 * 1073741824, osPhysUsed = memoryCalls } end,
     getVideoDriver = function() return 'x11' end,
   },
   Render = { getAdapterType = function() return 'Vulkan' end },
@@ -69,6 +70,10 @@ T.check(hw.gpu == nil, 'a throwing API is left out')
 T.check(hw.graphicsApi == 'Vulkan' and hw.videoMode.width == 1920, 'API and video mode')
 T.check(hw.settings.vsync == true and hw.settings.GraphicMeshQuality == 'High', 'settings')
 T.check(hw.game.versiond == '0.38.0.0' and hw.modVersion == '0.4.0' and hw.server.serverVersion == '1.0', 'versions')
+hw.cpu.name = 'modified by caller'
+hw = report.collectHardware()
+T.check(cpuCalls == 1 and hw.cpu.name == 'Test CPU', 'hardware saves reuse the static description without sharing its table')
+T.check(memoryCalls == 2 and hw.mem.osPhysUsed == 2, 'memory stays live between hardware saves')
 
 -- 3) a saved report: report.json, hardware.json, issue.md, one index line; a re-save adds no line
 beamngEarth_core.status = function() return '{ player = { lat = 39.28, lon = -76.59 }, anchorId = 3 }' end
@@ -175,12 +180,11 @@ beamngEarth_core = {
   status = function() fullSnapshots = fullSnapshots + 1; return '{}' end,
   profileSample = function() return { lat = 48.9, lon = 2.1, far = { live = 650, queued = 12 }, trees = 1024 } end,
 }
-beamngEarth_frBusinessSigns = { status = function() return { enabled = true, placed = 15 } end }
 report.profiler(0.14)
+T.check(netSent[#netSent].type == 'report_context' and netSent[#netSent].deferLogs, 'profile collects its log tail at completion')
 frameAfter(10)
 frameAfter(16)
 wallMs = wallMs + 68
-report.noteStorefrontWork(68)
 report.noteTerrainWork('photo', 23)
 frameAfter(42)
 frameAfter(16)
@@ -195,20 +199,16 @@ T.check(hitch and hitch.fpsLimit.windowFocused == false and hitch.fpsLimit.backg
 local endState = data and data.endState
 T.check(endState and endState.recentFrames.maxMs == 110 and endState.frames60.maxMs == 110,
   'both frame histories use wall time')
-local storefrontWork = bench and bench.storefrontWork
-T.check(storefrontWork and #storefrontWork == 1 and storefrontWork[1].ms == 68
-    and math.abs(storefrontWork[1].t - 0.094) < 1e-9,
-  'storefront work is recorded inside its hitch interval on the profiler clock')
 local terrainWork = bench and bench.terrainWork
 T.check(terrainWork and #terrainWork == 1 and terrainWork[1].kind == 'photo' and terrainWork[1].ms == 23
     and math.abs(terrainWork[1].t - 0.094) < 1e-9,
   'terrain changes use the same clock as the recorded frames')
-T.check(data and data.storefronts.enabled and endState.storefronts.placed == 15,
-  'storefront status is saved at both ends of the profile')
 T.check(fullSnapshots == 2 and data.track[1].far.live == 650 and data.track[1].lat == 48.9,
   'interior samples record the light counters and avoid full scene dumps')
+T.check(netSent[#netSent].type == 'report_saved' and netSent[#netSent].finishProfile, 'first profile save requests the final log tail')
 
 report.saveNote('Completed profile', 'perf', 'Hitch')
+T.check(netSent[#netSent].type == 'report_saved' and not netSent[#netSent].finishProfile, 'editing the note keeps the drive log tail')
 report.profiler(30)
 report.onClientEndMission()
 wallMs = wallMs + 10000
@@ -218,5 +218,30 @@ frameAfter(16)
 report.saveNote('After level reload', 'perf')
 T.check(not report.status().profilerRunning and data and data.recentFrames.frames == 1 and data.frames60.maxMs == 16,
   'mission changes reset the clock and frame histories, and end an active recording')
+
+local terrainReads = 0
+function vec3(x, y, z) return { x = x, y = y, z = z } end
+core_terrain = { getTerrain = function()
+  return { getHeight = function(_, point)
+    terrainReads = terrainReads + 1
+    return point.x == 5 and point.y == 10 and 249.75
+  end }
+end }
+function castRayStatic(from, direction, reach)
+  return direction.z == -1 and from.z == 254 and from.x == 5 and 3.5 or reach
+end
+function getPlayerVehicle()
+  return { getPosition = function() return vec3(5, 10, 251) end,
+    getDirectionVector = function() return vec3(0, 1, 0) end,
+    getVelocity = function() return { length = function() return 0 end } end }
+end
+beamngEarth_core.status = function() return '{ block = { cx = 0, cy = 0 } }' end
+report.note()
+report.saveNote('Tires look sunk', 'map')
+local ground = data and data.vehicle and data.vehicle.ground
+T.check(ground and ground.terrainZ == 249.75 and ground.collisionZ == 250.5 and terrainReads == 1,
+  'a manual map report compares the terrain block with the static hit below the vehicle')
+local offBlock = require('beamngEarth/reportsend').groundAt({ 2000, 10, 251 }, { cx = 0, cy = 0 })
+T.check(offBlock == nil and terrainReads == 1, 'a report off the block omits a missing static hit without querying terrain')
 
 T.done('test_report')

@@ -72,6 +72,7 @@ FLAT_H = LEVEL_TERRAINS + "bngEarth_flat_h_1024.png"    # terrain.lua look()'s h
 BASE_SIZES = (1024, 2048, 4096)                         # earthd.BASE_SIZES / terrain.lua M.BASE_SIZES
 BASE_DEFAULT = 2048                                     # terrain.lua M.BASE_DEFAULT (plain file names)
 SLOTS = ("Detail", "Macro", "Base")
+PAVING_DETAIL_MAPS = ("normalDetailTex", "roughnessDetailTex", "aoDetailTex")  # terrain.lua
 ENABLED = os.environ.get("BNGE_TERRAIN_PREFILL", "1") != "0"
 
 
@@ -190,10 +191,10 @@ def level_slot_px(materials):
     return px
 
 
-def wanted(materials, lua_text=None, base_sizes=BASE_SIZES):
+def wanted(materials, lua_text=None, base_sizes=BASE_SIZES, *, tileable_paths=()):
     """{key: Pack} of every packed texture our ground materials can list: materials = the level's
     main.materials.json (dict), lua_text = terrain.lua's source (its fallback and runtime-made looks), the base slot
-    at each of base_sizes."""
+    at each of base_sizes. tileable_paths: available paving detail maps for any mixed stock fallback."""
     px = level_slot_px(materials)
     out = {}
 
@@ -214,6 +215,11 @@ def wanted(materials, lua_text=None, base_sizes=BASE_SIZES):
     for name, f in sorted(looks.get("TILE_FALLBACK", {}).items()):
         for slot in ("Detail", "Macro"):
             add(slot_packs(f, slot, px[slot], name + " fallback"))
+        paving = level.get(name, {})
+        if paving.get("baseColorDetailTex") in tileable_paths:
+            missing = {k: f[k] for k in PAVING_DETAIL_MAPS if paving.get(k) not in tileable_paths}
+            if missing:
+                add(slot_packs({**paving, **missing}, "Detail", px["Detail"], name + " partial"))
     for name, f in sorted(looks.get("LOOKS", {}).items()):
         if name not in level:
             for slot in ("Detail", "Macro"):
@@ -494,21 +500,29 @@ def order(want, active_px=None, wet=()):
 
 
 def prefill(user_dir, game_dir, materials=None, lua_text=None, mod_src=MOD_SRC, duty=None, base_sizes=BASE_SIZES,
-            active_px=None, on_wet_ready=None, only_wet=False):
+            active_px=None, on_wet_ready=None, only_wet=False, only_tileables=False):
     """Write every missing or outdated packed ground texture (wanted()) into user_dir's terrain cache. -> {"written":
     [keys], "fresh": n, "skipped": [(key, why)]}; never raises. materials / lua_text: the level JSON (dict) and
     terrain.lua's text (default: mod_src's). active_px: the ground photo size in use (order(): its wet packs first);
     on_wet_ready(px, layers): once the wet packs at px are done, the paved layers whose packs are all VERIFIED on disk
     (written or fresh; a pack left to the game, its source replaced by a mod, missing or unreadable, keeps its layers
-    out: the mod keeps them dry, never the game packing it mid-drive); only_wet: those alone. Without a prefill (off,
+    out: the mod keeps them dry, never the game packing it mid-drive); only_wet: those alone. only_tileables: the paving
+    detail packs before the first terrain block. Without a prefill (off,
     no user or game folder) on_wet_ready(px, None) at once: no gate, the game packs them itself, as before."""
     out = {"written": [], "fresh": 0, "skipped": []}
     if not (ENABLED and not terraincache.NO_PACK and user_dir and game_dir):
         if on_wet_ready is not None and active_px:
             on_wet_ready(active_px, None)
         return out
+    tileable_paths = {terraintex.VFS_DIR + name for name in terraintex.TILEABLE_NAMES
+                      if os.path.isfile(os.path.join(terraintex.out_dir(user_dir), name))}
+    if only_tileables:
+        if not tileable_paths:
+            return out
+        base_sizes = ()
+    else:
+        pacer.enable(pacer.DUTY if duty is None else duty)
     t0 = time.monotonic()
-    pacer.enable(pacer.DUTY if duty is None else duty)
     src = Sources(user_dir, game_dir, mod_src)
     left = {None} if active_px else set()      # (the wet keys not done yet; known once wanted() is)
     verified, layer_keys, told = set(), {}, []
@@ -528,7 +542,9 @@ def prefill(user_dir, game_dir, materials=None, lua_text=None, mod_src=MOD_SRC, 
             except OSError:
                 lua_text = ""
         d = terraincache.cache_dir(user_dir)
-        want = wanted(materials, lua_text, base_sizes)
+        want = wanted(materials, lua_text, base_sizes, tileable_paths=tileable_paths)
+        if only_tileables:
+            want = {k: p for k, p in want.items() if not tileable_paths.isdisjoint(p.sources)}
         layer_keys = wet_layer_keys(materials, lua_text, active_px, base_sizes) if active_px else {}
         wet = set().union(*layer_keys.values()) if layer_keys else set()
         keys = order(want, active_px, wet)

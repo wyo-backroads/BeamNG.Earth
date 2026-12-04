@@ -86,7 +86,7 @@ class FrenchLandmarkTest(unittest.TestCase):
         for seed in range(40):
             spec = self.plan('cathedral', seed, architecture='gothic', height=52.)
             variants[spec.fr_landmark[0]] = spec
-        self.assertEqual(set(variants), {'gothic_needle', 'gothic_flanked', 'gothic_twin_spire'})
+        self.assertEqual(set(variants), {'gothic_needle', 'gothic_flanked', 'gothic_twin_spire', 'gothic_crossing'})
         heights = set()
         for variant, spec in variants.items():
             with self.subTest(variant=variant):
@@ -99,6 +99,14 @@ class FrenchLandmarkTest(unittest.TestCase):
                 for mesh in (near, lite, collision):
                     self.assertAlmostEqual(mesh[0][:, 2].max(), 54.)
                     self.assertTrue(np.isfinite(mesh[0]).all())
+                self.assertLess(spec.height, 52.*.37)
+                ridge = 2.+52.*landmarks.DESIGNS[variant].ridge
+                slate = lite[4].index(buildings.ROOF_SLATE_DARK)
+                roof = lite[0][lite[2][lite[3] == slate]]
+                spires = roof[roof[:, :, 2].max(axis=1) > ridge+(54.-ridge)*.25]
+                spire_roof_clearance = float(spires[:, :, 2].min())-ridge
+                self.assertGreater(spire_roof_clearance, 52.*.12)
+                self.assertLess(spire_roof_clearance, 52.*.25)
                 self.assertTrue(np.all(lite[0][:, :2].min(0) >= spec.ring.min(0)-1e-6))
                 self.assertTrue(np.all(lite[0][:, :2].max(0) <= spec.ring.max(0)+1e-6))
                 tips = lite[0][lite[0][:, 2] > 53.95, :2]
@@ -107,7 +115,50 @@ class FrenchLandmarkTest(unittest.TestCase):
                 else:
                     self.assertLess(float(np.ptp(tips, axis=0).max()), 1.)
                 heights.add(tuple(np.unique(lite[0][:, 2].round(4))))
-        self.assertEqual(len(heights), 3)
+        self.assertEqual(len(heights), 4)
+
+    def test_gothic_church_preserves_a_surveyed_eave_without_treating_it_as_the_spire_tip(self):
+        spec = self.plan('church', 'Notre-Dame', height=18.5, height_src='ign_bdtopo_eave', _osm_year=1250)
+        self.assertEqual(spec.height, 18.5)
+        variant, total = spec.fr_landmark
+        self.assertIn(variant, landmarks.SPIRED_CATHEDRALS)
+        self.assertGreater(total, 40.)
+        self.assertLess(total, 50.)
+        mesh = buildings.build([(spec, 0., 0.)], lite=True)
+        self.assertAlmostEqual(float(mesh[0][:, 2].max()), total, places=5)
+
+    def test_dijon_footprints_use_centred_spires_and_their_own_west_towers(self):
+        frame = geodesy.EnuFrame(47.322, 5.038)
+        ring = footprint(34., 11.)
+        lat, lon, _ = frame.enu_to_geodetic(*np.vstack((ring, ring[0])).T, 0.)
+        shape = (mapgeom.POLYGON, [[np.column_stack((lon, lat))]])
+        flat = lambda lat, _: np.zeros_like(lat)
+        sites = (
+            ('cathedral', 'w41495874', 'dijon_saint_benigne', 30.4, 93., 2),
+            ('church', 'w41514630', 'dijon_notre_dame', 18.5, 18.5/.41, 1),
+        )
+        for label, way, variant, eave, tip, caps in sites:
+            with self.subTest(variant=variant):
+                layer = mapgeom.build('buildings', np.array([way]), [shape])
+                layer.attrs.update({'class': np.array([label]), 'src_record': np.array([way+'@15']),
+                                    'height': np.array([eave]), 'height_src': np.array(['ign_bdtopo_eave'])})
+                (item,) = buildings.tile_buildings(frame, -50., -25., 50., 25., [layer], flat, structures=({}, []))
+                spec = item[0]
+                self.assertEqual(spec.fr_landmark, (variant, tip))
+                self.assertEqual(spec.height, eave)
+                centre, axis, length, half = buildings.oriented_box(spec.ring)
+                across = np.array((-axis[1], axis[0]))
+                design = landmarks.DESIGNS[variant]
+                towers = landmarks._crossing_towers(spec.ring, centre, axis, across, length, half,
+                                                   design.towers, landmarks._west(axis, spec.seed))
+                self.assertEqual([form for _, form, _, _ in towers], ['gothic_crossing']+['belfry_cap']*caps)
+                self.assertTrue(all(p[0] < centre[0] for _, _, p, _ in towers[1:]))
+                near, = buildings.build_parts([item], with_lod=True)
+                ground = buildings.base_z(*item)
+                for mesh in (near, near[6], buildings.collision_mesh([item])):
+                    xyz = mesh[0]
+                    self.assertAlmostEqual(float(xyz[:, 2].max()), ground+tip, places=4)
+                    np.testing.assert_allclose(xyz[xyz[:, 2].argmax(), :2], centre, atol=.8)
 
     def test_other_dated_cathedrals_choose_round_arch_designs(self):
         for year, name in ((1080, 'romanesque'), (1570, 'classical_cathedral'), (1710, 'classical_cathedral')):

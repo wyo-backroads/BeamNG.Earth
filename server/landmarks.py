@@ -61,15 +61,19 @@ LITE_GIRDER_M = 3.0
 BRACE_M = 0.45                  # a bracing bar's side
 PANEL_M = 9.0                   # m between the bracing's crossings up a leg
 STEP_M = 6.0                    # m between the curved girders' points
-# Its lighting: warm lamps on the lattice (the gold lighting since 1985 comes from sodium lamps inside the structure),
-# lit at night as points of light (nightlights.lua, bne_lm_lamp); the iron itself stays dark. Static: the hourly
-# sparkle is the protected light show, not drawn.
+# Its lighting: warm sodium lamps on the lattice and a low amber wash on the
+# procedural iron in both close and distant meshes (nightlights.lua).
 LAMP_STEP_M = 4.0               # m between the lamps up a girder ...
 LAMP_BRACES = (1 / 3, 2 / 3)    # ... along each bar of the bracing (the lattice lit through, not only its edges)
 LAMP_EDGE_M = 5.0               # ... and round a platform's edge
 LAMP_R = 0.35                   # a lamp's size (its octahedron's half diagonal)
 LITE_LAMP_STEP_M, LITE_LAMP_R = 12.0, 1.2   # far away: fewer, bigger (the outline as a line of lights)
 LAMP_COLOUR = (196, 160, 96, 255)           # a fitting's brass by day
+EIFFEL_3DMR_ID = 4
+EIFFEL_IMPORTED_LIGHT_GAP_M = 5.5
+EIFFEL_IMPORTED_LIGHT_SECTORS = 8
+EIFFEL_IMPORTED_LIGHT_RADIUS_M = .59
+EIFFEL_IMPORTED_LIGHT_SHAPE = "bne_eiffel_imported_lights.cdae"
 
 
 def _half(z):
@@ -268,6 +272,93 @@ def _eiffel_lamps(m, c, u, v, gmin, mat, lite, bars=()):
             t = -half + (k + 0.5) * 2 * half / n
             for x, y in ((t, -half), (half, t), (-t, half), (-half, -t)):
                 put(x, y, z)
+
+
+def _eiffel_imported_light_points(positions, tris, uvs, materials, textures, alphas):
+    """Fit sparse emitters to opaque pixels on the imported tower's lattice."""
+    from io import BytesIO
+    from PIL import Image
+
+    positions = np.asarray(positions, np.float64)
+    if not len(positions):
+        return ()
+    centred = positions - (positions.min(0)+positions.max(0))*.5
+    centred[:, 2] -= centred[:, 2].min()
+    height = float(centred[:, 2].max())
+    if not 200. <= height <= 365.:
+        return ()
+    high = min(296., height*.985)
+    gap = EIFFEL_IMPORTED_LIGHT_GAP_M
+    tris = np.asarray(tris, np.int64)
+    materials = np.asarray(materials, np.int64) if materials is not None else np.zeros(len(tris), np.int64)
+    uvs = np.asarray(uvs, np.float64)
+    tri = centred[tris]
+    across, rise = tri[:, 1]-tri[:, 0], tri[:, 2]-tri[:, 0]
+    normals = np.cross(across, rise)
+    sizes = dnp.norm(normals, axis=1)
+    # Drop the dense first-platform furniture, horizontal decks and terrain.
+    lattice = np.flatnonzero((sizes >= 7.) & (abs(normals[:, 2]) < .81*sizes)
+                             & (tri[:, :, 2].max(1) >= 5.) & (tri[:, :, 2].min(1) < high))
+    masks, weights, cells = {}, {}, {}
+    for i in lattice:
+        slot = int(materials[i])
+        if alphas[slot]:
+            if slot not in masks:
+                if not textures[slot]:
+                    continue
+                with Image.open(BytesIO(textures[slot])) as image:
+                    masks[slot] = np.asarray(image.convert("RGBA").getchannel("A"))
+            mask = masks[slot]
+        else:
+            mask = None
+        longest = max(float(dnp.norm(across[i])), float(dnp.norm(rise[i])))
+        steps = min(20, max(2, math.ceil(longest/(gap*.67))))
+        if steps not in weights:
+            weights[steps] = np.asarray([((j+1/3)/steps, (k+1/3)/steps)
+                                         for j in range(steps) for k in range(steps-j)])
+        sample = weights[steps]
+        if mask is not None:
+            uv = uvs[tris[i]]
+            texture_points = uv[0] + sample[:, :1]*(uv[1]-uv[0]) + sample[:, 1:]*(uv[2]-uv[0])
+            # Mesh UVs are v-up, while the source image's first row is at the top.
+            texel_x = ((texture_points[:, 0] % 1.) * mask.shape[1]).astype(np.int64)
+            texel_y = (((1.-texture_points[:, 1]) % 1.) * mask.shape[0]).astype(np.int64)
+            sample = sample[mask[texel_y, texel_x] >= 192]
+        points = tri[i, 0] + sample[:, :1]*across[i] + sample[:, 1:]*rise[i]
+        normal = normals[i]/sizes[i]
+        for x, y, z in points:
+            if not 5. <= z < high:
+                continue
+            angle = dmath.atan2(float(y), float(x)) % math.tau
+            band = int(z/gap)
+            cell = (band, int(angle*EIFFEL_IMPORTED_LIGHT_SECTORS/math.tau))
+            # Exterior points read clearly even through the perforated faces.
+            vertical_gap = z-(band+.5)*gap
+            rank = x*x+y*y-1.3*vertical_gap*vertical_gap
+            if cell not in cells or rank > cells[cell][0]:
+                sign = 1. if x*normal[0]+y*normal[1] >= 0. else -1.
+                points_on_face = (x+.105*sign*normal[0], y+.105*sign*normal[1], z+.105*sign*normal[2])
+                cells[cell] = (rank, points_on_face)
+    return tuple(cells[key][1] for key in sorted(cells))
+
+
+def write_eiffel_imported_lights(out_dir, positions, tris, uvs, materials, textures, alphas, ground_z, support_dz):
+    """Write a single render-only light batch, bedded like the 3dmr tower."""
+    import os
+    import buildings
+    import cdae
+
+    points = _eiffel_imported_light_points(positions, tris, uvs, materials, textures, alphas)
+    if not points:
+        return None
+    mesh = buildings.Mesh()
+    z0 = ground_z-.2-support_dz
+    for x, y, z in points:
+        lamp(mesh, (x, y, z+z0), EIFFEL_IMPORTED_LIGHT_RADIUS_M, (0, LAMP_COLOUR))
+    p, uv, t, _, colors = mesh.arrays()
+    cdae.write(os.path.join(out_dir, EIFFEL_IMPORTED_LIGHT_SHAPE), p, t, uvs=uv, colors=colors,
+               material=buildings.LANDMARK_LAMP, object_name="eiffelLights", close=False)
+    return EIFFEL_IMPORTED_LIGHT_SHAPE
 
 
 def eiffel_collision(m, spec, gmin, mat):
@@ -728,7 +819,7 @@ def colour(name):
 
 
 def material(name):
-    """"iron", "stone" (both dark at night: lit by their lamps) or "floodlit" (buildings.LANDMARK_*)."""
+    """The landmark face material family in buildings.LANDMARK_MATERIALS."""
     return BUILDERS[name][4]
 
 

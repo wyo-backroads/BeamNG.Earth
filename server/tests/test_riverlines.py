@@ -140,6 +140,32 @@ class RoadClearanceTest(unittest.TestCase):
         self.assertGreater(free["width"].min(), 14.0)
         self.assertLessEqual(kept["width"].max(), 2 * (7.0 - riverlines.ROAD_MARGIN_M) + 1e-6)
 
+    def test_outlined_river_keeps_the_opposite_bank(self):
+        frame = geodesy.EnuFrame(45.76332, 4.82955)
+        pts = np.column_stack((np.arange(-180.0, 200.0, 20.0), np.zeros(19)))
+
+        def outline(la, lo):
+            _, y, _ = frame.geodetic_to_enu(la, lo, 0.0)
+            return np.abs(y) < 66.0
+
+        def dem(la, lo):
+            return np.full(np.shape(la), 162.3)
+
+        def dry(la, lo):
+            return np.zeros(np.shape(la))
+
+        road = riverlines.RoadClearance([(-260.0, 66.0, 260.0, 66.0, 5.5)])
+        free = riverlines._nodes(frame, ("saone",), "river", pts, dry, dem, outline)
+        kept = riverlines._nodes(frame, ("saone",), "river", pts, dry, dem, outline, road_clear=road)
+        np.testing.assert_allclose(kept["centre"][:, 1] - kept["width"] / 2.0,
+                                   free["centre"][:, 1] - free["width"] / 2.0)
+        np.testing.assert_allclose(kept["centre"][:, 1] + kept["width"] / 2.0, 59.5)
+
+    def test_road_crossing_the_river_limits_both_banks(self):
+        road = riverlines.RoadClearance([(0.0, -50.0, 0.0, 50.0, 5.5)])
+        clear = road(np.array([[0.0, 0.0]]), normals=np.array([[0.0, 1.0]]))
+        np.testing.assert_array_equal(clear, [[0.0, 0.0]])
+
 
 class UndergroundTest(unittest.TestCase):
     """Rivers piped underground (OSM tunnel=* / location=underground, in Overture's source tags) are neither drawn nor

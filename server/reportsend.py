@@ -3,13 +3,14 @@ reporter to send reports directly to our mini pc server?" and "update the report
 useful to us"). Reports are private: sent to the BeamNG.Earth developers only (the collector on the project's own
 server, native/serverlist reports.rs), never published.
 
-report_context {folder, camera, aim, player}   the moment of a report (Ctrl+Shift+E / the profiler): the server's own
+report_context {folder, camera, aim, player, deferLogs}   the moment of a report (Ctrl+Shift+E / the profiler): the server's own
         state written into the report folder: server.json (build and config, env overrides, memory, the connection's
         backlog, the data sources and the map's ids at the camera and the aim point, the roads / buildings / structures
         within NEAR_M of the aim point) and logs.json (the server log's end and the game log's recent warnings and
         errors). Everything goes through earthfast's report_scrub (home folders, user names, addresses) before it is
         written.
-report_saved {folder}     the mod wrote report.json / hardware.json: scrubbed the same way in place.
+report_saved {folder, finishProfile}     the mod wrote report.json / hardware.json: scrubbed the same way in place. A completed
+        profile gets its log tail now so it includes the recorded drive.
 report_send {folder}      the player clicked "Send to the developers" (and nothing is sent without it; telemetry's
         switches do not apply: each send is the player's own choice). The choices are the folder's send.json
         (screenshot, exactLocation, logs); the state is sent.json ({state: queued / sending / sent / failed, id, text})
@@ -27,6 +28,7 @@ import os
 import re
 import secrets
 import socket
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -50,6 +52,7 @@ GAME_LOG_S = 600.0
 SECRET_RE = re.compile(r"TOKEN|KEY|SECRET|PASS|AUTH|COOKIE|CRED", re.I)
 NEAR_LAYERS = ("roads", "buildings", "infrastructure")
 NEAR_ATTRS = 24                              # attributes kept per nearby feature
+_CONTEXT_WRITE = threading.Lock()
 
 
 def _ef():
@@ -358,8 +361,8 @@ def logs_json(user_dir, cache_dir):
     return out
 
 
-def write_context(path, state, logs, names):
-    """server.json and logs.json into the report folder, scrubbed."""
+def write_context(path, state, logs, names, *, finished_profile=False):
+    """Write scrubbed context. An early snapshot cannot replace a finished drive's log tail."""
     ef = _ef()
     for name, obj in (("server.json", state), ("logs.json", logs)):    # (logs plain on disk: the send window shows them)
         if not obj:
@@ -367,13 +370,17 @@ def write_context(path, state, logs, names):
         # (NaN / inf, which Python writes and JSON has not, as null; anything else unknown as its text)
         text = json.dumps(json.loads(json.dumps(obj, default=str), parse_constant=lambda _c: None))
         clean = ef.report_scrub_json(text, names, False)
-        with open(os.path.join(path, name + ".tmp"), "w", encoding="utf-8") as fh:
-            fh.write(clean)
-        os.replace(os.path.join(path, name + ".tmp"), os.path.join(path, name))
+        dest = os.path.join(path, name)
+        with _CONTEXT_WRITE:
+            if name == "logs.json" and not finished_profile and os.path.isfile(dest):
+                continue
+            with open(dest + ".tmp", "w", encoding="utf-8") as fh:
+                fh.write(clean)
+            os.replace(dest + ".tmp", dest)
 
 
-def scrub_saved(path, names):
-    """report.json / hardware.json the mod wrote, scrubbed in place."""
+def scrub_saved(path, names, log_dirs=None):
+    """Scrub the written files and collect the final log tail if log directories were supplied."""
     ef = _ef()
     for name in ("report.json", "hardware.json"):
         p = os.path.join(path, name)
@@ -387,6 +394,8 @@ def scrub_saved(path, names):
         with open(p + ".tmp", "w", encoding="utf-8") as fh:
             fh.write(clean)
         os.replace(p + ".tmp", p)
+    if log_dirs is not None:
+        write_context(path, None, logs_json(*log_dirs), names, finished_profile=True)
 
 
 def build_body(path, install, version, names):
@@ -540,10 +549,12 @@ def context(server, conn, msg, version, server_version):
         return False
     names = user_names()
     state = server_state(server, conn, msg, version, server_version)
-    try:
-        logs = logs_json(server.user_dir, server.cache_dir)
-    except Exception as e:
-        logs = {"error": f"{type(e).__name__}: {e}"}
+    logs = None
+    if msg.get("deferLogs") is not True:
+        try:
+            logs = logs_json(server.user_dir, server.cache_dir)
+        except Exception as e:
+            logs = {"error": f"{type(e).__name__}: {e}"}
     write_context(path, state, logs, names)
     return True
 

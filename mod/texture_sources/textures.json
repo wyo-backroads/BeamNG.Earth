@@ -1350,6 +1350,11 @@
    "format": "BC4",
    "role": "data"
   },
+  "levels/beamng_earth/art/shapes/beamngEarth/sign_round_face_opacity.data.dds": {
+   "source": "levels/beamng_earth/art/shapes/beamngEarth/sign_round_face_opacity.data.webp",
+   "format": "BC4",
+   "role": "data"
+  },
   "levels/beamng_earth/art/shapes/beamngEarth/sign_speed100kph.dds": {
    "source": "levels/beamng_earth/art/shapes/beamngEarth/sign_speed100kph.webp",
    "format": "BC7",

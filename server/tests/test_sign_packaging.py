@@ -128,6 +128,48 @@ class PackagedRadarSignsTest(unittest.TestCase):
                         self.assertEqual(side & (side - 1), 0)
 
 
+class RetroreflectiveSignMaterialsTest(unittest.TestCase):
+    def test_road_sign_faces_use_opaque_retroreflectivity(self):
+        shapes = ROOT / "mod/beamng_earth/levels/beamng_earth/art/shapes/beamngEarth"
+        families = (
+            ("regional_signs/main.materials.json",
+             ("bne_fr_highway_blue", "bne_fr_highway_green", "bne_fr_highway_glyph_yellow",
+              "bne_fr_sign_ink_glyph_white", "bne_fr_sign_ink_scenic_cream", "bne_fr_local_service_mauve"),
+             ("bne_sign_metal", "bne_fr_sign_ink_glyph", "bne_fr_sign_ink_black")),
+            ("roadside/exit.materials.json",
+             ("bne_mile_green", "bne_exit_blue", "bne_guide_red", "bne_guide_letters", "bne_signs_vienna_w",
+              "bne_se_signs", "bne_se_signs2", "bne_de_signs", "bne_de_zones", "bne_recreation_brown_opaque"),
+             ("bne_exit_metal", "bne_guide_black", "bne_guide_letters_black", "bne_forest_timber")),
+            ("roadside/merge.materials.json", ("bne_merge_yellow",), ("bne_merge_black",)),
+            ("roadside/median.materials.json", ("bne_median_cable_reflector",), ("bne_median_cable_steel",)),
+            ("de_autobahn/de_autobahn.materials.json",
+             ("bne_de_letters_white", "bne_de_white", "bne_de_blue", "bne_de_green", "bne_de_yellow"),
+             ("bne_de_letters_black", "bne_de_black")),
+            ("europe_infrastructure/main.materials.json",
+             ("bne_eui_blue", "bne_eui_reflect"), ("bne_eui_green", "bne_eui_steel")),
+            ("fr_radars/main.materials.json",
+             ("bne_fr_radar_sr3a", "bne_fr_radar_sr3b"), ("bne_fr_radar_zinc", "bne_fr_radar_glass")),
+            ("fr_town_assets/main.materials.json",
+             ("bne_fr_town_blue", "bne_fr_town_bus_white"), ("bne_fr_town_white", "bne_fr_town_steel")),
+        )
+        for path, reflective, matte in families:
+            materials = json.loads((shapes / path).read_text())
+            for name in reflective:
+                with self.subTest(name=name):
+                    material = materials[name]
+                    stage = material["Stages"][0]
+                    self.assertEqual(material["version"], 1.5)
+                    self.assertFalse(material.get("translucent"))
+                    self.assertFalse(stage.get("emissive") or stage.get("glow"))
+                    self.assertGreater(stage["retroreflectivity"], 0)
+                    self.assertLessEqual(stage["retroreflectivity"], 1)
+                    if stage.get("opacityMap"):
+                        self.assertTrue(material.get("alphaTest"))
+            for name in matte:
+                with self.subTest(name=name):
+                    self.assertFalse(materials[name]["Stages"][0].get("retroreflectivity"))
+
+
 class PackagedFrenchSafetySignsTest(unittest.TestCase):
     def test_builtin_models_and_install_time_dds_ship_with_the_client(self):
         client = set(package.client_files())

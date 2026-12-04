@@ -24,8 +24,6 @@ setExtensionUnloadMode('beamngEarth_serverlist', 'manual')
 setExtensionUnloadMode('beamngEarth_map3d', 'manual')
 -- The modding API for other mods (api.lua: beamngEarth_api; docs/ADDONS.md).
 setExtensionUnloadMode('beamngEarth_api', 'manual')
--- The French build's street-facing business signs use the Places and Buildings API.
-setExtensionUnloadMode('beamngEarth_frBusinessSigns', 'manual')
 -- The station finder (finder.lua: Nearest station from the radial menu, a key or the map; the low fuel prompt).
 setExtensionUnloadMode('beamngEarth_finder', 'manual')
 -- The live air traffic (airtraffic.lua: off by default; while off it has no per-frame hook at all).

@@ -108,6 +108,8 @@ def materials():
               for name, colour in palette.items()}
     for name, filename in TEXTURE_FILES.items():
         stages[name] = {"baseColorMap": f"{VFS}/{filename}", "roughnessFactor": .7}
+        if name in ("sr3a", "sr3b"):
+            stages[name]["retroreflectivity"] = .8
     result = {}
     for key, stage in stages.items():
         name = PREFIX + key

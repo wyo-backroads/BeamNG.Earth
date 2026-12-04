@@ -1011,6 +1011,12 @@ class DoorTest(unittest.TestCase):
                     self.assertEqual(spec.sign, 0)
                     border.at.return_value = 'BE'
                     self.assertEqual([p[0] for p in bld.doors([(spec, 0., 0.)], [road], 0., 0., frame=frame)], [group])
+                    unsigned = bld.Spec(ring=spec.ring, floor_h=7., floors=1, height=7.,
+                                        roof='flat', wall=wall, windows=False, cls=kind)
+                    rows = bld.doors([(unsigned, 0., 0.)], [road], 0., 0., frame=frame, show_shop_signs=False)
+                    self.assertEqual(rows, [])
+                    self.assertEqual(unsigned.front, 0)
+                    self.assertIsNone(unsigned.sign)
 
     def test_no_door_without_a_road(self):
         spec = bld.plan(rect(0, 0, 10, 8), {"class": "house"})

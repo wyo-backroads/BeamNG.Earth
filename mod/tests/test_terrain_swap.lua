@@ -220,4 +220,60 @@ T.check(wetAt and wetAt:find('bngEarth_base_nm') ~= nil and (calls.updateMateria
 T.check(terrain.wetPending() == false, 'on step after the re-wet')
 T.check(terrain.reswap('/t/w6_wet.ter') == false, 'the same file: no swap')
 T.check(terrain.reswap(nil) == false, 'no path: nothing')
+
+do
+  local atApply, fieldWrites
+  local postApply = tb.postApply
+  function tb:postApply()
+    atApply = self.fields.castShadows
+    if self.fields.terrainFile == '/t/shadow-fail.ter' then error('injected postApply failure') end
+    return postApply(self)
+  end
+  function tb:setField(k, i, v)
+    if k == 'castShadows' then fieldWrites = fieldWrites + 1 end
+    return setField(self, k, i, v)
+  end
+  local function swapShadow(path, allow)
+    return terrain.swap('/t/shadow-' .. path .. '.ter', 2, 512, 128, 256, 30, nil, nil, nil, allow)
+  end
+  fieldWrites = 0
+  T.check(swapShadow('default', true) and atApply == '1' and terrain.lastSwap.shadowSkip == nil,
+    'the one-frame shadow option is off by default')
+  terrain.setSoftTerrainSwaps(true)
+  T.check(swapShadow('plain') and atApply == '1', 'other terrain swaps keep their normal shadows')
+  T.check(swapShadow('active', true) and atApply == '0' and tb.fields.castShadows == '0'
+    and tb.applied == '/t/shadow-active.ter' and tb.pos.z == 30 and terrain.lastSwap.shadowSkip,
+    'the opted-in .ter swaps and moves normally with shadows held through postApply')
+  local beforeRestore = fieldWrites
+  terrain.finishShadowFrame()
+  terrain.finishShadowFrame()
+  T.check(tb.fields.castShadows == '1' and fieldWrites == beforeRestore + 1,
+    'the next frame restores shadows once')
+  T.check(not swapShadow('fail', true) and atApply == '0' and tb.fields.castShadows == '1',
+    'a failed .ter swap restores shadows immediately before PNG fallback')
+  T.check(swapShadow('setting-change', true) and atApply == '0', 'a later swap may suspend shadows again')
+  terrain.setCastShadows(false)
+  terrain.finishShadowFrame()
+  T.check(tb.fields.castShadows == '0' and swapShadow('shadows-off', true) and terrain.lastSwap.shadowSkip == nil,
+    'the hold does not switch on shadows disabled by a setting')
+  terrain.setCastShadows(true)
+  terrain.setRenderEnabled(false)
+  T.check(swapShadow('mesh', true) and atApply == '0' and terrain.lastSwap.shadowSkip == nil,
+    'a hidden collision TerrainBlock needs no suspension')
+  terrain.setRenderEnabled(true)
+  T.check(swapShadow('disable-option', true) and atApply == '0', 'the visible TerrainBlock can suspend shadows again')
+  terrain.setSoftTerrainSwaps(false)
+  T.check(tb.fields.castShadows == '1', 'disabling the option restores the current block immediately')
+  terrain.setSoftTerrainSwaps(true)
+  T.check(swapShadow('level-change', true) and atApply == '0', 'another successful suspension')
+  terrain.onLevelChanged()
+  T.check(tb.fields.castShadows == '1', 'leaving a level restores the current block if it still exists')
+  T.check(swapShadow('replaced', true) and atApply == '0', 'suspension before TerrainBlock replacement')
+  tb:delete()
+  T.check(terrain.load('/t/replacement.png', 2, 512, 128, 256, 30), 'the replacement block loads')
+  local replacement = terrain.get()
+  replacement.fields.castShadows = '0'
+  terrain.finishShadowFrame()
+  T.check(replacement.fields.castShadows == '0', 'a stale suspension does not touch a replacement TerrainBlock')
+end
 T.done('test_terrain_swap')

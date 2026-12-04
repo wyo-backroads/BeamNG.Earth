@@ -15,6 +15,7 @@ PREFIX = 'bne_fr_town_'
 TEAL, DARK, STEEL, CREAM, OCHRE, RED, WOOD, WHITE, BLUE = (PREFIX + name for name in (
     'teal', 'dark', 'steel', 'cream', 'ochre', 'red', 'wood', 'white', 'blue',
 ))
+BUS_WHITE = PREFIX + 'bus_white'
 PALETTE = {
     TEAL: ((.026, .23, .148), 0., .44),
     DARK: ((.025, .031, .031), 0., .70),
@@ -26,6 +27,7 @@ PALETTE = {
     WHITE: ((.90, .91, .91), 0., .56),
     BLUE: ((.016, .13, .49), 0., .59),
 }
+PALETTE[BUS_WHITE] = PALETTE[WHITE]
 
 
 def polar(n):
@@ -209,7 +211,7 @@ def bus_c6(detail):
                                                (inset, half), (-inset, half), (-half, inset), (-half, -inset))]
 
     outer, inner, rear = panel(.32, .034, -.041), panel(.296, .023, -.041), panel(.32, .034, .010)
-    loft(mesh, WHITE, outer, inner)
+    loft(mesh, BUS_WHITE, outer, inner)
     loft(mesh, STEEL, rear, outer)
     mesh.face(BLUE, inner)
     mesh.face(STEEL, rear[::-1])
@@ -221,12 +223,12 @@ def bus_c6(detail):
         paint(material, [(x0, z0), (x1, z0), (x1, z1), (x0, z1)])
 
     # Bus front, using the same head-on silhouette as the shared bus-stop atlas.
-    paint(WHITE, [(-.175, .125), (.175, .125), (.175, .157), (.151, .188), (-.151, .188), (-.175, .157)])
-    stripe(WHITE, -.175, -.146, .01, .125)
-    stripe(WHITE, .146, .175, .01, .125)
-    stripe(WHITE, -.175, .175, -.097, .01)
+    paint(BUS_WHITE, [(-.175, .125), (.175, .125), (.175, .157), (.151, .188), (-.151, .188), (-.175, .157)])
+    stripe(BUS_WHITE, -.175, -.146, .01, .125)
+    stripe(BUS_WHITE, .146, .175, .01, .125)
+    stripe(BUS_WHITE, -.175, .175, -.097, .01)
     for x in (-.121, .121):
-        stripe(WHITE, x-.032, x+.032, -.158, -.097)
+        stripe(BUS_WHITE, x-.032, x+.032, -.158, -.097)
         mesh.disc_y(BLUE, x, -.053, centre-.044, .018)
     if detail:
         for z in (centre-.17, centre+.17):
@@ -240,7 +242,8 @@ def materials():
     return {name: {'name': name, 'mapTo': name, 'class': 'Material', 'version': 1.5,
                    'persistentId': str(uuid.uuid5(uuid.NAMESPACE_URL, 'beamng-earth:' + name)),
                    'doubleSided': name in (CREAM, OCHRE, RED),
-                   'Stages': [{'baseColorFactor': [*colour, 1.], 'metallicFactor': metal, 'roughnessFactor': rough}]}
+                   'Stages': [{'baseColorFactor': [*colour, 1.], 'metallicFactor': metal, 'roughnessFactor': rough,
+                               **({'retroreflectivity': .8} if name in (BLUE, BUS_WHITE) else {})}]}
             for name, (colour, metal, rough) in PALETTE.items()}
 
 

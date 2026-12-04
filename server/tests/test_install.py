@@ -8,9 +8,11 @@ import unittest
 import unittest.mock
 from pathlib import Path
 from unittest import mock
+from zipfile import ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import install  # noqa: E402
+import start  # noqa: E402
 
 
 class SetupVenv(unittest.TestCase):
@@ -171,6 +173,50 @@ class ModActive(unittest.TestCase):
             with open(os.path.join(d, "mods", "db.json"), "w", encoding="utf-8") as f:
                 f.write("{broken")
             self.assertFalse(install.ensure_mod_active(d))
+
+
+class FrenchPlatePack(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        patcher = mock.patch.object(start, "ROOT", str(self.root))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.source = self.root / start.FRENCH_PLATE_PACK
+        self.user = self.root / "user"
+        self.mod = self.user / "mods" / start.FRENCH_PLATE_PACK
+        self.make_pack(self.source)
+
+    @staticmethod
+    def make_pack(path, value=b"original"):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with ZipFile(path, "w") as archive:
+            for asset in start.FRENCH_PLATE_ART:
+                archive.writestr(asset, value)
+
+    def test_fresh_install_and_relaunch(self):
+        start.install_french_plate_pack(self.user)
+        self.assertEqual(self.mod.read_bytes(), self.source.read_bytes())
+        self.make_pack(self.source, b"new source")
+        start.install_french_plate_pack(self.user)
+        self.assertNotEqual(self.mod.read_bytes(), self.source.read_bytes())
+        self.assertEqual(list(self.mod.parent.glob("*.zip")), [self.mod])
+
+    def test_repo_install_stays_the_single_copy(self):
+        existing = self.mod.parent / "repo" / "mj3zkrq2s.zip"
+        self.make_pack(existing)
+        start.install_french_plate_pack(self.user)
+        self.assertFalse(self.mod.exists())
+        self.assertTrue(existing.exists())
+
+    def test_name_conflict_keeps_the_existing_file(self):
+        self.mod.parent.mkdir(parents=True)
+        self.mod.write_bytes(b"other or incomplete ZIP")
+        start.install_french_plate_pack(self.user)
+        self.assertEqual(self.mod.read_bytes(), b"other or incomplete ZIP")
+        other = self.mod.with_name("BeamNG-Earth-" + self.mod.name)
+        self.assertEqual(other.read_bytes(), self.source.read_bytes())
 
 
 class RunningGameReload(unittest.TestCase):

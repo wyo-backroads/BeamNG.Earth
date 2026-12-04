@@ -485,9 +485,7 @@ local function placesRequest(lat, lon, opts, callback, buildings)
   net.send({ type = 'places', id = placeReqId, lat = lat, lon = lon, radius = tonumber(opts.radius),
     categories = cats, limit = tonumber(opts.limit), cursor = type(opts.cursor) == 'string' and opts.cursor or nil,
     buildings = buildings or opts.buildings == true, minConfidence = tonumber(opts.minConfidence),
-    cachedOnly = opts.cachedOnly == true, countryCode = type(opts.countryCode) == 'string' and opts.countryCode or nil,
-    townSubtitles = opts.townSubtitles == true or nil,
-    storefronts = opts.storefronts == true or nil })
+    cachedOnly = opts.cachedOnly == true, countryCode = type(opts.countryCode) == 'string' and opts.countryCode or nil })
   return placeReqId
 end
 
@@ -497,7 +495,6 @@ end
 --   (default 50, at most 200), cursor (a result's next: the next page), minConfidence (0..1), buildings (true: the
 --   footprints too, as api.buildings), cachedOnly (1.8: only the cells the app already has, see below).
 --   countryCode limits the query and its returned places and building outlines to one ISO alpha-2 territory.
---   townSubtitles=true with countryCode='FR' adds a place's verified French commune to its row as town, when found.
 -- callback(result) for each answer: { places = { { id, name, category, lat, lon, confidence, open }... } nearest first
 -- (open: Overture's operating_status, '' when not known), buildings (asked only), complete (every map cell round the
 -- point was read), pending (another answer for this request is coming), next (the next page's cursor, nil on the

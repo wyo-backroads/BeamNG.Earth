@@ -2,26 +2,20 @@
 -- village as you drive in). Each commune's face is a shape and a texture the server writes next to the road tile, which
 -- names them ("townsigns": group -> { shape, texture, material }); the body (two posts and the plate's back) is the
 -- one model every town sign shares (sign_town_body, tools/generate_town_signs.py). register makes a face's Material
--- (mapTo its material name, the texture its colorMap, as satmat.lua's imagery) and its trees.lua catalog entry before
+-- (mapTo its material name, with a v1.5 baseColorMap) and its trees.lua catalog entry before
 -- the tile's props are made; trees.lua then puts the face and the body at one spot, as the speed-limit signs'
 -- (vienna_convention_speed_signs.lua's addBody and remove).
 --
 -- A face's Material is made once and kept for the session: a commune's signs come back with every tile that has them.
 -- One per commune and kind driven past (the engine's frame cost grows with every Material made, satmat.lua: a long
 -- drive through France makes a few hundred, the far tiles' thousands were the trouble).
+local signface = require('beamngEarth/signface')
 local M = {}
 
 M.BODY = '/levels/beamng_earth/art/shapes/beamngEarth/sign_town_body'
 -- the model's height (server townsigns.SIGN_H): an item's scale is the row's height over it
 M.HEIGHT_M = 2.1
 M.MAX_M = 400                  -- the tile distance (m) beyond which a sign is not shown
--- The face's Material (the plain 1.0 format, as the speed-limit signs' faces; a mild gloss)
-M.FIELDS = {
-  { 'diffuseColor', '1 1 1 1' },
-  { 'specular', '0.5 0.5 0.5 1' },
-  { 'specularPower', '20' },
-  { 'pixelSpecular', '1' },
-}
 M.FALLBACK_COLOR = '0.97 0.97 0.97 1'   -- texture file missing: a blank white plate
 
 -- The trees and bushes kept off a sign (in game 2026-10-28, Boisset-et-Gaujac: the vegetation tiles' trees, their tops
@@ -51,33 +45,10 @@ end
 local function makeMaterial(name, texture)
   local key = texture or false   -- (none: a white plate, made once too)
   if mats[name] == key then return end
-  local seen = mats[name] ~= nil
   mats[name] = key
   local ok = type(texture) == 'string' and FS:fileExists(texture)
   if not ok then log('W', 'beamngEarth', 'town sign texture missing: ' .. tostring(texture)) end
-  local m = scenetree.findObject(name)
-  if m then
-    if ok then
-      m:setField('colorMap', 0, texture)
-      m:setField('diffuseColor', 0, M.FIELDS[1][2])
-      if seen then
-        pcall(function() m:flush() end)
-        pcall(function() m:reload() end)
-      end
-    end
-    return
-  end
-  m = createObject('Material')
-  m:setField('mapTo', 0, name)
-  for _, f in ipairs(M.FIELDS) do m:setField(f[1], 0, f[2]) end
-  if ok then
-    m:setField('colorMap', 0, texture)
-  else
-    m:setField('diffuseColor', 0, M.FALLBACK_COLOR)
-  end
-  m.canSave = false
-  m:registerObject(name)
-  M.count = M.count + 1
+  if signface.register(name, ok and texture or nil, M.FALLBACK_COLOR) then M.count = M.count + 1 end
 end
 
 -- defs: a road tile's "townsigns"; trees: trees.lua's module (its CATALOG and GROUP_MAX_M take the faces). Returns how

@@ -30,23 +30,14 @@
     "name": "sign_speed100kph",
     "mapTo": "sign_speed100kph",
     "class": "Material",
+    "version": 1.5,
     "Stages": [
       {
-        "colorMap": "/levels/beamng_earth/art/shapes/beamngEarth/sign_speed100kph.dds",
-        "diffuseColor": [
-          1,
-          1,
-          1,
-          1
-        ],
-        "specular": [
-          0.5,
-          0.5,
-          0.5,
-          1.0
-        ],
-        "specularPower": 20,
-        "pixelSpecular": true
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/sign_speed100kph.dds",
+        "opacityMap": "/levels/beamng_earth/art/shapes/beamngEarth/sign_round_face_opacity.data.dds",
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.45,
+        "retroreflectivity": 0.8
       },
       {},
       {},
@@ -60,23 +51,14 @@
     "name": "sign_speed110kph",
     "mapTo": "sign_speed110kph",
     "class": "Material",
+    "version": 1.5,
     "Stages": [
       {
-        "colorMap": "/levels/beamng_earth/art/shapes/beamngEarth/sign_speed110kph.dds",
-        "diffuseColor": [
-          1,
-          1,
-          1,
-          1
-        ],
-        "specular": [
-          0.5,
-          0.5,
-          0.5,
-          1.0
-        ],
-        "specularPower": 20,
-        "pixelSpecular": true
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/sign_speed110kph.dds",
+        "opacityMap": "/levels/beamng_earth/art/shapes/beamngEarth/sign_round_face_opacity.data.dds",
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.45,
+        "retroreflectivity": 0.8
       },
       {},
       {},
@@ -90,23 +72,14 @@
     "name": "sign_speed120kph",
     "mapTo": "sign_speed120kph",
     "class": "Material",
+    "version": 1.5,
     "Stages": [
       {
-        "colorMap": "/levels/beamng_earth/art/shapes/beamngEarth/sign_speed120kph.dds",
-        "diffuseColor": [
-          1,
-          1,
-          1,
-          1
-        ],
-        "specular": [
-          0.5,
-          0.5,
-          0.5,
-          1.0
-        ],
-        "specularPower": 20,
-        "pixelSpecular": true
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/sign_speed120kph.dds",
+        "opacityMap": "/levels/beamng_earth/art/shapes/beamngEarth/sign_round_face_opacity.data.dds",
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.45,
+        "retroreflectivity": 0.8
       },
       {},
       {},
@@ -120,23 +93,14 @@
     "name": "sign_speed130kph",
     "mapTo": "sign_speed130kph",
     "class": "Material",
+    "version": 1.5,
     "Stages": [
       {
-        "colorMap": "/levels/beamng_earth/art/shapes/beamngEarth/sign_speed130kph.dds",
-        "diffuseColor": [
-          1,
-          1,
-          1,
-          1
-        ],
-        "specular": [
-          0.5,
-          0.5,
-          0.5,
-          1.0
-        ],
-        "specularPower": 20,
-        "pixelSpecular": true
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/sign_speed130kph.dds",
+        "opacityMap": "/levels/beamng_earth/art/shapes/beamngEarth/sign_round_face_opacity.data.dds",
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.45,
+        "retroreflectivity": 0.8
       },
       {},
       {},
@@ -150,23 +114,14 @@
     "name": "sign_speed140kph",
     "mapTo": "sign_speed140kph",
     "class": "Material",
+    "version": 1.5,
     "Stages": [
       {
-        "colorMap": "/levels/beamng_earth/art/shapes/beamngEarth/sign_speed140kph.dds",
-        "diffuseColor": [
-          1,
-          1,
-          1,
-          1
-        ],
-        "specular": [
-          0.5,
-          0.5,
-          0.5,
-          1.0
-        ],
-        "specularPower": 20,
-        "pixelSpecular": true
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/sign_speed140kph.dds",
+        "opacityMap": "/levels/beamng_earth/art/shapes/beamngEarth/sign_round_face_opacity.data.dds",
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.45,
+        "retroreflectivity": 0.8
       },
       {},
       {},
@@ -180,23 +135,14 @@
     "name": "sign_speed150kph",
     "mapTo": "sign_speed150kph",
     "class": "Material",
+    "version": 1.5,
     "Stages": [
       {
-        "colorMap": "/levels/beamng_earth/art/shapes/beamngEarth/sign_speed150kph.dds",
-        "diffuseColor": [
-          1,
-          1,
-          1,
-          1
-        ],
-        "specular": [
-          0.5,
-          0.5,
-          0.5,
-          1.0
-        ],
-        "specularPower": 20,
-        "pixelSpecular": true
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/sign_speed150kph.dds",
+        "opacityMap": "/levels/beamng_earth/art/shapes/beamngEarth/sign_round_face_opacity.data.dds",
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.45,
+        "retroreflectivity": 0.8
       },
       {},
       {},
@@ -210,23 +156,14 @@
     "name": "sign_speed30kph",
     "mapTo": "sign_speed30kph",
     "class": "Material",
+    "version": 1.5,
     "Stages": [
       {
-        "colorMap": "/levels/beamng_earth/art/shapes/beamngEarth/sign_speed30kph.dds",
-        "diffuseColor": [
-          1,
-          1,
-          1,
-          1
-        ],
-        "specular": [
-          0.5,
-          0.5,
-          0.5,
-          1.0
-        ],
-        "specularPower": 20,
-        "pixelSpecular": true
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/sign_speed30kph.dds",
+        "opacityMap": "/levels/beamng_earth/art/shapes/beamngEarth/sign_round_face_opacity.data.dds",
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.45,
+        "retroreflectivity": 0.8
       },
       {},
       {},
@@ -240,23 +177,14 @@
     "name": "sign_speed40kph",
     "mapTo": "sign_speed40kph",
     "class": "Material",
+    "version": 1.5,
     "Stages": [
       {
-        "colorMap": "/levels/beamng_earth/art/shapes/beamngEarth/sign_speed40kph.dds",
-        "diffuseColor": [
-          1,
-          1,
-          1,
-          1
-        ],
-        "specular": [
-          0.5,
-          0.5,
-          0.5,
-          1.0
-        ],
-        "specularPower": 20,
-        "pixelSpecular": true
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/sign_speed40kph.dds",
+        "opacityMap": "/levels/beamng_earth/art/shapes/beamngEarth/sign_round_face_opacity.data.dds",
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.45,
+        "retroreflectivity": 0.8
       },
       {},
       {},
@@ -270,23 +198,14 @@
     "name": "sign_speed50kph",
     "mapTo": "sign_speed50kph",
     "class": "Material",
+    "version": 1.5,
     "Stages": [
       {
-        "colorMap": "/levels/beamng_earth/art/shapes/beamngEarth/sign_speed50kph.dds",
-        "diffuseColor": [
-          1,
-          1,
-          1,
-          1
-        ],
-        "specular": [
-          0.5,
-          0.5,
-          0.5,
-          1.0
-        ],
-        "specularPower": 20,
-        "pixelSpecular": true
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/sign_speed50kph.dds",
+        "opacityMap": "/levels/beamng_earth/art/shapes/beamngEarth/sign_round_face_opacity.data.dds",
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.45,
+        "retroreflectivity": 0.8
       },
       {},
       {},
@@ -300,23 +219,14 @@
     "name": "sign_speed60kph",
     "mapTo": "sign_speed60kph",
     "class": "Material",
+    "version": 1.5,
     "Stages": [
       {
-        "colorMap": "/levels/beamng_earth/art/shapes/beamngEarth/sign_speed60kph.dds",
-        "diffuseColor": [
-          1,
-          1,
-          1,
-          1
-        ],
-        "specular": [
-          0.5,
-          0.5,
-          0.5,
-          1.0
-        ],
-        "specularPower": 20,
-        "pixelSpecular": true
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/sign_speed60kph.dds",
+        "opacityMap": "/levels/beamng_earth/art/shapes/beamngEarth/sign_round_face_opacity.data.dds",
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.45,
+        "retroreflectivity": 0.8
       },
       {},
       {},
@@ -330,23 +240,14 @@
     "name": "sign_speed70kph",
     "mapTo": "sign_speed70kph",
     "class": "Material",
+    "version": 1.5,
     "Stages": [
       {
-        "colorMap": "/levels/beamng_earth/art/shapes/beamngEarth/sign_speed70kph.dds",
-        "diffuseColor": [
-          1,
-          1,
-          1,
-          1
-        ],
-        "specular": [
-          0.5,
-          0.5,
-          0.5,
-          1.0
-        ],
-        "specularPower": 20,
-        "pixelSpecular": true
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/sign_speed70kph.dds",
+        "opacityMap": "/levels/beamng_earth/art/shapes/beamngEarth/sign_round_face_opacity.data.dds",
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.45,
+        "retroreflectivity": 0.8
       },
       {},
       {},
@@ -360,23 +261,14 @@
     "name": "sign_speed80kph",
     "mapTo": "sign_speed80kph",
     "class": "Material",
+    "version": 1.5,
     "Stages": [
       {
-        "colorMap": "/levels/beamng_earth/art/shapes/beamngEarth/sign_speed80kph.dds",
-        "diffuseColor": [
-          1,
-          1,
-          1,
-          1
-        ],
-        "specular": [
-          0.5,
-          0.5,
-          0.5,
-          1.0
-        ],
-        "specularPower": 20,
-        "pixelSpecular": true
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/sign_speed80kph.dds",
+        "opacityMap": "/levels/beamng_earth/art/shapes/beamngEarth/sign_round_face_opacity.data.dds",
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.45,
+        "retroreflectivity": 0.8
       },
       {},
       {},
@@ -390,23 +282,14 @@
     "name": "sign_speed90kph",
     "mapTo": "sign_speed90kph",
     "class": "Material",
+    "version": 1.5,
     "Stages": [
       {
-        "colorMap": "/levels/beamng_earth/art/shapes/beamngEarth/sign_speed90kph.dds",
-        "diffuseColor": [
-          1,
-          1,
-          1,
-          1
-        ],
-        "specular": [
-          0.5,
-          0.5,
-          0.5,
-          1.0
-        ],
-        "specularPower": 20,
-        "pixelSpecular": true
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/sign_speed90kph.dds",
+        "opacityMap": "/levels/beamng_earth/art/shapes/beamngEarth/sign_round_face_opacity.data.dds",
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.45,
+        "retroreflectivity": 0.8
       },
       {},
       {},
@@ -420,23 +303,14 @@
     "name": "sign_speed_none",
     "mapTo": "sign_speed_none",
     "class": "Material",
+    "version": 1.5,
     "Stages": [
       {
-        "colorMap": "/levels/beamng_earth/art/shapes/beamngEarth/sign_speed_none.dds",
-        "diffuseColor": [
-          1,
-          1,
-          1,
-          1
-        ],
-        "specular": [
-          0.5,
-          0.5,
-          0.5,
-          1.0
-        ],
-        "specularPower": 20,
-        "pixelSpecular": true
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/sign_speed_none.dds",
+        "opacityMap": "/levels/beamng_earth/art/shapes/beamngEarth/sign_round_face_opacity.data.dds",
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.45,
+        "retroreflectivity": 0.8
       },
       {},
       {},

@@ -160,7 +160,7 @@ core_environment = { getLightState = function() return { isNight = true } end,
                      getTimeOfDay = function() return { time = tod } end }
 T.check(math.abs(nl.hour()) < 1e-9, 'the clock hour from the stock time')
 local mats = {}
-for _, name in ipairs({ 'bne_bld_facade', 'bne_bld_shop', 'bne_lamp_lens' }) do
+for _, name in ipairs({ 'bne_bld_facade', 'bne_bld_shop', 'bne_lamp_lens', 'bne_lm_lamp', 'bne_lm_iron' }) do
   local o = S.newObject('Material'); o:registerObject(name); mats[name] = o
 end
 clock = clock + 2; nl.update()
@@ -168,6 +168,9 @@ T.check(mats.bne_bld_facade.fields.emissiveMap == nl.MAPS.bne_bld_facade[2]
   and mats.bne_bld_shop.fields.emissiveMap == nl.MAPS.bne_bld_shop[2] and mats.bne_bld_facade.fields.emissiveFactor == '1 1 1',
   'midnight: the late maps, the glow on')
 T.check(mats.bne_lamp_lens.fields.emissiveMap == nil, 'the lamps: no maps')
+T.check(mats.bne_lm_lamp.fields.emissiveFactor == '1 0.72 0.36'
+  and mats.bne_lm_iron.fields.emissiveFactor == '1 0.60 0.18'
+  and mats.bne_lm_iron.fields.emissiveIntensityNits == '17', 'steady warm Eiffel lamps and a soft iron wash')
 local before = S.calls.reload_Material or 0
 clock = clock + 2; nl.update()
 T.check((S.calls.reload_Material or 0) == before, 'nothing set again while the step is the same')
@@ -181,6 +184,8 @@ before = S.calls.reload_Material or 0
 clock = clock + 2; nl.update()
 T.check(mats.bne_bld_facade.fields.emissiveFactor == '0 0 0' and mats.bne_bld_facade.fields.emissiveMap == nl.MAPS.bne_bld_facade[3],
   'by day the glow off, the map not swapped')
+T.check(mats.bne_lm_lamp.fields.emissiveFactor == '0 0 0' and mats.bne_lm_iron.fields.emissiveFactor == '0 0 0',
+  'Eiffel night glow switches off at daylight')
 core_environment.getLightState = function() return { isNight = true } end
 tod = (20 - 12) / 24                                  -- (the next evening: the evening's map back with the glow)
 clock = clock + 2; nl.update()

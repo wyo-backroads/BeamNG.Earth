@@ -362,7 +362,8 @@ def materials():
                              {}, {}, {}]}
     for k in ("bne_rr_crossbuck", "bne_rr_cross_eu", "bne_rr_walk"):
         out[k] = {"name": k, "mapTo": k, "class": "Material", "version": 1.5, "persistentId": pid(k),
-                  "Stages": [{"baseColorMap": f"{TEX_DIR}/{k}.png", "metallicFactor": 0, "roughnessFactor": 0.4},
+                  "Stages": [{"baseColorMap": f"{TEX_DIR}/{k}.png", "metallicFactor": 0, "roughnessFactor": 0.4,
+                              "retroreflectivity": 0.8},
                              {}, {}, {}]}
     with open(os.path.join(OUT, "rail_crossing.materials.json"), "w", encoding="utf-8") as fh:
         json.dump(out, fh, indent=2)

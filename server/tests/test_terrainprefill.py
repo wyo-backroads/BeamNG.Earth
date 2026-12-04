@@ -389,6 +389,42 @@ class PrefillTest(unittest.TestCase):
             mean = exp.reshape(-1, 4).mean(0)
             self.assertTrue((np.abs(top[-1][0, 0] - mean) < 6).all(), "1x1 mip = the mean")
 
+    def test_startup_paving_pass_packs_only_paving_detail_once(self):
+        self.assertEqual(self.run_prefill(only_tileables=True)["written"], [])
+        d = Path(tp.terraintex.out_dir(self.user))
+        d.mkdir(parents=True)
+        detail = self.materials["mat"]
+        fields = {"baseColor": "_b", "ao": "_ao", "roughness": "_r", "normal": "_nm"}
+        for field, suffix in fields.items():
+            name = "bne_cobble" + suffix + ".png"
+            (d / name).write_bytes(_png(self.src[suffix]))
+            detail[field + "DetailTex"] = tp.terraintex.VFS_DIR + name
+        expected = {p.key for p in tp.slot_packs(detail, "Detail", self.PX)}
+        first = self.run_prefill(only_tileables=True)
+        self.assertEqual(set(first["written"]), expected)
+        self.assertEqual(first["skipped"], [])
+        self.assertEqual(self.run_prefill(only_tileables=True), {"written": [], "skipped": [], "fresh": 2})
+        self.assertEqual(len(self.run_prefill()["written"]), 2, "the background pass writes just the macro packs")
+
+    def test_startup_paving_can_pack_cobbles_with_a_stock_secondary_map(self):
+        d = Path(tp.terraintex.out_dir(self.user))
+        d.mkdir(parents=True)
+        name = "bngEarthGroundCobble"
+        detail = self.materials.pop("mat")
+        self.materials[name] = detail
+        fields = {"baseColor": "_b", "ao": "_ao", "roughness": "_r", "normal": "_nm"}
+        for field, suffix in fields.items():
+            file = "bne_cobble" + suffix + ".png"
+            if field != "normal":
+                (d / file).write_bytes(_png(self.src[suffix]))
+            detail[field + "DetailTex"] = tp.terraintex.VFS_DIR + file
+        lua = f"M.TILE_FALLBACK = {{\n  {name} = look('d/t_d', 2, 'm/t_m', 16),\n}}\n"
+        fallback = tp.look_fields("d/t_d", "m/t_m")
+        expected = {p.key for p in tp.slot_packs({**detail, "normalDetailTex": fallback["normalDetailTex"]},
+                                                "Detail", self.PX)}
+        result = self.run_prefill(only_tileables=True, lua_text=lua)
+        self.assertEqual(set(result["written"]), expected)
+
     def test_box_mips(self):
         a = np.zeros((4, 4, 4), np.uint8)
         a[:2, :2] = 10

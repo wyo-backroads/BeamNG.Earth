@@ -303,32 +303,11 @@ serverSend({ type = 'far_remove', anchorId = 1, key = '1_5_0' })
 T.check(pumpUntil(function() return #S.liveOf('TSStatic') == 4 end, 50), 'far_remove applied')
 
 do
-  local remaining, drains, samples = 3, {}, {}
-  local governor = core._governor()
-  local oldTry, oldCharge = governor.try, governor.charge
-  local allow, charged = false, 0
-  governor.try = function(self, kind, lane)
-    if kind == 'storefront' then return allow and lane == 'mid' end
-    return oldTry(self, kind, lane)
-  end
-  governor.charge = function(self, kind, ms, lane)
-    if kind == 'storefront' then charged = charged + 1; return end
-    oldCharge(self, kind, ms, lane)
-  end
-  beamngEarth_frBusinessSigns = {
-    hasWork = function() return remaining > 0 end,
-    drainOne = function() remaining = remaining - 1; drains[#drains + 1] = frameNo end,
-  }
-  local oldReport = beamngEarth_report
-  beamngEarth_report = { noteStorefrontWork = function(ms) samples[#samples + 1] = ms end }
+  local checks = 0
+  beamngEarth_frBusinessSigns = { hasWork = function() checks = checks + 1; return true end }
   frame()
-  T.check(remaining == 3, 'storefront work waits for a governor slot')
-  allow = true
-  frames(4)
-  T.check(remaining == 0 and #drains == 3 and drains[1] < drains[2] and drains[2] < drains[3]
-      and charged == 3 and #samples == 3, 'one storefront operation per frame, charged and profiled')
-  beamngEarth_report, beamngEarth_frBusinessSigns = oldReport, nil
-  governor.try, governor.charge = oldTry, oldCharge
+  T.check(checks == 0, 'an older storefront extension cannot queue streaming work')
+  beamngEarth_frBusinessSigns = nil
 end
 
 -- poses at ~2 Hz, with velocity
@@ -442,17 +421,23 @@ veh.vel = vec3(0, 0, 0)
 frames(2)
 local afterFirstPhoto = core._state().baseRefreshes
 local grade = { type = 'terrain_refresh', anchorId = 1, cx = 256, cy = 0, heightmap = '/regrade.png',
-  size = 1024, squareSize = SQ, zBase = 1110, maxHeight = 1024, q = 1 / 64 }
+  ter = '/regrade-shadow.ter', size = 1024, squareSize = SQ, zBase = 1110, maxHeight = 1024, q = 1 / 64 }
+local importsBeforeStale = calls.importMaps
+terrainmod.setSoftTerrainSwaps(true)
 serverSend({ type = 'block_base', anchorId = 1, cx = 256, cy = 0, base = '/graded.jpg', baseSize = 2048 })
 serverSend(grade)
-T.check(pumpUntil(function() return tb.lastImport.path == grade.heightmap end, 80), 'the current ground is regraded')
+T.check(pumpUntil(function() return tb.applied == grade.ter end, 80), 'the current ground is regraded with its .ter')
 T.check(terrainmod.base() == '/graded.jpg' and core._state().baseRefreshes == afterFirstPhoto,
   'the late photo rides on the terrain refresh instead of rebinding the base separately')
+T.check(tb.fields.castShadows == '0' and calls.importMaps == importsBeforeStale,
+  'the ground refresh suspends its terrain shadows and stays on the collision-preserving .ter path')
 core.setNearVisual('terrain')
 -- stale / foreign answers are ignored
-local importsBeforeStale = calls.importMaps
 serverSend({ type = 'terrain_ready', requestId = 999, anchorId = 1, cx = 0, cy = 0, heightmap = '/x.png', size = 1024 })
-frames(5)
+frames(1)
+T.check(tb.fields.castShadows == '1', 'core restores ground shadows on the following update')
+terrainmod.setSoftTerrainSwaps(false)
+frames(4)
 T.check(calls.importMaps == importsBeforeStale, 'stale terrain_ready ignored')
 
 ------------------------------------------------------------------------------------------

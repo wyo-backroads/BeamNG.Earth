@@ -75,15 +75,8 @@ for _, k in ipairs(settings.ORDER) do T.check(settings.SCHEMA[k] ~= nil, 'ORDER 
 local n = 0
 for k in pairs(settings.SCHEMA) do if not settings.HIDDEN[k] then n = n + 1 end end
 T.check(n == #settings.ORDER, 'every SCHEMA key is in ORDER (or HIDDEN)')
-do
-  local subtitle
-  beamngEarth_frBusinessSigns = { setTownSubtitle = function(enabled) subtitle = enabled end }
-  T.check(settings.get('frBusinessTownSubtitle') == false, 'French business town names default off')
-  T.check(settings.set('frBusinessTownSubtitle', true).ok and subtitle == true, 'French business town names apply live')
-  settings.set('frBusinessTownSubtitle', false)
-  T.check(subtitle == false, 'French business town names apply when disabled')
-  beamngEarth_frBusinessSigns = nil
-end
+T.check(settings.get('frBusinessSigns') == nil and not settings.set('frBusinessSigns', true).ok,
+  'the legacy storefront preference cannot enable scenery work')
 -- the one-time welcome: due in our level until seen, then not again
 T.check(settings.get('welcomeSeen') == 0, 'welcome not seen yet')
 T.check(settings.uiWelcomeDone().ok and settings.get('welcomeSeen') == settings.WELCOME_VERSION, 'seen: stored')

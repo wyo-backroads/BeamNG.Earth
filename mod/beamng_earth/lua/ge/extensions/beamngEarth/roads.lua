@@ -1264,7 +1264,6 @@ function M.onGeoTile(msg, currentAnchor, a)
   end
   t.rowPivot = np > 0 and pivots / np or 0
   t.data = data
-  t.storefrontFaces = data.storefrontFaces
   protectWater(t, data, a)
   M.placeGeoTile(t, a)
   tiles[key] = t
@@ -1797,7 +1796,7 @@ function M.onTile(msg, currentAnchor, a)
   end
   local road = type(data.road) == 'table' and data.road.shape and type(data.road.pos) == 'table' and data.road
   tiles[key] = { anchor = msg.anchorId, objs = {}, queued = road and 0 or #data.chunks,
-    colliders = type(data.colliders) == 'table' and data.colliders or {}, storefrontFaces = data.storefrontFaces,
+    colliders = type(data.colliders) == 'table' and data.colliders or {},
     slots = slots, at = now(), colWant = {} }
   if clifftalus.enabled then
     local parts = {}
@@ -3592,52 +3591,6 @@ function M.buildingBoxesNear(x, y, r, out)
     for gy = math.floor((y - r) / n), math.floor((y + r) / n) do
       local t = tiles[tileKey(anchorId, gx .. '_' .. gy)]
       if t and not t.ghost then add(t, nil) end
-    end
-  end
-  return out
-end
-
--- Exact storefront wall spaces are available with their visible building mesh.
--- Read on demand by the storefront extension; the brackets share that mesh's rebase transform.
-function M.storefrontFacesNear(x, y, r)
-  local out = {}
-  if not M.enabled or not anchorId then return out end
-  local function add(t, pp)
-    if not t.bld or type(t.storefrontFaces) ~= 'table' then return end
-    local faces = t.storefrontFaces
-    if pp then
-      if not t.storefrontFrame or t.storefrontFrame ~= anchorObj then
-        t.storefrontFrame, t.worldStorefrontFaces = anchorObj, {}
-        for i, f in ipairs(faces) do
-          local a, b, z = pp.xf:apply(f[1], f[2], f[5])
-          local c, d, zz = pp.xf:apply(f[3], f[4], f[5])
-          local x0, y0 = pp.xf:apply(f[6], f[7], f[5])
-          local x1, y1 = pp.xf:apply(f[8], f[9], f[5])
-          t.worldStorefrontFaces[i] = {a, b, c, d, (z + zz) / 2, x0, y0, x1, y1, f[10]}
-        end
-      end
-      faces = t.worldStorefrontFaces
-    end
-    for _, f in ipairs(faces) do
-      if math.max(f[1], f[3]) >= x - r and math.min(f[1], f[3]) <= x + r
-          and math.max(f[2], f[4]) >= y - r and math.min(f[2], f[4]) <= y + r then
-        out[#out + 1] = f
-      end
-    end
-  end
-  if M.geo then
-    for _, k in ipairs(M.geoKeysNear(x, y, r)) do
-      local t = tiles[geoKey(k)]
-      local pp = t and t.pls and t.pls.bld
-      if pp and t.anchorObj == anchorObj and not t.orphan then add(t, pp) end
-    end
-  else
-    local n = M.TILE_M
-    for gx = math.floor((x - r) / n), math.floor((x + r) / n) do
-      for gy = math.floor((y - r) / n), math.floor((y + r) / n) do
-        local t = tiles[tileKey(anchorId, gx .. '_' .. gy)]
-        if t and not t.ghost then add(t) end
-      end
     end
   end
   return out

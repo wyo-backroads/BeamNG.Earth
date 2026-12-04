@@ -150,6 +150,22 @@ class ReportSendTest(unittest.TestCase):
         self.assertEqual(env["BNE_ROADS"], "on")
         self.assertNotIn("OTHER", env)
 
+    def test_profile_captures_logs_at_completion_and_keeps_start_context(self):
+        server = mock.Mock(user_dir=self.user, cache_dir=self.user)
+        state = {"spot": {"player": {"lat": 48.85, "lon": 2.32}}}
+        with mock.patch.object(reportsend, "server_state", return_value=state), \
+                mock.patch.object(reportsend, "logs_json", return_value={"server.log": "peer 203.0.113.7 at finish"}) as logs:
+            self.assertTrue(reportsend.context(server, None, {"folder": NAME, "deferLogs": True}, "dev", "dev"))
+            logs.assert_not_called()
+            path = Path(self.dir)
+            self.assertFalse((path / "logs.json").exists())
+            reportsend.scrub_saved(self.dir, [], (self.user, self.user))
+            logs.assert_called_once_with(self.user, self.user)
+        self.assertEqual(json.loads((path / "server.json").read_text()), state)
+        reportsend.write_context(self.dir, None, {"server.log": "late start snapshot"}, [])
+        end = json.loads((path / "logs.json").read_text())
+        self.assertEqual(end["server.log"], "peer <ip> at finish")
+
     def test_old_queued_reports_are_not_resumed(self):
         self.choose()
         with open(os.path.join(self.dir, "sent.json"), "w", encoding="utf-8") as fh:

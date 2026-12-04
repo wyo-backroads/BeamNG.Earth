@@ -1813,13 +1813,20 @@ def bridge_parts(feats, i):
     return _parts_by_level(feats, i, "bridge")
 
 
+def _parking_aisle(feats, i):
+    return (any(column is not None and column[i] == "parking_aisle"
+                for column in (feats.attrs.get("subclass"), feats.attrs.get("osm_service")))
+            or _rule_value(feats.rules.get("subclass"), i) == "parking_aisle")
+
+
 def tunnel_parts(feats, i):
     """The tunnel pieces of feature i (lon/lat polylines), each end made longer where its portal would stand on a road
     it passes under (_clear_portals)."""
     memo = feats.__dict__.setdefault("_parts_by_level", {})
     got = memo.get((i, "tunnel+"))
     if got is None:
-        got = memo[(i, "tunnel+")] = _clear_portals(feats, i, _parts_by_level(feats, i, "tunnel"))
+        parts = _parts_by_level(feats, i, "tunnel")
+        got = memo[(i, "tunnel+")] = [] if parts and _parking_aisle(feats, i) else _clear_portals(feats, i, parts)
     return list(got)
 
 
@@ -4441,6 +4448,13 @@ def _bridge_specs(feats, want="bridge", ground_fallback=None):
             return [None] * n
     lv = _level_lists(feats, elig) if want == "bridge" else _raw_all(feats)
     has = _has_kind(lv, elig, want, n)
+    if want == "tunnel":
+        # Underground parking aisles are interior garage lanes. Treating one as a public tunnel can
+        # turn it into an open cutting on shallow ground (Parc Saint-Antoine by Lyon's Pont Alphonse Juin).
+        # The tunnel ranges still keep the underground sections out of the surface-road layer.
+        for i in np.flatnonzero(has):
+            if _parking_aisle(feats, i):
+                has[i] = False
     import fast
     fast.require(381, "ground_med_dir")
     gmed, gdir = fast._ef.ground_med_dir(list(ground))
@@ -16589,8 +16603,6 @@ def write_tile(out_dir, vfs_dir, aid, tx, ty, chunks, walks=None, road_mesh=None
             buildings.write(os.path.join(out_dir, shape), bld[2], collision_only=True)
             data["bldcol"] = {"shape": f"{vfs_dir}/{shape}", "pos": [x0, y0, 0.0]}
             boxes["bldcol"] = bld[1]
-        if len(bld) > 3:
-            data["storefrontFaces"] = bld[3]
     if boxes:
         data["colliders"] = boxes
     if wires:                       # utility pole wires (furniture.wire_mesh), render-only

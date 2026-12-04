@@ -82,18 +82,23 @@ local function stats(dts, held)
   local n = #dts
   if n == 0 then return { frames = 0 } end
   local s = {}
-  local sum, mx = 0, 0
-  for i = 1, n do s[i] = dts[i]; sum = sum + dts[i]; if dts[i] > mx then mx = dts[i] end end
+  local sum, mx, over33, over50, over100 = 0, 0, 0, 0, 0
+  for i = 1, n do
+    local ms = dts[i]
+    s[i], sum = ms, sum + ms
+    if ms > mx then mx = ms end
+    if ms > 33 then
+      over33 = over33 + 1
+      if ms > 50 then
+        over50 = over50 + 1
+        if ms > 100 then over100 = over100 + 1 end
+      end
+    end
+  end
   table.sort(s)
   local function pct(p) return s[math.max(1, math.ceil(p * n))] end
-  local over = { 33, 50, 100 }
   local res = { frames = n, avgMs = sum / n, fps = n / (sum / 1000), p50 = pct(0.5), p95 = pct(0.95),
-    p99 = pct(0.99), maxMs = mx }
-  for _, o in ipairs(over) do
-    local c = 0
-    for i = 1, n do if dts[i] > o then c = c + 1 end end
-    res['over' .. o] = c
-  end
+    p99 = pct(0.99), maxMs = mx, over33 = over33, over50 = over50, over100 = over100 }
   if type(held) == 'table' then
     local h = { s = 0, frames = 0, over50 = 0, why = {} }
     local pn, psum, pover = 0, 0, 0
@@ -155,6 +160,18 @@ local function platform(name)
   return P and try(P[name])
 end
 
+-- Device descriptions stay stable across captures. Keep live counters and display settings fresh.
+local deviceInfo = {}
+local function device(name)
+  local p = rawget(_G, 'Engine') and Engine.Platform
+  local query = p and p[name]
+  local cached = deviceInfo[name]
+  if cached and cached.query == query then return scalars(cached.info) end
+  local info = scalars(try(query))
+  if info then deviceInfo[name] = { query = query, info = info } end
+  return scalars(info)
+end
+
 local function engineMetrics()
   local metrics = {}
   local debug = rawget(_G, 'Engine') and Engine.Debug
@@ -184,9 +201,9 @@ end
 -- one may be missing: the field is then left out.
 function M.collectHardware()
   local hw = {}
-  hw.os = scalars(platform('getOSInfo'))
-  hw.cpu = scalars(platform('getCPUInfo'))
-  hw.gpu = scalars(platform('getGPUInfo'))
+  hw.os = device('getOSInfo')
+  hw.cpu = device('getCPUInfo')
+  hw.gpu = device('getGPUInfo')
   local mem = scalars(platform('getMemoryInfo'))
   if mem then hw.mem = { osPhysAvailable = mem.osPhysAvailable, osPhysUsed = mem.osPhysUsed,
     processPhysUsed = mem.processPhysUsed } end
@@ -227,8 +244,6 @@ local function capture()
       d.anchorId = st.anchorId
     end
   end
-  local storefronts = rawget(_G, 'beamngEarth_frBusinessSigns')
-  if storefronts and storefronts.status then d.storefronts = safe(storefronts.status) end
   local veh = getPlayerVehicle and getPlayerVehicle(0)
   if veh then
     local p, v, f = veh:getPosition(), veh:getVelocity(), veh:getDirectionVector()
@@ -283,14 +298,15 @@ end
 local function write(rel, data, quiet)
   -- (the folder inside the user folder: a full path holds the player's account name; the saved window shows it all)
   local full = (FS:getUserPath() .. rel):gsub('\\', '/')
+  local firstSave = not indexed[rel]
   data.folder = rel
-  writeFile(rel .. 'report.json', encode(data))
+  writeFile(rel .. 'report.json', jsonEncode(data))
   local okH, hw = pcall(M.collectHardware)
   if not okH then hw = { error = tostring(hw) } end
   pcall(writeFile, rel .. 'hardware.json', encode(hw))
   local okI, issue = pcall(fmt.buildIssue, data, hw)
   if okI then pcall(writeFile, rel .. 'issue.md', issue) else log('W', 'beamngEarth', 'issue.md: ' .. tostring(issue)) end
-  if not indexed[rel] then
+  if firstSave then
     indexed[rel] = true
     local line = jsonEncode({ time = data.time, kind = data.kind, folder = full, lat = data.lat, lon = data.lon,
       title = data.title, note = data.note,
@@ -300,7 +316,7 @@ local function write(rel, data, quiet)
     writeFile(idx, old .. line .. '\n')
   end
   log('I', 'beamngEarth', 'report saved: ' .. rel)
-  pcall(sender.saved, rel)       -- (the server scrubs the files: user names, home folders)
+  pcall(sender.saved, rel, firstSave and data.bench ~= nil) -- the server scrubs the files and records the completed drive's log tail
   if quiet then return end
   local url = nil
   if okI then
@@ -322,6 +338,10 @@ function M.note()
   if prof then M.profilerAttach() return end
   local rel = newDir('report')
   local data = capture()
+  if data.vehicle then
+    local block = type(data.mod) == 'table' and data.mod.block or nil
+    data.vehicle.ground = safe(function() return sender.groundAt(data.vehicle.pos, block) end)
+  end
   data.screenshot = screenshot(rel)       -- the view the player saw (the window opens next frame)
   pcall(sender.askContext, rel, data)     -- (the world server's part of the moment: server.json, logs.json)
   saved = nil
@@ -341,22 +361,16 @@ function M.profiler(seconds)
     rel = newDir('profile')
     start = capture()
     start.screenshot = screenshot(rel)
-    pcall(sender.askContext, rel, start)
+    pcall(sender.askContext, rel, start, true)
   end
   prof = { t0 = now(), dur = tonumber(seconds) or M.BENCH_S, dts = {}, held = {}, track = {}, hitches = {}, dir = rel,
-    storefrontWork = {}, terrainWork = {},
+    terrainWork = {},
     lastSample = -1, start = start, form = pending }
   toast, toastUntil = string.format('Performance profiler: recording %d s (keep driving)', prof.dur), now() + 3
 end
 M.benchmark = M.profiler   -- the input action (beamngEarth_reportBench) and older console calls
 
--- The same elapsed clock as the frame intervals lets us compare streaming work with each hitch.
-function M.noteStorefrontWork(ms)
-  if not prof then return end
-  local work = prof.storefrontWork
-  work[#work + 1] = { t = now() - prof.t0, ms = ms }
-end
-
+-- The same elapsed clock as the frame intervals lets us compare terrain work with each hitch.
 function M.noteTerrainWork(kind, ms)
   if not prof then return end
   local work = prof.terrainWork
@@ -406,7 +420,6 @@ local function profFrame(frameAtMs, prevFrameAtMs, why)
     data.bench = stats(b.dts, b.held)
     data.bench.seconds = t
     data.bench.hitches = b.hitches
-    data.bench.storefrontWork = b.storefrontWork
     data.bench.terrainWork = b.terrainWork
     data.track = b.track
     data.endState = capture()

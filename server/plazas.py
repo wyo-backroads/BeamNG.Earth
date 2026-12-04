@@ -3,8 +3,8 @@ terrain that isnt roads are too organic and blurry"; Broadway Square on Mapillar
 pavilion, where the terrain showed the aerial photo's blur).
 
 Each Overture land_use polygon of subtype "pedestrian" (surface.PLAZA_CLASSES) is triangulated, its triangles split
-until no edge is longer than STEP_M (earthfast.subdivide_tris, Rust) so it follows the graded ground, and draped
-LIFT_M over it with the brick pavers tiled in world metres. A road tile gets the triangles whose centre lies in it
+until no edge is longer than STEP_M (earthfast.subdivide_tris, Rust), then fitted to the same ground lattice that
+supports the tyres. The pavers are tiled in world metres. A road tile gets the triangles whose centre lies in it
 (no overlap between tiles). Overlapping areas are paved once: the smaller (the more specific) keeps the ground it
 shares with a larger one (GitHub #127: Melbourne's Federation Square, two pavings at one height flickered through
 each other). Render only (the terrain under it collides); the road mesh draws over it (a road's lift is higher). Pure
@@ -13,7 +13,7 @@ import numpy as np
 import dnp
 
 STEP_M = 2.0            # m: the longest edge after subdivision (the physics block's 2 m lattice)
-LIFT_M = 0.04           # m over the graded ground (under the road mesh's asphalt: detail mode lifts it 0.05)
+LIFT_M = 0.024          # m over the terrain cell planes, with clearance for the road mesh's follow tolerance
 BRICK = "bne_sidewalk_brick"    # red brick pavers in herringbone (buildings.materials.json; sidewalks.BRICK)
 BRICK_REPEAT_M = 1.2    # m per repeat (sidewalks.BRICK_REPEAT_M)
 MIN_AREA_M2 = 60.0      # smaller polygons are left to the terrain
@@ -203,15 +203,16 @@ def _covered(cover, pts):
                                                np.ascontiguousarray(pts, np.float64), 8.0))
 
 
-def mesh(frame, box, rings, elev, origin, cover=None, photo=None):
+def mesh(frame, box, rings, elev, origin, cover=None, photo=None, *, q=None):
     """The paved mesh of the plaza rings (lon/lat) in the tile box (x0, y0, x1, y1) of the anchor frame:
     (positions relative to origin (k, 3), tris, uvs, [material], tri material index) or None. elev(lat, lon) -> m
-    (the graded ground the physics block has). cover: the road mesh's triangles in the frame (n, 6: x0 y0 x1 y1 x2
+    (the graded ground the physics block has). q: its height quantum. cover: the road mesh's triangles (n, 6: x0 y0 x1 y1 x2
     y2) or None: the ground they cover is left to them (a pedestrian street mapped over a square drew its cobbles
     1 cm over the paving, and the two flickered at a distance; GitHub #127). Triangles steeper than MAX_SLOPE are left
     out. The mesh near-visual mode's paving: in detail mode the terrain block draws the squares (surface.paint_lots,
     the PAVERS / BRICK layers)."""
     import buildings
+    import roadmesh
     x0, y0, x1, y1 = box
     Ps, Ts, Ms, n0 = [], [], [], 0
     areas = []                          # (area, xy, holes, look) of the areas in the tile, the smallest first
@@ -288,10 +289,15 @@ def mesh(frame, box, rings, elev, origin, cover=None, photo=None):
         UV[v0:v0 + nv] = P[v0:v0 + nv] / rep_m
         idx[t0:t0 + nt] = mats.index(mat)
         v0, t0 = v0 + nv, t0 + nt
-    la, lo, _ = frame.enu_to_geodetic(P[:, 0], P[:, 1], np.zeros(len(P)))
-    h = np.asarray(elev(la, lo), np.float64)
-    _, _, z = frame.geodetic_to_enu(la, lo, h)
-    V = np.c_[P, np.asarray(z) + LIFT_M] - np.asarray(origin, np.float64)
+    # Sampling the unsnapped elevations once per paving vertex bridged the lower parts of the physics
+    # lattice. Cut the paving against its cell planes where needed, as for road ribbons.
+    grid, i0, j0 = roadmesh._height_grid(frame, elev, P, q, tris=T)
+    V, UV, T, source = roadmesh.follow_ground(P, UV, T, grid, i0, j0, step_m=float("inf"))
+    if not len(T):
+        return None
+    idx = idx[source]
+    V[:, 2] += LIFT_M
+    V -= np.asarray(origin, np.float64)
     # (the elevation's humps where buildings stand, the 9/11 museum pavilion's pyramid, and the pools' walls carried the
     # paving up and down them, its top-down tiling smeared into streaks: the user, 2026-11-11 at the WTC)
     e = V[T]
@@ -305,6 +311,7 @@ def mesh(frame, box, rings, elev, origin, cover=None, photo=None):
         remap = np.full(len(V), -1, np.int64)
         remap[used] = np.arange(len(used))
         V, UV, T = V[used], UV[used], remap[T]
+    V, UV, T = roadmesh._shared(V, UV, T)
     return V, T, UV, mats, idx
 
 

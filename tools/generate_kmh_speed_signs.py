@@ -604,15 +604,13 @@ def write_textures() -> bool:
     return True
 
 
-# The faces stay in the plain (version 1.0) material format: the game cuts the round shape out of the texture's
-# alpha there, and the PBR (1.5) format showed the whole square. The gloss is a mild specular, kept low so the
-# red keeps its colour; raise FACE_SPECULAR (0..1) or lower FACE_SPECULAR_POWER for more shine.
-FACE_SPECULAR = 0.50
-FACE_SPECULAR_POWER = 20
+# The PBR face needs its own opacity map to cut the round plate out of the mesh's quad.
+# Every speed face has the same cutout, so they share one single-channel texture.
+FACE_OPACITY = 'sign_round_face_opacity.data.png'
 
 
 def write_materials(has_metal_textures: bool) -> None:
-    """sign_speed.materials.json covering every sign PNG in the folder, plus the shared metal material."""
+    """Write the face and metal materials and the faces' shared opacity map."""
     if has_metal_textures:
         metal = {
             'name': METAL_MATERIAL,
@@ -641,15 +639,19 @@ def write_materials(has_metal_textures: bool) -> None:
             'doubleSided': False,
         }
     mats = {METAL_MATERIAL: metal}
-    for png in sorted(OUT.glob('sign_speed*.png')):
+    faces = sorted(OUT.glob('sign_speed*.png'))
+    if faces:
+        with Image.open(faces[0]) as face:
+            face.getchannel('A').save(OUT / FACE_OPACITY)
+    for png in faces:
         n = png.stem
-        stage = {'colorMap': f'{TEX_DIR}/{png.name}', 'diffuseColor': [1, 1, 1, 1],
-                 'specular': [FACE_SPECULAR, FACE_SPECULAR, FACE_SPECULAR, 1.0],
-                 'specularPower': FACE_SPECULAR_POWER, 'pixelSpecular': True}
+        stage = {'baseColorMap': f'{TEX_DIR}/{png.name}', 'opacityMap': f'{TEX_DIR}/{FACE_OPACITY}',
+                 'metallicFactor': 0.0, 'roughnessFactor': 0.45, 'retroreflectivity': 0.8}
         mats[n] = {
             'name': n,
             'mapTo': n,
             'class': 'Material',
+            'version': 1.5,
             'Stages': [stage, {}, {}, {}],
             'alphaTest': True,
             'alphaRef': 127,

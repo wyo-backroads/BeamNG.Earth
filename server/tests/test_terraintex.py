@@ -47,12 +47,16 @@ class TerrainTexTest(unittest.TestCase):
                 with zipfile.ZipFile(path, "w") as z:
                     for member, kind in items:
                         z.writestr(member, _png((128, 128, 0) if kind == "normal" else (90, 90, 90)))
-            self.assertEqual(sorted(terraintex.ensure(user, game)), sorted(terraintex.TEXTURES))
+            paving = {name for name, (_, _, arch) in terraintex.TEXTURES.items() if arch == terraintex.ARCHIVE}
+            self.assertEqual(set(terraintex.ensure(user, game, tileables_only=True)), paving)
+            self.assertEqual(terraintex.ensure(user, game, tileables_only=True), [])
+            self.assertEqual(set(terraintex.ensure(user, game)), set(terraintex.TEXTURES) - paving)
             rc = np.asarray(Image.open(os.path.join(terraintex.out_dir(user),
                                                     terraintex.rc_name(terraintex.RECENTRED_STEMS[0]))))
             self.assertEqual(rc.shape, (terraintex.SIZE, terraintex.SIZE, 3))
             self.assertTrue(np.all(rc == 128), "a flat 90 grey: zero-mean (127.5 rounds up)")
             self.assertEqual(terraintex.ensure(user, game), [], "once")
+            self.assertEqual(terraintex.ensure(user, game, tileables_only=True), [], "full stamp also covers paving")
             self.assertEqual(terraintex.ensure(user, None), [])
             self.assertEqual(terraintex.ensure(os.path.join(user, "x"), os.path.join(game, "none")), [],
                              "no game folder: nothing, no raise")

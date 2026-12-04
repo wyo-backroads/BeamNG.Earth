@@ -206,6 +206,22 @@ class FrenchStrawTests(unittest.TestCase):
         e, _, _ = self.frame.geodetic_to_enu(foliage.lat, foliage.lon, 0.)
         self.assertTrue(np.all(e < -99.))
 
+    def test_more_eligible_fields_are_baled_with_the_same_windrows(self):
+        # This ID hashes to 0.578 in the harvest selection; wheat hashes to 0.396.
+        self.fields.ids = np.where(self.fields.ids == 'unknown', 'extra-cereal', self.fields.ids)
+        before_fields, after_fields = set(), set()
+        with (patch('countrybounds.bundled', return_value=self.countries),
+              patch.object(frcrops, '_kind', return_value=0)):
+            with patch.object(veg, 'FR_BALE_SHARE', .46):
+                before = veg.bale_items(self.fields, None, None, self.bounds, french=True, harvested=before_fields)
+            after = veg.bale_items(self.fields, None, None, self.bounds, french=True, harvested=after_fields)
+        self.assertEqual(before_fields, {'wheat'})
+        self.assertEqual(after_fields, {'wheat', 'extra-cereal'})
+        self.assertGreater(len(after), len(before))
+        self.assertLessEqual(len(after), min(2*veg.FR_BALE_FIELD_MAX, veg.FR_BALE_CELL_MAX))
+        self.assertEqual(np.c_[before.lon, before.lat, before.yaw].tolist(),
+                         np.c_[after.lon, after.lat, after.yaw][after.lon < self.frame.lon0].tolist())
+
     def test_border_probes_can_reject_the_actual_bale_footprint(self):
         def border(points):
             # The centre alone would pass, but one corner falls outside France.

@@ -21,7 +21,7 @@
     "mapTo": "bne_fr_local_service_sage",
     "class": "Material",
     "version": 1.5,
-    "Stages": [{"baseColorFactor": [0.072, 0.146, 0.106, 1.0], "roughnessFactor": 0.49}],
+    "Stages": [{"baseColorFactor": [0.072, 0.146, 0.106, 1.0], "roughnessFactor": 0.49, "retroreflectivity": 0.65}],
     "persistentId": "16b2ef08-ff30-5ac2-b3ac-8f829fe34a01",
     "doubleSided": false,
     "translucent": false
@@ -31,7 +31,7 @@
     "mapTo": "bne_fr_local_service_mauve",
     "class": "Material",
     "version": 1.5,
-    "Stages": [{"baseColorFactor": [0.151, 0.097, 0.137, 1.0], "roughnessFactor": 0.49}],
+    "Stages": [{"baseColorFactor": [0.151, 0.097, 0.137, 1.0], "roughnessFactor": 0.49, "retroreflectivity": 0.65}],
     "persistentId": "b079d9a1-7d53-5bbb-adf7-304c09f0f112",
     "doubleSided": false,
     "translucent": false
@@ -62,7 +62,8 @@
       {
         "baseColorFactor": [0.96, 0.86, 0.61, 1.0],
         "metallicFactor": 0.0,
-        "roughnessFactor": 0.48
+        "roughnessFactor": 0.48,
+        "retroreflectivity": 0.65
       }
     ],
     "persistentId": "2259a7ef-682c-5e93-ab92-5b551c8cdae9",
@@ -79,7 +80,8 @@
       {
         "baseColorFactor": [0.83, 0.54, 0.24, 1.0],
         "metallicFactor": 0.0,
-        "roughnessFactor": 0.48
+        "roughnessFactor": 0.48,
+        "retroreflectivity": 0.65
       }
     ],
     "persistentId": "ded06aa0-d5fb-55a3-9aeb-cbed09850a09",
@@ -234,7 +236,8 @@
           1
         ],
         "metallicFactor": 0.0,
-        "roughnessFactor": 0.45
+        "roughnessFactor": 0.45,
+        "retroreflectivity": 0.8
       }
     ],
     "persistentId": "28b5f29e-f6ec-508f-9dba-33805436f7f1",
@@ -250,7 +253,8 @@
       {
         "baseColorFactor": [0.02, 0.39, 0.58, 1],
         "metallicFactor": 0.0,
-        "roughnessFactor": 0.45
+        "roughnessFactor": 0.45,
+        "retroreflectivity": 0.8
       }
     ],
     "persistentId": "0dbdef2f-3548-5458-b0d8-a2a4427e5da8",
@@ -271,7 +275,8 @@
           1
         ],
         "metallicFactor": 0.0,
-        "roughnessFactor": 0.45
+        "roughnessFactor": 0.45,
+        "retroreflectivity": 0.8
       }
     ],
     "persistentId": "6aceb6c4-3312-563c-8658-3584f6fc299a",
@@ -293,7 +298,8 @@
         ],
         "metallicFactor": 0.0,
         "roughnessFactor": 0.45,
-        "opacityMap": "/levels/beamng_earth/art/shapes/beamngEarth/regional_signs/sign_font_opacity.data.dds"
+        "opacityMap": "/levels/beamng_earth/art/shapes/beamngEarth/regional_signs/sign_font_opacity.data.dds",
+        "retroreflectivity": 0.8
       }
     ],
     "persistentId": "5f30090f-9985-525d-8e52-9ed1b15f192e",
@@ -317,7 +323,8 @@
           0.01,
           1.0
         ],
-        "roughnessFactor": 0.65
+        "roughnessFactor": 0.65,
+        "retroreflectivity": 0.8
       },
       {},
       {},
@@ -338,7 +345,8 @@
           1.0
         ],
         "metallicFactor": 0.0,
-        "roughnessFactor": 0.45
+        "roughnessFactor": 0.45,
+        "retroreflectivity": 0.8
       }
     ],
     "persistentId": "636b5a1c-8741-5ed2-b31c-614f1bb9cb19",
@@ -359,7 +367,8 @@
           1.0
         ],
         "metallicFactor": 0.0,
-        "roughnessFactor": 0.45
+        "roughnessFactor": 0.45,
+        "retroreflectivity": 0.8
       }
     ],
     "persistentId": "90f95f90-9018-5232-9410-05ad3a74ed7f",
@@ -381,7 +390,8 @@
         ],
         "metallicFactor": 0.0,
         "roughnessFactor": 0.45,
-        "opacityMap": "/levels/beamng_earth/art/shapes/beamngEarth/regional_signs/sign_font_opacity.data.dds"
+        "opacityMap": "/levels/beamng_earth/art/shapes/beamngEarth/regional_signs/sign_font_opacity.data.dds",
+        "retroreflectivity": 0.8
       }
     ],
     "persistentId": "aec922dd-c99a-59e8-adee-09ef4d6cefca",
@@ -754,7 +764,8 @@
           1
         ],
         "metallicFactor": 0.0,
-        "roughnessFactor": 0.45
+        "roughnessFactor": 0.45,
+        "retroreflectivity": 0.8
       }
     ],
     "persistentId": "bbeeb084-8ba3-5d2c-87e8-699e9d776fd0",
@@ -776,7 +787,8 @@
           1
         ],
         "metallicFactor": 0.0,
-        "roughnessFactor": 0.45
+        "roughnessFactor": 0.45,
+        "retroreflectivity": 0.8
       }
     ],
     "persistentId": "126ce6d7-65bb-591b-9256-499c50244dda",
@@ -799,7 +811,8 @@
         ],
         "metallicFactor": 0.0,
         "roughnessFactor": 0.45,
-        "opacityMap": "/levels/beamng_earth/art/shapes/beamngEarth/regional_signs/sign_font_opacity.data.dds"
+        "opacityMap": "/levels/beamng_earth/art/shapes/beamngEarth/regional_signs/sign_font_opacity.data.dds",
+        "retroreflectivity": 0.8
       }
     ],
     "persistentId": "13931202-2960-59c5-a633-363efcb73ff8",
@@ -823,7 +836,8 @@
           1.0
         ],
         "metallicFactor": 0.0,
-        "roughnessFactor": 0.45
+        "roughnessFactor": 0.45,
+        "retroreflectivity": 0.8
       }
     ],
     "persistentId": "ac5c4a52-505a-535b-b1a6-4ccdb36b904b",

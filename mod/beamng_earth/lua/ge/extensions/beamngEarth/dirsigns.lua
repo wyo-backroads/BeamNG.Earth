@@ -7,15 +7,8 @@
 -- The engine's frame cost grows with every Material made (satmat.lua): the server makes a board's name from what it shows
 -- (identical boards share one) and at most dirsigns.MAX_FACES a tile. Their number in a long drive is measured in game
 -- (docs/new/001_direction-signs...: Material cost); nothing is deleted here yet.
+local signface = require('beamngEarth/signface')
 local M = {}
-
-M.FIELDS = {                 -- the plain 1.0 Material, a mild gloss: a painted retroreflective board
-  { 'diffuseColor', '1 1 1 1' },
-  { 'specular', '0.35 0.35 0.35 1' },
-  { 'specularPower', '16' },
-  { 'pixelSpecular', '1' },
-  { 'useAnisotropic', '1' },
-}
 M.FALLBACK_COLOR = '0.0 0.33 0.65 1'   -- picture missing: a plain blue board
 
 local mats = {}              -- name -> { texture, uses, seq }
@@ -35,21 +28,7 @@ local function make(name, texture)
   require('beamngEarth/texdbg').log('dirsign', name, texture)
   local ok = FS and FS:fileExists(texture)
   if not ok then log('W', 'beamngEarth', 'direction sign picture missing: ' .. tostring(texture)) end
-  local m = scenetree.findObject(name)
-  if m then                                   -- left from an earlier session or extension reload: adopt it
-    if ok then
-      m:setField('colorMap', 0, texture)
-      m:setField('diffuseColor', 0, M.FIELDS[1][2])
-    end
-    return
-  end
-  m = createObject('Material')
-  m:setField('mapTo', 0, name)
-  for _, f in ipairs(M.FIELDS) do m:setField(f[1], 0, f[2]) end
-  if ok then m:setField('colorMap', 0, texture) else m:setField('diffuseColor', 0, M.FALLBACK_COLOR) end
-  m.canSave = false
-  m:registerObject(name)
-  M.count = M.count + 1
+  if signface.register(name, ok and texture or nil, M.FALLBACK_COLOR) then M.count = M.count + 1 end
 end
 
 -- The bare metal of the boards' backs and posts (the server's mesh material 0, dirsigns.METAL): one Material, made once

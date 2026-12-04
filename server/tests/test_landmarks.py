@@ -4,9 +4,13 @@ import math
 import os
 import re
 import sys
+import tempfile
 import unittest
+from io import BytesIO
+from unittest.mock import patch
 
 import numpy as np
+from PIL import Image
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import buildings as bld  # noqa: E402
@@ -86,8 +90,7 @@ class EiffelTest(unittest.TestCase):
 
 class LampsTest(unittest.TestCase):
     def test_points_of_light_on_the_lattice(self):
-        """The Eiffel Tower's lighting: small lamps up its girders and round its platforms (their own material, lit at
-        night), not the whole iron glowing; fewer and bigger far away; none on the stone landmarks."""
+        """The Eiffel Tower's fixtures use their own material, with fewer and bigger fixtures at distance."""
         spec = bld.landmark_spec(tower_ring(), "eiffel")
         for lite, at_least in ((False, 1500), (True, 60)):
             m = bld.Mesh()
@@ -106,6 +109,76 @@ class LampsTest(unittest.TestCase):
         landmarks.build(m, bld.landmark_spec(tower_ring(65.0, 25.0), "arc"), 0.0, (0, (1, 1, 1, 255)), False,
                         {"lamp": (1, landmarks.LAMP_COLOUR)})
         self.assertEqual(int((m.arrays()[3] == 1).sum()), 0, "(the Arc de Triomphe is floodlit: no lamps)")
+        items = [(spec, 0., 0.)]
+        for result in (bld.build(items), bld.build(items, lite=True), *bld._sky_mesh(items)):
+            self.assertTrue({bld.LANDMARK_LAMP, bld.LANDMARK_IRON} <= {result[4][i] for i in result[3]})
+
+    def test_imported_lights_follow_solid_source_texels_and_cdae_placement(self):
+        import cdae
+
+        p = np.array([[10., 20., 100.], [58., 20., 100.], [58., 20., 400.], [10., 20., 400.]])
+        t = np.array([[0, 1, 2], [0, 2, 3]])
+        uv = np.array([[0., 0.], [1., 0.], [1., 1.], [0., 1.]])
+        rgba = Image.new("RGBA", (8, 8))
+        rgba.paste((180, 115, 42, 255), (0, 4, 8, 8))
+        with BytesIO() as buf:
+            rgba.save(buf, "PNG")
+            textures = [buf.getvalue()]
+        args = (p, t, uv, None, textures, [True])
+        points = np.asarray(landmarks._eiffel_imported_light_points(*args))
+        self.assertGreater(len(points), 20)
+        self.assertAlmostEqual(float(np.abs(points[:, 1]).max()), .105)
+        self.assertLess(float(points[:, 2].max()), 151., "no lamps on the transparent upper half")
+        self.assertGreater(float(points[:, 2].max()), 120.)
+        self.assertEqual(landmarks._eiffel_imported_light_points(p*.1, *args[1:]), ())
+        with tempfile.TemporaryDirectory() as output:
+            shape = landmarks.write_eiffel_imported_lights(output, *args, 73.5, 1.5)
+            data = cdae.read(os.path.join(output, shape))
+        self.assertEqual([m["name"] for m in data["materials"]], [bld.LANDMARK_LAMP])
+        self.assertEqual(len(data["meshes"]), 1)
+        fitted = cdae.mesh_arrays(data["meshes"][0])
+        self.assertEqual(fitted["indices"].size//3, len(points)*landmarks.LAMP_TRIS)
+        self.assertAlmostEqual(float(fitted["verts"][:, 2].max()),
+                               float(points[:, 2].max())+73.5-.2-1.5+landmarks.EIFFEL_IMPORTED_LIGHT_RADIUS_M, places=4)
+
+    def test_only_default_eiffel_custom_body_gets_the_optional_noncolliding_batch(self):
+        import geodesy
+        import revisit
+
+        pos = np.array([[0., 0., 0.], [94., 0., 0.], [0., 88., 300.]])
+        source = (pos, np.zeros((3, 2)), np.array([[0, 1, 2]]), None, [(None, None, None, False, None)], None)
+        model = {"shape": "threedmr_4.cdae", "texture": None, "material": "threedmr_4",
+                 "has_alpha": False, "alpha_cutoff": None, "support_dz": 1.5}
+        frame = geodesy.EnuFrame(48.85826, 2.29450)
+        tower = {"id": 4, "xy": (26.25, -10.25)}
+        path = "/temp/beamngEarth/eiffel"
+        with (
+            patch.object(bld, "_model_mesh", return_value=source),
+            patch("threedmr.write_model", return_value=model),
+            patch("threedmr.update_materials"),
+            patch.object(landmarks, "write_eiffel_imported_lights",
+                         return_value=landmarks.EIFFEL_IMPORTED_LIGHT_SHAPE) as writer,
+            patch("revisit.fault") as fault,
+        ):
+            def entries(candidate=tower):
+                return bld._custom_tile_entries(frame, [candidate], lambda lat, lon: np.full_like(lat, 73.5),
+                                                path, path)
+            visible, radii, _ = entries()
+            self.assertEqual(len(visible), 2)
+            self.assertEqual(visible[1], {"shape": path+"/"+landmarks.EIFFEL_IMPORTED_LIGHT_SHAPE,
+                                          "pos": visible[0]["pos"], "col": False})
+            rebuilt = revisit.shapes_in(json.dumps({"b3dmr": visible}, separators=(",", ":")), path)
+            self.assertIn(landmarks.EIFFEL_IMPORTED_LIGHT_SHAPE, rebuilt)
+            self.assertEqual(writer.call_args.args[-2:], (73.5, 1.5))
+            untouched, _, _ = entries(dict(tower, local={"id": 4}))
+            self.assertEqual(untouched, visible[:1])
+            writer.assert_called_once()
+            writer.side_effect = OSError("write failed")
+            with self.assertLogs("earthd.buildings", level="WARNING"):
+                original, again, _ = entries()
+            self.assertEqual(original, visible[:1])
+            self.assertEqual(again, radii)
+            fault.assert_called_once()
 
     def test_the_colosseum_lit_in_its_arches_and_big_bens_dials(self):
         t = np.linspace(0.0, 2 * math.pi, 50, endpoint=False)
@@ -254,8 +327,8 @@ class MaterialTest(unittest.TestCase):
                 self.assertTrue(stage.get("vertColor"), "its paint by vertex colour")
                 self.assertEqual(stage.get("emissiveFactor"), [0, 0, 0], "dark by day")
                 m = re.search(name + r" = \{ '([0-9. ]+)', (\d+) \}", night)
-                if name in (bld.LANDMARK_IRON, bld.LANDMARK_STONE):
-                    self.assertIsNone(m, "the iron stays dark at night: its lamps light it (stone: unlit stone)")
+                if name == bld.LANDMARK_STONE:
+                    self.assertIsNone(m, "unlit stone")
                 else:
                     self.assertIsNotNone(m, "lit at night (nightlights.lua)")
                     self.assertGreater(int(m.group(2)), 0)

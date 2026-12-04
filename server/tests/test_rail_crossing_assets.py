@@ -1,4 +1,5 @@
 """Lettering on the shipped crossing models must read from the driver's side."""
+import json
 from pathlib import Path
 import unittest
 import xml.etree.ElementTree as ET
@@ -10,6 +11,16 @@ NS = {"c": "http://www.collada.org/2005/11/COLLADASchema"}
 
 
 class CrossingLetteringTest(unittest.TestCase):
+    def test_crossing_sign_faces_retroreflect(self):
+        mats = json.loads((ART / "rail_crossing.materials.json").read_text(encoding="utf-8"))
+        faces = {"bne_rr_crossbuck", "bne_rr_cross_eu", "bne_rr_walk"}
+        self.assertEqual({name for name, mat in mats.items() if mat["Stages"][0].get("retroreflectivity")}, faces)
+        for name in faces:
+            with self.subTest(face=name):
+                mat = mats[name]
+                self.assertEqual(mat["version"], 1.5)
+                self.assertFalse(mat.get("translucent"))
+
     def test_text_runs_to_the_drivers_right_on_every_lod_and_gate_variant(self):
         for name in ("crossbuck", "flasher", "gate", "gate_l"):
             root = ET.parse(ART / f"bne_rr_{name}.dae")

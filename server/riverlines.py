@@ -51,10 +51,9 @@ DEPTH_M = (1.0, 8.0)        # the River's depth (its volume below the surface): 
 FLOW_MS = {"river": 2.0, "stream": 1.2, "canal": 0.5}          # flowMagnitudePhysics (m/s), downstream
                                                                 # (stock rivers: 2-4, waterfalls 5-8)
 DEM_ZOOM = 15
-# The water keeps off the roads beside it (2026-10-15, Lauterbrunnen valley and Interlaken: a River as wide as the
-# river's outline (or WIDTH_M) lay over the valley road beside the stream and the AI drove into it): a node's
-# half-width is at most its distance to the nearest road's edge (on-ground pieces: a bridge passes over), less
-# ROAD_MARGIN_M, but never under RIVER_MIN_HALF_M.
+# Water stops short of roads on either bank. An outlined river limits each bank on its own, so a road on one quay
+# does not leave a dry strip along the other. Unmapped channels still narrow around their centreline.
+# Each bank stops ROAD_MARGIN_M short of the corresponding road's edge, but never under RIVER_MIN_HALF_M.
 ROAD_HALF_M = {"motorway": 7.0, "trunk": 6.0, "primary": 5.5, "secondary": 5.0, "tertiary": 4.5,
                "residential": 4.0, "unclassified": 3.5, "service": 3.0, "living_street": 3.0}
 ROAD_MARGIN_M = 1.0
@@ -97,10 +96,10 @@ class RoadClearance:
                         segs.append((e[a], n[a], e[a + 1], n[a + 1], hw))
         return cls(segs)
 
-    def __call__(self, pts, search_m=60.0):
-        """The distance (m) from each point (n, 2) to the nearest road edge within search_m (else inf)."""
+    def __call__(self, pts, search_m=60.0, normals=None):
+        """Distance to the nearest road edge. With left-pointing normals, return left and right distances."""
         pts = np.asarray(pts, np.float64).reshape(-1, 2)
-        out = np.full(len(pts), np.inf)
+        out = np.full(len(pts) if normals is None else (len(pts), 2), np.inf)
         g = CLEAR_GRID_M
         r = int(math.ceil(search_m / g))
         for k, (px, py) in enumerate(pts):
@@ -116,8 +115,14 @@ class RoadClearance:
             vx, vy = bx - ax, by - ay
             L2 = np.maximum(vx * vx + vy * vy, 1e-9)
             t = np.clip(((px - ax) * vx + (py - ay) * vy) / L2, 0.0, 1.0)
-            d = dnp.hypot(ax + t * vx - px, ay + t * vy - py) - hw
-            out[k] = max(0.0, float(d.min()))
+            ex, ey = ax + t * vx - px, ay + t * vy - py
+            d = dnp.hypot(ex, ey) - hw
+            if normals is None:
+                out[k] = max(0.0, float(d.min()))
+            else:
+                side = ex * normals[k, 0] + ey * normals[k, 1]
+                out[k, 0] = max(0.0, float(d.min(where=side >= -hw, initial=np.inf)))
+                out[k, 1] = max(0.0, float(d.min(where=side <= hw, initial=np.inf)))
         return out
 
 
@@ -302,7 +307,7 @@ def _nodes(frame, ids, kind, pts, water_at, dem_at, outline_at, level_at=None, r
     pla, plo, _ = frame.enu_to_geodetic(ex, ny, np.zeros(len(ex)))
     dem = np.asarray(dem_at(np.asarray(pla), np.asarray(plo)), np.float64).reshape(len(off), -1).min(axis=0)
     level = np.minimum.accumulate(_running_median(dem, MEDIAN_N)) + SURFACE_ABOVE_M
-    width, centre = _widths(frame, kind, pts, outline_at)
+    width, centre, normal, measured = _widths(frame, kind, pts, outline_at)
     if level_at is not None:            # the carved bed's level: the water's surface, just above
         cla, clo = _lalo(frame, centre)
         carved = np.asarray(level_at(cla, clo), np.float64)
@@ -315,7 +320,14 @@ def _nodes(frame, ids, kind, pts, water_at, dem_at, outline_at, level_at=None, r
     # the surface in the anchor frame (the curve included)
     _, _, z = frame.geodetic_to_enu(la, lo, level)
     width = width * WIDTH_PAD + WIDTH_PAD_M         # over the carved bed's edges (holes, 2026-10-13)
-    if road_clear is not None:                      # never over the road beside the river
+    if isinstance(road_clear, RoadClearance) and measured.any():
+        clear = road_clear(centre, normals=normal)
+        limits = np.maximum(clear - ROAD_MARGIN_M, RIVER_MIN_HALF_M)
+        limits[~measured] = limits[~measured].min(axis=1, keepdims=True)
+        banks = np.minimum(width[:, None] / 2.0, limits)
+        width = banks.sum(axis=1)
+        centre = centre + normal * ((banks[:, 0] - banks[:, 1]) / 2.0)[:, None]
+    elif road_clear is not None:
         clear = np.asarray(road_clear(centre), np.float64)
         width = np.minimum(width, 2.0 * np.maximum(clear - ROAD_MARGIN_M, RIVER_MIN_HALF_M))
     return {"ids": ids, "kind": kind, "pts": pts, "centre": centre, "z": np.asarray(z, np.float64),
@@ -358,11 +370,10 @@ def _pieces(rv, x, y, r):
 
 
 def _widths(frame, kind, pts, outline_at):
-    """(width, centre) at every node: across the river's outline where the node is in one (its centre
-    moved midway between the banks: a centreline need not be in the middle), else WIDTH_M by class."""
+    """Widths and centres from the mapped banks, plus the local left normals and measured-node mask."""
     w = np.full(len(pts), WIDTH_M[kind])
     if outline_at is None or len(pts) < 2:
-        return w, pts
+        return w, pts, np.zeros_like(pts), np.zeros(len(pts), bool)
     t = np.gradient(pts, axis=0)
     t /= np.maximum(dnp.hypot(t[:, 0], t[:, 1]), 1e-9)[:, None]
     nrm = np.stack([-t[:, 1], t[:, 0]], -1)
@@ -385,7 +396,7 @@ def _widths(frame, kind, pts, outline_at):
     shift = np.where(here, (left - right) / 2, 0.0)
     shift = _smooth(shift)
     centre = pts + nrm * shift[:, None]
-    return np.clip(_smooth(w), 1.0, WIDTH_MAX_M), centre
+    return np.clip(_smooth(w), 1.0, WIDTH_MAX_M), centre, nrm, here
 
 
 def _smooth(v):

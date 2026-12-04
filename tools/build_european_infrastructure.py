@@ -210,7 +210,7 @@ def materials():
         name=mat(key);stage={'baseColorFactor':[*colour,1],'metallicFactor':.65 if key=='steel' else 0.,'roughnessFactor':.85 if key in ('wood','concrete') else .48}
         if key=='wood':stage['baseColorMap']='/levels/beamng_earth/art/shapes/beamngEarth/fr_furniture/wood_grain.png'
         if key=='concrete':stage['baseColorMap']='/levels/beamng_earth/art/shapes/beamngEarth/regional_poles/concrete_grain.png'
-        if key in ('white','yellow','red','orange','reflect'):stage['retroreflectivity']=.8
+        if key in ('white','yellow','red','orange','blue','reflect'):stage['retroreflectivity']=.8
         data[name]={'name':name,'mapTo':name,'class':'Material','version':1.5,'Stages':[stage],
                     'persistentId':str(uuid.uuid5(uuid.NAMESPACE_URL,'beamng-earth:europe-infrastructure:'+name)),'doubleSided':False}
     (OUT/'main.materials.json').write_text(json.dumps(data,indent=2)+'\n')

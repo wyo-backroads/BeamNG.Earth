@@ -861,7 +861,7 @@ class Spec:
                  "sign", "porch", "cls", "seed", "deck", "pitch", "portal", "gring", "ship", "fr_house", "across", "hi",
                  "roof_h", "hf", "holes", "skel", "skel_cap", "tank", "street", "slope_dir", "ml", "pp", "fr_church",
                  "fr_church_finish", "fr_church_era", "fr_church_top", "fr_landmark", "fr_landmark_part", "fr_historic",
-                 "toll_posts", "fr_awning", "fr_detail",
+                 "toll_posts", "fr_awning", "fr_detail", "fr_invalides_dome",
                  "fr_office", "fr_apartment", "fr_apartment_front", "fr_commercial")
 
     def __init__(self, **kw):
@@ -4888,6 +4888,15 @@ CENTRE_PREFILTER_M = 1.0       # m of slack for Features.outer_centres (cumulati
 PART_OWN = ("roof_shape", "facade_color", "roof_color", "roof_height", "facade_material", "roof_material",
             "roof_direction", "roof_orientation")
 
+# Église du Dôme, Hôtel des Invalides: Overture 2026-11-18.0 / OSM w112452790.
+INVALIDES_DOME_ID = "842cd9ed-f546-4fea-a518-c0fa0233db28"
+INVALIDES_BASE = "w227662017"
+INVALIDES_PEDESTAL = "w227662012"
+INVALIDES_LANTERN_ROOF = "w227662005"
+INVALIDES_COLUMNS = frozenset(("w227662023", "w227662026", "w227662027", "w227662028"))
+INVALIDES_STACK = INVALIDES_COLUMNS | {INVALIDES_BASE, INVALIDES_PEDESTAL, "w227662016", "w1462443411",
+                                     "w1462443412", "w227662013", INVALIDES_LANTERN_ROOF, "w227662030"}
+
 
 def _parts_index(f):
     """{building id: [rows]} of a building parts layer, kept on it (the cells stay decoded in memory: every tile of
@@ -4936,7 +4945,7 @@ class _PartsOf:
         self.memo = {}
         self.colours = colours      # (osmcolours.Index: OSM's colours where the part's Overture ones are empty)
 
-    def _part(self, f, i):
+    def _part(self, f, i, invalides=False):
         pp = f.parts(i)
         if not pp or not pp[0]:
             return None
@@ -4951,18 +4960,21 @@ class _PartsOf:
         own = {k: (a[k][i] if k in a else None) for k in PART_OWN}
         if self.colours is not None and "src_record" in a:
             own = self.colours.fill(own, a["src_record"][i])
+        if invalides and "src_record" in a:
+            own["_src_way"] = str(a["src_record"][i]).partition("@")[0]
         return np.stack([e, n], 1), _part_heights(a, i), own
 
     def get(self, bid, default=None):
         if bid not in self.memo:
             out, seen = [], set()
+            invalides = bid == INVALIDES_DOME_ID
             for f in self.layers:
                 for i in _parts_index(f).get(bid, ()):
                     pid = f.ids[i]
                     if pid in seen:
                         continue
                     seen.add(pid)
-                    p = self._part(f, i)
+                    p = self._part(f, i, invalides)
                     if p is not None:
                         out.append(p)
             self.memo[bid] = out or None
@@ -5448,6 +5460,7 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
         import frhistoric_landmarks as historic
 
     rings, attrs, looks, mins = [], [], [], []
+    has_invalides_dome = False
     for f in layers:
         if f is None or len(f.kind) == 0:
             continue
@@ -5528,6 +5541,8 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
             if francehouses.ON:
                 if "has_parts" in a and a["has_parts"][i]:
                     at["has_parts"] = True
+                if at["class"] in CHURCH_CLASSES and isinstance(src_record, str):
+                    at["_src_way"] = src_record.partition("@")[0]
                 for field, values in historic_columns:
                     if values[i]:
                         at[field] = values[i]
@@ -5612,8 +5627,16 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
                         and parts_cover(np.stack([e, n], 1), [p[0] for p in bparts]) < PARTS_COVER_MIN:
                     bparts = [(p[0], (float(bh), 0.0)) + tuple(p[2:]) for p in bparts]
                     outline_h = float(nf) * FLOOR_M
+            invalides_column_base = None
+            if bparts and key == INVALIDES_DOME_ID and str(src_record).partition("@")[0] == "w112452790":
+                crown = {p[2].get("_src_way"): p for p in bparts if p[1] is not None}
+                if INVALIDES_STACK.issubset(crown):
+                    # The mapped column bases sit 60 cm above the mapped pedestal. Close that seam.
+                    invalides_column_base = _part_top(crown[INVALIDES_PEDESTAL]) - .06
+                    if parts_min_top is not None:
+                        bparts = [p for p in bparts if p[2].get("_src_way") in INVALIDES_STACK]
             sky_body_h, parts_all = None, bparts
-            if bparts and parts_min_top is not None and max(
+            if bparts and parts_min_top is not None and invalides_column_base is None and max(
                     [p[1][0] + p[1][1] for p in bparts if p[1] is not None] + [float(at.get("height") or 0.0)]) \
                     < parts_min_top:
                 # (the skyline: a low building's parts add nothing seen from afar, SKY_PARTS_MIN_M, but a body with a
@@ -5663,12 +5686,19 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
                     pring, hh = ppart[0], ppart[1]
                     pat = ppart[2] if len(ppart) > 2 else {}
                     ph, pmh = hh if hh is not None else (fill, 0.0)
+                    invalides_part, invalides_column = None, False
+                    if invalides_column_base is not None and pat.get("_src_way") in INVALIDES_STACK:
+                        invalides_part = pat["_src_way"]
+                        invalides_column = invalides_part in INVALIDES_COLUMNS
+                        if invalides_column and 0. < pmh - invalides_column_base < 1.:
+                            ph, pmh = ph + pmh - invalides_column_base, invalides_column_base
                     if ph + pmh < FLAT_FOOTPRINT_M:
                         continue        # (a part taking a flat area's height: FLAT_FOOTPRINT_M)
                     r = clean_ring(pring - np.array([x0, y0]))
                     # (small parts are left out, but not a tall slender one: a spire's needle, a statue on a dome; the
                     # Chrysler Building's top 47 m on 0.8 m²)
-                    if r is None or _area2(r) / 2 < (PART_TINY_M2 if ph >= PART_TINY_TALL_M else PART_MIN_M2):
+                    min_area = PART_TINY_M2 if ph >= PART_TINY_TALL_M or invalides_column else PART_MIN_M2
+                    if r is None or _area2(r) / 2 < min_area:
                         continue
                     if on_bridge_over_water(r, lv, water_xy, pmh, (0.0, 0.0, x1 - x0, y1 - y0)) \
                             and _on_support(r, supports) is None:
@@ -5704,6 +5734,9 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
                                   .lower() not in STEEL_MATERIALS else None})
                     if nyc_group is not None:
                         attrs[-1]["_photo_group"] = nyc_group
+                    if invalides_part is not None:
+                        has_invalides_dome = True
+                        attrs[-1]["_fr_invalides_dome"] = invalides_part
                     looks.append(look)
                     mins.append(pmh)
                 if key is not None:
@@ -5880,6 +5913,14 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
     up_all = np.full(len(allr), np.nan)
     if ok.any():
         up_all[ok] = np.asarray(frame.geodetic_to_enu(la_all[ok], lo_all[ok], g_all[ok])[2], np.float64)
+    invalides_datum = None
+    if has_invalides_dome:
+        for k, at in enumerate(attrs):
+            if at.get("_fr_invalides_dome") == INVALIDES_PEDESTAL:
+                local = up_all[ends[k - 1] if k else 0:ends[k]]
+                if np.isfinite(local).all():
+                    invalides_datum = float(local.max())
+                break
     out = []
     house_land = francehouses.ResidentialLand(house_land_layers) if francehouses.ON and francehouses.INFER else None
     house_res = None
@@ -5978,7 +6019,17 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
                     continue
                 g = np.full(len(g), got[1])     # its floor on the deck (a pier's bait shop stood on the seabed)
         spec.gring = g              # the ground at each corner (door_ground: the door's, not the footprint's highest)
-        out.append((spec, float(g.min()), float(g.max())))
+        gmin, gmax = float(g.min()), float(g.max())
+        if has_invalides_dome and (source := at.get("_fr_invalides_dome")):
+            spec.fr_invalides_dome = source
+            if invalides_datum is not None:
+                gmin, gmax = min(gmin, invalides_datum), invalides_datum
+            if source == INVALIDES_LANTERN_ROOF and spec.roof_h and abs(spec.roof_h - at["height"]) < .01:
+                # The lantern roof has no full storey above its column tops.
+                spec.height = spec.floor_h = .05
+                spec.roof_h -= .05
+                spec.pitch = mapped_pitch(spec.roof, oriented_box(ring)[3], spec.roof_h)
+        out.append((spec, gmin, gmax))
     if tanks:
         out += _tank_items(frame, x0, y0, x1, y1, elev, tanks, tank_used, own)
     if pp_free:
@@ -6248,13 +6299,14 @@ DRIVEWAY_W = 3.2            # m
 DRIVEWAY = {"m": "road_asphalt_2lane", "tl": 11.0, "p": 19}     # a road tile chunk's look (roads.LOOK)
 
 
-def doors(items, lines, x0, y0, drives=None, infer_fences=True, *, frame=None):
+def doors(items, lines, x0, y0, drives=None, infer_fences=True, *, frame=None, show_shop_signs=True):
     """Prop rows (trees.lua rows, group "door") of a front door per house: on the wall whose middle is
     nearest a road and faces it, a row house's to one side, others' in the middle. lines: [(centreline
     (k, 2) in the anchor frame, half width[, class, urban])]. A building close to an urban main street gets
     a shopfront ground floor instead (spec.shop, most of them). drives (a list) gets a driveway chunk (road
     tile chunk dicts, draped by roadmesh) from each detached house's front to the road's edge.
-    frame supplies the actual country of a generated stock box sign."""
+    frame supplies the actual country of a generated stock box sign. show_shop_signs controls the lettering and
+    logo props separately from storefront walls."""
     if not lines:
         return []
     segs, smain, shalf, sminor = [], [], [], []
@@ -6338,22 +6390,23 @@ def doors(items, lines, x0, y0, drives=None, infer_fences=True, *, frame=None):
         _, a, d, Le, out, edge, on_main, kseg = best
         if spec.windows is False:
             spec.front = edge                   # a big box: its storefront faces the road
-            if storefront:
+            if storefront and show_shop_signs:
                 spec.sign = edge
-            rows.extend(_sign_in_open(_wall_sign(spec, a, d, Le, out, gmax, frame=frame), spec, d, out, others))
+            if show_shop_signs:
+                rows.extend(_sign_in_open(_wall_sign(spec, a, d, Le, out, gmax, frame=frame), spec, d, out, others))
             continue
-        if spec.cls in RESTAURANT_CLASSES and spec.floors == 1:
+        if show_shop_signs and spec.cls in RESTAURANT_CLASSES and spec.floors == 1:
             rows.extend(_sign_in_open(_wall_sign(spec, a, d, Le, out, gmax), spec, d, out, others))
         if spec.shop:
-            if storefront and not spec.wall:
-                spec.sign = edge                # the sign band over the street wall's shopfront
+            if show_shop_signs and storefront and not spec.wall:
+                spec.sign = edge
             continue
         if no_door:
             continue
         if on_main and not spec.wall and spec.roof == "flat" and spec.cls not in CHURCH_CLASSES \
                 and _hash01(spec.seed, "shop") < MAIN_STREET_SHOPS:
             spec.shop = True                    # a main street's ground floor: a shopfront, no house door
-            if not spec.plain:
+            if show_shop_signs and not spec.plain:
                 spec.sign = edge
             continue
         narrow = Le < 9.0
@@ -6870,6 +6923,18 @@ def _custom_tile_entries(frame, custom, ground, out_dir, vfs_dir, road_ends=None
                 if plate is not None:
                     entry["col"] = False    # (drawn only: the car is carried by its deck slab)
                 entries.append(entry)
+            if cid == landmarks.EIFFEL_3DMR_ID and "local" not in c:
+                try:
+                    light_shape = landmarks.write_eiffel_imported_lights(
+                        out_dir, pos, tris, uvs, tri_materials, pngs, has_alphas, gz, res.get("support_dz", 0.0)
+                    )
+                    if light_shape:
+                        entries.append({"shape": f"{vfs_dir}/{light_shape}", "pos": pos_xy, "col": False})
+                except Exception:
+                    import revisit
+
+                    revisit.fault()
+                    log.warning("3dmr model %s: landmark light batch failed", cid, exc_info=True)
             if plate is not None:
                 entries.append({"shape": f"{vfs_dir}/{plate['shape']}", "pos": pos_xy})
                 log.info(
@@ -7420,76 +7485,6 @@ def centres(items, tx, ty):
     return [(float(s.ring[:, 0].mean() + x0), float(s.ring[:, 1].mean() + y0)) for s, _, _ in items]
 
 
-def _storefront_overhang(a, b, pavement):
-    """Width-independent safe overhang from this rendered wall, measured to traffic."""
-    axis = b - a
-    length = float(dnp.norm(axis))
-    if length < 3.3:
-        return 0.
-    axis /= length
-    out = np.array([axis[1], -axis[0]])
-    left, right = a + axis * .35, b - axis * .35
-    p, q = left + out * .06, right + out * .06
-    for depth in (1.75, 1.40, 1.05, .78):
-        r, s = left + out * (depth + .04), right + out * (depth + .04)
-        if all(pavement.visible(start, end, .23) for start, end in
-               ((p, q), (r, s), (p, r), (q, s), ((p + q) / 2, (r + s) / 2))):
-            return depth
-    return 0.
-
-
-def storefront_faces(items, x0, y0, near_roads=()):
-    """Known level storefront walls of the normal solid mesh, for signs before collision is ready."""
-    rows, mixed_use = [], []
-    origin = np.array([x0, y0])
-    pavement = None
-    for spec, gmin, gmax in items:
-        mapped_shop = spec.shop or spec.cls in RESTAURANT_CLASSES
-        # A mapped business POI can occupy a generic flat-front building in an old town centre.
-        generic_front = (not spec.cls and spec.roof == "flat" or spec.fr_awning and
-                         spec.cls in {"", "residential", "apartments", "retail", "commercial", "terrace"})
-        generic_front = generic_front and len(mixed_use) < 48
-        if (not (mapped_shop or generic_front) or not spec.street
-                or spec.fr_house or spec.fr_church or spec.deck or spec.plain
-                or spec.portal or spec.porch or spec.holes or spec.wall or (spec.min_h or 0.) > .05
-                or spec.cls in CANOPY_CLASSES or spec.cls in BRIDGE_CLASSES or spec.cls in POWER_CLASSES
-                or spec.cls in {"ship", "toll_booth", landmarks.LANDMARK}
-                or spec.height < 3.6 or gmax - gmin > .9):
-            continue
-        ring = drawn_ring(spec) + origin
-        raw = spec.ring + origin
-        raw_bounds = (*raw.min(0), *raw.max(0))
-        # A ground-floor band over the door. Preserve any raised shop sign above it.
-        for j in spec.street:
-            if j >= len(ring):
-                continue
-            if j == spec.sign and spec.roof == "flat":
-                sign_top = (min(GROUND_FLOOR_SHOP_M + 1.15, spec.height) if spec.windows is False else
-                            spec.height - (spec.floors - 1) * spec.floor_h)
-                if sign_top - .15 - SIGN_H < 3.35:
-                    continue
-            a, b = ring[j], ring[(j + 1) % len(ring)]
-            if float(dnp.norm(b - a)) < 3.3:
-                continue
-            row = [round(float(v), 3) for v in (*a, *b, gmax + 2.85, *raw_bounds)]
-            if near_roads and spec.fr_awning:
-                if pavement is None:
-                    import signplacement
-
-                    pavement = signplacement.pavement([(road.width / 2, line) for _, road, line, _ in near_roads
-                                                        if road.kind not in {"path", "stairs"}])
-                if pavement.rings:
-                    depth = _storefront_overhang(a, b, pavement)
-                    if depth:
-                        row.append(depth)
-            (rows if mapped_shop else mixed_use).append(row)
-            if len(rows) >= 128:
-                return rows
-            if not mapped_shop and len(mixed_use) >= 48:
-                break
-    return rows + mixed_use[:128 - len(rows)]
-
-
 def road_tile(
     frame,
     tx,
@@ -7504,7 +7499,6 @@ def road_tile(
     vfs_dir=None,
     entries=None,
     radii=None,
-    near_roads=(),
 ):
     """The buildings of road tile (tx, ty) (roads.TILE squares of the anchor frame): ((mesh, collider boxes,
     collision mesh), [b3dmr entries]). The first element is None without any procedural buildings. md:
@@ -7535,16 +7529,6 @@ def road_tile(
         props.extend(doors(items, lines, x0, y0))
     meshes = build_parts(items, with_lod=True)
     bld = (meshes, collider_boxes(items, x0, y0), collision_mesh(items)) if meshes else None
-    if meshes and len(meshes) == 1:  # one visible object owns every exported face
-        import franceroads
-        import streetfront
-
-        if franceroads.ON and streetfront.country_at_tile(frame, (x0, y0, x1, y1)) == 'FR':
-            import roadrecovery
-
-            faces = roadrecovery.detail("French storefront fittings", storefront_faces, items, x0, y0, near_roads)
-            if faces:
-                bld += (faces,)
     return bld, entries
 
 
@@ -7984,7 +7968,11 @@ def _sky_mesh(items, day=False):
     ms = MATERIALS.index(SKY_WALL_DAY if day else SKY_WALL)
     uv = SKY_UV
     starts = []                 # each building's first vertex (the cuts between meshes: _cut_buildings)
+    exact = []                  # a mapped landmark crown with raised bands and a curved dome
     for spec, gmin, gmax in items:
+        if spec.fr_invalides_dome:
+            exact.append((spec, gmin, gmax))
+            continue
         starts.append(m.n)
         if spec.cls == landmarks.LANDMARK:      # (its far-away model, not a box of its footprint's size)
             _draw_landmark(m, spec, gmin, gmax, lite=True)
@@ -8041,10 +8029,9 @@ def _sky_mesh(items, day=False):
         if spec.roof in DOME_ROOFS:     # (a mapped dome: far away too, on its drum)
             _dome(m, ring, z1, oriented_box(ring)[3] * dmath.tan(math.radians(roof_pitch(spec))), roof, spec.roof,
                   lite=True)
-    if not m.n:
-        return None
-    out = []
-    _sky_close(_cut_buildings(*m.arrays(), starts, MAX_MESH_VERTS), out)
+    out = build_parts(exact, lite=True) if exact else []
+    if m.n:
+        _sky_close(_cut_buildings(*m.arrays(), starts, MAX_MESH_VERTS), out)
     return out or None
 
 
@@ -8099,7 +8086,7 @@ def _sky_simplify(items, copy=False):
     for spec, gmin, gmax in items:
         if copy:
             spec = copymod.copy(spec)
-        if spec.fr_church or spec.fr_historic is not None:
+        if spec.fr_church or spec.fr_historic is not None or spec.fr_invalides_dome:
             out.append((spec, gmin, gmax))
             continue
         ring = np.asarray(spec.ring, np.float64)
@@ -8134,7 +8121,7 @@ def pack_meshes(items, style=None):
         # greenhouses, steeples ...): sloped, domed and steepled buildings keep the lite mesh, flat ones lose nothing.
         return (s.cls != landmarks.LANDMARK and not s.fr_house and not s.fr_church and s.cls not in BRIDGE_CLASSES and s.cls != "ship"
                 and s.cls not in CANOPY_CLASSES and s.cls != "toll_booth" and s.roof in (None, "flat")
-                and not s.steeple)
+                and not (s.steeple or s.fr_invalides_dome))
     sky = [it for it in items if boxy(it[0]) and (style == "sky" or int(it[0].floors or 0) > PACK_SKY_FLOORS)]
     ids = {id(it) for it in sky}
     rest = [it for it in items if id(it) not in ids]

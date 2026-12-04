@@ -62,6 +62,35 @@ local function geo(x, y, z)
   return nil
 end
 
+-- Surface under the vehicle at the report position. Query the block directly so an off-block report
+-- cannot queue elevation requests. A static hit may instead be a deck, a kerb or a collision patch.
+function M.groundAt(pos, block)
+  local x, y, z = pos[1], pos[2], pos[3]
+  local terrainZ
+  local ct = rawget(_G, 'core_terrain')
+  if ct and type(block) == 'table' and type(block.cx) == 'number' and type(block.cy) == 'number' then
+    local x0, y0, x1, y1 = require('beamngEarth/lattice').groundBox(block.cx, block.cy)
+    if x >= x0 and x < x1 and y >= y0 and y < y1 then
+      local h = try(function()
+        local tb = ct.getTerrain()
+        return tb and tb:getHeight(vec3(x, y, 0))
+      end)
+      terrainZ = type(h) == 'number' and plain(h) or nil
+    end
+  end
+  local collisionZ
+  local rayZ, reach = z + 3, 20
+  local ray = rawget(_G, 'castRayStatic')
+  if ray then
+    local d = try(ray, vec3(x, y, rayZ), vec3(0, 0, -1), reach)
+    if type(d) == 'number' and d >= 0 and d < reach then collisionZ = rayZ - d end
+  end
+  if terrainZ ~= nil or collisionZ ~= nil then
+    return { terrainZ = terrainZ, collisionZ = collisionZ }
+  end
+  return nil
+end
+
 -- See the module's notes.
 function M.view()
   if not core_camera then return nil end
@@ -199,17 +228,18 @@ end
 function M.status(name) return status[name] end
 
 -- The moment's server part (report.lua calls it when a report is taken).
-function M.askContext(dir, data)
+function M.askContext(dir, data, profiling)
   local name = folderName(dir)
   local v = data.view or {}
   local function ll(t) return t and t.lat and { lat = t.lat, lon = t.lon } or nil end
   return net().send({ type = 'report_context', folder = name, camera = ll(v.camera), aim = ll(v.aim),
+    deferLogs = profiling and true or nil,
     player = data.lat and { lat = data.lat, lon = data.lon } or nil })
 end
 
--- The mod's files are written: the server scrubs them (user names, home folders).
-function M.saved(dir)
-  net().send({ type = 'report_saved', folder = folderName(dir) })
+-- The server scrubs the written files and captures log tails once the recorded drive ends.
+function M.saved(dir, finishedProfile)
+  net().send({ type = 'report_saved', folder = folderName(dir), finishProfile = finishedProfile and true or nil })
 end
 
 local function size(dir, file)

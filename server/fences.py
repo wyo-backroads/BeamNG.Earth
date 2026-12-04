@@ -669,6 +669,11 @@ def inferred_rows(frame, houses, rings, walks, carriageways, barriers, paved, gr
     exclusion = streetfront._walls(blocked_ground, barriers)
     building_walls = streetfront._walls(rings)
     corner_walls = streetfront._walls(corners)
+    blocked_bounds = streetfront._RingBounds(blocked_ground)
+    building_bounds = streetfront._RingBounds(rings)
+    corner_bounds = streetfront._RingBounds(corners)
+    green_bounds = streetfront._RingBounds(green)
+    home_bounds = streetfront._RingBounds(residential)
     pending = []
     for spec, ring in houses:
         seed = spec.seed
@@ -699,17 +704,17 @@ def inferred_rows(frame, houses, rings, walks, carriageways, barriers, paved, gr
         ends = np.array([centre - tangent * length / 2, centre + tangent * length / 2])
         near_wall = np.array([a + .18 * (mid - a), b + .18 * (mid - b)]) - .22 * out
         yard = np.array([*ends, near_wall[1], near_wall[0]])[None]
-        if (streetfront._green_overlap(yard, blocked_ground, exclusion, barriers)[0]
+        if (streetfront._green_overlap(yard, blocked_bounds, exclusion, barriers)[0]
                 or streetfront._road_overlap(yard, access_blocks)[0]):
             continue
         yard_centre = np.array([(centre + mid) * .5])
-        garden = streetfront._inside(yard_centre, green)[0]
+        garden = streetfront._inside(yard_centre, green_bounds)[0]
         if photo is not None:
             garden |= photo.strip_share(yard, photo.green)[0] >= .23
             if not garden and photo.strip_share(yard, photo.mask)[0] >= .71:
                 continue
         if not garden:
-            known_residential = streetfront._inside(yard_centre, residential)[0]
+            known_residential = streetfront._inside(yard_centre, home_bounds)[0]
             likely_home = getattr(spec, "cls", None) in HOUSE_CLASSES or getattr(spec, "roof", None) != "flat"
             if known_residential or local:
                 minimum, density = (1.15, .84) if likely_home else (1.7, .66)
@@ -721,9 +726,9 @@ def inferred_rows(frame, houses, rings, walks, carriageways, barriers, paved, gr
         strip = np.array([ends[0] - .36 * out, ends[1] - .36 * out,
                           ends[1] + .36 * out, ends[0] + .36 * out])[None]
         if (streetfront._road_overlap(strip, road_blocks)[0] or streetfront._road_overlap(strip, foot_blocks)[0]
-                or streetfront._green_overlap(strip, rings, building_walls)[0]
-                or streetfront._green_overlap(strip, blocked_ground, exclusion, barriers)[0]
-                or corners and streetfront._green_overlap(strip, corners, corner_walls)[0]):
+                or streetfront._green_overlap(strip, building_bounds, building_walls)[0]
+                or streetfront._green_overlap(strip, blocked_bounds, exclusion, barriers)[0]
+                or corners and streetfront._green_overlap(strip, corner_bounds, corner_walls)[0]):
             continue
         lat, lon, _ = frame.enu_to_geodetic(*centre, 0.)
         region = profile(float(lat), float(lon))
