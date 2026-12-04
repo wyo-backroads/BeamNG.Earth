@@ -76,6 +76,26 @@ class KeysTest(unittest.TestCase):
 class CoverageTest(unittest.TestCase):
     """Every look terrain.lua can put on a TerrainMaterial has its packed textures in wanted()."""
 
+    def test_french_crop_textures_pack_from_the_mod(self):
+        materials = json.loads(LEVEL_JSON.read_text())
+        lua = TERRAIN_LUA.read_text()
+        layer = materials["bngEarthGroundFrenchCrop"]
+        want = tp.wanted(materials, lua, base_sizes=())
+        for pack in tp.slot_packs(layer, "Detail", 1024):
+            self.assertIn(pack.key, want)
+        detail = tp.Sources(str(LEVEL_JSON.parent), None)
+        for field in ("baseColorDetailTex", "normalDetailTex"):
+            path = layer[field]
+            with Image.open(io.BytesIO(detail.read(path))) as texture:
+                self.assertEqual((texture.mode, texture.size), ("RGB", (1024, 1024)))
+        # The absent-art fallback uses the same packed paths as ordinary crop soil, including the stock colour.
+        stock = materials["bngEarthGroundCrop"]
+        for look in (stock, tp.with_stock_colour(stock)):
+            for pack in tp.slot_packs(look, "Detail", 1024):
+                self.assertIn(pack.key, want)
+        wet_layers, _ = tp.lua_wet(lua)
+        self.assertFalse(any(tp._lua_pattern_match(pat, "bngEarthGroundFrenchCrop") for pat in wet_layers))
+
     @staticmethod
     def lua_rows():
         out = subprocess.run([LUAJIT, str(ROOT / "mod" / "tests" / "dump_ground_looks.lua")], capture_output=True,
@@ -405,6 +425,17 @@ class PrefillTest(unittest.TestCase):
         self.assertEqual(first["skipped"], [])
         self.assertEqual(self.run_prefill(only_tileables=True), {"written": [], "skipped": [], "fresh": 2})
         self.assertEqual(len(self.run_prefill()["written"]), 2, "the background pass writes just the macro packs")
+
+    def test_startup_packs_french_soil_only_when_requested(self):
+        detail = self.materials["mat"]
+        for vfs in tp.FRENCH_CROP_DETAIL:
+            is_normal = vfs.endswith("_nm.png")
+            (self.mod / vfs.lstrip("/")).write_bytes(_png(self.src["_nm" if is_normal else "_b"]))
+            detail["normalDetailTex" if is_normal else "baseColorDetailTex"] = vfs
+        expected = {p.key for p in tp.slot_packs(detail, "Detail", self.PX)}
+        self.assertEqual(self.run_prefill(only_tileables=True)["written"], [])
+        self.assertEqual(set(self.run_prefill(only_tileables=True, include_french_crop=True)["written"]), expected)
+        self.assertEqual(self.run_prefill(only_tileables=True, include_french_crop=True)["fresh"], 2)
 
     def test_startup_paving_can_pack_cobbles_with_a_stock_secondary_map(self):
         d = Path(tp.terraintex.out_dir(self.user))

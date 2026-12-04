@@ -127,6 +127,14 @@ local function golfLook(detail, dsize, macro, msize, near, far)
   l.baseColorDetailStrength = near .. ' ' .. far
   return l
 end
+local function plowedLook()
+  local l = look('soil/dirt_crumbly/t_dirt_crumbly', 8, 'soil/macro_holes/t_macro_holes', 16, 0.20, 0.045, 0.024)
+  l.baseColorDetailTex = TERRAIN_DIR .. 'bngEarth_fr_plowed_b.png'
+  l.normalDetailTex = TERRAIN_DIR .. 'bngEarth_fr_plowed_nm.png'
+  l.baseColorDetailStrength, l.normalDetailStrength = '0.20 0.055', '0.9 0.25'
+  l.normalMacroStrength, l.detailDistances = '0.28 0.12', '0 0 70 110'
+  return l
+end
 -- Squares (server/surface.py PAVERS / BRICK; tools/make_level_assets.py has the same): building tileables at the
 -- 1024 detail size as PNG copies the server makes from the game's DDS (server/terraintex.py: the terrain packing reads
 -- no DDS) under TL: colour, normal, and their own roughness and ao as offsets from the flat base (terraintex BASE_R)
@@ -166,6 +174,7 @@ M.LOOKS = {
   bngEarthGroundDryGrass = look('grass/t_dirt_dry_grass/t_dirt_dry_grass', 2, 'grass/macro_dry_grass_02/t_macro_dry_grass_02', 16),
   bngEarthGroundCrop = look('soil/dirt_crumbly/t_dirt_crumbly', 2, 'soil/macro_holes/t_macro_holes', 16),
   bngEarthGroundSand = look('sand/t_sand/t_sand', 2, 'sand/t_macro_sand/t_macro_sand', 32),
+  bngEarthGroundFrenchCrop = plowedLook(),
 }
 -- The tile layers' stand-ins when the server could not write their PNGs (terraintex.py: no game folder, a failed
 -- decode): the stock asphalt grain they had before, not a missing texture (a cobbled street plainer than before)
@@ -191,9 +200,16 @@ M.REBIND_AFTER_SWAP = false
 local baseNow = nil
 local function toSamples(metres) return math.max(1, math.floor(metres / M.square + 0.5)) end
 
+local FRENCH_CROP = 'bngEarthGroundFrenchCrop'
+local function missingFrenchSoil()
+  local look = M.LOOKS[FRENCH_CROP]
+  return not FS:fileExists(look.baseColorDetailTex) or not FS:fileExists(look.normalDetailTex)
+end
+
 local function applyLook(m, name)
   local l = M.LOOKS[name]
   if not l then return end
+  if name == FRENCH_CROP and missingFrenchSoil() then l = M.LOOKS.bngEarthGroundCrop end
   for k, v in pairs(l) do
     if k:sub(-7) == 'TexSize' then v = toSamples(v) end
     if M.stockOf(v) and not FS:fileExists(v) then v = M.stockOf(v) end -- (a zero-mean copy not written: the stock one)
@@ -409,6 +425,13 @@ function M.checkTileTextures()
   end
   if #fell > 0 then log('W', 'beamngEarth', 'terrain tile textures missing (' .. table.concat(fell, ', ') .. '): stock asphalt instead') end
   if #partial > 0 then log('W', 'beamngEarth', 'terrain tile detail maps incomplete (' .. table.concat(partial, ', ') .. '): paving colours kept') end
+  local frenchCrop = scenetree.findObject(FRENCH_CROP)
+  if frenchCrop and missingFrenchSoil() then
+    local soil = M.LOOKS.bngEarthGroundCrop
+    for _, field in ipairs({ 'baseColorDetailTex', 'normalDetailTex' }) do
+      pcall(function() frenchCrop:setField(field, 0, soil[field]) end)
+    end
+  end
   -- a zero-mean colour copy the server could not write (no game folder): the stock texture it was made from
   local back = 0
   for name in pairs(M.groundMaterialNames()) do

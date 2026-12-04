@@ -247,6 +247,21 @@ for name, gm, pid in NEW_GROUND:
     SURFACES.update(surface(name, gm, f"3b0f6f0e-8f5e-4a51-9a59-0b8e2f6a1c{pid}", detail, dsize, macro, msize,
                             strength, ms))
 
+# French plowed ground (tools/build_fr_farmland.py). Normal-map relief over the photo, with the same DIRT ground
+# model and flat blend height as the usual crop material. terrain.lua's plowedLook uses these same settings.
+plowed = "bngEarthGroundFrenchCrop"
+made = surface(plowed, "DIRT", "3b0f6f0e-8f5e-4a51-9a59-0b8e2f6a1c74", "soil/dirt_crumbly/t_dirt_crumbly", 4,
+               "soil/macro_holes/t_macro_holes", 8, .20, (.045, .024))
+made[plowed].update({
+    "baseColorDetailTex": B + "bngEarth_fr_plowed_b.png",
+    "normalDetailTex": B + "bngEarth_fr_plowed_nm.png",
+    "baseColorDetailStrength": [.20, .055],
+    "normalDetailStrength": [.9, .25],
+    "normalMacroStrength": [.28, .12],
+    "detailDistances": [0, 0, 70, 110],
+})
+SURFACES.update(made)
+
 # Golf (server/surface.py). The detail texture is painted over the photo; these are not GroundCover layers. An even,
 # weak macro (mown).
 for i, (name, gm, detail, dsize, macro, msize, strength, far) in enumerate((

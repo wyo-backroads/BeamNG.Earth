@@ -822,6 +822,17 @@
     "alphaRef": 80,
     "castShadows": false
   },
+  "bne_fr_sign_ink_winter_grey": {
+    "name": "bne_fr_sign_ink_winter_grey",
+    "mapTo": "bne_fr_sign_ink_winter_grey",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [{"baseColorFactor": [0.24, 0.24, 0.24, 1], "roughnessFactor": 0.55}],
+    "persistentId": "1fe36da9-f771-54cc-9acc-306be2da9af7",
+    "doubleSided": false,
+    "translucent": false,
+    "castShadows": false
+  },
   "bne_fr_sign_ink_highway_blue": {
     "name": "bne_fr_sign_ink_highway_blue",
     "mapTo": "bne_fr_sign_ink_highway_blue",

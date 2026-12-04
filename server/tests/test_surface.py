@@ -7,6 +7,7 @@ import sys
 import struct
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 from PIL import Image
@@ -40,7 +41,7 @@ class ClassifyTest(unittest.TestCase):
     def test_new_layers_fold_like_their_kin(self):
         """Forest floor, dry grass, crop soil and sand fold like the land cover they replaced; the look-alike merges
         keep one ground model per pair."""
-        for m in (sf.FOREST, sf.DRYGRASS, sf.CROP, sf.SAND):
+        for m in (sf.FOREST, sf.DRYGRASS, sf.CROP, sf.SAND, sf.FRENCH_CROP):
             self.assertIn(m, sf.FOLD_FROM)
         for a, b in sf.LOOKALIKE:
             self.assertEqual(sf.MATERIALS[a][1], sf.MATERIALS[b][1], (sf.MATERIALS[a], sf.MATERIALS[b]))
@@ -1005,6 +1006,54 @@ class FuelPadTest(unittest.TestCase):
 
 
 class FieldTest(unittest.TestCase):
+    def test_french_furrows_share_crop_spacing_and_replace_the_crop_layer(self):
+        import franceroads
+        import geodesy
+
+        frame = geodesy.EnuFrame(47.40866, 5.07665)
+        ring_lat, ring_lon, _ = frame.enu_to_geodetic(
+            np.array([-27.0, 27.0, 27.0, -27.0, -27.0]), np.array([-15.0, -15.0, 15.0, 15.0, -15.0]),
+            np.zeros(5))
+        ring = np.column_stack([ring_lon, ring_lat])
+
+        class Field:
+            kind = np.array([3], np.uint8)
+            ids = np.array(["field-fr"])
+            attrs = {"class": np.array(["farmland"], object)}
+
+            def __len__(self):
+                return 1
+
+            def parts(self, i):
+                return [[ring]]
+
+        grid_x, grid_y = np.meshgrid(np.arange(64) - 32, np.arange(64) - 32)
+        lat, lon, _ = frame.enu_to_geodetic(grid_x, grid_y, np.zeros(grid_x.shape))
+        idx = np.full(lat.shape, sf.GRASS, np.uint8)
+        idx[4, 4] = sf.CROP
+        rgb = np.full((*idx.shape, 3), (169, 146, 105), np.uint8)
+        with patch.object(franceroads, "ON", False):
+            standard = sf.photo_fields(rgb, frame, -32.0, -32.0, 64.0, [Field()])
+        with patch.object(franceroads, "ON", True):
+            self.assertTrue(sf.french_field_style(frame.lat0, frame.lon0))
+            self.assertFalse(sf.french_field_style(50.85, 4.35))
+            french = sf.photo_fields(rgb, frame, -32.0, -32.0, 64.0, [Field()])
+            near = sf.paint_fields(idx, lat, lon, [Field()])
+        np.testing.assert_array_equal(np.any(standard != rgb, axis=2), np.any(french != rgb, axis=2))
+        self.assertLess(np.abs(french.astype(int) - rgb).sum(), np.abs(standard.astype(int) - rgb).sum() / 3)
+        self.assertEqual(near[32, 32], sf.FRENCH_CROP)
+        self.assertEqual(near[4, 4], sf.FRENCH_CROP)
+        self.assertEqual(idx[4, 4], sf.CROP)
+        self.assertEqual(sf.FRENCH_CROP, 20)
+        self.assertIn(sf.FRENCH_CROP, sf.SNOW_FROM)
+        self.assertEqual(sf.MATERIALS[sf.FRENCH_CROP], ("bngEarthGroundFrenchCrop", "DIRT"))
+        with tempfile.TemporaryDirectory() as tmp:
+            name, used = sf.write_ter(tmp, "plowed.ter", np.zeros(idx.shape, np.uint16), near)
+            self.assertIn(sf.FRENCH_CROP, used)
+            self.assertNotIn(sf.CROP, used)
+            with open(os.path.join(tmp, name), "rb") as terrain:
+                self.assertIn(b"bngEarthGroundFrenchCrop", terrain.read())
+
     def test_farmland_is_crop_soil(self):
         lat0, lon0 = 40.0, -76.0
         lat = lat0 + np.arange(50)[:, None] * 2e-5 + np.zeros((1, 50))
@@ -1027,6 +1076,53 @@ class FieldTest(unittest.TestCase):
         self.assertEqual(out[15, 15], sf.CROP)
         self.assertEqual(out[40, 40], sf.GRASS)
         self.assertTrue(np.array_equal(idx, np.full((50, 50), sf.GRASS, np.uint8)))
+
+    def test_field_holes_and_developed_land_are_kept_clear(self):
+        import geodesy
+
+        frame = geodesy.EnuFrame(40.0, -76.0)
+
+        def ring(x0, y0, x1, y1):
+            east, north = np.array([(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)]).T
+            lat, lon, _ = frame.enu_to_geodetic(east, north, np.zeros(5))
+            return np.column_stack((lon, lat))
+
+        parcels = [[ring(-37, -30, 10, 25), ring(-28, -6, -19, 7)], [ring(21, -28, 35, -6)]]
+        settlement = [ring(-12, -12, 18, 20)]
+
+        class Fields:
+            kind = np.array([3, 3], np.uint8)
+            ids = np.array(["field", "settlement"])
+            attrs = {"class": np.array(["farmland", "residential"])}
+
+            def __len__(self):
+                return 2
+
+            def parts(self, i):
+                return [parcels, [settlement]][i]
+
+        coords = np.arange(-39.5, 40)
+        east, north = np.meshgrid(coords, coords[::-1])
+        lat, lon, _ = frame.enu_to_geodetic(east.ravel(), north.ravel(), np.zeros(east.size))
+        idx = np.full(east.shape, sf.GRASS, np.uint8)
+        idx[40, 40] = sf.CROP     # WorldCover's coarse classification also has to yield inside the settlement.
+        idx[60, 8] = sf.MUD
+        out = sf.paint_fields(idx, lat.reshape(east.shape), lon.reshape(east.shape), [Fields()])
+        self.assertEqual(out[40, 15], sf.GRASS, "the hole is not painted")
+        self.assertEqual(out[40, 40], sf.DIRT, "the settlement wins over mapped and raster cropland")
+        self.assertEqual(out[60, 65], sf.CROP, "a second piece of the multipolygon still paints")
+        self.assertEqual(out[60, 15], sf.CROP, "farm outside the hole and village")
+        self.assertEqual(out[60, 8], sf.MUD, "mapped farmland does not cover water")
+        self.assertEqual(idx[40, 40], sf.CROP, "painting does not change the inputs")
+
+        rgb = np.full((*east.shape, 3), 150, np.uint8)
+        native = sf.photo_fields(rgb, frame, -40.0, -40.0, 80.0, [Fields()])
+        np.testing.assert_array_equal(native[20:52, :55], rgb[20:52, :55])
+        self.assertFalse(np.array_equal(native[50:65, 61:72], rgb[50:65, 61:72]), "the separate plot still has rows")
+
+        Fields.attrs["tags"] = np.array(['{"source":"Union européenne - SOeS, CORINE Land Cover, 2006."}', "{}"])
+        np.testing.assert_array_equal(sf.photo_fields(rgb, frame, -40.0, -40.0, 80.0, [Fields()]), rgb,
+                                      "regional land-use imports are not single parcels for procedural furrows")
 
     def test_photo_furrows_run_with_the_long_side(self):
         import geodesy

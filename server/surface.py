@@ -31,6 +31,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 import beaches
+import farmmask
 import fast
 import dmath
 import dnp
@@ -80,10 +81,11 @@ MATERIALS = (
     ("bngEarthGroundDryGrass", "GRASS"),
     ("bngEarthGroundCrop", "DIRT"),
     ("bngEarthGroundSand", "SAND"),
+    ("bngEarthGroundFrenchCrop", "DIRT"),
 )
 ASPHALT, GRASS, DUSTY, LOOSE, ROCK, SNOW, MUD, COBBLE, LAWN, \
     GOLF_ROUGH, GOLF_FAIRWAY, GOLF_GREEN, GOLF_BUNKER, PAVERS, BRICK, DIRT, \
-    FOREST, DRYGRASS, CROP, SAND = range(len(MATERIALS))
+    FOREST, DRYGRASS, CROP, SAND, FRENCH_CROP = range(len(MATERIALS))
 # WorldCover class -> material (§5.4 of the world-data research). Built-up land is the plain dirt layer
 # (2026-10-14): its yards, lawns and lots took the asphalt layer's grey detail and macro textures, which
 # washed whole towns pale grey in the street photos (Moab, Frederick); the roads are painted asphalt anyway
@@ -425,7 +427,7 @@ def paint_roads(idx, lat, lon, feats_list, square, urban_fn=None, widths=None, e
         # Material layers drive BeamNG's stock GroundCover. Keep the strip green
         # even on WorldCover's built-up village pixels, while roads and footways
         # still win below.
-        out[mask(grass_verge) & np.isin(out, (GRASS, LAWN, DIRT, FOREST, DRYGRASS, CROP))] = GRASS
+        out[mask(grass_verge) & np.isin(out, (GRASS, LAWN, DIRT, FOREST, DRYGRASS, CROP, FRENCH_CROP))] = GRASS
     if footpaths[0]:
         out[mask(footpaths)] = ROAD_MATERIAL["paved"]
     for k in ROAD_ORDER:
@@ -1054,11 +1056,44 @@ FARM_FURROW_M = 2.3
 FARM_SOIL = (92.0, 68.0, 42.0)
 FARM_MIX = 0.62             # how far a furrow pixel moves from the photo toward bare soil
 FARM_ROAD_CLEAR_M = 4.0     # furrows stop this far short of a dirt road's edge
+# Preserve photographed field colour and variation. The smaller tillage ridges on the physics block are normal-mapped.
+FRENCH_FARM_SOIL = (118.0, 102.0, 79.0)
+FRENCH_FARM_MIX = 0.15
+
+
+def french_field_style(lat, lon):
+    """Use the French field treatment only for the French scenery pack and inside a mapped department."""
+    if not (41.2 < lat < 51.2 and -5.6 < lon < 10.0):
+        return False
+    import franceroads
+    if not franceroads.ON:
+        return False
+    import house_regions
+    try:
+        return bool(house_regions.department(lat, lon))
+    except (OSError, ValueError):
+        return False
 
 
 def paint_fields(idx, lat, lon, feats_list):
-    """idx with farmland polygons drawn as crop soil (the whole field: the furrows are only in the photo). Pure."""
-    return _paint(idx, lat, lon, feats_list, _farmland, CROP)
+    """Draw crop soil inside mapped fields while preserving holes, settlements and water. Pure."""
+    centre = (lat.shape[0] // 2, lat.shape[1] // 2)
+    french = french_field_style(float(lat[centre]), float(lon[centre]))
+    crop = (idx == CROP) | (idx == FRENCH_CROP)
+    mask = farmmask.raster(feats_list, grid_affine(lat, lon), idx.shape) if feats_list else None
+    out = idx
+    if mask is not None:
+        developed = (mask == 2) & crop
+        mapped = (mask == 1) & ~np.isin(idx, (MUD, FOREST, ROCK, SNOW))
+        if developed.any() or mapped.any():
+            out = idx.copy()
+            out[developed] = DIRT
+            out[mapped] = FRENCH_CROP if french else CROP
+    if french and (crop := out == CROP).any():
+        if out is idx:
+            out = idx.copy()
+        out[crop] = FRENCH_CROP
+    return out
 
 
 def paint_grass(idx, lat, lon, feats_list):
@@ -1205,7 +1240,7 @@ def paint_frontage_pads(idx, lat, lon, pads, material=ASPHALT):
         hit = polygon.contains_points(xy, np.c_[x.ravel(), y.ravel()])
         y, x = y.ravel()[hit], x.ravel()[hit]
         if material == GRASS:
-            keep = np.isin(out[y, x], (DIRT, LAWN, DUSTY, FOREST, DRYGRASS, CROP))
+            keep = np.isin(out[y, x], (DIRT, LAWN, DUSTY, FOREST, DRYGRASS, CROP, FRENCH_CROP))
             y, x = y[keep], x[keep]
         out[y, x] = material
     return out
@@ -1530,7 +1565,7 @@ def photo_lawns(out_dir, ter_name, mask_names_, rgb):
 # the snow layer (the plan's 3.1 "better" half): its detail texture and ground model, no 3D grass. Land layers only:
 # roads, paving and squares stay theirs (plowed or not is W3's), as do the wetlands' mud and the snow itself.
 SNOW_FROM = (GRASS, DUSTY, LOOSE, ROCK, LAWN, GOLF_ROUGH, GOLF_FAIRWAY, GOLF_GREEN, GOLF_BUNKER, DIRT, FOREST, DRYGRASS,
-             CROP, SAND)
+             CROP, SAND, FRENCH_CROP)
 SNOW_DEPTH_BIN = 3
 SNOW_COVER = 230            # of 255
 SNOW_STEP = 4               # samples between the cover's evaluations (nearest in between: 4 m at 1 m squares)
@@ -1636,7 +1671,7 @@ def used_materials(idx):
 # pair one ground model), then folds its least used land-cover layers whatever their size: a visible but rare loss,
 # against a 250-560 ms swap with ten materials (in-game probes 2026-10-18). BNE_LAYER_FOLD=off: every layer kept.
 FOLD_ON = os.environ.get("BNE_LAYER_FOLD", "on").lower() not in ("off", "0", "false", "no")
-FOLD_FROM = (GRASS, LAWN, DUSTY, ROCK, SNOW, FOREST, DRYGRASS, CROP, SAND)
+FOLD_FROM = (GRASS, LAWN, DUSTY, ROCK, SNOW, FOREST, DRYGRASS, CROP, SAND, FRENCH_CROP)
 FOLD_SHARE = 0.01
 FOLD_CORE_R_M = 2.0
 FOLD_CORE_M2 = 256.0
@@ -1644,7 +1679,7 @@ LAYER_CAP = 9
 # (dropped, kept): golf greens and fairways are the same grass at another grain, fairways mown lawns, a rough long
 # grass; brick and setts both stone paving; pavers the asphalt's ground model
 LOOKALIKE = ((GOLF_GREEN, GOLF_FAIRWAY), (BRICK, COBBLE), (GOLF_FAIRWAY, LAWN), (GOLF_ROUGH, GRASS), (PAVERS, ASPHALT),
-             (DRYGRASS, GRASS), (CROP, DIRT), (FOREST, GRASS))
+             (DRYGRASS, GRASS), (CROP, DIRT), (FRENCH_CROP, DIRT), (FOREST, GRASS))
 
 
 def core_radius(square):

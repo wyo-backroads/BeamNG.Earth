@@ -1,6 +1,7 @@
 """Mapped French sign inputs and driver-facing native placement."""
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
@@ -16,7 +17,7 @@ BOX = (0., 0., 100., 100.)
 
 
 def roads(direction=0):
-    spec = SimpleNamespace(cls='secondary', kind='paved', dir=direction, oneway=bool(direction), width=7.2)
+    spec = SimpleNamespace(cls='secondary', kind='paved', dir=direction, oneway=bool(direction), width=7.2, link=False)
     return [('road', spec, np.asarray(((0., 40., 6.), (92., 40., 6.))), 1.65)]
 
 
@@ -27,6 +28,21 @@ class FrenchMappedSignsTest(unittest.TestCase):
                                signs.Face('C4A', 70), signs.Face('A17', plate=('M1', '150 m'))))
         self.assertEqual(signs._faces('DE:B0;B6d,M9z[SAUF RIVERAINS];FR:C4b;FR:B25[²]'), ())
         self.assertEqual(signs._faces('FR:B7a,[Sauf Riverains]'), ())
+
+    def test_winter_codes_keep_supported_legends_and_render_entry_dates(self):
+        faces = signs._faces('FR:A4,M9z[verglas frequent];B26,M9z[en cas de neige ou de verglas];B44;'
+                             'B58,M11b1[du 01/11 au 31/03],M9z[Rappel];B59')
+        self.assertEqual(faces, (
+            signs.Face('A4', plate=('M9Z', 'VERGLAS FRÉQUENT')),
+            signs.Face('B26', plate=('M9Z', 'EN CAS DE NEIGE OU DE VERGLAS')),
+            signs.Face('B44'), signs.Face('B58', plate=('M9Z', 'RAPPEL')), signs.Face('B59')))
+        self.assertFalse(signs._faces('FR:B26,M9z[SAUF RIVERAINS]'))
+        self.assertEqual(signs._faces('FR:B58,M11b1'), (signs.Face('B58'),))
+        stack = sm.Mesh()
+        with patch.object(signs.frroadmesh, 'lettering', wraps=signs.frroadmesh.lettering) as lettering:
+            self.assertEqual(signs._draw(stack, (0., 0., 0.), (0., 1.), faces[3:], .75), ['B58', 'B59'])
+        self.assertEqual([c.args[1] for c in lettering.call_args_list],
+                         ['FIN DE ZONE', 'RAPPEL', 'du 01/11 au 31/03', 'ZONE'])
 
     def test_vehicle_face_in_bundle_obeys_way_and_carriageway_geometry(self):
         sign = signs.Site('n7', (50., 35.), (signs.Face('B7A'),), side=1, way=20)
@@ -73,6 +89,30 @@ class FrenchMappedSignsTest(unittest.TestCase):
                             roundabout_arrows=(((50., 35.), (1., 0.)),))
         row, = records
         self.assertEqual(row['codes'], ['AB1'])
+
+    def test_an_estimated_ice_warning_uses_its_paved_approach_and_yields_to_a_mapped_sign(self):
+        warning = signs.Site('pass-1-1', (57., 40.), (signs.Face('A4', plate=('M9Z', 'VERGLAS FRÉQUENT')),),
+                             bearing=270., way=20, inferred=True)
+        layout = roads()
+        args = dict(way_ids={'road': 20}, country_at=lambda *_: 'FR')
+        row, = signs.add(FRAME, layout, BOX, sm.Mesh(), sites=[warning], **args)
+        self.assertEqual((row['kind'], row['codes'], row['into']), ('fr-winter-warning', ['A4'], [1., 0.]))
+        row, = signs.add(FRAME, layout, BOX, sm.Mesh(), sites=[warning], **dict(args, way_ids={'road': 21}))
+        self.assertEqual(row['codes'], ['A4'])
+        layout[0][2][:, 1] += 3.
+        self.assertFalse(signs.add(FRAME, layout, BOX, sm.Mesh(), sites=[warning], **dict(args, way_ids={'road': 21})))
+        layout[0][2][:, 1] -= 3.
+        mapped = signs.Site('n11', (35., 35.), (signs.Face('B26'),), side=1, way=20)
+        row, = signs.add(FRAME, layout, BOX, sm.Mesh(), sites=[warning, mapped], **args)
+        self.assertEqual((row['kind'], row['codes']), ('fr-mapped-sign', ['B26']))
+        layout[0][1].kind = 'gravel'
+        self.assertFalse(signs.add(FRAME, layout, BOX, sm.Mesh(), sites=[warning], **args))
+
+    def test_an_inferred_bundle_cannot_enable_a_mandatory_sign(self):
+        data = {'sites': [['pass-1-1', 60000000, 450000000, {'traffic_sign': 'FR:B26;FR:A4', 'direction': '90'}, 20]]}
+        row, = signs._source_rows(data, inferred=True)
+        self.assertEqual(row[2], (signs.Face('A4'),))
+        self.assertTrue(row[-1])
 
 
 if __name__ == '__main__':

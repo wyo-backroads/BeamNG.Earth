@@ -268,13 +268,41 @@ class PolygonsTest(unittest.TestCase):
                     ["farmland", "park", "residential"])
         water = _Feats([[square(40, 40, 50, 50)]], ["lake"])
         poly, kinds, dirs, phases = gg.polygons(None, 0.0, 0.0, 64.0, 64, [("land_use", lu), ("water", water)])
-        self.assertEqual(dirs.shape, (3, 2))
-        self.assertEqual(len(phases), 3)
-        self.assertEqual(kinds.tolist(), [gg.CROP, gg.LAWN, gg.WATER], "the largest first; residential has no kind")
+        self.assertEqual(dirs.shape, (4, 2))
+        self.assertEqual(len(phases), 4)
+        self.assertEqual(kinds.tolist(), [gg.CROP, gg.LAWN, gg.BUILT, gg.WATER])
         self.assertEqual(kinds[poly[64 - 15, 15] - 1], gg.LAWN, "row 0 = north: y 15 m is row 49")
         self.assertEqual(kinds[poly[64 - 45, 45] - 1], gg.WATER)
-        self.assertEqual(kinds[poly[64 - 35, 35] - 1], gg.CROP)
+        self.assertEqual(kinds[poly[64 - 35, 35] - 1], gg.BUILT, "residential land overrides crops")
         self.assertEqual(poly[0, 63], 0)
+
+    def test_crop_and_settlement_parts_are_kept_on_both_sides_of_a_cell_border(self):
+        import mapcells
+
+        def layers(left, right):
+            f = _Feats([[square(left, 2, right, 62)], [square(left, 20, right, 40)]], ["farmland", "residential"])
+            f.clipped = np.array([True, True])
+            return f
+
+        a = mapcells.CellKey(14, 8422, 5735)
+        b = mapcells.CellKey(14, 8423, 5735)
+        west, east = layers(2, 32), layers(32, 62)
+        poly, kinds, _, _ = gg.polygons(None, 0.0, 0.0, 64.0, 64,
+                                        [("land_use", west, a), ("land_use", east, b)])
+        raster = np.r_[0, kinds][poly]
+        np.testing.assert_array_equal(raster[10, [22, 42]], [gg.CROP, gg.CROP])
+        np.testing.assert_array_equal(raster[33, [22, 42]], [gg.BUILT, gg.BUILT])
+
+    def test_settlement_takes_precedence_over_worldcover_cropland(self):
+        land = _Feats([[square(10, 10, 30, 30)], [square(30, 10, 50, 30)]], ["residential", "industrial"])
+        base = np.full((64, 64), gg.CROP, np.uint8)
+        zeros = np.zeros((64, 64), np.float64)
+        fields = dict(lat=zeros, lon=zeros, mx=zeros, my=zeros, base=base)
+        with mock.patch.object(gg, "texel_fields", return_value=(fields, True)), \
+                mock.patch.object(gg, "_layer", side_effect=lambda _md, _k, layer, *_a: land if layer == "land_use" else None):
+            kinds, *_ = gg.inputs(None, 0.0, 0.0, 64.0, 64, None, None)
+        np.testing.assert_array_equal(kinds[44, [5, 20, 40]], [gg.CROP, gg.BUILT, gg.BUILT])
+        self.assertTrue(np.all(base == gg.CROP), "the shared WorldCover sample stays pure")
 
 
 class ChainTest(unittest.TestCase):

@@ -106,6 +106,7 @@ import prewarm as prewarmmod  # noqa: E402
 import parking as parkingmod  # noqa: E402
 import gasstations as gasstationsmod  # noqa: E402
 import genground  # noqa: E402
+import franceroads  # noqa: E402
 import roads as roadsmod  # noqa: E402
 import roadsurf as roadsurfmod  # noqa: E402
 import reach as reachmod  # noqa: E402
@@ -1262,9 +1263,9 @@ class Server:
         self.wet_version = 0                # (bumped at each change: a connection that missed one gets it at a pose)
         self.wet_lock = threading.Lock()
         self.ground_dirs = (user_dir, os.environ.get("BNGEARTH_GAME_DIR"))
-        # The client chooses the paving material files when it creates its first terrain block.
+        # Pack custom paving and French soil details before the first block can load them in the game.
         terraintexmod.ensure(*self.ground_dirs, tileables_only=True)
-        terrainprefill.prefill(*self.ground_dirs, only_tileables=True)
+        terrainprefill.prefill(*self.ground_dirs, only_tileables=True, include_french_crop=franceroads.ON)
         self.base_px = BASE_PX
         threading.Thread(target=self._ground_textures, args=self.ground_dirs, name="terraintex", daemon=True).start()
         self.out_dir = os.path.join(root, self.sid)

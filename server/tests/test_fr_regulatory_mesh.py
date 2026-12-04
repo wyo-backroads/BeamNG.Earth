@@ -99,3 +99,13 @@ class RegulatoryMeshTest(unittest.TestCase):
             self.assertEqual(_paint_at(mesh, .46, .46), black)
             self.assertNotIn(red, mesh.tm)
             self.assertNotIn(sm.RED, mesh.tm)
+
+    def test_chain_requirement_and_end_sign_share_a_white_tyre(self):
+        chains, end = self.build('B26'), self.build('B44')
+        white, red = sm.print_ink(sm.WHITE), sm.print_ink(sm.RED)
+        for plate in (chains, end):
+            self.assertEqual(_paint_at(plate, .49, 0.), white)
+            self.assertEqual(_paint_at(plate, -.42, 0.), white)
+            self.assertEqual(_paint_at(plate, .175, 0.), sm.BLUE)
+        self.assertEqual(_paint_at(chains, .15, .15), sm.BLUE)
+        self.assertEqual(_paint_at(end, .15, .15), red)

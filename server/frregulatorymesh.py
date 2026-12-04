@@ -17,17 +17,17 @@ import signmesh as sm
 _DIRECTIONS = frozenset(('B21-1', 'B21-2', 'B21A1', 'B21A2', 'B21B', 'B21C1', 'B21C2',
                         'B21D1', 'B21D2', 'B21E'))
 CODES = _DIRECTIONS | frozenset(('AB6', 'AB7', 'B0', 'B6A1', 'B6D', 'B7A', 'B7B', 'B8', 'B9A', 'B9B',
-                                'B9D', 'B9F', 'B9G', 'B9H', 'B15', 'B16', 'B22A', 'B22B', 'B25',
-                                'B31', 'B34', 'B34A', 'B40', 'B41', 'B43'))
+                                'B9D', 'B9F', 'B9G', 'B9H', 'B15', 'B16', 'B22A', 'B22B', 'B25', 'B26',
+                                'B31', 'B34', 'B34A', 'B40', 'B41', 'B43', 'B44'))
 SPEED_CODES = frozenset(('B25', 'B43'))
 FACE_Y = -.028
 BACK_Y = .023
 INK_Y = FACE_Y-sm.PRINT_GAP_M
 STRIPE_Y = INK_Y-sm.PRINT_GAP_M
 
-_BLUE = _DIRECTIONS | {'B6A1', 'B6D', 'B22A', 'B22B', 'B25', 'B40', 'B41', 'B43'}
+_BLUE = _DIRECTIONS | {'B6A1', 'B6D', 'B22A', 'B22B', 'B25', 'B26', 'B40', 'B41', 'B43', 'B44'}
 _NO_PARKING = frozenset(('B6A1', 'B6D'))
-_END_OBLIGATION = frozenset(('B40', 'B41', 'B43'))
+_END_OBLIGATION = frozenset(('B40', 'B41', 'B43', 'B44'))
 _MOTOR_RESTRICTION = frozenset(('B7A', 'B7B'))
 _END_OVERTAKING = frozenset(('B34', 'B34A'))
 _SLASH_ART = _MOTOR_RESTRICTION | _END_OBLIGATION | _END_OVERTAKING | {'B16'}
@@ -194,6 +194,34 @@ def _direction_arrow(code):
     return profile if code.endswith('1') else tuple((-x, z) for x, z in reversed(profile))
 
 
+def _chained_tyre():
+    """Original vector construction of the B26 tread, sidewall and chain links."""
+    angles = tuple(i*math.tau/16 for i in range(16))
+    side = tuple((.175+.365*dmath.cos(a), .650*dmath.sin(a)) for a in angles)
+    back = tuple((-.245+.315*dmath.cos(a), .666*dmath.sin(a)) for a in angles)
+    inner = tuple((.175+.245*dmath.cos(a), .535*dmath.sin(a)) for a in angles)
+    pieces = []
+    for i, p in enumerate(side):
+        j = (i+1) % len(side)
+        pieces.append((p, side[j], inner[j], inner[i]))
+    pieces.extend(_line(back[i], back[i+1], .055) for i in range(4, 12))
+    for i in (4, 6, 8, 10, 12):
+        start = back[i]
+        end = side[i]
+        mid = ((start[0]+end[0])*.5, (start[1]+end[1])*.5)
+        dx, dz = end[0]-start[0], end[1]-start[1]
+        gap = .058/math.hypot(dx, dz)
+        pieces.append(_line(start, (mid[0]-dx*gap, mid[1]-dz*gap), .057))
+        pieces.append(_line((mid[0]+dx*gap, mid[1]+dz*gap), end, .057))
+        # A hole between the links stays the same blue as the background.
+        outer = _circle(.078, *mid, 6)
+        bore = _circle(.036, *mid, 6)
+        for n, p in enumerate(outer):
+            j = (n+1) % len(outer)
+            pieces.append((p, outer[j], bore[j], bore[n]))
+    return tuple(pieces)
+
+
 @lru_cache(maxsize=10)
 def _symbol(kind):
     if kind == 'car':
@@ -255,6 +283,8 @@ def _art(code):
     marks = tuple((ink, _scale(tri, scale, x, z)) for kind, scale, x, z in _symbol_layout(code) for tri in _symbol(kind))
     if code in _DIRECTIONS:
         marks = tuple((sm.WHITE, tri) for tri in _triangulated(_direction_arrow(code)))
+    elif code in ('B26', 'B44'):
+        marks = tuple((sm.WHITE, piece) for piece in _chained_tyre())
     elif code == 'B15':
         oncoming = _arrow(0., -1., .619, .106, .209, -.282)
         own = _arrow(0., 1., .619, .062, .142, .282)

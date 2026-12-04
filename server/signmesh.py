@@ -27,6 +27,8 @@ _PRINT_MATERIALS = dict(zip(_PRINT_COLOURS, range(len(MATERIALS), len(MATERIALS)
 MATERIALS.extend(PRINT_PREFIX+MATERIALS[i].removeprefix('bne_sign_') for i in _PRINT_COLOURS)
 CYAN_ROUTE = len(MATERIALS)
 MATERIALS.append('bne_fr_sign_cyan_route')
+WINTER_GREY_INK = len(MATERIALS)
+MATERIALS.append(PRINT_PREFIX + 'winter_grey')
 
 
 def print_ink(material):

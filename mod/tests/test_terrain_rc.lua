@@ -15,16 +15,22 @@ mud:setField('baseColorDetailTex', 0, '/temp/beamngEarth/terraintex/bne_rc_mud__
 local cobble = S.newObject('TerrainMaterial'); cobble:registerObject('bngEarthGroundCobble')
 local pavers = S.newObject('TerrainMaterial'); pavers:registerObject('bngEarthGroundPavers')
 local brick = S.newObject('TerrainMaterial'); brick:registerObject('bngEarthGroundBrick')
+local crop = S.newObject('TerrainMaterial'); crop:registerObject('bngEarthGroundFrenchCrop')
 local cobbleLook = terrain.LOOKS.bngEarthGroundCobble
 local paversLook = terrain.LOOKS.bngEarthGroundPavers
 local brickLook = terrain.LOOKS.bngEarthGroundBrick
+local cropLook = terrain.LOOKS.bngEarthGroundFrenchCrop
 cobble:setField('baseColorDetailTex', 0, cobbleLook.baseColorDetailTex)
 cobble:setField('roughnessDetailTex', 0, cobbleLook.roughnessDetailTex)
 cobble:setField('groundmodelName', 0, 'COBBLESTONE')
 pavers:setField('baseColorDetailTex', 0, paversLook.baseColorDetailTex)
 brick:setField('baseColorDetailTex', 0, brickLook.baseColorDetailTex)
+crop:setField('baseColorDetailTex', 0, cropLook.baseColorDetailTex)
+crop:setField('normalDetailTex', 0, cropLook.normalDetailTex)
+crop:setField('groundmodelName', 0, 'DIRT')
 FS = { fileExists = function(_, p)
   return p ~= RC and p ~= RCM and p ~= cobbleLook.normalDetailTex and p ~= brickLook.baseColorDetailTex
+    and p ~= cropLook.normalDetailTex
 end }
 local fell = terrain.checkTileTextures()
 T.check(#fell == 1 and fell[1] == 'bngEarthGroundBrick'
@@ -35,6 +41,9 @@ T.check(cobble:getField('baseColorDetailTex', 0) == cobbleLook.baseColorDetailTe
   and cobble:getField('normalDetailTex', 0) == terrain.TILE_FALLBACK.bngEarthGroundCobble.normalDetailTex
   and cobble:getField('groundmodelName', 0) == 'COBBLESTONE', 'a missing map keeps the cobble colour and sound')
 T.check(pavers:getField('baseColorDetailTex', 0) == paversLook.baseColorDetailTex, 'pre-extracted tile detail stays')
+T.check(crop:getField('baseColorDetailTex', 0) == terrain.LOOKS.bngEarthGroundCrop.baseColorDetailTex
+  and crop:getField('normalDetailTex', 0) == terrain.LOOKS.bngEarthGroundCrop.normalDetailTex
+  and crop:getField('groundmodelName', 0) == 'DIRT', 'incomplete French soil art uses the stock crop textures')
 T.check(#terrain.checkTileTextures() == 0, 'checks once before the first block')
 T.check(grass:getField('baseColorDetailTex', 0) == '/assets/materials/terrain/grass/t_grass_01/t_grass_01_b.png'
   and grass:getField('baseColorMacroTex', 0) == '/assets/materials/terrain/soil/macro_clumply/t_macro_clumpy_b.png',

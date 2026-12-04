@@ -46,7 +46,7 @@ BOUNDS_ROUND_M = 512.0      # (roadcorners.BOUNDS_ROUND_M: one corner group per 
 
 _LOCK = threading.Lock()
 _SETS = OrderedDict()       # key -> _Set
-_STYLE = [None, None]       # (constants, earthfast.PaintStyle)
+_STYLES = {False: [None, None], True: [None, None]}    # (constants, earthfast.PaintStyle)
 
 
 def available():
@@ -58,22 +58,23 @@ def available():
         return False
 
 
-def style():
+def style(french_fields=False):
     """The earthfast.PaintStyle of surface's paint constants (made again if a constant changed)."""
     import surface as s
+    mix = s.FRENCH_FARM_MIX if french_fields else s.FARM_MIX
+    soil = s.FRENCH_FARM_SOIL if french_fields else s.FARM_SOIL
     c = ([s.PHOTO_TONE_RADIUS_M, *s.PHOTO_TONE_SAMPLE_LUMA, s.PHOTO_TONE_SAMPLE_SAT, s.PHOTO_TONE_GREEN,
           s.ISLAND_MIN_GREEN, s.ISLAND_LAWN_SHARE, *s.ISLAND_GRASS, *s.ISLAND_LAWN, s.LAWN_GREEN, s.FARM_ROW_M,
-          s.FARM_FURROW_M, s.FARM_MIX, *s.FARM_SOIL] + [v for _, col in s.GOLF_PHOTO for v in col])
+          s.FARM_FURROW_M, mix, *soil] + [v for _, col in s.GOLF_PHOTO for v in col])
     key = (tuple(c), tuple(s.PHOTO_ROAD_RGBA.items()), tuple(s.PHOTO_ROAD_TONE.items()))
-    got = _STYLE
+    got = _STYLES[french_fields]
     if got[0] != key:
         fast.require(NATIVE, "paint lists")
         colors = np.array([s.PHOTO_ROAD_RGBA[k] for k in s.PHOTO_ROAD_RGBA], np.float32)
         tone = np.array([s.PHOTO_ROAD_TONE[k] for k in s.PHOTO_ROAD_RGBA], np.float32)
         if list(s.PHOTO_ROAD_RGBA).index("paved") != 4 or len(s.GOLF_PHOTO) != 4:
             raise ValueError("paintlist: the native paint expects paved as the fifth road kind and four golf layers")
-        _STYLE[:] = [key, fast._ef.PaintStyle(colors, tone, [float(v) for v in c])]
-        got = _STYLE
+        got[:] = [key, fast._ef.PaintStyle(colors, tone, [float(v) for v in c])]
     return got[1]
 
 
@@ -593,30 +594,33 @@ def _build_lots(s):
 def _build_fields(s):
     """The farmland rings with their furrows' phase, direction and centre (surface.photo_fields), and the cells' dirt
     roads' ground parts with their cleared width (surface._dirt_road_mask)."""
+    import farmmask
     import surface as sf
 
     def build():
         frame = s.frame
         rings, params = [], []
-        for feats in s.lots:
-            if feats is None or len(feats) == 0:
+        settlements = None
+        for feats, i, part in farmmask.parts(s.lots, sf.FARM_CLASSES):
+            # The photo painter's furrows need an unambiguous field edge. Crop material and its fine detail still
+            # use the full hole-aware raster, including multipart and generalized areas.
+            if len(part) != 1 or farmmask.coarse(feats, i):
                 continue
-            sel = sf._farmland(feats)
-            if sel is None:
+            if settlements is None:
+                settlements = [farmmask.bounds(np.asarray(p[0]))
+                               for _, _, p in farmmask.parts(s.lots, farmmask.SETTLEMENT_CLASSES)]
+            ring = np.asarray(part[0], np.float64)
+            left, bottom, right, top = farmmask.bounds(ring)
+            if any(left < r and l < right and bottom < t and b < top for l, b, r, t in settlements):
                 continue
             ids = getattr(feats, "ids", None)
-            for i in np.flatnonzero(sel & (np.asarray(feats.kind) == 3)):
-                parts = feats.parts(int(i))
-                if not parts or not parts[0] or len(parts[0][0]) < 3:
-                    continue
-                ring = np.asarray(parts[0][0], np.float64)
-                e, n = mapgeom.enu_xy(feats, frame, ring)
-                xy = np.column_stack([np.asarray(e, np.float64), np.asarray(n, np.float64)])
-                u = sf._long_axis(xy)
-                centre = xy.mean(axis=0)
-                rings.append(xy)
-                params.append((sf._field_phase(None if ids is None else ids[int(i)], xy), -float(u[1]), float(u[0]),
-                               float(centre[0]), float(centre[1])))
+            e, n = mapgeom.enu_xy(feats, frame, ring)
+            xy = np.column_stack([np.asarray(e, np.float64), np.asarray(n, np.float64)])
+            u = sf._long_axis(xy)
+            centre = xy.mean(axis=0)
+            rings.append(xy)
+            params.append((sf._field_phase(None if ids is None else ids[i], xy), -float(u[1]), float(u[0]),
+                           float(centre[0]), float(centre[1])))
         lines, wsum = [], []
         if rings:               # (the dirt roads only matter under a field)
             for feats in s.roads:
@@ -664,9 +668,13 @@ def prepare(frame, x0, y0, size, roads, lots=(), urban=None, widths=None, pads=(
     s = cell_set(frame, roads, lots, urban, widths)
     v = s.view(roads, lots)
     kw = {}
+    french_fields = False
     if not simple:
         if lots and "fields" in steps:
             kw["fields"] = s.part("fields", lambda: _build_fields(v))
+            import surface as sf
+            lat, lon, _ = frame.enu_to_geodetic(x0 + size / 2, y0 + size / 2, 0.0)
+            french_fields = sf.french_field_style(lat, lon)
         if lots and ("golf" in steps or "lots" in steps):
             lt, golf = s.part("lots", lambda: _build_lots(v))
             if "golf" in steps and any(g is not None for g in golf):
@@ -687,7 +695,8 @@ def prepare(frame, x0, y0, size, roads, lots=(), urban=None, widths=None, pads=(
         if not simple:
             kw["islands"] = s.part(("islands",) + g, lambda: _build_islands(v, g))
             kw["corners"] = s.corners(x0, y0, size, roads)
-    return fast._ef.PaintLayers(float(x0), float(y0), float(size), style(), has_roads=has_roads, simple=bool(simple), **kw)
+    return fast._ef.PaintLayers(float(x0), float(y0), float(size), style(french_fields),
+                               has_roads=has_roads, simple=bool(simple), **kw)
 
 
 def road_segments(frame, x0, y0, size, w, h, roads, urban=None, widths=None, omit_v3=False):

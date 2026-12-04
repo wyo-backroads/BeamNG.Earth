@@ -5,7 +5,7 @@ local BATCH_SIZE = 24
 local WAIT_S = 5
 local LETTERS = 'ABCDEFGHJKLMNPQRSTVWXYZ'
 
-local queued, inactive, ready = {}, {}, {}
+local queued, inactive, ready, observed = {}, {}, {}, {}
 local batch, serial, packAvailable = nil, 0, nil
 local designs = {}
 local now = require('beamngEarth/stopwatch').clock()
@@ -19,7 +19,10 @@ function M.refreshPack()
 end
 
 local function mounted()
-  if packAvailable == nil then packAvailable = exists('eu_plates_bg/plate_75_eu.png') == true end
+  if packAvailable == nil then
+    packAvailable = exists('eu_plates_bg/plate_75_eu.png') and exists('json/bne_fr_platefont.json')
+      and exists('share/user_platefont_d.png') and exists('share/user_platefont_n.png') or false
+  end
   return packAvailable
 end
 
@@ -30,7 +33,7 @@ local function design(department)
   local code = department:lower()
   local path = designs[code]
   if path == nil then
-    local template = 'beamng_earth_fr/plate_' .. code .. '.sktemplate.json'
+    local template = 'json/user_license_plate_' .. department .. '.sktemplate.json'
     path = exists(template) and exists('eu_plates_bg/plate_' .. code .. '_eu.png')
       and exists('us_plates_bg/plate_' .. code .. '_us.png') and PLATES .. template or false
     designs[code] = path
@@ -38,15 +41,44 @@ local function design(department)
   return path
 end
 
+local function designSlot(name)
+  return type(name) == 'string' and name:find('licenseplate_design', 1, true) == 1
+end
+
+local function userPlatePart(node, slot)
+  if type(node) ~= 'table' then return nil end
+  local automatic
+  if designSlot(node.id) or designSlot(slot) then
+    local choice = node.decisionMethod
+    if choice == 'user' or choice == 'user-empty' then return true end
+    if choice == 'default' or choice == 'default-empty' then automatic = false end
+  end
+  if type(node.children) == 'table' then
+    for name, child in pairs(node.children) do
+      local choice = userPlatePart(child, name)
+      if choice then return true end
+      if choice == false then automatic = false end
+    end
+  end
+  return automatic
+end
+
 local function customPlate(id)
   local manager = rawget(_G, 'core_vehicle_manager')
   local data = manager and manager.getVehicleData and manager.getVehicleData(id)
   local cfg = data and data.config
-  if type(cfg) ~= 'table' then return false end
+  if type(cfg) ~= 'table' then return true end
   if type(cfg.licenseName) == 'string' and cfg.licenseName ~= '' then return true end
-  local parts = cfg.parts
-  local designSlot = type(parts) == 'table' and (parts.licenseplate_design_2_1 or parts.licenseplate_design)
-  return type(designSlot) == 'string' and designSlot ~= '' and not designSlot:find('default', 1, true)
+  local choice = userPlatePart(cfg.partsTree)
+  if choice ~= nil then return choice end
+  if type(cfg.parts) == 'table' then
+    for slot, part in pairs(cfg.parts) do
+      if designSlot(slot) and type(part) == 'string' and part ~= '' and not part:find('default', 1, true) then
+        return true
+      end
+    end
+  end
+  return false
 end
 
 local function own(id, multiplayer)
@@ -55,23 +87,49 @@ local function own(id, multiplayer)
   return mp and mp.isOwn and mp.isOwn(id) == true
 end
 
-function M.spawn(id)
-  if type(id) ~= 'number' or id < 0 or not mounted() then return end
-  inactive[id], ready[id] = nil, nil
-  queued[id] = { id = id }
-end
-
 function M.remove(id)
   if type(id) ~= 'number' then return end
   inactive[id], ready[id], queued[id] = nil, nil, nil
 end
 
+local function getText(vehicles, object)
+  return vehicles and vehicles.getVehicleLicenseText and vehicles.getVehicleLicenseText(object) or nil
+end
+
+function M.seed(id)
+  if type(id) ~= 'number' or id < 0 or observed[id] or not mounted() then return end
+  observed[id] = true
+  local object = scenetree.findObjectById(id)
+  local initialText = object and getText(rawget(_G, 'core_vehicles'), object)
+  queued[id] = { id = id, initialText = type(initialText) == 'string' and initialText ~= '' and initialText or nil }
+end
+
+function M.spawn(id)
+  if observed[id] then
+    -- BeamNG emits another spawn hook when Parts Selector rebuilds a live vehicle.
+    M.remove(id)
+  else
+    M.seed(id)
+  end
+end
+
+function M.replace(id)
+  if observed[id] then M.remove(id) end
+end
+
 function M.activate(id)
-  if inactive[id] then M.spawn(id) end
+  if inactive[id] then
+    queued[id], inactive[id] = inactive[id], nil
+  end
+end
+
+function M.clearPending()
+  queued, inactive, ready, batch = {}, {}, {}, nil
 end
 
 function M.reset()
-  queued, inactive, ready, batch = {}, {}, {}, nil
+  M.clearPending()
+  observed = {}
   M.refreshPack()
 end
 
@@ -93,10 +151,6 @@ function M.result(msg)
   batch = nil
 end
 
-local function getText(vehicles, object)
-  return vehicles.getVehicleLicenseText and vehicles.getVehicleLicenseText(object) or nil
-end
-
 local function character(max)
   local j = math.random(max)
   return LETTERS:sub(j, j)
@@ -110,7 +164,7 @@ end
 -- Look up a group together and stagger GPU-backed plate creation through the streaming budget.
 function M.update(anchor, clock, send, governor, multiplayer)
   local vehicles = rawget(_G, 'core_vehicles')
-  if not (mounted() and vehicles and vehicles.setPlateText) then M.reset(); return end
+  if not (mounted() and vehicles and vehicles.setPlateText) then M.clearPending(); return end
   local id, entry = next(ready)
   if id and governor:try('licensePlate', 'mid') then
     ready[id] = nil
@@ -130,12 +184,15 @@ function M.update(anchor, clock, send, governor, multiplayer)
     if not object or not own(vid, multiplayer) or customPlate(vid) then
       queued[vid] = nil
     elseif object.getActive and not object:getActive() then
-      queued[vid], inactive[vid] = nil, true
+      queued[vid], inactive[vid] = nil, row
     else
-      local p = object:getPosition()
-      local lat, lon = anchor:worldToGeodetic(p.x, p.y, p.z)
+      row.text = getText(vehicles, object)
+      local lat, lon
+      if not row.initialText or row.initialText == row.text then
+        local p = object:getPosition()
+        lat, lon = anchor:worldToGeodetic(p.x, p.y, p.z)
+      end
       if type(lat) == 'number' and type(lon) == 'number' and lat >= -90 and lat <= 90 and lon >= -180 and lon <= 180 then
-        row.text = getText(vehicles, object)
         coords[#coords + 1], coords[#coords + 2] = lat, lon
         entries[#entries + 1] = row
         if #entries >= BATCH_SIZE then break end

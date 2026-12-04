@@ -63,6 +63,7 @@ import time
 import numpy as np
 
 import dnp
+import farmmask
 import fast
 import frcrops
 import mapcells
@@ -105,7 +106,7 @@ LAND_USE_KIND = {
     **{c: LAWN for c in ("park", "garden", "village_green", "recreation_ground", "golf_course", "dog_park", "lawn",
                          "common")},
     **{c: GRASS for c in ("meadow", "grass", "grassland", "greenfield", "fell")},
-    **{c: CROP for c in ("farmland", "plant_nursery", "farm")},
+    **{c: CROP for c in farmmask.CROP_CLASSES},
     **{c: SHRUB for c in ("heath", "scrub", "shrubland")},
     **{c: TREE for c in ("forest", "wood")},
     **{c: BARE for c in ("quarry", "landfill", "construction", "brownfield", "sand", "beach", "bare_rock",
@@ -114,7 +115,7 @@ LAND_USE_KIND = {
     # (stage 2: OSM's surfaces and patterns)
     "orchard": ORCHARD, "vineyard": VINEYARD, "allotments": ALLOTMENT, "greenhouse_horticulture": GREENHOUSE,
     "cemetery": CEMETERY, "grave_yard": CEMETERY, "track": TARTAN, "railway": GRAVEL,
-    **{c: LOT for c in ("commercial", "industrial", "retail")},
+    **{c: BUILT if c == "residential" else LOT for c in farmmask.SETTLEMENT_CLASSES},
 }
 # a pitch's surface (OSM surface=*) -> kind; without one, by its sport, else grass
 PITCH_SURFACE = {"grass": TURF, "artificial_turf": ARTTURF, "artificial_grass": ARTTURF, "clay": CLAY,
@@ -512,8 +513,7 @@ def _width(v):
 
 
 def polygon_kind(layer, f, i):
-    """(kind, order) a polygon draws (kind 255: none). Order: 0 land use (largest first), 1 surfaces (pitches, squares,
-    playgrounds, unpaved lots: over the parks they lie in), 2 water and pools, 3 piers and docks."""
+    """(kind, order) for a polygon (255: none). Crops go under other land use, then surfaces, water and docks."""
     cls = _attr(f, "class", i) or ""
     tags = _tags(f, i)
     surf = _attr(f, "surface", i) or str(tags.get("surface") or "").strip().lower()
@@ -536,7 +536,8 @@ def polygon_kind(layer, f, i):
         return (BARE if cls == "playground" else 255), 1
     if cls == "parking" and surf in UNPAVED:
         return GRAVEL, 1
-    return LAND_USE_KIND.get(cls, 255), 0
+    kind = LAND_USE_KIND.get(cls, 255)
+    return kind, -1 if kind == CROP else 0
 
 
 def _phase(fid):
@@ -622,14 +623,17 @@ def polygons(frame, x0, y0, size, px, feats_list, more=None, *, crop_styles=None
             if xy is None:
                 xy = f.xy_in(frame)
             fid = str(f.ids[i])
+            clipped = getattr(f, "clipped", None)
+            piece_cell = key if clipped is not None and clipped[i] else None
             for pi, part in enumerate(f.parts(i, xy)):
-                if not part or (fid, pi, layer) in seen:
+                piece = (fid, pi, layer, piece_cell)
+                if not part or piece in seen:
                     continue
-                seen.add((fid, pi, layer))
                 outer = np.asarray(part[0], np.float64)
                 if outer.shape[0] < 3 or outer[:, 0].max() < x0 or outer[:, 0].min() > x0 + size \
                         or outer[:, 1].max() < y0 or outer[:, 1].min() > top:
                     continue
+                seen.add(piece)
                 x, y = outer[:, 0], outer[:, 1]
                 area = abs(float(np.sum(x[:-1] * y[1:] - x[1:] * y[:-1]) + x[-1] * y[0] - x[0] * y[-1])) / 2.0
                 rings = [np.stack([(np.asarray(r, np.float64)[:, 0] - x0) / t,
@@ -1481,6 +1485,11 @@ def inputs(frame, x0, y0, size, px, md, surface, widths=None, veg=None, *, crop_
             loaded[k2] = _layer(md, k2, "land_use", missing, surface)
         return loaded[k2]
     poly, pkinds, dirs, phases = polygons(frame, x0, y0, size, px, feats, more, crop_styles=crop_styles)
+    if len(pkinds) and (settlements := (pkinds == BUILT) | (pkinds == LOT)).any():
+        # The land-use map places crop polygons below settlements. Remove WorldCover's coarse cropland there too.
+        if (reclassified := (base == CROP) & np.r_[False, settlements][poly]).any():
+            base = base.copy()
+            base[reclassified] = BUILT
     line, lkinds = lines(frame, x0, y0, size, px, by_layer["roads"], by_layer["water"], by_layer["infrastructure"])
     canopy = canopy_grid(mx, my, canopies)
     cover = np.zeros((px, px), np.uint8)

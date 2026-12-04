@@ -78,7 +78,7 @@ class KindsTest(unittest.TestCase):
                  (3, "industrial", {}, {"landuse": "industrial"}, sq),
                  (3, "residential", {}, {"landuse": "residential"}, sq)])
         got = [gg.polygon_kind("land_use", lu, i)[0] for i in range(len(lu))]
-        self.assertEqual(got, [gg.ARTTURF, gg.COURT, gg.TURF, gg.BRICK, gg.PAVERS, gg.ORCHARD, gg.LOT, 255])
+        self.assertEqual(got, [gg.ARTTURF, gg.COURT, gg.TURF, gg.BRICK, gg.PAVERS, gg.ORCHARD, gg.LOT, gg.BUILT])
         water = _F([(3, "swimming_pool", {}, {"leisure": "swimming_pool"}, sq), (3, "pond", {}, {}, sq)])
         self.assertEqual([gg.polygon_kind("water", water, i)[0] for i in range(2)], [gg.POOL, gg.WATER])
         infra = _F([(3, "parking", {"surface": "gravel"}, {"amenity": "parking"}, sq),

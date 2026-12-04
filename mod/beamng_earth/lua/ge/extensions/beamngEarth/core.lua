@@ -3440,7 +3440,7 @@ local function onUpdate(dtReal, dtSim)
         and M._regionalPlates.hasWork() and not (st.pending and st.pending.purpose == 'teleport') and M.groundReady() then
       local ok, err = pcall(M._regionalPlates.update, st.anchor, st.clock, net.isConnected() and net.send or nil,
                             gov, beammp.inSession())
-      if not ok then M._regionalPlates.reset(); log('W', 'beamngEarth', 'regional plates: ' .. tostring(err)) end
+      if not ok then M._regionalPlates.clearPending(); log('W', 'beamngEarth', 'regional plates: ' .. tostring(err)) end
     end
     updateSky(dtReal)
     updateGuard()
@@ -3555,7 +3555,7 @@ local function onLevelStart()
   M._psum.epDone, M._psum.epAt = false, 0
   M._gcpace.reset()               -- (the level's load ran full collections of its own: estimate afresh)
   if not st.inOurLevel then return end
-  if be and be.getPlayerVehicleID then M._regionalPlates.spawn(be:getPlayerVehicleID(0)) end
+  if be and be.getPlayerVehicleID then M._regionalPlates.seed(be:getPlayerVehicleID(0)) end
   -- the player's traffic / parked cars choice, before freeroam spawns them on a map without our roads yet
   navgraph.takeChoice(rawget(_G, 'freeroam_freeroam') and freeroam_freeroam.spawningOptionsHelper)
 
@@ -4445,6 +4445,9 @@ end
 M.onVehicleDestroyed = function(id)
   M._psum.mod.note('despawn')
   if st.inOurLevel then M._regionalPlates.remove(id) end
+end
+M.onVehicleReplaced = function(id)
+  if st.inOurLevel then M._regionalPlates.replace(id) end
 end
 M.onVehicleActiveChanged = function(id, active)
   M._psum.mod.note(active and 'spawn' or 'despawn')

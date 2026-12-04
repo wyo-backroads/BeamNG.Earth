@@ -11,7 +11,7 @@ This development build runs on BeamNG.Earth **1.10.1-beta**. It includes the cha
 
 The tester replaces the installed BeamNG.Earth mod in the selected user folder. The official TecnaGamer launcher switches that installation back to its official build when it runs against the same user folder. Run `tester_france.bat` again to return to the French test build. If you previously installed the standalone Business Signs mod, turn it off in Mods Manager for these tests.
 
-The tester installs the included **French Plates avec départements** pack by psioptimus, or uses a copy you have already installed. If the ZIP came from the source branch, install the pack in BeamNG's Mods Manager. [Original plate pack](https://www.beamng.com/resources/french-plates-avec-d%C3%A9partements.34019/)
+Install **French Plates avec départements** by psioptimus in BeamNG's Mods Manager and leave it enabled for the regional plate tests. [Original plate pack](https://www.beamng.com/resources/french-plates-avec-d%C3%A9partements.34019/)
 
 ## Buildings and architecture
 
@@ -31,6 +31,7 @@ The tester installs the included **French Plates avec départements** pack by ps
 - **Shopfronts.** Check fitted awnings, café tables and chairs, produce and baguette displays. This tester removes generated storefront signs and their streaming work.
 - **Paris fixes.** Listen and look for cobbles on Avenue de Ségur. Check that the dome at Hôtel des Invalides is seated on its base and that the Eiffel Tower lighting comes on at night.
 - **Rural props and details.** Look for tractors and trailers near barns, firewood, milk churns, dumpsters, bottle banks, C6 bus-stop signs, and cycle racks. Round bales now appear in roughly 70% of eligible cereal fields before placement and density limits, and stay year-round.
+- **Farmland.** Compare the softer field rows from free camera with the fine furrow shading from the roadside. Around Norges-la-Ville, field textures should stay outside the mapped village boundaries.
 - **Tolls and water towers.** Check fitted huts and clearance at toll plazas, roof seams and edges, lighting and payment details. On concrete water towers, look for panel seams, louvres and access details.
 
 ## Roads, signs and loading
@@ -38,8 +39,9 @@ The tester installs the included **French Plates avec départements** pack by ps
 - **Dijon D700 guides.** Drive both approaches at the Varois-et-Chaignot and Couternon exits. Approach-specific signs now use directional destination fallbacks for the affected connections.
 - **Nationwide destination fallback.** Where evidence is available, check motorway and ordinary road route numbers, directional arrows, place names, motorway panels, service destinations and names. Start at the Marck A16 approach and then try a similar route elsewhere in France.
 - **French rural and motorway details.** Look for campsites, service and toll approaches, route panels, priority signs, emergency phones and shoulder lay-bys, tunnel entrance and exit signs, and local attractions. Their placement depends on available map data.
+- **Winter signs.** Look for chain signs and winter-equipment zones at mapped sites. Selected mountain-pass approaches also get a slippery-road triangle with a **Verglas fréquent** plate.
 - **Headlight reflection.** At night, approach a speed-limit sign, a town-entry board, and a motorway direction sign. Compare the faces with the headlights off and on.
-- **French plate departments.** With **Dynamic License Plates** enabled in BeamNG.drive, spawn a fresh vehicle in Paris (75), Lyon (69), Dijon (21) and Calais (62). Check the registration format and the local badge on the right. A car keeps its registration when it crosses into another department. Explicitly customized plates keep their chosen registration and design.
+- **French plate departments.** With **Dynamic License Plates** enabled in BeamNG.drive, spawn a fresh vehicle in Paris (75), Lyon (69), Dijon (21) and Calais (62). Check the pack’s lettering and the local badge on the right. After the plate appears, use Vehicle Config to pick a different plate design and text. Check both after the vehicle reloads.
 - **Roundabout approaches.** Check smoother entry and exit pavement, give-way paint, splitter islands, and curved sidewalk returns. Raised curbs and gravel should stay out of the driving lanes at splits.
 - **Tile recovery.** Optional detail can fall back while the main geometry loads; background retries are bounded. Revisit the A43 at La Tour-du-Pin where the earlier report showed 40 of 42 road and building tiles loaded. Pay attention to the bridge deck, road surface and whether the count completes.
 - **Performance.** Use the same RAM and graphics settings as your earlier runs. Drive a route once to generate tiles, then press `Ctrl+Shift+Y` on a second pass to record 30 seconds of frame times. With **Ground shadows** enabled, compare repeat drives with **Graphics → Smooth ground swaps** off and on. Compare the count of frames over 50 ms. Keep the RAM limit fixed during that comparison, then test **Use available RAM** separately.
@@ -55,6 +57,7 @@ Coordinates point to the feature or an approach area. Choose a nearby driving la
 | La Défense | `48.89250, 2.23700` | Ribbon-window offices with pale cladding, stone and bronze, or brick |
 | Lyon Cordeliers | `45.76470, 4.83540` | Apartment balcony details in dense city blocks |
 | Lyon Pont Alphonse Juin | `45.76332, 4.82955` | Saône water coverage, the quay and both bridge approaches |
+| Norges-la-Ville | `47.40866, 5.07665` | Fields and terrain detail should stop at the village; compare the road view and free camera |
 | Paris Avenue de Ségur | `48.85028, 2.30851` | Cobbled road surface and tire audio |
 | Wisques industrial area | `50.72514, 2.16942` | Workshop and municipal industrial frontages |
 | L’Isle-d’Abeau | `45.60001, 5.23453` | Retail halls and commercial frontages |
@@ -73,6 +76,8 @@ Coordinates point to the feature or an approach area. Choose a nearby driving la
 | Dijon D700 | `47.3445220, 5.1521456` | Start on heading 283°, then drive the opposing approach |
 | Marck A16 | `50.9346909, 1.9852743` | Heading 279° for destination fallback boards |
 | La Roche-de-Rame N94 | `44.7570493, 6.5738761` | Rural directions, campsite signs and local destinations |
+| Haute-Savoie D236 | `46.22997, 6.53251` | Mapped blue snow-chain sign |
+| Col de la Ramaz south approach | `46.15661, 6.58032` | Frequent-ice warning when driving north-northeast |
 | Calais Rue du N | `50.9651136, 1.8742820` | Heading 020° for sidewalk sweep and splitter clearance |
 | Hénoville roundabout | `50.5235535, 1.9622180` | Westbound approach, walkway ends, paint and gravel clearance |
 | La Tour-du-Pin A43 | `45.56163, 5.42990` | Reload the reported 99% tile area and inspect the crossing |

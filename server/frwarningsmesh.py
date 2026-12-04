@@ -1,6 +1,6 @@
 """Additional French warning and information faces, in local metres.
 
-The sign types follow Articles 3, 3-1 and 5 of the French road sign order
+The sign types follow Articles 3, 3-1, 4 and 5 of the French road sign order
 of 24 November 1967. Pictograms are drawn into the shared sign mesh.
 """
 
@@ -15,12 +15,14 @@ import signmesh as sm
 from frscenery_signs import _triangle_outline
 
 
-TRIANGLES = frozenset(('AB1', 'AB25', 'A3', 'A3A', 'A3B', 'A13A', 'A13B', 'A14',
+TRIANGLES = frozenset(('AB1', 'AB25', 'A3', 'A3A', 'A3B', 'A4', 'A13A', 'A13B', 'A14',
                        'A15A1', 'A15A2', 'A15B', 'A17', 'A18'))
 INFORMATION = frozenset(('C1A', 'C4A', 'C4B', 'C12', 'C13A'))
-CODES = TRIANGLES | INFORMATION
+WINTER_ZONES = frozenset(('B58', 'B59'))
+CODES = TRIANGLES | INFORMATION | WINTER_ZONES
 ADVISORY_SPEED = frozenset(('C4A', 'C4B'))
 TRIANGLE_RATIO = .8660254037844386
+WINTER_ZONE_RATIO = 1.5
 
 
 def _code(code):
@@ -32,7 +34,8 @@ def dimensions(code, size=.70):
     code = _code(code)
     if code not in CODES or not math.isfinite(size) or size < .10:
         return None
-    return size, size * TRIANGLE_RATIO if code in TRIANGLES else size
+    ratio = TRIANGLE_RATIO if code in TRIANGLES else WINTER_ZONE_RATIO if code in WINTER_ZONES else 1.
+    return size, size * ratio
 
 
 def advisory_speed(speed):
@@ -80,7 +83,8 @@ class _Ink:
         if area < 0.:
             points = points[::-1]
         y = fr.LETTERING_Y - layer * sm.PRINT_GAP_M
-        self.mesh.face(sm.print_ink(colour), [(x * self.size, y, self.z + h * self.size) for x, h in points])
+        material = colour if colour == sm.WINTER_GREY_INK else sm.print_ink(colour)
+        self.mesh.face(material, [(x * self.size, y, self.z + h * self.size) for x, h in points])
 
     def rect(self, left, bottom, right, top, colour=sm.BLACK):
         self.polygon(((left, bottom), (right, bottom), (right, top), (left, top)), colour)
@@ -94,7 +98,10 @@ class _Ink:
                          colour, layer)
 
     def disc(self, x, z, radius, colour=sm.BLACK, layer=0):
-        self.polygon(tuple((x + radius * dx, z + radius * dz) for dx, dz in _circle()), colour, layer)
+        self.ellipse(x, z, radius, radius, colour, layer)
+
+    def ellipse(self, x, z, rx, rz, colour=sm.BLACK, layer=0):
+        self.polygon(tuple((x + rx * dx, z + rz * dz) for dx, dz in _circle()), colour, layer)
 
     def arrow(self, x, bottom, top, width, head, colour=sm.BLACK):
         stem_end = top - (head if top > bottom else -head)
@@ -122,6 +129,21 @@ def _narrowing(ink, code):
     for side, narrows in ((-1, code != 'A3A'), (1, code != 'A3B')):
         x = side * (.072 if narrows else .101)
         ink.stroke(((side * .101, -.272), (side * .101, -.120), (x, -.029), (x, .071)), .035)
+
+
+def _slippery_road(ink):
+    # Rear of a slewing car and two separate skid marks, on the A4 triangle.
+    def tilted(points):
+        return tuple((.80*x-.291*z, .291*x+.80*z-.040) for x, z in points)
+
+    ink.polygon(tilted(((-.134, -.054), (.134, -.054), (.134, .046), (.089, .148),
+                        (-.089, .148), (-.134, .046))))
+    ink.polygon(tilted(((-.091, .050), (.091, .050), (.063, .117), (-.063, .117))), sm.WHITE, layer=1)
+    for side in (-1, 1):
+        low, high = sorted((side*.076, side*.127))
+        ink.polygon(tilted(((low, -.091), (high, -.091), (high, -.041), (low, -.041))))
+    ink.stroke(((-.077, -.101), (-.031, -.145), (-.043, -.185), (-.134, -.214), (-.151, -.255)), .027)
+    ink.stroke(((.079, -.064), (.139, -.104), (.123, -.144), (.055, -.193), (.115, -.228), (.129, -.273)), .027)
 
 
 def _person(ink, x, z, scale):
@@ -187,6 +209,8 @@ def _warning(ink, code):
         _roundabout(ink)
     elif code in ('A3', 'A3A', 'A3B'):
         _narrowing(ink, code)
+    elif code == 'A4':
+        _slippery_road(ink)
     elif code in ('A13A', 'A13B'):
         _pedestrians(ink, code)
     elif code == 'A14':
@@ -218,6 +242,42 @@ def _information(ink, code, speed):
             ink.stroke(((-.381, -.381), (.381, .381)), .116, sm.RED, layer=1)
 
 
+def _winter_zone(ink, code):
+    # Legifrance JORFARTI000043775746 and the DSR illustrated winter equipment leaflet.
+    end = code == 'B59'
+    w, h = ink.size, ink.size * WINTER_ZONE_RATIO
+    fr.board(ink.mesh, w, h, ink.z, sm.WHITE, sm.BLACK if end else sm.RED, r=.040)
+    ink.stroke(((-.315, .410), (-.133, .532), (-.035, .513), (.054, .587), (.143, .521), (.319, .410)), .026)
+    ink.stroke(((-.179, .430), (-.040, .524), (.072, .441)), .020)
+    ink.stroke(((.070, .569), (.229, .462)), .017)
+    fr.lettering(ink.mesh, 'FIN DE ZONE' if end else 'ZONE', ink.z + .244*w, .143*w, .75*w)
+
+    # Chain case with a short handle and an inset chain-link motif.
+    grey = sm.WINTER_GREY_INK
+    ink.stroke(((-.241, -.089), (-.241, -.044), (-.165, -.044), (-.165, -.089)), .030)
+    ink.polygon(((-.358, -.475), (-.321, -.514), (-.089, -.514), (-.058, -.472),
+                 (-.058, -.111), (-.091, -.078), (-.326, -.078), (-.358, -.112)))
+    ink.polygon(((-.306, -.440), (-.281, -.469), (-.101, -.469), (-.088, -.434),
+                 (-.088, -.138), (-.113, -.114), (-.282, -.114), (-.306, -.140)), grey, layer=1)
+    for z in (-.214, -.282, -.350):
+        ink.ellipse(-.193, z, .056, .053, sm.WHITE, layer=2)
+        ink.ellipse(-.193, z, .024, .024, sm.BLACK, layer=3)
+
+    # A separately drawn winter tyre carries a small alpine/snowflake mark.
+    ink.ellipse(.158, -.285, .149, .238)
+    ink.ellipse(.244, -.285, .125, .232, grey, layer=1)
+    ink.ellipse(.244, -.285, .084, .171, sm.WHITE, layer=2)
+    for n in range(5):
+        z = -.15 - n * .067
+        ink.stroke(((.046, z), (.106, z+.022)), .019, sm.WHITE, layer=2)
+    ink.stroke(((.177, -.321), (.221, -.231), (.242, -.248), (.266, -.220), (.312, -.320)), .012, layer=3)
+    for angle in (0., math.tau/6, math.tau/3):
+        dx, dz = .027*dmath.cos(angle), .027*dmath.sin(angle)
+        ink.stroke(((.248-dx, -.294-dz), (.248+dx, -.294+dz)), .009, layer=3)
+    if end:
+        ink.stroke(((-.382, -.572), (.382, .572)), .072, layer=4)
+
+
 def draw(mesh, code, *, size=.70, centre_z=2.20, speed=None):
     """Draw only the face in the active local frame. Return whether drawn."""
     code = _code(code)
@@ -228,6 +288,8 @@ def draw(mesh, code, *, size=.70, centre_z=2.20, speed=None):
     if code in TRIANGLES:
         _triangle(mesh, size, centre_z)
         _warning(ink, code)
+    elif code in WINTER_ZONES:
+        _winter_zone(ink, code)
     else:
         fr.board(mesh, size, size, centre_z, sm.BLUE, r=min(.055, size / 8.))
         _information(ink, code, speed)

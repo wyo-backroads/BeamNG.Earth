@@ -66,6 +66,7 @@ MOD_NAME = "beamng_earth"
 OUR_CODE = "lua/ge/extensions/beamngEarth/"     # (a mod holding this is a copy of ours: not an overlay)
 LEVEL_TERRAINS = "/levels/beamng_earth/art/terrains/"
 MATERIALS_VFS = LEVEL_TERRAINS + "main.materials.json"
+FRENCH_CROP_DETAIL = frozenset(LEVEL_TERRAINS + f"bngEarth_fr_plowed_{suffix}.png" for suffix in ("b", "nm"))
 TERRAIN_LUA = os.path.join("lua", "ge", "extensions", "beamngEarth", "terrain.lua")
 STOCK_TERRAIN = "/assets/materials/terrain/"            # terrain.lua look()'s T
 FLAT_H = LEVEL_TERRAINS + "bngEarth_flat_h_1024.png"    # terrain.lua look()'s height maps
@@ -500,14 +501,14 @@ def order(want, active_px=None, wet=()):
 
 
 def prefill(user_dir, game_dir, materials=None, lua_text=None, mod_src=MOD_SRC, duty=None, base_sizes=BASE_SIZES,
-            active_px=None, on_wet_ready=None, only_wet=False, only_tileables=False):
+            active_px=None, on_wet_ready=None, only_wet=False, only_tileables=False, include_french_crop=False):
     """Write every missing or outdated packed ground texture (wanted()) into user_dir's terrain cache. -> {"written":
     [keys], "fresh": n, "skipped": [(key, why)]}; never raises. materials / lua_text: the level JSON (dict) and
     terrain.lua's text (default: mod_src's). active_px: the ground photo size in use (order(): its wet packs first);
     on_wet_ready(px, layers): once the wet packs at px are done, the paved layers whose packs are all VERIFIED on disk
     (written or fresh; a pack left to the game, its source replaced by a mod, missing or unreadable, keeps its layers
     out: the mod keeps them dry, never the game packing it mid-drive); only_wet: those alone. only_tileables: the paving
-    detail packs before the first terrain block. Without a prefill (off,
+    detail packs before the first terrain block, plus the two bundled French crop details if requested. Without a prefill (off,
     no user or game folder) on_wet_ready(px, None) at once: no gate, the game packs them itself, as before."""
     out = {"written": [], "fresh": 0, "skipped": []}
     if not (ENABLED and not terraincache.NO_PACK and user_dir and game_dir):
@@ -516,8 +517,9 @@ def prefill(user_dir, game_dir, materials=None, lua_text=None, mod_src=MOD_SRC, 
         return out
     tileable_paths = {terraintex.VFS_DIR + name for name in terraintex.TILEABLE_NAMES
                       if os.path.isfile(os.path.join(terraintex.out_dir(user_dir), name))}
+    startup_paths = tileable_paths | FRENCH_CROP_DETAIL if include_french_crop else tileable_paths
     if only_tileables:
-        if not tileable_paths:
+        if not startup_paths:
             return out
         base_sizes = ()
     else:
@@ -544,7 +546,7 @@ def prefill(user_dir, game_dir, materials=None, lua_text=None, mod_src=MOD_SRC, 
         d = terraincache.cache_dir(user_dir)
         want = wanted(materials, lua_text, base_sizes, tileable_paths=tileable_paths)
         if only_tileables:
-            want = {k: p for k, p in want.items() if not tileable_paths.isdisjoint(p.sources)}
+            want = {k: p for k, p in want.items() if not startup_paths.isdisjoint(p.sources)}
         layer_keys = wet_layer_keys(materials, lua_text, active_px, base_sizes) if active_px else {}
         wet = set().union(*layer_keys.values()) if layer_keys else set()
         keys = order(want, active_px, wet)

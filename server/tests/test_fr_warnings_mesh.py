@@ -88,3 +88,17 @@ class FrenchWarningMeshTest(TestCase):
                 self.assertLess(red[0, 1], white[0, 1])
             else:
                 self.assertEqual(len(red), 0)
+
+    def test_equipment_zone_faces_have_distinct_text_border_and_exit_mark(self):
+        self.assertEqual(signs.dimensions('B58', size=.60), (.60, .60*signs.WINTER_ZONE_RATIO))
+        for code, text, border in (('B58', 'ZONE', sm.RED), ('B59', 'FIN DE ZONE', sm.BLACK)):
+            with self.subTest(code=code):
+                mesh = sm.Mesh()
+                with patch.object(frroadmesh, 'lettering', wraps=frroadmesh.lettering) as lettering:
+                    self.assertTrue(signs.draw(mesh, code, size=1., centre_z=0.))
+                self.assertEqual(lettering.call_args.args[1], text)
+                self.assertIn(sm.WINTER_GREY_INK, mesh.tm)
+                self.assertIn(border, mesh.tm)
+                self.assertLess(len(mesh.t), 400)
+                black = vertices(mesh, sm.print_ink(sm.BLACK))
+                self.assertEqual(np.min(black[:, 1]) < frroadmesh.LETTERING_Y-.018, code == 'B59')
