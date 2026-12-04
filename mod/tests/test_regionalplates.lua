@@ -5,7 +5,10 @@ local plates = require('beamngEarth/regionalplates')
 
 local mounted, glyphs, open = false, false, false
 local objects, configurations, requests, applied = {}, {}, {}, {}
+local stockDesign = 'vehicles/common/licenseplates/default/licensePlate-default.sktemplate.json'
+local fileChecks = 0
 FS = { fileExists = function(_, path)
+  fileChecks = fileChecks + 1
   if path:find('/glyphs/', 1, true) then return glyphs end
   return mounted and not path:find('plate_21', 1, true)
 end }
@@ -21,7 +24,7 @@ local world = { worldToGeodetic = function(_, lat, lon) return lat, lon end }
 local budget = { try = function() return open end, charge = function() end }
 local function send(msg) requests[#requests+1] = msg; return true end
 local function spawn(id, lat, lon, active)
-  objects[id] = { text = 'STOCK', design = 'default', active = active ~= false,
+  objects[id] = { text = 'STOCK', design = stockDesign, active = active ~= false,
     getDynDataFieldbyName = function(self, field) return field == 'licenseDesign' and self.design end,
     getActive = function(self) return self.active end,
     getPosition = function() return { x = lat, y = lon, z = 10 } end }
@@ -45,6 +48,7 @@ mounted = true
 plates.refreshPack()
 spawn(100, 48, 2)
 T.check(not plates.hasWork(), 'a mounted dependency waits for the generated glyphs')
+plates.destroyed(100)
 glyphs = true
 plates.refreshPack()
 spawn(1, 48, 2)
@@ -67,7 +71,7 @@ configurations[1] = platePart('default-empty', '')
 plates.seed(1)
 plates.update(nil, 0, send, budget, false)
 T.check(#requests == 0, 'initial spawn waits for its georeferenced world')
-objects[1].text, objects[1].design = 'STOCK', 'default'
+objects[1].text, objects[1].design = 'STOCK', stockDesign
 plates.spawn(1)
 plates.update(world, 1, send, budget, false)
 T.check(#requests == 1 and #requests[1].coords == 6, 'late stock initialization and a duplicate spawn preserve lookup')
@@ -183,4 +187,67 @@ answer({[45] = '69'})
 plates.update(world, 23, send, budget, false)
 T.check(#applied == 7 and applied[7].id == 22 and applied[7].path:find('plate_69', 1, true),
         'an older reply cannot change the plate of a new object reusing the ID')
+
+plates.reset()
+spawn(23, 46.23264824, 6.52950406)
+objects[23].text, objects[23].design = '', ''
+spawn(24, 46, 5)
+objects[24].text, objects[24].design = nil, ''
+spawn(25, 47, 5)
+objects[25].design = '/vehicles/common/licenseplates/custom/driver.sktemplate.json'
+spawn(26, 49, 5)
+objects[26].text, configurations[26] = '', { licenseName = 'SAVED PLATE' }
+before = #requests
+plates.update(world, 24, send, budget, false)
+T.check(#requests == before, 'let an empty engine plate initialize and leave an existing custom design alone')
+plates.update(world, 29, send, budget, false)
+T.check(#requests == before + 1 and #requests[#requests].coords == 4,
+        'look up automatic plates even if the stock plate never initialized')
+answer({[46.23264824] = '74', [46] = '69'})
+objects[24].text = 'MANUAL AFTER LOOKUP'
+plates.update(world, 30, send, budget, false)
+plates.update(world, 31, send, budget, false)
+T.check(#applied == 8 and applied[8].id == 23 and applied[8].path:find('plate_74', 1, true),
+        'the reported Haute-Savoie spawn gets its plate and a later manual text change is preserved')
+
+plates.reset()
+mounted = false
+spawn(27, 45, 5)
+T.check(not plates.hasWork(), 'vehicles awaiting the optional dependency do not schedule per-frame work')
+local previousChecks = fileChecks
+T.check(not plates.hasWork() and not plates.hasWork() and fileChecks == previousChecks,
+        'FS availability is cached until the mount changes')
+mounted = true
+plates.refreshPack()
+objects[27].design = '/vehicles/common/licenseplates/default/licensePlate-default-52-11.sktemplate.json'
+T.check(plates.hasWork(), 'mounting the French artwork recovers already-spawned vehicles')
+before = #requests
+plates.update(world, 32, send, budget, false)
+T.check(#requests == before + 1, 'recovered vehicle is looked up without respawning')
+answer({[45] = '69'})
+plates.update(world, 33, send, budget, false)
+T.check(#applied == 9 and applied[9].id == 27, 'a late-mount lookup assigns the recovered plate once')
+
+local first = applied[9]
+objects[27].text, objects[27].design = first.value, first.path
+plates.replace(27)
+spawn(27, 46.23264824, 6.52950406)
+objects[27].text, objects[27].design = first.value, first.path
+plates.update(world, 34, send, budget, false)
+plates.update(world, 35, send, budget, false)
+answer({[46.23264824] = '74'})
+plates.update(world, 36, send, budget, false)
+T.check(#applied == 10 and applied[10].id == 27 and applied[10].path:find('plate_74', 1, true),
+        'a new car in a reused object can replace the earlier automatic registration')
+
+local streamingGovernor = require('beamngEarth/governor').new()
+spawn(28, 45, 5)
+plates.update(world, 37, send, streamingGovernor, false)
+answer({[45] = '69'})
+for frame = 1, 60 do
+  streamingGovernor:beginFrame(plates.hasReady(), 16.7)
+  plates.update(world, 37 + frame / 60, send, streamingGovernor, false)
+end
+T.check(#applied == 11 and applied[11].id == 28,
+        'the real frame governor admits plates with no other streaming work')
 T.done('test_regionalplates')

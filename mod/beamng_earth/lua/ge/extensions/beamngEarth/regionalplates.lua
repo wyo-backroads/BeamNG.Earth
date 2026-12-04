@@ -6,7 +6,8 @@ local WAIT_S = 5
 local LETTERS = 'ABCDEFGHJKLMNPQRSTVWXYZ'
 
 local queued, inactive, ready, observed = {}, {}, {}, {}
-local batch, serial, packAvailable, warned = nil, 0, nil, false
+local batch, serial, packAvailable = nil, 0, nil
+local warned, reported = false, false
 local designs = {}
 local now = require('beamngEarth/stopwatch').clock()
 
@@ -103,7 +104,8 @@ function M.destroyed(id)
 end
 
 local function getText(vehicles, object)
-  return vehicles and vehicles.getVehicleLicenseText and vehicles.getVehicleLicenseText(object) or nil
+  local value = vehicles.getVehicleLicenseText and vehicles.getVehicleLicenseText(object)
+  return type(value) == 'string' and value or ''
 end
 
 local function designKey(path)
@@ -116,8 +118,16 @@ local function getDesign(object)
   return ''
 end
 
+local function stockDesign(path)
+  if path == '' then return true end
+  local file = path:match('^vehicles/common/licenseplates/default/([^/]+)$')
+            or path:match('^vehicles/common/licenseplates/beamng_earth/([^/]+)$')
+  return file == 'licensePlate-default.sktemplate.json' or file == 'licensePlate-default.json'
+    or file and file:match('^licensePlate%-default%-%d%d%-%d%d%a?%a?%.sktemplate%.json$') ~= nil
+end
+
 function M.seed(id)
-  if type(id) ~= 'number' or id < 0 or observed[id] or not mounted() then return end
+  if type(id) ~= 'number' or id < 0 or observed[id] then return end
   observed[id] = true
   queued[id] = { id = id }
 end
@@ -128,11 +138,15 @@ M.spawn = M.seed
 
 function M.replace(id)
   -- Vehicle Selector can replace a whole vehicle while reusing its scene ID.
-  if observed[id] then
+  local previous = observed[id]
+  if previous then
     M.remove(id)
     observed[id] = nil
     M.seed(id)
-    if queued[id] then queued[id].replacing = true end
+    if queued[id] then
+      queued[id].replacing = true
+      queued[id].previous = type(previous) == 'table' and previous or nil
+    end
   end
 end
 
@@ -140,7 +154,7 @@ function M.changed(text, id, path)
   local entry = queued[id] or ready[id]
   if entry and entry.requested
       and ((type(text) == 'string' and text ~= entry.text)
-        or (entry.design ~= '' and type(path) == 'string' and designKey(path) ~= entry.design)) then
+        or (type(path) == 'string' and path ~= '' and designKey(path) ~= entry.design)) then
     M.remove(id)
   end
 end
@@ -158,15 +172,15 @@ end
 function M.reset()
   M.clearPending()
   observed = {}
-  warned = false
+  warned, reported = false, false
   M.refreshPack()
 end
 
 function M.hasWork()
-  return batch ~= nil or next(queued) ~= nil or next(ready) ~= nil
+  return (batch ~= nil or next(queued) ~= nil or next(ready) ~= nil) and mounted()
 end
 
-function M.hasReady() return next(ready) ~= nil end
+function M.hasReady() return next(ready) ~= nil and mounted() end
 
 function M.result(msg)
   if not batch or msg.id ~= batch.id then return end
@@ -193,7 +207,7 @@ end
 -- Look up a group together and stagger GPU-backed plate creation through the streaming budget.
 function M.update(anchor, clock, send, governor, multiplayer)
   local vehicles = rawget(_G, 'core_vehicles')
-  if not (mounted() and vehicles and vehicles.setPlateText) then M.clearPending(); return end
+  if not (mounted() and vehicles and vehicles.setPlateText) then return end
   local id, entry = next(ready)
   if id and governor:try('licensePlate', 'mid') then
     ready[id] = nil
@@ -202,7 +216,15 @@ function M.update(anchor, clock, send, governor, multiplayer)
         and getText(vehicles, object) == entry.text and getDesign(object) == entry.design then
       local started = now()
       local path = design(entry.department)
-      if path then vehicles.setPlateText(registration(), id, path) end
+      if path then
+        local text = registration()
+        vehicles.setPlateText(text, id, path)
+        observed[id] = { text = text, design = path }
+        if not reported and log then
+          reported = true
+          log('I', 'beamngEarth', 'regional plates: requested department ' .. entry.department .. ' design')
+        end
+      end
       governor:charge('licensePlate', now() - started, 'mid')
     end
   end
@@ -213,20 +235,26 @@ function M.update(anchor, clock, send, governor, multiplayer)
     local object = scenetree.findObjectById(vid)
     local custom = customPlate(vid)
     local text = object and getText(vehicles, object)
+    local currentDesign = object and getDesign(object)
+    local previous = row.previous
+    local keptAutomatic = previous and previous.design == currentDesign and previous.text == text
     if row.replacing then
       row.replacing = nil -- let the vehicle reinitialize its stock plate and loaded parts
-    elseif not own(vid, multiplayer) or custom then
+    elseif not own(vid, multiplayer) or custom or currentDesign and not stockDesign(currentDesign) and not keptAutomatic then
       queued[vid] = nil
     elseif object and object.getActive and not object:getActive() then
       queued[vid], inactive[vid] = nil, row
-    elseif not object or custom == nil or text == '' then
+    elseif not object or custom == nil then
       row.waitUntil = row.waitUntil or clock + WAIT_S
       if clock >= row.waitUntil then queued[vid] = nil end
+    elseif text == '' and (not row.waitUntil or clock < row.waitUntil) then
+      -- The level may have no stock template. Keep an empty automatic plate eligible after initialization.
+      row.waitUntil = row.waitUntil or clock + WAIT_S
     else
       -- The game can set the initial stock plate after its spawn notification.
       -- Sample it now, alongside the loaded config, and recheck when lookup returns.
       row.text = text
-      row.design = getDesign(object)
+      row.design = currentDesign
       local p = object:getPosition()
       local lat, lon = anchor:worldToGeodetic(p.x, p.y, p.z)
       if type(lat) == 'number' and type(lon) == 'number' and lat >= -90 and lat <= 90 and lon >= -180 and lon <= 180 then

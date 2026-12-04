@@ -244,6 +244,7 @@ local function capture()
       d.anchorId = st.anchorId
     end
   end
+  if core and core.regionalSignReport then d.regionalSigns = safe(core.regionalSignReport) end
   local veh = getPlayerVehicle and getPlayerVehicle(0)
   if veh then
     local p, v, f = veh:getPosition(), veh:getVelocity(), veh:getDirectionVector()

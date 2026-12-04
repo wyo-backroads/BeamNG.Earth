@@ -876,9 +876,9 @@ end
 
 -- collide: true ('Visible Mesh Final'), a collision type name, or false / nil (render only); bld: a building's
 -- (into the Buildings group)
-local function createWalk(walk, collide, bld)
+local function createWalk(walk, collide, bld, signObject)
   require('beamngEarth/texdbg').log('shape', walk.shape)
-  local o = createObject('TSStatic')
+  local o = signObject or createObject('TSStatic')
   o:setField('shapeName', 0, walk.shape)
   -- 'Visible Mesh Final' (the engine's own suggestion: 'Performance: Mesh is using visible collision ... switch the
   -- mesh to Visible Mesh Final'); the same collision (in-game rays, 2026-10-17)
@@ -887,13 +887,28 @@ local function createWalk(walk, collide, bld)
   o:setField('dynamic', 0, 'true')    -- no redraw of the cached sun shadow map for each tile (farfield.lua spawn)
   o.canSave = false
   o:setPosition(vec3(walk.pos[1], walk.pos[2], walk.pos[3]))
-  o:registerObject('')
+  local registered = o:registerObject('')
+  if signObject then
+    local id = o:getID()
+    if registered == false or not id or id == 0 or not scenetree.findObjectById(id) then
+      error('regional sign mesh did not register')
+    end
+  end
   if walk.rot then        -- (a geotile's part: placed from its tile's frame, M.geoWalk)
     local r = walk.rot
     o:setPosRot(walk.pos[1], walk.pos[2], walk.pos[3], r[1], r[2], r[3], r[4])
   end
   if bld then buildingsGroup():addObject(o) else group():addObject(o) end
   return o:getID()
+end
+
+function M._createSign(walk, collide, bld)
+  local object = createObject('TSStatic')
+  local ok, id = pcall(createWalk, walk, collide, bld, object)
+  if ok then return id end
+  -- An error can also happen during placement or grouping, after registration.
+  pcall(function() object:delete() end)
+  error(id, 0)
 end
 
 -- A custom 3dmr mesh (server/threedmr.py, tile field "b3dmr" {shape, pos, col}): already at its correct ground
@@ -1206,6 +1221,12 @@ function M.onGeoTile(msg, currentAnchor, a)
     -- the same content again (a server restart): its objects stay; the new message's slots are not used
     dropMessageSlots(msg)
     old.anchor, old.orphan = currentAnchor, nil
+    if old.parts.signs and (old.signImport == 'failed' or (old.signs and not scenetree.findObjectById(old.signs))) then
+      if old.signs then slotObjGone(old.signs) end
+      old.signs, old.signImport = nil, 'retryPending'
+      walkQ[#walkQ + 1] = { key = key, what = 'signs', tile = old, geo = true, renderOnly = true,
+        signRetry = true, swap = old.oldPart and old.oldPart.signs ~= nil }
+    end
     -- (its furniture and guard rails again where trees.lua has them no more: a disconnect clears them all, trees.clear;
     -- the poles near the car were gone after a server restart, their wires, part of the tile, still up: the Stelvio,
     -- 2026-10-31)
@@ -2921,7 +2942,7 @@ function M.update(gov, currentAnchor, player, view, a, dtSim, dtReal)
     if forced and surface and gov.tryUrgent and not gov:tryUrgent(M.walkKind(walkQ[forced].what)) then forced = nil end
   end
   sinceUrgent = sinceUrgent + 1
-  local dueSaid = false
+  local dueSaid, signRetries = false, nil
   while #walkQ > 0 do
     -- (lanes, governor.lua: a mesh within NEAR_FIRST_M of the car, or a forced one, is 'near'; the rest 'mid', which
     -- shares with the far tiles while they wait)
@@ -2969,7 +2990,20 @@ function M.update(gov, currentAnchor, player, view, a, dtSim, dtReal)
       local isRoad = q.what == 'road' or q.what == 'wire' or q.renderOnly   -- render-only meshes
       -- the buildings' and sidewalks' lean meshes are a collision detail (server cdae collision_only): never drawn
       local collide = (q.what == 'bldcol' or q.what == 'walkcol' or q.what == 'railcol' or q.what == 'buscol' or (M._cliffsOn and M.isCliffCollider(q.what))) and 'Collision Mesh' or not isRoad
-      local ok, id = pcall(createWalk, walk, staged and 'None' or collide, q.what:sub(1, 3) == 'bld')
+      local permanentSign = q.geo and q.what == 'signs'
+      local ok, id = pcall(permanentSign and M._createSign or createWalk, walk, staged and 'None' or collide,
+        q.what:sub(1, 3) == 'bld')
+      if permanentSign then
+        t.signImport = nil
+        if not ok then
+          t.signImport = q.signRetry and 'failed' or 'retryPending'
+          if not q.signRetry then
+            q.signRetry = true
+            signRetries = signRetries or {}
+            signRetries[#signRetries + 1] = q
+          end
+        end
+      end
       if ok then slotMade(id, walk.shape, (q.what == 'deck' or q.what == 'tunnel') and t.waterguard or nil) end
       if ok and q.what == 'puddle' and not M.puddlesShown then          -- (dry: drawn not at all, M.setPuddles)
         local o = scenetree.findObjectById(id)
@@ -3017,6 +3051,8 @@ function M.update(gov, currentAnchor, player, view, a, dtSim, dtReal)
       sinceChange = stopwatch.new()
     end
   end
+  -- Let the engine see newly delivered shapes before one more normal-budget attempt.
+  if signRetries then for _, q in ipairs(signRetries) do walkQ[#walkQ + 1] = q end end
   step('walks')
   M.stepRetiring()              -- dropped tiles' buildings whose far LOD is ready: handed over this frame (flushFar)
   updateFar(gov)                -- far buildings: only with the near meshes all made (they share the budget)
@@ -4080,6 +4116,42 @@ function M.keepupSeen()
     end
   end
   return out
+end
+
+-- For snapshots and manually recorded drives. Include the tile under the player even when its signs are absent.
+function M.regionalSignReport(lat, lon)
+  if not M.geo or type(lat) ~= 'number' or type(lon) ~= 'number' then return nil end
+  local x, y = geotile.tileOf(lat, lon)
+  local key = geotile.key(x, y)
+  local t = tiles[geoKey(key)]
+  if not t then return { tile = key, state = 'tileMissing' } end
+  local data = t.data
+  local expected = t.parts.signs
+  local id = t.signs
+  local object = id and scenetree.findObjectById(id)
+  local state
+  if object then
+    state = object.isHidden and object:isHidden() and 'hidden' or 'registered'
+  elseif not expected then
+    state = 'noShape'
+  elseif not FS:fileExists(partShape(t, 'signs')) then
+    state = 'fileMissing'
+  else
+    state = id and 'objectMissing' or t.signImport or 'pending'
+  end
+  -- Reports without exact location omit the nearby block, including the mapped source IDs.
+  local nearby = { contentHash = t.h, meshHash = data.signs and data.signs.meshHash,
+    box = object and objectBox(id) or nil }
+  local records = {}
+  for _, r in ipairs(data.regionalSigns or {}) do
+    if (r.kind == 'fr-mapped-sign' or r.kind == 'fr-winter-warning') and type(r.pos) == 'table' then
+      local a, b = t.frame:worldToGeodetic(r.pos[1], r.pos[2], r.pos[3])
+      records[#records + 1] = { id = r.id, codes = r.codes, lat = a, lon = b, z = r.pos[3] }
+      if #records == 16 then break end
+    end
+  end
+  if #records > 0 then nearby.mapped = records end
+  return { tile = key, state = state, nearby = nearby }
 end
 
 function M.status()

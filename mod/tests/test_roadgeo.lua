@@ -543,4 +543,66 @@ do
   rawset(trees, 'onRows', oldRows)
   roads.reset()
 end
+
+do
+  roads.setGeo(true)
+  car.x, car.y = A:geodeticToWorld(clat, clon, 0)
+  local originalCreate = createObject
+  local attempts, failUntil, failPlacement = 0, 1, false
+  createObject = function(class)
+    local object = originalCreate(class)
+    local register = object.registerObject
+    local place = object.setPosRot
+    function object:registerObject(name)
+      if self.fields.shapeName == '/s/mapped_chain_signs.cdae' then
+        attempts = attempts + 1
+        if attempts <= failUntil then return false end
+      end
+      return register(self, name)
+    end
+    function object:setPosRot(...)
+      if self.fields.shapeName == '/s/mapped_chain_signs.cdae' and failPlacement then error('placement failed') end
+      return place(self, ...)
+    end
+    return object
+  end
+  local location = { lat = 46.22993, lon = 6.53248 }
+  local function snapshot() return roads.regionalSignReport(clat, clon) end
+  local msg = { key = key, h = 'chain-signs', data = { frame = { location.lat, location.lon },
+    signs = { shape = '/s/mapped_chain_signs.cdae', pos = { 0, 0, 0 }, meshHash = 'mesh' },
+    regionalSigns = { { id = 'n339501239', kind = 'fr-mapped-sign', codes = { 'B26' }, pos = { 0, 0, 964 } } },
+  } }
+  T.check(snapshot().state == 'tileMissing', 'the sign report distinguishes a missing road tile')
+  T.check(roads.onTile(msg, 1, A) and snapshot().state == 'pending', 'mapped sign waits for the road import budget')
+  step(1, A)
+  T.check(attempts == 1 and snapshot().state == 'retryPending' and #objsWith('mapped_chain_signs') == 0,
+    'a rejected sign registration schedules one retry on a later update')
+  T.check(roads.onTile(msg, 1, A) and roads.queued() == 1, 'same-hash repeat does not duplicate a pending retry')
+  step(1, A)
+  local signState = snapshot()
+  local signDetail = signState.nearby.mapped[1]
+  T.check(attempts == 2 and signState.state == 'registered' and signState.nearby.meshHash == 'mesh'
+      and signDetail.id == 'n339501239' and signDetail.codes[1] == 'B26',
+    'the report pairs registration with the streamed B26 and mesh hash')
+  T.near(signDetail.lat, location.lat, 1e-8, 'reports the mounted sign latitude')
+  T.near(signDetail.lon, location.lon, 1e-8, 'reports the mounted sign longitude')
+
+  objsWith('mapped_chain_signs')[1]:delete()
+  T.check(snapshot().state == 'objectMissing', 'the report distinguishes a scene object that vanished')
+  failPlacement = true
+  roads.onTile(msg, 1, A)
+  step(1, A)
+  T.check(attempts == 3 and snapshot().state == 'failed' and roads.queued() == 0 and #objsWith('mapped_chain_signs') == 0,
+    'a failed same-hash recovery disposes a partially registered object and stops')
+  failPlacement = false
+  roads.onTile(msg, 1, A)
+  roads.onTile(msg, 1, A)
+  step(1, A)
+  T.check(attempts == 4 and #objsWith('mapped_chain_signs') == 1 and snapshot().state == 'registered',
+    'a redelivery can restore the failed sign without rebuilding or duplicating the tile')
+  roads.onDrop({anchorId = 1, key = key})
+  run(1, A)
+  T.check(snapshot().state == 'tileMissing' and #objsWith('mapped_chain_signs') == 0, 'tile drop cleans up the recovered sign')
+  createObject = originalCreate
+end
 T.done('test_roadgeo')

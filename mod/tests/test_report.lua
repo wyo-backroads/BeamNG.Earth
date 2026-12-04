@@ -176,9 +176,13 @@ end
 frameAfter(0)
 wallMs = wallMs + 3
 local fullSnapshots = 0
+local signs = { tile = 'g17_67914_46509', state = 'registered', nearby = { meshHash = 'test' } }
 beamngEarth_core = {
   status = function() fullSnapshots = fullSnapshots + 1; return '{}' end,
-  profileSample = function() return { lat = 48.9, lon = 2.1, far = { live = 650, queued = 12 }, trees = 1024 } end,
+  regionalSignReport = function() return signs end,
+  profileSample = function()
+    return { lat = 48.9, lon = 2.1, far = { live = 650, queued = 12 }, trees = 1024, regionalSigns = signs }
+  end,
 }
 report.profiler(0.14)
 T.check(netSent[#netSent].type == 'report_context' and netSent[#netSent].deferLogs, 'profile collects its log tail at completion')
@@ -205,6 +209,8 @@ T.check(terrainWork and #terrainWork == 1 and terrainWork[1].kind == 'photo' and
   'terrain changes use the same clock as the recorded frames')
 T.check(fullSnapshots == 2 and data.track[1].far.live == 650 and data.track[1].lat == 48.9,
   'interior samples record the light counters and avoid full scene dumps')
+T.check(data.regionalSigns == signs and data.endState.regionalSigns == signs and data.track[1].regionalSigns == signs,
+  'a manually recorded drive saves the sign status at both endpoints and while driving')
 T.check(netSent[#netSent].type == 'report_saved' and netSent[#netSent].finishProfile, 'first profile save requests the final log tail')
 
 report.saveNote('Completed profile', 'perf', 'Hitch')

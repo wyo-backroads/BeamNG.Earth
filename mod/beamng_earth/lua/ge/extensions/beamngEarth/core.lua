@@ -3907,11 +3907,16 @@ function M.serverHello()
   return c
 end
 
+function M.regionalSignReport()
+  local p = st.player
+  if p then return roads.regionalSignReport(p.lat, p.lon) end
+end
+
 -- A drive profile samples only these fields once a second. Keep the detailed status dumps at its endpoints.
 function M.profileSample()
   local p = st.player
   return { lat = p and p.lat, lon = p and p.lon, far = farfield.brief(true), trees = trees.itemCount(),
-    sea = sea.status().tiles, pacerWait = M._pacer.stats().wait }
+    sea = sea.status().tiles, pacerWait = M._pacer.stats().wait, regionalSigns = M.regionalSignReport() }
 end
 
 function M.status()
