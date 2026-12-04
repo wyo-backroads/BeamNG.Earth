@@ -4754,8 +4754,9 @@ def road_clearance(items, carriageways, frame, x0, y0, elev, stats=None, passage
 def _clear_rings(items):
     """(the clearable items' indices, their drawn rings, boxed flags, ring offsets) for footprint_clear / _pieces."""
     idx = [k for k, (spec, _g0, _g1) in enumerate(items) if _clearable(spec)]
-    rings = [np.asarray(drawn_ring(items[k][0]), np.float64)[:, :2] for k in idx]
-    boxed = np.array([drawn_ring(items[k][0]) is not items[k][0].ring for k in idx], np.uint8)
+    drawn = [drawn_ring(items[k][0]) for k in idx]
+    boxed = np.array([ring is not items[k][0].ring for k, ring in zip(idx, drawn)], np.uint8)
+    rings = [np.asarray(r, np.float64)[:, :2] for r in drawn]
     off = np.r_[0, np.cumsum([len(r) for r in rings])].astype(np.int64)
     return idx, rings, boxed, off
 
@@ -4790,7 +4791,7 @@ def _clear_roads(items, carriageways, frame, x0, y0, elev, count):
     out_xy, out_off, status, share, depth, _over = fast._ef.footprint_clear(
         np.ascontiguousarray(np.concatenate(rings)), off, boxed, seg, half, ROAD_CLEAR_TOL_M, ROAD_CLEAR_MARGIN_M,
         max(ROAD_CLEAR_SHARE, ROAD_CLEAR_ML_SHARE), ROAD_CLEAR_STEP_M)
-    drop, cut, split = set(), [], []
+    drop, cut, split, retry = set(), [], [], []
     for j, k in enumerate(idx):
         spec = items[k][0]
         st = int(status[j])
@@ -4799,35 +4800,79 @@ def _clear_roads(items, carriageways, frame, x0, y0, elev, count):
             st = 2              # (more than its share, or a machine-learned one deep in the lanes: as one the cut could
                                 # not clear)
         if st == 1:
-            cut.append((k, np.asarray(out_xy[out_off[j]:out_off[j + 1]], np.float64)))
+            cut.append((k, np.asarray(out_xy[out_off[j]:out_off[j + 1]], np.float64), False))
             count(spec, "trimmed")
         elif st and spec.ml:
             drop.add(k)
             count(spec, "dropped")
+        elif st and boxed[j] and spec.fr_house and spec.roof in HF_FORMS and len(spec.ring) <= HF_MAX_VERTS:
+            retry.append(k)
         elif st:
             split.append((k, rings[j], bool(boxed[j])))
+    grounded = set()
+    if retry:
+        # An enclosing gable box can cross a bend while nearly all of the true cadastral outline fits beside it.
+        raw = [items[k][0].ring for k in retry]
+        offsets = np.r_[0, np.cumsum([len(r) for r in raw])].astype(np.int64)
+        points, offsets_out, state, _share, _depth, _over = fast._ef.footprint_clear(
+            np.ascontiguousarray(np.concatenate(raw), np.float64), offsets, np.zeros(len(raw), np.uint8),
+            seg, half, 0.0, ROAD_CLEAR_MARGIN_M, ROAD_CLEAR_SHARE, ROAD_CLEAR_STEP_M)
+        for j, k in enumerate(retry):
+            if state[j] <= 1:
+                ring = np.asarray(points[offsets_out[j]:offsets_out[j + 1]], np.float64)
+                cut.append((k, ring, True))
+                count(items[k][0], "trimmed")
+            else:
+                split.append((k, raw[j], False))
+                grounded.add(k)
     items = list(items)
     if cut:
-        for (k, r), gr in zip(cut, _ground_up(frame, x0, y0, elev, [r for _, r in cut])):
-            if not np.isfinite(gr).all():
-                continue        # (keeps its outline: no ground read under the new one)
-            spec, _g0, _g1 = items[k]
+        import dem
+
+        try:
+            grounds = _ground_up(frame, x0, y0, elev, [r for _, r, _ in cut])
+        except dem.DemUnavailable:
+            if not any(outline for _, _, outline in cut):
+                raise
+            import revisit
+
+            revisit.fault(here=True)
+            grounds = [np.full(len(r), np.nan) for _, r, _ in cut]
+        for (k, r, outline_roof), gr in zip(cut, grounds):
+            spec, g0, g1 = items[k]
+            available = np.isfinite(gr)
+            if available.all():
+                g0, g1 = float(gr.min()), float(gr.max())
+            elif outline_roof:
+                # The fit is contained by the original footprint. Keep that site's vertical envelope if a corner
+                # cannot be resampled, so the old larger, obstructing shell does not return.
+                gr = np.where(available, gr, g1)
+            else:
+                continue
             spec.ring = r
+            if outline_roof:
+                spec.hf, spec.skel = True, False
+                spec.door = spec.stoop = spec.street = None
+                spec.fr_house = dict(spec.fr_house, fitted_road_outline=True, balcony=False)
+                if spec.roof_h:
+                    _, _, hl, hw = oriented_box(r)
+                    spec.pitch = mapped_pitch(spec.roof, hl if spec.across else hw, spec.roof_h) or spec.pitch
             if spec.holes:      # (a courtyard the cut reached is no longer one)
                 from polygon import Path
                 pth = Path(r)
                 spec.holes = [h for h in spec.holes if pth.contains_points(np.asarray(h)[:, :2]).all()] or None
             spec.gring = gr
-            items[k] = (spec, float(gr.min()), float(gr.max()))
-    extra = _split_passages(items, split, seg, half, frame, x0, y0, elev, count, drop) if split else []
+            items[k] = (spec, g0, g1)
+    extra = _split_passages(items, split, seg, half, frame, x0, y0, elev, count, drop, grounded) if split else []
     if drop:
         items = [it for k, it in enumerate(items) if k not in drop]
     return items + extra
 
 
-def _split_passages(items, split, seg, half, frame, x0, y0, elev, count, drop):
+def _split_passages(items, split, seg, half, frame, x0, y0, elev, count, drop, grounded=()):
     """The footprints split [(item index, drawn ring, boxed)] round the roads (seg, half): road_clearance's passage /
-    pieces rule; items updated in place, the indices left out added to drop; returns the new pieces' items."""
+    pieces rule; items updated in place, the indices left out added to drop; returns the new pieces' items.
+    A grounded item can keep its pieces beside the road without adding an upper passage."""
     extra = []
     if split:
         srings = [r for _, r, _b in split]
@@ -4844,12 +4889,16 @@ def _split_passages(items, split, seg, half, frame, x0, y0, elev, count, drop):
             spec, g0, g1 = items[k]
             ps = pieces[j]
             gs = [next(grounds) for _ in ps]
-            tall = (spec.height or 0.0) >= ROAD_CLEAR_PASSAGE_H + ROAD_CLEAR_LINTEL_M
+            has_clearance = (spec.height or 0.0) >= ROAD_CLEAR_PASSAGE_H + ROAD_CLEAR_LINTEL_M
+            tall = k not in grounded and has_clearance
             if failed[j]:
-                if tall:            # (crossed all over: the whole of it over the roads)
+                if has_clearance:   # (crossed all over: the whole of it over the roads)
                     items[k] = (_spec_copy(spec, min_h=ROAD_CLEAR_PASSAGE_H, height=spec.height - ROAD_CLEAR_PASSAGE_H,
                                            door=None, porch=False, stoop=None, sign=None), g0, g1)
                     count(spec, "passage")
+                elif k in grounded:
+                    drop.add(k)
+                    count(spec, "dropped")
                 else:
                     count(spec, "kept")
                 continue

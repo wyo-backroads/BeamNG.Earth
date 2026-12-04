@@ -77,7 +77,7 @@ Coordinates point to the feature or an approach area. Choose a nearby driving la
 | Dijon D700 | `47.3445220, 5.1521456` | Start on heading 283°, then drive the opposing approach |
 | Marck A16 | `50.9346909, 1.9852743` | Heading 279° for destination fallback boards |
 | La Roche-de-Rame N94 | `44.7570493, 6.5738761` | Rural directions, campsite signs and local destinations |
-| Haute-Savoie D236 | `46.22997, 6.53251` | Mapped blue snow-chain sign |
+| Moulin d’Épuyer, D236 | `46.23015, 6.53233` | Start heading 152° and follow the bend southeast. The blue chain sign faces this approach from the right shoulder near `46.22993, 6.53248`. Check that the house beside the bend clears the road. |
 | Col de la Ramaz south approach | `46.15661, 6.58032` | Frequent-ice warning when driving north-northeast |
 | Calais Rue du N | `50.9651136, 1.8742820` | Heading 020° for sidewalk sweep and splitter clearance |
 | Hénoville roundabout | `50.5235535, 1.9622180` | Westbound approach, walkway ends, paint and gravel clearance |

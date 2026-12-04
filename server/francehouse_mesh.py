@@ -140,6 +140,9 @@ def roof(m, spec, ze, mats):
         m.poly([(*p, ze) for p in ring], [(p[0] / 2.4, p[1] / 2.4) for p in ring], mats[spec.roof_mat])
         return
     style = spec.fr_house
+    if style.get("fitted_road_outline"):
+        b._hf_roof(m, spec, ring, ze, mats[spec.roof_mat], mats[style["wall"]])
+        return
     c, u, hl, hw = model_box(ring)
     v = np.array([-u[1], u[0]])
     eave, tangent = style["eave"], dmath.tan(math.radians(spec.pitch))
@@ -273,19 +276,27 @@ def draw(m, spec, gmin, gmax, mats, lite=False, collision=False):
     import buildings as b
     st = spec.fr_house
     ring = b.drawn_ring(spec)
-    base = b.base_z(spec, gmin, gmax)
-    bottom = gmin - (b.FOUNDATION_M if collision else b.SKIRT_LITE_M if lite else b.SKIRT_M)
+    raised = (spec.min_h or 0.) > .5
+    base = b.base_z(spec, gmin, gmax) + (spec.min_h if raised else 0.)
+    bottom = base if raised else gmin - (b.FOUNDATION_M if collision else b.SKIRT_LITE_M if lite else b.SKIRT_M)
     top = base + spec.height
-    front = spec.door[0] if spec.door else max(range(len(ring)), key=lambda i: dnp.norm(ring[(i + 1) % len(ring)] - ring[i]))
+    front = None
+    if not raised:
+        front = spec.door[0] if spec.door else max(
+            range(len(ring)), key=lambda i: dnp.norm(ring[(i + 1) % len(ring)] - ring[i]))
     for i, a in enumerate(ring):
         bb = ring[(i + 1) % len(ring)]
         length = float(dnp.norm(bb - a))
+        if length <= 1e-6:
+            continue
         d = (bb - a) / length
         out = np.array([d[1], -d[0]])
         panel(m, a, d, out, 0, length, bottom, top, mats[st["wall"]], 0.)
         if collision:
             continue
         panel(m, a, d, out, 0, length, max(bottom, base - .4), base + .43, mats[st["plinth"]], .008)
+        if st.get("fitted_road_outline") and length < 1.25:
+            continue
         if st["family"] == "chalet":
             panel(m, a, d, out, 0, length, base + spec.floor_h, top, mats[st["timber"]], .012)
         n = max(1, min(7, int(round(round(length, 2) / 3.0))))
@@ -327,7 +338,9 @@ def draw(m, spec, gmin, gmax, mats, lite=False, collision=False):
                     s = .10 if sign == 1 else length - .10
                     beam(m, a, d, out, s, lo + .1, s + sign * .65, lo + 1.0, timber, .10, coarse=lite)
     roof(m, spec, top, mats)
-    if collision or lite:
+    if raised:
+        m.poly([(*p, bottom) for p in ring[::-1]], [(p[0] / 2.4, p[1] / 2.4) for p in ring[::-1]], mats[st["wall"]])
+    if collision or lite or st.get("fitted_road_outline"):
         return
     if spec.roof in {"gabled", "half-hipped"}:
         c, u, L, W = model_box(ring)

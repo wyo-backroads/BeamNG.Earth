@@ -4,12 +4,14 @@ blocking the road", GitHub #523 #543 #1184 #433 #74."""
 import os
 import sys
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import buildings as bld  # noqa: E402
+import dem  # noqa: E402
 import fast  # noqa: E402
 import geodesy  # noqa: E402
 import roads  # noqa: E402
@@ -74,6 +76,59 @@ class RoadClearanceTest(unittest.TestCase):
         self.assertNotEqual(spec.roof, "flat")
         self.assertEqual(len(bld.drawn_ring(spec)), 4)
         self.assertLessEqual(depth(out, cw), 0.0)
+
+    def test_moulin_d_epuyer_house_keeps_its_grounded_fitted_roof(self):
+        # OSM w909783171 beside D236. The enclosing box reaches a curved road at an angle and cannot be cut as a box.
+        ring = np.array([[-2.12, 8.58], [4.91, -2.97], [6.57, -2.15], [8.64, -5.44], [14.85, -1.32], [6.16, 13.53]])
+        cw = (np.array([[-10.4, 13.94, -4.19, 4.45], [-4.19, 4.45, -.05, -.5], [-.05, -.5, 16.91, -13.28],
+                        [16.91, -13.28, 23.54, -17.41], [13.6, 8.99, 2.84, 28.38]]), np.array([2.5] * 4 + [2.25]))
+        attrs = {"class": "house", "height": 12., "num_floors": 3, "height_src": "ign_bdtopo",
+                 "roof_rise": 4.5, "roof_height": 4.5, "facade_material": "stone", "roof_material": "slate",
+                 "_fr_altitude": 963., "seed_id": "moulin-d-epuyer"}
+        location = (46.22997, 6.53251)
+        frame = geodesy.EnuFrame(*location)
+
+        def missing(la, lo):
+            raise dem.DemUnavailable('missing corner elevation')
+
+        for elev in (flat, missing):
+            with self.subTest(elev=elev.__name__), patch.object(bld.francehouses, 'ON', True), \
+                    patch('house_regions.profile', return_value='alpine'):
+                old = bld.plan(ring.copy(), attrs, lat=location[0], lon=location[1])
+                self.assertTrue(old.fr_house)
+                self.assertGreater(depth([(old, 0., 0.)], cw), 2.)
+                old.door = (5, 2.)
+                stats = {}
+                items = bld.road_clearance([(old, 0., 0.)], cw, frame, 0., 0., elev, stats)
+                (spec, g0, g1), = items
+                self.assertEqual(stats, {'osm_trimmed': 1})
+                self.assertEqual((spec.min_h, spec.height, spec.roof, spec.floors), (0.0, 7.5, 'gabled', 3))
+                self.assertTrue(spec.fr_house and spec.hf)
+                self.assertIsNone(spec.door)
+                self.assertGreater(abs(bld._area2(spec.ring)), .94 * abs(bld._area2(ring)))
+                self.assertLessEqual(depth(items, cw), -.24)
+                for mesh in (bld.build(items), bld.build(items, lite=True), bld.collision_mesh(items)):
+                    p = mesh[0][:, :2]
+                    a, d = cw[0][:, :2], cw[0][:, 2:] - cw[0][:, :2]
+                    delta = p[:, None] - a
+                    t = np.clip((delta * d).sum(2) / (d*d).sum(1), 0., 1.)
+                    road_gap = np.linalg.norm(delta - t[:, :, None] * d, axis=2) - cw[1]
+                    self.assertGreaterEqual(float(road_gap.min()), 0.)
+                    self.assertAlmostEqual(float(mesh[0][:, 2].max()) - bld.base_z(spec, g0, g1), 12., delta=.05)
+
+    def test_a_tagged_passage_raises_an_actual_french_house_shell(self):
+        location = (46.22997, 6.53251)
+        frame = geodesy.EnuFrame(*location)
+        ring = np.array([[-8., -6.], [8., -6.], [8., 6.], [-8., 6.]])
+        attrs = {'class': 'house', 'height': 12., 'num_floors': 3, 'roof_shape': 'gabled', 'roof_height': 4.5}
+        with patch.object(bld.francehouses, 'ON', True), patch('house_regions.profile', return_value='alpine'):
+            spec = bld.plan(ring, attrs, lat=location[0], lon=location[1])
+        self.assertTrue(spec.fr_house)
+        items = bld.road_clearance([(spec, 0., 0.)], None, frame, 0., 0., flat, passages=street(half=2.5, y=0.))
+        upper, = [item for item in items if item[0].min_h > 0.5]
+        self.assertEqual(upper[0].min_h, bld.ROAD_CLEAR_PASSAGE_H)
+        for mesh in (bld.build([upper]), bld.build([upper], lite=True), bld.collision_mesh([upper])):
+            self.assertAlmostEqual(float(mesh[0][:, 2].min()), bld.ROAD_CLEAR_PASSAGE_H, delta=.01)
 
     def test_clear_and_slight_overlaps_are_left(self):
         cw = street()
