@@ -3102,7 +3102,8 @@ class Server:
                                                  self.layout.block, q,
                                                  blockcachemod.settings(g is not None, self.mapdata, self.road_widths,
                                                                         self.surface, self.sea, self.airports,
-                                                                        getattr(self, "lids", None)),
+                                                                        getattr(self, "lids", None),
+                                                                        terrain_drawn=self.near_visual in BLOCK_DRAWN),
                                                  self.mapdata, self.surface, heightmap.ChunkCache())
                         ws = self.surface is not None
                         if bc is not None and not bc.latest_is_current() \
@@ -3550,6 +3551,7 @@ class Server:
         signal_keys, french_priority_warnings, rural_services = blockworker._french_roadside_inputs(
             self.mapdata, anchor.frame, tx, ty, pole_profile, nkeys) if signs is not None else (nkeys, None, None)
         french_regulatory_signs = [] if french_priority_warnings is not None else None
+        construction = []
         sign_obstacles=None
         if self.buildings and euguardrails.enabled():
             import signplacement
@@ -3590,6 +3592,8 @@ class Server:
                                      french_crossings=french_crossings, french_parking_zones=french_parking_zones,
                                      french_priority_warnings=french_priority_warnings, rural_services_sources=rural_services,
                                      french_regulatory_signs=french_regulatory_signs,
+                                     construction=(construction, lambda: blockworker._worksite_sources(
+                                         self.mapdata, anchor.frame, tx, ty)),
                                      driveways_out=mapped_drives,
                                      nodes=sign_nodes, clearance_out=clearance,
                                      development=developmentmod.for_tile(self.mapdata, anchor.frame, tx, ty), towns=towns,
@@ -3891,7 +3895,7 @@ class Server:
                                    turbines=turbine_rows, towns=town_faces,
                                    walk_ground=lambda x, y: roadmeshmod.drawn_ground(
                                        anchor.frame, drawn, np.c_[x, y], self.anchor_q(anchor)),
-                                   speed_traps=speed_traps)
+                                   speed_traps=speed_traps, construction=construction)
 
     def set_dej(self, on):
         """The settings page's German junction signs switch (message german_junctions): True when it changed (the road
@@ -4881,7 +4885,8 @@ class Server:
             t1 = time.perf_counter()
             bc = blockcachemod.begin(self.cache_dir, anchor.frame, anchor.hm_zoom, cx, cy, self.layout.block, q,
                                      blockcachemod.settings(g is not None, self.mapdata, self.road_widths, self.surface,
-                                                            self.sea, self.airports, getattr(self, "lids", None)),
+                                                            self.sea, self.airports, getattr(self, "lids", None),
+                                                            terrain_drawn=self.near_visual in BLOCK_DRAWN),
                                      self.mapdata, self.surface, anchor.chunks)
             got = (bc.hit(self.out_dir, name, ter_name,
                           ground_at, self.surface is not None) if bc is not None else None)
@@ -4926,14 +4931,26 @@ class Server:
             def gen(la, lo):        # the ground over the low arches raised over their vaults (roads.arch_raise)
                 return roadsmod.block_arch_raise(tun, cell_fn, anchor.frame, la, lo, elev(la, lo),
                                                  (cx - half, cy - half, cx + half, cy + half))
+        import farmheight
+
+        field_heights = (farmheight.for_block(anchor.frame, self.surface, cx, cy, self.layout.block)
+                         if not provisional and ter_name is not None and self.near_visual in BLOCK_DRAWN else None)
+
+        def with_fields(la, lo):
+            return field_heights.add(la, lo, gen(la, lo))
+
         l0_st = {}              # (a provisional block's L0 roads: its painted roads' corridors flattened, l0roads.py)
         def heights():
-            info = heightmap.generate(anchor.frame, gen,
+            info = heightmap.generate(anchor.frame, with_fields if field_heights is not None else gen,
                                       os.path.join(self.out_dir, name), cx, cy, q=q,
                                       size=self.layout.block, keep=keep, chunks=None if provisional else anchor.chunks,
                                       ground_at=ground_at,
                                       post=l0roads.post_for(anchor.frame, self.surface, cx, cy, self.layout.block, l0_st)
                                       if provisional else None, disk=bc.disk if bc is not None else None)
+            if field_heights is not None:
+                part_s['farmRelief'] = field_heights.seconds
+                if anchor.chunks is not None and field_heights.incomplete:
+                    anchor.chunks.discard(field_heights.incomplete)
             stages = {"heights": time.perf_counter() - t0, "grading": grade_s[0], "gradingCpu": grade_s[1],
                       "heightsCpu": time.thread_time() - c0, **part_s, **l0_st}
             return info, stages
@@ -12614,7 +12631,8 @@ async def main_async(args, restart=None):
                           args.road_widths == "on" and args.roads == "on", args.surface == "on",
                           warm_q.path if isinstance(warm_q, v2host.WarmBoard) else warm_q,
                           logging.getLogger().level, args.airports == "on", args.sea == "on", 0,
-                          roadsmod.ROADS_IN_GROUND, args.gas_stations == "on" and args.roads == "on")), warm_q))
+                          roadsmod.ROADS_IN_GROUND, args.gas_stations == "on" and args.roads == "on",
+                          args.near_visual in BLOCK_DRAWN)), warm_q))
         if args.near_visual == "detail" and photo_process():
             # requested blocks' photos and stand-ins in a process of their own (Server._base_process / _stand_in)
             photo_pool = poolsmod.RespawningPool(

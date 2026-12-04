@@ -182,7 +182,8 @@ class PlacesTest(unittest.TestCase):
                                    {"landuse": "construction"})])
         md = FakeMD(land_use=land)
         got = self.rows(md)
-        fence = [r for r in got if r[0] == places.G_HOARD]
+        fence = [r for r in got if r[0] == "construction_chainlink"]
+        self.assertFalse(any(r[0] == "chainlink" for r in got))
         self.assertGreater(len(fence), (2 * 120 + 2 * 80) / places.HOARD_LEN - 8)
         cranes = [r for r in got if r[0] == places.G_TC]
         self.assertEqual(len(cranes), 1)

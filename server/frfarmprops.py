@@ -11,12 +11,17 @@ import mapgeom
 import signplacement
 
 
-SIGNATURE = 'fr-farm-props-v1'
-CONTEXT_M = 54.
+SIGNATURE = 'fr-farm-props-v2'
 MAX_ROWS = 8
 MAX_SITES = 10
 BARNS = ('barn', 'farm_auxiliary', 'stable', 'cowshed')
-FIELD_LAND = ('farmland', 'meadow', 'residential')
+FIELDS = ('farmland', 'meadow', 'pasture', 'cropland')
+FIELD_CONTEXT_M = 38.
+BARN_GROUP_M = 25.
+BARN_REACH_M = 36.
+FARM_REACH_M = 48.
+CONTEXT_M = BARN_GROUP_M + FARM_REACH_M
+EXTRA_GROUND_TRIES = 6
 EXCLUDED_LAND = ('orchard', 'vineyard', 'plant_nursery', 'greenhouse_horticulture', 'forest', 'wood',
                  'cemetery', 'pitch', 'playground', 'parking')
 BARRIERS = ('fence', 'wall', 'hedge', 'retaining_wall', 'guard_rail', 'jersey_barrier', 'city_wall')
@@ -75,31 +80,47 @@ def _polygons(frame, feats, i):
 def _active(tags):
     return (not any(tags.get(k) in ('yes', 'ruins') for k in ('abandoned', 'disused', 'ruins', 'demolished', 'construction'))
             and not any(k.startswith(('abandoned:', 'disused:', 'demolished:', 'razed:')) for k in tags)
-            and tags.get('building') not in ('ruins', 'construction'))
+            and tags.get('building') not in ('ruins', 'construction')
+            and tags.get('location') != 'underground')
+
+
+def _building_uses(feats, classes):
+    subtype = feats.attrs.get('subtype')
+    if subtype is None:
+        return classes
+    # Overture can provide an agricultural subtype without a more specific
+    # class. A mapped farmhouse, greenhouse or other explicit class still wins.
+    return np.where((classes == '') & (subtype == 'agricultural'), 'agricultural', classes)
 
 
 def _sites(frame, layers, box, *, yards):
     import buildings
     import worldprops as wp
 
-    kinds = ('farmyard',) if yards else BARNS
+    kinds = ('farmyard',) if yards else (*BARNS, 'agricultural')
     name = 'fr_farm_yards' if yards else 'fr_farm_barns'
     result = {}
     for feats, rows in layers:
         classes = wp._cls(feats)
         if classes is None:
-            continue
+            if yards or 'subtype' not in feats.attrs:
+                continue
+            classes = np.full(len(feats), '')
+        if not yards:
+            classes = wp._memo(feats, 'fr_farm_building_uses', None, lambda: _building_uses(feats, classes))
         candidates = wp._memo(feats, name, None, lambda: np.flatnonzero(np.isin(classes, kinds)
                                                                         & (feats.kind == mapgeom.POLYGON)))
+        underground = feats.attrs.get('is_underground')
         for i in _select(frame, feats, rows, box, candidates):
             tags = wp._tags_of(feats, int(i))
-            if not _active(tags):
+            if not _active(tags) or (underground is not None and underground[i] == 1):
                 continue
             rings = max(_polygons(frame, feats, i), default=None, key=lambda p: wp._area(p[0]))
             if rings is None:
                 continue
             area = wp._area(rings[0])
-            if not ((155. <= area <= 38000.) if yards else (30. <= area <= 3500.)):
+            minimum = 155. if yards else 55. if classes[i] == 'agricultural' else 30.
+            if not minimum <= area <= (38000. if yards else 3500.):
                 continue
             centre, axis, length, width = buildings.oriented_box(rings[0])
             if width < (4.2 if yards else 1.6):
@@ -135,9 +156,10 @@ def _contains(site, p, pad=0.):
 def _obstructions(frame, box, blds, land, water, infra):
     import worldprops as wp
 
-    rings, crops = [], []
-    for layers, out, kinds in ((blds, rings, None), (water, rings, None), (land, crops, FIELD_LAND),
-                               (land, rings, EXCLUDED_LAND), (infra, rings, BARRIERS)):
+    rings, fields, residential = [], [], []
+    for layers, out, kinds in ((blds, rings, None), (water, rings, None), (land, fields, FIELDS),
+                               (land, residential, ('residential',)), (land, rings, EXCLUDED_LAND),
+                               (infra, rings, BARRIERS)):
         for feats, rows in layers:
             candidates = np.flatnonzero(feats.kind == mapgeom.POLYGON)
             if kinds is not None:
@@ -146,7 +168,9 @@ def _obstructions(frame, box, blds, land, water, infra):
                     continue
                 candidates = candidates[np.isin(classes[candidates], kinds)]
             for i in _select(frame, feats, rows, box, candidates):
-                out.extend(part[0] for part in _polygons(frame, feats, i))
+                # The clearance contexts normalize their rings once when built.
+                for part in feats.parts(int(i)):
+                    out.extend(mapgeom.enu_rings(feats, frame, part[:1]))
     barriers = []
     for feats, rows in infra:
         classes = wp._cls(feats)
@@ -156,7 +180,7 @@ def _obstructions(frame, box, blds, land, water, infra):
         for i in _select(frame, feats, rows, box, candidates):
             for part in feats.parts(int(i)):
                 barriers.extend((.45, p) for p in mapgeom.enu_rings(feats, frame, part))
-    return signplacement.pavement(barriers, rings), signplacement.Context(crops)
+    return signplacement.pavement(barriers, rings), signplacement.Context(fields), signplacement.Context(residential)
 
 
 def _carriageways(frame, box, layers):
@@ -202,14 +226,37 @@ def _yard_candidates(site, barns, flip):
                 yield site.centre + across * depth * side + axis * extent * offset, axis
 
 
-def _barn_candidates(site, flip):
+def _barn_candidates(site, flip, *, machinery=False):
     axis = site.axis * flip
     across = np.array([-axis[1], axis[0]])
     # Do not line the short gable ends, where doors and service ways often enter.
-    for setback in (3.15, 5.2, 7.2):
+    for setback in ((3.15, 5.2, 7.2, 10.) if machinery else (3.15, 5.2, 7.2)):
         for side in (1., -1.):
             for offset in (0., -.38, .38, -.76, .76):
                 yield site.centre + across * (site.width + setback) * side + axis * min(site.length, 18.) * offset, axis
+
+
+def _barn_groups(barns, yards, fields, access):
+    from worldprops import _road_delta
+
+    candidates = []
+    for site in barns:
+        if any(_contains(yard, site.centre) for yard in yards):
+            continue
+        farming = not fields.clear(site.anchor, FIELD_CONTEXT_M)
+        if site.kind == 'agricultural' and not farming:
+            continue
+        reach = FARM_REACH_M if farming else BARN_REACH_M
+        if _road_delta(site.centre, access, reach) is not None:
+            candidates.append((site, farming))
+    # Use the same nearby source anchors on both sides of a tile edge.
+    # Prefer a known dairy yard, then a specific barn over a broad subtype.
+    candidates.sort(key=lambda item: (item[0].kind != 'cowshed', item[0].kind == 'agricultural', item[0].key))
+    groups = {}
+    for i, (site, farming) in enumerate(candidates):
+        if not any(dnp.norm(site.anchor - other.anchor) < BARN_GROUP_M for other, _ in candidates[:i]):
+            groups[site.key] = farming
+    return groups
 
 
 def _ground(frame, elev, point, front, model, countries):
@@ -253,43 +300,52 @@ def tile_rows(frame, box, land, blds, layers, elev, existing):
     barns_all = _sites(frame, blds, near, yards=False)
     own_keys = {s.key for s in own}
     own = [s for s in (*yards_all, *barns_all) if s.key in own_keys and geotiles.box_owns(box, *s.anchor)]
-    obstacles, crops = _obstructions(frame, near, blds, land, layers('water'), layers('infrastructure'))
+    obstacles, fields, residential = _obstructions(frame, near, blds, land, layers('water'), layers('infrastructure'))
     road, access = _carriageways(frame, near, layers('roads'))
+    groups = _barn_groups(barns_all, yards_all, fields, access) if any(s.kind != 'farmyard' for s in own) else {}
     # The stock container is at most 12.2 m long. Other existing scenery uses a smaller local exclusion.
     used = [(np.array([row['x'], row['y']]), 6.6 if row['group'] == 'container' else 1.7)
             for row in existing]
     result = []
 
-    for site in sorted(own, key=lambda s: (s.kind != 'farmyard', s.key))[:MAX_SITES]:
+    sites = sorted((s for s in own if s.kind == 'farmyard' or s.key in groups),
+                   key=lambda s: (s.kind != 'farmyard', s.key))
+    for site in sites[:MAX_SITES]:
         yard = site.kind == 'farmyard'
         flip = -1. if wp._hash(site.key, 'heading') < .5 else 1.
+        extra = ()
         if yard:
             buildings = sorted((b for b in barns_all if dnp.norm(b.centre - site.centre) <= 35.
                                 and _contains(site, b.centre)), key=lambda b: (dnp.norm(b.centre - site.centre), b.key))[:4]
             models = (TRACTOR, TRAILER, BALES)
             if any(b.kind == 'cowshed' for b in buildings):
                 models += (CHURNS,)
-            elif buildings and wp._hash(site.key, 'wood') < .5:
-                models += (WOOD,)
+            elif (buildings or site.length >= 11. and site.width >= 6.) and wp._hash(site.key, 'wood') < .8:
+                extra = (WOOD,)
             positions = tuple(_yard_candidates(site, buildings, flip))
         else:
-            if any(_contains(y, site.centre) for y in yards_all) or wp._road_delta(site.centre, access, 36.) is None:
-                continue
+            machinery = groups[site.key] and site.kind != 'stable'
             models = (BALES, CHURNS if site.kind == 'cowshed' else WOOD)
-            positions = tuple(_barn_candidates(site, flip))
+            if machinery:
+                extra = (TRACTOR, TRAILER)
+            positions = tuple(_barn_candidates(site, flip, machinery=machinery))
 
-        for model in models:
+        local = []
+        for model in (*models, *extra):
             pad = model.radius + .35
+            ground_tries = 0
             for point, front in positions:
                 x, y = point
                 if not geotiles.box_owns(box, x, y):
                     continue
-                if yard and not _contains(site, point, pad):
+                if model in extra and not any(dnp.norm(point - q) < 15. for q in local):
                     continue
-                if not yard and not crops.clear(point, pad):
+                if yard and not _contains(site, point, pad):
                     continue
                 if (not road.clear(point, pad) or not obstacles.clear(point, pad)
                         or any(dnp.norm(point - q) < pad + r + .55 for q, r in used)):
+                    continue
+                if not fields.clear(point, pad) or (not yard and not residential.clear(point, pad)):
                     continue
                 # Neighboring tile's containers also keep their own source positions.
                 edge = pad + 6.6
@@ -298,11 +354,15 @@ def tile_rows(frame, box, land, blds, layers, elev, existing):
                     continue
                 z = _ground(frame, elev, point, front, model, countries)
                 if z is None:
+                    ground_tries += 1
+                    if model in extra and ground_tries >= EXTRA_GROUND_TRIES:
+                        break
                     continue
                 yaw = furniture._yaw(float(front[1]), -float(front[0]))
                 result.append([model.group, round(float(x), 2), round(float(y), 2), round(z, 2),
                                round(yaw, 1) % 360., 1., model.height, .15])
                 used.append((point, pad))
+                local.append(point)
                 if len(result) == MAX_ROWS:
                     return result
                 break

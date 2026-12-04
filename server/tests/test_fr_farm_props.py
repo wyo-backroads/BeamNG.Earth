@@ -71,6 +71,43 @@ class FarmPropsTest(unittest.TestCase):
         layers['roads'] = None
         self.assertFalse(self.rows(layers)[0])
 
+    def test_agricultural_outbuilding_requires_fields_and_local_access(self):
+        layers = self.fixture(yard=False)
+        layers['buildings'] = feats('buildings', [('shelter', box(109., 110., 17., 7.),
+                                                  {'class': '', 'subtype': 'agricultural'})], mapgeom.POLYGON, FRAME)
+        self.assertEqual(self.rows(layers)[0], [])
+        field = [('field', box(161., 110., 48., 105.), {'class': 'farmland'})]
+        layers['land_use'] = feats('land_use', field, mapgeom.POLYGON, FRAME)
+        rows, _ = self.rows(layers)
+        self.assertEqual([r[0] for r in rows], [farm.BALES.group, farm.WOOD.group, farm.TRACTOR.group, farm.TRAILER.group])
+        self.assertEqual(rows, self.rows(layers)[0])
+        self.assertTrue(all(row[1] + next(m.radius for m in farm.MODELS if m.group == row[0]) < 137. for row in rows))
+
+        roads = layers['roads']
+        layers['roads'] = None
+        self.assertEqual(self.rows(layers)[0], [])
+        layers['roads'] = roads
+        layers['buildings'] = feats('buildings', [('farmhouse', box(109., 110., 17., 7.),
+                                                  {'class': 'farm', 'subtype': 'agricultural'})], mapgeom.POLYGON, FRAME)
+        self.assertEqual(self.rows(layers)[0], [])
+
+    def test_neighboring_barns_share_one_group_and_keep_dairy_details(self):
+        layers = self.fixture(yard=False)
+        layers['buildings'] = feats('buildings', [('a-barn', box(112., 91., 18., 8.), {'class': 'barn'}),
+                                                  ('b-dairy', box(109., 110., 16., 7.), {'class': 'cowshed'})],
+                                    mapgeom.POLYGON, FRAME)
+        layers['land_use'] = feats('land_use', [('field', box(161., 110., 48., 105.), {'class': 'meadow'})],
+                                   mapgeom.POLYGON, FRAME)
+        rows, _ = self.rows(layers)
+        self.assertEqual([r[0] for r in rows], [farm.BALES.group, farm.CHURNS.group, farm.TRACTOR.group, farm.TRAILER.group])
+
+    def test_crop_polygon_stays_clear_even_inside_a_mapped_yard(self):
+        layers = self.fixture()
+        layers['land_use'] = feats('land_use', [('yard', box(110., 110., 56., 43.), {'class': 'farmyard'}),
+                                                ('crop', box(110., 110., 57., 44.), {'class': 'farmland'})],
+                                   mapgeom.POLYGON, FRAME)
+        self.assertEqual(self.rows(layers)[0], [])
+
     def test_ordinary_fields_and_abandoned_farm_skip_extra_layers(self):
         tags = json.dumps({'disused': 'yes'})
         land = feats('land_use', [('farmland', box(110., 110., 44., 30.), {'class': 'farmland'}),

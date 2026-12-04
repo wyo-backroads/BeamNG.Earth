@@ -202,6 +202,33 @@ do
   T.check(settings.set('maxRamGb', 'auto').ok and limit == 0, 'Auto restores its existing protocol value')
   beamngEarth_core.memorySetLimit = nil
 end
+do
+  local trees = require('beamngEarth/trees')
+  local roads = require('beamngEarth/roads')
+  local oldSetter, construction
+  oldSetter = roads.setConstructionEnabled
+  roads.setConstructionEnabled = function(on) construction = on end
+  T.check(settings.get('townFarmConstructionProps') == true, 'optional town, farm and construction props default on')
+  T.check(settings.set('townFarmConstructionProps', false).ok and construction == false,
+    'prop setting disables construction shapes without the core extension')
+  local allHidden = true
+  for _, group in ipairs(trees.TOWN_FARM_CONSTRUCTION_GROUPS) do
+    if not trees.CATALOG[group] or trees.groupOff[group] ~= true then allHidden = false end
+  end
+  T.check(allHidden and not trees.groupOff.chainlink and not trees.groupOff.noisewall and not trees.groupOff.bollard
+    and not trees.groupOff.fr_signpost and not trees.groupOff.fr_cow, 'only the optional catalog groups are hidden')
+  T.check(trees.CATALOG.construction_chainlink == trees.CATALOG.chainlink, 'work-site fencing uses the same panel')
+  T.check(settings.load().townFarmConstructionProps == false, 'the prop preference survives reload')
+  local routed
+  beamngEarth_core.setTownFarmConstructionProps = function(on) routed = on end
+  settings.set('townFarmConstructionProps', true)
+  T.check(routed == true, 'the running core receives the setting')
+  beamngEarth_core.setTownFarmConstructionProps = nil
+  settings.apply('townFarmConstructionProps')
+  T.check(construction == true and not trees.groupOff.fr_farm_tractor and not trees.groupOff.construction_chainlink,
+    'applying the enabled setting restores the optional catalog groups')
+  roads.setConstructionEnabled = oldSetter
+end
 -- real weather and gravity: through beamngEarth_weather (defaults = its own: real, gravity on)
 T.check(settings.get('weatherMode') == 'real' and settings.get('realGravity') == true, 'weather defaults: real, real gravity on')
 local wCalls, wMode = {}, 'real'

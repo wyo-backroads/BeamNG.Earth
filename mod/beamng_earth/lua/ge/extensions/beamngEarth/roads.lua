@@ -76,6 +76,7 @@ M.enabled = true
 -- (key "s<tx>_<ty>") carry the render-only shapes SIGN_WHATS; switched off, their objects go but each tile keeps its data
 -- (signData) to show again at once
 M.signsEnabled = true
+M.constructionEnabled = true
 M.SIGN_WHATS = { 'exits', 'mileposts', 'merges', 'speeds', 'dirs', 'rsigns', 'autobahn' }
 local signParts = { signs = true }       -- permanent geotile signs and the optional streamed shapes
 for _, what in ipairs(M.SIGN_WHATS) do signParts[what] = true end
@@ -606,6 +607,7 @@ local function dropTile(key)
   if t.wire then deleteQ[#deleteQ + 1] = t.wire end
   for _, w in ipairs(M.SIGN_WHATS) do if t[w] then deleteQ[#deleteQ + 1] = t[w] end end
   if t.signs then deleteQ[#deleteQ + 1] = t.signs end
+  if t.construction then deleteQ[#deleteQ + 1] = t.construction end
   -- and its meshes not made yet (from KyzoFox's 1.5.4, PR #64): a tile sent again under the same key left its old
   -- walkQ / held / createQ entries, which were then made for the new tile from pooled shape paths that had just been
   -- reported gone and refilled with another tile's shape: that tile's buildings drawn here at its ground height (houses
@@ -971,7 +973,7 @@ M.geoStats = { tiles = 0, kept = 0, replaced = 0, skins = 0, skinSwaps = 0, exac
 local geotile = require('beamngEarth/geotile')
 local geodesy = require('beamngEarth/geodesy')
 local anchorObj = nil       -- the current anchor (geodesy) the geotiles are placed into (M.update, onTile)
-M.CONTENT_WHATS = { 'signs', 'deck', 'bld', 'bld2', 'bld3', 'bld4', 'bldcol', 'wire', 'tunnel', 'rail', 'rail2', 'rail3', 'railcol', 'railcol2', 'railcol3', 'buscol' }
+M.CONTENT_WHATS = { 'signs', 'construction', 'deck', 'bld', 'bld2', 'bld3', 'bld4', 'bldcol', 'wire', 'tunnel', 'rail', 'rail2', 'rail3', 'railcol', 'railcol2', 'railcol3', 'buscol' }
 M.SKIN_WHATS = { 'road', 'walk', 'walkcol', 'puddle', 'bank' }     -- (puddle: shown only while wet, M.setPuddles; bank: winter W3's snowbanks, render only, with winter on)
 
 local swapState = nil        -- a generation swap being staged: { gen, parts, tiles } (M.swapBegin)
@@ -1179,9 +1181,9 @@ local function queueGeoParts(key, t, data)
   local lean = t.parts.bldcol ~= nil
   local leanRail = t.parts.railcol ~= nil
   for _, what in ipairs(M.CONTENT_WHATS) do
-    if t.parts[what] then
+    if t.parts[what] and (what ~= 'construction' or M.constructionEnabled) then
       local q = { key = key, what = what, tile = t, geo = true,
-        renderOnly = (M._cliffsOn and (M.isCliff(what) or M.isCliffStrip(what))) or what == 'wire' or what == 'signs' or (lean and what:sub(1, 3) == 'bld' and what ~= 'bldcol') or (leanRail and isRailDrawn(what)) }
+        renderOnly = (M._cliffsOn and (M.isCliff(what) or M.isCliffStrip(what))) or what == 'wire' or what == 'signs' or what == 'construction' or (lean and what:sub(1, 3) == 'bld' and what ~= 'bldcol') or (leanRail and isRailDrawn(what)) }
       if not q.renderOnly then t.colWant[what] = true end
       if q.renderOnly or M.collideNear(t) then walkQ[#walkQ + 1] = q else parked[#parked + 1] = q end
     end
@@ -1221,11 +1223,15 @@ function M.onGeoTile(msg, currentAnchor, a)
     -- the same content again (a server restart): its objects stay; the new message's slots are not used
     dropMessageSlots(msg)
     old.anchor, old.orphan = currentAnchor, nil
-    if old.parts.signs and (old.signImport == 'failed' or (old.signs and not scenetree.findObjectById(old.signs))) then
-      if old.signs then slotObjGone(old.signs) end
-      old.signs, old.signImport = nil, 'retryPending'
-      walkQ[#walkQ + 1] = { key = key, what = 'signs', tile = old, geo = true, renderOnly = true,
-        signRetry = true, swap = old.oldPart and old.oldPart.signs ~= nil }
+    for _, what in ipairs({ 'signs', 'construction' }) do
+      local status = what == 'signs' and 'signImport' or 'constructionImport'
+      if old.parts[what] and (what == 'signs' or M.constructionEnabled)
+          and (old[status] == 'failed' or (old[what] and not scenetree.findObjectById(old[what]))) then
+        if old[what] then slotObjGone(old[what]) end
+        old[what], old[status] = nil, 'retryPending'
+        walkQ[#walkQ + 1] = { key = key, what = what, tile = old, geo = true, renderOnly = true,
+          signRetry = true, swap = old.oldPart and old.oldPart[what] ~= nil }
+      end
     end
     -- (its furniture and guard rails again where trees.lua has them no more: a disconnect clears them all, trees.clear;
     -- the poles near the car were gone after a server restart, their wires, part of the tile, still up: the Stelvio,
@@ -1657,7 +1663,7 @@ function M.onExact(msg, currentAnchor)
         walkQ = keep
         local lean = t.parts.bldcol ~= nil
         local q = { key = geoKey(msg.key), what = what, tile = t, geo = true, swap = true,
-          renderOnly = (M._cliffsOn and (M.isCliff(what) or M.isCliffStrip(what))) or what == 'wire' or what == 'signs' or (lean and what:sub(1, 3) == 'bld' and what ~= 'bldcol')
+          renderOnly = (M._cliffsOn and (M.isCliff(what) or M.isCliffStrip(what))) or what == 'wire' or what == 'signs' or what == 'construction' or (lean and what:sub(1, 3) == 'bld' and what ~= 'bldcol')
             or (t.parts.railcol ~= nil and isRailDrawn(what)) }
         walkQ[#walkQ + 1] = q
       end
@@ -1804,7 +1810,7 @@ function M.onTile(msg, currentAnchor, a)
   optionalTileWork(key, 'walk materials', M.loadWalkMaterials, data.walk)
   -- pooled shape files: the server's slot paths instead of the tile's own files
   local slots = {}
-  for _, what in ipairs(withCliffs({ 'road', 'deck', 'walk', 'walkcol', 'bld', 'bld2', 'bld3', 'bld4', 'bldcol', 'wire', 'signs', 'tunnel', 'rail', 'rail2', 'rail3',
+  for _, what in ipairs(withCliffs({ 'road', 'deck', 'walk', 'walkcol', 'bld', 'bld2', 'bld3', 'bld4', 'bldcol', 'wire', 'signs', 'construction', 'tunnel', 'rail', 'rail2', 'rail3',
       'railcol', 'railcol2', 'railcol3', 'barrier', 'buscol', 'exits', 'mileposts', 'merges', 'speeds', 'dirs', 'rsigns', 'autobahn' })) do
     local sl = msgSlot(msg, what)
     if sl then
@@ -1836,6 +1842,13 @@ function M.onTile(msg, currentAnchor, a)
   end
   if type(data.signs) == 'table' and data.signs.shape and type(data.signs.pos) == 'table' then
     walkQ[#walkQ + 1] = { key = key, walk = data.signs, what = 'signs', renderOnly = true, tile = tiles[key] }
+  end
+  if type(data.construction) == 'table' and data.construction.shape and type(data.construction.pos) == 'table' then
+    local t = tiles[key]
+    t.constructionData = data.construction
+    if M.constructionEnabled then
+      walkQ[#walkQ + 1] = { key = key, walk = t.constructionData, what = 'construction', tile = t, renderOnly = true }
+    end
   end
   if type(data.wire) == 'table' and data.wire.shape and type(data.wire.pos) == 'table' then    -- pole wires
     walkQ[#walkQ + 1] = { key = key, walk = data.wire, what = 'wire', tile = tiles[key] }
@@ -2681,7 +2694,7 @@ end
 M.GHOST_FAR_WAIT_S = 2      -- ... from this long after the rebase on
 local ghostSince = nil      -- stopwatch since the last rebase that left ghosts
 
-local WHATS = { 'walk', 'road', 'puddle', 'deck', 'bld', 'bld2', 'bld3', 'bld4', 'bldcol', 'walkcol', 'wire', 'signs', 'tunnel', 'barrier', 'rail', 'rail2', 'rail3', 'railcol', 'railcol2', 'railcol3', 'buscol',
+local WHATS = { 'walk', 'road', 'puddle', 'deck', 'bld', 'bld2', 'bld3', 'bld4', 'bldcol', 'walkcol', 'wire', 'signs', 'construction', 'tunnel', 'barrier', 'rail', 'rail2', 'rail3', 'railcol', 'railcol2', 'railcol3', 'buscol',
   'exits', 'mileposts', 'merges', 'speeds', 'dirs', 'rsigns', 'autobahn' }
 
 -- hello's cliffs ({available, natural, roadCuts}; core.lua): the cliff parts join WHATS, CONTENT_WHATS and SKIN_WHATS
@@ -2990,13 +3003,13 @@ function M.update(gov, currentAnchor, player, view, a, dtSim, dtReal)
       local isRoad = q.what == 'road' or q.what == 'wire' or q.renderOnly   -- render-only meshes
       -- the buildings' and sidewalks' lean meshes are a collision detail (server cdae collision_only): never drawn
       local collide = (q.what == 'bldcol' or q.what == 'walkcol' or q.what == 'railcol' or q.what == 'buscol' or (M._cliffsOn and M.isCliffCollider(q.what))) and 'Collision Mesh' or not isRoad
-      local permanentSign = q.geo and q.what == 'signs'
-      local ok, id = pcall(permanentSign and M._createSign or createWalk, walk, staged and 'None' or collide,
+      local signStatus = q.what == 'construction' and 'constructionImport' or (q.geo and q.what == 'signs' and 'signImport')
+      local ok, id = pcall(signStatus and M._createSign or createWalk, walk, staged and 'None' or collide,
         q.what:sub(1, 3) == 'bld')
-      if permanentSign then
-        t.signImport = nil
+      if signStatus then
+        t[signStatus] = nil
         if not ok then
-          t.signImport = q.signRetry and 'failed' or 'retryPending'
+          t[signStatus] = q.signRetry and 'failed' or 'retryPending'
           if not q.signRetry then
             q.signRetry = true
             signRetries = signRetries or {}
@@ -3311,7 +3324,7 @@ function M.nextWalk(q)
       end
       if cameraCost < k then k, behind = cameraCost, false end
     end
-    if not behind and (not nearest or k < nearest) then nearest = k end
+    if not behind and e.what ~= 'construction' and (not nearest or k < nearest) then nearest = k end
     if drawn and not (M.SURFACE_FIRST and (e.what == 'road' or e.what == 'walk')) then
       local penalty = M.RENDER_AFTER_M
       -- Give signs on the nearby approach time to appear before the other scenery. They still use the normal
@@ -3848,6 +3861,38 @@ function M.setSignsEnabled(on)
       if on and M.enabled and not t.ghost and sign then
         walkQ[#walkQ + 1] = { key = key, walk = sign, what = what, tile = t, renderOnly = true }
       end
+    end
+  end
+  return true
+end
+
+-- The worksite parts have their own switch. Keep the received shape and its slot for a budgeted re-import.
+function M.setConstructionEnabled(on)
+  on = on == true
+  if on == M.constructionEnabled then return false end
+  M.constructionEnabled = on
+  local keep = {}
+  for _, q in ipairs(walkQ) do
+    if q.what ~= 'construction' then keep[#keep + 1] = q end
+  end
+  walkQ = keep
+  for key, t in pairs(tiles) do
+    if t.construction then
+      deleteQ[#deleteQ + 1] = t.construction
+      t.construction = nil
+    end
+    if t.oldPart and t.oldPart.construction then
+      deleteQ[#deleteQ + 1] = t.oldPart.construction
+      t.oldPart.construction = nil
+      if t.oldPartSlot and t.oldPartSlot.construction then
+        slotDrop(t.oldPartSlot.construction)
+        t.oldPartSlot.construction = nil
+      end
+    end
+    t.constructionImport = nil
+    if on and M.enabled and not t.ghost and (t.geo and t.parts.construction or t.constructionData) then
+      walkQ[#walkQ + 1] = { key = key, what = 'construction', tile = t, geo = t.geo,
+        walk = t.constructionData, renderOnly = true }
     end
   end
   return true

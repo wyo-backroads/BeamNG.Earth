@@ -4363,6 +4363,12 @@ end
 function M.setRoadsEnabled(on)
   if roads.setEnabled(on) then net.send({ type = 'roads_reset' }) end
 end
+
+function M.setTownFarmConstructionProps(on)
+  trees.setGroupEnabled(trees.TOWN_FARM_CONSTRUCTION_GROUPS, on)
+  roads.setConstructionEnabled(on)
+end
+
 -- The settings page's graphics the server serves (settings.serverGraphics: { lodScale, lodPx, treeScale, buildingScale,
 -- photoPx, viewM }), after every hello and when one changes (sent only when it differs from the last one sent: applyAll
 -- runs every knob at a level's start). Whether it went out.

@@ -1304,11 +1304,14 @@ STONE_TYPES = {"dry_stone", "drystone", "dry_stone_wall", "stone", "field_stone"
 FIELDSTONE_TYPES = {"dry_stone", "drystone", "dry_stone_wall", "field_stone", "fieldstone", "rubble",
                     "cobblestone", "cobblestones", "pebblestone"}
 STONE_MATERIALS = FIELDSTONE_TYPES | {"stone", "granite", "limestone", "sandstone", "slate", "flint", "schist", "basalt"}
-STONE_CLASSES = {"wall", "retaining_wall"}
+RETAINING_TYPES = {"retaining", "retaining_wall"}
+STONE_CLASSES = {"wall", *RETAINING_TYPES}
 STONE_GATE_TYPES = {"gate", "lift_gate", "swing_gate", "kissing_gate"}
 STONE_H_M = 1.1
 STONE_LOCAL_H_M = .9
 STONE_LOCAL_MAX_H_M = 1.65
+STONE_RETAINING_H_M = .85
+STONE_RETAINING_PROBE_M = 1.15
 STONE_H_RANGE = (0.4, 2.5)
 STONE_THICK_M = 0.5         # (roadmesh.WALL_COPING_M: all of its top is stone, no strip of soil)
 STONE_FOOT_M = 0.3
@@ -1325,7 +1328,7 @@ def stone_height(feats, i):
 
 
 def _stone_wall(feats, i, country=None, tags=None):
-    """Height and masonry for an explicitly stone wall or a low, untyped European wall."""
+    """Height, masonry and terrain-fit flag for mapped stone and low European walls."""
     from europeinfra import COUNTRIES
 
     classes = feats.attrs.get("class")
@@ -1335,9 +1338,11 @@ def _stone_wall(feats, i, country=None, tags=None):
     if barrier not in STONE_CLASSES:
         return None
     wall, material = tags.get("wall", ""), tags.get("material", "")
-    mapped = (wall in STONE_TYPES or wall in ('', 'retaining_wall', 'boundary') and material in STONE_MATERIALS)
+    retaining = barrier in RETAINING_TYPES or wall in RETAINING_TYPES
+    mapped = (wall in STONE_TYPES or wall in {'', 'boundary', *RETAINING_TYPES} and material in STONE_MATERIALS)
     local = country in COUNTRIES and barrier == 'wall' and not wall and not material
-    if not (mapped or local):
+    local_retaining = country in COUNTRIES and retaining and wall in {'', *RETAINING_TYPES} and not material
+    if not (mapped or local or local_retaining):
         return None
     try:                            # Overture's height, else the OSM tag
         h = float(np.asarray(feats.attrs.get("height"))[i])
@@ -1348,12 +1353,16 @@ def _stone_wall(feats, i, country=None, tags=None):
             h = float(tags.get("height", "").replace("m", "").strip())
         except ValueError:
             h = float("nan")
+    if local_retaining:
+        if math.isfinite(h) and not STONE_H_RANGE[0] <= h <= STONE_H_RANGE[1]:
+            return None
+        return h, None, True
     if local and not mapped:
         if math.isfinite(h) and not STONE_H_RANGE[0] <= h <= STONE_LOCAL_MAX_H_M:
             return None
-        return h if math.isfinite(h) else STONE_LOCAL_H_M, 'fieldstone'
+        return h if math.isfinite(h) else STONE_LOCAL_H_M, 'fieldstone', False
     masonry = 'fieldstone' if wall in FIELDSTONE_TYPES or material in FIELDSTONE_TYPES else None
-    return h if STONE_H_RANGE[0] <= h <= STONE_H_RANGE[1] else STONE_H_M, masonry
+    return h if STONE_H_RANGE[0] <= h <= STONE_H_RANGE[1] else STONE_H_M, masonry, False
 
 
 def _resample(line, step):
@@ -1374,6 +1383,19 @@ def _resample(line, step):
 
 def _wall_runs(keep):
     return np.flatnonzero(np.diff(np.r_[False, keep, False])).reshape(-1, 2)
+
+
+def _retaining_ground(frame, elev, runs):
+    """Probe the wall footprint and the slope flanks in a batch for newly supported retaining walls."""
+    selected = [(xy, normal) for xy, _along, normal, _h, _masonry, retaining in runs if retaining]
+    if not selected:
+        return iter(())
+    probes = np.concatenate([xy[:, None] + normal[:, None] * np.array(
+        [-STONE_RETAINING_PROBE_M, -STONE_THICK_M / 2, STONE_THICK_M / 2, STONE_RETAINING_PROBE_M])[None, :, None]
+                             for xy, normal in selected])
+    heights = _ground_samples(frame, elev, probes.reshape(-1, 2)).reshape(-1, 4)
+    cuts = np.cumsum([len(xy) for xy, _normal in selected])[:-1]
+    return iter(np.split(heights, cuts))
 
 
 def stone_walls(frame, infra_fn, box, elev, roads=(), *, country=None, context_out=None):
@@ -1407,7 +1429,7 @@ def stone_walls(frame, infra_fn, box, elev, roads=(), *, country=None, context_o
         boxes = feats.boxes(frame)
         margin = pad + STONE_GATE_GAP_M + STONE_STEP_M
         nearby = ((boxes[:, 2:] >= lo_xy - margin) & (boxes[:, :2] <= hi_xy + margin)).all(axis=1)
-        classes = feats.attrs.get('class')
+        classes, subtypes = feats.attrs.get('class'), feats.attrs.get('subtype')
         for i in np.flatnonzero(nearby):
             fid = str(feats.ids[i])
             if fid in seen:
@@ -1415,24 +1437,32 @@ def stone_walls(frame, infra_fn, box, elev, roads=(), *, country=None, context_o
             kind = int(feats.kind[i])
             if kind == mapgeom.POINT:
                 cls = str(classes[i]).strip().lower() if classes is not None else ''
-                if cls in STONE_GATE_TYPES or _tags(feats, i).get('barrier') in STONE_GATE_TYPES:
+                barrier = _tags(feats, i).get('barrier')
+                opening = barrier == 'entrance' or (cls == 'entrance' and subtypes is not None and subtypes[i] == 'barrier')
+                if cls in STONE_GATE_TYPES or barrier in STONE_GATE_TYPES or opening:
                     gates.append(boxes[i, :2])
                     seen.add(fid)
                 continue
             if kind not in (mapgeom.LINE, mapgeom.POLYGON):
                 continue
-            wall = _stone_wall(feats, i, country)
+            tags = _tags(feats, i)
+            wall = _stone_wall(feats, i, country, tags)
             if wall is None:
                 continue
-            h, masonry = wall
+            h, masonry, retaining = wall
             seen.add(fid)
-            if _deck_level_hint(feats, i):
+            if (_deck_level_hint(feats, i) or tags.get("location") in {"underground", "underwater", "underground_passage"}
+                    or tags.get("tunnel") in {"yes", "true", "1"}):
                 continue
             try:
                 lv = float(np.asarray(feats.attrs.get("level"))[i])
             except (TypeError, ValueError, IndexError):
-                lv = 0.0
-            if lv != 0 and math.isfinite(lv):
+                lv = float("nan")
+            try:
+                layer = float(tags.get("layer", 0.0))
+            except ValueError:
+                layer = 0.0
+            if any(math.isfinite(v) and v != 0 for v in (lv, layer)):
                 continue
             for part in feats.parts(i):
                 if not part or len(part[0]) < 2:
@@ -1451,7 +1481,7 @@ def stone_walls(frame, infra_fn, box, elev, roads=(), *, country=None, context_o
                     normal = np.column_stack((-d[:, 1], d[:, 0]))
                     for a, b in _wall_runs(in_halo):
                         sl = slice(a, b+1)
-                        lines.append((xy[sl], along[sl], normal[sl], h, masonry))
+                        lines.append((xy[sl], along[sl], normal[sl], h, masonry, retaining))
     if not lines:
         return []
 
@@ -1464,7 +1494,7 @@ def stone_walls(frame, infra_fn, box, elev, roads=(), *, country=None, context_o
     all_blocked = road_index.near(np.concatenate(probes_by_line), STONE_ROAD_GAP_M)
     runs = []
     offset = 0
-    for (xy, along, normal, h, masonry), probes in zip(lines, probes_by_line):
+    for (xy, along, normal, h, masonry, retaining), probes in zip(lines, probes_by_line):
         blocked = all_blocked[offset:offset + len(probes)]
         offset += len(probes)
         if len(gates):
@@ -1476,18 +1506,30 @@ def stone_walls(frame, infra_fn, box, elev, roads=(), *, country=None, context_o
         keep = ~(blocked[:len(xy)-1] | blocked[1:len(xy)] | blocked[len(xy):])
         for a, b in _wall_runs(keep):
             sl = slice(a, b+1)
-            runs.append((xy[sl], along[sl], normal[sl], h, masonry))
+            runs.append((xy[sl], along[sl], normal[sl], h, masonry, retaining))
     if not runs:
         return []
     allxy = np.concatenate([r[0] for r in runs])
     lat, lon, _ = frame.enu_to_geodetic(allxy[:, 0], allxy[:, 1], np.zeros(len(allxy)))
     _, _, z = frame.geodetic_to_enu(lat, lon, np.asarray(elev(lat, lon), np.float64))
     z = np.asarray(z, np.float64)
+    flanks = _retaining_ground(frame, elev, runs)
     out, k = [], 0
-    for xy, along, normal, h, masonry in runs:
+    for xy, along, normal, h, masonry, retaining in runs:
         zz = z[k:k + len(xy)]
         k += len(xy)
-        finite = np.isfinite(zz)
+        if retaining:
+            terrain = next(flanks)
+            low = np.minimum(zz, terrain[:, 1:3].min(1))
+            relief = np.abs(terrain[:, -1] - terrain[:, 0])
+            height = h if np.isfinite(h) else np.clip(relief + .20, STONE_RETAINING_H_M, STONE_H_RANGE[1])
+            # Keep the cap visible at the mapped line and the foundation buried on the lower face.
+            tops = np.maximum(low + height, zz + .10)
+            feet = low - STONE_FOOT_M
+            finite = np.isfinite(tops) & np.isfinite(feet) & (tops - low <= STONE_H_RANGE[1] + .01)
+        else:
+            tops, feet = zz + h, zz - STONE_FOOT_M
+            finite = np.isfinite(zz)
         mid = (xy[:-1] + xy[1:]) / 2
         inside = geotiles.box_owns(box, *mid.T)
         valid = finite[:-1] & finite[1:]
@@ -1497,9 +1539,9 @@ def stone_walls(frame, infra_fn, box, elev, roads=(), *, country=None, context_o
         for sink, have in options:
             for a, b in _wall_runs(have):
                 sl = slice(a, b+1)
-                nl, top = normal[sl], zz[sl] + h
+                nl, top = normal[sl], tops[sl]
                 sink.append({"base": xy[sl] + nl * (STONE_THICK_M / 2), "toward": nl, "top": top, "back_top": top,
-                             "foot": zz[sl] - STONE_FOOT_M, "thick": np.full(len(top), STONE_THICK_M), "parapet": True,
+                             "foot": feet[sl], "thick": np.full(len(top), STONE_THICK_M), "parapet": True,
                              "concrete": False, "mountain": False, "rock": False, "masonry": masonry,
                              "uv_along": along[sl]})
     return out

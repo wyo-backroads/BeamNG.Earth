@@ -527,8 +527,10 @@ end
 -- Mapped chain-link fences and noise walls (server fences.py): West Coast USA's chain-link panel (2.04 m along
 -- its x, the origin at the forward end) and its concrete noise blocker (4 m along its y).
 M.CATALOG.chainlink = { { '/art/shapes/objects/s_chainlink_old', 1.76 } }
+M.CATALOG.construction_chainlink = M.CATALOG.chainlink
 M.CATALOG.noisewall = { { WCA .. 'objects/s_concrete_noiseblocker', 2.4 } }
 M.GROUP_MAX_M.chainlink = 800
+M.GROUP_MAX_M.construction_chainlink = M.GROUP_MAX_M.chainlink
 M.GROUP_MAX_M.noisewall = 2000
 for group, asset in pairs(require('beamngEarth/frFenceAssets')) do
   M.CATALOG[group] = { asset }
@@ -843,6 +845,11 @@ M.forests = 0
 -- MihneaTeodorStoica's PR #321.)
 -- (lampglow: the lamps' far glow, night only: nightlights.lua turns it on after dusk)
 M.groupOff = { lampglow = true, fr_crop_cereal_preharvest = true }
+M.TOWN_FARM_CONSTRUCTION_GROUPS = {
+  'fr_wheelie_dumpster_green', 'fr_wheelie_dumpster_blue', 'fr_wheelie_dumpster_yellow', 'fr_rolloff_skip',
+  'fr_baguette_display', 'fr_produce_crates', 'fr_flower_buckets', 'fr_farm_tractor', 'fr_farm_hay_trailer',
+  'fr_farm_square_bales', 'fr_farm_covered_firewood', 'fr_farm_milk_churns', 'towercrane', 'construction_chainlink',
+}
 -- The settings' tree density (settings.lua 'trees', the quality presets): scales of the rings' ranks (how many of a
 -- tile's items show at a distance) and of the tiles' item caps; and the tree draw distance (settings 'treeDistance',
 -- split from the density 2026-10-28, the user: "give player much more control in the graphics settings"): the rings'

@@ -30,8 +30,8 @@ Install **French Plates avec départements** by psioptimus in BeamNG's Mods Mana
 - **Paris and town centres.** Look for small stock BeamNG trees, awnings, black sidewalk bollards, corner rails, cobbled squares, still-water fountains and café seating. Furniture needs a suitable mapped location and clear space away from road lanes and ramps.
 - **Shopfronts.** Check fitted awnings, café tables and chairs, produce and baguette displays. This tester removes generated storefront signs and their streaming work.
 - **Paris fixes.** Listen and look for cobbles on Avenue de Ségur. Check that the dome at Hôtel des Invalides is seated on its base and that the Eiffel Tower lighting comes on at night.
-- **Rural props and details.** Look for tractors and trailers near barns, firewood, milk churns, dumpsters, bottle banks, C6 bus-stop signs, and cycle racks. Round bales now appear in roughly 70% of eligible cereal fields before placement and density limits, and stay year-round.
-- **Farmland.** Compare the tapered edges of standing crops from free camera with the softer soil and furrows from the roadside. Around Norges-la-Ville, crops should follow the field margin and leave roads and the mapped village clear.
+- **Town, farm and construction props.** This switch is on by default under BeamNG.Earth’s **World** settings. In towns, look for more wheelie bins, skips and shop displays. Near farm buildings, look for tractors, hay trailers, stacked square bales, covered firewood and milk churns. Toggle the switch at a loaded site and check that permanent signs, walls, bollards and round field bales stay visible.
+- **Farmland.** Try the plowed fields in Detail or Terrain mode. Low passes in free camera should show shallow 3D relief that fades at the field edge. From the roadside, check the tapered crop rows and the clear road through Norges-la-Ville.
 - **Tolls and water towers.** Check fitted huts and clearance at toll plazas, roof seams and edges, lighting and payment details. On concrete water towers, look for panel seams, louvres and access details.
 - **Alpine gondolas.** Follow the cables from the valley to the upper station in free camera. Look for fixed cabins and pylons aligned to the mapped route. Existing station buildings stay in place, with separate cable entrances where there is room beside them.
 
@@ -42,7 +42,8 @@ Install **French Plates avec départements** by psioptimus in BeamNG's Mods Mana
 - **French rural and motorway details.** Look for campsites, service and toll approaches, route panels, priority signs, emergency phones and shoulder lay-bys, tunnel entrance and exit signs, and local attractions. Their placement depends on available map data.
 - **Speed reminders.** Check for more frequent **RAPPEL** plates below confirmed speed limits on motorways and selected rural roads. Drive the posted direction to see the front of the board.
 - **Winter signs.** Look for the blue chain requirement and its crossed-out end sign on the same route. Winter-equipment zones have separate entry and exit boards, with **RAPPEL** along longer approaches. Selected passes get a slippery-road triangle with a **Verglas fréquent** plate. A manual report or drive profile records whether the tile’s sign mesh loaded.
-- **Stone walls.** Look for rounded fieldstone on mapped low walls around European villages and on selected cliff-side backroads. Check room at gates, driveways, bends, and junctions.
+- **Stone walls.** Look for rounded fieldstone on mapped low walls around European villages and on selected cliff-side backroads. Mapped retaining walls can now appear when their material is unspecified. Check room at gates, driveways, bends and junctions.
+- **Construction signs.** Look for yellow temporary warnings, folding stands and cones on the approach to mapped worksites. Where the map tags indicate a specific temporary restriction, check the corresponding sign. Toggle the props setting to compare.
 - **Headlight reflection.** At night, approach a speed-limit sign, a town-entry board, and a motorway direction sign. Compare the faces with the headlights off and on.
 - **French plate departments.** With **Dynamic License Plates** enabled in BeamNG.drive, spawn a fresh vehicle with a stock configuration in Moulin d’Épuyer (74), Paris (75), Lyon (69), Dijon (21) or Calais (62). Check the pack’s lettering and the local badge on the right. After the plate appears, use Vehicle Config to pick a different plate design and text. Check both after the vehicle reloads.
 - **Roundabout approaches.** Check smoother entry and exit pavement, give-way paint, splitter islands, and curved sidewalk returns. Raised curbs and gravel should stay out of the driving lanes at splits.
@@ -62,6 +63,7 @@ Coordinates point to the feature or an approach area. Choose a nearby driving la
 | Lyon Pont Alphonse Juin | `45.76332, 4.82955` | Saône water coverage, the quay and both bridge approaches |
 | Norges-la-Ville | `47.40866, 5.07665` | Fields and terrain detail should stop at the village; compare the road view and free camera |
 | Norges-la-Ville, Rue des Sources | `47.40653, 5.07927` | Use free camera above the road to inspect the crop edge and row ends |
+| Norges-la-Ville, east of Rue des Sources | `47.40692, 5.08173` | Lower the camera over the plowed soil to inspect the 3D relief |
 | Paris Avenue de Ségur | `48.85028, 2.30851` | Cobbled road surface and tire audio |
 | Wisques industrial area | `50.72514, 2.16942` | Workshop and municipal industrial frontages |
 | L’Isle-d’Abeau | `45.60001, 5.23453` | Retail halls and commercial frontages |
@@ -77,6 +79,7 @@ Coordinates point to the feature or an approach area. Choose a nearby driving la
 | Dijon former Église Saint-Jean and Saint-Michel | `47.32033, 5.03619` / `47.32104, 5.04526` | Compare Saint-Jean’s Gothic needle and Saint-Michel’s Renaissance treatment with Notre-Dame. |
 | Calais water tower and bakery | `50.9571147, 1.8761574` / `50.9578848, 1.8495759` | Tower surface detail and storefront display |
 | Calais café | `50.95158, 1.85380` | Outdoor seating where the frontage has room |
+| Vienne countryside | `45.4748620, 4.8118781` | Check for covered firewood beside the farm buildings and toggle the decor setting |
 | Leulinghem field | `50.7171765, 2.1869934` | Look east from Rue de Wisques for round bales |
 | Calais eastern fields | `50.95742, 1.92249` | Check the newly selected field from a nearby road for year-round round bales |
 | Dijon D700 | `47.3445220, 5.1521456` | Start on heading 283°, then drive the opposing approach |
@@ -86,6 +89,9 @@ Coordinates point to the feature or an approach area. Choose a nearby driving la
 | Route du Val-Fleury westbound | `45.5228189, 4.4992638` | Start at heading 246° and follow the bend to the 80 km/h **RAPPEL** board |
 | Trémouille D22, Route de l’Artense | `45.4050024, 2.6814711` | Four short fieldstone walls beside the roundabout |
 | Gavrelle D33, Rue de Rœux | `50.3286460, 2.8861118` | Low fieldstone walls along the village road |
+| Bourgoin-Jallieu, Montée de la Croix Blanche | `45.6015849, 5.2284865` | Retaining wall alongside the road, with the pavement clear |
+| Aubervilliers, Square du Docteur Pesqué | `48.9144705, 2.3810574` | Approach north-northeast on heading 019° for the Métro construction warning |
+| Paris, Hôpital Lariboisière | `48.8837264, 2.3527847` | Approach east on heading 083° for the hospital worksite warning |
 | Route de La Planta, Les Sept Laux | `45.2674414, 5.9543443` | Drive southwest to a new colliding fieldstone parapet on the downhill shoulder |
 | Moulin d’Épuyer, D236 | `46.23015, 6.53233` | Start heading 152° and follow the bend southeast. The blue chain sign faces this approach from the right shoulder near `46.22993, 6.53248`. Check that the house beside the bend clears the road. |
 | Col de Bussang, N66 | `47.8724859, 6.8351238` / `47.8815681, 6.9497785` | Eastbound chain start with **Verglas fréquent**, then the crossed-out chain sign at the end of the section |

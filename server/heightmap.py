@@ -195,6 +195,14 @@ class ChunkCache:
         with self.lock:
             return any(k in self.dirty for k in ks)
 
+    def discard(self, ks):
+        """Let a later build recompute temporarily incomplete terrain chunks."""
+        with self.lock:
+            for k in ks:
+                self.chunks.pop(k, None)
+                self.geo.pop(k, None)
+                self.dirty.discard(k)
+
     def put(self, k, u, geo=None):
         with self.lock:
             self.dirty.discard(k)

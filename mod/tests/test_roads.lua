@@ -600,6 +600,41 @@ roads.onTile({anchorId=3,key='0_0',path='/t/signs.json',n=0},3); roads.update(go
 T.check(#statics() == 1, 'revisited signs do not duplicate')
 roads.onDrop({anchorId=3,key='0_0'}); roads.update(gov,3)
 T.check(#statics() == 0, 'sign mesh deleted with tile')
+
+do
+  roads.reset()
+  local site, sign, barrier = '/t/site.cdae', '/t/permanent_signs.cdae', '/t/permanent_barrier.cdae'
+  local msg = { anchorId = 3, key = '0_0', data = { chunks = {}, construction = { shape = site, pos = {0, 0, 0} },
+    signs = { shape = sign, pos = {0, 0, 0} }, barrier = { shape = barrier, pos = {0, 0, 0} } } }
+  local function objects()
+    local made = {}
+    for _, o in ipairs(statics()) do made[o.fields.shapeName] = o end
+    return made
+  end
+  T.check(roads.constructionEnabled, 'construction is shown by default')
+  roads.onTile(msg, 3)
+  roads.setConstructionEnabled(false)
+  roads.update(gov, 3)
+  local before = objects()
+  T.check(not before[site] and before[sign] and before[barrier], 'off cancels queued construction only')
+  T.check(before[barrier] and before[barrier].fields.collisionType == 'Visible Mesh Final',
+    'the permanent barrier keeps its collision')
+
+  roads.setConstructionEnabled(true)
+  roads.update(gov, 3)
+  local on = objects()
+  T.check(on[site] and on[site].fields.collisionType == 'None', 'on restores the held render-only construction shape')
+  roads.setConstructionEnabled(false)
+  roads.update(gov, 3)
+  local off = objects()
+  T.check(not off[site] and off[sign] == before[sign] and off[barrier] == before[barrier],
+    'off removes shown construction and keeps the same permanent objects')
+  roads.setConstructionEnabled(true)
+  roads.update(gov, 3)
+  T.check(#statics() == 3 and objects()[site], 'construction returns once without respawning the other objects')
+  roads.reset()
+end
+
 -- the materials' prewarm shape, and its sibling in the dirt and gravel strips' vertex format when the server wrote one
 do
   roads.reset()

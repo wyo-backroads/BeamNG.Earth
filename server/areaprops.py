@@ -102,7 +102,7 @@ TRAILER_MIN_M2 = 2000.0
 NA = {"US", "CA"}
 
 # --- construction sites: the stock chain-link panel (2.04 m, origin at its forward end); a tower crane (G_TC)
-G_HOARD, HOARD_LEN, HOARD_H, HOARD_LIFT = "chainlink", 2.04, 1.76, 0.16
+G_HOARD, HOARD_LEN, HOARD_H, HOARD_LIFT = "construction_chainlink", 2.04, 1.76, 0.16
 # (2026-11-11, the user in game: "do we have a better crane model or textures?": West Coast USA's s_crane_tower, a
 # yellow lattice tower crane, 39 m to its jib, the jib 64 m, origin at the mast's foot; Italy's two low-poly pieces
 # stood as a thin grey tripod with an angled arm)

@@ -406,7 +406,7 @@ def _memattr_loop(every_s, extra_roots=None, exclude=()):
 
 
 def init(cache_dir, offline, roads, grading, road_widths, surface, warm_q, log_level=logging.INFO, airports=False,
-         sea=False, nice=0, roads_in_ground=None, gas_stations=False):
+         sea=False, nice=0, roads_in_ground=None, gas_stations=False, terrain_drawn=True):
     """nice: this worker's niceness on top of the server's (earthd NICE_*): the terrain blocks' workers keep the
     server's own, the road tiles' and the far field's run below them, so the ground under the car wins the server's
     few cores (2026-10-19: at 180 mph the next block waited 6 s behind the road tiles ahead and a ball fell off the
@@ -433,6 +433,7 @@ def init(cache_dir, offline, roads, grading, road_widths, surface, warm_q, log_l
     sampler.maybe_start(f".{os.getpid()}")      # BNGE_SAMPLE: this worker's own sampling profile (debugging)
     xproc.PRIORITY = nice
     _s = _State(cache_dir, offline, roads, grading, road_widths, surface, airports, sea, gas_stations)
+    _s.terrain_drawn = terrain_drawn
     if warm_q is not None:      # (only the block pools plan roads ahead: the far, road and far building pools pass None)
         blockcache.warm()       # (and build blocks: their cache's code id now)
         threading.Thread(target=_read_warm, args=(warm_q,), daemon=True, name="warm-read").start()
@@ -904,7 +905,8 @@ def stale_probe(aid, lat, lon, hm_zoom, q, cx, cy, size, gens, fuel_pads=None):
     try:
         bc = blockcache.begin(_s.cache_dir, geodesy.EnuFrame(lat, lon), hm_zoom, cx, cy, size, q,
                               blockcache.settings(g is not None, getattr(_s, "md", None), _s.widths, _s.surface,
-                                                  getattr(_s, "sea", None), _s.airports, getattr(_s, "lids", None)),
+                                                  getattr(_s, "sea", None), _s.airports, getattr(_s, "lids", None),
+                                                  terrain_drawn=getattr(_s, "terrain_drawn", True)),
                               getattr(_s, "md", None), _s.surface, heightmap.ChunkCache())
         if bc is None:
             return None
@@ -945,7 +947,8 @@ def _build(aid, lat, lon, hm_zoom, q, cx, cy, size, out_dir, name, ter_name=None
         t1 = time.perf_counter()
         bc = blockcache.begin(_s.cache_dir, frame, hm_zoom, cx, cy, size, q,
                               blockcache.settings(g is not None, getattr(_s, "md", None), _s.widths, _s.surface,
-                                                  getattr(_s, "sea", None), _s.airports, getattr(_s, "lids", None)),
+                                                  getattr(_s, "sea", None), _s.airports, getattr(_s, "lids", None),
+                                                  terrain_drawn=getattr(_s, "terrain_drawn", True)),
                               getattr(_s, "md", None), _s.surface, chunks)
         got = bc.hit(out_dir, name, ter_name, tuple(ground_at), _s.surface is not None) if bc is not None else None
         if bc is None:
@@ -995,12 +998,25 @@ def _build(aid, lat, lon, hm_zoom, q, cx, cy, size, out_dir, name, ter_name=None
             z = roadsmod.block_arch_raise(tun, cell_fn, frame, la, lo, z, (cx - half, cy - half, cx + half, cy + half))
             part_s["arch"] = part_s.get("arch", 0.0) + time.perf_counter() - t1
             return z
+    import farmheight
+
+    field_heights = (farmheight.for_block(frame, _s.surface, cx, cy, size)
+                     if not provisional and ter_name is not None and getattr(_s, "terrain_drawn", True) else None)
+
+    def with_fields(la, lo):
+        return field_heights.add(la, lo, gen(la, lo))
+
     l0_st = {}                  # (a provisional block's L0 roads: its painted roads' corridors flattened, l0roads.py)
     def heights():
-        info = heightmap.generate(frame, gen, os.path.join(out_dir, name), cx, cy, q=q, size=size, keep=keep,
+        info = heightmap.generate(frame, with_fields if field_heights is not None else gen,
+                                  os.path.join(out_dir, name), cx, cy, q=q, size=size, keep=keep,
                                   chunks=chunks, ground_at=tuple(ground_at),
                                   post=l0roads.post_for(frame, _s.surface, cx, cy, size, l0_st) if provisional else None,
                                   disk=bc.disk if bc is not None else None)
+        if field_heights is not None:
+            part_s['farmRelief'] = field_heights.seconds
+            if chunks is not None and field_heights.incomplete:
+                chunks.discard(field_heights.incomplete)
         stages = {"heights": time.perf_counter() - t0, "grading": grade_s[0], **part_s, "anchor": anchor_s, "plan": plan_s,
                   "newShare": float(keep.get("new_share", 1.0)), **l0_st}
         return info, stages
@@ -1825,6 +1841,20 @@ def _french_roadside_inputs(md, frame, tx, ty, pole_profile, keys):
     return roadsmod.cells_of_tile(frame, tx, ty, max(SIGNALS_MARGIN_M, frprioritywarning.MARGIN_M)), [], service_sources
 
 
+def _worksite_sources(md, frame, tx, ty):
+    """Use the tile's mapped land use and infrastructure, with room for approach signs near its edges."""
+    import frworkzones
+    import roads as roadsmod
+
+    land, infra = [], []
+    for key in roadsmod.cells_of_tile(frame, tx, ty, frworkzones.HALO_M):
+        layers = md.cell(key, layers=("land_use", "infrastructure"), kind="demand").layers
+        for name, found in (("land_use", land), ("infrastructure", infra)):
+            if (layer := layers.get(name)) is not None and len(layer):
+                found.append(layer)
+    return land, infra
+
+
 DEM_WARM_MARGIN_M = 250.0   # m round a road tile whose DEM tiles _dem_warm fetches ahead (its roads' overlap, props)
 DEM_WARM_MAX = 64           # DEM tiles at most (a coarse zoom's tile covers the box anyway)
 _dem_warm_ex = None
@@ -2026,6 +2056,7 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
     signal_cells, french_priority_warnings, rural_services = _french_roadside_inputs(
         _s.md, frame, tx, ty, pole_profile, near_cells) if signs is not None else (near_cells, None, None)
     french_regulatory_signs = [] if french_priority_warnings is not None else None
+    P.construction = []
     sign_obstacles=None
     if buildings and euguardrails.enabled():
         import signplacement
@@ -2073,6 +2104,7 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
                                  french_parking_zones=french_parking_zones,
                                  french_priority_warnings=french_priority_warnings, rural_services_sources=rural_services,
                                  french_regulatory_signs=french_regulatory_signs,
+                                 construction=(P.construction, lambda: _worksite_sources(_s.md, frame, tx, ty)),
                                  development=developmentmod.for_tile(_s.md, frame, tx, ty),
                                  clearance_out=clearance, towns=towns, de_on=de_junctions, de_routes=de_routes,
                                  # (the mapped utility poles mappedpoles.tile_poles draws: no guessed ones along them)
@@ -2501,7 +2533,8 @@ def _roads_tile(aid, lat, lon, zoom, tx, ty, out_dir, vfs_dir, sidewalks, lift, 
                               signs=P.signs, custom_entries=P.custom_entries, wells=P.wells, bld_none=bool(buildings),
                                barrier_mesh=P.barrier_mesh, barrier_chunks=P.barrier_chunks, turbines=P.turbines, towns=P.town_faces,
                                walk_ground=lambda x, y: roadmeshmod.drawn_ground(frame, P.drawn, np.c_[x, y], q),
-                               speed_traps=P.speed_traps, bus_col=P.bus_col, cliff_mesh=P.cliff) + (P.fuel_pads, P.fuel_tried)
+                               speed_traps=P.speed_traps, bus_col=P.bus_col, cliff_mesh=P.cliff,
+                               construction=P.construction) + (P.fuel_pads, P.fuel_tried)
     mark("write")
     return out
 
@@ -2650,7 +2683,7 @@ def _write_geo_content(out_dir, vfs_dir, tile, P):
                                    barrier_chunks=getattr(P, "barrier_chunks", ()),
                                    turbines=getattr(P, "turbines", ()), towns=getattr(P, "town_faces", None),
                                    speed_traps=getattr(P, "speed_traps", ()), bus_col=getattr(P, "bus_col", None),
-                                   cliff_mesh=getattr(P, "cliff", None))
+                                   cliff_mesh=getattr(P, "cliff", None), construction=getattr(P, "construction", None))
         with open(os.path.join(tmpdir, f"roads_0_{tile}_None.json"), encoding="utf-8") as f:
             data = json.loads(f.read())
         files = roadsmod.shape_files(0, tile, None)
@@ -2665,7 +2698,7 @@ def _write_geo_content(out_dir, vfs_dir, tile, P):
             with open(src, "rb") as fh:
                 shape = fh.read()
             _write_bytes(os.path.join(out_dir, dst), shape)
-            if what in ("deck", "signs"):
+            if what in ("deck", "signs", "construction"):
                 # Recovered bridge details or toll artwork can change the mesh without changing its bounds.
                 e["meshHash"] = hashlib.sha1(shape).hexdigest()[:16]
             e["shape"] = f"{vfs_dir}/{dst}"

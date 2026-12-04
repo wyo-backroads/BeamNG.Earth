@@ -230,3 +230,42 @@ class FrenchTownAssetsTest(TestCase):
             return ['FR' if a < -47.5 else 'BE' for a in x]
 
         self.assertEqual(self.models(md, countries_at=border), [])
+
+    def test_shop_display_can_use_clear_frontage_without_a_drawn_sidewalk(self):
+        source = feats('places', [('bread', mapgeom.POINT, [[[27., 16.5]]], 'bakery', {})])
+        source.attrs['basic_category'] = source.attrs.pop('class')
+        md = FakeMD(places=source)
+        obstacle = signplacement.Context([rect(16., 8., 39., 21.)])
+
+        display, = self.models(md, obstacle)
+        self.assertEqual(display[0], 'fr_baguette_display')
+        self.assertGreater(display[2], 7.)
+        self.assertEqual(display[3], 0.)
+        self.assertEqual(self.models(md, obstacle, walks=[self.walk(6.5, 1.2)]), [])
+
+    def test_wheelie_bins_use_homes_with_clear_residential_recesses(self):
+        homes = [(f'home-{i:02}', mapgeom.POLYGON, [rect(x-6., 9., x+6., 17.)], 'house', {})
+                 for i, x in enumerate(range(-110, 111, 18))]
+        homes.append(('closed', mapgeom.POLYGON, [rect(-121., 10., -108., 22.)], 'house', {'abandoned': 'yes'}))
+        md = FakeMD(buildings=feats('buildings', homes))
+        obstacles = signplacement.Context([item[2][0] for item in homes])
+        self.street[0][1].cls = 'residential'
+        with patch('worldprops._hash', return_value=.3):
+            rows = self.models(md, obstacles, walks=[self.walk(5., 1.6)])
+            self.assertEqual(rows, self.models(md, obstacles, walks=[self.walk(5., 1.6)]))
+            self.assertEqual(len(rows), frtownprops.MAX_HOME_BINS)
+            self.assertTrue(all(row[0].startswith('fr_wheelie_dumpster_') and row[2] > 8. for row in rows))
+            self.assertTrue(all(abs(a[1]-b[1]) > 25. for a, b in zip(rows, rows[1:])))
+            self.street[0][1].cls = 'primary'
+            self.assertEqual(self.models(md, obstacles), [])
+
+    def test_deep_active_construction_site_can_place_a_skip_by_its_access(self):
+        sites = feats('land_use', [('worksite', mapgeom.POLYGON, [rect(-20., 11., 20., 82.)],
+                                   'construction', {'landuse': 'construction'})])
+        md = FakeMD(land_use=sites)
+        skip, = self.models(md)
+        self.assertEqual(skip[0], 'fr_rolloff_skip')
+        self.assertGreater(skip[2], 12.)
+        self.assertLess(skip[2], 20.)
+        blocked = signplacement.Context([rect(-20., 11., 20., 82.)])
+        self.assertEqual(self.models(md, blocked), [])

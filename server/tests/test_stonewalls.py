@@ -38,6 +38,14 @@ class StoneWallTest(unittest.TestCase):
         return fences.stone_walls(self.frame, lambda key: feats, box,
                                   lambda la, lo: np.full(np.shape(la), GROUND), roads=roads, **options)
 
+    def point(self, xy, cls, subtype='barrier'):
+        lat, lon, _ = self.frame.enu_to_geodetic(*xy, 0.)
+        return mapgeom.Features(
+            layer='infrastructure', ids=np.array(['opening-1']), kind=np.array([mapgeom.POINT], np.uint8),
+            part_off=np.array([0, 1], np.int64), ring_off=np.array([0, 1], np.int64),
+            coord_off=np.array([0, 1], np.int64), lonlat=np.array([[lon, lat]]),
+            attrs={'subtype': np.array([subtype]), 'class': np.array([cls]), 'tags': np.array(['{}'])})
+
     def test_stone_wall_types(self):
         f = lambda tags, cls="wall": self.line(tags, [[0.0, 0.0], [10.0, 0.0]], cls=cls)  # noqa: E731
         self.assertEqual(fences.stone_height(f({"barrier": "wall", "wall": "dry_stone"}), 0), fences.STONE_H_M)
@@ -89,14 +97,53 @@ class StoneWallTest(unittest.TestCase):
         stone, = self.walls(wall({'material': 'cobblestone', 'barrier': 'retaining_wall'}, cls='retaining_wall'))
         self.assertEqual(stone['masonry'], 'fieldstone')
 
+    def test_explicit_european_retaining_walls_can_use_a_terrain_fit(self):
+        route = [[10., 50.], [90., 50.]]
+        for cls, tags in (('retaining_wall', {'barrier': 'retaining_wall'}),
+                          ('wall', {'barrier': 'wall', 'wall': 'retaining_wall'}),
+                          ('wall', {'barrier': 'wall', 'wall': 'retaining'})):
+            feat = self.line(tags, route, cls=cls)
+            self.assertEqual(self.walls(feat, country='CA'), [])
+            wall, = self.walls(feat, country='FR')
+            np.testing.assert_allclose(wall['top'], GROUND + fences.STONE_RETAINING_H_M, atol=.01)
+
+        for tags in ({'material': 'concrete'}, {'height': '3.2'}, {'layer': '-1'}, {'location': 'underground'}):
+            with self.subTest(tags=tags):
+                feat = self.line({'barrier': 'retaining_wall', **tags}, route, cls='retaining_wall', level=0.)
+                self.assertFalse(self.walls(feat, country='FR'))
+        for height in (None, '2'):
+            tags = {'barrier': 'retaining_wall'}
+            if height:
+                tags['height'] = height
+            feat = self.line(tags, route, cls='retaining_wall')
+
+            def sloped(lat, lon):
+                _, y, _ = self.frame.geodetic_to_enu(lat, lon, np.zeros(np.shape(lat)))
+                return GROUND + 0.7 * (y - 50.)
+
+            settled, = fences.stone_walls(self.frame, lambda _key: feat, (0., 0., 100., 100.), sloped, country='IT')
+            np.testing.assert_allclose(settled['foot'], GROUND - .7 * fences.STONE_THICK_M / 2 - fences.STONE_FOOT_M,
+                                       atol=.01)
+            target = float(height) if height else 2 * fences.STONE_RETAINING_PROBE_M * .7 + .20
+            np.testing.assert_allclose(settled['top'] - settled['foot'], target + fences.STONE_FOOT_M, atol=.01)
+
+    def test_retaining_wall_keeps_gateway_and_road_clear(self):
+        feat = self.line({'barrier': 'retaining_wall'}, [[10., 50.], [90., 50.]], cls='retaining_wall')
+        road = ('road', Spec(6.), np.array([[50., 0., GROUND], [50., 100., GROUND]]), None)
+        keep, = self.walls(mapgeom.concat(self.point((70., 50.), 'entrance', 'building'), feat), country='FR')
+        self.assertGreater(keep['base'][-1, 0], 80.)
+        gate = self.point((70., 50.), 'entrance')
+        left, middle, right = self.walls(mapgeom.concat(gate, feat), roads=[road], country='FR')
+        self.assertLess(left['base'][-1, 0], 47.)
+        self.assertGreater(middle['base'][0, 0], 53.)
+        self.assertLess(middle['base'][-1, 0], 70. - fences.STONE_GATE_GAP_M)
+        self.assertGreater(right['base'][0, 0], 70. + fences.STONE_GATE_GAP_M)
+        mesh = roadmesh.tunnel([], (0., 0., 0.), walls=[left, middle, right])
+        self.assertTrue(all(n == 2 for n in edge_counts(mesh[0], mesh[1]).values()))
+
     def test_mapped_gates_break_the_physical_wall(self):
         wall = self.line({'barrier': 'wall'}, [[10., 50.], [90., 50.]])
-        lat, lon, _ = self.frame.enu_to_geodetic(42., 50., 0.)
-        gate = mapgeom.Features(
-            layer='infrastructure', ids=np.array(['gate-1']), kind=np.array([mapgeom.POINT], np.uint8),
-            part_off=np.array([0, 1], np.int64), ring_off=np.array([0, 1], np.int64),
-            coord_off=np.array([0, 1], np.int64), lonlat=np.array([[lon, lat]]),
-            attrs={'subtype': np.array(['barrier']), 'class': np.array(['gate']), 'tags': np.array(['{}'])})
+        gate = self.point((42., 50.), 'gate')
         a, b = self.walls(mapgeom.concat(gate, wall), country='FR')
         self.assertLess(a['base'][-1, 0], 42. - fences.STONE_GATE_GAP_M)
         self.assertGreater(b['base'][0, 0], 42. + fences.STONE_GATE_GAP_M)

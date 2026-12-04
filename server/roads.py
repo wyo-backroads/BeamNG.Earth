@@ -14262,7 +14262,7 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                driveways_out=None, mapped_lamps=None, wear=None, cover_fn=None, sheet_marks=None, v3=None,
                drive=None, median_clearance_out=None, gore_planners=None, route_layers=None, route_roads=None,
                french_crossings=None, french_parking_zones=(), french_priority_warnings=(), rural_services_sources=None,
-               french_regulatory_signs=(), french_roundabout_refuges=None):
+               french_regulatory_signs=(), french_roundabout_refuges=None, construction=None):
     """The chunks of one tile. cells: the mapgeom.Features of the "roads" layer of every cell touching
     the tile; elev(lat, lon) -> metres (the DEM); urban_fn: as road_specs. Features in several cells are
     taken once (by id). The carriageways, then each road's sidewalks / gutters / markings (extras), cut
@@ -15598,6 +15598,24 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                             frame, roads, own_box, poleprofiles.kit_selector(pole_profile, frame), mesh,
                             pavement, obstacles, frlocaldirections.barrier_context(guardrail_rows),
                             guardrails_rows=guardrail_rows, decks=terrain_decks, data=markers))
+                if french and construction is not None and roads:
+                    import frworkzones
+                    import roadrecovery
+
+                    output, sources = construction
+
+                    def worksite_signs():
+                        land, infra = sources()
+                        work_mesh = signmesh.Mesh((x0, y0, 0.))
+                        work_records = frworkzones.add(
+                            frame, roads, own_box, work_mesh, land_use=land, infrastructure=infra, road_features=cells,
+                            way_ids=way_ids, country_at=country_at, ground=ground, obstacles=sign_obstacles,
+                            decks=terrain_decks, guardrails=guardrail_rows, pavement_rings=pavement_rings,
+                            occupied=[r['pos'][:2] for r in (*sign_records, *added) if 'pos' in r])
+                        if work_records:
+                            output.append((work_mesh, work_records))
+
+                    roadrecovery.detail('French worksite scenery', worksite_signs)
                 sign_records.extend(added)
                 if sign_mesh is None and added:
                     signs.append((mesh, sign_records))
@@ -16382,7 +16400,8 @@ def shape_files(aid, tx, ty):
            "bldcol": f"bldcol_{aid}_{tx}_{ty}.cdae", "wire": f"wire_{aid}_{tx}_{ty}.cdae",
            "bld": f"bld_{aid}_{tx}_{ty}.cdae", "tunnel": f"tunnel_{aid}_{tx}_{ty}.cdae",
            "rail": f"rail_{aid}_{tx}_{ty}.cdae", "signs": f"signs_{aid}_{tx}_{ty}.cdae", "railcol": f"railcol_{aid}_{tx}_{ty}.cdae",
-           "barrier": f"barrier_{aid}_{tx}_{ty}.cdae", "buscol": f"buscol_{aid}_{tx}_{ty}.cdae"}
+           "barrier": f"barrier_{aid}_{tx}_{ty}.cdae", "buscol": f"buscol_{aid}_{tx}_{ty}.cdae",
+           "construction": f"construction_{aid}_{tx}_{ty}.cdae"}
     for k in range(2, BLD_PARTS_MAX + 1):
         out[f"bld{k}"] = f"bld_{aid}_{tx}_{ty}_{k}.cdae"
     for k in range(2, RAIL_PARTS_MAX + 1):
@@ -16462,7 +16481,7 @@ def write_tile(out_dir, vfs_dir, aid, tx, ty, chunks, walks=None, road_mesh=None
                props=None, wires=None, park=None, tunnel_mesh=None, fuel=None,
                rail_mesh=None, garage_sound=(), wells=(), guardrail_rows=None, custom_entries=None, decals=True,
                bld_none=False, barrier_mesh=None, barrier_chunks=(), turbines=(), signs=None, towns=None,
-               walk_ground=None, speed_traps=(), bus_col=None, cliff_mesh=None, *, toll_plazas=None):
+               walk_ground=None, speed_traps=(), bus_col=None, cliff_mesh=None, *, toll_plazas=None, construction=None):
     """Write a tile's chunks (atomically), its sidewalk mesh (walks: build_tile's runs, if any:
     `walks_<a>_<tx>_<ty>.cdae`, announced in the tile as "walk": {shape, pos}) and its road mesh
     (road_mesh: roadmesh.build's result: `road_<a>_<tx>_<ty>.cdae`, "road": {shape, pos}; the mod then
@@ -16552,6 +16571,15 @@ def write_tile(out_dir, vfs_dir, aid, tx, ty, chunks, walks=None, road_mesh=None
         if written:
             data["signs"] = {"shape": f"{vfs_dir}/{shape}", "pos": [x0, y0, 0.0]}
             data["regionalSigns"] = records
+    if construction:
+        import roadrecovery
+
+        x0, y0, _, _ = tile_bbox(tx, ty)
+        shape = f"construction_{aid}_{tx}_{ty}.cdae"
+        mesh, records = construction[0]
+        if roadrecovery.detail('worksite mesh', mesh.write, os.path.join(out_dir, shape)):
+            data["construction"] = {"shape": f"{vfs_dir}/{shape}", "pos": [x0, y0, 0.0]}
+            data["constructionSigns"] = records
     if walks:
         x0, y0, _, _ = tile_bbox(tx, ty)
         b = sidewalks.Builder((x0, y0, 0.0), collision=True, ground=walk_ground)

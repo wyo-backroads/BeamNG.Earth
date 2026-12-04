@@ -10,7 +10,7 @@ import dnp
 import geotiles
 
 
-SIGNATURE = 'fr-town-props-4'
+SIGNATURE = 'fr-town-props-5'
 MODELS = {
     'recyclebin': ('fr_bottle_bank', 1.72, 1.28, (.90, .82)),
     'bikestand': ('fr_cycle_rack', 1.18, .92, (1.04, .45)),
@@ -22,15 +22,23 @@ NEAR_M = 10.
 MAX_SHIFT_M = 7.
 PLAZA_EDGE_M = 2.35
 MAX_INFERRED = 3
-MAX_TOWN_PROPS = 8
+MAX_TOWN_PROPS = 12
+MAX_HOME_BINS = 4
+MAX_HOME_TRIALS = 20
+MAX_MAPPED_TRIALS = 32
+HOME_BIN_GAP_M = 24.
+HOME_CLASSES = ('house', 'detached', 'semidetached_house', 'terrace', 'residential', 'apartments')
+HOME_STREETS = ('residential', 'living_street')
+SERVICE_STREETS = (*HOME_STREETS, 'service', 'unclassified', 'tertiary')
+FRONTAGE_REACH_M = 10.
 SHOP_MODELS = {
     'bakery': ('fr_baguette_display', 1.22, (.41, .32)),
     'produce': ('fr_produce_crates', .80, (.54, .33)),
     'florist': ('fr_flower_buckets', 1.13, (.54, .33)),
 }
-SHOP_KINDS = {'bakery': 'bakery', 'greengrocer': 'produce', 'produce_market': 'produce',
-              'fruit_and_vegetable_store': 'produce', 'fruit_and_vegetable_shop': 'produce',
-              'florist': 'florist', 'flower_shop': 'florist'}
+SHOP_KINDS = {'bakery': 'bakery', 'boulangerie': 'bakery', 'greengrocer': 'produce', 'produce_market': 'produce',
+              'fruit_and_vegetable_store': 'produce', 'fruit_and_vegetable_shop': 'produce', 'farm_shop': 'produce',
+              'florist': 'florist', 'flower_shop': 'florist', 'flower_store': 'florist'}
 SHOP_GROUPS = frozenset(model[0] for model in SHOP_MODELS.values())
 BIN_COLOURS = ('green', 'blue', 'yellow')
 WASTE_SKIP = ('fr_rolloff_skip', 1.32, (1.96, .95))
@@ -51,11 +59,13 @@ REVIEWED = (
 )
 
 
-def pavement(roads):
+def pavement(roads, *, all_surfaces=False):
     import signplacement
+    import signroads
 
-    return signplacement.pavement([(spec.width/2, line) for _, spec, line, _ in roads
-                                  if spec.kind in ('paved', 'cobble')])
+    outlines = signroads.Outlines(signroads.polygon(line, spec.width) for _, spec, line, _ in roads
+                                  if len(line) >= 2 and (all_surfaces or spec.kind in ('paved', 'cobble')))
+    return signplacement.Context(outlines)
 
 
 def fits(frame, elev, point, yaw, half, surface, obstacles):
@@ -63,11 +73,15 @@ def fits(frame, elev, point, yaw, half, surface, obstacles):
     angle = math.radians(yaw)
     along = np.array([dmath.cos(angle), dmath.sin(angle)])*half[0]
     across = np.array([-dmath.sin(angle), dmath.cos(angle)])*half[1]
-    x, y = np.asarray([point, point+along+across, point+along-across, point-along+across,
-                       point-along-across, point+along, point-along, point+across, point-across]).T
-    if any(not surface.clear((a, b), .16) or (obstacles is not None and not obstacles.clear((a, b), .16))
-           for a, b in zip(x, y)):
+    footprint = np.asarray([point, point+along+across, point+along-across, point-along+across,
+                            point-along-across, point+along, point-along, point+across, point-across])
+    if any(not surface.clear(p, .16) or (obstacles is not None and not obstacles.clear(p, .16)) for p in footprint):
         return None
+    return _ground_height(frame, elev, footprint)
+
+
+def _ground_height(frame, elev, footprint):
+    x, y = footprint.T
     lat, lon, _ = frame.enu_to_geodetic(x, y, np.zeros(len(x)))
     _, _, z = frame.geodetic_to_enu(lat, lon, elev(lat, lon))
     if not np.isfinite(z).all() or np.ptp(z) > .27:
@@ -251,17 +265,17 @@ def _walk_lift(point, probes, walks, squares):
     return None
 
 
-def _shop_mounts(point, street, half, obstacles):
-    """Put the display beside the shop entrance along a road-facing wall."""
+def _frontage_mounts(point, street, half, obstacles, *, service=False):
+    """Find a road-facing wall at this building, leaving space beside the entrance."""
     from signplacement import inside, distance
 
     if obstacles is None or street is None:
         return
     road = np.asarray(street[:2])
     faces = []
-    for i in obstacles._near(point-2., point+2.):
-        ring = obstacles.rings[i]
-        if not inside(point, ring) and distance(point, ring) > 1.8:
+    for i in obstacles._near_bounds(point-2., point+2.):
+        ring = obstacles._ring(i)
+        if ring is None or (not inside(point, ring) and distance(point, ring) > 1.8):
             continue
         for a, b in zip(ring, np.roll(ring, -1, axis=0)):
             delta = b-a
@@ -273,13 +287,14 @@ def _shop_mounts(point, street, half, obstacles):
             anchor = float(dnp.dot(point-a, u))
             front = a+np.clip(anchor, 0., length)*u
             toward = road-front
-            if dnp.dot(toward, normal) < .65*dnp.norm(toward) or dnp.norm(front-point) > 6.5:
+            if dnp.dot(toward, normal) < .65*dnp.norm(toward) or dnp.norm(front-point) > FRONTAGE_REACH_M:
                 continue
             if not obstacles.visible(front+normal*.18, road):
                 continue
             yaw = math.degrees(dmath.atan2(u[1], u[0]))
-            for shift in (1.38+half[0], -1.38-half[0], 2.25+half[0], -2.25-half[0]):
-                station = anchor+shift
+            offsets = (2.65, -2.65, 3.7, -3.7) if service else (1.38, -1.38, 2.25, -2.25, 3.1, -3.1)
+            for shift in offsets:
+                station = anchor + shift + math.copysign(half[0], shift)
                 if half[0]+.18 <= station <= length-half[0]-.18:
                     centre = a+u*station+normal*(half[1]+.19)
                     faces.append((float(dnp.norm(centre-point)), centre, yaw, u, normal))
@@ -301,7 +316,7 @@ def _waste_sites(frame, box, layers):
         for i in np.flatnonzero(want & np.all(bounds[:, :2] <= high, axis=1) & np.all(bounds[:, 2:] >= low, axis=1)):
             kind = str(classes[i])
             tags = _tags(feats, int(i))
-            if (tags.get('indoor') == 'yes' or tags.get('disused') == 'yes'
+            if (tags.get('indoor') == 'yes' or any(tags.get(k) == 'yes' for k in ('disused', 'abandoned', 'ruins'))
                     or tags.get('location') in ('indoor', 'underground', 'roof')):
                 continue
             ident = str(feats.ids[i])
@@ -325,16 +340,54 @@ def _waste_sites(frame, box, layers):
             waste = tags.get('waste', '')
             if waste in ('dog_excrement', 'cigarette', 'cigarettes', 'glass', 'oil', 'toilets'):
                 continue
-            variant = int.from_bytes(hashlib.blake2s(ident.encode(), digest_size=2).digest(), 'little') % len(BIN_COLOURS)
-            yield ident, np.asarray(point), ('fr_wheelie_dumpster_'+BIN_COLOURS[variant], 1.24, (.73, .47)), None
+            yield ident, np.asarray(point), _bin_model(ident), None
 
 
-def _mapped_sites(frame, md, box, urban, service_roads, walk_cover):
+def _bin_model(ident):
+    digest = hashlib.blake2s(ident.encode(), digest_size=2).digest()
+    colour = BIN_COLOURS[int.from_bytes(digest, 'little') % len(BIN_COLOURS)]
+    return 'fr_wheelie_dumpster_'+colour, 1.24, (.73, .47)
+
+
+def _home_bins(frame, box, layers):
+    """Occasional bins at mapped homes. A clear entrance recess is still required."""
+    import mapgeom
+    from worldprops import _hash, _memo, _tags_of
+
+    for feats in layers:
+        cls = feats.attrs.get('class')
+        if cls is None:
+            continue
+        candidates = _memo(feats, 'fr_home_bins', None, lambda: np.flatnonzero(
+            np.isin(cls, HOME_CLASSES) & (feats.kind == mapgeom.POLYGON)))
+        if not len(candidates):
+            continue
+        bounds = feats.boxes(frame)[candidates]
+        nearby = (np.all(bounds[:, :2] <= box[2:], axis=1) & np.all(bounds[:, 2:] >= box[:2], axis=1))
+        cx, cy = feats.attrs.get('cx'), feats.attrs.get('cy')
+        for i, bounds_for_home in zip(candidates[nearby], bounds[nearby]):
+            ident = str(feats.ids[i])
+            if _hash(ident, 'home-bin') >= .58:
+                continue
+            tags = _tags_of(feats, int(i))
+            if any(tags.get(k) == 'yes' for k in ('abandoned', 'disused', 'ruins', 'construction')):
+                continue
+            if cx is not None and cy is not None and np.isfinite([cx[i], cy[i]]).all():
+                point = frame.geodetic_to_enu(float(cy[i]), float(cx[i]), 0.)[:2]
+            elif feats.clipped is None or not feats.clipped[i]:
+                point = (bounds_for_home[:2] + bounds_for_home[2:]) / 2
+            else:
+                continue
+            if geotiles.box_owns(box, *point):
+                yield ident, np.asarray(point), _bin_model(ident), None
+
+
+def _mapped_sites(frame, md, box, urban, service_roads, walk_cover, home_streets):
     import areaprops
     from shelters import _spot
 
     keys = areaprops._keys_of(frame, box)
-    has_sites = urban or service_roads
+    has_sites = urban or service_roads or walk_cover
     infra = areaprops._layers(md, keys, 'infrastructure') if has_sites else ()
     land = areaprops._layers(md, keys, 'land_use') if has_sites else ()
     batches = [infra] if urban else []
@@ -346,7 +399,7 @@ def _mapped_sites(frame, md, box, urban, service_roads, walk_cover):
     venues = [record for layers in batches for record in sorted(_terraces(frame, box, layers), key=lambda r: r[0])]
     squares = tuple(_squares(frame, box, land)) if urban else ()
     shops = []
-    if urban and (squares or walk_cover):
+    if urban or walk_cover:
         import mapdata
 
         place_layers = list(infra)
@@ -377,7 +430,8 @@ def _mapped_sites(frame, md, box, urban, service_roads, walk_cover):
                 point = _spot(feats, frame, i)
                 if point is not None and _near(box, point):
                     shops.append((str(feats.ids[i]), np.asarray(point), SHOP_MODELS[family], None))
-    return venues, squares, shops, list(_waste_sites(frame, box, (*infra, *land)))
+    homes = _home_bins(frame, box, areaprops._layers(md, keys, 'buildings')) if home_streets else ()
+    return venues, squares, shops, list(_waste_sites(frame, box, (*infra, *land))), list(homes)
 
 
 def _within_site(probes, site):
@@ -406,6 +460,21 @@ def _waste_mounts(point, street, half):
         yield centre+outward*shift, yaw, axis, outward
 
 
+def _skip_mounts(point, site, half, street):
+    # For a deep construction site try the apron by the site boundary too.
+    yield from _waste_mounts(point, street(*point), half)
+    ring, _ = site
+    step = max(1, (len(ring)+7)//8)
+    for i in range(0, len(ring), step):
+        edge = (ring[i] + ring[(i+step) % len(ring)]) / 2
+        delta = point-edge
+        width = float(dnp.norm(delta))
+        if width < 3.:
+            continue
+        inner = edge + delta * (3./width)
+        yield from _waste_mounts(inner, street(*inner), half)
+
+
 def _road_lookup(roads):
     from shelters import NEAR_ROAD_M, _closest
 
@@ -424,60 +493,83 @@ def _road_lookup(roads):
     return closest
 
 
-def _site_rows(frame, box, elev, streets, closest, squares, walks, shops, waste, surface, obstacles, used, countries_at):
+def _site_rows(frame, box, elev, streets, closest, squares, walks, shops, waste, homes, surface, obstacles, used,
+               countries_at):
     from signplacement import Context
+    from signroads import Outlines
     from worldprops import _Once
 
-    if not shops and not waste:
-        return []
     if countries_at is None:
         import countrybounds
 
         countries_at = countrybounds.bundled().codes_at
-    service_lookup = _road_lookup(row for row in streets
-                                  if row[1].cls in ('service', 'living_street', 'residential', 'unclassified')) if waste else None
+    service_lookup = _road_lookup(row for row in streets if row[1].cls in SERVICE_STREETS) if waste else None
+    home_lookup = _road_lookup(row for row in streets if row[1].cls in HOME_STREETS) if homes else None
     # Bins belong in a servicing recess, clear of the footway or plaza.
     walk_data = _Once(lambda: tuple(_walks(walks)))
-    paved_walks = _Once(lambda: Context([ring for ring, *_ in walk_data()] + [ring for ring, _ in squares]))
+    paved_walks = _Once(lambda: Context(Outlines([ring for ring, *_ in walk_data()] + [ring for ring, _ in squares])))
     walk_bounds = _Once(lambda: [(*walk, _bounds(walk[0])) for walk in walk_data()])
     square_bounds = [(ring, holes, _bounds(ring)) for ring, holes in squares] if shops else ()
-    result, seen, accepted = [], set(), []
-    for ident, point, (group, height, half), site in sorted((*shops, *waste), key=lambda item: item[0]):
+    mapped = [(False, item) for item in sorted((*shops, *waste), key=lambda item: item[0])]
+    inferred = [(True, item) for item in sorted(homes, key=lambda item: item[0])]
+    result, seen, accepted, home_count = [], set(), [], 0
+    for home, (ident, point, (group, height, half), site) in (*mapped[:MAX_MAPPED_TRIALS], *inferred[:MAX_HOME_TRIALS]):
         if len(result) >= MAX_TOWN_PROPS:
             break
-        if ident in seen:
+        if ident in seen or home and home_count >= MAX_HOME_BINS:
             continue
         shop = group in SHOP_GROUPS
         family = group if shop or site is not None else 'wheelie'
-        if any(family == kind and dnp.norm(point-prev) < 4. for kind, prev in accepted):
+        gap = HOME_BIN_GAP_M if home else 4.
+        if any(family == kind and dnp.norm(point-prev) < gap for kind, prev in accepted):
             continue
-        street = (closest if shop or site is None else service_lookup)(*point)
-        candidates = (_shop_mounts(point, street, half, obstacles) if shop else _waste_mounts(point, street, half))
+        if shop or home:
+            hit = (home_lookup if home else closest)(*point)
+            candidates = _frontage_mounts(point, hit, half, obstacles, service=home)
+            shift = FRONTAGE_REACH_M
+        elif site is not None:
+            candidates = _skip_mounts(point, site, half, service_lookup)
+            shift = float('inf')  # The mapped site boundary itself constrains relocation.
+        else:
+            candidates = _waste_mounts(point, closest(*point), half)
+            shift = MAX_SHIFT_M
         radius = float(dnp.norm(np.asarray(half)))
         for q, yaw, axis, outward in candidates:
-            if not geotiles.box_owns(box, *q) or dnp.norm(q-point) > MAX_SHIFT_M:
+            if not geotiles.box_owns(box, *q) or dnp.norm(q-point) > shift:
                 continue
             if any(dnp.norm(q-prev) < radius+PROP_REACH.get(kind, .85)
                    for kind, prev in used):
                 continue
-            probes = _samples(q, axis, outward, half, PASSAGE_M if shop else 0.)
+            footprint = _samples(q, axis, outward, half)
+            perimeter = footprint[[0, 2, 8, 6]]
+            if not surface().clear_polygon(perimeter, .16) or obstacles is not None and not obstacles.clear_polygon(perimeter, .16):
+                continue
             if shop:
+                probes = _samples(q, axis, outward, half, PASSAGE_M)
                 lift = _walk_lift(q, probes, walk_bounds(), square_bounds)
-                if lift is None or any(not surface().clear(p, .12) or not obstacles.clear(p, .09) for p in probes):
+                passage = probes[[0, 4, 14, 10]]
+                if not surface().clear_polygon(passage, .12) or not obstacles.clear_polygon(passage, .09):
                     continue
+                if lift is None:
+                    # A shop can have an open recess where the map draws no slab. An existing narrow
+                    # sidewalk or driveway interruption must still pass the real sidewalk test.
+                    if not paved_walks().clear_polygon(passage, .20):
+                        continue
+                    lift = 0.
             else:
                 lift = 0.
-                if any(not paved_walks().clear(p, .12) for p in probes) or site is not None and not _within_site(probes, site):
+                if (not paved_walks().clear_polygon(perimeter, .12)
+                        or site is not None and not _within_site(footprint, site)):
                     continue
-            z = fits(frame, elev, q, yaw, half, surface(), obstacles)
+            z = _ground_height(frame, elev, footprint)
             if z is None:
                 continue
-            footprint = _samples(q, axis, outward, half) if shop else probes
             lat, lon, _ = frame.enu_to_geodetic(footprint[:, 0], footprint[:, 1], np.zeros(len(footprint)))
             if any(code != 'FR' for code in countries_at(np.column_stack((lat, lon)))):
                 continue
             seen.add(ident)
             accepted.append((family, point))
+            home_count += home
             used.append((group, q))
             result.append([group, round(float(q[0]), 2), round(float(q[1]), 2), round(z+lift, 2),
                            round(yaw, 1) % 360., 1., height, .15])
@@ -486,7 +578,7 @@ def _site_rows(frame, box, elev, streets, closest, squares, walks, shops, waste,
 
 
 def rows(frame, box, md, elev, roads, obstacles=None, occupied=(), *, walks=(), countries_at=None):
-    """One small set per terrace and the photographed bottle bank, on clear ground."""
+    """Fit French public and service-side props to their existing sites."""
     from worldprops import _Once
 
     streets = [row for row in roads if row[1].kind in ('paved', 'cobble') and row[1].cls not in ('motorway', 'trunk')]
@@ -497,9 +589,10 @@ def rows(frame, box, md, elev, roads, obstacles=None, occupied=(), *, walks=(), 
         point = np.asarray(frame.geodetic_to_enu(lat, lon, 0.))[:2]
         nearby.append((ident, point, style, False))
     urban = any(row[1].urban for row in streets)
-    service_roads = any(row[1].cls == 'service' for row in streets)
-    venues, squares, shops, waste = (_mapped_sites(frame, md, box, urban, service_roads, bool(walks))
-                                    if md is not None else ((), (), (), ()))
+    service_roads = any(row[1].cls in SERVICE_STREETS for row in streets)
+    home_streets = obstacles is not None and any(row[1].cls in HOME_STREETS for row in streets)
+    venues, squares, shops, waste, homes = (_mapped_sites(frame, md, box, urban, service_roads, bool(walks), home_streets)
+                                           if md is not None else ((), (), (), (), ()))
     refused = [point for _, point, state in venues if state == 'no']
     nearby.extend((ident, point, CAFE, False) for ident, point, state in venues if state == 'yes')
     if squares:
@@ -508,7 +601,7 @@ def rows(frame, box, md, elev, roads, obstacles=None, occupied=(), *, walks=(), 
     nearby = [item for item in nearby if _near(box, item[1])]
     shops = [item for item in shops if geotiles.box_owns(box, *item[1])]
     waste = [item for item in waste if geotiles.box_owns(box, *item[1])]
-    if not (nearby or shops or waste):
+    if not (nearby or shops or waste or homes):
         return []
     closest = _road_lookup(streets)
     surface = _Once(lambda: pavement(roads))
@@ -567,7 +660,9 @@ def rows(frame, box, md, elev, roads, obstacles=None, occupied=(), *, walks=(), 
                 result.append([group, round(float(q[0]), 2), round(float(q[1]), 2), round(z, 2),
                                round(yaw, 1) % 360., 1., height, .15])
             break
-    if shops or waste:
-        result.extend(_site_rows(frame, box, elev, streets, closest, squares, walks, shops, waste,
-                                 surface, obstacles, used, countries_at))
+    if shops or waste or homes:
+        site_surface = (_Once(lambda: pavement(roads, all_surfaces=True))
+                        if any(row[1].kind not in ('paved', 'cobble') for row in roads) else surface)
+        result.extend(_site_rows(frame, box, elev, streets, closest, squares, walks, shops, waste, homes,
+                                 site_surface, obstacles, used, countries_at))
     return result

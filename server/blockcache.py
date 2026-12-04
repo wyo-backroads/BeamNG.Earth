@@ -195,7 +195,7 @@ def env_key():
     return tuple(sorted((k, v) for k, v in os.environ.items() if k.startswith("BNGE_") and k not in _ENV_IGNORED))
 
 
-def settings(grading, md, widths, surface, sea, airports, lids):
+def settings(grading, md, widths, surface, sea, airports, lids, *, terrain_drawn=True):
     """The settings that change a block, as the key holds them (the caller's state: blockworker._State or earthd.Server)."""
     import grading as gradingmod
     import roads as roadsmod
@@ -205,7 +205,7 @@ def settings(grading, md, widths, surface, sea, airports, lids):
             repr(getattr(roadsmod, "ROADS_IN_GROUND", None)), float(gradingmod.ROAD_LIFT),
             None if surface is None else (bool(getattr(surface, "gas_pads", False)),
                                           bool(getattr(surface, "bus_pads", False)),
-                                          getattr(surface, "extra_pads", None) is not None))
+                                          getattr(surface, "extra_pads", None) is not None), terrain_drawn)
 
 
 def ground_rules(grading, md, widths, surface, sea, airports, lids):
@@ -403,7 +403,7 @@ class Build:
         # versions, then miss and end the stale mode)
         parts = {n: v for n, v in self.parts.items() if n not in ("code", "plans", "versions")}
         # (the surface's pad switches come on with a session's first pads, as the pads do: not the place's either)
-        parts["settings"] = tuple(self.setting)[:9] if isinstance(self.setting, tuple) else self.setting
+        parts["settings"] = self.setting[:9] + self.setting[10:] if isinstance(self.setting, tuple) else self.setting
         h = _h("bnge-block-latest", *sorted(parts.items()), repr(float(self.cx)), repr(float(self.cy)), int(self.size),
                repr(float(self.q))).hex()
         if os.environ.get("BNGE_BLOCK_NOTE_LOG"):       # (debugging: what a place's note is keyed by)
