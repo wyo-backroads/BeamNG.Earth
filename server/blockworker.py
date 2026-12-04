@@ -1495,6 +1495,7 @@ def _roads_tile_cached(aid, lat, lon, zoom, tx, ty, out_dir, vfs_dir, sidewalks,
     import roads as roadsmod      # (ROADS_IN_GROUND: a helper's per-client setting, init())
     import threedmr
     import frtollsites
+    import frgondolas
     from cliffsettings import SETTINGS as cliff_settings
     frame = geodesy.EnuFrame(lat, lon)
     box = roadsmod_tile_bbox(tx, ty)
@@ -1509,6 +1510,7 @@ def _roads_tile_cached(aid, lat, lon, zoom, tx, ty, out_dir, vfs_dir, sidewalks,
                     *_radar_key(), bool(towns_on), roadwear.wear_key(wear, lat), bool(roadsmod.ROADS_IN_GROUND),
                     *_surf_tags(frame, *box), _nyc_key(frame, box) if buildings else None,
                     *(frtollsites.cache_parts(frame, box) if buildings else ()),
+                    *(frgondolas.cache_parts(frame, box) if buildings else ()),
                     bool(de_junctions), *de)     # (the German junction parts last)
     wh = _where_enu(lat, lon, *roadsmod_tile_bbox(tx, ty),
                     sidewalks=bool(sidewalks), lift=float(lift), buildings=bool(buildings),
@@ -1726,6 +1728,31 @@ class _abandon_check:
 class _Parts:
     """What a road tile is built from and made of (_tile_parts): its chunks and their context, its sidewalk pieces,
     the meshes and rows of everything else."""
+
+
+def _add_gondolas(signs, frame, tx, ty, box, elev, md, items, skip, roads, obstacles):
+    import frgondolas
+    import signplacement
+
+    if not frgondolas.relevant(frame, box):
+        return signs
+    if obstacles is None:
+        obstacles = signplacement.for_tile(frame, tx, ty, md, items, skip)
+    pavement = signplacement.pavement([
+        (spec.width / 2., line) for _, spec, line, _ in roads
+        if spec.kind in ('paved', 'cobble', 'dirt', 'gravel', 'sand')
+    ])
+
+    def clear(footprint):
+        return pavement.clear_polygon(footprint, .40) and obstacles.clear_polygon(footprint, .30)
+
+    mesh = frgondolas.tile(frame, box, elev, clear=clear)
+    if mesh is None or not mesh.t:
+        return signs
+    if signs:
+        signs[0][0].append_mesh(mesh)
+        return signs
+    return [(mesh, [])]
 
 
 def _de_routes(md, keys):
@@ -2425,6 +2452,9 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
     if toll_plazas:
         import frtollsites
         signs = frtollsites.add_plazas(signs, toll_plazas, (x0, y0, 0.))
+    if buildings:
+        signs = roadrecovery.detail('French gondola scenery', _add_gondolas, signs, frame, tx, ty, box, elev,
+                                    _s.md, items, skip, near_roads, sign_obstacles, fallback=signs)
     P.signs, P.toll_plazas = signs, toll_plazas
     P.chunks, P.ctx, P.walks, P.box, P.origin = chunks, ctx, walks, box, (x0, y0, 0.0)
     P.custom, P.custom_entries = _custom, _entries
@@ -2704,6 +2734,7 @@ def _geo_content_key(key, zoom, buildings, left_hand, mph, gas_stations, buried,
     import threedmr
     import geotiles
     import frtollsites
+    import frgondolas
     from cliffsettings import SETTINGS as cliff_settings
     z, gx, gy = geotiles.parse(key)
     tile = geotiles.geobox(gx, gy, z)
@@ -2723,6 +2754,7 @@ def _geo_content_key(key, zoom, buildings, left_hand, mph, gas_stations, buried,
                        ("rules", _ground_rules() if rules is None else rules),
                        _nyc_key(tile.frame, tile.box, cache_dir) if buildings else None,
                        *deck_key, *(frtollsites.cache_parts(tile.frame, tile.box) if buildings else ()),
+                       *(frgondolas.cache_parts(tile.frame, tile.box) if buildings else ()),
                        bool(de_junctions), *de)     # (the German junction parts last)
 
 

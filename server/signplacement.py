@@ -121,6 +121,18 @@ class Context:
                 return False
         return True
 
+    def clear_polygon(self, footprint, pad=0.15):
+        """A structure's footprint clears the outlines, even when it surrounds one entirely."""
+        footprint = ring_of(footprint)
+        if footprint is None:
+            return False
+        near = self._near_bounds(footprint.min(0) - pad, footprint.max(0) + pad)
+        if not len(near):
+            return True
+        if any(inside(r[0], footprint) for i in near if (r := self._ring(i)) is not None):
+            return False
+        return all(self.visible(a, b, pad) for a, b in zip(footprint, np.roll(footprint, -1, axis=0)))
+
     def visible(self, eye, target, pad=0.06):
         a = np.asarray(eye)[:2]
         b = np.asarray(target)[:2]

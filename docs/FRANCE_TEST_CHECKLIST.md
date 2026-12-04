@@ -33,6 +33,7 @@ Install **French Plates avec départements** by psioptimus in BeamNG's Mods Mana
 - **Rural props and details.** Look for tractors and trailers near barns, firewood, milk churns, dumpsters, bottle banks, C6 bus-stop signs, and cycle racks. Round bales now appear in roughly 70% of eligible cereal fields before placement and density limits, and stay year-round.
 - **Farmland.** Compare the tapered edges of standing crops from free camera with the softer soil and furrows from the roadside. Around Norges-la-Ville, crops should follow the field margin and leave roads and the mapped village clear.
 - **Tolls and water towers.** Check fitted huts and clearance at toll plazas, roof seams and edges, lighting and payment details. On concrete water towers, look for panel seams, louvres and access details.
+- **Alpine gondolas.** Follow the cables from the valley to the upper station in free camera. Look for fixed cabins and pylons aligned to the mapped route. Existing station buildings stay in place, with separate cable entrances where there is room beside them.
 
 ## Roads, signs and loading
 
@@ -65,6 +66,8 @@ Coordinates point to the feature or an approach area. Choose a nearby driving la
 | Calais industrial area | `50.95278, 1.91576` | Small industrial structures should read as utility buildings. Check warehouse walls for stock billboards. |
 | Setques church and A26 toll | `50.71266, 2.16229` / `50.71905, 2.17249` | Stone and window detail, then the toll canopy and booths |
 | Combloux | `45.89609, 6.64192` | Alpine church, roof and regional building details |
+| Flégère gondola, Les Praz | `45.94177, 6.88528` / `45.96034, 6.88704` | Valley station and upper station. Follow the lift uphill in free camera to load the intervening tiles. |
+| Planpraz gondola, Chamonix | `45.92404, 6.86319` / `45.93585, 6.85259` | Valley station and upper station with a steeper climb and shorter pylon intervals |
 | Grenoble Porte de France and Porte Saint-Laurent | `45.19360, 5.71943` / `45.19795, 5.73177` | Gate openings, roof shapes and adjacent roads |
 | Dijon Porte Guillaume and Notre-Dame | `47.32329, 5.03473` / `47.32266, 5.04157` | Triumphal arch and Gothic church silhouette |
 | Dijon Saint-Bénigne | `47.32149, 5.03442` | Central spire and lower west towers |

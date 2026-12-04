@@ -19,6 +19,7 @@ MATERIALS=['bne_sign_'+s for s in ('white','red','black','metal','yellow','glyph
 WHITE,RED,BLACK,METAL,YELLOW,GLYPH,BLUE,GREEN,GLYPH_WHITE=range(9)
 COLOUR={key:i for i,key in enumerate(('white','red','black','metal','yellow','glyph','blue','green','glyph_white'))}
 PRINT_GAP_M = .005
+MAX_VERTICES = 60000
 ROUNDABOUT_ARROW_DIAMETER = .65
 ISLAND_MARKER_WIDTH = .50
 PRINT_PREFIX = 'bne_fr_sign_ink_'
@@ -134,6 +135,29 @@ class Mesh:
         p=dnp.matmul(np.asarray(pts,float), self.axes)+self.offset;k=len(self.p)
         self.p.extend(p);self.uv.extend(uv if uv is not None else [(0,0)]*len(p))
         for i in range(1,len(p)-1):self.t.append((k,k+i,k+i+1));self.tm.append(mat)
+
+    def append_mesh(self, other):
+        """Add a tile's optional scenery, preserving both material palettes and the vertex budget."""
+        if not other.t:
+            return True
+        base = len(self.p)
+        if base + len(other.p) > MAX_VERTICES:
+            return False
+        materials = list(getattr(self, 'materials', MATERIALS))
+        slots = {name: i for i, name in enumerate(materials)}
+        remap = []
+        for name in getattr(other, 'materials', MATERIALS):
+            if name not in slots:
+                slots[name] = len(materials)
+                materials.append(name)
+            remap.append(slots[name])
+        offset = other.origin - self.origin
+        self.p.extend(np.asarray(other.p) + offset)
+        self.uv.extend(other.uv)
+        self.t.extend((a + base, b + base, c + base) for a, b, c in other.t)
+        self.tm.extend(remap[mat] for mat in other.tm)
+        self.materials = materials
+        return True
     def box(self,mat,c,half):
         c=np.asarray(c);h=np.asarray(half)
         v=lambda a,b,d:c+h*np.array([a,b,d])
@@ -360,7 +384,7 @@ class Mesh:
 
     def write(self,path):
         if not self.t:return False
-        if len(self.p)>60000:raise ValueError('Regional sign tile exceeds vertex budget')
+        if len(self.p)>MAX_VERTICES:raise ValueError('Regional sign tile exceeds vertex budget')
         import cdae
         materials = getattr(self,'materials',MATERIALS)
         triangles = np.asarray(self.tm)

@@ -1,0 +1,214 @@
+{
+  "bne_fr_gondola_concrete": {
+    "name": "bne_fr_gondola_concrete",
+    "mapTo": "bne_fr_gondola_concrete",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.48,
+          0.46,
+          0.4,
+          1
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.84
+      }
+    ],
+    "persistentId": "66b70039-a628-5bbf-bc0b-97d60f82a1ec",
+    "doubleSided": false,
+    "translucent": false
+  },
+  "bne_fr_gondola_slate": {
+    "name": "bne_fr_gondola_slate",
+    "mapTo": "bne_fr_gondola_slate",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.085,
+          0.12,
+          0.14,
+          1
+        ],
+        "metallicFactor": 0.38,
+        "roughnessFactor": 0.51
+      }
+    ],
+    "persistentId": "a41badc9-8021-5b70-8011-ef12260913ae",
+    "doubleSided": false,
+    "translucent": false
+  },
+  "bne_fr_gondola_steel": {
+    "name": "bne_fr_gondola_steel",
+    "mapTo": "bne_fr_gondola_steel",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.43,
+          0.47,
+          0.5,
+          1
+        ],
+        "metallicFactor": 0.7,
+        "roughnessFactor": 0.42
+      }
+    ],
+    "persistentId": "24aa29db-b38b-5cf0-abd8-5f2434b0cc81",
+    "doubleSided": false,
+    "translucent": false
+  },
+  "bne_fr_gondola_timber": {
+    "name": "bne_fr_gondola_timber",
+    "mapTo": "bne_fr_gondola_timber",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.28,
+          0.175,
+          0.098,
+          1
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.73
+      }
+    ],
+    "persistentId": "913cc42f-92f9-5a20-b907-52d37df1f8e7",
+    "doubleSided": false,
+    "translucent": false
+  },
+  "bne_fr_gondola_glass": {
+    "name": "bne_fr_gondola_glass",
+    "mapTo": "bne_fr_gondola_glass",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.054,
+          0.128,
+          0.187,
+          1
+        ],
+        "metallicFactor": 0.58,
+        "roughnessFactor": 0.2
+      }
+    ],
+    "persistentId": "c9a8b2c1-4986-55ba-85c1-ea9f5edf32bd",
+    "doubleSided": false,
+    "translucent": false,
+    "castShadows": false
+  },
+  "bne_fr_gondola_shade": {
+    "name": "bne_fr_gondola_shade",
+    "mapTo": "bne_fr_gondola_shade",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.047,
+          0.066,
+          0.077,
+          1
+        ],
+        "metallicFactor": 0.3,
+        "roughnessFactor": 0.54
+      }
+    ],
+    "persistentId": "f07693bf-0e49-504d-bb25-75d786cee8a1",
+    "doubleSided": false,
+    "translucent": false
+  },
+  "bne_fr_gondola_cream": {
+    "name": "bne_fr_gondola_cream",
+    "mapTo": "bne_fr_gondola_cream",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.76,
+          0.75,
+          0.68,
+          1
+        ],
+        "metallicFactor": 0.2,
+        "roughnessFactor": 0.36
+      }
+    ],
+    "persistentId": "61bd0fd3-8e56-5604-a81a-b018dd28778c",
+    "doubleSided": false,
+    "translucent": false
+  },
+  "bne_fr_gondola_red": {
+    "name": "bne_fr_gondola_red",
+    "mapTo": "bne_fr_gondola_red",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.54,
+          0.045,
+          0.031,
+          1
+        ],
+        "metallicFactor": 0.27,
+        "roughnessFactor": 0.36
+      }
+    ],
+    "persistentId": "83b2d0e9-961e-5df5-b42b-142d8c5781da",
+    "doubleSided": false,
+    "translucent": false
+  },
+  "bne_fr_gondola_teal": {
+    "name": "bne_fr_gondola_teal",
+    "mapTo": "bne_fr_gondola_teal",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.045,
+          0.32,
+          0.37,
+          1
+        ],
+        "metallicFactor": 0.25,
+        "roughnessFactor": 0.34
+      }
+    ],
+    "persistentId": "65939a3b-7a64-56f8-abed-b7b962b292b7",
+    "doubleSided": false,
+    "translucent": false
+  },
+  "bne_fr_gondola_cable": {
+    "name": "bne_fr_gondola_cable",
+    "mapTo": "bne_fr_gondola_cable",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.088,
+          0.1,
+          0.11,
+          1
+        ],
+        "metallicFactor": 0.53,
+        "roughnessFactor": 0.54
+      }
+    ],
+    "persistentId": "e17ed91e-92a1-5e67-9628-195aea81775a",
+    "doubleSided": false,
+    "translucent": false,
+    "castShadows": false
+  }
+}
