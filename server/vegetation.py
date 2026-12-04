@@ -738,7 +738,7 @@ class Vegetation:
         crops, crop_fields = _empty(), frozenset()
         if french_fields:
             crops, crop_fields = frcrops.items(lu, chm, field_exclusions, hs, bounds, bales,
-                                                groups=CROP_GROUPS, harvested=harvested)
+                                                groups=CROP_GROUPS, harvested=harvested, landcover=lc)
         cows = _empty()
         if frpasture.relevant(bounds):
             cows = frpasture.items(lu, chm, field_exclusions, hs, lc, bounds, bales, group=G_FR_COW)

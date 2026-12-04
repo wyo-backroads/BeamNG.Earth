@@ -591,15 +591,48 @@ def _build_lots(s):
     return _clean(build)
 
 
-def _build_fields(s):
+def _field_headland_lines(feats, i, ring, xy):
+    """Short clear strips along real field edges, wavy by a metre on the anchor's world grid."""
+    import dnp
+
+    if np.array_equal(ring[0], ring[-1]):
+        ring, xy = ring[:-1], xy[:-1]
+    nxt = np.roll(xy, -1, axis=0)
+    # Geometry that stops at a vector-tile cut continues growing at the next tile's edge.
+    clipped = getattr(feats, "clipped", None)
+    cid = getattr(feats, "_bnge_cell", None)
+    skip = np.zeros(len(ring), bool)
+    if cid and clipped is not None and clipped[i]:
+        import genground
+        import mapcells
+        skip = genground._clip_flags(ring, mapcells.parse(cid[0]))
+    area = np.sum(xy[:, 0] * nxt[:, 1] - xy[:, 1] * nxt[:, 0])
+    if area == 0:
+        return []
+    direction = nxt - xy
+    lengths = dnp.hypot(direction[:, 0], direction[:, 1])
+    lines = []
+    for j in np.flatnonzero((lengths > 0.1) & (skip == 0)):
+        length = lengths[j]
+        tangent = direction[j] / length
+        inward = np.array([-tangent[1], tangent[0]]) * np.sign(area)
+        # Extend each strip around its joints to cover the shoulders where the native lines meet.
+        edge = xy[j] + np.linspace(-1., length + 1., int(np.ceil(length / 7.)) + 2)[:, None] * tangent
+        e, n = edge.T
+        shift = -0.2 + 0.7 * dnp.sin(e / 8.2 + n / 17.3) + 0.4 * dnp.sin(n / 6.6 - e / 18.4)
+        lines.append(edge + shift[:, None] * inward)
+    return lines
+
+
+def _build_fields(s, headlands=False):
     """The farmland rings with their furrows' phase, direction and centre (surface.photo_fields), and the cells' dirt
-    roads' ground parts with their cleared width (surface._dirt_road_mask)."""
+    roads and French field edges to keep clear of furrows."""
     import farmmask
     import surface as sf
 
     def build():
         frame = s.frame
-        rings, params = [], []
+        rings, params, lines, wsum = [], [], [], []
         settlements = None
         for feats, i, part in farmmask.parts(s.lots, sf.FARM_CLASSES):
             # The photo painter's furrows need an unambiguous field edge. Crop material and its fine detail still
@@ -621,7 +654,10 @@ def _build_fields(s):
             rings.append(xy)
             params.append((sf._field_phase(None if ids is None else ids[i], xy), -float(u[1]), float(u[0]),
                            float(centre[0]), float(centre[1])))
-        lines, wsum = [], []
+            if headlands:
+                clear = _field_headland_lines(feats, i, ring, xy)
+                lines.extend(clear)
+                wsum.extend([3.8] * len(clear))
         if rings:               # (the dirt roads only matter under a field)
             for feats in s.roads:
                 if feats is None or len(feats) == 0:
@@ -671,10 +707,11 @@ def prepare(frame, x0, y0, size, roads, lots=(), urban=None, widths=None, pads=(
     french_fields = False
     if not simple:
         if lots and "fields" in steps:
-            kw["fields"] = s.part("fields", lambda: _build_fields(v))
             import surface as sf
             lat, lon, _ = frame.enu_to_geodetic(x0 + size / 2, y0 + size / 2, 0.0)
             french_fields = sf.french_field_style(lat, lon)
+            name = "fields_fr" if french_fields else "fields"
+            kw["fields"] = s.part(name, lambda: _build_fields(v, french_fields))
         if lots and ("golf" in steps or "lots" in steps):
             lt, golf = s.part("lots", lambda: _build_lots(v))
             if "golf" in steps and any(g is not None for g in golf):

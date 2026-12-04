@@ -31,7 +31,7 @@ Install **French Plates avec départements** by psioptimus in BeamNG's Mods Mana
 - **Shopfronts.** Check fitted awnings, café tables and chairs, produce and baguette displays. This tester removes generated storefront signs and their streaming work.
 - **Paris fixes.** Listen and look for cobbles on Avenue de Ségur. Check that the dome at Hôtel des Invalides is seated on its base and that the Eiffel Tower lighting comes on at night.
 - **Rural props and details.** Look for tractors and trailers near barns, firewood, milk churns, dumpsters, bottle banks, C6 bus-stop signs, and cycle racks. Round bales now appear in roughly 70% of eligible cereal fields before placement and density limits, and stay year-round.
-- **Farmland.** Compare the softer field rows from free camera with the fine furrow shading from the roadside. Around Norges-la-Ville, field textures should stay outside the mapped village boundaries.
+- **Farmland.** Compare the tapered edges of standing crops from free camera with the softer soil and furrows from the roadside. Around Norges-la-Ville, crops should follow the field margin and leave roads and the mapped village clear.
 - **Tolls and water towers.** Check fitted huts and clearance at toll plazas, roof seams and edges, lighting and payment details. On concrete water towers, look for panel seams, louvres and access details.
 
 ## Roads, signs and loading
@@ -58,6 +58,7 @@ Coordinates point to the feature or an approach area. Choose a nearby driving la
 | Lyon Cordeliers | `45.76470, 4.83540` | Apartment balcony details in dense city blocks |
 | Lyon Pont Alphonse Juin | `45.76332, 4.82955` | Saône water coverage, the quay and both bridge approaches |
 | Norges-la-Ville | `47.40866, 5.07665` | Fields and terrain detail should stop at the village; compare the road view and free camera |
+| Norges-la-Ville, Rue des Sources | `47.40653, 5.07927` | Use free camera above the road to inspect the crop edge and row ends |
 | Paris Avenue de Ségur | `48.85028, 2.30851` | Cobbled road surface and tire audio |
 | Wisques industrial area | `50.72514, 2.16942` | Workshop and municipal industrial frontages |
 | L’Isle-d’Abeau | `45.60001, 5.23453` | Retail halls and commercial frontages |

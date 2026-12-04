@@ -29,14 +29,16 @@ def textures():
     grain = periodic_noise(rng, 164, 185)
     clods = periodic_noise(rng, 55, 71)
     patches = periodic_noise(rng, 11, 9)
-    row_wander = periodic_noise(rng, 7, 4)
+    row_wander = periodic_noise(rng, 5, 5)
     row_height = periodic_noise(rng, 22, 14)
+    wear = periodic_noise(rng, 6, 9)
 
     # A rounded crest and a narrower trough. Break up the crest height where clods and flattened soil cover it.
     across = np.arange(SIZE, dtype=np.float32)[None, :] / SIZE
-    phase = (across * FURROWS + .15 * row_wander) * (2 * np.pi)
+    phase = (across * FURROWS + .31 * row_wander) * (2 * np.pi)
     crest = .76 * np.sin(phase) + .24 * np.cos(2 * phase)
-    height_m = .026 * (.78 + .21 * row_height) * crest + .009 * clods + .0015 * grain
+    tilled = np.clip(.56 + .48 * wear + .28 * row_height, .12, 1)
+    height_m = .023 * tilled * crest + .009 * clods + .0015 * grain
 
     metres_per_pixel = REPEAT_M / SIZE
     dx = (np.roll(height_m, -1, axis=1) - np.roll(height_m, 1, axis=1)) / (2 * metres_per_pixel)
@@ -45,7 +47,7 @@ def textures():
     normal /= np.linalg.norm(normal, axis=-1, keepdims=True)
 
     # Neutral detail means keep the field's photographed colour, with clods doing more than the regular rows.
-    grain_colour = 8 * crest + 13 * clods + 9 * grain + 9 * patches
+    grain_colour = 7 * tilled * crest + 13 * clods + 9 * grain + 9 * patches
     grain_colour -= grain_colour.mean()
     colour = 128 + grain_colour
     return (

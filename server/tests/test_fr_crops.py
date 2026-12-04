@@ -1,4 +1,5 @@
 """Regional modelled crops fit only unlabelled, open mapped fields."""
+import math
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -99,6 +100,46 @@ class FrenchCropTests(unittest.TestCase):
         self.assertTrue(frcrops._clear(p, axis, turn, 17.75, 10.15, chm, cells)[0])
         cells[40, 40] = True                 # the road runs into the actual field stand
         self.assertFalse(frcrops._clear(p, axis, turn, 17.75, 10.15, chm, cells)[0])
+        summary = frcrops._mask_summary(cells)
+        self.assertFalse(frcrops._clear(p, axis, turn, 17.75, 10.15, chm, cells, summary=summary)[0])
+
+    def test_footprint_safety_checks_tiny_holes_and_ignores_only_map_cuts(self):
+        from polygon import Path
+
+        shape = Path([[0., -40.], [60., -40.], [60., 40.], [0., 40.]])
+        hole = Path([[20., 2.], [21., 2.], [21., 3.], [20., 3.]])
+        axis, turn = np.array([1., 0.]), np.array([0., 1.])
+        chm = SimpleNamespace(x0=-30., y0=60., dx=1., dy=1.)
+        cells = np.zeros((120, 110), bool)
+        pts = np.array([[13., 0.], [13., 22.], [49., 28.]])
+        exact = frcrops._plantable(pts, shape, [hole], axis, turn, 1., 1., chm, cells)
+        np.testing.assert_array_equal(exact, [False, False, False])
+        edges = frcrops._boundary(shape, [hole], np.eye(2), (0., -45., 70., 45.))
+        clipped = frcrops._plantable(pts, shape, [hole], axis, turn, 1., 1., chm, cells, edges=edges)
+        np.testing.assert_array_equal(clipped, [False, True, False])
+
+    def test_broad_field_budget_keeps_smaller_stands_in_each_area(self):
+        grass = np.array([(a*18., b*20.) for a in range(8) for b in range(5)])
+        p = np.vstack((grass, grass + [300., 0.]))
+        scales = np.tile(np.repeat((.75, 1.), (5, 35)), 2)
+        with patch.object(frcrops, 'CELL_MAX', 26):
+            [chosen] = frcrops._budget([(p, 'broad', 1, np.array([1., 0.]), 0, scales)], {'broad'})
+        self.assertEqual(len(chosen[0]), 26)
+        near = chosen[0][:, 0] < 240.
+        self.assertGreaterEqual(np.count_nonzero(chosen[-1][near] < 1.), 2)
+        self.assertGreaterEqual(np.count_nonzero(chosen[-1][~near] < 1.), 2)
+
+    def test_clipped_stands_fit_the_shared_pitch_from_south_to_north(self):
+        for lat in (41.3, 47.40653, 51.5):
+            sec = 1. / math.cos(math.radians(lat))
+            for nominal in frcrops.HEIGHTS:
+                with self.subTest(lat=lat, nominal=nominal):
+                    heights = frcrops._stand_heights(nominal, sec, frcrops.CLIPPED_PITCH)
+                    self.assertGreaterEqual(len(heights), 3)
+                    self.assertEqual(tuple(sorted(heights, reverse=True)), heights)
+                    footprint = heights[0] / nominal * sec
+                    self.assertLessEqual(footprint * 2. * frcrops.HALF_ALONG_M, frcrops.ALONG_M * frcrops.CLIPPED_PITCH)
+                    self.assertLessEqual(footprint * 2. * frcrops.HALF_ACROSS_M, frcrops.ACROSS_M * frcrops.CLIPPED_PITCH)
 
     def test_fringe_tilt_matches_the_decimetre_scale_sent_to_the_forest(self):
         heights = np.array(frcrops.FRINGE_HEIGHTS, np.float32)
@@ -123,13 +164,23 @@ class FrenchCropTests(unittest.TestCase):
                                    sent/np.array(frcrops.HEIGHTS)*(frcrops.HALF_ALONG_M-.45), atol=1e-5)
 
     def test_tint_preserves_openings_and_other_ground(self):
-        kinds = np.array([[genground.CROP, genground.CROP], [genground.PAVED, genground.VINEYARD]])
-        polys = np.array([[1, 2], [1, 1]])
-        rgb = np.full((2, 2, 3), 100, np.uint8)
-        out = frcrops.tint_ground(rgb, kinds, polys, [1, 0], genground.CROP)
-        np.testing.assert_array_equal(out[0, 0], ((300+frcrops.FIELD_COLOURS[0])//4))
-        np.testing.assert_array_equal(out.reshape(-1, 3)[1:], rgb.reshape(-1, 3)[1:])
+        kinds = np.full((32, 48), genground.CROP)
+        kinds[15, 17:19] = (genground.PAVED, genground.VINEYARD)
+        polys = np.full(kinds.shape, 2)
+        polys[:, 4:34] = 1
+        rgb = np.full((*kinds.shape, 3), 100, np.uint8)
+        out = frcrops.tint_ground(rgb, kinds, polys, [1, 0], genground.CROP, 1.0)
+        np.testing.assert_array_equal(out[0, 12], (300+frcrops.FIELD_COLOURS[0])//4)
+        np.testing.assert_array_equal(out[15, 17:19], rgb[15, 17:19])
+        np.testing.assert_array_equal(out[:, :4], rgb[:, :4])
+        np.testing.assert_array_equal(out[:, 34:], rgb[:, 34:])
+        self.assertLess(out[0, 4, 0], out[0, 7, 0])
+        self.assertLess(out[0, 7, 0], out[0, 12, 0])
         self.assertTrue((rgb == 100).all())
+
+        # Neighbouring tiles with their normal render halo agree across the seam.
+        cropped = frcrops.tint_ground(rgb[:, 10:38], kinds[:, 10:38], polys[:, 10:38], [1, 0], genground.CROP, 1.0)
+        np.testing.assert_array_equal(cropped[:, 5:-5], out[:, 15:33])
 
     def test_regional_prefers_cereals_north_sunflowers_south(self):
         self.assertEqual(frcrops._kind(2.18, 50.71, .65), 0)

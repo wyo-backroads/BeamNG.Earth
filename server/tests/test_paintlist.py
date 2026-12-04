@@ -198,6 +198,42 @@ class PaintParityTest(unittest.TestCase):
                  sf.photo_ghosts(rgb, FRAME, x0, y0, size, roads, urban))):
             np.testing.assert_array_equal(b, a, name)
 
+    def test_french_field_headland_follows_the_edge_in_both_squares(self):
+        from unittest.mock import patch
+
+        field = Areas([[(-42, -18), (42, -18), (42, 18), (-42, 18), (-42, -18)]], ["farmland"])
+        rgb = np.full((160, 160, 3), (40, 140, 50), np.uint8)
+
+        def paint(x):
+            return sf.photo_fields(rgb, FRAME, x, -40., 80., [field])
+
+        with patch.object(sf, "french_field_style", return_value=True):
+            with patch.object(paintlist, "_field_headland_lines", return_value=[]):
+                before = paint(-55.)
+            paintlist.clear()
+            west, east = paint(-55.), paint(-25.)
+
+        removed = np.any(before != rgb, axis=2) & np.all(west == rgb, axis=2)
+        self.assertGreater(removed.sum(), 50)
+        self.assertTrue(removed[43:52, 35:135].any(), "headland clears the north edge")
+        self.assertGreater(np.ptp(removed[43:52, 35:135].sum(axis=0)), 1, "clear width varies along the edge")
+        np.testing.assert_array_equal(west[60:100, 35:135], before[60:100, 35:135], "the parcel keeps its rows")
+        np.testing.assert_array_equal(west[:, 62:158], east[:, 2:98], "overlapping terrain squares agree")
+
+    def test_french_field_headland_omits_the_vector_tile_boundary(self):
+        import mapcells
+
+        key = mapcells.CellKey(14, 8423, 5735)
+        edge = key.bounds()[2]
+        field = Areas([[(-20, -20), (20, -20), (20, 20), (-20, 20)]], ["farmland"])
+        field.clipped = np.array([True])
+        field._bnge_cell = (str(key), "land_use", "{}")
+        ring = np.array([(edge - .0002, 47.4), (edge, 47.4), (edge, 47.4003), (edge - .0002, 47.4003)])
+        xy = np.array([[-20., -20.], [20., -20.], [20., 20.], [-20., 20.]])
+        lines = paintlist._field_headland_lines(field, 0, ring, xy)
+        self.assertEqual(len(lines), 3)
+        self.assertTrue(all(np.any(line[:, 0] < 0) for line in lines))
+
     def test_segments_and_their_roads(self):
         """_road_segments (the ghosts' and the road mask's): the carriageways' segments, widths, kinds, roads and
         curbs as before, in the same order; then the gores that can reach the photo (the Python took those of the

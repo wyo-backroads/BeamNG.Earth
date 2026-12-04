@@ -1556,7 +1556,7 @@ def generate(rgb, frame, x0, y0, size, px, md, surface, widths=None, veg=None, d
         complete = complete and not miss
     if crop_styles:
         t0 = time.perf_counter()
-        rgb = frcrops.tint_ground(rgb, kind, poly, crop_styles, CROP)
+        rgb = frcrops.tint_ground(rgb, kind, poly, crop_styles, CROP, t)
         _timed("French crop colours", t0)
     args = (rgb, kind, region, canopy, poly, dirs, phases, float(x0 + t / 2), float(y0 + size - t / 2), float(t), gr,
             gc)

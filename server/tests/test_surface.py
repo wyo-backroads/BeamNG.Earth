@@ -1039,7 +1039,8 @@ class FieldTest(unittest.TestCase):
             self.assertFalse(sf.french_field_style(50.85, 4.35))
             french = sf.photo_fields(rgb, frame, -32.0, -32.0, 64.0, [Field()])
             near = sf.paint_fields(idx, lat, lon, [Field()])
-        np.testing.assert_array_equal(np.any(standard != rgb, axis=2), np.any(french != rgb, axis=2))
+        np.testing.assert_array_equal(np.any(standard[20:44, 12:52] != rgb[20:44, 12:52], axis=2),
+                                      np.any(french[20:44, 12:52] != rgb[20:44, 12:52], axis=2))
         self.assertLess(np.abs(french.astype(int) - rgb).sum(), np.abs(standard.astype(int) - rgb).sum() / 3)
         self.assertEqual(near[32, 32], sf.FRENCH_CROP)
         self.assertEqual(near[4, 4], sf.FRENCH_CROP)

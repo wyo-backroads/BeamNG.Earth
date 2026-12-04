@@ -13,11 +13,11 @@ ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / 'mod/beamng_earth' / VFS.lstrip('/')
 SOURCES = ROOT / 'mod/texture_sources' / VFS.lstrip('/')
 HEIGHTS = {'cereal': .9, 'maize': 1.7, 'sunflower': 1.3}
-UNDERTONE = {'cereal': (172, 135, 62), 'maize': (83, 117, 37), 'sunflower': (86, 110, 44)}
+UNDERTONE = {'cereal': (160, 133, 78), 'maize': (83, 117, 37), 'sunflower': (86, 110, 44)}
 
 
 def _wheat(draw, x, top, lean, rand):
-    gold = rand.choice(((187, 148, 66), (212, 170, 77), (174, 132, 54), (222, 180, 85)))
+    gold = rand.choice(((172, 145, 86), (193, 162, 97), (160, 130, 73), (203, 173, 107)))
     draw.line((x, 126, x+lean, top+13), fill=gold, width=2)
     for y in (top+27, top+40, top+54):
         if y < 121:
@@ -84,15 +84,19 @@ def module(material, height, near):
     for i in range(row_count):
         # Each row has its own density, broken ends, bends and crown height.
         # There are no transverse walls across an entire crop stand.
-        y = 19.4*((i+.5)/row_count-.5) + seeds.uniform(-.10, .10)
-        xa, xb = -17.38+seeds.uniform(0., 1.05), 17.38-seeds.uniform(0., 1.05)
+        across = (i+.5)/row_count-.5
+        y = 19.4*across + seeds.uniform(-.16, .16)
+        shoulder = (2.*across)**2
+        taper = 2.8*shoulder
+        xa = -17.38 + taper + seeds.uniform(0., .75)
+        xb = 17.38 - taper - seeds.uniform(0., .75)
         phase = seeds.random()
         top = height*seeds.uniform(.80, 1.02)
-        sway = seeds.uniform(-.35, .35)
-        points = [(xa, y, top),
+        sway = seeds.uniform(-.49, .49)
+        points = [(xa, y, top*(seeds.uniform(.88, 1.) - .35*shoulder)),
                   (-6.+seeds.uniform(-1.4, 1.4), y+sway, top*seeds.uniform(.92, 1.05)),
                   (6.+seeds.uniform(-1.4, 1.4), y-sway, top*seeds.uniform(.91, 1.06)),
-                  (xb, y, top*seeds.uniform(.92, 1.05))]
+                  (xb, y, top*(seeds.uniform(.88, 1.) - .35*shoulder))]
         offset = seeds.uniform(-12., 12.)
         wing = seeds.uniform(.26, .39)
         if near:
