@@ -9,6 +9,8 @@ import unittest
 import numpy as np
 
 import cdae
+import frroadmesh
+import frwarningsmesh
 import frworkzones as work
 import geodesy
 import mapgeom
@@ -84,7 +86,7 @@ class FrenchWorkzoneTest(unittest.TestCase):
         self.assertIn(sm.BLACK, mesh.tm)
 
     def test_mapped_yellow_warning_variants_are_distinct_meshes(self):
-        codes = ('AK2', 'AK3', 'AK4', 'AK5', 'AK14', 'AK17', 'AK22')
+        codes = sorted(work.TRIANGLES)
         variants = []
         for code in codes:
             faces = work._faces(f'FR:{code}')
@@ -96,6 +98,22 @@ class FrenchWorkzoneTest(unittest.TestCase):
             self.assertIn(sm.print_ink(sm.BLACK), mesh.tm)
             variants.append(np.asarray(mesh.p).round(6).tobytes())
         self.assertEqual(len(set(variants)), len(codes))
+
+    def test_every_warning_pictogram_stays_inside_the_yellow_face(self):
+        inner = frwarningsmesh._triangle_rings()[2] * work.TRIANGLE_WIDTH_M
+        edges = np.roll(inner, -1, axis=0) - inner
+        for code in sorted(work.TRIANGLES):
+            with self.subTest(code=code):
+                mesh = sm.Mesh()
+                work._triangle(mesh, code, 0.)
+                vertices = np.asarray(mesh.p)
+                # All geometry in front of the face is printed ink, including the signal's coloured lenses.
+                ink = vertices[vertices[:, 1] < frroadmesh.BOARD_FACE_Y][:, (0, 2)]
+                self.assertGreater(len(ink), 0)
+                delta = ink[:, None, :] - inner
+                inward = (edges[:, 0] * delta[:, :, 1] - edges[:, 1] * delta[:, :, 0])
+                distance = inward / np.linalg.norm(edges, axis=1)
+                self.assertGreaterEqual(float(distance.min()), .015)
 
     def test_works_stack_exports_faces_and_trestle_to_a_readable_mesh(self):
         mesh = sm.Mesh()

@@ -36,6 +36,7 @@ LEGENDS = {'TRAVAUX': ('TRAVAUX',), 'FIN DE CHANTIER': ('FIN DE', 'CHANTIER'),
            'VERGLAS': ('VERGLAS',), 'RISQUE DE VERGLAS': ('RISQUE DE', 'VERGLAS'),
            'FAUCHAGE EN COURS': ('FAUCHAGE', 'EN COURS'), 'TRAVAUX DE FAUCHAGE': ('TRAVAUX DE', 'FAUCHAGE')}
 WIDTH = 1.05
+TRIANGLE_WIDTH_M = .88
 TEXT_HEIGHT = (.29, .42)
 TEMP_SPEEDS = frozenset(('20', '30', '40', '50', '60', '70', '80', '90', '110'))
 CODES = re.compile(r'(?<!\w)(?:FR:)?(?:AK(?:2|3[AB]?|4|5|14|17|22)|K2|KC1|KD(?:21|22))(?=[;,\s:"\[]|$)', re.I)
@@ -77,7 +78,8 @@ def _faces(raw, temporary=False):
 def _triangle(mesh, code, z):
     outer, trim, inner = frwarningsmesh._triangle_rings()
     front = frroadmesh.BOARD_FACE_Y
-    a, b, c = ([(x*.88, front, z+h*.88) for x, h in ring] for ring in (outer, trim, inner))
+    a, b, c = ([(x*TRIANGLE_WIDTH_M, front, z+h*TRIANGLE_WIDTH_M) for x, h in ring]
+               for ring in (outer, trim, inner))
     back = [(x, .026, h) for x, _, h in a]
     mesh.face(sm.METAL, back[::-1])
     for i in range(len(a)):
@@ -86,7 +88,8 @@ def _triangle(mesh, code, z):
         mesh.face(sm.YELLOW, (a[i], a[j], b[j], b[i]))
         mesh.face(sm.RED, (b[i], b[j], c[j], c[i]))
     mesh.face(sm.YELLOW, c)
-    ink = frwarningsmesh._Ink(mesh, .88, z)
+    # The yellow field narrows toward the apex. Center the printing lower on it.
+    ink = frwarningsmesh._Ink(mesh, TRIANGLE_WIDTH_M * .94, z - .060)
     if code == 'AK5':
         ink.disc(-.04, .118, .047)
         ink.polygon(((-.118,.082),(-.037,.059),(.025,-.064),(-.011,-.103),(-.153,.011)))
@@ -100,8 +103,9 @@ def _triangle(mesh, code, z):
                     (.055,-.10),(.10,-.18),(.20,-.18)), .039)
     elif code in ('AK3', 'AK3A', 'AK3B'):
         for side, bend in ((-1, code != 'AK3A'), (1, code != 'AK3B')):
-            ink.stroke(((side*.152,-.205), (side*.152,-.082), (side*(.073 if bend else .152),.039),
-                        (side*(.073 if bend else .152),.154)), .040)
+            base = side * (.152 if bend else .090)
+            top = side * (.073 if bend else .090)
+            ink.stroke(((base, -.205), (base, -.082), (top, .039), (top, .117)), .040)
     elif code == 'AK4':
         frwarningsmesh._slippery_road(ink)
     elif code == 'AK17':
@@ -113,8 +117,8 @@ def _triangle(mesh, code, z):
                      (.129,-.065),(.166,-.082),(.166,-.151),(-.17,-.151)))
         for x in (-.109,.105):
             ink.disc(x, -.162, .043)
-        for x, y, radius in ((-.178,-.045,.023),(-.136,.034,.018),(-.105,.104,.022),
-                             (-.060,.131,.016),(-.196,.106,.017),(-.052,.063,.018)):
+        for x, y, radius in ((-.177, -.027, .022), (-.141, .025, .020), (-.110, .060, .018),
+                             (-.074, .114, .019), (-.100, .007, .016), (-.053, .052, .016)):
             ink.disc(x, y, radius)
     else:
         ink.rect(-.026, -.086, .026, .171)
@@ -176,7 +180,7 @@ def _board(mesh, face, z):
 
 def _height(face):
     if face.code in TRIANGLES:
-        return .88*frwarningsmesh.TRIANGLE_RATIO
+        return TRIANGLE_WIDTH_M * frwarningsmesh.TRIANGLE_RATIO
     if face.code in RESTRICTIONS:
         return .72
     return TEXT_HEIGHT[len(LEGENDS.get(face.legend, ('',)))-1]
