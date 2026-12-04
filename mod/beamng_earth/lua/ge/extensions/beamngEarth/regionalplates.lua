@@ -6,7 +6,7 @@ local WAIT_S = 5
 local LETTERS = 'ABCDEFGHJKLMNPQRSTVWXYZ'
 
 local queued, inactive, ready, observed = {}, {}, {}, {}
-local batch, serial, packAvailable = nil, 0, nil
+local batch, serial, packAvailable, warned = nil, 0, nil, false
 local designs = {}
 local now = require('beamngEarth/stopwatch').clock()
 
@@ -20,8 +20,12 @@ end
 
 local function mounted()
   if packAvailable == nil then
-    packAvailable = exists('eu_plates_bg/plate_75_eu.png') and exists('json/bne_fr_platefont.json')
-      and exists('share/user_platefont_d.png') and exists('share/user_platefont_n.png') or false
+    local installed = exists('eu_plates_bg/plate_75_eu.png')
+    packAvailable = installed and exists('beamng_earth_fr/glyphs/65.png') or false
+    if installed and not packAvailable and not warned and log then
+      warned = true
+      log('W', 'beamngEarth', 'regional plates: the French pack is mounted but its generated glyphs are missing')
+    end
   end
   return packAvailable
 end
@@ -67,7 +71,7 @@ local function customPlate(id)
   local manager = rawget(_G, 'core_vehicle_manager')
   local data = manager and manager.getVehicleData and manager.getVehicleData(id)
   local cfg = data and data.config
-  if type(cfg) ~= 'table' then return true end
+  if type(cfg) ~= 'table' then return nil end
   if type(cfg.licenseName) == 'string' and cfg.licenseName ~= '' then return true end
   local choice = userPlatePart(cfg.partsTree)
   if choice ~= nil then return choice end
@@ -92,29 +96,53 @@ function M.remove(id)
   inactive[id], ready[id], queued[id] = nil, nil, nil
 end
 
+function M.destroyed(id)
+  if type(id) ~= 'number' then return end
+  M.remove(id)
+  observed[id] = nil
+end
+
 local function getText(vehicles, object)
   return vehicles and vehicles.getVehicleLicenseText and vehicles.getVehicleLicenseText(object) or nil
+end
+
+local function designKey(path)
+  return type(path) == 'string' and path:gsub('^/', '') or ''
+end
+
+local function getDesign(object)
+  if object.getDynDataFieldbyName then return designKey(object:getDynDataFieldbyName('licenseDesign', 0)) end
+  if object.getField then return designKey(object:getField('licenseDesign', 0)) end
+  return ''
 end
 
 function M.seed(id)
   if type(id) ~= 'number' or id < 0 or observed[id] or not mounted() then return end
   observed[id] = true
-  local object = scenetree.findObjectById(id)
-  local initialText = object and getText(rawget(_G, 'core_vehicles'), object)
-  queued[id] = { id = id, initialText = type(initialText) == 'string' and initialText ~= '' and initialText or nil }
+  queued[id] = { id = id }
 end
 
-function M.spawn(id)
+-- Parts Selector rebuilds the same vehicle using this hook. Duplicate notifications
+-- also occur while loading, so keep the active ticket and verify its plate before writing.
+M.spawn = M.seed
+
+function M.replace(id)
+  -- Vehicle Selector can replace a whole vehicle while reusing its scene ID.
   if observed[id] then
-    -- BeamNG emits another spawn hook when Parts Selector rebuilds a live vehicle.
     M.remove(id)
-  else
+    observed[id] = nil
     M.seed(id)
+    if queued[id] then queued[id].replacing = true end
   end
 end
 
-function M.replace(id)
-  if observed[id] then M.remove(id) end
+function M.changed(text, id, path)
+  local entry = queued[id] or ready[id]
+  if entry and entry.requested
+      and ((type(text) == 'string' and text ~= entry.text)
+        or (entry.design ~= '' and type(path) == 'string' and designKey(path) ~= entry.design)) then
+    M.remove(id)
+  end
 end
 
 function M.activate(id)
@@ -130,6 +158,7 @@ end
 function M.reset()
   M.clearPending()
   observed = {}
+  warned = false
   M.refreshPack()
 end
 
@@ -169,7 +198,8 @@ function M.update(anchor, clock, send, governor, multiplayer)
   if id and governor:try('licensePlate', 'mid') then
     ready[id] = nil
     local object = scenetree.findObjectById(id)
-    if object and own(id, multiplayer) and not customPlate(id) and getText(vehicles, object) == entry.text then
+    if object and own(id, multiplayer) and customPlate(id) == false
+        and getText(vehicles, object) == entry.text and getDesign(object) == entry.design then
       local started = now()
       local path = design(entry.department)
       if path then vehicles.setPlateText(registration(), id, path) end
@@ -181,17 +211,24 @@ function M.update(anchor, clock, send, governor, multiplayer)
   local coords, entries = {}, {}
   for vid, row in pairs(queued) do
     local object = scenetree.findObjectById(vid)
-    if not object or not own(vid, multiplayer) or customPlate(vid) then
+    local custom = customPlate(vid)
+    local text = object and getText(vehicles, object)
+    if row.replacing then
+      row.replacing = nil -- let the vehicle reinitialize its stock plate and loaded parts
+    elseif not own(vid, multiplayer) or custom then
       queued[vid] = nil
-    elseif object.getActive and not object:getActive() then
+    elseif object and object.getActive and not object:getActive() then
       queued[vid], inactive[vid] = nil, row
+    elseif not object or custom == nil or text == '' then
+      row.waitUntil = row.waitUntil or clock + WAIT_S
+      if clock >= row.waitUntil then queued[vid] = nil end
     else
-      row.text = getText(vehicles, object)
-      local lat, lon
-      if not row.initialText or row.initialText == row.text then
-        local p = object:getPosition()
-        lat, lon = anchor:worldToGeodetic(p.x, p.y, p.z)
-      end
+      -- The game can set the initial stock plate after its spawn notification.
+      -- Sample it now, alongside the loaded config, and recheck when lookup returns.
+      row.text = text
+      row.design = getDesign(object)
+      local p = object:getPosition()
+      local lat, lon = anchor:worldToGeodetic(p.x, p.y, p.z)
       if type(lat) == 'number' and type(lon) == 'number' and lat >= -90 and lat <= 90 and lon >= -180 and lon <= 180 then
         coords[#coords + 1], coords[#coords + 2] = lat, lon
         entries[#entries + 1] = row
@@ -204,6 +241,7 @@ function M.update(anchor, clock, send, governor, multiplayer)
   if #entries > 0 then
     serial = serial + 1
     if send({ type = 'plate_departments', id = serial, coords = coords }) then
+      for _, entry in ipairs(entries) do entry.requested = true end
       batch = { id = serial, timeout = clock + WAIT_S, vehicles = entries }
     end
   end

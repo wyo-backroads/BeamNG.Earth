@@ -3,11 +3,16 @@ local T = dofile(dir .. '/testlib.lua')
 dofile(dir .. '/stubs.lua')
 local plates = require('beamngEarth/regionalplates')
 
-local mounted, open = false, false
+local mounted, glyphs, open = false, false, false
 local objects, configurations, requests, applied = {}, {}, {}, {}
-FS = { fileExists = function(_, path) return mounted and not path:find('plate_21', 1, true) end }
+FS = { fileExists = function(_, path)
+  if path:find('/glyphs/', 1, true) then return glyphs end
+  return mounted and not path:find('plate_21', 1, true)
+end }
 scenetree.findObjectById = function(id) return objects[id] end
-core_vehicle_manager = { getVehicleData = function(id) return { config = configurations[id] or {} } end }
+core_vehicle_manager = { getVehicleData = function(id)
+  if configurations[id] ~= false then return { config = configurations[id] or {} } end
+end }
 core_vehicles = {
   getVehicleLicenseText = function(vehicle) return vehicle.text end,
   setPlateText = function(value, id, path) applied[#applied+1] = { value = value, id = id, path = path } end,
@@ -16,7 +21,8 @@ local world = { worldToGeodetic = function(_, lat, lon) return lat, lon end }
 local budget = { try = function() return open end, charge = function() end }
 local function send(msg) requests[#requests+1] = msg; return true end
 local function spawn(id, lat, lon, active)
-  objects[id] = { text = 'STOCK', active = active ~= false,
+  objects[id] = { text = 'STOCK', design = 'default', active = active ~= false,
+    getDynDataFieldbyName = function(self, field) return field == 'licenseDesign' and self.design end,
     getActive = function(self) return self.active end,
     getPosition = function() return { x = lat, y = lon, z = 10 } end }
   plates.spawn(id)
@@ -37,10 +43,16 @@ spawn(100, 48, 2)
 T.check(not plates.hasWork(), 'no work without the plate pack')
 mounted = true
 plates.refreshPack()
+spawn(100, 48, 2)
+T.check(not plates.hasWork(), 'a mounted dependency waits for the generated glyphs')
+glyphs = true
+plates.refreshPack()
 spawn(1, 48, 2)
+objects[1].text, objects[1].design = '', ''
 spawn(2, 41.9, 8.7)
 spawn(3, 51, 0)
 spawn(4, 45, 5, false)
+objects[4].text = ''
 spawn(5, 47, 5)
 spawn(6, 47.1, 5.1)
 spawn(18, 47.2, 5.2)
@@ -55,8 +67,10 @@ configurations[1] = platePart('default-empty', '')
 plates.seed(1)
 plates.update(nil, 0, send, budget, false)
 T.check(#requests == 0, 'initial spawn waits for its georeferenced world')
+objects[1].text, objects[1].design = 'STOCK', 'default'
+plates.spawn(1)
 plates.update(world, 1, send, budget, false)
-T.check(#requests == 1 and #requests[1].coords == 6, 'only active untouched plates are batched')
+T.check(#requests == 1 and #requests[1].coords == 6, 'late stock initialization and a duplicate spawn preserve lookup')
 answer({[48] = '75', [41.9] = '2A'})
 plates.update(world, 2, send, budget, false)
 T.check(#applied == 0, 'plate texture creation waits for frame budget')
@@ -78,6 +92,7 @@ plates.spawn(1)
 plates.update(world, 4.1, send, budget, false)
 T.check(#requests == 1 and #applied == 2, 'reloading an already assigned car gives the owner control')
 objects[4].active = true
+objects[4].text = 'STOCK'
 plates.activate(4)
 plates.update(world, 5, send, budget, false)
 answer({[45] = '69'})
@@ -118,21 +133,54 @@ spawn(13, 48.1, 2.1)
 spawn(14, 48.2, 2.2)
 plates.replace(15)
 spawn(15, 48.3, 2.3)
+configurations[12] = { licenseName = 'OLD VEHICLE' }
 plates.replace(12)
 plates.spawn(12)
 objects[13].text = 'MY PLATE BEFORE REQUEST'
+configurations[13] = { licenseName = objects[13].text }
 plates.update(world, 14, send, budget, false)
-T.check(#requests[#requests].coords == 4, 'explicit replacement and manual text before a request cancel auto')
+T.check(#requests[#requests].coords == 4, 'defer the replacement load and retain manual text on a saved config')
+configurations[12] = nil
 configurations[14] = platePart('user', 'user_license_plate_69_2_1')
-plates.spawn(15)
+plates.changed(objects[15].text, 15, 'different-design')
 answer({[48.2] = '75', [48.3] = '75'})
 plates.update(world, 15, send, budget, false)
-T.check(#applied == 4 and not plates.hasWork(), 'pending response preserves changed parts or a second spawn')
+T.check(#applied == 4 and plates.hasWork(), 'preserve a changed part or a manual design with unchanged text')
+answer({[48] = '75'})
+plates.update(world, 15.5, send, budget, false)
+T.check(#applied == 5 and applied[5].id == 12, 'Vehicle Selector replacement can get the regional plate on a reused ID')
 
 plates.reset()
 spawn(10, 45, 5)
 plates.update(world, 16, send, budget, false)
 answer({[45] = '69'})
 plates.update(world, 17, send, budget, false)
-T.check(#applied == 5 and applied[5].id == 10, 'a new mission assigns plates to newly spawned vehicles')
+T.check(#applied == 6 and applied[6].id == 10, 'a new mission assigns plates to newly spawned vehicles')
+
+configurations[21] = false
+spawn(21, 48, 2)
+local before = #requests
+plates.update(world, 18, send, budget, false)
+T.check(#requests == before and plates.hasWork(), 'a vehicle waits while its config is still loading')
+configurations[21] = nil
+objects[21].text = ''
+plates.update(world, 19, send, budget, false)
+T.check(#requests == before and plates.hasWork(), 'wait for the engine to set the initial stock text')
+objects[21].text = 'STOCK'
+plates.update(world, 19.5, send, budget, false)
+answer({[48] = '75'})
+objects[21].design = 'manual-design'
+plates.update(world, 20, send, budget, false)
+T.check(#applied == 6, 'read back the active design even if the engine sends no license change hook')
+
+spawn(22, 48, 2)
+plates.update(world, 21, send, budget, false)
+plates.destroyed(22)
+spawn(22, 45, 5)
+answer({[48] = '75'})
+plates.update(world, 22, send, budget, false)
+answer({[45] = '69'})
+plates.update(world, 23, send, budget, false)
+T.check(#applied == 7 and applied[7].id == 22 and applied[7].path:find('plate_69', 1, true),
+        'an older reply cannot change the plate of a new object reusing the ID')
 T.done('test_regionalplates')

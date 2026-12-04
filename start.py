@@ -25,7 +25,9 @@ ROOT = install.ROOT
 EARTHD = os.path.join(ROOT, "server", "earthd.py")
 FRENCH_PLATE_PACK = "frenchlicenseplatesmod.zip"
 FRENCH_PLATE_ART = ("vehicles/common/licenseplates/eu_plates_bg/plate_75_eu.png",
-                    "vehicles/common/licenseplates/us_plates_bg/plate_75_us.png")
+                    "vehicles/common/licenseplates/us_plates_bg/plate_75_us.png",
+                    "vehicles/common/licenseplates/share/platefont.json",
+                    "vehicles/common/licenseplates/share/user_platefont_d.png")
 
 # The recommended options. Ones the server does not know (an older or newer server) are left out.
 RECOMMENDED = [
@@ -52,11 +54,13 @@ def has_flag(help_text, flag):
 
 
 def install_french_plate_pack(user_dir):
-    """Install the French tester's separately distributed plate pack before the game starts."""
+    """Find or install the tester's standalone plate pack and return its path."""
     source = Path(ROOT) / FRENCH_PLATE_PACK
     mods = Path(user_dir) / "mods"
 
     def is_plate_pack(path):
+        if path.is_dir():
+            return all((path / name).is_file() for name in FRENCH_PLATE_ART)
         try:
             with ZipFile(path) as archive:
                 for name in FRENCH_PLATE_ART:
@@ -65,14 +69,14 @@ def install_french_plate_pack(user_dir):
         except (OSError, BadZipFile, KeyError):
             return False
 
-    unpacked = mods / "unpacked" / Path(FRENCH_PLATE_PACK).stem
-    if all((unpacked / name).is_file() for name in FRENCH_PLATE_ART):
-        return
+    for path in sorted((mods / "unpacked").glob("*")):
+        if path.is_dir() and is_plate_pack(path):
+            return path
     for root in (mods, mods / "repo"):
         for path in root.glob("*.zip"):
             name = path.stem.lower()
             if ("french" in name or "mj3zkrq2s" in name) and is_plate_pack(path):
-                return
+                return path
     if not is_plate_pack(source):
         install.say("For regional plates, install French Plates avec départements in BeamNG's Mods Manager.")
         return
@@ -94,9 +98,20 @@ def install_french_plate_pack(user_dir):
         install.say(f"Could not install the French plate pack ({error}).")
     else:
         install.say(f"Installed the French plate pack as {dest.name}.")
+        return dest
     finally:
         if tmp_path is not None:
             tmp_path.unlink(missing_ok=True)
+
+
+def prepare_french_plate_glyphs(py, user_dir, pack):
+    mod_root = Path(user_dir).resolve() / "mods" / "unpacked" / install.MOD_NAME
+    script = Path(ROOT) / "tools" / "build_fr_license_plates.py"
+    try:
+        subprocess.run([py, str(script), "--plate-pack", str(pack.resolve()), "--mod-root", str(mod_root),
+                        "--install-glyphs"], cwd=ROOT, check=True)
+    except (OSError, subprocess.CalledProcessError) as error:
+        install.say(f"Could not prepare French plate lettering ({error}).")
 
 
 def main():
@@ -119,10 +134,11 @@ def main():
 
     # a new version unzipped over (or next to) the old one: the game gets this folder's mod, the server this
     # folder's packages, without running the installer again (2026-10-15: easy setup)
+    plate_pack = None
     if not args.keep_mod:
         install.install_mod(user_dir, True, dry_run=False)
         if args.french_plate_pack:
-            install_french_plate_pack(user_dir)
+            plate_pack = install_french_plate_pack(user_dir)
 
     py = install.venv_python()
     if not os.path.isfile(py):
@@ -135,6 +151,8 @@ def main():
     if stamped != install.requirements_hash():
         install.say("Python packages: checking the server's packages ...")
         install.setup_venv(dry_run=False)
+    if plate_pack is not None:
+        prepare_french_plate_glyphs(py, user_dir, plate_pack)
 
     help_text = server_flags(py)
     cmd = [py, EARTHD, "--user-dir", user_dir]

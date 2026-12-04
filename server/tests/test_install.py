@@ -196,19 +196,37 @@ class FrenchPlatePack(unittest.TestCase):
                 archive.writestr(asset, value)
 
     def test_fresh_install_and_relaunch(self):
-        start.install_french_plate_pack(self.user)
+        self.assertEqual(start.install_french_plate_pack(self.user), self.mod)
         self.assertEqual(self.mod.read_bytes(), self.source.read_bytes())
         self.make_pack(self.source, b"new source")
-        start.install_french_plate_pack(self.user)
+        self.assertEqual(start.install_french_plate_pack(self.user), self.mod)
         self.assertNotEqual(self.mod.read_bytes(), self.source.read_bytes())
         self.assertEqual(list(self.mod.parent.glob("*.zip")), [self.mod])
 
     def test_repo_install_stays_the_single_copy(self):
         existing = self.mod.parent / "repo" / "mj3zkrq2s.zip"
         self.make_pack(existing)
-        start.install_french_plate_pack(self.user)
+        self.assertEqual(start.install_french_plate_pack(self.user), existing)
         self.assertFalse(self.mod.exists())
         self.assertTrue(existing.exists())
+
+    def test_unpacked_copy_supplies_glyphs(self):
+        pack = self.mod.parent / "unpacked" / "my-plates"
+        for name in start.FRENCH_PLATE_ART:
+            path = pack / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"original")
+        self.assertEqual(start.install_french_plate_pack(self.user), pack)
+        self.assertFalse(self.mod.exists())
+
+    def test_glyph_cache_does_not_trigger_a_mod_reinstall(self):
+        pack = self.mod.parent / "unpacked" / install.MOD_NAME
+        pack.mkdir(parents=True)
+        old = install.tree_hash(pack)
+        glyph = pack / install.GENERATED_PLATE_GLYPHS / "65.png"
+        glyph.parent.mkdir(parents=True)
+        glyph.write_bytes(b"prepared")
+        self.assertEqual(install.tree_hash(pack), old)
 
     def test_name_conflict_keeps_the_existing_file(self):
         self.mod.parent.mkdir(parents=True)

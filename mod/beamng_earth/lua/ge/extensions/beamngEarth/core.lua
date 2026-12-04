@@ -4444,10 +4444,13 @@ M.onVehicleSpawned = function(id)
 end
 M.onVehicleDestroyed = function(id)
   M._psum.mod.note('despawn')
-  if st.inOurLevel then M._regionalPlates.remove(id) end
+  if st.inOurLevel then M._regionalPlates.destroyed(id) end
 end
 M.onVehicleReplaced = function(id)
   if st.inOurLevel then M._regionalPlates.replace(id) end
+end
+M.onLicensePlateChanged = function(text, id, design)
+  if st.inOurLevel then M._regionalPlates.changed(text, id, design) end
 end
 M.onVehicleActiveChanged = function(id, active)
   M._psum.mod.note(active and 'spawn' or 'despawn')

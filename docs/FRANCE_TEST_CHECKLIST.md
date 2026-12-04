@@ -11,7 +11,7 @@ This development build runs on BeamNG.Earth **1.10.1-beta**. It includes the cha
 
 The tester replaces the installed BeamNG.Earth mod in the selected user folder. The official TecnaGamer launcher switches that installation back to its official build when it runs against the same user folder. Run `tester_france.bat` again to return to the French test build. If you previously installed the standalone Business Signs mod, turn it off in Mods Manager for these tests.
 
-Install **French Plates avec départements** by psioptimus in BeamNG's Mods Manager and leave it enabled for the regional plate tests. [Original plate pack](https://www.beamng.com/resources/french-plates-avec-d%C3%A9partements.34019/)
+Install **French Plates avec départements** by psioptimus in BeamNG's Mods Manager and leave it enabled. Close the game and run `tester_france.bat` again after installing the pack so the launcher can prepare its lettering. [Original plate pack](https://www.beamng.com/resources/french-plates-avec-d%C3%A9partements.34019/)
 
 ## Buildings and architecture
 
