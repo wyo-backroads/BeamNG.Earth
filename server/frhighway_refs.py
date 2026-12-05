@@ -30,24 +30,52 @@ def catalogue():
 
 def supplement(live, frame, box):
     """Combine the reviewed sites and the live index at the directed road-identity level."""
-    x0, y0, x1, y1 = box
-    lat, lon, _ = frame.enu_to_geodetic(np.array([x0, x1, x0, x1]), np.array([y0, y0, y1, y1]), 0.)
-    west, east, south, north = min(lon), max(lon), min(lat), max(lat)
+    import exitsigns
+    import signlayout
+
+    def bounds(margin):
+        x0, y0, x1, y1 = np.asarray(box) + [-margin, -margin, margin, margin]
+        lat, lon, _ = frame.enu_to_geodetic(np.array([x0, x1, x0, x1]), np.array([y0, y0, y1, y1]), 0.)
+        return min(lon), max(lon), min(lat), max(lat)
+
     data = addon_catalogue()
     objects = {obj['id']: obj for obj in live}
     ramps = {obj.get('exit', {}).get('ramp_id') for obj in live}
+    west, east, south, north = bounds(0.)
+    query_w, query_e, query_s, query_n = bounds(exitsigns.QUERY_MARGIN)
+    x0, y0, x1, y1 = np.asarray(box) + [-signlayout.MARGIN, -signlayout.MARGIN, signlayout.MARGIN, signlayout.MARGIN]
     for site in data['exits']:
         review = site['review']
         lo, la = review['junction']
         ramp_id = review['ramp_id']
-        if west <= lo <= east and south <= la <= north and ramp_id not in ramps:
+        if ramp_id in ramps:
+            continue
+        here = west <= lo <= east and south <= la <= north
+        stations = review.get('guide_stations')
+        if not here and stations and query_w <= lo <= query_e and query_s <= la <= query_n:
+            path = exitsigns._xy(frame, site['source']['approach'])
+            end = exitsigns._station(path, 1e12)
+            if end is not None:
+                for distance in stations:
+                    if end[2] < distance + 20.:
+                        continue
+                    (x, y), _, _ = exitsigns._station(path, end[2] - distance)
+                    if x0 <= x < x1 and y0 <= y < y1:
+                        here = True
+                        break
+        if here:
             objects.setdefault(-ramp_id, dict(id=-ramp_id, lon=lo, lat=la, exit=dict(site['source'], fr_bundled=True)))
+    west, east, south, north = bounds(signlayout.MARGIN)
     for site in data['through']:
         through = site['source']
         lo, la = through['point']
         if not (west <= lo <= east and south <= la <= north):
             continue
-        way_id, = through['main_ids']
+        way_id = through['main_ids'][0]
+        if 'id' in site:
+            sign_id = site['id']
+            objects.setdefault(sign_id, dict(id=sign_id, lon=lo, lat=la, through=dict(through, fr_bundled=True)))
+            continue
         for obj in live:
             current = obj.get('through')
             if current and way_id in current['main_ids'] and _same_destination_station(current, through):
@@ -102,12 +130,18 @@ def enrich(objects):
             label = dict(extra['label'], **r['exit'])
             label.pop('fr_full_names', None)
             extra = dict(extra, label=label, fr_reference=r['id'])
+            if aliases := r.get('main_aliases'):
+                extra['main_ids'] = list(dict.fromkeys((*extra['main_ids'], *aliases)))
             if 'main' in r:
                 extra['through_label'] = r['main']
             if 'main' in r or 'support' in r:
                 extra['fr_support'] = r.get('support', 'gantry')
             if 'station_m' in r:
                 extra['fr_station_m'] = r['station_m']
+            if 'guide_stations' in r:
+                extra['fr_guide_stations'] = r['guide_stations']
+            if 'advance_gantries' in r:
+                extra['fr_advance_gantries'] = r['advance_gantries']
             main_tags = dict(extra.get('main_tags', {}))
             if 'route' in r:  # the earlier reviewed motorway records carry this explicitly
                 main_tags.update(highway='motorway', ref=r['route'])
@@ -117,6 +151,58 @@ def enrich(objects):
             obj = dict(obj, exit=extra)
         out.append(obj)
     return out
+
+
+def place_reviewed_advances(frame, exits, overheads, objects, contexts, area, elev, chunks):
+    """Fit a photographed advance gantry at its directed approach station."""
+    import exitsigns
+    import frhighwaysigns as fr
+    import signlayout
+    import throughsigns
+
+    for oid, obj in sorted(objects.items()):
+        extra = obj.get('exit', {})
+        advances = extra.get('fr_advance_gantries')
+        if not advances:
+            continue
+        path = exitsigns._xy(frame, extra['approach'])
+        end = exitsigns._station(path, 1e12)
+        if end is None:
+            continue
+        pavements = contexts[oid]
+        for advance in advances:
+            metres = advance['metres']
+            if end[2] < metres + 20.:
+                continue
+            at, travel, _ = exitsigns._station(path, end[2] - metres)
+            if not (area[0] <= at[0] < area[2] and area[1] <= at[1] < area[3]):
+                continue
+            match = throughsigns._candidate(pavements, at, travel, extra['main_ids'], exact=True)
+            if match is None:
+                continue
+            distance = f'{metres:g} m'
+            main = extra.get('through_label') if advance.get('main') else None
+            if main:
+                main = dict(main, fr_lane_distance=distance)
+            lanes = fr.lane_count(pavements, at, travel, extra['main_ids'], extra.get('main_tags'), candidate=match)
+            panels = fr.planned_panels(main, extra['label'], lanes, distance, extra['side'])
+            if not any(panel['exit'] for panel in panels):
+                continue
+            controls = min(advance.get('lane_control', 0), lanes)
+            for panel in panels:
+                panel['kind'] = 'advance'
+                if controls and panel['exit']:
+                    panel['fr_lane_control'] = controls
+            sign = throughsigns._assembly(frame, obj, pavements, at, travel, area, elev, chunks, None,
+                side=extra['side'], distance=distance, branch_panels=panels, check_span=True, match=match)
+            if sign is None:
+                continue
+            if controls:
+                sign['fr_lane_control'] = controls
+            keep = [s for s in exits if (s['id'], s['kind'], s['advance_m']) != (oid, 'advance', metres)]
+            if not any(signlayout.overlap(sign, other) for other in (*keep, *overheads)):
+                exits, overheads = keep, [*overheads, sign]
+    return exits, overheads
 
 
 def shared_advance(frame, split, port, pavements, area, elev, chunks, distance):

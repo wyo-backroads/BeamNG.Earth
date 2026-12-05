@@ -121,6 +121,10 @@ Coordinates point to the feature or an approach area. Choose a nearby driving la
 | Marck A16 | `50.9346909, 1.9852743` | Heading 279° for destination fallback boards |
 | La Roche-de-Rame N94 | `44.7570493, 6.5738761` | Rural directions, campsite signs and local destinations |
 | A47 eastbound | `45.4871530, 4.5047807` | Start at heading 051° and drive about 180 m to the 110 km/h **RAPPEL** board |
+| A40 toward A404 and exit 8 | `46.12855, 5.55572` | Head west at about 284° for the Paris, Strasbourg and Lyon advance gantry. Eastbound, check the 8 km Sylans advance and the Milan, Genève and Annecy distance board. |
+| A40 Chamoise–Nantua viaduct | `46.14123, 5.61330` | Drive east out of the tunnel, then return west on the other carriageway. Check the transition at each portal and the deck-mounted signs and equipment. |
+| A40 Sylans exit 9 eastbound | `46.15042, 5.64052` | Head northeast for the 500 m Saint-Germain-de-Joux and Aire du Lac guide |
+| A40 Sylans exit 9 westbound | `46.15986, 5.65123` | Head southwest for the 150 m Nantua and Aire des Neyrolles guide, then the decision gantry |
 | Route du Val-Fleury westbound | `45.5228189, 4.4992638` | Start at heading 246° and follow the bend to the 80 km/h **RAPPEL** board |
 | Trémouille D22, Route de l’Artense | `45.4050024, 2.6814711` | Four short fieldstone walls beside the roundabout |
 | Gavrelle D33, Rue de Rœux | `50.3286460, 2.8861118` | Low fieldstone walls along the village road |

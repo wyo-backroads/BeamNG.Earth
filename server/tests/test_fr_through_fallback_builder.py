@@ -78,6 +78,32 @@ class ThroughFallbackBuilderTest(unittest.TestCase):
         row, = build.records(roads, [], self.coords)
         self.assertEqual(row['through']['label']['routes'], ['T 20'])
 
+    def test_connected_bridge_can_support_a_gap_and_keeps_the_current_european_route_refs(self):
+        roads = [self.agree[0], main(12, [2, 3, 4, 5], bridge='viaduct', int_ref='E 15;E 17'), self.agree[2]]
+        row, = build.records(roads, [], self.coords)
+        self.assertEqual(row['through']['main_ids'], [12])
+        self.assertEqual(row['through']['label']['routes'], ['A 26', 'E 15', 'E 17'])
+        for key in ('tunnel', 'covered'):
+            roads[1] = main(12, [2, 3, 4, 5], bridge='viaduct', **{key: 'yes'})
+            self.assertEqual(build.records(roads, [], self.coords), [])
+
+    def test_explicit_bridge_labels_keep_their_exact_way_and_paired_exits_take_precedence(self):
+        bridge = main(12, [2, 3, 4, 5], bridge='viaduct', destination='Calais;Arras', int_ref='E 15')
+        row, = build.mapped_bridges([bridge], self.coords)
+        extra = row['through']
+        self.assertEqual(extra['fr_inference'], 'mapped_bridge')
+        self.assertEqual(extra['main_ids'], [12])
+        self.assertEqual(extra['label']['names'], ['Calais', 'Arras'])
+        self.assertEqual(extra['label']['routes'], ['A 26', 'E 15'])
+        self.assertGreater(extra['approach'][-1][0], extra['approach'][0][0])
+        tagged = [main(12, [2, 3, 4, 5], bridge='viaduct', destination='Calais', covered='yes')]
+        self.assertEqual(list(build.mapped_bridges(tagged, self.coords)), [])
+        end = coord(980.)
+        paired = {'lon': end[0], 'lat': end[1], 'ways': [{'approach': [coord(0.), end],
+                   'main_ids': [12], 'through_label': extra['label'],
+                   'label': {'ref': '9', 'names': ['Rocade'], 'routes': []}}]}
+        self.assertEqual(list(build.mapped_bridges([bridge], self.coords, exits=[paired])), [])
+
     def test_one_sided_short_advance_requires_blank_proof_behind_it(self):
         coords = {i: coord(x) for i, x in enumerate((-200., 0., 350., 620., 1500., 1680.), 1)}
         blank = [main(11, [2, 3, 4]), main(12, [4, 5]), main(13, [5, 6], destination='Calais')]
@@ -101,7 +127,7 @@ class ThroughFallbackBuilderTest(unittest.TestCase):
         manifest = json.loads((directory/'fr_signs'/'manifest.json').read_text(encoding='utf-8'))
         self.assertEqual(data['source'], manifest['source'])
         self.assertEqual(data['format'], 1)
-        self.assertEqual(set(data['counts']), {'agreeing_anchors', 'direct_continuation'})
+        self.assertEqual(set(data['counts']), {'agreeing_anchors', 'direct_continuation', 'mapped_bridge'})
         self.assertEqual(sum(data['counts'].values()), len({obj['id'] for obj in data['through']}))
 
 

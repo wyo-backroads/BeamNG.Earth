@@ -1,0 +1,108 @@
+"""French motorway sign supports on the road renderer's solved bridge profiles."""
+
+import numpy as np
+
+import dnp
+import exitsigns
+import lanesections
+import roads
+import roadmesh
+import signroads
+
+
+MATCH_M = 9.
+PORTAL_MARGIN_M = 8.
+EDGE_MARGIN_M = roadmesh.PARAPET_W / 2
+CLEARANCE_M = 6.
+
+
+def add_profiles(frame, box, features, chunks, bridge_view, urban=None, widths=None, left_hand=False):
+    """Add profiled carriageways to the horizontal exclusion ribbons already used by sign tiles."""
+    eligible, aliases_of = {}, {}
+    for i, spec in enumerate(roads.bridge_specs(features)):
+        if spec is None or not spec.oneway or spec.link or spec.cls not in exitsigns.MAIN_CLASSES:
+            continue
+        fid = signroads.feature_id(features, i)
+        aliases = signroads.way_ids(features, i)
+        if exitsigns._way_id(fid) is not None or aliases:
+            name = str(features.ids[i])
+            eligible[name] = fid
+            aliases_of.setdefault(name.split('~lanes', 1)[0], set()).update(aliases)
+    if not eligible:
+        return chunks
+    shift_of = roads.deck_shift_fn(frame, [features], urban, widths, left_hand)
+    width_of = roads.deck_width_fn(frame, [features])
+    replaced = lanesections.replaced_roads([features])
+    solved = []
+    for fid, spec, xy, z, _ in bridge_view().parts([features], box):
+        if fid not in eligible or fid in replaced or len(xy) < 2 or not np.isfinite(z).all():
+            continue
+        line = np.c_[xy, z]
+        shift = shift_of(fid, line)
+        if shift is not None:
+            line = roads.offset_polyline(line, shift)
+        measured = width_of(fid, line)
+        deck_width = spec.width if measured is None else float(np.max(measured))
+        if not np.isfinite(deck_width) or deck_width <= 0.:
+            continue
+        deck = exitsigns.deck_chunk(line, deck_width)
+        road_id = eligible[fid]
+        aliases = frozenset(aliases_of[fid.split('~lanes', 1)[0]])
+        road_spec = signroads.spec(spec, left_hand=left_hand)._replace(deck=True, way_ids=aliases)
+        deck.update(bridge_id=road_id, sign_road=(road_id, road_spec, line, deck_width), widths=measured)
+        solved.append(deck)
+    return [*chunks, *solved]
+
+
+def pavements(rows, chunks):
+    """Expose solved deck rows only to the French motorway planners that can use them."""
+    elevated = [d['sign_road'] for d in chunks if 'sign_road' in d]
+    if not elevated:
+        return rows
+    outlines = list(exitsigns._outlines(rows))
+    outlines.extend(exitsigns._outline(r[2], r[3]) for r in elevated)
+    return signroads.Pavements([*rows, *elevated], outlines)
+
+
+def supports(match, chunks, panel_height, side=0):
+    """Return edge mounts and clearance above this carriageway; side=0 spans the deck."""
+    _, fid, near, travel, _ = match
+    _, _, spec, line, k, t, point, _ = near
+    if not getattr(spec, 'deck', False):
+        return None
+    deck = next((d for d in chunks if d.get('sign_road') is not None and d['sign_road'][2] is line), None)
+    if deck is None or dnp.norm(line[[0, -1], :2] - point, axis=1).min() < PORTAL_MARGIN_M:
+        return None
+    across = np.array([travel[1], -travel[0]])
+    widths = deck['widths']
+    if widths is None:
+        widths = deck['w']
+    section = exitsigns._spans(signroads.polygon(line, widths), point, travel, across)
+    edges = next(((lo, hi) for lo, hi in section if lo <= 0. <= hi), None)
+    if edges is None:
+        return None
+    poles = [edges[0] - EDGE_MARGIN_M, edges[1] + EDGE_MARGIN_M]
+    if side:
+        poles = [poles[0 if side < 0 else 1]]
+    z = float(line[k, 2] * (1. - t) + line[k+1, 2] * t)
+    bottom = z + CLEARANCE_M
+    lo, hi = min(0., *poles), max(0., *poles)
+    samples = point + np.linspace(lo, hi, int(np.ceil(hi-lo))+1)[:, None] * across
+    source = fid.split('~lanes', 1)[0]
+    solved = {d['bridge_id'].split('~lanes', 1)[0] for d in chunks if 'sign_road' in d}
+    for other in chunks:
+        other_source = str(other.get('bridge_id')).split('~lanes', 1)[0]
+        if not other.get('deck') or other_source == source:
+            continue
+        if 'sign_road' not in other:
+            if other_source not in solved and any(exitsigns._on_deck(p, (other,), .2) for p in samples):
+                return None
+        else:
+            for p in samples:
+                if not exitsigns._on_deck(p, (other,), .2):
+                    continue
+                _, _, _, other_line, j, f, *_ = exitsigns._nearest(p, [other['sign_road']])
+                other_z = other_line[j, 2] * (1. - f) + other_line[j+1, 2] * f
+                if z - .5 <= other_z <= bottom + panel_height + .5:
+                    return None
+    return poles, [z] * len(poles), z, bottom

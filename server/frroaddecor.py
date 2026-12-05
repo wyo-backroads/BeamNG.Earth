@@ -10,6 +10,7 @@ import numpy as np
 
 import dnp
 import exitsigns
+import frsigndecks
 import signlayout
 import signmesh as sm
 import signplacement
@@ -87,7 +88,7 @@ def competes(gantry, other):
 
 
 def _bridge_sightline(chunks, seed):
-    """Use horizontal bridge footprints because sign tiles have no bridge height solution."""
+    """Protect the sight lines to displays mounted beside ground carriageways."""
     segments = []
     reach = DISPLAY_SIGHT_M + DISPLAY_SEARCH_M + 15.
     for chunk in chunks:
@@ -148,7 +149,7 @@ def _message(row):
         return SAFETY_MESSAGES[abs(int(row['id'])) % len(SAFETY_MESSAGES)]
     if isinstance(lines, str):
         lines = lines.splitlines()
-    return tuple(line[:18] for line in map(sm.clean, lines[:2]) if line)
+    return tuple(line[:18] for line in map(sm.clean, lines[:3]) if line)
 
 
 def _stations(seed, pavements, direction, ways, classes, display):
@@ -197,6 +198,21 @@ def _cantilever(frame, row, match, pavements, box, elev, decks, mapped_point, le
     side = -1 if left_hand else 1
     if row.get('support') == 'pole' and (lateral < lane[0]-.5 or lateral > lane[1]+.5):
         side = -1 if lateral < 0 else 1
+    if getattr(match[2][2], 'deck', False):
+        support = frsigndecks.supports(match, decks, DISPLAY_HEIGHT_M+1., side=side)
+        if support is None:
+            return None
+        poles, bases, z, bottom = support
+        half = DISPLAY_WIDTH_M/2
+        if row.get('support') == 'roadside':
+            centre = at + across*poles[0]
+            return dict(id=row['id'], centre=[*map(float, centre), z], travel=travel.tolist(),
+                        poles=[0.], bases=bases, bottom=bottom, span=(-half, half), fr_deck=True, roadside=True,
+                        panels=[dict(width=DISPLAY_WIDTH_M, height=DISPLAY_HEIGHT_M, offset=0.)])
+        return dict(id=row['id'], centre=[*map(float, at), z], travel=travel.tolist(),
+                    poles=poles, bases=bases, bottom=bottom, cantilever=True,
+                    span=(min(-half, poles[0]), max(half, poles[0])),
+                    panels=[dict(width=DISPLAY_WIDTH_M, height=DISPLAY_HEIGHT_M, offset=0.)], fr_deck=True)
     polygons = exitsigns._outlines(pavements)
     edge = lane[1] if side > 0 else -lane[0]
     for distance in (1.5, 2.5, 3.5, 5., 7.):
@@ -229,9 +245,10 @@ def plan(frame, row, context, box, elev, chunks=(), left_hand=False, *, occupied
     ways = tuple(row.get('ways', (row['way'],)))
     classes = (exitsigns.MAIN_CLASSES + exitsigns.EXPRESSWAY_CLASSES
                if row.get('expressway') else exitsigns.MAIN_CLASSES)
-    pavements = context.pavements(frame, np.asarray([point]), left_hand)
+    pavements = frsigndecks.pavements(context.pavements(frame, np.asarray([point]), left_hand), chunks)
     seed = throughsigns._candidate(pavements, q, direction, ways, exact=True, classes=classes)
     display = bool(row.get('display'))
+    controls = min(6, max(0, int(row.get('lane_control', 0))))
     if seed is None or seed[0] > 24.:
         if not display or len(ways) < 2:
             return None
@@ -243,17 +260,22 @@ def plan(frame, row, context, box, elev, chunks=(), left_hand=False, *, occupied
                      and match[0] <= 10.), None)
         if seed is None:
             return None
-    mapped_decks = _source_decks(frame, context, seed) if display else None
+    elevated = getattr(seed[2][2], 'deck', False)
+    mapped_decks = _source_decks(frame, context, seed) if display and not elevated else None
     decks = chunks if mapped_decks is None else mapped_decks
-    sightline = _bridge_sightline(decks, seed[2][6]) if display else None
+    sightline = _bridge_sightline(decks, seed[2][6]) if display and not elevated else None
     obj = dict(id=row['id'], through=dict(main_ids=ways, fr_bundled=True))
     panel = (dict(width=DISPLAY_WIDTH_M, height=DISPLAY_HEIGHT_M) if display else dict(width=3., height=1.2))
+    if controls:
+        panel['height'] = max(panel['height'], 2.65)
     count = int(row.get('heads', 0))
     message = _message(row) if display else ()
     half = panel['width']/2
     mounts = (False, True) if display else (False,)
-    if display and row.get('support') == 'pole':
+    if display and row.get('support') in ('pole', 'roadside'):
         mounts = (True,)
+    if row.get('support') in ('hoop', 'roadside') and not elevated:
+        return None
     for cantilever in mounts:
         for match in _stations(seed, pavements, direction, ways, classes, display):
             at, heading = match[2][6], match[3]
@@ -274,7 +296,8 @@ def plan(frame, row, context, box, elev, chunks=(), left_hand=False, *, occupied
                     or any(competes(result, other) for other in occupied)):
                 continue
             heads = min(8, 2 + 2*count) if count > 0 and not cantilever else 0
-            return dict(result, display=display, heads=heads, road_width=match[4], message=message)
+            return dict(result, display=display, heads=heads, road_width=match[4], message=message,
+                        lane_control=controls, hoop=row.get('support') == 'hoop')
     return None
 
 
@@ -348,7 +371,7 @@ def _tile_face(mesh, lit, dots, a, b, low, high, y):
         _rectangle(mesh, sm.BLACK, left, b, z0, z1, y)
 
 
-def _display(mesh, deck, message):
+def _display(mesh, deck, message, *, markers=False):
     """The same cabinet and mounting brackets fit every variable-message gantry."""
     width, height = DISPLAY_WIDTH_M, DISPLAY_HEIGHT_M
     centre = deck+.79
@@ -377,6 +400,46 @@ def _display(mesh, deck, message):
             _tile_face(mesh, lit, dots, left+offset, right, bottom+gap, top, front)
     for x in (-width*.32, width*.32):
         mesh.box(sm.METAL, (x, -.342, deck+.32), (.082, .139, .31))
+    if markers:
+        for x in (x0+.20, x1-.20):
+            points = [(x+.095*np.cos(a), front-.01, z1-.21+.095*np.sin(a)) for a in np.linspace(0., 2*np.pi, 13)[:-1]]
+            mesh.face(lit, points)
+
+
+def draw_lane_controls(mesh, count, span_width, z, *, x=0., front=-.68):
+    """Inactive lane-control faces with deep hoods, evenly positioned over the lanes."""
+    lane = span_width/count
+    for i in range(count):
+        q = x + lane*(i+.5-count/2)
+        mesh.box(sm.METAL, (q, front+.18, z+.50), (.068, .10, .22))
+        mesh.box(sm.BLACK, (q, front+.08, z), (.44, .14, .42))
+        mesh.box(sm.BLACK, (q, front-.12, z+.422), (.45, .20, .02))
+        for side in (-1, 1):
+            mesh.box(sm.BLACK, (q+side*.425, front-.075, z+.06), (.02, .16, .36))
+
+
+def _hoop(mesh, left, right, bases, soffit, road_width, controls):
+    radius = min(1.5, (right-left)/4.)
+    beam = soffit+1.12
+    points = [(left, bases[0]-.12)]
+    points += [(left+radius+radius*np.cos(a), beam-radius+radius*np.sin(a))
+               for a in np.linspace(np.pi, np.pi/2, 10)]
+    points += [(right-radius+radius*np.cos(a), beam-radius+radius*np.sin(a))
+               for a in np.linspace(np.pi/2, 0., 10)]
+    points += [(right, bases[1]-.12)]
+    path = np.asarray(points)
+    tangents = path[np.r_[1:len(path), len(path)-1]] - path[np.r_[0, :len(path)-1]]
+    normals = np.c_[-tangents[:, 1], tangents[:, 0]] / dnp.norm(tangents, axis=1)[:, None]
+    angle = np.linspace(0., 2*np.pi, 12, endpoint=False)
+    cross = path[:, None, :] + .135*np.cos(angle)[None, :, None]*normals[:, None, :]
+    rings = np.stack([cross[:, :, 0], np.tile(.135*np.sin(angle), (len(path), 1)), cross[:, :, 1]], axis=2)
+    for before, after in zip(rings, rings[1:]):
+        for j in range(len(angle)):
+            k = (j+1) % len(angle)
+            mesh.face(sm.METAL, (before[j], before[k], after[k], after[j]))
+    mesh.box(sm.BLACK, ((left+right)/2, .04, beam+.52), (3.25, .15, .415))
+    if controls:
+        draw_lane_controls(mesh, controls, min(road_width, controls*3.55), beam-.48, front=-.25)
 
 
 def draw(mesh, gantry):
@@ -387,10 +450,21 @@ def draw(mesh, gantry):
     datum = gantry['centre'][2]
     soffit = gantry['bottom'] - datum
     deck = soffit+.44
+    if gantry.get('hoop'):
+        _hoop(mesh, left, right, [z-datum for z in gantry['bases']], soffit, gantry['road_width'], gantry['lane_control'])
+        return
+    if gantry.get('roadside'):
+        base = gantry['bases'][0] - datum
+        top = deck+1.23
+        mesh.box(sm.METAL, (0., .10, (base+top)/2), (.135, .17, (top-base)/2))
+        mesh.box(sm.METAL, (0., .10, base+.12), (.16, .22, .12))
+        _display(mesh, deck, gantry['message'], markers=True)
+        return
     for x, ground in zip(gantry['poles'], gantry['bases']):
         ground -= datum
+        half = .15 if gantry.get('fr_deck') else .29
         mesh.box(sm.METAL, (x, 0., (ground-.42+deck)/2), (.15, .21, (deck-ground+.42)/2))
-        mesh.box(sm.METAL, (x, 0., ground-.03), (.29, .33, .18))
+        mesh.box(sm.METAL, (x, 0., ground-.03), (half, .33, .18))
     if gantry.get('cantilever'):
         mesh.box(sm.METAL, (middle, -.17, deck-.185), (span/2+.15, .165, .255))
     else:

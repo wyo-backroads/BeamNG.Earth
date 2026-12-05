@@ -166,6 +166,8 @@ def index_through_labels(objects):
     for obj in objects:
         if extra := obj.get('through'):
             ids, label, point = extra['main_ids'], extra['label'], extra['point']
+            if label.get('fr_advance_distance'):
+                continue
             inferred = bool(extra.get('fr_inferred_destination'))
         elif (extra := obj.get('exit')) and extra.get('main_id') is not None:
             ids, label, point = (extra['main_id'],), through_content(extra), extra['approach'][-1]
@@ -258,6 +260,23 @@ def _advance_cantilever(frame, sign, obj, pavements, elev, chunks, *, source=Non
     board = edge - min(3.2, edge*.65)
     width = max(plan['width'] for plan, _ in stacks)
     height = max(offset+plan['height'] for plan, offset in stacks)
+    if getattr(near[2], 'deck', False):
+        import frsigndecks
+
+        support = frsigndecks.supports(match, chunks, height, side=0 if full_span else 1)
+        if support is None:
+            return None
+        offsets, bases, z, bottom = support
+        board = min(board, offsets[-1]-width/2+.4)
+        if board-width/2 < -edge-.4:
+            return None
+        left = -width/2+.15
+        arm = dict(post=offsets[-1]-board, base=bases[-1], left=left,
+                   beam=bottom+max(offset+plan['body_height'] for plan, offset in stacks)*.48)
+        if full_span:
+            arm.update(left=offsets[0]-board, left_post=offsets[0]-board, left_base=bases[0])
+        return dict(sign, centre=[*map(float, at+right*board), z], travel=travel.tolist(), bottom=bottom,
+                    width=width, height=height, fr_deck=True, fr_advance_arm=arm)
     start = max(edge+1.25, board+width/2+.70)
     arm_left = -width/2 + .15
     outlines = exitsigns._outlines(pavements)
@@ -686,7 +705,8 @@ def place_through(frame, obj, pavements, area, elev, chunks=()):
     median = content.get('fr_median') is True
     tags = extra.get('main_tags', {})
     expressway = exitsigns.is_expressway(tags)
-    if not median and content.get('distances') and len(content['distances']) == len(content['names']):
+    if not median and (content.get('fr_advance_distance') or (
+            content.get('distances') and len(content['distances']) == len(content['names']))):
         sign = confirmation(frame, obj, pavements, q, travel, area, elev, chunks)
         return ([sign] if sign else []), []
     if frhighwaysigns.departmental(content) and not content.get('distances'):
@@ -801,7 +821,7 @@ def confirmation(frame, obj, pavements, q, travel, area, elev, chunks, found=Non
     if found is None:
         found = throughsigns._candidate(pavements, q, travel, extra['main_ids'],
                                         exact=extra.get('fr_bundled', False))
-    if found is None or exitsigns._on_deck(q, chunks, 3.):
+    if found is None:
         return None
     _, _, near, travel, width = found
     at = near[6]
@@ -809,6 +829,22 @@ def confirmation(frame, obj, pavements, q, travel, area, elev, chunks, found=Non
     if plan is None:
         return None
     right = np.array([travel[1], -travel[0]])
+    if getattr(near[2], 'deck', False):
+        import frsigndecks
+
+        support = frsigndecks.supports(found, chunks, plan['height'], side=1)
+        if support is None or opposite is not None:
+            return None
+        offsets, bases, z, bottom = support
+        centre = at + right * offsets[0]
+        if not (area[0] <= centre[0] < area[2] and area[1] <= centre[1] < area[3]):
+            return None
+        return dict(id=obj['id'], kind='confirmation', label=extra['label'], style='exit',
+                    centre=[*map(float, centre), z], travel=travel.tolist(), road_point=at.tolist(), side=1,
+                    bottom=bottom, width=plan['width'], height=plan['height'], bases=bases, post_offsets=[0.],
+                    state='', distance='', advance_m=0., fr_deck=True)
+    if exitsigns._on_deck(q, chunks, 3.):
+        return None
     minimum_bottom = None
     fake = dict(obj, exit=dict(label={'ref': '', **extra['label']}))
     if opposite is not None:

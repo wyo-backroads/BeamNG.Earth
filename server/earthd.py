@@ -2843,6 +2843,13 @@ class Server:
         def elev(la, lo):
             z = self.ground(anchor.frame, la, lo, self.dem.sample(la, lo, zoom), g)
             return g.apply(la, lo, z, gradingmod.ROAD_LIFT) if g is not None else z
+
+        def bridges():
+            with self.grader_lock:
+                if anchor.bridges is None:
+                    anchor.bridges = self.chain_view(anchor, "bridges", elev)
+                return anchor.bridges
+
         urban = self.surface.urban if self.surface is not None and hasattr(self.surface, "urban") else None
         towns = None
         if Server.towns_enabled(self) and self.mapdata is not None and self.surface is not None:
@@ -2853,7 +2860,7 @@ class Server:
         return signstream.build_tile(self.mapdata, anchor.frame, aid, tx, ty, elev, self.out_dir, self.vfs_dir,
                                      urban, self.road_widths, self.left_hand(anchor), self.mph(anchor),
                                      self.country(anchor), dirsignsmod.enabled(self), roadsignsmod.enabled(self),
-                                     designsmod.enabled(self.dej_on), towns)
+                                     designsmod.enabled(self.dej_on), towns, bridges=bridges)
 
     def build_sky_tile(self, aid, ux, uy):
         """buildings.skyline_tile: a skyline (render-only) tile of anchor aid, or None (its cells not at hand: asked

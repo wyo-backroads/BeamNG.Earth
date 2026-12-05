@@ -1486,7 +1486,7 @@ def _signs_tile(aid, lat, lon, zoom, tx, ty, out_dir, vfs_dir, left_hand=False, 
         towns = _s.towns.town_state(frame, roadsmod.cells_of_tile(frame, tx, ty, TOWNS_MARGIN_M))
     return signstream.build_tile(_s.md, frame, aid, tx, ty, elev, out_dir, vfs_dir,
                                  _s.surface.urban if _s.surface is not None else None, _s.widths, left_hand, mph,
-                                 country, dirs, rsigns, dej, towns)
+                                 country, dirs, rsigns, dej, towns, bridges=lambda: _bridges(aid, frame, elev))
 
 
 def _stack_watch(what):
@@ -2376,7 +2376,7 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
                                                  country, tx, ty, wide)
     mark("medians")
     for finish in roadside_jobs:
-        finish(guardrail_rows, paved_drives)
+        finish(guardrail_rows, paved_drives, deck_parts, parapets, low_parapet_decks)
     if school_paint:
         chunks.extend(school_paint)
     mark("roadside_signs")

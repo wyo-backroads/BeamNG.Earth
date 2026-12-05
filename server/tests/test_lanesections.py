@@ -47,6 +47,18 @@ def enu(f, i):
 
 
 class LaneSections(unittest.TestCase):
+    def test_bridge_profiles_keep_only_one_deck_for_a_fully_replaced_way(self):
+        original = merged(bridge=True)
+        sections = lanesections.split(merged(bridge=True), FRAME)
+        profile = roads.BridgeProfiles(FRAME, lambda key: None, flat)
+        store = roads.ChainStore(roads.BridgeProfiles, lambda key: None, flat)
+        view = roads.ChainView(store, FRAME)
+        box = (-10., -30., 1010., 30.)
+        expected = set(map(str, sections.ids))
+        cells = [original, sections]
+        self.assertEqual({key[0] for key, _, _ in profile._parts_in(cells, box)}, expected)
+        self.assertEqual({key[0] for _, todo in view._todo(cells, box).values() for key, _, _ in todo}, expected)
+
     def test_graph_does_not_repeat_unsplit_copy_from_neighbour_cell(self):
         sections = lanesections.split(merged(), FRAME)
         original = merged()

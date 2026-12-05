@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "source": "Approach paths, ramp IDs and road destinations from November 2026 OpenStreetMap extracts. Register colors, lettering, and subsets transcribed from the Rocade Minière, Laon, Calais, Bordeaux, Thérouanne, and A47/Pays du Gier references. The A47 distance legend is transcribed from the supplied photograph and placed on a verified eastbound carriageway for testing; the original post location is approximate. A47 site amenities are cross-checked against OpenStreetMap way 451322230. Positions are planned against the loaded road network. The A5 distance face uses the photographed values and route tabs at a test station on OSM way 413385630, which has the same five destinations. The photographed post was not surveyed. The D700/M700 destinations near Dijon use verified December 2026 OpenStreetMap ramp and local-road connections. They are generated guides based on mapped access.",
+  "source": "Approach paths, ramp IDs and road destinations from November 2026 OpenStreetMap extracts. Register colors, lettering, and subsets transcribed from the Rocade Minière, Laon, Calais, Bordeaux, Thérouanne, and A47/Pays du Gier references. The A47 distance legend is transcribed from the supplied photograph and placed on a verified eastbound carriageway for testing; the original post location is approximate. A47 site amenities are cross-checked against OpenStreetMap way 451322230. Positions are planned against the loaded road network. The A5 distance face uses the photographed values and route tabs at a test station on OSM way 413385630, which has the same five destinations. The photographed post was not surveyed. The D700/M700 destinations near Dijon use verified December 2026 OpenStreetMap ramp and local-road connections. They are generated guides based on mapped access. The A40 A404/exit 8 and Sylans/exit 9 references transcribe the supplied 2026 destination boards. Their directed approach geometries come from the November 2026 OpenStreetMap extract. Advance stations are measured upstream from the mapped exits.",
   "license": "Road data © OpenStreetMap contributors, ODbL 1.0. https://www.openstreetmap.org/copyright",
   "shared_gantries": [
     {"split": "a16-a26-calais-split", "advance": "a16-calais-port-east", "advance_m": 500}
@@ -1587,6 +1587,706 @@
         "main_id": 622905575,
         "fr_mapped_fallback": true
       }
+    },
+    {
+      "review": {
+        "id": "a40-a404-exit-8-westbound",
+        "ramp_id": 652402708,
+        "exit_ref": "8",
+        "junction": [
+          5.5446276,
+          46.1328012
+        ],
+        "travel": [
+          -0.675318,
+          0.737527
+        ],
+        "route": "A40",
+        "lanes": 2,
+        "main": {
+          "ref": "",
+          "names": [
+            "PARIS",
+            "STRASBOURG",
+            "LYON",
+            "BOURG EN B."
+          ],
+          "routes": [
+            "A40",
+            "E21",
+            "E62"
+          ],
+          "fr_stacked_routes": true,
+          "fr_blocks": [
+            {
+              "colour": "blue",
+              "names": [
+                "PARIS",
+                "STRASBOURG",
+                "LYON"
+              ]
+            },
+            {
+              "colour": "blue",
+              "names": [
+                "BOURG EN B."
+              ]
+            }
+          ]
+        },
+        "exit": {
+          "names": [
+            "OYONNAX",
+            "HAUTEVILLE-L."
+          ],
+          "routes": [
+            "A404"
+          ],
+          "fr_blocks": [
+            {
+              "colour": "blue",
+              "names": [
+                "OYONNAX"
+              ]
+            },
+            {
+              "colour": "white",
+              "names": [
+                "HAUTEVILLE-L."
+              ]
+            },
+            {
+              "colour": "yellow",
+              "names": [
+                "S19   S23   S9"
+              ]
+            }
+          ]
+        },
+        "guide_stations": [
+          1000.0,
+          500.0
+        ],
+        "advance_gantries": [
+          {
+            "metres": 1000,
+            "main": true
+          }
+        ],
+        "main_aliases": [
+          156266179
+        ]
+      },
+      "source": {
+        "label": {
+          "ref": "8",
+          "names": [
+            "Oyonnax",
+            "Hauteville-Lompnes"
+          ],
+          "routes": [
+            "A 404"
+          ]
+        },
+        "approach": [
+          [
+            5.567073,
+            46.127905
+          ],
+          [
+            5.56537,
+            46.127762
+          ],
+          [
+            5.564626,
+            46.127715
+          ],
+          [
+            5.563938,
+            46.127688
+          ],
+          [
+            5.563196,
+            46.127686
+          ],
+          [
+            5.562348,
+            46.127708
+          ],
+          [
+            5.561779,
+            46.127739
+          ],
+          [
+            5.561046,
+            46.127796
+          ],
+          [
+            5.560176,
+            46.127885
+          ],
+          [
+            5.559348,
+            46.127987
+          ],
+          [
+            5.558552,
+            46.128097
+          ],
+          [
+            5.557537,
+            46.12825
+          ],
+          [
+            5.556566,
+            46.128407
+          ],
+          [
+            5.554809,
+            46.128722
+          ],
+          [
+            5.553243,
+            46.129033
+          ],
+          [
+            5.55261,
+            46.129168
+          ],
+          [
+            5.552038,
+            46.129294
+          ],
+          [
+            5.55131,
+            46.129472
+          ],
+          [
+            5.550593,
+            46.129664
+          ],
+          [
+            5.550216,
+            46.129774
+          ],
+          [
+            5.54971,
+            46.129932
+          ],
+          [
+            5.549034,
+            46.130166
+          ],
+          [
+            5.548392,
+            46.13042
+          ],
+          [
+            5.548061,
+            46.130565
+          ],
+          [
+            5.547474,
+            46.130849
+          ],
+          [
+            5.547233,
+            46.130978
+          ],
+          [
+            5.546835,
+            46.131208
+          ],
+          [
+            5.546485,
+            46.13143
+          ],
+          [
+            5.545758,
+            46.131943
+          ],
+          [
+            5.544628,
+            46.132801
+          ]
+        ],
+        "ramp": [
+          [
+            5.544628,
+            46.132801
+          ],
+          [
+            5.543381,
+            46.133877
+          ],
+          [
+            5.542479,
+            46.134623
+          ]
+        ],
+        "main_ids": [
+          32653400,
+          32653401,
+          154000404,
+          768254702
+        ],
+        "ramp_id": 652402708,
+        "side": 1,
+        "through_label": null,
+        "main_tags": {
+          "highway": "motorway",
+          "ref": "A 40",
+          "lanes": "3",
+          "int_ref": "E 21;E 62"
+        },
+        "main_id": 768254702
+      }
+    },
+    {
+      "review": {
+        "id": "a40-sylans-exit-9-westbound",
+        "ramp_id": 652402696,
+        "exit_ref": "9",
+        "junction": [
+          5.6504665,
+          46.1586216
+        ],
+        "travel": [
+          -0.380159,
+          -0.924921
+        ],
+        "route": "A40",
+        "lanes": 2,
+        "main": {
+          "ref": "",
+          "names": [
+            "Sᵗ Martin du Fresne",
+            "OYONNAX",
+            "BOURG EN B.",
+            "DIJON - PARIS",
+            "LYON"
+          ],
+          "routes": [
+            "A40"
+          ],
+          "fr_blocks": [
+            {
+              "colour": "blue",
+              "names": [
+                "Sᵗ Martin du Fresne"
+              ],
+              "italic": true
+            },
+            {
+              "colour": "blue",
+              "names": [
+                "OYONNAX",
+                "BOURG EN B.",
+                "DIJON - PARIS",
+                "LYON"
+              ]
+            }
+          ]
+        },
+        "exit": {
+          "names": [
+            "NANTUA",
+            "Aire des Neyrolles"
+          ],
+          "routes": [],
+          "fr_itinerary": "S5",
+          "fr_blocks": [
+            {
+              "colour": "white",
+              "names": [
+                "NANTUA"
+              ]
+            },
+            {
+              "colour": "blue",
+              "names": [
+                "Aire des Neyrolles"
+              ],
+              "italic": true
+            }
+          ]
+        },
+        "guide_stations": [
+          150.0,
+          500.0,
+          1000.0
+        ],
+        "advance_gantries": [
+          {
+            "metres": 150,
+            "lane_control": 2
+          }
+        ]
+      },
+      "source": {
+        "label": {
+          "ref": "9",
+          "names": [
+            "Nantua",
+            "Aire des Neyrolles"
+          ],
+          "routes": []
+        },
+        "approach": [
+          [
+            5.670958,
+            46.165175
+          ],
+          [
+            5.670237,
+            46.164978
+          ],
+          [
+            5.669613,
+            46.164824
+          ],
+          [
+            5.660693,
+            46.162659
+          ],
+          [
+            5.659955,
+            46.162493
+          ],
+          [
+            5.65928,
+            46.162369
+          ],
+          [
+            5.658537,
+            46.162262
+          ],
+          [
+            5.657625,
+            46.162184
+          ],
+          [
+            5.656009,
+            46.162088
+          ],
+          [
+            5.655327,
+            46.162016
+          ],
+          [
+            5.655143,
+            46.161991
+          ],
+          [
+            5.654673,
+            46.161905
+          ],
+          [
+            5.654223,
+            46.161794
+          ],
+          [
+            5.653972,
+            46.161722
+          ],
+          [
+            5.653565,
+            46.161573
+          ],
+          [
+            5.653382,
+            46.161494
+          ],
+          [
+            5.652973,
+            46.1613
+          ],
+          [
+            5.65278,
+            46.161197
+          ],
+          [
+            5.652613,
+            46.1611
+          ],
+          [
+            5.652319,
+            46.160904
+          ],
+          [
+            5.652017,
+            46.160679
+          ],
+          [
+            5.651734,
+            46.160444
+          ],
+          [
+            5.651627,
+            46.160338
+          ],
+          [
+            5.651413,
+            46.160098
+          ],
+          [
+            5.651199,
+            46.15982
+          ],
+          [
+            5.65098,
+            46.159491
+          ],
+          [
+            5.650466,
+            46.158622
+          ]
+        ],
+        "ramp": [
+          [
+            5.650466,
+            46.158622
+          ],
+          [
+            5.649961,
+            46.158011
+          ]
+        ],
+        "main_ids": [
+          95738019,
+          95738024,
+          95738052,
+          766204705,
+          766204706
+        ],
+        "ramp_id": 652402696,
+        "side": 1,
+        "through_label": null,
+        "main_tags": {
+          "highway": "motorway",
+          "ref": "A 40",
+          "lanes": "3",
+          "int_ref": "E 21;E 62"
+        },
+        "main_id": 766204705
+      }
+    },
+    {
+      "review": {
+        "id": "a40-sylans-exit-9-eastbound",
+        "ramp_id": 321255493,
+        "exit_ref": "9",
+        "junction": [
+          5.6450594,
+          46.1535997
+        ],
+        "travel": [
+          0.611147,
+          0.791517
+        ],
+        "route": "A40",
+        "lanes": 2,
+        "main": {
+          "ref": "",
+          "names": [
+            "MILAN",
+            "GENÈVE",
+            "ANNECY"
+          ],
+          "routes": [
+            "A40",
+            "E21",
+            "E62"
+          ],
+          "fr_stacked_routes": true
+        },
+        "exit": {
+          "names": [
+            "Sᵗ GERMAIN DE JOUX",
+            "Aire du Lac"
+          ],
+          "routes": [],
+          "fr_itinerary": "S4",
+          "fr_blocks": [
+            {
+              "colour": "white",
+              "names": [
+                "Sᵗ GERMAIN DE JOUX"
+              ]
+            },
+            {
+              "colour": "blue",
+              "names": [
+                "Aire du Lac"
+              ],
+              "italic": true
+            }
+          ]
+        },
+        "guide_stations": [
+          500.0,
+          1000.0
+        ],
+        "main_aliases": [
+          156266182
+        ]
+      },
+      "source": {
+        "label": {
+          "ref": "9",
+          "names": [
+            "Sᵗ Germain de Joux",
+            "Aire du Lac"
+          ],
+          "routes": []
+        },
+        "approach": [
+          [
+            5.628763,
+            46.142138
+          ],
+          [
+            5.628933,
+            46.142217
+          ],
+          [
+            5.629365,
+            46.142455
+          ],
+          [
+            5.629711,
+            46.142687
+          ],
+          [
+            5.630013,
+            46.14292
+          ],
+          [
+            5.630465,
+            46.143314
+          ],
+          [
+            5.630663,
+            46.143498
+          ],
+          [
+            5.631387,
+            46.144207
+          ],
+          [
+            5.632147,
+            46.14491
+          ],
+          [
+            5.632705,
+            46.145378
+          ],
+          [
+            5.6329,
+            46.145531
+          ],
+          [
+            5.633294,
+            46.145816
+          ],
+          [
+            5.633726,
+            46.146109
+          ],
+          [
+            5.634241,
+            46.146422
+          ],
+          [
+            5.635016,
+            46.146852
+          ],
+          [
+            5.637,
+            46.147897
+          ],
+          [
+            5.637521,
+            46.148195
+          ],
+          [
+            5.637993,
+            46.148496
+          ],
+          [
+            5.638486,
+            46.148838
+          ],
+          [
+            5.638819,
+            46.149082
+          ],
+          [
+            5.640255,
+            46.150231
+          ],
+          [
+            5.640725,
+            46.150568
+          ],
+          [
+            5.641222,
+            46.150886
+          ],
+          [
+            5.64299,
+            46.151899
+          ],
+          [
+            5.643449,
+            46.152207
+          ],
+          [
+            5.643827,
+            46.1525
+          ],
+          [
+            5.644028,
+            46.152672
+          ],
+          [
+            5.645059,
+            46.1536
+          ]
+        ],
+        "ramp": [
+          [
+            5.645059,
+            46.1536
+          ],
+          [
+            5.645683,
+            46.154019
+          ],
+          [
+            5.645874,
+            46.154138
+          ]
+        ],
+        "main_ids": [
+          58564556,
+          131625439,
+          154000408,
+          687601339,
+          1221448002,
+          1221448003
+        ],
+        "ramp_id": 321255493,
+        "side": 1,
+        "through_label": null,
+        "main_tags": {
+          "highway": "motorway",
+          "ref": "A 40",
+          "lanes": "3",
+          "int_ref": "E 21;E 62"
+        },
+        "main_id": 1221448002
+      }
     }
   ],
   "through": [
@@ -1806,6 +2506,234 @@
           [4.1854934, 48.2287628], [4.1861772, 48.2286538], [4.1866836, 48.228562]
         ]
       }
+    },
+    {
+      "name": "a40-nantua-eastbound-distance-board",
+      "source": {
+        "point": [
+          5.5556354,
+          46.1283526
+        ],
+        "main_ids": [
+          32653403,
+          156266182
+        ],
+        "approach": [
+          [
+            5.551824,
+            46.1292034
+          ],
+          [
+            5.5522907,
+            46.1290881
+          ],
+          [
+            5.5526011,
+            46.1290141
+          ],
+          [
+            5.5532355,
+            46.1288648
+          ],
+          [
+            5.5538931,
+            46.1287182
+          ],
+          [
+            5.5544318,
+            46.1286013
+          ],
+          [
+            5.554978,
+            46.1284844
+          ],
+          [
+            5.5555558,
+            46.1283682
+          ],
+          [
+            5.5561143,
+            46.1282587
+          ],
+          [
+            5.5566451,
+            46.1281572
+          ],
+          [
+            5.5571669,
+            46.128062
+          ],
+          [
+            5.5576902,
+            46.1279688
+          ],
+          [
+            5.5582195,
+            46.1278797
+          ],
+          [
+            5.5588682,
+            46.1277754
+          ],
+          [
+            5.5596346,
+            46.1276624
+          ],
+          [
+            5.5603784,
+            46.1275637
+          ]
+        ],
+        "label": {
+          "ref": "",
+          "names": [
+            "MILAN",
+            "GENÈVE",
+            "ANNECY"
+          ],
+          "routes": [
+            "A40",
+            "E21",
+            "E62"
+          ],
+          "distances": [
+            "391",
+            "67",
+            "69"
+          ],
+          "colour": "blue",
+          "fr_d62a": true,
+          "fr_blocks": [
+            {
+              "colour": "blue",
+              "names": [
+                "MILAN",
+                "GENÈVE"
+              ],
+              "distances": [
+                "391",
+                "67"
+              ]
+            },
+            {
+              "colour": "blue",
+              "names": [
+                "ANNECY"
+              ],
+              "distances": [
+                "69"
+              ]
+            }
+          ]
+        }
+      },
+      "note": "Legends and distances from the supplied photograph. The station is approximate, on the mapped eastbound carriageway opposite the photographed westbound A404 advance. The pinned Overture road combines this way with the Chamoise tunnel under source way 156266182."
+    },
+    {
+      "name": "a40-sylans-eight-kilometres-eastbound",
+      "id": -1152922604151128155,
+      "source": {
+        "point": [
+          5.5554524,
+          46.128389
+        ],
+        "main_ids": [
+          32653403,
+          156266182
+        ],
+        "approach": [
+          [
+            5.551824,
+            46.1292034
+          ],
+          [
+            5.5522907,
+            46.1290881
+          ],
+          [
+            5.5526011,
+            46.1290141
+          ],
+          [
+            5.5532355,
+            46.1288648
+          ],
+          [
+            5.5538931,
+            46.1287182
+          ],
+          [
+            5.5544318,
+            46.1286013
+          ],
+          [
+            5.554978,
+            46.1284844
+          ],
+          [
+            5.5555558,
+            46.1283682
+          ],
+          [
+            5.5561143,
+            46.1282587
+          ],
+          [
+            5.5566451,
+            46.1281572
+          ],
+          [
+            5.5571669,
+            46.128062
+          ],
+          [
+            5.5576902,
+            46.1279688
+          ],
+          [
+            5.5582195,
+            46.1278797
+          ],
+          [
+            5.5588682,
+            46.1277754
+          ],
+          [
+            5.5596346,
+            46.1276624
+          ],
+          [
+            5.5603784,
+            46.1275637
+          ]
+        ],
+        "label": {
+          "ref": "9",
+          "names": [
+            "Sᵗ GERMAIN DE JOUX",
+            "Aire du Lac"
+          ],
+          "routes": [],
+          "fr_itinerary": "S4",
+          "fr_advance_distance": "8",
+          "fr_blocks": [
+            {
+              "colour": "white",
+              "names": [
+                "Sᵗ GERMAIN DE JOUX"
+              ]
+            },
+            {
+              "colour": "blue",
+              "names": [
+                "Aire du Lac"
+              ],
+              "italic": true
+            }
+          ]
+        }
+      },
+      "note": "The 8 km distance is transcribed from the photographed face. The station is measured 8 km upstream of eastbound Sylans exit 9 on the directed OpenStreetMap carriageway."
     }
   ]
 }

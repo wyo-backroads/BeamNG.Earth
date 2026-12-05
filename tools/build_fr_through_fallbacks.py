@@ -1,4 +1,4 @@
-"""Build conservative French through guides from matching directed OSM legends."""
+"""Build French through guides from verified bridge ways and matching directed OSM legends."""
 import argparse
 from collections import Counter, defaultdict
 from dataclasses import dataclass
@@ -21,6 +21,7 @@ sys.path.insert(0, str(SERVER))
 
 import countrybounds
 import exitsigns
+import railtags
 import throughsigns
 from build_sign_tags import Places
 
@@ -36,6 +37,7 @@ LOCAL_PATH_M = 80.
 DEFAULT_SOURCE = 'https://download.geofabrik.de/europe/france/france-261128.osm.pbf'
 DEFAULT_SNAPSHOT = '2026-11-28T21:20:38Z'
 OPEN = ('', 'no', 'false', '0')
+MAIN_TAGS = ('highway', 'ref', 'int_ref', 'oneway', 'lanes', 'motorroad', 'expressway')
 
 
 @dataclass(frozen=True)
@@ -96,7 +98,7 @@ def _topology(main, links):
         counts.update(nodes)
         lane = tags.get('highway')
         if (direct and (lane in exitsigns.MAIN_CLASSES or exitsigns.is_expressway(tags))
-                and all(tags.get(k, '') in OPEN for k in ('bridge', 'tunnel', 'covered'))
+                and all(tags.get(k, '') in OPEN for k in ('tunnel', 'covered'))
                 and first != last and len(set(nodes)) == len(nodes) and (refs := _ref(tags))):
             names, blank = _content(tags)
             ways[wid] = Way(nodes, tags, refs, names, blank)
@@ -186,10 +188,11 @@ def _record(ways, first, chain, last, geometry, countries, ramps):
     names = list(source.names)
     # These are shown as carried-forward names. Distances, cardinals, symbols
     # and lane claims on the bounding ways say nothing about this station.
-    label = dict(ref='', names=names[:3], routes=throughsigns.values(current['ref'])[:3], direction='')
+    routes = throughsigns.values(current['ref']) + throughsigns.values(current.get('int_ref'))
+    label = dict(ref='', names=names[:3], routes=list(dict.fromkeys(routes))[:4], direction='')
     if len(names) > 3:
         label['fr_full_names'] = names[:6]
-    main_tags = {key: current[key] for key in ('highway', 'ref', 'oneway', 'motorroad', 'expressway') if key in current}
+    main_tags = {key: current[key] for key in MAIN_TAGS if key in current}
     method = 'agreeing_anchors' if first is not None else 'direct_continuation'
     anchors = [first, last] if first is not None else [last]
     return dict(id=identifier, lat=float(point[1]), lon=float(point[0]),
@@ -276,21 +279,51 @@ def records(main, links, coords, countries=None):
     return sorted(out, key=lambda row: row['id'])
 
 
+def mapped_bridges(main, coords, countries=None, *, exits=(), relations=None):
+    """Index explicit labels from open bridge ways. Placement still needs their exact drivable deck."""
+    tags_by_way = {wid: tags for wid, _, tags in main}
+    ways = [(wid, nodes, tags) for wid, nodes, tags in main if tags.get('bridge', '') not in OPEN and _public(tags)]
+    bridges = throughsigns.index_records(ways, coords, exits, relations, allow_bridges=True)
+    for obj in bridges:
+        extra = obj['ways'][0]
+        if countries is not None:
+            points = np.asarray(extra['approach'])[:, ::-1]
+            if any(code != 'FR' for code in countries.codes_at(points)):
+                continue
+        main_tags = tags_by_way[extra['main_ids'][0]]
+        yield dict(id=obj['id'], lat=obj['lat'], lon=obj['lon'],
+                   through=dict(extra, main_tags={k: main_tags[k] for k in MAIN_TAGS if k in main_tags},
+                                fr_bundled=True, fr_inference='mapped_bridge'))
+
+
+def paired_exit_guides(folder):
+    """Paired through boards already cover some stretches of the published French overlay."""
+    index = railtags.SignTags(None, None, local=str(folder))
+    for row in index.query(-5.6, 41., 10., 51.5, kinds=('exit',)):
+        extra = row['exit']
+        if label := extra.get('through_label') or extra.get('fr_through_label'):
+            yield dict(row, ways=[dict(extra, through_label=label)])
+
+
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument('--ways', type=Path, required=True, help='trusted signed-road build intermediate')
     cli.add_argument('--nodes', type=Path, required=True, help='matching coordinate build intermediate')
     cli.add_argument('--country-bands', type=Path, required=True)
+    cli.add_argument('--overlay', type=Path, default=SERVER/'data'/'fr_signs')
     cli.add_argument('--source-url', default=DEFAULT_SOURCE)
     cli.add_argument('--snapshot', default=DEFAULT_SNAPSHOT)
     cli.add_argument('--out', type=Path, default=SERVER/'data'/'fr_through_fallbacks.json.gz')
     args = cli.parse_args()
     with args.ways.open('rb') as stream:
-        main_ways, links, *_ = pickle.load(stream)
+        main_ways, links, _, _, relations, *_ = pickle.load(stream)
     with args.nodes.open('rb') as stream:
         places = Places(*pickle.load(stream))
     coords = places.coords(np.concatenate([ns for _, ns, _ in main_ways]))
-    through = records(main_ways, links, coords, countrybounds.BandIndex(args.country_bands))
+    countries = countrybounds.BandIndex(args.country_bands)
+    through = list(mapped_bridges(main_ways, coords, countries, exits=paired_exit_guides(args.overlay),
+                                  relations=relations))
+    through += records(main_ways, links, coords, countries)
     with args.country_bands.open('rb') as stream:
         bands_sha = hashlib.file_digest(stream, 'sha256').hexdigest()
     counts = Counter(obj['through']['fr_inference'] for obj in through)
@@ -298,7 +331,7 @@ def main():
                                      replication_timestamp=args.snapshot, country_bands_sha256=bands_sha),
                 license='OpenStreetMap contributors, ODbL 1.0', counts=dict(sorted(counts.items())), through=through)
     args.out.write_bytes(gzip.compress(json.dumps(data, ensure_ascii=False, separators=(',', ':')).encode(), mtime=0))
-    print(f'{len(through)} corroborated French through-destination gaps: {dict(sorted(counts.items()))}')
+    print(f'{len(through)} French through-destination records: {dict(sorted(counts.items()))}')
 
 
 if __name__ == '__main__':

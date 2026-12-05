@@ -86,7 +86,7 @@ def write_tile(out_dir, vfs_dir, aid, tx, ty, meshes, dirs_faces=None):
 
 
 def build_tile(md, frame, aid, tx, ty, elev, out_dir, vfs_dir, urban=None, widths=None,
-               left_hand=False, mph=True, country=None, dirs=False, rsigns=False, dej=False, towns=None):
+               left_hand=False, mph=True, country=None, dirs=False, rsigns=False, dej=False, towns=None, *, bridges=None):
     source = getattr(md, 'highway_signs', None)
     if source is None:
         return None
@@ -96,8 +96,7 @@ def build_tile(md, frame, aid, tx, ty, elev, out_dir, vfs_dir, urban=None, width
     french = highwaysigns.french_here(frame, (x0, y0, x1, y1))
     context = source.context(urban, widths)
     feats = context.around(np.c_[lo, la])
-    # Conservative deck footprints exclude ground signs on/under overpasses without
-    # rebuilding road meshes or solving bridge heights in this optional queue.
+    # Ground signs still use conservative exclusion footprints around overpasses.
     decks = []
     for i, spec in enumerate(roads.bridge_specs(feats)):
         if spec is None:
@@ -137,6 +136,13 @@ def build_tile(md, frame, aid, tx, ty, elev, out_dir, vfs_dir, urban=None, width
     if not (WORLD or us or french):
         # (not the US: no guide signs)
         return write_tile(out_dir, vfs_dir, aid, tx, ty, (None, None, None, speeds, dir_mesh, rsign_mesh, autobahn), dir_faces)
+    if french and bridges is not None and decks:
+        import frroaddecor
+        import frsigndecks
+        margin = frroaddecor.HALO_M + highwaysigns.signlayout.MARGIN
+        area = (x0-margin, y0-margin, x1+margin, y1+margin)
+        decks = highwaysigns._optional_french('deck sign profiles', frsigndecks.add_profiles, decks,
+                                              frame, area, feats, decks, bridges, urban, widths, left_hand)
     exits, miles = highwaysigns.build_tile(md, frame, tx, ty, elev, decks, left_hand, mph, urban, widths, french=french,
                                          out_dir=out_dir, vfs_dir=vfs_dir, faces=dir_faces, road_features=feats if french else None)
     merges = None if french else mergesigns.build_tile(frame, tx, ty, [feats], elev, decks, urban, widths, left_hand, context)

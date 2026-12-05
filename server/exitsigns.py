@@ -295,6 +295,10 @@ def _way_id(fid):
     return int(match[1]) if match else None
 
 
+def _way_matches(fid, spec, ids):
+    return _way_id(fid) in ids or not getattr(spec, 'way_ids', frozenset()).isdisjoint(ids)
+
+
 def _outline(line, width):
     import signroads
     return signroads.polygon(line, width)
@@ -569,7 +573,7 @@ def place(frame, objects, roads, box, elev, chunks=(), left_hand=False, mph=True
         for i in _near_rows(pavements, q, limit):
             row = pavements[i]
             fid, spec, _, _ = row
-            if spec.cls not in main_classes or spec.link or (way_ids and _way_id(fid) not in way_ids):
+            if spec.cls not in main_classes or spec.link or (way_ids and not _way_matches(fid, spec, way_ids)):
                 continue
             near = _nearest(q, [row])
             if near is None or near[0] > limit:

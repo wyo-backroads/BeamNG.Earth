@@ -37,7 +37,10 @@ Refreshing OSM data changes content; inspect it and update the runtime SHA pins.
 `fr_exit_fallbacks.json.gz` and `fr_through_fallbacks.json.gz` use the Geofabrik
 France extract `france-261128.osm.pbf`. They retain connected, directed road
 paths, mapped destination names and evidence for each recovered guide. The
-runtime uses published and reviewed legends first. `fr_service_approaches.json.gz`
+through index also retains explicit bridge legends on their signed carriageway.
+The inferred records can follow connected bridge segments and keep the mapped
+European route numbers. The runtime uses published and reviewed legends first.
+`fr_service_approaches.json.gz`
 contains short approach samples for comparing service ramps across map snapshots.
 The compressed data includes source metadata. The companion build tools are
 `build_fr_exit_fallbacks.py`, `build_fr_through_fallbacks.py` and

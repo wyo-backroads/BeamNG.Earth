@@ -351,6 +351,10 @@ def cartouche_width(ref):
 
 def compose(content, exit=False, distance='', lanes=2, roadside=False, confirmation=False, side=1):
     content = full_label(content)
+    compact_advance = roadside and confirmation and content.get('fr_advance_distance', '')
+    if compact_advance:
+        distance = compact_advance
+        exit, confirmation = True, False
     route_refs = refs(content)
     numbered = sm.clean(content.get('ref', ''))
     department_refs = [ref for ref in route_refs if ref.startswith('D')]
@@ -367,7 +371,7 @@ def compose(content, exit=False, distance='', lanes=2, roadside=False, confirmat
         blocks = prop_registers(blocks, exit=exit, overhead=not (exit or roadside or confirmation),
                                 confirmation=confirmation)
     lanes = max(1, min(5, int(lanes)))
-    cap = .36 if exit or roadside else .40
+    cap = .18 if compact_advance else (.36 if exit or roadside else .40)
     margin = .24
     distance_widths = [max((legend_width(str(d), face_font(b['colour']))*cap for d in b['distances']),
                            default=0.) if confirmation else 0. for b in blocks]
@@ -409,13 +413,15 @@ def compose(content, exit=False, distance='', lanes=2, roadside=False, confirmat
                            arrow_lanes=arrow_lanes if i == arrow_panel else 0))
     header = bool(exit and not branch_lanes and (numbered or route_ref or distance or not roadside))
     if header:
+        itinerary = str(content.get('fr_itinerary') or '')
         panels.insert(0, dict(colour='white', names=[], height=.58, header=True,
                              ref=numbered, route_ref=route_ref, distance=distance,
+                             itinerary=itinerary if re.fullmatch(r'S\d{1,3}', itinerary) else '',
                              exit_arrow=not bool(distance), side=side))
     if route_ref:
         route_refs.remove(route_ref)
     route_rows = [route_refs] if route_refs else []
-    if confirmation and any(b['distances'] for b in blocks):
+    if content.get('fr_stacked_routes') or confirmation and any(b['distances'] for b in blocks):
         national = [ref for ref in route_refs if not ref.startswith('E')]
         europe = [ref for ref in route_refs if ref.startswith('E')]
         if len(national) == 1 and national[0].startswith('A') and len(europe) > 1:
@@ -429,7 +435,7 @@ def compose(content, exit=False, distance='', lanes=2, roadside=False, confirmat
     return dict(width=width, height=height+route_height, panels=panels,
                 body_height=height, routes=route_refs, route_rows=route_rows, cap=cap, side=side,
                 exit=exit, roadside=roadside, confirmation=confirmation, directional=directional,
-                lanes=lanes, branch_lanes=branch_lanes)
+                lanes=lanes, branch_lanes=branch_lanes, lane_distance=content.get('fr_lane_distance', ''))
 
 
 def lane_count(pavements, q, travel, main_ids, tags=None, *, candidate=None):
@@ -534,6 +540,8 @@ def finalize(sign):
         width = sum(p['width'] for p in exits)+.3*max(0, len(exits)-1)
         shift = (exits[0].get('side', 1)*(exits[0].get('fr_lanes', 2)-1)*3.25/2
                  if len(exits) == 1 else 0.)
+        if len(exits) == 1 and (count := exits[0].get('fr_lane_control')):
+            shift = exits[0].get('side', 1) * ((count-1)*3.55/2 + .7 + width/2)
         cursor = -width/2+shift
         for p in exits:
             p['offset'] = cursor+p['width']/2
@@ -735,6 +743,8 @@ def draw(mesh, plan, x=0., bottom=0.):
             if p['ref']:
                 badge_width = max(.88, .55+sm.measure(p['ref'], 'l1')[0]*.23)
                 exit_badge(mesh, p['ref'], -width/2+.16+badge_width/2, z)
+                if p['itinerary']:
+                    itinerary_chip(mesh, p['itinerary'], -width/2+.18+badge_width+.34, z, .68, .35, .21)
             elif p.get('route_ref'):
                 departmental_inset(mesh, p['route_ref'], width, z, 1 if p['distance'] else p['side'])
             if p['distance']:
@@ -746,14 +756,7 @@ def draw(mesh, plan, x=0., bottom=0.):
             # Alternate itinerary: a yellow S-number in a black inset.
             cap = p['cap']
             chip = max(1.1, sm.measure(p['names'][0], 'fr_motorway')[0]*cap+.22)
-            local = mesh.offset.copy()
-            mesh.offset = local+dnp.matmul(np.array([-width/2+.10+chip/2, 0., 0.]), mesh.axes)
-            inset_board(mesh, chip, p['height']-.18, z, sm.BLACK, sm.BLACK, .012)
-            start = len(mesh.tm)
-            mesh.text(p['names'][0], z, INSET_LEGEND_Y, cap, chip-.12, white=True,
-                      font_key='fr_motorway', centre_ink=True, printed=True)
-            mesh.tm[start:] = [YELLOW_GLYPH] * (len(mesh.tm)-start)
-            mesh.offset = local
+            itinerary_chip(mesh, p['names'][0], -width/2+.10+chip/2, z, chip, p['height']-.18, cap)
             continue
         cap = p['cap']
         badge_column = p['badge_column']
@@ -790,7 +793,20 @@ def draw(mesh, plan, x=0., bottom=0.):
         n = p.get('arrow_lanes', 0)
         for i in range(n):
             arrow(mesh, width*((i+.5)/n-.5), bottom+p['bottom']+.13, .68, colour=p['colour'])
+        if n == 2 and plan['lane_distance']:
+            text(mesh, plan['lane_distance'], 0., bottom+p['bottom']+.35, .23, width/3, p['colour'], italic=True)
     route_cartouches(mesh, plan['route_rows'], bottom+plan['body_height']+.25)
+    mesh.offset = anchor
+
+
+def itinerary_chip(mesh, legend, x, z, width, height, cap):
+    anchor = mesh.offset.copy()
+    mesh.offset = anchor+dnp.matmul(np.array([x, 0., 0.]), mesh.axes)
+    inset_board(mesh, width, height, z, sm.BLACK, sm.BLACK, .012)
+    start = len(mesh.tm)
+    mesh.text(legend, z, INSET_LEGEND_Y, cap, width-.12, white=True,
+              font_key='fr_motorway', centre_ink=True, printed=True)
+    mesh.tm[start:] = [YELLOW_GLYPH] * (len(mesh.tm)-start)
     mesh.offset = anchor
 
 
@@ -854,13 +870,14 @@ def draw_advance_support(mesh, sign, stacks, bottom):
     base = arm['base']-sign['centre'][2]-.18
     beam = arm['beam']-sign['centre'][2]
     top = beam+.27
-    mesh.box(sm.METAL, (x, .39, (base+top)/2), (.18, .18, (top-base)/2))
-    mesh.box(sm.METAL, (x, .39, base+.23), (.30, .29, .12))
+    column_x, plate_x = (.14, .14) if sign.get('fr_deck') else (.18, .30)
+    mesh.box(sm.METAL, (x, .39, (base+top)/2), (column_x, .18, (top-base)/2))
+    mesh.box(sm.METAL, (x, .39, base+.23), (plate_x, .29, .12))
     if 'left_post' in arm:
         post = arm['left_post']
         low = arm['left_base']-sign['centre'][2]-.18
-        mesh.box(sm.METAL, (post, .39, (low+top)/2), (.18, .18, (top-low)/2))
-        mesh.box(sm.METAL, (post, .39, low+.23), (.30, .29, .12))
+        mesh.box(sm.METAL, (post, .39, (low+top)/2), (column_x, .18, (top-low)/2))
+        mesh.box(sm.METAL, (post, .39, low+.23), (plate_x, .29, .12))
     mesh.box(sm.METAL, ((x+left)/2, .39, beam), ((x-left)/2, .20, .21))
     bottom_rail = bottom+.04
     top_rail = bottom+max(offset+plan['body_height'] for plan, offset in stacks)-.04
@@ -944,9 +961,15 @@ def build(exits, overheads, origin):
         for x, base in structure['posts']:
             start = float(base-sign['centre'][2])
             top = beam+.29
-            mesh.box(sm.METAL, (x, BEAM_DEPTH, (start+top)/2), (.18, .24, (top-start)/2))
-            mesh.box(sm.METAL, (x, BEAM_DEPTH, start+.055), (.30, .35, .055))
+            column_x, plate_x = (.14, .14) if sign.get('fr_deck') else (.18, .30)
+            mesh.box(sm.METAL, (x, BEAM_DEPTH, (start+top)/2), (column_x, .24, (top-start)/2))
+            mesh.box(sm.METAL, (x, BEAM_DEPTH, start+.055), (plate_x, .35, .055))
         mesh.box(sm.METAL, ((left+right)/2, BEAM_DEPTH, beam), ((right-left)/2, .23, .22))
+        if count := sign.get('fr_lane_control'):
+            from frroaddecor import draw_lane_controls
+
+            floor = sign['bottom']-sign['centre'][2]
+            draw_lane_controls(mesh, count, count*3.55, max(floor+.44, beam-.50), front=BEAM_DEPTH-.42)
         draw_gantry_panels(mesh, sign, beam)
         if reverse:
             draw_gantry_panels(mesh, reverse, beam+reverse_offset)

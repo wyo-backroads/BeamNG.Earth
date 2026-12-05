@@ -1,8 +1,10 @@
 {
   "format": 1,
-  "source": "Geofabrik France OpenStreetMap snapshot 2026-11-28T21:20:38Z. Directed motorway/trunk and mapped expressway matches for variable-message signs or motorway traffic-camera gantries. DIR Centre-Est supplement for A47.",
+  "source": "Geofabrik France OpenStreetMap snapshot 2026-11-28T21:20:38Z. Directed motorway/trunk and mapped expressway matches for variable-message signs or motorway traffic-camera gantries. DIR Centre-Est supplement for A47. Photo references on the A40 at Nantua, with approximate stations snapped to the mapped carriageway.",
   "license": "ODbL 1.0, OpenStreetMap contributors",
   "gantries": [
+    {"id":-640061801,"point":[5.6181263,46.1423902],"way":990570483,"ways":[990570483,156266182],"travel":[0.992332,0.123601],"route":"A 40","display":false,"heads":0,"lane_control":2,"support":"hoop","source":"User photo, eastbound at the RD1084 crossing on the Viaduc de Nantua-Neyrolles, approximate station"},
+    {"id":-640063101,"point":[5.6310234,46.1438482],"way":154000408,"ways":[154000408,156266182],"travel":[0.5812,0.8137],"route":"A 40","display":true,"heads":0,"support":"roadside","message":["LES VIES DE NOS","AGENTS SONT","ENTRE VOS MAINS"],"source":"User photo, eastbound Nantua-Neyrolles viaduct, representative station on its northeast curve"},
     {"id":-619048900,"point":[4.5160555,45.4913997],"way":4073202,"travel":[0.953878,0.300195],"route":"A 47","display":true,"heads":0,"source":"DIR Centre-Est documented eastbound Exit 15 vicinity; approximate station","url":"https://www.dir.centre-est.developpement-durable.gouv.fr/IMG/pdf/cp-pmv-stchamond.pdf"},
     {"id":497543,"point":[6.3108059,46.1471977],"way":105053850,"travel":[-0.71614,0.697957],"route":"A 40","display":true,"heads":0,"osm_nodes":[497543],"ways":[105053850,105053863]},
     {"id":655967,"point":[4.8887332,44.9030499],"way":80445501,"travel":[0.99962,-0.027572],"route":"N 7","display":true,"heads":1,"osm_nodes":[655967,13765751109],"ways":[2788540,80445501]},

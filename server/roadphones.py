@@ -117,7 +117,7 @@ def on_highways(frame,roads,box,pad=25.,*,phones=None):
     return out
 
 
-def forest_props(frame, roads, box, elev, ground=None, decks=()):
+def forest_props(frame, roads, box, elev, ground=None, decks=(), *, mounted=()):
     """Emit each mapped SOS phone in its owning physical road tile."""
     from dem import DemUnavailable
     from furniture import _seg_dist_min
@@ -126,6 +126,8 @@ def forest_props(frame, roads, box, elev, ground=None, decks=()):
 
     posts = []
     for phone in on_highways(frame, roads, box, pad=1.):
+        if phone['id'] in mounted:
+            continue
         p = phone['point'].copy()
         if not box_owns(box, *p[:2]):
             continue

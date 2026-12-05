@@ -35,6 +35,7 @@ import dmath
 import dnp
 import fast
 
+import frportalprofiles
 import junctions
 import mapcells
 import mapgeom
@@ -8990,31 +8991,14 @@ class BridgeProfiles:
                     out.append((k, float(at), lo, nav + under))
         return out
 
-    def parts(self, cells_feats, box):
-        """[(fid, spec, xy, z, lon)] of the bridge parts in these cells that come near box."""
-        x0, y0, x1, y1 = box
-        out, todo, queued = [], [], set()
-        for feats in cells_feats:
-            if feats is None or len(feats) == 0:
-                continue
-            bs = self.specs_of(feats)
-            for i in range(len(feats)):
-                if bs[i] is None:
-                    continue
-                fid = str(feats.ids[i])
-                for j, ring in _keyed(self.keys_of, self.parts_of, feats, i):
-                    if (fid, j) in queued:          # a feature in several of the cells: once (2026-10-17: every
-                        continue                    # part came once per cell it is in, decks made 2-3 times over)
-                    e, n = mapgeom.enu_xy(feats, self.frame, ring)
-                    if e.max() < x0 - NEAR_M or e.min() > x1 + NEAR_M or n.max() < y0 - NEAR_M or n.min() > y1 + NEAR_M:
-                        continue
-                    queued.add((fid, j))
-                    todo.append(((fid, j), feats, i))
-        return BridgeProfiles.parts_todo(self, todo)      # (the whole parts: TunnelProfiles splits them)
+    def _parts_in(self, cells_feats, box):
+        """Source records for the solved parts that can touch the given box."""
+        import lanesections
 
-    def parts_shaped(self, cells_feats, box):
-        """parts() with each part's shape (roadshape, BNE_ROADSHAPE=decks; None without one) as a sixth field."""
         x0, y0, x1, y1 = box
+        if lanesections.ON:
+            cells_feats = tuple(cells_feats)
+        replaced = lanesections.replaced_roads(cells_feats) if lanesections.ON else ()
         todo, queued = [], set()
         for feats in cells_feats:
             if feats is None or len(feats) == 0:
@@ -9024,14 +9008,25 @@ class BridgeProfiles:
                 if bs[i] is None:
                     continue
                 fid = str(feats.ids[i])
+                if fid in replaced:
+                    continue
                 for j, ring in _keyed(self.keys_of, self.parts_of, feats, i):
-                    if (fid, j) in queued:
-                        continue
+                    if (fid, j) in queued:          # a feature in several of the cells: once (2026-10-17: every
+                        continue                    # part came once per cell it is in, decks made 2-3 times over)
                     e, n = mapgeom.enu_xy(feats, self.frame, ring)
                     if e.max() < x0 - NEAR_M or e.min() > x1 + NEAR_M or n.max() < y0 - NEAR_M or n.min() > y1 + NEAR_M:
                         continue
                     queued.add((fid, j))
                     todo.append(((fid, j), feats, i))
+        return todo
+
+    def parts(self, cells_feats, box):
+        """[(fid, spec, xy, z, lon)] of the bridge parts in these cells that come near box."""
+        return BridgeProfiles.parts_todo(self, self._parts_in(cells_feats, box))  # TunnelProfiles splits the result.
+
+    def parts_shaped(self, cells_feats, box):
+        """parts() with each part's shape (roadshape, BNE_ROADSHAPE=decks; None without one) as a sixth field."""
+        todo = self._parts_in(cells_feats, box)
         return [(self._part_id(k), spec, xy, z, lon, getattr(xy, "shape_rec", None))
                 for k, spec, xy, z, lon in BridgeProfiles.parts_todo(self, todo, part_ids=True)]
 
@@ -9228,6 +9223,21 @@ class BridgeProfiles:
         with self.lock:
             return key in self.done
 
+    def _join_portal_deck(self, k, part):
+        spec, xy, z, lon = part
+        target = frportalprofiles.station(self.frame, k[0], xy, deck=True)
+        if target is None:
+            return part
+        joined = frportalprofiles.ease(xy, z, target, frportalprofiles.DECK_EASE_M)
+        if joined is z:
+            return part
+        if isinstance(z, _SurfaceHeights):
+            joined = joined.view(_SurfaceHeights)
+        shape = getattr(xy, "shape_rec", None)
+        if shape is not None:
+            xy = _shaped_line(xy, dict(shape, z=joined), xy.raw_n)
+        return spec, xy, joined, lon
+
     def _chain_solve(self, key, ends, adopt, comp_out, short, needed=()):
         """_chain_of's work (comp_out: the chain's parts, for its caller; short: the solve's revisit scope, whose
         faults so far are noted with the parts in the same hold of the lock that publishes them)."""
@@ -9395,6 +9405,11 @@ class BridgeProfiles:
                     # (M5 round 8: the ends the chain kept at its profile's heights, their approaches' ramps:
                     # roadsys._keep_ends, read by roadsys.pins_near through ChainView.kept_of_part)
                     kk[k] = tuple(prof.get("kept", {}).get(k, ()))
+        if self.STRUCTURES:
+            for k in shaped:
+                shaped[k] = self._join_portal_deck(k, shaped[k])
+            if own is not None:
+                own = self._join_portal_deck(key, own)
         pre = {k: self._precommit(k, shaped[k], ground) for k in keep}
         beams = tpiers = None
         # (BNE_DECK_STRUCT=shadow, road revamp RS: the chain's structure groups as a JSON, from what this solve read
@@ -10289,6 +10304,19 @@ class TunnelProfiles(BridgeProfiles):
         gfn = self._raw_ground if self.raw is not None else self._ground
         out = []
         self._tls.staged = {}           # (committed by parts() right after, the rest dropped with the next solve)
+        chamoise = {k: target for k in comp if (target := frportalprofiles.station(
+            self.frame, k[0], pool[k][1], deck=False)) is not None}
+        chamoise_ground = {k: target for k in comp if (target := frportalprofiles.ground_station(
+            self.frame, k[0], pool[k][1], self._ends_ground)) is not None}
+        # The west approaches meet daylight cuts. Their floor eases onto the grade at the road hand-over.
+        portal_curves = [(stations, reach) for stations, reach in (
+            (chamoise, frportalprofiles.TUNNEL_EASE_M), (chamoise_ground, frportalprofiles.GROUND_EASE_M)) if stations]
+
+        def join_floor(k, xy, floor):
+            for stations, reach in portal_curves:
+                floor = frportalprofiles.ease(xy, floor, stations.get(k), reach)
+            return floor
+
         if roadsys.TUNNELS:
             # (T1, BNE_ROADSYS_TUNNELS: the road system's record decides the floor, sections, portals and holes of a dry
             # network; one under water stays on this solve until T3)
@@ -10296,7 +10324,7 @@ class TunnelProfiles(BridgeProfiles):
             if any(self._drowned.get(self._part_id(k)) for k in comp):
                 tunnelrec._count("wet")
             else:
-                rec = tunnelrec.solve(self, comp, pool, ground)
+                rec = tunnelrec.solve(self, comp, pool, ground, chamoise=chamoise, join_floor=join_floor)
                 if rec is not None:
                     for k in comp:
                         got = rec.get(k)
@@ -10307,6 +10335,7 @@ class TunnelProfiles(BridgeProfiles):
                         xy = np.asarray(pool[k][1], np.float64)
                         s = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(xy[:, :2], axis=0).T))]
                         floor = self._observed_floor(k, pool, xy, s, floor, secs, (False, False))
+                        floor = join_floor(k, xy, floor)
                         self._tls.staged[k] = (secs, subs, False, holes)
                         out.append(floor)
                     self._stage_signed_lengths(comp, pool, out)
@@ -10381,6 +10410,7 @@ class TunnelProfiles(BridgeProfiles):
                     dug = self._race_dig(pool[k][0], xy, s, floor, kinds, ground)
                     if dug is not None:
                         floor, kinds, race_cap = dug
+                frportalprofiles.close_stub(s, kinds, chamoise.get(k))
             secs, i = [], 0
             while i < len(kinds):
                 j = i
@@ -10393,6 +10423,7 @@ class TunnelProfiles(BridgeProfiles):
             if not underwater:
                 floor = self._observed_floor(k, pool, xy, s, floor, secs,
                                              tuple(jdeg.get(e, 0) > 1 for e in jends.get(k, (None, None))))
+                floor = join_floor(k, xy, floor)
             cover = (g if gc is None else gc) - floor
             log.debug("tunnel %s: sections %s over %.0f m", k, secs, s[-1])
             subs = {}
@@ -10843,7 +10874,12 @@ class ChainView:
 
     def _todo(self, cells_feats, box):
         """{store: [((fid, j), feats, i)]} of the parts in these cells that come near box (this frame)."""
+        import lanesections
+
         x0, y0, x1, y1 = box
+        if lanesections.ON:
+            cells_feats = tuple(cells_feats)
+        replaced = lanesections.replaced_roads(cells_feats) if lanesections.ON else ()
         by, queued = {}, set()
         for feats in cells_feats:
             if feats is None or len(feats) == 0:
@@ -10854,6 +10890,8 @@ class ChainView:
                 if bs[i] is None:
                     continue
                 fid = str(feats.ids[i])
+                if fid in replaced:
+                    continue
                 for j, ring in _keyed(self.keys_of, self.parts_of, feats, i):
                     cand.append((fid, j, ring, i))
             if not cand:
@@ -10920,7 +10958,12 @@ class ChainView:
         (roadsys._kept_near: a deck end kept at its profile is one of a short chain's, so the ramps never ask the long
         viaducts' chains solved; asking every chain near each grading query cost the wide corpus +15 % CPU, railramp
         +51 %)."""
+        import lanesections
+
         x0, y0, x1, y1 = box
+        if lanesections.ON:
+            cells_feats = tuple(cells_feats)
+        replaced = lanesections.replaced_roads(cells_feats) if lanesections.ON else ()
         by = {}
         for feats in cells_feats:
             if feats is None or len(feats) == 0:
@@ -10931,6 +10974,8 @@ class ChainView:
                 if bs[i] is None:
                     continue
                 fid = str(feats.ids[i])
+                if fid in replaced:
+                    continue
                 for j, ring in _keyed(self.keys_of, self.parts_of, feats, i):
                     ll = np.asarray(ring, np.float64)
                     if len(ll) < 2:
@@ -15517,7 +15562,7 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                         sign_records.append({'kind': 'fr_roundabout_right', 'xy': point.tolist(),
                                              'pos': [float(point[0]), float(point[1]), float(z)], 'into': into.tolist()})
     if detailed_signs:
-        def finish_roadside(guardrail_rows, extra_pavement=()):
+        def finish_roadside(guardrail_rows, extra_pavement=(), bridge_parts=(), parapets=(), lowered=()):
             import furniture
             import frlocaldirections
             import frparkingzones
@@ -15526,10 +15571,15 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
             import signmesh
 
             if french:
+                import frbridgedecor
                 import roadphones
 
+                bridge_roads = frbridgedecor.highways(bridge_parts) if parapets else []
+                mounted_phones = frbridgedecor.phones(frame, own_box, bridge_roads, parapets, lowered)
+                props.extend(mounted_phones.values())
                 props.extend(furniture.off_rail_beds(roadphones.forest_props(
-                    frame, roads, own_box, elev, ground, [*sign_decks, *extra_pavement]), rail_beds))
+                    frame, roads, own_box, elev, ground, [*sign_decks, *extra_pavement],
+                    mounted=mounted_phones), rail_beds))
             if walks is not None:
                 import delineators
 
@@ -15630,17 +15680,32 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                             roundabouts=roundabouts, ground=ground, obstacles=sign_obstacles, decks=terrain_decks,
                             guardrails=guardrail_rows, pavement_rings=pavement_rings,
                             occupied=[r['pos'][:2] for r in (*sign_records, *added) if 'pos' in r]))
-                if sum(sp.cls == "motorway" and sp.oneway and not sp.link for _, sp, _, _ in roads) >= 2:
+                if french and bridge_roads:
+                    ways = {}
+                    for fid, *_ in bridge_roads:
+                        if fid in bseen:
+                            f, i, _ = bseen[fid]
+                            ids = f.attrs.get('src_record')
+                            if ids is not None:
+                                ways[fid] = osmtags.way_id(str(ids[i]))
+                    added.extend(frbridgedecor.nantua(frame, own_box, bridge_roads, parapets, lowered, ways, mesh))
+                if french and (bridge_roads or sum(sp.cls == "motorway" and sp.oneway and not sp.link
+                                                   for _, sp, _, _ in roads) >= 2):
                     import frmotorwaymarkers
                     import signplacement
 
                     markers = frmotorwaymarkers.nearby(frame, own_box)
+                    kit = poleprofiles.kit_selector(pole_profile, frame)
+                    if markers and bridge_roads:
+                        mounted, markers = frbridgedecor.markers(frame, own_box, bridge_roads, parapets, lowered,
+                                                               guardrail_rows, markers, kit, mesh)
+                        added.extend(mounted)
                     if markers:
                         pavement = signplacement.pavement([(sp.width / 2, line) for _, sp, line, _ in roads]
                                                          + [(half, line) for line, half in terrain_decks])
                         obstacles = sign_obstacles if sign_obstacles is not None else signplacement.Context(ground=ground)
                         added.extend(frmotorwaymarkers.add(
-                            frame, roads, own_box, poleprofiles.kit_selector(pole_profile, frame), mesh,
+                            frame, roads, own_box, kit, mesh,
                             pavement, obstacles, frlocaldirections.barrier_context(guardrail_rows),
                             guardrails_rows=guardrail_rows, decks=terrain_decks, data=markers))
                 if french and construction is not None and roads:
@@ -15676,7 +15741,7 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
             ), rail_beds))
             return True
 
-        def finish_roadside_detail(guardrail_rows, extra_pavement=()):
+        def finish_roadside_detail(guardrail_rows, extra_pavement=(), bridge_parts=(), parapets=(), lowered=()):
             import roadrecovery
 
             outputs = [props, sign_records]
@@ -15687,7 +15752,8 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
             if sign_mesh is not None:
                 outputs.extend((sign_mesh.p, sign_mesh.uv, sign_mesh.t, sign_mesh.tm))
             starts = [len(out) for out in outputs]
-            if not roadrecovery.detail('roadside signs and markers', finish_roadside, guardrail_rows, extra_pavement):
+            if not roadrecovery.detail('roadside signs and markers', finish_roadside, guardrail_rows, extra_pavement,
+                                       bridge_parts, parapets, lowered):
                 for out, start in zip(outputs, starts):
                     del out[start:]
 

@@ -20,8 +20,8 @@ import railtags
 import roads
 import signcontext
 
-Spec = namedtuple('SignRoad', 'width cls oneway dir link kmh walk sides drive_width lanes drive_offset kind paint_offset',
-                  defaults=(False, None, 0., (), None, None, 0., 'paved', None))
+Spec = namedtuple('SignRoad', 'width cls oneway dir link kmh walk sides drive_width lanes drive_offset kind paint_offset '
+                  'deck way_ids', defaults=(False, None, 0., (), None, None, 0., 'paved', None, False, frozenset()))
 NEIGHBOURHOODS = 64             # combined rows kept (Context._hoods)
 CELL_FRAMES = 4                 # anchors a cell keeps rows for
 
@@ -98,6 +98,11 @@ def feature_id(feats, i):
     return f'osm:w{wid}:{feats.ids[i]}' if wid else str(feats.ids[i])
 
 
+def way_ids(feats, i):
+    """OSM ways joined into this generated road; their directed geometry is matched separately."""
+    return frozenset(int(wid) for _, _, wid, _ in roads.lane_tag_parts(feats, i) if wid is not None)
+
+
 def outline(value, line, frame=None, left_hand=False, link=False):
     """Use the beta renderer's centreline, width and mitered offsets unchanged."""
     return spec(value, link, left_hand), line, value.width
@@ -133,6 +138,7 @@ class Context(signcontext.Context):
                 continue
             fid = feature_id(feats, i)
             link = is_link(feats, i)
+            aliases = way_ids(feats, i) if value.oneway and value.cls in ('motorway', 'trunk') and not link else frozenset()
             for ring in roads.ground_parts(feats, i):
                 if len(ring) < 2:
                     continue
@@ -140,6 +146,8 @@ class Context(signcontext.Context):
                 e, n = mapgeom.enu_xy(feats, frame, ring)
                 line = np.c_[e, n, np.zeros(len(ring))]
                 sp, line, width = outline(value, line, frame, left_hand, link)
+                if aliases:
+                    sp = sp._replace(way_ids=aliases)
                 rows.append((fid, sp, line, width))
                 polys.append(polygon(line, width))
         got = (rows, polys)

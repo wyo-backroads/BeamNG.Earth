@@ -31,6 +31,58 @@ def exit_site(ramp_id):
 
 
 class FrenchAddonReferenceTest(unittest.TestCase):
+    def test_a40_reviewed_advance_gantry_loads_at_its_station(self):
+        for ramp_id, lat, lon, metres, ref, through in (
+            (652402708, 46.1285549, 5.5557175, 1000, '8', 'STRASBOURG'),
+            (652402696, 46.1598618, 5.6512312, 150, '9', None),
+        ):
+            with self.subTest(ramp=ramp_id):
+                site = exit_site(ramp_id)
+                frame = geodesy.EnuFrame(lat, lon)
+                box = (-65., -65., 65., 65.)
+                raw = next(o for o in frhighway_refs.supplement([], frame, box) if o['id'] == -ramp_id)
+                obj, = frhighway_refs.enrich([raw])
+                source = obj['exit']
+                way = site['review'].get('main_aliases', [source['main_id']])[0]
+                self.assertIn(way, source['main_ids'])
+                path = exitsigns._xy(frame, source['approach'])
+                pavement = (f'osm:w{way}:0', signroads.Spec(13., 'motorway', True, 1, False),
+                            np.c_[path, np.zeros(len(path))], 13.)
+                context = SimpleNamespace(pavements=lambda *_: [pavement])
+                sides, raised = highwaysigns.guide_layout(frame, [obj], context, box, flat, mph=False, french=True)
+                sign, = [s for s in raised if s['distance'] == f'{metres} m']
+                self.assertFalse([s for s in sides if s['distance'] == f'{metres} m'])
+                main = [p for p in sign['panels'] if not p['exit']]
+                if through:
+                    self.assertIn(through, main[0]['label']['names'])
+                    self.assertEqual(main[0]['fr_plan']['lane_distance'], '1000 m')
+                else:
+                    self.assertFalse(main)
+                    self.assertEqual(sign['fr_lane_control'], 2)
+                exit_panel, = [p for p in sign['panels'] if p['exit']]
+                self.assertEqual(exit_panel['label']['ref'], ref)
+                self.assertIsNotNone(frhighwaysigns.build([], [sign], (0., 0., 0.)))
+
+    def test_a40_eastbound_has_two_distinct_roadside_boards_on_the_same_way(self):
+        frame = geodesy.EnuFrame(46.128389, 5.5554524)
+        box = (-65., -65., 65., 65.)
+        sources = [obj for obj in frhighway_refs.supplement([], frame, box) if 'through' in obj]
+        self.assertEqual(len(sources), 2)
+        source = sources[0]['through']
+        path = exitsigns._xy(frame, source['approach'])
+        spec = signroads.Spec(13., 'motorway', True, 1, False)
+        pavement = ('osm:w156266182:0', spec, np.c_[path, np.zeros(len(path))], spec.width)
+        context = SimpleNamespace(pavements=lambda *_: [pavement])
+        roadside, overhead = highwaysigns.guide_layout(frame, sources, context, box, flat, mph=False, french=True)
+        self.assertFalse(overhead)
+        self.assertEqual(len(roadside), 2)
+        advance, = [s for s in roadside if s['label'].get('fr_advance_distance')]
+        plan, _ = frhighwaysigns.roadside_stacks(advance)[0]
+        self.assertEqual((plan['panels'][0]['ref'], plan['panels'][0]['distance']), ('9', '8'))
+        self.assertLess(plan['width'], 3.5)
+        distance, = [s for s in roadside if s['id'] != advance['id']]
+        self.assertEqual(distance['label']['distances'], ['391', '67', '69'])
+
     def test_dijon_guides_use_the_verified_westbound_carriageway(self):
         expected = {
             1482090049: 'ZAE Bois Guillaume',

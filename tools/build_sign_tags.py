@@ -46,7 +46,7 @@ import milemarkers  # noqa: E402
 import signshards  # noqa: E402
 import throughsigns  # noqa: E402
 
-WAY_KEYS = tuple(dict.fromkeys(throughsigns.WAY_KEYS + milemarkers.WAY_KEYS))
+WAY_KEYS = tuple(dict.fromkeys(throughsigns.WAY_KEYS + milemarkers.WAY_KEYS + ('covered',)))
 NODE_KEYS = tuple(dict.fromkeys(exitsigns.EXIT_KEYS + milemarkers.TAG_KEYS + ("highway",)))
 MAIN, LINKS = set(exitsigns.MAIN_CLASSES), set(exitsigns.LINK_CLASSES)
 # A cheap build-time prefilter for the mainland and Corsica. The dedicated

@@ -61,11 +61,12 @@ def _runs(kinds):
     return [(a if n == 0 else a - 1, b, kd) for n, (a, b, kd) in enumerate(secs)]
 
 
-def solve(store, comp, pool, ground=None):
+def solve(store, comp, pool, ground=None, chamoise=None, join_floor=None):
     """{part key: (floor (k,) store frame, sections, subs, holes)} for the network comp (TunnelProfiles' pool), or None
     for the legacy solve. subs[n] = (kind, tube height, portal ups, mouths, caps) as TunnelProfiles stages them;
     holes[n] = (reach in from the start portal, from the end portal) (0: no portal there)."""
     import fast
+    import frportalprofiles
     import roads
     import roadmesh
     fast.require(KERNEL, "roadsys_tunnel_kinds")
@@ -151,9 +152,13 @@ def solve(store, comp, pool, ground=None):
     for i, k in enumerate(keys):
         d = lines[i]
         feat, floor, kinds, cmin = pre[i]
-        secs = _runs(kinds)
         xy = np.asarray(pool[k][1], np.float64)[:, :2]
         s = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(xy, axis=0).T))]
+        target = (chamoise or {}).get(k)
+        frportalprofiles.close_stub(s, kinds, target)
+        if join_floor is not None:
+            floor = join_floor(k, xy, floor)
+        secs = _runs(kinds)
         g = np.asarray(store._raw_ground(xy) if store.raw is not None else store._ground(xy), np.float64)
         cover = g - floor
         spec = pool[k][0]

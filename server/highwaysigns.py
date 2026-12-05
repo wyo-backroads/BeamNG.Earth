@@ -28,7 +28,7 @@ import throughsigns
 import travelboards
 
 log = logging.getLogger('earthd.highwaysigns')
-FRANCE_LAYOUT_VERSION = 20
+FRANCE_LAYOUT_VERSION = 22
 FRANCE_OVERLAY_DIR = Path(__file__).with_name('data') / 'fr_signs'
 FRANCE_MATCH_M = 150.
 FRANCE_MAIN_TAGS = ('highway', 'ref', 'lanes', 'int_ref', 'oneway', 'motorroad', 'expressway')
@@ -201,7 +201,7 @@ def _destination_fallbacks(objects, bounds):
     for i, obj in enumerate(result):
         if extra := obj.get('exit'):
             exits.setdefault(extra['ramp_id'], []).append(i)
-        elif extra := obj.get('through'):
+        elif (extra := obj.get('through')) and not extra['label'].get('fr_advance_distance'):
             for wid in extra['main_ids']:
                 through.setdefault(wid, []).append(i)
 
@@ -425,6 +425,7 @@ def guide_layout(frame, objects, context, box, elev, chunks=(), left_hand=False,
     if french:
         import frhighwaysigns
         import frmotorway_layout
+        import frsigndecks
         prepared = []
         for obj in objects:
             obj = frhighwaysigns.with_tourist_destinations(frmotorway_layout.full_exit_destinations(obj))
@@ -453,6 +454,8 @@ def guide_layout(frame, objects, context, box, elev, chunks=(), left_hand=False,
         for obj in group:
             by_id[obj['id']] = obj
             pavements, mains = exitsigns.source_pavements(frame, obj, context, left_hand)
+            if french:
+                pavements = frsigndecks.pavements(pavements, chunks)
             contexts[obj['id']] = pavements
             kwargs = {}
             if french:
@@ -504,6 +507,8 @@ def guide_layout(frame, objects, context, box, elev, chunks=(), left_hand=False,
             if not (area[0]-45. <= x <= area[2]+45. and area[1]-45. <= y <= area[3]+45.):
                 continue
         pavements = throughsigns.source_pavements(frame, obj, context, left_hand)
+        if french:
+            pavements = frsigndecks.pavements(pavements, chunks)
         contexts[obj['id']], by_id[obj['id']] = pavements, obj
         if french:
             if extra['label'].get('fr_median') is True:
@@ -523,6 +528,8 @@ def guide_layout(frame, objects, context, box, elev, chunks=(), left_hand=False,
         exits, overheads = frhighway_refs.share_gantries(frame, exits, overheads, by_id, contexts, area, elev, chunks)
         overheads = frgantries.share_opposite(frame, overheads, by_id, contexts, elev, chunks)
         exits = frmotorway_layout.advance_cantilevers(frame, exits, overheads, by_id, contexts, elev, chunks, area=area)
+        exits, overheads = frhighway_refs.place_reviewed_advances(frame, exits, overheads, by_id, contexts,
+                                                                  area, elev, chunks)
         for sign in recovered_through:
             if frmotorway_layout._support_clear(sign, exits + overheads):
                 (overheads if 'panels' in sign else exits).append(sign)

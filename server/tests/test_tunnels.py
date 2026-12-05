@@ -67,6 +67,71 @@ class Profile(unittest.TestCase):
         self.assertTrue((z >= 5.0 - roads.TUNNEL_GRADE * np.minimum(s, s[-1] - s) - 0.5).all())
 
 
+class ChamoiseViaductProfile(unittest.TestCase):
+    def test_open_approach_holds_floor_only_through_the_cut(self):
+        import frportalprofiles
+        from geodesy import EnuFrame
+
+        lat, lon = next(iter(frportalprofiles.WEST_MOUTHS.values()))
+        xy = line(0., 60.)
+        plan = grading.Plan(xy, 591. + .01 * xy[:, 0], 5.)
+        plan.open_tunnel = True
+        x = np.array([-1., 20., 20., 20., 61.])
+        y = np.array([0., 0., 6., 8., 0.])
+        z = np.full(len(x), 590.)
+        frportalprofiles.hold_west_cuts(EnuFrame(lat, lon), [plan], x, y, z, .02)
+        np.testing.assert_allclose(z, [590., 591.22, 590.61, 590., 590.])
+
+    def test_west_mouth_starts_on_the_grade_of_its_open_road(self):
+        import frportalprofiles
+        from geodesy import EnuFrame
+
+        fid, (lat, lon) = next(iter(frportalprofiles.WEST_MOUTHS.items()))
+        frame = EnuFrame(lat, lon)
+        xy = line(0., 500., 2.)
+        old = 590. - xy[:, 0] * .01
+
+        def approach(points):
+            return 590. + points[:, 0] * .12
+
+        target = frportalprofiles.ground_station(frame, fid, xy, approach)
+        z = frportalprofiles.ease(xy, old, target, frportalprofiles.GROUND_EASE_M)
+        self.assertEqual(z[0], old[0])
+        self.assertAlmostEqual((z[1] - z[0]) / 2., .12, delta=.003)
+        self.assertLess(np.max(np.abs(np.diff(z, n=2))) / 4. * (110. / 3.6)**2, 2.6)
+        np.testing.assert_array_equal(z[xy[:, 0] >= 206.], old[xy[:, 0] >= 206.])
+
+    def test_bridge_and_tunnel_publish_the_same_portal_surface(self):
+        import frportalprofiles
+        from geodesy import EnuFrame
+
+        fid, (lat, lon, height, grade) = next(iter(frportalprofiles.PORTALS.items()))
+        frame = EnuFrame(lat, lon)
+        motorway = Spec(9.0, "paved", False, "motorway", True)
+        tline = line(-1000., 0., 2.)
+        dline = line(0., 220., 2.)
+
+        def elev(la, lo):
+            x, _, _ = frame.geodetic_to_enu(la, lo, 0.)
+            return np.where((x < -5.) & (x > -990.), 610., 562.)
+
+        key = (fid + "~lanes000000000-900000000", 1)
+        bridge = roads.BridgeProfiles(frame, None, elev)
+        deck = np.full(len(dline), height)
+        part = bridge._join_portal_deck(key, (motorway, dline, deck, lon))
+        tube = roads.TunnelProfiles(frame, None, elev)
+        floor, = tube._solve([key], {key: (motorway, tline, lon, -1, len(tline))}, {})
+        self.assertAlmostEqual(floor[-1], part[2][0], places=5)
+        self.assertAlmostEqual(floor[-1], height, places=5)
+        self.assertAlmostEqual((floor[-1] - floor[-2]) / 2., grade, delta=.001)
+        self.assertAlmostEqual((part[2][1] - part[2][0]) / 2., grade, delta=.001)
+        self.assertLess(np.max(np.abs(np.diff(floor))) / 2., .07)
+        sections, _sub, _wet, *_ = tube._tls.staged[key]
+        self.assertEqual(sections[-1][-2:], (len(tline) - 1, 2))
+        unrelated = (motorway, dline, deck, lon)
+        self.assertIs(bridge._join_portal_deck(("different", 1), unrelated), unrelated)
+
+
 class Holes(unittest.TestCase):
     def test_a_cut_into_a_cliff_opens(self):
         # GitHub #403 (Malibu Canyon Road): the road at the cliff's foot, the next sample far over the vault: no sample

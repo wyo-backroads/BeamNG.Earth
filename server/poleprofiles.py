@@ -108,6 +108,7 @@ def geographic_profile(mode):
         fingerprint += ':'+townsigns.VERSION+':'+signmesh.font_signature()
         import euguardrails
         if euguardrails.enabled():
+            import frbridgedecor
             import frfarmprops
             import frlocaldirections
             import frmotorwaymarkers
@@ -120,7 +121,8 @@ def geographic_profile(mode):
             import frwrongway
             import roadphones
             fingerprint += ':'.join(('', euguardrails.VERSION, roadphones.signature(), directionsigns.ROAD_DATA_SHA256,
-                                     frlocaldirections.SIGNATURE, frmotorwaymarkers.SIGNATURE, frsafetyboards.SIGNATURE,
+                                     frlocaldirections.SIGNATURE, frmotorwaymarkers.SIGNATURE, frbridgedecor.VERSION,
+                                     frsafetyboards.SIGNATURE,
                                      frwrongway.SIGNATURE, frparkingzones.SIGNATURE, frrouteinfo.signature(),
                                      frstreetsigns.SIGNATURE, frtownprops.SIGNATURE, frfarmprops.SIGNATURE,
                                      frregulatorysigns.version() or 'no-mapped-regulatory-index'))

@@ -106,7 +106,7 @@ def annotate_exits(objects, relations=None):
                                        relations.get(extra.get('main_id'), ()))
 
 
-def index_records(main_ways, coords, exits=(), relations=None):
+def index_records(main_ways, coords, exits=(), relations=None, *, allow_bridges=False):
     """Join contiguous equally labelled ways before choosing sparse sign stations.
 
     Station IDs and placement depend on the source corridor, never tile bounds.
@@ -125,8 +125,9 @@ def index_records(main_ways, coords, exits=(), relations=None):
             for wid in extra.get('main_ids', ()):
                 exit_points[wid].append([obj['lon'], obj['lat']])
     for wid, refs, tags in sorted(main_ways, key=lambda row: row[0]):
-        if (tags.get('bridge', 'no') not in ('no', 'false', '0', '') or
+        if ((not allow_bridges and tags.get('bridge', 'no') not in ('no', 'false', '0', '')) or
                 tags.get('tunnel', 'no') not in ('no', 'false', '0', '') or
+                (allow_bridges and tags.get('covered', 'no') not in ('no', 'false', '0', '')) or
                 tags.get('access') in ('private', 'no')):
             continue
         content = label(tags, relations.get(wid, ()))
@@ -207,11 +208,17 @@ def _candidate(pavements, q, direction, ids, *, exact=False, classes=signs.MAIN_
         if sp.link or not sp.oneway or sp.cls not in classes:
             continue
         wid = signs._way_id(fid)
-        if (exact or wid is not None) and wid not in ids:
+        is_deck = getattr(sp, 'deck', False)
+        if (is_deck or exact or wid is not None) and not signs._way_matches(fid, sp, ids):
             continue
         near = signs._nearest(q, [row])
         if near is None or near[0] > 30.:
             continue
+        if is_deck:
+            from frsigndecks import MATCH_M
+
+            if near[0] > MATCH_M:
+                continue
         travel = near[7]*(sp.dir or 1)
         if dnp.matmul(travel, direction) >= .8:
             choices.append((near[0], fid, near, travel, width))
@@ -265,10 +272,11 @@ def _assembly(frame, obj, pavements, q, direction, box, elev, chunks, content,
         check_span = True
     _, fid, near, travel, width = found
     _, _, sp, line, k, t, at_xy, _ = near
+    elevated = getattr(sp, 'deck', False)
     x0, y0, x1, y1 = box
     if not allow_outside and not (x0 <= at_xy[0] < x1 and y0 <= at_xy[1] < y1):
         return None
-    if signs._on_deck(at_xy, chunks, 3.):
+    if not elevated and signs._on_deck(at_xy, chunks, 3.):
         return None
     right = np.array([travel[1], -travel[0]])
     cross = signroads.cross(line)
@@ -300,6 +308,19 @@ def _assembly(frame, obj, pavements, q, direction, box, elev, chunks, content,
                            offset=side*(w+.25)/2., exit=True))
         for panel in panels:
             panel['height'] = max(h, eh)
+    if elevated:
+        import frsigndecks
+
+        support = frsigndecks.supports(found, chunks, max(p['height'] for p in panels))
+        if support is None:
+            return None
+        offsets, bases, z, bottom = support
+        if min(p['offset']-p['width']/2 for p in panels) < offsets[0]-.5 or (
+                max(p['offset']+p['width']/2 for p in panels) > offsets[1]+.5):
+            return None
+        return dict(id=obj['id'], kind='through', centre=[*map(float, at_xy), z], travel=travel.tolist(),
+                    panels=panels, bottom=bottom, bases=bases, poles=offsets, side=side, distance=distance,
+                    state=state, fr_pavement=fid, fr_deck=True)
     extent = max(abs(p['offset'])+p['width']/2 for p in panels)
     polygons = signs._outlines(pavements)
     poles = []
