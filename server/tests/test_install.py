@@ -174,16 +174,29 @@ class ModActive(unittest.TestCase):
 
 
 class ManagedModUpdate(unittest.TestCase):
-    def test_replaces_obsolete_glyphs_in_earth_and_leaves_standalone_mods(self):
+    def test_replaces_obsolete_plate_files_even_in_an_overlaid_tester(self):
+        retired = (
+            "vehicles/common/licenseplates/beamng_earth/licensePlate-default.sktemplate.json",
+            "vehicles/common/licenseplates/beamng_earth_fr/glyphs/65.png",
+            "vehicles/common/licenseplates/json/user_license_plate_01.sktemplate.json",
+            "vehicles/common/licenseplates/json/bne_fr_platefont.json",
+            "lua/ge/extensions/beamngEarth/frplatefont.lua",
+            "lua/ge/extensions/beamngEarth/regionalplates.lua",
+        )
+        self.assertFalse(any((Path(install.MOD_SRC) / name).exists() for name in retired))
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             source, user = root / "source", root / "user"
             source.mkdir()
             mods = user / "mods"
             earth = mods / "unpacked" / install.MOD_NAME
-            glyph = earth / "vehicles/common/licenseplates/beamng_earth_fr/glyphs/65.png"
-            glyph.parent.mkdir(parents=True)
-            glyph.write_bytes(b"obsolete generated glyph")
+            for folder in (earth, source):
+                for name in retired:
+                    path = folder / name
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(b"obsolete plate-test file")
+            nearby_asset = "vehicles/common/licenseplates/json/other_plate.sktemplate.json"
+            (source / nearby_asset).write_bytes(b"unrelated template")
 
             copies = (mods / "French plates.zip", mods / "repo" / "French plates.ZIP",
                       mods / "unpacked" / "French plates" / "platefont.json")
@@ -194,8 +207,11 @@ class ManagedModUpdate(unittest.TestCase):
             with mock.patch.object(install, "MOD_SRC", str(source)), \
                     mock.patch.object(install.modtextures, "plan", return_value={}):
                 self.assertEqual(install.install_mod(str(user), True, dry_run=False, quiet=True), "updated")
+                self.assertEqual(install.install_mod(str(user), True, dry_run=False, quiet=True), "current")
 
-            self.assertFalse(glyph.exists())
+            self.assertFalse(any((earth / name).exists() for name in retired))
+            self.assertTrue(all((source / name).is_file() for name in retired))
+            self.assertEqual((earth / nearby_asset).read_bytes(), b"unrelated template")
             self.assertTrue(earth.is_dir())
             for copy in copies:
                 self.assertEqual(copy.read_bytes(), b"standalone plate mod")

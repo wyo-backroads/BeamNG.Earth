@@ -227,16 +227,37 @@ def choose_user_dir(args):
 # files made in the installed copy at install time, not in the source (skypatch.py): not part of its hash. (The DDS
 # textures made from mod/texture_sources, modtextures.py, are not either: they are checked against its stamp.)
 GENERATED = ("lua/ge/extensions/beamngEarth/skypatch_flag.lua",)
+_PLATES = "vehicles/common/licenseplates"
+_RETIRED_MOD_FILES = {
+    "lua/ge/extensions/beamngEarth": {"frplatefont.lua", "regionalplates.lua"},
+    _PLATES: {"beamng_earth_fr"},
+    f"{_PLATES}/beamng_earth": {"licensePlate-default.sktemplate.json"},
+    f"{_PLATES}/json": {"bne_fr_platefont.json"},
+}
+_IGNORE_SOURCE_FILES = shutil.ignore_patterns("__pycache__", "*.pyc", ".DS_Store")
+_IGNORE_GENERATED_PLATES = shutil.ignore_patterns("user_license_plate_*.sktemplate.json")
 
 
-def tree_hash(path, skip=()):
+def _ignore_mod_source(directory, names):
+    """Skip retired tester files left by extracting a new ZIP over an older copy."""
+    rel = os.path.relpath(directory, MOD_SRC).replace(os.sep, "/")
+    ignored = _RETIRED_MOD_FILES.get(rel, set()) | set(_IGNORE_SOURCE_FILES(directory, names))
+    if rel == f"{_PLATES}/json":
+        ignored.update(_IGNORE_GENERATED_PLATES(directory, names))
+    return ignored
+
+
+def tree_hash(path, skip=(), *, ignore=None):
     h = hashlib.sha256()
     for dirpath, dirnames, filenames in os.walk(path):
+        ignored = ignore(dirpath, dirnames + filenames) if ignore is not None else ()
+        if ignored:
+            dirnames[:] = [name for name in dirnames if name not in ignored]
         dirnames.sort()
         for name in sorted(filenames):
             full = os.path.join(dirpath, name)
             rel = os.path.relpath(full, path).replace(os.sep, "/")
-            if rel in GENERATED or rel in skip:
+            if name in ignored or rel in GENERATED or rel in skip:
                 continue
             h.update(rel.encode())
             with open(full, "rb") as f:
@@ -321,7 +342,7 @@ def install_mod(user_dir, assume_yes, dry_run, quiet=False, game_running=False):
     made = modtextures.generated(todo)
     keep = set()
     if os.path.isdir(dest):
-        if tree_hash(dest, made) == tree_hash(MOD_SRC, made) and modtextures.current(dest, todo):
+        if tree_hash(dest, made) == tree_hash(MOD_SRC, made, ignore=_ignore_mod_source) and modtextures.current(dest, todo):
             note(f"Mod: already up to date in {dest}")
             return "enabled" if enabled else "current"
         if not (assume_yes and quiet) and not ask(f"Mod: an older copy is installed in {dest}. Replace it?", assume_yes):
@@ -345,8 +366,7 @@ def install_mod(user_dir, assume_yes, dry_run, quiet=False, game_running=False):
     else:
         status = "installed"
     os.makedirs(os.path.dirname(dest), exist_ok=True)
-    shutil.copytree(MOD_SRC, dest, ignore=shutil.ignore_patterns("__pycache__", "*.pyc", ".DS_Store"),
-                    dirs_exist_ok=True)
+    shutil.copytree(MOD_SRC, dest, ignore=_ignore_mod_source, dirs_exist_ok=True)
     if len(keep) < len(todo):
         say(f"Mod: making its textures ({len(todo) - len(keep)} of {len(todo)}; once per update) ...")
     try:
