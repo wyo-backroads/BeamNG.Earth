@@ -518,6 +518,43 @@ class GraphTest(unittest.TestCase):
 
 
 class SignalsTest(unittest.TestCase):
+    @mock.patch.dict("os.environ", {"BNE_EU_ROAD_DETAILS": "on"})
+    def test_mapped_signal_with_short_incoming_connector(self):
+        lines = [[(-100, 0), (0, 0)], [(0, 0), (100, 0)], [(0, -100), (0, 0)]]
+        f = features(lines, ["primary", "primary", "residential"],
+                     widths=[(0, 12), (1, 12), (2, 8)])
+        f.rules["connectors"] = rules([(0, "west", 0, 0), (0, "J", 1, 1), (1, "J", 0, 0),
+                                        (1, "east", 1, 1), (2, "south", 0, 0), (2, "K", .95, .95),
+                                        (2, "J", 1, 1)])
+        f.rules["oneway"] = rules([(1, 1), (2, 1)], "float")
+        g = navgraph.build(FRAME, [f], flat, (0., 0.), town, country="FR", signals=np.array([[0., 0.]]))
+        junction = next(j for j in g["signals"] if j["j"] == "cJ")
+        approaches = {a[0]: a for a in junction["app"]}
+        self.assertEqual(len(approaches), 2)
+        self.assertTrue(any(a[4] > 0.99 for a in approaches.values()))
+        head = approaches["cK"]
+        self.assertEqual(junction["kind"], "signal")
+        self.assertEqual(head[11], "signal_fr_post")
+        self.assertIsNotNone(head[7])
+        self.assertGreater(head[2], g["nodes"]["cK"][1])
+        self.assertLess(head[2], g["nodes"]["cJ"][1])
+        self.assertGreater(head[1], 0.0)
+        self.assertGreater(head[5], 0.99)
+
+    def test_short_bridge_approach_is_screened_like_the_road_tile(self):
+        lines = [[(-100, 0), (0, 0)], [(0, -100), (0, 0)], [(0, 0), (100, 0)],
+                 [(100, 0), (200, 0)], [(100, 0), (100, 100)]]
+        f = features(lines, ["primary"] * len(lines), flags=[(2, "is_bridge", .10, .90)])
+        f.rules["connectors"] = rules([(0, "J", 1, 1), (1, "J", 1, 1), (2, "J", 0, 0),
+                                        (2, "K", .07, .07), (2, "J2", 1, 1), (3, "J2", 0, 0), (4, "J2", 0, 0)])
+        mapped = np.array([[0., 0.], [100., 0.]])
+        g = navgraph.build(FRAME, [f], flat, (0., 0.), town, country="FR", signals=mapped)
+        junction = next(j for j in g["signals"] if j["j"] == "cJ")
+        self.assertEqual(junction["kind"], "signal")
+        self.assertEqual(len(junction["app"]), 2)
+        self.assertNotIn("cK", {a[0] for a in junction["app"]})
+        self.assertTrue(any({e[0], e[1]} == {"cJ", "cK"} for e in g["edges"]))
+
     def test_no_stop_on_a_link_inside_one_intersection(self):
         import roads
         sp = roads.Spec(8.0, "paved", True, "residential", False)

@@ -105,7 +105,9 @@ Coordinates point to the feature or an approach area. Choose a nearby driving la
 | Varois-et-Chaignot, Rue des Écoles | `47.3511554, 5.1303260` | Head southwest at about 239° past Groupe scolaire Henri-Vincenot, then check the opposite approach |
 | Lyon, Lycée La Martinière Diderot | `45.7683484, 4.8318699` | Look for the yellow **PRUDENCE ENFANTS / RALENTISSEZ** board when heading southwest at about 219° |
 | Lyon, Quai de Bondy | `45.76516, 4.82910` | Check the white **BUS** lettering in the designated lane by the Saône |
+| Lyon, Quai de Bondy traffic light | `45.76620, 4.82868` | Check that the upright signal and its low repeater cycle together |
 | Lyon, Rue François Vernay | `45.76487, 4.82905` | Follow Quai de Bondy south for about 10 m. Check the B54 when turning west into the street and the B55 when leaving toward the river. |
+| Lyon, Quai Romain Rolland traffic light | `45.76476, 4.82923` | Check that both heads on the curved mast cycle together |
 | Lyon, Rue Juiverie | `45.76585, 4.82725` | Turn south off Montée Saint-Barthélémy. Check the signed entrance with delivery access. |
 | Lyon, Quai Romain Rolland meter | `45.76485, 4.82900` | Look for the green-and-blue meter by the entrance to Rue François Vernay |
 | Lyon, Quai Romain Rolland accessible parking | `45.76440, 4.82897` | Check the blue wheelchair parking sign |

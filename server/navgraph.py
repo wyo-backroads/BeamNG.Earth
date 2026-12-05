@@ -571,6 +571,7 @@ def build(frame, feats_list, elev, centre, urban_fn=None, window=WINDOW_M, decks
             L = float(s[-1])
             if L < 1e-6:
                 continue
+            levels = roads.level_ranges(feats, i)
             if rspecs[i] is not None:
                 tp = roads.joint_desc(copies.get(fid, [(feats, i)]),
                                       lambda f: roads.road_tapers(f, urban_fn, widths, left_hand))
@@ -602,6 +603,8 @@ def build(frame, feats_list, elev, centre, urban_fn=None, window=WINDOW_M, decks
             # the junction arms as the road tiles' props see them (every road they draw: service roads, driveways
             # and tracks too, no bridge-only roads), so furniture.junction_controls decides the same there and here
             if rspecs[i] is not None and con is not None:
+                # The tiles measure the ground approach up to the bridge or tunnel.
+                ground_fraction = (levels[0][0], 1.0 - levels[-1][1]) if levels else (1.0, 1.0)
                 for r in con.rows(i):
                     at = float(con.start[r])
                     if at > 0.001 and at < 0.999:
@@ -611,14 +614,15 @@ def build(frame, feats_list, elev, centre, urban_fn=None, window=WINDOW_M, decks
                     dd = p[j1] - p[j0]
                     dl = float(dnp.hypot(*dd))
                     if dl > 1e-6:
+                        arm_length = L * (ground_fraction[end] or 1.0)
                         prop_arms.setdefault("c" + str(con.value[r]), []).append(
-                            (fid, rspecs[i], dd / dl, np.array([p[j0][0], p[j0][1], 0.0]), end, L))
+                            (fid, rspecs[i], dd / dl, np.array([p[j0][0], p[j0][1], 0.0]), end, arm_length))
             if spec.cls not in DRIVE or roads._rule_value(sub, i) in SKIP_SUBCLASSES:
                 continue
             if spec.cls not in DENSITY_SKIP and pmax[0] >= cx - density_r and pmin[0] <= cx + density_r and \
                     pmax[1] >= cy - density_r and pmin[1] <= cy + density_r:
                 density_lines.append((p, spec))      # (adaptive traffic: _traffic_profile)
-            tunnel_ranges = [(a_, b_) for a_, b_, k_ in roads.level_ranges(feats, i) if k_ == "tunnel"]
+            tunnel_ranges = [(a_, b_) for a_, b_, k_ in levels if k_ == "tunnel"]
             # the nodes along it: connectors at their arc length, shape points that bend it, long gaps split
             marks = {}
             if con is not None:
@@ -1040,9 +1044,8 @@ def portal_taper(nodes, edges, tube_edges, inside):
 
 
 STOP_BACK_M = 2.0           # the stop point: this far before the junction's widest road edge
-# An approach this short is a link inside one intersection (offset streets split it into connectors a few metres
-# apart: Fells Point): no stop or signal on it. A car that had stopped at the first node met the next one's stop
-# line behind it and waited forever (in game 2026-10-14, a queue of four at an all-way stop).
+# Skip stop signs on short connector links. A car stopping at the first node could meet the next one's stop
+# line behind it and wait forever (Fells Point, 2026-10-14).
 SHORT_APPROACH_M = 15.0
 
 
@@ -1228,12 +1231,21 @@ def _signals(arms, approaches, nodes, left_hand=False, ring=None, lines=(), sign
             nb, incoming = approaches.get((name, fid, end), (None, False))
             if not incoming or nb not in nodes:
                 continue
-            if str(nb).startswith("c") and math.hypot(nodes[nb][0] - nodes[name][0],
-                                                      nodes[nb][1] - nodes[name][1]) < SHORT_APPROACH_M:
-                continue            # from another connector a few metres away (a road vertex there is no reason)
+            edge = np.array([nodes[nb][0] - jx, nodes[nb][1] - jy])
+            length = math.hypot(*edge)
             inc = -u
+            setback, lateral, z = wide + STOP_BACK_M, spec.width / 4, jz
+            if str(nb).startswith("c") and length < SHORT_APPROACH_M:
+                if what != furniture.G_SIGNAL or length < 0.01:
+                    continue
+                # A connector can be an ordinary vertex on a signal approach. Keep the stop point on the
+                # incoming edge so the game's nearest-road search finds it even on a short or curved arm.
+                inc = -edge / length
+                setback = min(setback, length * 0.8)
+                lateral = min(lateral, length / 4)
+                z += (nodes[nb][2] - jz) * setback / length
             right = np.array([inc[1], -inc[0]]) * (-1 if left_hand else 1)     # the side traffic keeps to
-            q = np.array([jx, jy]) + u * (wide + STOP_BACK_M) + right * (spec.width / 4)
+            q = np.array([jx, jy]) - inc * setback + right * lateral
             phase = 0 if abs(float(dnp.matmul(u, axis))) > 0.7 else 1
             def support(x, y):
                 return float(np.asarray(ground(x, y)).reshape(-1)[0]) + 0.15 if ground is not None else jz + 0.15
@@ -1251,7 +1263,7 @@ def _signals(arms, approaches, nodes, left_hand=False, ring=None, lines=(), sign
                         break
             head = [None] * 4 if pp is None else [round(float(pp[0]), 2), round(float(pp[1]), 2), round(support(*pp), 2),
                                                   yaw]
-            approach = [nb, round(float(q[0]), 2), round(float(q[1]), 2), round(jz, 2),
+            approach = [nb, round(float(q[0]), 2), round(float(q[1]), 2), round(z, 2),
                         round(float(inc[0]), 4), round(float(inc[1]), 4), phase] + head
             if left_hand and what == furniture.G_SIGNAL:
                 approach.append(1)       # optional app[12]: the reflected left-kerb signal shape
