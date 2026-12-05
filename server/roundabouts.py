@@ -256,7 +256,7 @@ def entry_arms(roads_list, signals=None, country=None, priority=None):
     return [a for a in furniture.give_way_arms(roads_list, signals, country, priority) if a[0] in app]
 
 
-def _french_yield(arms, ring_roads, crosswalks):
+def _french_yield(arms, crossing_roads, crosswalks, *, whole_lane=None):
     """French T'2 blocks just outside the actual paved mouth, across the incoming lanes."""
     import fast
     import furniture
@@ -269,14 +269,15 @@ def _french_yield(arms, ring_roads, crosswalks):
     fast.require(0, 'polyline_dist')
     distance_to = fast._ef.polyline_dist
     strips = [(line[:, :2], spec.width / 2, line[:, :2].min(0), line[:, :2].max(0))
-              for _, spec, line, _ in ring_roads]
+              for _, spec, line, _ in crossing_roads]
     for fid, spec, line, _ in arms:
         length = furniture._arclen(line)[-1]
         if length < 1.:
             continue
         drive = min(spec.width, roads.lane_layout(spec)[0])
         half = drive / 2
-        lo, hi = ((.26 - half, half - .26) if spec.oneway else (.18, half - .26))
+        full = spec.oneway or (whole_lane is not None and whole_lane(spec))
+        lo, hi = ((.26 - half, half - .26) if full else (.18, half - .26))
         pitch = FR_YIELD_DASH_M + FR_YIELD_GAP_M
         count = int((hi - lo + FR_YIELD_GAP_M) // pitch)
         if count < 1:
@@ -322,6 +323,52 @@ def _french_yield(arms, ring_roads, crosswalks):
         stop = float(dnp.dot(centre[i, :2] + direction[:2] - mouth, axis[i]))
         cuts.setdefault(fid, []).append((mouth, axis[i], stop))
     return dashes, cuts
+
+
+def mapped_french_yield(roads, crosswalks, country, priority, signals):
+    """French T'2 markings for established yield approaches at ordinary junctions."""
+    import furniture
+    import islands
+    import roads as road_layout
+
+    paint, cuts, replaced = [], {}, set()
+    if priority is None or not len(priority):
+        return paint, cuts, replaced
+    rows = {row[0]: row for row in roads}
+    ring = islands.ring_fids(roads)
+    whole_lane = road_layout._single_lane_fn(country, None)
+    for arms in furniture._arms(roads).values():
+        if len(arms) < 3 or sum(a[0] in ring for a in arms) >= 2:
+            continue
+        if signals is not None and len(signals) and furniture._is_signalled(arms, signals):
+            continue
+        for arm, kind in furniture.french_mapped_controls(arms, country, priority):
+            fid, spec, _, _, start, length = arm
+            if kind != furniture.G_YIELD or spec.kind != 'paved' or furniture._outbound(arm):
+                continue
+            line = rows[fid][2]
+            line = line if start else line[::-1]
+            other = [rows[a[0]] for a in arms if a[0] != fid]
+            dashes, fitted = _french_yield([(fid, spec, line, 0.)], other, crosswalks, whole_lane=whole_lane)
+            if not dashes:
+                continue
+            paint.extend(dashes)
+            cuts.setdefault(fid, []).extend(fitted[fid])
+            _, _, cut = fitted[fid][0]
+            lo = -spec.width/2 if spec.oneway or whole_lane(spec) else -.20
+            for i, cw in enumerate(crosswalks):
+                if not cw.get('stop'):
+                    continue
+                a, b = np.asarray(cw['a'])[:2], np.asarray(cw['b'])[:2]
+                centre = .5 * (a + b)
+                station = furniture._project(line, centre[None, :])
+                q, outward = furniture._at(line, station)
+                signed = float(dnp.dot(centre - q[0, :2], (-outward[0, 1], outward[0, 0])))
+                if (.20 < station[0] < min(length - .20, cut + 12.)
+                        and lo <= signed <= spec.width/2+.40
+                        and abs(float(dnp.dot(outward[0], b-a))) < .5*dnp.norm(b-a)):
+                    replaced.add(i)
+    return paint, cuts, replaced
 
 
 def entry_marks(roads_list, signals, country, priority, crosswalks, left_hand=False, *, entries_out=None,

@@ -103,13 +103,15 @@ def geographic_profile(mode):
     if mode in ("fr-varied", "europe"):
         import townsigns
         import directionsigns
+        import regionaltraffic
         import signmesh
         fingerprint += ":" + townsigns.DATA_SHA256 + ":" + directionsigns.DATA_SHA256 + ":" + FR_KIT + ":" + EU_KIT
-        fingerprint += ':'+townsigns.VERSION+':'+signmesh.font_signature()
+        fingerprint += ':'+townsigns.VERSION+':'+signmesh.font_signature()+':'+regionaltraffic.VERSION
         import euguardrails
         if euguardrails.enabled():
             import frbridgedecor
             import frfarmprops
+            import frjunctioncontrols
             import frlocaldirections
             import frmotorwaymarkers
             import frparkingzones
@@ -121,7 +123,8 @@ def geographic_profile(mode):
             import frwrongway
             import roadphones
             fingerprint += ':'.join(('', euguardrails.VERSION, roadphones.signature(), directionsigns.ROAD_DATA_SHA256,
-                                     frlocaldirections.SIGNATURE, frmotorwaymarkers.SIGNATURE, frbridgedecor.VERSION,
+                                     frjunctioncontrols.SIGNATURE, frlocaldirections.SIGNATURE,
+                                     frmotorwaymarkers.SIGNATURE, frbridgedecor.VERSION,
                                      frbridgedecor.bridge_id_version(),
                                      frsafetyboards.SIGNATURE,
                                      frwrongway.SIGNATURE, frparkingzones.SIGNATURE, frrouteinfo.signature(),

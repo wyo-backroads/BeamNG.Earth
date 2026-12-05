@@ -204,6 +204,10 @@ def _inferred(graph, controls, signals, box):
         if not len(close) or (len(signals) and np.any(dnp.norm(signals-at[:2], axis=1) < 38.)):
             continue
         arms = [a for a in graph.arms(at[:2], 1.25) if abs(a.vertex[2]-at[2]) < .9]
+        endpoints = {a.part for a in arms if a.end}
+        # A resampled vertex beside a part's endpoint is not a second arm.
+        # Keep interior arms for a road that actually passes through the node.
+        arms = [a for a in arms if a.end or a.part not in endpoints]
         if len(arms) not in (3, 4) or any(a.ring or a.spec.link or furniture.priority_rank(a.spec) is None for a in arms):
             continue
         key = frozenset(a.key for a in arms)

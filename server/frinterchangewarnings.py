@@ -21,7 +21,7 @@ import mapgeom
 import signlayout
 import signmesh as sm
 import signroads
-from frscenery_signs import _paint, _triangle_outline
+from frscenery_signs import _paint
 
 
 MARGIN = 145.
@@ -319,7 +319,8 @@ def _control_signs(md, frame, elev, chunks, feats, pavement, rings, box, occupie
         if station < shift+1.:
             continue
         q, travel, _ = exitsigns._station(path, station-shift)
-        width, height = ((CURVE_WIDTH, CURVE_HEIGHT) if kind == 'yield' else (frregulatory.DIAMETER, frregulatory.DIAMETER))
+        width, height = ((CURVE_WIDTH, frwarningsmesh.yield_height(CURVE_WIDTH, plaque=True))
+                         if kind == 'yield' else (frregulatory.DIAMETER, frregulatory.DIAMETER))
         sign = _support(frame, elev, chunks, outlines, row, q, travel, (*plans, *occupied),
                         ident=ident, kind=kind, side=-1 if kind == 'no_left' else 1, width=width, height=height)
         if sign is not None:
@@ -360,27 +361,6 @@ def placements(md, frame, context, features, box, elev, chunks=(), left_hand=Fal
     return [sign for sign in (*bends, *controls) if signlayout.owns(box, sign)]
 
 
-def _triangle(mesh, z, down=False):
-    outer = np.asarray(list(_triangle_outline(CURVE_WIDTH, CURVE_HEIGHT, 0.)))
-    if down:
-        outer[:, 1] *= -1.
-        outer = outer[::-1]
-    pivot = np.array((0., CURVE_HEIGHT/6 if down else -CURVE_HEIGHT/6))
-    trim, inner = (pivot+(outer-pivot)*scale for scale in (.97, .74))
-    y = frroadmesh.BOARD_FACE_Y
-    front = [(x, y, z+h) for x, h in outer]
-    back = [(x, .025, z+h) for x, h in outer]
-    mesh.face(sm.METAL, back[::-1])
-    for i, point in enumerate(front):
-        j = (i+1) % len(front)
-        mesh.face(sm.METAL, (point, back[i], back[j], front[j]))
-    for a, b, ink in ((outer, trim, sm.WHITE), (trim, inner, sm.RED)):
-        for i, p in enumerate(a):
-            j = (i+1) % len(a)
-            mesh.face(ink, [(x, y, z+h) for x, h in (p, a[j], b[j], b[i])])
-    mesh.face(sm.WHITE, [(x, y, z+h) for x, h in inner])
-
-
 def _no_turn(mesh, z, side):
     frregulatory._disc(mesh, z)
     branch = [(-.130, -.240), (-.050, -.240), (-.050, -.032), (-.024, .032),
@@ -407,7 +387,8 @@ def mesh(placed, origin):
             code = 'A1A' if sign['side'] > 0 else 'A1B'
             frwarningsmesh.draw(mesh, code, size=sign['width'], centre_z=z)
         elif kind == 'yield':
-            _triangle(mesh, z, down=True)
+            z = start + sign['height'] - frwarningsmesh.yield_height(sign['width']) / 2.
+            frwarningsmesh.draw_yield(mesh, sign['width'], z, plaque=True)
         else:
             _no_turn(mesh, z, sign['side'])
         low = start-.18 if sign.get('shared') else -.22

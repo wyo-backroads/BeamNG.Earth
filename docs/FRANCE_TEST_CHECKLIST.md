@@ -57,6 +57,8 @@ The tester uses BeamNG’s stock plate fallback. An update removes the old map-s
 - **Digital message boards.** Look for overhead and pole-mounted boards along French motorways and eligible divided trunk roads, including tunnel and motorway junction approaches. Mapped and documented equipment takes priority. Some inferred boards show a fixed safety message and others are dark.
 - **FM 107.7 and bridge details.** Check for plain FM 107.7 signs at regular intervals along eligible autoroute shoulders. Mapped radio signs and the photographed APRR board take priority. Eligible parapets can carry blue bridge plates, and clear approaches to named river crossings can carry black river-name signs.
 - **Bend and intersection warnings.** Compare both left and right warning signs. The painted single and double bends use the same pictograms on mapped and generated triangles. Check room around the cross and priority symbols inside the red border.
+- **Yield and STOP signs.** Check the French faces at junctions with mapped controls. At Jalinard, look for yield signs and short white blocks on the side-road approaches and an AB2 priority warning on the D31 approach.
+- **Rural guardrails.** Check that ordinary open verges are clear. Mapped barriers, bridge rails and eligible steep roadside drops still get protection.
 - **Town signs with route plates.** When a cartouche appears above a French town name, check both faces for clear route lettering and look for the main posts to end behind the nameplate.
 - **French viaducts.** Check the two horizontal steel rails, regularly spaced braces and low concrete curb on eligible long bridges. At Nantua, drive the westbound deck back toward Chamoise to check the transitions and the middle of the span.
 - **Speed reminders.** Check for more frequent **RAPPEL** plates below confirmed speed limits on motorways and selected rural roads. Surveyed positions are used where they match one unique carriageway and its current mapped limit. Drive the posted direction to see the front of the board.
@@ -155,6 +157,8 @@ Coordinates point to the feature or an approach area. Choose a nearby driving la
 | A40 Sylans exit 9 eastbound | `46.15042, 5.64052` | Head northeast for the 500 m Saint-Germain-de-Joux and Aire du Lac guide |
 | A40 Sylans exit 9 westbound | `46.15986, 5.65123` | Head southwest for the 150 m Nantua and Aire des Neyrolles guide, then the decision gantry |
 | Route du Val-Fleury westbound | `45.5228189, 4.4992638` | Start at heading 246° and follow the bend to the 80 km/h **RAPPEL** board |
+| D31 at Jalinard | `46.05703, 5.65827` | Drive southeast past the side-road junctions at `46.05669, 5.65894` and `46.05642, 5.65947`. Check the yield signs, dashed lines and open D31 verges. |
+| Steep shoulder south of Jalinard | `46.05356, 5.66617` | Check the short barrier on the drop side and the open shoulder opposite. The fallback uses steel if fieldstone is disabled. |
 | Trémouille D22, Route de l’Artense | `45.4050024, 2.6814711` | Four short fieldstone walls beside the roundabout |
 | Gavrelle D33, Rue de Rœux | `50.3286460, 2.8861118` | Low fieldstone walls along the village road |
 | Bourgoin-Jallieu, Montée de la Croix Blanche | `45.6015849, 5.2284865` | Retaining wall alongside the road, with the pavement clear |

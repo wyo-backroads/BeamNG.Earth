@@ -4,6 +4,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
+import json
+import xml.etree.ElementTree as ET
 
 import numpy as np
 
@@ -20,6 +22,31 @@ def vertices(mesh, material):
 
 
 class FrenchWarningMeshTest(TestCase):
+    def test_french_controls_share_procedural_face_materials_with_static_props(self):
+        shapes = Path(__file__).resolve().parents[2] / 'mod/beamng_earth/levels/beamng_earth/art/shapes/beamngEarth'
+        palette = json.loads((shapes / 'regional_signs/main.materials.json').read_text())
+        for group, build, legend in (
+            ('fr_traffic/bne_fr_giveway', lambda m: signs.draw_yield(m, .90, 2.06), None),
+            ('fr_traffic/bne_fr_giveway_m9c', lambda m: signs.draw_yield(m, .90, 2.06, plaque=True), sm.GLYPH),
+            ('europe_stops/bne_eu_stop_fr', lambda m: signs.draw_stop(m, .812, 2.10), sm.GLYPH_WHITE),
+        ):
+            with self.subTest(prop=group):
+                mesh = sm.Mesh()
+                build(mesh)
+                art = {sm.MATERIALS[i] for i in mesh.tm}
+                model = ET.parse(shapes / (group + '.dae'))
+                materials = {item.attrib['name'] for item in model.findall('.//{*}material')}
+                self.assertTrue(art <= materials)
+                for material in (sm.WHITE, sm.RED):
+                    self.assertEqual(palette[sm.MATERIALS[material]]['Stages'][0]['retroreflectivity'], .8)
+                expected = sm.print_ink(legend) if legend is not None else None
+                inks = {i for i in mesh.tm if sm.printed_material(sm.MATERIALS[i])}
+                self.assertEqual(inks, {expected} if expected is not None else set())
+                if expected is not None:
+                    self.assertTrue((vertices(mesh, expected)[:, 1] < frroadmesh.BOARD_FACE_Y).all())
+                    stage = palette[sm.MATERIALS[expected]]['Stages'][0]
+                    self.assertEqual(stage.get('retroreflectivity', 0.), .8 if legend == sm.GLYPH_WHITE else 0.)
+
     def test_each_plate_fits_and_writes_through_the_regional_cdae_path(self):
         mesh = sm.Mesh()
         for i, code in enumerate(sorted(signs.CODES)):

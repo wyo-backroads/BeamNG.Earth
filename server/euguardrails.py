@@ -11,7 +11,7 @@ import dmath
 import dnp
 import geotiles
 
-VERSION='eu-road-details-2026-11-v8-verge-grade'
+VERSION='eu-road-details-2026-11-v9-rural-drop-rails'
 VERGE_CONTEXT_M = 32.0
 _VERGE_SPAN = np.array([[-1.5, 0., 0., 1.5, 0., 0.]], np.float64)
 _VERGE_GROUND_OFFSETS = {'run': (-.5, .5), 'start': (-1., 0.), 'end': (0., 1.)}
@@ -91,7 +91,7 @@ def is_motorway_mainline(spec):
     return spec.cls == 'motorway' and spec.oneway and not spec.link and spec.kind == 'paved'
 
 
-def _french_verge(spec):
+def _french_roadside(spec):
     import roads
     if spec.kind != 'paved' or spec.cls not in ('motorway', 'trunk', 'primary', 'secondary'):
         return False
@@ -100,8 +100,18 @@ def _french_verge(spec):
 
 
 def verge_candidate(spec, french=False):
-    """A spec that can use motorway or French verge estimates."""
-    return spec is not None and (is_motorway_mainline(spec) or (french and _french_verge(spec)))
+    """Roads with a continuous rail. Ordinary French roads need terrain evidence."""
+    if spec is None:
+        return False
+    return is_motorway_mainline(spec) or (french and _french_roadside(spec)
+                                        and (spec.cls == 'motorway' or spec.link
+                                             or spec.oneway and (bool(getattr(spec, 'median', None))
+                                                                 or spec.cls == 'trunk')))
+
+
+def french_drop_candidate(spec):
+    """The rural French roads whose rails follow sustained roadside drops."""
+    return spec is not None and not spec.urban and _french_roadside(spec) and not verge_candidate(spec, french=True)
 
 
 def near_france(frame, box):
@@ -115,6 +125,15 @@ def _french_stations(frame, points):
     import countrybounds
     lat, lon, _ = frame.enu_to_geodetic(*points.T)
     return np.array([country == 'FR' for country in countrybounds.bundled().codes_at(np.column_stack((lat, lon)))])
+
+
+def french_verge_tile(frame, box):
+    """Skip terrain-based French rails when the tile has no French ground."""
+    if not enabled() or not near_france(frame, box):
+        return False
+    x0, y0, x1, y1 = box[:4]
+    x, y = np.meshgrid([x0, (x0+x1)/2, x1], [y0, (y0+y1)/2, y1])
+    return bool(_french_stations(frame, np.c_[x.ravel(), y.ravel(), np.zeros(x.size)]).any())
 
 
 def _verge_evidence(rows):
@@ -265,7 +284,7 @@ def extend(frame,roads,box,elev,mapped,decks=(),*,context=None,gore_plans=()):
     """Verge rails with clearance from junctions, bridges and mapped barriers.
 
     Full-feature station origins and half-open ownership keep the rail at tile seams.
-    France also adds eligible rural road and interchange verges.
+    France also adds continuous verge rails on divided roads and interchange links.
     """
     if not enabled():return mapped
     from europeinfra import LEFT_HAND

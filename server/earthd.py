@@ -2674,11 +2674,14 @@ class Server:
             tun, open_tun = navgraphmod.tunnel_floors(anchor.tunnels, feats, (x - w, y - w, x + w, y + w))
         except Exception as e:
             log.debug("navgraph tunnels: %s: %s", type(e).__name__, e)
+        country = self.country(anchor)
+        french_priority = [] if franceroads.ON and str(country or '').upper() == 'FR' else None
+        signals = furnituremod.signals_for(self.mapdata, anchor.frame, keys, priority_warnings_out=french_priority)
         graph = navgraphmod.build(anchor.frame, feats, elev, (x, y), urban, decks=decks, tunnels=tun, open_tunnels=open_tun,
                                   widths=self.road_widths,
                                   left_hand=self.left_hand(anchor), mph=self.mph(anchor),
-                                  signals=furnituremod.signals_for(self.mapdata, anchor.frame, keys),
-                                  country=self.country(anchor), priority=None if nodes is None else nodes["priority"],
+                                  signals=signals, french_priority_warnings=french_priority,
+                                  country=country, priority=None if nodes is None else nodes["priority"],
                                   de_on=designsmod.enabled(self.dej_on), de_routes=de_routes)
         cla, clo, _ = anchor.frame.enu_to_geodetic(x, y, 0.0)
         graph["rules"] = navgraphmod.road_rules(navgraphmod.country_at(self.airports_db, float(cla), float(clo), _borders(self)))

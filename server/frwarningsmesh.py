@@ -27,6 +27,9 @@ CODES = TRIANGLES | INFORMATION | WINTER_ZONES | PEDESTRIAN_ZONES
 ADVISORY_SPEED = frozenset(('C4A', 'C4B'))
 TRIANGLE_RATIO = .8660254037844386
 WINTER_ZONE_RATIO = 1.5
+M9C_WIDTH = .50 / .90
+M9C_HEIGHT = .24 / .90
+M9C_GAP = .08 / .90
 
 
 def _code(code):
@@ -53,27 +56,61 @@ def advisory_speed(speed):
     return None
 
 
-@lru_cache(maxsize=1)
-def _triangle_rings():
+@lru_cache(maxsize=2)
+def _triangle_rings(inverted=False):
     outer = np.asarray(list(_triangle_outline(1., TRIANGLE_RATIO, 0.)))
-    pivot = np.array((0., -TRIANGLE_RATIO / 6))
+    if inverted:
+        outer[:, 1] *= -1.
+        outer = outer[::-1]
+    pivot = np.array((0., TRIANGLE_RATIO / 6 if inverted else -TRIANGLE_RATIO / 6))
     return outer, *(pivot + (outer - pivot) * scale for scale in (.97, .74))
 
 
-def _triangle(mesh, size, z):
+def _ring_panel(mesh, size, z, rings, fill):
     face_y = fr.BOARD_FACE_Y
-    outer, trim, inner = _triangle_rings()
+    outer = rings[0][0]
     front = [(x * size, face_y, z + h * size) for x, h in outer]
     back = [(x * size, .025, z + h * size) for x, h in outer]
     mesh.face(sm.METAL, back[::-1])
     for i, point in enumerate(front):
         j = (i + 1) % len(front)
         mesh.face(sm.METAL, (point, back[i], back[j], front[j]))
-    for a, b, colour in ((outer, trim, sm.WHITE), (trim, inner, sm.RED)):
+    for a, b, colour in rings:
         for i, point in enumerate(a):
             j = (i + 1) % len(a)
             mesh.face(colour, [(x * size, face_y, z + h * size) for x, h in (point, a[j], b[j], b[i])])
-    mesh.face(sm.WHITE, [(x * size, face_y, z + h * size) for x, h in inner])
+    mesh.face(fill, [(x * size, face_y, z + h * size) for x, h in rings[-1][1]])
+
+
+def _triangle(mesh, size, z, inverted=False):
+    outer, trim, inner = _triangle_rings(inverted)
+    _ring_panel(mesh, size, z, ((outer, trim, sm.WHITE), (trim, inner, sm.RED)), sm.WHITE)
+
+
+def yield_height(size, plaque=False):
+    return size * (TRIANGLE_RATIO + (M9C_HEIGHT + M9C_GAP if plaque else 0.))
+
+
+def draw_yield(mesh, size, centre_z, plaque=False):
+    """AB3a. The centre of the triangle is independent of its optional M9c."""
+    _triangle(mesh, size, centre_z, inverted=True)
+    if plaque:
+        z = centre_z - size * (TRIANGLE_RATIO / 2 + M9C_GAP + M9C_HEIGHT / 2)
+        outer, trim, inner = (fr._outline(M9C_WIDTH - 2*m, M9C_HEIGHT - 2*m, 0., .040 - m)
+                              for m in (0., .011, .020))
+        _ring_panel(mesh, size, z, ((outer, trim, sm.WHITE), (trim, inner, sm.BLACK)), sm.WHITE)
+        for label, offset in (('CÉDEZ LE', .053), ('PASSAGE', -.053)):
+            fr.lettering(mesh, label, z + size * offset, size * .064, size * M9C_WIDTH * .79)
+
+
+def draw_stop(mesh, size, centre_z):
+    """AB4, using reflective white lettering on the common red sign sheet."""
+    cut = (math.sqrt(2.) - 1.) / 2.
+    outer = ((-cut, -.5), (cut, -.5), (.5, -cut), (.5, cut),
+             (cut, .5), (-cut, .5), (-.5, cut), (-.5, -cut))
+    inner = tuple((x * .94, z * .94) for x, z in outer)
+    _ring_panel(mesh, size, centre_z, ((outer, inner, sm.WHITE),), sm.RED)
+    fr.lettering(mesh, 'STOP', centre_z, size * .282, size * .79, white=True)
 
 
 class _Ink:

@@ -99,6 +99,11 @@ class InterchangeWarningTest(unittest.TestCase):
         data = fixture(rows, [node], junction)
         sign, = plan(data)
         self.assertEqual(sign['kind'], 'yield')
+        vertices, triangles, _, _, ink = warnings.mesh([sign], (0., 0., 0.))
+        plaque = vertices[triangles[ink == signmesh.print_ink(signmesh.GLYPH)], 2]
+        red = vertices[triangles[ink == signmesh.RED], 2]
+        self.assertGreaterEqual(plaque.min(), sign['bottom'])
+        self.assertLess(plaque.max(), red.min())
         self.assertFalse(plan(fixture(rows, [node], junction, rings=['through'])))
         self.assertFalse(plan(fixture(rows, [node, ('stop', (-12., -3.6), {})], junction)))
         self.assertFalse(plan(data, occupied=[dict(sign, kind='give_way')]))

@@ -280,14 +280,16 @@ class PaintTest(FrenchTest):
 
 
 class TrafficTest(FrenchTest):
-    def test_giveway_plate_changes_only_france_and_avoids_signals(self):
-        row = ["giveway", 10., 5., 0., 90., 1., 3., 0.]
+    def test_giveway_plaque_is_omitted_near_signals_in_france(self):
+        row = ["giveway", 10., 5., 0., 90., 1., 3., 0., 1.]
         out = regionaltraffic.localize([row], lambda *p: "FR")
-        self.assertEqual(out[0][0], "fr_giveway_m9c")
+        self.assertEqual(out[0], ["fr_giveway_m9c", *row[1:6], 2.45, *row[7:]])
         self.assertEqual(row[0], "giveway")
         self.assertEqual(regionaltraffic.localize([row], lambda *p: "DE"), [row])
-        signal = ["signal", 12., 5., 0., 0., 1., 9.4, 0.]
-        self.assertEqual(regionaltraffic.localize([row, signal], lambda *p: "FR"), [row, signal])
+        for group, height in furniture.SIGNAL_HEIGHTS.items():
+            signal = [group, 12., 5., 0., 0., 1., height, 0.]
+            self.assertEqual(regionaltraffic.localize([row, signal], lambda *p: "FR"),
+                             [["fr_giveway", *row[1:6], 2.45, *row[7:]], signal])
 
     def junction(self, reverse=False):
         p = np.array([[0., -200, 0], [0., 0, 0]])
@@ -388,14 +390,18 @@ class AssetTest(unittest.TestCase):
 
     def test_models_front_faces_uv_height_materials_and_lods(self):
         materials = json.loads((assets.OUT / "main.materials.json").read_text())
+        materials.update(json.loads((assets.OUT.parent / 'regional_signs/main.materials.json').read_text()))
         ns = {"c": "http://www.collada.org/2005/11/COLLADASchema"}
-        for kind in assets.KINDS:
+        for kind in assets.MODELS:
             mesh = assets.model(kind)
             p = np.asarray(mesh.p)
             self.assertTrue(np.isfinite(p).all())
             self.assertAlmostEqual(p[:, 2].max(), assets.HEIGHTS[kind], places=3)
             self.assertTrue(set(mesh.tri) <= set(materials))
-            face_tri = mesh.tri["bne_frt_" + kind]
+            if kind in assets.YIELDS:
+                face_tri = [tri for material in mesh.tri if material != 'bne_sign_metal' for tri in mesh.tri[material]]
+            else:
+                face_tri = mesh.tri["bne_frt_" + kind]
             self.assertTrue(all(np.cross(p[b] - p[a], p[c] - p[a])[1] < 0 for a, b, c in face_tri))
             used = {i for tri in face_tri for i in tri}
             self.assertTrue(all(-1e-12 <= mesh.uv[i][0] <= 1 + 1e-12 and
@@ -404,8 +410,9 @@ class AssetTest(unittest.TestCase):
             self.assertEqual(len(xml.findall(".//c:geometry", ns)), 4)
             for material in set(mesh.tri):
                 stage = materials[material]["Stages"][0]
-                if "baseColorMap" in stage:
-                    self.assertTrue(mod_textures_dds.is_shipped(assets.OUT / Path(stage["baseColorMap"]).name))
+                for field in ('baseColorMap', 'opacityMap'):
+                    if stage.get(field):
+                        self.assertTrue(mod_textures_dds.is_shipped(assets.ROOT / 'mod/beamng_earth' / stage[field].lstrip('/')))
 
     def test_mirrored_symbols_and_text_accent_are_shipped(self):
         from PIL import Image, ImageOps
@@ -429,7 +436,7 @@ class AssetTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             assets.build(Path(tmp))
             generated = sorted(Path(tmp).iterdir())
-            self.assertEqual(len(generated), 16)  # 7 models, 8 faces and their material file
+            self.assertEqual(len(generated), len(assets.MODELS) + len(assets.KINDS) + 2)
             for got in generated:
                 # (the tool draws PNGs; the mod ships them as DDS, tools/mod_textures_dds.py)
                 src = assets.OUT / mod_textures_dds.shipped(got.name)

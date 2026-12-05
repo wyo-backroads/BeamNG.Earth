@@ -513,5 +513,32 @@ class ClosedLoopTest(unittest.TestCase):
         self.assertFalse(np.allclose(open_[0], open_[-1]), "an open run keeps its one-sided ends")
 
 
+class FrenchJunctionYieldTest(unittest.TestCase):
+    def test_only_mapped_incoming_arm_gets_dash_line_instead_of_stop(self):
+        main = roads.Spec(7., 'paved', False, 'secondary', False, france=True)
+        side = roads.Spec(6., 'paved', False, 'unclassified', False, france=True)
+        centre = (0., 0., 0.)
+        arms = [('east', main, np.array([centre, (30., 0., 0.)]), 0.),
+                ('west', main, np.array([centre, (-30., 0., 0.)]), 0.),
+                ('minor', side, np.array([centre, (0., -30., 0.)]), 0.)]
+        crosswalks = [dict(a=(.25, -8., 0.), b=(2.75, -8., 0.), w=.45, stop=True),
+                      dict(a=(10., .1, 0.), b=(10., 3., 0.), w=.45, stop=True)]
+        priority = np.array([[0., -7., 0.]])
+        with mock.patch('franceroads.ON', True), mock.patch('euguardrails.enabled', return_value=True):
+            dashes, cuts, replaced = roundabouts.mapped_french_yield(
+                arms, crosswalks, 'FR', priority, np.empty((0, 2)))
+            shared_lane = [*arms[:2], ('minor', side._replace(lanes=1), arms[2][2], 0.)]
+            full, _, _ = roundabouts.mapped_french_yield(shared_lane, [], 'FR', priority, np.empty((0, 2)))
+            self.assertEqual(roundabouts.mapped_french_yield(arms, crosswalks, 'FR', None, None), ([], {}, set()))
+        self.assertEqual(set(cuts), {'minor'})
+        self.assertEqual(replaced, {0})
+        self.assertGreaterEqual(len(dashes), 2)
+        self.assertTrue(all(q[:, 0].min() > 0 and q[:, 1].max() < -main.width/2 for q in dashes))
+        self.assertLess(min(q[:, 0].min() for q in full), -2.)
+        self.assertGreater(max(q[:, 0].max() for q in full), 2.)
+        for quad in dashes:
+            self.assertAlmostEqual(float(np.ptp(quad[:, 0])), .50)
+
+
 if __name__ == "__main__":
     unittest.main()

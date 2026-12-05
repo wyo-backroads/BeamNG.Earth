@@ -16,6 +16,7 @@ import dnp
 
 import busbays
 import busstations as bs
+import regionaltraffic
 
 BENCH, BIN = "bench", "bin"
 BENCH_H, BIN_H = 0.9, 1.1               # furniture.py's heights of the two
@@ -490,7 +491,7 @@ def rows(frame, md, box, elev, country_at=None, existing=None):
         for x, y, yaw in exit_signs(st):
             if not (x0 <= x < x1 and y0 <= y < y1):
                 continue
-            if existing and any(r[0] in (GIVEWAY, "stop", "fr_giveway_m9c", "giveway_b1") and
+            if existing and any(r[0] in (GIVEWAY, "stop", "giveway_b1", *regionaltraffic.GIVEWAY_GROUPS) and
                                 float(dnp.hypot(r[1] - x, r[2] - y)) < EXIT_SIGN_CLEAR_M for r in existing):
                 continue                                # (the street's own junction sign is there)
             sign_pend.append((x, y, yaw))

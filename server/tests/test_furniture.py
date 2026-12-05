@@ -544,6 +544,45 @@ class JunctionTest(unittest.TestCase):
         self.assertLess(rows[0][2], 100.0, "on the southern stem")
         self.assertGreater(rows[0][1], 100.0, "on its right for northbound drivers (east side)")
 
+    def test_french_rural_mapped_yield_overrides_inferred_stop_on_one_approach(self):
+        rural = [self.arm('e', 'secondary', 1, 0), self.arm('w', 'secondary', -1, 0),
+                 self.arm('s', 'unclassified', 0, -1)]
+        rural = [(fid, spec._replace(urban=False), points, level) for fid, spec, points, level in rural]
+        box = (0, 0, 256, 256)
+        with mock.patch.object(furniture, 'PRIORITY_STOPS', True):
+            inferred, = furniture.junction_props(rural, box, country='FR')
+            self.assertEqual(inferred[0], furniture.G_STOP)
+        for stopped, group in ((0., furniture.G_YIELD), (1., furniture.G_STOP)):
+            priority = np.array([[100., 94., stopped]])
+            with mock.patch.object(furniture, 'PRIORITY_STOPS', False):
+                row, = furniture.junction_props(rural, box, country='FR', priority=priority)
+            self.assertEqual(row[0], group)
+            self.assertLess(row[2], 100.)
+        priority[0, 2] = 0.
+        signal = np.array([[100., 100.]])
+        rows = furniture.junction_props(rural, box, country='FR', priority=priority, signals=signal)
+        self.assertEqual([r[0] for r in rows], [furniture.G_SIGNAL] * 3)
+
+    def test_french_live_control_keeps_direction_and_duplicates_share_one_decision(self):
+        import frjunctioncontrols
+        from frprioritywarning import Site
+
+        junction, = [arms for arms in furniture._arms([
+            self.arm('e', 'secondary', 1, 0), self.arm('w', 'secondary', -1, 0),
+            self.arm('s', 'unclassified', 0, -1)]).values() if len(arms) == 3]
+        point = (100., 94.)
+        legacy = np.array([[*point, 1.]])
+        for side, bearing, expected in ((-1, None, furniture.G_YIELD), (1, None, None),
+                                        (0, 180., furniture.G_YIELD), (0, 0., None)):
+            site = Site('n42', point, 'yield', side, bearing)
+            evidence = frjunctioncontrols.Evidence(legacy, (site,))
+            matched = furniture.french_mapped_controls(junction, 'FR', evidence)
+            self.assertEqual([(arm[0], kind) for arm, kind in matched],
+                             [('s', expected)] if expected is not None else [])
+        stop = Site('n42', point, 'stop', -1)
+        matched = furniture.french_mapped_controls(junction, 'FR', frjunctioncontrols.Evidence(None, (stop,)))
+        self.assertEqual([(arm[0], kind) for arm, kind in matched], [('s', furniture.G_STOP)])
+
     def test_stop_sign_clearance_uses_tapered_bridge_widths(self):
         import signplacement
 

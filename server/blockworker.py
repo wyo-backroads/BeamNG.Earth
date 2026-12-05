@@ -1385,9 +1385,14 @@ def navgraph(aid, lat, lon, zoom, x, y, out_dir, vfs_dir, serial, left_hand, mph
         if de_nodes:
             de_routes = _de_routes(_s.md, keys)
     nodes = secrossings.read(_s.md, frame, keys) if secrossings.wanted(rules.get("country"), de_nodes) else None
+    import franceroads
+
+    country = rules.get("country")
+    french_priority = [] if franceroads.ON and str(country or '').upper() == 'FR' else None
+    signals = furniture.signals_for(_s.md, frame, keys, priority_warnings_out=french_priority)
     graph = navgraphmod.build(frame, feats, elev, (x, y), urban, decks=decks, tunnels=tun, open_tunnels=open_tun, widths=_s.widths,
                               left_hand=left_hand,
-                              mph=mph, signals=furniture.signals_for(_s.md, frame, keys), country=rules.get("country"),
+                              mph=mph, signals=signals, country=country, french_priority_warnings=french_priority,
                               priority=None if nodes is None else nodes["priority"],
                               de_on=bool(rules.get("de_junctions")), de_routes=de_routes)
     graph["rules"] = rules
@@ -3843,13 +3848,15 @@ def _stone_walls(frame, infra_fn, box, elev, near_roads, country, tx, ty, with_c
 def _drop_rows(frame, near_roads, box, elev, mapped, tx, ty, decks=(), *, stone_out=None, walls=(), drives=()):
     """Estimated drop-side barriers, with masonry runs returned separately for the solid road mesh."""
     import droprails
-    if stone_out is None and not droprails.enabled():
-        return []
+    import euguardrails
+
     try:
-        import euguardrails
+        french_verges = euguardrails.french_verge_tile(frame, box)
+        if stone_out is None and not droprails.enabled() and not french_verges:
+            return []
         planned = [] if stone_out is not None else None
         rows = droprails.tile_rows(frame, near_roads, box, elev, mapped, decks,
-                                   stone_out=planned, walls=walls, drives=drives)
+                                   stone_out=planned, walls=walls, drives=drives, french_verges=french_verges)
         rows = euguardrails.localize(frame, rows)
         if stone_out is not None:
             stone_out.extend(planned)

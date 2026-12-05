@@ -9,16 +9,21 @@ import dnp
 
 import franceroads as fr
 
+GIVEWAY_GROUPS = ('fr_giveway', 'fr_giveway_m9c')
+VERSION = 'fr-traffic-2'
+
 
 def localize(rows, country_at):
     if not fr.ON:
         return rows
-    signals = [np.asarray(r[1:3]) for r in rows if r[0] == "signal"]
+    from furniture import SIGNAL_HEIGHTS
+    signals = [np.asarray(r[1:3]) for r in rows if r[0] in SIGNAL_HEIGHTS]
     out = []
     for row in rows:
-        if (row[0] == "giveway" and country_at(*row[1:4]) == "FR"
-                and not any(dnp.norm(np.asarray(row[1:3]) - p) < 30 for p in signals)):
-            row = ["fr_giveway_m9c", *row[1:6], 2.45, row[7]]
+        if row[0] == 'giveway' and country_at(*row[1:4]) == 'FR':
+            near_signal = any(dnp.norm(np.asarray(row[1:3]) - p) < 30 for p in signals)
+            group = 'fr_giveway' if near_signal else 'fr_giveway_m9c'
+            row = [group, *row[1:6], 2.45, *row[7:]]
         out.append(row)
     return out
 

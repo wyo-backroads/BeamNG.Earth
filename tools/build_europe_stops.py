@@ -21,10 +21,13 @@ import numpy as np
 from PIL import Image
 
 from build_rail_crossing_props import Mesh, write_dae
+from build_french_traffic import add_regional_mesh
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "server"))
 import euguardrails
+import frwarningsmesh
+import signmesh as sm
 
 ART = ROOT / "tools/sign_art/stop"
 VFS = "/levels/beamng_earth/art/shapes/beamngEarth/europe_stops"
@@ -69,6 +72,18 @@ def texture(path, face):
     return square.resize((TEX_SIZE, TEX_SIZE), Image.Resampling.LANCZOS)
 
 
+def france_panel(width, detail=True):
+    mesh = Mesh(10 if detail else 5)
+    metal = sm.MATERIALS[sm.METAL]
+    face = sm.Mesh()
+    frwarningsmesh.draw_stop(face, width + .012, CENTRE)
+    add_regional_mesh(mesh, face)
+    mesh.cylinder(metal, 0., .061, -.035, CENTRE + width * .26, .032)
+    for z in (CENTRE - .16, CENTRE + .16):
+        mesh.box(metal, (0., .047, z), (.095, .024, .023))
+    return mesh
+
+
 def panel(face_material, width, detail=True):
     mesh = Mesh(10 if detail else 5)
     # Front faces -Y, matching furniture.approach_pose and the stock prop.
@@ -95,10 +110,11 @@ def height(width):
     return round(CENTRE + width / 2 + 0.006, 3)
 
 
-def collision(width):
+def collision(width, french=False):
     mesh = Mesh(4)
     mesh.box(
-        STEEL, (0.0, 0.0, (CENTRE + width * 0.26) / 2), (0.036, 0.036, (CENTRE + width * 0.26) / 2)
+        STEEL, (0.0, .061 if french else 0., (CENTRE + width * 0.26) / 2),
+        (0.036, 0.036, (CENTRE + width * 0.26) / 2)
     )
     return mesh
 
@@ -150,11 +166,13 @@ def main():
             metallicFactor=0.0,
             retroreflectivity=0.8,
         )
+        lods = ([(40, france_panel(width)), (4, france_panel(width, False))] if code == 'fr' else
+                [(40, panel(face_material, width)), (4, panel(face_material, width, False))])
         write_dae(
             str(OUT / (name + ".dae")),
             group,
-            [(40, panel(face_material, width)), (4, panel(face_material, width, False))],
-            collision(width),
+            lods,
+            collision(width, french=code == 'fr'),
         )
         entries.append(f"  {group} = {{ '{VFS}/{name}', {height(width)}, 500 }},")
         models[code.upper()] = [group, height(width)]

@@ -24,13 +24,17 @@ from mod_textures_dds import open_texture
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'server'))
+import frwarningsmesh  # noqa: E402
+import signmesh as sm  # noqa: E402
 from frwarningart import outline as warning_outline  # noqa: E402
 
 OUT = ROOT / "mod/beamng_earth/levels/beamng_earth/art/shapes/beamngEarth/fr_traffic"
 VFS = "/levels/beamng_earth/art/shapes/beamngEarth/fr_traffic"
 KINDS = ("fr_noentry", "eu_noentry", "fr_giveway_m9c", "fr_a1a", "fr_a1b", "fr_a1c", "fr_a1d")
+YIELDS = ("fr_giveway", "fr_giveway_m9c")
+MODELS = (*KINDS, YIELDS[0])
 H = 2.45
-HEIGHTS = {k: (1.8 if k.startswith("fr_a1") else H) for k in KINDS}
+HEIGHTS = {k: (1.8 if k.startswith("fr_a1") else H) for k in MODELS}
 FONT = ROOT / "tools/fonts/DejaVuSans-Bold.ttf"
 METAL = "bne_frt_metal"
 WHITE, RED, BLACK = "#f3f2eb", "#ce1725", "#151719"
@@ -121,8 +125,7 @@ def board(m, kind, detail):
     else:
         side = .9
         height = side * math.sqrt(3) / 2
-        points = [(-side / 2, top), (0., top - height), (side / 2, top)] if kind == "fr_giveway_m9c" else \
-            [(-side / 2, top - height), (side / 2, top - height), (0., top)]
+        points = [(-side / 2, top - height), (side / 2, top - height), (0., top)]
         # Texture triangles use an equilateral triangle inside a square.
         bounds = (-side / 2, top - height - .067 * side, side, side)
     # Ensure a -Y front and +Y back independently of shape order.
@@ -138,23 +141,42 @@ def board(m, kind, detail):
         for a, b in zip(points, np.roll(points, -1, axis=0)):
             m.face(METAL, [(a[0], -.033, a[1]), (a[0], -.012, a[1]),
                           (b[0], -.012, b[1]), (b[0], -.033, b[1])])
-    if kind == "fr_giveway_m9c":
-        z = top - .9 * math.sqrt(3) / 2 - .20
-        m.box(METAL, (0., -.017, z), (.25, .009, .12))
-        m.face("bne_frt_m9c", [(-.25, -.038, z - .12), (.25, -.038, z - .12),
-                              (.25, -.038, z + .12), (-.25, -.038, z + .12)],
-               [(0., 0.), (1., 0.), (1., 1.), (0., 1.)])
+
+
+def add_regional_mesh(target, native):
+    """Export the runtime mesh's material names, triangles and glyph UVs to COLLADA."""
+    for triangle, material in zip(native.t, native.tm):
+        target.face(sm.MATERIALS[material], [native.p[i] for i in triangle], [native.uv[i] for i in triangle])
 
 
 def model(kind, detail=0):
     m = Mesh((12, 8, 6)[detail])
     post = HEIGHTS[kind] - .2
+    if kind in YIELDS:
+        face = sm.Mesh()
+        width = .90
+        frwarningsmesh.draw_yield(face, width, H - frwarningsmesh.yield_height(width) / 2.,
+                                  plaque=kind == 'fr_giveway_m9c')
+        add_regional_mesh(m, face)
+        m.box(sm.MATERIALS[sm.METAL], (0., .062, post / 2), (.04, .039, post / 2))
+        return m
     if kind.startswith("fr_"):
         m.box(METAL, (0., .016, post / 2), (.04, .02, post / 2))
     else:
         m.cylinder(METAL, 0., .016, 0., post, .03)
     board(m, kind, detail)
     return m
+
+
+def write_model(out, kind):
+    collision = Mesh()
+    post = HEIGHTS[kind] - .2
+    post_y, half_y = (.062, .039) if kind in YIELDS else (.016, .025)
+    collision.box(METAL, (0., post_y, post / 2), (.04, half_y, post / 2))
+    path = out / ("bne_" + kind + ".dae")
+    write_dae(path, "bne_" + kind, [(96, model(kind, 0)), (24, model(kind, 1)), (2, model(kind, 2))], collision)
+    path.write_bytes(path.read_text(encoding="utf-8").replace("tools/build_rail_crossing_props.py",
+                                                            "tools/build_french_traffic.py").encode())
 
 
 def build(out=OUT):
@@ -181,18 +203,12 @@ def build(out=OUT):
                                    "roughnessFactor": .8}], "doubleSided": False,
                        "translucent": False, "castShadows": False}
     (out / "main.materials.json").write_bytes((json.dumps(materials, indent=2) + "\n").encode())
-    for kind in KINDS:
-        collision = Mesh()
-        post = HEIGHTS[kind] - .2
-        collision.box(METAL, (0., .016, post / 2), (.04, .025, post / 2))
-        path = out / ("bne_" + kind + ".dae")
-        write_dae(path, "bne_" + kind, [(96, model(kind, 0)), (24, model(kind, 1)), (2, model(kind, 2))], collision)
-        path.write_bytes(path.read_text(encoding="utf-8").replace("tools/build_rail_crossing_props.py",
-                                                                "tools/build_french_traffic.py").encode())
+    for kind in MODELS:
+        write_model(out, kind)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, default=OUT)
     build(parser.parse_args().out)
-    print("Built 7 sign models, 3 LODs each, and 8 procedural sign faces.")
+    print(f"Built {len(MODELS)} sign models, 3 LODs each, and {len(KINDS) + 1} procedural sign faces.")

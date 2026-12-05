@@ -61,6 +61,13 @@ class PointPriorityTest(unittest.TestCase):
         self.assertEqual(place(roundabouts={'north'})[0], [])
         self.assertEqual(place(country=lambda *_: 'BE')[0], [])
 
+    def test_side_road_resampling_near_its_endpoint_stays_one_approach(self):
+        side = _road('north', 'secondary', [(0., 0.), (0., 0.85), (0., 94.)])
+        yield_site = ab2.Site('n12858526424', (0., 9.), 'yield', -1)
+        signs, _ = place((WEST, EAST, side), sites=(yield_site,))
+        self.assertEqual({tuple(s['into']) for s in signs}, {(-1., 0.), (1., 0.)})
+        self.assertEqual({s['source'] for s in signs}, {'side-road-controls'})
+
     def test_scoped_explicit_nodes_and_signed_road_context(self):
         lat, lon, _ = FRAME.enu_to_geodetic(-148., -6., 0.)
         source = mapgeom.build('infrastructure', np.array(['sign']), [(mapgeom.POINT, [[np.array([[lon, lat]])]])])

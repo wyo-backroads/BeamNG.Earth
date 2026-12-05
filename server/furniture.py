@@ -492,6 +492,17 @@ def _mapped_priority(a, priority):
     return G_STOP if priority[hit, 2].any() else G_YIELD
 
 
+def french_mapped_controls(arms, country, priority):
+    """Assign each mapped French control to one physical incoming approach."""
+    if str(country or '').upper() != 'FR' or priority is None or not len(priority):
+        return []
+    import frjunctioncontrols
+
+    matched = frjunctioncontrols.for_arms(arms, priority)
+    return [(arm, G_STOP if matched[i] else G_YIELD)
+            for i, arm in enumerate(arms) if i in matched and not _outbound(arm)]
+
+
 def junction_controls(arms, k, link_ok=None, ring=None, signals=None, country=None, priority=None):
     """[(arm, G_SIGNAL | G_STOP | G_YIELD)] of a junction's arms (fid, spec, unit vector away, point): signals on
     every arm where two or more major roads meet, stop signs on the minor arms meeting a major road, on the
@@ -506,6 +517,9 @@ def junction_controls(arms, k, link_ok=None, ring=None, signals=None, country=No
     (secrossings.nodes), on top of those, as a stop sign is only ever the map's."""
     if ring and sum(1 for a in arms if a[0] in ring) >= 2:
         return [(a, G_YIELD) for a in arms if a[0] not in ring and not _outbound(a)]
+    mapped_french = french_mapped_controls(arms, country, priority)
+    if mapped_french and (signals is None or not _is_signalled(arms, signals)):
+        return mapped_french
     major = [a for a in arms if a[1].cls in MAJOR]
     minor = [a for a in arms if a[1].cls in MINOR and not _outbound(a)]    # (no stop sign on a one-way out of it)
     stops = priority_controls(arms, ring, signals, country)
@@ -706,11 +720,14 @@ def junction_props(roads, box, curb_h=0.15, left_hand=False, decks=(), signals=N
 
     def decided(k, arms, p):
         """(arms, controls' answer) of a junction inside Germany (de_ctl's where the tile decided it), else None."""
+        import frjunctioncontrols
+
         if de_ctl is not None and k in de_ctl:
             return de_ctl[k] if de_ctl[k][1] is not None else None
         if not designs.inside(de_ctx, p[0], p[1]):
             return None
-        return arms, (designs.controls(arms, k, link_ok, ring, signals, country, priority, de_ctx) if len(arms) >= 3
+        return arms, (designs.controls(arms, k, link_ok, ring, signals, country, frjunctioncontrols.legacy(priority),
+                                       de_ctx) if len(arms) >= 3
                       else [(a, 0, -1) for a in arms])      # (a node of two ways: only a priority_road=end's 307)
     for k, arms in junctions.items():
         p = arms[0][3]
@@ -728,7 +745,8 @@ def junction_props(roads, box, curb_h=0.15, left_hand=False, decks=(), signals=N
                 continue
         on_ring = sum(1 for a in arms if a[0] in ring) >= 2
         here = _controlled_here(arms, signals)
-        if len(arms) < 3 or not (on_ring or here or sweden or priority_stop_arms(arms, ring)):
+        if len(arms) < 3 or not (on_ring or here or sweden or priority_stop_arms(arms, ring)
+                                or french_mapped_controls(arms, country, priority)):
             continue
         if not (_owns(box, p[0], p[1])):
             continue

@@ -158,6 +158,31 @@ class GraphTest(unittest.TestCase):
         self.assertEqual(len(prim_on), len(prim_off))
         self.assertTrue(all(a < b for a, b in zip(prim_on, prim_off)), (prim_on, prim_off))
 
+    def test_mapped_french_yield_uses_ai_edge_priority_and_mapped_stop_stops(self):
+        import franceroads
+        import furniture
+        from frprioritywarning import Site
+
+        f = features([[(-100, 0), (0, 0)], [(0, 0), (100, 0)], [(0, -100), (0, 0)]],
+                     ['secondary', 'secondary', 'secondary'])
+        f.rules['connectors'] = rules([(0, 'W', 0., 0.), (0, 'J', 1., 1.), (1, 'J', 0., 0.),
+                                       (1, 'E', 1., 1.), (2, 'S', 0., 0.), (2, 'J', 1., 1.)])
+        opts = dict(country='FR', urban_fn=lambda lat, lon: np.zeros_like(lat, dtype=bool))
+        with mock.patch.object(furniture, 'PRIORITY_STOPS', False), mock.patch.object(franceroads, 'ON', True):
+            yield_graph = navgraph.build(FRAME, [f], flat, (0., 0.),
+                                        french_priority_warnings=[Site('n42', (0., -6.), 'yield', 1)], **opts)
+            stop_graph = navgraph.build(FRAME, [f], flat, (0., 0.),
+                                       french_priority_warnings=[Site('n42', (0., -6.), 'stop', 1)], **opts)
+        self.assertFalse(any(s['j'] == 'cJ' for s in yield_graph['signals']))
+        around = [(yield_graph['nodes'][e[1] if e[0] == 'cJ' else e[0]][1], e[6])
+                  for e in yield_graph['edges'] if 'cJ' in e[:2]]
+        through = [drivability for y, drivability in around if abs(y) < 1.]
+        side, = [drivability for y, drivability in around if y < -1.]
+        self.assertEqual(len(through), 2)
+        self.assertAlmostEqual(side, min(through)-navgraph.DE_YIELD_STEP)
+        stop, = [s for s in stop_graph['signals'] if s['j'] == 'cJ']
+        self.assertEqual((stop['kind'], len(stop['app'])), ('stop', 1))
+
     def test_junction_shares_the_connector(self):
         g = graph([[(0, 0), (100, 0)], [(100, 0), (100, 100)]], ["residential", "residential"],
                   connectors=[(0, "A", 0.0, 0.0), (0, "J", 1.0, 1.0), (1, "J", 0.0, 0.0), (1, "B", 1.0, 1.0)])

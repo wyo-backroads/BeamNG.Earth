@@ -12,8 +12,9 @@ on another road's carriageway (a junction opens the rail), near a mapped barrier
 (its parapet) or in town (spec.urban). The smooth face is toward the road. Only stations within WINDOW_M of the tile
 are looked at, the tile keeps the modules it owns (geotiles.box_owns).
 
-BNE_DROP_RAILS=on enables steel rails. European road details can also build low masonry parapets on eligible
-country roads where a supported ledge remains between the pavement and the drop."""
+BNE_DROP_RAILS=on enables steel rails globally. The French road details also enable them on ordinary rural main
+roads with drops. European road details can build low masonry parapets where a supported ledge remains between the
+pavement and the drop."""
 import hashlib
 import math
 import os
@@ -24,7 +25,7 @@ import dnp
 
 import geotiles
 
-VERSION = "drop-rails-1"
+VERSION = "drop-rails-2"
 STONE_VERSION = "drop-parapets-1"
 CLASSES = {"motorway", "trunk", "primary", "secondary", "tertiary", "unclassified"}
 STONE_CLASSES = {"primary", "secondary", "tertiary", "unclassified"}
@@ -61,7 +62,9 @@ def stone_enabled(country):
 
 def key(country=None):
     """Versions of enabled drop-side treatments in road tiles' revisit keys."""
-    steel = (VERSION,) if enabled() else ()
+    import euguardrails
+
+    steel = (VERSION,) if enabled() or (country == 'FR' and euguardrails.enabled()) else ()
     return steel + ((STONE_VERSION,) if stone_enabled(country) else ())
 
 
@@ -258,12 +261,13 @@ def _row(group, p, a, b, za, zb, z, rank):
             *map(float, forward), *map(float, back), *map(float, up)]
 
 
-def tile_rows(frame, near_roads, box, elev, mapped=(), decks=(), *, stone_out=None, walls=(), drives=()):
+def tile_rows(frame, near_roads, box, elev, mapped=(), decks=(), *, stone_out=None, walls=(), drives=(),
+              french_verges=False):
     """Forest rows (guardrails.forest_rows' layout and GROUPS) of road tile box: near_roads build_tile's roads_out
     (fid, spec, centreline (k, 3), ...), elev(lat, lon) the ground, mapped the tile's barrier rows so far, decks
     guardrails' deck dicts. A stone_out list opts in to low masonry on eligible roads and receives wall mesh runs."""
-    steel = enabled()
-    if not steel and stone_out is None:
+    global_steel = enabled()
+    if not global_steel and not french_verges and stone_out is None:
         return []
     import euguardrails
     import guardrails
@@ -282,6 +286,8 @@ def tile_rows(frame, near_roads, box, elev, mapped=(), decks=(), *, stone_out=No
     for fid, spec, line, *_ in near_roads:
         if not wanted(spec):
             continue
+        french_steel = not global_steel and french_verges and euguardrails.french_drop_candidate(spec)
+        steel = global_steel or french_steel
         stone = (stone_out is not None and spec.cls in STONE_CLASSES and not spec.link and not spec.median
                  and (not spec.kmh or spec.kmh <= 90))
         if not steel and not stone:
@@ -331,11 +337,19 @@ def tile_rows(frame, near_roads, box, elev, mapped=(), decks=(), *, stone_out=No
             cover = runs(danger & ok) & ok
             if not cover.any():
                 continue
+            # A France-only rail decision is per station, including the context
+            # across tile seams. Adjacent countries retain their own settings.
+            steel_cover = cover.copy()
+            if french_steel:
+                active = np.flatnonzero(steel_cover)
+                steel_cover[active] = euguardrails._french_stations(frame, np.c_[q[active], p[active, 2]])
             if stone:
-                cover &= ~_stone_sections(frame, elev, box, line, arc, s, side, float(spec.width) / 2,
-                                           cover, pavement, steel, stone_out)
-            if not steel or not cover.any():
+                stone_sections = _stone_sections(frame, elev, box, line, arc, s, side, float(spec.width) / 2,
+                                                cover, pavement, steel, stone_out)
+                steel_cover &= ~stone_sections
+            if not steel or not steel_cover.any():
                 continue
+            cover = steel_cover
             za, zb, zq = _ground(frame, elev, a), _ground(frame, elev, b), _ground(frame, elev, q)
             # the smooth face (-back, the right of forward) toward the road: forward along the line on its left side
             idx = list(range(len(q))) if side > 0 else list(range(len(q)))[::-1]

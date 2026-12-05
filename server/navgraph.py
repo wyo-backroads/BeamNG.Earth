@@ -481,7 +481,8 @@ def _open_floor_of(store, fid, points):
 
 
 def build(frame, feats_list, elev, centre, urban_fn=None, window=WINDOW_M, decks=None, tunnels=None, widths=None, left_hand=False,
-          mph=True, signals=None, country=None, priority=None, de_on=False, de_routes=(), open_tunnels=None):
+          mph=True, signals=None, country=None, priority=None, de_on=False, de_routes=(), open_tunnels=None,
+          french_priority_warnings=()):
     """{"nodes": {name: [x, y, z, radius]}, "edges": [[in, out, oneway, lanes_out, lanes_in, speed m/s,
     drivability, radius, (optional portal radius, posted speed, rough-road flag, rumble candidate)]], `lines` for tunnel-only minimap
     stretches as [x1, y1, x2, y2, drivability, posted speed m/s]
@@ -500,6 +501,14 @@ def build(frame, feats_list, elev, centre, urban_fn=None, window=WINDOW_M, decks
     road_routes de_routes, priority: the map's stop and give-way points, secrossings.nodes'; _signals, _give_way).
     The graph's "trafficProfile": the adaptive traffic amount's profile of its centre (_traffic_profile)."""
     cx, cy = centre
+    junction_priority = priority
+    if str(country or '').upper() == 'FR':
+        import franceroads
+        import frjunctioncontrols
+
+        if franceroads.ON:
+            junction_priority = frjunctioncontrols.with_reviewed(
+                frame, (cx-window, cy-window, cx+window, cy+window), priority, french_priority_warnings)
     # (a lane section's nodes read its road's deck / tunnel floor and the other way round: _Roads)
     shifts = _section_shifts(feats_list) if (decks or tunnels or open_tunnels) else {}
     decks = _Roads(decks, shifts) if decks else decks
@@ -852,7 +861,7 @@ def build(frame, feats_list, elev, centre, urban_fn=None, window=WINDOW_M, decks
                                             cy + window + 200)):
             de_ctx = _de_context(frame, feats_list, urban_fn, left_hand, de_routes, priority)
     yields, priorities = [], []
-    signals = _signals(prop_arms, approaches, nodes, left_hand, set(ring), carriage, signals, country, priority,
+    signals = _signals(prop_arms, approaches, nodes, left_hand, set(ring), carriage, signals, country, junction_priority,
                        decks=signal_decks, ground=signal_ground, de_ctx=de_ctx, pieces=pieces, yields=yields,
                        priorities=priorities)
     if yields:
@@ -1196,7 +1205,10 @@ def _signals(arms, approaches, nodes, left_hand=False, ring=None, lines=(), sign
     german = {}
     if de_ctx is not None:
         import designs
-        german = _de_decide(farms, nodes, de_ctx, pieces or {}, link_ok, ring, signals, country, priority)
+        import frjunctioncontrols
+
+        german = _de_decide(farms, nodes, de_ctx, pieces or {}, link_ok, ring, signals, country,
+                            frjunctioncontrols.legacy(priority))
     for name, a in arms.items():
         if name not in nodes or len(a) < 3:
             continue
@@ -1210,13 +1222,22 @@ def _signals(arms, approaches, nodes, left_hand=False, ring=None, lines=(), sign
         else:
             # (road-class right of way, furniture.PRIORITY_STOPS: in the country too, as the road tiles' props)
             prio = furniture.priority_controls(farms[name], ring, signals, country)
-            if not prio and not furniture._controlled_here(farms[name], signals):
+            mapped = furniture.french_mapped_controls(farms[name], country, priority)
+            if not (prio or mapped or furniture._controlled_here(farms[name], signals)):
                 continue
-            put = [(arm, what) for arm, what in furniture.junction_controls(farms[name], None, link_ok, ring=ring,
-                                                                             signals=signals, country=country,
-                                                                             priority=priority)
+            controls = furniture.junction_controls(farms[name], None, link_ok, ring=ring, signals=signals,
+                                                   country=country, priority=priority)
+            if (mapped and yields is not None and any(what == furniture.G_YIELD for _, what in controls)
+                    and sum(arm[0] in (ring or ()) for arm in farms[name]) < 2):
+                import designs
+
+                by_arm = {id(arm): what for arm, what in controls}
+                ways = {furniture.G_YIELD: designs.Z205, furniture.G_STOP: designs.Z206}
+                yields.append((name, [(arm, ways.get(by_arm.get(id(arm)), designs.Z306), -1)
+                                      for arm in farms[name] if not furniture._outbound(arm)]))
+            put = [(arm, what) for arm, what in controls
                    if what != furniture.G_YIELD]    # give-way uses edge priority; a stop controller would force a stop
-            if prio and priorities is not None:
+            if prio and not mapped and priorities is not None:
                 priorities.append((name, farms[name]))
         if not put:
             continue

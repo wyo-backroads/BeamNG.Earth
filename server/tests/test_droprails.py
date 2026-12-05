@@ -9,6 +9,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import droprails  # noqa: E402
+import euguardrails  # noqa: E402
 import roads  # noqa: E402
 
 
@@ -130,6 +131,46 @@ class PlaceTest(unittest.TestCase):
         self.assertEqual(len(both), len(whole))
         self.assertTrue(np.allclose(np.sort(both[:, 1]), np.sort(whole[:, 1])))
 
+    def test_french_main_road_uses_only_sustained_drop_evidence(self):
+        near = [('ordinary', SPEC._replace(kmh=80.), line(), 0.)]
+        with mock.patch.dict(os.environ, {'BNE_EU_ROAD_DETAILS': 'on', 'BNE_DROP_RAILS': 'off'}), \
+                mock.patch.object(euguardrails, 'near_france', return_value=True), \
+                mock.patch.object(euguardrails, '_french_stations', side_effect=lambda _, p: p[:, 0] >= 0.):
+            self.assertEqual(euguardrails.extend(Frame, near, BOX, cliff(), []), [])
+            self.assertEqual(droprails.tile_rows(Frame, near, BOX, cliff(below=0.), french_verges=True), [])
+            short = droprails.tile_rows(Frame, near, BOX, cliff(x0=100., x1=106.), french_verges=True)
+            self.assertEqual(short, [])
+            rails = droprails.tile_rows(Frame, near, BOX, cliff(x0=90., x1=190.), french_verges=True)
+            halves = [droprails.tile_rows(Frame, near, b, cliff(x0=90., x1=190.), french_verges=True)
+                      for b in ((-2000., -2000., 150., 2000.), (150., -2000., 2000., 2000.))]
+            self.assertEqual(sorted(rails), sorted(halves[0]+halves[1]))
+        self.assertTrue(all(row[2] < 0. for row in rails))
+        self.assertEqual({row[0] for row in rails}, {droprails.G_RAIL, droprails.G_START, droprails.G_END})
+
+    def test_french_drop_fallback_respects_geography_and_mapped_deck_rails(self):
+        near = [('ordinary', SPEC, line(), 0.)]
+        deck = {'n': line(50., 250.), 'w': 6.}
+        def mapped_rows(x0, x1):
+            return [[0, x, -3.75, ROAD_Z, 180., 0., .9, .5, -1., 0., 0., 0., -1., 0., 0., 0., 1.]
+                    for x in np.arange(x0, x1, 2.8)]
+        with mock.patch.dict(os.environ, {'BNE_EU_ROAD_DETAILS': 'on', 'BNE_DROP_RAILS': 'off'}), \
+                mock.patch.object(euguardrails, '_french_stations', side_effect=lambda _, p: p[:, 0] >= 100.):
+            rails = droprails.tile_rows(Frame, near, BOX, cliff(), mapped_rows(255., 304.), [deck], french_verges=True)
+            self.assertEqual(rails, [])
+            exposed = droprails.tile_rows(Frame, near, BOX, cliff(), decks=[deck], french_verges=True)
+            self.assertTrue(exposed)
+            self.assertTrue(all(row[1] >= 245. or 98. <= row[1] <= 105. for row in exposed))
+            self.assertEqual(droprails.tile_rows(Frame, near, BOX, cliff(), mapped_rows(0., 304.), french_verges=True), [])
+
+    def test_french_motorways_divided_trunk_and_interchange_rails_stay_continuous(self):
+        for spec in (SPEC._replace(cls='motorway', oneway=True, dir=1),
+                     SPEC._replace(cls='trunk', oneway=True, dir=1, median=20., kmh=90.),
+                     SPEC._replace(cls='motorway', oneway=True, dir=1, link=True)):
+            self.assertTrue(euguardrails.verge_candidate(spec, french=True))
+            self.assertFalse(euguardrails.french_drop_candidate(spec))
+        self.assertFalse(euguardrails.verge_candidate(SPEC, french=True))
+        self.assertTrue(euguardrails.french_drop_candidate(SPEC))
+
 
 class StoneTest(unittest.TestCase):
     def place(self, elev=None, *, road=SPEC, box=BOX, steel=False, mapped=(), walls=(), drives=(), decks=()):
@@ -144,7 +185,7 @@ class StoneTest(unittest.TestCase):
             self.assertEqual(droprails.key("IT"), (droprails.STONE_VERSION,))
             self.assertEqual(droprails.key("CA"), ())
             with mock.patch("fences.STONE_ON", False):
-                self.assertEqual(droprails.key("FR"), ())
+                self.assertEqual(droprails.key("FR"), (droprails.VERSION,))
         with mock.patch.dict(os.environ, {"BNE_EU_ROAD_DETAILS": "off", "BNE_DROP_RAILS": "off"}):
             self.assertEqual(droprails.key("IT"), ())
 

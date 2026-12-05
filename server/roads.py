@@ -14651,9 +14651,16 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
             wall_skirts(tile_walls, ground if ground is not None else _elev_xy, roads)
     if SLOPE_ROCKS_ON and props is not None:    # (the vanilla slopes: rocks on the steep graded ground, slope_rocks)
         props.extend(slope_rocks(frame, roads, elev, exact, decks_near, own_box))
+    import franceroads
+
     de_ctx = de_ctl = None                      # Germany's junctions (de_on): the tile's roads read once
     line_country = country                      # (designs.context), the line style by its border (markings.style)
     priority = None if nodes is None else nodes["priority"]     # (the map's stop and give-way points)
+    junction_priority = priority
+    if franceroads.ON and str(country or '').upper() == 'FR':
+        import frjunctioncontrols
+
+        junction_priority = frjunctioncontrols.with_reviewed(frame, own_box, priority, french_priority_warnings)
     if de_on:
         import designs
         if designs.near(frame, own_box):
@@ -14681,8 +14688,7 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
     trams = []                                  # ... and what no raised sidewalk or median runs over (rails.tram_lines)
     roundabout_entries = None
     french_rings = ()
-    french_entry_paint = []
-    import franceroads
+    french_yield_paint = []
     rail_cuts = []                              # ... nor over a railway crossing the road at grade (GitHub #579)
     if walks is not None:
         import railways
@@ -14712,10 +14718,18 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
         crosswalks, jlines, jramps, teeth, zebras = designs.junction_paint(
             de_ctl, roads, de_ctx, crosswalks, jlines, jramps, nodes, signals, left_hand)
     elif walks is not None and str(country or "").upper() != "SE":
-        if drive is not None and drive.get("marks") is not None:
+        french_yields = franceroads.ON and str(line_country or '').upper() == 'FR' and not left_hand
+        yield_priority = junction_priority
+        drive_marks = drive.get("marks") if drive is not None else None
+        if drive_marks is not None:
             # BNE_NODE_MARKINGS: the map's zebras, stop and give-way nodes painted (drivefeat.mapped_marks)
             import drivefeat as _df
-            crosswalks, mteeth, jlines, mz = _df.mapped_marks(roads, drive["marks"], crosswalks, jlines, signals,
+            if french_yields and len(mark_priority := drive_marks["priority"]):
+                import frjunctioncontrols
+
+                yield_priority = frjunctioncontrols.add_rows(junction_priority, mark_priority)
+                drive_marks = dict(drive_marks, priority=mark_priority[mark_priority[:, 2] == 1.])
+            crosswalks, mteeth, jlines, mz = _df.mapped_marks(roads, drive_marks, crosswalks, jlines, signals,
                                                               country, left_hand)
             teeth = teeth + mteeth
             zebras = zebras + [(np.array([cw["a"], cw["b"]])[:, :2], cw["w"] / 2) for cw in mz]
@@ -14725,13 +14739,20 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
             crosswalks.extend(frstreetsigns.marked_crosswalks(roads, french_crossings, crosswalks, own_box))
         # every other country: a give-way line across each roundabout entry (roundabouts.entry_marks)
         import roundabouts as _rb
+        if french_yields:
+            junction_paint, yield_cuts, replaced_stops = _rb.mapped_french_yield(
+                roads, crosswalks, line_country, yield_priority, signals)
+            french_yield_paint.extend(junction_paint)
+            crosswalks = [cw for i, cw in enumerate(crosswalks) if i not in replaced_stops]
+            for fid, spans in yield_cuts.items():
+                jlines.setdefault(fid, []).extend(spans)
         if signs is not None and european_walks and str(country or '').upper() == 'FR':
             roundabout_entries = []
         if franceroads.ON and _rb.enabled() and str(line_country or '').upper() == 'FR' and not left_hand:
             french_rings = ring_dir
         rb_marks, rb_cuts = _rb.entry_marks(roads, signals, country, priority, crosswalks, left_hand,
                                            entries_out=roundabout_entries, french_rings=french_rings,
-                                           french_marks_out=french_entry_paint)
+                                           french_marks_out=french_yield_paint)
         teeth = teeth + rb_marks
         for fid_, cut_ in rb_cuts.items():
             jlines.setdefault(fid_, []).extend(cut_)
@@ -14899,7 +14920,7 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
     for tri in teeth:
         if skin_own(*tri[:2].mean(0)[:2]):
             chunks.append(mark_poly(tri))
-    for quad in french_entry_paint:
+    for quad in french_yield_paint:
         if skin_own(*quad.mean(0)[:2]):
             chunks.append(mark_poly(quad, franceroads.PAINT_MATERIAL))
     gore_look = {"m": "line_white", "tl": EDGE_LINE["tl"], "p": CENTRE["p"]}
@@ -15375,7 +15396,7 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                                      wires=detail_wires, town=bool(town), left_hand=left_hand,
                                      decks=[(p, h) for p, h, _depth in traffic_decks], clearance=clearance,
                                      signals=signals, buried=buried, region=lamp_region, country=country,
-                                     priority=priority, ground=ground, development=development,
+                                     priority=junction_priority, ground=ground, development=development,
                                      pole_profile=pole_profile, pole_frame=frame, sign_obstacles=sign_obstacles,
                                      defer_gore=detailed_signs, mapped_poles=mapped_poles, mapped_lamps=mapped_lamps,
                                      obstacles=rail_beds,
@@ -15425,12 +15446,16 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
         reviewed_ring_ways = set()
         if detailed_signs and roads:
             import frlocaldirections
+            import frjunctioncontrols
             import frprioritywarning
             import frruralservices
 
             reach = frlocaldirections.ADVANCE_REACH_M
             local_plans = frlocaldirections.nearby(frame, own_box, reach)
             near_france = euguardrails.near_france(frame, own_box)
+            if near_france:
+                french_priority_warnings = frjunctioncontrols.supplement(
+                    frame, own_box, french_priority_warnings, frprioritywarning.MARGIN_M)
             route_site = near_france and (
                 (local_plans and any(not sp.urban and sp.cls in frlocaldirections.RING_THROUGH for _, sp, _, _ in roads))
                 or _french_roundabout_near(frame, own_box, seen, guide_rings,
