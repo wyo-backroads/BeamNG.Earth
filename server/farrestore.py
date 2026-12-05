@@ -56,9 +56,9 @@ def key(base_key, px, name_len, photo=None):
 
 def photo_identity(path):
     """Colors baked into global cliff shapes belong to these exact DDS bytes."""
-    import hashlib
-    with open(path, "rb") as source:
-        return hashlib.file_digest(source, "sha256").hexdigest()
+    import pagesdata
+
+    return pagesdata.file_sha256(path)
 
 
 def keep(cache_dir, k, built, px, name_len, sides=None, extra=None,

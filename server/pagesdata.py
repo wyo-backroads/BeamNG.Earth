@@ -35,6 +35,7 @@ rail tags, lane tags, sign tags (railtags.Shards), the OSM tag / year / colour /
 (osmtagshards, osmyears ...), New York's shards (nycshards: session_take) and the regional scenery (regionaldata) read
 their manifests and fetch their files through the one state machine here.
 """
+import hashlib
 import json
 import logging
 import os
@@ -54,6 +55,18 @@ SESSION_ENV = "BNGE_PAGES_SESSION"  # the server run's folder of decided manifes
 SESSION_KEEP_S = 7 * 86400      # other runs' session folders untouched this long are removed (start_session)
 PAGES_CHECK_S = 60.0            # s a look at Pages' manifest (Manifest.fetch's Pages fallback) is trusted
 SAME_DEPLOY_S = 1800.0          # s between two files' Last-Modified on Pages within which they are one deploy
+
+
+def file_sha256(path):
+    """Hash a cached file without loading it into memory, including on Python 3.10."""
+    with open(path, "rb") as source:
+        file_digest = getattr(hashlib, "file_digest", None)
+        if file_digest is not None:
+            return file_digest(source, "sha256").hexdigest()
+        digest = hashlib.sha256()
+        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(chunk)
+        return digest.hexdigest()
 
 
 def read_pin(d):

@@ -9,9 +9,20 @@ This development build runs on BeamNG.Earth **1.10.1-beta**. It includes the cha
 3. Run `tester_france.bat` and follow the prompts. Select your active BeamNG.drive user folder if asked.
 4. Leave the server window open. Start BeamNG.drive and choose **Freeroam → BeamNG.Earth**.
 
-The tester replaces the installed BeamNG.Earth mod in the selected user folder. The official TecnaGamer launcher switches that installation back to its official build when it runs against the same user folder. Run `tester_france.bat` again to return to the French test build. If you previously installed the standalone Business Signs mod, turn it off in Mods Manager for these tests.
+## Launch on Linux
 
-Install **French Plates avec départements** by psioptimus in BeamNG's Mods Manager and leave it enabled. Close the game and run `tester_france.bat` again after installing the pack so the launcher can prepare its lettering. [Original plate pack](https://www.beamng.com/resources/french-plates-avec-d%C3%A9partements.34019/)
+1. Start BeamNG.drive once from Steam to create its user folder, then close it and any BeamNG.Earth server.
+2. Extract the tester ZIP into a writable folder. The bundled server targets x86-64 Linux with glibc 2.34 or later and needs Python 3.10+ with `venv` support. On Debian or Ubuntu, the `python3-venv` package supplies it.
+3. In the extracted folder run `bash ./tester_france.sh`. On the first run, the installer creates a Python environment, installs the server dependencies, and asks which game user folder to use if it finds more than one.
+4. Leave the terminal open. Start BeamNG.drive from Steam and choose **Freeroam → BeamNG.Earth**. The same Linux server works with the native game and with the Windows game under Proton. Use the user folder for the build you actually launch.
+
+For a custom user folder or to choose between native and Proton explicitly, copy the path from BeamNG’s **Options → Other → User folder** and run `bash ./tester_france.sh --user-dir "/absolute/path/to/current"`. The launcher uses that path during the first install too. On a Steam Deck, run it from a terminal in Desktop Mode, then start the game from Steam.
+
+## Mod and plate setup
+
+The tester replaces the installed BeamNG.Earth mod in the selected user folder. The official TecnaGamer launcher switches that installation back to its official build when it runs against the same user folder. Run your platform’s tester launcher again to return to the French test build. If you previously installed the standalone Business Signs mod, turn it off in Mods Manager for these tests.
+
+Install **French Plates avec départements** by psioptimus in BeamNG's Mods Manager and leave it enabled. Close the game and rerun the tester after installing the pack so the launcher can prepare its lettering. [Original plate pack](https://www.beamng.com/resources/french-plates-avec-d%C3%A9partements.34019/)
 
 ## Buildings and architecture
 

@@ -29,13 +29,13 @@ FILES = ["install.py", "modtextures.py", "cliffstock.py", "clifftextures.py", "s
          "docs/PLATFORM_STATUS.md", "docs/RELEASE_1_7_4.md", "docs/RELEASE_1_8_1.md",
          "docs/research/2026-11-02-range-cache.md", "docs/research/2026-11-02-world-bundle.md",
          "docs/research/2026-11-02-world-bundle.json", "docs/research/2026-11-02-release-1.8.1-world-bundle.json",
-         "tester_france.bat", "docs/FRANCE_TEST_CHECKLIST.md", "docs/FRANCE_EUROPE_ROAD_DETAILS.md", "addons/french-road-signs/README.md",
+         "tester_france.bat", "tester_france.sh", "docs/FRANCE_TEST_CHECKLIST.md", "docs/FRANCE_EUROPE_ROAD_DETAILS.md", "addons/french-road-signs/README.md",
          "beammp/MODERNIZATION.md"]
 TREES = ["mod/beamng_earth", "mod/texture_sources", "server"]     # (the DDS made from texture_sources at install)
-TOOLS = ["tools/reports.py", "tools/sketchfab_assets.py"]  # no stored credentials
+TOOLS = ["tools/reports.py", "tools/sketchfab_assets.py", "tools/build_fr_license_plates.py"]  # no stored credentials
 SKIP_DIRS = {"__pycache__", "tests", ".git", "backups", "probes", "research", ".venv", "dist"}
 SKIP_EXT = {".pyc", ".pyo", ".log", ".swp"}
-EXECUTABLE = {"run_server.sh", "install.py", "start.py"}
+EXECUTABLE = {"run_server.sh", "tester_france.sh", "install.py", "start.py"}
 
 
 def version():

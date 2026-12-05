@@ -73,9 +73,9 @@ def install_french_plate_pack(user_dir):
         if path.is_dir() and is_plate_pack(path):
             return path
     for root in (mods, mods / "repo"):
-        for path in root.glob("*.zip"):
+        for path in root.glob("*"):
             name = path.stem.lower()
-            if ("french" in name or "mj3zkrq2s" in name) and is_plate_pack(path):
+            if path.suffix.lower() == ".zip" and ("french" in name or "mj3zkrq2s" in name) and is_plate_pack(path):
                 return path
     if not is_plate_pack(source):
         install.say("For regional plates, install French Plates avec départements in BeamNG's Mods Manager.")
@@ -125,7 +125,7 @@ def main():
     args = ap.parse_args()
 
     cfg = install.load_config()
-    user_dir = args.user_dir or cfg.get("user_dir")
+    user_dir = os.path.abspath(os.path.expanduser(args.user_dir)) if args.user_dir else cfg.get("user_dir")
     if not user_dir:
         found = install.candidate_user_dirs()
         user_dir = found[0] if found else None

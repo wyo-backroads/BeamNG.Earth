@@ -116,6 +116,15 @@ class WriteTest(unittest.TestCase):
 
 
 class CachedCountryTest(unittest.TestCase):
+    def test_cached_index_checksum_without_python_311_file_digest(self):
+        path = FIXTURE / countrybounds.FILE
+        checksum = hashlib.sha256(path.read_bytes()).hexdigest()
+        countrybounds._read_cached.cache_clear()
+        with mock.patch.object(hashlib, "file_digest", None, create=True):
+            self.assertIsInstance(countrybounds._read_cached(path, checksum), countrybounds.BandIndex)
+            with self.assertRaisesRegex(ValueError, "checksum mismatch"):
+                countrybounds._read_cached(path, "wrong checksum")
+
     def test_texture_lookup_only_reads_a_locally_available_index(self):
         source = Pages(FIXTURE)
         with tempfile.TemporaryDirectory() as cache, fetching(cache, source):

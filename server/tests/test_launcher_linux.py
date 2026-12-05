@@ -1,19 +1,91 @@
 """launcher.py on Linux: the user folder and start path with a Flatpak Steam, the game-closed grace period."""
 import io
+import json
 import os
+import shutil
+import subprocess
 import sys
 import tempfile
+import textwrap
 import time
 import unittest
 from pathlib import Path
 from unittest import mock
+from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 import install  # noqa: E402
 import launcher  # noqa: E402
+import start  # noqa: E402
 
 FP = (".var", "app", "com.valvesoftware.Steam")
+
+
+@unittest.skipUnless(sys.platform.startswith("linux"), "Linux tester shell launcher")
+class FrenchTester(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.source = self.root / "French tester"
+        self.source.mkdir()
+        self.profile = self.root / "Proton profile" / "current"
+        for file in ("tester_france.sh", "run_server.sh"):
+            shutil.copyfile(ROOT / file, self.source / file)
+        self.python = self.root / "python3"
+        self.python.write_text(f"#!{sys.executable}\n" + textwrap.dedent('''
+            import json, os, shutil, sys
+            from pathlib import Path
+            flags = ('BNE_EU_ROAD_DETAILS', 'BNE_TOWNSIGNS', 'BNE_FR_ROADS', 'BNE_FR_HOUSES',
+                     'BNE_FR_HOUSES_INFER', 'BNE_REGIONAL_DIR')
+            with open('calls.jsonl', 'a') as log:
+                print(json.dumps([sys.argv[1:], [os.environ.get(flag) for flag in flags]]), file=log)
+            if sys.argv[1] in ('install.py', '-c'):
+                target = Path('.venv/bin/python')
+                target.parent.mkdir(parents=True)
+                shutil.copy(sys.argv[0], target)
+        '''))
+        self.python.chmod(0o755)
+        self.env = dict(os.environ, PATH=str(self.root) + os.pathsep + os.environ.get("PATH", ""))
+        self.env.pop("BNE_REGIONAL_DIR", None)
+
+    def launch(self, *args):
+        proc = subprocess.run(["bash", str(self.source / "tester_france.sh"), *args],
+                              cwd=self.root, env=self.env, capture_output=True, text=True, timeout=10)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        return [json.loads(line) for line in (self.source / "calls.jsonl").read_text().splitlines()]
+
+    def test_first_run_uses_the_same_profile_as_the_server(self):
+        manifest = self.source / "build/regional-pr505-eb73b0f7/manifest.json"
+        manifest.parent.mkdir(parents=True)
+        manifest.touch()
+        profile = str(self.profile)
+        install_call, start_call = self.launch("--user-dir", profile, "-y", "--", "--offline", "--port", "0")
+        self.assertEqual(install_call[0], ["install.py", "--user-dir", profile, "-y"])
+        self.assertEqual(start_call[0], ["start.py", "--french-plate-pack", "--user-dir", profile, "-y", "--",
+                                         "--regional-poles", "europe", "--offline", "--port", "0"])
+        self.assertEqual(start_call[1], ["on", "off", "on", "on", "on", str(manifest.parent)])
+
+    def test_keep_mod_and_explicit_regional_data(self):
+        self.env["BNE_REGIONAL_DIR"] = str(self.root / "Existing regional data")
+        setup_call, start_call = self.launch("--keep-mod", f"--user-dir={self.profile}")
+        self.assertEqual(setup_call[0][0], "-c")
+        self.assertIn("--keep-mod", start_call[0])
+        self.assertEqual(start_call[1][-1], self.env["BNE_REGIONAL_DIR"])
+        self.assertEqual(len(self.launch("--keep-mod", f"--user-dir={self.profile}")), 3)
+
+    def test_help_does_not_install(self):
+        self.assertEqual([call[0] for call in self.launch("--help")], [["start.py", "--help"]])
+        self.assertFalse((self.source / ".venv").exists())
+
+    def test_recognizes_plate_archive_with_uppercase_extension(self):
+        pack = self.profile / "mods/repo/French plates.ZIP"
+        pack.parent.mkdir(parents=True)
+        with ZipFile(pack, "w") as archive:
+            for entry in start.FRENCH_PLATE_ART:
+                archive.writestr(entry, b"asset")
+        self.assertEqual(start.install_french_plate_pack(self.profile), pack)
 
 
 def touch(path, mtime=None):

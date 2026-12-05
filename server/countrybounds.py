@@ -7,7 +7,6 @@ parts of two different territories overlapping, returns None. There is deliberat
 without the data (offline before its first download) every lookup is None and the stock scenery stays.
 """
 from functools import lru_cache
-import hashlib
 import logging
 
 import numpy as np
@@ -74,9 +73,10 @@ def bundled():
 
 @lru_cache(maxsize=1)
 def _read_cached(path, checksum):
-    with open(path, "rb") as data:
-        if hashlib.file_digest(data, "sha256").hexdigest() != checksum:
-            raise ValueError("country border checksum mismatch")
+    import pagesdata
+
+    if pagesdata.file_sha256(path) != checksum:
+        raise ValueError("country border checksum mismatch")
     return BandIndex(path)
 
 

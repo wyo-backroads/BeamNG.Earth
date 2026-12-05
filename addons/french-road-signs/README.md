@@ -1,7 +1,6 @@
 # French road signs in BeamNG.Earth
 
-On Windows, launch the fork with `tester_france.bat`. On Linux, run
-`BNE_EU_ROAD_DETAILS=on BNE_FR_ROADS=on BNE_FR_HOUSES=on BNE_FR_HOUSES_INFER=on ./run_server.sh -- --regional-poles europe`.
+On Windows, run `tester_france.bat`. On Linux, run `bash ./tester_france.sh` from the extracted tester folder. Leave the server running and start BeamNG.drive from Steam. [Windows and Linux setup](../../docs/FRANCE_TEST_CHECKLIST.md)
 Keep **Highway signs** enabled for motorway guides and PÉAGE approach boards,
 **Buildings** enabled for toll plaza structures and local direction boards, and
 **Trees** enabled for roadside safety boards. They appear automatically as you
