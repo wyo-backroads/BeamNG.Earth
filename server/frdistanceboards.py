@@ -12,9 +12,10 @@ import dnp
 
 
 DATA = Path(__file__).with_name('data') / 'fr_distance_boards.json.gz'
-SPACING_M = 80000.
+SPACING_M = 20000.
 GRID = 10
-HALO_M = 45.                # The shoulder face and centreline can have different tile owners.
+STATION_OFFSETS_M = (0., -20., 20., -40., 40., -60., 60.)
+HALO_M = 45. + max(STATION_OFFSETS_M)  # A shifted station and its shoulder can span tiles.
 MEASURED_GAP_M = 4500.
 
 
@@ -119,6 +120,7 @@ def place(frame, objects, context, box, elev, chunks, left_hand, occupied):
     import euguardrails
     import exitsigns
     import frmotorway_layout
+    import frsigndecks
     import signlayout
 
     x0, y0, x1, y1 = box
@@ -132,17 +134,32 @@ def place(frame, objects, context, box, elev, chunks, left_hand, occupied):
         near = exitsigns._nearest(q, [('', None, approach, 0.)])
         if near is None or _measured_near(frame, q, near[7], set(row['main_ids']), objects):
             continue
-        pavements = context.pavements(frame, row['approach'], left_hand)
-        found = _match(pavements, row, q, approach, near)
-        if found is None:
-            continue
-        if row['class'] != 'motorway' and not frmotorway_layout.divided_expressway(
-                pavements, found, mapped=row['class'] in exitsigns.EXPRESSWAY_CLASSES):
-            continue
+        pavements = frsigndecks.pavements(context.pavements(frame, row['approach'], left_hand), chunks)
         obj = {'id': row['id'], 'through': row}
-        sign = frmotorway_layout.confirmation(frame, obj, pavements, q, near[7], box, elev, chunks, found=found)
-        if (sign is not None and signlayout.owns(box, sign)
-                and euguardrails.country_at(frame, sign['centre']) == 'FR'
-                and not any(signlayout.overlap(sign, existing) for existing in (*occupied, *out))):
-            out.append(sign)
+        geometry = exitsigns._station_data(approach)
+        arc = geometry[2]
+        i, t = near[4:6]
+        station = arc[i] + (arc[i+1] - arc[i]) * t
+        # Pick one location before checking tile ownership, so the fallback cannot duplicate at a tile seam.
+        area = (q[0] - HALO_M, q[1] - HALO_M, q[0] + HALO_M, q[1] + HALO_M)
+        for offset in STATION_OFFSETS_M:
+            if not (0. <= station + offset <= arc[-1]):
+                continue
+            if offset:
+                point, _, _ = exitsigns._station(approach, station + offset, geometry)
+                on_source = exitsigns._nearest(point, [('', None, approach, 0.)])
+            else:
+                point, on_source = q, near
+            found = _match(pavements, row, point, approach, on_source)
+            if found is None:
+                continue
+            if row['class'] != 'motorway' and not frmotorway_layout.divided_expressway(
+                    pavements, found, mapped=row['class'] in exitsigns.EXPRESSWAY_CLASSES):
+                continue
+            sign = frmotorway_layout.confirmation(frame, obj, pavements, point, found[3], area, elev, chunks, found=found)
+            if sign is None or euguardrails.country_at(frame, sign['centre']) != 'FR':
+                continue
+            if signlayout.owns(box, sign) and not any(signlayout.overlap(sign, other) for other in (*occupied, *out)):
+                out.append(sign)
+            break
     return out

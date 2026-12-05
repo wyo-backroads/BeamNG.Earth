@@ -1,4 +1,4 @@
-"""Build 80 km estimated French motorway confirmation stations from mapped roads.
+"""Build regular French motorway confirmation stations from mapped roads.
 
 The published index keeps only stations, their source ways, posted through
 legends and estimated kilometres. Distances follow directed OSM mainlines and
@@ -120,8 +120,9 @@ def network(main, links, places):
             cuts = len(coords) - 1 - cuts[::-1]
             vertices = vertices[::-1]
         signed.append(dict(id=oid, route=key, arc=arc, coords=coords, cuts=cuts, vertices=vertices,
-                           label=throughsigns.label(tags),
-                           ground=all(tags.get(k, 'no') in ('no', '0', 'false', '') for k in ('bridge', 'tunnel'))))
+                           label=throughsigns.label(tags, allow_lane_groups=True),
+                           ground=all(tags.get(k, 'no') in ('no', '0', 'false', '')
+                                      for k in ('bridge', 'tunnel', 'covered'))))
     # Match city centres to the outward end of an exit, or the end of the major
     # road itself. A motorway segment passing nearby without access is insufficient.
     road_ends = set(start).difference(end)

@@ -64,7 +64,7 @@ def pavements(rows, chunks):
     return signroads.Pavements([*rows, *elevated], outlines)
 
 
-def supports(match, chunks, panel_height, side=0):
+def supports(match, chunks, panel_height, side=0, *, span=()):
     """Return edge mounts and clearance above this carriageway; side=0 spans the deck."""
     _, fid, near, travel, _ = match
     _, _, spec, line, k, t, point, _ = near
@@ -86,7 +86,7 @@ def supports(match, chunks, panel_height, side=0):
         poles = [poles[0 if side < 0 else 1]]
     z = float(line[k, 2] * (1. - t) + line[k+1, 2] * t)
     bottom = z + CLEARANCE_M
-    lo, hi = min(0., *poles), max(0., *poles)
+    lo, hi = min(0., *poles, *span), max(0., *poles, *span)
     samples = point + np.linspace(lo, hi, int(np.ceil(hi-lo))+1)[:, None] * across
     source = fid.split('~lanes', 1)[0]
     solved = {d['bridge_id'].split('~lanes', 1)[0] for d in chunks if 'sign_road' in d}

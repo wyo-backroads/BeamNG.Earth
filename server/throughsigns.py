@@ -8,6 +8,7 @@ from collections import defaultdict
 import hashlib
 import json
 import math
+import re
 
 import numpy as np
 import dmath
@@ -45,12 +46,35 @@ def values(value):
     return out
 
 
-def label(tags, relations=()):
+def _through_lanes(tags, get, suffix):
+    """The contiguous lanes explicitly mapped as carrying this numbered route."""
+    raw_names, raw_refs = get('destination:lanes'), get('destination:ref:lanes')
+    if not raw_names or not raw_refs:
+        return None
+    names = [values(value) for value in raw_names.split('|')]
+    refs = [{''.join(value.upper().split()) for value in values(raw)} for raw in raw_refs.split('|')]
+    declared = tags.get('lanes'+suffix, tags.get('lanes', ''))
+    if (len(names) != len(refs) or not 2 <= len(names) <= 5 or
+            (declared and declared != str(len(names))) or any(not names_on_lane for names_on_lane in names)):
+        return None
+    route = {''.join(value.upper().split()) for value in values(tags.get('ref'))}
+    national = {value for value in route if re.fullmatch(r'[AMNDT]\d{1,4}(?:[A-Z]|BIS|TER)?', value)}
+    route.update(''.join(value.upper().split()) for value in values(tags.get('int_ref')))
+    selected = [i for i, numbers in enumerate(refs) if national.intersection(numbers)]
+    if (not selected or len(selected) == len(names) or selected[-1] - selected[0] + 1 != len(selected)
+            or any(not refs[i].issubset(route) or names[i] != names[selected[0]] for i in selected)):
+        return None
+    destination = names[selected[0]]
+    if (all(names_on_lane == destination for names_on_lane in names)
+            or (get('destination') and values(get('destination')) != destination)):
+        return None
+    return destination, len(selected), len(names)
+
+
+def label(tags, relations=(), *, allow_lane_groups=False):
     """One unambiguous destination block for a separated, directed mainline.
 
-    Lane-dependent destinations cannot be collapsed into a through-city claim.
-    A common value on all mapped lanes is usable; differing/unknown lane labels
-    wait for a dedicated lane-assignment implementation.
+    Lane groups are usable when the route and destination are explicit on each selected lane.
     """
     direction = signs._direction(tags)
     if not direction or (tags.get('highway') not in signs.MAIN_CLASSES and not signs.is_expressway(tags)):
@@ -66,7 +90,13 @@ def label(tags, relations=()):
         return lanes[0] if lanes and all(v == lanes[0] for v in lanes) else None
     names = common('destination', get('destination'))
     refs = common('destination:ref', get('destination:ref'))
-    if not names or refs is None or any('|' in n for n in names):
+    through_lanes = 0
+    if not names or refs is None:
+        mixed = _through_lanes(tags, get, suffix) if allow_lane_groups else None
+        if mixed is None:
+            return None
+        names, through_lanes, total_lanes = mixed
+    if any('|' in n for n in names):
         return None
     # ref describes this road; destination:ref is a fallback when it is unmapped.
     routes = values(tags.get('ref')) or refs
@@ -78,7 +108,10 @@ def label(tags, relations=()):
     if not posted and len(directions) == 1:
         posted = next(iter(directions))
     content = dict(ref='', names=names[:3], routes=routes[:3], direction=posted)
-    if names == values(get('destination')):
+    if through_lanes:
+        content['fr_through_lane_count'] = through_lanes
+        content['fr_mapped_lane_count'] = total_lanes
+    elif names == values(get('destination')):
         symbols = signs.destination_symbols(names, get('destination:symbol'))
         if symbols:
             content['symbols_by_name'] = symbols
@@ -86,9 +119,9 @@ def label(tags, relations=()):
         content['fr_full_names'] = names[:6]
     # Optional explicit kilometre distances support French D61 confirmation
     # faces; missing/mixed units never turn into guessed distances.
-    import re
     distances = [d.strip() for d in str(get('destination:distance') or '').split(';')]
-    if len(distances) == len(names) and all(re.fullmatch(r'\d+(?:[.,]\d+)?(?:\s*km)?', d) for d in distances):
+    if (not through_lanes and len(distances) == len(names)
+            and all(re.fullmatch(r'\d+(?:[.,]\d+)?(?:\s*km)?', d) for d in distances)):
         content['distances'] = [re.sub(r'\s*km$', '', d) for d in distances[:3]]
         if len(names) > 3:
             content['fr_full_distances'] = [re.sub(r'\s*km$', '', d) for d in distances[:6]]
@@ -106,7 +139,7 @@ def annotate_exits(objects, relations=None):
                                        relations.get(extra.get('main_id'), ()))
 
 
-def index_records(main_ways, coords, exits=(), relations=None, *, allow_bridges=False):
+def index_records(main_ways, coords, exits=(), relations=None, *, allow_bridges=False, allow_lane_groups=False):
     """Join contiguous equally labelled ways before choosing sparse sign stations.
 
     Station IDs and placement depend on the source corridor, never tile bounds.
@@ -130,7 +163,7 @@ def index_records(main_ways, coords, exits=(), relations=None, *, allow_bridges=
                 (allow_bridges and tags.get('covered', 'no') not in ('no', 'false', '0', '')) or
                 tags.get('access') in ('private', 'no')):
             continue
-        content = label(tags, relations.get(wid, ()))
+        content = label(tags, relations.get(wid, ()), allow_lane_groups=allow_lane_groups)
         if content is None:
             continue
         path = refs[::-1] if signs._direction(tags) < 0 else refs
@@ -225,6 +258,71 @@ def _candidate(pavements, q, direction, ids, *, exact=False, classes=signs.MAIN_
     return min(choices, key=lambda v: (v[0], v[1])) if choices else None
 
 
+def match_source(pavements, point, source, at, ids, classes, *, exact=True, geometry=None):
+    """Resolve a mapped approach after OSM way IDs change between data releases."""
+    found = _candidate(pavements, point, at[7], ids, exact=exact, classes=classes)
+    if found is not None:
+        return found
+    # Check a whole directed interval so a close ramp, crossing or parallel
+    # carriageway cannot acquire another road's destination board.
+    geometry = signs._station_data(source) if geometry is None else geometry
+    _, lengths, arc = geometry
+    segment, fraction = at[4:6]
+    station = arc[segment] + fraction*lengths[segment]
+    if min(station, arc[-1]-station) < 14.:
+        return None
+    samples = [signs._station(source, station+offset, geometry) for offset in (-14., -7., 7., 14.)]
+    choices = []
+    for i in signs._near_rows(pavements, point, 2.5):
+        row = pavements[i]
+        fid, spec, _, width = row
+        if spec.cls not in classes or spec.link or not (spec.oneway and spec.dir):
+            continue
+        near = signs._nearest(point, [row])
+        if near is None or near[0] > 2.5 or dnp.dot(near[7]*spec.dir, at[7]) < .96:
+            continue
+        for q, u, _ in samples:
+            probe = signs._nearest(q, [row])
+            if probe is None or probe[0] > 2.5 or dnp.dot(probe[7]*spec.dir, u) < .94:
+                break
+        else:
+            choices.append((near[0], fid, near, near[7]*spec.dir, width))
+    return choices[0] if len(choices) == 1 else None
+
+
+def ground_continuations(pavements, match):
+    """Nearby ground runs that meet the end of this generated carriageway's deck."""
+    _, fid, near, direction, _ = match
+    _, _, deck, profile, _, _, point, _ = near
+    if not getattr(deck, 'deck', False):
+        return []
+    parent = fid.split('~lanes', 1)[0]
+    out = []
+    for i in signs._near_rows(pavements, point, 65.):
+        row = pavements[i]
+        name, spec, line, width = row
+        if (name.split('~lanes', 1)[0] != parent or getattr(spec, 'deck', False)
+                or spec.link or spec.dir != deck.dir):
+            continue
+        for deck_end, ground_end in ((0, -1), (-1, 0)):
+            if dnp.norm(profile[deck_end, :2]-line[ground_end, :2]) > 2.5:
+                continue
+            geometry = signs._station_data(line)
+            length = geometry[2][-1]
+            for setback in (15., 22.):
+                if length < setback:
+                    continue
+                x, _, _ = signs._station(line, setback if ground_end == 0 else length-setback, geometry)
+                ground = signs._nearest(x[:2], [row])
+                travel = ground[7]*spec.dir
+                delta = ground[6]-point
+                distance = float(dnp.norm(delta))
+                if distance <= 58. and dnp.dot(travel, direction) >= .90:
+                    key = (distance, float(dnp.dot(delta, direction)), name)
+                    out.append((key, (ground[0], name, ground, travel, width)))
+    return [found for _, found in sorted(out, key=lambda v: v[0])]
+
+
 def dimensions(content):
     longest = max(signs.guide_width(n, .70) for n in content['names'])
     header = len(signs.route_symbols(content['routes']))*1.35
@@ -311,16 +409,31 @@ def _assembly(frame, obj, pavements, q, direction, box, elev, chunks, content,
     if elevated:
         import frsigndecks
 
-        support = frsigndecks.supports(found, chunks, max(p['height'] for p in panels))
+        height = max(p['height'] for p in panels)
+        left = min(p['offset']-p['width']/2 for p in panels)
+        right = max(p['offset']+p['width']/2 for p in panels)
+        support = frsigndecks.supports(found, chunks, height, span=(left, right))
+        cantilever = False
+        if support is None and all(p.get('fr_plan') and not p.get('exit') for p in panels):
+            # An adjacent deck can obstruct the inner column while the
+            # shorter right-hand arm stays wholly on this carriageway.
+            support = frsigndecks.supports(found, chunks, height, side=1, span=(left-.35, right))
+            cantilever = support is not None
         if support is None:
             return None
         offsets, bases, z, bottom = support
-        if min(p['offset']-p['width']/2 for p in panels) < offsets[0]-.5 or (
-                max(p['offset']+p['width']/2 for p in panels) > offsets[1]+.5):
+        if cantilever:
+            if not 0. < offsets[0]-left+.35 <= 12. or right > offsets[0]+.5:
+                return None
+            offsets, bases = [left-.35, offsets[0]], [bases[0], bases[0]]
+        elif left < offsets[0]-.5 or right > offsets[1]+.5:
             return None
-        return dict(id=obj['id'], kind='through', centre=[*map(float, at_xy), z], travel=travel.tolist(),
-                    panels=panels, bottom=bottom, bases=bases, poles=offsets, side=side, distance=distance,
-                    state=state, fr_pavement=fid, fr_deck=True)
+        assembly = dict(id=obj['id'], kind='through', centre=[*map(float, at_xy), z], travel=travel.tolist(),
+                        panels=panels, bottom=bottom, bases=bases, poles=offsets, side=side, distance=distance,
+                        state=state, fr_pavement=fid, fr_deck=True)
+        if cantilever:
+            assembly['fr_support'] = 'cantilever'
+        return assembly
     extent = max(abs(p['offset'])+p['width']/2 for p in panels)
     polygons = signs._outlines(pavements)
     poles = []

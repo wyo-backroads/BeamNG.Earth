@@ -10,6 +10,8 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools'))
 import build_fr_through_fallbacks as build
+import frhighwaysigns
+import throughsigns
 
 
 BASE_LON = 2.
@@ -104,6 +106,52 @@ class ThroughFallbackBuilderTest(unittest.TestCase):
                    'label': {'ref': '9', 'names': ['Rocade'], 'routes': []}}]}
         self.assertEqual(list(build.mapped_bridges([bridge], self.coords, exits=[paired])), [])
 
+    def test_directional_lane_groups_keep_only_the_mapped_route_destinations(self):
+        tags = {'oneway': '-1', 'lanes': '3', 'int_ref': 'E 15',
+                'destination:lanes:forward': 'Lille|Lille|Tourcoing',
+                'destination:lanes:backward': 'Calais;Arras|Calais;Arras|Béthune',
+                'destination:ref:lanes:backward': 'A 26;E 15|A 26|D 937',
+                'destination:distance:backward': '101 km;5 km'}
+        road = main(12, [2, 3, 4, 5], **tags)
+        self.assertIsNone(throughsigns.label(road[2]))
+        row, = build.mapped_lane_groups([road], self.coords)
+        self.assertEqual(row['through']['fr_inference'], 'mapped_lane_group')
+        self.assertEqual(row['through']['main_ids'], [12])
+        content = row['through']['label']
+        self.assertEqual(content['names'], ['Calais', 'Arras'])
+        self.assertEqual(content['routes'], ['A 26', 'E 15'])
+        self.assertEqual(content['fr_through_lane_count'], 2)
+        self.assertEqual(content['fr_mapped_lane_count'], 3)
+        self.assertNotIn('distances', content)
+        approach = row['through']['approach']
+        self.assertGreater(approach[0][0], approach[-1][0])
+        self.assertEqual(sum(panel['arrow_lanes'] for panel in frhighwaysigns.compose(content, lanes=3)['panels']), 0)
+        self.assertEqual(sum(panel['arrow_lanes'] for panel in frhighwaysigns.compose(content, lanes=2)['panels']), 2)
+
+    def test_wrong_route_or_ambiguous_lane_group_cannot_produce_a_legend(self):
+        base = {'lanes': '3', 'destination:lanes': 'Calais|Calais|Béthune',
+                'destination:ref:lanes': 'A 26|A 26|D 937'}
+        for override in ({'ref': 'N 17'}, {'destination:ref:lanes': 'A 26|D 937|A 26'},
+                         {'destination:lanes': 'Calais|Arras|Béthune'}, {'lanes': '4'},
+                         {'destination': 'Dunkerque'}, {'covered': 'yes'}):
+            with self.subTest(override=override):
+                way = main(12, [2, 3, 4, 5], **(base | override))
+                self.assertEqual(list(build.mapped_lane_groups([way], self.coords)), [])
+
+    def test_long_gap_requires_matching_cities_and_preserves_current_european_ref(self):
+        coords = {i: coord(x) for i, x in enumerate((-200., 0., 2000., 4000., 5400., 5700.), 1)}
+        backbone = [main(11, [1, 2], ref='A 26;E 15', destination='Calais'),
+                    main(12, [2, 3, 4, 5], ref='A 26;E 17')]
+        agreements = [*backbone, main(13, [5, 6], destination='Calais')]
+        row, = build.records(agreements, [], coords)
+        self.assertEqual(row['through']['fr_inference'], 'agreeing_anchors')
+        self.assertEqual(row['through']['fr_source_ways'], [11, 13])
+        self.assertEqual(row['through']['label']['routes'], ['A 26', 'E 17'])
+        changed, = build.records([*backbone, main(13, [5, 6], destination='Arras')], [], coords)
+        self.assertEqual(changed['through']['fr_inference'], 'direct_continuation')
+        self.assertEqual(changed['through']['label']['names'], ['Arras'])
+        self.assertAlmostEqual(changed['lon'], coord(5400. - build.NEXT_DESTINATION_M)[0], places=7)
+
     def test_one_sided_short_advance_requires_blank_proof_behind_it(self):
         coords = {i: coord(x) for i, x in enumerate((-200., 0., 350., 620., 1500., 1680.), 1)}
         blank = [main(11, [2, 3, 4]), main(12, [4, 5]), main(13, [5, 6], destination='Calais')]
@@ -127,7 +175,8 @@ class ThroughFallbackBuilderTest(unittest.TestCase):
         manifest = json.loads((directory/'fr_signs'/'manifest.json').read_text(encoding='utf-8'))
         self.assertEqual(data['source'], manifest['source'])
         self.assertEqual(data['format'], 1)
-        self.assertEqual(set(data['counts']), {'agreeing_anchors', 'direct_continuation', 'mapped_bridge'})
+        self.assertEqual(set(data['counts']), {'agreeing_anchors', 'direct_continuation', 'mapped_bridge',
+                                               'mapped_lane_group'})
         self.assertEqual(sum(data['counts'].values()), len({obj['id'] for obj in data['through']}))
 
 

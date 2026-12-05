@@ -688,33 +688,80 @@ def add_overheads(frame, roadside, objects, contexts, area, elev, chunks, replac
 
 
 def place_through(frame, obj, pavements, area, elev, chunks=()):
-    """Standalone mainline panels use the same French envelope as their mesh."""
+    """Recover a mapped mainline board at a nearby clear point on its source approach."""
     import exitsigns
     import frhighwaysigns
+    import signlayout
+
     extra = obj['through']
     content = frhighwaysigns.full_label(extra['label'])
     if content is not extra['label']:
         obj = dict(obj, through=dict(extra, label=content))
-        extra = obj['through']
     q = exitsigns._xy(frame, [extra['point']])[0]
     approach = exitsigns._xy(frame, extra['approach'])
     near = exitsigns._nearest(q, [('', None, approach, 0.)])
     if near is None:
         return [], []
-    travel = near[7]
-    median = content.get('fr_median') is True
+    if not (area[0]-65. <= q[0] < area[2]+65. and area[1]-65. <= q[1] < area[3]+65.):
+        return [], []
+    geometry = exitsigns._station_data(approach)
+    _, lengths, arc = geometry
+    k, t = near[4:6]
+    station = arc[k] + t*lengths[k]
+    lane_sign = content.get('fr_through_lane_count') or content.get('fr_median')
+    distance_sign = content.get('distances') or content.get('fr_advance_distance')
+    if lane_sign:
+        shifts = (0.,)
+    elif distance_sign:
+        shifts = (0., -8., 8., -16., 16.)
+    else:
+        shifts = (0., -12., 12., -24., 24., -40., 40.)
     tags = extra.get('main_tags', {})
     expressway = exitsigns.is_expressway(tags)
+    classes = (tags['highway'],) if expressway else exitsigns.MAIN_CLASSES
+    exact = extra.get('fr_bundled', False) or expressway
+    # Choose before testing tile ownership so a boundary cannot move one copy
+    # to a different station. The source context has the full approach path.
+    window = (q[0]-65., q[1]-65., q[0]+65., q[1]+65.)
+    initial = None
+    for shift in shifts:
+        if shift and not 0. < station+shift < arc[-1]:
+            continue
+        point = q if not shift else exitsigns._station(approach, station+shift, geometry)[0]
+        at = near if not shift else exitsigns._nearest(point, [('', None, approach, 0.)])
+        found = throughsigns.match_source(pavements, point, approach, at, extra['main_ids'], classes,
+                                         exact=exact or bool(shift), geometry=geometry)
+        if found is None:
+            continue
+        if not shift:
+            initial = found
+        recovered = bool(shift) or not exitsigns._way_matches(found[1], found[2][2], extra['main_ids'])
+        sides, raised = _mount_through(frame, obj, content, pavements, point, found, window, elev, chunks,
+                                      expressway, check_span=recovered)
+        if sides or raised:
+            return ([s for s in sides if signlayout.owns(area, s)], [s for s in raised if signlayout.owns(area, s)])
+    if initial is not None and not (lane_sign or distance_sign):
+        for found in throughsigns.ground_continuations(pavements, initial):
+            sides, raised = _mount_through(frame, obj, content, pavements, found[2][6], found, window, elev, chunks,
+                                          expressway, check_span=True)
+            if sides or raised:
+                return ([s for s in sides if signlayout.owns(area, s)], [s for s in raised if signlayout.owns(area, s)])
+    return [], []
+
+
+def _mount_through(frame, obj, content, pavements, q, found, area, elev, chunks, expressway, *, check_span):
+    import frhighwaysigns
+
+    extra = obj['through']
+    travel = found[3]
+    median = content.get('fr_median') is True
+    tags = extra.get('main_tags', {})
     if not median and (content.get('fr_advance_distance') or (
             content.get('distances') and len(content['distances']) == len(content['names']))):
-        sign = confirmation(frame, obj, pavements, q, travel, area, elev, chunks)
+        sign = confirmation(frame, obj, pavements, q, travel, area, elev, chunks, found)
         return ([sign] if sign else []), []
     if frhighwaysigns.departmental(content) and not content.get('distances'):
-        classes = (tags['highway'],) if expressway else exitsigns.MAIN_CLASSES
-        found = throughsigns._candidate(pavements, q, travel, extra['main_ids'], classes=classes,
-                                        exact=extra.get('fr_bundled', False) or expressway)
-        opposite = (opposing_carriageway(pavements, found) if expressway and found is not None else
-                    opposing_trunk(pavements, found))
+        opposite = opposing_carriageway(pavements, found) if expressway else opposing_trunk(pavements, found)
         if opposite is not None:
             content = dict(content, fr_d62a=True)
             obj = dict(obj, through=dict(extra, label=content))
@@ -723,7 +770,7 @@ def place_through(frame, obj, pavements, area, elev, chunks=()):
             return ([sign] if sign else []), []
     if median:
         return [], []
-    lanes = frhighwaysigns.lane_count(pavements, q, travel, extra['main_ids'], tags)
+    lanes = frhighwaysigns.lane_count(pavements, q, travel, extra['main_ids'], tags, candidate=found)
     if expressway:
         content = dict(content, fr_expressway=True)
     boards = frhighwaysigns.planned_panels(content, None, lanes, '', 1)
@@ -733,7 +780,7 @@ def place_through(frame, obj, pavements, area, elev, chunks=()):
         for panel in boards:
             panel['fr_expressway'] = True
     assembly = throughsigns._assembly(frame, obj, pavements, q, travel, area, elev, chunks,
-                                      None, branch_panels=boards)
+                                      None, branch_panels=boards, match=found, check_span=check_span)
     return [], [assembly] if assembly else []
 
 

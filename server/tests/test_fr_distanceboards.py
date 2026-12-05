@@ -49,15 +49,17 @@ class DistanceBoardTest(unittest.TestCase):
     def test_samples_follow_same_directed_road_and_require_real_destination_access(self):
         countries = SimpleNamespace(codes_at=lambda points: ['FR'] * len(points))
         rows = builder.build(*network(), countries, {})
-        self.assertEqual(len(rows), 3)
-        self.assertEqual([r['main_ids'] for r in rows], [[100], [101], [102]])
-        self.assertEqual([r['label']['names'] for r in rows], [['Saint-Étienne']] * 3)
-        self.assertEqual([r['label']['distances'] for r in rows], [['164'], ['84'], ['4']])
-        self.assertEqual([r['label']['routes'] for r in rows], [['A26']] * 3)
-        first, second, third = rows
-        for a, b in ((first, second), (second, third)):
-            self.assertAlmostEqual(builder.metres(np.array(a['point']), np.array(b['point'])), 80000., delta=.2)
+        self.assertEqual([r['main_ids'] for r in rows], [[100]] * 2 + [[101]] * 4 + [[102]] * 4)
+        self.assertEqual([r['label']['names'] for r in rows], [['Saint-Étienne']] * 10)
+        self.assertEqual([r['label']['distances'] for r in rows], [[str(k)] for k in range(184, 0, -20)])
+        self.assertEqual([r['label']['routes'] for r in rows], [['A26']] * 10)
+        for a, b in zip(rows, rows[1:]):
+            self.assertAlmostEqual(builder.metres(np.array(a['point']), np.array(b['point'])), 20000., delta=.2)
+        with patch.object(distances, 'SPACING_M', 80000.):
+            old = builder.build(*network(), countries, {})
+        self.assertEqual(rows[1::4], old)
 
+        first = rows[0]
         measured = {100: [np.array(first['point'])]}
         self.assertEqual(builder.build(*network(), countries, measured), rows[1:])
 
@@ -68,8 +70,10 @@ class DistanceBoardTest(unittest.TestCase):
         main = [(way, ids[start:start+2], tags) for way, start in ((100, 0), (101, 2), (102, 4))]
         _, _, ways, _ = builder.network(main, [], (ids, points[:, 0], points[:, 1]))
         stations = list(builder.potential_stations(ways, {}))
-        self.assertEqual([s['way'] for s in stations], [100, 102])
-        self.assertGreater(builder.metres(stations[1]['point'], points[4]), 79999.)
+        self.assertEqual([s['way'] for s in stations], [100] * 6 + [101] * 3 + [102] * 4)
+        for way, endpoint in zip((100, 101, 102), points[::2]):
+            first = next(s for s in stations if s['way'] == way)
+            self.assertGreater(builder.metres(first['point'], endpoint), 19999.)
 
     def test_exact_rendered_road_and_measured_confirmation_have_priority(self):
         corridor = [('osm:w100:0', signroads.Spec(11., 'motorway', True, 1),
@@ -104,6 +108,29 @@ class DistanceBoardTest(unittest.TestCase):
             corridor.pop()
             corridor[0] = (nearby[0], nearby[1], nearby[2] + [0., 3., 0.], nearby[3])
             self.assertEqual(place(), [])
+
+    def test_unsafe_nominal_shoulder_recovers_once_across_a_tile_boundary(self):
+        road = ('osm:w100:0', signroads.Spec(11., 'motorway', True, 1),
+                np.array([[-200., 0., 0.], [200., 0., 0.]]), 11.)
+        context = SimpleNamespace(pavements=lambda *args: [road])
+        label = dict(ref='', names=['Reims'], routes=['A26'], distances=['20'],
+                     colour='blue', fr_estimated_distances=True)
+        row = dict(id=-1, point=ll(0.), approach=[ll(-80.), ll(80.)], main_ids=[100],
+                   label=label, **{'class': 'motorway'})
+
+        def ground(lat, lon):
+            x, y, _ = FRAME.geodetic_to_enu(lat, lon, 0.)
+            return np.where((np.abs(x) < 5.) & (y < -4.), 8., 0.)
+
+        with (patch.object(distances, '_load', return_value=('fixture', distances.Index([row]))),
+              patch.object(euguardrails, 'country_at', return_value='FR')):
+            def place(box):
+                return distances.place(FRAME, [], context, box, ground, (), False, [])
+
+            sign, = place((-128., -64., -4., 64.))
+            self.assertAlmostEqual(sign['road_point'][0], -20.)
+            self.assertEqual(sign['label']['distances'], ['20'])
+            self.assertFalse(place((-4., -64., 128., 64.)))
 
 
 if __name__ == '__main__':

@@ -53,7 +53,8 @@ The tester uses BeamNG’s stock plate fallback. An update removes the old map-s
 - **Dijon D700 guides.** Drive both approaches at the Varois-et-Chaignot and Couternon exits. Approach-specific signs now use directional destination fallbacks for the affected connections.
 - **Nationwide destination fallback.** Where evidence is available, check motorway and ordinary road route numbers, directional arrows, place names, motorway panels, service destinations and names. Start at the Marck A16 approach and then try a similar route elsewhere in France.
 - **French rural and motorway details.** Look for campsites, service and toll approaches, route panels, priority signs, emergency phones and shoulder lay-bys, tunnel entrance and exit signs, and local attractions. Their placement depends on available map data.
-- **Speed reminders.** Check for more frequent **RAPPEL** plates below confirmed speed limits on motorways and selected rural roads. Drive the posted direction to see the front of the board.
+- **Speed reminders.** Check for more frequent **RAPPEL** plates below confirmed speed limits on motorways and selected rural roads. Surveyed positions are used where they match one unique carriageway and its current mapped limit. Drive the posted direction to see the front of the board.
+- **Destination distances.** Look for more frequent blue kilometre boards on connected motorways and divided trunk roads. Locations with known destinations are sampled every 20 km, with route distances estimated from the directed road network. Photographed and mapped distance boards take priority.
 - **Winter signs.** Look for the blue chain requirement and its crossed-out end sign on the same route. Winter-equipment zones have separate entry and exit boards, with **RAPPEL** along longer approaches. Check the roadside tree clearance around the entry board on the D250. Selected passes get a slippery-road triangle with a **Verglas fréquent** plate. A manual report or drive profile records whether the tile’s sign mesh loaded.
 - **Stone walls.** Look for rounded fieldstone on mapped low walls around European villages and on selected cliff-side backroads. Mapped retaining walls can now appear when their material is unspecified. Check room at gates, driveways, bends and junctions.
 - **Construction signs.** Look for yellow temporary warnings, folding stands and cones on the approach to mapped worksites. Where the map tags indicate a specific temporary restriction, check the corresponding sign. Toggle the props setting to compare.
@@ -100,6 +101,7 @@ Coordinates point to the feature or an approach area. Choose a nearby driving la
 | Leulinghem field | `50.7171765, 2.1869934` | Look east from Rue de Wisques for round bales |
 | Calais eastern fields | `50.95742, 1.92249` | Check the newly selected field from a nearby road for year-round round bales |
 | Dijon D700 | `47.3445220, 5.1521456` | Start on heading 283°, then drive the opposing approach |
+| Dijon N274 | `47.3369, 5.1217` | Check the surveyed 110 km/h sign on the bypass |
 | Saint-Martin-du-Mont, Ain, PN36 | `46.105153, 5.296204` | Drive east at about 098° for the gated-crossing triangle, **SIGNAL AUTOMATIQUE** plaque and countdown boards, then check the two-track crossing |
 | Pargny-la-Dhuys, D202, PN17 | `48.958333, 3.552918` | Drive south at about 185° for the locomotive triangle and countdown boards, then check the ungated crossing |
 | Varois-et-Chaignot, Rue des Écoles | `47.3511554, 5.1303260` | Head southwest at about 239° past Groupe scolaire Henri-Vincenot, then check the opposite approach |
@@ -121,6 +123,9 @@ Coordinates point to the feature or an approach area. Choose a nearby driving la
 | Marck A16 | `50.9346909, 1.9852743` | Heading 279° for destination fallback boards |
 | La Roche-de-Rame N94 | `44.7570493, 6.5738761` | Rural directions, campsite signs and local destinations |
 | A47 eastbound | `45.4871530, 4.5047807` | Start at heading 051° and drive about 180 m to the 110 km/h **RAPPEL** board |
+| A26 toward Arras | `50.66817, 2.25338` | Head southeast at about 151° for the distance board headed by Arras and Lille |
+| N165 toward Quimper | `48.19493, -4.04484` | Head south at about 185° for the Quimper 25 km board |
+| A40 toward Nantua | `46.07429, 5.31111` | Head east-southeast at about 112° for the Annecy and Oyonnax distance board |
 | A40 toward A404 and exit 8 | `46.12855, 5.55572` | Head west at about 284° for the Paris, Strasbourg and Lyon advance gantry. Eastbound, check the 8 km Sylans advance and the Milan, Genève and Annecy distance board. |
 | A40 Chamoise–Nantua viaduct | `46.14123, 5.61330` | Drive east out of the tunnel, then return west on the other carriageway. Check the transition at each portal and the deck-mounted signs and equipment. |
 | A40 Sylans exit 9 eastbound | `46.15042, 5.64052` | Head northeast for the 500 m Saint-Germain-de-Joux and Aire du Lac guide |

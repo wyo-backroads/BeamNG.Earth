@@ -385,7 +385,9 @@ def compose(content, exit=False, distance='', lanes=2, roadside=False, confirmat
         mark = max((_destination_mark_width(symbol, badge) for symbol, badge in _row_marks(b)), default=0.)
         b['badge_column'] = mark+MARK_GUTTER if mark else 0.
         widths.append(text + margin*2 + b['distance_width'] + b['badge_column'])
-    arrow_lanes = branch_lanes or (lanes if not (exit or confirmation or roadside or route_only) else 0)
+    mapped_through_lanes = content.get('fr_through_lane_count', lanes)
+    arrow_lanes = branch_lanes or (lanes if mapped_through_lanes == lanes and
+                                  not (exit or confirmation or roadside or route_only) else 0)
     face_lanes = branch_lanes or (lanes if not (exit or roadside) else 0)
     width = max(2.8, max(widths, default=0.), face_lanes*3.25)
     width = min(7.2 if (exit and not branch_lanes) or roadside else 16., width)

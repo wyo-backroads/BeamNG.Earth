@@ -4,12 +4,14 @@ from types import SimpleNamespace
 import numpy as np
 
 import exitsigns
+import frmotorway_layout
 import frroaddecor
 import frsigndecks
 import geodesy
 import highwaysigns
 import roads
 import signmesh
+import signroads
 import throughsigns
 from test_roads import features
 
@@ -94,3 +96,71 @@ class BridgeSignTest(unittest.TestCase):
         self.assertIsNone(frsigndecks.supports(match, [*self.decks, crossing], 1.))
         approach = throughsigns._candidate(rows, np.array([-95., 0.]), [1., 0.], [101])
         self.assertIsNone(frsigndecks.supports(approach, self.decks, 1.))
+
+    def test_stale_way_id_requires_a_unique_directed_source_interval(self):
+        obj = dict(id=12, through=dict(main_ids=[77], fr_bundled=True, point=lonlat(0., 0.),
+                                       approach=[lonlat(-60., 0.), lonlat(60., 0.)],
+                                       label=dict(names=['Nantua'], routes=['A 40'])))
+        flat = lambda lat, lon: np.zeros(np.shape(lat))
+        pavement = signroads.Spec(10., 'motorway', True, 1)
+        first = ('osm:w101:current', pavement, np.array([[-100., 0., 0.], [100., 0., 0.]]), 10.)
+        row = ('osm:w102:adjacent', pavement, np.array([[-100., 1., 0.], [100., 1., 0.]]), 10.)
+        self.assertEqual(len(frmotorway_layout.place_through(FRAME, obj, [first], BOX, flat)[1]), 1)
+        self.assertEqual(frmotorway_layout.place_through(FRAME, obj, [first, row], BOX, flat), ([], []))
+        wrong_way = (first[0], pavement._replace(dir=-1), *first[2:])
+        self.assertEqual(frmotorway_layout.place_through(FRAME, obj, [wrong_way], BOX, flat), ([], []))
+
+    def test_obstructed_deck_board_moves_once_across_tile_edges(self):
+        obj = dict(id=13, through=dict(main_ids=[101], fr_bundled=True, point=lonlat(1., 0.),
+                                       approach=[lonlat(-80., 0.), lonlat(80., 0.)],
+                                       label=dict(names=['Nantua'], routes=['A 40'])))
+        crossing = exitsigns.deck_chunk(np.array([[0., -100., 0.], [0., 100., 0.]]), 7.)
+        chunks = [*self.decks, crossing]
+        pavements = frsigndecks.pavements([], chunks)
+        west = (-80., -80., 0., 80.)
+        east = (0., -80., 80., 80.)
+        _, boards = frmotorway_layout.place_through(FRAME, obj, pavements, west, lambda *_: 0., chunks)
+        board, = boards
+        self.assertAlmostEqual(board['centre'][0], -11., places=3)
+        self.assertTrue(board['fr_deck'])
+        self.assertEqual(frmotorway_layout.place_through(FRAME, obj, pavements, east, lambda *_: 0., chunks), ([], []))
+
+    def test_deck_uses_a_right_arm_when_the_shorter_span_clears_a_parallel_bridge(self):
+        import frhighwaysigns
+
+        obj = dict(id=14, through=dict(main_ids=[101], fr_bundled=True, point=lonlat(0., 0.),
+                                       approach=[lonlat(-60., 0.), lonlat(60., 0.)],
+                                       main_tags={'highway': 'motorway', 'lanes': '2'},
+                                       label=dict(names=['Nantua'], routes=['A 40'])))
+        adjacent = exitsigns.deck_chunk(np.array([[-100., 13., 0.], [100., 13., 0.]]), 14.)
+        chunks = [*self.decks, adjacent]
+        pavements = frsigndecks.pavements([], chunks)
+        _, raised = frmotorway_layout.place_through(FRAME, obj, pavements, BOX, lambda *_: 0., chunks)
+        board, = raised
+        self.assertEqual(board['fr_support'], 'cantilever')
+        [(offset, height)] = frhighwaysigns.support_plan(board)['posts']
+        self.assertGreater(offset, 0.)
+        self.assertEqual(height, 151.)
+        self.assertEqual(board['bottom'], 157.)
+
+    def test_fully_blocked_deck_uses_its_connected_ground_approach(self):
+        obj = dict(id=15, through=dict(main_ids=[101], fr_bundled=True, point=lonlat(74., 0.),
+                                       approach=[lonlat(50., 0.), lonlat(95., 0.)],
+                                       label=dict(names=['Nantua'], routes=['A 40'])))
+        overlap = exitsigns.deck_chunk(np.array([[-100., 0., 0.], [100., 0., 0.]]), 14.)
+        chunks = [*self.decks, overlap]
+        fid, spec, _, width = self.decks[-1]['sign_road']
+        ground = (fid, spec._replace(deck=False), np.array([[100., 0., 0.], [200., 0., 0.]]), width)
+        box = (-160., -80., 160., 80.)
+
+        def terrain(lat, lon):
+            return np.zeros(np.shape(lat))
+
+        other_way = ('osm:w102:unrelated', *ground[1:])
+        paved = frsigndecks.pavements([other_way], chunks)
+        self.assertEqual(frmotorway_layout.place_through(FRAME, obj, paved, box, terrain, chunks), ([], []))
+        paved = frsigndecks.pavements([ground], chunks)
+        _, raised = frmotorway_layout.place_through(FRAME, obj, paved, box, terrain, chunks)
+        board, = raised
+        self.assertFalse(board.get('fr_deck', False))
+        self.assertAlmostEqual(board['centre'][0], 115., places=3)

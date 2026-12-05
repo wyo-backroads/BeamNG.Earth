@@ -1,4 +1,4 @@
-"""Build French through guides from verified bridge ways and matching directed OSM legends."""
+"""Build French through guides from mapped bridge and lane legends and matching directed routes."""
 import argparse
 from collections import Counter, defaultdict
 from dataclasses import dataclass
@@ -28,6 +28,7 @@ from build_sign_tags import Places
 
 MIN_GAP_M = 300.
 MAX_GAP_M = 3200.
+MAX_MATCHING_GAP_M = 6400.
 MAX_GAP_WAYS = 36
 NEXT_DESTINATION_M = 650.
 UPSTREAM_CHECK_M = 1300.
@@ -50,9 +51,11 @@ class Way:
 
 
 def _ref(tags):
-    refs = tuple(sorted({''.join(v.upper().split()) for v in throughsigns.values(tags.get('ref'))}))
-    return refs if (any(not v.startswith('E') for v in refs)
-                    and all(re.fullmatch(r'[ANDMET]\d{1,4}[A-Z]?', v) for v in refs)) else ()
+    refs = {''.join(v.upper().split()) for v in throughsigns.values(tags.get('ref'))}
+    if any(not re.fullmatch(r'[ANDMET]\d{1,4}(?:[A-Z]|BIS|TER)?', v) for v in refs):
+        return ()
+    # A shared European route can begin or end on the same numbered road.
+    return tuple(sorted(v for v in refs if not v.startswith('E')))
 
 
 def _public(tags):
@@ -241,7 +244,7 @@ def records(main, links, coords, countries=None):
             if (len(chain) >= MAX_GAP_WAYS or any(counts[n] != 1 for n in following.nodes[1:-1])):
                 break
             length += float(geometry(wid)[1][-1])
-            if length > MAX_GAP_M:
+            if length > MAX_MATCHING_GAP_M:
                 break
             chain.append(wid)
             seen.add(wid)
@@ -279,21 +282,41 @@ def records(main, links, coords, countries=None):
     return sorted(out, key=lambda row: row['id'])
 
 
-def mapped_bridges(main, coords, countries=None, *, exits=(), relations=None):
-    """Index explicit labels from open bridge ways. Placement still needs their exact drivable deck."""
-    tags_by_way = {wid: tags for wid, _, tags in main}
-    ways = [(wid, nodes, tags) for wid, nodes, tags in main if tags.get('bridge', '') not in OPEN and _public(tags)]
-    bridges = throughsigns.index_records(ways, coords, exits, relations, allow_bridges=True)
-    for obj in bridges:
+def _mapped_records(ways, coords, countries, exits, relations, kind, *, allow_lane_groups=False):
+    tags_by_way = {wid: tags for wid, _, tags in ways}
+    records = throughsigns.index_records(ways, coords, exits, relations, allow_bridges=True,
+                                         allow_lane_groups=allow_lane_groups)
+    for obj in records:
         extra = obj['ways'][0]
         if countries is not None:
             points = np.asarray(extra['approach'])[:, ::-1]
             if any(code != 'FR' for code in countries.codes_at(points)):
                 continue
-        main_tags = tags_by_way[extra['main_ids'][0]]
+        source = tags_by_way[extra['main_ids'][0]]
+        main_tags = {key: source[key] for key in MAIN_TAGS if key in source}
+        if extra['label'].get('fr_mapped_lane_count'):
+            main_tags['lanes'] = str(extra['label']['fr_mapped_lane_count'])
         yield dict(id=obj['id'], lat=obj['lat'], lon=obj['lon'],
-                   through=dict(extra, main_tags={k: main_tags[k] for k in MAIN_TAGS if k in main_tags},
-                                fr_bundled=True, fr_inference='mapped_bridge'))
+                   through=dict(extra, main_tags=main_tags, fr_bundled=True, fr_inference=kind))
+
+
+def mapped_bridges(main, coords, countries=None, *, exits=(), relations=None):
+    """Index explicit bridge legends for placement on the matching deck."""
+    ways = [row for row in main if row[2].get('bridge', '') not in OPEN and _public(row[2])]
+    return _mapped_records(ways, coords, countries, exits, relations, 'mapped_bridge')
+
+
+def mapped_lane_groups(main, coords, countries=None, *, exits=(), relations=None):
+    """Index mapped lanes where the current route and a single destination list agree."""
+    relations = relations or {}
+    ways = []
+    for row in main:
+        wid, _, tags = row
+        if _public(tags) and any(key.startswith('destination:ref:lanes') for key in tags):
+            label = throughsigns.label(tags, relations.get(wid, ()), allow_lane_groups=True)
+            if label and label.get('fr_through_lane_count'):
+                ways.append(row)
+    return _mapped_records(ways, coords, countries, exits, relations, 'mapped_lane_group', allow_lane_groups=True)
 
 
 def paired_exit_guides(folder):
@@ -321,8 +344,9 @@ def main():
         places = Places(*pickle.load(stream))
     coords = places.coords(np.concatenate([ns for _, ns, _ in main_ways]))
     countries = countrybounds.BandIndex(args.country_bands)
-    through = list(mapped_bridges(main_ways, coords, countries, exits=paired_exit_guides(args.overlay),
-                                  relations=relations))
+    paired = list(paired_exit_guides(args.overlay))
+    through = list(mapped_bridges(main_ways, coords, countries, exits=paired, relations=relations))
+    through += list(mapped_lane_groups(main_ways, coords, countries, exits=paired, relations=relations))
     through += records(main_ways, links, coords, countries)
     with args.country_bands.open('rb') as stream:
         bands_sha = hashlib.file_digest(stream, 'sha256').hexdigest()
