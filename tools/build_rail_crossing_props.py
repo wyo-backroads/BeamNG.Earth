@@ -38,6 +38,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "..", "mod", "beamng_earth", "levels", "beamng_earth", "art", "shapes", "beamngEarth")
 TEX_DIR = "/levels/beamng_earth/art/shapes/beamngEarth"
 FRENCH_PLAQUE = "bne_rr_fr_plaque"
+FRENCH_PLAQUE_INK = "bne_rr_fr_plaque_ink"
+FRENCH_PLAQUE_INK_GAP_M = .004
 FRENCH_RED = "bne_rr_fr_reflective_red"
 FRENCH_WHITE = "bne_rr_fr_reflective_white"
 FONTS = [os.path.join(HERE, "fonts", "DejaVuSans-Bold.ttf"),
@@ -255,8 +257,10 @@ def french_signal(segs, barrier=False, automatic=True, detail=True):
     px, py, pz = 0., -.037, 1.55
     a, b = .405, .273
     m.box("bne_rr_metal", (px, py + .010, pz), (a, .010, b))
-    m.face(FRENCH_PLAQUE, [(px-a, py-.001, pz-b), (px+a, py-.001, pz-b),
-                           (px+a, py-.001, pz+b), (px-a, py-.001, pz+b)],
+    face = [(px-a, py-.001, pz-b), (px+a, py-.001, pz-b),
+            (px+a, py-.001, pz+b), (px-a, py-.001, pz+b)]
+    m.face(FRENCH_PLAQUE, face)
+    m.face(FRENCH_PLAQUE_INK, [(x, y-FRENCH_PLAQUE_INK_GAP_M, z) for x, y, z in face],
            [(0., 0.), (1., 0.), (1., 1.), (0., 1.)])
     if automatic:
         m.disc_y("bne_rr_black", 0., .044, 2.59, .31, front=False)
@@ -448,12 +452,22 @@ def materials(*, texture_ext="png"):
         out[k] = {"name": k, "mapTo": k, "class": "Material", "version": 1.5, "persistentId": pid(k),
                   "Stages": [{"baseColorFactor": [*col, 1.0], "metallicFactor": met, "roughnessFactor": rough},
                              {}, {}, {}]}
-    for k in ("bne_rr_crossbuck", "bne_rr_cross_eu", "bne_rr_walk", FRENCH_PLAQUE):
-        ext = "dds" if k == FRENCH_PLAQUE else texture_ext
+    for k in ("bne_rr_crossbuck", "bne_rr_cross_eu", "bne_rr_walk"):
         out[k] = {"name": k, "mapTo": k, "class": "Material", "version": 1.5, "persistentId": pid(k),
-                  "Stages": [{"baseColorMap": f"{TEX_DIR}/{k}.{ext}", "metallicFactor": 0, "roughnessFactor": 0.4,
+                  "Stages": [{"baseColorMap": f"{TEX_DIR}/{k}.{texture_ext}", "metallicFactor": 0, "roughnessFactor": 0.4,
                               "retroreflectivity": 0.8},
                              {}, {}, {}]}
+    out[FRENCH_PLAQUE] = {"name": FRENCH_PLAQUE, "mapTo": FRENCH_PLAQUE, "class": "Material", "version": 1.5,
+                          "persistentId": pid(FRENCH_PLAQUE),
+                          "Stages": [{"baseColorFactor": [0.86, 0.86, 0.84, 1.0], "metallicFactor": 0.0,
+                                      "roughnessFactor": 0.4, "retroreflectivity": 0.8}, {}, {}, {}]}
+    out[FRENCH_PLAQUE_INK] = {
+        "name": FRENCH_PLAQUE_INK, "mapTo": FRENCH_PLAQUE_INK, "class": "Material", "version": 1.5,
+        "persistentId": pid(FRENCH_PLAQUE_INK),
+        "Stages": [{"baseColorFactor": [0, 0, 0, 1], "metallicFactor": 0.0, "roughnessFactor": 0.9,
+                    "opacityMap": f"{TEX_DIR}/{FRENCH_PLAQUE_INK}.data.dds"}, {}, {}, {}],
+        "alphaTest": True, "alphaRef": 80, "doubleSided": False, "translucent": False, "castShadows": False,
+    }
     for k, base in ((FRENCH_RED, "bne_rr_red"), (FRENCH_WHITE, "bne_rr_white")):
         stage = {**out[base]["Stages"][0], "retroreflectivity": 0.8}
         out[k] = {"name": k, "mapTo": k, "class": "Material", "version": 1.5, "persistentId": pid(k),
@@ -496,14 +510,14 @@ def extra():
 def french():
     materials(texture_ext="dds")
     w, h = 256, 128
-    im = Image.new("RGB", (w, h), (235, 235, 231))
+    im = Image.new("L", (w, h))
     draw = ImageDraw.Draw(im)
-    draw.rounded_rectangle((3, 3, w-4, h-4), 12, outline=(75, 75, 72), width=3)
+    draw.rounded_rectangle((3, 3, w-4, h-4), 12, outline=255, width=3)
     font = _font(27)
     for i, line in enumerate(("UN TRAIN PEUT", "EN CACHER", "UN AUTRE")):
-        draw.text((w/2, 28.+i*35.), line, anchor="mm", font=font, fill=(15, 15, 15))
+        draw.text((w/2, 28.+i*35.), line, anchor="mm", font=font, fill=255)
     source = os.path.join(HERE, "..", "mod", "texture_sources", TEX_DIR.lstrip("/"))
-    im.save(os.path.join(source, FRENCH_PLAQUE + ".webp"), lossless=True)
+    im.save(os.path.join(source, FRENCH_PLAQUE_INK + ".data.webp"), lossless=True)
     models = {
         "cross": (french_cross(12), french_cross(6)),
         "flash": (french_signal(16), french_signal(8, detail=False)),

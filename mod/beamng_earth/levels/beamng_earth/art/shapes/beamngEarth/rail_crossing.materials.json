@@ -193,8 +193,13 @@
     "persistentId": "ae91b9d2-243b-5ac5-8adf-0e85d0173d61",
     "Stages": [
       {
-        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/bne_rr_fr_plaque.dds",
-        "metallicFactor": 0,
+        "baseColorFactor": [
+          0.86,
+          0.86,
+          0.84,
+          1.0
+        ],
+        "metallicFactor": 0.0,
         "roughnessFactor": 0.4,
         "retroreflectivity": 0.8
       },
@@ -202,6 +207,34 @@
       {},
       {}
     ]
+  },
+  "bne_rr_fr_plaque_ink": {
+    "name": "bne_rr_fr_plaque_ink",
+    "mapTo": "bne_rr_fr_plaque_ink",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "dbff3913-8242-5af6-9bb4-1c1cb1ee1093",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.9,
+        "opacityMap": "/levels/beamng_earth/art/shapes/beamngEarth/bne_rr_fr_plaque_ink.data.dds"
+      },
+      {},
+      {},
+      {}
+    ],
+    "alphaTest": true,
+    "alphaRef": 80,
+    "doubleSided": false,
+    "translucent": false,
+    "castShadows": false
   },
   "bne_rr_fr_reflective_red": {
     "name": "bne_rr_fr_reflective_red",

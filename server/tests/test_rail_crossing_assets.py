@@ -10,6 +10,8 @@ from PIL import Image
 ART = Path(__file__).resolve().parents[2] / "mod/beamng_earth/levels/beamng_earth/art/shapes/beamngEarth"
 NS = {"c": "http://www.collada.org/2005/11/COLLADASchema"}
 REFLECTIVE = {"bne_rr_fr_reflective_red", "bne_rr_fr_reflective_white"}
+FRENCH_PLAQUE = "bne_rr_fr_plaque"
+FRENCH_PLAQUE_INK = "bne_rr_fr_plaque_ink"
 
 
 class CrossingLetteringTest(unittest.TestCase):
@@ -30,6 +32,37 @@ class CrossingLetteringTest(unittest.TestCase):
                 self.assertEqual(mat["Stages"][0]["retroreflectivity"], 0.8)
                 self.assertFalse(mat.get("translucent"))
 
+        # Light returns from the white board only. The ink uses the same opaque
+        # alpha-test setup as the regional sign glyphs.
+        face = mats[FRENCH_PLAQUE]["Stages"][0]
+        self.assertTrue(all(channel > 0.8 for channel in face["baseColorFactor"][:3]))
+        self.assertNotIn("baseColorMap", face)
+        self.assertNotIn("opacityMap", face)
+        ink = mats[FRENCH_PLAQUE_INK]
+        stage = ink["Stages"][0]
+        self.assertEqual(stage["baseColorFactor"], [0, 0, 0, 1])
+        self.assertEqual(stage["metallicFactor"], 0)
+        self.assertGreaterEqual(stage["roughnessFactor"], 0.8)
+        self.assertFalse(stage.get("retroreflectivity"))
+        self.assertTrue(ink["alphaTest"])
+        self.assertEqual(ink["alphaRef"], 80)
+        self.assertFalse(ink["doubleSided"])
+        self.assertFalse(ink["translucent"])
+        self.assertFalse(ink["castShadows"])
+        sources = ART.parents[5] / "texture_sources"
+        textures = json.loads((sources / "textures.json").read_text(encoding="utf-8"))["textures"]
+        self.assertNotIn(stage["opacityMap"].replace("_ink.data", "").lstrip("/"), textures)
+        texture = textures[stage["opacityMap"].lstrip("/")]
+        self.assertEqual((texture["format"], texture["role"]), ("BC4", "data"))
+        with Image.open(sources / texture["source"]) as img:
+            self.assertEqual(img.size, (256, 128))
+            mask = np.array(img.convert("L"))
+            self.assertEqual(int(mask[0, 0]), 0)
+            self.assertEqual(int(mask.max()), 255)
+            # Verify the three lines occupy their original regions within the border.
+            for start, end in ((16, 41), (51, 76), (86, 111)):
+                self.assertGreater(np.count_nonzero(mask[start:end, 9:-9] >= ink["alphaRef"]), 450)
+
     def test_french_equipment_has_registered_assets_and_collision(self):
         root = Path(__file__).resolve().parents[2]
         lua = (root / "mod/beamng_earth/lua/ge/extensions/beamngEarth/trees.lua").read_text(encoding="utf-8")
@@ -43,14 +76,27 @@ class CrossingLetteringTest(unittest.TestCase):
                 self.assertIn(group + " = { { '/levels/beamng_earth/art/shapes/beamngEarth/" + name + "'", lua)
                 self.assertIn(group + " = true", lua)
                 bindings = [m.attrib["symbol"] for m in mesh.findall(".//c:instance_material", NS)]
-                self.assertEqual(bindings.count("bne_rr_fr_plaque-mat"), 2 if kind in {"flash", "gate", "manual"} else 0)
+                plaques = 2 if kind in {"flash", "gate", "manual"} else 0
+                self.assertEqual(bindings.count(FRENCH_PLAQUE + "-mat"), plaques)
+                self.assertEqual(bindings.count(FRENCH_PLAQUE_INK + "-mat"), plaques)
                 self.assertEqual("bne_rr_lens-mat" in bindings, kind in {"flash", "gate"})
-        sources = root / "mod/texture_sources"
-        level_path = "levels/beamng_earth/art/shapes/beamngEarth/bne_rr_fr_plaque.dds"
-        texture = json.loads((sources / "textures.json").read_text(encoding="utf-8"))["textures"][level_path]
-        self.assertEqual(texture["format"], "BC7")
-        with Image.open(sources / texture["source"]) as img:
-            self.assertEqual(img.size, (256, 128))
+
+    def test_french_plaque_ink_follows_the_board_at_both_distances(self):
+        for kind in ("gate", "manual", "flash"):
+            name = f"bne_rr_fr_{kind}"
+            model = ET.parse(ART / f"{name}.dae")
+            for size in (64, 8):
+                with self.subTest(model=name, size=size):
+                    gid = f"{name}{size}-g"
+                    mesh = model.find(f".//c:geometry[@id='{gid}']/c:mesh", NS)
+                    pos = mesh.find(f"c:source[@id='{gid}-p']/c:float_array", NS)
+                    pts = np.fromstring(pos.text, sep=" ").reshape(-1, 3)
+                    layers = []
+                    for name_of_layer in (FRENCH_PLAQUE, FRENCH_PLAQUE_INK):
+                        faces = mesh.find(f"c:triangles[@material='{name_of_layer}-mat']/c:p", NS)
+                        layers.append(pts[np.fromstring(faces.text, sep=" ", dtype=int)])
+                    board, ink = layers
+                    np.testing.assert_allclose(ink, board - (0., .004, 0.), atol=1e-6)
 
     def test_french_sheeting_is_bound_to_the_sign_face_and_barrier_at_both_distances(self):
         for kind in ("cross", "gate", "manual", "flash", "fence"):

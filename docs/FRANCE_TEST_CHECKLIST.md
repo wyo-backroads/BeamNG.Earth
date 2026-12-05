@@ -42,7 +42,7 @@ The tester uses BeamNG’s stock plate fallback. An update removes the old map-s
 - **Shopfronts.** Check fitted awnings, café tables and chairs, produce and baguette displays. This tester removes generated storefront signs and their streaming work.
 - **Paris fixes.** Listen and look for cobbles on Avenue de Ségur. Check that the dome at Hôtel des Invalides is seated on its base and that the Eiffel Tower lighting comes on at night.
 - **Town, farm and construction props.** This switch is on by default under BeamNG.Earth’s **World** settings. In towns, look for more wheelie bins, skips and shop displays. Near farm buildings, look for tractors, hay trailers, stacked square bales, covered firewood and milk churns. Toggle the switch at a loaded site and check that permanent signs, walls, bollards and round field bales stay visible.
-- **Farmland.** Try the plowed fields in Detail or Terrain mode. Look for shallow 3D furrows that fade across the headland and at roads. On a cold visit, check that the relief arrives after the field data loads.
+- **Farmland.** Try the plowed fields in Detail or Terrain mode. Look for 3D furrows up to 16 cm from trough to crest that fade across the headland and at roads. On a cold visit, check that the relief arrives after the field data loads.
 - **Tolls and water towers.** Check fitted huts and clearance at toll plazas, roof seams and edges, lighting and payment details. On concrete water towers, look for panel seams, louvres and access details.
 - **Alpine gondolas.** Follow the cables from the valley to the upper station in free camera. Look for fixed cabins and pylons aligned to the mapped route. Existing station buildings stay in place, with separate cable entrances where there is room beside them.
 
@@ -75,7 +75,7 @@ Coordinates point to the feature or an approach area. Choose a nearby driving la
 | Lyon Pont Alphonse Juin | `45.76332, 4.82955` | Saône water coverage, the quay and both bridge approaches |
 | Norges-la-Ville | `47.40866, 5.07665` | Fields and terrain detail should stop at the village; compare the road view and free camera |
 | Norges-la-Ville, Rue des Sources | `47.40653, 5.07927` | Use free camera above the road to inspect the crop edge and row ends |
-| Norges-la-Ville, east of Rue des Sources | `47.40692, 5.08173` | Drive slowly across the plowed rows to check the shallower relief |
+| Norges-la-Ville, east of Rue des Sources | `47.40692, 5.08173` | Drive slowly across the plowed rows to check the 16 cm relief |
 | Paris Avenue de Ségur | `48.85028, 2.30851` | Cobbled road surface and tire audio |
 | Wisques industrial area | `50.72514, 2.16942` | Workshop and municipal industrial frontages |
 | L’Isle-d’Abeau | `45.60001, 5.23453` | Retail halls and commercial frontages |

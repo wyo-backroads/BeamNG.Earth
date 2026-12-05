@@ -10,7 +10,7 @@ import farmmask
 import fast
 
 
-AMPLITUDE_M = .045
+AMPLITUDE_M = .08  # 16 cm from trough to crest at full strength
 FADE_M = 6.
 FARMLAND = frozenset(("farmland",))
 PROTECTED = farmmask.SETTLEMENT_CLASSES | {"lake", "pond", "reservoir", "river", "water", "wetland"}
