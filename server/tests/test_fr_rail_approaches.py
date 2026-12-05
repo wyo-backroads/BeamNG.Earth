@@ -1,3 +1,4 @@
+from dataclasses import replace
 import math
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -71,11 +72,25 @@ class FrenchRailApproachTest(unittest.TestCase):
         line_a = np.array(((0., -68., 0.), (0., 205., 0.)))
         line_b = np.array(((0., -205., 0.), (0., -68., 0.)))
         row = railxing.FrenchCrossing('D8', self.spec, line_a[:, :2], 68., 68., True, False, False)
-        _, output = self.plan([row], roads_=[('D8', self.spec, line_a, 5.), ('D8b', self.spec, line_b, 5.)])
+        _, output = self.plan([row], roads_=[('D8', self.spec, line_a, 5.)],
+                              context_roads=[('D8b', self.spec, line_b, 5.)])
         self.assertEqual([i['pos'][1] for i in output], [-150., -100., -50., 150., 100., 50.])
         opposite = self.spec._replace(oneway=True, dir=-1)
         _, output = self.plan([row], roads_=[('D8', self.spec, line_a, 5.), ('D8b', opposite, line_b, 5.)])
         self.assertEqual([i['pos'][1] for i in output], [-50., 150., 100., 50.])
+
+    def test_inventory_warning_fits_short_urban_approach(self):
+        line = np.array(((0., -33., 0.), (0., 10., 0.)))
+        spec = self.spec._replace(urban=True)
+        road = [('D8', spec, line, 5.)]
+        row = railxing.FrenchCrossing('D8', spec, line[:, :2], 33., 33., True, True, False,
+                                    inventory_id=123)
+        _, output = self.plan([row], roads_=road)
+        self.assertEqual([(i['code'], i['distance_m'], i['pos'][1]) for i in output], [('A7', 25, -25.)])
+        _, mapped_only = self.plan([replace(row, inventory_id=None)], roads_=road)
+        self.assertEqual(mapped_only, [])
+        _, rural = self.plan([replace(row, spec=self.spec)], roads_=road)
+        self.assertEqual(rural, [])
 
     def test_original_ink_stays_inside_actual_inner_red_border(self):
         inner = frwarningsmesh._triangle_rings()[-1] * approach.TRIANGLE_WIDTH

@@ -276,18 +276,24 @@ def french_signal(segs, barrier=False, automatic=True, detail=True):
             m.disc_y("bne_rr_black", 0., -.085, 2.12, .145)
             m.disc_y("bne_rr_metal", 0., -.095, 2.12, .056)
     if barrier:
-        x, y, z = -.37, .26, 1.12
-        m.box("bne_rr_concrete", (x, y, .10), (.18, .21, .10))
-        m.box("bne_rr_metal", (x, y, .62), (.115, .16, .42))
-        m.box("bne_rr_black", (x, y, z), (.115, .13, .10))
-        lean = math.radians(8.)
-        up = np.array((-math.sin(lean), 0., math.cos(lean)))
-        axes = ((math.cos(lean), 0., math.sin(lean)), (0., 1., 0.), up)
-        n, arm_len = 11, 4.7
-        for i in range(n):
-            dz = arm_len / n
-            p = np.array((x, y-.15, z)) + up * ((i+.5) * dz)
-            m.box(FRENCH_RED if i % 2 == 0 else FRENCH_WHITE, p, (.057, .041, dz*.5), axes)
+        french_half_arm(m)
+    return m
+
+
+def french_half_arm(m):
+    """Add the raised half-arm and drive cabinet shared by entry and exit gates."""
+    x, y, z = -.37, .26, 1.12
+    m.box("bne_rr_concrete", (x, y, .10), (.18, .21, .10))
+    m.box("bne_rr_metal", (x, y, .62), (.115, .16, .42))
+    m.box("bne_rr_black", (x, y, z), (.115, .13, .10))
+    lean = math.radians(8.)
+    up = np.array((-math.sin(lean), 0., math.cos(lean)))
+    axes = ((math.cos(lean), 0., math.sin(lean)), (0., 1., 0.), up)
+    n, arm_len = 11, 4.7
+    for i in range(n):
+        dz = arm_len / n
+        p = np.array((x, y-.15, z)) + up * ((i+.5) * dz)
+        m.box(FRENCH_RED if i % 2 == 0 else FRENCH_WHITE, p, (.057, .041, dz*.5), axes)
     return m
 
 
@@ -309,9 +315,10 @@ def french_collision(kind):
     if kind == "fence":
         m.box("bne_rr_white", (1., 0., .57), (1., .045, .57))
     else:
-        top = {"cross": 3.0, "flash": 2.64, "gate": 2.64, "manual": 1.92}[kind]
-        m.box("bne_rr_metal", (0., .065, top/2), (.06, .06, top/2))
-        if kind in ("gate", "manual"):
+        if kind != "exit":
+            top = {"cross": 3.0, "flash": 2.64, "gate": 2.64, "manual": 1.92}[kind]
+            m.box("bne_rr_metal", (0., .065, top/2), (.06, .06, top/2))
+        if kind in ("gate", "manual", "exit"):
             m.box("bne_rr_metal", (-.37, .26, .59), (.18, .21, .59))
     return m
 
@@ -524,6 +531,7 @@ def french():
         "gate": (french_signal(16, barrier=True), french_signal(8, barrier=True, detail=False)),
         "manual": (french_signal(12, barrier=True, automatic=False),
                    french_signal(6, barrier=True, automatic=False, detail=False)),
+        "exit": (french_half_arm(Mesh(16)), french_half_arm(Mesh(8))),
         "fence": (french_crossing_fence(12), french_crossing_fence(6, detail=False)),
     }
     for kind, (near, far) in models.items():

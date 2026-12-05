@@ -19,6 +19,7 @@ import signplacement
 
 RURAL_STATIONS = ((150., 3), (100., 2), (50., 1))
 URBAN_STATIONS = ((45., 0),)
+SHORT_URBAN_STATIONS = ((25., 0),)
 REACH_M = 180.
 TRIANGLE_WIDTH = .90
 PLAQUE_WIDTH = 1.05
@@ -167,7 +168,10 @@ def add(frame, box, mesh, *, approaches, roads, ground, obstacles=None, decks=()
             if not directions._near_box(box, line[0, :2], REACH_M):
                 continue
             latitude, longitude, _ = frame.enu_to_geodetic(*line[0])
-            for station, stripes in stations:
+            # Keep a warning on the crossing's own approach when a junction
+            # leaves too little room for its usual built-up-area placement.
+            short_approach = urban_crossing and row.inventory_id is not None and length < stations[0][0] + 4.
+            for station, stripes in SHORT_URBAN_STATIONS if short_approach else stations:
                 if length < station + 4.:
                     continue
                 warning = code if stripes in (0, 3) else None

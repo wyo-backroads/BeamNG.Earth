@@ -1507,6 +1507,18 @@ def _radar_key(country=None):
     return (() if sig is None else (sig,)) + droprails.key(country)
 
 
+def _sncf_key(frame, box, country):
+    """The inventory version used by road tiles that can render French crossings."""
+    import euguardrails
+
+    if str(country or '').upper() == 'FR' or (euguardrails.enabled() and euguardrails.near_france(frame, box)):
+        import frsncfcrossings
+
+        if version := frsncfcrossings.version():
+            return (version,)
+    return ()
+
+
 def _roads_tile_cached(aid, lat, lon, zoom, tx, ty, out_dir, vfs_dir, sidewalks, lift, buildings, left_hand, mph, q,
                        gas_stations, buried, lamp_region, country=None, pole_profile=None, de_junctions=False, towns_on=False, wear=None):
     import revisit
@@ -1529,6 +1541,7 @@ def _roads_tile_cached(aid, lat, lon, zoom, tx, ty, out_dir, vfs_dir, sidewalks,
                     *_surf_tags(frame, *box), _nyc_key(frame, box) if buildings else None,
                     *(frtollsites.cache_parts(frame, box) if buildings else ()),
                     *(frgondolas.cache_parts(frame, box) if buildings else ()),
+                    *_sncf_key(frame, box, country),
                     bool(de_junctions), *de)     # (the German junction parts last)
     wh = _where_enu(lat, lon, *roadsmod_tile_bbox(tx, ty),
                     sidewalks=bool(sidewalks), lift=float(lift), buildings=bool(buildings),
@@ -1911,9 +1924,10 @@ def _crossing_scenery(frame, tx, ty, cells, track_ground, left_hand, country, fr
         return index.at(float(lat), float(lon))
 
     approaches = [] if signs is not None else None
+    approach_roads = []
     props = roadrecovery.detail('railway crossing props', railways.crossing_props,
                                 frame, tx, ty, cells, track_ground, left_hand, fra_kits, country,
-                                french_out=approaches, country_at=country_at)
+                                french_out=approaches, country_at=country_at, approach_roads=approach_roads)
     if props is not None and approaches:
         def advance_signs():
             import frrailapproaches
@@ -1922,10 +1936,11 @@ def _crossing_scenery(frame, tx, ty, cells, track_ground, left_hand, country, fr
             mesh = signmesh.Mesh((*box[:2], 0.))
             occupied = [r['pos'][:2] for _, records in signs for r in records if 'pos' in r]
             occupied.extend(row[1:3] for row in props)
+            local = {row[0] for row in roads}
             records = frrailapproaches.add(
                 frame, box, mesh, approaches=approaches, roads=roads, ground=ground,
                 obstacles=obstacles, decks=decks, guardrails=guardrails, occupied=occupied,
-                country_at=country_at, urban=urban,
+                country_at=country_at, urban=urban, context_roads=[row for row in approach_roads if row[0] not in local],
                 pavement_rings=[np.asarray(ch['poly'])[:, :2] for ch in chunks
                                 if ch['m'] in (roadsmod.LOOK['paved']['m'], roadsmod.CONCRETE['m'])
                                 and len(ch.get('poly', ())) >= 3])
@@ -2940,6 +2955,7 @@ def _geo_content_key(key, zoom, buildings, left_hand, mph, gas_stations, buried,
                        _nyc_key(tile.frame, tile.box, cache_dir) if buildings else None,
                        *deck_key, *(frtollsites.cache_parts(tile.frame, tile.box) if buildings else ()),
                        *(frgondolas.cache_parts(tile.frame, tile.box) if buildings else ()),
+                       *_sncf_key(tile.frame, tile.box, country),
                        bool(de_junctions), *de)     # (the German junction parts last)
 
 

@@ -67,7 +67,7 @@ class CrossingLetteringTest(unittest.TestCase):
         root = Path(__file__).resolve().parents[2]
         lua = (root / "mod/beamng_earth/lua/ge/extensions/beamngEarth/trees.lua").read_text(encoding="utf-8")
         for kind, group in (("cross", "rrcross_fr"), ("flash", "rrflash_fr"), ("gate", "rrgate_fr"),
-                            ("manual", "rrgate_manual_fr"), ("fence", "rrfence_fr")):
+                            ("manual", "rrgate_manual_fr"), ("exit", "rrgate_exit_fr"), ("fence", "rrfence_fr")):
             name = f"bne_rr_fr_{kind}"
             with self.subTest(kind=kind):
                 mesh = ET.parse(ART / f"{name}.dae")
@@ -80,6 +80,14 @@ class CrossingLetteringTest(unittest.TestCase):
                 self.assertEqual(bindings.count(FRENCH_PLAQUE + "-mat"), plaques)
                 self.assertEqual(bindings.count(FRENCH_PLAQUE_INK + "-mat"), plaques)
                 self.assertEqual("bne_rr_lens-mat" in bindings, kind in {"flash", "gate"})
+
+    def test_french_exit_gate_only_has_its_cabinet_collision(self):
+        name = "bne_rr_fr_exit"
+        model = ET.parse(ART / f"{name}.dae")
+        collider = model.find(f".//c:source[@id='{name}-col-g-p']/c:float_array", NS)
+        pts = np.fromstring(collider.text, sep=" ").reshape(-1, 3)
+        np.testing.assert_allclose(pts.min(0), (-.55, .05, 0.))
+        np.testing.assert_allclose(pts.max(0), (-.19, .47, 1.18))
 
     def test_french_plaque_ink_follows_the_board_at_both_distances(self):
         for kind in ("gate", "manual", "flash"):
@@ -99,7 +107,7 @@ class CrossingLetteringTest(unittest.TestCase):
                     np.testing.assert_allclose(ink, board - (0., .004, 0.), atol=1e-6)
 
     def test_french_sheeting_is_bound_to_the_sign_face_and_barrier_at_both_distances(self):
-        for kind in ("cross", "gate", "manual", "flash", "fence"):
+        for kind in ("cross", "gate", "manual", "exit", "flash", "fence"):
             name = f"bne_rr_fr_{kind}"
             model = ET.parse(ART / f"{name}.dae")
             for size in (64, 8):
@@ -112,7 +120,7 @@ class CrossingLetteringTest(unittest.TestCase):
                                   if t.attrib["material"].removesuffix("-mat") in REFLECTIVE}
                     bound = {e.attrib["symbol"].removesuffix("-mat")
                              for e in nodes.findall(".//c:instance_material", NS)} & REFLECTIVE
-                    want = REFLECTIVE if kind in {"cross", "gate", "manual"} else set()
+                    want = REFLECTIVE if kind in {"cross", "gate", "manual", "exit"} else set()
                     self.assertEqual(reflective.keys(), want)
                     self.assertEqual(bound, want)
                     positions = mesh.find(f"c:source[@id='{geom_id}-p']/c:float_array", NS)

@@ -1809,13 +1809,14 @@ CROSSING_DATA_ONLY = {"light_rail"}
 
 
 def crossing_props(frame, tx, ty, cells, ground, left_hand=False, kits=None, country=None, *,
-                   french_out=None, country_at=None):
+                   french_out=None, country_at=None, approach_roads=None):
     """Prop rows ([group, x, y, z, yaw, scale, height, 0]) of the level crossings in road tile (tx, ty): where a drawn
     line's ground part crosses a road's (cells: the road layers around the tile; ground(xy (n, 2)) -> z). kits: an
     optional fn(xy (2,), road class) -> "gate" / "flash" / "cross" / None from crossing data (the FRA's inventory in
     the US), else CROSSING_KIT by the road's class. Each crossing is the tile's that holds its point.
     French equipment uses the mapped devices at grouped crossings. french_out can collect records in the wider
-    window used by advance signs. country_at(x, y) resolves the crossing's country for border tiles."""
+    window used by advance signs. country_at(x, y) resolves the crossing's country for border tiles.
+    approach_roads optionally collects their ground-road continuations from the same window."""
     import roads as roadsmod
     box = roadsmod.tile_bbox(tx, ty)
     french = str(country or "").upper() == "FR" or country_at is not None or french_out is not None
@@ -1850,11 +1851,21 @@ def crossing_props(frame, tx, ty, cells, ground, left_hand=False, kits=None, cou
         grouped = railxing.ENABLED or (str(country or "").upper() == "FR" and country_at is None)
         usage = {str(fid): str(u) for f in cells if f is not None and "osm_usage" in f.attrs
                  for fid, u in zip(f.ids, f.attrs["osm_usage"]) if u}
+        sncf, sncf_nodes = (), None
+        if french and any(hits):
+            import frsncfcrossings
+
+            sncf = frsncfcrossings.nearby(frame, near)
+            if sncf:
+                sncf_nodes = railxing.node_lookup(frame, cells, reach=2.5)
         rows = railxing.crossing_rows(box, rails, roads, ground, worn=worn, usage=usage,
                                       nodes=railxing.node_lookup(frame, cells), fra=kits, country=country,
                                       lon=float(frame.lon0 if hasattr(frame, "lon0") else 0.0), left_hand=left_hand,
                                       owns=lambda x, y: roadsmod.box_owns(box, x, y), french_out=french_out,
-                                      country_at=country_at, hits=hits, french_claims=None if grouped else claims)
+                                      country_at=country_at, hits=hits, french_claims=None if grouped else claims,
+                                      sncf_points=sncf, sncf_nodes=sncf_nodes)
+        if approach_roads is not None and french_out:
+            approach_roads.extend((fid, spec, xy, frame.lon0) for fid, spec, xy in roads if fid != "node-way")
         if grouped:
             return rows
     osm_kit = _osm_kits(frame, cells)

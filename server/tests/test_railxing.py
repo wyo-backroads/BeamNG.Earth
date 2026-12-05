@@ -73,12 +73,13 @@ class RailXingTest(unittest.TestCase):
         railxing.ENABLED = False
         records = []
         rows = self.rows(f, country="FR", french_out=records)
-        self.assertEqual([r[0] for r in rows], ["rrgate_fr", "rrgate_fr"])
+        self.assertEqual([r[0] for r in rows], ["rrgate_fr", "rrgate_fr", "rrgate_exit_fr", "rrgate_exit_fr"])
         self.assertLess(rows[0][2], 100.0)
         self.assertGreater(rows[1][2], 106.0)
         self.assertEqual(len(records), 1)
         self.assertTrue(records[0].gated)
         self.assertTrue(records[0].automatic)
+        self.assertEqual(records[0].gate_count, 4)
 
         tags.update({"crossing:barrier": "no"})
         self.assertEqual([r[0] for r in self.rows(f, country="FR")], ["rrflash_fr", "rrflash_fr"])

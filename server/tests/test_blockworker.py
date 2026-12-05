@@ -398,6 +398,32 @@ class GermanCacheKeyTest(unittest.TestCase):
             self.assertEqual(absent[-1], on[-1] + germany.ABSENT, kind)
 
 
+class FrenchCrossingCacheKeyTest(unittest.TestCase):
+    def test_inventory_refresh_updates_both_french_road_keys(self):
+        import frsncfcrossings
+        import geotiles
+
+        def keys(lat, lon, country, version, out):
+            with mock.patch.object(frsncfcrossings, 'version', return_value=version), \
+                    mock.patch.object(blockworker, '_revisit_tile', side_effect=lambda kind, key, *_a: key):
+                road = blockworker._roads_tile_cached(
+                    1, lat, lon, 15, 0, 0, out, '/temp/x', True, .05, False, False,
+                    country != 'FR', None, False, 0., None, country)
+                tile = geotiles.key(*geotiles.tile_of(lat, lon))
+                geo = blockworker._geo_content_key(tile, 15, False, False, country != 'FR', False,
+                                                 0., None, country, models_dir=out)
+                return road, geo
+
+        with tempfile.TemporaryDirectory() as out, \
+                mock.patch.object(blockworker, '_s', SimpleNamespace(md=None, cache_dir=out)):
+            a = keys(46.14, 5.63, 'FR', 'sncf-first', out)
+            b = keys(46.14, 5.63, 'FR', 'sncf-second', out)
+            self.assertNotEqual(a[0], b[0])
+            self.assertNotEqual(a[1], b[1])
+            self.assertEqual(keys(39.28, -76.59, 'US', 'sncf-first', out),
+                             keys(39.28, -76.59, 'US', 'sncf-second', out))
+
+
 class NoiseFetcher:
     """Every imagery source tile a seeded noise JPEG."""
 
