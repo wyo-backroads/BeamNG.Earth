@@ -38,6 +38,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "..", "mod", "beamng_earth", "levels", "beamng_earth", "art", "shapes", "beamngEarth")
 TEX_DIR = "/levels/beamng_earth/art/shapes/beamngEarth"
 FRENCH_PLAQUE = "bne_rr_fr_plaque"
+FRENCH_RED = "bne_rr_fr_reflective_red"
+FRENCH_WHITE = "bne_rr_fr_reflective_white"
 FONTS = [os.path.join(HERE, "fonts", "DejaVuSans-Bold.ttf"),
          "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
          "/usr/share/fonts/liberation/LiberationSans-Bold.ttf", "C:/Windows/Fonts/arialbd.ttf"]
@@ -80,19 +82,20 @@ class Mesh:
         for i in range(1, len(pts) - 1):
             t.append((k, k + i, k + i + 1))
 
-    def box(self, mat, c, half, axes=None):
-        """A box at c, half sizes half (x, y, z) along axes (3 unit vectors; default the world's)."""
+    def box(self, mat, c, half, axes=None, *, front_mat=None):
+        """A box along three axes with an optional material for its local -Y face."""
         ax = np.eye(3) if axes is None else np.asarray(axes, np.float64)
         c = np.asarray(c, np.float64)
         h = np.asarray(half, np.float64)
         v = lambda sx, sy, sz: c + ax[0] * sx * h[0] + ax[1] * sy * h[1] + ax[2] * sz * h[2]
-        for a, b, d, e in (((-1, -1, -1), (-1, -1, 1), (-1, 1, 1), (-1, 1, -1)),
-                           ((1, -1, -1), (1, 1, -1), (1, 1, 1), (1, -1, 1)),
-                           ((-1, -1, -1), (1, -1, -1), (1, -1, 1), (-1, -1, 1)),
-                           ((-1, 1, -1), (-1, 1, 1), (1, 1, 1), (1, 1, -1)),
-                           ((-1, -1, -1), (-1, 1, -1), (1, 1, -1), (1, -1, -1)),
-                           ((-1, -1, 1), (1, -1, 1), (1, 1, 1), (-1, 1, 1))):
-            self.face(mat, [v(*a), v(*b), v(*d), v(*e)])
+        for surface, a, b, d, e in (
+                (mat, (-1, -1, -1), (-1, -1, 1), (-1, 1, 1), (-1, 1, -1)),
+                (mat, (1, -1, -1), (1, 1, -1), (1, 1, 1), (1, -1, 1)),
+                (front_mat or mat, (-1, -1, -1), (1, -1, -1), (1, -1, 1), (-1, -1, 1)),
+                (mat, (-1, 1, -1), (-1, 1, 1), (1, 1, 1), (1, 1, -1)),
+                (mat, (-1, -1, -1), (-1, 1, -1), (1, 1, -1), (1, -1, -1)),
+                (mat, (-1, -1, 1), (1, -1, 1), (1, 1, 1), (-1, 1, 1))):
+            self.face(surface, [v(*a), v(*b), v(*d), v(*e)])
 
     def cylinder(self, mat, x, y, z0, z1, r, caps=True):
         """An upright cylinder."""
@@ -236,8 +239,8 @@ def french_cross(segs):
     for angle, y in ((45, -.025), (-45, -.046)):
         a = math.radians(angle)
         axes = ((math.cos(a), 0., math.sin(a)), (0., 1., 0.), (-math.sin(a), 0., math.cos(a)))
-        m.box("bne_rr_white", (0., y, 2.5), (.59, .010, .080), axes)
-        m.box("bne_rr_red", (0., y - .012, 2.5), (.563, .002, .055), axes)
+        m.box("bne_rr_white", (0., y, 2.5), (.59, .010, .080), axes, front_mat=FRENCH_WHITE)
+        m.box("bne_rr_red", (0., y - .012, 2.5), (.563, .002, .055), axes, front_mat=FRENCH_RED)
     return m
 
 
@@ -280,7 +283,7 @@ def french_signal(segs, barrier=False, automatic=True, detail=True):
         for i in range(n):
             dz = arm_len / n
             p = np.array((x, y-.15, z)) + up * ((i+.5) * dz)
-            m.box("bne_rr_red" if i % 2 == 0 else "bne_rr_white", p, (.057, .041, dz*.5), axes)
+            m.box(FRENCH_RED if i % 2 == 0 else FRENCH_WHITE, p, (.057, .041, dz*.5), axes)
     return m
 
 
@@ -438,7 +441,7 @@ def walk_texture():
     im.save(os.path.join(OUT, "bne_rr_walk.png"))
 
 
-def materials():
+def materials(*, texture_ext="png"):
     out = {}
     pid = lambda n: str(uuid.uuid5(uuid.NAMESPACE_URL, "beamng-earth/" + n))
     for k, (col, met, rough, _em) in COLOURS.items():
@@ -446,11 +449,15 @@ def materials():
                   "Stages": [{"baseColorFactor": [*col, 1.0], "metallicFactor": met, "roughnessFactor": rough},
                              {}, {}, {}]}
     for k in ("bne_rr_crossbuck", "bne_rr_cross_eu", "bne_rr_walk", FRENCH_PLAQUE):
-        ext = "dds" if k == FRENCH_PLAQUE else "png"
+        ext = "dds" if k == FRENCH_PLAQUE else texture_ext
         out[k] = {"name": k, "mapTo": k, "class": "Material", "version": 1.5, "persistentId": pid(k),
                   "Stages": [{"baseColorMap": f"{TEX_DIR}/{k}.{ext}", "metallicFactor": 0, "roughnessFactor": 0.4,
                               "retroreflectivity": 0.8},
                              {}, {}, {}]}
+    for k, base in ((FRENCH_RED, "bne_rr_red"), (FRENCH_WHITE, "bne_rr_white")):
+        stage = {**out[base]["Stages"][0], "retroreflectivity": 0.8}
+        out[k] = {"name": k, "mapTo": k, "class": "Material", "version": 1.5, "persistentId": pid(k),
+                  "Stages": [stage, {}, {}, {}]}
     with open(os.path.join(OUT, "rail_crossing.materials.json"), "w", encoding="utf-8") as fh:
         json.dump(out, fh, indent=2)
 
@@ -487,6 +494,7 @@ def extra():
 
 
 def french():
+    materials(texture_ext="dds")
     w, h = 256, 128
     im = Image.new("RGB", (w, h), (235, 235, 231))
     draw = ImageDraw.Draw(im)

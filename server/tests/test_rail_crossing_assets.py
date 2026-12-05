@@ -9,17 +9,25 @@ from PIL import Image
 
 ART = Path(__file__).resolve().parents[2] / "mod/beamng_earth/levels/beamng_earth/art/shapes/beamngEarth"
 NS = {"c": "http://www.collada.org/2005/11/COLLADASchema"}
+REFLECTIVE = {"bne_rr_fr_reflective_red", "bne_rr_fr_reflective_white"}
 
 
 class CrossingLetteringTest(unittest.TestCase):
     def test_crossing_sign_faces_retroreflect(self):
-        mats = json.loads((ART / "rail_crossing.materials.json").read_text(encoding="utf-8"))
-        faces = {"bne_rr_crossbuck", "bne_rr_cross_eu", "bne_rr_walk", "bne_rr_fr_plaque"}
+        def unique_keys(pairs):
+            obj = dict(pairs)
+            self.assertEqual(len(pairs), len(obj), "duplicate keys in rail crossing materials")
+            return obj
+
+        mats = json.loads((ART / "rail_crossing.materials.json").read_text(encoding="utf-8"),
+                          object_pairs_hook=unique_keys)
+        faces = {"bne_rr_crossbuck", "bne_rr_cross_eu", "bne_rr_walk", "bne_rr_fr_plaque"} | REFLECTIVE
         self.assertEqual({name for name, mat in mats.items() if mat["Stages"][0].get("retroreflectivity")}, faces)
         for name in faces:
             with self.subTest(face=name):
                 mat = mats[name]
                 self.assertEqual(mat["version"], 1.5)
+                self.assertEqual(mat["Stages"][0]["retroreflectivity"], 0.8)
                 self.assertFalse(mat.get("translucent"))
 
     def test_french_equipment_has_registered_assets_and_collision(self):
@@ -43,6 +51,35 @@ class CrossingLetteringTest(unittest.TestCase):
         self.assertEqual(texture["format"], "BC7")
         with Image.open(sources / texture["source"]) as img:
             self.assertEqual(img.size, (256, 128))
+
+    def test_french_sheeting_is_bound_to_the_sign_face_and_barrier_at_both_distances(self):
+        for kind in ("cross", "gate", "manual", "flash", "fence"):
+            name = f"bne_rr_fr_{kind}"
+            model = ET.parse(ART / f"{name}.dae")
+            for size in (64, 8):
+                with self.subTest(model=name, size=size):
+                    geom_id = f"{name}{size}-g"
+                    mesh = model.find(f".//c:geometry[@id='{geom_id}']/c:mesh", NS)
+                    nodes = model.find(f".//c:node[@name='{name}{size}']", NS)
+                    reflective = {t.attrib["material"].removesuffix("-mat"): t
+                                  for t in mesh.findall("c:triangles", NS)
+                                  if t.attrib["material"].removesuffix("-mat") in REFLECTIVE}
+                    bound = {e.attrib["symbol"].removesuffix("-mat")
+                             for e in nodes.findall(".//c:instance_material", NS)} & REFLECTIVE
+                    want = REFLECTIVE if kind in {"cross", "gate", "manual"} else set()
+                    self.assertEqual(reflective.keys(), want)
+                    self.assertEqual(bound, want)
+                    positions = mesh.find(f"c:source[@id='{geom_id}-p']/c:float_array", NS)
+                    pts = np.fromstring(positions.text, sep=" ").reshape(-1, 3)
+                    for triangles in reflective.values():
+                        indices = np.fromstring(triangles.find("c:p", NS).text, sep=" ", dtype=int).reshape(-1, 3)
+                        surface = pts[indices]
+                        if kind == "cross":
+                            normal = np.cross(surface[:, 1] - surface[:, 0], surface[:, 2] - surface[:, 0])
+                            self.assertTrue(np.all(normal[:, 1] < 0.), "sheeting is on the driver-facing side")
+                        else:
+                            self.assertTrue(np.all(surface[:, :, 0] < -.3), "sheeting stays off the signal post")
+                            self.assertTrue(np.all(surface[:, :, 2] > 1.), "sheeting stays on the raised arm")
 
     def test_text_runs_to_the_drivers_right_on_every_lod_and_gate_variant(self):
         for name in ("crossbuck", "flasher", "gate", "gate_l"):

@@ -203,17 +203,45 @@
       {}
     ]
   },
-  "bne_rr_fr_plaque": {
-    "name": "bne_rr_fr_plaque",
-    "mapTo": "bne_rr_fr_plaque",
+  "bne_rr_fr_reflective_red": {
+    "name": "bne_rr_fr_reflective_red",
+    "mapTo": "bne_rr_fr_reflective_red",
     "class": "Material",
     "version": 1.5,
-    "persistentId": "ae91b9d2-243b-5ac5-8adf-0e85d0173d61",
+    "persistentId": "1655b6d1-8e3f-563a-b93a-d11c0fa84873",
     "Stages": [
       {
-        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/bne_rr_fr_plaque.dds",
-        "metallicFactor": 0,
-        "roughnessFactor": 0.4,
+        "baseColorFactor": [
+          0.62,
+          0.05,
+          0.04,
+          1.0
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.45,
+        "retroreflectivity": 0.8
+      },
+      {},
+      {},
+      {}
+    ]
+  },
+  "bne_rr_fr_reflective_white": {
+    "name": "bne_rr_fr_reflective_white",
+    "mapTo": "bne_rr_fr_reflective_white",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "33141f8b-bae6-57be-8be8-058144070b36",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.86,
+          0.86,
+          0.84,
+          1.0
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.5,
         "retroreflectivity": 0.8
       },
       {},
