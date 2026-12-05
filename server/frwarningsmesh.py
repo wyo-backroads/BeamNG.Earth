@@ -11,12 +11,13 @@ import numpy as np
 
 import dmath
 import frroadmesh as fr
+import frwarningart
 import signmesh as sm
-from frscenery_signs import _triangle_outline
+from frscenery_signs import _paint, _triangle_outline
 
 
-TRIANGLES = frozenset(('AB1', 'AB25', 'A3', 'A3A', 'A3B', 'A4', 'A13A', 'A13B', 'A14',
-                       'A15A1', 'A15A2', 'A15B', 'A17', 'A18'))
+TRIANGLES = frwarningart.BENDS | frozenset(('AB1', 'AB2', 'AB25', 'A3', 'A3A', 'A3B', 'A4', 'A13A', 'A13B',
+                                           'A14', 'A15A1', 'A15A2', 'A15B', 'A17', 'A18'))
 INFORMATION = frozenset(('C1A', 'C4A', 'C4B', 'C12', 'C13A'))
 PEDESTRIAN_ZONE = 'B54'
 PEDESTRIAN_ZONE_END = 'B55'
@@ -205,9 +206,9 @@ def _deer(ink):
 
 
 def _warning(ink, code):
-    if code == 'AB1':
-        for side in (-1, 1):
-            ink.stroke(((side * .133, -.253), (-side * .133, .013)), .061)
+    if outline := frwarningart.outline(code):
+        _paint(ink.mesh, sm.print_ink(sm.BLACK), [(x*ink.size, ink.z+z*ink.size) for x, z in outline],
+               y=fr.LETTERING_Y)
     elif code == 'AB25':
         _roundabout(ink)
     elif code in ('A3', 'A3A', 'A3B'):

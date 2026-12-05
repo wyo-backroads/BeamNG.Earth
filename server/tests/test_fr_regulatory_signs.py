@@ -29,6 +29,34 @@ class FrenchMappedSignsTest(unittest.TestCase):
         self.assertEqual(signs._faces('DE:B0;B6d,M9z[SAUF RIVERAINS];FR:C4b;FR:B25[²]'), ())
         self.assertEqual(signs._faces('FR:B7a,[Sauf Riverains]'), ())
 
+    def test_mapped_bend_variants_keep_direction_and_can_share_a_distance_tab(self):
+        faces = signs._faces('FR:A1a;FR:A1b;FR:A1c,M1[150 m];FR:A1d')
+        self.assertEqual(faces, (signs.Face('A1A'), signs.Face('A1B'),
+                                 signs.Face('A1C', plate=('M1', '150 m')), signs.Face('A1D')))
+        mesh = sm.Mesh()
+        site = signs.Site('n1', (52., 35.), faces[2:3], side=1, way=20)
+        args = dict(way_ids={'road': 20}, country_at=lambda *_: 'FR', sites=[site])
+        self.assertFalse(signs.add(FRAME, roads(-1), BOX, mesh, **args))
+        [placed] = signs.add(FRAME, roads(1), BOX, mesh, **args)
+        self.assertEqual(placed['codes'], ['A1C'])
+        self.assertIn(sm.print_ink(sm.BLACK), mesh.tm)
+
+    def test_bundled_ab2_stack_renders_offline_and_updates_once_from_live_tags(self):
+        frame = geodesy.EnuFrame(46.2814424, 6.3508433)
+        box = (-80., -35., 80., 35.)
+        [bundled] = {s for s in signs.nearby(frame, box) if s.ident == 'n3985382672' and s.side == -1}
+        self.assertEqual(bundled.faces, (signs.Face('AB2'), signs.Face('B33', 50)))
+        paths = [(fid, spec, line-[46., 46., 0.], lon) for fid, spec, line, lon in roads(-1)]
+        args = dict(way_ids={}, country_at=lambda *_: 'FR')
+        [offline] = signs.add(frame, paths, box, sm.Mesh(), **args)
+        self.assertEqual(offline['codes'], ['AB2', 'B33'])
+        live = signs.Site(bundled.ident, bundled.xy, (signs.Face('AB2'), signs.Face('B31')), side=bundled.side)
+        priority = signs.frprioritywarning.Site(live.ident, live.xy, 'warning', live.side)
+        self.assertEqual(signs.include_priority_sites((), (priority,))[0].faces, (signs.Face('AB2'),))
+        live_sites = signs.include_priority_sites((live,), (priority,))
+        [preferred] = signs.add(frame, paths, box, sm.Mesh(), mapped_sites=live_sites, **args)
+        self.assertEqual(preferred['codes'], ['AB2', 'B31'])
+
     def test_winter_codes_keep_supported_legends_and_render_entry_dates(self):
         faces = signs._faces('FR:A4,M9z[verglas frequent];B26,M9z[en cas de neige ou de verglas];B44;'
                              'B58,M11b1[du 01/11 au 31/03],M9z[Rappel];B59')

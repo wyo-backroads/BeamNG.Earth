@@ -89,6 +89,19 @@ class FrenchBridgeDecorTest(unittest.TestCase):
         self.assertGreater(placed['pos'][2], 166.5)
         self.assertIn(signmesh.BLUE, mesh.tm)
 
+    def test_inferred_plates_use_public_decks_and_do_not_invent_structure_numbers(self):
+        part = bridge('local', 0., 110., 0)
+        part = (part[0], part[1]._replace(cls='primary', oneway=False), *part[2:])
+        parapets = [parapet(-5.45, 110., -1, 0), parapet(5.45, 110., 1, 0)]
+        mapped = {'local': (42, 'D 1084', '')}
+        mesh = signmesh.Mesh()
+        rows = frbridgedecor.inferred_plates(FRAME, BOX, [part], parapets, (), mapped, (), mesh)
+        self.assertEqual([row['name'] for row in rows], ['PONT D 1084', 'PONT D 1084'])
+        self.assertCountEqual([int(row['into'][0]) for row in rows], [1, -1])
+        self.assertTrue(all(row['inferred'] and 'structure_ref' not in row for row in rows))
+        self.assertTrue(all(abs(row['pos'][1]) > 5.45 for row in rows))
+        self.assertFalse(frbridgedecor.inferred_plates(FRAME, BOX, [part], [], (), mapped, (), mesh))
+
 
 if __name__ == '__main__':
     unittest.main()

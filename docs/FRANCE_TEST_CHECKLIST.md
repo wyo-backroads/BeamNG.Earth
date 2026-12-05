@@ -54,7 +54,10 @@ The tester uses BeamNG’s stock plate fallback. An update removes the old map-s
 - **Nationwide destination fallback.** Where evidence is available, check motorway and ordinary road route numbers, directional arrows, place names, motorway panels, service destinations and names. Start at the Marck A16 approach and then try a similar route elsewhere in France.
 - **French rural and motorway details.** Look for campsites, service and toll approaches, route panels, priority signs, emergency phones and shoulder lay-bys, tunnel entrance and exit signs, and local attractions. Their placement depends on available map data.
 - **Inferred roadside details.** Mapped and reviewed equipment takes priority over inferred candidates on the same approach. Long motorway tunnels and documented speed-control corridors can receive overhead gantries where the road geometry leaves room. Inferred displays use a documented normal speed when it agrees with the road data. Other displays are dark. Eligible motorway approaches to named river crossings can get a river-name board where the verge has room.
-- **Digital message boards.** Look for overhead cabinets at major motorway tunnel approaches and pole-mounted boards at suitable Bordeaux motorway junction approaches. Mapped equipment and documented installations take priority. A board stays dark when its message is unknown. The photographed A40 message is a fixed reference display.
+- **Digital message boards.** Look for overhead and pole-mounted boards along French motorways and eligible divided trunk roads, including tunnel and motorway junction approaches. Mapped and documented equipment takes priority. Some inferred boards show a fixed safety message and others are dark.
+- **FM 107.7 and bridge details.** Check for plain FM 107.7 signs at regular intervals along eligible autoroute shoulders. Mapped radio signs and the photographed APRR board take priority. Eligible parapets can carry blue bridge plates, and clear approaches to named river crossings can carry black river-name signs.
+- **Bend and intersection warnings.** Compare both left and right warning signs. The painted single and double bends use the same pictograms on mapped and generated triangles. Check room around the cross and priority symbols inside the red border.
+- **Town signs with route plates.** When a cartouche appears above a French town name, check both faces for clear route lettering and look for the main posts to end behind the nameplate.
 - **French viaducts.** Check the two horizontal steel rails, regularly spaced braces and low concrete curb on eligible long bridges. At Nantua, drive the westbound deck back toward Chamoise to check the transitions and the middle of the span.
 - **Speed reminders.** Check for more frequent **RAPPEL** plates below confirmed speed limits on motorways and selected rural roads. Surveyed positions are used where they match one unique carriageway and its current mapped limit. Drive the posted direction to see the front of the board.
 - **Destination distances.** Look for more frequent blue kilometre boards on connected motorways and divided trunk roads. Locations with known destinations are sampled every 20 km, with route distances estimated from the directed road network. Photographed and mapped distance boards take priority.
@@ -139,6 +142,8 @@ Coordinates point to the feature or an approach area. Choose a nearby driving la
 | A40 westbound Chamoise approach | `46.14166, 5.62664` | Head west across the viaduct for dark curved gantries on the approach to the tunnel |
 | A40 westbound Chamoise portal | `46.14195, 5.61493` | Look for a dark message cabinet sharing the curved lane-control frame |
 | A630 toward the A62, Bordeaux | `44.77847, -0.56769` | Look for a pole-mounted digital board on the approach to the motorway branch |
+| A63 near Cestas | `44.74005, -0.71168` | Look for the roadside digital board reading **RESTEZ VIGILANTS** |
+| A89 near PR 98 | `45.10913, 0.50483` | Look for a plain FM 107.7 board on the shoulder |
 | A6 northbound near Taponas | `46.10885, 4.75911` | Look for the three-register exit 29 guide, with green and white destination panels below the 20 km header |
 | A6 northbound at l’Ardière | `46.11134, 4.76092` | Look for the black river-name sign before the crossing, the blue PI 411.1 plaque on the bridge, then the FM 107.7 and A6 411 boards near `46.11258, 4.76160` |
 | A6 toward Paris, PR 379 | `46.38354, 4.84935` | Look for an inferred plain FM 107.7 board on the right shoulder |
@@ -146,6 +151,7 @@ Coordinates point to the feature or an approach area. Choose a nearby driving la
 | A22 toward Lille | `50.75752, 3.15118` | Head southwest for the first of four gantries placed from the documented motorway reference points. Look for two **110** faces at this station. |
 | A25 toward Lille | `50.71062, 2.77671` | Look for two **130** faces above the Lille-bound lanes, with the supports outside the pavement |
 | A10, La Loire at Tours | `47.40374, 0.71329` | Look for the black river-name board on the approach to the crossing |
+| D1084, L’Ain near Chazey-sur-Ain | `45.90720, 5.23615` | Look for the black river-name board and for a blue **PONT** plaque near `45.90709, 5.23484` |
 | A40 Sylans exit 9 eastbound | `46.15042, 5.64052` | Head northeast for the 500 m Saint-Germain-de-Joux and Aire du Lac guide |
 | A40 Sylans exit 9 westbound | `46.15986, 5.65123` | Head southwest for the 150 m Nantua and Aire des Neyrolles guide, then the decision gantry |
 | Route du Val-Fleury westbound | `45.5228189, 4.4992638` | Start at heading 246° and follow the bend to the 80 km/h **RAPPEL** board |
@@ -171,6 +177,9 @@ Coordinates point to the feature or an approach area. Choose a nearby driving la
 | Lyon, Cafétéria Horizon | `45.76320, 4.82229` | Check the university cafeteria above Montée Nicolas de Lange |
 | Lyon, ECAM Bonnetain building | `45.76546, 4.82450` | Check the classroom building’s façade |
 | Lyon, Roman theatre | `45.75953, 4.82159` | Face northwest. Check that the two tall white blocks are gone from the garden by the paths. |
+| Arques-la-Bataille, D154 | `49.89107, 1.11795` | Check the route cartouche from both sides and the tips of both support posts |
+| Arques-la-Bataille, Notre-Dame-de-l’Assomption | `49.88218, 1.12820` | Look for the low slate nave, taller chancel and detailed bell tower |
+| Arques-la-Bataille, château | `49.87748, 1.12681` | Circle the castle in free camera to check the curtain walls, open courts and hillside grade |
 | Paris, Pitié-Salpêtrière | `48.83680, 2.36442` | Check the Antonin Gosset hospital building for a civilian façade |
 | Dijon, Place des Cordeliers | `47.31900, 5.04038` | Look for a bench and litter bin near the edge of the pedestrian square |
 | Dijon, Place des Ducs de Bourgogne | `47.32209, 5.04224` | Check that the mapped bench and litter bin have no generated duplicates |

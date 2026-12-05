@@ -1,4 +1,4 @@
-"""Serviced French motorway structures and accessories on the rendered deck."""
+"""Details for French road structures and accessories on the rendered deck."""
 
 from functools import lru_cache
 import hashlib
@@ -20,7 +20,7 @@ import roadphones
 import signmesh
 
 
-VERSION = 'fr-bridge-decor-2'
+VERSION = 'fr-bridge-decor-3'
 # The photo places the plaque just beyond the eastbound Chamoise portal.
 # Approximate longitudinal station on the surveyed exit deck, OSM w990570483.
 NANTUA = (46.14140, 5.61376)
@@ -31,6 +31,7 @@ NANTUA_HEIGHT = 1.47
 BRIDGE_ID_DATA = Path(__file__).with_name('data') / 'fr_bridge_ids.json'
 BRIDGE_ID_WIDTH = .58
 BRIDGE_ID_HEIGHT = .52
+PLATE_ROADS = frozenset(('motorway', 'trunk', 'primary', 'secondary'))
 
 
 @lru_cache(maxsize=1)
@@ -270,6 +271,78 @@ def _draw_bridge_id(mesh, face, travel, labels, side):
     # A short outer-side arm keeps the face clear of the road and bolts to the rendered rail or kerb.
     mesh.box(signmesh.METAL, (-.15 * side, .045, -.033), (.17, .035, .029))
     mesh.box(signmesh.METAL, (0., .043, .15), (.026, .026, .18))
+
+
+def plate_source(feats, i, way):
+    """Public bridge labels only. A road reference is not a structure number."""
+    from frrouteinfo import _value
+    from genground import _tags
+
+    tags = _tags(feats, i)
+    access = (tags.get('motor_vehicle') or tags.get('vehicle') or tags.get('access')
+              or _value(feats, i, 'osm_access'))
+    if access in ('private', 'no', 'employees', 'customers', 'permit'):
+        return None
+    refs = tags.get('ref') or _value(feats, i, 'osm_ref') or _value(feats, i, 'ref')
+    ref = next((value.strip() for value in refs.split(';')
+                if frroadmesh.ROUNDABOUT_ROUTE_REF.fullmatch(value.strip())), '')
+    name = _value(feats, i, 'osm_bridge_name') or tags.get('bridge:name') or ''
+    road_name = tags.get('name') or _value(feats, i, 'name')
+    if not name and road_name.casefold().startswith(('pont ', 'viaduc ')):
+        name = road_name
+    return way, ref, signmesh.clean(name)
+
+
+def inferred_plates(frame, box, parts, parapets, lowered, mapped, occupied, mesh):
+    """Mount neutral identification plates where the mapped bridge has a usable edge."""
+    from furniture import _arclen, _at
+
+    network = [(fid, spec, np.c_[xy, z], lon) for fid, spec, xy, z, lon in parts
+               if spec.kind in ('paved', 'cobble') and len(xy) >= 2 and np.isfinite(z).all()]
+    reviewed = [(np.asarray(frame.geodetic_to_enu(row['point'][1], row['point'][0], 0.))[:2],
+                 row['travel'], set(row['ways'])) for row in _bridge_id_catalogue()[1]
+                if not row.get('inferred')]
+    reviewed.append((np.asarray(frame.geodetic_to_enu(*NANTUA, 0.))[:2], (1., 0.), NANTUA_WAYS))
+    placed, seen, positions = [], set(), list(occupied)
+    for fid, spec, line, _ in sorted(network, key=lambda road: str(road[0])):
+        info = mapped.get(fid)
+        if info is None or spec.link or spec.cls not in PLATE_ROADS or spec.width < 6.:
+            continue
+        way, ref, name = info
+        length = float(_arclen(line)[-1])
+        if length < (15. if spec.cls in ('motorway', 'trunk') else 28.):
+            continue
+        for sense in (spec.dir,) if spec.oneway else (1, -1):
+            if not sense:
+                continue
+            directed = line[::sense]
+            (point,), (travel,) = _at(directed, np.array([min(16., .33*length)]))
+            if not geotiles.box_owns(box, *point[:2]):
+                continue
+            if any(way in ids and dnp.dot(travel, heading) > .72 and _project(anchor, line)[0] <= 4.
+                   for anchor, heading, ids in reviewed):
+                continue
+            mount = _parapet(point[:2], travel, point[2], spec.width/2, parapets, lowered, 1)
+            if mount is None:
+                continue
+            edge, outward, clearance = mount
+            face = edge + np.r_[outward * .29, clearance]
+            if (not _outside(face[:2], face[2], BRIDGE_ID_WIDTH, travel, network, fid)
+                    or any(dnp.norm(face[:2]-pos[:2]) < 2. for pos in positions)):
+                continue
+            lat, lon, _ = frame.enu_to_geodetic(*point[:2], 0.)
+            ident = f'bridge-plate/{way or fid}/{lat:.5f},{lon:.5f}'
+            if ident in seen:
+                continue
+            seen.add(ident)
+            positions.append(face)
+            label = name or ref
+            lines = ('PONT', label, '') if label else ('', 'PONT', '')
+            _draw_bridge_id(mesh, face, travel, lines, 1)
+            placed.append(dict(id=ident, kind='bridge-id', name=' '.join(s for s in lines if s),
+                               pos=face.tolist(), into=travel.tolist(), route=ref,
+                               support='deck-parapet', inferred=True, source='Mapped bridge geometry'))
+    return placed
 
 
 def bridge_ids(frame, box, roads, parapets, lowered, ways, mesh):

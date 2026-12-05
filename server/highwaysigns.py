@@ -28,7 +28,7 @@ import throughsigns
 import travelboards
 
 log = logging.getLogger('earthd.highwaysigns')
-FRANCE_LAYOUT_VERSION = 23
+FRANCE_LAYOUT_VERSION = 24
 FRANCE_OVERLAY_DIR = Path(__file__).with_name('data') / 'fr_signs'
 FRANCE_MATCH_M = 150.
 FRANCE_MAIN_TAGS = ('highway', 'ref', 'lanes', 'int_ref', 'oneway', 'motorroad', 'expressway')
@@ -619,7 +619,7 @@ def build_tile(md, frame, tx, ty, elev, chunks=(), left_hand=False, mph=True, ur
                                                frame, context, road_features, box, left_hand, chunks=chunks)
             inferred_displays = _optional_french('variable message board approaches', frvms.rows, tunnel_rows,
                                                  frame, context, box, left_hand, tunnel_rows=tunnel_rows,
-                                                 objects=objects)
+                                                 objects=objects, road_features=road_features, chunks=chunks)
             decor_rows = [*decor_rows, *inferred_displays]
             decor_margin = frroaddecor.HALO_M if decor_rows else 0.
             planned = None

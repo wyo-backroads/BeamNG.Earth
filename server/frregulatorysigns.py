@@ -16,6 +16,7 @@ import frlocaldirections as local
 import frprioritywarning
 import frregulatorymesh
 import frroadmesh
+import frwarningart
 import furniture
 import geotiles
 import mapgeom
@@ -25,6 +26,7 @@ import signshards
 
 
 DATA = Path(__file__).with_name('data') / 'fr_regulatory_signs.json.gz'
+RADIO_DATA = DATA.with_name('fr_radio_signs.json.gz')
 WINTER_DATA = DATA.with_name('fr_winter_signs.json.gz')
 WINTER_PASSES = DATA.with_name('fr_winter_passes.json.gz')
 WINTER_ZONES = DATA.with_name('fr_winter_zones.json.gz')
@@ -78,6 +80,7 @@ class Face:
     speed: int | None = None
     plate: tuple | None = None
     extent: tuple | None = None
+    frequency: str | None = None
 
 
 @dataclass(frozen=True)
@@ -122,6 +125,8 @@ def _plate(code, supplement, value):
         return supplement, ''
     if code == 'A13A' and supplement in ('M9', 'M9Z') and _winter_legend(value) == 'ECOLE':
         return 'M9Z', 'ÉCOLE'
+    if code == 'CE22' and supplement in ('M9', 'M9Z') and _winter_legend(value) in ('APRR', 'SANEF', 'INFO-ROUTE'):
+        return 'M9Z', _winter_legend(value)
     if supplement in ('M9', 'M9Z') and (legend := WINTER_LEGENDS.get(code, {}).get(_winter_legend(value))):
         return 'M9Z', legend
     return None
@@ -154,11 +159,19 @@ def _faces(text):
     for code, value, plates in groups:
         if _renderer(code) is None:
             continue
-        speed = None
+        speed = frequency = None
         if code in NUMERIC:
             if not (value and value.isascii() and value.isdigit() and 5 <= int(value) <= 130):
                 continue
             speed = int(value)
+        elif code == 'CE22' and value:
+            match = re.fullmatch(r'\s*(?:FM\s*)?(\d{2,3})(?:[.,](\d))?\s*(?:MHZ)?\s*', value)
+            if match is None:
+                continue
+            mhz = float(f'{match[1]}.{match[2] or 0}')
+            if not 87.5 <= mhz <= 108.:
+                continue
+            frequency = f'{mhz:.1f}'
         elif value and not (code == 'B58' and _is_winter_period(value)):
             continue
         if code == 'B58':
@@ -178,7 +191,7 @@ def _faces(text):
                     continue
             else:
                 continue
-        face = Face(code, speed, plate, extent)
+        face = Face(code, speed, plate, extent, frequency)
         if face not in rows:
             rows.append(face)
     return tuple(rows)
@@ -193,6 +206,11 @@ def _directions(tags):
             directions[(side, None)] = names
     if names := _faces(tags.get('traffic_sign', '')):
         direct = str(tags.get('traffic_sign:direction', tags.get('direction', ''))).strip().lower()
+        if ';' in direct and all(face.code == 'CE22' for face in names):
+            bearings = [frprioritywarning._bearing(value.strip()) for value in direct.split(';')]
+            if all(bearing is not None for bearing in bearings):
+                directions.update({(0, bearing): names for bearing in bearings})
+            return directions
         side = TAG_SIDES.get(direct, 0)
         bearing = frprioritywarning._bearing(direct)
         if not direct or side or bearing is not None:
@@ -226,8 +244,8 @@ def _source_rows(source, inferred, allowed=ICE_CODES):
 def _bundle():
     buckets = defaultdict(list)
     digests = []
-    sources = ((DATA, None), (STREET_RESTRICTIONS, None), (WINTER_DATA, None), (WINTER_PASSES, ICE_CODES), (WINTER_ZONES, ZONE_CODES),
-               (WINTER_CHAIN, CHAIN_CODES | ICE_CODES))
+    sources = ((DATA, None), (RADIO_DATA, None), (STREET_RESTRICTIONS, None), (WINTER_DATA, None),
+               (WINTER_PASSES, ICE_CODES), (WINTER_ZONES, ZONE_CODES), (WINTER_CHAIN, CHAIN_CODES | ICE_CODES))
     for path, allowed in sources:
         try:
             content = path.read_bytes()
@@ -247,7 +265,7 @@ def _bundle():
 
 
 def version():
-    return _bundle()[1]
+    return frwarningart.SIGNATURE + ':ab2-mapped:' + (_bundle()[1] or 'no-mapped-regulatory-index')
 
 
 def _in_frame(frame, rows):
@@ -423,7 +441,10 @@ def _draw(mesh, position, travel, faces, size):
             height = _draw_plate(mesh, w, height, face.plate)
         if face.code == 'B58':
             height = _draw_plate(mesh, w, height, WINTER_PERIOD)
-        renderer.draw(mesh, face.code, size=size, centre_z=height+h/2, speed=face.speed)
+        if face.code == 'CE22':
+            renderer.draw(mesh, face.code, size=size, centre_z=height+h/2, frequency=face.frequency)
+        else:
+            renderer.draw(mesh, face.code, size=size, centre_z=height+h/2, speed=face.speed)
         height += h+.046
     mesh.box(sm.METAL, (0., .064, (height-.19)/2), (.033, .034, (height+.13)/2))
     return [face.code for face in faces]
@@ -445,17 +466,44 @@ def _covered_by_mapping(site, mapped, xy):
     return False
 
 
-def add(frame, roads, box, mesh, *, way_ids, country_at, mapped_sites=(), ground=None, obstacles=None,
-        decks=(), guardrails=(), pavement_rings=(), occupied=(), roundabout_arrows=(), sites=None):
-    """Fit verified regulatory/information signs to the visible shoulder."""
+def _pins(bundled, mapped_sites, box, halo):
     pins = {}
-    bundled = nearby(frame, box) if sites is None else sites
     for site in (*bundled, *mapped_sites):
-        if local._near_box(box, site.xy, HALO_M):
+        if local._near_box(box, site.xy, halo):
             key = site.ident, site.side, site.bearing, site.inferred
             if key in pins and site.way is None:
                 site = Site(site.ident, site.xy, site.faces, site.side, site.bearing, pins[key].way, site.inferred)
             pins[key] = site
+    return pins
+
+
+def include_priority_sites(mapped_sites, priority_sites):
+    """Retain explicit AB2 nodes received through the dedicated priority feed."""
+    mapped_sites = tuple(mapped_sites)
+    existing = {(site.ident, site.side, site.bearing) for site in mapped_sites
+                if any(face.code == 'AB2' for face in site.faces)}
+    extra = tuple(Site(site.ident, site.point, (Face('AB2'),), site.side, site.bearing)
+                  for site in priority_sites if site.kind == 'warning'
+                  and (site.ident, site.side, site.bearing) not in existing)
+    return (*mapped_sites, *extra)
+
+
+def priority_anchors(frame, box, roads, way_ids, mapped_sites=()):
+    """Find directed mapped AB2 approaches before the priority planner fills gaps."""
+    margin = frprioritywarning.MARGIN_M
+    pins = _pins(nearby(frame, box, halo=margin), mapped_sites, box, margin)
+    sites = [site for site in pins.values() if not site.inferred and any(f.code == 'AB2' for f in site.faces)]
+    if not sites:
+        return []
+    rows = _road_candidates(roads)
+    return [(found[1][:2], found[2]) for site in sites if (found := _match(site, rows, way_ids)) is not None]
+
+
+def add(frame, roads, box, mesh, *, way_ids, country_at, mapped_sites=(), ground=None, obstacles=None,
+        decks=(), guardrails=(), pavement_rings=(), occupied=(), roundabout_arrows=(), sites=None):
+    """Fit verified regulatory/information signs to the visible shoulder."""
+    bundled = nearby(frame, box) if sites is None else sites
+    pins = _pins(bundled, mapped_sites, box, HALO_M)
     if not pins:
         return []
     rows = _road_candidates(roads)

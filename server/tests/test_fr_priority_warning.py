@@ -1,10 +1,12 @@
 """French AB2 needs a mapped warning or a real side-road control."""
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
 import frprioritywarning as ab2
+import frregulatorysigns as regulatory
 import geodesy
 import mapgeom
 import signmesh
@@ -71,6 +73,18 @@ class PointPriorityTest(unittest.TestCase):
                          {('mapped', (1., 0.)), ('side-road-controls', (-1., 0.))})
         self.assertTrue(ab2.has_controls([known], BOX))
         self.assertEqual(place(sites=(known,), country=lambda *_: None)[0], [])
+
+    def test_bundled_ab2_suppresses_only_its_own_inferred_approach(self):
+        site = regulatory.Site('n21', (-148., -6.), (regulatory.Face('AB2'),), side=1)
+        with patch.object(regulatory, 'nearby', return_value=[site]):
+            anchors = regulatory.priority_anchors(FRAME, BOX, T, {})
+        [point, travel], = anchors
+        self.assertEqual(tuple(point), (-148., 0.))
+        self.assertEqual(tuple(travel), (1., 0.))
+        signs, _ = place(mapped_anchors=anchors, render_explicit=False)
+        [inferred] = signs
+        self.assertEqual(inferred['into'], [-1., 0.])
+        self.assertEqual(inferred['source'], 'side-road-controls')
 
     def test_tile_border_has_one_owner_and_occupied_board_uses_a_safe_station(self):
         full, _ = place()

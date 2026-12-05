@@ -15690,18 +15690,23 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                         pavement_rings=(np.asarray(ch['poly'])[:, :2] for ch in chunks if ch['m'] in
                                         (LOOK['paved']['m'], CONCRETE['m']) and len(ch.get('poly', ())) >= 3),
                     ))
+                    regulatory_sites = french_regulatory_signs or ()
                     if priority_context:
                         import frprioritywarning
 
+                        regulatory_sites = frregulatorysigns.include_priority_sites(
+                            regulatory_sites, french_priority_warnings)
+                        mapped_ab2 = frregulatorysigns.priority_anchors(
+                            frame, own_box, [*roads, *advance_context], way_ids, regulatory_sites)
                         added.extend(frprioritywarning.add(
                             frame, roads, own_box, country_at, mesh, mapped_sites=french_priority_warnings,
                             signals=signals, roundabouts=roundabouts, way_ids=way_ids, context_roads=advance_context,
                             ground=ground, obstacles=sign_obstacles, decks=terrain_decks, guardrails=guardrail_rows,
-                            pavement_rings=pavement_rings,
+                            pavement_rings=pavement_rings, mapped_anchors=mapped_ab2, render_explicit=False,
                             occupied=[r['pos'][:2] for r in (*sign_records, *added) if 'pos' in r]))
                     added.extend(frregulatorysigns.add(
                         frame, [*roads, *advance_context], own_box, mesh, way_ids=way_ids, country_at=country_at,
-                        mapped_sites=french_regulatory_signs or (), ground=ground, obstacles=sign_obstacles,
+                        mapped_sites=regulatory_sites, ground=ground, obstacles=sign_obstacles,
                         decks=terrain_decks, guardrails=guardrail_rows, pavement_rings=pavement_rings,
                         occupied=[r['pos'][:2] for r in (*sign_records, *added) if 'pos' in r],
                         roundabout_arrows=[(r['pos'], r['into']) for r in (*sign_records, *added)
@@ -15753,6 +15758,18 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                                 ways[fid] = osmtags.way_id(str(ids[i]))
                     added.extend(frbridgedecor.nantua(frame, own_box, bridge_roads, parapets, lowered, ways, mesh))
                     added.extend(frbridgedecor.bridge_ids(frame, own_box, bridge_roads, parapets, lowered, ways, mesh))
+                if french and parapets and bridge_parts:
+                    plate_sources = {}
+                    for fid, spec, *_ in bridge_parts:
+                        if fid in bseen and spec.cls in frbridgedecor.PLATE_ROADS and not spec.link:
+                            feats, index, _ = bseen[fid]
+                            records = feats.attrs.get('src_record')
+                            way = osmtags.way_id(str(records[index])) if records is not None else None
+                            plate_sources[fid] = frbridgedecor.plate_source(feats, index, way)
+                    if plate_sources:
+                        added.extend(frbridgedecor.inferred_plates(
+                            frame, own_box, bridge_parts, parapets, lowered, plate_sources,
+                            [np.asarray(row['pos']) for row in (*sign_records, *added) if 'pos' in row], mesh))
                 if french and (bridge_roads or sum(sp.cls == "motorway" and sp.oneway and not sp.link
                                                    for _, sp, _, _ in roads) >= 2):
                     import frmotorwaymarkers
@@ -15766,12 +15783,13 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                         added.extend(mounted)
                     if markers:
                         pavement = signplacement.pavement([(sp.width / 2, line) for _, sp, line, _ in roads]
-                                                         + [(half, line) for line, half in terrain_decks])
+                                                         + [(half, line) for line, half in terrain_decks], pavement_rings)
                         obstacles = sign_obstacles if sign_obstacles is not None else signplacement.Context(ground=ground)
                         added.extend(frmotorwaymarkers.add(
                             frame, roads, own_box, kit, mesh,
                             pavement, obstacles, frlocaldirections.barrier_context(guardrail_rows),
                             guardrails_rows=guardrail_rows, decks=terrain_decks, data=markers, way_ids=way_ids,
+                            mapped_sites=french_regulatory_signs or (),
                             occupied=[r['pos'][:2] for r in (*sign_records, *added) if 'pos' in r]))
                 if french and construction is not None and roads:
                     import frworkzones

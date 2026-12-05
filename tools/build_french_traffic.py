@@ -9,6 +9,7 @@ from functools import lru_cache
 import json
 import math
 from pathlib import Path
+import sys
 import uuid
 
 try:        # (first: numpy's AVX-512 kernels held back before anything imports numpy, tools/npyfirst.py)
@@ -22,6 +23,9 @@ from build_rail_crossing_props import Mesh, write_dae
 from mod_textures_dds import open_texture
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'server'))
+from frwarningart import outline as warning_outline  # noqa: E402
+
 OUT = ROOT / "mod/beamng_earth/levels/beamng_earth/art/shapes/beamngEarth/fr_traffic"
 VFS = "/levels/beamng_earth/art/shapes/beamngEarth/fr_traffic"
 KINDS = ("fr_noentry", "eu_noentry", "fr_giveway_m9c", "fr_a1a", "fr_a1b", "fr_a1c", "fr_a1d")
@@ -95,24 +99,12 @@ def texture(kind, size=1024):
         outer = [(0., .067), (1., .067), (.5, .933)] if inverted else [(0., .933), (1., .933), (.5, .067)]
         centre = np.asarray(outer).mean(axis=0)
         d.polygon(xy(outer), fill=WHITE)
-        for factor, colour in ((.965, RED), (.70, WHITE)):
+        for factor, colour in ((.965, RED), (.70 if inverted else .74, WHITE)):
             poly = centre + (np.asarray(outer) - centre) * factor
             d.polygon(xy(poly), fill=colour)
         if not inverted:
-            # Right bend, or successive bends with the first to the right, when
-            # read bottom-to-top. Left variants mirror the actual painted face.
-            multi = kind in {"fr_a1c", "fr_a1d"}
-            if multi:
-                points = [(.41, .78), (.41, .70), (.61, .60), (.61, .51), (.5, .44), (.5, .40)]
-            else:
-                points = [(.41, .78), (.41, .67), (.42, .63), (.46, .59), (.60, .59)]
-            # Rounded joins and a proper arrow head, not a thin polyline symbol.
-            d.line(xy(points), fill=BLACK, width=int(.082 * size), joint="curve")
-            if multi:
-                head = [(.43, .46), (.50, .34), (.57, .46)]
-            else:
-                head = [(.55, .51), (.66, .59), (.55, .67)]
-            d.polygon(xy(head), fill=BLACK)
+            code = 'A1C' if kind in {'fr_a1c', 'fr_a1d'} else 'A1A'
+            d.polygon(xy([(.5+x, .5-z) for x, z in warning_outline(code)]), fill=BLACK)
             if kind in {"fr_a1b", "fr_a1d"}:
                 im = ImageOps.mirror(im)
     return im.resize((512, 512), Image.Resampling.LANCZOS)

@@ -60,8 +60,9 @@ def _catalogue():
 
 def version():
     import frregionborders
+    import frrivercrossings
 
-    return _catalogue()[0], frregionborders.version()
+    return _catalogue()[0], frregionborders.version(), frrivercrossings.VERSION
 
 
 def records(frame, box, halo=HALO_M):
@@ -238,11 +239,32 @@ def _reviewed_crossing(name, near, travel, reviewed):
 
 def _river_priority(frame, sites):
     """Resolve duplicate river boards before terrain relocation and tile ownership."""
+    from frdestinations import key
+
+    def river_name(site):
+        name = key(site.get('name', ''))
+        first, _, last = name.partition(' ')
+        return last if first in ('L', 'LE', 'LA', 'LES') and last else name
+
     rivers = [dict(site, ways=site.get('road_ids', ())) for site in sites if site['kind'] == 'river']
     preferred = inferredsigns.prioritized(
         frame, rivers, distance=RIVER_REVIEW_M, lateral=12.,
-        family=lambda site: ' '.join(site.get('name', '').casefold().split()))
+        family=river_name)
     return {site['id'] for site in preferred}
+
+
+def _local_rivers(frame, box, context, chunks, md, left_hand, catalogued):
+    import frrivercrossings
+
+    records = [site for site in catalogued if 'feature_point' in site]
+    points = exitsigns._xy(frame, [site['feature_point'] for site in records]) if records else ()
+    selected = []
+    for site in frrivercrossings.records(frame, box, context, chunks, md, left_hand):
+        p, = exitsigns._xy(frame, [site['feature_point']])
+        if not any(inferredsigns.directed_conflict(p, site['travel'], q, other['travel'], distance=28., lateral=9.)
+                   for other, q in zip(records, points)):
+            selected.append(site)
+    return selected
 
 
 def placements(frame, context, box, elev, chunks=(), left_hand=False, occupied=(), md=None, *, sites=None):
@@ -261,10 +283,14 @@ def placements(frame, context, box, elev, chunks=(), left_hand=False, occupied=(
             sites.extend(site for site in records(frame, box, HALO_M + REGIONAL_REVIEW_M)
                          if site['kind'] == 'regional_welcome')
             sites.extend(crossings)
-        if any(site['kind'] == 'river' and site.get('inferred') for site in sites):
+        if chunks or any(site['kind'] == 'river' and site.get('inferred') for site in sites):
+            from highwaysigns import _optional_french
+
             sites = [site for site in sites if site['kind'] != 'river']
-            sites.extend(site for site in records(frame, box, HALO_M + RIVER_REVIEW_M)
-                         if site['kind'] == 'river')
+            rivers = [site for site in records(frame, box, HALO_M + RIVER_REVIEW_M) if site['kind'] == 'river']
+            sites.extend(rivers)
+            sites.extend(_optional_french('mapped river crossings', _local_rivers, [],
+                                          frame, box, context, chunks, md, left_hand, rivers))
     river_ids = _river_priority(frame, sites)
     ordered = sorted(sites, key=lambda row: (bool(row.get('inferred')), bool(row.get('region_codes')),
                                              row['kind'] not in FACILITIES,

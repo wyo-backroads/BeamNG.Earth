@@ -12,6 +12,7 @@ import frhighwaysigns
 import frregulatory
 import frroadmesh
 import frsignshoulder
+import frwarningsmesh
 import frmotorway_layout
 import furniture
 import islands
@@ -380,13 +381,6 @@ def _triangle(mesh, z, down=False):
     mesh.face(sm.WHITE, [(x, y, z+h) for x, h in inner])
 
 
-def _curve_symbol(mesh, z, side):
-    p = [(-.157, -.265), (-.157, -.101), (-.134, -.009), (-.082, .066), (-.011, .119),
-         (.092, .145), (.148, .145), (.148, .066), (.084, .066), (.019, .042), (-.037, -.007),
-         (-.065, -.068), (-.078, -.123), (-.078, -.265)]
-    _paint(mesh, sm.print_ink(sm.BLACK), [(side*x, z+h) for x, h in p])
-
-
 def _no_turn(mesh, z, side):
     frregulatory._disc(mesh, z)
     branch = [(-.130, -.240), (-.050, -.240), (-.050, -.032), (-.024, .032),
@@ -409,10 +403,11 @@ def mesh(placed, origin):
             frroadmesh.board(mesh, J4_WIDTH, J4_HEIGHT, z, frhighwaysigns.BLUE, edge=sm.WHITE)
             _paint(mesh, sm.print_ink(sm.WHITE), [(sign['side']*x, z+h) for x, h in
                    ((-.227, -.183), (-.060, -.183), (.214, 0.), (-.060, .183), (-.227, .183), (.045, 0.))])
-        elif kind in ('bend', 'yield'):
-            _triangle(mesh, z, down=kind == 'yield')
-            if kind == 'bend':
-                _curve_symbol(mesh, z, sign['side'])
+        elif kind == 'bend':
+            code = 'A1A' if sign['side'] > 0 else 'A1B'
+            frwarningsmesh.draw(mesh, code, size=sign['width'], centre_z=z)
+        elif kind == 'yield':
+            _triangle(mesh, z, down=True)
         else:
             _no_turn(mesh, z, sign['side'])
         low = start-.18 if sign.get('shared') else -.22

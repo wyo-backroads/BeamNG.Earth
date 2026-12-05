@@ -9,6 +9,7 @@ import euguardrails
 import exitsigns
 import frnextservice
 import frregionborders
+import frrivercrossings
 import frscenery
 import frscenery_signs
 import geodesy
@@ -146,6 +147,30 @@ class FrenchSceneryTest(TestCase):
                 self.assertIn({'waterway': 'river', 'name': row['name']}, evidence)
                 self.assertTrue(any(tag.get('bridge') in ('yes', 'viaduct', 'aqueduct', 'movable', 'cantilever')
                                     for tag in evidence))
+
+    def test_live_river_crossing_uses_two_real_continuations_and_only_named_water(self):
+        spec = signroads.Spec(8., 'primary', False, 0)
+        pavements = signroads.Pavements([road('west', spec, [(-200., 0.), (0., 0.)]),
+                                        road('east', spec, [(120., 0.), (320., 0.)])])
+        context = SimpleNamespace(pavements=lambda *_: pavements)
+        deck = {'bridge_id': 'bridge', 'bridge_road': spec, 'n': np.array([[0., 0.], [120., 0.]])}
+        river = np.array([ll(60., -35.), ll(60., 35.)])
+        parallel = np.array([ll(-10., 8.), ll(130., 8.)])
+        water = SimpleNamespace(ids=['crossing', 'parallel'], kind=[2, 2],
+                                attrs={'class': ['river', 'river'], 'name': ['Le Cher', 'La Loire']},
+                                parts=lambda i: [[(river, parallel)[i]]])
+        md = SimpleNamespace(cell=lambda *_, **__: SimpleNamespace(layers={'water': water}))
+        sites = frrivercrossings.records(FRAME, BOX, context, [deck], md)
+        self.assertCountEqual([row['road_fid'] for row in sites], ['west', 'east'])
+        self.assertTrue(all(row['name'] == 'Le Cher' and row['inferred'] for row in sites))
+        placed = frscenery.placements(FRAME, context, BOX, flat, sites=sites)
+        self.assertEqual(len(placed), 2)
+        west, east = sorted(sign['road_point'][0] for sign in placed)
+        self.assertLess(west, 0.)
+        self.assertGreater(east, 120.)
+        water.attrs['name'][0] = ''
+        del water._fr_named_rivers
+        self.assertEqual(frrivercrossings.records(FRAME, BOX, context, [deck], md), [])
 
     def test_collision_and_deck_prevent_overlapping_boards(self):
         roads = context()

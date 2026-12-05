@@ -3,9 +3,13 @@
 import unittest
 from unittest.mock import patch
 
+import numpy as np
+
+import frroaddecor
 import frvms
 import geodesy
 from test_fr_tunnel_gantries import ApproachContext, approach
+from test_roads import features, rules
 
 
 FRAME = geodesy.EnuFrame(44.78, -.562)
@@ -74,3 +78,58 @@ class MotorwayVmsTests(unittest.TestCase):
         self.assertEqual(row['message'], [])
         self.assertTrue(row['display'])
         self.assertFalse(seed['display'])
+
+
+class SceneryVmsTests(unittest.TestCase):
+    box = (-15100., -100., 15100., 100.)
+
+    def roads(self, cls='motorway', flags=()):
+        lines = [[(x, y) for x in range(-15000, 15001, 1000)] for y in (0., 18.)]
+        feats = features(lines, [cls]*2, flags=flags)
+        feats.lonlat[:] = np.asarray([lonlat(*xy) for line in lines for xy in line])
+        feats.attrs['src_record'] = np.array(['w101@1', 'w102@1'])
+        ribbons = [approach(101, lines[0], cls=cls), approach(102, lines[1], cls=cls, reverse=True)]
+        return feats, ApproachContext(ribbons)
+
+    def test_motorway_spacing_staggers_directions_and_varies_scenery(self):
+        feats, context = self.roads()
+        rows = frvms.rows(FRAME, context, self.box, road_features=feats)
+        for way, direction in ((101, 1.), (102, -1.)):
+            route = [r for r in rows if r['way'] == way]
+            self.assertTrue(10 <= len(route) <= 13)
+            self.assertTrue(all(r['travel'][0]*direction > .99 for r in route))
+            xs = sorted(FRAME.geodetic_to_enu(r['point'][1], r['point'][0], 0.)[0] for r in route)
+            self.assertTrue(all(2350. < gap < 2700. for gap in np.diff(xs)))
+        self.assertEqual({r['support'] for r in rows}, {'auto', 'roadside'})
+        lit = [tuple(r['message']) for r in rows if r['message']]
+        self.assertTrue(0 < len(lit) < len(rows)//2)
+        self.assertLessEqual(set(lit), set(frvms.SAFETY_MESSAGES))
+        self.assertTrue(all('lane_speeds' not in r for r in rows))
+
+    def test_stations_are_stable_across_tiles_and_prefer_mapped_or_tunnel_rows(self):
+        feats, context = self.roads()
+        road = frvms.rows(FRAME, context, self.box, road_features=feats)[0]
+        lon, lat = road['point']
+        x, y, _ = FRAME.geodetic_to_enu(lat, lon, 0.)
+        for box in ((x-130., y-100., x, y+100.), (x, y-100., x+130., y+100.)):
+            self.assertIn(road, frvms.rows(FRAME, context, box, road_features=feats))
+        tunnel = dict(road, id=-100, inference_priority=0, lane_control=2)
+        mapped = dict(tunnel, id=100, inferred=False)
+        self.assertEqual(list(frroaddecor._preferred_rows(FRAME, [road, tunnel])), [tunnel])
+        self.assertEqual(list(frroaddecor._preferred_rows(FRAME, [road, tunnel, mapped])), [mapped])
+
+    def test_no_single_carriageway_trunk_local_street_tunnel_or_ramp(self):
+        trunk, context = self.roads('trunk')
+        self.assertGreater(len(frvms.rows(FRAME, context, self.box, road_features=trunk)), 10)
+        context.approaches = context.approaches[:1]
+        self.assertEqual(frvms.rows(FRAME, context, self.box, road_features=trunk), [])
+        local, context = self.roads('primary')
+        self.assertEqual(frvms.rows(FRAME, context, self.box, road_features=local), [])
+        tunnel, context = self.roads(flags=((0, 'is_tunnel'), (1, 'is_tunnel')))
+        self.assertEqual(frvms.rows(FRAME, context, self.box, road_features=tunnel), [])
+        motorway, context = self.roads()
+        context.approaches = [(fid, spec._replace(lanes=1), line, width) for fid, spec, line, width in context.approaches]
+        self.assertEqual(frvms.rows(FRAME, context, self.box, road_features=motorway), [])
+        ramps, context = self.roads()
+        ramps.rules['subclass'] = rules([(0, 'link'), (1, 'link')])
+        self.assertEqual(frvms.rows(FRAME, context, self.box, road_features=ramps), [])

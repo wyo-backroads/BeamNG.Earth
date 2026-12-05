@@ -22,7 +22,7 @@ import signplacement
 
 DATA_PATH = Path(__file__).with_name("data") / "fr_motorway_markers.json.gz"
 DATA_SHA256 = "c576d0263eef6124e9d6c475bcb22c3c774b142b895c27ced6ab2b7a61e2fa4c"
-SIGNATURE = "fr-motorway-pr-3:" + DATA_SHA256
+SIGNATURE = "fr-motorway-pr-4:" + DATA_SHA256
 WIDTH = .43
 GRID = 1_000_000
 # The mapped milestone n14095607907 fixes the longitudinal station. Its pin
@@ -32,6 +32,8 @@ ARDIERE_IGN_PR = (47612655, 461123424, 'A 6', 411)
 ARDIERE_OSM_PR = (47614110, 461126241, 'A 6', 411)
 ARDIERE_NORTHBOUND = 177808035
 RADIO_WIDTH = 1.08
+RADIO_DIRECTION_SPACING_KM = 8
+RADIO_MAPPED_HALO_M = 180.
 # APRR documents the A6 as part of its concession network and 107.7 as its
 # traffic-information frequency. These two station estimates use real RRN
 # PRs, matched to open ground mainlines tagged operator=APRR in OSM. Neither
@@ -75,6 +77,55 @@ def nearby(frame, box):
         for row in grid.get((x, y), ())
         if a <= row[0] <= c and b <= row[1] <= d
     ]
+
+
+@lru_cache(maxsize=1)
+def radio_stations():
+    """A staggered grid on the published autoroute PRs and their real alignment."""
+    routes = defaultdict(lambda: defaultdict(list))
+    for entries in _catalogue().values():
+        for lon, lat, route, pr in entries:
+            routes[route][pr].append((lon, lat, route, pr))
+
+    result = {}
+    # Parallel autoroutes or shared mileage can produce almost coincident
+    # stations. Resolve the published anchors before any tile-dependent fit.
+    grid = defaultdict(list)
+    step = RADIO_DIRECTION_SPACING_KM // 2
+    for route, positions in sorted(routes.items()):
+        if len(positions) < RADIO_DIRECTION_SPACING_KM:
+            continue
+        phase = sum(map(ord, route)) % step
+        for pr, entries in sorted(positions.items()):
+            if pr <= 1 or (pr-phase) % step:
+                continue
+            sense = 1 if (pr-phase) // step % 2 == 0 else -1
+            for row in sorted(entries):
+                lon, lat, *_ = row
+                if any(route == r and abs(pr-k) <= 1 for _, _, r, k in (*INFERRED_RADIO, ARDIERE_OSM_PR)):
+                    continue
+                stretch = math.cos(math.radians(lat*1e-7))
+                directions = []
+                for direction in (-1, 1):
+                    offsets = [((x-lon)*stretch, y-lat) for x, y, *_ in positions.get(pr+direction, ())]
+                    if offsets:
+                        dx, dy = min(offsets, key=lambda p: math.hypot(*p))
+                        length = math.hypot(dx, dy)
+                        if 25000 <= length <= 160000:
+                            directions.append((direction * dx / length, direction * dy / length))
+                dx, dy = map(sum, zip(*directions)) if directions else (0., 0.)
+                length = math.hypot(dx, dy)
+                if length < .95:
+                    continue
+                travel = sense * dx / length, sense * dy / length
+                cell = lon // 100000, lat // 100000
+                if any(math.hypot((lon-x)*stretch, lat-y) < 60000 and travel[0]*old[0]+travel[1]*old[1] > .76
+                       for i in range(cell[0]-1, cell[0]+2) for j in range(cell[1]-1, cell[1]+2)
+                       for x, y, old in grid.get((i, j), ())):
+                    continue
+                grid[cell].append((lon, lat, travel))
+                result[row] = travel
+    return result
 
 
 def _median(highways, at):
@@ -129,28 +180,34 @@ def _concrete(centre, travel, rows):
     return None
 
 
-def _radio_board(mesh, base, travel, *, aprr=False):
-    """CE22 white field with a thick blue ring and optional operator plaque."""
-    mesh.transform(base, travel)
+def radio_face(mesh, z, size=RADIO_WIDTH, frequency='107.7'):
+    """CE22 white field with a thick blue ring."""
     metal, blue, white = signmesh.METAL, signmesh.BLUE, signmesh.WHITE
-    y, z = frroadmesh.BOARD_FACE_Y, 2.78 if aprr else 2.43
-    top = z + .25
-    mesh.box(metal, (0., .058, top / 2), (.035, .035, top / 2))
-    mesh.panel_body(RADIO_WIDTH, RADIO_WIDTH, z, .055, face_y=y, close_front=False)
-    rings = [frroadmesh._outline(RADIO_WIDTH - 2 * pad, RADIO_WIDTH - 2 * pad, z, max(.02, .055-pad))
+    y = frroadmesh.BOARD_FACE_Y
+    scale = size / RADIO_WIDTH
+    mesh.panel_body(size, size, z, .055*scale, face_y=y, close_front=False)
+    rings = [frroadmesh._outline(size - 2 * pad * scale, size - 2 * pad * scale, z, max(.02, .055-pad)*scale)
              for pad in (0., .018, .135)]
     for outer, inner, material in zip(rings, rings[1:], (metal, blue)):
         for i, a in enumerate(outer):
             j = (i + 1) % len(outer)
             mesh.face(material, [(x, y, height) for x, height in (a, outer[j], inner[j], inner[i])])
     mesh.face(white, [(x, y, height) for x, height in rings[-1]])
-    frroadmesh.lettering(mesh, 'FM', z + .19, .213, .66)
-    frroadmesh.lettering(mesh, '107.7', z - .14, .235, .71)
+    frroadmesh.lettering(mesh, 'FM', z + .19*scale, .213*scale, .66*scale)
+    frroadmesh.lettering(mesh, frequency, z - .14*scale, .235*scale, .71*scale)
 
+
+def _radio_board(mesh, base, travel, *, aprr=False):
+    mesh.transform(base, travel)
+    z = 2.78 if aprr else 2.43
+    top = z + .25
+    mesh.box(signmesh.METAL, (0., .058, top / 2), (.035, .035, top / 2))
+    radio_face(mesh, z)
     if not aprr:
         return
     plaque_z = 2.02
-    frroadmesh.board(mesh, .97, .32, plaque_z, white, edge=metal, r=.041)
+    y = frroadmesh.BOARD_FACE_Y
+    frroadmesh.board(mesh, .97, .32, plaque_z, signmesh.WHITE, edge=signmesh.METAL, r=.041)
     red = signmesh.print_ink(signmesh.RED)
     # Angular red ribbons beside the black italic operator legend.
     for stripe in (((-.37, -.075), (-.19, -.075), (-.166, -.036), (-.349, -.036)),
@@ -160,17 +217,37 @@ def _radio_board(mesh, base, travel, *, aprr=False):
     frroadmesh._italic_label(mesh, 'APRR', .126, plaque_z, .149, .50, 'black')
 
 
-def _radio_station(highways, point, way_ids, way, direction):
-    near = exitsigns._nearest(point[:2], [r for r in highways if way_ids.get(r[0]) == way])
-    if near is None or near[0] > 19.:
+def _radio_station(highways, point, direction):
+    found = []
+    for road in highways:
+        near = exitsigns._nearest(point[:2], (road,))
+        if near is None or near[0] > 30.:
+            continue
+        distance, fid, spec, line, k, t, xy, axis = near
+        travel = axis * spec.dir
+        if float(dnp.dot(travel, direction)) < .80 or abs(float(dnp.dot(point[:2] - xy, travel))) > 3.2:
+            continue
+        right = np.array([travel[1], -travel[0]])
+        level = float(line[k, 2] * (1-t) + line[k+1, 2] * t)
+        found.append((distance, str(fid), (xy, travel, right, level, spec.width / 2)))
+    return min(found, key=lambda row: row[:2])[2] if found else None
+
+
+def _national_radio_station(highways, point, direction, pair):
+    if pair is not None:
+        return _radio_station((r for r in highways if r[0] in pair[4]), point, direction)
+    # A sign can fit on the outside when the drawn shoulders overlap the
+    # median and prevent a PR post. Still require coherent opposing mains.
+    station = _radio_station(highways, point, direction)
+    opposite = _radio_station(highways, point, (-direction[0], -direction[1]))
+    if station is None or opposite is None:
         return None
-    _, _, spec, line, k, t, xy, axis = near
-    travel = axis * spec.dir
-    if float(dnp.dot(travel, direction)) < .80 or abs(float(dnp.dot(point[:2] - xy, travel))) > 3.2:
-        return None
-    right = np.array([travel[1], -travel[0]])
-    level = float(line[k, 2] * (1-t) + line[k+1, 2] * t)
-    return xy, travel, right, level, spec.width / 2
+    xy, travel, right, level, _ = station
+    gap = opposite[0] - xy
+    if (-34. <= dnp.dot(gap, right) <= -4. and abs(dnp.dot(gap, travel)) <= 4.
+            and abs(level-opposite[3]) <= 2. and dnp.dot(travel, opposite[1]) <= -.90):
+        return station
+    return None
 
 
 def _shoulder_foundation(q, width, station, french, pavement, obstacles, rails):
@@ -184,7 +261,7 @@ def _shoulder_foundation(q, width, station, french, pavement, obstacles, rails):
 
 
 def _ardiere_shoulder(highways, point, row, way_ids, french, mesh, pavement, obstacles, rails):
-    station = _radio_station(highways, point, way_ids, ARDIERE_NORTHBOUND, (.35, .937))
+    station = _radio_station((r for r in highways if way_ids.get(r[0]) == ARDIERE_NORTHBOUND), point, (.35, .937))
     if station is None:
         return []
     xy, travel, right, _, half = station
@@ -207,10 +284,21 @@ def _ardiere_shoulder(highways, point, row, way_ids, french, mesh, pavement, obs
     return []
 
 
-def _inferred_radio(highways, roads, point, row, way_ids, french, mesh, pavement, obstacles, rails, occupied):
-    way, direction, toward = INFERRED_RADIO[row]
-    station = _radio_station(highways, point, way_ids, way, direction)
-    if station is None:
+def _mapped_radio_nearby(mapped, station):
+    from frprioritywarning import _direction
+
+    xy, travel, right, _, half = station
+    for site in mapped:
+        delta = np.asarray(site.xy) - xy
+        across = float(dnp.dot(delta, right))
+        if (-2. <= across <= half+12. and abs(float(dnp.dot(delta, travel))) <= RADIO_MAPPED_HALO_M
+                and (site.bearing is None or _direction(site, travel, site.side))):
+            return True
+    return False
+
+
+def _inferred_radio(roads, station, row, ident, source, french, mesh, pavement, obstacles, rails, occupied, mapped):
+    if station is None or _mapped_radio_nearby(mapped, station):
         return None
     xy, travel, right, _, half = station
     ramp = exitsigns._nearest(xy, [r for r in roads if r[1].link])
@@ -223,16 +311,16 @@ def _inferred_radio(highways, roads, point, row, way_ids, french, mesh, pavement
         base = _shoulder_foundation(q, RADIO_WIDTH, station, french, pavement, obstacles, rails)
         if base is None:
             continue
-        _, _, route, pr = row
+        _, _, route, _ = row
         _radio_board(mesh, base, travel)
-        return dict(id=f'radio/a6/{pr}/{toward}', kind='motorway-radio', name='FM 107.7', route=route,
+        return dict(id=ident, kind='motorway-radio', name='FM 107.7', route=route,
                     pos=base.tolist(), frequency_mhz=107.7, inferred=True, support='right-shoulder-post',
-                    source='Estimated from RRN 2026 reference point and APRR coverage on the mapped A6')
+                    source=source)
     return None
 
 
 def add(frame, roads, box, french, mesh, pavement, obstacles, rails, guardrails_rows=(), decks=(), data=None,
-        *, way_ids=None, occupied=()):
+        *, way_ids=None, occupied=(), mapped_sites=()):
     highways = [
         r for r in roads if r[1].cls == "motorway" and r[1].kind == "paved"
         and r[1].oneway and r[1].dir and not r[1].link and len(r[2]) > 1
@@ -241,6 +329,8 @@ def add(frame, roads, box, french, mesh, pavement, obstacles, rails, guardrails_
         return []
     way_ids = way_ids or {}
     records = []
+    schedule = radio_stations()
+    mapped = None
     for lon, lat, route, pr in nearby(frame, box) if data is None else data:
         at = np.asarray(frame.geodetic_to_enu(lat * 1e-7, lon * 1e-7, 0.))
         if not geotiles.box_owns(box, *at[:2]) or not french(*at):
@@ -249,12 +339,28 @@ def add(frame, roads, box, french, mesh, pavement, obstacles, rails, guardrails_
         if row == ARDIERE_OSM_PR:
             records.extend(_ardiere_shoulder(highways, at, row, way_ids, french, mesh, pavement, obstacles, rails))
             continue
-        if row in INFERRED_RADIO and (radio := _inferred_radio(
-                highways, roads, at, row, way_ids, french, mesh, pavement, obstacles, rails, occupied)) is not None:
-            records.append(radio)
-        if len(highways) < 2:
-            continue
-        pair = _median(highways, at)
+        pair = _median(highways, at) if len(highways) >= 2 else None
+        if row in INFERRED_RADIO:
+            way, direction, toward = INFERRED_RADIO[row]
+            station = _radio_station((r for r in highways if way_ids.get(r[0]) == way), at, direction)
+            radio_id = f'radio/a6/{pr}/{toward}'
+            radio_source = 'Estimated from RRN 2026 reference point and APRR coverage on the mapped A6'
+        elif row in schedule:
+            station = _national_radio_station(highways, at, schedule[row], pair)
+            radio_id = f"radio/{route.replace(' ', '').lower()}/{pr}/{lon},{lat}"
+            radio_source = 'Inferred roadside location on the RRN 2026 motorway network'
+        else:
+            station = None
+        if station is not None:
+            if mapped is None:
+                from frregulatorysigns import nearby as regulatory_nearby
+
+                sites = (*mapped_sites, *regulatory_nearby(frame, box, halo=RADIO_MAPPED_HALO_M + 24.))
+                mapped = [site for site in sites if not site.inferred and any(f.code == 'CE22' for f in site.faces)]
+            radio = _inferred_radio(roads, station, row, radio_id, radio_source, french, mesh, pavement,
+                                    obstacles, rails, occupied, mapped)
+            if radio is not None:
+                records.append(radio)
         if pair is None:
             continue
         centre, travel, normal, gap, carriageways = pair

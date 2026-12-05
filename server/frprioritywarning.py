@@ -10,7 +10,7 @@ import numpy as np
 import dmath
 import dnp
 import frlocaldirections as local
-import frroadmesh
+import frwarningsmesh
 import furniture
 import geotiles
 import mapgeom
@@ -222,18 +222,10 @@ def _inferred(graph, controls, signals, box):
 
 
 def _face(mesh, point, travel):
-    from frinterchangewarnings import CURVE_HEIGHT, _triangle
-
     mesh.transform(point, travel)
-    centre = 1.45 + CURVE_HEIGHT/2
+    centre = 1.45 + WIDTH*frwarningsmesh.TRIANGLE_RATIO/2
     mesh.box(sm.METAL, (0., .064, 1.04), (.034, .034, 1.27))
-    _triangle(mesh, centre)
-    cross = ((-.067, -.237), (.067, -.237), (.067, -.05), (.247, -.05), (.247, .035), (.067, .035),
-             (.067, .237), (-.067, .237), (-.067, .035), (-.247, .035), (-.247, -.05), (-.067, -.05))
-    # Three flat bars avoid a fan triangulation over the concave pictogram.
-    for a, b, c, d in ((0, 1, 6, 7), (2, 3, 4, 5), (10, 11, 8, 9)):
-        mesh.face(sm.print_ink(sm.BLACK), [(cross[i][0], frroadmesh.LETTERING_Y, centre+cross[i][1])
-                                         for i in (a, b, c, d)])
+    frwarningsmesh.draw(mesh, 'AB2', size=WIDTH, centre_z=centre)
 
 
 def _mount(road, axes, spec, eyes, offset, clear):
@@ -255,7 +247,8 @@ def _owns(box, road, travel, spec, offset=0.):
 
 
 def add(frame, roads, box, country_at, mesh, *, mapped_sites=(), signals=None, roundabouts=(), way_ids=None,
-        context_roads=(), ground=None, obstacles=None, decks=(), guardrails=(), pavement_rings=(), occupied=()):
+        context_roads=(), ground=None, obstacles=None, decks=(), guardrails=(), pavement_rings=(), occupied=(),
+        mapped_anchors=(), render_explicit=True):
     """Keep one AB2 per verified rural through approach or mapped sign direction."""
     nearby = [s for s in mapped_sites if local._near_box(box, s.point, MARGIN_M)]
     controls = [s for s in nearby if s.kind in CONTROLS]
@@ -270,7 +263,7 @@ def add(frame, roads, box, country_at, mesh, *, mapped_sites=(), signals=None, r
     clear = local.Clearance(box, lambda x, y, z: country_at(x, y, z) == 'FR', pavement,
                             obstacles or signplacement.Context(ground=ground), local.barrier_context(guardrails),
                             [(np.asarray(p)[:2], 9.0, None) for p in occupied])
-    result, exact = [], []
+    result, exact = [], list(mapped_anchors)
 
     def draw(ident, pos, travel, source, distance=None):
         _face(mesh, pos, travel)
@@ -282,7 +275,8 @@ def add(frame, roads, box, country_at, mesh, *, mapped_sites=(), signals=None, r
         if any(dnp.norm(road[:2]-p) < 6. and dnp.dot(axes, direction) > .9 for p, direction in exact):
             continue
         exact.append((road[:2], axes))
-        if _owns(box, road, axes, spec, offset) and (pos := _mount(road, axes, spec, eyes, offset, clear)) is not None:
+        if (render_explicit and _owns(box, road, axes, spec, offset)
+                and (pos := _mount(road, axes, spec, eyes, offset, clear)) is not None):
             draw(site.ident, pos, axes, 'mapped')
     if not controls or not any(spec.cls in MAINS and not spec.urban for _, spec, *_ in view):
         return result

@@ -914,7 +914,7 @@ class Spec:
                  "sign", "porch", "cls", "seed", "deck", "pitch", "portal", "gring", "ship", "fr_house", "across", "hi",
                  "roof_h", "hf", "holes", "skel", "skel_cap", "tank", "street", "slope_dir", "ml", "pp", "fr_church",
                  "fr_church_finish", "fr_church_era", "fr_church_top", "fr_landmark", "fr_landmark_part", "fr_historic",
-                 "fr_fourviere",
+                 "fr_fourviere", "fr_arques",
                  "toll_posts", "fr_awning", "fr_detail", "fr_invalides_dome",
                  "fr_office", "fr_apartment", "fr_apartment_front", "fr_commercial", "fr_hospital", "industrial")
 
@@ -1069,14 +1069,14 @@ def tree_line_m(lat):
     return max(0.0, 3600.0 - 110.0 * max(0.0, abs(float(lat)) - 32.0))
 
 
-def landmark_spec(ring, name, historic=None, *, fourviere=None):
+def landmark_spec(ring, name, historic=None, *, fourviere=None, arques=None):
     """A custom landmark on its own footprint, without the standard building walls."""
-    custom = historic or fourviere
+    custom = historic or fourviere or arques
     h = custom.height if custom is not None else landmarks.height(name)
     return Spec(ring=np.asarray(ring, np.float64), floors=1, floor_h=h, height=h, roof="flat", roof_mat=ROOF_FLAT,
                 facade=name, band=0, shop=False, plain=True, min_h=0.0, wall=None, door=None, windows=None, front=None,
                 steeple=False, stoop=False, sign=None, porch=False, cls=landmarks.LANDMARK, seed=0.5, deck=False,
-                pitch=0.0, portal=False, fr_historic=historic, fr_fourviere=fourviere)
+                pitch=0.0, portal=False, fr_historic=historic, fr_fourviere=fourviere, fr_arques=arques)
 
 
 LANDMARK_MATERIALS = {"iron": LANDMARK_IRON, "stone": LANDMARK_STONE, "floodlit": LANDMARK_FLOODLIT}
@@ -1206,6 +1206,8 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
     arid West (district_town): single-storey main streets and ranch houses."""
     if fourviere := attrs.get("_fr_fourviere"):
         return landmark_spec(ring, "fourviere", fourviere=fourviere)
+    if arques := attrs.get("_fr_arques"):
+        return landmark_spec(ring, "arques_" + arques.kind, arques=arques)
     if historic := attrs.get("_fr_historic"):
         return landmark_spec(ring, historic.profile, historic)
     if attrs.get("landmark"):           # (landmarks.py: its own model, no prediction)
@@ -2119,7 +2121,7 @@ def _twin_rank(at, mh):
     """footprint_twins' rank of a footprint: a mapped height or floor count before one machine-learned from photos
     (ML_HEIGHT_SOURCES: Berners Street's twin had Microsoft's 25.8 m, an office tower's glass, over a 5-storey stone
     store mapped with its floors), then the taller."""
-    if at.get("_fr_historic") is not None or at.get("_fr_fourviere") is not None:
+    if at.get("_fr_historic") is not None or at.get("_fr_fourviere") is not None or at.get("_fr_arques") is not None:
         return float("inf")
     h, nf = at.get("height"), at.get("num_floors")
     h = float(h) if h is not None and np.isfinite(h) and h > 0 else None
@@ -3540,7 +3542,11 @@ def _steel_frame(m, spec, gmin, mat, lite=False, legs_only=False):
 
 
 def _draw_landmark(m, spec, gmin, gmax, lite=False, collision=False):
-    if spec.fr_fourviere is not None:
+    if spec.fr_arques is not None:
+        import frarquesmodel
+
+        frarquesmodel.draw(m, spec, gmin, gmax, _Looks(spec.seed), lite=lite, collision=collision)
+    elif spec.fr_fourviere is not None:
         import frfourvieremodel
 
         frfourvieremodel.draw(m, spec, gmin, gmax, _Looks(spec.seed), lite=lite, collision=collision)
@@ -4232,7 +4238,7 @@ def _passages(rings, attrs, looks, mins, bridges_xy, decks=None, ground_at=None)
     lines = [d[0] for d in decks] if decks else bridges_xy
     for ring, at, look, mh in zip(rings, attrs, looks, mins):
         bridge_own = bool(at.get("bridge_part") or at.get("bridge_masonry"))
-        if at.get("_fr_historic") is not None or at.get("_fr_fourviere") is not None \
+        if at.get("_fr_historic") is not None or at.get("_fr_fourviere") is not None or at.get("_fr_arques") is not None \
                 or not lines or road_through(ring, lines) < 3.0 \
                 or (not decks and (not bridge_own or mh > PASSAGE_BOTTOM_M)):
             R.append(ring), A.append(at), L.append(look), M.append(mh)
@@ -4416,7 +4422,7 @@ def _road_passages(rings, attrs, looks, mins, lines):
         h = at.get("height")
         r = np.asarray(ring, np.float64)
         spans = []
-        if (at.get("_fr_historic") is None and at.get("_fr_fourviere") is None
+        if (at.get("_fr_historic") is None and at.get("_fr_fourviere") is None and at.get("_fr_arques") is None
                 and look is None and mh <= 0.5 and h is not None and np.isfinite(h)
                 and not any(at.get(k) for k in ROAD_PASSAGE_SKIP_ATTRS)
                 and not (at.get("garage") and abs(_area2(r)) / 2 <= ROAD_PASSAGE_GARAGE_M2)):
@@ -5634,21 +5640,24 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
         import frhistoric_landmarks as historic
 
     rings, attrs, looks, mins = [], [], [], []
-    fourviere_replaced = None
+    landmark_replaced = None
     theatre_exclusions = ()
     if historic is not None:
+        import frarques
         import frfourviere
 
         bounds = (x0, y0, x1, y1)
         theatre_exclusions = frfourviere.theatre_exclusions(frame, bounds)
         site = frfourviere.placement(frame, bounds, layers, skip)
-        if site is not None:
-            fourviere_replaced = site.replaced
+        dedicated = [(site, "_fr_fourviere")] if site is not None else []
+        dedicated.extend((site, "_fr_arques") for site in frarques.placements(frame, bounds, layers, skip))
+        for site, plan_key in dedicated:
+            landmark_replaced = site.replaced if landmark_replaced is None else landmark_replaced | site.replaced
             cx, cy = site.centre
             in_tile = (x0 <= cx < x1 and y0 <= cy < y1) if own is None else own.owns(cx, cy)
             if in_tile:
                 rings.append(site.ring)
-                attrs.append({"_fr_fourviere": site.plan, "height": site.plan.height})
+                attrs.append({plan_key: site.plan, "height": site.plan.height})
                 looks.append(None)
                 mins.append(0.0)
     has_invalides_dome = False
@@ -5687,7 +5696,7 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
         row_cols = dict(zip(rows, col_idx.lookup([a["src_record"][i] for i in rows]))) \
             if col_idx is not None and col_idx.c is not None and a.get("src_record") is not None else None
         for i in rows:
-            if fourviere_replaced is not None and (id(f), i) in fourviere_replaced:
+            if landmark_replaced is not None and (id(f), i) in landmark_replaced:
                 continue
             if theatre_exclusions and source_records is not None and source_records[i] in theatre_exclusions:
                 continue
@@ -6221,6 +6230,8 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
                 g = np.full(len(g), got[1])     # its floor on the deck (a pier's bait shop stood on the seabed)
         spec.gring = g              # the ground at each corner (door_ground: the door's, not the footprint's highest)
         gmin, gmax = float(g.min()), float(g.max())
+        if spec.fr_arques is not None and spec.fr_arques.walls:
+            spec.fr_arques = frarques.with_wall_grade(spec.fr_arques, frame, x0, y0, elev, float(np.median(g)))
         if has_invalides_dome and (source := at.get("_fr_invalides_dome")):
             spec.fr_invalides_dome = source
             if invalides_datum is not None:
@@ -8296,7 +8307,8 @@ def _sky_simplify(items, copy=False):
     for spec, gmin, gmax in items:
         if copy:
             spec = copymod.copy(spec)
-        if spec.fr_church or spec.fr_historic is not None or spec.fr_fourviere is not None or spec.fr_invalides_dome:
+        if (spec.fr_church or spec.fr_historic is not None or spec.fr_fourviere is not None
+                or spec.fr_arques is not None or spec.fr_invalides_dome):
             out.append((spec, gmin, gmax))
             continue
         ring = np.asarray(spec.ring, np.float64)

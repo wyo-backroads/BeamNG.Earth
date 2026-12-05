@@ -1,11 +1,14 @@
 """Source and shoulder placement of the photographed A6 PR 411 assembly."""
 
+import gzip
+import json
 import unittest
 from unittest.mock import patch
 
 import numpy as np
 
 import frmotorwaymarkers as motorway
+import frregulatorysigns
 import frroadmesh
 import geodesy
 import roads
@@ -81,6 +84,81 @@ class ArdiereMotorwayMarkersTest(unittest.TestCase):
         italic.assert_not_called()
         self.assertEqual(radio(self.highways, occupied=[emitted['pos']]), [])
         self.assertEqual(radio(self.highways + ramp), [])
+
+
+class NationalMotorwayRadioTest(unittest.TestCase):
+    def setUp(self):
+        schedule = motorway.radio_stations()
+        self.row = next(row for row in schedule if row[2:] == ('A 10', 78))
+        lon, lat, *_ = self.row
+        self.frame = geodesy.EnuFrame(lat*1e-7, lon*1e-7)
+        self.travel = np.array(schedule[self.row])
+        self.right = self.travel[::-1] * [1., -1.]
+        north = np.c_[np.array([-180., 180.])[:, None]*self.travel + self.right*8., [0., 0.]]
+        south = north[::-1] - [*(16.*self.right), 0.]
+        spec = roads.Spec(14., 'paved', False, 'motorway', True, dir=1)
+        self.highways = [('one', spec, north, None), ('two', spec, south, None)]
+        self.pavement = signplacement.pavement([(7., north), (7., south)])
+
+    def radios(self, box=(-50., -50., 50., 50.), *, roads_to_test=None, mapped=()):
+        records = motorway.add(self.frame, self.highways if roads_to_test is None else roads_to_test, box,
+                                lambda *point: True, signmesh.Mesh(), self.pavement,
+                                signplacement.Context(), signplacement.Context(), data=[self.row], mapped_sites=mapped)
+        return [r for r in records if r['kind'] == 'motorway-radio']
+
+    def test_only_one_direction_and_one_tile_own_a_scheduled_board(self):
+        board, = self.radios()
+        self.assertTrue(board['inferred'])
+        self.assertEqual(board['name'], 'FM 107.7')
+        self.assertNotIn('operator', board)
+        self.assertGreater(np.dot(board['pos'][:2], self.right), 15.)
+        self.assertEqual(self.radios(roads_to_test=self.highways[::-1]), [board])
+        self.assertEqual(self.radios((-50., -50., 0., 50.)) + self.radios((0., -50., 50., 50.)), [board])
+        self.assertEqual(self.radios(roads_to_test=self.highways[:1]), [])
+
+    def test_a_mapped_radio_board_wins_across_a_tile_edge(self):
+        faces = frregulatorysigns._faces('FR:CE22[101,5 MHz]')
+        self.assertEqual([(f.code, f.frequency) for f in faces], [('CE22', '101.5')])
+        self.assertEqual(frregulatorysigns._faces('FR:CE22[250]'), ())
+        pos = tuple(110.*self.travel + 16.5*self.right)
+        pin = frregulatorysigns.Site('n1', pos, faces)
+        self.assertEqual(self.radios(mapped=[pin]), [])
+        other = frregulatorysigns.Site('n2', tuple(110.*self.travel - 16.5*self.right), faces)
+        self.assertEqual(self.radios(mapped=[other]), self.radios())
+        mesh = signmesh.Mesh()
+        with patch.object(frroadmesh, 'lettering', wraps=frroadmesh.lettering) as text:
+            self.assertEqual(frregulatorysigns._draw(mesh, (0., 0., 0.), self.travel, faces, .93), ['CE22'])
+        self.assertTrue(any(call.args[1] == '101.5' for call in text.call_args_list))
+
+    def test_radio_snapshot_keeps_mapped_labels_and_frequencies(self):
+        snapshot = json.loads(gzip.decompress(frregulatorysigns.RADIO_DATA.read_bytes()))
+        self.assertEqual(snapshot['license'], 'ODbL-1.0')
+        self.assertEqual(snapshot['source'], 'OpenStreetMap contributors')
+        self.assertEqual(len(snapshot['sites']), 39)
+        radio_faces = [row for row in frregulatorysigns._source_rows(snapshot, inferred=False)
+                       if any(face.code == 'CE22' for face in row[2])]
+        self.assertEqual(len(radio_faces), 40)
+        for ident, lat, lon, direction, frequency, operator in (
+                ('n13208564720', 48.2467856, 3.5447573, 105., '107.7', 'APRR'),
+                ('n13751460383', 46.8186997, 1.6246563, 30., '93.5', 'INFO-ROUTE'),
+                ('n14117010957', 48.8350914, 2.5758321, 275., '107.7', 'SANEF')):
+            frame = geodesy.EnuFrame(lat, lon)
+            sites = frregulatorysigns.nearby(frame, (-4., -4., 4., 4.))
+            site = next(s for s in sites if s.ident == ident and s.bearing == direction)
+            self.assertEqual((site.faces[0].frequency, site.faces[0].plate), (frequency, ('M9Z', operator)))
+
+    def test_overlapping_motorway_shoulders_can_leave_a_clear_verge(self):
+        roads_to_test = [(fid, spec._replace(width=16.5), line, s) for fid, spec, line, s in self.highways]
+        self.pavement = signplacement.pavement([(spec.width/2., line) for _, spec, line, _ in roads_to_test])
+        self.assertIsNone(motorway._median(roads_to_test, np.zeros(3)))
+        emitted, = self.radios(roads_to_test=roads_to_test)
+        self.assertGreater(np.dot(emitted['pos'][:2], self.right), 16.25)
+
+    def test_schedule_is_widespread_without_repeating_the_a6_references(self):
+        schedule = motorway.radio_stations()
+        self.assertGreater(len(schedule), 2000)
+        self.assertTrue({'A 4', 'A 10', 'A 16', 'A 40', 'A 64', 'A 75', 'A 89'} <= {row[2] for row in schedule})
+        self.assertFalse(any(r in schedule for r in (*motorway.INFERRED_RADIO, motorway.ARDIERE_OSM_PR)))
 
 
 if __name__ == '__main__':

@@ -9,6 +9,7 @@ import numpy as np
 
 import cdae
 import frroadmesh
+import frwarningart
 import frwarningsmesh as signs
 import signmesh as sm
 
@@ -52,6 +53,26 @@ class FrenchWarningMeshTest(TestCase):
                     self.assertLess(y, frroadmesh.BOARD_FACE_Y)
                     for (a, b), (c, d) in zip(inner, np.roll(inner, -1, axis=0)):
                         self.assertGreaterEqual((c - a) * (z - b) - (d - b) * (x - a), -1e-9)
+
+    def test_bends_and_priority_crosses_are_centered_with_reliable_border_clearance(self):
+        inner = signs._triangle_rings()[-1]
+        edges = np.roll(inner, -1, axis=0) - inner
+        edge_lengths = np.sqrt((edges*edges).sum(1))
+        for code in sorted(frwarningart.BENDS | {'AB1', 'AB2'}):
+            with self.subTest(code=code):
+                mesh = sm.Mesh()
+                signs.draw(mesh, code, size=.90, centre_z=1.8)
+                points = vertices(mesh, sm.print_ink(sm.BLACK))[:, (0, 2)]
+                points = (points-(0., 1.8))/.90
+                delta = points[:, None, :] - inner
+                clearance = (edges[:, 0]*delta[:, :, 1] - edges[:, 1]*delta[:, :, 0])/edge_lengths
+                self.assertGreater(clearance.min(), .024)
+                self.assertAlmostEqual(points[:, 0].min(), -points[:, 0].max())
+        for right, left in (('A1A', 'A1B'), ('A1C', 'A1D')):
+            mirrored = [(-x, z) for x, z in reversed(frwarningart.outline(right))]
+            np.testing.assert_array_equal(mirrored, frwarningart.outline(left))
+        self.assertGreater(max(z for _, z in frwarningart.outline('AB2')),
+                           max(z for _, z in frwarningart.outline('AB1')) + .10)
 
     def test_pedestrian_zone_has_two_white_figures_inside_a_blue_square(self):
         self.assertEqual(signs.dimensions('B54', size=.70), (.70, .70))

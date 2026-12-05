@@ -22,7 +22,7 @@ _DATES = {'B6A2': (('1.15', .30, .28),),
           'B6B2': (('1.15', .30, .28), ('16.31', -.30, -.28))}
 CODES = _DIRECTIONS | _NO_TURNS | frozenset(_DATES) | frozenset((
     'AB6', 'AB7', 'B0', 'B6A1', 'B6D', 'B7A', 'B7B', 'B8', 'B9A', 'B9B', 'B9D', 'B9F', 'B9G', 'B9H',
-    'B15', 'B16', 'B22A', 'B22B', 'B25', 'B26', 'B31', 'B33', 'B34', 'B34A', 'B40', 'B41', 'B43', 'B44'))
+    'B15', 'B16', 'B22A', 'B22B', 'B25', 'B26', 'B31', 'B33', 'B34', 'B34A', 'B40', 'B41', 'B43', 'B44', 'CE22'))
 SPEED_CODES = frozenset(('B25', 'B33', 'B43'))
 PARKING_EXTENTS = {
     'M8A': (0., 1.), 'M8B': (0., -1.), 'M8C': (0., 1.),
@@ -381,10 +381,15 @@ def parking_plate(mesh, width, bottom, code, distance):
     return bottom+h+.035
 
 
-def draw(mesh, code, *, size=.70, centre_z=2.20, speed=None):
+def draw(mesh, code, *, size=.70, centre_z=2.20, speed=None, frequency=None):
     """Append a metal-backed plate with its prescribed face and return success."""
     if code not in CODES or not math.isfinite(size) or size <= 0. or not math.isfinite(centre_z):
         return False
+    if code == 'CE22':
+        from frmotorwaymarkers import radio_face
+
+        radio_face(mesh, centre_z, size, frequency or '107.7')
+        return True
     if code in SPEED_CODES:
         speed = _speed_number(speed)
         if speed is None:

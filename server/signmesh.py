@@ -175,14 +175,14 @@ class Mesh:
             for a in np.linspace(start,start+90,5):
                 rad=math.radians(a);pts.append((cx+r*dmath.cos(rad),y,cz+r*dmath.sin(rad)))
         self.face(mat,pts)
-    def panel_body(self,w,h,z,r,*,face_y=-.025,back_y=.025,close_front=True):
+    def panel_body(self,w,h,z,r,*,face_y=-.025,back_y=.025,close_front=True,close_back=True):
         points=[];r=min(r,w/2,h/2)
         for cx,cz,start in ((w/2-r,z-h/2+r,-90),(w/2-r,z+h/2-r,0),(-w/2+r,z+h/2-r,90),(-w/2+r,z-h/2+r,180)):
             for a in np.linspace(start,start+90,5):
                 a=math.radians(a);points.append((cx+r*dmath.cos(a),cz+r*dmath.sin(a)))
         front=[(x,face_y,zz)for x,zz in points];back=[(x,back_y,zz)for x,zz in points]
         if close_front:self.face(METAL,front)
-        self.face(METAL,list(reversed(back)))
+        if close_back:self.face(METAL,list(reversed(back)))
         for i,a in enumerate(front):
             j=(i+1)%len(front);self.face(METAL,[a,back[i],back[j],front[j]])
     def german_frame(self,w,h,z):
@@ -254,8 +254,8 @@ class Mesh:
                    ((b-.5)*sw,y,bottom+bz*sh),((a-.5)*sw,y,bottom+az*sh)]
             self.face(BLACK,verts)
 
-    def _town_face(self,name,style,exit=False,route='',details=()):
-        plan=town_layout(name,style,details);w,h,z=plan.width,plan.height,plan.centre;p=plan.profile
+    def _town_face(self,plan,style,exit=False):
+        w,h,z=plan.width,plan.height,plan.centre;p=plan.profile
         french = plan.country == 'FR'
         bg,edge=COLOUR[style.background],COLOUR[style.border]
         if exit and plan.country in {'FR','MC'}:edge=BLACK
@@ -292,29 +292,40 @@ class Mesh:
             lo=np.array([-w/2+inset,plan.bottom+inset]);hi=np.array([w/2-inset,plan.top-inset])
             v=[np.maximum(lo,np.minimum(hi,q))for q in v]
             self.face(print_ink(RED) if french else RED,[(q[0],-.040,q[1])for q in v])
-        route=valid_route(route)if plan.country in {'FR','MC'}else''
-        if route:
-            rh=.235;rw=max(.40,measure(route,'l1')[0]*.145+.12);rz=plan.top+.055+rh/2
-            # A short rear stay also supports the cartouche on wide two-post
-            # boards; the road-number plate must not float above the main face.
-            self.box(METAL,(0,.045,plan.top+.105),(.020,.020,.165))
-            self.rect(METAL,rw+.018,rh+.018,rz,-.026,.025)
-            self.rect(BLACK,rw,rh,rz,-.028,.022)
-            self.rect(YELLOW,rw-.024,rh-.024,rz,-.030,.016)
-            self.text(route,rz,-.030-PRINT_GAP_M if french else -.034,.145,rw-.10,
-                      uppercase=False,font_key='l1',centre_ink=True,printed=french)
-        return w,h
+
+    def _town_route(self, route, top, begin, end, position, into):
+        from frroadmesh import board, lettering
+
+        height, depth, radius = .235, .030, .025
+        width = max(.40, measure(route, 'l1')[0]*.145+.12)
+        z = top+.055+height/2
+        # One central stay links the plates. Its entire depth remains between
+        # the printed faces, including on a back-to-back entry and exit pair.
+        self.box(METAL, (0., 0., top+.065), (.020, .018, .145))
+        self.panel_body(width, height, z, radius, face_y=-depth, back_y=depth,
+                        close_front=not begin, close_back=not end)
+        for travel, show in ((into, begin), (-np.asarray(into), end)):
+            if show:
+                self.transform(position, travel)
+                board(self, width, height, z, YELLOW, edge=BLACK, r=radius, body=False, face_y=-depth)
+                lettering(self, route, z, .145, width-.10, face_y=-depth)
 
     def town(self,position,into,name,route='',kind='both',style=None,details=()):
         import europeinfra
         style=style or europeinfra.town_style('FR');plan=town_layout(name,style,details)
+        begin = kind in ('both', 'begin')
+        end = kind in ('both', 'end') and style.exit != 'none'
         self.transform(position,into)
         self.panel_body(plan.width+.025,plan.height+.025,plan.centre,plan.profile.radius+.01)
         if plan.country=='DE':self.german_frame(plan.width,plan.height,plan.centre)
-        if kind in ('both','begin'):self._town_face(name,style,False,route,details)
-        if kind in ('both','end')and style.exit!='none':
+        if plan.country in ('FR', 'MC') and (begin or end) and (route := valid_route(route)):
+            self._town_route(route, plan.top, begin, end, position, into)
+        if begin:
+            self.transform(position, into)
+            self._town_face(plan, style)
+        if end:
             self.transform(position,-np.asarray(into))
-            self._town_face(name,style,True,route,details)
+            self._town_face(plan, style, exit=True)
         return plan.width
     def direction(self,position,travel,labels,arrow='right',route='',body=True,start_row=0,colour='white'):
         import euguardrails

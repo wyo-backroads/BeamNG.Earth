@@ -165,6 +165,45 @@ class SignsTest(unittest.TestCase):
         self.assertEqual(records[0]['name'],'Lembach');self.assertEqual(records[0]['route'],'D 927')
         self.assertLess(records[0]['pos'][1],46.)
         self.assertIn('orientation-estimated',records[0]['source'])
+
+    def test_town_cartouche_has_one_stay_between_the_printed_faces(self):
+        name = 'Arques-la-Bataille'
+        top = signmesh.town_layout(name).top
+        for kind, face_planes in (('begin', [-.030]), ('end', [.030]), ('both', [-.030, .030])):
+            with self.subTest(kind=kind):
+                mesh = signmesh.Mesh()
+                mesh.town((0, 0, 0), (0, 1), name, 'D154', kind)
+                triangles = np.asarray(mesh.p)[mesh.t]
+                materials = np.asarray(mesh.tm)
+                above = triangles[:, :, 2].min(axis=1) > top+.050
+                face = triangles[above & np.isin(materials, (signmesh.YELLOW, signmesh.BLACK))]
+                self.assertEqual(sorted(np.unique(face[:, :, 1])), face_planes)
+                glyphs = triangles[above & (materials == signmesh.print_ink(signmesh.GLYPH))]
+                np.testing.assert_allclose(sorted(np.unique(glyphs[:, :, 1])),
+                                           [p+np.sign(p)*signmesh.PRINT_GAP_M for p in face_planes])
+                stay = triangles[(materials == signmesh.METAL) &
+                                 (np.abs(triangles[:, :, 0]).max(axis=1) <= .020) &
+                                 (triangles[:, :, 2].min(axis=1) >= top-.081)]
+                self.assertEqual(len(stay), 12)
+                self.assertLess(np.abs(stay[:, :, 1]).max(), .030)
+                self.assertLess(stay[:, :, 2].min(), top)
+
+    def test_routed_town_post_tops_stop_behind_nameplate(self):
+        for name, count in (('Lembach', 1), ('Arques-la-Bataille', 2)):
+            for kind in ('begin', 'end', 'both'):
+                with self.subTest(name=name, kind=kind):
+                    sign = dict(self.record, name=name, kind=kind)
+                    data = townsigns.SignData({'signs': [sign], 'places': []})
+                    mesh, posts, records = townsigns.place(self.frame, [self.road], (0, 0, 256, 256),
+                                                          pp.FR_KIT, data=data)
+                    self.assertIsNotNone(mesh)
+                    self.assertEqual(len(posts), count)
+                    record, = records
+                    top = record['pos'][2]+signmesh.town_layout(name).top
+                    for post in posts:
+                        self.assertEqual(post[0], 'fr_signpost')
+                        self.assertAlmostEqual(post[3]+post[6], top-.03, delta=.001)
+
     def test_tile_ownership_no_duplicate_and_no_sign_abroad(self):
         cases=[townsigns.place(self.frame,[self.road],b,pp.FR_KIT,data=self.data)[2] for b in ((0,0,512,256),(0,0,256,256),(256,0,512,256))]
         self.assertEqual(cases[0],cases[1]+cases[2])
