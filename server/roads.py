@@ -5678,7 +5678,7 @@ def _ease(lines, zs, ground_fn, lift=None):
         if L < 2 * n:
             out.append(z)
             continue
-        g = np.arange(0.0, L + 1e-9, 1.0)
+        g = np.linspace(0.0, L, int(math.ceil(L - 1e-9)) + 1)
         zg = dnp.interp(g, s, z)
         r = n // 2
         ext = np.r_[2 * zg[0] - zg[r:0:-1], zg, 2 * zg[-1] - zg[-2:-r - 2:-1]]
@@ -8099,6 +8099,11 @@ OBS_BLEND_MIN_M = 10.0  # m, the shortest easing
 OBS_NO_DECK_M = 2.0     # m: a measured deck at most this far over the ground under it ...
 OBS_STALE_M = 3.5       # ... where the solve stands this much higher is a measurement from before the bridge (kept out)
 OBS_MAX_GRADE = 0.14    # a measured deck steeper than this after the easing (2 m steps) keeps the inference
+OBS_HIGHWAY_MIN_M = 160.0
+OBS_HIGHWAY_GRADE = {"motorway": 0.06, "trunk": 0.07}
+OBS_HIGHWAY_CURVE_TRIGGER = 0.003    # grade change per metre, for detecting sharp changes in a measured profile
+OBS_HIGHWAY_K = 22.0                 # m of vertical curve per 1% change of grade
+OBS_HIGHWAY_FLOOR_TOL_M = 0.05       # interpolation tolerance at the map's original vertices
 OBS_END_MAX_M = float(os.environ.get("BNE_OBS_END_MAX", "inf"))  # m a measured deck's end may lie off the graded road at
                         # its abutment, else the inference (inf: always eased onto it; 4 m made Springfield worse)
 
@@ -8109,6 +8114,46 @@ DECK_Z_HOOK = None      # grading sets it (BNE_INTERCHANGE + carriageways): hook
 
 OBS_UNDER_ON = os.environ.get("BNE_OBS_UNDER", "on") != "off"
 OBS_UNDER_SHARE = 0.7       # a sample this share of the two half widths from a higher deck's line is under it
+
+
+def _observed_highway_curve(s, candidate, floor, spec, ground=None, crossings=(), clear=0.0):
+    """Ease implausible grade changes in measured mainline deck profiles and keep their abutments and clearance."""
+    limit = OBS_HIGHWAY_GRADE.get(getattr(spec, "cls", None))
+    if limit is None or getattr(spec, "link", False) or s[-1] < OBS_HIGHWAY_MIN_M:
+        return None
+    import carriageways
+
+    grid = np.linspace(0.0, s[-1], int(math.ceil(s[-1] / carriageways.STEP_M)) + 1)
+    step_m = float(grid[1])
+    source = dnp.interp(grid, s, candidate)
+    grade = np.diff(source) / step_m
+    curvature = np.diff(grade) / step_m
+    if np.max(np.abs(grade)) <= limit and np.max(np.abs(curvature)) <= OBS_HIGHWAY_CURVE_TRIGGER:
+        return None
+    if ground is not None:
+        floor = np.fmax(floor, np.minimum(candidate, ground))
+    for _part, arc, below, *rest in crossings:
+        need = below + (rest[0] if rest and rest[0] is not None else clear)
+        at = np.abs(s - arc) <= max(DECK_ROAD_HALF, DECK_CLEAR_REACH_M)
+        floor[at] = np.maximum(floor[at], np.minimum(candidate[at], need))
+    lower = dnp.interp(grid, s, floor)
+    upper = np.full(len(grid), np.inf)
+    pinned = [0, -1]
+    if abs(grade[0]) <= limit:
+        pinned.append(1)
+    if abs(grade[-1]) <= limit:
+        pinned.append(-2)
+    lower[pinned] = upper[pinned] = source[pinned]
+    info = {}
+    result, = carriageways.solve([dict(t=source, w=np.ones(len(grid)), lo=lower, hi=upper, step=step_m,
+                                       grade=limit, K=OBS_HIGHWAY_K, lam=2000.0, length=0.0)], diagnostics=info)
+    if not info.get("converged") or not info.get("feasible"):
+        return None
+    result = dnp.interp(s, grid, result)
+    if np.any(result[1:-1] < floor[1:-1] - OBS_HIGHWAY_FLOOR_TOL_M):
+        return None
+    result[[0, -1]] = candidate[[0, -1]]
+    return result
 
 
 def _covered_by_higher(xy, half, level, key, pool):
@@ -8746,7 +8791,8 @@ class BridgeProfiles:
         # _observed) (_end_ons)
         over = {}
         ons = self._end_ons_of(lines, [pool[c][0].width / 2 for c in comp], levels, ground)
-        final = self._observed(comp, pool, lines, zs, pins=pins) if ons else zs
+        observation = dict(pins=pins, crossings=required + rails + water, clear=deck_road_clear(depth))
+        final = self._observed(comp, pool, lines, zs, **observation) if ons else zs
         for k, at, j, arc in ons:
             lj = np.asarray(lines[j], np.float64)[:, :2]
             sj = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(lj, axis=0).T))]
@@ -8771,7 +8817,7 @@ class BridgeProfiles:
             # filled players' consoles, GitHub #391, TGForever Discord 2026-10-28)
             log.debug("bridge clearance below %.1f m target: %s; abutment/grade or map constraints prevent full headroom",
                       MIN_BRIDGE_HEADROOM_M, [(comp[i], round(h, 2)) for i, h in deficits[:3]])
-        out = final if (ons and not over) else self._observed(comp, pool, lines, zs, pins=pins)
+        out = final if (ons and not over) else self._observed(comp, pool, lines, zs, **observation)
         hook = DECK_Z_HOOK
         if hook is not None:
             # (a carriageway's deck: the height its roads and decks were solved for together, grading's
@@ -8810,7 +8856,7 @@ class BridgeProfiles:
                 "rank": [int(_SPEED_RANK.get(str(getattr(sp, "cls", "")), 5)) for sp in specs],
                 "link": [bool(getattr(sp, "link", False)) for sp in specs]}
 
-    def _observed(self, comp, pool, lines, zs, level=1, pins=None):
+    def _observed(self, comp, pool, lines, zs, level=1, pins=None, crossings=(), clear=0.0):
         """The chain's deck heights where a source measured them (roadz.py: IGN BD TOPO, NVDB, US lidar), the solved
         ones (the inference) elsewhere. Each joint ends up at one height: an abutment (a joint no other part of the
         chain shares) at the solved one (the graded road it meets), a joint between parts at the mean of their measured
@@ -8879,6 +8925,7 @@ class BridgeProfiles:
         # it) is a measurement from before the bridge: a diverging diamond's new second deck over I-75 in Ohio, the
         # lidar flown before it was built, sat 0.7 m over the interstate (GitHub #1045; grading's approach lift
         # likewise: OBS_STALE_LIFT_M)
+        terrain = {}
         if level > 0:
             for i, (o, z, ln) in enumerate(zip(obs, zs, lines)):
                 z = np.asarray(z, np.float64)
@@ -8890,6 +8937,7 @@ class BridgeProfiles:
                     continue
                 if not np.isfinite(g).any():
                     continue
+                terrain[i] = g
                 over_o, over_z = float(np.nanmax(o - g)), float(np.nanmax(z - g))
                 if over_o < OBS_NO_DECK_M and over_z - over_o > OBS_STALE_M:
                     log.debug("observed deck %s: %.1f m over the ground, the solve %.1f m: from before the bridge, "
@@ -8907,6 +8955,9 @@ class BridgeProfiles:
                 target[node] = float(np.mean(got))
         import fast
         out = []
+        by_part = collections.defaultdict(list)
+        for crossing in crossings:
+            by_part[crossing[0]].append(crossing)
         for k, (ln, z, o, (a, b)) in enumerate(zip(lines, zs, obs, ends)):
             z = np.asarray(z, np.float64)
             if not np.isfinite(z).all():
@@ -8929,7 +8980,19 @@ class BridgeProfiles:
                 t = t[np.r_[True, np.diff(t) > 0.25]]
                 step = dnp.interp(t, s, zz)
                 g = np.abs(np.diff(step)) / np.maximum(np.diff(t), 0.5) if len(step) > 1 else np.zeros(1)
-                if len(g) and float(g.max()) > OBS_MAX_GRADE:
+                # Retain the existing lower bound and protect the bridge's terrain and crossings while easing.
+                floor = np.minimum(z, o)
+                candidate = np.r_[zz[0], np.maximum(zz, floor)[1:-1], zz[-1]]
+                try:
+                    curved = _observed_highway_curve(s, candidate, floor, pool[comp[k]][0], terrain.get(k),
+                                                      by_part.get(k, ()), clear) if level > 0 else None
+                except RuntimeError as ex:
+                    log.debug("observed highway curve %s: %s", comp[k], ex)
+                    curved = None
+                if curved is not None:
+                    zz = curved
+                    measured.add(comp[k])
+                elif len(g) and float(g.max()) > OBS_MAX_GRADE:
                     log.debug("observed deck %s: %.0f %% after the blend, the solve kept", comp[k], 100 * g.max())
                     zz = np.asarray(fast._ef.deck_blend(s, np.ascontiguousarray(z), float(t0), float(t1), OBS_BLEND_DG,
                                                         OBS_BLEND_MIN_M, 0.5), np.float64)
@@ -8937,7 +9000,7 @@ class BridgeProfiles:
                     # never under both the solve (its clearances) and the measurement: an easing toward a joint
                     # pulled a deck through the road under it (-1.8 m over I-95 at Springfield)
                     # (the ends as eased: the parts at a joint keep meeting at one height)
-                    zz = np.r_[zz[0], np.maximum(zz, np.minimum(z, o))[1:-1], zz[-1]]
+                    zz = candidate
                     measured.add(comp[k])
             out.append(zz)
         return out

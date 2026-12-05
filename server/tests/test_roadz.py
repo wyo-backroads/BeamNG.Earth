@@ -519,6 +519,25 @@ class BridgeOverrideTest(unittest.TestCase):
         _xy, z1 = solve_overpass()
         np.testing.assert_allclose(z1, z0, atol=1e-9, err_msg="steeper than OBS_MAX_GRADE: the solve stays")
 
+    def test_long_measured_motorway_deck_eases_a_dip_with_abutments_and_clearance(self):
+        bp = roads.BridgeProfiles(FRAME, lambda key: None, flat_elev)
+        s = np.arange(0.0, 601., 4.)
+        xy = np.c_[s, np.zeros(len(s))]
+        key = ("viaduct", 0)
+        motorway = roads.Spec(14.0, "paved", False, "motorway", True)
+        pool = {key: (motorway, xy, 0., 1., len(s), "")}
+        heights = FLAT + 15.0 + .025*s
+        sag = np.maximum(4.2 - .105 * np.abs(s - 300.), 0.0)
+        roadz.PROVIDER = StubProvider(lambda _xy, _s: heights - sag)
+        limits = [(0, 300., heights[75] - 10.0, 5.0)]
+        z, = bp._observed([key], pool, [xy], [heights - 2.0], crossings=limits)
+        slopes = np.diff(z) / np.diff(s)
+        self.assertLess(np.max(np.abs(slopes)), .061)
+        self.assertLess(np.max(np.abs(np.diff(slopes))), .002)
+        self.assertGreaterEqual(z[75], limits[0][2] + limits[0][3])
+        np.testing.assert_allclose(z[[0, -1]], heights[[0, -1]] - 2.0, atol=1e-8)
+        self.assertGreater(z[75], heights[75] - 2.8)
+
     def test_lower_deck_under_a_higher_one_keeps_its_solve(self):
         # the lidar sees the upper deck's top: a lower deck under it took that height and lay inside it (the Bay
         # Bridge's two decks both 61.9 m, solved 52.3 / 60.7, Discord 2026-11-10); a deck beside it keeps its measurement

@@ -64,14 +64,14 @@ def _osm_tags(feats, i):
     return values if isinstance(values, dict) else {}
 
 
-def _barrier_kind(feats, i):
+def _barrier_kind(feats, i, tags=None):
     """A mapped barrier line's kind among KINDS, or None: Overture's normalized class, falling back to the preserved
     OSM tags; a guard rail mapped in concrete (CONCRETE_MATERIALS) is a jersey barrier."""
     classes = feats.attrs.get("class")
     subtypes = feats.attrs.get("subtype")
     cls = str(classes[i]).strip().lower() if classes is not None else ""
     subtype = str(subtypes[i]).strip().lower() if subtypes is not None else ""
-    values = _osm_tags(feats, i)
+    values = _osm_tags(feats, i) if tags is None else tags
     kind = cls if subtype == "barrier" and cls in KINDS else None
     if kind is None:
         v = str(values.get("barrier", "")).strip().lower()
@@ -890,6 +890,8 @@ def _mapped_forest_rows(frame, infra_fn, exact, elev, decks=(), parapets=(), bri
     parapet_segments = _parapet_segments(parapets, decks)
     support_segments = [_parapet_segments([run], decks) for run in parapets] if bridge_rails else []
     support_hits = [set() for _ in support_segments]
+    french_runs = [i for i, run in enumerate(parapets)
+                   if isinstance(run, dict) and run.get('fr_rail') is not None] if bridge_rails else []
     x0, y0, x1, y1 = map(float, exact)
     corners_x = np.array([x0, x0, x1, x1], np.float64)
     corners_y = np.array([y0, y1, y0, y1], np.float64)
@@ -916,10 +918,18 @@ def _mapped_forest_rows(frame, infra_fn, exact, elev, decks=(), parapets=(), bri
             fid = str(feats.ids[i])
             if fid in seen or int(feats.kind[i]) != mapgeom.LINE:
                 continue
-            kind = _barrier_kind(feats, i)
-            if kind is None:
+            tags = _osm_tags(feats, i) if french_runs else None
+            kind = _barrier_kind(feats, i, tags)
+            if kind is None and not french_runs:
                 continue
-            module = KINDS[kind]
+            explicit = kind in ('jersey_barrier', 'cable_barrier')
+            if tags is not None:
+                material = str(tags.get('material', '')).lower()
+                explicit |= kind == 'guard_rail' and material in ('wood', 'timber', 'stone', 'stonework', 'masonry')
+            if kind is None:
+                explicit = tags.get('barrier') == 'wall' and material in ('stone', 'stonework', 'masonry')
+                if not explicit:
+                    continue
             rail = kind == "guard_rail"
             b = boxes[i]
             if (b[2] < x0 - BBOX_PAD_M or b[0] > x1 + BBOX_PAD_M or
@@ -940,6 +950,18 @@ def _mapped_forest_rows(frame, infra_fn, exact, elev, decks=(), parapets=(), bri
                 line = line[np.r_[True, seglen > 1e-4]]
                 if len(line) < 2:
                     continue
+                if explicit and deck_hint is not False:
+                    for run_no in french_runs:
+                        run = parapets[run_no]
+                        if run.get('fr_rail') is not None and any(
+                            _overlaps_bridge_parapet(a, b, support_segments[run_no])
+                            for a, b in zip(line[:-1], line[1:])
+                        ):
+                            run.pop('fr_rail')
+                            run.pop('fr_rail_box', None)
+                if kind is None:
+                    continue
+                module = KINDS[kind]
                 closed_a = closed_b = False         # (an end run on to a deck: it joins the bridge's rail, no cap)
                 if rail and deck_hint is not False:
                     line, closed_a, closed_b = _close_gap_to_deck(line, ends)
@@ -1069,7 +1091,7 @@ def _mapped_forest_rows(frame, infra_fn, exact, elev, decks=(), parapets=(), bri
             if len(hits) >= 2
         }
         supported = [run for i, run in enumerate(parapets)
-                     if run.get("deck", i) in supported_decks]
+                     if run.get("deck", i) in supported_decks and run.get('fr_rail') is None]
         rails = _self_doubles(bridge_rows(supported, frame)) if supported else []
 
     if not placements:

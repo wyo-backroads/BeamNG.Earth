@@ -62,11 +62,17 @@ def _parapet(q, travel, level, half_width, parapets, lowered, side):
         if not np.isfinite(z) or abs(z-level) > 1.35:
             continue
         # Use the same tapered top and the same low-kerb choice as the deck renderer.
-        cap = roadmesh.BRIDGE_CURB_H if run['deck'] in lowered else roadmesh.PARAPET_H
+        french_rail = run.get('fr_rail') is not None
+        cap = roadmesh.BRIDGE_CURB_H if french_rail or run['deck'] in lowered else roadmesh.PARAPET_H
         top = min(cap, float(roadmesh.parapet_heights(edge[None, :], run['ends'])[0]))
         if top < .17:
             continue
-        result.append((distance, np.r_[edge, z+top], normal / dnp.norm(normal)))
+        clearance = 0.
+        if french_rail:
+            from frbridgerails import RAIL_TOP_M
+
+            clearance = RAIL_TOP_M-top
+        result.append((distance, np.r_[edge, z+top], normal / dnp.norm(normal), clearance))
     best = min(result, key=lambda row: row[0], default=None)
     return None if best is None else best[1:]
 
@@ -112,7 +118,7 @@ def phones(frame, box, roads, parapets, lowered):
             mount = _parapet(q, travel, level, half, parapets, lowered, 1 if across > 0. else -1)
             if mount is None:
                 continue
-            edge, normal = mount
+            edge, normal, _ = mount
             edge[:2] -= normal * .07
             if _outside(edge[:2], edge[2], .30, travel, roads, fid):
                 # The orange phone's face is on its local -Y, facing the carriageway.
@@ -132,7 +138,7 @@ def _marker_support(roads, point, parapets, lowered, guardrails):
         if bracket is not None and abs(float(bracket[2]-xy[2])) <= 1.4:
             if _outside(bracket[:2], bracket[2], frmotorwaymarkers.WIDTH, travel,
                         [r for r in roads if r[0] not in fids], None):
-                return bracket, travel, 'deck-median-barrier'
+                return bracket, travel, 'deck-median-barrier', .14
     candidates = []
     for road in roads:
         fid, spec = road[:2]
@@ -143,14 +149,14 @@ def _marker_support(roads, point, parapets, lowered, guardrails):
         mount = _parapet(q, travel, level, half, parapets, lowered, -1)
         if mount is None:
             continue
-        edge, normal = mount
+        edge, normal, clearance = mount
         edge[:2] -= normal * .07
         if _outside(edge[:2], edge[2], frmotorwaymarkers.WIDTH, travel, roads, fid):
-            candidates.append((float(dnp.norm(edge[:2]-point[:2])), str(fid), edge, travel))
+            candidates.append((float(dnp.norm(edge[:2]-point[:2])), str(fid), edge, travel, clearance))
     if not candidates:
         return None
-    _, _, edge, travel = min(candidates, key=lambda row: row[:2])
-    return edge, travel, 'deck-inner-parapet'
+    _, _, edge, travel, clearance = min(candidates, key=lambda row: row[:2])
+    return edge, travel, 'deck-inner-parapet', clearance + .14
 
 
 def markers(frame, box, roads, parapets, lowered, guardrails, data, french, mesh):
@@ -167,8 +173,8 @@ def markers(frame, box, roads, parapets, lowered, guardrails, data, french, mesh
         if mount is None:
             remaining.append(row)
             continue
-        bracket, travel, support = mount
-        frroadmesh.motorway_marker(mesh, bracket, travel, route, str(pr), .14, frmotorwaymarkers.WIDTH)
+        bracket, travel, support, bottom = mount
+        frroadmesh.motorway_marker(mesh, bracket, travel, route, str(pr), bottom, frmotorwaymarkers.WIDTH)
         placed.append(dict(id=f"pr/{route.replace(' ', '')}/{pr}/{lon},{lat}", kind='motorway-pr',
                            name=f'{route} {pr}', route=route, pr=pr, pos=bracket.tolist(),
                            source='RRN 2026', support=support))
@@ -190,7 +196,7 @@ def nantua(frame, box, roads, parapets, lowered, ways, mesh):
             candidates.append((distance, str(fid), travel, mount))
     if not candidates:
         return []
-    _, fid, travel, (edge, normal) = min(candidates, key=lambda row: row[:2])
+    _, fid, travel, (edge, normal, _) = min(candidates, key=lambda row: row[:2])
     face = edge + np.r_[normal * .78, 0.]
     if not _outside(face[:2], face[2], NANTUA_WIDTH, travel, roads, fid):
         return []

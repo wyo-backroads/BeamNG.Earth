@@ -353,7 +353,7 @@ def _span_road_z(frame, pavements, at_xy, travel, offsets, elev, chunks):
 
 def _assembly(frame, obj, pavements, q, direction, box, elev, chunks, content,
               exit_label=None, side=1, distance='', allow_outside=False, branch_panels=None, check_span=False,
-              match=None):
+              match=None, panel_offsets=False, single_carriageway=False):
     import signroads
     extra = obj.get('through', obj.get('exit'))
     expressway = any(panel.get('fr_expressway') for panel in branch_panels or ())
@@ -390,7 +390,7 @@ def _assembly(frame, obj, pavements, q, direction, box, elev, chunks, content,
             if arranged is None:
                 return None
             panels = arranged['panels']
-        else:
+        elif not panel_offsets:
             total = sum(p['width'] for p in panels)+.4*(len(panels)-1)
             cursor = -total/2.
             for panel in panels:
@@ -436,18 +436,37 @@ def _assembly(frame, obj, pavements, q, direction, box, elev, chunks, content,
         return assembly
     extent = max(abs(p['offset'])+p['width']/2 for p in panels)
     polygons = signs._outlines(pavements)
+    adjacent = []
+    if single_carriageway:
+        parent = fid.split('~lanes', 1)[0]
+        for i in signs._near_rows(pavements, at_xy, max(edge+6., extent+1.)):
+            # A lane-split feature and its fuller source ribbon can both be
+            # present. They affect footing clearance but are one carriageway.
+            if pavements[i][0].split('~lanes', 1)[0] != parent:
+                adjacent.extend(signs._spans(polygons[i], at_xy, travel, right))
     poles = []
     for side_pole in (-1., 1.):
         reach = extent
-        if panels and all(p.get('fr_plan') for p in panels):
+        if panel_offsets or (panels and all(p.get('fr_plan') for p in panels)):
             reach = max(side_pole*p['offset']+p['width']/2 for p in panels)
-        offset = max(edge+2., reach+1.)*side_pole
+        offset, limit = max(edge+2., reach+1.), float('inf')
+        if single_carriageway:
+            # Fit the inner post in the median when there is room, and stop
+            # searching before the beam would reach a separate roadway.
+            spans = adjacent if side_pole > 0. else [(-hi, -lo) for lo, hi in adjacent]
+            limit = min((lo-.66 for lo, hi in spans if hi > 0.), default=max(edge+6., reach+1.))
+            minimum = max(edge+.66, reach+1.)
+            if limit < minimum:
+                return None
+            offset = min(offset, limit)
         for _ in range(45):
-            point = at_xy+right*offset
+            if offset > limit:
+                return None
+            point = at_xy+right*(side_pole*offset)
             if signs._clear(point, .65, polygons) and not signs._on_deck(point, chunks, 1.):
-                poles.append((offset, point))
+                poles.append((side_pole*offset, point))
                 break
-            offset += side_pole
+            offset += .25 if single_carriageway else 1.
         else:
             return None
     if poles[1][0]-poles[0][0] > 60.:

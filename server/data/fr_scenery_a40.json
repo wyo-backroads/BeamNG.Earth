@@ -1,0 +1,24 @@
+{
+  "format": 1,
+  "license": "OpenStreetMap contributors, ODbL 1.0 for road anchors",
+  "sites": [
+    {
+      "id": "a40-d31-dinoplagne-eastbound",
+      "kind": "tourist",
+      "name": "Dinoplagne",
+      "detail": "dinoplagne",
+      "point": [5.5595338, 46.1276773],
+      "travel": [0.978140, -0.207946],
+      "road_ids": [32653403, 156266182],
+      "route": "A40",
+      "approach": [[5.5591921, 46.1277276], [5.5595338, 46.1276773], [5.5598639, 46.1276320]],
+      "feature_point": [5.5604350, 46.1275566],
+      "source": [
+        {"feature": "User photograph shows the tourism board on the right of eastbound A40 near the D31 crossing. Approximate ground station before the overpass."},
+        {"url": "https://www.openstreetmap.org/way/32653403", "feature": "Directed eastbound A40 approach"},
+        {"url": "https://www.openstreetmap.org/way/272614528", "feature": "D31 crossing reference"},
+        {"url": "https://www.dinoplagne.fr/infos-pratiques/", "feature": "Dinoplagne visitor site and attraction name"}
+      ]
+    }
+  ]
+}

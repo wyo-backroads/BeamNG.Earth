@@ -13,7 +13,7 @@ import dmath
 import frroadmesh as fr
 import signmesh as sm
 
-SIGNATURE = 'fr-scenery-art-2'
+SIGNATURE = 'fr-scenery-art-3'
 BLUE = 'bne_fr_highway_blue'
 YELLOW_GLYPH = 'bne_fr_highway_glyph_yellow'
 BROWN = 'bne_fr_scenery_brown'
@@ -94,6 +94,8 @@ def _distance(value):
 def _plan(kind, legend, detail, distance_m):
     metres = _distance(distance_m)
     if kind == 'tourist' and sm.clean(legend):
+        if detail.casefold() == 'dinoplagne':
+            return _Plan(2.72, 3.66, (legend, 'empreintes'))
         width, rows = _legend(legend, 3.50, 5.20, .34, .56, 'din')
         return _Plan(width, 1.44 + .46 * len(rows), rows)
     if kind in ('river', 'viaduct') and sm.clean(legend):
@@ -223,6 +225,40 @@ def _scenic_art(mesh, detail, width, z):
     palette = {name: _colour(mesh, name) for name in (CREAM, OCHRE)}
     for name, shape in _SCENES.get(detail, _SCENES['']):
         _paint(mesh, palette[name], [(x * width * .421, z + h * 1.09) for x, h in shape])
+
+
+_DINO_HILLS = (
+    ((-1.24, 1.2), (-1.24, 2.10), (-1.02, 2.31), (-.78, 2.23), (-.52, 2.50),
+     (-.28, 2.37), (.03, 2.17), (.19, 2.25), (.48, 2.06), (.75, 2.28),
+     (1.04, 2.15), (1.24, 2.23), (1.24, 1.20)),
+    ((-1.24, 1.20), (-1.24, 1.80), (-.76, 1.95), (-.42, 1.81), (-.17, 1.91),
+     (.14, 1.74), (.38, 1.88), (.73, 1.76), (1.24, 1.86), (1.24, 1.20)),
+)
+_PTEROSAUR = ((-.98, 2.73), (-.76, 2.94), (-.38, 2.88), (-.14, 2.74),
+             (.07, 2.87), (.22, 3.05), (.31, 3.29), (.42, 3.42), (.57, 3.38),
+             (.72, 3.46), (.68, 3.31), (.96, 3.27), (.71, 3.16), (.61, 2.99),
+             (.51, 2.79), (.31, 2.60), (.12, 2.54), (-.04, 2.40), (-.11, 2.47),
+             (-.28, 2.42), (-.28, 2.50), (-.43, 2.55), (-.61, 2.70), (-.78, 2.62))
+_DINO_TRACK = ((-.07, -.35), (-.22, -.24), (-.25, -.07), (-.44, .14),
+               (-.40, .24), (-.14, .13), (-.08, .40), (.01, .47), (.11, .35),
+               (.16, .16), (.40, .30), (.45, .20), (.33, .01), (.20, -.08),
+               (.16, -.27), (.07, -.34))
+
+
+def _dinoplagne(mesh, face_bottom, width, rows):
+    gold, cream, brown = (_colour(mesh, name) for name in (OCHRE, CREAM, BROWN))
+    dark = sm.print_ink(sm.BLACK)
+    _rect(mesh, gold, -1.24, 1.24, face_bottom+1.20, face_bottom+3.54)
+    for layer, (colour, hill) in enumerate(zip((cream, brown), _DINO_HILLS), 1):
+        _paint(mesh, colour, [(x, z+face_bottom) for x, z in hill], ART_Y-.002*layer)
+    _paint(mesh, dark, [(x, z+face_bottom) for x, z in _PTEROSAUR], ART_Y-.004)
+    tracks = ((.40, 1.45, .61, -.27), (-.21, 1.76, .48, .24),
+              (.13, 2.06, .34, -.23), (-.29, 2.35, .25, .21))
+    for x, z, scale, angle in tracks:
+        c, s = dmath.cos(angle), dmath.sin(angle)
+        outline = [(x+scale*(a*c-b*s), face_bottom+z+scale*(a*s+b*c)) for a, b in _DINO_TRACK]
+        _paint(mesh, cream, outline, ART_Y-.006)
+    _text_rows(mesh, rows, 0., face_bottom+.81, .31, width-.30, .42, mixed=True)
 
 
 def _waves(mesh, x, z):
@@ -369,6 +405,9 @@ def draw(mesh, kind, centre, travel, *, legend='', detail='', distance_m=None, p
         return True
     if kind == 'tourist':
         fr.board(mesh, width, height, z, _colour(mesh, BROWN), edge=_colour(mesh, CREAM), r=.065)
+        if detail.casefold() == 'dinoplagne':
+            _dinoplagne(mesh, face_bottom, width, plan.rows)
+            return True
         _scenic_art(mesh, detail.casefold(), width, face_bottom+height-1.30)
         _text_rows(mesh, plan.rows, 0., face_bottom+height-1.51, .34, width-.54, .46, mixed=True)
         return True

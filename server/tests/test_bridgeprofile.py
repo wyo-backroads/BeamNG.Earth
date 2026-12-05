@@ -100,6 +100,13 @@ class CurveProfile(unittest.TestCase):
                         self.assertGreater(z[at - 1], 0.0, "the lift is eased before the peak")
                         self.assertGreater(z[at + 1], 0.0, "the lift is eased after the peak")
 
+    def test_easing_preserves_the_last_fractional_segment(self):
+        s = np.r_[np.arange(0., 101.), 100.48, 100.49]
+        xy = np.c_[s, np.zeros(len(s))]
+        z = 10.0 + s * .05
+        got, = roads._ease([xy], [z], flat(0.0))
+        np.testing.assert_allclose(got, z, atol=1e-10)
+
     def test_lift_preserves_existing_deck_clearance_at_mapped_stations(self):
         s = np.r_[np.arange(0.0, 201.0, 4.0), 200.5]
         # The first crest is already solved, e.g. for a road beneath it.

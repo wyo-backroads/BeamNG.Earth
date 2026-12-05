@@ -181,6 +181,103 @@ class FrenchMotorwayDecorTest(unittest.TestCase):
         lit = triangles[np.asarray(mesh.tm) == amber]
         self.assertGreater(len(lit), 100)
         self.assertTrue(np.allclose(lit[:, :, 1], -.653))
+        mesh = signmesh.Mesh()
+        frroaddecor._display(mesh, 6.21, (), offset=6.5)
+        brackets = np.asarray(mesh.p)[np.asarray(mesh.t)[np.asarray(mesh.tm) == signmesh.METAL]]
+        self.assertAlmostEqual(brackets[:, :, 0].min(), 4.69)
+        self.assertAlmostEqual(brackets[:, :, 0].max(), 8.31)
+
+    def test_three_line_safety_message_draws_the_last_line(self):
+        first = frroaddecor._pixels(('LES VIES DE NOS', 'AGENTS SONT'), 5.29, 1.29, 0.)
+        all_lines = frroaddecor._pixels(('LES VIES DE NOS', 'AGENTS SONT', 'ENTRE VOS MAINS'), 5.29, 1.29, 0.)
+        self.assertGreater(len(all_lines), len(first))
+        self.assertLess(min(p[2] for p in all_lines), min(p[2] for p in first))
+
+    def test_dark_straight_gantry_has_two_lane_housings_and_a_right_display(self):
+        spec = signroads.Spec(14., 'motorway', True, 1, drive_width=8., lanes=2, drive_offset=1.25)
+        line = np.array([[0., -200., 0.], [0., 200., 0.]])
+        context = SimpleNamespace(pavements=lambda *_: signroads.Pavements([('osm:w42:0', spec, line, 14.)]))
+        row = dict(id=63, point=ll(0., 0.), way=42, travel=[0., 1.], support='box', lane_control=2,
+                   display=True, display_side='right')
+        gantry = frroaddecor.plan(FRAME, row, context, (-128., -128., 128., 128.), flat)
+        self.assertEqual(gantry['lane_positions'], (-3.25, .75))
+        self.assertEqual(gantry['message'], ())
+        self.assertGreater(gantry['poles'][1], gantry['display_x']+frroaddecor.DISPLAY_WIDTH_M/2)
+        self.assertLess(gantry['poles'][0], -7.)
+        mesh = signmesh.Mesh()
+        with mock.patch.object(frroaddecor, 'draw_lane_controls', wraps=frroaddecor.draw_lane_controls) as controls:
+            frroaddecor.draw(mesh, gantry)
+        self.assertEqual(controls.call_args.kwargs['positions'], gantry['lane_positions'])
+        self.assertTrue(controls.call_args.kwargs['tall'])
+        self.assertIsNotNone(controls.call_args.kwargs['lower'])
+        self.assertNotIn(frroaddecor.LED_AMBER, mesh.materials)
+        self.assertNotIn(frroaddecor.LED_RED, mesh.materials)
+
+    def test_lane_gantry_uses_the_median_without_spanning_the_opposing_road(self):
+        eastbound = signroads.Spec(16.25, 'motorway', True, 1)
+        westbound = signroads.Spec(14., 'motorway', True, -1)
+        line = np.array([[0., -200., 0.], [0., 200., 0.]])
+
+        def context(separation):
+            return SimpleNamespace(pavements=lambda *_: signroads.Pavements([
+                ('osm:w42:0', eastbound, line, eastbound.width),
+                ('osm:w43:0', westbound, line - [separation, 0., 0.], westbound.width),
+            ]))
+
+        row = dict(id=81, point=ll(0., 0.), way=42, travel=[0., 1.], support='box', lane_control=2)
+        box = (-128., -128., 128., 128.)
+        gantry = frroaddecor.plan(FRAME, row, context(17.44), box, flat)
+        self.assertAlmostEqual(gantry['poles'][0], -9.78, places=2)
+        self.assertAlmostEqual(gantry['poles'][1], 10.125, places=2)
+        self.assertLess(gantry['poles'][1]-gantry['poles'][0], 20.)
+        self.assertIsNone(frroaddecor.plan(FRAME, row, context(16.), box, flat))
+
+    def test_clearance_box_can_span_overlapping_lane_sections_of_the_same_road(self):
+        narrow = signroads.Spec(14., 'motorway', True, 1, drive_width=8.2, lanes=2)
+        original = narrow._replace(width=16.25)
+        line = np.array([[0., -200., 0.], [0., 200., 0.]])
+        context = SimpleNamespace(pavements=lambda *_: signroads.Pavements([
+            ('osm:w42:0~lanes1-2', narrow, line, narrow.width),
+            ('osm:w42:0', original, line+.09, original.width),
+        ]))
+        row = dict(id=84, point=ll(0., 0.), way=42, travel=[0., 1.], support='box', clearance_m=4.4)
+        gantry = frroaddecor.plan(FRAME, row, context, (-128., -128., 128., 128.), flat)
+        self.assertEqual(gantry['clearance_m'], 4.4)
+        self.assertEqual(gantry['lane_positions'], (-2.05, 2.05))
+        self.assertLess(gantry['poles'][0], -8.7)
+        self.assertGreater(gantry['poles'][1], 8.8)
+
+    def test_bridge_speed_hoop_places_each_ring_on_the_painted_lane(self):
+        spec = signroads.Spec(14., 'motorway', True, 1, drive_width=8., lanes=2, paint_offset=0., deck=True)
+        line = np.array([[0., -140., 70.], [0., 140., 72.]])
+        fid = 'osm:w42:deck'
+        chunk = exitsigns.deck_chunk(line, 14.)
+        chunk.update(sign_road=(fid, spec, line, 14.), bridge_id=fid, widths=None)
+        context = SimpleNamespace(pavements=lambda *_: ())
+        row = dict(id=89, point=ll(0., 0.), way=42, travel=[0., 1.], support='hoop', lane_control=2,
+                   lane_speeds=[110, 110])
+        gantry = frroaddecor.plan(FRAME, row, context, (-128., -128., 128., 128.), flat, [chunk])
+        self.assertTrue(gantry['fr_deck'])
+        self.assertEqual(gantry['bases'], [71., 71.])
+        self.assertEqual(gantry['lane_positions'], (-2., 2.))
+        mesh = signmesh.Mesh()
+        frroaddecor.draw(mesh, gantry)
+        triangles = np.asarray(mesh.p)[np.asarray(mesh.t)]
+        ring = triangles[np.asarray(mesh.tm) == mesh.materials.index(frroaddecor.LED_RED)]
+        digits = triangles[np.asarray(mesh.tm) == mesh.materials.index(frroaddecor.LED_AMBER)]
+        for centre in (-2., 2.):
+            local = ring[np.abs(ring[:, :, 0].mean(axis=1)-centre) < .6]
+            self.assertEqual(len(local), 120)
+            self.assertAlmostEqual((local[:, :, 0].min()+local[:, :, 0].max())/2, centre)
+            self.assertGreater((np.abs(digits[:, :, 0].mean(axis=1)-centre) < .6).sum(), 50)
+        self.assertGreater(digits[:, :, 2].min(), 77.)
+
+        one_known = frroaddecor.plan(FRAME, dict(row, lane_speeds=[110, None]), context,
+                                      (-128., -128., 128., 128.), flat, [chunk])
+        mesh = signmesh.Mesh()
+        frroaddecor.draw(mesh, one_known)
+        light = np.asarray(mesh.p)[np.asarray(mesh.t)[np.asarray(mesh.tm) == mesh.materials.index(frroaddecor.LED_RED)]]
+        self.assertTrue((light[:, :, 0] < 0.).all())
 
     def test_display_model_is_constant_while_supports_fit_each_road(self):
         row = dict(id=1, point=ll(0., 0.), way=42, travel=[0., 1.], display=True)

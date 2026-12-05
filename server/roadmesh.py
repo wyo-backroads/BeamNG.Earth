@@ -2123,10 +2123,23 @@ def deck(chunks, origin, piers=(), context=(), beams=(), ground=(), parapets=Non
         M.append(np.full(len(bt), side))
 
     def add_parapet(run, field, cap):
-        h = np.minimum(parapet_heights(run["mid"], run["ends"]), cap)
+        french_rail = run.get('fr_rail') is not None
+        h = np.minimum(parapet_heights(run["mid"], run["ends"]), BRIDGE_CURB_H if french_rail else cap)
         edge = run["edge"]
         z = run["z"] if field is None else field.at(edge)
         add_barrier(edge, run["out"], z, h, run["v"])
+        if french_rail:
+            import frbridgerails
+
+            nv_ = nv + len(P[-1])
+            for material, (rp, rt, ru) in frbridgerails.geometry(run, z, h):
+                if material not in mats:
+                    mats.append(material)
+                P.append(rp-origin)
+                T.append(rt+nv_)
+                UV.append(ru)
+                M.append(np.full(len(rt), mats.index(material)))
+                nv_ += len(rp)
 
     def quads(a, b, ua, ub, va, vb, mi, up):
         """A strip between point rows a and b (k, 3); `up`: the side its faces look to (3,) or (k, 3)."""
@@ -2310,9 +2323,11 @@ def deck(chunks, origin, piers=(), context=(), beams=(), ground=(), parapets=Non
     if len(beams):
         def add_trusses():
             for pt in sorted({b[4] if len(b) > 4 else "grey" for b in beams}):
-                mats.append(steel(pt))
+                material = steel(pt)
+                if material not in mats:
+                    mats.append(material)
                 _beams([b for b in beams if (b[4] if len(b) > 4 else "grey") == pt],
-                       origin, P, T, UV, M, len(mats) - 1)
+                       origin, P, T, UV, M, mats.index(material))
 
         optional_mesh('bridge truss mesh', add_trusses)
     if not P:
@@ -2996,6 +3011,7 @@ def parapet_runs(chunks, context=(), _rb=None, ground=(), pads=()):
                         "mid": mid_[sl],
                         "ends": ends,
                         "deck": n,
+                        "fid": c.get('fid'),
                         "line": (edge_run + inner_run) * 0.5,
                         "edge": edge_run,
                         "inner": inner_run,
