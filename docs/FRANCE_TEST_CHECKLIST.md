@@ -53,6 +53,8 @@ The tester replaces the installed BeamNG.Earth mod in the selected user folder. 
 - **Winter signs.** Look for the blue chain requirement and its crossed-out end sign on the same route. Winter-equipment zones have separate entry and exit boards, with **RAPPEL** along longer approaches. Check the roadside tree clearance around the entry board on the D250. Selected passes get a slippery-road triangle with a **Verglas fréquent** plate. A manual report or drive profile records whether the tile’s sign mesh loaded.
 - **Stone walls.** Look for rounded fieldstone on mapped low walls around European villages and on selected cliff-side backroads. Mapped retaining walls can now appear when their material is unspecified. Check room at gates, driveways, bends and junctions.
 - **Construction signs.** Look for yellow temporary warnings, folding stands and cones on the approach to mapped worksites. Where the map tags indicate a specific temporary restriction, check the corresponding sign. Toggle the props setting to compare.
+- **Rail crossings.** Look for French raised striped barriers, round signal heads, and train-warning plaques at crossings with those devices mapped. Rural approaches with room for advance warning can have a triangle followed by three-, two-, and one-stripe markers. Mapped ungated crossings have a locomotive warning and a French crossbuck.
+- **School zones and bus lanes.** Look for a children warning triangle with an **ÉCOLE** plaque on local streets and a yellow **PRUDENCE ENFANTS / RALENTISSEZ** panel on faster approaches. Look for the white triangle and **ÉCOLE** pavement marking where the lane has room. **BUS** is painted in designated lanes and on mapped busways.
 - **Headlight reflection.** At night, approach a speed-limit sign, a town-entry board, and a motorway direction sign. Compare the faces with the headlights off and on.
 - **Roundabout approaches.** Check smoother entry and exit pavement, give-way paint, splitter islands, and curved sidewalk returns. Raised curbs and gravel should stay out of the driving lanes at splits.
 - **Tile recovery.** Optional detail can fall back while the main geometry loads; background retries are bounded. Revisit the A43 at La Tour-du-Pin where the earlier report showed 40 of 42 road and building tiles loaded. Pay attention to the bridge deck, road surface and whether the count completes.
@@ -91,6 +93,11 @@ Coordinates point to the feature or an approach area. Choose a nearby driving la
 | Leulinghem field | `50.7171765, 2.1869934` | Look east from Rue de Wisques for round bales |
 | Calais eastern fields | `50.95742, 1.92249` | Check the newly selected field from a nearby road for year-round round bales |
 | Dijon D700 | `47.3445220, 5.1521456` | Start on heading 283°, then drive the opposing approach |
+| Saint-Martin-du-Mont, Ain, PN36 | `46.105153, 5.296204` | Drive east at about 098° for the gated-crossing triangle, **SIGNAL AUTOMATIQUE** plaque and countdown boards, then check the two-track crossing |
+| Pargny-la-Dhuys, D202, PN17 | `48.958333, 3.552918` | Drive south at about 185° for the locomotive triangle and countdown boards, then check the ungated crossing |
+| Varois-et-Chaignot, Rue des Écoles | `47.3511554, 5.1303260` | Head southwest at about 239° past Groupe scolaire Henri-Vincenot, then check the opposite approach |
+| Lyon, Lycée La Martinière Diderot | `45.7683484, 4.8318699` | Look for the yellow **PRUDENCE ENFANTS / RALENTISSEZ** board when heading southwest at about 219° |
+| Lyon, Quai de Bondy | `45.76516, 4.82910` | Check the white **BUS** lettering in the designated lane by the Saône |
 | Marck A16 | `50.9346909, 1.9852743` | Heading 279° for destination fallback boards |
 | La Roche-de-Rame N94 | `44.7570493, 6.5738761` | Rural directions, campsite signs and local destinations |
 | A47 eastbound | `45.4871530, 4.5047807` | Start at heading 051° and drive about 180 m to the 110 km/h **RAPPEL** board |

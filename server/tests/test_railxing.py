@@ -4,6 +4,7 @@ import math
 import os
 import sys
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
@@ -64,6 +65,79 @@ class RailXingTest(unittest.TestCase):
         f, _ = crossing([100.0])
         self.assertTrue(all(r[0] == "rrgate" for r in self.rows(f, country="US")))
         self.assertTrue(all(r[0] == "rrgate_eu" for r in self.rows(f, country="DE")))
+
+    def test_french_crossing_uses_mapped_equipment_with_grouping_disabled_elsewhere(self):
+        f, _ = crossing([100.0, 106.0])
+        tags = {"railway": "level_crossing", "crossing:barrier": "double_half", "crossing:light": "yes"}
+        f.__dict__["_rail_nodes"] = [(FRAME_LON(120.0), FRAME_LAT(103.0), tags)]
+        railxing.ENABLED = False
+        records = []
+        rows = self.rows(f, country="FR", french_out=records)
+        self.assertEqual([r[0] for r in rows], ["rrgate_fr", "rrgate_fr"])
+        self.assertLess(rows[0][2], 100.0)
+        self.assertGreater(rows[1][2], 106.0)
+        self.assertEqual(len(records), 1)
+        self.assertTrue(records[0].gated)
+        self.assertTrue(records[0].automatic)
+
+        tags.update({"crossing:barrier": "no"})
+        self.assertEqual([r[0] for r in self.rows(f, country="FR")], ["rrflash_fr", "rrflash_fr"])
+        tags.update({"crossing:barrier": "half", "crossing:light": "no"})
+        self.assertEqual([r[0] for r in self.rows(f, country="FR")], ["rrgate_manual_fr", "rrgate_manual_fr"])
+        tags.update({"crossing:barrier": "no"})
+        records.clear()
+        self.assertEqual([r[0] for r in self.rows(f, country="FR", french_out=records)], ["rrcross_fr", "rrcross_fr"])
+        self.assertTrue(records[0].explicit_ungated)
+
+    def test_french_signal_can_be_manually_triggered(self):
+        tags = {"crossing:barrier": "half", "crossing:light": "yes", "crossing:activation": "manual"}
+        self.assertEqual(railxing._french_devices([tags]), (True, True, False, False))
+        self.assertEqual(railxing._french_devices([{"crossing:barrier": "no"}]), (False, False, False, True))
+        self.assertEqual(railxing._french_devices([{}]), (False, False, False, False))
+
+    def test_border_tile_retains_legacy_foreign_crossing_when_grouping_is_disabled(self):
+        f = features([[(0., 100.), (250., 100.)], [(0., 105.), (250., 105.)],
+                      [(60., 0.), (60., 250.)], [(180., 0.), (180., 250.)]],
+                     ["standard_gauge", "standard_gauge", "secondary", "secondary"],
+                     subtypes=["rail", "rail", "road", "road"])
+        railxing.ENABLED = False
+        legacy = [r for r in self.rows(f, country="DE") if r[1] > 120]
+        self.assertEqual(len(legacy), 4)
+        rows = self.rows(f, country="FR", country_at=lambda x, y: "FR" if x < 120 else "DE")
+        self.assertEqual(len([r for r in rows if r[0] == "rrcross_fr"]), 2)
+        self.assertEqual([r for r in rows if r[1] > 120], legacy)
+
+    def test_french_shared_endpoint_and_border_tile_placement(self):
+        track = np.array([[80., 100.], [120., 100.], [160., 100.]])
+        road = np.array([[120., 60.], [120., 100.], [120., 160.]])
+        spec = roads.Spec(width=8., kind="paved", urban=False, cls="secondary", oneway=False)
+        rails = [("rail", track, "standard_gauge")]
+        ways = [("south", spec, road[:2]), ("north", spec, road[1:])]
+        rows = railxing.crossing_rows((0, 0, 256, 256), rails, ways, flat, country="DE",
+                                     country_at=lambda _x, _y: "FR")
+        self.assertEqual([r[0] for r in rows], ["rrcross_fr", "rrcross_fr"])
+        self.assertLess(rows[0][2], 100.)
+        self.assertGreater(rows[1][2], 100.)
+
+        records = []
+        with patch.object(railxing, "_approach", side_effect=AssertionError("non-owned physical equipment")):
+            rows = railxing.crossing_rows((0, 110, 256, 256), rails, ways, flat, country="FR",
+                                         owns=lambda _x, _y: False, french_out=records)
+        self.assertEqual(rows, [])
+        self.assertEqual({r.road_id for r in records}, {"south", "north"})
+
+    def test_french_crossing_fence_is_beyond_the_mapped_walk_and_stays_level(self):
+        track = np.array([[80., 100.], [160., 100.]])
+        road = np.array([[120., 30.], [120., 160.]])
+        spec = roads.Spec(width=8., kind="paved", urban=True, cls="secondary", oneway=False, walk=1.9, sides=(1,))
+        rails, ways = [("rail", track, "standard_gauge")], [("road", spec, road)]
+        def rows(ground):
+            return railxing.crossing_rows((0, 0, 256, 256), rails, ways, ground, country="FR",
+                                         nodes=lambda pt: {"crossing:barrier": "half"})
+        fence, = [r for r in rows(flat) if r[0] == "rrfence_fr"]
+        self.assertLess(fence[1], 120. - 4. - 1.9)
+        self.assertGreater(fence[2], 100.)
+        self.assertFalse([r for r in rows(lambda xy: xy[:, 0]*.3) if r[0] == "rrfence_fr"])
 
     def test_lateral_off_the_carriageway(self):
         f, _ = crossing([100.0])

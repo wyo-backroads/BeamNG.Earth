@@ -5,6 +5,7 @@ import unittest
 import xml.etree.ElementTree as ET
 
 import numpy as np
+from PIL import Image
 
 ART = Path(__file__).resolve().parents[2] / "mod/beamng_earth/levels/beamng_earth/art/shapes/beamngEarth"
 NS = {"c": "http://www.collada.org/2005/11/COLLADASchema"}
@@ -13,13 +14,35 @@ NS = {"c": "http://www.collada.org/2005/11/COLLADASchema"}
 class CrossingLetteringTest(unittest.TestCase):
     def test_crossing_sign_faces_retroreflect(self):
         mats = json.loads((ART / "rail_crossing.materials.json").read_text(encoding="utf-8"))
-        faces = {"bne_rr_crossbuck", "bne_rr_cross_eu", "bne_rr_walk"}
+        faces = {"bne_rr_crossbuck", "bne_rr_cross_eu", "bne_rr_walk", "bne_rr_fr_plaque"}
         self.assertEqual({name for name, mat in mats.items() if mat["Stages"][0].get("retroreflectivity")}, faces)
         for name in faces:
             with self.subTest(face=name):
                 mat = mats[name]
                 self.assertEqual(mat["version"], 1.5)
                 self.assertFalse(mat.get("translucent"))
+
+    def test_french_equipment_has_registered_assets_and_collision(self):
+        root = Path(__file__).resolve().parents[2]
+        lua = (root / "mod/beamng_earth/lua/ge/extensions/beamngEarth/trees.lua").read_text(encoding="utf-8")
+        for kind, group in (("cross", "rrcross_fr"), ("flash", "rrflash_fr"), ("gate", "rrgate_fr"),
+                            ("manual", "rrgate_manual_fr"), ("fence", "rrfence_fr")):
+            name = f"bne_rr_fr_{kind}"
+            with self.subTest(kind=kind):
+                mesh = ET.parse(ART / f"{name}.dae")
+                nodes = {n.attrib["name"] for n in mesh.findall(".//c:node", NS)}
+                self.assertTrue({f"{name}64", f"{name}8", f"Colmesh_{name}-1"} <= nodes)
+                self.assertIn(group + " = { { '/levels/beamng_earth/art/shapes/beamngEarth/" + name + "'", lua)
+                self.assertIn(group + " = true", lua)
+                bindings = [m.attrib["symbol"] for m in mesh.findall(".//c:instance_material", NS)]
+                self.assertEqual(bindings.count("bne_rr_fr_plaque-mat"), 2 if kind in {"flash", "gate", "manual"} else 0)
+                self.assertEqual("bne_rr_lens-mat" in bindings, kind in {"flash", "gate"})
+        sources = root / "mod/texture_sources"
+        level_path = "levels/beamng_earth/art/shapes/beamngEarth/bne_rr_fr_plaque.dds"
+        texture = json.loads((sources / "textures.json").read_text(encoding="utf-8"))["textures"][level_path]
+        self.assertEqual(texture["format"], "BC7")
+        with Image.open(sources / texture["source"]) as img:
+            self.assertEqual(img.size, (256, 128))
 
     def test_text_runs_to_the_drivers_right_on_every_lod_and_gate_variant(self):
         for name in ("crossbuck", "flasher", "gate", "gate_l"):

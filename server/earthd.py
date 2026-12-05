@@ -3548,10 +3548,11 @@ class Server:
         french_crossings = [] if signs is not None and country == 'FR' and euguardrails.enabled() else None
         french_parking_zones = [] if french_crossings is not None else None
         pole_profile = Server.pole_profile(self, anchor)
-        signal_keys, french_priority_warnings, rural_services = blockworker._french_roadside_inputs(
-            self.mapdata, anchor.frame, tx, ty, pole_profile, nkeys) if signs is not None else (nkeys, None, None)
+        signal_keys, french_priority_warnings, rural_services, school_sources = blockworker._french_roadside_inputs(
+            self.mapdata, anchor.frame, tx, ty, pole_profile, nkeys) if signs is not None else (nkeys, None, None, None)
         french_regulatory_signs = [] if french_priority_warnings is not None else None
         construction = []
+        school_paint = [] if school_sources is not None else None
         sign_obstacles=None
         if self.buildings and euguardrails.enabled():
             import signplacement
@@ -3591,7 +3592,8 @@ class Server:
                                                                      regulatory_signs_out=french_regulatory_signs),
                                      french_crossings=french_crossings, french_parking_zones=french_parking_zones,
                                      french_priority_warnings=french_priority_warnings, rural_services_sources=rural_services,
-                                     french_regulatory_signs=french_regulatory_signs,
+                                     french_regulatory_signs=french_regulatory_signs, school_paint_out=school_paint,
+                                     school_sources=school_sources,
                                      construction=(construction, lambda: blockworker._worksite_sources(
                                          self.mapdata, anchor.frame, tx, ty)),
                                      driveways_out=mapped_drives,
@@ -3734,6 +3736,8 @@ class Server:
             self.country(anchor), tx, ty, wide)
         for finish in roadside_jobs:
             finish(guardrail_rows, paved_drives)
+        if school_paint:
+            chunks.extend(school_paint)
         q = self.anchor_q(anchor)
         mesh = roadmeshmod.build(anchor.frame, chunks, elev, (x0, y0, 0.0),
                                  DETAIL_ROAD_LIFT if self.near_visual == "detail" else 0.0,
@@ -3749,13 +3753,22 @@ class Server:
                                  low_parapet_decks=low_parapet_decks, pads=pads)
         tmesh = roadmeshmod.tunnel(chunks, (x0, y0, 0.0), rwalls)
         import railways
+        rail_cells = _rcells if rail_early is not None else [
+            cell_fn(k) for k in roadsmod.cells_of_tile(anchor.frame, tx, ty, railways.REACH_M)]
+        rground = railways.point_ground(anchor.frame, elev, (aid, anchor.lat, anchor.lon))
+        if euguardrails.enabled() and euguardrails.near_france(anchor.frame, box):
+            crossing_props = blockworker._crossing_scenery(
+                anchor.frame, tx, ty, rail_cells, rground, self.left_hand(anchor), country, None,
+                signs=signs, roads=near_roads, ground=lambda xy: roadmeshmod.drawn_ground(anchor.frame, drawn, xy, q),
+                obstacles=sign_obstacles, decks=[*paved_drives, *((ch['n'], ch['w'] / 2) for ch in guardrail_decks)],
+                guardrails=guardrail_rows, chunks=chunks, urban=urban)
+            if crossing_props:
+                props = (props or []) + crossing_props
         rail_props = []                 # (buffer stops and the walk signs at footway crossings: railways.tile_mesh's furniture)
         if rail_early is not None:      # (made above, before the decks: BNE_RAIL_ROAD_FIT)
             (rmesh, rail_decks), rail_props = rail_early, rail_early_props
         else:
-            rmesh, rail_decks = railways.tile_mesh(anchor.frame, tx, ty,
-                                     [cell_fn(k) for k in roadsmod.cells_of_tile(anchor.frame, tx, ty, railways.REACH_M)],
-                                     railways.point_ground(anchor.frame, elev, (aid, anchor.lat, anchor.lon)),
+            rmesh, rail_decks = railways.tile_mesh(anchor.frame, tx, ty, rail_cells, rground,
                                      far_ground=railways.point_ground(
                                          anchor.frame,
                                          lambda la, lo: self.ground(anchor.frame, la, lo, self.dem.sample(la, lo, zoom)),

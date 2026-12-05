@@ -1808,14 +1808,18 @@ AMERICAS_LON = -30.0            # west of this the crossbuck (the Americas), els
 CROSSING_DATA_ONLY = {"light_rail"}
 
 
-def crossing_props(frame, tx, ty, cells, ground, left_hand=False, kits=None, country=None):
+def crossing_props(frame, tx, ty, cells, ground, left_hand=False, kits=None, country=None, *,
+                   french_out=None, country_at=None):
     """Prop rows ([group, x, y, z, yaw, scale, height, 0]) of the level crossings in road tile (tx, ty): where a drawn
     line's ground part crosses a road's (cells: the road layers around the tile; ground(xy (n, 2)) -> z). kits: an
     optional fn(xy (2,), road class) -> "gate" / "flash" / "cross" / None from crossing data (the FRA's inventory in
-    the US), else CROSSING_KIT by the road's class. Each crossing is the tile's that holds its point."""
+    the US), else CROSSING_KIT by the road's class. Each crossing is the tile's that holds its point.
+    French equipment uses the mapped devices at grouped crossings. french_out can collect records in the wider
+    window used by advance signs. country_at(x, y) resolves the crossing's country for border tiles."""
     import roads as roadsmod
     box = roadsmod.tile_bbox(tx, ty)
-    reach = 60.0
+    french = str(country or "").upper() == "FR" or country_at is not None or french_out is not None
+    reach = railxing.FRENCH_SIGN_REACH_M if french_out is not None else 60.0
     worn = {}
     rails = [(fid, xy, c) for fid, c, kind, xy in parts(frame, cells, box, reach=reach, worn=worn) if kind == "ground"]
     if not rails:
@@ -1840,20 +1844,25 @@ def crossing_props(frame, tx, ty, cells, ground, left_hand=False, kits=None, cou
     if not roads:
         return []
     americas = float(frame.lon0 if hasattr(frame, "lon0") else 0.0) < AMERICAS_LON
-    if railxing.ENABLED:        # (a crossing of several tracks is one: railxing.py, BNE_RAIL_XING)
-        usage = {str(f.ids[i]): str(u) for f in cells if f is not None and len(f)
-                 for u, i in ((f.attrs.get("osm_usage", [None] * len(f))[i], i) for i in range(len(f))) if u}
-        return railxing.crossing_rows(box, rails, roads, ground, worn=worn, usage=usage,
+    hits = roadsmod._crossings_by([xy for _f, xy, _c in rails], [ln for *_, ln in roads])
+    claims, rows = set(), []
+    if railxing.ENABLED or french:       # (one crossing for a group of tracks)
+        grouped = railxing.ENABLED or (str(country or "").upper() == "FR" and country_at is None)
+        usage = {str(fid): str(u) for f in cells if f is not None and "osm_usage" in f.attrs
+                 for fid, u in zip(f.ids, f.attrs["osm_usage"]) if u}
+        rows = railxing.crossing_rows(box, rails, roads, ground, worn=worn, usage=usage,
                                       nodes=railxing.node_lookup(frame, cells), fra=kits, country=country,
                                       lon=float(frame.lon0 if hasattr(frame, "lon0") else 0.0), left_hand=left_hand,
-                                      owns=lambda x, y: roadsmod.box_owns(box, x, y))
+                                      owns=lambda x, y: roadsmod.box_owns(box, x, y), french_out=french_out,
+                                      country_at=country_at, hits=hits, french_claims=None if grouped else claims)
+        if grouped:
+            return rows
     osm_kit = _osm_kits(frame, cells)
-    rows, done, street = [], set(), {}
-    for (rfid, sp, line), crs in zip(roads, roadsmod._crossings_by([xy for _f, xy, _c in rails],
-                                                                     [ln for *_, ln in roads])):
+    done, street = set(), {}
+    for i, ((rfid, sp, line), crs) in enumerate(zip(roads, hits)):
         for ri, _arc_r, pt in crs:
             pt = np.asarray(pt, np.float64)
-            if not roadsmod.box_owns(box, pt[0], pt[1]):
+            if (claims and (i, ri, float(pt[0]), float(pt[1])) in claims) or not roadsmod.box_owns(box, pt[0], pt[1]):
                 continue
             lfid, rxy, rcls = rails[ri]
             w = worn.get(lfid, 0)

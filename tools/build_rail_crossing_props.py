@@ -17,6 +17,10 @@ Each model stands on the ground at its origin, Z up, its face towards -Y (the tr
   bne_rr_walk         a pedestrian crossing's warning sign (a triangle with a locomotive) on a post, its face towards -Y
 Two levels of detail and a collision mesh (the post or mast) each; materials bne_rr_* (plain colours, the boards'
 faces textured).
+
+    python3 tools/build_rail_crossing_props.py --french
+
+Rebuild France's level-crossing kit and the plaque's lossless texture source.
 """
 import json
 import math
@@ -33,6 +37,7 @@ from PIL import Image, ImageDraw, ImageFont
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "..", "mod", "beamng_earth", "levels", "beamng_earth", "art", "shapes", "beamngEarth")
 TEX_DIR = "/levels/beamng_earth/art/shapes/beamngEarth"
+FRENCH_PLAQUE = "bne_rr_fr_plaque"
 FONTS = [os.path.join(HERE, "fonts", "DejaVuSans-Bold.ttf"),
          "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
          "/usr/share/fonts/liberation/LiberationSans-Bold.ttf", "C:/Windows/Fonts/arialbd.ttf"]
@@ -224,6 +229,86 @@ def walk_sign(segs, face, detail=True):
     return m
 
 
+def french_cross(segs):
+    """French G1a Saint Andrew's cross used at a passive, unbarriered crossing."""
+    m = Mesh(segs)
+    m.cylinder("bne_rr_metal", 0.0, 0.035, 0.0, 3.0, 0.042)
+    for angle, y in ((45, -.025), (-45, -.046)):
+        a = math.radians(angle)
+        axes = ((math.cos(a), 0., math.sin(a)), (0., 1., 0.), (-math.sin(a), 0., math.cos(a)))
+        m.box("bne_rr_white", (0., y, 2.5), (.59, .010, .080), axes)
+        m.box("bne_rr_red", (0., y - .012, 2.5), (.563, .002, .055), axes)
+    return m
+
+
+def french_signal(segs, barrier=False, automatic=True, detail=True):
+    """An R24 hooded light and plaque, with a slim raised half-gate where the crossing has one."""
+    m = Mesh(segs)
+    top = 2.64 if automatic else 1.92
+    for i in range(9):
+        h = top / 9
+        m.cylinder("bne_rr_red" if i % 2 == 0 else "bne_rr_white", 0.0, 0.065, i * h, (i + 1) * h,
+                   .057, caps=False)
+    px, py, pz = 0., -.037, 1.55
+    a, b = .405, .273
+    m.box("bne_rr_metal", (px, py + .010, pz), (a, .010, b))
+    m.face(FRENCH_PLAQUE, [(px-a, py-.001, pz-b), (px+a, py-.001, pz-b),
+                           (px+a, py-.001, pz+b), (px-a, py-.001, pz+b)],
+           [(0., 0.), (1., 0.), (1., 1.), (0., 1.)])
+    if automatic:
+        m.disc_y("bne_rr_black", 0., .044, 2.59, .31, front=False)
+        m.disc_y("bne_rr_metal", 0., -.07, 2.59, .31)
+        m.disc_y("bne_rr_black", 0., -.075, 2.59, .288)
+        m.disc_y("bne_rr_lens", 0., -.136, 2.59, .114)
+        if detail:
+            hood = [(x, -.155, z) for x, z in ((-.136, 2.65), (-.105, 2.718), (0., 2.75),
+                                                (.105, 2.718), (.136, 2.65))]
+            for p, q in zip(hood, hood[1:]):
+                m.face("bne_rr_black", [p, (p[0], -.341, p[2]), (q[0], -.341, q[2]), q])
+                m.face("bne_rr_black", [q, (q[0], -.341, q[2]), (p[0], -.341, p[2]), p])
+            m.disc_y("bne_rr_black", 0., -.085, 2.12, .145)
+            m.disc_y("bne_rr_metal", 0., -.095, 2.12, .056)
+    if barrier:
+        x, y, z = -.37, .26, 1.12
+        m.box("bne_rr_concrete", (x, y, .10), (.18, .21, .10))
+        m.box("bne_rr_metal", (x, y, .62), (.115, .16, .42))
+        m.box("bne_rr_black", (x, y, z), (.115, .13, .10))
+        lean = math.radians(8.)
+        up = np.array((-math.sin(lean), 0., math.cos(lean)))
+        axes = ((math.cos(lean), 0., math.sin(lean)), (0., 1., 0.), up)
+        n, arm_len = 11, 4.7
+        for i in range(n):
+            dz = arm_len / n
+            p = np.array((x, y-.15, z)) + up * ((i+.5) * dz)
+            m.box("bne_rr_red" if i % 2 == 0 else "bne_rr_white", p, (.057, .041, dz*.5), axes)
+    return m
+
+
+def french_crossing_fence(segs, detail=True):
+    m = Mesh(segs)
+    white = "bne_rr_white"
+    for x in (.04, 1.96):
+        m.box(white, (x, 0., .435), (.040, .050, .715))
+    for h in (.35, 1.05):
+        m.box(white, (1., 0., h), (.96, .025, .037))
+    n = 13 if detail else 7
+    for i in range(1, n+1):
+        m.box(white, (2.*i/(n+1), 0., .706), (.023, .024, .360))
+    return m
+
+
+def french_collision(kind):
+    m = Mesh(4)
+    if kind == "fence":
+        m.box("bne_rr_white", (1., 0., .57), (1., .045, .57))
+    else:
+        top = {"cross": 3.0, "flash": 2.64, "gate": 2.64, "manual": 1.92}[kind]
+        m.box("bne_rr_metal", (0., .065, top/2), (.06, .06, top/2))
+        if kind in ("gate", "manual"):
+            m.box("bne_rr_metal", (-.37, .26, .59), (.18, .21, .59))
+    return m
+
+
 def _f(a):
     return " ".join(f"{float(v):.5g}" for v in np.asarray(a).ravel())
 
@@ -360,9 +445,10 @@ def materials():
         out[k] = {"name": k, "mapTo": k, "class": "Material", "version": 1.5, "persistentId": pid(k),
                   "Stages": [{"baseColorFactor": [*col, 1.0], "metallicFactor": met, "roughnessFactor": rough},
                              {}, {}, {}]}
-    for k in ("bne_rr_crossbuck", "bne_rr_cross_eu", "bne_rr_walk"):
+    for k in ("bne_rr_crossbuck", "bne_rr_cross_eu", "bne_rr_walk", FRENCH_PLAQUE):
+        ext = "dds" if k == FRENCH_PLAQUE else "png"
         out[k] = {"name": k, "mapTo": k, "class": "Material", "version": 1.5, "persistentId": pid(k),
-                  "Stages": [{"baseColorMap": f"{TEX_DIR}/{k}.png", "metallicFactor": 0, "roughnessFactor": 0.4,
+                  "Stages": [{"baseColorMap": f"{TEX_DIR}/{k}.{ext}", "metallicFactor": 0, "roughnessFactor": 0.4,
                               "retroreflectivity": 0.8},
                              {}, {}, {}]}
     with open(os.path.join(OUT, "rail_crossing.materials.json"), "w", encoding="utf-8") as fh:
@@ -400,6 +486,34 @@ def extra():
         print(path, os.path.getsize(path), "bytes", sum(len(t) for t in lods[0][1].tri.values()), "triangles")
 
 
+def french():
+    w, h = 256, 128
+    im = Image.new("RGB", (w, h), (235, 235, 231))
+    draw = ImageDraw.Draw(im)
+    draw.rounded_rectangle((3, 3, w-4, h-4), 12, outline=(75, 75, 72), width=3)
+    font = _font(27)
+    for i, line in enumerate(("UN TRAIN PEUT", "EN CACHER", "UN AUTRE")):
+        draw.text((w/2, 28.+i*35.), line, anchor="mm", font=font, fill=(15, 15, 15))
+    source = os.path.join(HERE, "..", "mod", "texture_sources", TEX_DIR.lstrip("/"))
+    im.save(os.path.join(source, FRENCH_PLAQUE + ".webp"), lossless=True)
+    models = {
+        "cross": (french_cross(12), french_cross(6)),
+        "flash": (french_signal(16), french_signal(8, detail=False)),
+        "gate": (french_signal(16, barrier=True), french_signal(8, barrier=True, detail=False)),
+        "manual": (french_signal(12, barrier=True, automatic=False),
+                   french_signal(6, barrier=True, automatic=False, detail=False)),
+        "fence": (french_crossing_fence(12), french_crossing_fence(6, detail=False)),
+    }
+    for kind, (near, far) in models.items():
+        name = f"bne_rr_fr_{kind}"
+        write_dae(os.path.join(OUT, name + ".dae"), name, [(64, near), (8, far)], french_collision(kind))
+
+
 if __name__ == "__main__":
     import sys
-    extra() if "--extra" in sys.argv else main()
+    if "--french" in sys.argv:
+        french()
+    elif "--extra" in sys.argv:
+        extra()
+    else:
+        main()

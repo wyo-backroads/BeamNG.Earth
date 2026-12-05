@@ -147,6 +147,8 @@ def _faces(text):
             if supplement in METRIC and (number := LENGTH.fullmatch((length or '').strip())):
                 value, unit = number.groups()
                 plate = (supplement, value.replace('.', ',')+' '+(unit or 'M').lower())
+            elif code == 'A13A' and supplement in ('M9', 'M9Z') and _winter_legend(length) == 'ECOLE':
+                plate = ('M9Z', 'ÉCOLE')
             elif supplement in ('M9', 'M9Z') and (legend := WINTER_LEGENDS.get(code, {}).get(_winter_legend(length))):
                 plate = ('M9Z', legend)
             else:

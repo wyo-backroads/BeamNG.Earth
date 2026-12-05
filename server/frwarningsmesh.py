@@ -160,8 +160,8 @@ def _person(ink, x, z, scale):
 
 def _pedestrians(ink, code):
     if code == 'A13A':
-        _person(ink, -.085, -.084, 1.)
-        _person(ink, .106, -.125, .70)
+        _person(ink, -.085, -.129, 1.)
+        _person(ink, .106, -.170, .70)
     else:
         _person(ink, 0., -.061, .90)
         for x in (-.148, -.074, 0., .074, .148):

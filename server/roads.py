@@ -14262,7 +14262,8 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                driveways_out=None, mapped_lamps=None, wear=None, cover_fn=None, sheet_marks=None, v3=None,
                drive=None, median_clearance_out=None, gore_planners=None, route_layers=None, route_roads=None,
                french_crossings=None, french_parking_zones=(), french_priority_warnings=(), rural_services_sources=None,
-               french_regulatory_signs=(), french_roundabout_refuges=None, construction=None):
+               french_regulatory_signs=(), french_roundabout_refuges=None, construction=None,
+               school_paint_out=None, school_sources=None):
     """The chunks of one tile. cells: the mapgeom.Features of the "roads" layer of every cell touching
     the tile; elev(lat, lon) -> metres (the DEM); urban_fn: as road_specs. Features in several cells are
     taken once (by id). The carriageways, then each road's sidewalks / gutters / markings (extras), cut
@@ -14890,7 +14891,16 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                     sh, defer_dashes=True, phase=phase) if fid not in jinternal or fid in whole else []    # inside a junction: none
         if fid in jinternal:                    # (a through road's piece between two close junctions: its lines only)
             ex = [e for e in ex if e[0].get("kind")]
-        if not ex:
+        bus_parts = ()
+        if (fid not in jinternal and fid not in ring_dir and not spec.link and ws is None and sh is None
+                and franceroads.enabled(spec) and fid in seen):
+            import frbuspaint
+
+            feats, i, _ = seen[fid]
+            if ((spec.cls == 'busway' or frbuspaint.has_lane_tags(feats, i)) and not level_ranges(feats, i)
+                    and lanesections.profile(feats, i) is None):
+                bus_parts = lane_tag_parts(feats, i)
+        if not ex and not bus_parts:
             continue
         if fid in seen:
             ex = section_lines(ex, *seen[fid][:2], spec, pts, frame, lon, left_hand, line_country, ws)
@@ -14923,6 +14933,13 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
         # one carriageway's half of Boston Street's median away)
         curb_blockers = _RoadCuts(tr, ne, tr.half, trams + crossing_rails)
         cut_boxes = {}                          # (_within_any's boxes of this road's cut lists)
+        if bus_parts:
+            bus_cuts = paint_blockers + zebras + crossing_rails
+            for hull, stencil in frbuspaint.legends(spec, pts, bus_parts, box):
+                probes = [*hull, *(.5 * (hull + np.roll(hull, 1, axis=0))), hull.mean(axis=0)]
+                if bus_cuts.inside(np.asarray(probes)).any():
+                    continue
+                chunks.extend(stencil)
         lb_memo = {}                            # (line_blockers by look kind and side, below)
         line_ok = nst.copy()                    # (nor a ramp's related road or its continuation)
         for j in np.flatnonzero(nst).tolist():
@@ -15505,6 +15522,7 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
             import frlocaldirections
             import frparkingzones
             import frsafetyboards
+            import roadrecovery
             import signmesh
 
             if french:
@@ -15575,6 +15593,33 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                         occupied=[r['pos'][:2] for r in (*sign_records, *added) if 'pos' in r],
                         roundabout_arrows=[(r['pos'], r['into']) for r in (*sign_records, *added)
                                            if r.get('kind') == 'fr_roundabout_right']))
+                    if school_paint_out is not None and school_sources is not None:
+                        import frschoolzones
+
+                        if frschoolzones.needs_sources(roads):
+                            def school_details():
+                                land_use, places = school_sources()
+                                school_mesh = signmesh.Mesh((x0, y0, 0.))
+                                paint = []
+                                records = frschoolzones.add(
+                                    frame, roads, own_box, school_mesh, places=places, land_use=land_use,
+                                    country_at=country_at, ground=ground, obstacles=sign_obstacles,
+                                    decks=terrain_decks, guardrails=guardrail_rows,
+                                    pavement_rings=[np.asarray(ch['poly'])[:, :2] for ch in chunks
+                                                    if ch['m'] in (LOOK['paved']['m'], CONCRETE['m'])
+                                                    and len(ch.get('poly', ())) >= 3],
+                                    records=[*sign_records, *added],
+                                    occupied=[r['pos'][:2] for r in (*sign_records, *added) if 'pos' in r],
+                                    crosswalks=crosswalks, roundabouts=roundabouts, existing_marks=chunks,
+                                    rail_cuts=rail_cuts, paint_out=paint)
+                                return school_mesh, records, paint
+
+                            school = roadrecovery.detail('French school zones', school_details)
+                            if school is not None:
+                                school_mesh, school_records, paint = school
+                                if mesh.append_mesh(school_mesh):
+                                    added.extend(school_records)
+                                school_paint_out.extend(paint)
                     if rural_context:
                         import frruralservices
 
@@ -15600,7 +15645,6 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                             guardrails_rows=guardrail_rows, decks=terrain_decks, data=markers))
                 if french and construction is not None and roads:
                     import frworkzones
-                    import roadrecovery
 
                     output, sources = construction
 
@@ -15638,6 +15682,8 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
             outputs = [props, sign_records]
             if signs is not None:
                 outputs.append(signs)
+            if school_paint_out is not None:
+                outputs.append(school_paint_out)
             if sign_mesh is not None:
                 outputs.extend((sign_mesh.p, sign_mesh.uv, sign_mesh.t, sign_mesh.tm))
             starts = [len(out) for out in outputs]

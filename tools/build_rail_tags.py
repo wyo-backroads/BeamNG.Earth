@@ -31,6 +31,7 @@ SHARD_ZOOM = 7             # one file per z7 tile (~300 km): a place needs one t
 TAGS = ("railway", "usage", "service", "gauge", "tracks", "electrified", "voltage", "frequency", "maxspeed",
         "bridge", "tunnel", "embankment", "cutting", "layer", "name", "operator", "ref", "highspeed",
         "crossing", "crossing:barrier", "crossing:light", "crossing:bell", "crossing:saltire", "crossing:supervision",
+        "crossing:activation",
         "power", "structure", "disused:railway", "abandoned:railway", "razed:railway", "construction:railway",
         "proposed:railway", "railway:preserved",
         "highway")          # (a rail trail: an abandoned line that is now a road or path, railways.drawn)

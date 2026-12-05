@@ -1810,37 +1810,42 @@ def _roundabout_roads(md, keys, loaded):
 
 def _french_roadside_inputs(md, frame, tx, ty, pole_profile, keys):
     """Share the mapped sign-node request and defer rural service data until the road tile can use it."""
+    from functools import cache
+
     import euguardrails
     import poleprofiles
     import roads as roadsmod
 
     if not (md is not None and euguardrails.enabled() and poleprofiles.kit_enabled(pole_profile)
             and euguardrails.near_france(frame, roadsmod.tile_bbox(tx, ty))):
-        return keys, None, None
+        return keys, None, None, None
 
     import frprioritywarning
+    import frruralservices
+    import frschoolzones
+    from concurrent.futures import CancelledError
 
-    def service_sources():
-        import frruralservices
-        from concurrent.futures import CancelledError
+    @cache
+    def read_source(key, land):
+        try:
+            if land:
+                return md.cell(key, layers=('land_use',), kind='demand').layers.get('land_use')
+            return mapdatamod.places_of(md, key)
+        except CancelledError:
+            raise
+        except Exception as error:
+            import revisit
+            revisit.fault(here=True)
+            log.debug('French roadside places of %s: %s', key, error)
 
-        land_use, places = [], []
-        readers = ((land_use, lambda key: md.cell(key, layers=('land_use',), kind='demand').layers.get('land_use')),
-                   (places, lambda key: mapdatamod.places_of(md, key)))
-        for key in roadsmod.cells_of_tile(frame, tx, ty, frruralservices.SOURCE_MARGIN_M):
-            for values, read in readers:
-                try:
-                    if (layer := read(key)) is not None:
-                        values.append(layer)
-                except CancelledError:
-                    raise
-                except Exception as error:
-                    import revisit
-                    revisit.fault(here=True)
-                    log.debug('French rural services of %s: %s', key, error)
-        return land_use, places
+    def sources(margin):
+        nearby = roadsmod.cells_of_tile(frame, tx, ty, margin)
+        return tuple([layer for key in nearby if (layer := read_source(key, land)) is not None]
+                     for land in (True, False))
 
-    return roadsmod.cells_of_tile(frame, tx, ty, max(SIGNALS_MARGIN_M, frprioritywarning.MARGIN_M)), [], service_sources
+    sign_keys = roadsmod.cells_of_tile(frame, tx, ty, max(SIGNALS_MARGIN_M, frprioritywarning.MARGIN_M))
+    return (sign_keys, [], lambda: sources(frruralservices.SOURCE_MARGIN_M),
+            lambda: sources(frschoolzones.SOURCE_MARGIN_M))
 
 
 def _worksite_sources(md, frame, tx, ty):
@@ -1855,6 +1860,57 @@ def _worksite_sources(md, frame, tx, ty):
             if (layer := layers.get(name)) is not None and len(layer):
                 found.append(layer)
     return land, infra
+
+
+def _crossing_scenery(frame, tx, ty, cells, track_ground, left_hand, country, fra_kits, *, signs, roads,
+                      ground, obstacles, decks, guardrails, chunks, urban=None):
+    """One crossing plan supplies the trackside furniture and the advance signs."""
+    import euguardrails
+    import railways
+    import roadrecovery
+    import roads as roadsmod
+
+    box = roadsmod.tile_bbox(tx, ty)
+    if not (euguardrails.enabled() and euguardrails.near_france(frame, box)):
+        return roadrecovery.detail('railway crossing props', railways.crossing_props,
+                                   frame, tx, ty, cells, track_ground, left_hand, fra_kits, country)
+
+    import countrybounds
+
+    index = countrybounds.bundled()
+
+    def country_at(x, y, z=0.):
+        lat, lon, _ = frame.enu_to_geodetic(x, y, z)
+        return index.at(float(lat), float(lon))
+
+    approaches = [] if signs is not None else None
+    props = roadrecovery.detail('railway crossing props', railways.crossing_props,
+                                frame, tx, ty, cells, track_ground, left_hand, fra_kits, country,
+                                french_out=approaches, country_at=country_at)
+    if props is not None and approaches:
+        def advance_signs():
+            import frrailapproaches
+            import signmesh
+
+            mesh = signmesh.Mesh((*box[:2], 0.))
+            occupied = [r['pos'][:2] for _, records in signs for r in records if 'pos' in r]
+            occupied.extend(row[1:3] for row in props)
+            records = frrailapproaches.add(
+                frame, box, mesh, approaches=approaches, roads=roads, ground=ground,
+                obstacles=obstacles, decks=decks, guardrails=guardrails, occupied=occupied,
+                country_at=country_at, urban=urban,
+                pavement_rings=[np.asarray(ch['poly'])[:, :2] for ch in chunks
+                                if ch['m'] in (roadsmod.LOOK['paved']['m'], roadsmod.CONCRETE['m'])
+                                and len(ch.get('poly', ())) >= 3])
+            if records and mesh.t:
+                if signs:
+                    if signs[0][0].append_mesh(mesh):
+                        signs[0][1].extend(records)
+                else:
+                    signs.append((mesh, records))
+
+        roadrecovery.detail('French railway approach signs', advance_signs)
+    return props
 
 
 DEM_WARM_MARGIN_M = 250.0   # m round a road tile whose DEM tiles _dem_warm fetches ahead (its roads' overlap, props)
@@ -2055,10 +2111,11 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
 
         if roundabouts.enabled():
             french_roundabout_refuges = []
-    signal_cells, french_priority_warnings, rural_services = _french_roadside_inputs(
-        _s.md, frame, tx, ty, pole_profile, near_cells) if signs is not None else (near_cells, None, None)
+    signal_cells, french_priority_warnings, rural_services, school_sources = _french_roadside_inputs(
+        _s.md, frame, tx, ty, pole_profile, near_cells) if signs is not None else (near_cells, None, None, None)
     french_regulatory_signs = [] if french_priority_warnings is not None else None
     P.construction = []
+    school_paint = [] if school_sources is not None else None
     sign_obstacles=None
     if buildings and euguardrails.enabled():
         import signplacement
@@ -2107,6 +2164,7 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
                                  french_priority_warnings=french_priority_warnings, rural_services_sources=rural_services,
                                  french_regulatory_signs=french_regulatory_signs,
                                  construction=(P.construction, lambda: _worksite_sources(_s.md, frame, tx, ty)),
+                                 school_paint_out=school_paint, school_sources=school_sources,
                                  development=developmentmod.for_tile(_s.md, frame, tx, ty),
                                  clearance_out=clearance, towns=towns, de_on=de_junctions, de_routes=de_routes,
                                  # (the mapped utility poles mappedpoles.tile_poles draws: no guessed ones along them)
@@ -2287,6 +2345,8 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
     mark("medians")
     for finish in roadside_jobs:
         finish(guardrail_rows, paved_drives)
+    if school_paint:
+        chunks.extend(school_paint)
     mark("roadside_signs")
     def bridge_members():
         piers, beams = bridges.piers_in(box), bridges.beams_in(box)
@@ -2316,8 +2376,11 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
             fra_kits = _s.fra.kits(frame, roadsmod.cells_of_tile(frame, tx, ty))
         except Exception as e:
             log.debug("fra kits: %s: %s", type(e).__name__, e)
-    rr_kits = roadrecovery.detail('railway crossing props', railways.crossing_props,
-                                  frame, tx, ty, rcells, rground, left_hand, fra_kits, country)
+    rr_kits = _crossing_scenery(
+        frame, tx, ty, rcells, rground, left_hand, country, fra_kits, signs=signs, roads=near_roads,
+        ground=lambda xy: roadmeshmod.drawn_ground(frame, drawn, xy, q),
+        obstacles=sign_obstacles, decks=[*paved_drives, *((ch['n'], ch['w'] / 2) for ch in guardrail_decks)],
+        guardrails=guardrail_rows, chunks=chunks, urban=urban)
     if rr_kits:
         props = (props or []) + rr_kits
     import catenary

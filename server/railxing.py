@@ -6,9 +6,10 @@ that track's axis, so N tracks gave N kits per approach and the inner ones stood
 of one road with tracks lying within CLUSTER_M of each other along it are one crossing: a kit at each approach, before
 the outermost track, at the distance the country's rules give, and the gate where the crossing is a big one.
 
-Opt-in: BNE_RAIL_XING=1 (railways.crossing_props calls crossing_rows then). Pure given its inputs."""
+France uses grouped equipment and advance signs. BNE_RAIL_XING=1 builds grouped equipment elsewhere too."""
 import math
 import os
+from dataclasses import dataclass
 
 import numpy as np
 import dmath
@@ -40,12 +41,44 @@ LATERAL_M = {"su": 1.5, "eu": 1.2, "us": 2.4}
 SUFFIX = {"us": "", "eu": "_eu", "su": "_eu"}
 KIT_GROUP = {"cross": "rrcross", "flash": "rrflash", "gate": "rrgate"}
 KIT_HEIGHT = {"cross": 3.263, "flash": 4.7, "gate": 8.25}
+FRENCH_KIT = {
+    "cross": ("rrcross_fr", 3.0), "flash": ("rrflash_fr", 2.9),
+    "gate": ("rrgate_fr", 5.8), "manual": ("rrgate_manual_fr", 5.8),
+}
+FRENCH_SIGN_REACH_M = 180.0       # m: advance warning and the first countdown marker
+ROAD_END_EPS_M = .5               # a road split at the tracks only serves the approach on its own side
+FENCE_WIDTH_M, FENCE_HEIGHT_M = 2.0, 1.15
 
 CLASS_KIT = {"motorway": "gate", "trunk": "gate", "primary": "gate", "secondary": "gate", "tertiary": "flash"}
 CLASS_KIT_DEFAULT = "cross"
 BIG_ROADS = frozenset(("motorway", "trunk", "primary", "secondary", "tertiary"))
 NO_KIT = frozenset(("footway", "cycleway", "path", "pedestrian", "steps", "track", "bridleway", "corridor"))
 BIG_TRACKS = 2          # a crossing of this many tracks or more has gates
+
+
+@dataclass(frozen=True)
+class FrenchCrossing:
+    road_id: str
+    spec: object
+    line: np.ndarray
+    first: float
+    last: float
+    gated: bool
+    automatic: bool
+    explicit_ungated: bool
+
+
+def _french_devices(tags):
+    """Mapped gates, R24 warning light, automatic light and explicitly ungated status."""
+    gates = {str(t.get("crossing:barrier") or "").lower() for t in tags}
+    lights = {str(t.get("crossing:light") or "").lower() for t in tags}
+    activation = {str(t.get("crossing:activation") or "").lower() for t in tags}
+    gated = bool(gates & {"yes", "half", "double_half", "full", "gate", "lift_gate", "automatic"})
+    manual = "manual" in activation and "automatic" not in activation
+    light = bool(lights & {"yes", "blinking", "flashing", "signal"}) or (
+        "no" not in lights and not manual and gated and
+        ("automatic" in activation or bool(gates & {"half", "double_half", "automatic"})))
+    return gated, light, light and not manual, not gated and "no" in gates
 
 
 def style_of(country, lon=0.0):
@@ -149,20 +182,40 @@ def _approach(line, rxy, pt, sgn, spec, kit, style, left_hand):
     return q, side
 
 
+def _fence_position(q, side, sgn, spec, carriageways, tracks):
+    """A short fence on the outside of a mapped sidewalk, clear of any carriageway and the ballast."""
+    import roads as roadsmod
+
+    if sgn not in (getattr(spec, "sides", None) or ()):  # (the driver's right: left of the geometry beyond the crossing)
+        return None
+    walk = float(getattr(spec, "walk", None) or roadsmod.SIDEWALK["w"])
+    start = q + side * max(0.7, walk + 0.15 - LATERAL_M["eu"])
+    along = np.array((0.0, FENCE_WIDTH_M / 2, FENCE_WIDTH_M))
+    points = start + along[:, None] * side
+    if roadsmod._on_carriageways(points, carriageways, .5).any() or roadsmod._on_carriageways(points, tracks, 0.).any():
+        return None
+    return points
+
+
 def crossing_rows(box, rails, roads, ground, *, worn=None, usage=None, nodes=None, fra=None, country=None,
-                  lon=0.0, left_hand=False, owns=None):
+                  lon=0.0, left_hand=False, owns=None, french_out=None, country_at=None, hits=None,
+                  french_claims=None):
     """Prop rows ([group, x, y, z, yaw, scale, height, 0]) of the crossings of the roads with the tracks in a tile.
     rails: [(fid, xy, class)], roads: [(fid, spec, xy)] (both ground parts, in the tile's frame; spec: roads.Spec),
     ground(xy (n, 2)) -> z, worn: {fid: 1 disused / 2 abandoned}, usage: {fid: OSM's usage}, nodes: fn(pt) -> a level
     crossing node's OSM tags or None, fra: fn(pt, road class) -> kit or None, owns(x, y) whether the tile holds the
-    point (the crossing's middle). Light rail has devices only where the data says so."""
+    point (the crossing's middle). french_out optionally collects the French crossings within approach signing reach;
+    country_at(x, y) overrides the supplied country near a border. Light rail has devices where mapped.
+    With french_claims this plans only French equipment and records the intersections it handles, so the caller
+    can use the same intersections (hits) for the legacy planner outside France."""
     import roads as roadsmod
     worn, usage = worn or {}, usage or {}
-    style = style_of(country, lon)
     fid_of = [f for f, _x, _c in rails]
     lines = [xy for _f, xy, _c in rails]
-    rows, pending = [], []
-    for (rfid, spec, line), crs in zip(roads, roadsmod._crossings_by(lines, [ln for _f, _s, ln in roads])):
+    rows, pending, fences = [], [], []
+    if hits is None:
+        hits = roadsmod._crossings_by(lines, [ln for _f, _s, ln in roads])
+    for road_index, ((rfid, spec, line), crs) in enumerate(zip(roads, hits)):
         if not crs or spec.cls in NO_KIT:
             continue
         line = np.asarray(line, np.float64)
@@ -173,32 +226,81 @@ def crossing_rows(box, rails, roads, ground, *, worn=None, usage=None, nodes=Non
                 continue                                # (abandoned: none)
             first, last = cl[0], cl[-1]
             mid = (first[2] + last[2]) / 2
-            if owns is not None and not owns(float(mid[0]), float(mid[1])):
+            x, y = map(float, mid)
+            owned = owns is None or owns(x, y)
+            nearby = french_out is not None and (
+                    box[0] - FRENCH_SIGN_REACH_M <= x <= box[2] + FRENCH_SIGN_REACH_M
+                    and box[1] - FRENCH_SIGN_REACH_M <= y <= box[3] + FRENCH_SIGN_REACH_M)
+            if not owned and not nearby and not (
+                    french_claims is not None and any(owns(float(pt[0]), float(pt[1])) for _, _, pt in cl)):
                 continue
+            local_country = (country_at(x, y) if country_at is not None else None) or country
+            french = str(local_country or "").upper() == "FR"
+            if not french and (not owned or french_claims is not None):
+                continue
+            if french_claims is not None:
+                french_claims.update((road_index, ri, float(pt[0]), float(pt[1])) for _, ri, pt in cl)
             main = any(usage.get(fid_of[ri]) == "main" for ri in ris)
-            osm = _strongest([osm_devices(t) for t in (nodes(p) for _a, _r, p in cl) if t is not None])                 if nodes is not None else None
-            kit = fra(mid, spec.cls) if fra is not None else None
-            if kit is None and osm is None and all(rails[ri][2] == "light_rail" for ri in ris):
-                continue                                # (a street's light rail: only where the data says it has devices)
-            kit = decide(spec.cls, len(ris), main, osm, kit)
+            tags = [t for _a, _r, p in cl if (t := nodes(p)) is not None] if nodes is not None else []
+            style = style_of(local_country, lon)
+            if french:
+                gated, light, automatic, ungated = _french_devices(tags)
+                if not (gated or light or ungated) and (
+                        spec.cls == "motorway" or all(rails[ri][2] == "light_rail" for ri in ris)):
+                    continue
+                if nearby and min(ws) < 1 and rfid != "node-way":
+                    french_out.append(FrenchCrossing(rfid, spec, line, first[0], last[0], gated, automatic, ungated))
+                if not owned:
+                    continue
+                kit = "gate" if gated else "flash" if light else "cross"
+            else:
+                osm = _strongest([osm_devices(t) for t in tags])
+                kit = fra(mid, spec.cls) if fra is not None else None
+                if kit is None and osm is None and all(rails[ri][2] == "light_rail" for ri in ris):
+                    continue
+                kit = decide(spec.cls, len(ris), main, osm, kit)
             if min(ws) >= 1:
                 kit = "cross"                           # (a disused line keeps its crosses)
-            group = KIT_GROUP[kit] + SUFFIX[style]
-            if kit == "gate" and left_hand:
+            if french:
+                group, height = FRENCH_KIT["manual" if kit == "gate" and not light else kit]
+            else:
+                group, height = KIT_GROUP[kit] + SUFFIX[style], KIT_HEIGHT[kit]
+            if kit == "gate" and left_hand and not french:
                 group += "_l"
             ends = [(first, -1.0), (last, 1.0)]
             if spec.oneway:                             # (one kit: the approach the traffic comes from)
                 ends = [e for e in ends if e[1] == -float(spec.dir or 1)]
+            if french:
+                length = float(dnp.hypot(*np.diff(line, axis=0).T).sum())
+                ends = [(hit, sgn) for hit, sgn in ends
+                        if (hit[0] if sgn < 0 else length - hit[0]) > ROAD_END_EPS_M]
             for (arc, ri, pt), sgn in ends:
                 q, side = _approach(line, rails[ri][1], pt, sgn, spec, kit, style, left_hand)
-                pending.append([group, q, side, KIT_HEIGHT[kit]])
+                pending.append((group, q, side, height))
+                if french and kit == "gate" and not left_hand and getattr(spec, "sides", None):
+                    fences.append((q, side, sgn, spec))
     if not pending:
         return rows
     z = np.asarray(ground(np.array([p[1] for p in pending])), np.float64).ravel()
     for (group, q, side, h), zz in zip(pending, z):
-        rows.append([group, round(float(q[0]), 2), round(float(q[1]), 2), round(float(zz), 2),
-                     round(math.degrees(dmath.atan2(side[1], side[0])) % 360.0, 1), 1.0, h, 0.0])
+        rows.append(_row(group, q, side, zz, h))
+    if fences:
+        carriageways = roadsmod._Segs({i: (np.asarray(road, np.float64), sp.width / 2)
+                                      for i, (_, sp, road) in enumerate(roads)})
+        tracks = roadsmod._Segs({i: (np.asarray(track, np.float64), BED_KEEP_M) for i, track in enumerate(lines)})
+        spots = [(p, side) for q, side, sgn, spec in fences
+                 if (p := _fence_position(q, side, sgn, spec, carriageways, tracks)) is not None]
+        if spots:
+            levels = np.asarray(ground(np.concatenate([p for p, _ in spots])), np.float64).reshape(-1, 3)
+            for (pts, side), zs in zip(spots, levels):
+                if np.ptp(zs) <= .25:                    # (the fence is level: keep its posts buried on a gentle verge)
+                    rows.append(_row("rrfence_fr", pts[0], side, np.max(zs), FENCE_HEIGHT_M))
     return rows
+
+
+def _row(group, q, side, z, height):
+    return [group, round(float(q[0]), 2), round(float(q[1]), 2), round(float(z), 2),
+            round(math.degrees(dmath.atan2(side[1], side[0])) % 360.0, 1), 1.0, height, 0.0]
 
 
 def node_lookup(frame, cells):

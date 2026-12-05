@@ -296,7 +296,7 @@ PLACES_SLIM_MB = 32     # the slim places kept per process (a Manhattan cell's ~
 
 def slim_places(f):
     """places layer f cut down to its fuel stations' candidates (gasstations._candidates), EV chargers'
-    (evchargers._ev_candidates), pedestrian places, French cafés, shops and rural services, in their order, one point each (its first:
+    (evchargers._ev_candidates), pedestrian places, French cafés, shops, schools and rural services, one point each (its first:
     where their readers take it), those findings kept on it in its rows (its attrs left out: nothing else reads them).
     f itself when one of those rows has no point of its own."""
     if f is None or not len(f):
@@ -306,19 +306,21 @@ def slim_places(f):
     import euguardrails
     import gasstations
     fuel, ev, pois = gasstations._candidates(f), evchargers._ev_candidates(f), development._pois(f)
-    services, cafes, shops = (), (), ()
+    services, cafes, shops, schools = (), (), (), ()
     if euguardrails.enabled():
         import frruralservices
+        import frschoolzones
         import frtownprops
 
         services = frruralservices.place_candidates(f)
         cafes = frtownprops.place_candidates(f)
         shops = frtownprops.shop_candidates(f)
+        schools = frschoolzones.place_candidates(f)
     rows = np.unique(np.concatenate([np.asarray([r[0] for r in fuel], np.int64),
                                      np.asarray([r[0] for r in ev], np.int64), np.asarray(pois, np.int64),
                                      np.asarray([r[0] for r in services], np.int64),
                                      np.asarray([r[0] for r in cafes], np.int64),
-                                     np.asarray([r[0] for r in shops], np.int64)]))
+                                     np.asarray([r[0] for r in shops], np.int64), np.asarray(schools, np.int64)]))
     part_off, ring_off = np.asarray(f.part_off, np.int64), np.asarray(f.ring_off, np.int64)
     coord_off = np.asarray(f.coord_off, np.int64)
     p0 = part_off[rows]
@@ -341,6 +343,7 @@ def slim_places(f):
                                          for i, name, category, code in services]
     out.__dict__["_fr_cafe_places"] = [(int(pos[i]), seating) for i, seating in cafes]
     out.__dict__["_fr_shop_places"] = [(int(pos[i]), family) for i, family in shops]
+    out.__dict__["_fr_school_places"] = tuple(int(pos[i]) for i in schools)
     cid = f.__dict__.get("_bnge_cell")
     if cid is not None:     # (its own facts' key: the whole layer's findings are by its rows)
         out.__dict__["_bnge_cell"] = (cid[0], "places_slim", cid[2])
@@ -357,6 +360,7 @@ def _slim_nbytes(f):
                                                     f.__dict__.get("_development_pois")))
                + sum(getattr(v, "nbytes", 0) for v in f.attrs.values())       # (the whole layer when kept as it is)
                + sum(160 + 4 * len(name) for _, name, _, _ in services) + 96 * (len(cafes) + len(shops))
+               + 36 * len(f.__dict__.get("_fr_school_places", ()))
                + 200 * (len(f.__dict__.get("_fuel_candidates", ())) + len(f.__dict__.get("_ev_candidates", ())))) + 1024
 
 

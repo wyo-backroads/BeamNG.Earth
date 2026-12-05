@@ -359,6 +359,11 @@
    "format": "BC7",
    "role": "color"
   },
+  "levels/beamng_earth/art/shapes/beamngEarth/bne_rr_fr_plaque.dds": {
+   "source": "levels/beamng_earth/art/shapes/beamngEarth/bne_rr_fr_plaque.webp",
+   "format": "BC7",
+   "role": "color"
+  },
   "levels/beamng_earth/art/shapes/beamngEarth/bne_rr_walk.dds": {
    "source": "levels/beamng_earth/art/shapes/beamngEarth/bne_rr_walk.webp",
    "format": "BC7",
