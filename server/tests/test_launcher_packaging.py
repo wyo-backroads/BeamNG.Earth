@@ -55,6 +55,8 @@ class SourceZipTest(unittest.TestCase):
         self.assertIn("tester_france.sh", pkg.FILES)
         self.assertIn("tester_france.sh", pkg.EXECUTABLE)
         self.assertIn("tester_france.bat", pkg.FILES)
+        self.assertIn("BeamNG.Earth-French-Tester.exe", pkg.FILES)
+        self.assertIn("docs/FRANCE_TEST_COORDINATES.md", pkg.FILES)
         self.assertNotIn("tools/build_fr_license_plates.py", pkg.TOOLS)
 
     def test_every_root_module_of_the_launcher_is_packed(self):

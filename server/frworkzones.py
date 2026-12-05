@@ -39,7 +39,7 @@ WIDTH = 1.05
 TRIANGLE_WIDTH_M = .88
 TEXT_HEIGHT = (.29, .42)
 TEMP_SPEEDS = frozenset(('20', '30', '40', '50', '60', '70', '80', '90', '110'))
-CODES = re.compile(r'(?<!\w)(?:FR:)?(?:AK(?:2|3[AB]?|4|5|14|17|22)|K2|KC1|KD(?:21|22))(?=[;,\s:"\[]|$)', re.I)
+CODES = re.compile(r'(?<!\w)(?:FR:)?(?:AK(?:2|3[AB]?|4|5|14|17|22)|K2|KC1|KD(?:21|22))(?=[;,\s:"\[(]|$)', re.I)
 
 
 @dataclass(frozen=True)
@@ -58,8 +58,8 @@ def _faces(raw, temporary=False):
         token = regulatory.TOKEN.fullmatch(item.strip().removeprefix('FR:'))
         if token is None:
             continue
-        code, text = token.groups()
-        text = regulatory._winter_legend(text or '')
+        code, bracketed, parenthesized = token.groups()
+        text = regulatory._winter_legend(bracketed or parenthesized or '')
         if code in TRIANGLES or code == 'K2':
             faces.append(Face(code))
         elif code == 'KC1' and text in LEGENDS and (not qualified or text in ('TRAVAUX', 'SORTIE DE CHANTIER')):

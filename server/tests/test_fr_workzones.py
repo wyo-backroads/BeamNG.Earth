@@ -62,6 +62,8 @@ class FrenchWorkzoneTest(unittest.TestCase):
     def test_parser_limits_supported_closure_and_alternating_legends(self):
         self.assertEqual(work._faces('FR:KC1[Route barrée];KC1[Circulation alternée];KC1[Hors bourg]'),
                          (work.Face('KC1', 'ROUTE BARREE'), work.Face('KC1', 'CIRCULATION ALTERNEE')))
+        self.assertEqual(work._faces('FR:KC1(Route barrée);B14(30)'),
+                         (work.Face('KC1', 'ROUTE BARREE'), work.Face('B14', '30')))
         self.assertEqual(work._faces('FR:AK5;KC1[Route barrée];KM9[Sauf riverains];B14[30]'), (work.Face('AK5'),))
 
     def test_no_entry_overtaking_and_end_restrictions_require_temporary_evidence(self):

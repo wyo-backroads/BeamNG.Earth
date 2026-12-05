@@ -6,6 +6,7 @@ import numpy as np
 import buildings
 import fences
 import frarques
+import frarquesmodel
 import geodesy
 import mapgeom
 
@@ -89,6 +90,36 @@ class ArquesRuntimeTest(unittest.TestCase):
             self.assertFalse(cover.any())
         disconnected = self.layer(frame, [[outline[0]]], [site.ref+'@10'], height=[28.])
         self.assertEqual(list(frarques.placements(frame, (-120., -80., 120., 80.), [disconnected], frozenset())), [])
+
+    def test_church_reuses_footprint_sections_across_detail_and_ground_changes(self):
+        site = frarques.CHURCH
+        frame = geodesy.EnuFrame(*site.centre)
+        u = np.asarray(site.heading)
+        ring = rectangle(30., 10.) @ np.array([u, (-u[1], u[0])])
+        outlines = self.layer(frame, [[ring]], [site.ref+'@7'], height=[14.6], **{'class': ['church']})
+        (item,) = self.build(frame, (-65., -45., 60., 45.), [outlines])
+        shell, mounts = frarquesmodel._church_shell, frarquesmodel._church_mounts
+        for cache in (shell, mounts):
+            cache.cache_clear()
+            self.addCleanup(cache.cache_clear)
+
+        near = buildings.build([item])
+        distant = buildings.pack_meshes([item], style='sky')
+        skyline = buildings._sky_mesh(buildings._sky_simplify([item], copy=True), day=True)
+        collision = buildings.collision_mesh([item])
+        self.assertEqual(shell.cache_info().misses, 1)
+        self.assertEqual(mounts.cache_info().misses, 1)
+        self.assertEqual(shell.cache_info().hits, 3)
+        self.assertGreater(len(near[2]), len(distant[0][2]))
+        np.testing.assert_array_equal(distant[0][2], skyline[0][2])
+        self.assertGreater(len(distant[0][2]), len(collision[2]))
+
+        spec, bottom, top = item
+        spec.gring = spec.gring + 5.
+        raised = buildings.build([(spec, bottom+5., top+5.)])
+        self.assertEqual(shell.cache_info().misses, 1)
+        np.testing.assert_allclose(raised[0] - near[0], np.broadcast_to((0., 0., 5.), near[0].shape))
+        np.testing.assert_array_equal(raised[2], near[2])
 
     def test_mapped_boundary_walls_remain_with_independent_wall_streaming(self):
         frame = geodesy.EnuFrame(*frarques.CASTLE.centre)

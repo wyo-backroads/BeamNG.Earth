@@ -5,6 +5,7 @@ description of the lower nave and taller chancel. The castle uses the mapped
 masonry with both courtyards open, following the DRAC description of the
 curtain walls and ruined square keep (Mérimée PA00100544 and PA00100545).
 """
+from functools import lru_cache
 from types import SimpleNamespace
 
 import numpy as np
@@ -56,9 +57,9 @@ def _roof(points, east):
 
 def _roof_split(points, offsets):
     """Split a roof polygon or a wall-top edge along the same crease."""
-    offsets = np.where(np.abs(offsets) < 1e-8, 0., offsets)
-    if not (np.any(offsets > 0.) and np.any(offsets < 0.)):
+    if max(offsets) < 1e-8 or min(offsets) > -1e-8:
         return (points,)
+    offsets = np.where(np.abs(offsets) < 1e-8, 0., offsets)
     if len(points) == 2:
         a, b = offsets
         cut = points[0]+(points[1]-points[0])*(a/(a-b))
@@ -90,30 +91,51 @@ def _sections(points):
         yield from ((east, roof) for roof in _roof_parts(section, east))
 
 
-def _walls_and_roof(ex, ring, base, footing):
+def _exterior_ring(outline):
     import buildings as b
 
-    if b._area2(ring) < 0.:
-        ring = ring[::-1]
+    ring = np.frombuffer(outline, dtype=np.float64).reshape(-1, 2)
+    return ring[::-1] if b._area2(ring) < 0. else ring
+
+
+@lru_cache(maxsize=8)
+def _church_shell(outline):
+    """Triangulate the roof once for all LODs of the same exact mapped outline."""
+    import buildings as b
+
+    ring = _exterior_ring(outline)
+    roof, walls, gables = [], [], []
     for indices in b.triangulate(ring):
         for east, piece in _sections(ring[indices]):
             if abs(b._area2(piece)) > 1e-6:
-                ex.face([(*p, base+z) for p, z in zip(piece, _roof(piece, east))], ex.roof, b.ROOF_UV_M)
-    for a, b in zip(ring, np.roll(ring, -1, axis=0)):
-        for east, edge in _sections(np.array((a, b))):
+                roof.append(tuple((*p, z) for p, z in zip(piece, _roof(piece, east))))
+    for a, next_point in zip(ring, np.roll(ring, -1, axis=0)):
+        for east, edge in _sections(np.array((a, next_point))):
             p, q = edge
             if np.linalg.norm(q-p) < .001:
                 continue
             z, w = _roof(edge, east)
-            ex.face([(*p, footing), (*q, footing), (*q, base+w), (*p, base+z)], ex.stone)
+            walls.append((tuple(p), tuple(q), z, w))
     for lo, hi in _cuts(ring, 0, NAVE_END):
         span = np.array(((NAVE_END, lo), (NAVE_END, hi)))
         levels = sorted(set(y for east in (False, True) for edge in _roof_parts(span, east) for y in edge[:, 1]))
         for y0, y1 in zip(levels, levels[1:]):
             p, q = edge = np.array(((NAVE_END, y1), (NAVE_END, y0)))
             lower, upper = _roof(edge, False), _roof(edge, True)
-            ex.face([(*p, base+lower[0]), (*q, base+lower[1]),
-                     (*q, base+upper[1]), (*p, base+upper[0])], ex.stone)
+            gables.append(((*p, lower[0]), (*q, lower[1]), (*q, upper[1]), (*p, upper[0])))
+    return tuple(roof), tuple(walls), tuple(gables)
+
+
+def _walls_and_roof(ex, outline, base, footing):
+    import buildings as b
+
+    roof, walls, gables = _church_shell(outline)
+    for surface in roof:
+        ex.face([(x, y, base+z) for x, y, z in surface], ex.roof, b.ROOF_UV_M)
+    for p, q, z, w in walls:
+        ex.face([(*p, footing), (*q, footing), (*q, base+w), (*p, base+z)], ex.stone)
+    for surface in gables:
+        ex.face([(x, y, base+z) for x, y, z in surface], ex.stone)
 
 
 def _gothic_window(ex, centre, tangent, half, sill, shoulder, apex, *, lite=False, louvred=False):
@@ -165,15 +187,15 @@ def _wall_mount(ring, axis, station, side, half_width):
         if shift <= 3.1:
             candidates.append((shift, -side*centre[1-axis], centre, delta/length))
     if candidates:
-        return min(candidates, key=lambda face: face[:2])[2:]
+        centre, tangent = min(candidates, key=lambda face: face[:2])[2:]
+        return tuple(centre), tuple(tangent)
     return None
 
 
-def _church_details(ex, ring, ground, lite):
-    import buildings as b
-
-    if b._area2(ring) < 0.:
-        ring = ring[::-1]
+@lru_cache(maxsize=8)
+def _church_mounts(outline):
+    ring = _exterior_ring(outline)
+    windows = []
     for x, tall in ((-19.4, False), (-13.4, False), (-7.9, False), (.1, True),
                     (9.7, True), (15.1, True), (19.9, True)):
         if not tall:
@@ -187,16 +209,21 @@ def _church_details(ex, ring, ground, lite):
                 continue
             mount = _wall_mount(ring, 0, x, side, half+.24)
             if mount is not None:
-                _gothic_window(ex, *mount, half, ground+sill, ground+shoulder, ground+apex, lite=lite)
+                windows.append((*mount, half, sill, shoulder, apex))
     for y in (-4.75, 1.0):
         mount = _wall_mount(ring, 1, y, 1, 1.10)
         if mount is not None:
-            _gothic_window(ex, *mount, .90, ground+4.,
-                           ground+9.1, ground+11.63, lite=lite)
-    mount = _wall_mount(ring, 1, -2.3, -1, 1.56)
-    if mount is not None:
-        ex.arch(*mount, 1.33, ground+.10, ground+2.9, 1.05, ex.wood, lite=lite)
-        _gothic_window(ex, *mount, 1.06, ground+4.65,
+            windows.append((*mount, .90, 4., 9.1, 11.63))
+    return tuple(windows), _wall_mount(ring, 1, -2.3, -1, 1.56)
+
+
+def _church_details(ex, outline, ground, lite):
+    windows, portal = _church_mounts(outline)
+    for centre, tangent, half, sill, shoulder, apex in windows:
+        _gothic_window(ex, centre, tangent, half, ground+sill, ground+shoulder, ground+apex, lite=lite)
+    if portal is not None:
+        ex.arch(*portal, 1.33, ground+.10, ground+2.9, 1.05, ex.wood, lite=lite)
+        _gothic_window(ex, *portal, 1.06, ground+4.65,
                        ground+6.80, ground+8.05, lite=lite)
 
 
@@ -240,10 +267,11 @@ def _church(mesh, spec, gmin, gmax, looks, lite, collision):
     west = ring[:, 0] < -22.
     ground = float(np.median(np.asarray(spec.gring)[west])) if spec.gring is not None and west.any() else gmax
     footing = min(ground, gmin)-(.46 if collision else .23)
-    _walls_and_roof(ex, ring, ground, footing)
+    outline = ring.tobytes()
+    _walls_and_roof(ex, outline, ground, footing)
     _bell_tower(ex, ground, footing, lite, collision)
     if not collision:
-        _church_details(ex, ring, ground, lite)
+        _church_details(ex, outline, ground, lite)
 
 
 KEEP_BOUNDS = ((0, -94.5, 1.), (0, -67.2, -1.), (1, .25, 1.), (1, 28.8, -1.))
