@@ -10,13 +10,8 @@ import farmmask
 import fast
 
 
-RIDGE_HEIGHT_M = .17
-AMPLITUDE_M = .21     # maximum displacement, at the bottom of a groove
-PITCH_MIN_M = 7.4
-PITCH_SPREAD_M = 1.2
-FADE_M = 8.
-_HALF_RELIEF_M = (RIDGE_HEIGHT_M + AMPLITUDE_M) * .5
-_PROFILE_BIAS_M = (RIDGE_HEIGHT_M - AMPLITUDE_M) * .5
+AMPLITUDE_M = .045
+FADE_M = 6.
 FARMLAND = frozenset(("farmland",))
 PROTECTED = farmmask.SETTLEMENT_CLASSES | {"lake", "pond", "reservoir", "river", "water", "wetland"}
 UNSUITABLE_COVER = (10, 50, 70, 80, 90, 95)  # tree cover, built-up, snow, water and wetlands
@@ -184,10 +179,7 @@ def offset(frame, lat, lon, land, classes=None, blocked=None, *, origin=None, sq
         along = x*ax + y*ay
         across = y*ax - x*ay
         bend = .095*dnp.sin(math.tau * (along/72. + phase))
-        wave = across/(PITCH_MIN_M + PITCH_SPREAD_M*phase) + phase + bend
-        profile = dnp.sin(math.tau * wave)
-        # Round the ridge crown and keep a deeper trough with no extra mesh samples.
-        profile *= _HALF_RELIEF_M + _PROFILE_BIAS_M * profile
+        wave = across/(6.6 + 1.2*phase) + phase + bend
         t = weights[r, c] / steps
-        selected[r, c] = t*t*(3. - 2.*t) * profile
+        selected[r, c] = AMPLITUDE_M * t*t*(3. - 2.*t) * dnp.sin(math.tau * wave)
     return out

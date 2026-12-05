@@ -47,9 +47,8 @@ class FarmReliefTest(unittest.TestCase):
         self.assertTrue((out[(xx > 24.) & (xx < 36.) & (yy > 17.) & (yy < 28.)] == 0).all(), "settlement")
         self.assertTrue((out[(xx > -41.) & (xx < -33.) & (abs(yy) < 10.)] == 0).all(), "pond")
         self.assertTrue((out[abs(yy) > 37.] == 0).all())
-        self.assertGreater(float(out.max()), .15)
-        self.assertLess(float(out.min()), -.19)
-        self.assertLessEqual(float(out.max()), farmrelief.RIDGE_HEIGHT_M + 1e-7)
+        self.assertGreater(float(out.max()), .035)
+        self.assertLess(float(out.min()), -.035)
         self.assertLessEqual(float(abs(out).max()), farmrelief.AMPLITUDE_M + 1e-7)
         crop = out[84:90, 20:46]
         self.assertGreater(float(crop.std(axis=0).mean()), 2.*float(crop.std(axis=1).mean()))
@@ -63,19 +62,18 @@ class FarmReliefTest(unittest.TestCase):
         classes = np.where(xx > 0., 40, 50).astype(np.uint8)
         out = farmrelief.offset(self.frame, lat, lon, [feats], classes)
         self.assertTrue((out[xx <= 1.] == 0).all())
-        self.assertTrue((abs(out[xx == 2.]) < .01).all())
-        self.assertGreater(float(abs(out[(xx > 20.) & (abs(yy) < 40.)]).max()), .19)
+        self.assertTrue((abs(out[xx == 2.]) < .009).all())
+        self.assertGreater(float(abs(out[(xx > 20.) & (abs(yy) < 40.)]).max()), .04)
 
-    def test_visible_depth_survives_the_shared_two_metre_grid(self):
+    def test_shallow_relief_on_the_shared_two_metre_grid(self):
         feats = self.features([[[self.rect(-90., -70., 90., 70.)]]], ["farmland"], ["test-furrows"])
         _, _, lat, lon = self.grid(-100., -100., 2., 100)
         out = farmrelief.offset(self.frame, lat, lon, [feats], origin=(-100., -100.), square=2.)
         central = out[30:70, 30:70]
-        self.assertGreater(float(np.ptp(central)), .34)
-        # The relief crosses the wheel path without a sudden step or steep face at a boundary.
-        self.assertGreater(float(np.max(np.abs(np.diff(central, axis=0)))), .20)
+        self.assertGreater(float(np.ptp(central)), .08)
+        self.assertLessEqual(float(np.ptp(central)), .091)
         for axis in (0, 1):
-            self.assertLessEqual(float(np.max(np.abs(np.diff(out, axis=axis)))) / 2., .20)
+            self.assertLessEqual(float(np.max(np.abs(np.diff(out, axis=axis)))) / 2., .046)
 
     def test_overlap_agrees_on_both_terrain_grids_and_across_clipped_fields(self):
         feats = self.features([[[self.rect(-60., -60., 0., 60.)]], [[self.rect(0., -60., 80., 60.)]]],

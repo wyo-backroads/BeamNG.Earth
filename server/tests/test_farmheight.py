@@ -74,7 +74,7 @@ class FieldHeightsTest(unittest.TestCase):
         self.assertIsNone(cache.get((0, 0)))
         self.assertIs(cache.get((-1, 0)), original)
 
-    def test_coarse_terrain_file_has_a_drivable_furrow_profile(self):
+    def test_coarse_terrain_file_preserves_shallow_furrows(self):
         with TemporaryDirectory() as directory, patch.object(heightmap, 'SQUARE', 2.):
             size = 128
             centre = (0., 0.)
@@ -97,8 +97,9 @@ class FieldHeightsTest(unittest.TestCase):
                 return info['zBase'] + q * samples
 
             displacement = bake('furrows', True) - bake('flat', False)
-            self.assertGreater(float(np.ptp(displacement)), .32)
-            self.assertLess(float(np.abs(np.diff(displacement, axis=0)).max()) / 2., .17)
+            self.assertGreater(float(np.ptp(displacement)), .08)
+            self.assertLessEqual(float(np.ptp(displacement)), .10)
+            self.assertLess(float(np.abs(np.diff(displacement, axis=0)).max()) / 2., .05)
 
 
 if __name__ == "__main__":
