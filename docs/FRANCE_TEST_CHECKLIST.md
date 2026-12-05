@@ -5,9 +5,9 @@ This development build runs on BeamNG.Earth **1.10.1-beta**. It includes the cha
 ## Launch on Windows
 
 1. Close BeamNG.drive and any BeamNG.Earth launcher or server.
-2. Extract the tester ZIP into a new folder. Open the folder containing `tester_france.bat`. On a fresh setup, install Python 3.10 or later and add it to PATH if the launcher prompts for it.
-3. Run `tester_france.bat` and follow the prompts. Select your active BeamNG.drive user folder if asked.
-4. Leave the server window open. Start BeamNG.drive and choose **Freeroam → BeamNG.Earth**.
+2. Extract the tester ZIP into a folder and open it. On a fresh setup, install Python 3.10 or later and add it to PATH if the launcher prompts for it.
+3. Run `BeamNG.Earth-French-Tester.exe` and follow the prompts. Select your active BeamNG.drive user folder if asked. The launcher starts the French world server and opens BeamNG.drive once the server is ready.
+4. Choose **Freeroam → BeamNG.Earth** and leave the launcher window open while you play. To start the server and game manually, use `tester_france.bat` and then open BeamNG.drive.
 
 ## Launch on Linux
 
@@ -21,6 +21,8 @@ For a custom user folder or to choose between native and Proton explicitly, copy
 ## Mod setup
 
 The tester replaces the installed BeamNG.Earth mod in the selected user folder. The official TecnaGamer launcher switches that installation back to its official build when it runs against the same user folder. Run your platform’s tester launcher again to return to the French test build. If you previously installed the standalone Business Signs mod, turn it off in Mods Manager for these tests.
+
+The tester uses BeamNG’s stock plate fallback. An update removes the old map-specific plate template from its own mod folder. To check the font, restart the game after the update and spawn a fresh stock vehicle.
 
 ## Buildings and architecture
 

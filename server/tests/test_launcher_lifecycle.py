@@ -13,6 +13,29 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import launcher
 import bmplaunch
+import start
+
+
+class SourceGameLaunchTest(unittest.TestCase):
+    def test_tester_uses_the_selected_folder_and_waits_for_the_world_server(self):
+        user = r"C:\Users\Example\BeamNG User Folder"
+        py = r"C:\French Tester\.venv\Scripts\python.exe"
+        with mock.patch.object(sys, "argv", ["start.py", "--launch-game", "--", "--regional-poles", "europe"]), \
+                mock.patch.dict(os.environ, {"BNE_FR_ROADS": "on", "BNGE_GAME_FIRST": "on"}), \
+                mock.patch.object(start.install, "load_config", return_value={"user_dir": user}), \
+                mock.patch.object(start, "prepared_python", return_value=py), \
+                mock.patch.object(start.install, "install_mod") as install_mod, \
+                mock.patch.object(start.subprocess, "call", return_value=7) as launch, \
+                self.assertRaises(SystemExit) as error:
+            start.main()
+
+        self.assertEqual(error.exception.code, 7)
+        install_mod.assert_not_called()
+        self.assertEqual(launch.call_args.args[0], [py, os.path.join(start.ROOT, "launcher.py"), "--user-dir", user,
+                                                    "--no-update-check", "--no-beammp", "--", "--regional-poles", "europe"])
+        self.assertEqual(launch.call_args.kwargs["cwd"], start.ROOT)
+        self.assertEqual(launch.call_args.kwargs["env"]["BNGE_GAME_FIRST"], "off")
+        self.assertEqual(launch.call_args.kwargs["env"]["BNE_FR_ROADS"], "on")
 
 
 class Clock:

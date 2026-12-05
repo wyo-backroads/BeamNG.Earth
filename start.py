@@ -4,6 +4,7 @@
     python start.py                 start the server (leave the window open while you play)
     python start.py --keep-mod      leave the game's copy of the mod as it is (by default a copy that differs
                                     from this folder's, an older version, is replaced: one zip, one version)
+    python start.py --launch-game   start the server and then open BeamNG.drive with the standard launcher
     python start.py -- --verbose    anything after -- goes to server/earthd.py as is
 
 It uses the Python in .venv (made by install.py) and the BeamNG.drive user folder install.py found.
@@ -44,10 +45,26 @@ def has_flag(help_text, flag):
     return re.search(re.escape(flag) + r"(?![\w-])", help_text) is not None
 
 
+def prepared_python():
+    py = install.venv_python()
+    if not os.path.isfile(py):
+        install.fail("the server's Python environment (.venv) is missing. Run the installer first: python install.py")
+    try:
+        with open(install.REQ_STAMP, encoding="utf-8") as f:
+            stamped = f.read().strip()
+    except OSError:
+        stamped = None
+    if stamped != install.requirements_hash():
+        install.say("Python packages: checking the server's packages ...")
+        install.setup_venv(dry_run=False)
+    return py
+
+
 def main():
     ap = argparse.ArgumentParser(description="Start the BeamNG.Earth world server with the recommended options.")
     ap.add_argument("--update-mod", action="store_true", help="(the default now) copy the mod into the game when it differs")
     ap.add_argument("--keep-mod", action="store_true", help="leave the game's copy of the mod as it is")
+    ap.add_argument("--launch-game", action="store_true", help="start BeamNG.drive after the server is ready")
     ap.add_argument("--user-dir", help="BeamNG.drive user folder (default: the one install.py found)")
     ap.add_argument("--yes", "-y", action="store_true", help="with --update-mod: replace the installed mod without asking")
     ap.add_argument("extra", nargs=argparse.REMAINDER, help="after --: more options for server/earthd.py")
@@ -61,23 +78,23 @@ def main():
     if not user_dir:
         install.fail("no BeamNG.drive user folder known. Run the installer first: python install.py")
 
+    extra = args.extra[1:] if args.extra[:1] == ["--"] else args.extra
+    if args.launch_game:
+        cmd = [prepared_python(), os.path.join(ROOT, "launcher.py"), "--user-dir", user_dir,
+               "--no-update-check", "--no-beammp"]
+        if args.keep_mod:
+            cmd.append("--keep-mod")
+        try:
+            sys.exit(subprocess.call(cmd + ["--"] + extra, cwd=ROOT, env=dict(os.environ, BNGE_GAME_FIRST="off")))
+        except KeyboardInterrupt:
+            sys.exit(0)
+
     # a new version unzipped over (or next to) the old one: the game gets this folder's mod, the server this
     # folder's packages, without running the installer again (2026-10-15: easy setup)
     if not args.keep_mod:
         install.install_mod(user_dir, True, dry_run=False)
 
-    py = install.venv_python()
-    if not os.path.isfile(py):
-        install.fail("the server's Python environment (.venv) is missing. Run the installer first: python install.py")
-    try:
-        with open(install.REQ_STAMP, encoding="utf-8") as f:
-            stamped = f.read().strip()
-    except OSError:
-        stamped = None
-    if stamped != install.requirements_hash():
-        install.say("Python packages: checking the server's packages ...")
-        install.setup_venv(dry_run=False)
-
+    py = prepared_python()
     help_text = server_flags(py)
     cmd = [py, EARTHD, "--user-dir", user_dir]
     skipped = []
@@ -86,7 +103,6 @@ def main():
             cmd += [flag, value]
         else:
             skipped.append(flag)
-    extra = args.extra[1:] if args.extra[:1] == ["--"] else args.extra
     cmd += extra
     # anonymous usage reports (server/telemetry.py), as the app's launcher: BNE_TELEMETRY=off turns them off
     telemetry = os.environ.get("BNE_TELEMETRY", "on").lower() not in ("off", "0", "false", "no") \

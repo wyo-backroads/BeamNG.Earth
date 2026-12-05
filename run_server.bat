@@ -1,4 +1,5 @@
 @echo off
+setlocal DisableDelayedExpansion
 rem BeamNG.Earth: start the world server with the recommended options.
 rem Double-click this file, then start BeamNG.drive. Keep this window open while you play.
 cd /d "%~dp0"
@@ -19,6 +20,8 @@ pause
 exit /b 1
 :run
 ".venv\Scripts\python.exe" start.py %*
+set "BNGE_SERVER_EXIT=%errorlevel%"
 echo.
 echo The server has stopped.
 pause
+exit /b %BNGE_SERVER_EXIT%
