@@ -56,6 +56,36 @@ class ModularFacadeTest(unittest.TestCase):
         for style in offices.STYLES.values():
             self.assertNotEqual(style.cladding[0], 'METALWALL')
 
+    def test_hospital_batches_denser_windows_without_changing_collision(self):
+        ring = np.array([(0., 0.), (42., 0.), (42., 21.), (0., 21.)])
+        attrs = {'class': 'hospital', 'height': 20.8, 'num_floors': 1, 'roof_shape': 'flat'}
+        spec = b.plan(ring, attrs, lat=45.76129, lon=4.82062)
+        with patch.object(francehouses, 'ON', False):
+            original = b.plan(ring, attrs, lat=45.76129, lon=4.82062)
+        self.assertEqual((spec.height, spec.floors, spec.roof), (20.8, 1, 'flat'))
+        self.assertEqual(spec.fr_hospital, 6)
+        self.assertEqual(spec.band, b.BAND_PANEL)
+        self.assertFalse(spec.shop)
+        for current, prior in zip(b.collision_mesh([(spec, 0., 0.)]), b.collision_mesh([(original, 0., 0.)])):
+            np.testing.assert_array_equal(current, prior)
+        for lite in (False, True):
+            mesh = b.Mesh()
+            b._walls(mesh, spec, ring, 0., spec.height, b._Looks(spec.seed), lite=lite)
+            positions, uv, triangles, _, _ = mesh.arrays()
+            self.assertEqual(len(triangles), 2 * len(ring) * 6)
+            self.assertAlmostEqual(float(np.ptp(uv.reshape(-1, 4, 2)[:, :, 0], axis=1).max()), 5., places=6)
+            self.assertEqual(len(np.unique(positions[:, 2])), 7)
+
+    def test_historic_hospital_uses_masonry_and_school_campus_is_excluded(self):
+        ring = np.array([(0., 0.), (32., 0.), (32., 18.), (0., 18.)])
+        attrs = {'height': 12.6, 'num_floors': 3, 'start_date': '1889', 'roof_shape': 'flat',
+                 'facade_material': 'stone', 'facade_color': '#bfb59b'}
+        hospital = b.plan(ring, attrs | {'class': 'hospital'}, lat=48.83680, lon=2.36442)
+        school = b.plan(ring, attrs | {'class': 'university'}, lat=48.83680, lon=2.36442)
+        self.assertIsNone(school.fr_hospital)
+        self.assertEqual(hospital.fr_hospital, 3)
+        self.assertEqual(b.LOOKS[hospital.facade], (frurban.STONE, b.facade_tone(b.parse_color('#bfb59b'))))
+
     def test_wide_apartment_slab_uses_period_from_map(self):
         ring = np.array([(0., 0.), (72., 1.), (71., 11.), (40., 11.), (38., 16.), (0., 15.)])
         attrs = {'class': 'apartments', 'num_floors': 4, 'height': 12.8, 'roof_shape': 'flat',

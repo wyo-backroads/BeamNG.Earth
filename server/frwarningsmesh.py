@@ -19,8 +19,10 @@ TRIANGLES = frozenset(('AB1', 'AB25', 'A3', 'A3A', 'A3B', 'A4', 'A13A', 'A13B', 
                        'A15A1', 'A15A2', 'A15B', 'A17', 'A18'))
 INFORMATION = frozenset(('C1A', 'C4A', 'C4B', 'C12', 'C13A'))
 PEDESTRIAN_ZONE = 'B54'
+PEDESTRIAN_ZONE_END = 'B55'
+PEDESTRIAN_ZONES = frozenset((PEDESTRIAN_ZONE, PEDESTRIAN_ZONE_END))
 WINTER_ZONES = frozenset(('B58', 'B59'))
-CODES = TRIANGLES | INFORMATION | WINTER_ZONES | {PEDESTRIAN_ZONE}
+CODES = TRIANGLES | INFORMATION | WINTER_ZONES | PEDESTRIAN_ZONES
 ADVISORY_SPEED = frozenset(('C4A', 'C4B'))
 TRIANGLE_RATIO = .8660254037844386
 WINTER_ZONE_RATIO = 1.5
@@ -303,8 +305,8 @@ def _winter_zone(ink, code):
         ink.stroke(((-.382, -.572), (.382, .572)), .072, layer=4)
 
 
-def draw(mesh, code, *, size=.70, centre_z=2.20, speed=None):
-    """Draw only the face in the active local frame. Return whether drawn."""
+def draw(mesh, code, *, size=.70, centre_z=2.20, speed=None, body=True):
+    """Draw the panel in the active frame; opposite square faces can share one shell."""
     code = _code(code)
     speed = advisory_speed(speed) if code in ADVISORY_SPEED else None
     if dimensions(code, size) is None or (code in ADVISORY_SPEED and speed is None):
@@ -316,9 +318,11 @@ def draw(mesh, code, *, size=.70, centre_z=2.20, speed=None):
     elif code in WINTER_ZONES:
         _winter_zone(ink, code)
     else:
-        fr.board(mesh, size, size, centre_z, sm.BLUE, r=min(.055, size / 8.))
-        if code == PEDESTRIAN_ZONE:
+        fr.board(mesh, size, size, centre_z, sm.BLUE, r=min(.055, size / 8.), body=body)
+        if code in PEDESTRIAN_ZONES:
             _pedestrian_zone(ink)
+            if code == PEDESTRIAN_ZONE_END:
+                ink.stroke(((-.380, -.380), (.380, .380)), .126, sm.RED, layer=1)
         else:
             _information(ink, code, speed)
     return True

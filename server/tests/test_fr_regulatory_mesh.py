@@ -74,6 +74,27 @@ class RegulatoryMeshTest(unittest.TestCase):
         self.assertEqual(fr.dimensions('AB6', .71), (.71, .71))
         self.assertIsNone(fr.dimensions('invalid'))
 
+    def test_end_of_posted_limit_uses_black_digits_and_stripe(self):
+        board = self.build('B33', speed=60)
+        black = sm.print_ink(sm.BLACK)
+        self.assertIn(sm.print_ink(sm.GLYPH), board.tm)
+        self.assertEqual(_paint_at(board, .50, .50), black)
+        self.assertEqual(_paint_at(board, -.50, .50), sm.WHITE)
+        self.assertNotIn(sm.RED, board.tm)
+
+    def test_alternate_parking_dates_and_turn_symbols_are_distinct(self):
+        white = sm.print_ink(sm.GLYPH_WHITE)
+        first, second, zone = (self.build(code) for code in ('B6A2', 'B6A3', 'B6B2'))
+        self.assertIn(white, first.tm)
+        self.assertIn(white, second.tm)
+        self.assertEqual(zone.tm.count(white), first.tm.count(white)+second.tm.count(white))
+        self.assertNotEqual(first.uv, second.uv)
+        left, right, uturn = [self.build(code) for code in ('B2A', 'B2B', 'B2C')]
+        for sign in (left, right, uturn):
+            self.assertIn(sm.print_ink(sm.RED), sign.tm)
+            self.assertIn(sm.print_ink(sm.BLACK), sign.tm)
+        self.assertFalse(np.allclose(np.asarray(left.p), np.asarray(right.p)))
+
     def test_mandatory_direction_faces_keep_right_left_and_fork_distinct(self):
         white = sm.print_ink(sm.WHITE)
         for code, on_arrow, off_arrow in (

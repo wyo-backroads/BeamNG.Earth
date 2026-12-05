@@ -2131,7 +2131,10 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
     mapped_drives = [] if frontage_country else None
     import euguardrails
     french_crossings = [] if signs is not None and country == 'FR' and euguardrails.enabled() else None
+    french_reward_lights = [] if french_crossings is not None else None
     french_parking_zones = [] if french_crossings is not None else None
+    french_parking_kit = ([] if signs is not None and (country == 'FR' or frontage_country == 'FR')
+                          and euguardrails.enabled() else None)
     french_roundabout_refuges = None
     if country == 'FR' and not left_hand and euguardrails.enabled():
         import roundabouts
@@ -2182,8 +2185,10 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
                                  driveways_out=mapped_drives,
                                  signals=furniture.signals_for(_s.md, frame, signal_cells, marked_crossings_out=french_crossings,
                                                                parking_zones_out=french_parking_zones,
+                                                               parking_kit_out=french_parking_kit,
                                                                priority_warnings_out=french_priority_warnings,
                                                                regulatory_signs_out=french_regulatory_signs,
+                                                               reward_lights_out=french_reward_lights,
                                                                roundabout_refuges_out=french_roundabout_refuges),
                                  nodes=nodes, drive=drive, french_crossings=french_crossings,
                                  french_roundabout_refuges=french_roundabout_refuges,
@@ -2576,8 +2581,21 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
         'speed camera props', radars.tile_rows, frame, box, _s.md, elev, _s.widths, urban, fallback=([], []))
     if radar_props:
         props = (props or []) + radar_props
+    P.reward_lights = []
+    if french_reward_lights is not None:
+        import frrewardlights
+
+        P.reward_lights, reward_signs = roadrecovery.detail(
+            'French speed-activated lights', frrewardlights.build, frame, box, french_reward_lights, near_roads,
+            ground=lambda xy: roadmeshmod.drawn_ground(frame, drawn, xy, q), obstacles=sign_obstacles,
+            crossing_points=french_crossings, paved=[(half, line) for line, half in paved_drives], fallback=([], None))
+        if reward_signs is not None:
+            if signs:
+                signs[0][0].append_mesh(reward_signs)
+            else:
+                signs.append((reward_signs, []))
     if signs is not None and (country == 'FR' or frontage_country == 'FR') and euguardrails.enabled():
-        def pedestrian_pavement():
+        def roadside_pavement():
             rail_materials = (railsmod.STREET_TRACK['m'], railsmod.BALLAST['m'])
             yield from ((half, line) for line, half in paved_drives)
             yield from ((ch['w'] / 2, ch['n']) for ch in (*guardrail_decks, *rail_decks))
@@ -2586,8 +2604,32 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
 
         roadrecovery.detail('French pedestrian entrances', _add_pedestrian_entries, frame, box, cells, near_roads,
                             md=_s.md, keys=near_cells, ground=lambda xy: roadmeshmod.drawn_ground(frame, drawn, xy, q),
-                            obstacles=sign_obstacles, paved=pedestrian_pavement, guardrails=guardrail_rows,
+                            obstacles=sign_obstacles, paved=roadside_pavement, guardrails=guardrail_rows,
                             props=props, signs=signs)
+        if french_parking_kit:
+            import countrybounds
+            import frparkingkit
+
+            index = countrybounds.bundled()
+
+            def parking_country(x, y):
+                lat, lon, _ = frame.enu_to_geodetic(x, y, 0.)
+                return index.at(float(lat), float(lon))
+
+            rows, mesh, records = roadrecovery.detail(
+                'French parking details', frparkingkit.build, frame, box, french_parking_kit, near_roads,
+                ground=lambda xy: roadmeshmod.drawn_ground(frame, drawn, xy, q), country_at=parking_country,
+                obstacles=sign_obstacles, paved=roadside_pavement(), guardrails=guardrail_rows,
+                rings=(np.asarray(ch['poly'])[:, :2] for ch in chunks
+                       if ch['m'] in (roadsmod.LOOK['paved']['m'], roadsmod.CONCRETE['m']) and len(ch.get('poly', ())) >= 3),
+                records=[record for _, bundle in signs for record in bundle], occupied=props,
+                fallback=([], None, []))
+            props.extend(rows)
+            if mesh is not None:
+                if signs and signs[0][0].append_mesh(mesh):
+                    signs[0][1].extend(records)
+                else:
+                    signs.append((mesh, records))
     import racedig                  # (BNE_RACEWAY_DIG: no prop, pole or wire end on a racetrack's band)
     racedig.tile_clear(frame, cells, props, wires, elev, _s.md)
     if toll_plazas:
@@ -2638,7 +2680,7 @@ def _roads_tile(aid, lat, lon, zoom, tx, ty, out_dir, vfs_dir, sidewalks, lift, 
                                barrier_mesh=P.barrier_mesh, barrier_chunks=P.barrier_chunks, turbines=P.turbines, towns=P.town_faces,
                                walk_ground=lambda x, y: roadmeshmod.drawn_ground(frame, P.drawn, np.c_[x, y], q),
                                speed_traps=P.speed_traps, bus_col=P.bus_col, cliff_mesh=P.cliff,
-                               construction=P.construction) + (P.fuel_pads, P.fuel_tried)
+                               construction=P.construction, reward_lights=P.reward_lights) + (P.fuel_pads, P.fuel_tried)
     mark("write")
     return out
 
@@ -2787,7 +2829,8 @@ def _write_geo_content(out_dir, vfs_dir, tile, P):
                                    barrier_chunks=getattr(P, "barrier_chunks", ()),
                                    turbines=getattr(P, "turbines", ()), towns=getattr(P, "town_faces", None),
                                    speed_traps=getattr(P, "speed_traps", ()), bus_col=getattr(P, "bus_col", None),
-                                   cliff_mesh=getattr(P, "cliff", None), construction=getattr(P, "construction", None))
+                                   cliff_mesh=getattr(P, "cliff", None), construction=getattr(P, "construction", None),
+                                   reward_lights=getattr(P, "reward_lights", ()))
         with open(os.path.join(tmpdir, f"roads_0_{tile}_None.json"), encoding="utf-8") as f:
             data = json.loads(f.read())
         files = roadsmod.shape_files(0, tile, None)

@@ -16,21 +16,30 @@ import signmesh as sm
 
 _DIRECTIONS = frozenset(('B21-1', 'B21-2', 'B21A1', 'B21A2', 'B21B', 'B21C1', 'B21C2',
                         'B21D1', 'B21D2', 'B21E'))
-CODES = _DIRECTIONS | frozenset(('AB6', 'AB7', 'B0', 'B6A1', 'B6D', 'B7A', 'B7B', 'B8', 'B9A', 'B9B',
-                                'B9D', 'B9F', 'B9G', 'B9H', 'B15', 'B16', 'B22A', 'B22B', 'B25', 'B26',
-                                'B31', 'B34', 'B34A', 'B40', 'B41', 'B43', 'B44'))
-SPEED_CODES = frozenset(('B25', 'B43'))
+_NO_TURNS = frozenset(('B2A', 'B2B', 'B2C'))
+_DATES = {'B6A2': (('1.15', .30, .28),),
+          'B6A3': (('16.31', -.30, -.28),),
+          'B6B2': (('1.15', .30, .28), ('16.31', -.30, -.28))}
+CODES = _DIRECTIONS | _NO_TURNS | frozenset(_DATES) | frozenset((
+    'AB6', 'AB7', 'B0', 'B6A1', 'B6D', 'B7A', 'B7B', 'B8', 'B9A', 'B9B', 'B9D', 'B9F', 'B9G', 'B9H',
+    'B15', 'B16', 'B22A', 'B22B', 'B25', 'B26', 'B31', 'B33', 'B34', 'B34A', 'B40', 'B41', 'B43', 'B44'))
+SPEED_CODES = frozenset(('B25', 'B33', 'B43'))
+PARKING_EXTENTS = {
+    'M8A': (0., 1.), 'M8B': (0., -1.), 'M8C': (0., 1.),
+    'M8D': (1., 0.), 'M8E': (-1., 0.), 'M8F': (1., 0.),
+}
 FACE_Y = -.028
 BACK_Y = .023
 INK_Y = FACE_Y-sm.PRINT_GAP_M
 STRIPE_Y = INK_Y-sm.PRINT_GAP_M
 
 _BLUE = _DIRECTIONS | {'B6A1', 'B6D', 'B22A', 'B22B', 'B25', 'B26', 'B40', 'B41', 'B43', 'B44'}
-_NO_PARKING = frozenset(('B6A1', 'B6D'))
+_NO_PARKING = frozenset(('B6A1', 'B6A2', 'B6A3', 'B6D'))
 _END_OBLIGATION = frozenset(('B40', 'B41', 'B43', 'B44'))
 _MOTOR_RESTRICTION = frozenset(('B7A', 'B7B'))
 _END_OVERTAKING = frozenset(('B34', 'B34A'))
-_SLASH_ART = _MOTOR_RESTRICTION | _END_OBLIGATION | _END_OVERTAKING | {'B16'}
+_BLACK_SLASH = _END_OVERTAKING | {'B33'}
+_SLASH_ART = _MOTOR_RESTRICTION | _END_OBLIGATION | _BLACK_SLASH | _NO_TURNS | {'B16'}
 
 
 def _circle(radius=1., x=0., z=0., count=24):
@@ -80,7 +89,7 @@ def _face_colours(code, outer):
         fields = ((1., sm.WHITE), (.947, sm.RED), (.777, sm.BLUE))
     elif code in _BLUE:
         fields = ((1., sm.WHITE), (.947, sm.BLUE))
-    elif code in _END_OVERTAKING | {'B31'}:
+    elif code in _BLACK_SLASH | {'B31'}:
         fields = ((1., sm.BLACK), (.944, sm.WHITE))
     else:
         fields = ((1., sm.WHITE), (.947, sm.RED), (.777, sm.WHITE))
@@ -174,12 +183,28 @@ _BUS = ((-.64, -.24), (-.64, .30), (-.57, .40), (.48, .40), (.60, .30), (.63, .0
         (.63, -.24))
 _TURN = ((-.256, -.666), (-.044, -.666), (-.044, .084), (.343, .084), (.343, -.028),
          (.68, .19), (.343, .408), (.343, .296), (-.256, .296))
+_UTURN = ((.40, -.62), (.19, -.62), (.19, .16), (.12, .29), (0., .33), (-.12, .29),
+          (-.19, .16), (-.19, -.02), (-.075, -.02), (-.29, -.42), (-.505, -.02), (-.40, -.02),
+          (-.40, .16), (-.33, .36), (-.194, .49), (0., .55), (.194, .49), (.33, .36), (.40, .16))
 _STRAIGHT_OR_TURN = ((-.247, -.666), (-.043, -.666), (-.043, -.08), (.337, -.08), (.337, -.20),
                      (.67, .022), (.337, .245), (.337, .122), (-.043, .122), (-.043, .394),
                      (.076, .394), (-.145, .725), (-.368, .394), (-.247, .394))
 _LEFT_OR_RIGHT = ((-.106, -.645), (.106, -.645), (.106, .045), (.367, .045), (.367, -.076),
                   (.702, .151), (.367, .376), (.367, .257), (-.367, .257), (-.367, .376),
                   (-.702, .151), (-.367, -.076), (-.367, .045), (-.106, .045))
+
+# M6a silhouette drawn as a flatbed, raised boom and trailing vehicle.
+_TOW_ART = (
+    ((-.87, -.27), (-.40, -.27), (-.40, .02), (-.87, .02)),
+    ((-.76, .02), (-.46, .02), (-.46, .15), (-.64, .15), (-.76, .08)),
+    _line((-.53, .05), (-.15, .43), .072),
+    _line((-.15, .43), (-.023, .16), .022),
+    ((-.07, .015), (.70, -.25), (.80, -.12), (.03, .14)),
+    ((.08, .115), (.67, -.087), (.52, .135), (.29, .21)),
+    _circle(.107, -.61, -.314, 12),
+    _circle(.085, .11, -.068, 12),
+    _circle(.085, .61, -.242, 12),
+)
 
 
 def _direction_arrow(code):
@@ -283,6 +308,9 @@ def _art(code):
     marks = tuple((ink, _scale(tri, scale, x, z)) for kind, scale, x, z in _symbol_layout(code) for tri in _symbol(kind))
     if code in _DIRECTIONS:
         marks = tuple((sm.WHITE, tri) for tri in _triangulated(_direction_arrow(code)))
+    elif code in _NO_TURNS:
+        outline = _UTURN if code == 'B2C' else _direction_arrow('B21C2' if code == 'B2A' else 'B21C1')
+        marks = tuple((sm.BLACK, tri) for tri in _triangulated(outline))
     elif code in ('B26', 'B44'):
         marks = tuple((sm.WHITE, piece) for piece in _chained_tyre())
     elif code == 'B15':
@@ -292,9 +320,15 @@ def _art(code):
                  +tuple((sm.RED, tri) for tri in _triangulated(own)))
     slashed = ()
     if code in _SLASH_ART:
-        scale = .944 if code in _END_OVERTAKING else .947 if code in _END_OBLIGATION else .777
+        scale = .944 if code in _BLACK_SLASH else .947 if code in _END_OBLIGATION else .777
         stripe_base = _scale(outer, scale)
-        _, slashed, _ = _split(stripe_base, _RISING, .126)
+        if code == 'B33':
+            # Several narrow diagonal bands leave the crossed-out figure legible.
+            slashed = tuple(_clip(_clip(stripe_base, _RISING, n*.047-.014, 1.), _RISING, n*.047+.014, -1.)
+                            for n in range(-3, 4))
+        else:
+            _, stripe, _ = _split(stripe_base, _FALLING if code in _NO_TURNS else _RISING, .126)
+            slashed = (stripe,)
     return outer, regions, marks, slashed
 
 
@@ -303,7 +337,7 @@ def dimensions(code, size=.70):
     return (size, size) if code in CODES else None
 
 
-def _minimum_speed(speed):
+def _speed_number(speed):
     try:
         value = float(speed)
     except (TypeError, ValueError, OverflowError):
@@ -313,14 +347,58 @@ def _minimum_speed(speed):
     return int(value)
 
 
+def _dates(mesh, code, centre_z, size, y):
+    for label, x, z in _DATES[code]:
+        mesh.text(label, centre_z+z*size/2., y, size*.125, size*.31, white=True,
+                  x_offset=x*size/2., font_key='l1', centre_ink=True, printed=True)
+
+
+def parking_plate(mesh, width, bottom, code, distance):
+    """Draw a mapped tow-away or parking extent plaque and return its top."""
+    import frroadmesh
+
+    dx, dz = PARKING_EXTENTS.get(code, (1., 0.))
+    w = max(.48, width*.76) if dx else .29
+    h = (.29 if code == 'M6A' else .22 if dx else .28) + (.085 if distance else 0.)
+    z = bottom+h/2.
+    frroadmesh.board(mesh, w, h, z, sm.WHITE, sm.BLACK, r=.025)
+    if distance:
+        frroadmesh.lettering(mesh, distance, z+.095, .08, w-.076, mixed=True)
+        z -= .041
+    if code == 'M6A':
+        pieces = tuple(_scale(poly, w*.452) for poly in _TOW_ART)
+    else:
+        length = w*.57 if dx else .16
+        # A raised plate can display one arrow or a symmetric double arrow.
+        if code in ('M8C', 'M8F'):
+            pieces = tuple(_scale(_arrow(i*dx, i*dz, .63, .09, .37,
+                                         i*dx*.61, i*dz*.61), length/2.5) for i in (-1, 1))
+        else:
+            pieces = (_scale(_arrow(dx, dz, .70, .10, .32), length/1.4),)
+    for polygon in pieces:
+        for triangle in _triangulated(polygon):
+            mesh.face(sm.print_ink(sm.BLACK), [(x, INK_Y, z+height) for x, height in triangle])
+    return bottom+h+.035
+
+
 def draw(mesh, code, *, size=.70, centre_z=2.20, speed=None):
     """Append a metal-backed plate with its prescribed face and return success."""
     if code not in CODES or not math.isfinite(size) or size <= 0. or not math.isfinite(centre_z):
         return False
     if code in SPEED_CODES:
-        speed = _minimum_speed(speed)
+        speed = _speed_number(speed)
         if speed is None:
             return False
+
+    if code == 'B6B2':
+        import frroadmesh
+
+        frroadmesh.board(mesh, size, size, centre_z, sm.WHITE, sm.RED, r=.035)
+        diameter = size*.68
+        for material, poly in _art('B6A2')[1]:
+            mesh.face(sm.print_ink(material), [(x*diameter/2., INK_Y, centre_z+z*diameter/2.) for x, z in poly])
+        _dates(mesh, code, centre_z, diameter, STRIPE_Y)
+        return True
 
     outer, regions, marks, slashed = _art(code)
     radius = size/2.
@@ -337,9 +415,11 @@ def draw(mesh, code, *, size=.70, centre_z=2.20, speed=None):
     for material, poly in marks:
         mesh.face(sm.print_ink(material), [point(v, INK_Y) for v in poly])
     if code in SPEED_CODES:
-        mesh.text(str(speed), centre_z, INK_Y, size*.45, size*.66, white=True, font_key='l1',
+        mesh.text(str(speed), centre_z, INK_Y, size*.45, size*.66, white=(code != 'B33'), font_key='l1',
                   centre_ink=True, printed=True)
-    if slashed:
-        stripe = sm.BLACK if code in _END_OVERTAKING else sm.RED
-        mesh.face(sm.print_ink(stripe), [point(v, STRIPE_Y) for v in slashed])
+    if code in _DATES:
+        _dates(mesh, code, centre_z, size, INK_Y)
+    stripe = sm.BLACK if code in _BLACK_SLASH else sm.RED
+    for polygon in slashed:
+        mesh.face(sm.print_ink(stripe), [point(v, STRIPE_Y) for v in polygon])
     return True

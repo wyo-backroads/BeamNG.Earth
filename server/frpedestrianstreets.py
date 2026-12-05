@@ -1,4 +1,4 @@
-"""B54 panels and bollards at the vehicle entrances of mapped French pedestrian streets."""
+"""B54 entry and B55 exit signs at the boundaries of mapped French pedestrian streets."""
 
 from dataclasses import dataclass
 import json
@@ -37,6 +37,7 @@ class Mouth:
     path: np.ndarray
     width: float
     access: int
+    length: float
 
 
 def _json(value, default):
@@ -121,18 +122,18 @@ def mouths(frame, box, cells):
                     continue
                 line = np.column_stack(mapgeom.enu_xy(feats, frame, ring))
                 length = furniture._arclen(line)[-1]
-                if length < MIN_LENGTH_M or np.linalg.norm(line[0] - line[-1]) <= JOIN_M:
+                if np.linalg.norm(line[0] - line[-1]) <= JOIN_M:
                     continue
                 for end, path in ((0., line), (1., line[::-1])):
                     if (not geotiles.box_owns(box, *path[0])
                             or any(a <= end <= b for a, b, _ in levels)):
                         continue
-                    source.append(Mouth(ident, path, width, access))
+                    source.append(Mouth(ident, path, width, access, float(length)))
             found[ident] = source
     return [mouth for ident in sorted(found) for mouth in found[ident] if mouth.access != PUBLIC]
 
 
-def _closest(point, roads, allowed):
+def _closest(point, roads, allowed, *, leaving=False):
     """The exact end has to join a motor road's centreline, not just pass beside its shoulder."""
     import exitsigns
 
@@ -146,7 +147,10 @@ def _closest(point, roads, allowed):
         station = arc[seg] + float(ratio) * (arc[seg + 1] - arc[seg])
         travel = (spec.dir,) if spec.oneway else (1, -1)
         for sense in travel:
-            if sense not in (1, -1) or (station if sense == 1 else arc[-1] - station) < 1.5:
+            if sense not in (1, -1):
+                continue
+            ahead, behind = (arc[-1] - station, station) if sense == 1 else (station, arc[-1] - station)
+            if (ahead if leaving else behind) < 1.5:
                 continue
             yield dist, str(ident), at, axis * sense
 
@@ -162,7 +166,7 @@ def _entries(plans, roads, country_at):
     found = []
     for plan in plans:
         start = plan.path[0]
-        if country_at(*start) != 'FR':
+        if plan.length < MIN_LENGTH_M or country_at(*start) != 'FR':
             continue
         joins = np.flatnonzero(np.all(low <= start + JOIN_M, axis=1) & np.all(high >= start - JOIN_M, axis=1))
         if not len(joins):
@@ -173,10 +177,12 @@ def _entries(plans, roads, country_at):
         if reach < 1.:
             continue
         into /= reach
+        if _within_zone(plan, into, plans):
+            continue
         # The sign faces cars turning in, including a right-angle tee, but never a one-way approach heading out.
         approach = min(_closest(start, roads, joins), key=lambda r: (r[0], -dnp.dot(r[3], into), r[1]), default=None)
-        if approach is not None and not any(np.linalg.norm(start - p.path[0]) < JOIN_M and dnp.dot(into, u) > .8
-                                            for p, u, _ in found):
+        if (approach is not None or next(_closest(start, roads, joins, leaving=True), None) is not None) and not any(
+                np.linalg.norm(start - p.path[0]) < JOIN_M and dnp.dot(into, u) > .8 for p, u, _ in found):
             found.append((plan, into, approach))
     return found
 
@@ -200,17 +206,35 @@ def _bollard_points(plan, at, right):
     return at + sides[:, None] * right
 
 
-def _posted(record, plan, into):
-    if not RESTRICTION_SIGNS.intersection(record.get('codes') or (record.get('code'),)) or 'pos' not in record:
+def _posted(record, plan, into, codes):
+    if not codes.intersection(record.get('codes') or (record.get('code'),)) or 'pos' not in record:
         return False
     return (np.linalg.norm(np.asarray(record['pos'])[:2] - plan.path[0]) < 11.
             and dnp.dot(np.asarray(record.get('into', into))[:2], into) >= .56)
 
 
+def _lookback(path, station, length):
+    eyes, _ = furniture._at(path, np.minimum(length, station + np.array([1.5, 5.])))
+    return eyes
+
+
+def _within_zone(plan, direction, mouths):
+    start = plan.path[0]
+    for other in mouths:
+        if other is plan or np.linalg.norm(start - other.path[0]) >= JOIN_M:
+            continue
+        (onward,), _ = furniture._at(other.path, np.array([2.]))
+        other_into = onward - other.path[0]
+        if dnp.dot(direction, other_into) < .8 * np.linalg.norm(other_into):
+            return True
+    return False
+
+
 def build(frame, box, cells, roads, *, ground, country_at, obstacles=None, paved=(), guardrails=(), barriers=None,
           records=(), occupied=()):
-    """Build one tile's full entry bundles, sharing pavement and post clearance with other roadside kits."""
-    plans = _entries(mouths(frame, box, cells), roads, country_at)
+    """Place boards on the two faces of a zone boundary, sharing a post where both are visible."""
+    boundaries = mouths(frame, box, cells)
+    plans = _entries(boundaries, roads, country_at)
     if not plans:
         return [], None, []
     import frlocaldirections
@@ -221,55 +245,77 @@ def build(frame, box, cells, roads, *, ground, country_at, obstacles=None, paved
                                            + list(paved() if callable(paved) else paved))
     obstacles = obstacles or signplacement.Context()
     rails = frlocaldirections.barrier_context(guardrails)
-    barriers = barriers() if barriers is not None else ()
+    barriers = barriers() if barriers is not None and any(approach is not None for _, _, approach in plans) else ()
     used = np.asarray([r[1:3] for r in occupied] + [r['pos'][:2] for r in records if 'pos' in r]).reshape(-1, 2)
+    exit_code = warning.PEDESTRIAN_ZONE_END
+    exit_codes = {exit_code}
     rows, accepted, mesh = [], [], sm.Mesh((*box[:2], 0.))
-    for plan, direction, (_, _, approach, approach_into) in plans:
-        mapped = _has_barrier(plan.path, plan.width, barriers)
-        signed = any(_posted(r, plan, direction) for r in records)
-        sign_only = mapped or plan.access == EXCEPTION or plan.width < 2.4
-        eyes = [approach[:2] - approach_into * m for m in (1.5, 5.)]
-        length = furniture._arclen(plan.path)[-1]
+
+    def safe_panel(q, into, eyes):
+        start, _, end = signplacement.span(q, into, SIGN_WIDTH_M)
+        return (road_pavement.visible(start, end, .35) and rails.visible(start, end, .35)
+                and obstacles.post(q, into, SIGN_WIDTH_M, eyes))
+
+    for plan, direction, approach in plans:
+        entry = approach is not None
+        signed = not entry or any(_posted(r, plan, direction, RESTRICTION_SIGNS) for r in records)
+        exited = any(_posted(r, plan, -direction, exit_codes) for r in records)
+        post_pending = entry and plan.access != EXCEPTION and plan.width >= 2.4 and not _has_barrier(
+            plan.path, plan.width, barriers)
+        entry_eyes = None if not entry else [approach[2][:2] - approach[3] * m for m in (1.5, 5.)]
+        length = plan.length
         stations = np.arange(3., min(12.1, length * .49), .75)
         points, tangents = furniture._at(plan.path, stations)
-        for point, into in zip(points, tangents):
+
+        def place(point, into, eyes, code, exit_eyes=None):
             right = np.array([into[1], -into[0]])
+            for side in (1., -1.):
+                q = point + side * right * (plan.width / 2 + .69)
+                if np.any(np.linalg.norm(used - q, axis=1) < .9) or not safe_panel(q, into, eyes):
+                    continue
+                z, street_z = ground(np.array([q, point]))
+                if not math.isfinite(z) or not math.isfinite(street_z) or abs(z - street_z) > 1.15:
+                    continue
+                pos = (*map(float, q), z)
+                sign = sm.Mesh(mesh.origin)
+                sign.transform(pos, into)
+                warning.draw(sign, code, size=SIGN_WIDTH_M, centre_z=2.20)
+                paired = exit_eyes is not None and safe_panel(q, -into, exit_eyes)
+                sign.box(sm.METAL, (0., 0., 1.243), (.031, .021, 1.293))
+                if paired:
+                    sign.transform(pos, -into)
+                    warning.draw(sign, exit_code, size=SIGN_WIDTH_M, centre_z=2.20, body=False)
+                if not mesh.append_mesh(sign):
+                    return False, False
+                for shown_code, axis in ((code, into), (exit_code, -into)) if paired else ((code, into),):
+                    kind = 'fr-pedestrian-zone-exit' if shown_code == exit_code else 'fr-pedestrian-zone'
+                    accepted.append({'kind': kind, 'id': plan.ident, 'code': shown_code, 'pos': list(pos),
+                                     'into': axis.tolist(), 'entrance': plan.path[0].tolist(), 'access': plan.access})
+                return True, paired
+            return False, False
+
+        for station, point, into in zip(stations, points, tangents):
             if not road_pavement.clear(point, .45) or not rails.clear(point, .7):
                 continue
+            exit_eyes = None if exited else _lookback(plan.path, station, length)
             if not signed:
-                for side in (1., -1.):
-                    q = point + side * right * (plan.width / 2 + .69)
-                    start, _, end = signplacement.span(q, into, SIGN_WIDTH_M)
-                    if (not road_pavement.visible(start, end, .35) or not rails.visible(start, end, .35)
-                            or not obstacles.post(q, into, SIGN_WIDTH_M, eyes)
-                            or np.any(np.linalg.norm(used - q, axis=1) < .9)):
-                        continue
-                    z, street_z = ground(np.array([q, point]))
-                    if not math.isfinite(z) or not math.isfinite(street_z) or abs(z - street_z) > 1.15:
-                        continue
-                    pos = (*map(float, q), z)
-                    sign = sm.Mesh(mesh.origin)
-                    sign.transform(pos, into)
-                    warning.draw(sign, warning.PEDESTRIAN_ZONE, size=SIGN_WIDTH_M, centre_z=2.20)
-                    sign.box(sm.METAL, (0., .065, 1.243), (.031, .035, 1.293))
-                    if mesh.append_mesh(sign):
-                        accepted.append({'kind': 'fr-pedestrian-zone', 'id': plan.ident, 'code': warning.PEDESTRIAN_ZONE,
-                                         'pos': list(pos), 'into': into.tolist(), 'entrance': plan.path[0].tolist(),
-                                         'access': plan.access})
-                        signed = True
-                    break
-            if sign_only and signed:
-                break
-            if not signed:
-                continue
-            posts = _bollard_points(plan, point, right)
-            if not all(road_pavement.clear(p, .28) and rails.clear(p, .31) and obstacles.clear(p, .18)
+                signed, paired = place(point, into, entry_eyes, warning.PEDESTRIAN_ZONE, exit_eyes)
+                exited |= paired
+                if signed:
+                    used = np.vstack((used, accepted[-1]['pos'][:2]))
+            if not exited:
+                exited, _ = place(point, -into, exit_eyes, exit_code)
+                if exited:
+                    used = np.vstack((used, accepted[-1]['pos'][:2]))
+            if post_pending and signed:
+                posts = _bollard_points(plan, point, np.array([into[1], -into[0]]))
+                if all(road_pavement.clear(p, .28) and rails.clear(p, .31) and obstacles.clear(p, .18)
                        and not np.any(np.linalg.norm(used - p, axis=1) < .35) for p in posts):
-                continue
-            z = np.asarray(ground(posts))
-            if not np.isfinite(z).all() or np.ptp(z) > .62:
-                continue
-            rows.extend([BOLLARD, round(float(x), 2), round(float(y), 2), round(float(h), 2), 0., 1., .94, .0]
-                        for (x, y), h in zip(posts, z))
-            break
+                    z = np.asarray(ground(posts))
+                    if np.isfinite(z).all() and np.ptp(z) <= .62:
+                        rows.extend([BOLLARD, round(float(x), 2), round(float(y), 2), round(float(h), 2), 0., 1., .94, .0]
+                                    for (x, y), h in zip(posts, z))
+                        post_pending = False
+            if signed and exited and not post_pending:
+                break
     return rows, mesh if accepted else None, accepted

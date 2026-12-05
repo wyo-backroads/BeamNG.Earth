@@ -18,7 +18,8 @@ and the IGN road heights (roadz.py) flow: nothing on a tile's path waits seriall
   A French buildings layer handed out without its records is a revisit fault (the tile built from it is not kept).
 - The join (earthfast.bdtopo_match): the record whose point stands inside a footprint, the largest when several do.
   What the map says itself wins (a mapped height, storeys, roof shape, materials or class are kept); a machine-learned
-  height (buildings.ML_HEIGHT_SOURCES) gives way to the measured one.
+  height (buildings.ML_HEIGHT_SOURCES) gives way to the measured one. Very small standalone utility buildings keep
+  their normal proportions when the survey's height is incompatible with their footprint and single-storey use.
 
 BD TOPO's `hauteur` is the height from the lowest ground to the lowest point of the roof (the eaves: checked against
 altitude_minimale_toit - altitude_minimale_sol on 500 Aix-en-Provence buildings, 2026-11-10); the roof's rise is
@@ -94,6 +95,12 @@ ROOFS = {1: "tile", 2: "slate", 3: "zinc", 4: "concrete"}
 HOUSE_MAX_M2 = 300.0            # one dwelling, at most 3 storeys, at most this big: a house
 SHED_MAX_M2 = 100.0             # an annex or a light construction this small: a shed
 GENERIC_CLASSES = ("", "yes", "building")
+# Very small sheds in Lyon and Paris sometimes carry 12–24 m survey heights
+# despite having at most one level. Keep their footprints and ordinary shed form.
+UTILITY_OUTLIER_M2 = 25.0
+UTILITY_OUTLIER_MIN_M = 8.0
+UTILITY_OUTLIER_WIDTH_RATIO = 2.0
+LOW_UTILITY = ("shed", "garage", "garages", "hut", "lean_to", "farm_auxiliary")
 
 
 def _in_ring(ring, x, y):
@@ -243,6 +250,46 @@ def interpret(r):
     return out
 
 
+def _utility_height_outliers(feats, recs, rows, records, start, end, floors):
+    """Flag suspect vertical measurements for very small, ordinary utility buildings."""
+    a = feats.attrs
+    height = recs.attrs["height"][records]
+    possible = np.flatnonzero((height > UTILITY_OUTLIER_MIN_M) & ~(floors[rows] > 1)
+                              & (recs.raw["floors"][records] <= 1) & (recs.raw["dwell"][records] <= 0))
+    outliers = np.zeros(len(rows), bool)
+    if not len(possible):
+        return outliers
+    candidates = rows[possible]
+
+    def labels(key):
+        col = a.get(key)
+        return np.char.lower(col[candidates].astype(str)) if col is not None else np.full(len(candidates), "")
+
+    cls, subtype = labels("class"), labels("subtype")
+    measured = recs.attrs["cls"][records[possible]]
+    ordinary = np.isin(cls, LOW_UTILITY) & np.isin(measured, ("", "shed", "farm_auxiliary"))
+    ordinary |= np.isin(cls, (*GENERIC_CLASSES, "service")) & np.isin(subtype, ("", "service")) & (measured == "shed")
+    po, ro = feats.part_off, feats.ring_off
+    p0, p1 = po[candidates], po[candidates + 1]
+    ordinary &= (p1 - p0 == 1) & (ro[p1] - ro[p0] == 1)
+    names = a.get("name")
+    if names is not None:
+        ordinary &= names[candidates] == ""
+    has_parts = a.get("has_parts")
+    if has_parts is not None:
+        ordinary &= ~np.asarray(has_parts[candidates], bool)
+    check = candidates[ordinary]
+    if len(check):
+        sizes = end[check] - start[check]
+        offsets = np.r_[0, np.cumsum(sizes)]
+        coords = np.concatenate([feats.lonlat[first:last] for first, last in zip(start[check], end[check])])
+        _, area = fast._ef.bdtopo_points(offsets, np.ascontiguousarray(coords, np.float64))
+        checked = possible[ordinary]
+        outliers[checked] = ((area > 0) & (area <= UTILITY_OUTLIER_M2)
+                             & (height[checked] > UTILITY_OUTLIER_WIDTH_RATIO * np.sqrt(area)))
+    return outliers
+
+
 def join(feats, recs):
     """The attrs of buildings layer feats with what the records add (a new dict: the layer is shared, it is swapped
     whole), or None when no footprint has a record. The map's own values stay. recs: Records."""
@@ -278,26 +325,27 @@ def join(feats, recs):
     import buildings
     src = text("height_src")
     height = num_col("height")
+    floors = num_col("num_floors")
     ml = np.isin(src, list(buildings.ML_HEIGHT_SOURCES))
     rec_h = it["height"][j]
+    suspect = _utility_height_outliers(feats, recs, matched_rows, j, start, end, floors)
     take = ~np.isfinite(height[m]) | ml[m]
-    take &= np.isfinite(rec_h)
+    take &= np.isfinite(rec_h) & ~suspect
     rows = matched_rows[take]
     height[rows] = rec_h[take]
     src[rows] = np.where(it["eave_only"][j][take], "ign_bdtopo_eave", "ign_bdtopo")
     a["height"], a["height_src"] = height, mapgeom.text_column(src.tolist())
-    floors = num_col("num_floors")
     rec_f = it["num_floors"][j]
-    t = ~np.isfinite(floors[m]) & np.isfinite(rec_f)
+    t = ~np.isfinite(floors[m]) & np.isfinite(rec_f) & ~suspect
     floors[matched_rows[t]] = rec_f[t]
     a["num_floors"] = floors
     # the measured rise (plan: a pitched or flat roof where the map names none), and the roof's own height
     rise = np.full(n, np.nan, np.float32)
-    rise[m] = it["roof_rise"][j]
+    rec_r = it["roof_rise"][j]
+    rise[matched_rows[~suspect]] = rec_r[~suspect]
     a["roof_rise"] = rise
     rh = num_col("roof_height")
-    rec_r = it["roof_rise"][j]
-    t = ~np.isfinite(rh[m]) & np.isfinite(rec_r) & (rec_r >= RISE_FLAT_M)
+    t = ~np.isfinite(rh[m]) & np.isfinite(rec_r) & (rec_r >= RISE_FLAT_M) & ~suspect
     rh[matched_rows[t]] = rec_r[t]
     a["roof_height"] = rh
     for name, key in (("facade_material", "facade_material"), ("roof_material", "roof_material"), ("class", "cls")):

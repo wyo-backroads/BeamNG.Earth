@@ -252,6 +252,8 @@ MAJOR = {"primary", "secondary", "tertiary", "trunk"}
 MINOR = {"residential", "unclassified", "living_street"}
 G_SIGNAL, G_STOP, G_YIELD = "signal", "stop", "giveway"
 G_SIGNAL_LEFT = "signal_left"
+G_SIGNAL_FR_CURVE, G_SIGNAL_FR_POST = "signal_fr_curve", "signal_fr_post"
+SIGNAL_HEIGHTS = {G_SIGNAL: 9.4, G_SIGNAL_LEFT: 9.4, G_SIGNAL_FR_CURVE: 7.35, G_SIGNAL_FR_POST: 3.72}
 G_B1, B1_TOP = "giveway_b1", 2.30       # Sweden's yellow give-way sign (tools/build_median_props.py: its height)
 _SE_RANK = {"trunk": 4, "primary": 3, "secondary": 2, "tertiary": 1, "unclassified": 0, "residential": 0,
             "living_street": 0}         # which arm gives way at a Swedish junction
@@ -362,7 +364,7 @@ SIGNAL_NEAR_M = 25.0        # m past the junction's widest arm a mapped traffic 
                             # junction's node or at each approach's stop line)
 
 
-def mapped_signals(frame, infra_list):
+def mapped_signals(frame, infra_list, *, standalone_reward=False):
     """(n, 2) frame xy of OpenStreetMap's traffic signals (Overture infrastructure transportation/traffic_signals) in
     infra_list (infrastructure Features of map cells, duplicates taken once); None when no layer could be read (the
     junctions then fall back to _guess_signalled)."""
@@ -379,6 +381,11 @@ def mapped_signals(frame, infra_list):
         hit = np.asarray(cls).astype(str) == "traffic_signals"
         if sub is not None:
             hit &= np.asarray(sub).astype(str) == "transportation"
+        if standalone_reward and hit.any() and 'tags' in f.attrs:
+            import frrewardlights
+
+            for i in frrewardlights.source_rows(f):
+                hit[i] = False   # standalone flow control has its own phase, away from ordinary junctions
         for i in np.flatnonzero(hit):
             fid = str(f.ids[i])
             if fid in seen:
@@ -394,19 +401,28 @@ def mapped_signals(frame, infra_list):
     return np.column_stack([np.asarray(e), np.asarray(n)])
 
 
-def signals_for(md, frame, keys, *, marked_crossings_out=None, parking_zones_out=None,
-                priority_warnings_out=None, regulatory_signs_out=None, roundabout_refuges_out=None):
+def signals_for(md, frame, keys, *, marked_crossings_out=None, parking_zones_out=None, parking_kit_out=None,
+                priority_warnings_out=None, regulatory_signs_out=None, roundabout_refuges_out=None,
+                reward_lights_out=None):
     """mapped_signals of the map cells keys (md: mapdata.MapData), None when their infrastructure cannot be read."""
     import roadrecovery
 
     try:
         cells = [md.cell(k, layers=("infrastructure",), kind="demand").layers.get("infrastructure") for k in keys]
-        signals = mapped_signals(frame, cells)
+        import franceroads
+
+        in_france = frame is not None and 41. < frame.lat0 < 51.5 and -5.7 < frame.lon0 < 10.
+        signals = mapped_signals(frame, cells, standalone_reward=franceroads.ON and in_france)
     except Exception as e:      # guessed signals rather than no road tile
         import logging
         logging.getLogger("earthd.furniture").debug("traffic signals: %s: %s", type(e).__name__, e)
         return None
     present = [feats for feats in cells if feats is not None]
+    if reward_lights_out is not None:
+        import frrewardlights
+
+        reward_lights_out.extend(roadrecovery.detail('mapped French speed-activated lights', frrewardlights.mapped,
+                                                     frame, present, fallback=()))
     if marked_crossings_out is not None or roundabout_refuges_out is not None:
         tagged = [feats for feats in present if {'class', 'tags'} <= feats.attrs.keys()]
     if marked_crossings_out is not None:
@@ -424,6 +440,11 @@ def signals_for(md, frame, keys, *, marked_crossings_out=None, parking_zones_out
 
         parking_zones_out.extend(roadrecovery.detail('mapped parking signs', frparkingzones.mapped, frame, present,
                                                      fallback=()))
+    if parking_kit_out is not None:
+        import frparkingkit
+
+        parking_kit_out.extend(roadrecovery.detail('mapped parking details', frparkingkit.mapped, frame, present,
+                                                   fallback=()))
     if priority_warnings_out is not None:
         import frprioritywarning
 
@@ -600,6 +621,20 @@ def signal_spot(c, u, right, wide, half, lines, group=G_SIGNAL, base_z=0.0, grou
     return _off_carriageways(c, u, right, wide + 2.5, half + 1.0, lines, group, base_z, ground, clearance, yaw)
 
 
+def signal_groups(spec, left_hand, country, mapped):
+    """Matching static and active styles. The compact pole also fits approaches that cannot take an arm."""
+    if left_hand:
+        return (G_SIGNAL_LEFT,)
+    if country == 'FR' and mapped:
+        from euguardrails import enabled
+
+        if enabled():
+            if spec.kind == 'paved' and spec.cls in MAJOR and spec.width >= 9.0:
+                return (G_SIGNAL_FR_CURVE, G_SIGNAL_FR_POST)
+            return (G_SIGNAL_FR_POST,)
+    return (G_SIGNAL,)
+
+
 def give_way_arms(roads, signals=None, country=None, priority=None, stops=False):
     """[(fid, spec, centreline from the junction, half the widest arm's width)] of the paved arms that give way
     (junction_controls), for their line on the road (markings.give_way_lines); stops: instead the arms that stop,
@@ -707,7 +742,7 @@ def junction_props(roads, box, curb_h=0.15, left_hand=False, decks=(), signals=N
         for arm, what in put:
             side, yaw = approach_pose(arm[2], what, left_hand)
             b1 = yellow_b1 and what == G_YIELD
-            group = G_B1 if b1 else G_SIGNAL_LEFT if left_hand and what == G_SIGNAL else what
+            group = G_B1 if b1 else what
             if sign_obstacles is not None and what in (G_STOP, G_YIELD) and not b1:
                 # (PR #505: the sign where an approaching driver sees it, clear of the mapped obstacles)
                 import signplacement
@@ -723,10 +758,14 @@ def junction_props(roads, box, curb_h=0.15, left_hand=False, decks=(), signals=N
                 q, yaw, z = _visible_sign_spot(line, arm[1], wide, what, left_hand, paved, sign_obstacles, curb_h)
                 at = None if q is None else (round(float(q[0]), 2), round(float(q[1]), 2), round(float(z), 2))
             else:
-                at = spot(arm, group, side, yaw, wide=wide)
+                choices = signal_groups(arm[1], left_hand, country, signals is not None) if what == G_SIGNAL else (group,)
+                for group in choices:
+                    at = spot(arm, group, side, yaw, wide=wide)
+                    if at is not None:
+                        break
             if at is None or not (x0 - 20 <= at[0] < x1 + 20 and y0 - 20 <= at[1] < y1 + 20):
                 continue
-            rows.append([group, *at, yaw, 1.0, B1_TOP if b1 else 9.4 if what == G_SIGNAL else 3.0, 0.0])
+            rows.append([group, *at, yaw, 1.0, B1_TOP if b1 else SIGNAL_HEIGHTS.get(group, 3.0), 0.0])
     return rows
 
 
@@ -857,6 +896,11 @@ COLLISION_BOXES = {
     G_POLELAMP: (1.1, ((-2.891, -0.110, -0.365, 0.039, 0.110, 0.699),)),
     G_SIGNAL: (9.4, ((-0.277, -0.327, -0.397, 0.263, 0.296, 9.365),)),
     G_SIGNAL_LEFT: (9.4, ((-0.263, -0.327, -0.397, 0.277, 0.296, 9.365),)),
+    G_SIGNAL_FR_POST: (SIGNAL_HEIGHTS[G_SIGNAL_FR_POST], ((-.21, -.52, -.025, .21, .094, 3.72),)),
+    # Cover the heads and the rising arm as well as the trunk. The road envelope test permits
+    # the overhang only where the approaching lanes and any decks actually clear it.
+    G_SIGNAL_FR_CURVE: (SIGNAL_HEIGHTS[G_SIGNAL_FR_CURVE], ((-.28, -.52, -.025, .21, .17, 5.74),
+                         (-1.04, -.13, 5.72, -.28, .13, 6.90), (-4.26, -.54, 6.31, -1.04, .13, 7.35))),
     G_STOP: (3.0, ((-0.460, -0.028, -0.987, 0.436, 0.029, 3.004),)),
     G_YIELD: (3.0, ((-0.356, -0.042, -0.075, 0.357, 0.032, 3.336),)),
     G_HYDRANT: (1.5, ((-0.327, -0.377, -0.145, 0.327, 0.377, 1.324),)),
@@ -1536,7 +1580,7 @@ def place(roads, walks, box, curb_h=0.15, wires=None, town=False, left_hand=Fals
         if len(run) > 1 and wires is not None:
             wires.extend(_own_spans(run, box))
     # Poles were checked before joining their wire runs; signs before selecting their relocated spot.
-    rows = [r for r in rows if r[0] in (G_POLE, G_SIGNAL, G_SIGNAL_LEFT, G_STOP, G_YIELD) or clearance.clear(r)]
+    rows = [r for r in rows if r[0] in SIGNAL_HEIGHTS or r[0] in (G_POLE, G_STOP, G_YIELD) or clearance.clear(r)]
     if poleprofiles.kit_enabled(pole_profile):
         import regionalmarkers
         country_at=poleprofiles.country_selector(pole_profile,pole_frame)

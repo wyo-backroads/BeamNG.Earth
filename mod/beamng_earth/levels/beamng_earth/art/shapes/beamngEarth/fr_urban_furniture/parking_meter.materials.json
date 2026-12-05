@@ -1,0 +1,135 @@
+{
+  "bne_fr_parking_meter_green": {
+    "name": "bne_fr_parking_meter_green",
+    "mapTo": "bne_fr_parking_meter_green",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.036,
+          0.118,
+          0.09,
+          1.0
+        ],
+        "metallicFactor": 0.23,
+        "roughnessFactor": 0.54
+      }
+    ],
+    "persistentId": "71030989-7676-55d5-97a6-95aa1e5be32b"
+  },
+  "bne_fr_parking_meter_blue": {
+    "name": "bne_fr_parking_meter_blue",
+    "mapTo": "bne_fr_parking_meter_blue",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.029,
+          0.203,
+          0.475,
+          1.0
+        ],
+        "metallicFactor": 0.18,
+        "roughnessFactor": 0.48
+      }
+    ],
+    "persistentId": "c1dd690f-0f08-5b7b-a736-abe29be865ad"
+  },
+  "bne_fr_parking_meter_graphite": {
+    "name": "bne_fr_parking_meter_graphite",
+    "mapTo": "bne_fr_parking_meter_graphite",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.03,
+          0.037,
+          0.041,
+          1.0
+        ],
+        "metallicFactor": 0.06,
+        "roughnessFactor": 0.58
+      }
+    ],
+    "persistentId": "975371d3-04d0-5559-92bd-537520b5e907"
+  },
+  "bne_fr_parking_meter_display": {
+    "name": "bne_fr_parking_meter_display",
+    "mapTo": "bne_fr_parking_meter_display",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.047,
+          0.084,
+          0.092,
+          1.0
+        ],
+        "metallicFactor": 0.12,
+        "roughnessFactor": 0.26
+      }
+    ],
+    "persistentId": "215d5d50-9ea6-52d1-a52f-a5c0aac45e17"
+  },
+  "bne_fr_parking_meter_white": {
+    "name": "bne_fr_parking_meter_white",
+    "mapTo": "bne_fr_parking_meter_white",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.84,
+          0.89,
+          0.91,
+          1.0
+        ],
+        "metallicFactor": 0.04,
+        "roughnessFactor": 0.51
+      }
+    ],
+    "persistentId": "a0aa9e8b-e863-56b9-9c47-1dbfaf253e6f"
+  },
+  "bne_fr_parking_meter_yellow": {
+    "name": "bne_fr_parking_meter_yellow",
+    "mapTo": "bne_fr_parking_meter_yellow",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.92,
+          0.702,
+          0.048,
+          1.0
+        ],
+        "metallicFactor": 0.02,
+        "roughnessFactor": 0.52
+      }
+    ],
+    "persistentId": "5469a8ba-df4b-58a1-bbbe-8d6065f3a7f3"
+  },
+  "bne_fr_parking_meter_teal": {
+    "name": "bne_fr_parking_meter_teal",
+    "mapTo": "bne_fr_parking_meter_teal",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.107,
+          0.545,
+          0.6,
+          1.0
+        ],
+        "metallicFactor": 0.08,
+        "roughnessFactor": 0.49
+      }
+    ],
+    "persistentId": "3b487b42-87ac-5b39-b740-7cda636208e8"
+  }
+}

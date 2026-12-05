@@ -21,7 +21,8 @@ class FourviereRuntimeTest(unittest.TestCase):
         self.towers = [rectangle(x, y, 4., 4.) for x, y, _ in
                        (self.frame.geodetic_to_enu(lat, lon, 0.) for _, lat, lon, _ in frfourviere.TOWERS)]
         self.annex = rectangle(-3., -29., 10., 7.)
-        self.steps = rectangle(-47., 7., 3., 2.)
+        x, y, _ = self.frame.geodetic_to_enu(45.7623409, 4.8219922, 0.)
+        self.steps = rectangle(x, y, 1.4, 2.6)
         french = patch.object(buildings.francehouses, 'ON', True)
         french.start()
         self.addCleanup(french.stop)
@@ -36,15 +37,20 @@ class FourviereRuntimeTest(unittest.TestCase):
         result.attrs.update({key: np.array(values) for key, values in attrs.items()})
         return result
 
-    def outlines(self, main_way=frfourviere.MAIN_WAY):
-        return self.layer('buildings', ['basilica', 'force', 'justice', 'prudence', 'temperance', 'annex', 'steps'],
-                          [self.main, *self.towers, self.annex, self.steps],
+    def outlines(self, main_way=frfourviere.MAIN_WAY, entrance_way=frfourviere.ENTRANCE_WAY):
+        kiosk = rectangle(-59., 23., 2., 2.)
+        separate = rectangle(-50., -24., 2., 2.)
+        return self.layer('buildings', ['basilica', 'force', 'justice', 'prudence', 'temperance', 'annex', 'steps',
+                                        'kiosk', 'outbuilding'],
+                          [self.main, *self.towers, self.annex, self.steps, kiosk, separate],
                           src_record=[main_way+'@40', *(x[0]+'@4' for x in frfourviere.TOWERS),
-                                      'w60752859@9', 'w125690785@5'],
+                                      'w60752859@9', entrance_way+'@5', 'w125690872@5', 'w99998@1'],
                           name=['Basilique Notre-Dame de Fourvière', '', '', '', '',
-                                'Chapelle Saint-Thomas', 'Basilique Notre-Dame de Fourvière'],
-                          **{'class': ['church', 'tower', 'tower', 'tower', 'tower', 'chapel', 'cathedral'],
-                             'height': [25., 38., 38., 40., 40., 13., 2.5]})
+                                'Chapelle Saint-Thomas', 'Basilique Notre-Dame de Fourvière',
+                                'Information', 'Basilique Notre-Dame de Fourvière'],
+                          **{'class': ['church', 'tower', 'tower', 'tower', 'tower', 'chapel', 'cathedral',
+                                       'kiosk', 'cathedral'],
+                             'height': [25., 38., 38., 40., 40., 13., 2.5, 4.5, 2.5]})
 
     def build(self, bounds, outlines, parts=None, **kwargs):
         def ground(lat, lon):
@@ -58,8 +64,9 @@ class FourviereRuntimeTest(unittest.TestCase):
         parts = self.layer('building_parts', ['nave', 'tower'], [self.main, self.towers[0]],
                            building_id=['basilica', 'force'], height=[24., 38.], min_height=[0., 0.])
         east = self.build((-5., -55., 56., 43.), [outlines, outlines], [parts])
-        west = self.build((-56., -55., -5., 43.), [outlines], [parts])
-        self.assertEqual(len(east + west), 3)
+        west = self.build((-62., -55., -5., 43.), [outlines], [parts])
+        self.assertEqual(len(east + west), 4)
+        self.assertEqual(len(west), 2)
         (landmark,) = [item for item in east if item[0].fr_fourviere is not None]
         self.assertTrue(all(item[0].fr_fourviere is None for item in west))
         spec, gmin, gmax = landmark
@@ -72,10 +79,11 @@ class FourviereRuntimeTest(unittest.TestCase):
         simplified, = buildings._sky_simplify([landmark], copy=True)
         np.testing.assert_array_equal(simplified[0].ring, spec.ring)
 
-    def test_verified_name_fallback_preserves_the_small_same_named_annex(self):
-        items = self.build((-60., -55., 60., 50.), [self.outlines(main_way='w99999')])
-        self.assertEqual(len(items), 3)
+    def test_name_fallback_only_covers_the_low_entrance_between_the_stairs(self):
+        items = self.build((-65., -55., 60., 50.), [self.outlines(main_way='w99999', entrance_way='w12345')])
+        self.assertEqual(len(items), 4)
         self.assertEqual(sum(item[0].fr_fourviere is not None for item in items), 1)
+        self.assertEqual(sum(item[0].cls == 'cathedral' for item in items), 1)
 
     def test_partial_layer_keeps_standalone_tower(self):
         way, _, _, height = frfourviere.TOWERS[0]
@@ -87,7 +95,7 @@ class FourviereRuntimeTest(unittest.TestCase):
     def test_stock_mode_keeps_mapped_features(self):
         with patch.object(buildings.francehouses, 'ON', False):
             items = self.build((-60., -55., 60., 50.), [self.outlines()])
-        self.assertEqual(len(items), 7)
+        self.assertEqual(len(items), 9)
         self.assertTrue(all(item[0].fr_fourviere is None for item in items))
 
     def test_theatre_excludes_only_the_two_reported_footprint_revisions(self):

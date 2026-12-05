@@ -1167,11 +1167,11 @@ def _priority_way(edges, approaches, priorities):
 def _signals(arms, approaches, nodes, left_hand=False, ring=None, lines=(), signals=None, country=None, priority=None,
              decks=(), ground=None, de_ctx=None, pieces=None, yields=None, priorities=None):
     """[{"j": junction node, "kind": "signal" | "stop", "app": [[approach node, x, y, z, dir x, dir y, phase, prop x,
-    prop y, prop z, prop yaw, left shape?]]}] of the urban junctions furniture.junction_controls controls, decided on the arms
+    prop y, prop z, prop yaw, optional shape]]}] of the junctions furniture.junction_controls controls, decided on the arms
     the road tiles' props see (arms) and built for the graph's approaches into them (approaches): per incoming
     approach its stop point on the kerb-side half of the lane (where the AI's closest-edge search finds that
     approach), the travel direction, the phase (0 / 1, by the approach's axis) and the head's prop transform.
-    left shape: optional 1 for the reflected left-kerb boom (right-hand approaches retain their 11 fields).
+    Shape is 1 for the reflected left-kerb boom or a French signal prop group for regional lights.
     Germany (de_ctx: the German junction signs' context, _de_context; pieces: the roads' ground parts {fid: [(k, 2)]}):
     a junction inside it the kernel decides (_de_decide, the road tiles' decision) in town and out of town, a "stop"
     on its 206 and right-before-left arms (the spec's B4: an invisible stop for the AI at right before left), no head
@@ -1237,20 +1237,26 @@ def _signals(arms, approaches, nodes, left_hand=False, ring=None, lines=(), sign
             phase = 0 if abs(float(dnp.matmul(u, axis))) > 0.7 else 1
             def support(x, y):
                 return float(np.asarray(ground(x, y)).reshape(-1)[0]) + 0.15 if ground is not None else jz + 0.15
-            # the head's prop where furniture.junction_props stands it (the switchable stock boom replaces it); none
+            # the head's prop where furniture.junction_props stands it (the switchable head replaces it); none
             # where no spot is clear of the carriageways (no prop there either)
-            pp = None
+            pp, group = None, what
             if prop:
                 side, yaw = furniture.approach_pose(u, what, left_hand)
-                group = furniture.G_SIGNAL_LEFT if left_hand and what == furniture.G_SIGNAL else what
-                pp = furniture.signal_spot(np.array([jx, jy]), u, side, wide, spec.width / 2, lines, group=group,
-                                           base_z=jz + 0.15, ground=support, clearance=clearance, yaw=yaw)
+                choices = furniture.signal_groups(spec, left_hand, country, signals is not None) \
+                    if what == furniture.G_SIGNAL else (what,)
+                for group in choices:
+                    pp = furniture.signal_spot(np.array([jx, jy]), u, side, wide, spec.width / 2, lines, group=group,
+                                               base_z=jz + 0.15, ground=support, clearance=clearance, yaw=yaw)
+                    if pp is not None:
+                        break
             head = [None] * 4 if pp is None else [round(float(pp[0]), 2), round(float(pp[1]), 2), round(support(*pp), 2),
                                                   yaw]
             approach = [nb, round(float(q[0]), 2), round(float(q[1]), 2), round(jz, 2),
                         round(float(inc[0]), 4), round(float(inc[1]), 4), phase] + head
             if left_hand and what == furniture.G_SIGNAL:
                 approach.append(1)       # optional app[12]: the reflected left-kerb signal shape
+            elif group in (furniture.G_SIGNAL_FR_CURVE, furniture.G_SIGNAL_FR_POST):
+                approach.append(group)
             app.append(approach)
         if app:
             out.append({"j": name, "kind": kind, "app": app})

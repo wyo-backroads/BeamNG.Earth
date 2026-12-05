@@ -1,0 +1,114 @@
+{
+  "bne_fr_signal_mast": {
+    "name": "bne_fr_signal_mast",
+    "mapTo": "bne_fr_signal_mast",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.105,
+          0.12,
+          0.13,
+          1.0
+        ],
+        "roughnessFactor": 0.48,
+        "metallicFactor": 0.45
+      },
+      {},
+      {},
+      {}
+    ]
+  },
+  "bne_fr_signal_post_finish": {
+    "name": "bne_fr_signal_post_finish",
+    "mapTo": "bne_fr_signal_post_finish",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.52,
+          0.55,
+          0.56,
+          1.0
+        ],
+        "roughnessFactor": 0.45,
+        "metallicFactor": 0.45
+      },
+      {},
+      {},
+      {}
+    ]
+  },
+  "bne_fr_signal_head": {
+    "name": "bne_fr_signal_head",
+    "mapTo": "bne_fr_signal_head",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.038,
+          0.044,
+          0.048,
+          1.0
+        ],
+        "roughnessFactor": 0.55,
+        "metallicFactor": 0.2
+      },
+      {},
+      {},
+      {}
+    ]
+  },
+  "bne_fr_signal_dark": {
+    "name": "bne_fr_signal_dark",
+    "mapTo": "bne_fr_signal_dark",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.047,
+          0.051,
+          0.055,
+          1.0
+        ],
+        "roughnessFactor": 0.22
+      },
+      {},
+      {},
+      {}
+    ]
+  },
+  "bne_fr_signal_active": {
+    "name": "bne_fr_signal_active",
+    "mapTo": "bne_fr_signal_active",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_signals/lens.color.dds",
+        "emissiveMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_signals/lens.color.dds",
+        "colorPaletteMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_signals/lens_p.color.dds",
+        "emissiveFactor": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "emissiveIntensityNits": 420.0,
+        "instanceDiffuse": true,
+        "instanceEmissive": true,
+        "roughnessFactor": 0.23
+      },
+      {},
+      {},
+      {}
+    ],
+    "emissive": true,
+    "translucent": true,
+    "translucentBlendOp": "Add",
+    "castShadows": false
+  }
+}

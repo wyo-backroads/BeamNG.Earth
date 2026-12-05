@@ -82,6 +82,26 @@ class FrenchMappedSignsTest(unittest.TestCase):
         self.assertEqual(row['pos'][2], 6.)
         self.assertIn(sm.RED, mesh.tm)
 
+    def test_tow_away_and_extent_plates_stay_attached_to_declared_parking_restriction(self):
+        parsed = signs._faces('FR:B6d,FR:M8d[35m],FR:M6a;FR:B6a3;FR:B6b2;FR:B33[60]')
+        self.assertEqual(parsed, (signs.Face('B6D', plate=('M6A', ''), extent=('M8D', '35 m')),
+                                  signs.Face('B6A3'), signs.Face('B6B2'), signs.Face('B33', 60)))
+        self.assertFalse(signs._faces('FR:B6d,M6f(sauf livraisons, 8h-17h),M6a'))
+        self.assertFalse(signs._faces('FR:B6d,M6a[SAUF LIVRAISONS]'))
+        self.assertFalse(signs._faces('FR:B6D,M8C,M8D'))
+        self.assertFalse(signs._faces('FR:B33'))
+
+        mesh = sm.Mesh()
+        site = signs.Site('n7', (52., 35.), parsed[:1], bearing=0.)
+        row, = signs.add(FRAME, roads(), BOX, mesh, way_ids={}, country_at=lambda *_: 'FR', sites=[site])
+        self.assertEqual(row['code'], 'B6D')
+        self.assertEqual(row['into'], [0., -1.])
+        points = np.asarray(mesh.p)[np.asarray(mesh.t)]
+        norms = np.cross(points[:, 1]-points[:, 0], points[:, 2]-points[:, 0])
+        painted = np.asarray(mesh.tm) == sm.print_ink(sm.BLACK)
+        self.assertGreater(painted.sum(), 30)
+        self.assertTrue((norms[painted, 1] > 0.).all())
+
     def test_live_nodes_are_collected_from_the_existing_signal_request(self):
         lat, lon, _ = FRAME.enu_to_geodetic(50., 35., 0.)
         feature = mapgeom.build('infrastructure', np.array(['gers-sign']),

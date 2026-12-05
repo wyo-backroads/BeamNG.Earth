@@ -147,6 +147,37 @@ class JoinTest(unittest.TestCase):
         self.assertAlmostEqual(float(a["height"][1]), 16.2, places=3)      # (the ML height: measured instead)
         self.assertEqual(str(a["class"][1]), "commercial")                  # (a generic class)
 
+    def test_disproportionate_shed_heights_leave_the_small_buildings_in_place(self):
+        rings = [square(self.lon + i * .001, self.lat, .000035, .000035) for i in range(4)]
+        f = layer(rings, height=[np.nan, np.nan, np.nan, 11.0],
+                  height_src=["", "", "", "OpenStreetMap"], **{"class": ["shed", "", "garage", "shed"]})
+        recs = bdtopo.Records(bdtopo.parse([
+            feature(ring, hauteur=h, altitude_minimale_toit=200., altitude_maximale_toit=200. + rise,
+                    nombre_d_etages=1, usage_1="Annexe", materiaux_des_murs="10")
+            for ring, (h, rise) in zip(rings, ((15., 2.5), (12., 0.), (3.8, .8), (17., 1.5)))
+        ]))
+        a = bdtopo.join(f, recs)
+        np.testing.assert_allclose(a["height"], [np.nan, np.nan, 4.6, 11.], atol=.01)
+        np.testing.assert_allclose(a["roof_height"], [np.nan, np.nan, .8, np.nan])
+        self.assertEqual(a["height_src"].tolist(), ["", "", "ign_bdtopo", "OpenStreetMap"])
+        self.assertEqual(a["class"].tolist(), ["shed", "shed", "garage", "shed"])
+        self.assertEqual(a["facade_material"].tolist(), ["stone"] * 4)
+        spec = bld.plan(np.array([[0, 0], [3.9, 0], [3.9, 3.2], [0., 3.2]]),
+                        {k: v[0] for k, v in a.items()}, lat=self.lat, lon=self.lon)
+        self.assertLess(spec.height, 6.)
+
+    def test_preserves_tall_roles_parts_levels_names_and_larger_sheds(self):
+        rings = [square(self.lon + i * .001, self.lat, .000035, .000035) for i in range(5)]
+        rings.append(square(self.lon + .005, self.lat, .0001, .00008))
+        f = layer(rings, num_floors=[np.nan, np.nan, np.nan, 2., np.nan, np.nan],
+                  **{"class": ["tower", "guardhouse", "shed", "shed", "hut", "shed"]})
+        f.attrs["has_parts"] = np.array([False, False, True, False, False, False])
+        f.attrs["name"] = mapgeom.text_column(["", "", "", "", "Abri forestier", ""])
+        recs = bdtopo.Records(bdtopo.parse([feature(r, hauteur=14., nombre_d_etages=1, usage_1="Annexe")
+                                           for r in rings]))
+        a = bdtopo.join(f, recs)
+        np.testing.assert_array_equal(a["height"], [14.] * len(rings))
+
     def test_no_match_no_new_attrs(self):
         self.assertIsNone(bdtopo.join(layer([square(6.0, 44.0)]), self.recs))
         self.assertIsNone(bdtopo.join(layer([square(self.lon, self.lat)]), bdtopo.EMPTY))

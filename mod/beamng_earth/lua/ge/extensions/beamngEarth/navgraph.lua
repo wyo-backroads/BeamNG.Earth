@@ -11,6 +11,7 @@
 local M = {}
 local localplayers = require('beamngEarth/localplayers')
 local overtake = require('beamngEarth/overtake')
+local signalshape = require('beamngEarth/signalshape')
 local controlled = {}
 
 M.EDGE_M = 60           -- graph nodes this far inside the block's ground box only
@@ -449,9 +450,9 @@ end
 -- approaches split by axis, US lightsBasic timings from the approach speed), a stop junction shares one signStop
 -- controller; an instance's pos is the stop point on its approach's right half, dir the travel direction.
 M.SIGNAL_TYPE = 'lightsBasic'
--- the switchable head (the stock boom, instanced_trafficlight material): one TSStatic per approach where the
--- road tile's static boom stands (trees.lua's signal group is hidden while these exist)
+-- One switchable TSStatic per approach replaces the matching static signal in the road tile.
 M.SIGNAL_SHAPE = '/art/shapes/objects/s_trafficlight_boom_sn.dae'
+local signalGroups = { 'signal', 'signal_left', 'signal_fr_curve', 'signal_fr_post' }
 local heads = {}        -- instance name -> {id, x, y}: the heads in the scene (kept across applies)
 local seenHeads = {}
 
@@ -471,9 +472,11 @@ local function makeHead(inst, a)
   if not a[8] or not inst.createSignalObject then return end
   local shape = M.SIGNAL_SHAPE
   if a[12] == 1 then
-    local left = require('beamngEarth/signalshape').ensureLeft()
+    local left = signalshape.ensureLeft()
     if not left then return end
     shape = left .. '.dae'
+  elseif signalshape.FR_STYLES[a[12]] and signalshape.loadFrenchMaterials() then
+    shape = signalshape.FR_ROOT .. '/' .. signalshape.FR_STYLES[a[12]][1] .. '.dae'
   end
   seenHeads[inst.name] = true
   local h = heads[inst.name]
@@ -766,14 +769,13 @@ local function applySignals(nodes)
     local grid = {}
     for _, h in pairs(heads) do grid[math.floor(h.x / 4) .. ',' .. math.floor(h.y / 4)] = true end
     trees.suppress = function(g, x, y)
-      if g ~= 'signal' and g ~= 'signal_left' then return false end
+      if g ~= 'signal' and g ~= 'signal_left' and not signalshape.FR_STYLES[g] then return false end
       local cx, cy = math.floor(x / 4), math.floor(y / 4)
       for dx = -1, 1 do for dy = -1, 1 do if grid[(cx + dx) .. ',' .. (cy + dy)] then return true end end end
       return false
     end
     local t5 = wall()
-    trees.refresh('signal')            -- (only the tiles with signal items: suppress hides nothing else)
-    trees.refresh('signal_left')
+    trees.refresh(signalGroups)       -- Only the tiles containing signal items.
     stats.sigTreesMs = wall() - t5
   end)
   stats.signalsMs = wall() - t1

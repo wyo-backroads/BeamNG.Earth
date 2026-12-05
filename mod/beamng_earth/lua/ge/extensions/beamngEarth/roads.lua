@@ -23,6 +23,7 @@ local stopwatch = require('beamngEarth/stopwatch')
 local sea = require('beamngEarth/sea')
 local clifftalus = require('beamngEarth/clifftalus')
 local speedtraps = require('beamngEarth/speedtraps')
+local rewardlights = require('beamngEarth/rewardlights')
 
 local M = {}
 M._signClearance = require('beamngEarth/signclearance')
@@ -630,6 +631,7 @@ local function dropTile(key)
   if t.talus then require('beamngEarth/trees').dropKey((key:gsub(':', ':t', 1))) end
   if t.park then require('beamngEarth/parking').dropKey(key) end
   if t.speedTraps then speedtraps.dropKey(key) end
+  if t.rewardLights then rewardlights.dropKey(key) end
   if t.fuel then require('beamngEarth/gasstations').dropKey(key) end
   if t.sound then require('beamngEarth/ambience').dropSpaces(key) end
   if t.wells then require('beamngEarth/pumpjacks').dropKey(key) end
@@ -682,6 +684,7 @@ local function switchAnchor(aid)
   if aid == anchorId then return end
   anchorId = aid
   speedtraps.resetMotion()
+  rewardlights.resetMotion()
   for key, t in pairs(tiles) do
     if t.anchor ~= aid and not t.ghost and not t.geo then dropTile(key) end   -- (geotiles: M.replace)
   end
@@ -1146,6 +1149,14 @@ local function contentRows(key, t, data, tileKey, replacing)
       local rows = data.speedTraps
       if pl then rows = M.mapRows(pl, M.mapRows(pl, rows, 2, 5), 8) end
       speedtraps.onRows(key, rows)
+    end)
+  end
+  if t.rewardLights or (type(data.rewardLights) == 'table' and data.rewardLights[1]) then
+    optionalTileWork(key, 'speed-activated lights', function()
+      local rows = type(data.rewardLights) == 'table' and data.rewardLights or {}
+      if pl then rows = M.mapRows(pl, M.mapRows(pl, rows, 2, 5), 8) end
+      rewardlights.onRows(key, rows)
+      t.rewardLights = rows[1] ~= nil
     end)
   end
   if type(data.fuel) == 'table' and data.fuel[1] then
@@ -1685,6 +1696,7 @@ end
 function M.replace(a, aid)
   if not a then return 0 end
   speedtraps.resetMotion()
+  rewardlights.resetMotion()
   anchorObj = a
   local n = 0
   for key, t in pairs(tiles) do
@@ -2881,6 +2893,11 @@ local function step(name)
   M.steps[name] = t - stepT0
   stepT0 = t
 end
+function M._updateRoadSignals(player, dtSim, dtReal)
+  if dtReal then speedtraps.update(player, dtSim, dtReal) end
+  if dtSim then rewardlights.update(player, dtSim) end
+end
+
 function M.update(gov, currentAnchor, player, view, a, dtSim, dtReal)
   M._lodFrame()
   -- A deleted collider stays in the physics cache until a rebuild. Allow a full subsequent update after
@@ -2901,7 +2918,7 @@ function M.update(gov, currentAnchor, player, view, a, dtSim, dtReal)
     prewarmId, prewarmWant = nil, prewarmPath
   end
   if currentAnchor then switchAnchor(currentAnchor) end
-  if dtReal then speedtraps.update(not holdActive and player or nil, dtSim, dtReal) end
+  M._updateRoadSignals(not holdActive and player or nil, dtSim, dtReal)
   step('anchor')
   releaseGhosts(player)
   step('ghosts')
@@ -3794,6 +3811,7 @@ function M.clear()
   for key in pairs(tiles) do dropTile(key) end
   M._dropRetiring()         -- (everything goes now: no hand-over)
   speedtraps.clear()
+  rewardlights.clear()
   for key, f in pairs(far) do
     if f.geo then M.dropFarGeo(key) end
     if f.id then retireFar(f.id) end

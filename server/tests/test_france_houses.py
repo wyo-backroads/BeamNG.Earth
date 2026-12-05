@@ -95,7 +95,7 @@ class HouseTest(unittest.TestCase):
         np.testing.assert_allclose(b.LOOKS[mapped.facade][1], np.array([247, 212, 217]) / 255.)
 
     def test_known_nonhouses_retain_base_models_with_optional_near_details(self):
-        kinds = {"apartments", "office", "retail", "commercial", "school", "civic", "hotel", "hospital",
+        kinds = {"apartments", "office", "retail", "commercial", "school", "civic", "hotel",
                  "warehouse", "industrial", "garage", "garages", "shed", "farm", "barn", "roof"}
         for kind in sorted(kinds):
             with self.subTest(kind=kind):

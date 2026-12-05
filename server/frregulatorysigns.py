@@ -29,6 +29,7 @@ WINTER_DATA = DATA.with_name('fr_winter_signs.json.gz')
 WINTER_PASSES = DATA.with_name('fr_winter_passes.json.gz')
 WINTER_ZONES = DATA.with_name('fr_winter_zones.json.gz')
 WINTER_CHAIN = DATA.with_name('fr_winter_chain_sections.json.gz')
+STREET_RESTRICTIONS = DATA.with_name('fr_street_restrictions.json.gz')
 HALO_M = 22.
 WINTER_WARNING_CLEARANCE_M = 55.
 PASS_WAY_REMAP_M = 2.5
@@ -40,11 +41,14 @@ WINTER_CODES = ICE_CODES | CHAIN_CODES | ZONE_CODES
 PASS_CLASSES = frozenset(('primary', 'secondary', 'tertiary', 'unclassified'))
 TAG_SIDES = {'forward': 1, 'backward': -1}
 DIRECTED_TAGS = ('traffic_sign:forward', 'traffic_sign:backward')
-TAG_SPLIT = re.compile(r'[;,](?![^\[]*\])')
-TOKEN = re.compile(r'([A-Z0-9]+(?:-[0-9]+)?)(?:\[([^\[\]]+)\])?')
+TAG_SPLIT = re.compile(r'[;,](?![^\[\]()]*[\])])')
+TOKEN = re.compile(r'([A-Z0-9]+(?:-[0-9]+)?)(?:\[([^\[\]]+)\]|\(([^()]+)\))?')
 LENGTH = re.compile(r'([1-9]\d{0,4}(?:[.,]\d{1,2})?)\s*(KM|M)?')
 DRIVABLE = frozenset(('paved', 'cobble', 'gravel', 'dirt', 'sand'))
-NUMERIC = frozenset(('B25', 'B43', 'C4A', 'C4B'))
+NUMERIC = frregulatorymesh.SPEED_CODES | {'C4A', 'C4B'}
+PARKING = frozenset(('B6A1', 'B6A2', 'B6A3', 'B6D'))
+PARALLEL_EXTENTS = frozenset(('M8D', 'M8E', 'M8F'))
+EXTENT_LENGTHS = frozenset(('M8A', 'M8C', 'M8D', 'M8E'))
 # Shared crossing / cycle sign planners can emit these elsewhere already.
 OWNED_BY_STREET_SIGNS = frozenset(('C6', 'C20A'))
 METRIC = frozenset(('M1', 'M2'))
@@ -73,6 +77,7 @@ class Face:
     code: str
     speed: int | None = None
     plate: tuple | None = None
+    extent: tuple | None = None
 
 
 @dataclass(frozen=True)
@@ -105,21 +110,41 @@ def _is_winter_period(value):
                                                 'DU 1ER NOVEMBRE AU 31 MARS', 'DU 1 NOVEMBRE AU 31 MARS')
 
 
+def _plate(code, supplement, value):
+    length = LENGTH.fullmatch((value or '').strip())
+    if length and (supplement in METRIC or (code in PARKING and supplement in EXTENT_LENGTHS)):
+        number, unit = length.groups()
+        return supplement, number.replace('.', ',')+' '+(unit or 'M').lower()
+    if supplement == 'M6A' and code in PARKING and _winter_legend(value) in ('', 'FOURRIERE'):
+        return supplement, ''
+    if (code in PARKING and supplement in frregulatorymesh.PARKING_EXTENTS
+            and (not value or (supplement == 'M8A' and value.strip() == 'UP'))):
+        return supplement, ''
+    if code == 'A13A' and supplement in ('M9', 'M9Z') and _winter_legend(value) == 'ECOLE':
+        return 'M9Z', 'ÉCOLE'
+    if supplement in ('M9', 'M9Z') and (legend := WINTER_LEGENDS.get(code, {}).get(_winter_legend(value))):
+        return 'M9Z', legend
+    return None
+
+
 def _faces(text):
     """Read ordered French signs and any supported supplementary plate."""
     groups = []
     for word in TAG_SPLIT.split(str(text).upper()):
         raw = word.strip()
         raw = raw.removeprefix('FR:')
-        if raw.startswith('[') and groups:
+        if raw.startswith(('[', '(')) and groups:
             # Free-text exemptions belong to the preceding sign. Applying
             # its restriction without the omitted qualification changes it.
             groups[-1][2].append(('', None))
             continue
         token = TOKEN.fullmatch(raw)
         if token is None:
+            if groups and re.match(r'M[1-9]', raw):
+                groups[-1][2].append(('', None))
             continue
-        code, value = token.groups()
+        code, square, round_ = token.groups()
+        value = square or round_
         if code.startswith('M'):
             if groups:
                 groups[-1][2].append((code, value))
@@ -139,21 +164,21 @@ def _faces(text):
         if code == 'B58':
             # The official winter dates are drawn on every entry/reminder board.
             plates = [(supp, text) for supp, text in plates if supp != 'M11B1' or not _is_winter_period(text)]
-        plate = None
+        plate = extent = None
         if plates:
-            (supplement, length), *others = plates
-            if others:
+            parsed = [_plate(code, supplement, value) for supplement, value in plates]
+            if None in parsed:
                 continue
-            if supplement in METRIC and (number := LENGTH.fullmatch((length or '').strip())):
-                value, unit = number.groups()
-                plate = (supplement, value.replace('.', ',')+' '+(unit or 'M').lower())
-            elif code == 'A13A' and supplement in ('M9', 'M9Z') and _winter_legend(length) == 'ECOLE':
-                plate = ('M9Z', 'ÉCOLE')
-            elif supplement in ('M9', 'M9Z') and (legend := WINTER_LEGENDS.get(code, {}).get(_winter_legend(length))):
-                plate = ('M9Z', legend)
+            if len(parsed) == 1:
+                plate = parsed[0]
+            elif len(parsed) == 2 and ('M6A', '') in parsed:
+                plate = ('M6A', '')
+                extent = parsed[1] if parsed[0] == plate else parsed[0]
+                if extent[0] not in frregulatorymesh.PARKING_EXTENTS:
+                    continue
             else:
                 continue
-        face = Face(code, speed, plate)
+        face = Face(code, speed, plate, extent)
         if face not in rows:
             rows.append(face)
     return tuple(rows)
@@ -201,7 +226,7 @@ def _source_rows(source, inferred, allowed=ICE_CODES):
 def _bundle():
     buckets = defaultdict(list)
     digests = []
-    sources = ((DATA, None), (WINTER_DATA, None), (WINTER_PASSES, ICE_CODES), (WINTER_ZONES, ZONE_CODES),
+    sources = ((DATA, None), (STREET_RESTRICTIONS, None), (WINTER_DATA, None), (WINTER_PASSES, ICE_CODES), (WINTER_ZONES, ZONE_CODES),
                (WINTER_CHAIN, CHAIN_CODES | ICE_CODES))
     for path, allowed in sources:
         try:
@@ -291,7 +316,7 @@ def _road_candidates(roads):
             if spec.kind in DRIVABLE and len(line) > 1]
 
 
-def _match(site, roads, way_ids):
+def _match(site, roads, way_ids, parallel=False):
     at = np.asarray(site.xy)
     best = []
     chain_section = site.inferred and any(face.code in CHAIN_CODES for face in site.faces)
@@ -313,11 +338,20 @@ def _match(site, roads, way_ids):
         total = float(furniture._arclen(line)[-1])
         for sense in (spec.dir,) if spec.oneway else (-1, 1):
             travel = axis * sense
-            if not sense or not frprioritywarning._direction(site, travel, sense):
+            if not sense:
                 continue
-            offset = float(dnp.dot(at-point[:2], local._right(travel)))
-            explicit = bool(site.side or site.bearing is not None)
-            if (offset < -1.0 and not explicit) or (not explicit and not spec.oneway and offset < 1.10):
+            right = local._right(travel)
+            offset = float(dnp.dot(at-point[:2], right))
+            if parallel:
+                if abs(offset) < 1.1 or (offset < 0. and not spec.oneway and not site.side):
+                    continue
+                into = right if offset > 0. else -right
+            else:
+                explicit = bool(site.side or site.bearing is not None)
+                if (offset < -1.0 and not explicit) or (not explicit and not spec.oneway and offset < 1.10):
+                    continue
+                into = travel
+            if not frprioritywarning._direction(site, into, sense):
                 continue
             # A sign at the start of a way legitimately has no road behind
             # it on this line. The projected point still identifies the post.
@@ -352,6 +386,8 @@ def _post_locations(site, road, travel, eyes, line, station, sense, edge, side, 
 
 def _draw_plate(mesh, width, height, plate):
     kind, text = plate
+    if kind == 'M6A' or kind in frregulatorymesh.PARKING_EXTENTS:
+        return frregulatorymesh.parking_plate(mesh, width, height, kind, text)
     lines = _WINTER_LINES.get(text, (text,))
     winter = kind in ('M9Z', 'M11B1')
     blue = kind == 'M9Z' and text == 'EN CAS DE NEIGE OU DE VERGLAS'
@@ -381,6 +417,8 @@ def _draw(mesh, position, travel, faces, size):
     for face in reversed(faces):
         renderer = _renderer(face.code)
         w, h = renderer.dimensions(face.code, size=size)
+        if face.extent:
+            height = _draw_plate(mesh, w, height, face.extent)
         if face.plate:
             height = _draw_plate(mesh, w, height, face.plate)
         if face.code == 'B58':
@@ -440,12 +478,17 @@ def add(frame, roads, box, mesh, *, way_ids, country_at, mapped_sites=(), ground
                                                        row.side, row.bearing or 0.)):
         if site.inferred and _covered_by_mapping(site, actual_winter, actual_xy):
             continue
-        found = _match(site, rows, way_ids)
+        faces = site.faces[:3]
+        parallel = any(p and p[0] in PARALLEL_EXTENTS for f in faces for p in (f.plate, f.extent))
+        if parallel:
+            # A parallel-facing parking panel takes its own orientation. Leave
+            # mixed stacks with approach-facing controls to the mapped layout.
+            faces = tuple(f for f in faces if any(p and p[0] in PARALLEL_EXTENTS for p in (f.plate, f.extent)))
+        found = _match(site, rows, way_ids, parallel)
         if found is None:
             continue
         spec, road, travel, offset, eyes, line, station, sense = found
         sign_size = .93 if spec.cls in ('motorway', 'trunk') else .75
-        faces = site.faces[:3]
         if any(face.code == 'B21-1' for face in faces) and any(
                 dnp.norm(np.asarray(pos)[:2] - site.xy) <= 6. and dnp.dot(travel, into) >= .91
                 for pos, into in roundabout_arrows):
@@ -462,19 +505,20 @@ def add(frame, roads, box, mesh, *, way_ids, country_at, mapped_sites=(), ground
             continue
         for road, travel, eyes, near in _post_locations(site, road, travel, eyes, line, station, sense, edge, side, near):
             right = local._right(travel)
+            facing = side*right if parallel else travel
             for distance in (near, max(near+.8, edge+1.3), max(near+1.7, edge+2.25), max(near+2.6, edge+3.3)):
                 point = road[:2]+side*right*distance
-                if not clearance.face(point, road[2], travel, width, eyes):
+                if not clearance.face(point, road[2], facing, width, eyes):
                     continue
                 z = clearance.obstacles.z(point, road[2])
                 if not math.isfinite(z) or abs(z-road[2]) > 1.8:
                     continue
                 pos = (float(point[0]), float(point[1]), float(z))
-                codes = _draw(mesh, pos, travel, faces, sign_size)
+                codes = _draw(mesh, pos, facing, faces, sign_size)
                 clearance.occupied.append((point, 2.9, None))
                 kind = ('fr-winter-warning' if codes == ['A4'] else 'fr-winter-sign') if site.inferred else 'fr-mapped-sign'
                 result.append({'id': site.ident, 'kind': kind,
-                               'code': codes[0], 'codes': codes, 'pos': list(pos), 'into': travel.tolist()})
+                               'code': codes[0], 'codes': codes, 'pos': list(pos), 'into': facing.tolist()})
                 break
             else:
                 continue

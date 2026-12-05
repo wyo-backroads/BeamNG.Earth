@@ -12,6 +12,7 @@ import mapgeom
 SITE = (45.7622766, 4.8226808)
 MAIN_WAY = 'w29179429'
 NAME = 'basilique notre dame de fourviere'
+ENTRANCE_WAY = 'w125690785'
 THEATRE = (45.75953, 4.82159)
 # These two cadastral polygons in the archaeological park sit under tree
 # canopy in IGN orthophotos. The correlated BD TOPO heights make them appear
@@ -86,8 +87,27 @@ def theatre_exclusions(frame, bounds):
     return ()
 
 
+def _covered_entrance(layer, i, frame, tower_front, west, north, way):
+    """Identify the lower entrance outline already represented by the custom stairs."""
+    attrs = layer.attrs
+    if 'has_parts' in attrs and attrs['has_parts'][i]:
+        return False
+    if way != ENTRANCE_WAY:
+        height = attrs['height'][i] if 'height' in attrs else 0.
+        if not 0. < height <= 3.5 or not _match(attrs, i, way):
+            return False
+    parts = layer.parts(i)
+    if len(parts) != 1 or len(parts[0]) != 1 or len(parts[0][0]) < 4:
+        return False
+    xy = np.column_stack(mapgeom.enu_xy(layer, frame, np.asarray(parts[0][0], np.float64))) - tower_front
+    along, across = xy @ west, xy @ north
+    # The mapped doorway is 5.5–8.3 m in front of the west towers, between the two stair flights.
+    return bool(np.ptp(along) <= 4.5 and np.ptp(across) <= 6.8
+                and np.all((along >= 3.) & (along <= 12.) & (np.abs(across) <= 4.)))
+
+
 def placement(frame, bounds, layers, skip):
-    """Find the main building from loaded layers and replace only the four surveyed towers.
+    """Find the main building and replace the surveyed towers and entrance it already includes.
 
     Each neighbouring tile sees the same outline through its map-cell halo. Towers
     from a partial load stay generic until the intact basilica outline is available.
@@ -108,6 +128,7 @@ def placement(frame, bounds, layers, skip):
     west = stations[:2].mean(axis=0) - stations[2:].mean(axis=0)
     west /= np.linalg.norm(west)
     north = np.array((west[1], -west[0]))
+    tower_front = stations[:2].mean(axis=0) + (x0, y0)
     plan = Plan(tuple(origin), tuple(west), tuple(north),
                 tuple((float(x), float(y), h) for (x, y), h in zip(stations, height)))
     replaced = set()
@@ -127,6 +148,10 @@ def placement(frame, bounds, layers, skip):
                 replaced.add(row)
                 continue
             if max(abs(cx[i] - sx), abs(cy[i] - sy)) > 16.:
+                delta = np.array((cx[i], cy[i])) - tower_front
+                if 3. <= delta @ west <= 12. and abs(delta @ north) <= 4. \
+                        and _covered_entrance(layer, i, frame, tower_front, west, north, way):
+                    replaced.add(row)
                 continue
             rank = _match(attrs, i, way)
             if not rank:

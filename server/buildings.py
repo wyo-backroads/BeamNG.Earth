@@ -54,6 +54,7 @@ MIN_AREA_M2 = 12.0          # footprints smaller than this are skipped (kiosks, 
 MAX_VERTS = 64              # footprints with more vertices are simplified until under this
 SIMPLIFY_M = 0.35           # m: vertices closer than this to the line of their neighbours are dropped
 TILE_PX_M = 12.0            # m of wall per 1024 px of the window sheets (5 sash bays of 2.4 m)
+HOSPITAL_WINDOW_PITCH = 2.1  # m between ward windows in the repeated façade strip
 ROOF_UV_M = 6.0             # m per repeat of the roof textures
 SIDING_UV_M = 3.0           # m per repeat of the plain wall textures (sheds, garages)
 PITCH = {"gabled": 32.0, "hipped": 26.0, "half-hipped": 32.0, "pyramidal": 26.0}     # degrees
@@ -817,6 +818,7 @@ BUILDING_USE_FIELDS = ("building:use", "amenity", "healthcare")
 INSTITUTIONAL_LAND = {"education": "school", "school": "school", "college": "college", "university": "university",
                      "kindergarten": "kindergarten", "medical": "hospital", "healthcare": "hospital",
                      "hospital": "hospital", "clinic": "clinic"}
+HOSPITAL_CLASSES = {"hospital", "clinic", "medical_centre", "medical_center"}
 FR_YARD_GENERIC = {"", "yes", "building", "service", "utility"}
 FR_YARD_MAX_AREA = 160.0
 FR_YARD_MAX_WIDTH = 11.0
@@ -914,7 +916,7 @@ class Spec:
                  "fr_church_finish", "fr_church_era", "fr_church_top", "fr_landmark", "fr_landmark_part", "fr_historic",
                  "fr_fourviere",
                  "toll_posts", "fr_awning", "fr_detail", "fr_invalides_dome",
-                 "fr_office", "fr_apartment", "fr_apartment_front", "fr_commercial", "industrial")
+                 "fr_office", "fr_apartment", "fr_apartment_front", "fr_commercial", "fr_hospital", "industrial")
 
     def __init__(self, **kw):
         for k in self.__slots__:
@@ -1164,6 +1166,34 @@ def _fr_building_variety(spec, attrs, lat, lon, year):
         spec.fr_office = frcommercial_offices.select(spec, attrs, year)
         if spec.fr_office:
             spec.roof_mat = spec.fr_office.roof
+
+
+def _apply_fr_hospital(spec, attrs, lat, lon, area, material, colour, year):
+    """Use the native window sheets for wards and retain the building's measured shell."""
+    if spec.cls not in HOSPITAL_CLASSES or area < 72. or spec.height < 2.6 or spec.windows is False:
+        return
+    lat, lon = attrs.get("_fr_location", (lat, lon))
+    if lat is None or lon is None or not (41.3 < lat < 51.2 and -5.3 < lon < 9.8):
+        return
+    import countrybounds
+
+    if countrybounds.bundled().at(lat, lon) != "FR":
+        return
+    if material in ("brick", "bricks"):
+        facade, tint, band = frurban.BRICK, (.96, .94, .90), (2, 4)
+    elif material in STONE_FACADES or (year is not None and year < 1945
+                                       and (not material or material in frurban.HISTORIC_MASONRY)):
+        facade = frurban.RENDER if material in ("plaster", "stucco") else frurban.STONE
+        tint, band = (.98, .96, .90), (2, 4)
+    elif material in frurban.MODERN_FACADE or material in ("", "plaster", "stucco", "render", "cinder_block"):
+        facade, tint, band = FACADE, (.94, .95, .95), BAND_PANEL
+        if material == "glass":
+            facade, tint, band = OFFICE, (.91, .96, .99), BAND_OFFICE2
+    else:
+        return
+    spec.facade, spec.band = custom_look(facade, colour or tint), band
+    spec.plain, spec.wall, spec.shop, spec.porch = False, None, False, False
+    spec.fr_hospital = spec.floors if spec.floor_h <= 5.5 else max(1, min(120, int(round(spec.height / 3.6))))
 
 
 @profile_step('Building plan')
@@ -1798,7 +1828,9 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
         spec.pitch = skel_pitch
     # Ground-floor shop fittings are independent of the surrounding city's façade palette.
     built = _year_of(attrs.get("_year") or attrs.get("_osm_year") or attrs.get("start_date"))
-    spec.fr_awning = (not (shed or barn or garage or terminal or industrial or church or part)
+    if francehouses.ON and cls in HOSPITAL_CLASSES and not (shed or barn or garage or terminal or church):
+        _apply_fr_hospital(spec, attrs, lat, lon, area, fm, fc, built or _year_of(attrs.get("_bdtopo_year")))
+    spec.fr_awning = (not (spec.fr_hospital or shed or barn or garage or terminal or industrial or church or part)
                       and (built is None or built < 1950)
                       and not str(spec.facade or "").startswith((OFFICE, PANEL))
                       and fm not in ("glass", "metal", "steel", "aluminium")
@@ -1846,7 +1878,7 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
         spec.facade, spec.band = frurban.wall_style(urban_core, attrs, seed)
         spec.plain, spec.wall, spec.porch = False, None, False
         spec.fr_detail = 'historic'
-    else:
+    elif not spec.fr_hospital:
         spec = francehouses.adapt(spec, attrs, lat, lon)
         if francehouses.ON and not (spec.fr_house or spec.fr_landmark_part or shed or barn or garage or terminal
                                      or industrial or church or part or attrs.get('_fr_part') or attrs.get('bridge_part')):
@@ -1928,13 +1960,19 @@ def _walls(m, spec, ring, z0, z_eave, mat_idx, lite=False, hole=False, detail=Tr
         vary.append((0, int(band[0]), int(band[1]), 2 * int(band[1])))
     if mats[1] is not None and not lobby:
         vary.append((1, BAND_SHOP[0], BAND_SHOP[1], 1))
+    floors = spec.fr_hospital or spec.floors
+    floor_h = spec.height / floors if spec.fr_hospital else spec.floor_h
+    constants = _WALL_CONSTS
+    if spec.fr_hospital:
+        # Keep repeated ward windows in whole floor strips, including in the near mesh.
+        constants = [SIDING_UV_M, HOSPITAL_WINDOW_PITCH * band[1], *_WALL_CONSTS[2:]]
     fast.require(240, "building_walls_np")
     P, UV, mid = fast._ef.building_walls_np(
         np.ascontiguousarray(np.asarray(ring, np.float64)[:, :2]), float(z0), float(z_eave), bool(spec.wall),
-        bool(spec.plain), int(band[0]), int(band[1]), [int(g) for g in good], int(spec.floors), float(spec.floor_h),
+        bool(spec.plain), int(band[0]), int(band[1]), [int(g) for g in good], int(floors), float(floor_h),
         bool(spec.shop), int(door[0]) if door else -1, float(door[1]) if door else 0.0, spec.roof == "flat",
         float(spec.seed) if isinstance(spec.seed, float) else 0.0, spec.windows is False,
-        int(spec.front) if spec.front is not None else -1, bool(lite), _WALL_CONSTS, vary,
+        int(spec.front) if spec.front is not None else -1, bool(lite or spec.fr_hospital), constants, vary,
         WIN_CELLS if spec.wall else [],
         [-1] if hole else [int(e) for e in (spec.street or ())],    # (a shop's ground floor on its street walls: doors())
         LOBBY_BAND if lobby else None)
@@ -8177,8 +8215,9 @@ def _sky_mesh(items, day=False):
         zt = z1 + skillion_rise(spec, ring) if spec.roof == "skillion" else np.full(n, z1)
         # (windows: u along the walls in bays, v up in storeys from the ground, both over the map's count)
         zb = gmin
-        fh = float(spec.floor_h or FLOOR_M) * SKY_WIN_FLOORS
-        bw = SKY_BAY_M * SKY_WIN_BAYS
+        floor_h = spec.height / spec.fr_hospital if spec.fr_hospital else spec.floor_h or FLOOR_M
+        fh = float(floor_h) * SKY_WIN_FLOORS
+        bw = (HOSPITAL_WINDOW_PITCH if spec.fr_hospital else SKY_BAY_M) * SKY_WIN_BAYS
         # (each building from its own bay and floor of the map, whole cells: the same map at every building's corner
         # lit the same windows, S-moreo's PR #916)
         dv = int(_hash01(spec.seed, "sky v") * SKY_WIN_FLOORS) / SKY_WIN_FLOORS

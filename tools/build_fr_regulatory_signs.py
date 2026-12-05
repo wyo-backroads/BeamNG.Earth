@@ -22,10 +22,11 @@ sys.path.insert(0, str(ROOT / 'server'))
 SIGN_KEYS = ('traffic_sign', 'traffic_sign:forward', 'traffic_sign:backward')
 KEEP_KEYS = (*SIGN_KEYS, 'direction', 'traffic_sign:direction')
 CODES = ('A3', 'A3A', 'A3B', 'A4', 'A13A', 'A13B', 'A14', 'A15A1', 'A15A2', 'A15B', 'A17', 'A18',
-         'AB1', 'AB6', 'AB7', 'AB25', 'B0', 'B6A1', 'B6D', 'B7A', 'B7B', 'B8', 'B9A', 'B9B',
+         'AB1', 'AB6', 'AB7', 'AB25', 'B0', 'B2A', 'B2B', 'B2C', 'B6A1', 'B6A2', 'B6A3', 'B6B2',
+         'B6D', 'B7A', 'B7B', 'B8', 'B9A', 'B9B',
          'B9D', 'B9F', 'B9G', 'B9H', 'B15', 'B16', 'B21-1', 'B21-2', 'B21A1', 'B21A2',
          'B21B', 'B21C1', 'B21C2', 'B21D1', 'B21D2', 'B21E', 'B22A', 'B22B', 'B25', 'B26', 'B31',
-         'B34', 'B34A', 'B40', 'B41', 'B43', 'B44', 'B58', 'B59',
+         'B33', 'B34', 'B34A', 'B40', 'B41', 'B43', 'B44', 'B58', 'B59',
          'C1A', 'C4A', 'C4B', 'C12', 'C13A')
 SIGN = re.compile(r'(?:^|[,;])\s*(?:FR:\s*)?(?:' + '|'.join(CODES) + r')(?=$|[\s,;\[])', re.I)
 MOTOR_ROADS = {'motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'unclassified', 'residential',

@@ -4,6 +4,18 @@
 local M = {}
 M.STOCK = '/art/shapes/objects/s_trafficlight_boom_sn'
 M.LEFT = '/temp/beamngEarth/shapes/s_trafficlight_boom_left_v1'
+M.FR_ROOT = '/levels/beamng_earth/art/shapes/beamngEarth/fr_signals'
+M.FR_SPEED = M.FR_ROOT .. '/bne_fr_signal_speed'
+M.FR_STYLES = { signal_fr_curve = { 'bne_fr_signal_curve', 7.35 }, signal_fr_post = { 'bne_fr_signal_post', 3.72 } }
+local frenchMaterialsLoaded = false
+
+function M.loadFrenchMaterials()
+  if not frenchMaterialsLoaded and loadJsonMaterialsFile then
+    local path = M.FR_ROOT .. '/main.materials.json'
+    if not FS or FS:fileExists(path) then frenchMaterialsLoaded = pcall(loadJsonMaterialsFile, path) end
+  end
+  return frenchMaterialsLoaded
+end
 
 local function words(text)
   local out = {}

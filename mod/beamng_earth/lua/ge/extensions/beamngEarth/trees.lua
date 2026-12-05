@@ -9,6 +9,7 @@ local M = {}
 local vienna = require('beamngEarth/vienna_convention_speed_signs')
 local geotile = require('beamngEarth/geotile')
 local clifftalus = require('beamngEarth/clifftalus')
+local signalshape = require('beamngEarth/signalshape')
 M._signClearance = require('beamngEarth/signclearance')
 -- Geotiles (server --geo-tiles on, hello.geoTiles): a tile keyed 'g17_x_y' holds its items in its own frame (msg.frame,
 -- msg.pivot); it belongs to no anchor. Its items are made where its placement into the current anchor puts them
@@ -749,12 +750,20 @@ for suffix, height in pairs({ rain_speed_reminder = 3.77, corridor_slow = 2.63,
   M.NO_COLLIDE[group] = true
 end
 local FR_URBAN_FURNITURE = '/levels/beamng_earth/art/shapes/beamngEarth/fr_urban_furniture'
-for group, height in pairs({ fr_urban_bollard = .94, fr_corner_rail = .95, fr_corner_rail_yellow = .95 }) do
+for group, height in pairs({ fr_urban_bollard = .94, fr_corner_rail = .95, fr_corner_rail_yellow = .95,
+                             fr_parking_meter = 1.45 }) do
   M.CATALOG[group] = { { FR_URBAN_FURNITURE .. '/bne_' .. group, height } }
   M.GROUP_MAX_M[group] = 260
   M.ONE_SPELLING[group] = true
 end
+M.GROUP_MAX_M.fr_parking_meter = 142
 M.GROUP_MAX_M.fr_street_tree = 600
+
+for group, variant in pairs(signalshape.FR_STYLES) do
+  M.CATALOG[group] = { { signalshape.FR_ROOT .. '/' .. variant[1] .. '_static', variant[2] } }
+  M.GROUP_MAX_M[group] = 500
+  M.ONE_SPELLING[group] = true
+end
 
 local MATERIALS = {
   FR_URBAN_FURNITURE,
@@ -1049,10 +1058,12 @@ end
 local function setup()
   if ready then return true end
   M.applySeason()
+  signalshape.loadFrenchMaterials()
   for _, m in ipairs(MATERIALS) do
     local p = m .. '/main.materials.json'
     if not FS or FS:fileExists(p) then pcall(loadJsonMaterialsFile, p) end
   end
+  pcall(loadJsonMaterialsFile, FR_URBAN_FURNITURE .. '/parking_meter.materials.json')
   pcall(loadJsonMaterialsFile, '/levels/beamng_earth/art/shapes/beamngEarth/golf_flag.materials.json')
   if FS and readFile and writeFile then
     local ok, made = pcall(staticSignal)

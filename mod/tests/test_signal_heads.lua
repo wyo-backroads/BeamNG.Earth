@@ -6,8 +6,8 @@ local N = require('beamngEarth/navgraph')
 local shape = require('beamngEarth/signalshape')
 N.MIN_GAP_S = 0
 table.clear = table.clear or function(t) for k in pairs(t) do t[k] = nil end end
-local graph, current, made, refreshed = nil, { nodes = {} }, {}, {}
-local trees = { refresh = function(group) refreshed[group] = true end }
+local graph, current, made, refreshed, setup = nil, { nodes = {} }, {}, {}, nil
+local trees = { refresh = function(groups) for _, group in ipairs(groups) do refreshed[group] = true end end }
 package.loaded['beamngEarth/trees'] = trees
 package.loaded['beamngEarth/gps'] = {}
 readFile = function() return '{}' end
@@ -24,7 +24,7 @@ MatrixF = function()
   return { setFromEuler = function(self, e) self.euler = e end, setPosition = function(self, p) self.pos = p end }
 end
 core_trafficSignals = {
-  resetSignals = function() end, setupSignals = function() end, getMapNodeSignals = function() return {} end,
+  resetSignals = function() end, setupSignals = function(data) setup = data end, getMapNodeSignals = function() return {} end,
   newController = function(opts) return { id = opts.name, applyDefinition = function() end } end,
   newSequence = function(opts) return { id = opts.name } end,
   newSignal = function(opts)
@@ -40,10 +40,10 @@ core_trafficSignals = {
   end,
 }
 
-local function apply(left)
+local function apply(left, style, z)
   graph = { nodes = { j = { 0, 0, 0, 4 }, s = { 0, -80, 0, 4 } },
     edges = { { 's', 'j', 0, 1, 1, 13, 1, 4 } },
-    signals = { { j = 'j', kind = 'signal', app = { { 's', 2, -10, 0, 0, 1, 0, 8, -10, 0, 0, left and 1 or nil } } } },
+    signals = { { j = 'j', kind = 'signal', app = { { 's', 2, -10, 0, 0, 1, 0, 8, -10, z or 0, 0, left and 1 or style } } } },
     rules = { rightHandDrive = left } }
   T.check(N.onMessage({ anchorId = 1, serial = 1, path = '/graph' }, 1), 'graph accepted')
   local b = { -500, -500, 500, 500 }
@@ -62,4 +62,15 @@ T.check(not trees.suppress('stop', 8, -10) and not trees.suppress('signal_left',
 T.check(refreshed.signal and refreshed.signal_left, 'both static groups refreshed after graph apply')
 apply(true)
 T.check(#made == 2, 'reflected head reused too')
+apply(false, 'signal_fr_curve')
+T.check(#made == 3 and made[3].asset == shape.FR_ROOT .. '/bne_fr_signal_curve.dae', 'French arm uses its own head')
+T.check(#setup.instances == 1 and #setup.controllers == 2 and #setup.sequences == 1,
+  'two lenses on the same mast share the existing approach instance and sequence')
+T.check(trees.suppress('signal_fr_curve', 8, -10) and trees.suppress('signal_fr_post', 8, -10),
+  'French static copies are hidden around dynamic heads')
+T.check(refreshed.signal_fr_curve and refreshed.signal_fr_post, 'both French static groups refresh')
+apply(false, 'signal_fr_post')
+T.check(#made == 4 and made[4].asset == shape.FR_ROOT .. '/bne_fr_signal_post.dae', 'upright pole with repeater loads')
+apply(false, 'signal_fr_post')
+T.check(#made == 4, 'unchanged upright head and repeater are reused')
 T.done('test_signal_heads')
