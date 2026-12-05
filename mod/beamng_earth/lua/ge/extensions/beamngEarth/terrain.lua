@@ -131,7 +131,7 @@ local function plowedLook()
   local l = look('soil/dirt_crumbly/t_dirt_crumbly', 8, 'soil/macro_holes/t_macro_holes', 16, 0.20, 0.045, 0.024)
   l.baseColorDetailTex = TERRAIN_DIR .. 'bngEarth_fr_plowed_b.png'
   l.normalDetailTex = TERRAIN_DIR .. 'bngEarth_fr_plowed_nm.png'
-  l.baseColorDetailStrength, l.normalDetailStrength = '0.20 0.055', '0.9 0.25'
+  l.baseColorDetailStrength, l.normalDetailStrength = '0.32 0.11', '1 0.45'
   l.normalMacroStrength, l.detailDistances = '0.28 0.12', '0 0 70 110'
   return l
 end

@@ -1536,7 +1536,7 @@ class Server:
         self.base_lock = threading.Lock()
         self.pads_rebuild = set()       # blocks built without gas station pads that lie on them (pads_stale)
         self.roads_rebuild = set()      # blocks built before every road cell under them was on disk (roads_refresh)
-        self.roads_need = {}            # ... and what each waits for: "roads" (its roads painted) or "landcover"
+        self.roads_need = {}            # ... and what each waits for: roads, land cover, or the farm-relief halo
         self.pads_changed_at = 0.0      # (time.monotonic) the last new pad: Connection.pads_refresh waits a little
         self.fast = False               # the player faster than FAST_BASE_V (the latest pose): photos follow blocks
         self.base_pending = {}          # block -> the analysis regions its base photo was rendered without
@@ -4984,6 +4984,8 @@ class Server:
                                     self.surface, None if provisional else self.sea, bc, g, keep, self.out_dir,
                                     name, ter_name, heightmap.SQUARE, blockworker.WATER_BED_M,
                                     False)
+        if field_heights is not None and field_heights.waiting:
+            info['farmWait'] = tuple(sorted(field_heights.waiting))
         return self._finish_heightmap(anchor, cx, cy, info, t0, base, urgent=True,       # (a teleport's, a first block:
                                       ground=ground)                                    # waited for)
 
@@ -6285,15 +6287,17 @@ class Server:
         self.hm[key] = info
         # (its roads and land cover painted once their cells are here: Connection.roads_refresh. A first visit's blocks
         # came before the land cover and kept bare dirt for good, no grass, Harz 2026-10-27, GitHub #316)
-        if info.get("roadsComplete") is False or info.get("surfaceComplete") is False:
+        missing_roads = info.get("roadsComplete") is False
+        missing_cover = info.get("surfaceComplete") is False
+        if missing_roads or missing_cover or info.get('farmWait'):
             if key not in self.roads_rebuild:
-                log.info("block %s built before its map cells were here (roads %s, surface %s): painted again later",
-                         key, info.get("roadsComplete"), info.get("surfaceComplete"))
+                log.info("block %s waiting to refresh (roads %s, surface %s, farm cells %d)",
+                         key, not missing_roads, not missing_cover, len(info.get('farmWait', ())))
             self.roads_rebuild.add(key)
             # (a block without its roads is painted again once they are here, not once the land cover is too: a cell
             # whose land cover was slow or never came kept the roads of the block grass and dirt under their markings
             # for good, Discord 2026-11-09, the Tomei at Kaisei; the land cover then repaints it again when it comes)
-            self.roads_need[key] = "roads" if info.get("roadsComplete") is False else "landcover"
+            self.roads_need[key] = "roads" if missing_roads else "landcover" if missing_cover else "farm"
         else:
             self.roads_rebuild.discard(key)
             self.roads_need.pop(key, None)
@@ -6339,6 +6343,8 @@ class Server:
         cands = [k for k in cands if k not in used] + [k for k in cands if k in used]
         for key in cands[:max(0, len(self.hm) - cap)]:
             info = self.hm.pop(key)
+            self.roads_rebuild.discard(key)
+            self.roads_need.pop(key, None)
             if used:
                 used.discard(key)
             private = [os.path.join(self.out_dir, n) for n in block_files(info)]
@@ -10136,15 +10142,6 @@ class Connection:
             self.spawn(self.route(msg))
         elif kind == "where":                   # the status bar's street, town and country (geocode.py)
             self.spawn(self.where(msg))
-        elif kind == "plate_departments":
-            import regionalplates
-
-            try:
-                departments = regionalplates.departments(msg.get("coords"))
-            except (OSError, RuntimeError, ValueError) as exc:
-                log.debug("plate departments: %s", exc)
-                departments = []
-            self.send({"type": "plate_departments_result", "id": msg.get("id"), "departments": departments})
         elif kind == "map_labels":              # the 3D map's labels, every kind by zoom (maplabels.py)
             self.spawn(self.map_labels(msg))
         elif kind == "places":                  # the modding API's places round a point (places.py; api.places)
@@ -11714,7 +11711,8 @@ class Connection:
         """The block in use built again (terrain_refresh) when it was built before every road cell under it was on disk
         (Server.roads_rebuild: surface.Surface.roads leaves a missing cell's roads out and fetches it; the block kept
         grass and gravel on those roads, and their grip, until it was built again: a fast first visit's mountain roads,
-        Discord 2026-10-26), once those cells are here. One at a time, at any speed (the car is on it)."""
+        Discord 2026-10-26), once those cells are here. Farm relief can also wait for cells beyond the block edge.
+        One at a time, at any speed (the car is on it)."""
         s = self.s
         if self.roads_busy or not s.roads_rebuild or s.mapdata is None:
             return
@@ -11724,14 +11722,19 @@ class Connection:
             return
         if getattr(anchor, "stale", ()) or getattr(anchor, "swap_gate", None) is not None:
             return                          # (an older version's block, or a swap under way: only the swap replaces it)
-        half = s.layout.block * heightmap.SQUARE / 2
-        la, lo, _ = anchor.frame.enu_to_geodetic(np.array([key[1] - half, key[1] + half]),
-                                                 np.array([key[2] - half, key[2] + half]), 0.0)
-        cells = mapcells.cells_for_bbox(float(np.min(la)), float(np.min(lo)), float(np.max(la)), float(np.max(lo)))
         need = s.roads_need.get(key, "landcover")
-        if not all(s.mapdata.has(k, "roads") and (need == "roads" or s.surface is None or s.mapdata.has(k, "landcover"))
-                   for k in cells):
-            return                          # (not here yet: asked again at the next pose)
+        if need == "farm":
+            waiting = s.hm.get(key, {}).get('farmWait')
+            if not waiting or not all(s.mapdata.has(cell, layer) for cell, layer in waiting):
+                return
+        else:
+            half = s.layout.block * heightmap.SQUARE / 2
+            la, lo, _ = anchor.frame.enu_to_geodetic(np.array([key[1] - half, key[1] + half]),
+                                                     np.array([key[2] - half, key[2] + half]), 0.0)
+            cells = mapcells.cells_for_bbox(float(np.min(la)), float(np.min(lo)), float(np.max(la)), float(np.max(lo)))
+            if not all(s.mapdata.has(k, "roads") and (need == "roads" or s.surface is None or s.mapdata.has(k, "landcover"))
+                       for k in cells):
+                return                      # (not here yet: asked again at the next pose)
         self.roads_busy = True
         s.roads_rebuild.discard(key)
 
@@ -11743,12 +11746,12 @@ class Connection:
             except poolsmod.Abandoned:          # (a teleport left it: the old one stays, quietly)
                 return
             except Exception:
-                log.exception("block %s again with its roads (the old one stays)", key)
+                log.exception("block %s refresh (%s, the old one stays)", key, need)
                 return
             finally:
                 self.roads_busy = False
             s.hm_sent.append(key)
-            log.info("block %s built again with its roads (their map cells came after it was built)", key)
+            log.info("block %s refreshed when its %s map data arrived", key, need)
             self.send({"type": "terrain_refresh", "anchorId": key[0], **self.terrain_msg(key, info)})
         self.spawn(run())
 

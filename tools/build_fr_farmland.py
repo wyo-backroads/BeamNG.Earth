@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+import npyfirst  # noqa: F401
 import numpy as np
 from PIL import Image
 
@@ -38,7 +39,7 @@ def textures():
     phase = (across * FURROWS + .31 * row_wander) * (2 * np.pi)
     crest = .76 * np.sin(phase) + .24 * np.cos(2 * phase)
     tilled = np.clip(.56 + .48 * wear + .28 * row_height, .12, 1)
-    height_m = .023 * tilled * crest + .009 * clods + .0015 * grain
+    height_m = .046 * tilled * crest + .009 * clods + .0015 * grain
 
     metres_per_pixel = REPEAT_M / SIZE
     dx = (np.roll(height_m, -1, axis=1) - np.roll(height_m, 1, axis=1)) / (2 * metres_per_pixel)
@@ -46,8 +47,8 @@ def textures():
     normal = np.stack((-dx, dy, np.ones_like(dx)), axis=-1)
     normal /= np.linalg.norm(normal, axis=-1, keepdims=True)
 
-    # Neutral detail means keep the field's photographed colour, with clods doing more than the regular rows.
-    grain_colour = 7 * tilled * crest + 13 * clods + 9 * grain + 9 * patches
+    # Keep the field's photographed colour and add soil contrast at the ridges.
+    grain_colour = 15 * tilled * crest + 13 * clods + 9 * grain + 9 * patches
     grain_colour -= grain_colour.mean()
     colour = 128 + grain_colour
     return (

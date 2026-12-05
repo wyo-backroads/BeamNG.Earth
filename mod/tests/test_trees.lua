@@ -1370,4 +1370,47 @@ do
   FS.fileExists, loadJsonMaterialsFile = exists, loadMaterials
 end
 
+do -- A sign arrives after the Forest, then its road tile is dropped.
+  local roads = require('beamngEarth/roads')
+  local gt = require('beamngEarth/geotile')
+  local la, lo = 45.2704227, 5.9515182
+  local gx, gy = gt.tileOf(la, lo)
+  local key = gt.key(gx, gy)
+  local frame = gt.frameOf(key)
+  local px, py, pz = frame:geodeticToWorld(la, lo, 700.)
+  local tx, ty, tz = frame:geodeticToWorld(45.2704121, 5.9515158, 699.61)
+  local player = { x = px, y = py, z = pz }
+  local gov = { try = function() return true end, charge = function() end, chargeMotion = function() end }
+  local sign = { anchorId = 71, key = key, h = 'winter-equipment-sign', data = {
+    signs = { shape = '/s/zone-board.cdae', pos = { 0, 0, 0 } },
+    regionalSigns = { { kind = 'fr-winter-sign', code = 'B58', pos = { px, py, pz } } },
+  } }
+  local veg = { anchorId = 71, key = key, path = '/s/zone-plants.json', data = { groups = { 'deciduous', 'shrub' },
+    items = { { 0, tx, ty, tz, 0, 1, 18.89, 0 }, { 0, tx - 7, ty, tz, 0, 1, 17, 0 },
+      { 1, tx, ty, tz, 0, 1, 2, 0 } } } }
+  local function grow()
+    for _ = 1, 4 do trees.update(71, player) end
+  end
+  trees.clear()
+  roads.clear()
+  roads.setGeo(true)
+  trees.onTile(veg, 71, frame)
+  grow()
+  T.check(count() == 3 and trees.solidStats().solid >= 2, 'the vegetation arrives with its nearby colliding trees')
+  T.check(roads.onTile(sign, 71, frame) and count() == 3, 'the queued sign does not yet clear any trees')
+  roads.update(gov, 71, player, nil, frame)
+  local collision, requests = roads.requestCollision, 0
+  roads.requestCollision = function() requests = requests + 1 end
+  grow()
+  T.check(count() == 2, 'only the obstructing canopy tree disappears when the sign registers')
+  T.check(requests == 1, 'removing the colliding tree uses the deferred collision update')
+  T.check(#trees.keepupMissing(px, py, 9) == 0, 'the clearance is not reported as a missing tree')
+  roads.requestCollision = collision
+  roads.onDrop({ anchorId = 71, key = key })
+  grow()
+  T.check(count() == 3, 'dropping the sign restores the suppressed tree through the ordinary Forest pass')
+  roads.clear()
+  trees.clear()
+end
+
 T.done('test_trees')

@@ -11,13 +11,11 @@ import time
 import unittest
 from pathlib import Path
 from unittest import mock
-from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 import install  # noqa: E402
 import launcher  # noqa: E402
-import start  # noqa: E402
 
 FP = (".var", "app", "com.valvesoftware.Steam")
 
@@ -63,7 +61,7 @@ class FrenchTester(unittest.TestCase):
         profile = str(self.profile)
         install_call, start_call = self.launch("--user-dir", profile, "-y", "--", "--offline", "--port", "0")
         self.assertEqual(install_call[0], ["install.py", "--user-dir", profile, "-y"])
-        self.assertEqual(start_call[0], ["start.py", "--french-plate-pack", "--user-dir", profile, "-y", "--",
+        self.assertEqual(start_call[0], ["start.py", "--user-dir", profile, "-y", "--",
                                          "--regional-poles", "europe", "--offline", "--port", "0"])
         self.assertEqual(start_call[1], ["on", "off", "on", "on", "on", str(manifest.parent)])
 
@@ -78,14 +76,6 @@ class FrenchTester(unittest.TestCase):
     def test_help_does_not_install(self):
         self.assertEqual([call[0] for call in self.launch("--help")], [["start.py", "--help"]])
         self.assertFalse((self.source / ".venv").exists())
-
-    def test_recognizes_plate_archive_with_uppercase_extension(self):
-        pack = self.profile / "mods/repo/French plates.ZIP"
-        pack.parent.mkdir(parents=True)
-        with ZipFile(pack, "w") as archive:
-            for entry in start.FRENCH_PLATE_ART:
-                archive.writestr(entry, b"asset")
-        self.assertEqual(start.install_french_plate_pack(self.profile), pack)
 
 
 def touch(path, mtime=None):

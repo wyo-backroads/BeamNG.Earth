@@ -17,4 +17,4 @@ done
 if (( $# )); then shift; fi
 
 echo "BeamNG.Earth French Scenery Tester"
-exec bash ./run_server.sh --french-plate-pack "${launcher_args[@]}" -- --regional-poles europe "$@"
+exec bash ./run_server.sh "${launcher_args[@]}" -- --regional-poles europe "$@"

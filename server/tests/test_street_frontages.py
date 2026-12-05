@@ -210,6 +210,23 @@ class FrenchBoundaryTest(unittest.TestCase):
         self.assertEqual(fences.french_panel("wall", {}, "north", "one"), "brick")
         self.assertEqual(fences.french_panel("wall", {}, "central", "one"), "dark_stone")
 
+    def test_inferred_boundary_omits_a_short_isolated_gate_return(self):
+        house = SimpleNamespace(door=None, seed=99)
+        short = rectangle(-2., 0., 2., 11.)[:-1] @ np.array([[.82, .57], [-.57, .82]]) + [9., 12.]
+        long = rectangle(4., 12., 12.2, 23.)[:-1]
+        mapped = feature([[4., 4.], [4.8, 4.]], "fence", mapgeom.LINE, {"material": "pvc"})
+        with patch("furniture._h01", return_value=.3), patch("house_regions.profile", return_value="loire"):
+            self.assertFalse(fences.inferred_rows(FRAME, [(house, short)], [short], [], STREETS, [], [], [],
+                                                  [], flat, None))
+            rows = fences.inferred_rows(FRAME, [(house, long)], [long], [], STREETS, [], [], [], [], flat, None)
+            self.assertEqual(len(rows), 3)
+            # The longer one-sided run still stops before the inferred driveway.
+            self.assertTrue(all(r[1] + r[6] * fences.PANEL_M / (2 * fences.FR_HEIGHTS["iron"]) < 9.0 for r in rows))
+            rows = fences.rows(FRAME, lambda _: mapped, BOX, flat, french=True, carriageways=STREETS)
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0][0], "fr_fence_slats")
+            self.assertAlmostEqual(rows[0][6] * fences.PANEL_M / fences.FR_HEIGHTS["slats"], .8, places=2)
+
     def test_unmapped_garden_gets_a_boundary_but_an_access_stays_open(self):
         ring = rectangle(4., 12., 17., 23.)[:-1]
         house = SimpleNamespace(door=(0, 6.5), seed=99)

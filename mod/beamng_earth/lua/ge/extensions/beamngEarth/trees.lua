@@ -9,6 +9,7 @@ local M = {}
 local vienna = require('beamngEarth/vienna_convention_speed_signs')
 local geotile = require('beamngEarth/geotile')
 local clifftalus = require('beamngEarth/clifftalus')
+M._signClearance = require('beamngEarth/signclearance')
 -- Geotiles (server --geo-tiles on, hello.geoTiles): a tile keyed 'g17_x_y' holds its items in its own frame (msg.frame,
 -- msg.pivot); it belongs to no anchor. Its items are made where its placement into the current anchor puts them
 -- (geotile.placement); at a rebase its Forest takes the move from the old placement to the new one (rendering at once,
@@ -1612,6 +1613,14 @@ function M.refreshNear(anchor, x, y, r)
   end
 end
 
+-- Refresh only the vegetation tiles whose registered sign clearances changed.
+function M.refreshSignTiles(keys)
+  for key in pairs(keys) do
+    local t = tiles['g:' .. key]
+    if t then t.pending, t.scan, dirty = true, nil, true end
+  end
+end
+
 -- Only a distance boundary belonging to a group in a tile can change its rows.
 -- Until its first row pass discovers those groups, use the shared catalogue.
 local bandCaps, bandSums, capValues = {}, { [0] = 0 }, {}
@@ -2184,6 +2193,7 @@ function M.update(anchorId, player, view, frameMs, fill)
       local from = scan and scan.want == want and scan.band == band and scan.near == near and scan.from or 1
       t.scan = nil
       local f, s, names = t.f, t.s, t.groups or GROUPS
+      local signClearings = not t.furn and M._signClearance.at(t.key)
       -- REACH: an item of the car's own near tile is solid within reachR of it (REACH_HYST_M more once solid), not
       -- behind it; rOn2 nil: every item of a near tile (another player's car, or REACH off)
       local rOn2, rOff2, behindOn, behindOff, rpl = nil, nil, nil, nil, nil
@@ -2256,6 +2266,9 @@ function M.update(anchorId, player, view, frameMs, fill)
         end
         -- Only eligible rows need a visibility check. A capped, disabled or thinned item may already be due for removal.
         if r < want and haveHiders and g and hidden(g, f[b + F_X], f[b + F_Y], t.anchor, t, f[b + F_Z]) then r = 2 end
+        local clearSign = r < want and signClearings and M._signClearance.hides(signClearings, g,
+          f[b + F_X], f[b + F_Y], f[b + F_Z], f[b + F_HEIGHT])
+        if clearSign then r = 2 end
         if isCliff then
           if not clifftalus.available(g) or M.groupOff.cliff_rock then r = 2 end
           if r < want and not t.made[i] then
@@ -2332,6 +2345,7 @@ function M.update(anchorId, player, view, frameMs, fill)
             local d = data()
             if not d then stop(t, i, skipped, want, band, near); return end
             removeItem(d, t.made[i], t.madeShape[i])
+            if clearSign and t.solid[i] then nearMade, nearBare = true, true end
             t.made[i], t.solid[i], t.madeShape[i] = nil, nil, nil
             liveItems = liveItems - 1
             budget = budget - 1
@@ -2415,6 +2429,7 @@ function M.keepupMissing(px, py, r)
     if dist <= r and not t.drop and (t.geo or not t.ghost) then
       local want = tileThreshold(dist, t)
       local f, s, names = t.f, t.s, t.groups or GROUPS
+      local signClearings = not t.furn and M._signClearance.at(t.key)
       local pl = t.geo and t.pl
       local lx, ly, ax, ay = px, py, 1, 0
       if pl then                      -- (the car in the tile's frame, for a quick test of each row)
@@ -2442,6 +2457,7 @@ function M.keepupMissing(px, py, r)
           elseif f[b + F_SCALE] < 0 and dist > M.CLUMP_M then rk = 2 end
           if g and (M.groupOff[g] or not M.CATALOG[g]) then rk = 2 end
           if rk < want and g and (M.suppress or next(M.hiders)) and hidden(g, x, y, t.anchor, t, f[b + F_Z]) then rk = 2 end
+          if rk < want and signClearings and M._signClearance.hides(signClearings, g, x, y, f[b + F_Z], f[b + F_HEIGHT]) then rk = 2 end
           if rk < want then
             local wx, wy = x, y
             if pl then wx, wy = geotile.apply(pl, x, y, f[b + F_Z]) end

@@ -89,6 +89,53 @@ class RoadsRefreshTest(unittest.TestCase):
         s._hm_done((1, 0.0, 0.0), fut)
         self.assertEqual(s.roads_rebuild, set())
 
+    def test_terrain_refresh_waits_for_missing_farm_halo(self):
+        import mapcells
+
+        s, cached = self.server()
+        a = s.new_anchor(47.40692, 5.08173)
+        s.anchors[a.id] = a
+        key = (a.id, 0.0, 0.0)
+        halo = mapcells.cell_of(47.40692, 5.10173)
+        info = {"ter": "flat.ter", "zoom": 16, "seconds": 1., "zBase": 0., "maxHeight": 100., "q": 1 / 64,
+                "roadsComplete": True, "surfaceComplete": True,
+                "farmWait": ((halo, "infrastructure"), (halo, "landcover"))}
+
+        def finished(result):
+            s._hm_done(key, types.SimpleNamespace(cancelled=lambda: False, exception=lambda: None, result=lambda: result))
+
+        finished(info)
+        self.assertEqual(s.roads_need[key], "farm")
+        s.hm_committed.append(key)
+        built = []
+
+        async def terrain(*args, **kwargs):
+            built.append(True)
+            ready = {k: v for k, v in info.items() if k != "farmWait"}
+            ready["ter"] = "furrows.ter"
+            finished(ready)
+            return ready
+
+        s.terrain = terrain
+
+        async def go():
+            writer = _Writer()
+            conn = earthd.Connection(s, None, writer)
+            conn.terrain_msg = lambda k, b: {"ter": b["ter"]}
+            for layer in ("infrastructure", "landcover"):
+                conn.roads_refresh(a.id)
+                await asyncio.sleep(.02)
+                self.assertEqual(built, [])
+                cached.add((str(halo), layer))
+            conn.roads_refresh(a.id)
+            await asyncio.sleep(.05)
+            conn.roads_refresh(a.id)
+            return [msg["ter"] for msg in writer.msgs if msg["type"] == "terrain_refresh"]
+
+        self.assertEqual(asyncio.run(go()), ["furrows.ter"])
+        self.assertEqual(len(built), 1)
+        self.assertNotIn(key, s.roads_need)
+
     def test_block_without_its_land_cover_marked(self):
         # (a first visit's block before its land cover: bare dirt for good, Harz 2026-10-27, GitHub #316; built again
         # only once the land cover is on disk, roads_refresh: no rebuild loop)

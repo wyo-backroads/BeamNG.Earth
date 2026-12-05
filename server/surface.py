@@ -1048,8 +1048,8 @@ PLAZA_CLASSES = {"pedestrian", "plaza"}
 # Substations' yards (Overture infrastructure class substation; powerlines.py fills them with switchgear): crushed
 # stone, as West Coast USA's yard (the gravel layer), 2026-10-26
 YARD_CLASSES = {"substation"}
-# Crop rows (Overture land_use class farmland). The physics is one dirt polygon — a striped 2 m grid would rumble —
-# and the photo draws the furrows (photo_fields), under the lots and the carriageways.
+# Crop rows (Overture land_use class farmland). The ground uses one dirt material, with French relief from farmheight.
+# The photo draws finer furrows beneath the lots and carriageways.
 FARM_CLASSES = {"farmland"}
 FARM_ROW_M = 4.0            # metres from one furrow to the next, across the field's long axis
 FARM_FURROW_M = 2.3
@@ -1754,10 +1754,12 @@ class Surface:
     def close(self):
         self.pool.shutdown(wait=False)
 
-    def _cached(self, key, *, fetch=True):
+    def _cached(self, key, *, fetch=True, waiting=None):
         """The cell's land-cover Raster from the cache, None if absent (queued only with fetch=True) or no
         coverage (open ocean: the layer is stored as missing)."""
         if not self.md.has(key, "landcover"):
+            if waiting is not None:
+                waiting.add((key, "landcover"))
             if fetch:
                 self._queue(key)
             return None
@@ -1827,7 +1829,7 @@ class Surface:
         return False
 
     @profile_step('Surface road data')
-    def roads(self, lat, lon):
+    def roads(self, lat, lon, *, waiting=None):
         """(the "roads" Features of the cells around the points that are cached, complete). Never waits:
         missing cells are fetched in the background."""
         lat = np.asarray(lat, np.float64)
@@ -1835,6 +1837,8 @@ class Surface:
         out, complete = [], True
         for key in mapcells.cells_for_points(lat, lon):
             if not self.md.has(key, "roads"):
+                if waiting is not None:
+                    waiting.add((key, "roads"))
                 self._queue(key, ("roads",))
                 complete = False
                 revisit.fault()             # (left out: nothing built now is kept)
@@ -1969,7 +1973,7 @@ class Surface:
                 log.debug("surface: extra pads: %s: %s", type(e).__name__, e)
         return out
 
-    def lots(self, lat, lon):
+    def lots(self, lat, lon, *, waiting=None):
         """The "infrastructure" and "land_use" Features of the cells around the points that are cached
         (parking lots, squares: paint_lots); never waits (missing cells are fetched in the background)."""
         lat = np.asarray(lat, np.float64)
@@ -1978,6 +1982,8 @@ class Surface:
         for key in mapcells.cells_for_points(lat, lon):
             for layer in ("infrastructure", "land_use"):
                 if not self.md.has(key, layer):
+                    if waiting is not None:
+                        waiting.add((key, layer))
                     self._queue(key, (layer,))
                     revisit.fault()         # (left out: nothing built now is kept)
                     continue
@@ -2010,13 +2016,15 @@ class Surface:
         return self.classes(lat, lon)[0] == roadsmod.URBAN_CLASS
 
     @profile_step('Land cover')
-    def classes(self, lat, lon, *, fetch=True):
+    def classes(self, lat, lon, *, fetch=True, waiting=None):
         """(WorldCover class per point, complete): 0 (no data) where the cell is not cached yet. The
         land cover is read at the warped points (warp: organic borders). Distant cliffs
         use fetch=False to read available cover without expanding the download area."""
         lat, lon = warp(lat, lon)
         fast.require(564, "land-cover raster samples")
         source = self._cached if fetch else lambda key: self._cached(key, fetch=False)
+        if waiting is not None:
+            source = lambda key: self._cached(key, fetch=fetch, waiting=waiting)
         missing = self._is_queued if fetch else lambda key: not self.md.has(key, "landcover")
         out, complete = fast._ef.landcover_samples(lat.ravel(), lon.ravel(), mapcells.cells_for_points(lat, lon),
                                                    source, missing, revisit.fault,

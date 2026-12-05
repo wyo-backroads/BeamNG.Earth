@@ -255,8 +255,8 @@ made = surface(plowed, "DIRT", "3b0f6f0e-8f5e-4a51-9a59-0b8e2f6a1c74", "soil/dir
 made[plowed].update({
     "baseColorDetailTex": B + "bngEarth_fr_plowed_b.png",
     "normalDetailTex": B + "bngEarth_fr_plowed_nm.png",
-    "baseColorDetailStrength": [.20, .055],
-    "normalDetailStrength": [.9, .25],
+    "baseColorDetailStrength": [.32, .11],
+    "normalDetailStrength": [1., .45],
     "normalMacroStrength": [.28, .12],
     "detailDistances": [0, 0, 70, 110],
 })

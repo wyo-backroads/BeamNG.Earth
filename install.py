@@ -227,7 +227,6 @@ def choose_user_dir(args):
 # files made in the installed copy at install time, not in the source (skypatch.py): not part of its hash. (The DDS
 # textures made from mod/texture_sources, modtextures.py, are not either: they are checked against its stamp.)
 GENERATED = ("lua/ge/extensions/beamngEarth/skypatch_flag.lua",)
-GENERATED_PLATE_GLYPHS = "vehicles/common/licenseplates/beamng_earth_fr/glyphs/"
 
 
 def tree_hash(path, skip=()):
@@ -237,7 +236,7 @@ def tree_hash(path, skip=()):
         for name in sorted(filenames):
             full = os.path.join(dirpath, name)
             rel = os.path.relpath(full, path).replace(os.sep, "/")
-            if rel in GENERATED or rel in skip or rel.startswith(GENERATED_PLATE_GLYPHS):
+            if rel in GENERATED or rel in skip:
                 continue
             h.update(rel.encode())
             with open(full, "rb") as f:

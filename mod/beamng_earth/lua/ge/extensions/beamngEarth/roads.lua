@@ -25,6 +25,11 @@ local clifftalus = require('beamngEarth/clifftalus')
 local speedtraps = require('beamngEarth/speedtraps')
 
 local M = {}
+M._signClearance = require('beamngEarth/signclearance')
+
+function M._refreshSignTrees(keys)
+  if keys and next(keys) then require('beamngEarth/trees').refreshSignTiles(keys) end
+end
 
 -- Bounded streamed parts, matching server/cliffscene.py. Faces are content;
 -- contact strips follow the anchor's terrain skin through swaps and rebases.
@@ -585,6 +590,7 @@ end
 local function dropTile(key)
   local t = tiles[key]
   if not t then return end
+  if t.signTreeGap then M._refreshSignTrees(M._signClearance.drop(t.gkey)) end
   retireNear(t)
   for _, sl in pairs(t.slots or {}) do slotDrop(sl) end
   for w, v in pairs(t.oldSkin or {}) do       -- (a geotile's previous skin and replaced parts: road geotiles below)
@@ -3050,6 +3056,11 @@ function M.update(gov, currentAnchor, player, view, a, dtSim, dtReal)
       end
       -- (a deck or road surface: its far bridge piece hides this frame, flushFar)
       if ok and t.geo and (q.what == 'deck' or q.what == 'road') then M._markBridge(t.gkey) end
+      if ok and t.geo and q.what == 'signs' and t.signTreeGap == nil then
+        local changed = M._signClearance.set(t.gkey, t.frame, t.data.regionalSigns)
+        M._refreshSignTrees(changed)
+        t.signTreeGap = changed ~= nil
+      end
       if ok and M.onKeepupPart then M.onKeepupPart(q.what, t) end     -- (keepup.lua: a debug recorder)
       if ok then
         if not isRoad then t.cq = t.cq or {}; t.cq[q.what] = q end
@@ -3806,6 +3817,7 @@ end
 
 -- The level ended: its objects are gone with it.
 function M.reset()
+  M._refreshSignTrees(M._signClearance.reset())
   M._resetBuildings()
   M._contentObjs = {}
   M.swapCancel()            -- (a generation swap's tiles and parts go with the level)

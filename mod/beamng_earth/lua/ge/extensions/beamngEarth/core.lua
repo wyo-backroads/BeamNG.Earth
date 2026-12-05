@@ -1270,7 +1270,7 @@ M._netq = { q = {}, head = 1, cost = {}, budgetMs = 4.0, busyMs = 12.0, busyN = 
   urgent = { terrain_ready = true, terrain_ready_set = true, terrain_refresh = true, terrain_error = true,
     swap_begin = true, swap_end = true, swap_abort = true,
     block_base = true, terrain_patch = true, ground_ahead = true, deck_spans = true, status = true, load_progress = true, where_result = true, geocode_result = true, stations_result = true,
-    route_result = true, random_place_result = true, runtime_profiler_pong = true, plate_departments_result = true } }
+    route_result = true, random_place_result = true, runtime_profiler_pong = true } }
 -- Pure: may a ready block (its terrain message msg) be taken now as far as its photo goes? Detail mode: not one that came
 -- without its photo (the level's flat brown base until its block_base, which fills msg.base) while the block in use
 -- shows one (shown: terrain.base()). It is follow.decide's gate, so only until the hard commit distance: past it the
@@ -1330,7 +1330,6 @@ function M.netBacklog() return #M._netq.q - M._netq.head + 1 + (net.decodeBacklo
 if net.setUrgent then net.setUrgent(M._netq.urgent) end  -- (net.lua decodes these at once while other payloads wait to be decoded)
 
 M._terrainFiles = require('beamngEarth/terrainfiles')
-M._regionalPlates = require('beamngEarth/regionalplates')
 
 local function onMessage(msg)
   local t = msg.type
@@ -1819,8 +1818,6 @@ local function onMessage(msg)
     roads.onFarDrop(msg, 'H')
   elseif t == 'where_result' then
     statusbar.onResult(msg)
-  elseif t == 'plate_departments_result' then
-    M._regionalPlates.result(msg)
   elseif t == 'map_labels_result' then       -- the 3D map's labels (map3d.lua; server maplabels.py)
     local m3 = rawget(_G, 'beamngEarth_map3d')
     if m3 and m3.onMapLabels then m3.onMapLabels(msg) end
@@ -3227,7 +3224,7 @@ local function onUpdate(dtReal, dtSim)
   gov:setFarCap(governor.FAR_CAP_MS)    -- (PR #1128's far cap; FAR_CAP_MS 0: off, the old behaviour as a whole)
   gov:setLoading(cover or st.slowFor > SLOW_S)
   gov:setCover(cover and M._cover.GOV)   -- (governor.lua: the cover's budget, frame cap and heavy slots)
-  gov:beginFrame(farfield.hasWork() or roads.hasWork() or M._trafficvisuals.hasWork() or M._regionalPlates.hasReady())
+  gov:beginFrame(farfield.hasWork() or roads.hasWork() or M._trafficvisuals.hasWork())
   gov:chargeEngine(engineTickMs())     -- what the engine spent on last frame's new tiles (governor.lua)
   -- The server's messages, in order, up to a budget a frame (NET_BUDGET_MS; NET_BUSY_MS while NET_BUSY_N or more wait;
   -- none while loading), at least one: a burst was handled in one frame, 40-170 ms "net" hitches on a 120 mph drive,
@@ -3436,12 +3433,6 @@ local function onUpdate(dtReal, dtSim)
       if not ok then M._trafficvisuals.reset(); log('E', 'beamngEarth', 'distant traffic: ' .. tostring(err)) end
     end
     t = mark('trafficvisuals', t)
-    if st.inOurLevel and st.anchor and st.block and not st.lagProbe and not st.paused
-        and M._regionalPlates.hasWork() and not (st.pending and st.pending.purpose == 'teleport') and M.groundReady() then
-      local ok, err = pcall(M._regionalPlates.update, st.anchor, st.clock, net.isConnected() and net.send or nil,
-                            gov, beammp.inSession())
-      if not ok then M._regionalPlates.clearPending(); log('W', 'beamngEarth', 'regional plates: ' .. tostring(err)) end
-    end
     updateSky(dtReal)
     updateGuard()
     M._deckGuardStep(dtReal, dtSim)
@@ -3555,7 +3546,6 @@ local function onLevelStart()
   M._psum.epDone, M._psum.epAt = false, 0
   M._gcpace.reset()               -- (the level's load ran full collections of its own: estimate afresh)
   if not st.inOurLevel then return end
-  if be and be.getPlayerVehicleID then M._regionalPlates.seed(be:getPlayerVehicleID(0)) end
   -- the player's traffic / parked cars choice, before freeroam spawns them on a map without our roads yet
   navgraph.takeChoice(rawget(_G, 'freeroam_freeroam') and freeroam_freeroam.spawningOptionsHelper)
 
@@ -3622,7 +3612,6 @@ local function onClientPreStartMission(levelPath)
 end
 
 local function onClientEndMission()
-  M._regionalPlates.reset()
   terrain.finishShadowFrame()
   notePlayerPos(true)
   pcall(require('beamngEarth/ground').setLevel, false)
@@ -3692,7 +3681,6 @@ end
 M.onFilesChanged = onFilesChanged
 
 local function onExtensionUnloaded()
-  M._regionalPlates.reset()
   terrain.finishShadowFrame()
   pcall(require('beamngEarth/ground').setLevel, false)     -- (the stock terrain query back)
   M._trafficvisuals.reset()
@@ -4449,23 +4437,14 @@ M.onVehicleSwitched = function(oldId, newId, player)
 end
 -- (vehicles spawned / removed, traffic's pooled ones shown / hidden: a slow frame's context in the anonymous summary;
 -- GitHub #594, freezes as traffic despawns)
-M.onVehicleSpawned = function(id)
+M.onVehicleSpawned = function()
   M._psum.mod.note('spawn')
-  if st.inOurLevel then M._regionalPlates.spawn(id) end
 end
-M.onVehicleDestroyed = function(id)
+M.onVehicleDestroyed = function()
   M._psum.mod.note('despawn')
-  if st.inOurLevel then M._regionalPlates.destroyed(id) end
 end
-M.onVehicleReplaced = function(id)
-  if st.inOurLevel then M._regionalPlates.replace(id) end
-end
-M.onLicensePlateChanged = function(text, id, design)
-  if st.inOurLevel then M._regionalPlates.changed(text, id, design) end
-end
-M.onVehicleActiveChanged = function(id, active)
+M.onVehicleActiveChanged = function(_, active)
   M._psum.mod.note(active and 'spawn' or 'despawn')
-  if st.inOurLevel and active then M._regionalPlates.activate(id) end
 end
 M.onClientEndMission = onClientEndMission
 M.onExit = function() notePlayerPos(true); if st.inOurLevel then pcall(trees.saveShapes, true) end end           -- the game closing (a crash or a kill: the last periodic one)
@@ -4482,11 +4461,9 @@ M._addons = require('beamngEarth/addons')       -- the Add-ons page's game side 
 M._codeswap = require('beamngEarth/codeswap')
 pcall(M._codeswap.remember)
 M.onModActivated = function(mod)
-  M._regionalPlates.refreshPack()
   pcall(M._codeswap.check, 'turned on: ' .. tostring(type(mod) == 'table' and mod.modname or '?'), true)
 end
 M.onModDeactivated = function(mod)
-  M._regionalPlates.refreshPack()
   -- first: BeamMP switching the player's own copy off in a session arms its switch back on at the session's end (a job
   -- the swap below and the server copy's deletion leave in place: beammp.lua), whatever copy the server sent
   pcall(beammp.onModDeactivated, mod)

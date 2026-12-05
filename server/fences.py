@@ -742,12 +742,17 @@ def inferred_rows(frame, houses, rings, walks, carriageways, barriers, paved, gr
             entry = length * (.32 if furniture._h01("fr-yard-entry", seed) < .5 else -.32)
         # An open gate stays wide enough for a car, with clearance for the shrub's crown.
         gap_half = 2.2 if style == "hedge" else 1.6
-        for start, finish in ((-length / 2, entry - gap_half), (entry + gap_half, length / 2)):
-            start, finish = max(start, -length / 2), min(finish, length / 2)
-            if finish - start >= (.9 if style == "hedge" else .72):
-                line = np.array([centre + start * tangent, centre + finish * tangent])
-                pending.extend(_french_panel_row(style, p, d, panel_m)
-                               for p, d, panel_m in _french_panels(style, line))
+        minimum = .9 if style == "hedge" else .72
+        spans = ((-length / 2, min(entry - gap_half, length / 2)),
+                 (max(entry + gap_half, -length / 2), length / 2))
+        spans = [(start, finish) for start, finish in spans if finish - start >= minimum]
+        # A fragment shorter than a panel only reads as a gate return if the other side exists.
+        if style != "hedge" and len(spans) == 1 and spans[0][1] - spans[0][0] < PANEL_M:
+            continue
+        for start, finish in spans:
+            line = np.array([centre + start * tangent, centre + finish * tangent])
+            pending.extend(_french_panel_row(style, p, d, panel_m)
+                           for p, d, panel_m in _french_panels(style, line))
     pending = [r for r in _clear_hedges(pending, road_bands + access) if r is not None]
     if not pending:
         return []

@@ -8,11 +8,9 @@ import unittest
 import unittest.mock
 from pathlib import Path
 from unittest import mock
-from zipfile import ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import install  # noqa: E402
-import start  # noqa: E402
 
 
 class SetupVenv(unittest.TestCase):
@@ -175,66 +173,32 @@ class ModActive(unittest.TestCase):
             self.assertFalse(install.ensure_mod_active(d))
 
 
-class FrenchPlatePack(unittest.TestCase):
-    def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
-        patcher = mock.patch.object(start, "ROOT", str(self.root))
-        patcher.start()
-        self.addCleanup(patcher.stop)
-        self.source = self.root / start.FRENCH_PLATE_PACK
-        self.user = self.root / "user"
-        self.mod = self.user / "mods" / start.FRENCH_PLATE_PACK
-        self.make_pack(self.source)
+class ManagedModUpdate(unittest.TestCase):
+    def test_replaces_obsolete_glyphs_in_earth_and_leaves_standalone_mods(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source, user = root / "source", root / "user"
+            source.mkdir()
+            mods = user / "mods"
+            earth = mods / "unpacked" / install.MOD_NAME
+            glyph = earth / "vehicles/common/licenseplates/beamng_earth_fr/glyphs/65.png"
+            glyph.parent.mkdir(parents=True)
+            glyph.write_bytes(b"obsolete generated glyph")
 
-    @staticmethod
-    def make_pack(path, value=b"original"):
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with ZipFile(path, "w") as archive:
-            for asset in start.FRENCH_PLATE_ART:
-                archive.writestr(asset, value)
+            copies = (mods / "French plates.zip", mods / "repo" / "French plates.ZIP",
+                      mods / "unpacked" / "French plates" / "platefont.json")
+            for copy in copies:
+                copy.parent.mkdir(parents=True, exist_ok=True)
+                copy.write_bytes(b"standalone plate mod")
 
-    def test_fresh_install_and_relaunch(self):
-        self.assertEqual(start.install_french_plate_pack(self.user), self.mod)
-        self.assertEqual(self.mod.read_bytes(), self.source.read_bytes())
-        self.make_pack(self.source, b"new source")
-        self.assertEqual(start.install_french_plate_pack(self.user), self.mod)
-        self.assertNotEqual(self.mod.read_bytes(), self.source.read_bytes())
-        self.assertEqual(list(self.mod.parent.glob("*.zip")), [self.mod])
+            with mock.patch.object(install, "MOD_SRC", str(source)), \
+                    mock.patch.object(install.modtextures, "plan", return_value={}):
+                self.assertEqual(install.install_mod(str(user), True, dry_run=False, quiet=True), "updated")
 
-    def test_repo_install_stays_the_single_copy(self):
-        existing = self.mod.parent / "repo" / "mj3zkrq2s.zip"
-        self.make_pack(existing)
-        self.assertEqual(start.install_french_plate_pack(self.user), existing)
-        self.assertFalse(self.mod.exists())
-        self.assertTrue(existing.exists())
-
-    def test_unpacked_copy_supplies_glyphs(self):
-        pack = self.mod.parent / "unpacked" / "my-plates"
-        for name in start.FRENCH_PLATE_ART:
-            path = pack / name
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(b"original")
-        self.assertEqual(start.install_french_plate_pack(self.user), pack)
-        self.assertFalse(self.mod.exists())
-
-    def test_glyph_cache_does_not_trigger_a_mod_reinstall(self):
-        pack = self.mod.parent / "unpacked" / install.MOD_NAME
-        pack.mkdir(parents=True)
-        old = install.tree_hash(pack)
-        glyph = pack / install.GENERATED_PLATE_GLYPHS / "65.png"
-        glyph.parent.mkdir(parents=True)
-        glyph.write_bytes(b"prepared")
-        self.assertEqual(install.tree_hash(pack), old)
-
-    def test_name_conflict_keeps_the_existing_file(self):
-        self.mod.parent.mkdir(parents=True)
-        self.mod.write_bytes(b"other or incomplete ZIP")
-        start.install_french_plate_pack(self.user)
-        self.assertEqual(self.mod.read_bytes(), b"other or incomplete ZIP")
-        other = self.mod.with_name("BeamNG-Earth-" + self.mod.name)
-        self.assertEqual(other.read_bytes(), self.source.read_bytes())
+            self.assertFalse(glyph.exists())
+            self.assertTrue(earth.is_dir())
+            for copy in copies:
+                self.assertEqual(copy.read_bytes(), b"standalone plate mod")
 
 
 class RunningGameReload(unittest.TestCase):

@@ -1068,6 +1068,8 @@ def _build(aid, lat, lon, hm_zoom, q, cx, cy, size, out_dir, name, ter_name=None
     info = fast._ef.build_block(heights, paint, None if provisional else holes, frame, (cx, cy), _s.surface,
                                 None if provisional else getattr(_s, "sea", None), bc, g, keep, out_dir,
                                 name, ter_name, heightmap.SQUARE, WATER_BED_M, True)
+    if field_heights is not None and field_heights.waiting:
+        info['farmWait'] = tuple(sorted(field_heights.waiting))
     info["started"], info["finished"] = started, time.time()
     return info
 

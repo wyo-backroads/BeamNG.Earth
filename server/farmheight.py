@@ -31,6 +31,7 @@ class FieldHeights:
         self.y0 = heightmap.lattice_index(cy, size) * heightmap.SQUARE
         self.read = None
         self.incomplete = set()
+        self.waiting = set()
         self.seconds = 0.
 
     def _inputs(self):
@@ -41,11 +42,11 @@ class FieldHeights:
         y = self.y0 + np.array([-ROAD_HALO_M, edge])
         lat, lon = _coords(self.frame, x, y)
         with revisit.scope() as reads:
-            land = self.surveys.lots(lat, lon)
+            land = self.surveys.lots(lat, lon, waiting=self.waiting)
             fields = any(f is not None and len(f) and f.attrs.get('class') is not None
                          and 'farmland' in f.attrs['class'] for f in land)
-            roads, complete = self.surveys.roads(lat, lon) if fields else ([], True)
-        self.read = land, [layer for layer in roads if layer is not None], fields, reads.complete and complete
+            roads, complete = self.surveys.roads(lat, lon, waiting=self.waiting) if fields else ([], True)
+        self.read = land, [layer for layer in roads if layer is not None], fields, reads.complete and complete and not self.waiting
         return self.read
 
     def _patch(self, x0, y0, size, land, roads):
@@ -57,8 +58,10 @@ class FieldHeights:
         count = math.ceil(size / stride) + (stride - 1)
         shift = (np.arange(count + 2 * halo, dtype=np.float64) - halo) * RELIEF_SQUARE_M
         lat, lon = _coords(self.frame, x0 + shift, y0 + shift)
-        classes, complete = self.surveys.classes(lat, lon, fetch=True)
-        if not complete:
+        waiting = set()
+        classes, complete = self.surveys.classes(lat, lon, waiting=waiting)
+        if waiting or not complete:
+            self.waiting.update(waiting)
             return None, False
         origin = x0 + shift[0], y0 + shift[0]
         blocked = farmrelief_mask.blocked(self.frame, lat, lon, self.surveys.md, origin=origin,

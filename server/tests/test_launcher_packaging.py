@@ -50,12 +50,12 @@ def root_closure(start="launcher.py"):
 
 
 class SourceZipTest(unittest.TestCase):
-    def test_french_launchers_and_plate_tool_are_packed(self):
+    def test_french_launchers_are_packed(self):
         pkg = package()
         self.assertIn("tester_france.sh", pkg.FILES)
         self.assertIn("tester_france.sh", pkg.EXECUTABLE)
         self.assertIn("tester_france.bat", pkg.FILES)
-        self.assertIn("tools/build_fr_license_plates.py", pkg.TOOLS)
+        self.assertNotIn("tools/build_fr_license_plates.py", pkg.TOOLS)
 
     def test_every_root_module_of_the_launcher_is_packed(self):
         pkg = package()

@@ -1,4 +1,6 @@
 """Relief stays continuous when terrain generation switches from full blocks to new chunks."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -8,6 +10,7 @@ import numpy as np
 import farmheight
 import geodesy
 import heightmap
+import mapcells
 import mapgeom
 import revisit
 
@@ -22,8 +25,8 @@ class FieldHeightsTest(unittest.TestCase):
         field = mapgeom.build("land_use", np.array(["field"]), [(mapgeom.POLYGON, [[ring]])])
         field.attrs["class"] = np.array(["farmland"])
         self.surveys = SimpleNamespace(
-            lots=lambda lat, lon: [field], roads=lambda lat, lon: ([None], True), md=None,
-            classes=lambda lat, lon, fetch: (np.full(lat.shape, 40, np.uint8), True),
+            lots=lambda lat, lon, waiting: [field], roads=lambda lat, lon, waiting: ([None], True), md=None,
+            classes=lambda lat, lon, waiting: (np.full(lat.shape, 40, np.uint8), True),
         )
 
     def test_cold_and_incremental_heights_match_on_both_resolutions(self):
@@ -46,7 +49,13 @@ class FieldHeightsTest(unittest.TestCase):
                 self.assertEqual(warm.incomplete, set())
 
     def test_missing_cover_defers_and_discards_only_affected_chunks(self):
-        self.surveys.classes = lambda lat, lon, fetch: (None, False)
+        cell = mapcells.cell_of(47.40692, 5.08173)
+
+        def pending_cover(lat, lon, waiting):
+            waiting.add((cell, 'landcover'))
+            return None, False
+
+        self.surveys.classes = pending_cover
         side = heightmap.CHUNK
         heights = farmheight.FieldHeights(self.frame, self.surveys, 0., 0., 2 * side)
         x = np.arange(side, dtype=np.float64) * heightmap.SQUARE
@@ -56,6 +65,7 @@ class FieldHeightsTest(unittest.TestCase):
             self.assertIs(heights.add(lat.ravel(), lon.ravel(), original), original)
             self.assertFalse(build.complete)
         self.assertEqual(heights.incomplete, {(0, 0)})
+        self.assertEqual(heights.waiting, {(cell, 'landcover')})
 
         cache = heightmap.ChunkCache()
         cache.put((0, 0), original)
@@ -63,6 +73,32 @@ class FieldHeightsTest(unittest.TestCase):
         cache.discard(heights.incomplete)
         self.assertIsNone(cache.get((0, 0)))
         self.assertIs(cache.get((-1, 0)), original)
+
+    def test_coarse_terrain_file_has_a_drivable_furrow_profile(self):
+        with TemporaryDirectory() as directory, patch.object(heightmap, 'SQUARE', 2.):
+            size = 128
+            centre = (0., 0.)
+            field = farmheight.FieldHeights(self.frame, self.surveys, *centre, size)
+            path = Path(directory)
+            q = 1 / 256
+
+            def bake(name, relief):
+                keep = {}
+
+                def elevation(lat, lon):
+                    base = np.full(lat.shape, 100., np.float64)
+                    return field.add(lat, lon, base) if relief else base
+
+                info = heightmap.generate(self.frame, elevation, str(path / f'{name}.png'), *centre,
+                                          q=q, size=size, keep=keep)
+                target = path / f'{name}.ter'
+                heightmap.write_ter(str(target), keep['qgrid'], np.zeros((size, size), np.uint8), ['dirt'])
+                samples = np.frombuffer(target.read_bytes(), '<u2', size * size, 5).reshape((size, size))
+                return info['zBase'] + q * samples
+
+            displacement = bake('furrows', True) - bake('flat', False)
+            self.assertGreater(float(np.ptp(displacement)), .32)
+            self.assertLess(float(np.abs(np.diff(displacement, axis=0)).max()) / 2., .17)
 
 
 if __name__ == "__main__":
