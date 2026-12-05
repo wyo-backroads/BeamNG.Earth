@@ -3848,8 +3848,9 @@ class Server:
                 if french_town and places.ENABLED:
                     import frtownprops
 
+                    access = [*paved_drives, *((ch['n'], ch['w'] / 2) for ch in (*guardrail_decks, *rail_decks))]
                     props.extend(frtownprops.rows(anchor.frame, box, self.mapdata, elev, near_roads, sign_obstacles, props,
-                                                 walks=walks))
+                                                 walks=walks, access=access))
             except fast.NativeMissing:
                 raise
             except Exception as ex:

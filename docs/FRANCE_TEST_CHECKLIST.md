@@ -40,7 +40,7 @@ The tester uses BeamNG’s stock plate fallback. An update removes the old map-s
 
 ## Streets, shopfronts and rural scenery
 
-- **Paris and town centres.** Look for small stock BeamNG trees, awnings, black sidewalk bollards, corner rails, cobbled squares, still-water fountains and café seating. Furniture needs a suitable mapped location and clear space away from road lanes and ramps.
+- **Paris and town centres.** Look for small stock BeamNG trees, awnings, black sidewalk bollards, corner rails, cobbled squares, still-water fountains and café seating. Mapped pedestrian squares can also get a bench and litter bin where the furniture is missing and there is a clear walking aisle. Existing mapped furniture takes priority.
 - **Shopfronts.** Check fitted awnings, café tables and chairs, produce and baguette displays. This tester removes generated storefront signs and their streaming work.
 - **Paris fixes.** Listen and look for cobbles on Avenue de Ségur. Check that the dome at Hôtel des Invalides is seated on its base and that the Eiffel Tower lighting comes on at night.
 - **Town, farm and construction props.** This switch is on by default under BeamNG.Earth’s **World** settings. In towns, look for more wheelie bins, skips and shop displays. Near farm buildings, look for tractors, hay trailers, stacked square bales, covered firewood and milk churns. Toggle the switch at a loaded site and check that permanent signs, walls, bollards and round field bales stay visible.
@@ -53,6 +53,7 @@ The tester uses BeamNG’s stock plate fallback. An update removes the old map-s
 - **Dijon D700 guides.** Drive both approaches at the Varois-et-Chaignot and Couternon exits. Approach-specific signs now use directional destination fallbacks for the affected connections.
 - **Nationwide destination fallback.** Where evidence is available, check motorway and ordinary road route numbers, directional arrows, place names, motorway panels, service destinations and names. Start at the Marck A16 approach and then try a similar route elsewhere in France.
 - **French rural and motorway details.** Look for campsites, service and toll approaches, route panels, priority signs, emergency phones and shoulder lay-bys, tunnel entrance and exit signs, and local attractions. Their placement depends on available map data.
+- **Inferred roadside details.** Mapped and reviewed equipment takes priority over inferred candidates on the same approach. Long motorway tunnels and documented speed-control corridors can receive overhead gantries where the road geometry leaves room. Inferred displays use a documented normal speed when it agrees with the road data. Other displays are dark. Eligible motorway approaches to named river crossings can get a river-name board where the verge has room.
 - **French viaducts.** Check the two horizontal steel rails, regularly spaced braces and low concrete curb on eligible long bridges. At Nantua, drive the westbound deck back toward Chamoise to check the transitions and the middle of the span.
 - **Speed reminders.** Check for more frequent **RAPPEL** plates below confirmed speed limits on motorways and selected rural roads. Surveyed positions are used where they match one unique carriageway and its current mapped limit. Drive the posted direction to see the front of the board.
 - **Destination distances.** Look for more frequent blue kilometre boards on connected motorways and divided trunk roads. Locations with known destinations are sampled every 20 km, with route distances estimated from the directed road network. Photographed and mapped distance boards take priority.
@@ -134,6 +135,11 @@ Coordinates point to the feature or an approach area. Choose a nearby driving la
 | A40, west approach to Chamoise | `46.12892, 5.55299` | Drive east for straight two-lane digital gantries. The second has a dark message panel to the right of the lane heads. |
 | A40 Chamoise–Nantua viaduct | `46.14123, 5.61330` | Drive east out of the tunnel for the two steel rails along each deck edge, then return west to check the grade through the middle of the span |
 | A40 Nantua viaduct speed gantry | `46.14147, 5.62571` | Drive east for the curved portal with two illuminated **110** faces. The lane displays show a fixed reference state. |
+| A40 westbound Chamoise approach | `46.14166, 5.62664` | Head west across the viaduct for dark curved gantries on the approach to the tunnel |
+| A63 southbound toward Bayonne | `44.74773, -0.69920` | Look for a dark two-lane gantry on the regulated stretch south of Bordeaux |
+| A22 toward Lille | `50.75752, 3.15118` | Head southwest for the first of four gantries placed from the documented motorway reference points. Look for two **110** faces at this station. |
+| A25 toward Lille | `50.71062, 2.77671` | Look for two **130** faces above the Lille-bound lanes, with the supports outside the pavement |
+| A10, La Loire at Tours | `47.40374, 0.71329` | Look for the black river-name board on the approach to the crossing |
 | A40 Sylans exit 9 eastbound | `46.15042, 5.64052` | Head northeast for the 500 m Saint-Germain-de-Joux and Aire du Lac guide |
 | A40 Sylans exit 9 westbound | `46.15986, 5.65123` | Head southwest for the 150 m Nantua and Aire des Neyrolles guide, then the decision gantry |
 | Route du Val-Fleury westbound | `45.5228189, 4.4992638` | Start at heading 246° and follow the bend to the 80 km/h **RAPPEL** board |
@@ -160,7 +166,9 @@ Coordinates point to the feature or an approach area. Choose a nearby driving la
 | Lyon, ECAM Bonnetain building | `45.76546, 4.82450` | Check the classroom building’s façade |
 | Lyon, Roman theatre | `45.75953, 4.82159` | Face northwest. Check that the two tall white blocks are gone from the garden by the paths. |
 | Paris, Pitié-Salpêtrière | `48.83680, 2.36442` | Check the Antonin Gosset hospital building for a civilian façade |
-| A89 Violay | `45.8642208, 4.3782243` | Heading 246° for tunnel signs |
+| Dijon, Place des Cordeliers | `47.31900, 5.04038` | Look for a bench and litter bin near the edge of the pedestrian square |
+| Dijon, Place des Ducs de Bourgogne | `47.32209, 5.04224` | Check that the mapped bench and litter bin have no generated duplicates |
+| A89 Violay | `45.8642208, 4.3782243` | Head 246° for the inferred dark approach gantry and tunnel signs |
 | A26 Thérouanne | `50.6691201, 2.2528845` | Heading 331° for the roadside SOS installation |
 
 For a bug report, note coordinates, heading, whether the area was already cached, and what happened when driving the opposite approach or revisiting the tile. A screenshot and the matching server-log timestamp help identify the affected tile. Saved performance reports are in `beamngEarth/reports/` inside the active BeamNG user folder.

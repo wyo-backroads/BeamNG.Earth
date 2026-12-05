@@ -1,4 +1,4 @@
-"""Small French models on mapped furniture, terrace, shop and waste sites."""
+"""Small French models on mapped furniture, terrace, plaza, shop and waste sites."""
 
 import hashlib
 import math
@@ -10,7 +10,7 @@ import dnp
 import geotiles
 
 
-SIGNATURE = 'fr-town-props-5'
+SIGNATURE = 'fr-town-props-6'
 MODELS = {
     'recyclebin': ('fr_bottle_bank', 1.72, 1.28, (.90, .82)),
     'bikestand': ('fr_cycle_rack', 1.18, .92, (1.04, .45)),
@@ -47,6 +47,10 @@ WASTE_CLASSES = ('amenity', 'construction', 'industrial', 'works', 'service', 'r
                  'waste_disposal', 'waste_transfer_station', 'waste_management')
 PASSAGE_M = 1.45
 PROP_REACH = {'container': 6.4, 'fr_cafe_set': 1.65, 'fr_rolloff_skip': 2.2}
+PLAZA_SEATS = (('bench', -.8, (1., .34)), ('bin', 1.1, (.27, .27)))
+PLAZA_SEAT_MIN_AREA_M2 = 180.
+PLAZA_SEAT_MAX_SPAN_M = 100.
+PLAZA_SEAT_TILE_LIMIT = 2
 
 # One bottle bank is visible in the Hénoville reference near the mapped stop.
 # The two Calais cafés have verified outdoor seating.
@@ -193,16 +197,28 @@ def _squares(frame, box, layers):
         boxes = feats.boxes(frame)
         want &= np.all(boxes[:, :2] <= high, axis=1) & np.all(boxes[:, 2:] >= low, axis=1)
         materials = feats.attrs.get('surface')
+        levels = feats.attrs.get('level')
         for i in np.flatnonzero(want):
             tags = _tags(feats, int(i))
             mat = str((materials[i] if materials is not None else None) or tags.get('surface', '')).lower()
             if (mat in plazas.UNPAVED or tags.get('access') in ('no', 'private')
                     or tags.get('motor_vehicle') in ('yes', 'designated')):
                 continue
-            for part in feats.parts(int(i)):
+            parts = feats.parts(int(i))
+            public_square = feats.attrs['class'][i] == 'plaza' or tags.get('place') == 'square'
+            level = float(levels[i]) if levels is not None else 0.
+            complete = len(parts) == 1 and (feats.clipped is None or not feats.clipped[i])
+            driving = any(tags.get(k, '') not in ('', 'no') for k in ('vehicle', 'motor_vehicle', 'motorcar'))
+            driving |= any(k in tags for k in ('vehicle:conditional', 'motor_vehicle:conditional', 'motorcar:conditional'))
+            ground = tags.get('level', '0') in ('', '0') and (not math.isfinite(level) or level == 0.)
+            outdoors = tags.get('indoor') != 'yes' and tags.get('location', '') in ('', 'outdoor')
+            public = tags.get('access', '') in ('', 'yes', 'public', 'permissive') and tags.get('foot') != 'no'
+            seating = public_square and complete and not driving and ground and outdoors and public
+            seat_id = str(feats.ids[i]) if seating else None
+            for part in parts:
                 rings = tuple(signplacement.ring_of(np.column_stack(mapgeom.enu_xy(feats, frame, p))) for p in part)
                 if rings and rings[0] is not None:
-                    yield rings[0], tuple(r for r in rings[1:] if r is not None)
+                    yield rings[0], tuple(r for r in rings[1:] if r is not None), seat_id
 
 
 def _on_square(point, squares):
@@ -397,7 +413,9 @@ def _mapped_sites(frame, md, box, urban, service_roads, walk_cover, home_streets
         # scenery pass. Explicit outdoor seating also exists beside rural roads.
         batches.append(ready(keys))
     venues = [record for layers in batches for record in sorted(_terraces(frame, box, layers), key=lambda r: r[0])]
-    squares = tuple(_squares(frame, box, land)) if urban else ()
+    sites = tuple(_squares(frame, box, land)) if urban else ()
+    squares = tuple((ring, holes) for ring, holes, _ in sites)
+    square_seats = {ident: (ring, holes) for ring, holes, ident in sites if ident is not None}
     shops = []
     if urban or walk_cover:
         import mapdata
@@ -431,7 +449,7 @@ def _mapped_sites(frame, md, box, urban, service_roads, walk_cover, home_streets
                 if point is not None and _near(box, point):
                     shops.append((str(feats.ids[i]), np.asarray(point), SHOP_MODELS[family], None))
     homes = _home_bins(frame, box, areaprops._layers(md, keys, 'buildings')) if home_streets else ()
-    return venues, squares, shops, list(_waste_sites(frame, box, (*infra, *land))), list(homes)
+    return venues, squares, shops, list(_waste_sites(frame, box, (*infra, *land))), list(homes), square_seats
 
 
 def _within_site(probes, site):
@@ -577,7 +595,116 @@ def _site_rows(frame, box, elev, streets, closest, squares, walks, shops, waste,
     return result
 
 
-def rows(frame, box, md, elev, roads, obstacles=None, occupied=(), *, walks=(), countries_at=None):
+def _plaza_seating_edges(ring, holes):
+    from plazas import _inside_many
+    from signplacement import Context
+
+    if np.ptp(ring, axis=0).max() > PLAZA_SEAT_MAX_SPAN_M:
+        return
+    ends = np.roll(ring, -1, axis=0)
+    area = .5 * float(np.sum(ring[:, 0] * ends[:, 1] - ring[:, 1] * ends[:, 0]))
+    if area < PLAZA_SEAT_MIN_AREA_M2:
+        return
+    edges = ends - ring
+    lengths = dnp.norm(edges, axis=1)
+    midpoints = (ring + ends) / 2.
+    # Round the ranking so a change of ENU frame does not flip equal-length edges.
+    order = sorted(np.flatnonzero(lengths >= 6.), key=lambda i: -round(float(lengths[i]), 1))
+    cutouts = Context(holes)
+    for i in order[:8]:
+        along = edges[i] / lengths[i]
+        inward = np.array([-along[1], along[0]])    # ring_of returns a counterclockwise boundary
+        point = midpoints[i] + 1.25 * inward
+        # Provide an open strip 2.6 m deep in front of the bench and bin. A
+        # grid also rules out edge cut-ins between the rectangle's vertices.
+        probes = np.array([point + along * a + inward * b for a in np.linspace(-2.2, 2.2, 12)
+                           for b in np.linspace(-.6, 3.2, 11)])
+        room = probes[[0, 10, -1, -11]]
+        if _inside_many(ring, probes).all() and cutouts.clear_polygon(room, .18):
+            yield point, along, inward, room
+
+
+def _plaza_seating_rows(frame, box, md, elev, roads, obstacles, walks, access, used, squares, countries_at):
+    import areaprops
+    import parking
+    import plazas
+    import revisit
+    import signplacement
+
+    sites = []
+    for ident, (ring, holes) in sorted(squares.items()):
+        edges = _plaza_seating_edges(ring, holes)
+        first = next(edges, None)
+        if first is not None and geotiles.box_owns(box, *first[0]):
+            # The first geometrically suitable edge owns the whole square.
+            # Its tile can try a different edge if a road or drive crosses it.
+            sites.append((ring, [first, *(seat for seat in edges if geotiles.box_owns(box, *seat[0]))]))
+    if not sites:
+        return []
+
+    # Query the original footprints and the mapped-furniture halo. A mapped
+    # instance across the tile boundary counts even though its row is owned there.
+    margin = max(areaprops.INFERRED_DROP['bench'], areaprops.INFERRED_DROP['bin'])
+    x0, y0, x1, y1 = _bounds(np.vstack([ring for ring, _ in sites]))
+    halo = (x0-margin, y0-margin, x1+margin, y1+margin)
+    keys = areaprops._keys_of(frame, halo)
+    if not keys:
+        return []
+    with revisit.scope() as infrastructure:
+        mapped = areaprops._street_points(frame, md, keys, halo)
+        parked = parking.lot_rings(frame, areaprops._layers(md, keys, 'infrastructure'))
+    if not infrastructure.complete:
+        return []
+    lanes = [(spec.width / 2., points) for _, spec, points, _ in roads]
+    lanes.extend((half, line) for line, half in access)
+    travel = signplacement.pavement(lanes, [*parked, *(ring for ring, *_ in _walks(walks))])
+    if countries_at is None:
+        import countrybounds
+
+        countries_at = countrybounds.bundled().codes_at
+
+    rows, placed = [], 0
+    for ring, seats in sites:
+        if placed >= PLAZA_SEAT_TILE_LIMIT:
+            break
+
+        seat = next((seat for seat in seats if travel.clear_polygon(seat[3], .4)
+                     and obstacles.clear_polygon(seat[3], .3)), None)
+        if seat is None:
+            continue
+        point, axis, inward, room = seat
+        neighbours = [(kind, q, .4 if kind == 'bin' else PROP_REACH.get(kind, .85)) for kind, q in used
+                      if dnp.norm(q-point) < 5. + PROP_REACH.get(kind, .85)]
+        if any(abs(float(dnp.dot(q-point, axis))) < 2.2 + radius
+               and .6 - radius < float(dnp.dot(q-point, inward)) < 3.2 + radius for _, q, radius in neighbours):
+            continue
+        lat, lon, _ = frame.enu_to_geodetic(room[:, 0], room[:, 1], np.zeros(len(room)))
+        if any(code != 'FR' for code in countries_at(np.column_stack((lat, lon)))):
+            continue
+        covered = {kind for kind, _, _, x, y, _ in mapped if kind in ('bench', 'bin')
+                   and (dnp.norm(np.array([x, y]) - point) < areaprops.INFERRED_DROP[kind]
+                        or signplacement.inside((x, y), ring))}
+        count = len(rows)
+        yaw = round(math.degrees(dmath.atan2(axis[1], axis[0])), 1) % 360.
+        for group, offset, half in PLAZA_SEATS:
+            if group in covered:
+                continue
+            q = point + offset * axis
+            if any(kind == group and dnp.norm(q-other) < 8. for kind, other in used):
+                continue
+            if any(dnp.norm(q-other) < float(dnp.norm(half)) + radius for _, other, radius in neighbours):
+                continue
+            z = _ground_height(frame, elev, _samples(q, axis, inward, half))
+            if z is not None:
+                rows.append([group, round(float(q[0]), 2), round(float(q[1]), 2), round(z + plazas.LIFT_M, 2),
+                             yaw, 1., areaprops.STREET_MODELS[group][2], .15])
+                used.append((group, q))
+        if len(rows) != count:
+            placed += 1
+    return rows
+
+
+def rows(frame, box, md, elev, roads, obstacles=None, occupied=(), *, walks=(), access=(), countries_at=None):
     """Fit French public and service-side props to their existing sites."""
     from worldprops import _Once
 
@@ -591,8 +718,11 @@ def rows(frame, box, md, elev, roads, obstacles=None, occupied=(), *, walks=(), 
     urban = any(row[1].urban for row in streets)
     service_roads = any(row[1].cls in SERVICE_STREETS for row in streets)
     home_streets = obstacles is not None and any(row[1].cls in HOME_STREETS for row in streets)
-    venues, squares, shops, waste, homes = (_mapped_sites(frame, md, box, urban, service_roads, bool(walks), home_streets)
-                                           if md is not None else ((), (), (), (), ()))
+    venues, squares, shops, waste, homes, square_seats = (
+        _mapped_sites(frame, md, box, urban, service_roads, bool(walks), home_streets)
+        if md is not None else ((), (), (), (), (), {}))
+    if obstacles is None:
+        square_seats = {}
     refused = [point for _, point, state in venues if state == 'no']
     nearby.extend((ident, point, CAFE, False) for ident, point, state in venues if state == 'yes')
     if squares:
@@ -601,7 +731,7 @@ def rows(frame, box, md, elev, roads, obstacles=None, occupied=(), *, walks=(), 
     nearby = [item for item in nearby if _near(box, item[1])]
     shops = [item for item in shops if geotiles.box_owns(box, *item[1])]
     waste = [item for item in waste if geotiles.box_owns(box, *item[1])]
-    if not (nearby or shops or waste or homes):
+    if not (nearby or shops or waste or homes or square_seats):
         return []
     closest = _road_lookup(streets)
     surface = _Once(lambda: pavement(roads))
@@ -665,4 +795,7 @@ def rows(frame, box, md, elev, roads, obstacles=None, occupied=(), *, walks=(), 
                         if any(row[1].kind not in ('paved', 'cobble') for row in roads) else surface)
         result.extend(_site_rows(frame, box, elev, streets, closest, squares, walks, shops, waste, homes,
                                  site_surface, obstacles, used, countries_at))
+    if square_seats:
+        result.extend(_plaza_seating_rows(frame, box, md, elev, roads, obstacles, walks, access, used, square_seats,
+                                          countries_at))
     return result

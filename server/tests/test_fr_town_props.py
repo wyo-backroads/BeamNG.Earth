@@ -154,6 +154,76 @@ class FrenchTerracesTest(TestCase):
             self.assertIsNone(picnic.marked(layer, 0))
 
 
+class FrenchPlazaSeatingTest(TestCase):
+    def setUp(self):
+        self.spec = SimpleNamespace(width=8., kind='paved', cls='secondary', urban=True)
+        self.road = [('street', self.spec, np.array([[-100., 0., 0.], [100., 0., 0.]]), None)]
+        self.ring = [[-10., 12.], [14., 12.], [12., 30.], [-8., 30.]]
+        self.empty = signplacement.Context()
+
+    def mapped(self, *, kind='plaza', tags=None, ring=None, clipped=False, furniture=()):
+        plaza = feats('land_use', [('square', mapgeom.POLYGON, [ring or self.ring], kind, tags or {})])
+        plaza.attrs['subtype'] = np.array(['pedestrian'])
+        plaza.clipped = np.array([clipped])
+        return FakeMD(land_use=plaza, infrastructure=feats('infrastructure', furniture))
+
+    def models(self, md, box=BOX, obstacles=None, *, walks=(), access=(), occupied=(), elev=flat,
+               country='FR', roads=None):
+        return frtownprops.rows(FRAME, box, md, elev, roads or self.road, obstacles or self.empty, occupied,
+                               walks=walks, access=access, countries_at=lambda points: [country] * len(points))
+
+    def test_one_pair_per_square_and_owner_is_the_common_anchor(self):
+        md = self.mapped()
+        both = self.models(md)
+        self.assertEqual([r[0] for r in both], ['bench', 'bin'])
+        self.assertEqual([r[1] for r in both], [1.2, 3.1])
+        self.assertTrue(all(r[2:4] == [13.25, .02] for r in both))
+        left = (BOX[0], BOX[1], 2., BOX[3])
+        right = (2., BOX[1], BOX[2], BOX[3])
+        self.assertEqual(self.models(md, left) + self.models(md, right), both)
+        self.assertEqual(self.models(md, country='BE'), [])
+
+    def test_mapped_family_wins_across_the_tile_seam_independently(self):
+        plot = (BOX[0], BOX[1], 3.5, BOX[3])
+        mapped = [('bin', mapgeom.POINT, [[[11., 19.]]], 'waste_basket', {})]
+        self.assertEqual([r[0] for r in self.models(self.mapped(furniture=mapped), plot)], ['bench'])
+        mapped.append(('bench', mapgeom.POINT, [[[22., 28.]]], 'bench', {}))
+        self.assertEqual(self.models(self.mapped(furniture=mapped), plot), [])
+        # A mapped bin drawn precisely at its intended place still leaves room for a bench.
+        _, bin_row = self.models(self.mapped())
+        self.assertEqual([r[0] for r in self.models(self.mapped(), occupied=[bin_row])], ['bench'])
+
+    def test_only_complete_public_plazas_with_a_safe_aisle_qualify(self):
+        for md in (self.mapped(kind='pedestrian'), self.mapped(clipped=True), self.mapped(tags={'surface': 'grass'}),
+                   self.mapped(tags={'access': 'private'}), self.mapped(tags={'vehicle': 'delivery'}),
+                   self.mapped(tags={'level': '1'}), self.mapped(ring=rect(-10., 12., 14., 15.))):
+            self.assertEqual(self.models(md), [])
+        md = self.mapped()
+        building = signplacement.Context([rect(-10., 12., 14., 30.)])
+        self.assertEqual(self.models(md, obstacles=building), [])
+        entrance = np.array([[2., 3., 0.], [2., 19., 0.]])
+        alternate = self.models(md, access=[(entrance, 1.5)])
+        self.assertEqual([r[0] for r in alternate], ['bench', 'bin'])
+        self.assertTrue(all(r[2] > 19. for r in alternate))
+        self.assertEqual(self.models(md, roads=[*self.road, ('alley', self.spec, entrance, None)]), alternate)
+        parking = [('bay', mapgeom.POLYGON, [rect(-10., 12., 14., 30.)], 'parking', {})]
+        self.assertEqual(self.models(self.mapped(furniture=parking)), [])
+
+    def test_a_missing_mapped_furniture_cell_does_not_establish_an_empty_square(self):
+        md = self.mapped()
+        cell = md.cell
+
+        def missing(key, layers, kind='demand'):
+            if 'infrastructure' in layers:
+                revisit.fault()
+                raise RuntimeError('missing infrastructure')
+            return cell(key, layers, kind)
+
+        md.cell = missing
+        with revisit.scope():
+            self.assertEqual(self.models(md), [])
+
+
 class FrenchTownAssetsTest(TestCase):
     def setUp(self):
         spec = SimpleNamespace(width=8., kind='paved', cls='service', urban=True)

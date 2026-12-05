@@ -11,6 +11,7 @@ import numpy as np
 
 import dnp
 import exitsigns
+import inferredsigns
 import signlayout
 import signplacement
 import signroads
@@ -20,10 +21,12 @@ import signshards
 DATA = Path(__file__).with_name('data') / 'fr_scenery_sites.json'
 REVIEWED_A40 = DATA.with_name('fr_scenery_a40.json')
 NATIONAL_DATA = DATA.with_name('fr_scenery_national.json.gz')
+RIVER_DATA = DATA.with_name('fr_scenery_rivers.json')
 HALO_M = 155.
 RELOCATION_M = (0., -18., 18., -36., 36., -54., 54.)
 REGIONAL_OFFSETS_M = (0., 18., 36., 54., 78., 102., 126.)
 REGIONAL_REVIEW_M = 240.
+RIVER_REVIEW_M = 350.
 ROAD_CLASSES = (*exitsigns.MAIN_CLASSES, *exitsigns.EXPRESSWAY_CLASSES)
 NAMED = {'tourist', 'river', 'viaduct', 'regional_welcome'}
 FACILITIES = {'escape_ramp', 'truck_inspection', 'pull_over'}
@@ -33,9 +36,9 @@ KINDS = NAMED | FACILITIES | {'crosswind'}
 @lru_cache(maxsize=1)
 def _catalogue():
     tiles = defaultdict(list)
-    digest = hashlib.sha256(b'fr-scenery-v3')
+    digest = hashlib.sha256(b'fr-scenery-v4')
     seen = set()
-    for path in (DATA, REVIEWED_A40, NATIONAL_DATA):
+    for path in (DATA, REVIEWED_A40, NATIONAL_DATA, RIVER_DATA):
         try:
             content = path.read_bytes()
             data = json.loads(gzip.decompress(content) if path.suffix == '.gz' else content)
@@ -44,6 +47,8 @@ def _catalogue():
             for row in data['sites']:
                 lon, lat = row['point']
                 if row['kind'] in KINDS and row.get('source') and row['id'] not in seen:
+                    if row['kind'] == 'river' and path in (NATIONAL_DATA, RIVER_DATA):
+                        row = dict(row, inferred=True)
                     tiles[signshards.tile(lat, lon)].append(row)
                     seen.add(row['id'])
         except (OSError, ValueError, TypeError, KeyError, EOFError):
@@ -230,6 +235,15 @@ def _reviewed_crossing(name, near, travel, reviewed):
     return False
 
 
+def _river_priority(frame, sites):
+    """Resolve duplicate river boards before terrain relocation and tile ownership."""
+    rivers = [dict(site, ways=site.get('road_ids', ())) for site in sites if site['kind'] == 'river']
+    preferred = inferredsigns.prioritized(
+        frame, rivers, distance=RIVER_REVIEW_M, lateral=12.,
+        family=lambda site: ' '.join(site.get('name', '').casefold().split()))
+    return {site['id'] for site in preferred}
+
+
 def placements(frame, context, box, elev, chunks=(), left_hand=False, occupied=(), md=None, *, sites=None):
     """Share clearance decisions with neighboring tiles, then give each sign one owner."""
     from dem import DemUnavailable
@@ -246,7 +260,13 @@ def placements(frame, context, box, elev, chunks=(), left_hand=False, occupied=(
             sites.extend(site for site in records(frame, box, HALO_M + REGIONAL_REVIEW_M)
                          if site['kind'] == 'regional_welcome')
             sites.extend(crossings)
-    ordered = sorted(sites, key=lambda row: (bool(row.get('region_codes')), row['kind'] not in FACILITIES,
+        if any(site['kind'] == 'river' and site.get('inferred') for site in sites):
+            sites = [site for site in sites if site['kind'] != 'river']
+            sites.extend(site for site in records(frame, box, HALO_M + RIVER_REVIEW_M)
+                         if site['kind'] == 'river')
+    river_ids = _river_priority(frame, sites)
+    ordered = sorted(sites, key=lambda row: (bool(row.get('inferred')), bool(row.get('region_codes')),
+                                             row['kind'] not in FACILITIES,
                                              str(row['id'])))
     if not ordered:
         return []
@@ -263,7 +283,8 @@ def placements(frame, context, box, elev, chunks=(), left_hand=False, occupied=(
     for site in ordered:
         kind = site['kind']
         if (kind not in KINDS or site['id'] in seen or not site.get('source')
-                or kind in NAMED and not site.get('name')):
+                or (kind == 'river' and site['id'] not in river_ids)
+                or (kind in NAMED and not site.get('name'))):
             continue
         seen.add(site['id'])
         point, = exitsigns._xy(frame, [site['point']])

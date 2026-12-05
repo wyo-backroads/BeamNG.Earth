@@ -2526,8 +2526,9 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
             if french_town and places.ENABLED:
                 import frtownprops
 
+                access = [*paved_drives, *((ch['n'], ch['w'] / 2) for ch in (*guardrail_decks, *rail_decks))]
                 props.extend(frtownprops.rows(frame, box, _s.md, elev, near_roads, sign_obstacles, props,
-                                             walks=frontage_walks if items is not None else ()))
+                                             walks=frontage_walks if items is not None else (), access=access))
         except fast.NativeMissing:
             raise
         except Exception as ex:

@@ -232,6 +232,68 @@ class FrenchMotorwayDecorTest(unittest.TestCase):
         self.assertLess(gantry['poles'][1]-gantry['poles'][0], 20.)
         self.assertIsNone(frroaddecor.plan(FRAME, row, context(16.), box, flat))
 
+    def test_inferred_gantry_yields_to_mapped_equipment_in_its_own_direction(self):
+        mapped = dict(id=1, point=ll(-80., 0.), way=42, travel=[1., 0.], support='box')
+        eastbound = dict(mapped, id=2, point=ll(10., 0.), inferred=True)
+        westbound = dict(eastbound, id=3, point=ll(10., 15.), way=43, travel=[-1., 0.])
+        duplicate = dict(westbound, id=4, point=ll(36., 15.))
+        other_road = dict(eastbound, id=5, point=ll(15., -20.), way=44)
+        rows = [eastbound, westbound, duplicate, other_road, mapped]
+        self.assertEqual([1, 3, 5], [r['id'] for r in frroaddecor._preferred_rows(FRAME, rows)])
+        self.assertEqual([1, 3, 5], [r['id'] for r in frroaddecor._preferred_rows(FRAME, rows[::-1])])
+
+    def test_documented_wide_gantry_crosses_only_the_paired_carriageways(self):
+        eastbound = signroads.Spec(14., 'motorway', True, 1, drive_width=8., lanes=2, kmh=130)
+        westbound = eastbound._replace(dir=-1)
+        lane = np.array([[0., -200., 0.], [0., 200., 0.]])
+        pavement = signroads.Pavements([
+            ('osm:w42:0', eastbound, lane, 14.),
+            ('osm:w43:0', westbound, lane - [10.5, 0., 0.], 14.),
+        ])
+        context = SimpleNamespace(pavements=lambda *_: pavement)
+        row = dict(id=82, point=ll(0., 0.), way=42, travel=[0., 1.], support='box', inferred=True,
+                   lane_control=2, lane_speeds=[130, 130])
+        box = (-128., -128., 128., 128.)
+        self.assertIsNone(frroaddecor.plan(FRAME, row, context, box, flat))
+        row['allow_wide_span'] = True
+        gantry = frroaddecor.plan(FRAME, row, context, box, flat)
+        self.assertTrue(gantry['fr_shared_span'])
+        self.assertEqual(gantry['lane_positions'], (-2., 2.))
+        self.assertEqual(gantry['lane_speeds'], (130, 130))
+        self.assertLess(gantry['poles'][0], -18.)
+        self.assertGreater(gantry['poles'][1], 7.)
+        pavement.append(('osm:w44:0', signroads.Spec(4., 'service', False, 0), lane - [19., 0., 0.], 4.))
+        self.assertIsNone(frroaddecor.plan(FRAME, row, context, box, flat))
+
+    def test_inferred_gantry_prefers_the_rendered_lane_count_and_keeps_unknown_faces_dark(self):
+        road = signroads.Spec(14., 'motorway', True, 1, drive_width=8., lanes=2)
+        line = np.array([[0., -160., 0.], [0., 160., 0.]])
+        context = SimpleNamespace(pavements=lambda *_: signroads.Pavements([('osm:w42:0', road, line, 14.)]))
+        row = dict(id=84, point=ll(0., 0.), way=42, travel=[0., 1.], support='auto', inferred=True,
+                   lane_control=3, lane_speeds=[110, 110, 110])
+        plan = frroaddecor.plan(FRAME, row, context, (-128., -128., 128., 128.), flat)
+        self.assertEqual(plan['support'], 'box')
+        self.assertEqual(plan['lane_positions'], (-2., 2.))
+        self.assertEqual(plan['lane_speeds'], (None, None))
+        mesh = signmesh.Mesh()
+        frroaddecor.draw(mesh, plan)
+        self.assertNotIn(frroaddecor.LED_AMBER, getattr(mesh, 'materials', signmesh.MATERIALS))
+        self.assertNotIn(frroaddecor.LED_RED, getattr(mesh, 'materials', signmesh.MATERIALS))
+        short = signroads.Pavements([('osm:w42:0', road, line*.05, 14.)])
+        context.pavements = lambda *_: short
+        self.assertIsNone(frroaddecor.plan(FRAME, row, context, (-128., -128., 128., 128.), flat))
+
+    def test_inferred_speed_stays_dark_when_the_rendered_road_disagrees(self):
+        road = signroads.Spec(14., 'motorway', True, 1, drive_width=8., lanes=2, kmh=90)
+        line = np.array([[0., -160., 0.], [0., 160., 0.]])
+        context = SimpleNamespace(pavements=lambda *_: signroads.Pavements([('osm:w42:0', road, line, 14.)]))
+        row = dict(id=85, point=ll(0., 0.), way=42, travel=[0., 1.], support='auto', inferred=True,
+                   lane_control=2, lane_speeds=[110, 110])
+        box = (-128., -128., 128., 128.)
+        self.assertEqual(frroaddecor.plan(FRAME, row, context, box, flat)['lane_speeds'], (None, None))
+        road = road._replace(kmh=110)
+        self.assertEqual(frroaddecor.plan(FRAME, row, context, box, flat)['lane_speeds'], (110, 110))
+
     def test_clearance_box_can_span_overlapping_lane_sections_of_the_same_road(self):
         narrow = signroads.Spec(14., 'motorway', True, 1, drive_width=8.2, lanes=2)
         original = narrow._replace(width=16.25)

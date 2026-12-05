@@ -112,6 +112,41 @@ class FrenchSceneryTest(TestCase):
         signs = frscenery.placements(FRAME, context(local), BOX, flat, sites=[inferred, market, reviewed])
         self.assertEqual({sign['id'] for sign in signs}, {'verified-test', 'other-road'})
 
+    def test_reviewed_river_board_blocks_only_its_directed_crossing(self):
+        reviewed = source('river', point=ll(450., -8.), id='surveyed', name='La Loire')
+        east = source('river', point=ll(180., -8.), name='la Loire', id='inferred-east', inferred=True)
+        west = source('river', point=ll(180., 13.), name='La Loire', id='inferred-west', inferred=True,
+                      travel=[-1., 0.], road_ids=[43])
+        parallel = source('river', id='inferred-parallel', point=ll(180., -48.), name='La Loire',
+                          inferred=True, road_ids=[44])
+        tributary = source('river', id='inferred-tributary', point=ll(85., -8.), name='Le Cher', inferred=True)
+        local = road('osm:w44:local', MAIN, [(-200., -48.), (340., -48.)])
+
+        def records(frame, box, halo=frscenery.HALO_M):
+            return [east, west, parallel, tributary] + ([reviewed] if halo > frscenery.HALO_M else [])
+
+        with mock.patch.object(frscenery, 'records', side_effect=records), \
+                mock.patch.object(frregionborders, 'records', return_value=[]):
+            signs = frscenery.placements(FRAME, context(local), BOX, flat)
+            split = [sign for box in ((-150., -65., 100., 65.), (100., -65., 275., 65.))
+                     for sign in frscenery.placements(FRAME, context(local), box, flat)]
+        expected = {'inferred-west', 'inferred-parallel', 'inferred-tributary'}
+        self.assertEqual({sign['id'] for sign in signs}, expected)
+        self.assertCountEqual([sign['id'] for sign in split], expected)
+
+    def test_bundled_river_boards_reference_a_named_waterway_and_a_bridge(self):
+        import json
+
+        data = json.loads(frscenery.RIVER_DATA.read_bytes())
+        self.assertGreaterEqual(len({row['route'] for row in data['sites']}), 10)
+        for row in data['sites']:
+            with self.subTest(ident=row['id']):
+                self.assertTrue(row['inferred'])
+                evidence = [src.get('tags', {}) for src in row['source']]
+                self.assertIn({'waterway': 'river', 'name': row['name']}, evidence)
+                self.assertTrue(any(tag.get('bridge') in ('yes', 'viaduct', 'aqueduct', 'movable', 'cantilever')
+                                    for tag in evidence))
+
     def test_collision_and_deck_prevent_overlapping_boards(self):
         roads = context()
         record = source()

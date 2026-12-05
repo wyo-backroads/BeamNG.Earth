@@ -603,6 +603,7 @@ def build_tile(md, frame, tx, ty, elev, chunks=(), left_hand=False, mph=True, ur
             import frsignshoulder
             import frsos
             import frtollsites
+            import frtunnelgantries
 
             objects = frhighway_refs.enrich(objects)
             if getattr(source, 'french_mainlines', None) is not None:
@@ -610,7 +611,11 @@ def build_tile(md, frame, tx, ty, elev, chunks=(), left_hand=False, mph=True, ur
             objects = _optional_french('service-area data', frservices.enrich, objects,
                                        objects, frame, _guide_search_box(box))
             objects = [frhighwaysigns.with_tourist_destinations(obj) for obj in objects]
-            decor_rows = _optional_french('traffic equipment data', frroaddecor.records, (), frame, box)
+            decor_rows = _optional_french('traffic equipment data', frroaddecor.records, [], frame, box)
+            if road_features is not None:
+                tunnel_rows = _optional_french('tunnel gantry approaches', frtunnelgantries.rows, [],
+                                               frame, context, road_features, box, left_hand, chunks=chunks)
+                decor_rows = [*decor_rows, *tunnel_rows]
             decor_margin = frroaddecor.HALO_M if decor_rows else 0.
             planned = None
 
