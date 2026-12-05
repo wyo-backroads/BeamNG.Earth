@@ -34,14 +34,22 @@ class FrenchSignalStylesTest(unittest.TestCase):
         box = (-90., -90., 90., 90.)
         lines = [(spec.width / 2, points) for _, spec, points, _ in rows]
         with patch.dict('os.environ', {'BNE_EU_ROAD_DETAILS': 'on'}):
-            static = furniture.junction_props(rows, box, country='FR', signals=mapped)
-            dynamic, = navgraph._signals({'center': arms}, approaches, nodes, country='FR', signals=mapped, lines=lines)
-            no_mapping = furniture.junction_props(rows, box, country='FR', signals=np.empty((0, 2)))
-            self.assertFalse(any(row[0] in furniture.SIGNAL_HEIGHTS for row in no_mapping))
-        schema = {(row[0], *row[1:5]) for row in static}
-        self.assertEqual(schema, {(row[11], *row[7:11]) for row in dynamic['app']})
-        self.assertEqual(sorted(group for group, *_ in schema), ['signal_fr_curve'] * 2 + ['signal_fr_post'] * 2)
-        self.assertEqual({row[6] for row in dynamic['app']}, {0, 1})
+            for signals, expected in ((mapped, ['signal_fr_curve'] * 2 + ['signal_fr_post'] * 2),
+                                      (None, ['signal_fr_post'] * 4)):
+                with self.subTest(mapped=signals is not None):
+                    static = furniture.junction_props(rows, box, country='FR', signals=signals)
+                    dynamic, = navgraph._signals({'center': arms}, approaches, nodes, country='FR',
+                                                 signals=signals, lines=lines)
+                    poses = {(row[0], *row[1:5]) for row in static}
+                    self.assertEqual(poses, {(row[11], *row[7:11]) for row in dynamic['app']})
+                    self.assertEqual(sorted(group for group, *_ in poses), expected)
+                    self.assertEqual({row[6] for row in dynamic['app']}, {0, 1})
+            no_mapped_signals = np.empty((0, 2))
+            static = furniture.junction_props(rows, box, country='FR', signals=no_mapped_signals)
+            dynamic = navgraph._signals({'center': arms}, approaches, nodes, country='FR',
+                                        signals=no_mapped_signals, lines=lines)
+            self.assertFalse(any(row[0] in furniture.SIGNAL_HEIGHTS for row in static))
+            self.assertFalse(any(junction['kind'] == 'signal' for junction in dynamic))
 
     def test_original_models_have_lods_collision_and_one_palette_per_active_head(self):
         materials = json.loads((ASSETS / 'main.materials.json').read_text())

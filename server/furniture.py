@@ -622,14 +622,14 @@ def signal_spot(c, u, right, wide, half, lines, group=G_SIGNAL, base_z=0.0, grou
 
 
 def signal_groups(spec, left_hand, country, mapped):
-    """Matching static and active styles. The compact pole also fits approaches that cannot take an arm."""
+    """Shared static and active styles. Inferred French junctions use the compact pole with a repeater."""
     if left_hand:
         return (G_SIGNAL_LEFT,)
-    if country == 'FR' and mapped:
+    if country == 'FR':
         from euguardrails import enabled
 
         if enabled():
-            if spec.kind == 'paved' and spec.cls in MAJOR and spec.width >= 9.0:
+            if mapped and spec.kind == 'paved' and spec.cls in MAJOR and spec.width >= 9.0:
                 return (G_SIGNAL_FR_CURVE, G_SIGNAL_FR_POST)
             return (G_SIGNAL_FR_POST,)
     return (G_SIGNAL,)
