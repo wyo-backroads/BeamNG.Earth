@@ -172,6 +172,32 @@ class JoinTest(unittest.TestCase):
         joined = bdtopo.join(layer(rings + rings[:1], **{"class": ["yes", "", "", "", "", "office"]}), recs)
         self.assertEqual(list(joined["class"]), ["apartments", "", "", "industrial", "shed", "office"])
 
+    def test_campus_use_only_replaces_broad_bdtopo_business_classes(self):
+        import geodesy
+
+        rings = [square(self.lon + i * .00045, self.lat) for i in range(5)]
+        f = layer(rings, **{"class": ["", "", "warehouse", "", ""]})
+        f.attrs["subtype"] = mapgeom.text_column(["", "", "", "warehouse", ""])
+        recs = bdtopo.Records(bdtopo.parse([
+            feature(ring, hauteur=7.6, nombre_d_etages=2,
+                    usage_1="Commercial et services" if i == 1 else "Industriel")
+            for i, ring in enumerate(rings)
+        ]))
+        f.attrs = bdtopo.join(f, recs)
+        self.assertEqual(f.attrs["_bdtopo_business"].tolist(), [True, True, False, True, True])
+        campus = layer([square(self.lon - .0001, self.lat - .0001, .00175, .00035)],
+                       **{"class": ["university"]})
+        frame = geodesy.EnuFrame(self.lat, self.lon)
+        bounds = (-256., -256., 256., 256.)
+        items = bld.tile_buildings(frame, *bounds, [f], lambda lat, lon: np.zeros(np.shape(lat)),
+                                   house_land_layers=[campus])
+        self.assertEqual([s.cls for s, _, _ in items], ["university", "university", "warehouse", "warehouse", "industrial"])
+        self.assertEqual([s.industrial for s, _, _ in items], [False, False, True, True, True])
+        for spec, _, _ in items:
+            self.assertAlmostEqual(spec.height, 7.6, places=4)
+            self.assertEqual(spec.floors, 2)
+        self.assertFalse(items[1][0].shop)
+
 
 class PlanTest(unittest.TestCase):
     RING = np.array([[0, 0], [10, 0], [10, 8], [0, 8]], np.float64)

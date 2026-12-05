@@ -45,7 +45,7 @@ class OfficePlan:
 STYLES = {
     'O1': Style((23, 17, 10), (3, 11), ('PANEL', (.81, .83, .82)), (METAL, (.63, .67, .68)),
                 'grid', 3.6, .18, .92, .19, 'court'),
-    'O2': Style((17, 8, 6), (2, 7), ('METALWALL', (.69, .73, .75)), (METAL, (.47, .53, .57)),
+    'O2': Style((17, 8, 6), (2, 7), ('PANEL', (.69, .73, .75)), (METAL, (.47, .53, .57)),
                 'ribbon', 3.5, .25, .80, .08),
     'O3': Style((13, 8, 4), (1, 4), (WOOD, (.65, .48, .33)), (WOOD, (.53, .38, .24)),
                 'grid', 3.7, .16, .91, .23),
@@ -61,7 +61,7 @@ STYLES = {
                 'grid', 2.3, .13, .93, .08),
     'O9': Style((13, 8, 7), (2, 9), ('BRICK_WALL', (.74, .44, .31)), ('STONE', (.84, .78, .65)),
                 'grid', 3.0, .20, .84, .23),
-    'O10': Style((18, 12, 8), (2, 10), ('METALWALL', (.39, .48, .51)), (METAL, (.59, .66, .68)),
+    'O10': Style((18, 12, 8), (2, 10), ('PANEL', (.39, .48, .51)), (METAL, (.59, .66, .68)),
                  'ribbon', 3.1, .22, .86, .18, 'wing'),
     'O11': Style((15, 8, 7.5), (2, 5), ('STONE', (.88, .83, .72)), ('STONE', (.90, .86, .78)),
                  'sash', 2.8, .12, .91, .13, 'mansard', (1880, 1910), (32, 19)),
@@ -120,7 +120,7 @@ def _finish(b, spec, attrs, style):
     elif tag in ('wood', 'timber', 'log', 'timber_framing', 'wood_boards'):
         wall, tint = WOOD, (.66, .50, .37)
     elif tag in ('metal', 'steel', 'aluminium', 'aluminum', 'zinc', 'corrugated_iron'):
-        wall, tint = 'METALWALL', (.70, .73, .75)
+        wall, tint = ('METALWALL' if tag == 'corrugated_iron' else 'PANEL'), (.70, .73, .75)
     elif tag in ('vinyl', 'plastic'):
         wall = 'SIDING'
     elif tag == 'glass':

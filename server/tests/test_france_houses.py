@@ -139,7 +139,7 @@ class HouseTest(unittest.TestCase):
                 np.testing.assert_array_equal(b.drawn_ring(spec), ring)
                 for lite in (False, True):
                     _, _, _, slots, mats, _ = b.build([(spec, 0., 0.)], lite=lite)
-                    self.assertIn(b.METALWALL, {mats[i] for i in slots})
+                    self.assertIn(b.CONCRETE, {mats[i] for i in slots})
 
     def test_yard_context_preserves_mapped_heights_floors_and_offices(self):
         ring, lat, lon = rect(w=16., d=8.), 50.95278, 1.91576

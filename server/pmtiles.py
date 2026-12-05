@@ -473,8 +473,11 @@ class Reader:
         def fetch(need):            # (the native loop's next round: the tiles its features still cross into)
             got = arch.tiles([tuple(t) for t in need], kind)
             return [got[tuple(t)] for t in need]
+        text = list(spec.get("text", ()))
+        if layer == 'roads':
+            text.append('access_restrictions')
         r = fast._ef.pmt_layer(layer, spec["type"], [(z, x, y, b) for (z, x, y), b in sorted(first.items())],
-                               (cell.z, cell.x, cell.y), tz, text=list(spec.get("text", ())),
+                               (cell.z, cell.x, cell.y), tz, text=text,
                                float=list(spec.get("float", ())), boolean=list(spec.get("bool", ())),
                                clip=bool(spec["clip"]), road_rules=layer == "roads",
                                src_own=layer in ("roads", "road_routes"), cap=CAP[tz], fetch=fetch,
@@ -493,6 +496,14 @@ class Reader:
         f.attrs["cy"] = np.asarray(r["cy"], np.float64)
         for c in spec.get("text", ()):
             f.attrs[c] = mg.text_column(r["text"][c])
+        if layer == 'roads':
+            from frpedestrianstreets import overture_access_json
+
+            access = np.zeros(len(f), np.uint8)
+            raw_access = r['text']['access_restrictions']
+            for i in np.flatnonzero(f.attrs['class'] == 'pedestrian'):
+                access[i] = overture_access_json(raw_access[i])
+            f.attrs['pedestrian_access'] = access
         for c in spec.get("float", ()):
             f.attrs[c] = np.asarray(r["float"][c], np.float32)
         for c in spec.get("bool", ()):

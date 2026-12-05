@@ -18,8 +18,9 @@ from frscenery_signs import _triangle_outline
 TRIANGLES = frozenset(('AB1', 'AB25', 'A3', 'A3A', 'A3B', 'A4', 'A13A', 'A13B', 'A14',
                        'A15A1', 'A15A2', 'A15B', 'A17', 'A18'))
 INFORMATION = frozenset(('C1A', 'C4A', 'C4B', 'C12', 'C13A'))
+PEDESTRIAN_ZONE = 'B54'
 WINTER_ZONES = frozenset(('B58', 'B59'))
-CODES = TRIANGLES | INFORMATION | WINTER_ZONES
+CODES = TRIANGLES | INFORMATION | WINTER_ZONES | {PEDESTRIAN_ZONE}
 ADVISORY_SPEED = frozenset(('C4A', 'C4B'))
 TRIANGLE_RATIO = .8660254037844386
 WINTER_ZONE_RATIO = 1.5
@@ -242,6 +243,30 @@ def _information(ink, code, speed):
             ink.stroke(((-.381, -.381), (.381, .381)), .116, sm.RED, layer=1)
 
 
+def _pedestrian_zone(ink):
+    # Arrêté du 7 novembre 2008, art. 1 and annex 1: a white adult and
+    # child on a square blue field. Coordinates are relative to board width.
+    white = sm.WHITE
+    ink.disc(-.140, .300, .051, white)
+    ink.rect(-.158, .218, -.120, .261, white)
+    ink.polygon(((-.215, -.025), (-.073, -.025), (-.070, .190), (-.116, .229),
+                 (-.157, .229), (-.204, .197)), white)
+    ink.rect(-.252, -.025, -.218, .138, white)
+    ink.stroke(((-.235, .123), (-.194, .200)), .038, white)
+    ink.stroke(((-.083, .200), (-.015, .027)), .040, white)
+    ink.rect(-.201, -.325, -.154, .007, white)
+    ink.polygon(((-.119, .005), (-.073, .005), (-.067, -.269), (-.054, -.371),
+                 (-.101, -.376), (-.114, -.281)), white)
+
+    ink.disc(.141, .024, .033, white)
+    ink.rect(.129, -.044, .154, -.003, white)
+    ink.polygon(((.076, -.172), (.212, -.172), (.169, -.036), (.115, -.036)), white)
+    ink.stroke(((.119, -.045), (.090, -.077), (.059, -.132)), .023, white)
+    ink.stroke(((.163, -.045), (.202, -.073), (.237, -.121)), .023, white)
+    ink.stroke(((.113, -.164), (.113, -.284)), .027, white)
+    ink.stroke(((.162, -.164), (.170, -.265)), .027, white)
+
+
 def _winter_zone(ink, code):
     # Legifrance JORFARTI000043775746 and the DSR illustrated winter equipment leaflet.
     end = code == 'B59'
@@ -292,5 +317,8 @@ def draw(mesh, code, *, size=.70, centre_z=2.20, speed=None):
         _winter_zone(ink, code)
     else:
         fr.board(mesh, size, size, centre_z, sm.BLUE, r=min(.055, size / 8.))
-        _information(ink, code, speed)
+        if code == PEDESTRIAN_ZONE:
+            _pedestrian_zone(ink)
+        else:
+            _information(ink, code, speed)
     return True

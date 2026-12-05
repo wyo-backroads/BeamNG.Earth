@@ -17,6 +17,7 @@ from runtimeprofiler import step as profile_step
 import json
 import os
 import math
+import re
 
 import numpy as np
 
@@ -130,7 +131,7 @@ GLASSHOUSE = "bne_bld_glasshouse"   # greenhouse glazing in aluminium bars (tool
 STONE = "bne_bld_stone"     # dressed stone (old villages and towns of southern and central Europe: Gordes came out as
                             # grey plaster, 2026-10-15)
 STONE_FLOORS = 4            # stone walls on buildings this low at most
-BIG_BOX_M2 = 1200.0         # m2: a low commercial building this big is a big box (blank walls, one storefront)
+BIG_BOX_M2 = 1200.0         # m2: a low retail building this big is a big box (blank walls, one storefront)
 CHURCH_CLASSES = ("church", "chapel", "cathedral")
 BARN_CLASSES = {"barn", "farm_auxiliary", "stable", "cowshed"}
 # The mesh's materials (vertColor: each building's colours are its vertices'); the names above are the
@@ -156,6 +157,7 @@ LOOKS = {
     "bne_brick_red": (BRICK_WALL, (1.0, 1.0, 1.0)), "bne_brick_dark": (BRICK_WALL, (0.78, 0.72, 0.70)),
     "bne_brick_tan": (BRICK_WALL, (1.0, 0.92, 0.80)),
     "bne_precast": (CONCRETE, (1.0, 1.0, 1.0)), "bne_precast_warm": (CONCRETE, (1.0, 0.95, 0.86)),
+    f"{CONCRETE}|0": (CONCRETE, (1.0, 1.0, 1.0)), f"{BRICK_WALL}|0": (BRICK_WALL, (1.0, 1.0, 1.0)),
     "bne_bld_fac_white": (FACADE, (1.0, 1.0, 1.0)), "bne_bld_fac_cream": (FACADE, (1.0, 0.93, 0.80)),
     "bne_bld_fac_sand": (FACADE, (0.92, 0.82, 0.68)), "bne_bld_fac_grey": (FACADE, (0.80, 0.82, 0.84)),
     "bne_bld_fac_brickdark": (FACADE, (0.78, 0.72, 0.70)), "bne_bld_fac_brickwarm": (FACADE, (1.0, 0.88, 0.80)),
@@ -786,17 +788,66 @@ GLASS_FLOORS = (20, 40)     # towers from 20 floors: glass, but for OLD_TOWER_GL
 OLD_TOWER_GLASS = 0.65      # ... (Midtown's pre-war skyscrapers are stone)
 MIDRISE_GLASS_OFFICE = 0.45 # offices / hotels of 7+ floors: this share glass (modern), the rest masonry
 TOWER_SHOP_FLOORS = 6       # a building this tall in a dense core: a shop / lobby ground floor whatever its class
-SHOP_CLASSES = {"retail", "commercial", "supermarket", "kiosk", "office", "hotel", "civic", "restaurant"}
+SHOP_CLASSES = frcommercial_industrial.RETAIL | {"commercial", "kiosk", "office", "hotel", "civic", "restaurant"}
 HOUSE_CLASSES = {"house", "detached", "semidetached_house", "bungalow", "residential", "farm", "static_caravan",
                  "cabin", "dormitory"}
 ROW_CLASSES = {"terrace"}
 GARAGE_MIN_M2 = 400.0       # a "parking" building this big is a parking structure
-INDUSTRIAL_CLASSES = {"industrial", "warehouse", "manufacture", "factory", "hangar"}
-INDUSTRIAL_LAND = {"industrial", "port", "depot"}     # land-use classes whose plain buildings are industrial ...
-INDUSTRIAL_LAND_CLASSES = {"", "yes", "industrial", "commercial", "service", "warehouse", "office"}   # ... these
+INDUSTRIAL_CLASSES = frcommercial_industrial.INDUSTRIAL
+INDUSTRIAL_LAND = {"industrial", "port", "depot"}
+UNSPECIFIED_USES = {"", "yes", "building", "commercial", "service", "utility", "laboratory", "research"}
+NON_INDUSTRIAL_USES = {
+    "apartments", "residential", "mixed_use", "office", "offices", "office_park", "hotel", "restaurant", "cafe",
+    "cafeteria", "hospital", "medical", "healthcare", "clinic", "medical_centre", "medical_center", "doctors", "pharmacy",
+    "education", "school", "college", "university", "kindergarten", "public", "civic", "government", "library",
+    "museum", "theatre", "social_facility", "sports_centre", "sports_center", "sports_hall", "stadium",
+} | HOUSE_CLASSES | set(CHURCH_CLASSES)
+NAMED_BUILDING_USES = (
+    ("hospital", re.compile(r"\b(?:h[ôo]pita(?:l|ux)|hospital|cliniques?|clinics?|centre (?:hospitalier|m[ée]dical))\b")),
+    ("cafeteria", re.compile(r"\b(?:caf[ée]t[ée]ria|canteen)\b")),
+    ("restaurant", re.compile(r"\brestaurant\b")),
+    ("school", re.compile(r"\b(?:[ée]cole|school|coll[èe]ge|lyc[ée]e|universit[ée]|university)\b")),
+)
+NAMED_HANGAR = re.compile(
+    r"^hangar(?:$|\s+(?:(?:n[°º.]\s*)?(?:[a-z]|[a-z]?\d+[a-z]?)$|d['’](?:aviation|entretien)\b|maintenance\b))"
+)
+NAMED_BUILDERS_DEPOT = re.compile(r"\bd[ée]p[ôo]t\s+de\s+mat[ée]riaux\b")
+SKIN_USE_CLASSES = UNSPECIFIED_USES | INDUSTRIAL_CLASSES | frcommercial_industrial.RETAIL
+BUILDING_USE_FIELDS = ("building:use", "amenity", "healthcare")
+INSTITUTIONAL_LAND = {"education": "school", "school": "school", "college": "college", "university": "university",
+                     "kindergarten": "kindergarten", "medical": "hospital", "healthcare": "hospital",
+                     "hospital": "hospital", "clinic": "clinic"}
 FR_YARD_GENERIC = {"", "yes", "building", "service", "utility"}
 FR_YARD_MAX_AREA = 160.0
 FR_YARD_MAX_WIDTH = 11.0
+
+
+def _building_use(attrs, cls, name):
+    """Resolve broad or conflicting building classes using mapped use and identifying names."""
+    if cls not in SKIN_USE_CLASSES:
+        return cls
+    subtype = str(attrs.get("subtype") or "").lower()
+    for field in BUILDING_USE_FIELDS:
+        if (value := attrs.get(field)) and (use := str(value).lower()) in NON_INDUSTRIAL_USES:
+            return use
+    if subtype in NON_INDUSTRIAL_USES:
+        return subtype
+    if name:
+        for use, pattern in NAMED_BUILDING_USES:
+            if pattern.search(name):
+                return use
+    campus = attrs.get("_campus_use")
+    if cls not in UNSPECIFIED_USES and not campus:
+        return cls
+    for use in (str(attrs.get("building:use") or "").lower(), subtype):
+        if use in INDUSTRIAL_CLASSES or use in frcommercial_industrial.RETAIL:
+            return use
+    if name:
+        if NAMED_HANGAR.match(name):
+            return "hangar"
+        if NAMED_BUILDERS_DEPOT.search(name):
+            return "depot"
+    return campus or cls
 
 
 def _hash01(*vals):
@@ -861,8 +912,9 @@ class Spec:
                  "sign", "porch", "cls", "seed", "deck", "pitch", "portal", "gring", "ship", "fr_house", "across", "hi",
                  "roof_h", "hf", "holes", "skel", "skel_cap", "tank", "street", "slope_dir", "ml", "pp", "fr_church",
                  "fr_church_finish", "fr_church_era", "fr_church_top", "fr_landmark", "fr_landmark_part", "fr_historic",
+                 "fr_fourviere",
                  "toll_posts", "fr_awning", "fr_detail", "fr_invalides_dome",
-                 "fr_office", "fr_apartment", "fr_apartment_front", "fr_commercial")
+                 "fr_office", "fr_apartment", "fr_apartment_front", "fr_commercial", "industrial")
 
     def __init__(self, **kw):
         for k in self.__slots__:
@@ -1015,13 +1067,14 @@ def tree_line_m(lat):
     return max(0.0, 3600.0 - 110.0 * max(0.0, abs(float(lat)) - 32.0))
 
 
-def landmark_spec(ring, name, historic=None):
+def landmark_spec(ring, name, historic=None, *, fourviere=None):
     """A custom landmark on its own footprint, without the standard building walls."""
-    h = historic.height if historic is not None else landmarks.height(name)
+    custom = historic or fourviere
+    h = custom.height if custom is not None else landmarks.height(name)
     return Spec(ring=np.asarray(ring, np.float64), floors=1, floor_h=h, height=h, roof="flat", roof_mat=ROOF_FLAT,
                 facade=name, band=0, shop=False, plain=True, min_h=0.0, wall=None, door=None, windows=None, front=None,
                 steeple=False, stoop=False, sign=None, porch=False, cls=landmarks.LANDMARK, seed=0.5, deck=False,
-                pitch=0.0, portal=False, fr_historic=historic)
+                pitch=0.0, portal=False, fr_historic=historic, fr_fourviere=fourviere)
 
 
 LANDMARK_MATERIALS = {"iron": LANDMARK_IRON, "stone": LANDMARK_STONE, "floodlit": LANDMARK_FLOODLIT}
@@ -1090,7 +1143,7 @@ def _fr_building_variety(spec, attrs, lat, lon, year):
     cls = spec.cls
     office = cls == 'office' or cls in ('commercial', 'civic') and str(attrs.get('subtype') or '').lower() == 'office'
     apartment = frcommercial_apartments.eligible_use(spec, attrs)
-    if not (office or apartment or cls in frcommercial_industrial.COMMERCIAL or cls in frcommercial_industrial.INDUSTRIAL):
+    if not (office or apartment or spec.industrial or cls in frcommercial_industrial.RETAIL):
         return
     lat, lon = attrs.get('_fr_location', (lat, lon))
     if lat is None or lon is None or not (41.3 < lat < 51.2 and -5.3 < lon < 9.8):
@@ -1121,6 +1174,8 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
     covers it, garage_rings) and the number of buildings
     sharing a wall with it. Height and roof are predicted when not given. west_town: a small town of the
     arid West (district_town): single-storey main streets and ranch houses."""
+    if fourviere := attrs.get("_fr_fourviere"):
+        return landmark_spec(ring, "fourviere", fourviere=fourviere)
     if historic := attrs.get("_fr_historic"):
         return landmark_spec(ring, historic.profile, historic)
     if attrs.get("landmark"):           # (landmarks.py: its own model, no prediction)
@@ -1140,8 +1195,8 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
     style = region_style(lat, lon)
     _, _, hl, hw = oriented_box(ring)
     box_fill = area / max(4 * hl * hw, 1e-6)
-    cls = (attrs.get("class") or "").lower()
     name = str(attrs.get("name") or "").lower()
+    cls = attrs.get("_building_use") or _building_use(attrs, (attrs.get("class") or "").lower(), name)
     terminal = any(w in name for w in ("terminal", "concourse"))
     landmark_kind = None
     if francehouses.ON and not attrs.get("_fr_part") and not attrs.get("_parts_drawn"):
@@ -1153,8 +1208,6 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
     part = attrs.get("building_height") is not None
     church = (cls in CHURCH_CLASSES or landmark_kind in ("cathedral", "church")
               or any(w in name for w in ("church", "chapel", "cathedral")))
-    if "hangar" in name:
-        cls = "hangar"
     # a parking structure (a small "parking" building is a carport or a booth: a shed); "parking" is also a
     # shed class, which made big garages barns in barn-red siding (Columbia, 2026-10-14)
     garage = (cls in ("parking", "parking_garage") and area >= GARAGE_MIN_M2) or "parking garage" in name or (
@@ -1165,12 +1218,8 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
         dense and area < 260 and cls not in SHOP_CLASSES)))
     shed = (cls in SHED_CLASSES and not garage) or (area < 40 and not row and not part)
     shop = cls in SHOP_CLASSES
-    industrial = cls in INDUSTRIAL_CLASSES or (area > 2500 and cls in ("", "commercial"))
-    # (on industrial land, industrial_rings: a refinery's or a port's control rooms and stores, not houses with porches
-    # and chimneys; Pernis, Rotterdam, against its aerial photo, 2026-11-10)
     industrial_site = attrs.get("_land") == "industrial"
-    industrial = industrial or (industrial_site and cls in INDUSTRIAL_LAND_CLASSES)
-    industrial = industrial and not (garage or terminal)
+    industrial = cls in INDUSTRIAL_CLASSES and not (garage or terminal or church)
 
     h = attrs.get("height")
     nf = attrs.get("num_floors")
@@ -1178,7 +1227,7 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
         h, nf = 13.0, 2                                 # an airport terminal: two tall glass storeys
     if garage and (h is None or not np.isfinite(h)) and (nf is None or not np.isfinite(nf)):
         nf = 4 + int(seed * 2)
-    if cls == "hangar" and (h is None or not np.isfinite(h)):
+    if industrial and cls == "hangar" and (h is None or not np.isfinite(h)):
         h, nf = 12.0, 1
     if church and (h is None or not np.isfinite(h)) and (nf is None or not np.isfinite(nf)) and area < 2500:
         nf = 1                                          # a nave: one tall storey under a steep gable
@@ -1189,25 +1238,22 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
         h = None            # (an ML height, the footprint's average, against the map's own floors: the floors)
     yard_service = False
     if francehouses.ON and industrial_site:
-        mapped_office = cls == "office" or (cls in ("commercial", "civic") and attrs.get("subtype") == "office")
         utility_candidate = (nf is None and not name and area <= FR_YARD_MAX_AREA and 2.0 * hw <= FR_YARD_MAX_WIDTH
                              and (cls in FR_YARD_GENERIC or cls in INDUSTRIAL_CLASSES)
                              and not (part or church or garage or attrs.get("_fr_part") or attrs.get("_parts_drawn")
                                       or attrs.get("_fr_residential") or attrs.get("bridge_part") or attrs.get("portal"))
                              and str(attrs.get("facade_material") or "").lower() != "glass")
         hlat, hlon = attrs.get("_fr_location", (lat, lon))
-        if ((mapped_office or utility_candidate) and hlat is not None and hlon is not None
+        if (utility_candidate and hlat is not None and hlon is not None
                 and 41.3 < hlat < 51.2 and -5.3 < hlon < 9.8):
             import countrybounds
 
             if countrybounds.bundled().at(hlat, hlon) == "FR":
-                yard_service = utility_candidate
-                if mapped_office:
-                    industrial = False
+                yard_service = True
     if yard_service:
         # A compact yard outline without mapped floors is a utility shell. Adjoining sheds and dense tiles
         # otherwise made it a row house, with 3–4 guessed floors of office-like windows.
-        row, shed, shop, industrial, nf = False, False, False, True, 1
+        row, shed, shop, nf = False, False, False, 1
     rh = attrs.get("roof_height")
     rh = float(rh) if rh is not None and np.isfinite(rh) else None
     if ((attrs.get("roof_shape") or "").lower() == "pyramidal" and h is not None and rh is not None
@@ -1369,7 +1415,7 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
             if h < minimum_wall + roof_rise(roof, hw, style.pitch or PITCH["gabled"]):
                 roof = "flat"
     else:
-        detached_house = (cls in HOUSE_CLASSES or (area < 260 and not shop)) and not industrial and not row
+        detached_house = (cls in HOUSE_CLASSES or (area < 260 and not shop)) and not industrial and not row and not yard_service
         if measured_rise is not None and not church:
             # France's measured roofs (bdtopo.py: IGN BD TOPO's roof rise, no shape): flat under RISE_FLAT_M, else a
             # pitched roof of the region's forms (Aix-en-Provence's old town, rises of 1.2-4.5 m: attached houses
@@ -1522,7 +1568,7 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
                     band = (BAND_SASH, BAND_TALL, BAND_PANEL)[int(seed * 104729) % 3]
         plain = False
     wall = None
-    house = (cls in HOUSE_CLASSES or (area < 260 and not shop and not industrial)) and not row and not shed \
+    house = (cls in HOUSE_CLASSES or (area < 260 and not shop and not industrial and not yard_service)) and not row and not shed \
         and not part \
         and neighbours == 0 and area < 300         # a long "residential" block is not a house (Fells Point)
     if house and band is not BAND_BRICK and nf <= 3:
@@ -1604,7 +1650,8 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
         wall = f"{STUCCO}|{int(_hash01(seed, 'wc') * len(WALL_TINTS[STUCCO]))}"
         facade = wall
     elif fm in ("metal", "steel", "corrugated_iron", "aluminium") and not (barn or shed):
-        wall = f"{METALWALL}|{int(_hash01(seed, 'wc') * len(WALL_TINTS[METALWALL]))}"
+        kind = METALWALL if industrial or fm == "corrugated_iron" else PANEL
+        wall = f"{kind}|{int(_hash01(seed, 'wc') * len(WALL_TINTS[kind]))}"
         facade, plain = wall, False
     elif fm in ("plastic", "vinyl") and not (barn or shed):     # (vinyl siding, the US's most mapped "plastic")
         facade, band, plain = SIDING, None, True
@@ -1627,11 +1674,11 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
     elif garage:
         facade, band, plain = FACADE_TINTS[3], BAND_PANEL, False
     windows = True
-    if not (shed or barn or row or house or terminal or garage or church or yard_service) and nf <= 2 and roof == "flat" \
-            and (area >= BIG_BOX_M2 or industrial) \
-            and cls not in HOUSE_CLASSES and cls != "apartments":
+    if not (shed or barn or terminal or garage or church or yard_service) and nf <= 2 and roof == "flat" \
+            and (industrial or (area >= BIG_BOX_M2 and cls in frcommercial_industrial.RETAIL)) and fm != "glass":
         kind = METALWALL if industrial else PANEL
-        wall = f"{kind}|{int(_hash01(seed, 'wc') * len(WALL_TINTS[kind]))}"
+        wall = wall or (f"{BRICK_WALL}|0" if fm == "brick" else
+                        f"{kind}|{int(_hash01(seed, 'wc') * len(WALL_TINTS[kind]))}")
         facade, windows = wall, False
     rmat = str(attrs.get("roof_material") or "").lower()
     # a dome with no roof material, or "slate" over stone walls (Overture's roof_material has no stone or marble: the
@@ -1713,7 +1760,7 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
         if wall is not None and not stone_hut:
             facade = wall
         else:
-            material = BRICK_WALL if fm == "brick" else METALWALL
+            material = BRICK_WALL if fm == "brick" else METALWALL if industrial else CONCRETE
             facade = custom_look(material, fc) if fc is not None else f"{material}|0"
         band, plain, wall, windows = None, True, None, False
     # a front porch (the photos of Lancaster, Ocean City, Frederick, Moab: most houses have one): pitched-roof
@@ -1741,7 +1788,7 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
                 or (steeple_top(STEEPLE_TOP_LOW if STEEPLE_KIND.get(style.name) == "campanile" else STEEPLE_TOP,
                                 attrs["_steeple_part"])
                     if attrs.get("_steeple_part") and roof == "flat" else False),
-                porch=porch, cls=cls,
+                porch=porch, cls=cls, industrial=industrial,
                 deck=garage and roof == "flat",
                 pitch=math.degrees(dmath.atan2(dome_rise(roof, hw, rh), max(float(hw), 0.1))) if roof in DOME_ROOFS
                 else (mapped_pitch(roof, shw, attrs.get("roof_height")) or style.pitch),
@@ -2034,7 +2081,7 @@ def _twin_rank(at, mh):
     """footprint_twins' rank of a footprint: a mapped height or floor count before one machine-learned from photos
     (ML_HEIGHT_SOURCES: Berners Street's twin had Microsoft's 25.8 m, an office tower's glass, over a 5-storey stone
     store mapped with its floors), then the taller."""
-    if at.get("_fr_historic") is not None:
+    if at.get("_fr_historic") is not None or at.get("_fr_fourviere") is not None:
         return float("inf")
     h, nf = at.get("height"), at.get("num_floors")
     h = float(h) if h is not None and np.isfinite(h) and h > 0 else None
@@ -2429,7 +2476,6 @@ def _campanile(m, spec, z_eave, mat_idx):
 # Midtown): a tower's mechanical penthouse (louvred metal, a third of the roof or so), a mid-rise block's stair / lift
 # bulkhead (the facade's colour), rooftop air-conditioning units by the roof's area (shops and warehouses: fields of
 # them). Each box inside the outline (clear of its parapet, of each other and of a water tank's spot).
-ROOF_KIT_INDUSTRIAL = ("industrial", "warehouse", "manufacture", "factory", "depot", "storage", "hangar", "service")
 ROOF_KIT_COMMERCIAL = ("commercial", "retail", "office", "offices", "supermarket", "shop", "mall", "hotel", "hospital",
                        "school", "university", "college", "public", "civic", "government", "train_station",
                        "transportation", "parking", "sports_hall", "stadium", "kindergarten")
@@ -2438,7 +2484,7 @@ ROOF_KIT_LOUVRE_TILE_M = 3.0
 
 def _roof_kit_kind(spec):
     cls = str(spec.cls or "")
-    if cls in ROOF_KIT_INDUSTRIAL or str(spec.facade or "").startswith(METALWALL):
+    if spec.industrial:
         return 2
     if cls in ROOF_KIT_COMMERCIAL or spec.shop or str(spec.facade or "").startswith(OFFICE):
         return 1
@@ -3456,7 +3502,11 @@ def _steel_frame(m, spec, gmin, mat, lite=False, legs_only=False):
 
 
 def _draw_landmark(m, spec, gmin, gmax, lite=False, collision=False):
-    if spec.fr_historic is not None:
+    if spec.fr_fourviere is not None:
+        import frfourvieremodel
+
+        frfourvieremodel.draw(m, spec, gmin, gmax, _Looks(spec.seed), lite=lite, collision=collision)
+    elif spec.fr_historic is not None:
         import frhistoric_landmarks
 
         frhistoric_landmarks.draw(m, spec.fr_historic, gmin, gmax, _Looks(spec.seed),
@@ -3737,6 +3787,40 @@ def industrial_rings(frame, land_layers, x0, y0, margin=50.0, size=256.0):
                     continue
                 out.append(xy)
     return out
+
+
+def _institutional_areas(layers):
+    """Mapped school and medical grounds in lon/lat, including interior exclusions."""
+    seen, areas = set(), []
+    classes = tuple(INSTITUTIONAL_LAND)
+    for f in layers:
+        if f is None or (cls := f.attrs.get("class")) is None:
+            continue
+        subtype = f.attrs.get("subtype")
+        eligible = np.isin(cls, classes)
+        if subtype is not None:
+            eligible |= np.isin(subtype, classes)
+        for i in np.flatnonzero(eligible & (f.kind == mapgeom.POLYGON)):
+            if f.ids is not None and (ident := f.ids[i]) in seen:
+                continue
+            if f.ids is not None:
+                seen.add(ident)
+            use = INSTITUTIONAL_LAND.get(cls[i]) or INSTITUTIONAL_LAND[subtype[i]]
+            for outer, *holes in filter(bool, f.parts(i)):
+                if len(outer) >= 4:
+                    areas.append((use, outer, holes, outer.min(axis=0), outer.max(axis=0)))
+    return areas
+
+
+def _institutional_use(areas, outline):
+    from polygon import contains_points
+
+    centre = outline[:-1].mean(axis=0)
+    for use, outer, holes, lo, hi in areas:
+        if (lo <= centre).all() and (centre <= hi).all() and contains_points(outer, [centre])[0] \
+                and not any(contains_points(hole, [centre])[0] for hole in holes):
+            return use
+    return None
 
 
 def tank_rings(frame, infra_layers, x0, y0, margin=0.0, size=256.0):
@@ -4110,7 +4194,8 @@ def _passages(rings, attrs, looks, mins, bridges_xy, decks=None, ground_at=None)
     lines = [d[0] for d in decks] if decks else bridges_xy
     for ring, at, look, mh in zip(rings, attrs, looks, mins):
         bridge_own = bool(at.get("bridge_part") or at.get("bridge_masonry"))
-        if at.get("_fr_historic") is not None or not lines or road_through(ring, lines) < 3.0 \
+        if at.get("_fr_historic") is not None or at.get("_fr_fourviere") is not None \
+                or not lines or road_through(ring, lines) < 3.0 \
                 or (not decks and (not bridge_own or mh > PASSAGE_BOTTOM_M)):
             R.append(ring), A.append(at), L.append(look), M.append(mh)
             continue
@@ -4293,7 +4378,8 @@ def _road_passages(rings, attrs, looks, mins, lines):
         h = at.get("height")
         r = np.asarray(ring, np.float64)
         spans = []
-        if (at.get("_fr_historic") is None and look is None and mh <= 0.5 and h is not None and np.isfinite(h)
+        if (at.get("_fr_historic") is None and at.get("_fr_fourviere") is None
+                and look is None and mh <= 0.5 and h is not None and np.isfinite(h)
                 and not any(at.get(k) for k in ROAD_PASSAGE_SKIP_ATTRS)
                 and not (at.get("garage") and abs(_area2(r)) / 2 <= ROAD_PASSAGE_GARAGE_M2)):
             lo, hi = r.min(0), r.max(0)
@@ -5495,6 +5581,7 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
     nyc_idx = nyc.index() if nyc is not None else None
     seen = set()
     turbines = None                             # (turbine_points, looked up at the first building)
+    campuses = None
     # the decks' and the tunnels' floors at their heights (decks): a building such a floor runs through gets its way at
     # that height (_passages), not the portal lift over a tunnel's line (a building passage at the street's level,
     # mapped as a short tunnel, floated the whole building 7.5 m over the street: London's mews arches, 2026-11-12)
@@ -5509,6 +5596,23 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
         import frhistoric_landmarks as historic
 
     rings, attrs, looks, mins = [], [], [], []
+    fourviere_replaced = None
+    theatre_exclusions = ()
+    if historic is not None:
+        import frfourviere
+
+        bounds = (x0, y0, x1, y1)
+        theatre_exclusions = frfourviere.theatre_exclusions(frame, bounds)
+        site = frfourviere.placement(frame, bounds, layers, skip)
+        if site is not None:
+            fourviere_replaced = site.replaced
+            cx, cy = site.centre
+            in_tile = (x0 <= cx < x1 and y0 <= cy < y1) if own is None else own.owns(cx, cy)
+            if in_tile:
+                rings.append(site.ring)
+                attrs.append({"_fr_fourviere": site.plan, "height": site.plan.height})
+                looks.append(None)
+                mins.append(0.0)
     has_invalides_dome = False
     for f in layers:
         if f is None or len(f.kind) == 0:
@@ -5545,6 +5649,10 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
         row_cols = dict(zip(rows, col_idx.lookup([a["src_record"][i] for i in rows]))) \
             if col_idx is not None and col_idx.c is not None and a.get("src_record") is not None else None
         for i in rows:
+            if fourviere_replaced is not None and (id(f), i) in fourviere_replaced:
+                continue
+            if theatre_exclusions and source_records is not None and source_records[i] in theatre_exclusions:
+                continue
             if a.get("is_underground") is not None and bool(a["is_underground"][i]):
                 continue
             lv = a["level"][i] if a.get("level") is not None else None
@@ -5587,6 +5695,11 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
                   ("class", "subtype", "height", "num_floors", "min_height", "roof_shape", "roof_height", "name",
                    "facade_material", "facade_color", "roof_material", "roof_color", "roof_orientation",
                    "roof_direction", "height_src", "roof_rise")}
+            if house_land_layers and "_bdtopo_business" in a and a["_bdtopo_business"][i]:
+                if campuses is None:
+                    campuses = _institutional_areas(house_land_layers)
+                if campuses and (campus := _institutional_use(campuses, outer)):
+                    at["_campus_use"] = campus
             if francehouses.ON:
                 if "has_parts" in a and a["has_parts"][i]:
                     at["has_parts"] = True
@@ -5601,7 +5714,7 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
                     except (TypeError, ValueError):
                         tags = None
                     if isinstance(tags, dict):
-                        for field in FR_HISTORIC_FIELDS:
+                        for field in FR_HISTORIC_FIELDS + BUILDING_USE_FIELDS:
                             if field in tags and field not in at:
                                 at[field] = tags[field]
             if row_cols is not None and row_cols[i] != (None, None):
@@ -5702,6 +5815,7 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
                 fill = float(bh) if bh is not None and np.isfinite(bh) and bh > 0 else \
                     min(p[1][0] + p[1][1] for p in bparts if p[1] is not None)
                 top = max([fill] + [p[1][0] + p[1][1] for p in bparts if p[1] is not None])
+                building_use = _building_use(at, str(at["class"] or "").lower(), str(at.get("name") or "").lower())
                 # (a part with no material or colour of its own takes its siblings' most common: half of New York by
                 # Gehry's parts are "metal", the others mapped bare; of equally common ones the first part's: a set's
                 # order is the process's string hashing, and a tile's buildings changed from run to run, 2026-11-12)
@@ -5761,7 +5875,7 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
                     p_finh = not p_fcol and bool(sib["facade_color"])
                     p_fcol = p_fcol or sib["facade_color"]
                     p_rcol = pat.get("roof_color") or at.get("roof_color")
-                    attrs.append({"class": at["class"], "height": ph, "num_floors": None,
+                    attrs.append({"class": at["class"], "_building_use": building_use, "height": ph, "num_floors": None,
                                   "_fr_cathedral_wall": fr_cathedral_walls.get(pk),
                                   "roof_shape": p_rshape,
                                   "building_height": top, "_part_min": pmh, "_masonry_colour": masonry_c,
@@ -7066,7 +7180,6 @@ def road_tile_items(
     nyc = nycmassing.Fetch(frame, x0, y0, x1, y1, getattr(md, "cache_dir", None))   # (New York's setbacks, likewise)
     years = osmyears.Fetch(frame, x0, y0, x1, y1, md)   # (OSM's construction years, likewise)
     colours = osmcolours.Fetch(frame, x0, y0, x1, y1, md)   # (OSM's colours Overture dropped, likewise)
-    house_layers = ("land_use",) if francehouses.needs_residential_land(frame, box) else ()
     keys = roads.cells_of_tile(frame, tx, ty, margin=0.0)
     measured_wait(md, keys)
     cds = [
@@ -7078,6 +7191,8 @@ def road_tile_items(
         for k in keys
     ]
     building_layers = [c.layers.get("buildings") for c in cds]
+    use_land = any(f is not None and "_bdtopo_business" in f.attrs for f in building_layers) \
+        or francehouses.needs_residential_land(frame, box)
     import worldprops
     skip = frozenset(skip) | worldprops.water_building_ids(
         frame, box, building_layers, [c.layers.get("infrastructure") for c in cds])
@@ -7139,7 +7254,7 @@ def road_tile_items(
         if decks
         else None,
         skip=skip,
-        house_land_layers=[c.layers.get("land_use") for c in cds] if house_layers else (),
+        house_land_layers=[c.layers.get("land_use") for c in cds] if use_land else (),
         carriageways=carriageways,
         clear_stats=clear_stats,
     )
@@ -7768,12 +7883,19 @@ def _compact_toll_fallbacks(frame, box, ground, roofs, carriageways, decks):
         yield spec, float(heights.min()), float(heights.max())
 
 
+def _campus_land_needed(keys):
+    import bdtopo
+
+    return bdtopo.ON and any(bdtopo.covers(k.bounds()) for k in keys)
+
+
 def far_needs(frame, tile, ty):
     """The map cells and layers far_items reads for road tile (tile, ty) (blockworker: fetched together first)."""
     import roads
     box = roads.tile_bbox(tile, ty)
-    house_layers = ("land_use",) if francehouses.needs_residential_land(frame, box) else ()
-    return list(roads.cells_of_tile(frame, tile, ty, margin=0.0)), FAR_LAYERS + house_layers
+    keys = list(roads.cells_of_tile(frame, tile, ty, margin=0.0))
+    use_land = _campus_land_needed(keys) or francehouses.needs_residential_land(frame, box)
+    return keys, FAR_LAYERS + (("land_use",) if use_land else ())
 
 
 def far_items(frame, tile, ty, md, ground, lamp_region=None, urban_fn=None, widths=None, left_hand=False):
@@ -8135,7 +8257,7 @@ def _sky_simplify(items, copy=False):
     for spec, gmin, gmax in items:
         if copy:
             spec = copymod.copy(spec)
-        if spec.fr_church or spec.fr_historic is not None or spec.fr_invalides_dome:
+        if spec.fr_church or spec.fr_historic is not None or spec.fr_fourviere is not None or spec.fr_invalides_dome:
             out.append((spec, gmin, gmax))
             continue
         ring = np.asarray(spec.ring, np.float64)
@@ -8187,6 +8309,8 @@ def sky_items(frame, box, keys, md, ground, lamp_region=None, own=None):
     x0, y0, x1, y1 = box
     # (and the roads: their street lamps, far_lamps; and the building parts: a tower's own height and colours, SKY_PARTS)
     sky_layers = ("buildings", "building_parts", "roads") if SKY_PARTS else ("buildings", "roads")
+    if _campus_land_needed(keys):
+        sky_layers += ("land_use",)
     import worldprops
     if worldprops.french_water_scene(frame, box):
         sky_layers += ("infrastructure",)
@@ -8204,6 +8328,7 @@ def sky_items(frame, box, keys, md, ground, lamp_region=None, own=None):
         frame, box, layers, [c.layers.get("infrastructure") for c in cds])
     items = tile_buildings(frame, x0, y0, x1, y1, layers, ground, min_size=(SKY_SLENDER_H, SKY_MIN_AREA_M2), own=own,
                            part_layers=[c.layers.get("building_parts") for c in cds] if SKY_PARTS else (),
+                           house_land_layers=[c.layers.get("land_use") for c in cds],
                            parts_min_top=SKY_PARTS_MIN_M, years=years, colours=colours, variety=False,
                            skip=skip)
     size = max(x1 - x0, y1 - y0)

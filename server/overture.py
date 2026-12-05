@@ -1319,18 +1319,29 @@ class Reader:
                 r."when"."using", r."when".recognized, r."when".vehicle, r."between" FROM
             (SELECT fi, unnest(access_restrictions) AS r, generate_subscripts(access_restrictions, 1) AS k FROM t)
             ORDER BY fi, k""").fetchall()
+        from frpedestrianstreets import overture_access
+
         ow, mh = [], []
+        access = np.zeros(len(feats), np.uint8)
+        pedestrian = feats.attrs['class'] == 'pedestrian'
         for fi, typ, heading, mode, during, using, recognized, vehicle, b in rows:
+            if not keep[fi]:
+                continue
+            f = int(fmap[fi])
+            if pedestrian[f]:
+                code = overture_access(typ, mode, heading or during or using or recognized or vehicle)
+                access[f] = max(access[f], code)
             h = height_limit_m(typ, heading, during, using, recognized, vehicle)
-            if h is not None and keep[fi]:
-                mh.append((int(fmap[fi]), h, b))
-            if not keep[fi] or typ != "denied" or heading not in ("forward", "backward"):
+            if h is not None:
+                mh.append((f, h, b))
+            if typ != "denied" or heading not in ("forward", "backward"):
                 continue
             if during or using or recognized or vehicle:
                 continue
             if mode and not any(m in ("motor_vehicle", "vehicle", "car") for m in mode):
                 continue
-            ow.append((int(fmap[fi]), 1.0 if heading == "backward" else -1.0, b))
+            ow.append((f, 1.0 if heading == "backward" else -1.0, b))
+        feats.attrs['pedestrian_access'] = access
         feats.rules["oneway"] = mg.rule_table(ow, "float")
         feats.rules["max_height_m"] = mg.rule_table(mh, "float")
         rows = con.execute("""SELECT fi, c.connector_id, c."at" FROM
@@ -1384,6 +1395,7 @@ def empty(layer):
     for c in spec.get("bool", ()):
         f.attrs[c] = mg.bool_column([])
     if layer == "roads":
+        f.attrs['pedestrian_access'] = np.zeros(0, np.uint8)
         for name, (_, _, kind) in spec["rules"].items():
             f.rules[name] = mg.rule_table([], kind)
         f.rules["flags"] = mg.rule_table([], "text")

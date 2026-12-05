@@ -306,6 +306,12 @@ def join(feats, recs):
         t = np.isin(np.char.lower(col[m].astype(str)), GENERIC_CLASSES if name == "class" else ("",)) & (rec_v != "")
         col[matched_rows[t]] = rec_v[t]
         a[name] = mapgeom.text_column(col.tolist())
+        if name == "class":
+            broad = t & np.isin(rec_v, ("industrial", "commercial"))
+            if broad.any():
+                provenance = np.zeros(n, bool)
+                provenance[matched_rows[broad]] = True
+                a["_bdtopo_business"] = provenance
     years = recs.raw.get("year")
     if years is not None:
         matched_years = years[j]

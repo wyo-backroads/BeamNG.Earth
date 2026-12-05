@@ -6,8 +6,7 @@ import dmath
 VERSION = 1
 INDUSTRIAL = frozenset(('industrial', 'warehouse', 'manufacture', 'factory', 'hangar', 'depot', 'storage', 'workshop'))
 RETAIL = frozenset(('retail', 'supermarket', 'shop', 'mall', 'hardware', 'garden_centre', 'doityourself'))
-COMMERCIAL = RETAIL | frozenset(('commercial', 'laboratory', 'research'))
-TYPED = INDUSTRIAL | COMMERCIAL
+TYPED = INDUSTRIAL | RETAIL
 MIN_FRONTAGE_M = 10.5
 
 
@@ -71,6 +70,8 @@ def _finish(attrs, spec):
     if not name and color is None:
         return None
     material = b.STONE if name in b.STONE_FACADES else getattr(b, MAPPED_MATERIALS.get(name, ''), None)
+    if material == b.METALWALL and name != 'corrugated_iron' and not spec.industrial:
+        material = b.PANEL
     if name and material is None:
         return False  # unsupported and curtain-wall facades stay with native wall generation
     current, tone = b.LOOKS.get(spec.facade, (b.PANEL, (1., 1., 1.)))
@@ -104,22 +105,18 @@ def profile(spec, attrs, lat, lon):
         return None
     designation = ' '.join((cls, str(attrs.get('subtype') or ''), str(attrs.get('name') or ''))).casefold()
     for number, words in NAMED:
-        if any(word in designation for word in words):
+        if (cls in INDUSTRIAL or number == 8) and any(word in designation for word in words):
             return Fit(number, paint)
     seed = spec.seed or 0.
     if cls in RETAIL:
         number = 2
-    elif str(attrs.get('facade_material') or '').lower() == 'brick' and cls in INDUSTRIAL:
+    elif str(attrs.get('facade_material') or '').lower() == 'brick':
         number = 6
-    elif str(attrs.get('facade_material') or '').lower() in ('wood', 'timber', 'wood_boards') and cls in INDUSTRIAL:
+    elif str(attrs.get('facade_material') or '').lower() in ('wood', 'timber', 'wood_boards'):
         number = 10
     elif cls in ('warehouse', 'hangar', 'depot', 'storage'):
         options = (1, 5, 7, 11) if wide >= 29. else (1, 5, 6)
         number = options[int(seed * len(options)) % len(options)]
-    elif cls == 'commercial':
-        number = 4 if wide >= 23. else 2
-    elif cls in ('laboratory', 'research'):
-        number = 9
     else:
         options = (3, 4, 10, 12) if wide >= 24. else (3, 10, 12)
         number = options[int(seed * len(options)) % len(options)]
@@ -246,6 +243,8 @@ def walls(mesh, spec, ring, z0, z_eave, looks, *, lite=False):
     colors = {}
     for name in sorted(names):
         material, rgb = TONES[name]
+        if style.kind in ('retail', 'garden') and material == 'METALWALL':
+            material = 'PANEL'
         colors[name] = looks[b.custom_look(getattr(b, material, material), rgb)]
     skin = looks[fit.paint] if fit.paint else colors[style.body]
     for edge in edges:

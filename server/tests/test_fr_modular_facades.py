@@ -45,6 +45,17 @@ class ModularFacadeTest(unittest.TestCase):
         self.assertTrue(offices.draw_walls(mesh, spec, ring, -1., spec.height, b._Looks(spec.seed)))
         self.assertEqual(len(mesh.arrays()[2]), 2*len(ring)*(spec.floors+1))
 
+    def test_modern_metal_office_uses_smooth_panels(self):
+        ring = np.array([(0., 0.), (43., 0.), (43., 26.), (0., 26.)])
+        attrs = {'class': 'office', 'num_floors': 3, 'height': 10., 'roof_shape': 'flat'}
+        for material, expected in (('metal', b.PANEL), ('corrugated_iron', b.METALWALL)):
+            with self.subTest(material=material):
+                spec = b.plan(ring, dict(attrs, facade_material=material), lat=48.8566, lon=2.3522)
+                self.assertEqual(b.LOOKS[spec.fr_office.wall][0], expected)
+                self.assertTrue(spec.windows)
+        for style in offices.STYLES.values():
+            self.assertNotEqual(style.cladding[0], 'METALWALL')
+
     def test_wide_apartment_slab_uses_period_from_map(self):
         ring = np.array([(0., 0.), (72., 1.), (71., 11.), (40., 11.), (38., 16.), (0., 15.)])
         attrs = {'class': 'apartments', 'num_floors': 4, 'height': 12.8, 'roof_shape': 'flat',

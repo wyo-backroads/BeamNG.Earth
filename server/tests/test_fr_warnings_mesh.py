@@ -53,6 +53,20 @@ class FrenchWarningMeshTest(TestCase):
                     for (a, b), (c, d) in zip(inner, np.roll(inner, -1, axis=0)):
                         self.assertGreaterEqual((c - a) * (z - b) - (d - b) * (x - a), -1e-9)
 
+    def test_pedestrian_zone_has_two_white_figures_inside_a_blue_square(self):
+        self.assertEqual(signs.dimensions('B54', size=.70), (.70, .70))
+        mesh = sm.Mesh()
+        self.assertTrue(signs.draw(mesh, 'B54', size=.70, centre_z=0.))
+        self.assertEqual(set(mesh.tm), {sm.BLUE, sm.WHITE, sm.METAL, sm.print_ink(sm.WHITE)})
+        figures = vertices(mesh, sm.print_ink(sm.WHITE))
+        self.assertTrue((figures[:, 1] < frroadmesh.BOARD_FACE_Y).all())
+        self.assertLess(np.max(np.abs(figures[:, (0, 2)])), .70 / 2 - .038)
+        adult = figures[figures[:, 0] < 0.]
+        child = figures[figures[:, 0] > 0.]
+        self.assertGreater(len(adult), 10)
+        self.assertGreater(len(child), 10)
+        self.assertGreater(np.ptp(adult[:, 2]), np.ptp(child[:, 2]))
+
     def test_lamps_are_coloured_top_to_bottom_and_two_way_arrows_are_black(self):
         lights = sm.Mesh()
         signs.draw(lights, 'A17', size=1., centre_z=0.)

@@ -32,6 +32,8 @@ The tester uses BeamNG’s stock plate fallback. An update removes the old map-s
 - **Fit and mapped finishes.** Models reuse mapped footprints, heights, floors, roofs and use. Office styles can follow façade and roof material and colour tags. A mapped construction year helps choose an office or apartment era. More specific massing follows the supplied geometry.
 - **Regional homes and historic centres.** Check adapted Paris stone façades and mansards, regional brick and render, shutters, sill and lintel profiles, fitted windows, chimneys, gutters and local roof textures. Alsace half-hip chimneys now sit into the sloped roof.
 - **Churches and landmarks.** Check Level 4 masonry, arches, window surrounds and bell details on regional churches. Large mapped landmarks use the existing cathedral, keep, château and manor families.
+- **Basilique Notre-Dame de Fourvière.** From the esplanade, look for the dedicated four-tower model and arched entrance. Fly around to the city side to see the rounded apse and check where the base meets the hillside.
+- **Civic and industrial façades.** Look for institutional façades at hospitals and university buildings, including in Paris. Factory and warehouse façades follow mapped building use.
 - **Church construction eras.** The regional church profiles use mapped architecture first, then construction dates from OpenStreetMap or IGN where available. Look for Romanesque round arches and Gothic needle, pinnacle, twin-spire and crossing-spire designs. Dijon’s Saint-Bénigne has the documented 93 m central spire and two lower west towers. Notre-Dame has its own lower roofline and central belfry.
 - **Historic gates.** Look for the vaulted memorial recess and slate roof at Grenoble's Porte de France and the open passages at Porte Saint-Laurent and Dijon’s Porte Guillaume. Verify that each appears once on its mapped footprint. At Porte de France, follow the road beside the memorial.
 - **Close-range detail.** The current level of detail gives older city façades shallow stone balcony projections on eligible frontage. Open-work Paris balcony and extra landmark concept renders are design studies. The new apartment balconies are part of the running build.
@@ -57,6 +59,7 @@ The tester uses BeamNG’s stock plate fallback. An update removes the old map-s
 - **Construction signs.** Look for yellow temporary warnings, folding stands and cones on the approach to mapped worksites. Where the map tags indicate a specific temporary restriction, check the corresponding sign. Toggle the props setting to compare.
 - **Rail crossings.** Look for French raised striped barriers, round signal heads, and train-warning plaques at crossings with those devices mapped. Rural approaches with room for advance warning can have a triangle followed by three-, two-, and one-stripe markers. Mapped ungated crossings have a locomotive warning and a French crossbuck.
 - **School zones and bus lanes.** Look for a children warning triangle with an **ÉCOLE** plaque on local streets and a yellow **PRUDENCE ENFANTS / RALENTISSEZ** panel on faster approaches. Look for the white triangle and **ÉCOLE** pavement marking where the lane has room. **BUS** is painted in designated lanes and on mapped busways.
+- **Pedestrian streets.** Look for blue French B54 pedestrian-zone signs and low bollards at entrances from motor roads. Check clearance for pedestrians and bicycles, and look for an open entrance where delivery access is mapped.
 - **Headlight reflection.** At night, approach a speed-limit sign, a town-entry board, and a motorway direction sign. Compare the faces with the headlights off and on.
 - **Roundabout approaches.** Check smoother entry and exit pavement, give-way paint, splitter islands, and curved sidewalk returns. Raised curbs and gravel should stay out of the driving lanes at splits.
 - **Tile recovery.** Optional detail can fall back while the main geometry loads; background retries are bounded. Revisit the A43 at La Tour-du-Pin where the earlier report showed 40 of 42 road and building tiles loaded. Pay attention to the bridge deck, road surface and whether the count completes.
@@ -100,6 +103,8 @@ Coordinates point to the feature or an approach area. Choose a nearby driving la
 | Varois-et-Chaignot, Rue des Écoles | `47.3511554, 5.1303260` | Head southwest at about 239° past Groupe scolaire Henri-Vincenot, then check the opposite approach |
 | Lyon, Lycée La Martinière Diderot | `45.7683484, 4.8318699` | Look for the yellow **PRUDENCE ENFANTS / RALENTISSEZ** board when heading southwest at about 219° |
 | Lyon, Quai de Bondy | `45.76516, 4.82910` | Check the white **BUS** lettering in the designated lane by the Saône |
+| Lyon, Rue François Vernay | `45.76487, 4.82905` | Follow Quai de Bondy south for about 10 m and check the westbound pedestrian entrance |
+| Lyon, Rue Juiverie | `45.76585, 4.82725` | Turn south off Montée Saint-Barthélémy. Check the signed entrance with delivery access. |
 | Marck A16 | `50.9346909, 1.9852743` | Heading 279° for destination fallback boards |
 | La Roche-de-Rame N94 | `44.7570493, 6.5738761` | Rural directions, campsite signs and local destinations |
 | A47 eastbound | `45.4871530, 4.5047807` | Start at heading 051° and drive about 180 m to the 110 km/h **RAPPEL** board |
@@ -121,6 +126,12 @@ Coordinates point to the feature or an approach area. Choose a nearby driving la
 | La Tour-du-Pin A43 | `45.56163, 5.42990` | Reload the reported 99% tile area and inspect the crossing |
 | Countryside west of Setques | `50.709805, 2.144298` | Repeat the earlier rural stutter run |
 | Paris streaming test | `48.855938, 2.325584` | Repeat the earlier dense-city stutter run |
+| Lyon, Notre-Dame de Fourvière | `45.76239, 4.82180` | Face east from the esplanade, then circle the basilica in free camera |
+| Lyon, Hôpital de Fourvière | `45.76279, 4.81752` | Compare the hospital wing’s stone cladding with the surrounding buildings |
+| Lyon, Cafétéria Horizon | `45.76320, 4.82229` | Check the university cafeteria above Montée Nicolas de Lange |
+| Lyon, ECAM Bonnetain building | `45.76546, 4.82450` | Check the classroom building’s façade |
+| Lyon, Roman theatre | `45.75953, 4.82159` | Face northwest. Check that the two tall white blocks are gone from the garden by the paths. |
+| Paris, Pitié-Salpêtrière | `48.83680, 2.36442` | Check the Antonin Gosset hospital building for a civilian façade |
 | A89 Violay | `45.8642208, 4.3782243` | Heading 246° for tunnel signs |
 | A26 Thérouanne | `50.6691201, 2.2528845` | Heading 331° for the roadside SOS installation |
 

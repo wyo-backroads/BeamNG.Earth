@@ -1035,6 +1035,32 @@ class Feats:
 
 
 class PartsTest(unittest.TestCase):
+    def test_untagged_parts_follow_their_parent_building_use(self):
+        import geodesy
+
+        frame = geodesy.EnuFrame(45.76239, 4.82180)
+
+        def ll(x, y, w, d):
+            ring = rect(x, y, w, d)
+            e, n = np.vstack((ring, ring[0])).T
+            lat, lon, _ = frame.enu_to_geodetic(e, n, 0.)
+            return np.column_stack((lon, lat))
+
+        parts = Feats(["P1", "P2"], [ll(10, 10, 20, 30), ll(30, 10, 20, 30)],
+                      building_id=["B", "B"], height=[7.2, 7.2], min_height=[0., 0.],
+                      facade_material=["metal", "metal"])
+        for expected_use, name in (("hospital", "Hôpital de Fourvière"), ("warehouse", "")):
+            with self.subTest(use=expected_use):
+                footprint = Feats(["B"], [ll(10, 10, 40, 30)],
+                                  **{"class": ["warehouse"], "name": [name], "height": [7.2]})
+                items = bld.tile_buildings(frame, 0., 0., 256., 256., [footprint],
+                                           lambda lat, lon: np.zeros(np.shape(lat)), part_layers=[parts])
+                self.assertEqual(len(items), 2)
+                for spec, _, _ in items:
+                    self.assertEqual(spec.cls, expected_use)
+                    self.assertEqual(spec.industrial, expected_use == "warehouse")
+                    self.assertEqual(spec.windows, expected_use == "hospital")
+
     def test_tower_on_podium(self):
         import geodesy
         f = geodesy.EnuFrame(39.28, -76.59)
@@ -2146,16 +2172,47 @@ class MappedRoofShapesTest(unittest.TestCase):
 
 
 class IndustrialLandTest(unittest.TestCase):
-    """Plain buildings on industrial / port land are industrial (a refinery's stores, not houses with porches)."""
+    """Known industrial building use governs facades and roofs."""
 
-    def test_land_makes_plain_buildings_industrial(self):
+    def test_industrial_land_does_not_change_anonymous_building_use(self):
         ring = np.array([[0, 0], [14, 0], [14, 10], [0, 10]], float)
         def pitched(attrs):
             return sum(bld.plan(ring + k * 0.37, dict(attrs), 1, 51.88, 4.37).roof not in ("flat", "dome")
                        for k in range(60))
-        self.assertGreater(pitched({}), 0, "a small unclassified building: some pitched roofs")
-        self.assertEqual(pitched({"_land": "industrial"}), 0, "on industrial land: flat, industrial")
-        self.assertGreater(pitched({"class": "house", "_land": "industrial"}), 0, "a mapped house stays a house")
+        ordinary = pitched({})
+        self.assertGreater(ordinary, 0)
+        self.assertEqual(pitched({"_land": "industrial"}), ordinary)
+        self.assertEqual(pitched({"class": "warehouse", "_land": "industrial"}), 0)
+
+    def test_large_offices_and_institutions_keep_windows_and_regular_roof_equipment(self):
+        context = {"_land": "industrial", "height": 8., "num_floors": 2, "roof_shape": "flat"}
+        cases = (
+            {"class": "commercial"},
+            {"class": "yes"},
+            {"class": "office"},
+            {"class": "service", "subtype": "office"},
+            {"class": "industrial", "subtype": "medical"},
+            {"class": "warehouse", "amenity": "university"},
+            {"class": "commercial", "subtype": "warehouse", "name": "Hôpital de Fourvière"},
+            {"class": "commercial", "name": "Restaurant Le Hangar"},
+        )
+        for attrs in cases:
+            with self.subTest(attrs=attrs):
+                sp = bld.plan(rect(0, 0, 100, 40), context | attrs, lat=48.8566, lon=2.3522)
+                self.assertTrue(sp.windows)
+                self.assertFalse(sp.industrial)
+                self.assertNotEqual(bld._roof_kit_kind(sp), 2)
+                self.assertFalse(str(sp.wall).startswith(bld.METALWALL))
+
+    def test_mapped_warehouses_and_factories_keep_industrial_cladding(self):
+        for attrs in ({"class": "warehouse"}, {"class": "commercial", "subtype": "factory"},
+                      {"class": "building", "building:use": "manufacture"}):
+            with self.subTest(attrs=attrs):
+                sp = bld.plan(rect(0, 0, 60, 40), attrs | {"roof_shape": "flat"}, lat=48.8566, lon=2.3522)
+                self.assertTrue(sp.industrial)
+                self.assertEqual(bld._roof_kit_kind(sp), 2)
+                self.assertFalse(sp.windows)
+                self.assertTrue(sp.facade.startswith(bld.METALWALL))
 
     def test_rings_and_tile_tagging(self):
         class Land:
@@ -2245,8 +2302,7 @@ class WaterTankTest(unittest.TestCase):
 
 
 class TowerMetalTest(unittest.TestCase):
-    """A tower's metal is a curtain wall, a supertall with no material one too (New York by Gehry was a brown plaster
-    sheet and a corrugated shed); a shed's metal stays sheeting."""
+    """Metal on tall buildings uses a curtain wall. Explicitly mapped corrugated cladding uses sheeting."""
 
     def test_tower_metal(self):
         ring = np.array([[0, 0], [40, 0], [40, 30], [0, 30]], float)
@@ -2254,7 +2310,8 @@ class TowerMetalTest(unittest.TestCase):
             return bld.plan(ring, dict(at, **{"class": "apartments"}), 0, 40.711, -74.0058, dense=True).facade
         self.assertTrue(look(facade_material="metal", height=200.0).startswith(bld.OFFICE))
         self.assertTrue(look(height=271.0).startswith(bld.OFFICE))
-        self.assertTrue(look(facade_material="metal", height=8.0).startswith(bld.METALWALL))
+        self.assertTrue(look(facade_material="metal", height=8.0).startswith(bld.PANEL))
+        self.assertTrue(look(facade_material="corrugated_iron", height=8.0).startswith(bld.METALWALL))
         self.assertFalse(look(height=40.0).startswith(bld.OFFICE))
 
 
@@ -2428,7 +2485,7 @@ class RealTagsTest(unittest.TestCase):
         self.assertTrue(str(sp.wall).startswith(bld.STUCCO), "plaster facade maps to stucco")
         # metal
         sm = bld.plan(rect(0, 0, 10, 10), {"class": "house", "facade_material": "metal"}, 0, 39.2, -76.6)
-        self.assertTrue(str(sm.wall).startswith(bld.METALWALL), "metal facade maps to metalwall")
+        self.assertTrue(str(sm.wall).startswith(bld.PANEL), "metal facade maps to plain panels")
         # stone
         ss = bld.plan(rect(0, 0, 10, 10), {"class": "house", "facade_material": "stone"}, 0, 39.2, -76.6)
         self.assertTrue(str(ss.wall).startswith(bld.STONE), "stone facade maps to stone")

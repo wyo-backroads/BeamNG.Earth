@@ -1773,6 +1773,33 @@ def _add_gondolas(signs, frame, tx, ty, box, elev, md, items, skip, roads, obsta
     return [(mesh, [])]
 
 
+def _add_pedestrian_entries(frame, box, cells, near_roads, *, md, keys, ground, obstacles, paved, guardrails,
+                            props, signs):
+    import countrybounds
+    import drivefeat
+    import frpedestrianstreets
+
+    index = countrybounds.bundled()
+
+    def country_at(x, y):
+        lat, lon, _ = frame.enu_to_geodetic(x, y, 0.)
+        return index.at(float(lat), float(lon))
+
+    records = [record for _, bundle in signs for record in bundle]
+    rows, mesh, new_records = frpedestrianstreets.build(
+        frame, box, cells, near_roads, ground=ground, country_at=country_at, obstacles=obstacles, paved=paved,
+        guardrails=guardrails, records=records, occupied=props,
+        barriers=lambda: drivefeat.infra_points(md, keys, frame, frpedestrianstreets.MAPPED_BARRIERS))
+    if mesh is not None:
+        if signs and signs[0][0].append_mesh(mesh):
+            signs[0][1].extend(new_records)
+        elif not signs:
+            signs.append((mesh, new_records))
+        else:
+            return
+    props.extend(rows)
+
+
 def _de_routes(md, keys):
     """The road_routes layers of the map cells keys, for the German junction signs' ref ranks (designs.context), read
     as dirsigns._route_rows reads them: a cell whose layer fails or is missing gives none (its roads rank by class)."""
@@ -2549,6 +2576,18 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
         'speed camera props', radars.tile_rows, frame, box, _s.md, elev, _s.widths, urban, fallback=([], []))
     if radar_props:
         props = (props or []) + radar_props
+    if signs is not None and (country == 'FR' or frontage_country == 'FR') and euguardrails.enabled():
+        def pedestrian_pavement():
+            rail_materials = (railsmod.STREET_TRACK['m'], railsmod.BALLAST['m'])
+            yield from ((half, line) for line, half in paved_drives)
+            yield from ((ch['w'] / 2, ch['n']) for ch in (*guardrail_decks, *rail_decks))
+            yield from ((ch['w'] / 2, ch['n']) for ch in chunks
+                        if ch['m'] in rail_materials and len(ch.get('n', ())) >= 2)
+
+        roadrecovery.detail('French pedestrian entrances', _add_pedestrian_entries, frame, box, cells, near_roads,
+                            md=_s.md, keys=near_cells, ground=lambda xy: roadmeshmod.drawn_ground(frame, drawn, xy, q),
+                            obstacles=sign_obstacles, paved=pedestrian_pavement, guardrails=guardrail_rows,
+                            props=props, signs=signs)
     import racedig                  # (BNE_RACEWAY_DIG: no prop, pole or wire end on a racetrack's band)
     racedig.tile_clear(frame, cells, props, wires, elev, _s.md)
     if toll_plazas:

@@ -28,7 +28,7 @@ class CommercialFrontageTest(unittest.TestCase):
     def test_profiles_are_distinct_stable_and_bounded_in_geometry(self):
         cases = (
             ('warehouse', '', None), ('retail', '', None), ('manufacture', '', None),
-            ('commercial', '', None), ('warehouse', 'Entrepôt frigorifique', None), ('warehouse', '', 'brick'),
+            ('workshop', '', None), ('warehouse', 'Entrepôt frigorifique', None), ('warehouse', '', 'brick'),
             ('warehouse', 'Dépôt de messagerie', None), ('retail', 'Jardinerie', None),
             ('industrial', 'Laboratoire', None), ('manufacture', 'Menuiserie', None),
             ('commercial', 'Le dépôt de matériaux', None), ('industrial', 'Services techniques', None),
@@ -36,7 +36,7 @@ class CommercialFrontageTest(unittest.TestCase):
         shapes = set()
         for index, case in enumerate(cases, 1):
             with self.subTest(kit=index):
-                spec, _ = self.make_spec(*case)
+                spec, _ = self.make_spec(*case, look=.30 if index == 4 else .04)
                 self.assertEqual(spec.fr_commercial.number, index)
                 meshes = [b.Mesh(), b.Mesh()]
                 for mesh in meshes:
@@ -94,3 +94,21 @@ class CommercialFrontageTest(unittest.TestCase):
         self.assertEqual(mesh.n, 0)
         spec.cls = ''
         self.assertIsNone(kits.profile(spec, dict(attrs, _land='industrial'), 48., 2.))
+
+    def test_fourviere_cafeteria_hospital_and_other_generic_businesses_keep_regular_walls(self):
+        cases = (
+            {'class': 'commercial', 'name': 'Cafétéria Universitaire Horizon'},
+            {'class': 'industrial', 'name': 'Hôpital de Fourvière'},
+            {'class': 'hospital', 'subtype': 'medical'},
+            {'class': 'laboratory', 'name': 'Laboratoire universitaire'},
+            {'class': 'commercial', 'name': 'Le Hangar'},
+        )
+        for use in cases:
+            with self.subTest(use=use):
+                attrs = {'height': 6.4, 'num_floors': 2, 'roof_shape': 'flat', 'facade_material': 'metal'} | use
+                spec = b.plan(rect(0., 0., 52., 38.), attrs, lat=45.76239, lon=4.82180)
+                self.assertIsNone(spec.fr_commercial)
+                self.assertTrue(spec.windows)
+                for lite in (False, True):
+                    _, _, _, slots, mats, _ = b.build([(spec, 0., 0.)], lite=lite)
+                    self.assertNotIn(b.METALWALL, {mats[i] for i in slots})
