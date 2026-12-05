@@ -1,4 +1,5 @@
 """The French motorway extras use mapped roads and share the guide tile renderer."""
+import json
 import unittest
 from types import SimpleNamespace
 from unittest import mock
@@ -153,7 +154,7 @@ class FrenchMotorwayDecorTest(unittest.TestCase):
         self.assertLessEqual(6., gantry['bottom']-gantry['centre'][2])
         mesh = signmesh.Mesh()
         frroaddecor.draw(mesh, gantry)
-        self.assertIn(frroaddecor.LED_AMBER, mesh.materials)
+        self.assertNotIn(frroaddecor.LED_AMBER, mesh.materials)
 
     def test_display_recovers_missing_source_way_only_on_verified_continuation(self):
         road = signroads.Spec(14., 'motorway', True, 1)
@@ -168,8 +169,9 @@ class FrenchMotorwayDecorTest(unittest.TestCase):
 
     def test_display_message_is_part_of_the_opaque_tiled_face(self):
         mesh = signmesh.Mesh()
-        message = frroaddecor._message(dict(id=0))
+        message = frroaddecor._message(dict(id=0, message=['Gardez vos', 'distances']))
         self.assertEqual(message, ('GARDEZ VOS', 'DISTANCES'))
+        self.assertEqual(frroaddecor._message(dict(id=0)), ())
         self.assertEqual(frroaddecor._message(dict(id=0, message=[])), ())
         frroaddecor._display(mesh, 6.21, message)
         triangles = np.asarray(mesh.p)[np.asarray(mesh.t)]
@@ -192,6 +194,56 @@ class FrenchMotorwayDecorTest(unittest.TestCase):
         all_lines = frroaddecor._pixels(('LES VIES DE NOS', 'AGENTS SONT', 'ENTRE VOS MAINS'), 5.29, 1.29, 0.)
         self.assertGreater(len(all_lines), len(first))
         self.assertLess(min(p[2] for p in all_lines), min(p[2] for p in first))
+
+    def test_roadside_display_uses_its_mapped_shoulder_and_needs_full_panel_clearance(self):
+        road = signroads.Spec(14., 'motorway', True, 1, drive_width=8., lanes=2)
+        line = np.array([[-200., 0., 0.], [200., 0., 0.]])
+        pavement = signroads.Pavements([('osm:w42:0', road, line, road.width)])
+        context = SimpleNamespace(pavements=lambda *_: pavement)
+        row = dict(id=24, point=ll(0., -12.5), way=42, travel=[1., 0.], display=True)
+        box = (-128., -128., 128., 128.)
+        board = frroaddecor.plan(FRAME, row, context, box, flat)
+        self.assertTrue(board['roadside'])
+        self.assertAlmostEqual(board['centre'][1], -12.5, places=2)
+        self.assertEqual(board['lane_control'], 0)
+        self.assertEqual(board['message'], ())
+        pavement.append(('osm:w43:0', signroads.Spec(9., 'service', False, 0), line - [0., 13., 0.], 9.))
+        self.assertIsNone(frroaddecor.plan(FRAME, dict(row, support='roadside'), context, box, flat))
+
+    def test_inferred_display_does_not_add_speed_heads_to_an_unrelated_gantry(self):
+        road = signroads.Spec(14., 'motorway', True, 1, drive_width=8., lanes=2)
+        line = np.array([[-200., 0., 0.], [200., 0., 0.]])
+        context = SimpleNamespace(pavements=lambda *_: signroads.Pavements([('osm:w42:0', road, line, road.width)]))
+        row = dict(id=24, point=ll(0., 0.), way=42, travel=[1., 0.], display=True, support='gantry', inferred=True)
+        plan = frroaddecor.plan(FRAME, row, context, (-128., -128., 128., 128.), flat)
+        self.assertTrue(plan['display'])
+        self.assertEqual(plan['lane_positions'], ())
+        self.assertEqual(plan['lane_control'], 0)
+        self.assertEqual(plan['message'], ())
+
+    def test_mapped_display_only_takes_precedence_over_inferred_messages(self):
+        mapped = dict(id=1, point=ll(-80., 0.), way=42, travel=[1., 0.], support='roadside', display=True)
+        gantry = dict(mapped, id=2, point=ll(0., 0.), inferred=True, support='auto', lane_control=2)
+        [board, lanes] = frroaddecor._preferred_rows(FRAME, [gantry, mapped])
+        self.assertIs(board, mapped)
+        self.assertFalse(lanes['display'])
+        self.assertEqual(lanes['lane_control'], 2)
+
+    def test_official_display_record_enriches_an_existing_mapped_anchor(self):
+        source = next(row for row in json.loads(frroaddecor.DATA.read_text())['gantries']
+                      if row['id'] == -640063101)
+        official = dict(id=source['id'], point=[5., 46.], way=12345, travel=[0., 1.],
+                        support='roadside', display=True, message=[], source='official inventory')
+        frroaddecor.index.cache_clear()
+        self.addCleanup(frroaddecor.index.cache_clear)
+        with mock.patch.object(frroaddecor, '_vms_catalogue', return_value=((official,), 'test-vms')):
+            rows = [row for region in frroaddecor.index().values() for row in region if row['id'] == source['id']]
+        [board] = rows
+        self.assertEqual(board['point'], source['point'])
+        self.assertEqual(board['travel'], source['travel'])
+        self.assertEqual(board['message'], source['message'])
+        self.assertEqual(board['source'], 'official inventory')
+        self.assertIn(12345, board['ways'])
 
     def test_dark_straight_gantry_has_two_lane_housings_and_a_right_display(self):
         spec = signroads.Spec(14., 'motorway', True, 1, drive_width=8., lanes=2, drive_offset=1.25)

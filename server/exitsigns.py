@@ -55,6 +55,8 @@ def support_offsets(label, kind):
     """Large multi-destination panels keep a centre post; compact signs use two."""
     if kind == 'confirmation' and label.get('fr_d62a'):
         return (0.,)
+    if kind == 'confirmation' and label.get('fr_advance_full_size') is True:
+        return (-.32, 0., .32)
     destinations = label['names'] or label['routes']
     if kind in ('advance', 'decision') and sign_style(label) == 'exit' and len(destinations) > 1:
         return (-.32, 0., .32)

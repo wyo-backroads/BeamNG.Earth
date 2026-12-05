@@ -62,6 +62,33 @@ class FrenchBridgeDecorTest(unittest.TestCase):
         self.assertAlmostEqual(placed[0]['pos'][2], 102.34)
         self.assertIn(signmesh.WINTER_GREY_INK, mesh.tm)
 
+    def test_ardiere_bridge_id_only_uses_its_northbound_outer_parapet(self):
+        signature, (site,) = frbridgedecor._bridge_id_catalogue()
+        lon, lat = site['point']
+        frame = geodesy.EnuFrame(lat, lon)
+        axis = np.asarray(site['travel']) / np.linalg.norm(site['travel'])
+        right = np.array([axis[1], -axis[0]])
+        line = np.outer([-30., 30.], axis)
+        spec = roads.Spec(10., 'paved', False, 'motorway', True, dir=1)
+        part = ('nb', spec, np.c_[line, [166., 167.]], 0.)
+        parapets = [dict(deck=0, edge=line + 5.45 * right, out=np.stack((right, right)),
+                         z=np.array([166., 167.]), ends=[])]
+        mesh = signmesh.Mesh()
+        ways = {'nb': 177808035}
+        self.assertEqual(frbridgedecor.bridge_ids(frame, BOX, [part], [], (), ways, mesh), [])
+        self.assertEqual(frbridgedecor.bridge_ids(frame, BOX, [part], parapets, (), {'nb': 177808037}, mesh), [])
+        reverse = ('nb', spec._replace(dir=-1), part[2], 0.)
+        self.assertEqual(frbridgedecor.bridge_ids(frame, BOX, [reverse], parapets, (), ways, mesh), [])
+        inferred = dict(site, inferred=True, id='competing-bridge-id')
+        with patch.object(frbridgedecor, '_bridge_id_catalogue', return_value=(signature, [inferred, site])):
+            (placed,) = frbridgedecor.bridge_ids(frame, BOX, [part], parapets, (), ways, mesh)
+        self.assertEqual(placed['id'], site['id'])
+        self.assertEqual(placed['name'], 'PI 411.1 ARDIERE')
+        self.assertEqual(placed['support'], 'deck-parapet')
+        self.assertGreater(np.dot(placed['pos'][:2], right), 5.45)
+        self.assertGreater(placed['pos'][2], 166.5)
+        self.assertIn(signmesh.BLUE, mesh.tm)
+
 
 if __name__ == '__main__':
     unittest.main()

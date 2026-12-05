@@ -1,0 +1,20 @@
+{
+  "format": 1,
+  "sites": [
+    {
+      "id": "a6-ardiere-pi-411.1",
+      "route": "A 6",
+      "structure_ref": "PI 411.1",
+      "lines": ["PI", "411.1", "ARDIERE"],
+      "point": [4.7609877, 46.1116803],
+      "travel": [0.3959807, 0.9182588],
+      "ways": [177808035, 177808036, 665397526],
+      "side": 1,
+      "source": [
+        {"feature": "User photograph confirms the inscription and the right side of the northbound deck. The deck station is approximate."},
+        {"url": "https://www.openstreetmap.org/way/177808036", "feature": "Northbound A6 bridge geometry"},
+        {"url": "https://www.data.gouv.fr/datasets/point-de-repere-des-routes-departementales-nationales-et-autoroutes", "feature": "IGN BD TOPO A6 PR 411 locates the crossing independently of the inscription"}
+      ]
+    }
+  ]
+}

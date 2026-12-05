@@ -77,10 +77,10 @@ def branch_lane_count(content):
     return value if type(value) is int and 1 <= value <= 5 and not content.get('ref') else 0
 
 
-def legend_shape(value, font):
-    """Unit-cap glyph positions for legends containing raised small letters."""
+def legend_shape(value, font, italic_suffix=''):
+    """Unit-cap glyph positions for legends with small letters or an italic suffix."""
     source = frdestinations.legend_chars(value)
-    if not any(scale != 1. for _, scale in source):
+    if not italic_suffix and not any(scale != 1. for _, scale in source):
         return None
     chars = sm.font_text(''.join(c for c, _ in source), font)
     face = sm.face_font(font)
@@ -88,12 +88,13 @@ def legend_shape(value, font):
     pairs = face.get('kerning', {})
     cursor, previous, old_scale = 0., '', 1.
     shapes, left, right = [], float('inf'), -float('inf')
-    for char, (_, scale) in zip(chars, source):
+    italic_start = len(chars)-len(italic_suffix)
+    for i, (char, (_, scale)) in enumerate(zip(chars, source)):
         cursor += pairs.get(previous+char, 0.)*stretch*min(scale, old_scale)
         glyph = sm.glyph_for(char, font)
         l, b, r, t = glyph['bounds']
         if r > l and t > b:
-            shapes.append((glyph, cursor, scale))
+            shapes.append((glyph, cursor, scale, bool(italic_suffix) and i >= italic_start))
             left = min(left, cursor+l*stretch*scale)
             right = max(right, cursor+r*stretch*scale)
         cursor += (glyph['advance']+spacing)*stretch*scale
@@ -251,6 +252,8 @@ def reviewed_register(block):
     colour = block.get('colour', 'white')
     register = dict(names=[], colour=colour, italic=bool(block.get('italic')),
                     distances=block.get('distances', ()))
+    if suffix := sm.clean(block.get('italic_suffix', '')):
+        register['italic_suffix'] = suffix
     source_names = block.get('names', ())
     symbols = _destination_symbols(block, source_names)
     if colour == 'brown':
@@ -351,9 +354,10 @@ def cartouche_width(ref):
 
 def compose(content, exit=False, distance='', lanes=2, roadside=False, confirmation=False, side=1):
     content = full_label(content)
-    compact_advance = roadside and confirmation and content.get('fr_advance_distance', '')
-    if compact_advance:
-        distance = compact_advance
+    long_advance = roadside and confirmation and content.get('fr_advance_distance', '')
+    full_size_advance = long_advance and content.get('fr_advance_full_size') is True
+    if long_advance:
+        distance = long_advance
         exit, confirmation = True, False
     route_refs = refs(content)
     numbered = sm.clean(content.get('ref', ''))
@@ -371,7 +375,7 @@ def compose(content, exit=False, distance='', lanes=2, roadside=False, confirmat
         blocks = prop_registers(blocks, exit=exit, overhead=not (exit or roadside or confirmation),
                                 confirmation=confirmation)
     lanes = max(1, min(5, int(lanes)))
-    cap = .18 if compact_advance else (.36 if exit or roadside else .40)
+    cap = .18 if long_advance and not full_size_advance else (.36 if exit or roadside else .40)
     margin = .24
     distance_widths = [max((legend_width(str(d), face_font(b['colour']))*cap for d in b['distances']),
                            default=0.) if confirmation else 0. for b in blocks]
@@ -418,6 +422,7 @@ def compose(content, exit=False, distance='', lanes=2, roadside=False, confirmat
         itinerary = str(content.get('fr_itinerary') or '')
         panels.insert(0, dict(colour='white', names=[], height=.58, header=True,
                              ref=numbered, route_ref=route_ref, distance=distance,
+                             numbered_badge=full_size_advance,
                              itinerary=itinerary if re.fullmatch(r'S\d{1,3}', itinerary) else '',
                              exit_arrow=not bool(distance), side=side))
     if route_ref:
@@ -556,9 +561,9 @@ def colour_index(colour):
 
 
 def text(mesh, value, x, z, cap, width, colour='white', left=False, italic=False, right=False, font=None,
-         y=LEGEND_Y):
+         y=LEGEND_Y, italic_suffix=''):
     font = font or face_font(colour)
-    shaped = legend_shape(value, font)
+    shaped = legend_shape(value, font, italic_suffix if value.endswith(italic_suffix) else '')
     ink = legend_width(value, font)*cap
     if left:
         x += min(ink, width)/2
@@ -571,15 +576,16 @@ def text(mesh, value, x, z, cap, width, colour='white', left=False, italic=False
         stretch = sm.face_font(font)['horizontal_scale']
         origin = x-(lbound+rbound)*height/2
         material = sm.print_ink(sm.GLYPH_WHITE if colour in LIGHT_LETTERS else sm.GLYPH)
-        for glyph, cursor, scale in shapes:
+        for glyph, cursor, scale, slanted in shapes:
             l, b, r, t = glyph['bounds']
             u0, v0, u1, v1 = glyph['uv']
             baseline = z+height/2-height*scale
             left_x = origin+(cursor+l*stretch*scale)*height
             right_x = origin+(cursor+r*stretch*scale)*height
             low_z, high_z = baseline+b*height*scale, baseline+t*height*scale
-            mesh.face(material, [(left_x,y,low_z),(right_x,y,low_z),
-                                 (right_x,y,high_z),(left_x,y,high_z)],
+            low_shift, high_shift = (.18*(low_z-z), .18*(high_z-z)) if slanted else (0., 0.)
+            mesh.face(material, [(left_x+low_shift,y,low_z),(right_x+low_shift,y,low_z),
+                                 (right_x+high_shift,y,high_z),(left_x+high_shift,y,high_z)],
                       [(u0,v0),(u1,v0),(u1,v1),(u0,v1)])
     else:
         mesh.text(value, z, y, cap, width, white=colour in LIGHT_LETTERS,
@@ -743,8 +749,9 @@ def draw(mesh, plan, x=0., bottom=0.):
                  edge=CREAM if p['colour'] == 'brown' else sm.WHITE if p['colour'] in LIGHT_LETTERS else sm.BLACK, r=.035)
         if p.get('header'):
             if p['ref']:
-                badge_width = max(.88, .55+sm.measure(p['ref'], 'l1')[0]*.23)
-                exit_badge(mesh, p['ref'], -width/2+.16+badge_width/2, z)
+                number = ('N°' if p.get('numbered_badge') else '')+p['ref']
+                badge_width = max(.88, .55+sm.measure(number, 'l1')[0]*.23)
+                exit_badge(mesh, number, -width/2+.16+badge_width/2, z)
                 if p['itinerary']:
                     itinerary_chip(mesh, p['itinerary'], -width/2+.18+badge_width+.34, z, .68, .35, .21)
             elif p.get('route_ref'):
@@ -772,6 +779,7 @@ def draw(mesh, plan, x=0., bottom=0.):
         for i, name in enumerate(p['names']):
             baseline = first_row-i*cap*1.55
             has_distance = plan['confirmation'] and i < len(p['distances'])
+            style = dict(italic=p.get('italic', False), italic_suffix=p.get('italic_suffix', ''))
             if badge_column:
                 symbol, badge = marks[i]
                 mark_width = _destination_mark_width(symbol, badge)
@@ -779,12 +787,12 @@ def draw(mesh, plan, x=0., bottom=0.):
                     mark_left = badge_start+(badge_column-MARK_GUTTER-mark_width)/2
                     _draw_destination_mark(mesh, symbol, badge, mark_left, baseline)
                 text(mesh, name, badge_start+badge_column, baseline, cap, name_max,
-                     p['colour'], left=True, italic=p.get('italic', False))
+                     p['colour'], left=True, **style)
             elif has_distance or plan['directional']:
                 text(mesh, name, -width/2+p['margin'], baseline, cap, name_max,
-                     p['colour'], left=True, italic=p.get('italic', False))
+                     p['colour'], left=True, **style)
             else:
-                text(mesh, name, 0., baseline, cap, name_max, p['colour'], italic=p.get('italic', False))
+                text(mesh, name, 0., baseline, cap, name_max, p['colour'], **style)
             if has_distance:
                 distance_width = p['distance_width']
                 text(mesh, str(p['distances'][i]), width/2-p['margin'], baseline, cap, distance_width,

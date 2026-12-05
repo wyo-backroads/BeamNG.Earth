@@ -2734,6 +2734,45 @@
         }
       },
       "note": "The 8 km distance is transcribed from the photographed face. The station is measured 8 km upstream of eastbound Sylans exit 9 on the directed OpenStreetMap carriageway."
+    },
+    {
+      "id": -1152921505272244502,
+      "source": {
+        "point": [4.7589250, 46.1088398],
+        "main_ids": [665397526],
+        "main_tags": {"highway": "motorway", "oneway": "yes", "ref": "A 6", "lanes": "3"},
+        "approach": [
+          [4.7574198, 46.1071921],
+          [4.7582291, 46.1080590],
+          [4.7585741, 46.1084416],
+          [4.7588972, 46.1088062],
+          [4.7593092, 46.1093043],
+          [4.7594411, 46.1094637],
+          [4.7599536, 46.1101349]
+        ],
+        "label": {
+          "ref": "29",
+          "names": ["BOURG ᴱᴺ B.", "MOULINS", "MÂCON-CENTRE", "CHAROLLES", "PONT ᴰᴱ VEYLE", "CHARNAY ᴸᴱˢ MÂCON"],
+          "routes": [],
+          "fr_advance_distance": "20",
+          "fr_advance_full_size": true,
+          "fr_blocks": [
+            {
+              "colour": "green",
+              "names": ["BOURG ᴱᴺ B.", "MOULINS", "MÂCON-CENTRE"],
+              "symbols": ["", "motorway", ""],
+              "italic_suffix": "CENTRE"
+            },
+            {
+              "colour": "white",
+              "names": ["CHAROLLES", "PONT ᴰᴱ VEYLE", "CHARNAY ᴸᴱˢ MÂCON"],
+              "symbols": ["", "motorway", ""]
+            }
+          ]
+        }
+      },
+      "note": "Photographed northbound A6 board beside the Belleville D337 corridor. The representative station is 20 km before mapped Exit 29 along the directed A6, not a surveyed sign position. The obscured Charnay ending is completed from the matching destination on northbound OSM ramp w554955920, which also corroborates all six legend colours.",
+      "url": "https://www.openstreetmap.org/way/554955920"
     }
   ]
 }

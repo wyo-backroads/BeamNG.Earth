@@ -187,6 +187,22 @@
           }
         ]
       }
+    },
+    {
+      "id": "a6-29-macon-sud-north",
+      "exit_ref": "29",
+      "junction": [4.7891562, 46.2833636],
+      "travel": [0.147, 0.989],
+      "ramp_id": 554955920,
+      "exit": {
+        "names": ["Bourg-en-Bresse", "Moulins", "Mâcon-centre", "Charolles", "Pont-de-Veyle", "Charnay-lès-Mâcon"],
+        "fr_blocks": [
+          {"colour": "green", "names": ["BOURG ᴱᴺ B.", "MOULINS", "MÂCON-CENTRE"], "italic_suffix": "CENTRE"},
+          {"colour": "white", "names": ["CHAROLLES", "PONT ᴰᴱ VEYLE", "CHARNAY ᴸᴱˢ MÂCON"]}
+        ]
+      },
+      "note": "All six destinations and colours are explicit on the northbound exit ramp. Shorter guide stations are the normal geometry-based advances, distinct from the photographed 20 km board near Belleville.",
+      "url": "https://www.openstreetmap.org/way/554955920"
     }
   ],
   "license": "Junction coordinates: (c) OpenStreetMap contributors, ODbL 1.0. Text and colour observations transcribed from the user-supplied reference images; no image/vector artwork is redistributed."

@@ -20,6 +20,7 @@ import signshards
 
 DATA = Path(__file__).with_name('data') / 'fr_scenery_sites.json'
 REVIEWED_A40 = DATA.with_name('fr_scenery_a40.json')
+ARDIERE_DATA = DATA.with_name('fr_scenery_a6.json')
 NATIONAL_DATA = DATA.with_name('fr_scenery_national.json.gz')
 RIVER_DATA = DATA.with_name('fr_scenery_rivers.json')
 HALO_M = 155.
@@ -38,7 +39,7 @@ def _catalogue():
     tiles = defaultdict(list)
     digest = hashlib.sha256(b'fr-scenery-v4')
     seen = set()
-    for path in (DATA, REVIEWED_A40, NATIONAL_DATA, RIVER_DATA):
+    for path in (DATA, REVIEWED_A40, ARDIERE_DATA, NATIONAL_DATA, RIVER_DATA):
         try:
             content = path.read_bytes()
             data = json.loads(gzip.decompress(content) if path.suffix == '.gz' else content)

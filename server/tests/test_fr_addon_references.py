@@ -83,6 +83,58 @@ class FrenchAddonReferenceTest(unittest.TestCase):
         distance, = [s for s in roadside if s['id'] != advance['id']]
         self.assertEqual(distance['label']['distances'], ['391', '67', '69'])
 
+    def test_a6_exit_29_is_a_three_post_northbound_advance_stack(self):
+        frame = geodesy.EnuFrame(46.1088398, 4.7589250)
+        box = (-65., -65., 65., 65.)
+        obj, = [obj for obj in frhighway_refs.supplement([], frame, box)
+                if obj.get('through', {}).get('label', {}).get('fr_advance_distance') == '20']
+        source = obj['through']
+        xy = exitsigns._xy(frame, source['approach'])
+        spec = signroads.Spec(15., 'motorway', True, 1, False)
+        self.assertIn(665397526, source['main_ids'])
+
+        def place(path):
+            pavement = ('osm:w665397526:0', spec, np.c_[path, np.zeros(len(path))], spec.width)
+            context = SimpleNamespace(pavements=lambda *_: [pavement])
+            return highwaysigns.guide_layout(frame, [obj], context, box, flat, mph=False, french=True)
+
+        roadside, overhead = place(xy)
+        sign, = roadside
+        self.assertFalse(overhead)
+        self.assertEqual(sign['post_offsets'], [-.32, 0., .32])
+        self.assertEqual(len(sign['bases']), 3)
+        self.assertGreater(sign['travel'][1], .75)
+        self.assertEqual(place(xy[::-1]), ([], []))
+
+        plan, _ = frhighwaysigns.roadside_stacks(sign)[0]
+        header, green, white = plan['panels']
+        self.assertEqual((header['ref'], header['distance'], header['numbered_badge']), ('29', '20', True))
+        self.assertEqual([p['colour'] for p in plan['panels']], ['white', 'green', 'white'])
+        self.assertEqual(green['names'], ['BOURG ᴱᴺ B.', 'MOULINS', 'MÂCON-CENTRE'])
+        self.assertEqual(white['names'], ['CHAROLLES', 'PONT ᴰᴱ VEYLE', 'CHARNAY ᴸᴱˢ MÂCON'])
+        self.assertEqual(green['symbols'], white['symbols'])
+        self.assertEqual(green['symbols'].count('motorway'), 1)
+        glyphs, *_ = frhighwaysigns.legend_shape(green['names'][-1], 'fr_motorway', green['italic_suffix'])
+        self.assertEqual([glyph[-1] for glyph in glyphs], [False]*6 + [True]*6)
+        self.assertFalse(plan['route_rows'])
+        self.assertIsNotNone(frhighwaysigns.build(roadside, overhead, (0., 0., 0.)))
+
+    def test_a6_exit_29_short_advance_restores_the_mapped_six_legends(self):
+        source = dict(ramp_id=554955920, approach=[[4.788509, 46.280362], [4.789156, 46.283364]],
+                      main_ids=[665391143], label=dict(ref='29', names=['Bourg-en-Bresse', 'Moulins', 'Mâcon-centre'],
+                                                     routes=[]))
+        obj = dict(id=-554955920, exit=source)
+        got, = frhighway_refs.enrich([obj])
+        label = got['exit']['label']
+        self.assertEqual(len(label['names']), 6)
+        face = frhighwaysigns.compose(label, True, '500 m', roadside=True)
+        header, green, white = face['panels']
+        self.assertEqual(header['distance'], '500 m')
+        self.assertEqual([(p['colour'], len(p['names'])) for p in (green, white)], [('green', 3), ('white', 3)])
+        for change in (dict(ramp_id=1426200183), dict(approach=source['approach'][::-1])):
+            other = dict(obj, exit=dict(source, **change))
+            self.assertEqual(frhighway_refs.enrich([other]), [other])
+
     def test_dijon_guides_use_the_verified_westbound_carriageway(self):
         expected = {
             1482090049: 'ZAE Bois Guillaume',

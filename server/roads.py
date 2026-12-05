@@ -15752,6 +15752,7 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                             if ids is not None:
                                 ways[fid] = osmtags.way_id(str(ids[i]))
                     added.extend(frbridgedecor.nantua(frame, own_box, bridge_roads, parapets, lowered, ways, mesh))
+                    added.extend(frbridgedecor.bridge_ids(frame, own_box, bridge_roads, parapets, lowered, ways, mesh))
                 if french and (bridge_roads or sum(sp.cls == "motorway" and sp.oneway and not sp.link
                                                    for _, sp, _, _ in roads) >= 2):
                     import frmotorwaymarkers
@@ -15770,7 +15771,8 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                         added.extend(frmotorwaymarkers.add(
                             frame, roads, own_box, kit, mesh,
                             pavement, obstacles, frlocaldirections.barrier_context(guardrail_rows),
-                            guardrails_rows=guardrail_rows, decks=terrain_decks, data=markers))
+                            guardrails_rows=guardrail_rows, decks=terrain_decks, data=markers, way_ids=way_ids,
+                            occupied=[r['pos'][:2] for r in (*sign_records, *added) if 'pos' in r]))
                 if french and construction is not None and roads:
                     import frworkzones
 

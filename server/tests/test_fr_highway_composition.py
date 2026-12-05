@@ -407,13 +407,13 @@ class PlacementTest(unittest.TestCase):
 
 
 class ReferenceTest(unittest.TestCase):
-    def test_three_photo_examples_match_only_the_local_exit_and_travel_direction(self):
+    def test_references_match_only_the_local_exit_and_travel_direction(self):
         for r in references.catalogue():
             p = np.asarray(r['junction'])
             scale = [111320*np.cos(np.radians(p[1])), 110540.]
             start = p-np.asarray(r['travel'])*1000/scale
             obj = dict(id=-1, exit=dict(approach=[start.tolist(), p.tolist()],
-                label=dict(ref=r['exit_ref'], names=['source exit'], routes=[])))
+                ramp_id=r.get('ramp_id'), label=dict(ref=r['exit_ref'], names=['source exit'], routes=[])))
             before = copy.deepcopy(obj)
             got = references.enrich([obj])[0]
             self.assertEqual(got['exit']['fr_reference'], r['id'])

@@ -1,6 +1,10 @@
 """Serviced French motorway structures and accessories on the rendered deck."""
 
+from functools import lru_cache
+import hashlib
+import json
 import math
+from pathlib import Path
 
 import numpy as np
 
@@ -10,12 +14,13 @@ import exitsigns
 import frmotorwaymarkers
 import frroadmesh
 import geotiles
+import inferredsigns
 import roadmesh
 import roadphones
 import signmesh
 
 
-VERSION = 'fr-bridge-decor-1'
+VERSION = 'fr-bridge-decor-2'
 # The photo places the plaque just beyond the eastbound Chamoise portal.
 # Approximate longitudinal station on the surveyed exit deck, OSM w990570483.
 NANTUA = (46.14140, 5.61376)
@@ -23,6 +28,27 @@ NANTUA_WAYS = frozenset({156266182, 990570483})
 NANTUA_LINES = ('Viaduc de', 'Nantua', 'Neyrolles', 'Long: 1900m')
 NANTUA_WIDTH = 1.66
 NANTUA_HEIGHT = 1.47
+BRIDGE_ID_DATA = Path(__file__).with_name('data') / 'fr_bridge_ids.json'
+BRIDGE_ID_WIDTH = .58
+BRIDGE_ID_HEIGHT = .52
+
+
+@lru_cache(maxsize=1)
+def _bridge_id_catalogue():
+    try:
+        data = BRIDGE_ID_DATA.read_bytes()
+        payload = json.loads(data)
+        if payload['format'] == 1:
+            rows = [row for row in payload['sites'] if row.get('source') and row.get('structure_ref')
+                    and row.get('ways') and row.get('side') in (-1, 1) and len(row.get('lines', ())) == 3]
+            return hashlib.sha256(data).hexdigest()[:16], rows
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return 'no-bridge-ids', ()
+
+
+def bridge_id_version():
+    return _bridge_id_catalogue()[0]
 
 
 def highways(parts):
@@ -214,3 +240,55 @@ def nantua(frame, box, roads, parapets, lowered, ways, mesh):
     return [dict(id='viaduc-nantua-chamoise-east', kind='bridge-name', name='Viaduc de Nantua Neyrolles',
                  pos=face.tolist(), route='A 40', length_m=1900, support='deck-parapet',
                  source='User reference photo and OpenStreetMap bridge alignment')]
+
+
+def _bridge_id_mount(roads, point, row, parapets, lowered, ways):
+    candidates = []
+    for road in roads:
+        fid, spec = road[:2]
+        if ways.get(fid) not in row['ways']:
+            continue
+        distance, station, travel, level = _station(road, point)
+        if distance > 4. or dnp.dot(travel, row['travel']) < .92:
+            continue
+        mount = _parapet(station, travel, level, spec.width / 2, parapets, lowered, row['side'])
+        if mount is None:
+            continue
+        edge, outward, clearance = mount
+        face = edge + np.r_[outward * .29, clearance]
+        if _outside(face[:2], face[2], BRIDGE_ID_WIDTH, travel, roads, fid):
+            candidates.append((distance, str(fid), face, travel))
+    return min(candidates, key=lambda item: item[:2], default=None)
+
+
+def _draw_bridge_id(mesh, face, travel, labels, side):
+    mesh.transform(face, travel)
+    centre_z = BRIDGE_ID_HEIGHT / 2 + .04
+    frroadmesh.board(mesh, BRIDGE_ID_WIDTH, BRIDGE_ID_HEIGHT, centre_z, signmesh.BLUE, r=.028)
+    for label, offset, cap in zip(labels, (.147, .014, -.130), (.088, .096, .084)):
+        frroadmesh.lettering(mesh, label, centre_z + offset, cap, BRIDGE_ID_WIDTH - .09, white=True)
+    # A short outer-side arm keeps the face clear of the road and bolts to the rendered rail or kerb.
+    mesh.box(signmesh.METAL, (-.15 * side, .045, -.033), (.17, .035, .029))
+    mesh.box(signmesh.METAL, (0., .043, .15), (.026, .026, .18))
+
+
+def bridge_ids(frame, box, roads, parapets, lowered, ways, mesh):
+    """Mount sourced structure numbers on corresponding solved carriageway edges."""
+    candidates = inferredsigns.prioritized(
+        frame, _bridge_id_catalogue()[1], distance=22., lateral=6.,
+        family=lambda row: (row['route'], row['structure_ref']))
+    result = []
+    for row in candidates:
+        lon, lat = row['point']
+        point = np.asarray(frame.geodetic_to_enu(lat, lon, 0.))[:2]
+        if not geotiles.box_owns(box, *point):
+            continue
+        mount = _bridge_id_mount(roads, point, row, parapets, lowered, ways)
+        if mount is None:
+            continue
+        _, _, face, travel = mount
+        _draw_bridge_id(mesh, face, travel, row['lines'], row['side'])
+        result.append(dict(id=row['id'], kind='bridge-id', name=' '.join(row['lines']),
+                           structure_ref=row['structure_ref'], pos=face.tolist(), into=travel.tolist(),
+                           route=row['route'], support='deck-parapet', source=row['source']))
+    return result

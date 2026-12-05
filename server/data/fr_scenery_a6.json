@@ -1,0 +1,40 @@
+{
+  "format": 1,
+  "license": "OpenStreetMap contributors, ODbL 1.0",
+  "sites": [
+    {
+      "id": "a6-ardieres-northbound",
+      "kind": "river",
+      "name": "l’Ardières",
+      "route": "A6",
+      "point": [4.7607947, 46.1113744],
+      "travel": [0.4111255, 0.9115788],
+      "road_ids": [665397526, 177808035],
+      "approach": [[4.7607203, 46.1112596], [4.7607947, 46.1113744], [4.7608692, 46.1114892]],
+      "feature_point": [4.7609877, 46.1116803],
+      "source": [
+        {"feature": "User photograph and map view, approximately 35 m before the river on the right of the northbound carriageway"},
+        {"url": "https://www.openstreetmap.org/way/168607499", "feature": "Named Ardière river with the photographed l’Ardières variant"},
+        {"url": "https://www.openstreetmap.org/way/177808036", "feature": "Northbound bridge crossing"},
+        {"url": "https://www.openstreetmap.org/way/665397526", "feature": "Directed northbound ground approach"}
+      ]
+    },
+    {
+      "id": "a6-ardieres-southbound",
+      "kind": "river",
+      "name": "l’Ardières",
+      "route": "A6",
+      "point": [4.7614530, 46.1128825],
+      "travel": [-0.3382011, -0.9410739],
+      "road_ids": [4156276],
+      "approach": [[4.7615135, 46.1130012], [4.7614530, 46.1128825], [4.7613910, 46.1127642]],
+      "feature_point": [4.7608679, 46.1118179],
+      "inferred": true,
+      "source": [
+        {"url": "https://www.openstreetmap.org/way/168607499", "feature": "Named river centreline", "tags": {"waterway": "river", "name": "L'Ardière", "alt_name": "l'Ardières"}},
+        {"url": "https://www.openstreetmap.org/way/177808037", "feature": "Separate southbound bridge crossing", "tags": {"bridge": "yes"}},
+        {"url": "https://www.openstreetmap.org/way/4156276", "feature": "Conservative southbound ground approach to the mapped bridge"}
+      ]
+    }
+  ]
+}

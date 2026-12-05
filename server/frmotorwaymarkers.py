@@ -1,4 +1,4 @@
-"""French E52a signs on the median, using published motorway reference points."""
+"""French motorway reference markers and surveyed roadside assemblies."""
 
 from collections import defaultdict
 from functools import lru_cache
@@ -12,17 +12,36 @@ from pathlib import Path
 import numpy as np
 import dnp
 
+import exitsigns
 import frroadmesh
 import furniture
 import geotiles
 import guardrails
+import signmesh
 import signplacement
 
 DATA_PATH = Path(__file__).with_name("data") / "fr_motorway_markers.json.gz"
 DATA_SHA256 = "c576d0263eef6124e9d6c475bcb22c3c774b142b895c27ced6ab2b7a61e2fa4c"
-SIGNATURE = "fr-motorway-pr-1:" + DATA_SHA256
+SIGNATURE = "fr-motorway-pr-3:" + DATA_SHA256
 WIDTH = .43
 GRID = 1_000_000
+# The mapped milestone n14095607907 fixes the longitudinal station. Its pin
+# is in the median. The photo places the plate and FM board on the outside
+# of the northbound carriageway; that lateral mounting is reconstructed.
+ARDIERE_IGN_PR = (47612655, 461123424, 'A 6', 411)
+ARDIERE_OSM_PR = (47614110, 461126241, 'A 6', 411)
+ARDIERE_NORTHBOUND = 177808035
+RADIO_WIDTH = 1.08
+# APRR documents the A6 as part of its concession network and 107.7 as its
+# traffic-information frequency. These two station estimates use real RRN
+# PRs, matched to open ground mainlines tagged operator=APRR in OSM. Neither
+# local survey box contains a mapped radio board. The faces carry no plaque.
+# https://voyage.aprr.fr/nos-autoroutes
+# https://voyage.aprr.fr/autoroute-info/frequence-1077
+INFERRED_RADIO = {
+    (44174218, 473638204, 'A 6', 247): (94481953, (.821, -.571), 'lyon'),
+    (48491485, 463835938, 'A 6', 379): (665333431, (.379, .926), 'paris'),
+}
 
 
 @lru_cache(maxsize=1)
@@ -35,6 +54,8 @@ def _catalogue():
         raise ValueError("Unsupported French motorway reference format")
     grid = defaultdict(list)
     for row in doc["rows"]:
+        if tuple(row) == ARDIERE_IGN_PR:
+            row = list(ARDIERE_OSM_PR)
         grid[row[0] // GRID, row[1] // GRID].append(row)
     return grid
 
@@ -108,17 +129,130 @@ def _concrete(centre, travel, rows):
     return None
 
 
-def add(frame, roads, box, french, mesh, pavement, obstacles, rails, guardrails_rows=(), decks=(), data=None):
+def _radio_board(mesh, base, travel, *, aprr=False):
+    """CE22 white field with a thick blue ring and optional operator plaque."""
+    mesh.transform(base, travel)
+    metal, blue, white = signmesh.METAL, signmesh.BLUE, signmesh.WHITE
+    y, z = frroadmesh.BOARD_FACE_Y, 2.78 if aprr else 2.43
+    top = z + .25
+    mesh.box(metal, (0., .058, top / 2), (.035, .035, top / 2))
+    mesh.panel_body(RADIO_WIDTH, RADIO_WIDTH, z, .055, face_y=y, close_front=False)
+    rings = [frroadmesh._outline(RADIO_WIDTH - 2 * pad, RADIO_WIDTH - 2 * pad, z, max(.02, .055-pad))
+             for pad in (0., .018, .135)]
+    for outer, inner, material in zip(rings, rings[1:], (metal, blue)):
+        for i, a in enumerate(outer):
+            j = (i + 1) % len(outer)
+            mesh.face(material, [(x, y, height) for x, height in (a, outer[j], inner[j], inner[i])])
+    mesh.face(white, [(x, y, height) for x, height in rings[-1]])
+    frroadmesh.lettering(mesh, 'FM', z + .19, .213, .66)
+    frroadmesh.lettering(mesh, '107.7', z - .14, .235, .71)
+
+    if not aprr:
+        return
+    plaque_z = 2.02
+    frroadmesh.board(mesh, .97, .32, plaque_z, white, edge=metal, r=.041)
+    red = signmesh.print_ink(signmesh.RED)
+    # Angular red ribbons beside the black italic operator legend.
+    for stripe in (((-.37, -.075), (-.19, -.075), (-.166, -.036), (-.349, -.036)),
+                   ((-.342, -.023), (-.159, -.023), (-.134, .016), (-.321, .016)),
+                   ((-.314, .029), (-.127, .029), (-.098, .075), (-.289, .075))):
+        mesh.face(red, [(x, y-signmesh.PRINT_GAP_M, plaque_z+h) for x, h in stripe])
+    frroadmesh._italic_label(mesh, 'APRR', .126, plaque_z, .149, .50, 'black')
+
+
+def _radio_station(highways, point, way_ids, way, direction):
+    near = exitsigns._nearest(point[:2], [r for r in highways if way_ids.get(r[0]) == way])
+    if near is None or near[0] > 19.:
+        return None
+    _, _, spec, line, k, t, xy, axis = near
+    travel = axis * spec.dir
+    if float(dnp.dot(travel, direction)) < .80 or abs(float(dnp.dot(point[:2] - xy, travel))) > 3.2:
+        return None
+    right = np.array([travel[1], -travel[0]])
+    level = float(line[k, 2] * (1-t) + line[k+1, 2] * t)
+    return xy, travel, right, level, spec.width / 2
+
+
+def _shoulder_foundation(q, width, station, french, pavement, obstacles, rails):
+    xy, travel, _, level, _ = station
+    left, _, right = signplacement.span(q, travel, width)
+    if (not french(*q, level) or not pavement.visible(left, right, .25) or not rails.clear(q, .18)
+            or not obstacles.post(q, travel, width, [xy - travel * 23.])):
+        return None
+    z = obstacles.z(q, level)
+    return np.r_[q, z] if math.isfinite(z) and abs(z-level) < 1.35 else None
+
+
+def _ardiere_shoulder(highways, point, row, way_ids, french, mesh, pavement, obstacles, rails):
+    station = _radio_station(highways, point, way_ids, ARDIERE_NORTHBOUND, (.35, .937))
+    if station is None:
+        return []
+    xy, travel, right, _, half = station
+    for offset in (.58, 1.08, 1.66, 2.28, 3.0):
+        marker_xy = xy + right * (half + offset)
+        marker = _shoulder_foundation(marker_xy, WIDTH, station, french, pavement, obstacles, rails)
+        radio = _shoulder_foundation(marker_xy + right * .87, RADIO_WIDTH, station, french, pavement, obstacles, rails)
+        if marker is None or radio is None or abs(marker[2] - radio[2]) > .54:
+            continue
+        lon, lat, route, pr = row
+        frroadmesh.motorway_marker(mesh, marker, travel, route, str(pr), .21, WIDTH)
+        _radio_board(mesh, radio, travel, aprr=True)
+        return [
+            dict(id=f'pr/A6/{pr}/{lon},{lat}', kind='motorway-pr', name=f'{route} {pr}', route=route, pr=pr,
+                 pos=marker.tolist(), source='RRN 2026 and OpenStreetMap n14095607907', support='right-shoulder-post'),
+            dict(id='radio/aprr/a6/411/north', kind='motorway-radio', name='FM 107.7 APRR', route=route,
+                 pos=radio.tolist(), frequency_mhz=107.7, operator='APRR',
+                 source='User reference photograph at the mapped PR 411 station', support='right-shoulder-post'),
+        ]
+    return []
+
+
+def _inferred_radio(highways, roads, point, row, way_ids, french, mesh, pavement, obstacles, rails, occupied):
+    way, direction, toward = INFERRED_RADIO[row]
+    station = _radio_station(highways, point, way_ids, way, direction)
+    if station is None:
+        return None
+    xy, travel, right, _, half = station
+    ramp = exitsigns._nearest(xy, [r for r in roads if r[1].link])
+    if ramp is not None and ramp[0] < 65.:
+        return None
+    for offset in (1.45, 2.0, 2.65, 3.35):
+        q = xy + right * (half + offset)
+        if any(dnp.norm(q - np.asarray(p)[:2]) < 14. for p in occupied):
+            continue
+        base = _shoulder_foundation(q, RADIO_WIDTH, station, french, pavement, obstacles, rails)
+        if base is None:
+            continue
+        _, _, route, pr = row
+        _radio_board(mesh, base, travel)
+        return dict(id=f'radio/a6/{pr}/{toward}', kind='motorway-radio', name='FM 107.7', route=route,
+                    pos=base.tolist(), frequency_mhz=107.7, inferred=True, support='right-shoulder-post',
+                    source='Estimated from RRN 2026 reference point and APRR coverage on the mapped A6')
+    return None
+
+
+def add(frame, roads, box, french, mesh, pavement, obstacles, rails, guardrails_rows=(), decks=(), data=None,
+        *, way_ids=None, occupied=()):
     highways = [
         r for r in roads if r[1].cls == "motorway" and r[1].kind == "paved"
         and r[1].oneway and r[1].dir and not r[1].link and len(r[2]) > 1
     ]
-    if len(highways) < 2:
+    if not highways:
         return []
+    way_ids = way_ids or {}
     records = []
     for lon, lat, route, pr in nearby(frame, box) if data is None else data:
         at = np.asarray(frame.geodetic_to_enu(lat * 1e-7, lon * 1e-7, 0.))
         if not geotiles.box_owns(box, *at[:2]) or not french(*at):
+            continue
+        row = lon, lat, route, pr
+        if row == ARDIERE_OSM_PR:
+            records.extend(_ardiere_shoulder(highways, at, row, way_ids, french, mesh, pavement, obstacles, rails))
+            continue
+        if row in INFERRED_RADIO and (radio := _inferred_radio(
+                highways, roads, at, row, way_ids, french, mesh, pavement, obstacles, rails, occupied)) is not None:
+            records.append(radio)
+        if len(highways) < 2:
             continue
         pair = _median(highways, at)
         if pair is None:
