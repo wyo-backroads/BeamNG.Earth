@@ -56,13 +56,19 @@ class FrenchBridgeRailTest(unittest.TestCase):
         for left, right in zip(groups[0][1], groups[1][1]):
             self.assertEqual((abs(left-47.) < .25).sum()+(abs(right-47.) < .25).sum(), 1)
 
-    def test_qualified_bridges_and_mapped_special_styles(self, *_):
+    def test_short_ramp_and_local_street_decks_use_the_french_rail(self, *_):
         box = (-1., -25., 96., 25.)
         for source in (parts(profile=PROFILE[:2]), parts(MOTORWAY._replace(urban=True, cls='residential')),
-                       parts(MOTORWAY._replace(link=True))):
+                       parts(MOTORWAY._replace(link=True)), parts(MOTORWAY._replace(kind='gravel', cls='track'))):
             with self.subTest(spec=source[0][1]):
-                _, _, runs = geometry(box, source)
-                self.assertFalse(any('fr_rail' in r for r in runs))
+                chunks, context, runs = geometry(box, source)
+                self.assertEqual(len(runs), 2)
+                self.assertTrue(all('fr_rail' in r for r in runs))
+                mesh = roadmesh.deck(chunks, (0., 0., 0.), context=context, parapets=runs)
+                self.assertIn(frbridgerails.RAIL_STEEL, mesh[3])
+
+    def test_mapped_special_styles_keep_precedence_on_their_deck_edge(self, *_):
+        box = (-1., -25., 96., 25.)
         _, _, runs = geometry(box)
         q = runs[0]['line'][:len(runs[0]['line'])//2]
         la, lo, _ = FRAME.enu_to_geodetic(q[:, 0], q[:, 1], 0.)

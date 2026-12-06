@@ -10,8 +10,10 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import exitsigns
+import frgantries
 import frhighway_refs
 import frhighwaysigns
+import frroaddecor
 import geodesy
 import highwaysigns
 import signmesh
@@ -59,9 +61,35 @@ class FrenchAddonReferenceTest(unittest.TestCase):
                 else:
                     self.assertFalse(main)
                     self.assertEqual(sign['fr_lane_control'], 2)
+                    self.assertEqual(sign['fr_lane_speeds'], (110, 110))
                 exit_panel, = [p for p in sign['panels'] if p['exit']]
                 self.assertEqual(exit_panel['label']['ref'], ref)
-                self.assertIsNotNone(frhighwaysigns.build([], [sign], (0., 0., 0.)))
+                mesh = frhighwaysigns.build([], [sign], (0., 0., 0.))
+                self.assertIsNotNone(mesh)
+                if not through:
+                    materials, index = mesh[3:]
+                    self.assertIn(materials.index(frroaddecor.LED_RED), index)
+                    self.assertIn(materials.index(frroaddecor.LED_AMBER), index)
+                    self.assertLess(index.max(), len(materials))
+                    # Force the photographed side-by-side assembly to exceed
+                    # the safe width, then check the shorter stacked mount.
+                    fit_ground = frgantries.fit_ground
+
+                    def narrow(frame, pave, match, elev, chunks, faces, **options):
+                        if faces[1] <= 6.:
+                            return fit_ground(frame, pave, match, elev, chunks, faces, **options)
+
+                    with patch.object(frgantries, 'fit_ground', side_effect=narrow):
+                        _, raised = highwaysigns.guide_layout(frame, [obj], context, box, flat,
+                                                              mph=False, french=True)
+                    compact, = [s for s in raised if s['distance'] == '150 m']
+                    panel, = compact['panels']
+                    self.assertTrue(panel['fr_lane_stacked'])
+                    self.assertAlmostEqual(panel['height'], panel['fr_plan']['height']+frhighwaysigns.LANE_STACK_RISE_M)
+                    mesh = frhighwaysigns.build([], [compact], (0., 0., 0.))
+                    rings = mesh[1][mesh[4] == mesh[3].index(frroaddecor.LED_RED)]
+                    self.assertGreater(len(rings), 0)
+                    self.assertLess(mesh[0][rings, 2].max(), compact['bottom'] + frhighwaysigns.LANE_STACK_RISE_M)
 
     def test_a40_eastbound_has_two_distinct_roadside_boards_on_the_same_way(self):
         frame = geodesy.EnuFrame(46.128389, 5.5554524)

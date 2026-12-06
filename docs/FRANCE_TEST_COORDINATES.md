@@ -6,7 +6,7 @@ Use **latitude, longitude** in the BeamNG.Earth map search. Spawn on a driving l
 
 ## A40 from the A404 fork to Sylans
 
-For the viaduct, take an eastbound pass out of Chamoise and then drive westbound back toward the tunnel. The westbound pass is a good check of both the centre of the bridge and the entry to the tunnel. The 110 displays have a fixed reference state. Dark cabinets are part of the scenery.
+For the viaduct, drive east out of Chamoise and then back west toward the tunnel. The speed heads show a fixed value from the local limit or the reviewed reference. Message boards can still be blank between messages.
 
 | What to check | Latitude, longitude | How to approach |
 | --- | --- | --- |
@@ -19,17 +19,19 @@ For the viaduct, take an eastbound pass out of Chamoise and then drive westbound
 | Striped **4,4 m** clearance bar | `46.1273341, 5.5630847` | Rendered east of the overpass. Head about 091°. The sign follows the mapped clearance. |
 | Second straight digital gantry | `46.1276821, 5.5675727` | Rendered. Head about 083° for the paired lane heads and right-hand message cabinet. |
 | Tunnel de Chamoise to Viaduc de Nantua–Neyrolles seam | `46.1412300, 5.6132992` | Eastbound approach. Check the grade at the portal, the low curb and the double steel rail. The grey **Viaduc de Nantua Neyrolles / Long: 1900m** panel is on the eastbound right parapet at `46.1413267, 5.6138159`. |
-| Curved viaduct gantry over the D1084 | `46.1423830, 5.6181276` | Rendered. Head east at about 083°. The upper message board and two lane heads are dark. |
+| Curved viaduct gantry over the D1084 | `46.1423830, 5.6181276` | Head east at about 083° for the two **110** heads under the upper message board. |
 | Curved gantry with two **110** faces | `46.1414669, 5.6257062` | Rendered. Drive east across the viaduct. |
 | A40 PR 118 and SOS phones | `46.1420692, 5.6284304` / `46.1415376, 5.6252448` / `46.1429874, 5.6297255` | Rendered. First is the small red-and-white kilometre marker on the eastbound inner parapet. The other two are deck-mounted SOS phones. |
 | **LES VIES DE NOS AGENTS SONT ENTRE VOS MAINS** | `46.1438080, 5.6311046` | Rendered roadside digital board. Approach eastbound around the leftward curve at about 036°. |
-| Westbound viaduct digital approach | `46.1416631, 5.6266438` and `46.1423038, 5.6165308` | Inferred reference points. Head west toward Chamoise for the dark lane-control gantries. |
+| Westbound viaduct digital approach | `46.1416631, 5.6266438` and `46.1423038, 5.6165308` | Head west toward Chamoise for the lit overhead speed heads. |
 | Westbound Chamoise portal cabinet | `46.14195, 5.61493` | Approach westbound for the dark message cabinet on the curved frame. |
 | Sylans Exit 9, 500 m eastbound | `46.1504845, 5.6406471` | Rendered. Head northeast for **Saint-Germain-de-Joux / Aire du Lac**. |
-| Sylans Exit 9, 150 m westbound | `46.1598616, 5.6512318` | Rendered. Head southwest for **Nantua / Aire des Neyrolles**. |
+| Sylans Exit 9, 150 m westbound | `46.1599572, 5.6513040` | Head southwest for the **110** heads under the **Nantua / Aire des Neyrolles** guide. |
 | Sylans Exit 9, westbound decision gantry | `46.1589203, 5.6506136` | Rendered. Continue southwest. Compare the through and exit stacks. |
 | Sylans Exit 9 underpass, east mouth | `46.1596357, 5.6516129` | From the lower D1084 ramps, head west through the concrete portal to the rest-area connector. |
 | Sylans Exit 9 underpass, west mouth | `46.1596608, 5.6507217` | Head east on the lower rest-area connector. Check the smooth grade into the tunnel and the split towards the D1084 at the far end. |
+| Nantua split-grade median and through guide | `46.1494116, 5.6392307` | Drive east toward Geneva. Look for a guide supported from the right shoulder and a steel rail alongside each of the two road levels. |
+| La Nitrière A40 and D31 bridges | `46.12795, 5.55986` | Check the exposed edges of both short decks for the custom French steel rails. The ground-level median rails follow their respective carriageways. |
 | A40 PR 133 | `46.1114281, 5.4650249` | Rendered sample of a plain motorway PR plate. |
 
 [Chamoise and the viaduct on the map](https://www.openstreetmap.org/?mlat=46.14123&mlon=5.61330#map=16/46.14123/5.61330)
@@ -95,7 +97,7 @@ For the viaduct, take an eastbound pass out of Chamoise and then drive westbound
 | --- | --- | --- |
 | A25 toward Lille | `50.71062, 2.77671` | Route sample for the two overhead **130** faces placed from documented motorway reference points. |
 | A22 toward Lille | `50.75752, 3.15118` | Approach southwest for the dual **110** gantry. Other installations are farther along the corridor. |
-| A63 south of Bordeaux | `44.74773, -0.69920` and `44.74005, -0.71168` | Drive toward Bayonne for a dark two-lane gantry, followed by a roadside **RESTEZ VIGILANTS** board. |
+| A63 south of Bordeaux | `44.74773, -0.69920` and `44.74005, -0.71168` | Drive toward Bayonne for a two-lane gantry with lit speed heads, followed by a roadside **RESTEZ VIGILANTS** board. |
 | Bordeaux A630 / A62 and A10 north of Bordeaux | `44.77847, -0.56769` and `44.8952852, -0.4972150` | Pole-mounted digital boards at the motorway branch and on the A10. At Exit 19, try the roundabout approach at `44.7779915, -0.5682499`, heading 143°. |
 | A20 Montauban, Exit 62 **S4** | `44.0017004, 1.3751049` | Rendered 500 m advance. Drive east along the A20 toward Exit 62. The opposite approach carries **S5**. |
 | A4 Champigny-sur-Marne, Exit 5 **S4** | `48.8290964, 2.4815493` | Rendered at the branch for Nogent-sur-Marne and Champigny–La Fourchette. Approach from Paris. |
@@ -115,7 +117,7 @@ For the viaduct, take an eastbound pass out of Chamoise and then drive westbound
 | A9 Nîmes, A54 / Exit 25 | `43.7964794, 4.3069822` | Northeastbound toward Orange and Lyon for the 3,000 m notice, diagram and gantry. The green split marker is at `43.8092935, 4.3428531`. |
 | A47 Saint-Chamond, Gier and Givors | `45.4871530, 4.5047807` / `45.4895522, 4.5105217` / `45.5032472, 4.5655954` | One eastbound run. Start at 051° for **110 RAPPEL**, then look for the service-area countdown, variable-message board and distance board. |
 | A43 L’Isle-d’Abeau | `45.6040116, 5.2332258` / `45.6082764, 5.2323917` / `45.6166090, 5.1929708` | Northbound ramp toll, westbound service-area countdown, and east-southeastbound paired **130 RAPPEL** respectively. |
-| A89 Tunnel de Violay | `45.8642208, 4.3782243` | Head 246° westbound for a dark inferred gantry and C111 entrance. Drive through to the C112 exit. |
+| A89 Tunnel de Violay | `45.8642208, 4.3782243` | Head 246° westbound for an inferred speed gantry and C111 entrance. Drive through to the C112 exit. |
 | A5 distance board and A11 rain reminder | `48.22920, 4.17964` and `48.5116, 1.7640` | A5 eastbound toward Langres. A11 westbound toward Chartres for the 130/110 km/h rain reminder. |
 | N165 Quimper / N118 Saclay / D751 Port-Saint-Père | `48.19493, -4.04484` / `48.7227358, 2.1679996` / `47.1302072, -1.7466757` | South on the N165 for Quimper 25 km, north on the N118 toward Paris, west on the D751 toward Exit D758. |
 | Dirinon communal **C10** | `48.4166235, -4.2962593` | Mapped sign location. Check the white route cartouche with dark lettering. |

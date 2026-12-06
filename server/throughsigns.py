@@ -406,31 +406,49 @@ def _assembly(frame, obj, pavements, q, direction, box, elev, chunks, content,
                            offset=side*(w+.25)/2., exit=True))
         for panel in panels:
             panel['height'] = max(h, eh)
+    guide = all(p.get('fr_plan') for p in panels)
+    left = min(p['offset']-p['width']/2 for p in panels)
+    face_right = max(p['offset']+p['width']/2 for p in panels)
+    if heads := [x for p in panels for x in p.get('fr_lane_positions', ())]:
+        left = min(left, min(heads)-.56)
+        face_right = max(face_right, max(heads)+.56)
     if elevated:
         import frsigndecks
 
         height = max(p['height'] for p in panels)
-        left = min(p['offset']-p['width']/2 for p in panels)
-        right = max(p['offset']+p['width']/2 for p in panels)
-        support = frsigndecks.supports(found, chunks, height, span=(left, right))
+        support = frsigndecks.supports(found, chunks, height, span=(left, face_right))
         cantilever = False
         if support is None and all(p.get('fr_plan') and not p.get('exit') for p in panels):
             # An adjacent deck can obstruct the inner column while the
             # shorter right-hand arm stays wholly on this carriageway.
-            support = frsigndecks.supports(found, chunks, height, side=1, span=(left-.35, right))
+            support = frsigndecks.supports(found, chunks, height, side=1, span=(left-.35, face_right))
             cantilever = support is not None
         if support is None:
             return None
         offsets, bases, z, bottom = support
         if cantilever:
-            if not 0. < offsets[0]-left+.35 <= 12. or right > offsets[0]+.5:
+            if not 0. < offsets[0]-left+.35 <= 12. or face_right > offsets[0]+.5:
                 return None
             offsets, bases = [left-.35, offsets[0]], [bases[0], bases[0]]
-        elif left < offsets[0]-.5 or right > offsets[1]+.5:
+        elif left < offsets[0]-.5 or face_right > offsets[1]+.5:
             return None
         assembly = dict(id=obj['id'], kind='through', centre=[*map(float, at_xy), z], travel=travel.tolist(),
                         panels=panels, bottom=bottom, bases=bases, poles=offsets, side=side, distance=distance,
                         state=state, fr_pavement=fid, fr_deck=True)
+        if cantilever:
+            assembly['fr_support'] = 'cantilever'
+        return assembly
+    if guide:
+        import frgantries
+
+        arm = any(p.get('fr_support') == 'cantilever' for p in panels)
+        support = frgantries.fit_ground(frame, pavements, found, elev, chunks, (left, face_right), arm=arm)
+        if support is None:
+            return None
+        poles, bases, road_z, bottom, cantilever = support
+        assembly = dict(id=obj['id'], kind='through', centre=[*map(float, at_xy), road_z],
+                        travel=travel.tolist(), panels=panels, bottom=bottom, bases=bases,
+                        poles=poles, side=side, distance=distance, state=state, fr_pavement=fid)
         if cantilever:
             assembly['fr_support'] = 'cantilever'
         return assembly
@@ -484,10 +502,6 @@ def _assembly(frame, obj, pavements, q, direction, box, elev, chunks, content,
                 travel=travel.tolist(), panels=panels, bottom=bottom, bases=bases,
                 poles=[v[0] for v in poles], side=side, distance=distance,
                 state=state)
-    if all(p.get('fr_plan') for p in panels):
-        result['fr_pavement'] = fid
-    if any(p.get('fr_support') == 'cantilever' for p in panels):
-        result['fr_support'] = 'cantilever'
     return result
 
 

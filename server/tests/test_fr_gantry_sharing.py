@@ -29,9 +29,9 @@ def fixture(reverse_route='A630', reverse_x=-12.):
     return objects, signroads.Pavements(rows)
 
 
-def layout(objects, rows, box=BOX, chunks=()):
+def layout(objects, rows, box=BOX, chunks=(), elev=flat):
     context = SimpleNamespace(pavements=lambda *a: rows)
-    return highwaysigns.guide_layout(FRAME, objects, context, box, flat, chunks,
+    return highwaysigns.guide_layout(FRAME, objects, context, box, elev, chunks,
                                      french=True, mph=False)[1]
 
 
@@ -79,6 +79,35 @@ class OppositeGantryTest(unittest.TestCase):
         self.assertEqual(len(layout(*fixture(reverse_x=50.))), 2)
         bridge = dict(deck=True, n=[[-120., 0., 8.], [70., 0., 8.]], w=2.)
         self.assertEqual(len(layout(*fixture(), chunks=[bridge])), 2)
+
+    def test_steep_median_uses_a_clear_right_hand_arm(self):
+        objects, rows = fixture()
+        _, (fid, spec, line, width) = rows
+        # Twelve metres between centrelines leaves a two-metre median. Its
+        # retaining slope fits neither footing despite being clear of pavement.
+        rows = signroads.Pavements([rows[0], (fid, spec, line-[0., 8., 0.], width)])
+
+        def bank(lat, lon):
+            _, y, _ = FRAME.geodetic_to_enu(lat, lon, 0.)
+            return 8.*np.clip((y+5.)/2., 0., 1.)
+
+        gantry, = layout(objects[:1], rows, elev=bank)
+        self.assertEqual(gantry['panels'][0]['label']['names'], ['TOULOUSE'])
+        self.assertEqual(gantry['fr_support'], 'cantilever')
+        [(offset, footing)] = frhighwaysigns.support_plan(gantry)['posts']
+        self.assertGreater(offset, 5.65-.001)
+        self.assertAlmostEqual(footing, 0., places=3)
+        self.assertAlmostEqual(gantry['bottom']-gantry['centre'][2], 6., delta=.05)
+        self.assertGreater(gantry['poles'][0], -5.)
+
+    def test_separate_levels_keep_separate_frames_with_flat_foundations(self):
+        def bank(lat, lon):
+            _, y, _ = FRAME.geodetic_to_enu(lat, lon, 0.)
+            return 8.*np.clip((y+2.)/4., 0., 1.)
+
+        gantries = layout(*fixture(), elev=bank)
+        self.assertEqual(len(gantries), 2)
+        self.assertTrue(all('fr_reverse' not in sign and 'fr_support' not in sign for sign in gantries))
 
 
 if __name__ == '__main__':

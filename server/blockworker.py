@@ -2360,7 +2360,7 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
         deck_parts = list(bridges.parts(cells, (box[0]-10, box[1]-10, box[2]+10, box[3]+10)))
         if _bridge_fps:
             deck_parts = buildingsmod.bridge_stub_parts(_bridge_fps, deck_parts)
-        if parapets and country in ('FR', None):
+        if parapets:
             import frbridgerails
 
             frbridgerails.plan(frame, box, parapets, deck_parts)

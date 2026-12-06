@@ -3,6 +3,7 @@ from collections import defaultdict
 from functools import lru_cache
 import hashlib
 import json
+from numbers import Real
 from pathlib import Path
 import unicodedata
 
@@ -63,7 +64,7 @@ def version():
         data = DATA.read_bytes()
     except OSError:
         data = b''
-    return (hashlib.sha256(b'fr-motorway-decor-9\0' + data).hexdigest()[:16], frspeedgantries.version(),
+    return (hashlib.sha256(b'fr-motorway-decor-10\0' + data).hexdigest()[:16], frspeedgantries.version(),
             _vms_catalogue()[1])
 
 
@@ -316,7 +317,7 @@ def _cantilever(frame, row, match, pavements, box, elev, decks, mapped_point, le
     return None
 
 
-def _lane_positions(match, count):
+def lane_positions(match, count):
     spec = match[2][2]
     width = match[4]
     drive_width = min(width, spec.drive_width or count*3.55)
@@ -324,6 +325,33 @@ def _lane_positions(match, count):
     half_shoulder = (width-drive_width)/2
     centre = float(np.clip(-(spec.dir or 1)*paint_offset, -half_shoulder, half_shoulder))
     return tuple(centre + (i+.5-count/2)*drive_width/count for i in range(count))
+
+
+def _speed_kmh(value):
+    if isinstance(value, Real) and not isinstance(value, bool) and 5 <= value <= 130:
+        return int(round(value))
+    return None
+
+
+def lane_speeds(spec, count, values=(), *, inferred=False, tunnel_approach=False):
+    """Fill lane-head readings from the matched carriageway and French class limits.
+
+    An inferred site's candidate readings need to agree with the fitted road's
+    mapped limit. A surveyed gantry can show a lower setting than the road limit.
+    """
+    if not count:
+        return ()
+    posted = _speed_kmh(spec.kmh)
+    if spec.cls == 'motorway':
+        fallback = posted or (110 if tunnel_approach else 130)
+    elif spec.cls == 'trunk':
+        fallback = posted or (90 if tunnel_approach else 110)
+    else:
+        fallback = posted or 80
+    speeds = tuple(_speed_kmh(value) for value in values)
+    if len(speeds) != count or (inferred and posted and any(v is not None and v != posted for v in speeds)):
+        return (fallback,) * count
+    return tuple(value or fallback for value in speeds)
 
 
 def _verified_wide_span(pavements, match, poles):
@@ -377,9 +405,6 @@ def plan(frame, row, context, box, elev, chunks=(), left_hand=False, *, occupied
     if not isinstance(raw_speeds, (list, tuple)):
         raw_speeds = ()
     controls = min(6, max(0, int(row.get('lane_control', len(raw_speeds)))))
-    speeds = tuple(value if type(value) is int and 0 < value <= 130 else None for value in raw_speeds)
-    if len(speeds) != controls:
-        speeds = (None,)*controls
     clearance = row.get('clearance_m')
     if not isinstance(clearance, (float, int)) or not 3. <= clearance <= 6.5:
         clearance = None
@@ -428,9 +453,9 @@ def plan(frame, row, context, box, elev, chunks=(), left_hand=False, *, occupied
                 continue
             if support != 'roadside' and sightline is not None and not _readable(sightline, match):
                 continue
-            station_controls, station_speeds = controls, speeds
+            station_controls = controls
+            _, _, spec, line, i, t, _, _ = match[2]
             if inferred:
-                _, _, spec, line, i, t, _, _ = match[2]
                 lanes = spec.lanes or 0
                 if (not 2 <= lanes <= 6 or not spec.dir or spec.kind != 'paved'
                         or bool(spec.deck) != elevated or dnp.dot(heading, direction) < .90):
@@ -441,10 +466,9 @@ def plan(frame, row, context, box, elev, chunks=(), left_hand=False, *, occupied
                     continue
                 if controls:
                     station_controls = lanes
-                    if (lanes != controls or
-                            (spec.kmh and any(speed is not None and speed != spec.kmh for speed in speeds))):
-                        station_speeds = (None,)*lanes
-            positions = _lane_positions(match, station_controls or 2) if station_controls or clearance is not None else ()
+            station_speeds = lane_speeds(spec, station_controls, raw_speeds, inferred=inferred,
+                                        tunnel_approach=bool(row.get('tunnel_approach')))
+            positions = lane_positions(match, station_controls or 2) if station_controls or clearance is not None else ()
             display_x = 0.
             panels = [panel]
             if lane_station:

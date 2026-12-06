@@ -1919,7 +1919,8 @@
         "advance_gantries": [
           {
             "metres": 150,
-            "lane_control": 2
+            "lane_control": 2,
+            "lane_speeds": [110, 110]
           }
         ]
       },

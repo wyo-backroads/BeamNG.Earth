@@ -1,4 +1,4 @@
-"""Inactive lane-control gantries only for suitable French twin tunnels."""
+"""Speed gantries at suitable French twin tunnels."""
 
 import unittest
 
@@ -45,14 +45,14 @@ class TunnelGantryTest(unittest.TestCase):
     def records(self, feats, box=None, **kw):
         return frtunnelgantries.rows(FRAME, self.context, feats, self.box if box is None else box, **kw)
 
-    def test_one_dark_seed_per_bore_entry_and_stable_at_tile_seams(self):
+    def test_one_speed_seed_per_bore_entry_and_stable_at_tile_seams(self):
         feats = bores(duplicate=True)
         rows = self.records(feats)
         self.assertEqual(len(rows), 2)
         self.assertEqual([r['way'] for r in rows], [103, 104])
         self.assertEqual([r['lane_control'] for r in rows], [2, 2])
         self.assertEqual([r['display'] for r in rows], [False, False])
-        self.assertTrue(all(r['inferred'] and 'lane_speeds' not in r for r in rows))
+        self.assertTrue(all(r['inferred'] and r['tunnel_approach'] for r in rows))
         self.assertGreater(rows[0]['travel'][0], .99)
         self.assertLess(rows[1]['travel'][0], -.99)
         self.assertEqual(self.records(feats, (-200., -50., -150., 50.)), rows[:1])
@@ -90,7 +90,7 @@ class TunnelGantryTest(unittest.TestCase):
         # The existing gantry planner supplies the pole footprint and vertical clearance.
         gantry = frroaddecor.plan(FRAME, row, self.context, self.box, lambda lat, lon: np.full(np.shape(lat), 40.))
         self.assertIsNotNone(gantry)
-        self.assertEqual(gantry['lane_speeds'], (None, None))
+        self.assertEqual(gantry['lane_speeds'], (110, 110))
         self.assertGreater(gantry['bottom'] - gantry['centre'][2], 5.)
         self.assertLess(gantry['poles'][0], -6.)
         self.assertGreater(gantry['poles'][1], 6.)

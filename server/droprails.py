@@ -273,6 +273,7 @@ def tile_rows(frame, near_roads, box, elev, mapped=(), decks=(), *, stone_out=No
     import guardrails
     x0, y0, x1, y1 = box[:4]
     rsegs = guardrails._road_segments(near_roads)
+    shoulder_clearance = None
     ra, rb = euguardrails._rail_segments(mapped)
     deck_segs = guardrails._deck_segments(decks)
     wa, wb, depth = _existing_walls(walls) if stone_out is not None else ((), (), 0.0)
@@ -351,6 +352,21 @@ def tile_rows(frame, near_roads, box, elev, mapped=(), decks=(), *, stone_out=No
                 continue
             cover = steel_cover
             za, zb, zq = _ground(frame, elev, a), _ground(frame, elev, b), _ground(frame, elev, q)
+            if french_verges:
+                indices = np.flatnonzero(cover)
+                if not french_steel:
+                    indices = indices[euguardrails._french_stations(frame, np.c_[q[indices], zq[indices]])]
+                if len(indices):
+                    if shoulder_clearance is None and rsegs is not None:
+                        shoulder_clearance = euguardrails._verge_clearance(rsegs)
+                    points = np.stack((q[indices], a[indices], b[indices]), axis=1)
+                    z = np.column_stack((zq[indices], za[indices], zb[indices]))
+                    samples = np.concatenate((points, z[..., None]), axis=2)
+                    samples, heights = euguardrails.fit_french_verge(
+                        samples, z, np.c_[n[indices], np.zeros(len(indices))],
+                        lambda xyz: _ground(frame, elev, xyz[:, :2]), OUT_M, shoulder_clearance)
+                    q[indices], a[indices], b[indices] = samples[:, :, :2].transpose(1, 0, 2)
+                    zq[indices], za[indices], zb[indices] = heights.T
             # the smooth face (-back, the right of forward) toward the road: forward along the line on its left side
             idx = list(range(len(q))) if side > 0 else list(range(len(q)))[::-1]
             if side < 0:

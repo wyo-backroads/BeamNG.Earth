@@ -11,7 +11,7 @@ import dmath
 import dnp
 import geotiles
 
-VERSION='eu-road-details-2026-11-v9-rural-drop-rails'
+VERSION='eu-road-details-2026-12-v10-slope-rails'
 VERGE_CONTEXT_M = 32.0
 _VERGE_SPAN = np.array([[-1.5, 0., 0., 1.5, 0., 0.]], np.float64)
 _VERGE_GROUND_OFFSETS = {'run': (-.5, .5), 'start': (-1., 0.), 'end': (0., 1.)}
@@ -237,7 +237,33 @@ def sos_access(rows,phones,road_segments=None):
     return [r for i,r in enumerate(rows)if i not in removed]+caps
 
 
-def _verge_forest_rows(frame, sites, elev, module_length, module_step):
+def fit_french_verge(samples, heights, outward, ground, offset, clearance=None):
+    """Keep each French verge module on a supported shoulder when a bank starts near the road."""
+    # Read the running surface just inside the pavement edge at the same stations.
+    inside = samples - outward[:, None, :] * (offset + .4)
+    edge = ground(inside.reshape(-1, 3)).reshape(len(samples), 3)
+    diff = np.where(np.isfinite(edge) & np.isfinite(heights), heights - edge, 0.)
+    weight = np.clip((np.abs(diff).max(1) - .4) / .8, 0., 1.)
+    at = np.flatnonzero(weight > 0.)
+    if not len(at):
+        return samples, heights
+    fit = samples[at] - outward[at, None, :] * ((offset - .55) * weight[at, None, None])
+    if clearance is not None:
+        for i, points in enumerate(fit):
+            dx, dy = points[2, :2] - points[1, :2]
+            q = points[0]
+            if not clearance.clear(*q, dmath.atan2(dy, dx), _VERGE_SPAN, .4, 0.):
+                fit[i] = samples[at[i]]
+    terrain = ground(fit.reshape(-1, 3)).reshape(-1, 3)
+    heights = heights.copy()
+    samples = samples.copy()
+    samples[at] = fit
+    near = np.clip(terrain, edge[at] - .22, edge[at] + .22)
+    heights[at] = np.where(np.isfinite(near), terrain + weight[at, None] * (near - terrain), terrain)
+    return samples, heights
+
+
+def _verge_forest_rows(frame, sites, elev, module_length, module_step, clearance=None, french_normals=()):
     """Sample each visible rail's footprint on the same ground as its pivot."""
     if not sites:
         return []
@@ -257,6 +283,12 @@ def _verge_forest_rows(frame, sites, elev, module_length, module_step):
 
     try:
         heights = ground(samples.reshape(-1, 3)).reshape(-1, 3)
+        if any(normal is not None for normal in french_normals):
+            french = np.array([normal is not None for normal in french_normals])
+            normals = np.stack([normal for normal in french_normals if normal is not None])
+            samples[french], heights[french] = fit_french_verge(
+                samples[french], heights[french], np.c_[normals, np.zeros(len(normals))], ground, 1., clearance)
+            centres = samples[:, 0]
     except DemUnavailable:
         # A module can reach a neighbouring terrain tile even when its pivot
         # is available. Keep the previous road grade while that data retries.
@@ -276,8 +308,8 @@ def _verge_forest_rows(frame, sites, elev, module_length, module_step):
     back /= np.maximum(dnp.norm(back, axis=1, keepdims=True), 1e-9)
     up = np.cross(forward, back)
     yaw = np.degrees(dnp.arctan2(forward[:, 1], forward[:, 0]))
-    return [[site[0], float(site[1][0]), float(site[1][1]), float(h), float(a), 0., .9, 0., *fwd, *bk, *u]
-            for site, h, a, fwd, bk, u in zip(sites, z, yaw, forward, back, up)]
+    return [[site[0], float(centre[0]), float(centre[1]), float(h), float(a), 0., .9, 0., *fwd, *bk, *u]
+            for site, centre, h, a, fwd, bk, u in zip(sites, centres, z, yaw, forward, back, up)]
 
 
 def extend(frame,roads,box,elev,mapped,decks=(),*,context=None,gore_plans=()):
@@ -301,6 +333,7 @@ def extend(frame,roads,box,elev,mapped,decks=(),*,context=None,gore_plans=()):
     evidence=_verge_evidence(mapped if context is None else context)
     deck_segments=g._deck_segments(decks)
     sites=[];seen=set()
+    all_french_normals = []
     french = near_france(frame, box)
     holds = {}
     for plan in gore_plans:
@@ -339,7 +372,7 @@ def extend(frame,roads,box,elev,mapped,decks=(),*,context=None,gore_plans=()):
                     terminals[index] = 'start' if (side > 0) == rail.forward else 'end'
             if french_only and len(owned):
                 owned = owned[_french_stations(frame, verge[owned])]
-            accepted, profile, parts = [], [], []
+            accepted, profile, parts, french_normals = [], [], [], []
             for i in owned:
                 q, t, n = verge[i], tans[i], normals[i]
                 country = 'FR' if french_only else country_at(frame,q)
@@ -355,6 +388,7 @@ def extend(frame,roads,box,elev,mapped,decks=(),*,context=None,gore_plans=()):
                 accepted.append(i)
                 profile.append(groups[group_key])
                 parts.append(group_key[1])
+                french_normals.append(n if country == 'FR' else None)
             if not accepted:
                 continue
             # The model's smooth side is -local Y; face it toward the road.
@@ -363,5 +397,6 @@ def extend(frame,roads,box,elev,mapped,decks=(),*,context=None,gore_plans=()):
             after, _ = f._at(line, stations[accepted]+half)
             road_grade = side * (after[:, 2] - before[:, 2]) / g.MODULE_LENGTH_M
             sites.extend(zip(profile, verge[accepted], tans[accepted]*side, road_grade, parts))
-    result = _verge_forest_rows(frame, sites, elev, g.MODULE_LENGTH_M, g.MODULE_STEP_M)
+            all_french_normals.extend(french_normals)
+    result = _verge_forest_rows(frame, sites, elev, g.MODULE_LENGTH_M, g.MODULE_STEP_M, clearance, all_french_normals)
     return sos_access(localize(frame, list(mapped) + result), phones, rsegs)

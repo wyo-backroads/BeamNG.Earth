@@ -245,7 +245,7 @@ class FrenchMotorwayDecorTest(unittest.TestCase):
         self.assertEqual(board['source'], 'official inventory')
         self.assertIn(12345, board['ways'])
 
-    def test_dark_straight_gantry_has_two_lane_housings_and_a_right_display(self):
+    def test_straight_gantry_has_two_lit_speed_heads_and_a_dark_message_board(self):
         spec = signroads.Spec(14., 'motorway', True, 1, drive_width=8., lanes=2, drive_offset=1.25)
         line = np.array([[0., -200., 0.], [0., 200., 0.]])
         context = SimpleNamespace(pavements=lambda *_: signroads.Pavements([('osm:w42:0', spec, line, 14.)]))
@@ -253,6 +253,7 @@ class FrenchMotorwayDecorTest(unittest.TestCase):
                    display=True, display_side='right')
         gantry = frroaddecor.plan(FRAME, row, context, (-128., -128., 128., 128.), flat)
         self.assertEqual(gantry['lane_positions'], (-3.25, .75))
+        self.assertEqual(gantry['lane_speeds'], (130, 130))
         self.assertEqual(gantry['message'], ())
         self.assertGreater(gantry['poles'][1], gantry['display_x']+frroaddecor.DISPLAY_WIDTH_M/2)
         self.assertLess(gantry['poles'][0], -7.)
@@ -262,8 +263,8 @@ class FrenchMotorwayDecorTest(unittest.TestCase):
         self.assertEqual(controls.call_args.kwargs['positions'], gantry['lane_positions'])
         self.assertTrue(controls.call_args.kwargs['tall'])
         self.assertIsNotNone(controls.call_args.kwargs['lower'])
-        self.assertNotIn(frroaddecor.LED_AMBER, mesh.materials)
-        self.assertNotIn(frroaddecor.LED_RED, mesh.materials)
+        self.assertIn(frroaddecor.LED_AMBER, mesh.materials)
+        self.assertIn(frroaddecor.LED_RED, mesh.materials)
 
     def test_lane_gantry_uses_the_median_without_spanning_the_opposing_road(self):
         eastbound = signroads.Spec(16.25, 'motorway', True, 1)
@@ -317,7 +318,7 @@ class FrenchMotorwayDecorTest(unittest.TestCase):
         pavement.append(('osm:w44:0', signroads.Spec(4., 'service', False, 0), lane - [19., 0., 0.], 4.))
         self.assertIsNone(frroaddecor.plan(FRAME, row, context, box, flat))
 
-    def test_inferred_gantry_prefers_the_rendered_lane_count_and_keeps_unknown_faces_dark(self):
+    def test_inferred_gantry_prefers_rendered_lane_count_and_uses_france_default(self):
         road = signroads.Spec(14., 'motorway', True, 1, drive_width=8., lanes=2)
         line = np.array([[0., -160., 0.], [0., 160., 0.]])
         context = SimpleNamespace(pavements=lambda *_: signroads.Pavements([('osm:w42:0', road, line, 14.)]))
@@ -326,23 +327,23 @@ class FrenchMotorwayDecorTest(unittest.TestCase):
         plan = frroaddecor.plan(FRAME, row, context, (-128., -128., 128., 128.), flat)
         self.assertEqual(plan['support'], 'box')
         self.assertEqual(plan['lane_positions'], (-2., 2.))
-        self.assertEqual(plan['lane_speeds'], (None, None))
+        self.assertEqual(plan['lane_speeds'], (130, 130))
         mesh = signmesh.Mesh()
         frroaddecor.draw(mesh, plan)
-        self.assertNotIn(frroaddecor.LED_AMBER, getattr(mesh, 'materials', signmesh.MATERIALS))
-        self.assertNotIn(frroaddecor.LED_RED, getattr(mesh, 'materials', signmesh.MATERIALS))
+        self.assertIn(frroaddecor.LED_AMBER, mesh.materials)
+        self.assertIn(frroaddecor.LED_RED, mesh.materials)
         short = signroads.Pavements([('osm:w42:0', road, line*.05, 14.)])
         context.pavements = lambda *_: short
         self.assertIsNone(frroaddecor.plan(FRAME, row, context, (-128., -128., 128., 128.), flat))
 
-    def test_inferred_speed_stays_dark_when_the_rendered_road_disagrees(self):
+    def test_inferred_gantry_displays_the_rendered_limit_when_source_disagrees(self):
         road = signroads.Spec(14., 'motorway', True, 1, drive_width=8., lanes=2, kmh=90)
         line = np.array([[0., -160., 0.], [0., 160., 0.]])
         context = SimpleNamespace(pavements=lambda *_: signroads.Pavements([('osm:w42:0', road, line, 14.)]))
         row = dict(id=85, point=ll(0., 0.), way=42, travel=[0., 1.], support='auto', inferred=True,
                    lane_control=2, lane_speeds=[110, 110])
         box = (-128., -128., 128., 128.)
-        self.assertEqual(frroaddecor.plan(FRAME, row, context, box, flat)['lane_speeds'], (None, None))
+        self.assertEqual(frroaddecor.plan(FRAME, row, context, box, flat)['lane_speeds'], (90, 90))
         road = road._replace(kmh=110)
         self.assertEqual(frroaddecor.plan(FRAME, row, context, box, flat)['lane_speeds'], (110, 110))
 
@@ -387,11 +388,13 @@ class FrenchMotorwayDecorTest(unittest.TestCase):
         self.assertGreater(digits[:, :, 2].min(), 77.)
 
         one_known = frroaddecor.plan(FRAME, dict(row, lane_speeds=[110, None]), context,
-                                      (-128., -128., 128., 128.), flat, [chunk])
+                                     (-128., -128., 128., 128.), flat, [chunk])
+        self.assertEqual(one_known['lane_speeds'], (110, 130))
         mesh = signmesh.Mesh()
         frroaddecor.draw(mesh, one_known)
         light = np.asarray(mesh.p)[np.asarray(mesh.t)[np.asarray(mesh.tm) == mesh.materials.index(frroaddecor.LED_RED)]]
-        self.assertTrue((light[:, :, 0] < 0.).all())
+        self.assertEqual(np.count_nonzero((light[:, :, 0] < 0.).all(axis=1)), 120)
+        self.assertEqual(np.count_nonzero((light[:, :, 0] > 0.).all(axis=1)), 120)
 
     def test_display_model_is_constant_while_supports_fit_each_road(self):
         row = dict(id=1, point=ll(0., 0.), way=42, travel=[0., 1.], display=True)

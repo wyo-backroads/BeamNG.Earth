@@ -11,6 +11,91 @@ import throughsigns
 BEAM_DEPTH = .56
 MAX_STATION_GAP = 25.
 MAX_SPAN = 60.
+ROAD_CLEARANCE = 6.
+POLE_GAP = .70
+POLE_SEARCH_M = 6.
+FOOT_HALF_M = .35
+FOOT_MAX_RELIEF_M = .38
+FOOT_MAX_ROAD_OFFSET_M = 1.6
+ARM_MAX_M = 14.
+SHARED_LEVEL_MAX_M = 1.5
+
+
+def _ground(frame, elev, points):
+    x, y = points.reshape(-1, 2).T
+    lat, lon, _ = frame.enu_to_geodetic(x, y, 0.)
+    return np.asarray(frame.geodetic_to_enu(lat, lon, elev(lat, lon))[2]).reshape(points.shape[:-1])
+
+
+def _footings(frame, elev, points, right, travel, road_z):
+    """Check the actual area of the foundation plate against the finished ground."""
+    corners = np.array([np.zeros(2), right+travel, right-travel, -right+travel, -right-travel])
+    heights = _ground(frame, elev, points[:, None, :] + FOOT_HALF_M*corners)
+    base = heights[:, 0]
+    ok = (np.isfinite(heights).all(axis=1) & (np.ptp(heights, axis=1) <= FOOT_MAX_RELIEF_M)
+          & (abs(base-road_z) <= FOOT_MAX_ROAD_OFFSET_M))
+    return base, ok
+
+
+def fit_ground(frame, pavements, match, elev, chunks, faces, *, arm=False, fallback=True, depth=BEAM_DEPTH):
+    """Mount a French guide on stable verges of its directed carriageway."""
+    _, fid, near, travel, width = match
+    at = near[6]
+    across = np.array([travel[1], -travel[0]])
+    axis = at + depth*travel
+    outlines = exitsigns._outlines(pavements)
+    reaches = (-faces[0], faces[1])
+    cap = max(width / 2., *reaches) + POLE_SEARCH_M + 2.
+    adjacent = []
+    edges = (-width/2., width/2.)
+    parent = fid.split('~lanes', 1)[0]
+    for i in exitsigns._near_rows(pavements, at, cap):
+        other, spec, _, _ = pavements[i]
+        spans = exitsigns._spans(outlines[i], at, travel, across)
+        if other.split('~lanes', 1)[0] == parent:
+            for lo, hi in spans:
+                if lo <= 0. <= hi:
+                    edges = min(edges[0], lo), max(edges[1], hi)
+        elif not spec.link and spec.cls in (*exitsigns.MAIN_CLASSES, *exitsigns.EXPRESSWAY_CLASSES):
+            # An access lane can pass beneath the beam when its clearance and
+            # both foundations fit. A separate main carriageway sets the limit.
+            adjacent.extend(spans)
+    footings, limits = [], []
+    road_z = exitsigns._ground_z(frame, elev, at)
+    if not np.isfinite(road_z):
+        return None
+    for side, edge, reach in zip((-1., 1.), (-edges[0], edges[1]), reaches):
+        spans = adjacent if side > 0. else [(-hi, -lo) for lo, hi in adjacent]
+        limit = min((lo for lo, _hi in spans if lo >= edge-.25), default=float('inf'))
+        limits.append(limit)
+        first = max(edge+POLE_GAP, reach+.50)
+        stop = min(first+POLE_SEARCH_M, limit-POLE_GAP)
+        candidates = side*np.arange(first, stop+1e-6, .25)
+        candidates = [(off, point) for off in candidates if exitsigns._clear(point := axis+across*off, POLE_GAP, outlines)
+                      and exitsigns._clear(at+across*off, POLE_GAP, outlines)
+                      and not exitsigns._on_deck(point, chunks, 1.)]
+        if candidates:
+            offsets, points = zip(*candidates)
+            bases, good = _footings(frame, elev, np.asarray(points), across, travel, road_z)
+            if good.any():
+                i = int(np.flatnonzero(good)[0])
+                footings.append((offsets[i], float(bases[i])))
+                continue
+        footings.append(None)
+    cantilever = arm or footings[0] is None
+    if footings[1] is None or (cantilever and not (fallback or arm)):
+        return None
+    if cantilever:
+        right, base = footings[1]
+        left = faces[0] - .35
+        if right-left > ARM_MAX_M or -left > limits[0]-.25:
+            return None
+        footings[0] = left, base
+    offsets, bases = map(list, zip(*footings))
+    pavement_z = throughsigns._span_road_z(frame, pavements, axis, travel, offsets, elev, chunks)
+    if pavement_z is None or not np.isfinite(pavement_z):
+        return None
+    return offsets, bases, road_z, max(pavement_z, road_z)+ROAD_CLEARANCE, cantilever
 
 
 def _motorway_refs(source, sign):
@@ -61,6 +146,11 @@ def _join(frame, front, back, primary, secondary, first_rows, second_rows, elev,
     second = _match(secondary, second_rows, xy + initial_lateral * right, -travel)
     if first is None or second is None or (first[4] + second[4]) / 2 > abs(initial_lateral):
         return None
+    if front.get('fr_deck') or back.get('fr_deck'):
+        return None
+    levels = _ground(frame, elev, np.array([first[2][6], second[2][6]]))
+    if not np.isfinite(levels).all() or abs(levels[0]-levels[1]) > SHARED_LEVEL_MAX_M:
+        return None
     lateral = float(dnp.matmul(second[2][6] - xy, right))
     # Offset the opposite board to the same cross-section while the road has
     # a matching, straight pavement within the lane-position tolerance above.
@@ -77,7 +167,9 @@ def _join(frame, front, back, primary, secondary, first_rows, second_rows, elev,
     road_z = throughsigns._span_road_z(frame, rows, xy, travel, offsets, elev, chunks)
     if road_z is None:
         return None
-    bases = [exitsigns._ground_z(frame, elev, p) for p in points]
+    bases, stable = _footings(frame, elev, np.asarray(points), right, travel, road_z)
+    if not stable.all():
+        return None
     bottom = max(front['bottom'], back['bottom'], road_z + 6., max(bases) + .6)
     # The same physical beam is behind both faces. Put each one on its own
     # side of that plane so the renderer can use its original pointing direction.
@@ -85,7 +177,7 @@ def _join(frame, front, back, primary, secondary, first_rows, second_rows, elev,
     back_xy = xy + lateral * right + BEAM_DEPTH * travel
     reverse = dict(back, centre=[*back_xy, back['centre'][2]], travel=(-travel).tolist(), bottom=bottom)
     return dict(front, centre=[*front_xy, front['centre'][2]], bottom=bottom, poles=list(offsets),
-                bases=bases, fr_reverse=reverse)
+                bases=bases.tolist(), fr_reverse=reverse)
 
 
 def share_opposite(frame, signs, objects, contexts, elev, chunks):

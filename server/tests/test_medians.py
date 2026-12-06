@@ -118,6 +118,30 @@ class MedianTest(unittest.TestCase):
             self.assertTrue(all(rank < limit for rank in ranks))
         self.assertTrue(all(row[7] >= 0. for row in medians.tile_rows(frame, pair(2.), BOX, flat, country="DE")))
 
+    def test_french_split_grade_rails_follow_individual_shoulders_across_tiles(self):
+        import geodesy
+
+        frame = geodesy.EnuFrame(43.761, 6.691)
+        for gap in (2.5, 17.):
+            with self.subTest(gap=gap):
+                def bank(lat, lon):
+                    x, y, _ = frame.geodetic_to_enu(lat, lon, 0.)
+                    # A sharp step from each bench into the bank between them.
+                    return 60. + .015 * y + np.where(x >= gap / 2 - .20, 8., np.where(x < -gap / 2 + .20, 0., 3.))
+
+                def place(box, country="FR"):
+                    return medians.tile_rows(frame, pair(gap), box, bank, country=country)
+
+                rows = np.asarray(place(BOX))
+                self.assertGreater(len(rows), 120)
+                self.assertTrue((rows[:, 0] == 0).all())
+                np.testing.assert_allclose(np.abs(rows[:, 1]), gap / 2 - medians.FR_SHOULDER_M, atol=.001)
+                heights = rows[:, 3] - .015 * rows[:, 2]
+                np.testing.assert_allclose(heights, np.where(rows[:, 1] > 0., 68., 60.), atol=.24)
+                self.assertTrue(all(abs(row[1]) < .3 for row in place(BOX, "DE")))
+                tiles = place((-128., -128., 0., 128.)) + place((0., -128., 128., 128.))
+                self.assertEqual(sorted(rows.tolist()), sorted(tiles))
+
     def test_widened_pavement_cuts_only_the_overlapping_median_span(self):
         import geodesy
 

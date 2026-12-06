@@ -1,4 +1,4 @@
-"""Inactive overhead lane-control displays at suitable French motorway tunnel entries."""
+"""Overhead speed displays for suitable French motorway tunnel entries."""
 
 from dataclasses import dataclass
 import hashlib
@@ -167,7 +167,7 @@ def _road_station(tube, pavement):
 
 
 def rows(frame, context, road_features, box, left_hand=False, *, chunks=()):
-    """Make one dark gantry seed per mapped entrance on compatible twin bores."""
+    """Make one speed gantry seed per mapped entrance on compatible twin bores."""
     if road_features is None or left_hand:
         return []
     tubes = _tubes(frame, road_features, box)
@@ -195,6 +195,6 @@ def rows(frame, context, road_features, box, left_hand=False, *, chunks=()):
                               digest_size=7).digest()
         out.append(dict(id=-(1 << 59)-int.from_bytes(key, 'big'), point=[float(lon), float(lat)],
                         travel=travel.tolist(), way=ways[0], ways=list(ways), lane_control=lanes,
-                        display=False, heads=0, support='auto', inferred=True,
+                        display=False, heads=0, support='auto', inferred=True, tunnel_approach=True,
                         source='Inferred from mapped twin-tube tunnel entrance'))
     return out

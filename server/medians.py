@@ -5,8 +5,8 @@ lines); they are rare along medians (none along I-95 in Baltimore, the A2 near U
 2026-10-28), so where none is mapped a rule puts one down the median of every motorway and expressway trunk whose two
 one-way carriageways run side by side: its type by the median's width (pavement edge to edge, as drawn) and the
 country's practice (STYLES, from aerials and street photos of real places), none where the median is wide.
-France uses one centered barrier across the full pairing range: concrete in narrow medians and double-sided steel in
-wider ones. Openings: no module within OPENING_M of any other road's pavement (median crossovers, ramps and their gores, crossing
+France uses a centered barrier on level medians and independent shoulder rails on split grades. Openings: no module
+within OPENING_M of any other road's pavement (median crossovers, ramps and their gores, crossing
 roads), none in any carriageway, none in tunnels (only ground parts and decks carry one). On a bridge only where its
 two decks are one slab (roadmesh.MEDIAN_JOIN_M: no parapets between them), at the decks' height; decks further apart
 have their own parapets.
@@ -127,6 +127,10 @@ def _mapped_segments(rows):
 SE_KMH = 70.0            # Sweden: a rural primary, secondary or tertiary at this or more is a 2+1 road's carriageway
                          # too (Overpass, 2026-11-02: 1590 km of primary and 480 km of the other two, by 1 / 2 lanes)
 FR_EXPRESSWAY_KMH = 70.0  # a lower-class road needs both detected dual carriageways and an expressway-like speed
+FR_SPLIT_DROP_M = 1.4     # minimum difference between the two running surfaces
+FR_SHOULDER_M = .60        # rail position outside the pavement
+FR_EDGE_REFERENCE_M = .40  # probe just inside the pavement for the running surface
+FR_MOUNT_TOLERANCE_M = .22 # a steel post's foot can penetrate or stand just above its grade
 
 
 def flags_of(spec, deck=False, country=None):
@@ -202,19 +206,150 @@ def _clear_widened(mods, widened):
     return mods[keep]
 
 
+def _french_inner_shoulders(roads_near, box, left_hand):
+    """Return segments of median-facing pavement edges and their outward normals."""
+    import roads
+
+    x0, y0, x1, y1 = box
+    pad = MAX_GAP_M + MODULE_M
+    lo, hi = np.array([x0 - pad, y0 - pad]), np.array([x1 + pad, y1 + pad])
+    edges = []
+    for _fid, spec, line, *_ in roads_near:
+        if spec is None or not flags_of(spec, country="FR") & 1:
+            continue
+        line = np.asarray(line, np.float64)
+        if len(line) < 2:
+            continue
+        side = (-1. if left_hand else 1.) * (spec.dir or 1)
+        edge = roads.offset_polyline(line[:, :2], side * float(spec.width) / 2.)[:, :2]
+        a, b = edge[:-1], edge[1:]
+        d = b - a
+        length = dnp.hypot(*d.T)
+        keep = ((np.minimum(a, b) <= hi) & (np.maximum(a, b) >= lo)).all(1) & (length > .01)
+        if keep.any():
+            a, d, length = a[keep], d[keep], length[keep]
+            u = d / length[:, None]
+            normal = side * np.c_[-u[:, 1], u[:, 0]]
+            edges.append(np.column_stack((a, u, normal, length)))
+    return np.concatenate(edges) if edges else np.empty((0, 7))
+
+
+def _split_french_medians(frame, roads_near, box, elev, mods, left_hand, mapped, widened):
+    """Fit one independently supported rail to each carriageway where the median is a bank."""
+    from droprails import _ground, _row
+    from euguardrails import _rail_segments
+    from furniture import RoadClearance
+    from geotiles import box_owns
+    from roads import BUILT, _Segs
+
+    ids = np.flatnonzero(~np.isfinite(mods[:, 9]) & ~np.isfinite(mods[:, 10]))
+    if not len(ids):
+        return mods, []
+    bounds = _french_inner_shoulders(roads_near, box, left_hand)
+    if len(bounds) < 2:
+        return mods, []
+    a, u, out, length = bounds[:, :2], bounds[:, 2:4], bounds[:, 4:6], bounds[:, 6]
+    result_ids, edge_ids = [], []
+    # Keep intermediate arrays bounded where many expressways share a tile.
+    for group in np.array_split(ids, (len(ids) + 127) // 128):
+        mid = (mods[group, 2:4] + mods[group, 4:6]) / 2.
+        heading = mods[group, 4:6] - mods[group, 2:4]
+        heading /= np.maximum(dnp.hypot(*heading.T), 1e-9)[:, None]
+        left = np.c_[-heading[:, 1], heading[:, 0]]
+        v = mid[:, None, :] - a
+        along = (v * u).sum(2)
+        reach = np.clip(along, 0., length)
+        delta = reach[..., None] * u - v
+        distance = dnp.norm(delta, axis=2)
+        lateral = (delta * left[:, None]).sum(2)
+        valid = ((distance < MAX_GAP_M / 2. + 1.) & (np.abs(dnp.matmul(heading, u.T)) > .88)
+                 & ((delta * out).sum(2) < .07) & (along >= -1.) & (along <= length + 1.))
+        score = np.where(valid, distance, np.inf)
+        indices = np.arange(len(group))
+        sides = np.stack([np.where(lateral * side > .05, score, np.inf).argmin(1) for side in (-1., 1.)], axis=1)
+        good = np.isfinite(score[indices[:, None], sides]).all(1)
+        result_ids.extend(group[good])
+        edge_ids.extend(sides[good])
+    if not result_ids:
+        return mods, []
+    ids = np.asarray(result_ids)
+    edge_ids = np.asarray(edge_ids)
+    ends = mods[ids, 2:6].reshape(-1, 2, 2)
+    # Project both ends onto each road's own inner edge before choosing the support level.
+    delta = ends[:, None, :, :] - a[edge_ids, None]
+    projected = a[edge_ids, None] + ((delta * u[edge_ids, None]).sum(3)[..., None] * u[edge_ids, None])
+    outward = out[edge_ids, None]
+    road = _ground(frame, elev, (projected - outward * FR_EDGE_REFERENCE_M).reshape(-1, 2)).reshape(-1, 2, 2)
+    gap = dnp.norm((projected[:, 0] - projected[:, 1]), axis=2).min(1)
+    bank = (np.abs(road[:, 0] - road[:, 1]).min(1) >= FR_SPLIT_DROP_M) & np.isfinite(road).all((1, 2))
+    if not bank.any():
+        return mods, []
+    keep = np.ones(len(mods), bool)
+    keep[ids[bank]] = False
+    ids, projected, outward, road, gap = (data[bank] for data in (ids, projected, outward, road, gap))
+    count = len(ids)
+    supports = projected + outward * np.minimum(FR_SHOULDER_M, gap[:, None, None, None] * .3)
+    bases = _ground(frame, elev, supports.reshape(-1, 2)).reshape(count, 2, 2)
+    bases = np.clip(bases, road - FR_MOUNT_TOLERANCE_M, road + FR_MOUNT_TOLERANCE_M)
+    pavement = _Segs({i: (p[:, :2], float(sp.width) / 2.) for i, (_, sp, p, *_) in enumerate(roads_near)
+                      if sp is not None and len(p) >= 2 and sp.kind in BUILT})
+    midpoints = supports.mean(2)
+    footprint = np.concatenate((supports, midpoints[:, :, None]), axis=2)
+    clear = ~pavement.near(footprint.reshape(-1, 2), .17).reshape(count, 2, 3).any(2)
+    clear &= box_owns(box, midpoints[..., 0], midpoints[..., 1]) & np.isfinite(bases).all(2)
+    # If there is room for only one rail, keep the one protecting the drop.
+    level = road.mean(2)
+    clear &= (gap[:, None] >= 1.15) | (level >= level[:, ::-1])
+    widened = RoadClearance(widened)._fast if widened else None
+    ma, mb = _rail_segments(mapped)
+    rows = []
+    axis = mb - ma
+    span_box = np.array([[-MODULE_M / 2, -.18, 0., MODULE_M / 2, .18, 0.]])
+    for i, j in zip(*np.nonzero(clear)):
+        p, q = supports[i, j]
+        z0, z1 = bases[i, j]
+        mid = midpoints[i, j]
+        dx, dy = q - p
+        if len(ma):
+            v = mid - ma
+            t = np.clip((v * axis).sum(1) / np.maximum((axis * axis).sum(1), 1e-9), 0., 1.)
+            aligned = np.abs(dnp.matmul(axis, q - p)) > .85 * dnp.norm(axis, axis=1) * dnp.hypot(dx, dy)
+            if (aligned & (dnp.norm(v - t[:, None] * axis, axis=1) < .8)).any():
+                continue
+        if widened is not None and not widened.clear(*mid, 0., dmath.atan2(dy, dx), span_box, 0., 0.):
+            continue
+        if dnp.dot(np.array([-dy, dx]), outward[i, j, 0]) < 0.:
+            p, q, z0, z1 = q, p, z1, z0
+        rows.append(_row(0, mid, p, q, z0, z1, (z0 + z1) / 2., mods[ids[i], 6]))
+    return mods[keep], rows
+
+
 def tile_rows(frame, roads_near, box, elev, left_hand=False, country=None, mapped_rows=(), decks=(), custom=(),
               widened=None):
     """Forest rows (guardrails.forest_rows' layout and GROUPS) of the median barriers in road tile box (x0, y0, x1,
     y1): roads_near the tile's ground carriageways (roads.build_tile roads_out: (fid, spec, centreline (k, 3), lon)),
     decks its bridges' (BridgeProfiles.parts: (fid, spec, xy, z, lon)), elev(lat, lon) the ground, mapped_rows the
     tile's mapped barrier rows (none of ours along them)."""
-    mods = modules(roads_near, box, left_hand, country, mapped_rows, decks)
+    french = (country or "").upper() == "FR"
+    search = box
+    if french:
+        x0, y0, x1, y1 = box
+        pad = MAX_GAP_M / 2. + MODULE_M
+        search = x0 - pad, y0 - pad, x1 + pad, y1 + pad
+    mods = modules(roads_near, search, left_hand, country, mapped_rows, decks)
+    split = []
+    if french and len(mods):
+        from geotiles import box_owns
+
+        mods, split = _split_french_medians(frame, roads_near, box, elev, mods, left_hand, mapped_rows, widened)
+        mid = (mods[:, 2:4] + mods[:, 4:6]) / 2.
+        mods = mods[box_owns(box, *mid.T)]
     if widened and len(mods):
         mods = _clear_widened(mods, widened)
     if custom:
         import medianbarriers
         mods = medianbarriers.native_modules(mods, custom)
-    if not len(mods):
+    if not len(mods) and not split:
         return []
     ends = np.concatenate([mods[:, 2:4], mods[:, 4:6]])
     z = np.concatenate([mods[:, 9], mods[:, 10]])           # (a deck's own height)
@@ -225,7 +360,9 @@ def tile_rows(frame, roads_near, box, elev, left_hand=False, country=None, mappe
     n = len(mods)
     rows = np.asarray(fast._ef.median_rows(np.ascontiguousarray(mods), np.ascontiguousarray(z[:n]),
                                           np.ascontiguousarray(z[n:])), np.float64)
-    if (country or "").upper() == "FR":
+    if split:
+        rows = np.concatenate((rows, np.asarray(split)))
+    if french:
         # Keep the center barrier continuous before verge rails consume the road tile's distance-scaled item budget.
         # Preserve independent ranks if there are enough median modules alone to reach the cap.
         rows[:, 7] = -1. + .25 * rows[:, 7]

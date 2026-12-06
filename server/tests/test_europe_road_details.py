@@ -85,6 +85,20 @@ class RailsTest(unittest.TestCase):
         rows = eu._verge_forest_rows(self.frame, sites, terrain, 3., 2.8)
         np.testing.assert_allclose([r[10]/r[8] for r in rows], [0., .075, .15], atol=.000003)
 
+    def test_french_rail_moves_onto_the_shoulder_where_the_verge_drops(self):
+        def bank(lat, lon):
+            x, y, _ = self.frame.geodetic_to_enu(lat, lon, 0.)
+            return 50. + .03 * x - np.where(y < -4.12, 2., 0.)
+
+        rows = eu.extend(self.frame, [highway()], (0., -16., 512., 16.), bank, [])
+        self.assertGreater(len(rows), 170)
+        for row in rows:
+            self.assertAlmostEqual(row[2], -4.05, places=5)
+            lat, lon, _ = self.frame.enu_to_geodetic(row[1], row[2], 0.)
+            expected = float(self.frame.geodetic_to_enu(lat, lon, bank(lat, lon))[2])
+            self.assertAlmostEqual(row[3], expected, delta=.001)
+            self.assertAlmostEqual(abs(row[10] / row[8]), .03, delta=.0001)
+
     def test_rail_overlap_survives_abrupt_shoulder_steps_and_missing_endpoint_dem(self):
         from dem import DemUnavailable
 

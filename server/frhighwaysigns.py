@@ -34,6 +34,8 @@ PICTOGRAM_GAP = .065
 MARK_GUTTER = .14
 ITINERARY_CAP = .23
 ITINERARY_GAP = .10
+# Leave a small opening between a speed cabinet and an exit panel mounted above it.
+LANE_STACK_RISE_M = 1.55
 # One small separation per printed layer keeps the artwork on its own panel.
 LEGEND_Y = BOARD_FACE_Y - sm.PRINT_GAP_M
 INSET_FACE_Y = LEGEND_Y
@@ -531,6 +533,8 @@ def finalize(sign):
                     p['fr_advance_raise'] = p['height']+.10
                     p['width'] = max(p['width'], upper['width'])
                     p['height'] = p['fr_advance_raise']+upper['height']
+            if p.get('fr_lane_stacked'):
+                p['height'] += LANE_STACK_RISE_M
             panels.append(p)
     sign['panels'] = panels
     if not panels:
@@ -600,8 +604,11 @@ def finalize(sign):
         width = sum(p['width'] for p in exits)+.3*max(0, len(exits)-1)
         shift = (exits[0].get('side', 1)*(exits[0].get('fr_lanes', 2)-1)*3.25/2
                  if len(exits) == 1 else 0.)
-        if len(exits) == 1 and (count := exits[0].get('fr_lane_control')):
-            shift = exits[0].get('side', 1) * ((count-1)*3.55/2 + .7 + width/2)
+        if len(exits) == 1 and not exits[0].get('fr_lane_stacked') and (count := exits[0].get('fr_lane_control')):
+            side = exits[0].get('side', 1)
+            positions = exits[0].get('fr_lane_positions', ())
+            edge = max((side * q for q in positions), default=(count-1)*3.55/2)
+            shift = side * (edge + .7 + width/2)
         cursor = -width/2+shift
         for p in exits:
             p['offset'] = cursor+p['width']/2
@@ -886,7 +893,10 @@ def mounts(sign, beam=None):
     """All panels, including shorter stacks, connect physically to one beam."""
     bottom = float(sign['bottom']-sign['centre'][2])
     if beam is None:
-        beam = bottom+max(p['height'] for p in sign['panels'])*.43
+        if any(p.get('fr_lane_stacked') for p in sign['panels']):
+            beam = bottom+1.30
+        else:
+            beam = bottom+max(p['height'] for p in sign['panels'])*.43
     rows = []
     for p in sign['panels']:
         top = bottom+max(raise_z+plan['body_height'] for plan, raise_z in panel_stacks(p))
@@ -898,9 +908,10 @@ def mounts(sign, beam=None):
 
 
 def panel_stacks(panel):
-    yield panel['fr_plan'], 0.
+    start = LANE_STACK_RISE_M if panel.get('fr_lane_stacked') else 0.
+    yield panel['fr_plan'], start
     if upper := panel.get('fr_advance_plan'):
-        yield upper, panel['fr_advance_raise']
+        yield upper, start+panel['fr_advance_raise']
 
 
 def panel_mount_spacing(panel):
@@ -912,7 +923,7 @@ def support_plan(sign):
     left, right = sign['poles']
     posts = list(zip((left, right), sign['bases']))
     if sign.get('fr_support') == 'cantilever':
-        left = min(p['offset']-p['width']/2 for p in sign['panels'])-.35
+        left = min(left, min(p['offset']-p['width']/2 for p in sign['panels'])-.35)
         posts = posts[1:]
     return dict(beam=beam, left=left, right=right, posts=posts)
 
@@ -967,6 +978,14 @@ def draw_advance_support(mesh, sign, stacks, bottom):
 def draw_gantry_panels(mesh, sign, beam):
     mesh.transform(sign['centre'], sign['travel'])
     bottom = float(sign['bottom']-sign['centre'][2])
+    if count := sign.get('fr_lane_control'):
+        from frgantries import BEAM_DEPTH
+        from frroaddecor import draw_lane_controls
+
+        stacked = any(p.get('fr_lane_stacked') for p in sign['panels'])
+        centre = bottom+.65 if stacked else max(bottom+.65, beam-.50)
+        draw_lane_controls(mesh, count, count*3.55, centre, front=BEAM_DEPTH-.42,
+                           positions=sign.get('fr_lane_positions', ()), speeds=sign.get('fr_lane_speeds', ()))
     _, rails = mounts(sign, beam)
     for rail in rails:
         lo, hi = rail['bottom'], rail['top']
@@ -1037,14 +1056,9 @@ def build(exits, overheads, origin):
             mesh.box(sm.METAL, (x, BEAM_DEPTH, (start+top)/2), (column_x, .24, (top-start)/2))
             mesh.box(sm.METAL, (x, BEAM_DEPTH, start+.055), (plate_x, .35, .055))
         mesh.box(sm.METAL, ((left+right)/2, BEAM_DEPTH, beam), ((right-left)/2, .23, .22))
-        if count := sign.get('fr_lane_control'):
-            from frroaddecor import draw_lane_controls
-
-            floor = sign['bottom']-sign['centre'][2]
-            draw_lane_controls(mesh, count, count*3.55, max(floor+.44, beam-.50), front=BEAM_DEPTH-.42)
         draw_gantry_panels(mesh, sign, beam)
         if reverse:
             draw_gantry_panels(mesh, reverse, beam+reverse_offset)
     if not mesh.t:
         return None
-    return (np.asarray(mesh.p), np.asarray(mesh.t), np.asarray(mesh.uv), MATERIALS, np.asarray(mesh.tm))
+    return (np.asarray(mesh.p), np.asarray(mesh.t), np.asarray(mesh.uv), mesh.materials, np.asarray(mesh.tm))

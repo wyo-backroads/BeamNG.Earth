@@ -153,12 +153,61 @@ def enrich(objects):
     return out
 
 
-def place_reviewed_advances(frame, exits, overheads, objects, contexts, area, elev, chunks):
-    """Fit a photographed advance gantry at its directed approach station."""
+def _reviewed_advance(frame, obj, advance, path, length, pavements, area, elev, chunks, occupied):
+    """Keep the signed distance and look for sound supports close to the surveyed station."""
     import exitsigns
     import frhighwaysigns as fr
+    import frroaddecor
     import signlayout
     import throughsigns
+
+    extra = obj['exit']
+    metres = advance['metres']
+    distance = f'{metres:g} m'
+    main = extra.get('through_label') if advance.get('main') else None
+    if main:
+        main = dict(main, fr_lane_distance=distance)
+    for shift in (0., -6., 6., -12., 12., -18., 18.):
+        station = length-metres+shift
+        if not 0. <= station <= length-20.:
+            continue
+        at, travel, _ = exitsigns._station(path, station)
+        if not (area[0] <= at[0] < area[2] and area[1] <= at[1] < area[3]):
+            continue
+        match = throughsigns._candidate(pavements, at, travel, extra['main_ids'], exact=True)
+        if match is None:
+            continue
+        lanes = fr.lane_count(pavements, at, travel, extra['main_ids'], extra.get('main_tags'), candidate=match)
+        panels = fr.planned_panels(main, extra['label'], lanes, distance, extra['side'])
+        if not any(panel['exit'] for panel in panels):
+            return None
+        controls = min(advance.get('lane_control', 0), lanes)
+        positions = frroaddecor.lane_positions(match, controls) if controls else ()
+        for panel in panels:
+            panel['kind'] = 'advance'
+            if controls and panel['exit']:
+                panel['fr_lane_control'] = controls
+                panel['fr_lane_positions'] = positions
+        # A separate stack beside the speed heads needs a wider sound verge.
+        # On a constrained approach put the exit stack above the cabinets.
+        for stacked in (False, True) if controls and len(panels) == 1 else (False,):
+            if stacked:
+                panels[0]['fr_lane_stacked'] = True
+            sign = throughsigns._assembly(frame, obj, pavements, at, travel, area, elev, chunks, None,
+                side=extra['side'], distance=distance, branch_panels=panels, check_span=True, match=match)
+            if sign is None or any(signlayout.overlap(sign, other) for other in occupied):
+                continue
+            if controls:
+                sign.update(fr_lane_control=controls, fr_lane_positions=positions,
+                            fr_lane_speeds=frroaddecor.lane_speeds(match[2][2], controls,
+                                                                  advance.get('lane_speeds', ())))
+            return sign
+    return None
+
+
+def place_reviewed_advances(frame, exits, overheads, objects, contexts, area, elev, chunks):
+    """Fit photographed guides on their directed approaches."""
+    import exitsigns
 
     for oid, obj in sorted(objects.items()):
         extra = obj.get('exit', {})
@@ -174,33 +223,10 @@ def place_reviewed_advances(frame, exits, overheads, objects, contexts, area, el
             metres = advance['metres']
             if end[2] < metres + 20.:
                 continue
-            at, travel, _ = exitsigns._station(path, end[2] - metres)
-            if not (area[0] <= at[0] < area[2] and area[1] <= at[1] < area[3]):
-                continue
-            match = throughsigns._candidate(pavements, at, travel, extra['main_ids'], exact=True)
-            if match is None:
-                continue
-            distance = f'{metres:g} m'
-            main = extra.get('through_label') if advance.get('main') else None
-            if main:
-                main = dict(main, fr_lane_distance=distance)
-            lanes = fr.lane_count(pavements, at, travel, extra['main_ids'], extra.get('main_tags'), candidate=match)
-            panels = fr.planned_panels(main, extra['label'], lanes, distance, extra['side'])
-            if not any(panel['exit'] for panel in panels):
-                continue
-            controls = min(advance.get('lane_control', 0), lanes)
-            for panel in panels:
-                panel['kind'] = 'advance'
-                if controls and panel['exit']:
-                    panel['fr_lane_control'] = controls
-            sign = throughsigns._assembly(frame, obj, pavements, at, travel, area, elev, chunks, None,
-                side=extra['side'], distance=distance, branch_panels=panels, check_span=True, match=match)
-            if sign is None:
-                continue
-            if controls:
-                sign['fr_lane_control'] = controls
             keep = [s for s in exits if (s['id'], s['kind'], s['advance_m']) != (oid, 'advance', metres)]
-            if not any(signlayout.overlap(sign, other) for other in (*keep, *overheads)):
+            sign = _reviewed_advance(frame, obj, advance, path, end[2], pavements, area, elev, chunks,
+                                    (*keep, *overheads))
+            if sign is not None:
                 exits, overheads = keep, [*overheads, sign]
     return exits, overheads
 

@@ -1,4 +1,4 @@
-"""Steel bridge guardrails fitted to the French viaduct parapets."""
+"""Steel guardrails fitted to the free parapet edges of French road bridges."""
 
 import math
 
@@ -9,7 +9,6 @@ import exitsigns
 import geotiles
 
 
-SPAN_M = 65.
 POST_M = 2.35
 RAIL_TOP_M = 1.12
 RAIL_INNER_M = .255
@@ -20,40 +19,33 @@ RAIL_STEEL = 'bne_truss_steel'
 RAIL_DARK = 'bne_guide_black'
 
 
-def _eligible(spec, length):
-    import roads
-
-    if spec.kind != 'paved' or spec.link or length < SPAN_M or roads.has_sidewalks(spec):
-        return False
-    if spec.cls in ('motorway', 'trunk'):
-        return True
-    return length >= 100. and spec.cls in ('primary', 'secondary') and not spec.urban
-
-
 def _profile(parts, run):
     middle = len(run['mid']) // 2
     q = np.asarray(run['mid'][middle])
     out = run['out'][middle]
     choices = []
-    for fid, spec, xy, z, arc in parts:
-        if run.get('fid') is not None and run['fid'] != fid:
+    run_id = run.get('fid')
+    for fid, xy, z, arc, low, high, reach in parts:
+        if run_id is not None and run_id != fid:
             continue
-        if np.any(q < xy.min(0) - (spec.width / 2 + 4.)) or np.any(q > xy.max(0) + (spec.width / 2 + 4.)):
+        # A match by feature id also covers shifted, tapered and sidewalk-widened decks.
+        # The anonymous road-system edge runs need a close, parallel geometric match.
+        if run_id is None and (np.any(q < low) or np.any(q > high)):
             continue
-        near = exitsigns._nearest(q, [(fid, spec, xy, 0.)])
+        near = exitsigns._nearest(q, [(fid, None, xy, 0.)])
         d, _, _, _, k, t, at, tangent = near
-        if (d > spec.width / 2 + 3. or abs(run['z'][middle] - (z[k] + (z[k+1]-z[k])*t)) > 1.4
-                or abs(float(dnp.dot(tangent, out))) > .5 or dnp.dot(at-q, out) > .7):
+        if run_id is None and (d > reach or abs(run['z'][middle] - (z[k] + (z[k+1]-z[k])*t)) > 1.4
+                               or abs(float(dnp.dot(tangent, out))) > .5 or dnp.dot(at-q, out) > .7):
             continue
-        choices.append((d, str(fid), spec, xy, arc))
+        choices.append((d, str(fid), xy, arc))
     if not choices:
         return None
-    _, fid, spec, xy, arc = min(choices, key=lambda r: r[:2])
-    return (fid, xy, arc) if _eligible(spec, float(arc[-1])) else None
+    _, fid, xy, arc = min(choices, key=lambda r: r[:2])
+    return fid, xy, arc
 
 
 def plan(frame, box, parapets, bridge_parts):
-    """Give each eligible local run a consistent post phase from its complete deck."""
+    """Give each French deck edge a post phase from its complete road bridge."""
     import euguardrails
 
     if not parapets or not bridge_parts or not euguardrails.enabled() or not euguardrails.near_france(frame, box):
@@ -62,7 +54,8 @@ def plan(frame, box, parapets, bridge_parts):
     for fid, spec, xy, z, _ in bridge_parts:
         if len(xy) >= 2:
             arc = np.r_[0., np.cumsum(dnp.norm(np.diff(xy, axis=0), axis=1))]
-            parts.append((fid, spec, xy, z, arc))
+            reach = spec.width / 2 + 6.
+            parts.append((fid, xy, z, arc, xy.min(0) - reach, xy.max(0) + reach, reach))
     for run in parapets:
         if run.get('nose') or len(run['edge']) < 2:
             continue

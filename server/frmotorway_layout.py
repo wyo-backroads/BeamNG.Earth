@@ -281,22 +281,13 @@ def _advance_cantilever(frame, sign, obj, pavements, elev, chunks, *, source=Non
     arm_left = -width/2 + .15
     outlines = exitsigns._outlines(pavements)
     if full_span:
-        from frgantries import _exterior_poles
+        from frgantries import fit_ground
 
-        starts = min(-edge-1.25, board-width/2-.75), start
-        poles = _exterior_poles(at, right, starts, outlines, chunks)
-        if not poles:
+        mount = fit_ground(frame, pavements, match, elev, chunks, (board-width/2, board+width/2),
+                           fallback=False, depth=.39)
+        if mount is None:
             return None
-        offsets, points = zip(*poles)
-        road_z = throughsigns._span_road_z(frame, pavements, at, travel, offsets, elev, chunks)
-        if road_z is None:
-            return None
-        bases = [exitsigns._ground_z(frame, elev, point) for point in points]
-        ground = [exitsigns._ground_z(frame, elev, at+(post+side*.32)*right)
-                  for post in offsets for side in (-1., 1.)]
-        if not np.isfinite([road_z, *bases, *ground]).all() or max(abs(ground[i]-ground[i+1]) for i in (0, 2)) > .30:
-            return None
-        bottom = max(road_z, *bases, *ground)+6.
+        offsets, bases, road_z, bottom, _ = mount
         if bottom-min(bases) > 9.:
             return None
         left, post = (offset-board for offset in offsets)
