@@ -122,7 +122,7 @@ PITCH_SURFACE = {"grass": TURF, "artificial_turf": ARTTURF, "artificial_grass": 
                  "tartan": TARTAN, "rubber": TARTAN, "asphalt": COURT, "concrete": COURT, "acrylic": COURT,
                  "paved": COURT, "sand": BARE, "dirt": BARE}
 PITCH_SPORT = {"tennis": COURT, "basketball": COURT, "volleyball": COURT, "handball": COURT,
-               "beachvolleyball": BARE}
+               "padel": COURT, "pickleball": COURT, "futsal": COURT, "beachvolleyball": BARE}
 # a square's / walk's / lot's surface -> kind
 SURFACE_KIND = {"paving_stones": PAVERS, "sett": PAVERS, "cobblestone": PAVERS, "unhewn_cobblestone": PAVERS,
                 "bricks": BRICK, "brick": BRICK, "concrete": CONCRETE, "concrete:plates": CONCRETE,
@@ -525,9 +525,15 @@ def polygon_kind(layer, f, i):
         if (cls == "parking" or tags.get("amenity") == "parking") and surf in UNPAVED:
             return GRAVEL, 1        # (a paved lot is painted asphalt: surface.paint_square's lots)
         return 255, 0
-    if cls == "pitch":
-        sport = str(tags.get("sport") or "").split(";")[0].strip()
-        return PITCH_SURFACE.get(surf) or PITCH_SPORT.get(sport) or TURF, 1
+    if cls in ("pitch", "track"):
+        from sportlayouts import canonical
+
+        sports = (canonical(name) for name in str(tags.get("sport") or "").split(";"))
+        sport = next((name for name in sports if name and name != "multi"), None)
+        if cls == "pitch":
+            return PITCH_SURFACE.get(surf) or PITCH_SPORT.get(sport) or TURF, 1
+        if sport == "athletics":
+            return PITCH_SURFACE.get(surf) or TARTAN, 1
     if cls in ("pedestrian", "plaza") or tags.get("place") == "square" or tags.get("highway") == "pedestrian":
         return SURFACE_KIND.get(surf, PAVERS), 1     # (no surface: pavers, as its material layer: plazas.paving)
     if cls in ("schoolyard", "playground"):
@@ -639,6 +645,19 @@ def polygons(frame, x0, y0, size, px, feats_list, more=None, *, crop_styles=None
                 rings = [np.stack([(np.asarray(r, np.float64)[:, 0] - x0) / t,
                                    (top - np.asarray(r, np.float64)[:, 1]) / t], 1) for r in part if len(r) >= 3]
                 items.append((order, -area, fid, pi, int(kind), rings, (layer, f, i, key)))
+                if kind in (TARTAN, COURT, CLAY) and len(part) == 1 and len(part[0]) >= 9 and piece_cell is None:
+                    import sportssource
+                    from surface import sport_infield
+
+                    classified = sportssource.classify(f, i)
+                    if classified is not None:
+                        sports, surf, tags = classified
+                        inner = sport_infield(sports[0], surf, tags, part)
+                        if inner is not None:
+                            ix, iy = inner.T
+                            interior = abs(float(ix @ np.roll(iy, -1) - iy @ np.roll(ix, -1))) / 2.
+                            interior_pixels = np.c_[(ix - x0) / t, (top - iy) / t]
+                            items.append((order, -interior, fid, pi, GRASS, [interior_pixels], (layer, f, i, key)))
     poly = np.zeros((px, px), np.uint32)
     if not items:
         return poly, np.zeros(0, np.uint8), np.zeros((0, 2)), np.zeros(0)

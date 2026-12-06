@@ -1033,6 +1033,7 @@ def _build(aid, lat, lon, hm_zoom, q, cx, cy, size, out_dir, name, ter_name=None
             idx = surfacemod.paint_fields(idx, keep["lat"], keep["lon"], lots)
             idx = surfacemod.paint_grass(idx, keep["lat"], keep["lon"], lots)  # (PR #505's mapped lawns, Europe on)
             idx = surfacemod.paint_golf(idx, keep["lat"], keep["lon"], lots)   # (golf over it: courses win)
+            idx = surfacemod.paint_sports(idx, keep["lat"], keep["lon"], lots)
         if road_feats:
             before = idx
             idx = surfacemod.paint_roads(idx, keep["lat"], keep["lon"], road_feats, heightmap.SQUARE,
@@ -2793,6 +2794,14 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
                                        lambda xy: roadmeshmod.drawn_ground(frame, drawn, xy, q), fallback=props)
     P.signs, P.toll_plazas = signs, toll_plazas
     P.chunks, P.ctx, P.walks, P.box, P.origin = chunks, ctx, walks, box, (x0, y0, 0.0)
+    P.sports, sports_gear, sports_fences = _sports_tile(
+        _s.md, frame, box, elev, drawn, q, near_roads, chunks, frontage_country, P.origin)
+    if sports_gear is not None:
+        import plazas
+
+        P.tmesh = plazas.merge(P.tmesh, sports_gear)
+    if sports_fences:
+        props = (props or []) + sports_fences
     P.custom, P.custom_entries = _custom, _entries
     P.bld, P.props, P.wires, P.park, P.fuel, P.fuel_pads = bld, props, wires, park, fuel, fuel_pads
     P.fuel_tried = fuel_tried
@@ -2823,6 +2832,7 @@ def _roads_tile(aid, lat, lon, zoom, tx, ty, out_dir, vfs_dir, sidewalks, lift, 
     mesh = roadmeshmod.build(frame, skin_chunks, P.elev, P.origin, lift, clip=P.box, follow=True, q=q, drawn=P.drawn,
                              context=P.ctx)
     mesh = plazas.merge(mesh, paint)
+    mesh = _with_sports(mesh, P.sports, frame, frame, P.box, P.drawn, P.origin, q)
     mark("mesh")
     if not lift:                    # (detail mode, the road lift over the drawn block: the block draws the squares)
         mesh = _with_plazas(mesh, frame, P.box, P.drawn, P.origin, getattr(_s, "surface", None), q=q)
@@ -3041,12 +3051,21 @@ def _write_geo_content(out_dir, vfs_dir, tile, P):
             data["scene"] = [int(_scene[0]), float(_scene[1])]
         data["frame"] = [float(tile.frame.lat0), float(tile.frame.lon0)]
         data["box"] = [round(float(v), 4) for v in tile.box]
+        sports = getattr(P, "sports", None)
+        if sports is not None:
+            # Surface-only sites still change the content that owns the anchor's skin.
+            revision = hashlib.sha1(repr(sports[3]).encode("utf-8"))
+            for values in (*sports[:3], sports[4]):
+                revision.update(np.ascontiguousarray(values))
+            data["sportsHash"] = revision.hexdigest()[:16]
         text = json.dumps(data, separators=(",", ":"), sort_keys=True)
         h = _content_hash(text, vfs_dir)
         data["h"] = h
         text = json.dumps(data, separators=(",", ":"), sort_keys=True)
         _write_bytes(os.path.join(out_dir, names["json"]), text.encode("utf-8"))
         inputs = {"chunks": P.chunks, "ctx": P.ctx, "walks": P.walks_raw, "h": h}
+        if sports is not None:
+            inputs["sports"] = sports
         if any(c.get("millau_mark") for c in P.chunks):
             import frmillau
 
@@ -3608,6 +3627,7 @@ def _geo_skin_build(aid, lat, lon, zoom, gx, gy, out_dir, vfs_dir, sidewalks, li
         paint, part = inputs["millau_paint"]
         paint = frmillau.place_paint(paint, tile.frame, frame, (*tile.box[:2], 0.), origin, part)
         mesh = plazas.merge(mesh, paint)
+    mesh = _with_sports(mesh, inputs.get("sports"), tile.frame, frame, bbox, drawn, origin, q, quad)
     mark("mesh")
     if not lift:                    # (detail mode, the road lift over the drawn block: the block draws the squares)
         mesh = _with_plazas(mesh, frame, bbox, drawn, origin, getattr(_s, "surface", None), quad=quad, q=q)
@@ -4208,6 +4228,59 @@ def _with_plazas(mesh, frame, box, drawn, origin, surface, quad=None, *, q=None)
     except Exception:                   # no plazas rather than no road tile
         log.exception("plazas of the tile at %s", tuple(round(float(v), 1) for v in box[:2]))
         return mesh
+
+
+def _sports_tile(md, frame, box, elev, drawn, q, roads, chunks, country, origin):
+    """Gather full sports sites, and place their owned fixtures in the road content tile."""
+    if md is None:
+        return None, None, []
+    import mapcells
+    import roadmesh
+    import roadrecovery
+    import sportssource
+
+    def build():
+        import sportsfences
+        import sportsfields
+
+        # Adjacent source cells can contain the other half of a pitch whose rendered part is in this tile.
+        x0, y0, x1, y1 = np.asarray(box) + (-sportssource.MAX_SPAN_M, -sportssource.MAX_SPAN_M,
+                                         sportssource.MAX_SPAN_M, sportssource.MAX_SPAN_M)
+        lat, lon, _ = frame.enu_to_geodetic(np.array((x0, x1, x1, x0)), np.array((y0, y0, y1, y1)), 0.)
+        keys = mapcells.cells_for_points(lat, lon, max_cells=64)
+        cells = mapcells.load_cells(md, keys, ("land_use", "infrastructure"))
+        land = [c.layers.get("land_use") for c in cells]
+        infrastructure = [c.layers.get("infrastructure") for c in cells]
+        fields = sportsfields.fields(sportssource.sites(frame, box, land, infrastructure))
+        if not fields:
+            return None, None, []
+
+        paths = [np.asarray(ch['n'], np.float64) for ch in chunks
+                 if len(ch.get('n', ())) >= 2 and 0. < ch.get('w', 0.) <= 3.
+                 and not ch.get('deck') and not ch.get('tunnel') and roadmesh.layer_of(ch) == 'base']
+        fences = sportsfences.rows(frame, box, elev, [(f.sport, f.outer, f.tags) for f in fields],
+                                   infrastructure=infrastructure, roads=roads, paths=paths, french=country == 'FR')
+        gear = sportsfields.equipment(fields, box, lambda xy: roadmesh.drawn_ground(frame, drawn, xy, q),
+                                      origin, roads)
+        return sportsfields.planar(fields, box), gear, fences
+
+    return roadrecovery.detail("mapped sports areas", build, fallback=(None, None, []))
+
+
+def _with_sports(mesh, plan, source, frame, box, drawn, origin, q, quad=None):
+    if plan is None:
+        return mesh
+    import plazas
+    import roadmesh
+    import roadrecovery
+    import sportsfields
+
+    if quad is None:
+        x0, y0, x1, y1 = box
+        quad = np.array(((x0, y0), (x1, y0), (x1, y1), (x0, y1)))
+    sport_mesh = roadrecovery.detail("court surfaces and paint", sportsfields.draw, plan, source, frame, origin, quad,
+                                    lambda xy: roadmesh.drawn_ground(frame, drawn, xy, q), cover=mesh, fallback=None)
+    return plazas.merge(mesh, sport_mesh)
 
 
 def _bay_lines(frame, tx, ty, md):

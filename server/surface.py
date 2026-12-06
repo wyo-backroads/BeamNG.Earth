@@ -1136,6 +1136,105 @@ def paint_grass(idx, lat, lon, feats_list):
     return grass
 
 
+def _sports_material(sports, surface):
+    for token in str(surface).split(';'):
+        token = token.strip().lower()
+        if token in ('grass', 'artificial_turf', 'artificial_grass', 'turf'):
+            return GOLF_FAIRWAY
+        if token == 'sand':
+            return SAND
+        if token in ('clay', 'earth', 'dirt', 'cinder'):
+            return DIRT
+        if token in ('gravel', 'fine_gravel', 'compacted'):
+            return LOOSE
+        if token in ('asphalt', 'concrete', 'acrylic', 'paved', 'paving_stones', 'tartan', 'rubber'):
+            return ASPHALT
+    if sports[0] == 'beachvolleyball':
+        return SAND
+    if sports[0] in ('tennis', 'basketball', 'volleyball', 'handball', 'pickleball', 'padel', 'futsal', 'athletics'):
+        return ASPHALT
+    return GOLF_FAIRWAY
+
+
+def sport_infield(sport, surface, tags, rings):
+    """Recover the grass inside a mapped athletic oval with no explicit inner ring."""
+    if sport != 'athletics' or len(rings) != 1 or len(rings[0]) < 9:
+        return None
+    import polygon
+    import sportsfields
+
+    field = sportsfields._field(sport, surface, tags, rings, False)
+    inner = sportsfields.track_infield(field) if field is not None else None
+    return inner if inner is not None and polygon.contains_points(rings[0], inner).all() else None
+
+
+def paint_sports(idx, lat, lon, feats_list):
+    """Give sports surfaces their ground grip and keep stock GroundCover off them."""
+    import sportssource
+
+    features = [(f, tuple(sportssource.classifications(f))) for f in feats_list if f is not None]
+    if not any(rows for _, rows in features):
+        return idx
+
+    h, w = idx.shape
+    to_px = grid_affine(lat, lon)
+    lat0, lon0 = float(lat[h // 2, w // 2]), float(lon[h // 2, w // 2])
+    col, row = to_px(np.array([lon0, lon0 + 1. / (111_320 * max(.05, math.cos(math.radians(lat0))))]),
+                     np.full(2, lat0))
+    px_per_m = math.hypot(float(col[1] - col[0]), float(row[1] - row[0]))
+    items = []
+    for feats, rows in features:
+        for i, sports, surface, tags in rows:
+            material = _sports_material(sports, surface)
+            line = feats.kind[i] == mapgeom.LINE
+            width = max(1, round(sportssource.line_width(tags) * px_per_m)) if line else 0
+            for part in feats.parts(i):
+                need = 2 if line else 3
+                if not part or len(part[0]) < need or not np.isfinite(part[0]).all():
+                    continue
+                rings = [np.column_stack(to_px(r[:, 0], r[:, 1])) for r in part
+                         if len(r) >= need and np.isfinite(r).all()]
+                outer = rings[0]
+                p0 = np.maximum(0, np.floor(outer.min(0) - width / 2.)).astype(int)
+                p1 = np.minimum((w, h), np.ceil(outer.max(0) + width / 2.) + 1).astype(int)
+                if np.any(p0 >= p1):
+                    continue
+                x, y = outer.T
+                area = (np.linalg.norm(np.diff(outer, axis=0), axis=1).sum() * width if line else
+                        abs(float(x @ np.roll(y, -1) - y @ np.roll(x, -1))) / 2.)
+                infield = None
+                clipped = getattr(feats, 'clipped', None)
+                if not line and sports[0] == 'athletics' and len(part) == 1 and (clipped is None or not clipped[i]):
+                    import geodesy
+
+                    frame = geodesy.EnuFrame(float(part[0][:, 1].mean()), float(part[0][:, 0].mean()))
+                    east, north, _ = frame.geodetic_to_enu(part[0][:, 1], part[0][:, 0], 0.)
+                    ring = sport_infield(sports[0], surface, tags, [np.c_[east, north]])
+                    if ring is not None:
+                        la, lo, _ = frame.enu_to_geodetic(ring[:, 0], ring[:, 1], 0.)
+                        infield = np.column_stack(to_px(lo, la))
+                items.append((area, rings, width, material, p0, p1, infield))
+    if not items:
+        return idx
+    out = idx.copy()
+    for _area, rings, width, material, p0, p1, infield in sorted(items, key=lambda item: -item[0]):
+        mask = Image.new('L', tuple(p1 - p0), 0)
+        draw = ImageDraw.Draw(mask)
+        outer = [tuple(pt) for pt in rings[0] - p0]
+        if width:
+            draw.line(outer, fill=material + 1, width=width, joint='curve')
+        else:
+            draw.polygon(outer, fill=material + 1)
+            if infield is not None:
+                draw.polygon([tuple(pt) for pt in infield - p0], fill=GOLF_FAIRWAY + 1)
+            for hole in rings[1:]:
+                draw.polygon([tuple(pt) for pt in hole - p0], fill=0)
+        mask = np.asarray(mask, np.uint8)
+        y0, x0, y1, x1 = p0[1], p0[0], p1[1], p1[0]
+        out[y0:y1, x0:x1] = np.where(mask > 0, mask - 1, out[y0:y1, x0:x1])
+    return out
+
+
 def paint_lots(idx, lat, lon, feats_list, us_looks=None):
     """idx with the squares and pedestrian areas (land_use polygons of subtype "pedestrian") of feats_list painted
     (paint_plazas), then the parking lots (polygons of class "parking") as asphalt (Lancaster County's photos: the

@@ -3801,9 +3801,15 @@ class Server:
                                  DETAIL_ROAD_LIFT if self.near_visual == "detail" else 0.0,
                                  clip=box, follow=True, q=q, drawn=drawn)
         mesh = plazas.merge(mesh, paint)
+        sport_plan, sport_gear, sport_fences = blockworker._sports_tile(
+            self.mapdata, anchor.frame, box, elev, drawn, q, near_roads, chunks, frontage_country, origin)
+        mesh = blockworker._with_sports(mesh, sport_plan, anchor.frame, anchor.frame, box, drawn, origin, q)
+        if sport_fences:
+            props = (props or []) + sport_fences
         if self.near_visual != "detail":        # (detail mode: the drawn block paints the squares)
             mesh = blockworker._with_plazas(mesh, anchor.frame, box, drawn, origin, self.surface, q=q)
         tmesh = roadmeshmod.tunnel(chunks, (x0, y0, 0.0), rwalls)
+        tmesh = plazas.merge(tmesh, sport_gear)
         import railways
         rail_cells = _rcells if rail_early is not None else [
             cell_fn(k) for k in roadsmod.cells_of_tile(anchor.frame, tx, ty, railways.REACH_M)]
@@ -5072,6 +5078,7 @@ class Server:
                 idx = surfacemod.paint_fields(idx, keep["lat"], keep["lon"], lots)
                 idx = surfacemod.paint_grass(idx, keep["lat"], keep["lon"], lots)  # (PR #505's mapped lawns)
                 idx = surfacemod.paint_golf(idx, keep["lat"], keep["lon"], lots)   # (golf over it: courses win)
+                idx = surfacemod.paint_sports(idx, keep["lat"], keep["lon"], lots)
             if road_feats:              # (provisional: the widths' guesses, not measured between the buildings)
                 idx = surfacemod.paint_roads(idx, keep["lat"], keep["lon"], road_feats, heightmap.SQUARE,
                                              self.surface.urban, None if provisional else self.road_widths,

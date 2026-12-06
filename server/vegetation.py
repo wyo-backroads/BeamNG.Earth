@@ -45,7 +45,7 @@ import staging
 
 log = logging.getLogger("earthd.vegetation")
 
-VERSION = 30          #(the cached cells hold their groups: 14 for the regional rules of GitHub #110; 16: the roads'
+VERSION = 31          #(the cached cells hold their groups: 14 for the regional rules of GitHub #110; 16: the roads'
                       # drawn widths and sidewalks kept clear; 17: BC's lidar canopy heights, mapdata's canopy layer 2;
                       # 18: the rounded junction corners kept clear, roadcorners.py; 19: one tree per flat crown,
                       # thin_tops; 20: none on or beside a bridge deck, _mask_decks; 21: orchard rows, canopy trees
@@ -57,7 +57,7 @@ VERSION = 30          #(the cached cells hold their groups: 14 for the regional 
                       # 29: the far clumps kept off the carriageways, CLUMP_ROAD_MARGIN_M; 30: the vineyards' rows
                       # down the slope, _row_axis, carried on to the field's edge and roads by single rows,
                       # _row_fill, a group's outer rows inside the field and off the roads too, the groups end to
-                      # end on a slope, _row_cos)
+                      # end on a slope, _row_cos; 31: keep inferred vegetation off mapped playing surfaces)
 TREE_MIN_M = 3.0
 # The canopy raster, the scatter grids and the crown radii are in Web Mercator units (EPSG:3857: a metre there is
 # cos(lat) metres on the ground) and were tuned by eye at mid latitudes. Past them the same pixel counts covered less
@@ -769,9 +769,11 @@ class Vegetation:
                      (0.85 + 0.3 * _hash01(gx, gy, 6)).astype(np.float32))
         # squares, pedestrian areas and parking lots: no scattered bushes or rocks (a real tree there stays).
         # An orchard keeps its planted rows and loses the canopy's trees inside it.
+        # Sports areas also keep their explicitly mapped trees, while clearing the inferred scatter.
         paved = np.zeros(h.shape, bool)
         orchard = np.zeros(h.shape, bool)
         vines = np.zeros(h.shape, bool)
+        sports = np.zeros(h.shape, bool)
         lu = None
         try:
             cl = self.md.cell((mapcells.ZOOM, x, y), layers=("land_use", "infrastructure"))
@@ -785,14 +787,21 @@ class Vegetation:
                 lclass = lu.attrs["class"].astype(str)
                 _mask_polys(lu, orchard, chm, 0.0, select=lclass == "orchard")
                 _mask_polys(lu, vines, chm, 0.0, select=lclass == "vineyard")
+            _mask_sports(lu, sports, chm)
+            _mask_sports(inf, sports, chm)
         except Exception as e:                  # not at hand: scattered as before
             log.debug("vegetation: land use of %s: %s", (x, y), e)
+            self._tl.dem_failed = True         # rebuild once the land use is available
         if orchard.any():
             keep = _keep_off_mask(tree, orchard, chm)
             tree, lcls = tree.take(keep), lcls[keep]
         if vines.any():             # (the vines' own canopy read as bushes all over a vineyard: its rows stand there)
             keep = _keep_off_mask(tree, vines, chm) | (tree.height >= VINE_TREE_M)
             tree, lcls = tree.take(keep), lcls[keep]
+        if sports.any():
+            keep = _keep_off_mask(tree, sports, chm)
+            tree, lcls = tree.take(keep), lcls[keep]
+            blocked |= sports
         # (a clump moved off a road stays in this cell and off its buildings, water and decks: ClumpRoads)
         tree = clumps(tree, lcls, (lat0 + lat1) / 2,
                       roads=ClumpRoads(clump_roads, chm, blocked, (ex0, ey0, ex1, ey1)))
@@ -2077,6 +2086,34 @@ def _mask_polys(f, mask, chm, grow_m, kind=3, select=None):
                         np.ascontiguousarray(f.coord_off, np.int64), np.ascontiguousarray(f.ring_off, np.int64),
                         np.ascontiguousarray(f.part_off, np.int64), feats, float(chm.x0), float(chm.y0),
                         float(chm.dx), float(chm.dy), grow_m / chm.dx)
+
+
+def _mask_sports(feats, mask, chm):
+    """Keep inferred vegetation off playing areas and the width of mapped track centrelines."""
+    if feats is None:
+        return
+    import mapgeom
+    import sportssource
+
+    polygons = np.zeros(len(feats.kind), bool)
+    lines, widths = [], []
+    for i, _sports, _surface, tags in sportssource.classifications(feats):
+        if feats.kind[i] == mapgeom.POLYGON:
+            polygons[i] = True
+        else:
+            lines.append(i)
+            widths.append(sportssource.line_width(tags) / 2.)
+    if polygons.any():
+        _mask_polys(feats, mask, chm, 0., select=polygons)
+    if lines:
+        fast.require(63, "sports track vegetation mask")
+        segs, hws = fast._ef.road_segments(
+            np.ascontiguousarray(feats.lonlat, np.float64), np.ascontiguousarray(feats.coord_off, np.int64),
+            np.ascontiguousarray(feats.ring_off, np.int64), np.ascontiguousarray(feats.part_off, np.int64),
+            np.asarray(lines, np.int64), np.asarray(widths, np.float64),
+            float(chm.x0), float(chm.y0), float(chm.dx), float(chm.dy), *mask.shape)
+        if len(hws):
+            fast._ef.road_corridors(mask, None, segs, hws)
 
 
 def _mask_corners(road_cells, masks, chm, bounds, urban=None, widths=None, grow=ROAD_CLEAR_M):

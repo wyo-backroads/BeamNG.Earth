@@ -1,0 +1,179 @@
+{
+  "bne_sports_turf": {
+    "name": "bne_sports_turf",
+    "mapTo": "bne_sports_turf",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "8edb288e-0ad9-50eb-b2cf-93e13f583790",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.91,
+          0.99,
+          0.88,
+          1.0
+        ],
+        "roughnessFactor": 0.9,
+        "metallicFactor": 0,
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/roundabouts/bne_island_lawn.color.dds",
+        "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/roundabouts/bne_island_lawn.normal.dds"
+      }
+    ],
+    "translucent": false,
+    "castShadows": false
+  },
+  "bne_sports_turf_dark": {
+    "name": "bne_sports_turf_dark",
+    "mapTo": "bne_sports_turf_dark",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "d2cd655d-0dfc-54f2-bc97-06e799da90d4",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.75,
+          0.86,
+          0.74,
+          1.0
+        ],
+        "roughnessFactor": 0.9,
+        "metallicFactor": 0,
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/roundabouts/bne_island_lawn.color.dds",
+        "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/roundabouts/bne_island_lawn.normal.dds"
+      }
+    ],
+    "translucent": false,
+    "castShadows": false
+  },
+  "bne_sports_court": {
+    "name": "bne_sports_court",
+    "mapTo": "bne_sports_court",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "d777289a-e7bc-50fa-b8cf-c3aaf35fb9d3",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.47,
+          0.75,
+          0.89,
+          1.0
+        ],
+        "roughnessFactor": 0.9,
+        "metallicFactor": 0,
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/eu_surfaces/light_asphalt.color.dds"
+      }
+    ],
+    "translucent": false,
+    "castShadows": false
+  },
+  "bne_sports_paved": {
+    "name": "bne_sports_paved",
+    "mapTo": "bne_sports_paved",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "139d8def-129d-5136-9612-1f66d341ddd2",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.78,
+          0.79,
+          0.79,
+          1.0
+        ],
+        "roughnessFactor": 0.9,
+        "metallicFactor": 0,
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/eu_surfaces/light_asphalt.color.dds"
+      }
+    ],
+    "translucent": false,
+    "castShadows": false
+  },
+  "bne_sports_clay": {
+    "name": "bne_sports_clay",
+    "mapTo": "bne_sports_clay",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "2bef54af-42bc-526d-a015-46e146aaa4b9",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          1.0,
+          0.61,
+          0.43,
+          1.0
+        ],
+        "roughnessFactor": 0.9,
+        "metallicFactor": 0,
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/eu_surfaces/light_asphalt.color.dds"
+      }
+    ],
+    "translucent": false,
+    "castShadows": false
+  },
+  "bne_sports_track": {
+    "name": "bne_sports_track",
+    "mapTo": "bne_sports_track",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "89c54524-3368-5ec9-9822-466b092a62c2",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.99,
+          0.43,
+          0.37,
+          1.0
+        ],
+        "roughnessFactor": 0.9,
+        "metallicFactor": 0,
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/eu_surfaces/light_asphalt.color.dds"
+      }
+    ],
+    "translucent": false,
+    "castShadows": false
+  },
+  "bne_sports_sand": {
+    "name": "bne_sports_sand",
+    "mapTo": "bne_sports_sand",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "bcdb504b-e3a3-5677-bc41-7754b6a9418d",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          1.0,
+          0.94,
+          0.72,
+          1.0
+        ],
+        "roughnessFactor": 0.9,
+        "metallicFactor": 0,
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/eu_surfaces/light_asphalt.color.dds"
+      }
+    ],
+    "translucent": false,
+    "castShadows": false
+  },
+  "bne_sports_line": {
+    "name": "bne_sports_line",
+    "mapTo": "bne_sports_line",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "64e92e8b-142f-5586-8d73-d5006d94bcd8",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.94,
+          0.93,
+          0.86,
+          1.0
+        ],
+        "roughnessFactor": 0.9,
+        "metallicFactor": 0
+      }
+    ],
+    "translucent": false,
+    "castShadows": false
+  }
+}
