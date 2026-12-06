@@ -484,7 +484,8 @@ class Batter(unittest.TestCase):
         prm = tuple(float(v) for v in prm)
 
         def ref(qx, qy, qb):
-            g0 = grading._grade_points_today(qx, qy, qb, pack, 0.0, qb.copy())
+            box = (qx.min(), qy.min(), qx.max(), qy.max())
+            g0 = grading._grade_batter_remainder(qx, qy, qb, pack, 0.0, box)
             return np.asarray(EF.batter_apply(qx, qy, qb, np.ascontiguousarray(g0, f64), pack.a, pack.b, pack.za,
                                               pack.zb, pack.h, pack.rh, pack.ba, pack.bb, *pack.bt, pack.nb, prm))
         np.testing.assert_array_equal(ref(px, py, base).view(np.uint64), got[0])

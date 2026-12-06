@@ -3760,7 +3760,8 @@ class Server:
             anchor.frame, near_roads, box, elev, self.left_hand(anchor), country, guardrail_rows + (mapped_halo or []), tx, ty,
             deck_parts, barrier_chunks, widened=median_clearance, french_ground=rail_ground)
         stones, wall_context = blockworker._stone_walls(anchor.frame, infra_fn, box, elev, near_roads, country,
-                                                        tx, ty, stone_drops, decks=guardrail_decks, bridges=anchor.bridges)
+                                                        tx, ty, stone_drops, decks=guardrail_decks, bridges=anchor.bridges,
+                                                        sea=self.sea is not None)
         if stone_drops:
             rwalls = droprails.prefer_mapped_parapets(rwalls, wall_context)
         drop_walls = [] if stone_drops else None

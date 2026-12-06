@@ -11460,6 +11460,23 @@ def _block_arch_raise(tunnels, cell_fn, frame, la, lo, z, box, *, bridges=None):
         import revisit
         revisit.fault()             # (ground built without its arches is not kept: blockcache.py)
         return original
+    approach_elev = getattr(getattr(tunnels, 'cs', None), 'elev', None)
+    if approach_elev is not None:
+        try:
+            import heightmap
+            import tunnelapproaches
+
+            approaches, higher = tunnelapproaches.approach_profiles(frame, cells, tunnels, parts, sample_box,
+                                                                    approach_elev, upper=True)
+            if approaches:
+                enu_z = np.asarray(frame.geodetic_to_enu(lat, lon, z)[2], np.float64)
+                guarded = tunnelapproaches.crossing_roads(approaches, higher)
+                approach_z = tunnelapproaches.clear_ground(e, n, enu_z, approaches, heightmap.SQUARE, guarded)
+                z = z + approach_z - enu_z
+        except Exception as ex:
+            (log.debug if isinstance(ex, OSError) else log.warning)("tunnel approach ground: %s: %s", type(ex).__name__, ex)
+            import revisit
+            revisit.fault()
     if bridges is not None:
         try:
             import heightmap
@@ -11478,6 +11495,13 @@ def _block_arch_raise(tunnels, cell_fn, frame, la, lo, z, box, *, bridges=None):
                     revised = z[changed] + (capped[changed] - enu_z[changed])
                     z = z.copy()
                     z[changed] = np.maximum(revised, np.minimum(z[changed], cover))
+                if (centre := stackedroundabouts.marines_site(frame, sample_box)) is not None:
+                    island = stackedroundabouts.marines_island(upper, cells, parts, centre)
+                    if island is not None:
+                        current = np.asarray(frame.geodetic_to_enu(lat, lon, z)[2], np.float64)
+                        finished = stackedroundabouts.finish_planter(
+                            e, n, current, island, parts, tunnels.heights, getattr(tunnels, 'mouths', None))
+                        z = z + (finished - current)
         except Exception as ex:
             (log.debug if isinstance(ex, OSError) else log.warning)("stacked deck ground: %s: %s", type(ex).__name__, ex)
             import revisit
@@ -11530,12 +11554,12 @@ def block_tunnel_holes(tunnels, cell_fn, frame, keep, cx, cy, square, rail_parts
             mask |= tunnel_hole_mask(rest, u, cx, cy, square, getattr(tunnels, "heights", None),
                                      getattr(tunnels, "mouths", None), french=french)
         if mask.any():
-            mask = spare_carriageways(mask, parts, cells, frame, cx, cy, square)
+            mask = spare_carriageways(mask, parts, cells, frame, cx, cy, square, tunnels=tunnels)
     elif parts:
         mask = tunnel_hole_mask(parts, u, cx, cy, square, getattr(tunnels, "heights", None),
                                 getattr(tunnels, "mouths", None), french=french)
         if mask is not None and mask.any():
-            mask = spare_carriageways(mask, parts, cells, frame, cx, cy, square)
+            mask = spare_carriageways(mask, parts, cells, frame, cx, cy, square, tunnels=tunnels)
     if rail:
         import railways
         rm = railways.tunnel_hole_mask(rail, u, cx, cy, square)
@@ -11547,7 +11571,7 @@ HOLE_ROAD_MARGIN = 0.3      # m past another road's carriageway no tunnel hole i
 HOLE_JOIN_M = 3.0           # m: a road with an end this near a tunnel part's end is its approach (its mouth cut)
 
 
-def spare_carriageways(mask, parts, cells, frame, cx, cy, square):
+def spare_carriageways(mask, parts, cells, frame, cx, cy, square, *, tunnels=None):
     """mask with the hole samples inside the carriageway of a ground road that is not the tunnel's (another feature, not
     an approach joined at a mouth) filled again: a portal's opening reaching into a road beside or over it left a hole in
     its lanes (GitHub #450, the A-7 near Málaga, a 2 m drop at the edge of a carriageway beside an underpass's mouth)."""
@@ -11578,9 +11602,24 @@ def spare_carriageways(mask, parts, cells, frame, cx, cy, square):
     n = mask.shape[0]
     x0, y0 = cx - n * square / 2, cy - n * square / 2
     out = mask.copy()
+    marginal = []
     for iy, ix in zip(*np.nonzero(mask)):
-        if not oth.clear((x0 + ix * square, y0 + iy * square), None, HOLE_ROAD_MARGIN):
+        point = (x0 + ix * square, y0 + iy * square)
+        if not oth.clear(point, None, HOLE_ROAD_MARGIN):
             out[iy, ix] = False
+            middle = (point[0] + square / 2., point[1] + square / 2.)
+            if oth.clear(middle, None, HOLE_ROAD_MARGIN):
+                marginal.append((iy, ix, point, middle))
+    elevate = getattr(getattr(tunnels, 'cs', None), 'elev', None)
+    if marginal and elevate is not None:
+        try:
+            from tunnelapproaches import retain_mouth_holes
+
+            retain_mouth_holes(out, marginal, parts, tunnels, others, frame, square, elevate)
+        except Exception as ex:
+            (log.debug if isinstance(ex, OSError) else log.warning)("underpass mouth clearance: %s: %s", type(ex).__name__, ex)
+            import revisit
+            revisit.fault()
     return out
 
 
@@ -14787,6 +14826,22 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                 n[:, 2] += float(c.get("tunnel_h") or roadmesh.TUNNEL_H)
                 decks_near.append({"n": n, "w": float(c["w"]) + 2 * roadmesh.TUNNEL_SHOULDER})
     exact = (x0, y0, x1, y1)
+    supported, approach_walls = [], []
+    approach_elev = getattr(getattr(tunnels, 'cs', None), 'elev', None)
+    if approach_elev is not None:
+        import heightmap
+        import roadrecovery
+        import tunnelapproaches
+
+        def materialize_approaches():
+            parts = underpasses or tunnels.parts(cells, near)
+            lower, upper = tunnelapproaches.approach_profiles(
+                frame, cells, tunnels, parts, near, approach_elev, upper=True)
+            return tunnelapproaches.upper_supports(lower, upper, exact, heightmap.SQUARE)
+
+        supported, approach_walls = roadrecovery.detail(
+            'upper pavement beside a tunnel approach', materialize_approaches, fallback=([], []))
+        chunks.extend(supported)
     sm = float(skin_margin or 0.0)
     wexact = (x0 - sm, y0 - sm, x1 + sm, y1 + sm) if sm else exact    # (the skin's pieces: skin_margin)
 
@@ -14813,6 +14868,7 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                 la, lo, _ = frame.enu_to_geodetic(x, y, np.zeros(len(x)))
                 return frame.geodetic_to_enu(la, lo, np.asarray(elev(la, lo), np.float64))[2]
             wall_skirts(tile_walls, ground if ground is not None else _elev_xy, roads)
+        walls.extend(approach_walls)
     if SLOPE_ROCKS_ON and props is not None:    # (the vanilla slopes: rocks on the steep graded ground, slope_rocks)
         rock_rows.extend(slope_rocks(frame, roads, elev, exact, decks_near, own_box))
     if rock_rows:
@@ -14989,10 +15045,29 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                         walks.append({"pts": run, "side": 1, "caps": (False, False), "ramps": [],
                                       "w": w_in, "fid": "island", "h": h_in, "brick": bool(mat_in), "mat": mat_in})
             # the planting inside the curb band: a fan to the island's middle (roundabouts.planting_fill)
-            fill = None if f.get("layered") else roundabouts.planting_fill(
-                f, plain_band, (float(_la), float(_lo)), offset_polyline)
+            path_fill = None
+            if f.get("layered"):
+                import navgraph
+
+                fill = None
+                centre = stackedroundabouts.marines_site(frame, wexact)
+                if (centre is not None and islands._inside(f['poly'], centre)
+                        and stackedroundabouts.covered_planter(f, underpasses)
+                        and not stackedroundabouts.open_road_inside(
+                            ring[:, :2], (p for _, sp, p, _ in roads if sp.cls in navgraph.DRIVE))):
+                    closed = np.vstack([ring[-1:], ring, ring[:2]])
+                    planting = offset_polyline(closed, plain_band[1])[1:-1]
+                    fill = (planting, ring.mean(axis=0), roundabouts.LAWN, .08, 0.)
+                    path_fill = stackedroundabouts.planter_path(frame, planting)
+            else:
+                fill = roundabouts.planting_fill(f, plain_band, (float(_la), float(_lo)), offset_polyline)
             if fill is not None and _box_meets(fill[0], wexact):
-                walks.append({"disc": {"ring": fill[0], "apex": fill[1], "mat": fill[2], "h": fill[3], "dome": fill[4]},
+                walks.append({"disc": {"ring": fill[0], "apex": fill[1], "mat": fill[2], "h": fill[3], "dome": fill[4],
+                                       **({"drape": True} if f.get("layered") else {})},
+                              "fid": "island"})
+            if path_fill is not None and _box_meets(path_fill[0], wexact):
+                edge, apex, mat, lift, dome = path_fill
+                walks.append({"disc": {"ring": edge, "apex": apex, "mat": mat, "h": lift, "dome": dome, "drape": True},
                               "fid": "island"})
     mapped_splitter_outlines = []
     if walks is not None and drive is not None and drive.get("nodes"):
@@ -15418,7 +15493,12 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                 for run in cut_outside(piece, wb if walk else lines_by, 0.5 if walk or look.get("dash") else 2.0, keep_m):
                     for c in split(densify(simplify(run))):
                         if len(c) >= 2:
-                            chunks.append(_chunk(look, w, c))
+                            if supported and look.get("kind") in ("centre", "lane", "edge"):
+                                for line, fixed in tunnelapproaches.marking_runs(c, supported):
+                                    chunks.append(tunnelapproaches.deck_marking(look, w, line) if fixed
+                                                  else _chunk(look, w, line))
+                            else:
+                                chunks.append(_chunk(look, w, c))
     if french_curb_rounds:
         import frroundaboutcurbs
         import roadrecovery
@@ -17284,6 +17364,8 @@ def collider_boxes(walks, chunks):
             add("walk", pts, .2, -.2, .25)
             continue
         if "disc" in wk:
+            if wk["disc"].get("drape"):
+                continue
             ring = np.asarray(wk["disc"]["ring"], np.float64)
             add("walk", ring[np.argsort(dnp.arctan2(ring[:, 1] - ring[:, 1].mean(), ring[:, 0] - ring[:, 0].mean()), kind="stable")],
                 0.5, -1.0, 1.0)

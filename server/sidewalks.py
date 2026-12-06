@@ -302,7 +302,7 @@ class Builder:
             return
         if "disc" in walk:
             d = walk["disc"]
-            self.add_disc(d["ring"], d["apex"], d["mat"], d["h"], d["dome"])
+            self.add_disc(d["ring"], d["apex"], d["mat"], d["h"], d["dome"], drape=d.get("drape", False))
             return
         from europewalks import LOW_EDGE_HEIGHT
 
@@ -373,7 +373,7 @@ class Builder:
                             BRICK if mat else 1, bool(europe), mat, surface, False))
         self._built = None
 
-    def add_disc(self, ring, apex, mat, h, dome):
+    def add_disc(self, ring, apex, mat, h, dome, *, drape=False):
         """An island's planting: a fan of triangles from the closed ring (k, 3), counter-clockwise, to the apex (3,), in slab
         material mat (planar UVs); z are the ground's: the ring is lifted h and the apex h + dome (a gentle mound)."""
         ring = np.asarray(ring, np.float64)[:, :3]
@@ -381,22 +381,33 @@ class Builder:
             ring = ring[:-1]
         if len(ring) < 3:
             return
-        self.discs.append((ring, np.asarray(apex, np.float64)[:3], int(mat), float(h), float(dome)))
+        self.discs.append((ring, np.asarray(apex, np.float64)[:3], int(mat), float(h), float(dome), drape))
         self._built = None
 
-    def _disc_mesh(self):
+    def _disc_mesh(self, collision=False):
         """(positions, tris, uvs, materials) of the fans, relative to the origin, or None."""
         if not self.discs:
             return None
         parts, base = [], 0
-        for ring, apex, mat, h, dome in self.discs:
+        origin = np.asarray(self.origin, np.float64)
+        for ring, apex, mat, h, dome, drape in self.discs:
+            if collision and drape:
+                continue                   # these materials follow the terrain's existing collider
             n = len(ring)
-            P = np.vstack([ring + (0.0, 0.0, h), apex + (0.0, 0.0, h + dome)]) - np.asarray(self.origin, np.float64)
+            P = np.vstack([ring + (0.0, 0.0, h), apex + (0.0, 0.0, h + dome)])
             i = np.arange(n)
-            T = np.stack([i, (i + 1) % n, np.full(n, n)], 1) + base
+            T = np.stack([i, (i + 1) % n, np.full(n, n)], 1)
+            if drape and self.ground is not None:
+                import plazas
+
+                xy, T = plazas._subdivide(P[:, :2], T, 1.2)
+                P = np.c_[xy, self.ground(xy[:, 0], xy[:, 1]) + h]
             scale = PLANT_REPEAT_M[PLANTINGS.index(mat)] if mat in PLANTINGS else 3.0
-            parts.append((P, T, P[:, :2] / scale, np.full(n, mat, np.int64)))
-            base += n + 1
+            uv = (P[:, :2] if drape else P[:, :2] - origin[:2]) / scale
+            parts.append((P - origin, T + base, uv, np.full(len(T), mat, np.int64)))
+            base += len(P)
+        if not parts:
+            return None
         return (np.concatenate([p[0] for p in parts]), np.concatenate([p[1] for p in parts]),
                 np.concatenate([p[2] for p in parts]), np.concatenate([p[3] for p in parts]))
 
@@ -531,7 +542,9 @@ class Builder:
             disc = self._disc_mesh()
             if disc is not None:
                 full.append(disc)
-                lean.append(disc[:3] + (np.zeros(len(disc[3]), np.int64),))
+                solid = self._disc_mesh(collision=True)
+                if solid is not None:
+                    lean.append(solid[:3] + (np.zeros(len(solid[3]), np.int64),))
             for a in self.areas:
                 area = _ef.town_area_mesh(a["pts"], a["tri"], a["mat"], a["edges"], self.origin)
                 full.append(area)

@@ -1327,7 +1327,8 @@ class SeaCarver:
         fast.require(564, "terrain water beds")
         heights = np.broadcast_to(np.asarray(z, np.float64), d.shape)
         carved = fast._ef.block_carve(heights.ravel(), d.ravel(), lv.ravel())
-        return z if carved is None else carved.reshape(d.shape)
+        import quays
+        return quays.shape(lat, lon, z if carved is None else carved.reshape(d.shape))
 
     def lake_at(self, lat, lon, wait=True):
         """The level of the lakes (still water above sea level) at the points: NaN on land, at sea, away

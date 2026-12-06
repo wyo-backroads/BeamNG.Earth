@@ -20,6 +20,160 @@ TERRAIN_HALO_M = MAX_CROSSING_M + MAX_CAP_RADIUS_M + 24.
 ROOF_GUARD_M = .14
 MIN_COVERED_SLAB_M = .45
 
+# IGN orthophotography confirms a landscaped island above the covered
+# Allées Marines tunnel, with the portals and open approaches outside it.
+# Identify the upper ring by its mapped ways and keep the geometry source-led.
+MARINES = (43.49688, -1.48323)
+MARINES_WAYS = {157266504, 629223683, 1207538884, 1207538886, 1207538887}
+PLANTER_BLEND_M = islands.ISLAND_BAND_M
+PLANTER_CLEAR_M = .18
+# The narrow pale strip across the planted island in the same ortho. Keep
+# only its portion inside the lawn so it cannot cross the circulating lanes.
+MARINES_PATH = ((43.4968409, -1.4835355), (43.4967000, -1.4831003))
+PLANTER_PATH_HALF_M = 1.5
+PLANTER_PATH_MAT = 10  # sidewalks: island gravel
+
+
+def marines_site(frame, box):
+    x, y, _ = frame.geodetic_to_enu(*MARINES, 0.)
+    if box[0] - 36. <= x <= box[2] + 36. and box[1] - 36. <= y <= box[3] + 36.:
+        return np.array([x, y])
+    return None
+
+
+def covered_planter(found, lower):
+    """Admit a planter only when every underpass crossing is covered past its curb."""
+    import signplacement
+
+    ring = found['ring']
+    if ring is None:
+        return False
+    poly = ring[:, :2]
+    closed = np.vstack((poly, poly[:1]))
+    crosses = False
+    for _, _, xy, z, _ in lower:
+        if len(xy) < 2 or not np.isfinite(z).all():
+            continue
+        if not any(islands._crosses(poly, p) for p in _samples_inside_box(poly, np.c_[xy, z])):
+            continue
+        if any(signplacement.inside(p, poly) or islands._seg_dist(closed, p) < 2. for p in xy[[0, -1]]):
+            return False
+        crosses = True
+    return crosses
+
+
+def open_road_inside(poly, lines):
+    """An uncovered road within the curb rules out adding earth above it."""
+    return any(islands._crosses(poly, piece) for line in lines if len(line) >= 2
+               for piece in _samples_inside_box(poly, line))
+
+
+def planter_path(frame, lawn):
+    """The reviewed island strip's decorative surface, wholly inside the lawn."""
+    import signplacement
+
+    lat, lon = np.asarray(MARINES_PATH).T
+    e, n, _ = frame.geodetic_to_enu(lat, lon, 0.)
+    line = np.c_[e, n]
+    step = line[1] - line[0]
+    length = np.linalg.norm(step)
+    side = PLANTER_PATH_HALF_M * np.array([-step[1], step[0]]) / length
+    samples = np.linspace(line[0], line[1], int(length / .5) + 1)
+    left, right = samples + side, samples - side
+    poly = lawn[:, :2]
+    kept = [i for i, (a, b) in enumerate(zip(left, right))
+            if signplacement.inside(a, poly) and signplacement.inside(b, poly)]
+    if len(kept) < 4 or kept[-1] - kept[0] + 1 != len(kept):
+        return None
+    first, last = kept[0], kept[-1]
+    corners = np.vstack((left[first], right[first], right[last], left[last]))
+    ring = np.c_[corners, np.full(len(corners), lawn[:, 2].mean())]
+    return ring, ring.mean(0), PLANTER_PATH_MAT, .12, 0.
+
+
+def marines_island(view, cells, lower, centre):
+    """Find the reviewed ring in the terrain frame from solved decks and adjoining mapped ground arcs."""
+    import mapgeom
+    import navgraph
+    import osmtags
+    import roads
+
+    frame = view.frame
+    box = (*tuple(centre - 38.), *tuple(centre + 38.))
+    ground, seen, sources = [], set(), []
+    for feats in cells:
+        if feats is None or (records := feats.attrs.get('src_record')) is None:
+            continue
+        chosen = [i for i, record in enumerate(records) if osmtags.way_id(str(record)) in MARINES_WAYS]
+        if not chosen:
+            continue
+        selected = np.zeros(len(feats), bool)
+        selected[chosen] = True
+        sources.append(mapgeom.take(feats, selected))
+        for i in chosen:
+            fid = str(feats.ids[i])
+            if fid in seen:
+                continue
+            seen.add(fid)
+            ground.extend((fid, part) for part in roads.ground_parts(feats, i) if len(part) >= 2)
+    if not ground or not sources:
+        return None
+    short_parts = getattr(view, 'parts_published_short', None)
+    elev = view.parts(sources, box) if short_parts is None else short_parts(sources, box, MAX_CROSSING_M)
+    deck = [(str(fid), spec, np.c_[xy, z], lon) for fid, spec, xy, z, lon in elev if len(xy) >= 2]
+    if not deck:
+        return None
+    spec = deck[0][1]._replace(oneway=True, dir=1)
+    lon, lat = np.concatenate([part for _, part in ground]).T
+    e, n, _ = frame.geodetic_to_enu(lat, lon, 0.)
+    _, _, u = frame.geodetic_to_enu(lat, lon, view.elev(lat, lon))
+    ends = np.cumsum([len(part) for _, part in ground])[:-1]
+    parts = np.split(np.c_[e, n, u], ends)
+    edges = [(fid, spec, p, float(part[0, 0])) for (fid, part), p in zip(ground, parts)]
+    found, _ = find(edges, deck, lower)
+    island = next((f for f in found if covered_planter(f, lower) and islands._inside(f['poly'], centre)), None)
+    if island is None:
+        return None
+    poly = island['ring'][:, :2]
+    lo, hi = poly.min(axis=0), poly.max(axis=0)
+    for feats in cells:
+        if feats is None or (classes := feats.attrs.get('class')) is None:
+            continue
+        bounds = feats.boxes(frame)
+        near = np.flatnonzero((bounds[:, :2] <= hi).all(axis=1) & (bounds[:, 2:] >= lo).all(axis=1))
+        clips = (part for i in near if classes[i] in navgraph.DRIVE for part in roads.ground_parts(feats, int(i)))
+        if open_road_inside(poly, (np.column_stack(mapgeom.enu_xy(feats, frame, p)) for p in clips)):
+            return None
+    return island
+
+
+def finish_planter(x, y, ground, island, lower, heights, mouths=None):
+    """Smooth the earth above a covered tunnel toward the curb's broad grade."""
+    import polygon
+    from roads import arch_raise
+
+    ring = island['ring']
+    poly = ring[:, :2]
+    lo, hi = poly.min(axis=0), poly.max(axis=0)
+    idx = np.flatnonzero((x >= lo[0]) & (x <= hi[0]) & (y >= lo[1]) & (y <= hi[1]))
+    if not len(idx):
+        return ground
+    pts = np.c_[x[idx], y[idx]]
+    inside = polygon.contains_points(poly, pts)
+    idx, pts = idx[inside], pts[inside]
+    if not len(idx):
+        return ground
+    origin = ring.mean(axis=0)
+    slope = np.linalg.lstsq(poly - origin[:2], ring[:, 2] - origin[2], rcond=None)[0]
+    wanted = origin[2] + (pts - origin[:2]) @ slope - PLANTER_CLEAR_M
+    wanted = arch_raise(lower, heights, pts[:, 0], pts[:, 1], wanted, mouths, protect_all=True)
+    distance, _ = _closest_height(ring, pts)
+    weight = np.minimum(1., distance / PLANTER_BLEND_M)
+    weight = weight * weight * (3. - 2. * weight)
+    out = ground.copy()
+    out[idx] += (wanted - out[idx]) * weight
+    return out
+
 
 @dataclass(frozen=True)
 class DeckCap:

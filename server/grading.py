@@ -234,6 +234,7 @@ PORTAL_REACH_M = 30.0       # m: the cells this near a tunnel's portal grade it 
 TUNNEL_OWN_MARGIN_M = 30.0  # m round a cell's box: the tunnel parts reaching into it are its plans' (_tunnel_sections)
 OVER_TUNNEL_SMALL_M = 0.5   # ... but for a change smaller than this (a road crossing over it, graded flush)
 WALL_AHEAD_M = 2.5          # ... only beside a segment or this little past its end (a joint between two: VERTEX_STEP)
+WALL_STRUCTURE_END_M = 8.0  # only the immediate abutment needs the sharp transition around its physical joint
 YIELD_RAMP_M = 0.5          # m over which a road gives way to another's carriageway at another level (grade_points): in
                             # height difference up to WALL_CUT_M and in distance past its own carriageway's edge
 # Roads at other heights beside a road's core (GitHub #92: a street in a cutting had its half under a service road on
@@ -253,6 +254,9 @@ SHARP_STEP_M = 1.0
 SHARP_MIN_M = 2.0
 SHARP_GRADE = 0.6
 SHARP_RUN_N = 3             # consecutive plan vertices (VERTEX_STEP apart) a cutting holds for at least
+SHARP_FACE_M = 3.0          # a wall concentrates most of the relief into a short rise across the road
+SHARP_FACE_SHARE = 0.60
+SHARP_FACE_RISE_M = 1.6     # a low wall can be spread over neighbouring elevation samples
 # A cutting under this deep is a wall only in a trench (a cutting on both sides: Munich's McGraw-Graben, Central Park's
 # transverses); a lone bank of a metre or two beside a road is a graded slope, as real ones are (a 1.5 m concrete wall
 # stood in the flat desert beside US-163 in Utah, where there is a low eroded rock bank: Mapillary, 2026-10-29).
@@ -1253,7 +1257,8 @@ def _add_cuts(frame, plans, elev):
     g = np.asarray(elev(np.asarray(la), np.asarray(lo)), f64)       # (as plan_roads' heights)
     k = 0
     for p, q, o in jobs:
-        cut = fast._ef.sharp_cuts(np.ascontiguousarray(g[k:k + len(q)]), np.ascontiguousarray(p.z, f64), o,
+        ground = np.ascontiguousarray(g[k:k + len(q)])
+        cut = fast._ef.sharp_cuts(ground, np.ascontiguousarray(p.z, f64), o,
                                   float(p.road_half), float(p.half), float(SHARP_MIN_M), float(SHARP_GRADE),
                                   float(SHARP_STEP_M), int(SHARP_RUN_N))
         k += len(q)
@@ -1261,6 +1266,12 @@ def _add_cuts(frame, plans, elev):
             # (none at a tight bend: a hairpin's apex and approaches are graded smoothly, no wall into the turn)
             bend = bend_zone(p.xy[:, :2])
             cut = cut.copy()
+            # A steep hillside or a shoulder cut into it may satisfy the average grade test. A retaining face
+            # concentrates its rise into a narrow part of that profile, repeatedly along the same side.
+            supported = _sharp_face_support(ground.reshape(2, len(p.z), len(o)), p.z)
+            for side, c0 in ((0, 0), (1, 3)):
+                uphill = np.isfinite(cut[:, c0 + 1])
+                cut[uphill & ~supported[side], c0:c0 + 3] = np.nan
             if bend.any():
                 cut[bend[:-1] | bend[1:]] = np.nan
             # (a cutting's wall at most WALL_MAX_H_M tall, the ground above it sloping back to the hill as real pass
@@ -1276,6 +1287,17 @@ def _add_cuts(frame, plans, elev):
                 cut[:, c] = np.minimum(cut[:, c], zmin + getattr(p, "max_wall", WALL_MAX_H_M))
             if np.isfinite(cut[:, 0]).any() or np.isfinite(cut[:, 3]).any():
                 p.cut = cut
+
+
+def _sharp_face_support(ground, road_z):
+    """Segments with concentrated uphill relief at both ends, for each side's cross-sections."""
+    n = int(round(SHARP_FACE_M / SHARP_STEP_M))
+    if ground.shape[-1] <= n:
+        return np.zeros((2, len(road_z) - 1), bool)
+    rise = ground[..., n:] - ground[..., :-n]
+    total = np.max(ground, axis=-1) - np.minimum(ground[..., 0], road_z)
+    abrupt = np.max(rise, axis=-1) >= np.maximum(SHARP_FACE_RISE_M, SHARP_FACE_SHARE * total)
+    return abrupt[:, :-1] & abrupt[:, 1:]
 
 
 LL_GRID_M = 32.0       # m: enu_to_ll_dense's node spacing (the frame's conversion is smooth to < 0.1 mm over a cell)
@@ -8718,7 +8740,7 @@ def grade_points(px, py, base, plans, lift=0.0, batter=None):
             if not np.isnan(c).all():
                 take[np.nanargmin(c)] = take[np.nanargmax(c)] = True
         idx = np.flatnonzero(take)
-        got = _grade_points_today(px[idx], py[idx], base[idx], pack, lift, base[idx].copy(), box)
+        got = _grade_batter_remainder(px[idx], py[idx], base[idx], pack, lift, box)
         g0 = np.ascontiguousarray(np.asarray(got, f64)[need[idx]])
         # (batter::combine: v + w (g0 - v), today's alone at 1: batter_apply's own arithmetic, a NaN's bits too)
         out[sub] = fast._ef.batter_combine(np.ascontiguousarray(v[sub]), np.ascontiguousarray(w[sub]), g0)
@@ -8945,7 +8967,61 @@ def _walls_rays(walls, p, d, reach):
                          float(reach)), f64)
 
 
-def _grade_points_today(px, py, base, pack, lift, out, box=None):
+def _sharp_wall_bands(pack):
+    """The segments and radii where a wall's sharper terrain transition is supported."""
+    fid = pack.rid & ((1 << LEG_RID_SHIFT) - 1)
+    mouth = (pack.rk < 0) & (fid >= (1 << 40)) & (fid < (1 << 41))
+    structural = ((pack.st & PLAN_OPEN_TUNNEL) != 0) | mouth
+    abut = (pack.abd <= WALL_STRUCTURE_END_M).any(axis=1)
+    full = structural | abut
+    paved = pack.rk >= GRADE_RANK_BUILT
+    keep = full | paved
+    depth = np.where(full, pack.h + np.where(structural, T_MAX, WALL_STRUCTURE_END_M), pack.rh)
+    starts = [pack.a[keep]]
+    ends = [pack.b[keep]]
+    radii = [depth[keep]]
+    for side, col in ((1, 0), (-1, 3)):
+        face = np.isfinite(pack.cut[:, col:col + 3]).all(axis=1)
+        a, b = pack.a[face], pack.b[face]
+        delta = b - a
+        length = np.maximum(dnp.hypot(*delta.T), 1e-9)
+        normal = np.column_stack((-delta[:, 1], delta[:, 0])) / length[:, None]
+        shift = normal * (side * pack.cut[face, col])[:, None]
+        starts.append(a + shift)
+        ends.append(b + shift)
+        radii.append(np.maximum(0.0, pack.cut[face, col + 2] - pack.cut[face, col]) + WALL_FLAT_M + 4.0)
+    return np.concatenate(starts), np.concatenate(ends), np.concatenate(radii)
+
+
+def _grade_batter_remainder(px, py, base, pack, lift, box):
+    """Use the ordinary slope where a fitted batter could not reach the natural ground.
+
+    A bank taller than two metres formerly got a one-metre wall independently at each road segment, causing
+    repeated ribs where neighbouring segments disagreed. Carriageways and sites with a supported wall retain
+    the previous transition. Each query uses the same segment geometry, including at tile boundaries.
+    """
+    import fast
+
+    bands = getattr(pack, "_wall_bands", None)
+    if bands is None:
+        bands = pack._wall_bands = _sharp_wall_bands(pack)
+    a, b, r = bands
+    if not len(a):
+        return _grade_points_today(px, py, base, pack, lift, base.copy(), box, 0.0)
+    hard = np.asarray(fast._ef.points_near_segments(np.column_stack((px, py)), a, b, r), bool)
+    if not hard.any() or hard.all():
+        wall_ahead = WALL_AHEAD_M if hard.any() else 0.0
+        return _grade_points_today(px, py, base, pack, lift, base.copy(), box, wall_ahead)
+
+    out = base.copy()
+    for use_hard, sel in ((False, ~hard), (True, hard)):
+        g = base[sel]
+        out[sel] = _grade_points_today(px[sel], py[sel], g, pack, lift, g.copy(), box,
+                                      WALL_AHEAD_M if use_hard else 0.0)
+    return out
+
+
+def _grade_points_today(px, py, base, pack, lift, out, box=None, wall_ahead=WALL_AHEAD_M):
     """grade_points without the vanilla slopes (gradebins.rs). box: the (x0, y0, x1, y1) the plans are chosen by (their
     boxes meeting it; default the points'): a call's subset graded as the whole call grades it."""
     import fast
@@ -8961,7 +9037,7 @@ def _grade_points_today(px, py, base, pack, lift, out, box=None):
             pack.b, pack.za, pack.zb, pack.h, pack.rh, pack.rid, pack.rk, pack.ab, pack.cut, pack.ba, pack.bb, pack.st,
             pack.lk, float(EXTRAP_M), float(lift), float(SLOPE_RUN), float(T_MIN), float(T_MAX), float(STEEP_RUN),
             float(STEEP_T_MIN), float(BLEND_R), float(BUCKET), float(WALL_CUT_M), float(WALL_T_M), float(WALL_FLAT_M),
-            float(WALL_AHEAD_M), bool(SEP_ON), float(SEP_FROM_M), float(SEP_FULL_M), float(CORE_FADE_M),
+            float(wall_ahead), bool(SEP_ON), float(SEP_FROM_M), float(SEP_FULL_M), float(CORE_FADE_M),
             float(SIDE_FADE_M), float(SHARP_STEP_M), float(YIELD_RAMP_M), float(RANK_SIDE_FADE_M),
             float(RANK_HEIGHT_FADE_M), float(ABUT_UNDER_GRADE), np.ascontiguousarray(pack.abd, f64), keep,
             float(GRADE_BIN_M), getattr(pack, "width_delta", None))
@@ -8981,7 +9057,7 @@ def _grade_points_today(px, py, base, pack, lift, out, box=None):
                                  np.ascontiguousarray(base, f64), A, B, ZA, ZB, H, RH, RID, RK, AB, CUT, BA, BB, ST, LK,
                                  float(EXTRAP_M), float(lift), float(SLOPE_RUN), float(T_MIN), float(T_MAX), float(STEEP_RUN),
                                  float(STEEP_T_MIN), float(BLEND_R), float(BUCKET),
-                                 float(WALL_CUT_M), float(WALL_T_M), float(WALL_FLAT_M), float(WALL_AHEAD_M),
+                                 float(WALL_CUT_M), float(WALL_T_M), float(WALL_FLAT_M), float(wall_ahead),
                                  bool(SEP_ON), float(SEP_FROM_M), float(SEP_FULL_M), float(CORE_FADE_M),
                                  float(SIDE_FADE_M), float(SHARP_STEP_M), float(YIELD_RAMP_M), float(RANK_SIDE_FADE_M),
                                  float(RANK_HEIGHT_FADE_M), float(ABUT_UNDER_GRADE),

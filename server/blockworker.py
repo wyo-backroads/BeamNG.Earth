@@ -2505,7 +2505,7 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
                                                    guardrail_rows + (mapped_halo or []), tx, ty, deck_parts, barrier_chunks,
                                                    widened=median_clearance, french_ground=rail_ground)
     stones, wall_context = _stone_walls(frame, infra_fn, box, elev, near_roads, country, tx, ty, stone_drops,
-                                        decks=guardrail_decks, bridges=bridges)
+                                        decks=guardrail_decks, bridges=bridges, sea=_s.sea is not None)
     if stone_drops:
         rwalls = droprails.prefer_mapped_parapets(rwalls, wall_context)
     drop_walls = [] if stone_drops else None
@@ -4005,7 +4005,8 @@ def _median_rows(frame, near_roads, box, elev, left_hand, country, mapped, tx, t
         return []
 
 
-def _stone_walls(frame, infra_fn, box, elev, near_roads, country, tx, ty, with_context, *, decks=(), bridges=None):
+def _stone_walls(frame, infra_fn, box, elev, near_roads, country, tx, ty, with_context, *, decks=(), bridges=None,
+                 sea=False):
     """Mapped stone and its nearby extent, from the same infrastructure pass."""
     import fences
     context = [] if with_context else None
@@ -4017,6 +4018,12 @@ def _stone_walls(frame, infra_fn, box, elev, near_roads, country, tx, ty, with_c
             piers = bridges.piers_in((x0-margin, y0-margin, x1+margin, y1+margin))
         walls = fences.stone_walls(frame, infra_fn, box, elev, roads=near_roads, country=country, context_out=context,
                                   decks=decks, piers=piers)
+        if sea:
+            import quays
+            surveyed = quays.walls(frame, box)
+            walls.extend(surveyed)
+            if context is not None:
+                context.extend(surveyed)
         return walls, context if context is not None else walls
     except Exception as ex:
         log.warning("stone walls: tile %s_%s: %s: %s", tx, ty, type(ex).__name__, ex)

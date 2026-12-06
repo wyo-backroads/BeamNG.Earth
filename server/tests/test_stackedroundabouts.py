@@ -38,6 +38,58 @@ class StackedRoundaboutTest(unittest.TestCase):
         sparse = (*crossing[:2], crossing[2][[0, -1]], crossing[3])
         self.assertFalse(stackedroundabouts.find([*self.arcs[2:], sparse], self.arcs[:2], self.lower)[0])
 
+    def test_planter_requires_both_tunnel_portals_beyond_the_curb(self):
+        [island], _ = stackedroundabouts.find(self.arcs[2:], self.arcs[:2], self.lower)
+        self.assertTrue(stackedroundabouts.covered_planter(island, self.lower))
+        fid, spec, xy, z, lon = self.lower[0]
+        self.assertFalse(stackedroundabouts.covered_planter(island, [(fid, spec, xy[3:], z[3:], lon)]))
+        self.assertFalse(stackedroundabouts.covered_planter(island, [(fid, spec, xy[6:], z[6:], lon)]))
+        self.assertTrue(stackedroundabouts.open_road_inside(island['ring'][:, :2], [xy]))
+        self.assertFalse(stackedroundabouts.open_road_inside(island['ring'][:, :2], [xy + [0., 30.]]))
+
+    def test_planter_finish_smooths_interior_keeps_vault_and_leaves_outside_untouched(self):
+        [island], _ = stackedroundabouts.find(self.arcs[2:], self.arcs[:2], self.lower)
+        x = np.array([0., 0., 0., 0., 23., -24.])
+        y = np.array([0., 7., -7., 19., 0., 1.])
+        terrain = np.array([1., 8., 2., 9., 0., 10.])
+        out = stackedroundabouts.finish_planter(x, y, terrain, island, self.lower, {'tunnel': 4.8})
+        self.assertGreaterEqual(out[0], 1. + 4.8 + roads.ARCH_SOIL_MIN)
+        self.assertLess(out[1], 6.5)
+        self.assertGreater(out[2], 5.3)
+        np.testing.assert_equal(out[3:], terrain[3:])
+        np.testing.assert_equal(terrain, [1., 8., 2., 9., 0., 10.])
+
+    def test_reviewed_planter_strip_stays_inside_the_lawn(self):
+        import signplacement
+
+        frame = geodesy.EnuFrame(*stackedroundabouts.MARINES)
+        theta = np.arange(64) * (2 * math.pi / 64)
+        lawn = np.c_[19. * np.cos(theta), 19. * np.sin(theta), np.full(len(theta), 6.)]
+        ring, _, mat, _, _ = stackedroundabouts.planter_path(frame, lawn)
+        self.assertEqual(mat, stackedroundabouts.PLANTER_PATH_MAT)
+        self.assertTrue(all(signplacement.inside(p[:2], lawn[:, :2]) for p in ring))
+        self.assertAlmostEqual(np.linalg.norm(ring[0] - ring[1]), 3.)
+        self.assertIsNone(stackedroundabouts.planter_path(frame, lawn + [0., 40., 0.]))
+
+    def test_draped_planter_is_textured_ground_without_a_second_collider(self):
+        import sidewalks
+
+        ring = np.array([(0., 0., 0.), (5., 0., 0.), (5., 5., 0.), (0., 5., 0.)])
+
+        def ground(x, y):
+            return .03 * (x * x + y * y)
+
+        disc = {'ring': ring, 'apex': ring.mean(0), 'h': .08, 'dome': 0., 'mat': 8, 'drape': True}
+        walk = {'disc': disc, 'fid': 'island'}
+        surface = sidewalks.Builder((0., 0., 0.), collision=True, ground=ground)
+        surface.add_walk(walk, 1.2)
+        xyz, faces, _, mat = surface.arrays()
+        self.assertGreater(len(faces), 4)
+        self.assertTrue(np.all(mat == 8))
+        np.testing.assert_allclose(xyz[:, 2], ground(xyz[:, 0], xyz[:, 1]) + .08)
+        self.assertEqual(len(surface.col.arrays()[1]), 0)
+        self.assertEqual(roads.collider_boxes([walk], None), {})
+
     def test_does_not_snap_same_xy_endpoints_between_levels(self):
         fid, spec, line, lon = self.arcs[2]
         low_arc = (fid, spec, line - [0., 0., 5.], lon)

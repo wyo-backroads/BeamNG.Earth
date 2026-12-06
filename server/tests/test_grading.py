@@ -652,6 +652,18 @@ class SharpCutTest(unittest.TestCase):
         grading._add_cuts(FRAME, [p], elev)
         self.assertIsNone(p.cut)
 
+    def test_a_steep_continuous_hillside_is_no_retaining_wall(self):
+        import types
+        xy = np.c_[np.arange(0.0, 81.0, 8.0), np.zeros(11)]
+        p = types.SimpleNamespace(xy=xy, z=np.full(11, 10.0), half=5.0, road_half=4.0, cut=None)
+
+        def elev(la, lo):
+            _e, n, _ = FRAME.geodetic_to_enu(np.asarray(la), np.asarray(lo), np.zeros(np.shape(la)))
+            return 10.0 + 0.9 * np.maximum(np.abs(n) - p.half, 0.0)
+
+        grading._add_cuts(FRAME, [p], elev)
+        self.assertTrue(p.cut is None or not np.isfinite(p.cut[:, [1, 4]]).any())
+
 
 class ShoulderTest(unittest.TestCase):
     def test_sidewalk_classes_keep_the_sidewalk_flat(self):
