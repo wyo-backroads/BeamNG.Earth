@@ -15650,12 +15650,24 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                         reviewed_bridges.append((fid, spec, line, float(lon.mean())))
         direction_roads = [(fid, sp._replace(oneway=True, dir=roundabouts[fid]) if fid in roundabouts and fid not in ring_dir else sp,
                             line, lon) for fid, sp, line, lon in roads] if ring_data else roads
+
+        def town_road_ref(fid):
+            from frrouteinfo import _value
+
+            known = route_tags.get(fid, {}).get('ref', '')
+            if fid in seen:
+                features, index, _ = seen[fid]
+                direct = _value(features, index, 'osm_ref') or _value(features, index, 'ref')
+                if direct:
+                    return direct, known
+            return known
+
         # (PR #597's town signs on, BNE_TOWNSIGNS: theirs, everywhere, instead of these boards)
         sign_mesh, sign_posts, sign_records = (None, [], []) if towns is not None else townsigns.place(frame, roads, own_box, pole_profile,
                                                            ground=ground, urban=urban_fn, way_ids=way_ids,
                                                            context_roads=sign_context,
                                                            sign_obstacles=sign_obstacles, decks=sign_decks,
-                                                           local_directions=detailed_signs,
+                                                           local_directions=detailed_signs, road_ref=town_road_ref,
                                                            street_names={fid:str(f.attrs.get('name',['']*len(f))[i]or'')
                                                                          for fid,(f,i,sp)in seen.items()})
         if sign_mesh is not None:

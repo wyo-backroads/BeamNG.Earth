@@ -142,16 +142,21 @@ def cartouche(mesh, ref, z, x=0., *, face_y=BOARD_FACE_Y, scale=1., flat=False):
     face = sm.print_ink(bg) if flat else bg
     edge = sm.print_ink(ink) if flat else ink
     board(mesh, w, .25*scale, z, face, edge=edge, r=.02*scale, body=not flat, face_y=face_y)
+    route_lettering(mesh, ref, z, .15*scale, w-.12*scale, ink, face_y=face_y)
+    mesh.offset = anchor
+    return w
+
+
+def route_lettering(mesh, ref, z, cap, width, ink, *, face_y=BOARD_FACE_Y):
+    """Paint a cartouche legend in the route family's text colour."""
     start = len(mesh.tm)
-    lettering(mesh, ref, z, .15*scale, w-.12*scale, white=ink != sm.BLACK, face_y=face_y)
+    lettering(mesh, ref, z, cap, width, white=ink != sm.BLACK, face_y=face_y)
     if ink == sm.YELLOW:
         name = 'bne_fr_highway_glyph_yellow'
         materials = getattr(mesh, 'materials', sm.MATERIALS)
         if name not in materials:
             mesh.materials = materials = [*materials, name]
         mesh.tm[start:] = [materials.index(name)] * (len(mesh.tm)-start)
-    mesh.offset = anchor
-    return w
 
 
 def cartouche_rows(refs, width, *, scale=1., gap=.045):

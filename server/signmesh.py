@@ -295,33 +295,51 @@ class Mesh:
             v=[np.maximum(lo,np.minimum(hi,q))for q in v]
             self.face(print_ink(RED) if french else RED,[(q[0],-.040,q[1])for q in v])
 
-    def _town_route(self, route, top, begin, end, position, into):
-        from frroadmesh import board, lettering
+    def _town_routes(self, routes, top, max_width, begin, end, position, into):
+        from frroadmesh import board, route_colour, route_ink, route_lettering
 
-        height, depth, radius = .235, .030, .025
-        width = max(.40, measure(route, 'l1')[0]*.145+.12)
-        z = top+.055+height/2
-        # One central stay links the plates. Its entire depth remains between
-        # the printed faces, including on a back-to-back entry and exit pair.
-        self.box(METAL, (0., 0., top+.065), (.020, .018, .145))
-        self.panel_body(width, height, z, radius, face_y=-depth, back_y=depth,
-                        close_front=not begin, close_back=not end)
-        for travel, show in ((into, begin), (-np.asarray(into), end)):
-            if show:
+        height, depth, radius, gap = .235, .030, .025, .045
+        rows, widths = [[]], [0.]
+        for ref in routes:
+            width = min(max_width, max(.40, measure(ref, 'l1')[0]*.145+.12))
+            if rows[-1] and widths[-1]+gap+width > max_width:
+                rows.append([])
+                widths.append(0.)
+            widths[-1] += width + (gap if rows[-1] else 0.)
+            rows[-1].append((ref, width))
+        # The stay remains between the front and back faces as the tabs stack.
+        rise = (len(rows)-1)*(height+gap)
+        self.box(METAL, (0., 0., top+.065+rise/2), (.020, .018, .145+rise/2))
+        for i, (row, span) in enumerate(zip(rows, widths)):
+            z = top+.055+height/2+i*(height+gap)
+            self.transform(position, into)
+            # Multiple tabs share a recessed backing plate across the small gaps.
+            front = -depth if len(row) == 1 else -depth+.006
+            self.panel_body(span, height, z, radius, face_y=front, back_y=-front,
+                            close_front=not begin or len(row)>1, close_back=not end or len(row)>1)
+            for travel, show in ((into, begin), (-np.asarray(into), end)):
+                if not show:
+                    continue
                 self.transform(position, travel)
-                board(self, width, height, z, YELLOW, edge=BLACK, r=radius, body=False, face_y=-depth)
-                lettering(self, route, z, .145, width-.10, face_y=-depth)
+                anchor, left = self.offset.copy(), -span/2
+                for ref, width in row:
+                    self.offset = anchor+(left+width/2)*self.axes[0]
+                    ink = route_ink(ref)
+                    board(self, width, height, z, route_colour(ref), edge=ink, r=radius, body=False, face_y=-depth)
+                    route_lettering(self, ref, z, .145, width-.10, ink, face_y=-depth)
+                    left += width+gap
 
     def town(self,position,into,name,route='',kind='both',style=None,details=()):
         import europeinfra
+        import frrouterefs
         style=style or europeinfra.town_style('FR');plan=town_layout(name,style,details)
         begin = kind in ('both', 'begin')
         end = kind in ('both', 'end') and style.exit != 'none'
         self.transform(position,into)
         self.panel_body(plan.width+.025,plan.height+.025,plan.centre,plan.profile.radius+.01)
         if plan.country=='DE':self.german_frame(plan.width,plan.height,plan.centre)
-        if plan.country in ('FR', 'MC') and (begin or end) and (route := valid_route(route)):
-            self._town_route(route, plan.top, begin, end, position, into)
+        if plan.country in ('FR', 'MC') and (begin or end) and (routes := frrouterefs.labels(route)):
+            self._town_routes(routes, plan.top, plan.width, begin, end, position, into)
         if begin:
             self.transform(position, into)
             self._town_face(plan, style)

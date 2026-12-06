@@ -13,6 +13,7 @@ from pathlib import Path
 import numpy as np
 import dmath
 import dnp
+import frrouterefs
 from geotiles import box_owns
 import poleprofiles
 import signmesh
@@ -20,7 +21,7 @@ import europeinfra
 
 DATA_PATH=Path(__file__).with_name('data')/'fr_town_signs.cells'      # (pack_cells of the survey's fr_town_signs.json.gz)
 DATA_SHA256='c72a2a3690d00392973f2d02776abd6a8199bd4629323df1da2583ec3351205a'
-VERSION='town-signs-measured-v5'
+VERSION='town-signs-measured-v6'
 CLASSES={'primary','secondary','tertiary','unclassified','residential','living_street'}
 ESTIMATED_CLASSES={'primary','secondary','tertiary','unclassified'}
 
@@ -172,7 +173,7 @@ def _nearest(point,roads,way=None,way_ids=None):
     return best
 
 
-def place(frame,roads,box,profile,ground=None,urban=None,data=None,way_ids=None,context_roads=None,street_names=None,sign_obstacles=None,decks=(),local_directions=False):
+def place(frame,roads,box,profile,ground=None,urban=None,data=None,way_ids=None,context_roads=None,street_names=None,sign_obstacles=None,decks=(),local_directions=False,road_ref=None):
     """(mesh, Forest post rows, diagnostic records) for one road tile, half-open ownership."""
     if not poleprofiles.kit_enabled(profile):return None,[],[]
     import furniture as f
@@ -185,13 +186,13 @@ def place(frame,roads,box,profile,ground=None,urban=None,data=None,way_ids=None,
     bounds=(float(min(lo)),float(min(la)),float(max(lo)),float(max(la)))
     mapped=data.nearby(bounds)
     lines=[(r[1].width/2,np.asarray(r[2])[:,:2]) for r in roads if len(r[2])>=2]
-    def emit(s,p,d,spec,source):
+    def emit(s,p,d,spec,source,fid):
         p=np.array(p,float);right=np.array([d[1],-d[0]])
         country=country_at(*p)
         style=europeinfra.town_style(country,spec.cls,spec.kmh,place_kind=s.get('place'),variant=s.get('sign_variant'))
         if style is None or (s.get('country') and s['country']!=country):return
         if source!='estimated' and country!='FR':return  # bundled surveyed nodes are French
-        if country=='FR':style=None  # keep EB10/EB20 and valid D-route cartouches
+        if country=='FR':style=None  # use the EB10/EB20 layout
         if s.get('kind')=='end' and style is not None and style.exit=='none':return
         # Turkish dotted/dotless i require language-specific uppercasing.
         display_name=s['name'].replace('i','İ') if country=='TR' else s['name']
@@ -223,7 +224,13 @@ def place(frame,roads,box,profile,ground=None,urban=None,data=None,way_ids=None,
         if not box_owns(box, p[0], p[1]) or country_at(*p)!=country:return
         if ground is not None:
             p[2]=float(np.asarray(ground(np.array([p[0]]),np.array([p[1]]))).ravel()[0])
-        w=mesh.town(p,d,display_name,s.get('ref',''),s.get('kind','both'),style=style,details=details)
+        routes=()
+        if country=='FR':
+            routes=frrouterefs.labels(s.get('ref'))
+            if not routes and road_ref is not None:
+                # A detour needs evidence on the sign itself, not a bare route label on its host road.
+                routes=tuple(ref for ref in frrouterefs.labels(road_ref(fid)) if not ref.startswith('S'))
+        w=mesh.town(p,d,display_name,routes,s.get('kind','both'),style=style,details=details)
         # Shared collision-capable pole assets; the batched sign faces are render-only.
         for side in ((-1,1) if w>2.4 else (0,)):
             q=p.copy();q[:2]+=right*side*w*.30
@@ -232,7 +239,7 @@ def place(frame,roads,box,profile,ground=None,urban=None,data=None,way_ids=None,
             posts.append(['fr_signpost',round(q[0],3),round(q[1],3),round(q[2],3),
                           round(math.degrees(dmath.atan2(right[1],right[0])),2),1.,h,0.])
         records.append({'id':s['id'],'name':s['name'],'source':source,'pos':p.tolist(),
-                        'route':signmesh.valid_route(s.get('ref','')) if country=='FR' else '',
+                        'route':'; '.join(routes),
                         'country':country,'board_type':'built-up' if style is None else style.meaning,
                         'size_m':[plan.width,plan.height],'lettering':plan.profile.font,
                         'layout':plan.profile.family,'admin_lines':list(details)})
@@ -248,7 +255,7 @@ def place(frame,roads,box,profile,ground=None,urban=None,data=None,way_ids=None,
         if d is not None:
             source='mapped' if s.get('direction') else 'mapped-position/orientation-estimated'
             if s.get('name_estimated'):source+=' / name-estimated'
-            emit(s,p,d,spec,source)
+            emit(s,p,d,spec,source,fid)
     if urban is not None:
         _estimated(frame,context_roads if context_roads is not None else roads,box,urban,data,emit,country_at)
     if not local_directions:
@@ -338,4 +345,4 @@ def _estimated(frame,roads,box,urban,data,emit,country_at=None):
         if any(name==record['name'] and dnp.norm(point[:2]-q[:2])<100 and float(dnp.matmul(direction, d))>.7
                for name,q,d in accepted):continue
         accepted.append((record['name'],point,direction))
-        emit(record,point,direction,spec,'estimated')
+        emit(record,point,direction,spec,'estimated',fid)

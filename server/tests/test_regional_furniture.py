@@ -188,6 +188,99 @@ class SignsTest(unittest.TestCase):
                 self.assertLess(np.abs(stay[:, :, 1]).max(), .030)
                 self.assertLess(stay[:, :, 2].min(), top)
 
+    def test_town_cartouche_route_colours_and_legible_mirrored_faces(self):
+        black_glyph = 'bne_fr_sign_ink_glyph'
+        white_glyph = 'bne_fr_sign_ink_glyph_white'
+        cases = (
+            ('A6', signmesh.RED, white_glyph),
+            ('C10', signmesh.WHITE, black_glyph),
+            ('D154', signmesh.YELLOW, black_glyph),
+            ('E62', signmesh.GREEN, white_glyph),
+            ('M35', signmesh.CYAN_ROUTE, white_glyph),
+            ('N7', signmesh.RED, white_glyph),
+            ('S19', signmesh.BLACK, 'bne_fr_highway_glyph_yellow'),
+            ('T11', signmesh.CYAN_ROUTE, white_glyph),
+        )
+        name = 'Lembach'
+        top = signmesh.town_layout(name).top
+        for route, background, glyph in cases:
+            with self.subTest(route=route):
+                mesh = signmesh.Mesh()
+                mesh.town((0, 0, 0), (0, 1), name, route, 'both')
+                verts, indices, tex = np.asarray(mesh.p), np.asarray(mesh.t), np.asarray(mesh.uv)
+                triangles = verts[indices]
+                palette = getattr(mesh, 'materials', signmesh.MATERIALS)
+                materials = np.array([palette[i] for i in mesh.tm])
+                above = triangles[:, :, 2].min(axis=1) > top+.05
+                backgrounds = (signmesh.MATERIALS[background], signmesh.MATERIALS[signmesh.print_ink(background)])
+                panel = triangles[above & np.isin(materials, backgrounds)]
+                np.testing.assert_allclose(np.unique(panel[:, :, 1]), [-.030, .030])
+                self.assertAlmostEqual(float(np.ptp(panel[:, :, 2])), .235)
+                if route == 'D154':
+                    legacy_width = max(.40, signmesh.measure('D 154', 'l1')[0]*.145+.12)
+                    self.assertAlmostEqual(float(np.ptp(panel[:, :, 0])), legacy_width)
+
+                ink = above & (materials == glyph)
+                before = ink & (triangles[:, 0, 1] < 0.)
+                after = ink & (triangles[:, 0, 1] > 0.)
+                self.assertTrue(before.any())
+                np.testing.assert_allclose(triangles[after], triangles[before]*[-1., -1., 1.])
+                np.testing.assert_array_equal(tex[indices[after]], tex[indices[before]])
+                np.testing.assert_allclose(np.unique(triangles[ink, :, 1]),
+                                           [-.030-signmesh.PRINT_GAP_M, .030+signmesh.PRINT_GAP_M])
+
+    def test_town_route_stack_fits_and_stays_centred_over_short_name(self):
+        plan = signmesh.town_layout('Wy')
+        mesh = signmesh.Mesh()
+        width = mesh.town((0, 0, 0), (0, 1), 'Wy', 'A6; C10; D154; E62; M35; N7; S19; T11', 'both')
+        self.assertEqual(width, plan.width)
+        triangles = np.asarray(mesh.p)[mesh.t]
+        front = triangles[np.isclose(triangles[:, :, 1], -.030).all(axis=1) &
+                          (triangles[:, :, 2].min(axis=1) > plan.top+.05)]
+        self.assertTrue(len(front))
+        self.assertGreater(float(np.ptp(front[:, :, 2])), .235)
+        self.assertLessEqual(float(np.abs(front[:, :, 0]).max()), width/2+1e-9)
+        self.assertAlmostEqual(float(front[:, :, 0].min()), -float(front[:, :, 0].max()))
+
+    def test_mapped_route_tags_keep_town_layout_and_shoulder_position(self):
+        box = (0, 0, 256, 256)
+
+        def placed(ref):
+            data = townsigns.SignData({'signs': [dict(self.record, ref=ref)], 'places': []})
+            mesh, posts, records = townsigns.place(self.frame, [self.road], box, pp.FR_KIT,
+                                                  data=data, local_directions=True)
+            self.assertIsNotNone(mesh)
+            record, = records
+            return posts, record
+
+        baseline_posts, baseline = placed('D927')
+        for raw, expected in (('N 4', 'N 4'), (' c10 ', 'C 10'), ('d 927 bis', 'D 927BIS'),
+                              ('A6a', 'A 6A'), ('D 108 ter', 'D 108TER'), ('Rue du Village', '')):
+            with self.subTest(ref=raw):
+                posts, record = placed(raw)
+                self.assertEqual(record['route'], expected)
+                self.assertEqual(posts, baseline_posts)
+                for field in ('pos', 'size_m', 'layout', 'lettering'):
+                    self.assertEqual(record[field], baseline[field])
+
+    def test_town_routes_use_mapped_refs_before_exact_approach_refs(self):
+        untagged = {key: value for key, value in self.record.items() if key != 'ref'}
+        fallback = mock.Mock(return_value=['N171', 'S19', 'M11', 'N 171'])
+
+        def place(record):
+            data = townsigns.SignData({'signs': [record], 'places': []})
+            mesh, _, records = townsigns.place(self.frame, [self.road], (0, 0, 256, 256), pp.FR_KIT,
+                                               data=data, local_directions=True, road_ref=fallback)
+            self.assertIsNotNone(mesh)
+            sign, = records
+            return sign['route']
+
+        self.assertEqual(place(untagged), 'N 171; M 11')
+        fallback.assert_called_once_with(self.road[0])
+        fallback.reset_mock()
+        self.assertEqual(place(dict(untagged, ref='S19; D927')), 'S 19; D 927')
+        fallback.assert_not_called()
+
     def test_routed_town_post_tops_stop_behind_nameplate(self):
         for name, count in (('Lembach', 1), ('Arques-la-Bataille', 2)):
             for kind in ('begin', 'end', 'both'):
@@ -234,14 +327,17 @@ class SignsTest(unittest.TestCase):
     def test_server_road_builder_forwards_real_signs(self):
         from test_roads import features,FRAME
         cells=[features([[(-200.,50.),(700.,50.)]],['residential'])]
+        cells[0].attrs['osm_ref'] = np.array(['N7; S19'])
         la,lo,_=FRAME.enu_to_geodetic(100,50,0);cla,clo,_=FRAME.enu_to_geodetic(400,50,0)
         record=dict(self.record,lat=float(la),lon=float(lo),centre=[float(clo),float(cla)])
+        record.pop('ref')
         data=townsigns.SignData({'signs':[record],'places':[]})
         with mock.patch.object(townsigns,'bundled',return_value=data):
             props=[];signs=[]
             roads.build_tile(FRAME,0,0,cells,lambda la,lo:np.zeros_like(la),walks=[],props=props,
                              pole_profile=pp.FR_KIT,signs=signs)
         self.assertEqual(len(signs),1);self.assertTrue(any(p[0]=='fr_signpost' for p in props))
+        self.assertEqual([s['route'] for s in signs[0][1] if s['id'] == record['id']], ['N 7'])
 
 
 class DirectionTest(unittest.TestCase):

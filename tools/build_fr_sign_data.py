@@ -20,6 +20,7 @@ try:        # (first: numpy's AVX-512 kernels held back before anything imports 
 except ImportError:     # (loaded by its path into another process, a test: that process's entry point guards)
     pass
 import countrybounds
+import frrouterefs
 
 ROAD_TYPES={'primary','secondary','tertiary','unclassified','residential','living_street'}
 
@@ -46,6 +47,7 @@ def compile_data(source,output):
             if 'EB20' in t.get('traffic_sign','') and 'EB10' not in t.get('traffic_sign',''):kind='end'
             if kind not in ('begin','end','both'):kind='both'
             signs[ident]={'id':ident,'lat':lat,'lon':lon,'name':t.get('name',''),'kind':kind,'direction':t.get('direction','')}
+            if refs:=frrouterefs.labels(t.get('ref')):signs[ident]['ref']='; '.join(refs)
     # Many mapped entrances have no name (e.g. the north approach to Lembach).
     # Keep the surveyed position; infer only the label when a nearby settlement
     # is unambiguous. Do not assign the closest name anywhere in the country.
@@ -76,8 +78,10 @@ def compile_data(source,output):
             if not a or not b:continue
             dx=(b['lon']-a['lon'])*math.cos(math.radians(signs[ident]['lat']));dy=b['lat']-a['lat']
             if dx*dx+dy*dy<1e-16:continue
-            signs[ident].update(way=wid,ref=e.get('tags',{}).get('ref',''),
-                                bearing=math.degrees(math.atan2(dx,dy))%360)
+            signs[ident].update(way=wid,bearing=math.degrees(math.atan2(dx,dy))%360)
+            if 'ref' not in signs[ident]:
+                refs=frrouterefs.labels(e.get('tags',{}).get('ref'))
+                signs[ident]['ref']='; '.join(ref for ref in refs if not ref.startswith('S'))
     missing=Counter()
     for s in signs.values():
         matches=named.get(norm(s['name']),[])
