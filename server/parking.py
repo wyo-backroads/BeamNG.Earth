@@ -464,21 +464,26 @@ def _stall_overlap(a, b):
 
 def _clear_rows(candidates, blockers, corridors, *, min_band=1, occupied=None):
     """Accept coherent, nonintersecting rows in priority order with one use of each space."""
+    from itertools import chain
     from signplacement import Context
     from signroads import Outlines
 
+    candidates = iter(candidates)
+    first = next(candidates, None)
+    if first is None:
+        return
     occupied = defaultdict(list) if occupied is None else occupied
-    ground = Context(blockers)
-    road_contexts = {}
-    for owner, row in candidates:
-        if owner not in road_contexts:
-            road_contexts[owner] = Context(Outlines([ring for index, ring in corridors if index != owner]))
-        lanes = road_contexts[owner]
+    rings = [r[:, :2] for b in blockers if (r := np.asarray(b, np.float64)).ndim == 2 and r.shape[1] >= 2 and len(r) >= 3]
+    ground = Context(Outlines(rings))
+    lanes = Context(Outlines([ring for _, ring in corridors]))
+    own_outline = {owner: i for i, (owner, _) in enumerate(corridors) if owner >= 0}
+    for owner, row in chain((first,), candidates):
+        omit = own_outline.get(owner)
         footprints = row.footprints()[:, :, :2]
         keys = {}
         for i in np.flatnonzero(row.keep):
             r = footprints[i]
-            if not lanes.clear_polygon(r, .05) or not ground.clear_polygon(r, .07):
+            if not lanes.clear_polygon(r, .05, omit=omit) or not ground.clear_polygon(r, .07):
                 row.keep[i] = False
                 continue
             x0, y0 = np.floor(r.min(0) / LOT_SPOT_D_M).astype(int)

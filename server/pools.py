@@ -783,9 +783,13 @@ class ElasticPool:
     def submit(self, fn, *args, **kwargs):
         """To a base process while one is free of jobs (counted in flight: queued or running) or the caller wants no
         more than the base at once (want), else to the extras (started now if they are not running)."""
+        import budget
+
         if not self.extra_n or self.base.inflight < self.base_n or self._within_base():
             return self.base.submit(fn, *args, **kwargs)
         with self._lock:            # (the reaper stops them under it: never a submit to a pool shut down)
+            if budget.OVER:        # headroom ran out while this admission was waiting on the reaper
+                return self.base.submit(fn, *args, **kwargs)
             if self.extra is None and not burst_fits(self.name, self.extra_n):
                 # (nor a burst that would take the server over its memory limit: its processes as big as the base's;
                 # checked here, under the lock the reaper detaches them with)
@@ -819,7 +823,9 @@ class ElasticPool:
                 log.debug("%s reaper: %s: %s", self.name, type(e).__name__, e)
 
     def reap_step(self, now):
-        """The extras stopped when they have had no job in flight for idle_s up to now. True when stopped."""
+        """Stop idle extras after idle_s, or on the next check when memory headroom is exhausted."""
+        import budget
+
         with self._lock:
             ex = self.extra
             if ex is None or self.idle_s <= 0:
@@ -827,18 +833,21 @@ class ElasticPool:
             if ex.inflight:
                 self._idle_since = None
                 return False
-            if self._idle_since is None:
-                self._idle_since = now
-                return False
-            if now - self._idle_since < self.idle_s:
-                return False
+            pressure = budget.OVER
+            if not pressure:
+                if self._idle_since is None:
+                    self._idle_since = now
+                    return False
+                if now - self._idle_since < self.idle_s:
+                    return False
             self.extra, self._idle_since = None, None
             self.extra_stops += 1
         try:
             ex.shutdown(wait=False)
         except Exception:
             pass
-        log.info("%s: the %d burst processes stopped (idle %.0f s)", self.name, self.extra_n, self.idle_s)
+        reason = "memory pressure" if pressure else f"idle {self.idle_s:.0f} s"
+        log.info("%s: the %d burst processes stopped (%s)", self.name, self.extra_n, reason)
         return True
 
     def shutdown(self, *args, **kwargs):

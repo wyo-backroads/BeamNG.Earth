@@ -128,6 +128,9 @@ M.SCREEN_ORDER = true   -- import order by size on screen (distance / edge), not
 M.COVERED_PENALTY = 4   -- ... a tile under the shown block counts this many times as far
 M.SPARE_MAX = 400
 M.SPARE_S = 120
+-- Bound imagery on hidden terrain independently of the number of objects (64 spare 512px tiles).
+-- Count base texels, not estimated engine VRAM, since the GPU texture format and residency can vary.
+M.SPARE_TEXELS = 16 * 1024 * 1024
 M.MAX_DT = 0.1          -- s; longest step of the transition clock per frame
 M.EXACT_LEVEL = -2      -- the exact (physics lattice) level of the 32-cell mesh layout (server MESH_MIN_LEVEL)
 M.MAX_LEVEL = 9         -- coarsest level (server farfield.MAX_LEVEL); the horizon mode's L10 tiles (M1h)
@@ -155,6 +158,7 @@ local matOf = {}        -- doomed object id -> name of the per-tile material it 
 local doomedAnchor = {} -- doomed object id -> anchorId of its shape file (heldAnchors)
 local doomedSession = {} -- doomed object id -> session of its instance (heldAnchors) ...
 local doomedFolder = {}  -- ... and the session folder of its shape file (heldSessions)
+local doomedTexels, retiringTexels = {}, 0
 -- Pooled shape files (server/matslots.py, 2026-10-16): the engine's frame cost grows with every distinct shape
 -- file it ever loaded, so the server sends a fixed set of paths (<session>/slot_<n>.cdae) and puts each new tile's
 -- shape there. A path must not be loaded while another object still holds it (the engine's cached shape would
@@ -164,11 +168,12 @@ local doomedFolder = {}  -- ... and the session folder of its shape file (heldSe
 -- it gone: far_tile.slotSerial, pose.slotsGone [[slot, serial], ...] (core.lua), hello.slotsHeld on a reconnect.
 local slotHolder = {}  -- pooled shape path -> object id that loaded it
 local holderPath = {}  -- object id -> its pooled shape path
-local objSlot = {}     -- object id -> { n = slot, serial, session, key } of the message it shows
+local objSlot = {}     -- object id -> { n = slot, serial, session } of the message it shows
 local slotsGone = {}   -- { n, serial, session } to report (takeSlotsGone)
 local spares = {}       -- key .. '|' .. shape -> { id, mat, anchor, session, folder, t } (hidden objects)
-local spareQ, sH, sT = {}, 1, 0 -- spare keys, oldest first (entries already revived are skipped)
-local nSpares = 0
+local spareById = {}    -- object id -> its spare record (pooled shape reclamation)
+local spareFirst, spareLast = nil, nil  -- oldest first; revival unlinks in constant time
+local nSpares, spareTexels = 0, 0
 local switching = false -- inside switchAnchor: the old anchor's tiles are not parked
 local moving = {}       -- instance -> true while its z offset changes over time
 local lossy = {}        -- anchorId -> true: one of its adds was dropped, ignore its removes
@@ -245,9 +250,31 @@ local function deleteById(id)
   if watcher then watcher.onRemove(id) end
 end
 
+local function deleteRetired(id)
+  deleteById(id)
+  doomedAnchor[id], doomedSession[id], doomedFolder[id] = nil, nil, nil
+  retiringTexels = retiringTexels - (doomedTexels[id] or 0)
+  doomedTexels[id] = nil
+  local mat = matOf[id]
+  if mat then
+    matOf[id] = nil
+    satmat.unref(mat)
+  end
+end
+
 -- Is the shape path a pooled one (re-used by later tiles)? Its slot number.
 function M.pooledShape(path) return type(path) == 'string' and path:find('/slot_%d+%.cdae$') ~= nil end
 local function slotOf(path) return tonumber(type(path) == 'string' and path:match('/slot_(%d+)%.cdae$') or nil) end
+
+local function renewSlot(id, path, serial, sess)
+  if not serial then return end
+  local current = objSlot[id]
+  if current and current.session == sess then
+    current.serial = max(current.serial, serial)
+  else
+    objSlot[id] = { n = slotOf(path), serial = serial, session = sess }
+  end
+end
 
 -- An instance that never got an object is gone: its far_tile's slot is reported as such.
 local function instGone(inst)
@@ -407,17 +434,28 @@ local function writePos(o, inst, off)
   end
 end
 
+local function unlinkSpare(sp)
+  if sp.prev then sp.prev.next = sp.next else spareFirst = sp.next end
+  if sp.next then sp.next.prev = sp.prev else spareLast = sp.prev end
+  spares[sp.key], spareById[sp.id] = nil, nil
+  sp.prev, sp.next = nil, nil
+  nSpares, spareTexels = nSpares - 1, spareTexels - sp.texels
+end
+
 -- Revive a spare of this tile (same key and shape file, same anchor and session): no import.
 local function revive(inst)
   local k = inst.key .. '|' .. inst.shape
   local sp = spares[k]
   if not sp or sp.anchor ~= inst.anchor or sp.session ~= inst.session then return false end
   local o = scenetree.findObjectById(sp.id)
-  spares[k], nSpares = nil, nSpares - 1
-  if not o then return false end
+  unlinkSpare(sp)
   if sp.mat then satmat.unref(sp.mat) end      -- the new instance holds its own reference
+  if not o then
+    deleteById(sp.id) -- clear the shape holder and report its lease if the scene removed it externally
+    return false
+  end
   inst.id, inst.loaded, inst.off, inst.hidden = sp.id, true, 0, true
-  if objSlot[sp.id] and inst.slotSerial then objSlot[sp.id].serial = inst.slotSerial end -- the newer send's
+  renewSlot(sp.id, inst.shape, inst.slotSerial, inst.session)
   inst.slotSerial = nil
   writePos(o, inst, 0)
   counters.revived = counters.revived + 1
@@ -433,12 +471,16 @@ local function bySeq(set)
   return t
 end
 
-local freeSlot -- (path, id): the object still holding a pooled shape path let go of it (defined with the spares)
+local freeSlot -- (path, id, inst): release the previous object if it is safe to replace
 
 local function spawn(inst)
   if revive(inst) then return end
   ensureMaterial()
-  if M.pooledShape(inst.shape) and slotHolder[inst.shape] then freeSlot(inst.shape, slotHolder[inst.shape], inst.key) end
+  local holder = slotHolder[inst.shape]
+  if holder and not freeSlot(inst.shape, holder, inst) then
+    inst.failed, inst.slotConflict = true, true
+    return
+  end
   if not FS:fileExists(inst.shape) then
     log('W', 'beamngEarth', 'far tile shape missing: ' .. inst.shape)
     inst.failed = true
@@ -467,7 +509,7 @@ local function spawn(inst)
   if M.pooledShape(inst.shape) then
     slotHolder[inst.shape], holderPath[inst.id] = inst.id, inst.shape
     if inst.slotSerial then
-      objSlot[inst.id] = { n = slotOf(inst.shape), serial = inst.slotSerial, session = inst.session, key = inst.key }
+      renewSlot(inst.id, inst.shape, inst.slotSerial, inst.session)
       inst.slotSerial = nil -- the object reports it now
     end
   end
@@ -589,46 +631,55 @@ end
 
 -- Take an instance out of the field; its object goes through the delete queue.
 -- A spare goes to the delete queue (evicted, or every spare at a rebase / anchor switch).
-local function dropSpare(k)
-  local sp = spares[k]
-  if not sp then return end
-  spares[k], nSpares = nil, nSpares - 1
-  doomed[#doomed + 1] = sp.id
-  doomedAnchor[sp.id], doomedSession[sp.id], doomedFolder[sp.id] = sp.anchor, sp.session or false, sp.folder or false
-  if sp.mat then matOf[sp.id] = sp.mat end
+local function queueRetired(id, anchor, sess, folder, mat, texels)
+  doomed[#doomed + 1] = id
+  -- false keeps a record even for tiles that do not hold an anchor or session.
+  doomedAnchor[id], doomedSession[id], doomedFolder[id] = anchor or false, sess or false, folder or false
+  if mat then matOf[id] = mat end
+  if texels > 0 then
+    doomedTexels[id] = texels
+    retiringTexels = retiringTexels + texels
+  end
+end
+
+local function dropSpare(sp)
+  unlinkSpare(sp)
+  queueRetired(sp.id, sp.anchor, sp.session, sp.folder, sp.mat, sp.texels)
 end
 
 -- The object holding a pooled shape path that a new tile is about to load: a spare is dropped and a doomed
--- object deleted now (the delete queue skips it later and releases its material then); one still shown (the
--- server re-used the path too early) is left, with a warning.
-freeSlot = function(path, id, key)
-  local os_ = objSlot[id]
-  if os_ and os_.key == key and not doomedAnchor[id] then
-    local spare = false
-    for _, sp in pairs(spares) do if sp.id == id then spare = true; break end end
-    if not spare then return end -- the same tile sent again while its object is shown: the same file
-  end
-  for k, sp in pairs(spares) do
-    if sp.id == id then
-      dropSpare(k)
-      break
-    end
-  end
+-- object leaves the delete queue immediately, along with its material reference.
+freeSlot = function(path, id, inst)
+  local sp = spareById[id]
+  if sp then dropSpare(sp) end
   if doomedAnchor[id] ~= nil then
-    deleteById(id)
+    for i = #doomed, 1, -1 do if doomed[i] == id then table.remove(doomed, i); break end end
+    deleteRetired(id)
     counters.slotFreed = (counters.slotFreed or 0) + 1
   elseif scenetree.findObjectById(id) then
     counters.slotBusy = (counters.slotBusy or 0) + 1
-    log('W', 'beamngEarth', 'far tile shape ' .. path .. ' loaded again while another tile shows it')
-    holderPath[id], slotHolder[path] = nil, nil
+    log('W', 'beamngEarth', 'far tile shape ' .. path .. ' still held by a live object')
+    -- The server must not free the latest send while the original object still uses the file.
+    if inst.slotSerial then
+      renewSlot(id, path, inst.slotSerial, inst.session)
+      inst.slotSerial = nil
+    end
+    return false
   else
-    holderPath[id], slotHolder[path] = nil, nil
+    deleteById(id)
   end
+  return true
 end
 
 local function dropAllSpares()
-  for k in pairs(spares) do dropSpare(k) end
-  spareQ, sH, sT = {}, 1, 0
+  while spareFirst do dropSpare(spareFirst) end
+end
+
+local function imageTexels(inst)
+  if not inst.mat then return 0 end
+  local edge = inst.tex
+  if not edge or not (edge > 0 and edge <= 16384) then edge = 512 end -- legacy server omitted the edge
+  return edge * edge
 end
 
 -- Keep a removed tile of the current anchor as a hidden spare (lazy unloading). Returns true if kept.
@@ -639,14 +690,17 @@ park = function(inst)
   end
   local o = getObj(inst)
   if not o then return false end
+  local texels = imageTexels(inst)
+  if texels > M.SPARE_TEXELS then return false end
   if not inst.hidden then setHidden(o, true); inst.hidden = true end
   local k = inst.key .. '|' .. inst.shape
-  if spares[k] then dropSpare(k) end           -- an older copy of the same tile
-  spares[k] = { id = inst.id, mat = inst.mat, anchor = inst.anchor, session = inst.session,
-    folder = M.folderOf(inst.shape), t = clock }
+  if spares[k] then dropSpare(spares[k]) end           -- an older copy of the same tile
+  local sp = { id = inst.id, key = k, mat = inst.mat, anchor = inst.anchor, session = inst.session,
+    folder = M.folderOf(inst.shape), t = clock, texels = texels, prev = spareLast }
+  if spareLast then spareLast.next = sp else spareFirst = sp end
+  spareLast, spares[k], spareById[sp.id] = sp, sp, sp
   inst.mat = nil
-  nSpares = nSpares + 1
-  sT = sT + 1; spareQ[sT] = k
+  nSpares, spareTexels = nSpares + 1, spareTexels + texels
   counters.parked = counters.parked + 1
   return true
 end
@@ -663,11 +717,8 @@ local function doom(inst, hideNow)
   if inst.queued then inst.queued = false; nQueued = nQueued - 1 end
   if inst.id and park(inst) then return end
   if inst.id then
-    doomed[#doomed + 1] = inst.id
-    doomedAnchor[inst.id] = inst.anchor
-    doomedSession[inst.id] = inst.session or false
-    doomedFolder[inst.id] = M.folderOf(inst.shape) or false
-    if inst.mat then matOf[inst.id], inst.mat = inst.mat, nil end -- released once the object is deleted
+    queueRetired(inst.id, inst.anchor, inst.session, M.folderOf(inst.shape), inst.mat, imageTexels(inst))
+    inst.mat = nil -- released once the object is deleted
   else
     releaseMat(inst)
     instGone(inst)
@@ -1087,8 +1138,18 @@ end
 function M.onTile(msg)
   if msg.anchorId ~= anchorId then -- late tile of a previous anchor (sent before our commit reached the server)
     if msg.anchorId ~= nil then lossy[msg.anchorId] = true end
-    local n = tonumber(msg.slotSerial) and slotOf(msg.shape)
-    if n then slotsGone[#slotsGone + 1] = { n, tonumber(msg.slotSerial), session } end -- never held
+    local serial = tonumber(msg.slotSerial)
+    local n = serial and slotOf(msg.shape)
+    if n then
+      local holder = slotHolder[msg.shape]
+      if holder then
+        -- A previous anchor can still be visible after a rebase. Its duplicate send renews the path lease.
+        local held = objSlot[holder]
+        if not held or held.session == session then renewSlot(holder, msg.shape, serial, session) end
+      else
+        slotsGone[#slotsGone + 1] = { n, serial, session }
+      end
+    end
     return
   end
   if type(msg.pos) ~= 'table' or type(msg.shape) ~= 'string' or msg.key == nil then
@@ -1098,6 +1159,30 @@ function M.onTile(msg)
   local key = tostring(msg.key)
   missingAsked[key] = nil
   local prev = pending[key]
+  -- Re-sending the exact pooled path renews the existing object's lease. Two TSStatics on that path
+  -- would let a withdrawn second instance release the slot while the visible first one still uses it.
+  local held = prev and prev.shape == msg.shape and prev or live[key]
+  if held and held.shape == msg.shape and not held.doomed and not held.failed and M.pooledShape(msg.shape)
+      and ((held.id and slotHolder[held.shape] == held.id and getObj(held)) or (held == prev and held.queued)) then
+    if prev and prev ~= held then pending[key] = nil; doom(prev, true) end
+    local serial = tonumber(msg.slotSerial)
+    if serial then
+      if held.id then
+        renewSlot(held.id, held.shape, serial, held.session)
+      else
+        held.slotSerial = max(serial, held.slotSerial or 0)
+      end
+    end
+    if held.material and satmat.isNewer(held.texture, msg.texture) then
+      held.texture = msg.texture
+      if held.mat then satmat.requestRetex(held.mat, held.texture) end
+    end
+    if held == prev and held.prefetch and msg.state ~= 'prefetch' then
+      held.prefetch = false
+      if held.queued then mT = mT + 1; mainQ[mT] = held end
+    end
+    return
+  end
   if prev then doom(prev, true) end -- re-sent before it was shown: the newer one wins
   seqN = seqN + 1
   local inst = newInst(msg, seqN)
@@ -1633,7 +1718,7 @@ function M.update(gov, dt, cam, player)
 
   -- 2. start swap groups whose adds are all loaded, in order; groups sharing a key wait for the
   --    earlier one to finish
-  local busy = {}
+  local busy = #groups > 0 and {} or nil
   for _, g in ipairs(groups) do
     if g.state == 'run' then
       for _, k in ipairs(g.add) do busy[k] = true end
@@ -1671,9 +1756,14 @@ function M.update(gov, dt, cam, player)
       end
     end
   end
-  local kept = {}
-  for _, g in ipairs(groups) do if g.state ~= 'done' then kept[#kept + 1] = g end end
-  groups = kept
+  local kept = 0
+  for i, g in ipairs(groups) do
+    if g.state ~= 'done' then
+      kept = kept + 1
+      if kept ~= i then groups[kept] = g end
+    end
+  end
+  for i = #groups, kept + 1, -1 do groups[i] = nil end
 
   -- 3. far_removes whose earlier adds are all shown
   if rH <= rT then
@@ -1739,6 +1829,12 @@ function M.update(gov, dt, cam, player)
       end
       inst.queued = false
       nQueued = nQueued - 1
+      if inst.slotConflict then
+        -- Treat this add as missing. The existing far_missing recovery can request a fresh tile
+        -- while keeping any replaced ground as a stand-in.
+        pending[inst.key] = nil
+        doom(inst, true)
+      end
       inst.importMs = now() - t1 -- shown by the dev tools' mini-map
       gov:charge(kind, inst.importMs, 'far')
       slowUnit('spawn', inst.importMs, string.format('%s %s, material %s', kind, tostring(inst.key), tostring(inst.mat or inst.material)))
@@ -1776,24 +1872,16 @@ function M.update(gov, dt, cam, player)
   --    Not in a frame that imported a tile (unless under pressure): a textured import (~3 ms) plus
   --    its material and a few deletes would make a frame more than 4 ms long.
   -- spares past SPARE_S, or beyond SPARE_MAX, join the delete queue
-  while sH <= sT do
-    local k = spareQ[sH]
-    local sp = spares[k]
-    if sp and nSpares <= M.SPARE_MAX and clock - sp.t < M.SPARE_S then break end
-    spareQ[sH] = nil; sH = sH + 1
-    if sp then dropSpare(k) end
+  while spareFirst do
+    if nSpares <= M.SPARE_MAX and spareTexels <= M.SPARE_TEXELS and clock - spareFirst.t < M.SPARE_S then break end
+    dropSpare(spareFirst)
   end
-  if (nQueued == 0 and not imported) or #doomed > M.DELETE_PRESSURE then
+  if (nQueued == 0 and not imported) or #doomed > M.DELETE_PRESSURE
+      or retiringTexels > 0 and spareTexels + retiringTexels > M.SPARE_TEXELS then
     while #doomed > 0 and gov:try('delete') do
       local t1 = now()
       local id = table.remove(doomed)
-      deleteById(id)
-      doomedAnchor[id], doomedSession[id], doomedFolder[id] = nil, nil, nil
-      local mat = matOf[id]
-      if mat then
-        matOf[id] = nil
-        satmat.unref(mat)
-      end
+      deleteRetired(id)
       gov:charge('delete', now() - t1)
       units = units + 1
     end
@@ -1855,7 +1943,8 @@ function M.forget()
   anchorId, doneReceived, block, session = nil, false, nil, nil
   missingAsked, missingOut, standIns = {}, nil, {}
   matOf, doomedAnchor, doomedSession, doomedFolder = {}, {}, {}, {}
-  spares, spareQ, sH, sT, nSpares = {}, {}, 1, 0, 0
+  spares, spareById, spareFirst, spareLast = {}, {}, nil, nil
+  nSpares, spareTexels, doomedTexels, retiringTexels = 0, 0, {}, 0
   slotHolder, holderPath = {}, {}
   satmat.clearAll()
   materialChecked = false
@@ -1876,7 +1965,7 @@ function M.heldAnchors()
     end
   end
   for id, a in pairs(doomedAnchor) do
-    if a ~= anchorId and a ~= M.GLOBAL_AID and (doomedSession[id] or nil) == session then set[a] = true end
+    if a and a ~= anchorId and a ~= M.GLOBAL_AID and (doomedSession[id] or nil) == session then set[a] = true end
   end
   local out = {}
   for a in pairs(set) do out[#out + 1] = a end
@@ -1937,6 +2026,7 @@ function M.stats()
   for _, g in ipairs(groups) do if g.state == 'wait' then waiting = waiting + 1 end end
   return { live = n, covered = covered, preloaded = hiddenLoaded, queued = nQueued, groups = waiting,
     transitions = activeGroups, old = oldCount, deleting = #doomed, done = doneReceived, spares = nSpares,
+    spareTexels = spareTexels,
     imports = counters.imports, failed = counters.failed, crossovers = counters.crossovers,
     instant = counters.instant, pops = counters.pops, capWaits = counters.capWaits, frameUnits = lastFrame.units,
     moving = lastFrame.moving, materials = satmat.count(), materialsCreated = counters.materials,

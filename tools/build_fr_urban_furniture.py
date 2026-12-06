@@ -514,7 +514,8 @@ def postbox_label():
         draw.text((32, y), day, fill='#344554', font=_font(21))
         draw.text((480, y), hour, fill=navy, font=_font(22), anchor='rt')
     draw.rectangle((0, 238, 511, 255), fill=mid)
-    image.save(OUT / 'postbox_label.color.png', optimize=True)
+    SOURCE.mkdir(parents=True, exist_ok=True)
+    image.save(SOURCE / 'postbox_label.color.webp', lossless=True, quality=100, method=6, exact=True)
 
 
 def bench_grain():
@@ -529,7 +530,9 @@ def bench_grain():
         phase = rand.uniform(0., math.tau)
         points = [(x, y + amplitude * math.sin(phase + x / 110.)) for x in range(0, 516, 8)]
         draw.line(points, fill=colour, width=rand.choice((1, 1, 2)))
-    image.filter(ImageFilter.GaussianBlur(.35)).save(OUT / 'bench_grain.color.png', optimize=True)
+    SOURCE.mkdir(parents=True, exist_ok=True)
+    image.filter(ImageFilter.GaussianBlur(.35)).save(SOURCE / 'bench_grain.color.webp', lossless=True,
+                                                     quality=100, method=6, exact=True)
 
 
 def rotate_front(mesh, c, s):
@@ -583,10 +586,10 @@ def main():
                    'persistentId': str(uuid.uuid5(uuid.NAMESPACE_OID, 'BeamNGEarth/' + name))}
             for name, (color, metal, rough) in styles.items()}
     textures = '/levels/beamng_earth/art/shapes/beamngEarth/fr_urban_furniture/'
-    mats[POST_LABEL]['Stages'][0]['baseColorMap'] = textures + 'postbox_label.color.png'
+    mats[POST_LABEL]['Stages'][0]['baseColorMap'] = textures + 'postbox_label.color.dds'
     mats[NOTICE_FACE]['Stages'][0]['baseColorMap'] = textures + 'community_notice.color.dds'
     for mat in (WOOD, WOOD_LIGHT, WOOD_DARK):
-        mats[mat]['Stages'][0]['baseColorMap'] = textures + 'bench_grain.color.png'
+        mats[mat]['Stages'][0]['baseColorMap'] = textures + 'bench_grain.color.dds'
     for mat in (PLANT_GREEN, PLANT_LIGHT, *PLANT_BLOOM):
         mats[mat]['doubleSided'] = True
     postbox_label()

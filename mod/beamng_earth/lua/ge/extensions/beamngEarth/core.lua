@@ -2931,6 +2931,7 @@ end
 -- The anonymous performance summary (perfsummary.lua, TELEMETRY.md sections 2-4): fed here, a window sent to the server
 -- every 5 minutes and the setup once a connection, only while the player has "Performance data" switched on (the server
 -- also keeps it only then). Counts and rounded steps; no position. (on M: core's main chunk is at the 200-local limit)
+M._resourcewatch = require('beamngEarth/resourcewatch')
 M._psum = { mod = require('beamngEarth/perfsummary'), sampleAt = 0, setupSent = false }
 function M._psum.on()
   local S = rawget(_G, 'beamngEarth_settings')
@@ -2968,28 +2969,14 @@ function M._psum.sample()
   s.loading = st.clock < (st.loadingUntil or 0) or st.placeFrames ~= nil
   local m3 = rawget(_G, 'beamngEarth_map3d')
   s.mapOpen = (m3 and m3.isActive and m3.isActive()) or false
-  -- the machine's memory every MACHINE_S (engine calls: the game's own hardware page and metrics use them; bytes)
-  if st.clock >= (M._psum.machineAt or 0) then
-    M._psum.machineAt = st.clock + M._psum.MACHINE_S
-    local okM, mem = pcall(function() return Engine.Platform.getMemoryInfo() end)
-    if okM and type(mem) == 'table' then
-      if tonumber(mem.processPhysUsed) then s.gameMB = mem.processPhysUsed / 1048576 end
-      local free = tonumber(mem.availableBytes)
-      if not free and tonumber(mem.osPhysAvailable) and tonumber(mem.osPhysUsed) then
-        free = mem.osPhysAvailable - mem.osPhysUsed       -- (osPhysAvailable is the total: ge_utils.lua's RAM size)
-      end
-      if free then s.freeMB = free / 1048576 end
-    end
-    local okV, vram = pcall(function() return Engine.Render.getVRAMUsage() end)
-    if okV and tonumber(vram) and vram > 0 then s.vramMB = vram / 1048576 end
-  end
+  local mem = M._resourcewatch.latest()
+  s.gameMB, s.freeMB, s.vramMB = mem.gameMB, mem.freeMB, mem.vramMB
   -- (activity: the car's speed and the camera; idle frames are counted apart)
   local p = st.player
   s.mph = p and math.sqrt((p.vx or 0) ^ 2 + (p.vy or 0) ^ 2) * 2.23694 or 0
   s.cam = st.cam
   return s
 end
-M._psum.MACHINE_S = 5
 -- What else was going on in a slow frame (perfsummary.TAGS; the events themselves are noted where they happen: block
 -- swap, collision rebuilds, tree shapes, vehicles): the governor's units of the frame (roads, far tiles, retextures,
 -- distant traffic), the server's messages, our UI or the map, the catch-up boost, a rebase, a garbage sweep, the hold.
@@ -3069,6 +3056,7 @@ function M._psum.frame(ms, hrec)
 end
 local function perfFrame(ms, hrec)
   local lines = perflog.frame(ms, st.clock, perfContext, hrec, marks, perfEngine)
+  M._resourcewatch.tick(st.clock)
   pcall(M._psum.frame, ms, hrec)
   if not net.isConnected() then
     machineSent = false
@@ -3544,6 +3532,7 @@ local function onLevelStart()
   groundcover.enginePatch(st.inOurLevel)
   if st.inOurLevel then M._enginepatches.levelStart(os.time()) else M._enginepatches.levelEnd() end
   M._psum.epDone, M._psum.epAt = false, 0
+  M._resourcewatch.reset()
   M._gcpace.reset()               -- (the level's load ran full collections of its own: estimate afresh)
   if not st.inOurLevel then return end
   -- the player's traffic / parked cars choice, before freeroam spawns them on a map without our roads yet

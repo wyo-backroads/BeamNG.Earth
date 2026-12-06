@@ -24,19 +24,24 @@ import modtextures  # noqa: E402
 
 
 def dds_levels(data):
-    """[(w, h, bytes)] of a block-compressed DDS's mips (DX10 or DXT1/DXT5/ATI1/ATI2 header); asserts the size."""
+    """[(w, h, bytes)] of block-compressed or packed 32-bit RGB DDS mips; asserts the file size."""
     assert data[:4] == b"DDS ", "not a DDS"
     h, w = struct.unpack_from("<II", data, 12)
     mips = max(1, struct.unpack_from("<I", data, 28)[0])
     four = data[84:88]
     if four == b"DX10":
         block, off = FMT_BLOCK[struct.unpack_from("<I", data, 128)[0]], 148
+    elif four == b"\0" * 4:
+        flags = struct.unpack_from("<I", data, 80)[0]
+        bits = struct.unpack_from("<I", data, 88)[0]
+        assert flags & 0x40 and bits == 32, "expected packed 32-bit RGB(A)"
+        block, off = None, 128
     else:
         block, off = {b"DXT1": 8, b"ATI1": 8, b"BC4U": 8, b"DXT5": 16, b"ATI2": 16, b"BC5U": 16}[four], 128
     out = []
     for k in range(mips):
         lw, lh = max(1, w >> k), max(1, h >> k)
-        n = ((lw + 3) // 4) * ((lh + 3) // 4) * block
+        n = lw * lh * 4 if block is None else ((lw + 3) // 4) * ((lh + 3) // 4) * block
         out.append((lw, lh, n))
         off += n
     assert off == len(data), (off, len(data))
@@ -105,15 +110,38 @@ class ModTexturesTest(unittest.TestCase):
         self.assertEqual(left, [], "PNG textures in the level: run tools/mod_textures_dds.py (the engine cooks a PNG "
                                    "at run time)")
 
-    def test_sources_never_inside_the_mod(self):
-        """The sources (WebP) and the manifest live in mod/texture_sources, outside the folder copied into the game."""
+    def test_texture_sources_are_bundled(self):
+        """WebP sources stay outside the installed mod. Shared PNG sources are imported by the terrain packer."""
         self.assertEqual([str(p) for p in MOD.rglob("*.webp")], [])
         for rel, e in modtextures.manifest().items():
             self.assertTrue(rel.endswith(".dds"), rel)
             self.assertIn(e["format"], FMT_NAME, rel)
             self.assertIn(e["role"], ("color", "normal", "data"), rel)
-            self.assertTrue((ROOT / "mod" / "texture_sources" / e["source"]).is_file(), e["source"])
+            source = Path(modtextures.source_path(e))
+            self.assertTrue(source.is_file(), e["source"])
+            if e.get("source_in_level"):
+                self.assertIn(TERRAINS, source.parents)
             self.assertFalse((MOD / rel).exists(), f"{rel} is made at install: not in the tree")
+
+    def test_french_mesh_materials_use_dds_from_the_terrain_sources(self):
+        import numpy as np
+        from PIL import Image
+
+        materials = LEVEL / "art/shapes/beamngEarth/fr_road_surfaces.materials.json"
+        textures = set(re.findall(r'"/(levels/beamng_earth/art/terrains/fr_ground/[^"]+)"',
+                                  materials.read_text(encoding="utf-8")))
+        self.assertTrue(textures)
+        manifest = modtextures.manifest()
+        for rel in sorted(textures):
+            with self.subTest(rel=rel):
+                self.assertTrue(rel.endswith(".dds"))
+                entry = manifest[rel]
+                self.assertTrue(entry["source_in_level"])
+                if entry.get("skip_largest_mip"):
+                    with Image.open(modtextures.source_path(entry)) as im:
+                        pixels = np.asarray(im)
+                        for row, col in ((0, 1), (1, 0), (1, 1)):
+                            np.testing.assert_array_equal(pixels[::2, ::2], pixels[row::2, col::2])
 
     def test_every_material_texture_exists(self):
         lower = {str(p).lower() for p in LEVEL.rglob("*")}
@@ -147,6 +175,11 @@ class ModTexturesTest(unittest.TestCase):
                     data = (Path(d) / rel).read_bytes()
                     self.assertEqual(struct.unpack_from("<I", data, 128)[0], FMT_NAME[e["format"]])
                     check_pow2_mips(self, data, rel)
+                    if e.get("skip_largest_mip"):
+                        from PIL import Image
+
+                        with Image.open(e["path"]) as source:
+                            self.assertEqual(dds_levels(data)[0][:2], tuple(side // 2 for side in source.size))
             self.assertTrue(modtextures.current(d, todo))
             self.assertEqual(modtextures.reusable(d, todo), set(todo))
             # one texture of each kind again on one thread: the same bytes (deterministic)

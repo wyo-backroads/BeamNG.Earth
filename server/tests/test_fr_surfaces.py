@@ -14,6 +14,7 @@ import franceroads
 import frsurfaces
 import geodesy
 import imagery
+import modtextures
 import roadmesh
 import sidewalks
 import surface
@@ -60,7 +61,7 @@ class FrenchSurfaces(unittest.TestCase):
                         # The original fade is compiled by modtextures.py from the shared texture manifest.
                         continue
                     if (entry := packed.get(value.lstrip('/'))) is not None:
-                        self.assertTrue((TEXTURE_SOURCES / entry['source']).is_file(), entry)
+                        self.assertTrue(Path(modtextures.source_path(entry)).is_file(), entry)
                         continue
                     self.assertTrue(path.is_file(), path)
         dirt = mats[frsurfaces.road_material('bne_dirt_gravel')]
@@ -82,7 +83,7 @@ class FrenchSurfaces(unittest.TestCase):
             self.assertIn('opacityMap', stage)
             self.assertNotIn('baseColorMap', stage)
             self.assertNotIn('normalMap', stage)
-        with Image.open(MOD / main['normalMap'].lstrip('/')) as normal:
+        with Image.open((MOD / main['normalMap'].lstrip('/')).with_suffix('.png')) as normal:
             xy = np.asarray(normal)[..., :2].astype(np.float64) / 127.5 - 1
             self.assertLess(np.sqrt(np.mean(xy ** 2)), .14)
         with Image.open(MOD / frsurfaces.DIR.lstrip('/') / 'variation_o.png') as opacity:
@@ -93,7 +94,7 @@ class FrenchSurfaces(unittest.TestCase):
     def test_millau_deck_has_matte_aggregate_without_a_normal_pattern(self):
         mats = json.loads(MATERIALS.read_text())
         stage = mats[frsurfaces.road_material(frsurfaces.MILLAU_ASPHALT)]['Stages'][0]
-        self.assertTrue(stage['baseColorMap'].endswith('/fr_ground/asphalt_b.png'))
+        self.assertTrue(stage['baseColorMap'].endswith('/fr_ground/asphalt_b.dds'))
         self.assertNotIn('normalMap', stage)
         self.assertGreaterEqual(stage['roughnessFactor'], .94)
 

@@ -223,7 +223,7 @@
         ],
         "metallicFactor": 0.0,
         "roughnessFactor": 0.57,
-        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_urban_furniture/postbox_label.color.png"
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_urban_furniture/postbox_label.color.dds"
       }
     ],
     "persistentId": "709b0810-fcb6-5fce-a5c5-1f4baf175137"
@@ -243,7 +243,7 @@
         ],
         "metallicFactor": 0.0,
         "roughnessFactor": 0.59,
-        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_urban_furniture/bench_grain.color.png"
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_urban_furniture/bench_grain.color.dds"
       }
     ],
     "persistentId": "cad67749-b7b7-540e-b72c-3fa48238e1e7"
@@ -263,7 +263,7 @@
         ],
         "metallicFactor": 0.0,
         "roughnessFactor": 0.57,
-        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_urban_furniture/bench_grain.color.png"
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_urban_furniture/bench_grain.color.dds"
       }
     ],
     "persistentId": "c46c41d3-e364-5b65-b635-df0cda8e4686"
@@ -283,7 +283,7 @@
         ],
         "metallicFactor": 0.0,
         "roughnessFactor": 0.64,
-        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_urban_furniture/bench_grain.color.png"
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_urban_furniture/bench_grain.color.dds"
       }
     ],
     "persistentId": "0217663b-05bc-51e1-a41f-eded63a7afb0"

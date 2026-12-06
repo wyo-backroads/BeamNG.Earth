@@ -7,9 +7,12 @@ has deadlocked the game under heavy loading: 2026-11-11), but BC7 / BC5 / BC4 ha
 from), and install.py encodes them into the installed mod at the paths the materials name (earthfast.texture_dds_files,
 native/earthfast/src/texdds.rs: deterministic, every CPU).
 
-    mod/texture_sources/textures.json   {"textures": {DDS path in the mod: {"source": path under mod/texture_sources,
-                                         "format": "BC7_SRGB" | "BC7" | "BC5" | "BC4", "role": "color" | "normal" |
-                                         "data", "derive": "" | "normal_fft:S" | ...}}}
+    mod/texture_sources/textures.json   { "textures": { DDS path in the mod: { "source": source path,
+      "format": "BC7_SRGB" | "BC7" | "BC5" | "BC4", "role": "color" | "normal" | "data",
+      "derive": "" | "normal_fft:S" | ... } } }
+
+A source may also be part of the level ("source_in_level": true), for a PNG still used by the terrain packer.
+"skip_largest_mip": true drops a mip whose samples were doubled for the terrain packer.
 
 The installed copy keeps STAMP (<mod>/.bne_textures.json): each DDS's key (its source's SHA-256, its format, role,
 derive and the encoder's TEXDDS_ID) and its own SHA-256, so an update encodes only the textures whose key changed
@@ -18,6 +21,7 @@ server's client zip)."""
 import hashlib
 import json
 import os
+import struct
 import sys
 import time
 
@@ -26,6 +30,7 @@ SOURCES = os.path.join(ROOT, "mod", "texture_sources")
 MANIFEST = os.path.join(SOURCES, "textures.json")
 STAMP = ".bne_textures.json"
 NATIVE = 648                    # the earthfast version with texdds (648: its "coverage" derive, the twig cards' mips)
+DDS_BATCH_SIZE = 24             # the encoder holds all of a batch's decoded levels and outputs in memory
 
 
 class TexturesError(RuntimeError):
@@ -67,6 +72,12 @@ def _sha256_file(path):
     return h.hexdigest()
 
 
+def source_path(entry, sources=SOURCES):
+    """Locate an authoring source or a shared texture that is also part of the level."""
+    root = os.path.join(os.path.dirname(sources), "beamng_earth") if entry.get("source_in_level") else sources
+    return os.path.join(root, *entry["source"].split("/"))
+
+
 def plan(sources=SOURCES, entries=None, *, env=None):
     """Plan enabled textures, skipping opt-in sources before any file access.
 
@@ -91,19 +102,20 @@ def plan(sources=SOURCES, entries=None, *, env=None):
     hashes = {}
     out = {}
     for rel, e in sorted(entries.items()):
-        src = overrides.get(e["source"]) or os.path.join(sources, *e["source"].split("/"))
+        src = overrides.get(e["source"]) or source_path(e, sources)
         if src not in hashes:
             try:
                 hashes[src] = _sha256_file(src)
             except OSError as err:
                 raise TexturesError(f"texture source missing: {err}") from None
-        key = hashlib.sha256("\0".join((texdds, e["format"], e["role"], e.get("derive", ""), hashes[src]))
-                             .encode()).hexdigest()
+        parts = (texdds, e["format"], e["role"], e.get("derive", ""), hashes[src])
+        mip = ("skip-largest-mip",) if e.get("skip_largest_mip") else ()
+        key = hashlib.sha256("\0".join(parts + mip).encode()).hexdigest()
         out[rel] = dict(e, path=src, key=key)
         if e["source"] in overrides:
-            fallback = os.path.join(sources, *e["source"].split("/"))
-            fallback_key = hashlib.sha256("\0".join((texdds, e["format"], e["role"], e.get("derive", ""),
-                                                    _sha256_file(fallback))).encode()).hexdigest()
+            fallback = source_path(e, sources)
+            fallback_key = hashlib.sha256("\0".join(parts[:-1] + (_sha256_file(fallback),) + mip)
+                                          .encode()).hexdigest()
             out[rel]["fallback"] = dict(path=fallback, key=fallback_key)
     return out
 
@@ -140,6 +152,28 @@ def current(mod_dir, todo):
     return set(read_stamp(mod_dir)) == set(todo) and reusable(mod_dir, todo) == set(todo)
 
 
+def _skip_largest_mip(path, fmt):
+    """Keep the native DDS mip chain from level 1 down, without decoding the blocks."""
+    with open(path, "rb") as f:
+        header = bytearray(f.read(148))
+        if len(header) != 148 or header[:4] != b"DDS " or header[84:88] != b"DX10":
+            raise TexturesError(f"unexpected DDS header in {path}")
+        height, width, size, _, mips = struct.unpack_from("<IIIII", header, 12)
+        if mips < 3 or min(width, height) < 8:
+            raise TexturesError(f"cannot drop the largest mip in {path}")
+        f.seek(size, os.SEEK_CUR)
+        payload = f.read()
+    half_w, half_h = width // 2, height // 2
+    block = 8 if fmt == "BC4" else 16
+    size = ((half_w + 3) // 4) * ((half_h + 3) // 4) * block
+    struct.pack_into("<III", header, 12, half_h, half_w, size)
+    struct.pack_into("<I", header, 28, mips - 1)
+    with open(path + ".trim", "wb") as f:
+        f.write(header)
+        f.write(payload)
+    os.replace(path + ".trim", path)
+
+
 def build(mod_dir, todo, keep=(), threads=0, cache_dir=None):
     """Encode every DDS of `todo` not in `keep` into mod_dir (a copy of mod/beamng_earth), then write the stamp.
     cache_dir: a folder of <key>.dds kept between builds (tools/package.py). Returns (encoded, reused, seconds)."""
@@ -159,21 +193,26 @@ def build(mod_dir, todo, keep=(), threads=0, cache_dir=None):
             continue
         jobs.append((e["path"], dst, e["format"], e["role"], e.get("derive", "")))
         names.append(rel)
-    if jobs:
-        errs = native().texture_dds_files(jobs, int(threads or os.cpu_count() or 4))
+    for first in range(0, len(jobs), DDS_BATCH_SIZE):
+        batch = jobs[first:first + DDS_BATCH_SIZE]
+        batch_names = names[first:first + DDS_BATCH_SIZE]
+        errs = native().texture_dds_files(batch, int(threads or os.cpu_count() or 4))
         # Optional sources must not make an otherwise valid bundled install fail.
         # Retry only failed optional cliff maps, and stamp the actual fallback.
-        for i, (name, err) in enumerate(zip(names, errs)):
+        for i, (name, err) in enumerate(zip(batch_names, errs)):
             fallback = todo[name].get("fallback")
             if err and fallback:
-                src, dst, fmt, role, derive = jobs[i]
+                _, dst, fmt, role, derive = batch[i]
                 print(f"Cliffs: optional {name} could not be encoded; using bundled texture.")
                 errs[i] = native().texture_dds_files([(fallback["path"], dst, fmt, role, derive)], 1)[0]
                 if not errs[i]:
                     todo[name].update(fallback)
-        bad = [f"{n}: {err}" for n, err in zip(names, errs) if err]
+        bad = [f"{n}: {err}" for n, err in zip(batch_names, errs) if err]
         if bad:
             raise TexturesError("could not make the textures:\n  " + "\n  ".join(bad[:10]))
+        for name, job in zip(batch_names, batch):
+            if todo[name].get("skip_largest_mip"):
+                _skip_largest_mip(job[1], todo[name]["format"])
     stamp = {}
     for rel, e in sorted(todo.items()):
         path = os.path.join(mod_dir, *rel.split("/"))

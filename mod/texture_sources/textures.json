@@ -1145,8 +1145,18 @@
    "format": "BC7_SRGB",
    "role": "color"
   },
+  "levels/beamng_earth/art/shapes/beamngEarth/fr_urban_furniture/bench_grain.color.dds": {
+   "source": "levels/beamng_earth/art/shapes/beamngEarth/fr_urban_furniture/bench_grain.color.webp",
+   "format": "BC7_SRGB",
+   "role": "color"
+  },
   "levels/beamng_earth/art/shapes/beamngEarth/fr_urban_furniture/community_notice.color.dds": {
    "source": "levels/beamng_earth/art/shapes/beamngEarth/fr_urban_furniture/community_notice.color.webp",
+   "format": "BC7_SRGB",
+   "role": "color"
+  },
+  "levels/beamng_earth/art/shapes/beamngEarth/fr_urban_furniture/postbox_label.color.dds": {
+   "source": "levels/beamng_earth/art/shapes/beamngEarth/fr_urban_furniture/postbox_label.color.webp",
    "format": "BC7_SRGB",
    "role": "color"
   },
@@ -1604,6 +1614,252 @@
    "source": "levels/beamng_earth/art/shapes/beamngEarth/wetsky/bne_wetsky_overcast_open_5.webp",
    "format": "BC7_SRGB",
    "role": "color"
+  },
+  "levels/beamng_earth/art/terrains/fr_ground/arrows_o.dds": {
+   "source": "levels/beamng_earth/art/terrains/fr_ground/arrows_o.png",
+   "source_in_level": true,
+   "format": "BC4",
+   "role": "data"
+  },
+  "levels/beamng_earth/art/terrains/fr_ground/asphalt_b.dds": {
+   "source": "levels/beamng_earth/art/terrains/fr_ground/asphalt_b.png",
+   "source_in_level": true,
+   "format": "BC7",
+   "role": "color",
+   "skip_largest_mip": true
+  },
+  "levels/beamng_earth/art/terrains/fr_ground/asphalt_nm.dds": {
+   "source": "levels/beamng_earth/art/terrains/fr_ground/asphalt_nm.png",
+   "source_in_level": true,
+   "format": "BC5",
+   "role": "normal",
+   "skip_largest_mip": true
+  },
+  "levels/beamng_earth/art/terrains/fr_ground/brick_b.dds": {
+   "source": "levels/beamng_earth/art/terrains/fr_ground/brick_b.png",
+   "source_in_level": true,
+   "format": "BC7",
+   "role": "color",
+   "skip_largest_mip": true
+  },
+  "levels/beamng_earth/art/terrains/fr_ground/brick_nm.dds": {
+   "source": "levels/beamng_earth/art/terrains/fr_ground/brick_nm.png",
+   "source_in_level": true,
+   "format": "BC5",
+   "role": "normal",
+   "skip_largest_mip": true
+  },
+  "levels/beamng_earth/art/terrains/fr_ground/chalk_b.dds": {
+   "source": "levels/beamng_earth/art/terrains/fr_ground/chalk_b.png",
+   "source_in_level": true,
+   "format": "BC7",
+   "role": "color",
+   "skip_largest_mip": true
+  },
+  "levels/beamng_earth/art/terrains/fr_ground/chalk_nm.dds": {
+   "source": "levels/beamng_earth/art/terrains/fr_ground/chalk_nm.png",
+   "source_in_level": true,
+   "format": "BC5",
+   "role": "normal",
+   "skip_largest_mip": true
+  },
+  "levels/beamng_earth/art/terrains/fr_ground/cracks_o.dds": {
+   "source": "levels/beamng_earth/art/terrains/fr_ground/cracks_o.png",
+   "source_in_level": true,
+   "format": "BC4",
+   "role": "data"
+  },
+  "levels/beamng_earth/art/terrains/fr_ground/dry_grass_b.dds": {
+   "source": "levels/beamng_earth/art/terrains/fr_ground/dry_grass_b.png",
+   "source_in_level": true,
+   "format": "BC7",
+   "role": "color",
+   "skip_largest_mip": true
+  },
+  "levels/beamng_earth/art/terrains/fr_ground/dry_grass_nm.dds": {
+   "source": "levels/beamng_earth/art/terrains/fr_ground/dry_grass_nm.png",
+   "source_in_level": true,
+   "format": "BC5",
+   "role": "normal",
+   "skip_largest_mip": true
+  },
+  "levels/beamng_earth/art/terrains/fr_ground/edge_o.dds": {
+   "source": "levels/beamng_earth/art/terrains/fr_ground/edge_o.png",
+   "source_in_level": true,
+   "format": "BC4",
+   "role": "data"
+  },
+  "levels/beamng_earth/art/terrains/fr_ground/gravel_b.dds": {
+   "source": "levels/beamng_earth/art/terrains/fr_ground/gravel_b.png",
+   "source_in_level": true,
+   "format": "BC7",
+   "role": "color",
+   "skip_largest_mip": true
+  },
+  "levels/beamng_earth/art/terrains/fr_ground/gravel_nm.dds": {
+   "source": "levels/beamng_earth/art/terrains/fr_ground/gravel_nm.png",
+   "source_in_level": true,
+   "format": "BC5",
+   "role": "normal",
+   "skip_largest_mip": true
+  },
+  "levels/beamng_earth/art/terrains/fr_ground/leaves_o.dds": {
+   "source": "levels/beamng_earth/art/terrains/fr_ground/leaves_o.png",
+   "source_in_level": true,
+   "format": "BC4",
+   "role": "data"
+  },
+  "levels/beamng_earth/art/terrains/fr_ground/limestone_b.dds": {
+   "source": "levels/beamng_earth/art/terrains/fr_ground/limestone_b.png",
+   "source_in_level": true,
+   "format": "BC7",
+   "role": "color",
+   "skip_largest_mip": true
+  },
+  "levels/beamng_earth/art/terrains/fr_ground/limestone_nm.dds": {
+   "source": "levels/beamng_earth/art/terrains/fr_ground/limestone_nm.png",
+   "source_in_level": true,
+   "format": "BC5",
+   "role": "normal",
+   "skip_largest_mip": true
+  },
+  "levels/beamng_earth/art/terrains/fr_ground/litter_b.dds": {
+   "source": "levels/beamng_earth/art/terrains/fr_ground/litter_b.png",
+   "source_in_level": true,
+   "format": "BC7",
+   "role": "color",
+   "skip_largest_mip": true
+  },
+  "levels/beamng_earth/art/terrains/fr_ground/litter_nm.dds": {
+   "source": "levels/beamng_earth/art/terrains/fr_ground/litter_nm.png",
+   "source_in_level": true,
+   "format": "BC5",
+   "role": "normal",
+   "skip_largest_mip": true
+  },
+  "levels/beamng_earth/art/terrains/fr_ground/loam_b.dds": {
+   "source": "levels/beamng_earth/art/terrains/fr_ground/loam_b.png",
+   "source_in_level": true,
+   "format": "BC7",
+   "role": "color",
+   "skip_largest_mip": true
+  },
+  "levels/beamng_earth/art/terrains/fr_ground/loam_nm.dds": {
+   "source": "levels/beamng_earth/art/terrains/fr_ground/loam_nm.png",
+   "source_in_level": true,
+   "format": "BC5",
+   "role": "normal",
+   "skip_largest_mip": true
+  },
+  "levels/beamng_earth/art/terrains/fr_ground/long_dash_o.dds": {
+   "source": "levels/beamng_earth/art/terrains/fr_ground/long_dash_o.png",
+   "source_in_level": true,
+   "format": "BC4",
+   "role": "data"
+  },
+  "levels/beamng_earth/art/terrains/fr_ground/marking_b.dds": {
+   "source": "levels/beamng_earth/art/terrains/fr_ground/marking_b.png",
+   "source_in_level": true,
+   "format": "BC7",
+   "role": "color"
+  },
+  "levels/beamng_earth/art/terrains/fr_ground/meadow_b.dds": {
+   "source": "levels/beamng_earth/art/terrains/fr_ground/meadow_b.png",
+   "source_in_level": true,
+   "format": "BC7",
+   "role": "color",
+   "skip_largest_mip": true
+  },
+  "levels/beamng_earth/art/terrains/fr_ground/meadow_nm.dds": {
+   "source": "levels/beamng_earth/art/terrains/fr_ground/meadow_nm.png",
+   "source_in_level": true,
+   "format": "BC5",
+   "role": "normal",
+   "skip_largest_mip": true
+  },
+  "levels/beamng_earth/art/terrains/fr_ground/mud_b.dds": {
+   "source": "levels/beamng_earth/art/terrains/fr_ground/mud_b.png",
+   "source_in_level": true,
+   "format": "BC7",
+   "role": "color",
+   "skip_largest_mip": true
+  },
+  "levels/beamng_earth/art/terrains/fr_ground/mud_nm.dds": {
+   "source": "levels/beamng_earth/art/terrains/fr_ground/mud_nm.png",
+   "source_in_level": true,
+   "format": "BC5",
+   "role": "normal",
+   "skip_largest_mip": true
+  },
+  "levels/beamng_earth/art/terrains/fr_ground/patch_o.dds": {
+   "source": "levels/beamng_earth/art/terrains/fr_ground/patch_o.png",
+   "source_in_level": true,
+   "format": "BC4",
+   "role": "data"
+  },
+  "levels/beamng_earth/art/terrains/fr_ground/pavers_b.dds": {
+   "source": "levels/beamng_earth/art/terrains/fr_ground/pavers_b.png",
+   "source_in_level": true,
+   "format": "BC7",
+   "role": "color",
+   "skip_largest_mip": true
+  },
+  "levels/beamng_earth/art/terrains/fr_ground/pavers_nm.dds": {
+   "source": "levels/beamng_earth/art/terrains/fr_ground/pavers_nm.png",
+   "source_in_level": true,
+   "format": "BC5",
+   "role": "normal",
+   "skip_largest_mip": true
+  },
+  "levels/beamng_earth/art/terrains/fr_ground/pothole_o.dds": {
+   "source": "levels/beamng_earth/art/terrains/fr_ground/pothole_o.png",
+   "source_in_level": true,
+   "format": "BC4",
+   "role": "data"
+  },
+  "levels/beamng_earth/art/terrains/fr_ground/seam_o.dds": {
+   "source": "levels/beamng_earth/art/terrains/fr_ground/seam_o.png",
+   "source_in_level": true,
+   "format": "BC4",
+   "role": "data"
+  },
+  "levels/beamng_earth/art/terrains/fr_ground/setts_b.dds": {
+   "source": "levels/beamng_earth/art/terrains/fr_ground/setts_b.png",
+   "source_in_level": true,
+   "format": "BC7",
+   "role": "color",
+   "skip_largest_mip": true
+  },
+  "levels/beamng_earth/art/terrains/fr_ground/setts_nm.dds": {
+   "source": "levels/beamng_earth/art/terrains/fr_ground/setts_nm.png",
+   "source_in_level": true,
+   "format": "BC5",
+   "role": "normal",
+   "skip_largest_mip": true
+  },
+  "levels/beamng_earth/art/terrains/fr_ground/stain_o.dds": {
+   "source": "levels/beamng_earth/art/terrains/fr_ground/stain_o.png",
+   "source_in_level": true,
+   "format": "BC4",
+   "role": "data"
+  },
+  "levels/beamng_earth/art/terrains/fr_ground/tread_o.dds": {
+   "source": "levels/beamng_earth/art/terrains/fr_ground/tread_o.png",
+   "source_in_level": true,
+   "format": "BC4",
+   "role": "data"
+  },
+  "levels/beamng_earth/art/terrains/fr_ground/variation_o.dds": {
+   "source": "levels/beamng_earth/art/terrains/fr_ground/variation_o.png",
+   "source_in_level": true,
+   "format": "BC4",
+   "role": "data"
+  },
+  "levels/beamng_earth/art/terrains/fr_ground/zebra_o.dds": {
+   "source": "levels/beamng_earth/art/terrains/fr_ground/zebra_o.png",
+   "source_in_level": true,
+   "format": "BC4",
+   "role": "data"
   },
   "levels/beamng_earth/art/weather/bngEarth_bolt.data.dds": {
    "source": "levels/beamng_earth/art/weather/bngEarth_bolt.data.webp",

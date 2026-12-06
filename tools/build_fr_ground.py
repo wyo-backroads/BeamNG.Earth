@@ -185,18 +185,18 @@ def build_roads(out):
             # of the road below, whose aggregate runs at the road's metric UVs.
             colour = tuple(round(c * .214, 4) for c in colour)
         elif source == frsurfaces.MILLAU_ASPHALT:
-            stage["baseColorMap"] = f"{frsurfaces.DIR}asphalt_b.png"
+            stage["baseColorMap"] = f"{frsurfaces.DIR}asphalt_b.dds"
         elif source in frsurfaces.WALK_CONCRETE:
             stage.update(baseColorMap="/levels/beamng_earth/art/shapes/beamngEarth/eu_surfaces/concrete.color.dds",
                          useAnisotropic=True)
         elif kind == "concrete":
             stage.update(baseColorMap=base + "concrete.color.dds", normalMap=base + "concrete.normal.dds")
         else:
-            stage.update(baseColorMap=f"{frsurfaces.DIR}{kind}_b.png", normalMap=f"{frsurfaces.DIR}{kind}_nm.png")
+            stage.update(baseColorMap=f"{frsurfaces.DIR}{kind}_b.dds", normalMap=f"{frsurfaces.DIR}{kind}_nm.dds")
         if source in frsurfaces.ASPHALT_PLANAR:
             stage["useAnisotropic"] = True
         if source in frsurfaces.ROAD_MASK:
-            stage["opacityMap"] = f"{frsurfaces.DIR}{frsurfaces.ROAD_MASK[source]}_o.png"
+            stage["opacityMap"] = f"{frsurfaces.DIR}{frsurfaces.ROAD_MASK[source]}_o.dds"
             template = {**template, "translucent": True, "translucentZWrite": False, "translucentRecvShadows": True,
                         "castShadows": False}
         if source == "bne_deck_concrete":
@@ -207,10 +207,10 @@ def build_roads(out):
                            "persistentId": str(uuid.uuid5(uuid.NAMESPACE_URL, name))}
     for source, (kind, colour) in frsurfaces.MARKINGS.items():
         name = frsurfaces.road_material(source)
-        stage = {"baseColorMap": f"{frsurfaces.DIR}marking_b.png", "baseColorFactor": [*colour, 1.],
+        stage = {"baseColorMap": f"{frsurfaces.DIR}marking_b.dds", "baseColorFactor": [*colour, 1.],
                  "metallicFactor": 0, "roughnessFactor": .87}
         if kind != "paint":
-            stage["opacityMap"] = f"{frsurfaces.DIR}{kind}_o.png"
+            stage["opacityMap"] = f"{frsurfaces.DIR}{kind}_o.dds"
         materials[name] = {"name": name, "mapTo": name, "class": "Material", "version": 1.5,
                            "Stages": [stage], "persistentId": str(uuid.uuid5(uuid.NAMESPACE_URL, name)),
                            "castShadows": False, "translucent": kind != "paint", "translucentZWrite": False,

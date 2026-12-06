@@ -33,8 +33,9 @@ flag either, so the engine treats the DDS as it treated the PNG. Sides that are 
 them in the source (the engine refuses other sizes compressed). Mips (native texdds.rs): the full chain to 1 x 1,
 2 x 2 box averages, colour in linear light (alpha-weighted where alpha varies), data as they are, normals renormalised.
 
-Not converted: terrain sources (levels/*/art/terrains: heightmaps and layer maps are imported, the TerrainMaterial maps
-go through the terrain packer, not the cooker), the UI's images (CEF), the level preview."""
+Not automatically converted: terrain sources (levels/*/art/terrains: heightmaps and layer maps are imported,
+the TerrainMaterial maps go through the terrain packer), the UI's images (CEF), the level preview. Ordinary materials
+may use DDS versions of terrain sources via explicit source_in_level entries."""
 import argparse
 import io
 import json
@@ -188,7 +189,7 @@ def pixels(entry_or_bytes, derive=""):
     """A PIL image of what the encoder takes for a manifest entry (or a source's bytes and its derive)."""
     ef = modtextures.native()
     if isinstance(entry_or_bytes, dict):
-        with open(os.path.join(SOURCES, *entry_or_bytes["source"].split("/")), "rb") as f:
+        with open(modtextures.source_path(entry_or_bytes, SOURCES), "rb") as f:
             data = f.read()
         derive = entry_or_bytes.get("derive", "")
     else:

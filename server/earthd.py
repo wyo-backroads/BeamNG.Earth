@@ -7071,6 +7071,13 @@ class Server:
         return self.map_on() or any(c.eye_clearance() > FLY_TEX_EYE_M for c in self.connections
                                     if hasattr(c, "eye_clearance"))
 
+    def clear_imagery_memory(self):
+        """Shed the active imagery caches, including a coarse view or separate map source if opened."""
+        images = (self.imagery, getattr(self, "_coarse_im", None), getattr(self.map_tiles, "imagery", None))
+        for im in dict.fromkeys(images):
+            if im:
+                im.clear_memory()
+
     def far_limit(self):
         """Far tiles built at once (far_gate): far_drive while driving (the game needs its cores), every worker with
         the 3D map open (the game paused) or while the loading boost is on (the player waits)."""
@@ -12875,9 +12882,18 @@ async def main_async(args, restart=None):
         server.start_late(late_pool)
     if budget.TREE_MB or budget.LOW_FREE_GB:    # (this process's own caches: dropped by the free memory / the budget)
         import rangeread
+        import weakref
+
+        server_ref = weakref.ref(server)
+
+        def shed_imagery():
+            if (live := server_ref()) is not None:
+                live.clear_imagery_memory()
+
         budget.register_shed(server.dem.clear_memory)
         if mapdata is not None:
             budget.register_shed(mapdata.clear_memory)
+        budget.register_shed(shed_imagery)
         budget.register_shed(rangeread.clear_memory)
     if hasattr(getattr(server.far_pool, "local", server.far_pool), "want"):
         getattr(server.far_pool, "local", server.far_pool).want = server.far_limit     # (ElasticPool: extras on a boost)

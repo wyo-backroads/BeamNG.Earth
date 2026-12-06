@@ -296,6 +296,34 @@ class ElasticPoolTest(unittest.TestCase):
         [f.result(timeout=60) for f in [p.submit(abs, -i) for i in range(3)]]
         self.assertFalse(p.reap_step(10 ** 6))
 
+    def test_idle_extras_release_memory_after_their_jobs_finish(self):
+        import budget
+        import time
+
+        p = self._pool()
+        futs = [p.submit(time.sleep, 0.5) for _ in range(3)]
+        ex = p.extra
+        self.assertIsNotNone(ex)
+        with unittest.mock.patch.object(budget, "OVER", True):
+            self.assertFalse(p.reap_step(1000.0), "keep all running burst jobs")
+            extra_work = ex.inflight
+            base = p.submit(abs, -7)
+            self.assertLessEqual(ex.inflight, extra_work, "new work goes to the base under pressure")
+            for f in futs:
+                self.assertIsNone(f.result(timeout=60))
+            self.assertEqual(base.result(timeout=60), 7)
+            deadline = time.monotonic() + 10
+            while ex.inflight and time.monotonic() < deadline:
+                time.sleep(0.05)
+            with self.assertLogs("earthd.pools", "INFO"):
+                self.assertTrue(p.reap_step(1001.0), "shed idle extras without the normal wait")
+            self.assertIsNone(p.extra)
+            self.assertEqual(p.submit(abs, -8).result(timeout=60), 8)
+        futs = [p.submit(time.sleep, 0.2) for _ in range(3)]
+        self.assertIsNotNone(p.extra, "a later burst can reconnect after memory recovers")
+        for f in futs:
+            f.result(timeout=60)
+
 
 class RotateTest(unittest.TestCase):
     """The memory watch (budget.ROTATE_MB): a pool whose process is over it gets fresh processes; the jobs already given

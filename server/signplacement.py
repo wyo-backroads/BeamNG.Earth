@@ -47,6 +47,57 @@ def cross(a, b):
     return a[..., 0] * b[..., 1] - a[..., 1] * b[..., 0]
 
 
+def _segment_clears(a, b, ring, pad):
+    if inside(a, ring) or inside(b, ring):
+        return False
+    v = b - a
+    e = np.roll(ring, -1, axis=0) - ring
+    den = cross(v, e)
+    active = abs(den) > 1e-10
+    t = cross(ring - a, e) / np.where(active, den, 1.0)
+    u = cross(ring - a, v) / np.where(active, den, 1.0)
+    if (active & (t >= 0) & (t <= 1) & (u >= 0) & (u <= 1)).any():
+        return False
+    # Includes collinear grazing and very close wall edges.
+    along = np.clip(((ring - a) * v).sum(1) / max(float(dnp.matmul(v, v)), 1e-12), 0, 1)
+    edge_to_ray = float(dnp.norm(ring - a - along[:, None] * v, axis=1).min())
+    return not min(distance(a, ring), distance(b, ring), edge_to_ray) < pad
+
+
+def _outline_clears(footprint, edges, ring, pad):
+    """Check a pair once instead of querying and projecting each side separately."""
+    if inside(ring[0], footprint):
+        return False
+    if len(footprint) * len(ring) > 4096:
+        # Keep the working arrays bounded for large, irregular map outlines.
+        return all(_segment_clears(a, b, ring, pad) for a, b in zip(footprint, np.roll(footprint, -1, axis=0)))
+    end = np.roll(ring, -1, axis=0)
+    across = end[None, :, :] - ring[None, :, :]
+    along = edges[:, None, :]
+    delta = ring[None, :, :] - footprint[:, None, :]
+    den = cross(along, across)
+    active = np.abs(den) > 1e-10
+    den = np.where(active, den, 1.0)
+    t = cross(delta, across) / den
+    u = cross(delta, along) / den
+    if (active & (t >= 0) & (t <= 1) & (u >= 0) & (u <= 1)).any():
+        return False
+    dy = across[0, :, 1]
+    ordinate = footprint[:, None, 1]
+    crosses = (ring[None, :, 1] > ordinate) != (end[None, :, 1] > ordinate)
+    x = ring[None, :, 0] - delta[:, :, 1] * across[0, :, 0] / np.where(abs(dy) > 1e-12, dy, 1.0)
+    if (np.count_nonzero(crosses & (x > footprint[:, None, 0]), axis=1) % 2).any():
+        return False
+    if pad == 0.0:
+        return True
+    # Every vertex against the other polygon's segments also covers collinear grazing.
+    on_footprint = np.clip((delta * along).sum(2) / np.maximum((along * along).sum(2), 1e-12), 0, 1)
+    if dnp.norm(delta - on_footprint[:, :, None] * along, axis=2).min() < pad:
+        return False
+    on_ring = np.clip((-delta * across).sum(2) / np.maximum((across * across).sum(2), 1e-12), 0, 1)
+    return bool(dnp.norm(-delta - on_ring[:, :, None] * across, axis=2).min() >= pad)
+
+
 @dataclass
 class Wall:
     ring: np.ndarray
@@ -108,7 +159,8 @@ class Context:
 
     def _near_bounds(self, lo, hi):
         self._load_footprints()
-        return np.flatnonzero(np.all(self.lo <= hi, axis=1) & np.all(self.hi >= lo, axis=1))
+        return np.flatnonzero((self.lo[:, 0] <= hi[0]) & (self.lo[:, 1] <= hi[1])
+                              & (self.hi[:, 0] >= lo[0]) & (self.hi[:, 1] >= lo[1]))
 
     def _near(self, lo, hi):
         self.rings  # Restore the public list's indices when source rings were deferred.
@@ -131,45 +183,38 @@ class Context:
                 return False
         return True
 
-    def clear_polygon(self, footprint, pad=0.15):
-        """A structure's footprint clears the outlines, even when it surrounds one entirely."""
+    def clear_polygon(self, footprint, pad=0.15, *, omit=None):
+        """Check the complete footprint, optionally skipping one source outline by index."""
         footprint = ring_of(footprint)
         if footprint is None:
             return False
         if self._rocks is not None and not self._rocks.clear_polygon(footprint, pad):
             return False
         near = self._near_bounds(footprint.min(0) - pad, footprint.max(0) + pad)
+        if omit is not None:
+            near = near[near != omit]
         if not len(near):
             return True
-        if any(inside(r[0], footprint) for i in near if (r := self._ring(i)) is not None):
-            return False
-        return all(self.visible(a, b, pad) for a, b in zip(footprint, np.roll(footprint, -1, axis=0)))
+        ends = np.roll(footprint, -1, axis=0)
+        if pad < 0.0:
+            if any(inside(r[0], footprint) for i in near if (r := self._ring(i)) is not None):
+                return False
+            return all(self.visible(a, b, pad, omit=omit) for a, b in zip(footprint, ends))
+        edges = ends - footprint
+        return all(_outline_clears(footprint, edges, r, pad) for i in near if (r := self._ring(i)) is not None)
 
-    def visible(self, eye, target, pad=0.06):
+    def visible(self, eye, target, pad=0.06, *, omit=None):
         a = np.asarray(eye)[:2]
         b = np.asarray(target)[:2]
         if self._rocks is not None and not self._rocks.visible(a, b, pad):
             return False
-        v = b - a
         lo = np.minimum(a, b) - pad
         hi = np.maximum(a, b) + pad
         for i in self._near_bounds(lo, hi):
-            r = self._ring(i)
-            if r is None:
+            if i == omit:
                 continue
-            if inside(a, r) or inside(b, r):
-                return False
-            e = np.roll(r, -1, axis=0) - r
-            den = cross(v, e)
-            active = abs(den) > 1e-10
-            t = cross(r - a, e) / np.where(active, den, 1.0)
-            u = cross(r - a, v) / np.where(active, den, 1.0)
-            if (active & (t >= 0) & (t <= 1) & (u >= 0) & (u <= 1)).any():
-                return False
-            # Includes collinear grazing and very close wall edges.
-            along = np.clip(((r - a) * v).sum(1) / max(float(dnp.matmul(v, v)), 1e-12), 0, 1)
-            edge_to_ray = float(dnp.norm(r - a - along[:, None] * v, axis=1).min())
-            if min(distance(a, r), distance(b, r), edge_to_ray) < pad:
+            r = self._ring(i)
+            if r is not None and not _segment_clears(a, b, r, pad):
                 return False
         return True
 
