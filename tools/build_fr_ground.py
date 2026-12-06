@@ -59,14 +59,15 @@ GRAIN = {
     "litter": ((80, 105, .26), (30, 38, .5), (18, 13, .15), (7, 7, .09)),
     "dry_grass": ((106, 160, .22), (52, 78, .2), (22, 34, .39), (7, 8, .19)),
     "sand": ((184, 172, .36), (97, 108, .28), (33, 42, .2), (6, 13, .16)),
-    "asphalt_macro": ((8, 20, .43), (4, 9, .31), (3, 5, .26)),
+    "asphalt_macro": ((17, 17, .43), (8, 8, .31), (4, 4, .26)),
     "meadow_macro": ((18, 17, .19), (9, 11, .35), (5, 6, .46)),
     "soil_macro": ((22, 14, .19), (12, 5, .33), (6, 3, .48)),
     "rock_macro": ((10, 18, .18), (5, 11, .38), (5, 5, .44)),
     "snow_macro": ((15, 11, .19), (6, 9, .34), (3, 6, .47)),
 }
-CONTRAST = {"asphalt": 11, "snow": 8, "sand": 10, "mud": 15, "limestone": 23, "setts": 28, "pavers": 23,
-            "brick": 25, "litter": 23}
+CONTRAST = {"asphalt": 7, "asphalt_macro": 8, "snow": 8, "sand": 10, "mud": 15, "limestone": 23, "setts": 28,
+            "pavers": 23, "brick": 25, "litter": 23}
+ASPHALT_NORMAL = {"asphalt": .18, "asphalt_macro": .5}
 
 
 def relief(rng, kind):
@@ -95,7 +96,7 @@ def road_mask(kind):
     if kind == "tread":
         return .6 * np.exp(-((x - .5 + .018 * soft) / .25) ** 4) * (.65 + .16 * fine)
     if kind == "variation":
-        return np.clip(.37 + .28 * soft, 0, .73)
+        return np.clip(.14 + .10 * soft, 0, .26) * np.sin(np.pi * x) ** 2
     if kind == "seam":
         return .82 * np.exp(-((x - .5 + .038 * soft) / .068) ** 2)
     if kind == "cracks":
@@ -149,6 +150,7 @@ def build(out):
         else:
             colour = np.repeat(colour[..., None], 3, axis=2)
         scale = 3.0 if kind.endswith("_macro") else 1.2 if kind in {"setts", "pavers", "brick"} else .65
+        scale = ASPHALT_NORMAL.get(kind, scale)
         dx = (np.roll(height, 1, 1) - np.roll(height, -1, 1)) * scale
         dy = (np.roll(height, -1, 0) - np.roll(height, 1, 0)) * scale
         normal = np.stack((dx, dy, np.ones_like(dx)), axis=-1)
@@ -178,10 +180,16 @@ def build_roads(out):
         })
         stage = {k: v for k, v in template["Stages"][0].items()
                  if not (k.endswith("Map") and k not in {"opacityMap", "opacityDetailMap"})}
-        if kind == "concrete":
+        if kind == "asphalt" and source in frsurfaces.ROAD_MASK:
+            # Keep the tint of a half-grey sRGB source in linear space. The wear mask supplies the variation on top
+            # of the road below, whose aggregate runs at the road's metric UVs.
+            colour = tuple(round(c * .214, 4) for c in colour)
+        elif kind == "concrete":
             stage.update(baseColorMap=base + "concrete.color.dds", normalMap=base + "concrete.normal.dds")
         else:
             stage.update(baseColorMap=f"{frsurfaces.DIR}{kind}_b.png", normalMap=f"{frsurfaces.DIR}{kind}_nm.png")
+        if source in frsurfaces.ASPHALT_PLANAR:
+            stage["useAnisotropic"] = True
         if source in frsurfaces.ROAD_MASK:
             stage["opacityMap"] = f"{frsurfaces.DIR}{frsurfaces.ROAD_MASK[source]}_o.png"
             template = {**template, "translucent": True, "translucentZWrite": False, "translucentRecvShadows": True,

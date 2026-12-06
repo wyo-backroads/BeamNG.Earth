@@ -2069,15 +2069,21 @@ def _slabs_from_tops(P, T, UV, M, tops, side):
 
 
 def deck(chunks, origin, piers=(), context=(), beams=(), ground=(), parapets=None, parapet_h=PARAPET_H,
-         low_parapet_decks=(), pads=()):
+         low_parapet_decks=(), pads=(), landmark=None):
     """The bridge decks of a tile as one colliding mesh: per "deck" chunk a slab of opaque concrete
     (DECK_SIDE) whose top is at the chunk's fixed heights (the road surface, drawn DECK_SKIN above it
     by build()), with sides and underside DECK_DEPTH below; the piers, and the truss beams (p, q, width, height:
     bridgetypes.truss_members) in painted steel (TRUSS_STEEL). (positions, tris, uvs, materials, tri
     material index) or None. ground: the tile's ground carriageways (roads.build_tile cover_out) for the parapet
-    test, drawn or not (with the roads painted into the ground the chunks have none). Pure."""
+    test, drawn or not (with the roads painted into the ground the chunks have none). A built landmark supplies
+    its structure below and above the usual roadway slab. Pure."""
     import roadrecovery
 
+    structure = (roadrecovery.detail('landmark bridge structure', lambda: tuple(landmark.geometry()), fallback=None)
+                 if landmark is not None else None)
+    if structure is not None:
+        piers = [p for p in piers if landmark.keep_pier(p)]
+        beams = [b for b in beams if landmark.keep_beam(b)]
     chunks, context = _slab_chunks(_shown(chunks)), _slab_chunks(_shown(context))
     dch = [c for c in chunks if c.get("deck")]
     junctions = _junction_surfaces(chunks, context)
@@ -2085,7 +2091,7 @@ def deck(chunks, origin, piers=(), context=(), beams=(), ground=(), parapets=Non
     rb = trim_overlaps([(r, c) for r, c in ribbon_pairs(dch) if r[5] is not None], cr_all, junctions,
                        coplanar=_coplanar_decks())
     faces = [c for c in chunks if "deck_z" in c and not c.get("rs_mark")]
-    if not rb and not piers and not beams and not pads and not faces:
+    if not rb and not piers and not beams and not pads and not faces and not structure:
         return None
     low_parapet_decks = set(low_parapet_decks or ())
     if parapets is None:
@@ -2237,7 +2243,8 @@ def deck(chunks, origin, piers=(), context=(), beams=(), ground=(), parapets=Non
         # girders under the slab
         half = float(np.median(dnp.hypot(lat[:, 0], lat[:, 1]))) / 2
         ng = max(2, int(round(2 * half / GIRDER_EVERY)))
-        for off in np.linspace(-(half - 0.6), half - 0.6, ng):
+        has_landmark = structure is not None and landmark.replaces_chunk(c.get('fid'), (left + right) / 2)
+        for off in () if has_landmark else np.linspace(-(half - 0.6), half - 0.6, ng):
             mid = (left + right) / 2 + u * off
             gl, gr = mid + u * GIRDER_W / 2, mid - u * GIRDER_W / 2
             glz = active_field.at(gl) if active_field is not None else z
@@ -2330,6 +2337,14 @@ def deck(chunks, origin, piers=(), context=(), beams=(), ground=(), parapets=Non
                        origin, P, T, UV, M, mats.index(material))
 
         optional_mesh('bridge truss mesh', add_trusses)
+    for material, (points, triangles, uvs) in structure or ():
+        if material not in mats:
+            mats.append(material)
+        P.append(points - origin)
+        T.append(triangles + nv)
+        UV.append(uvs)
+        M.append(np.full(len(triangles), mats.index(material)))
+        nv += len(points)
     if not P:
         return None
     pp, tt, uu = np.concatenate(P), np.concatenate(T), np.concatenate(UV)
@@ -3511,19 +3526,21 @@ def _tunnel_lamps(P, T, UV, M, nv, mid, u, z, hw, origin):
     return nv
 
 
-def write(path, mesh, close=True, collider=False, french=False):
+def write(path, mesh, close=True, collider=False, french=False, frame=None, origin=(0.0, 0.0, 0.0)):
     """mesh: build's (positions, tris, uvs, materials, tri material) and, with a dirt or gravel strip in it, its fade
     uv: the second uv, in the vertex format that also carries a colour (white: the strips' materials leave vertColor
     off, and the others in the mesh ignore it or multiply by 1). collider: the drawn mesh is its own collider (the
     mod's "Visible Mesh Final": decks, tunnels, median barriers): moved off the axis-aligned lattice (cdae.unalign; a
     straight N-S / E-W deck's rows are a degenerate input for the Windows collision build, 8k triangles ~200 ms)."""
+    if french:
+        from frsurfaces import asphalt_uv, road_material
+        mesh = asphalt_uv(mesh, frame, origin)
     P, T, UV, mats, M = mesh[:5]
     uvs2 = mesh[5] if len(mesh) > 5 else None
     colors = None if uvs2 is None else np.full((len(P), 4), 255, np.uint8)
     over = np.array([overlay_material(m) for m in mats], bool) if len(mats) else np.zeros(0, bool)
     open_tris = over[np.asarray(M, np.int64)] if over.any() and M is not None else None
     if french:
-        from frsurfaces import road_material
         mats = [road_material(m) for m in mats]
     import roadsurf3
     return cdae.write(path, P, T, uvs=UV, uvs2=uvs2, material=mats, tri_materials=M, object_name="road", open_tris=open_tris,

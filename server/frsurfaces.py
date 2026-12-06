@@ -4,6 +4,9 @@ from functools import lru_cache
 DIR = "/levels/beamng_earth/art/terrains/fr_ground/"
 PALETTE = DIR + "palette.json"
 ROAD_PREFIX = "bne_fr_surface_"
+ASPHALT_REPEAT_M = 4.0
+ASPHALT_PLANAR = {"road_asphalt_2lane", "bne_bridge_asphalt"}
+ASPHALT_COLOR = (.71, .71, .73)
 
 # (fine relief, large-scale grain). The French furrows retain their own detail.
 GROUND = {
@@ -32,7 +35,7 @@ GROUND = {
 
 # Mesh surfaces are aliased only as they are serialized, after deciding their render and collision geometry.
 ROAD = {
-    "road_asphalt_2lane": ("asphalt", (.72, .72, .74)),
+    "road_asphalt_2lane": ("asphalt", ASPHALT_COLOR),
     "italy_cobblestone": ("setts", (.88, .86, .83)),
     "m_gm_concrete_plain": ("concrete", (.80, .79, .78)),
     "m_dirt_road": ("loam", (.81, .72, .61)),
@@ -43,7 +46,7 @@ ROAD = {
     "italy_sidewalk_tiles": ("pavers", (1.0, .96, .87)),
     "eca_bld_bricks_dark": ("brick", (.92, .68, .54)),
     "m_dirty_ground": ("loam", (.80, .72, .63)),
-    "bne_bridge_asphalt": ("asphalt", (.70, .70, .72)),
+    "bne_bridge_asphalt": ("asphalt", ASPHALT_COLOR),
     "bne_highway_concrete": ("concrete", (.85, .84, .82)),
     "bne_bridge_concrete": ("concrete", (.95, .93, .88)),
     "bne_deck_concrete": ("concrete", (.80, .79, .78)),
@@ -105,6 +108,60 @@ def road_material(name):
     return ROAD_PREFIX + name if name in ROAD or name in MARKINGS else name
 
 
+@lru_cache(maxsize=1)
+def _asphalt_frame():
+    from geodesy import EnuFrame
+    return EnuFrame(46.5, 2.5)
+
+
+def asphalt_uv(mesh, frame, origin):
+    """Project opaque asphalt onto a 4 m grid shared by bridge and road tiles.
+
+    Strip-shaped maps such as paint and wear keep their original UVs, including any second UV for masking.
+    """
+    import dnp
+    import numpy as np
+
+    p, t, uv, mats, material = mesh[:5]
+    planar = np.array([name.removeprefix(ROAD_PREFIX) in ASPHALT_PLANAR for name in mats])
+    if not planar.any():
+        return mesh
+    surface = np.full(len(t), planar[0]) if material is None else planar[np.asarray(material, np.int64)]
+    if not surface.any():
+        return mesh
+    asphalt = np.zeros(len(p), bool)
+    asphalt[t[surface]] = True
+    used = np.flatnonzero(asphalt)
+    others = np.zeros(len(p), bool)
+    others[t[~surface]] = True
+    shared = used[others[used]]
+
+    if frame is None:
+        xy = p[used, :2] + np.asarray(origin)[:2]
+        datum = np.asarray(origin)[:2]
+    else:
+        grid = _asphalt_frame()
+        basis = grid.rot[:2]
+        project = dnp.matmul(frame.rot, basis.T)
+        # All tile frames refer to the same world. Discard whole repeats at the tile origin to keep float32 UVs small.
+        datum = dnp.matmul(basis, frame.origin - grid.origin) + dnp.matmul(np.asarray(origin), project)
+        xy = dnp.matmul(p[used], project) + datum
+    uv = np.array(uv, dtype=np.float64, copy=True)
+    original = uv[shared]
+    uv[used] = xy / ASPHALT_REPEAT_M - np.floor(datum / ASPHALT_REPEAT_M)
+    extra = mesh[5:]
+    if len(shared):
+        # A shared edge needs two UVs without moving either triangle or widening the render/collision geometry.
+        t = np.array(t, copy=True)
+        remap = np.arange(len(p))
+        remap[shared] = len(p) + np.arange(len(shared))
+        t[~surface] = remap[t[~surface]]
+        p = np.concatenate((p, p[shared]))
+        uv = np.concatenate((uv, original))
+        extra = tuple(np.concatenate((a, a[shared])) if a is not None else None for a in extra)
+    return p, t, uv, mats, material, *extra
+
+
 def frame_in_france(frame, box):
     """Decide by the tile centre rather than the position of the active car."""
     import franceroads
@@ -113,6 +170,12 @@ def frame_in_france(frame, box):
     x0, y0, x1, y1 = box
     lat, lon, _ = frame.enu_to_geodetic((x0 + x1) / 2, (y0 + y1) / 2, 0.0)
     return in_france(float(lat), float(lon))
+
+
+def asphalt_cache_parts(frame, box=None):
+    """Keep old ribbon UVs out of the replacement tiles submitted by the stale-generation cache."""
+    french = in_france(frame.lat0, frame.lon0) if box is None else frame_in_france(frame, box)
+    return ("fr-asphalt-uv-v1",) if french else ()
 
 
 def palette():

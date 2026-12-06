@@ -1531,6 +1531,8 @@ def _roads_tile_cached(aid, lat, lon, zoom, tx, ty, out_dir, vfs_dir, sidewalks,
     import threedmr
     import frtollsites
     import frgondolas
+    import frmillau
+    import frsurfaces
     from cliffsettings import SETTINGS as cliff_settings
     frame = geodesy.EnuFrame(lat, lon)
     box = roadsmod_tile_bbox(tx, ty)
@@ -1546,6 +1548,7 @@ def _roads_tile_cached(aid, lat, lon, zoom, tx, ty, out_dir, vfs_dir, sidewalks,
                     *_surf_tags(frame, *box), _nyc_key(frame, box) if buildings else None,
                     *(frtollsites.cache_parts(frame, box) if buildings else ()),
                     *(frgondolas.cache_parts(frame, box) if buildings else ()),
+                    *frmillau.cache_parts(frame, box), *frsurfaces.asphalt_cache_parts(frame, box),
                     *_sncf_key(frame, box, country),
                     bool(de_junctions), *de)     # (the German junction parts last)
     wh = _where_enu(lat, lon, *roadsmod_tile_bbox(tx, ty),
@@ -2009,6 +2012,7 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
     (None: the ground as it is: a geotile's content); rkey: the railways' ground cache key; centre (lat, lon): the
     place's (the brick pavement's region). skin_margin, walks_raw: roads.build_tile's (a geotile's skin pieces).
     out_dir, vfs_dir: where the town signs' faces are written (town_signs; None: no town signs)."""
+    import buildings as buildingsmod
     import parking as parkingmod
     import rails as railsmod
     import roadmesh as roadmeshmod
@@ -2081,7 +2085,6 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
         signs = []
     side = roadsmod.tile_side(tx, ty)
     if buildings:
-        import buildings as buildingsmod
         import nyctanks
         # (New York's measured rooftop tanks, asked for on a thread while the buildings are put together)
         # (its manifest pinned where the tile's key reads it: the map data's folder, blockworker._nyc_key)
@@ -2423,8 +2426,9 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
         return buildingsmod.bridge_stub_piers(_bridge_fps, piers, beams) if _bridge_fps else (piers, beams)
 
     _piers, _beams = roadrecovery.detail('bridge support and truss layout', bridge_members, fallback=((), ()))
+    landmark = buildingsmod.millau_bridge(frame, box, deck_parts, bridges)
     P.dmesh = roadmeshmod.deck(chunks, (x0, y0, 0.0), _piers, ctx, _beams, ground=cover,
-                               parapets=parapets, low_parapet_decks=low_parapet_decks, pads=pads)
+                               parapets=parapets, low_parapet_decks=low_parapet_decks, pads=pads, landmark=landmark)
     mark("deck_mesh")
     P.tmesh = roadmeshmod.tunnel(chunks, (x0, y0, 0.0), rwalls)
     mark("tunnel_mesh")
@@ -2479,7 +2483,6 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
     garage_sound = ()
     oil_wells = []
     if buildings:
-        import buildings as buildingsmod
         import oilwells
         _radii = []
         if _custom and out_dir and vfs_dir:
@@ -2712,7 +2715,8 @@ def _roads_tile(aid, lat, lon, zoom, tx, ty, out_dir, vfs_dir, sidewalks, lift, 
                                walk_ground=lambda x, y: roadmeshmod.drawn_ground(frame, P.drawn, np.c_[x, y], q),
                                speed_traps=P.speed_traps, bus_col=P.bus_col, cliff_mesh=P.cliff,
                                construction=P.construction, reward_lights=P.reward_lights,
-                               french_surfaces=frsurfaces.frame_in_france(frame, P.box)) + (P.fuel_pads, P.fuel_tried)
+                               french_surfaces=frsurfaces.frame_in_france(frame, P.box),
+                               surface_frame=frame) + (P.fuel_pads, P.fuel_tried)
     mark("write")
     return out
 
@@ -2864,7 +2868,8 @@ def _write_geo_content(out_dir, vfs_dir, tile, P):
                                    speed_traps=getattr(P, "speed_traps", ()), bus_col=getattr(P, "bus_col", None),
                                    cliff_mesh=getattr(P, "cliff", None), construction=getattr(P, "construction", None),
                                    reward_lights=getattr(P, "reward_lights", ()),
-                                   french_surfaces=frsurfaces.in_france(tile.frame.lat0, tile.frame.lon0))
+                                   french_surfaces=frsurfaces.in_france(tile.frame.lat0, tile.frame.lon0),
+                                   surface_frame=tile.frame)
         with open(os.path.join(tmpdir, f"roads_0_{tile}_None.json"), encoding="utf-8") as f:
             data = json.loads(f.read())
         files = roadsmod.shape_files(0, tile, None)
@@ -2954,6 +2959,8 @@ def _geo_content_key(key, zoom, buildings, left_hand, mph, gas_stations, buried,
     import geotiles
     import frtollsites
     import frgondolas
+    import frmillau
+    import frsurfaces
     from cliffsettings import SETTINGS as cliff_settings
     z, gx, gy = geotiles.parse(key)
     tile = geotiles.geobox(gx, gy, z)
@@ -2974,6 +2981,7 @@ def _geo_content_key(key, zoom, buildings, left_hand, mph, gas_stations, buried,
                        _nyc_key(tile.frame, tile.box, cache_dir) if buildings else None,
                        *deck_key, *(frtollsites.cache_parts(tile.frame, tile.box) if buildings else ()),
                        *(frgondolas.cache_parts(tile.frame, tile.box) if buildings else ()),
+                       *frmillau.cache_parts(tile.frame, tile.box), *frsurfaces.asphalt_cache_parts(tile.frame),
                        *_sncf_key(tile.frame, tile.box, country),
                        bool(de_junctions), *de)     # (the German junction parts last)
 
@@ -3481,7 +3489,8 @@ def _geo_skin_build(aid, lat, lon, zoom, gx, gy, out_dir, vfs_dir, sidewalks, li
     pz = float(np.median(np.asarray(mesh[0], np.float64)[:, 2])) if mesh is not None and len(mesh[0]) else 0.0
     data["pivot"] = [round(float(quad[:, 0].mean()), 3), round(float(quad[:, 1].mean()), 3), round(pz, 3)]
     if mesh is not None:
-        roadmeshmod.write(os.path.join(out_dir, names["road"]), mesh, french=french_surfaces)
+        roadmeshmod.write(os.path.join(out_dir, names["road"]), mesh, french=french_surfaces,
+                          frame=frame, origin=origin)
         data["road"] = {"shape": f"{vfs_dir}/{names['road']}", "pos": list(origin)}
         mark("road_write")
         # the puddles (roadwear.puddle_chunks): a mesh of their own, draped as the road's, which the mod draws only
@@ -3724,8 +3733,12 @@ def _deck_handover(blob, pos, tile, frame, piv, aid, lat, lon, zoom, q):
                                 "drop": np.nan_to_num(dg, nan=-1.0).round(3).tolist(),
                                 "z": np.nan_to_num(zg, nan=-1.0).round(4).tolist()}))
     back = dnp.matmul(np.asarray(p2, np.float64) - off, rot) - np.asarray(pos, np.float64)
-    return cdae.encode(back, np.asarray(t2, np.int64), uvs=np.asarray(uv2, np.float64), material=names,
-                       tri_materials=np.asarray(m2, np.int64), object_name="road", unaligned=True,
+    mesh = back, np.asarray(t2, np.int64), np.asarray(uv2, np.float64), names, np.asarray(m2, np.int64)
+    if top_name == frsurfaces.road_material(roadmeshmod.DECK_TOP):
+        mesh = frsurfaces.asphalt_uv(mesh, tile.frame, pos)
+    back, triangles, uvs, materials, mat_idx = mesh
+    return cdae.encode(back, triangles, uvs=uvs, material=materials, tri_materials=mat_idx,
+                       object_name="road", unaligned=True,
                        split_drawn=roadmeshmod.SURFACE_V2 or roadsurf3.ON)
 
 
@@ -4464,9 +4477,27 @@ def _far_geo_build(kind, tile, gzoom, out_dir, vfs_dir, lamp_region):
 
         # (the raw ground's chains of this DEM zoom: the same deck whatever the anchor or the order of the asks)
         bridges = _far_bridges(frame, gzoom, raw)
-        parts = [(xy, z, float(spec.width)) for _fid, spec, xy, z, _lon in bridges.parts(cells, (x0, y0, x1, y1))]
+        profiles = list(bridges.parts(cells, tile.box))
+        parts = [(xy, z, float(spec.width)) for _fid, spec, xy, z, _lon in profiles]
         meshes = buildingsmod.bridge_slabs(parts, (x0, y0), owners=(frame, geotiles.FAR_Z, tile.z, tile.gx,
                                                                    tile.gy)) if parts else {}
+        landmark = buildingsmod.millau_bridge(frame, tile.box, profiles, bridges)
+        if landmark is not None:
+            import functools
+
+            @functools.cache
+            def owner(x, y):
+                la, lo, _ = frame.enu_to_geodetic(x, y, 0.0)
+                return geotiles.tile_of(la, lo, geotiles.FAR_Z)
+
+            span = 1 << (geotiles.FAR_Z - tile.z)
+            for gx in range(tile.gx * span, (tile.gx + 1) * span):
+                for gy in range(tile.gy * span, (tile.gy + 1) * span):
+                    here = (gx, gy)
+                    detail = buildingsmod.millau_far_meshes(landmark, (x0, y0), lambda x, y: owner(x, y) == here)
+                    if detail:
+                        slab = meshes.get(here)
+                        meshes[here] = ([slab] if slab is not None else []) + detail
         pieces = {}
         for (gx, gy), m in sorted(meshes.items()):
             sub = geotiles.key(gx, gy, geotiles.FAR_Z)

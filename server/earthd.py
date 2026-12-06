@@ -3764,9 +3764,10 @@ class Server:
             _bridge_fps,
             anchor.bridges.piers_in(roadsmod.tile_bbox(tx, ty)) if anchor.bridges is not None else (),
             anchor.bridges.beams_in(roadsmod.tile_bbox(tx, ty)) if anchor.bridges is not None else ())
+        landmark = buildingsmod.millau_bridge(anchor.frame, box, deck_parts, anchor.bridges)
         dmesh = roadmeshmod.deck(chunks, (x0, y0, 0.0), _piers, ctx, _beams,
                                  ground=cover, parapets=parapets,
-                                 low_parapet_decks=low_parapet_decks, pads=pads)
+                                 low_parapet_decks=low_parapet_decks, pads=pads, landmark=landmark)
         tmesh = roadmeshmod.tunnel(chunks, (x0, y0, 0.0), rwalls)
         import railways
         rail_cells = _rcells if rail_early is not None else [

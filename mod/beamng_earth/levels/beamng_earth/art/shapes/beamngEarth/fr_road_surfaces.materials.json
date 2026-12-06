@@ -6,10 +6,11 @@
       {
         "baseColorMap": "/levels/beamng_earth/art/terrains/fr_ground/asphalt_b.png",
         "normalMap": "/levels/beamng_earth/art/terrains/fr_ground/asphalt_nm.png",
+        "useAnisotropic": true,
         "baseColorFactor": [
-          0.72,
-          0.72,
-          0.74,
+          0.71,
+          0.71,
+          0.73,
           1
         ],
         "roughnessFactor": 0.9
@@ -295,13 +296,14 @@
       {
         "metallicFactor": 0,
         "baseColorFactor": [
-          0.7,
-          0.7,
-          0.72,
+          0.71,
+          0.71,
+          0.73,
           1
         ],
         "baseColorMap": "/levels/beamng_earth/art/terrains/fr_ground/asphalt_b.png",
         "normalMap": "/levels/beamng_earth/art/terrains/fr_ground/asphalt_nm.png",
+        "useAnisotropic": true,
         "roughnessFactor": 0.9
       },
       {},
@@ -924,9 +926,9 @@
       {
         "opacityMap": "/levels/beamng_earth/art/terrains/fr_ground/tread_o.png",
         "baseColorFactor": [
-          0.57,
-          0.57,
-          0.59,
+          0.122,
+          0.122,
+          0.1263,
           0.7
         ],
         "opacityDetailMap": "/levels/beamng_earth/art/shapes/beamngEarth/dirt_fade_o.data.dds",
@@ -936,8 +938,6 @@
           1,
           1
         ],
-        "baseColorMap": "/levels/beamng_earth/art/terrains/fr_ground/asphalt_b.png",
-        "normalMap": "/levels/beamng_earth/art/terrains/fr_ground/asphalt_nm.png",
         "roughnessFactor": 0.9
       },
       {},
@@ -960,9 +960,9 @@
       {
         "opacityMap": "/levels/beamng_earth/art/terrains/fr_ground/tread_o.png",
         "baseColorFactor": [
-          0.63,
-          0.63,
-          0.65,
+          0.1348,
+          0.1348,
+          0.1391,
           1
         ],
         "opacityFactor": 0.505,
@@ -973,9 +973,7 @@
         "detailScale": [
           1,
           1
-        ],
-        "baseColorMap": "/levels/beamng_earth/art/terrains/fr_ground/asphalt_b.png",
-        "normalMap": "/levels/beamng_earth/art/terrains/fr_ground/asphalt_nm.png"
+        ]
       },
       {},
       {},
@@ -997,9 +995,9 @@
       {
         "opacityMap": "/levels/beamng_earth/art/terrains/fr_ground/variation_o.png",
         "baseColorFactor": [
-          0.84,
-          0.83,
-          0.84,
+          0.1798,
+          0.1776,
+          0.1798,
           1
         ],
         "opacityDetailMap": "/levels/beamng_earth/art/shapes/beamngEarth/dirt_fade_o.data.dds",
@@ -1009,8 +1007,6 @@
           1,
           1
         ],
-        "baseColorMap": "/levels/beamng_earth/art/terrains/fr_ground/asphalt_b.png",
-        "normalMap": "/levels/beamng_earth/art/terrains/fr_ground/asphalt_nm.png",
         "roughnessFactor": 0.9
       },
       {},
@@ -1033,9 +1029,9 @@
       {
         "opacityMap": "/levels/beamng_earth/art/terrains/fr_ground/variation_o.png",
         "baseColorFactor": [
-          0.66,
-          0.66,
-          0.68,
+          0.1412,
+          0.1412,
+          0.1455,
           1
         ],
         "opacityFactor": 0.8,
@@ -1046,8 +1042,6 @@
           1,
           1
         ],
-        "baseColorMap": "/levels/beamng_earth/art/terrains/fr_ground/asphalt_b.png",
-        "normalMap": "/levels/beamng_earth/art/terrains/fr_ground/asphalt_nm.png",
         "roughnessFactor": 0.9
       },
       {},
@@ -1070,9 +1064,9 @@
       {
         "opacityMap": "/levels/beamng_earth/art/terrains/fr_ground/patch_o.png",
         "baseColorFactor": [
-          0.63,
-          0.63,
-          0.65,
+          0.1348,
+          0.1348,
+          0.1391,
           1
         ],
         "opacityFactor": 0.6,
@@ -1083,9 +1077,7 @@
         "detailScale": [
           1,
           1
-        ],
-        "baseColorMap": "/levels/beamng_earth/art/terrains/fr_ground/asphalt_b.png",
-        "normalMap": "/levels/beamng_earth/art/terrains/fr_ground/asphalt_nm.png"
+        ]
       },
       {},
       {},
@@ -1107,9 +1099,9 @@
       {
         "opacityMap": "/levels/beamng_earth/art/terrains/fr_ground/seam_o.png",
         "baseColorFactor": [
-          0.41,
-          0.41,
-          0.42,
+          0.0877,
+          0.0877,
+          0.0899,
           0.9
         ],
         "opacityDetailMap": "/levels/beamng_earth/art/shapes/beamngEarth/dirt_fade_o.data.dds",
@@ -1119,8 +1111,6 @@
           1,
           1
         ],
-        "baseColorMap": "/levels/beamng_earth/art/terrains/fr_ground/asphalt_b.png",
-        "normalMap": "/levels/beamng_earth/art/terrains/fr_ground/asphalt_nm.png",
         "roughnessFactor": 0.9
       },
       {},
@@ -1143,9 +1133,9 @@
       {
         "opacityMap": "/levels/beamng_earth/art/terrains/fr_ground/cracks_o.png",
         "baseColorFactor": [
-          0.41,
-          0.41,
-          0.42,
+          0.0877,
+          0.0877,
+          0.0899,
           0.9
         ],
         "opacityDetailMap": "/levels/beamng_earth/art/shapes/beamngEarth/dirt_fade_o.data.dds",
@@ -1155,8 +1145,6 @@
           1,
           1
         ],
-        "baseColorMap": "/levels/beamng_earth/art/terrains/fr_ground/asphalt_b.png",
-        "normalMap": "/levels/beamng_earth/art/terrains/fr_ground/asphalt_nm.png",
         "roughnessFactor": 0.9
       },
       {},
@@ -1179,13 +1167,11 @@
       {
         "opacityMap": "/levels/beamng_earth/art/terrains/fr_ground/seam_o.png",
         "baseColorFactor": [
-          0.39,
-          0.39,
-          0.39,
+          0.0835,
+          0.0835,
+          0.0835,
           1
         ],
-        "baseColorMap": "/levels/beamng_earth/art/terrains/fr_ground/asphalt_b.png",
-        "normalMap": "/levels/beamng_earth/art/terrains/fr_ground/asphalt_nm.png",
         "roughnessFactor": 0.9
       },
       {},
@@ -1208,13 +1194,11 @@
       {
         "opacityMap": "/levels/beamng_earth/art/terrains/fr_ground/patch_o.png",
         "baseColorFactor": [
-          0.61,
-          0.61,
-          0.63,
+          0.1305,
+          0.1305,
+          0.1348,
           1
         ],
-        "baseColorMap": "/levels/beamng_earth/art/terrains/fr_ground/asphalt_b.png",
-        "normalMap": "/levels/beamng_earth/art/terrains/fr_ground/asphalt_nm.png",
         "roughnessFactor": 0.9
       },
       {},
@@ -1266,13 +1250,11 @@
       {
         "opacityMap": "/levels/beamng_earth/art/terrains/fr_ground/stain_o.png",
         "baseColorFactor": [
-          0.41,
-          0.41,
-          0.42,
+          0.0877,
+          0.0877,
+          0.0899,
           1
         ],
-        "baseColorMap": "/levels/beamng_earth/art/terrains/fr_ground/asphalt_b.png",
-        "normalMap": "/levels/beamng_earth/art/terrains/fr_ground/asphalt_nm.png",
         "roughnessFactor": 0.9
       },
       {},
@@ -1314,13 +1296,11 @@
     "version": 1.5,
     "Stages": [
       {
-        "baseColorMap": "/levels/beamng_earth/art/terrains/fr_ground/asphalt_b.png",
-        "normalMap": "/levels/beamng_earth/art/terrains/fr_ground/asphalt_nm.png",
         "opacityMap": "/levels/beamng_earth/art/terrains/fr_ground/seam_o.png",
         "baseColorFactor": [
-          0.4,
-          0.4,
-          0.41,
+          0.0856,
+          0.0856,
+          0.0877,
           1
         ],
         "roughnessFactor": 0.9
@@ -1343,13 +1323,11 @@
     "version": 1.5,
     "Stages": [
       {
-        "baseColorMap": "/levels/beamng_earth/art/terrains/fr_ground/asphalt_b.png",
-        "normalMap": "/levels/beamng_earth/art/terrains/fr_ground/asphalt_nm.png",
         "opacityMap": "/levels/beamng_earth/art/terrains/fr_ground/patch_o.png",
         "baseColorFactor": [
-          0.67,
-          0.67,
-          0.68,
+          0.1434,
+          0.1434,
+          0.1455,
           1
         ],
         "roughnessFactor": 0.9

@@ -8699,6 +8699,28 @@ def bridge_slabs(parts, origin, box=None, owners=None, frame=None):
     return out
 
 
+def millau_bridge(frame, box, parts, bridges):
+    """Keep the solved A75 road surface and replace its generic bridge structure where both decks are available."""
+    import frmillau
+    import roadrecovery
+
+    if not parts or not frmillau.near(frame, box):
+        return None
+    return roadrecovery.detail('Millau bridge alignment', frmillau.plan, frame, box, parts, bridges._ground)
+
+
+def millau_far_meshes(landmark, origin, owns=None):
+    """Millau's structure in the same mesh format as the render-only distant bridge slabs."""
+    import roadrecovery
+
+    if landmark is None:
+        return []
+    geometry = roadrecovery.detail('distant Millau bridge structure', lambda: list(landmark.geometry(owns)), fallback=[])
+    local = (*origin, 0.0)
+    return [(p - local, uv, t, np.zeros(len(t), np.int64), [material], np.full((len(p), 4), 255, np.uint8))
+            for material, (p, t, uv) in geometry]
+
+
 def far_bridge_tile(frame, tx, ty, md, bridges, out_dir, vfs_dir, aid):
     """A far bridge tile (render-only) written to the session folder: (vfs path of its JSON, part count) or None when
     its road cells are not at hand (fetched in the background: asked again later). bridges: the anchor's
@@ -8712,12 +8734,15 @@ def far_bridge_tile(frame, tx, ty, md, bridges, out_dir, vfs_dir, aid):
             md.prefetch(k, layers=("roads",))
         return None
     cells = [md.cell(k, layers=("roads",), kind="background").layers.get("roads") for k in keys]
-    parts = [(xy, z, float(spec.width)) for _fid, spec, xy, z, _lon in bridges.parts(cells, (x0, y0, x1, y1))]
-    mesh = bridge_slabs(parts, (x0, y0), box=(x0, y0, x1, y1), frame=frame).get(None) if parts else None
+    box = (x0, y0, x1, y1)
+    profiles = list(bridges.parts(cells, box))
+    parts = [(xy, z, float(spec.width)) for _fid, spec, xy, z, _lon in profiles]
+    slab = bridge_slabs(parts, (x0, y0), box=box, frame=frame).get(None) if parts else None
+    meshes = ([slab] if slab is not None else []) + millau_far_meshes(millau_bridge(frame, box, profiles, bridges), (x0, y0))
     data = {"v": 1}
-    if mesh is not None:
+    if meshes:
         shape = f"brfar_{aid}_{tx}_{ty}.cdae"
-        write(os.path.join(out_dir, shape), mesh)
+        write(os.path.join(out_dir, shape), meshes)
         data["shape"] = f"{vfs_dir}/{shape}"
         data["pos"] = [x0, y0, 0.0]
     name = f"brfar_{aid}_{tx}_{ty}.json"
@@ -8726,7 +8751,7 @@ def far_bridge_tile(frame, tx, ty, md, bridges, out_dir, vfs_dir, aid):
     with open(tmp, "w") as f:
         f.write(json.dumps(data))
     staging.replace(tmp, path)
-    return f"{vfs_dir}/{name}", len(parts) if mesh is not None else 0
+    return f"{vfs_dir}/{name}", len(parts) if meshes else 0
 
 
 # ------------------------------------------------------------------------------------------- the ground photo

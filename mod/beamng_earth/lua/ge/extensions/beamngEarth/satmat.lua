@@ -147,6 +147,8 @@ local function setTexture(m, texture, detail)
     if M.frenchRoadMask(mask) then
       m:setField('detailMap', 1, FRENCH_GROUND .. 'asphalt_b.png')
       m:setField('detailNormalMap', 1, FRENCH_GROUND .. 'asphalt_nm.png')
+      -- UV1 advances one repeat per 2 m. Match the 4 m grain on the French bridge and terrain surfaces.
+      m:setField('detailScale', 1, '0.5 0.5')
     end
   else
     m:setField('activeLayers', 0, '1')
