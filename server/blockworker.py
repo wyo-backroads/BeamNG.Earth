@@ -2672,8 +2672,11 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
         if drive is not None and drive.get("infra"):    # (BNE_ROAD_BARRIERS: the mapped gates, bollards ...)
             try:
                 import drivefeat
+                import frmillaugates
+
                 rcells = [cell_fn(k) for k in near_cells]
-                props.extend(drivefeat.barrier_rows(frame, box, drive["infra"], near_roads, elev,
+                infra = frmillaugates.hide_replaced_gate(frame, drive["infra"], signs)
+                props.extend(drivefeat.barrier_rows(frame, box, infra, near_roads, elev,
                                                     drivefeat.routed_of(rcells)))
             except fast.NativeMissing:
                 raise
@@ -2803,6 +2806,8 @@ def _roads_tile(aid, lat, lon, zoom, tx, ty, out_dir, vfs_dir, sidewalks, lift, 
     """An anchor's road tile (tx, ty) built and written (the anchor tiles: --geo-tiles off, an older mod)."""
     import roadmesh as roadmeshmod
     import roads as roadsmod
+    import frmillau
+    import plazas
     _stages, mark = _stage_clock()
     frame = geodesy.EnuFrame(lat, lon)
     g, _ = _s.anchor(aid, lat, lon)
@@ -2810,8 +2815,11 @@ def _roads_tile(aid, lat, lon, zoom, tx, ty, out_dir, vfs_dir, sidewalks, lift, 
                     country, q, (aid, lat, lon), (lat, lon),
                     pole_profile=pole_profile, cache_dir=os.path.dirname(out_dir), out_dir=out_dir, vfs_dir=vfs_dir,
                     de_junctions=de_junctions, towns_on=towns_on, wear=wear)
-    mesh = roadmeshmod.build(frame, P.chunks, P.elev, P.origin, lift, clip=P.box, follow=True, q=q, drawn=P.drawn,
+    paint = frmillau.paint_mesh(frame, P.chunks, P.dmesh, P.origin)
+    skin_chunks = [c for c in P.chunks if not c.get("millau_mark")]
+    mesh = roadmeshmod.build(frame, skin_chunks, P.elev, P.origin, lift, clip=P.box, follow=True, q=q, drawn=P.drawn,
                              context=P.ctx)
+    mesh = plazas.merge(mesh, paint)
     mark("mesh")
     if not lift:                    # (detail mode, the road lift over the drawn block: the block draws the squares)
         mesh = _with_plazas(mesh, frame, P.box, P.drawn, P.origin, getattr(_s, "surface", None), q=q)
@@ -3036,6 +3044,14 @@ def _write_geo_content(out_dir, vfs_dir, tile, P):
         text = json.dumps(data, separators=(",", ":"), sort_keys=True)
         _write_bytes(os.path.join(out_dir, names["json"]), text.encode("utf-8"))
         inputs = {"chunks": P.chunks, "ctx": P.ctx, "walks": P.walks_raw, "h": h}
+        if any(c.get("millau_mark") for c in P.chunks):
+            import frmillau
+
+            inputs["chunks"] = [c for c in P.chunks if not c.get("millau_mark")]
+            if "deck" in parts:
+                paint = frmillau.paint_mesh(tile.frame, P.chunks, P.dmesh, (*tile.box[:2], 0.))
+                if paint is not None:
+                    inputs["millau_paint"] = (paint, parts["deck"])
         if getattr(P, 'recovered', ()):
             inputs['recovered'] = tuple(P.recovered)
         if getattr(P, "cliff", None) is not None:
@@ -3581,6 +3597,13 @@ def _geo_skin_build(aid, lat, lon, zoom, gx, gy, out_dir, vfs_dir, sidewalks, li
         mark("snow")
     mesh = roadmeshmod.build(frame, chunks, elev, origin, lift, clip=bbox, follow=True, q=q, drawn=drawn,
                              context=ctx, clip_poly=quad)
+    if "millau_paint" in inputs:
+        import frmillau
+        import plazas
+
+        paint, part = inputs["millau_paint"]
+        paint = frmillau.place_paint(paint, tile.frame, frame, (*tile.box[:2], 0.), origin, part)
+        mesh = plazas.merge(mesh, paint)
     mark("mesh")
     if not lift:                    # (detail mode, the road lift over the drawn block: the block draws the squares)
         mesh = _with_plazas(mesh, frame, bbox, drawn, origin, getattr(_s, "surface", None), quad=quad, q=q)
@@ -3620,7 +3643,8 @@ def _geo_skin_build(aid, lat, lon, zoom, gx, gy, out_dir, vfs_dir, sidewalks, li
         mark("puddles")
     elif chunks:                    # (no mesh: the mod's DecalRoads, as an anchor tile's)
         data["chunks"] = [dict(c, n=np.asarray(c["n"]).tolist()) if c.get("n") is not None else c
-                          for c in chunks if not c.get("tube_only") and not c.get("tri") and not c.get("puddle")]
+                          for c in chunks if not c.get("tube_only") and not c.get("tri") and not c.get("puddle")
+                          and not c.get("millau_slab_only")]
     walks = _map_walks(tile.frame, frame, inputs.get("walks") or []) if sidewalks else []
     if walks:
         def walk_ground(x, y):
@@ -4374,12 +4398,13 @@ def far_buildings_tile(aid, lat, lon, zoom, tx, ty, out_dir, vfs_dir, lamp_regio
     """earthd.Server.build_far_bld_tile here (road-tile pool): buildings.far_tile (from the revisit cache when built in
     this anchor's place before)."""
     import buildings as buildingsmod
+    import frmillau
     import revisit
     frame = geodesy.EnuFrame(lat, lon)
     box = roadsmod_tile_bbox(tx, ty)
     k = revisit.key("bldfar", *revisit.frame_parts(lat, lon), zoom, tx, ty,
                     _md_versions(True), lamp_region, bool(left_hand), _nyc_key(frame, box),
-                    *buildingsmod.far_toll_roof_stamp(frame, box))
+                    *buildingsmod.far_toll_roof_stamp(frame, box), *frmillau.cache_parts(frame, box))
     return _revisit_tile("bldfar", k, aid, tx, ty, out_dir, vfs_dir, f"bldfar_{aid}_{tx}_{ty}.json",
                          lambda: buildingsmod.far_tile(frame, tx, ty, _s.md,
                                                        lambda la, lo: ground(frame, la, lo, _s.dem.sample(la, lo, zoom)),
@@ -4394,13 +4419,15 @@ def skyline_tile(aid, lat, lon, zoom, ux, uy, out_dir, vfs_dir, lamp_region=None
     """earthd.Server.build_sky_tile here (the far buildings' pool): buildings.skyline_tile (from the revisit cache when
     built in this anchor's place before)."""
     import buildings as buildingsmod
+    import frmillau
     import revisit
     frame = geodesy.EnuFrame(lat, lon)
     u = buildingsmod.SKY_UNIT
     sx0, sy0, _, _ = roadsmod_tile_bbox(ux * u, uy * u)
     _, _, sx1, sy1 = roadsmod_tile_bbox(ux * u + u - 1, uy * u + u - 1)
+    box = (sx0, sy0, sx1, sy1)
     k = revisit.key("bldsky", *revisit.frame_parts(lat, lon), zoom, ux, uy, _md_versions(True), lamp_region,
-                    *buildingsmod.far_toll_roof_stamp(frame, (sx0, sy0, sx1, sy1)))
+                    *buildingsmod.far_toll_roof_stamp(frame, box), *frmillau.cache_parts(frame, box))
     return _revisit_tile("bldsky", k, aid, ux, uy, out_dir, vfs_dir, f"bldsky_{aid}_{ux}_{uy}.json",
                          lambda: buildingsmod.skyline_tile(frame, ux, uy, _s.md,
                                                            lambda la, lo: ground(frame, la, lo, _s.dem.sample(la, lo, zoom)),
@@ -4680,7 +4707,7 @@ def far_geo(kind, gx, gy, gzoom, out_dir, vfs_dir, lamp_region=None):
                     _nyc_key(tile.frame, tile.box) if kind in ("bldfar", "bldpack") else None,
                     *((f"style={style}",) if style != "lite" else ()),     # (the lite packs' keys as before)
                     *toll_stamp, *(_bldhz_key(gx, gy) if kind == "bldhz" else ()),
-                    *(frmillau.cache_parts(tile.frame, tile.box) if kind == "brfar" else ()))
+                    *frmillau.cache_parts(tile.frame, tile.box))
     frame_ll = (float(tile.frame.lat0), float(tile.frame.lon0))
     got = revisit.load(_s.cache_dir, kind, k)
     if got is not None:

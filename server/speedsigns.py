@@ -355,8 +355,27 @@ def build_tile(frame, tx, ty, elev, context, decks=(), left_hand=False, mph=True
         signs, extra = dezones.tile(frame, box, elev, context, signs, decks, left_hand, mph)
     repeats, stacks, surveyed, nearby_surveyed, supplementary = [], [], [], [], []
     if french and not mph and face == STYLE_VIENNA:
+        import frmillauapproachsigns
         import frregulatory
         import frrappel
+
+        millau_pairs = []
+        if not left_hand:
+            try:
+                millau_pairs = frmillauapproachsigns.placements(frame, box, context, elev, decks)
+                millau_mesh = frregulatory.mesh(frmillauapproachsigns.owned(box, millau_pairs), (*box[:2], 0.))
+                if millau_mesh is not None:
+                    supplementary.append(millau_mesh)
+                signs = frmillauapproachsigns.native(signs, millau_pairs)
+                native = frmillauapproachsigns.native(native, millau_pairs)
+            except CancelledError:
+                raise
+            except Exception as error:
+                import revisit
+                revisit.fault(here=True)
+                log.warning('Millau approach speed signs unavailable; ordinary speed signs continue: %s', error)
+                millau_pairs = []
+
         nearby_repeats = []
         try:
             ordinary = signs
@@ -365,11 +384,13 @@ def build_tile(frame, tx, ty, elev, context, decks=(), left_hand=False, mph=True
                 index_box = frspeedsurvey.halo(box) if len(survey_rows) else box
                 nearby_repeats = frrappel.placements(frame, index_box, context, elev, decks, source_roads,
                                                      native if len(survey_rows) else signs, left_hand)
+                nearby_repeats = frmillauapproachsigns.extras(nearby_repeats, millau_pairs)
                 indexed = ([s for s in nearby_repeats if geotiles.box_owns(box, *s['centre'][:2])]
                            if len(survey_rows) else nearby_repeats)
                 ordinary = frrappel.native_repeats(frame, box, signs, context, source_roads, left_hand)
             ordinary, local_faces = frrappel.local_repeats(frame, box, ordinary, context, elev, decks, source_roads,
                                                         left_hand)
+            local_faces = frmillauapproachsigns.extras(local_faces, millau_pairs)
             faces = [*indexed, *local_faces]
             if faces:
                 supplementary.append(frregulatory.mesh(faces, (*box[:2], 0.)))
@@ -385,6 +406,7 @@ def build_tile(frame, tx, ty, elev, context, decks=(), left_hand=False, mph=True
                 survey_box = frspeedsurvey.halo(box) if urban_rappel else box
                 nearby_surveyed = frspeedsurvey.placements(frame, survey_box, context, elev, decks, source_roads, native,
                                                            nearby_repeats, survey_rows)
+                nearby_surveyed = frmillauapproachsigns.extras(nearby_surveyed, millau_pairs)
                 surveyed = ([s for s in nearby_surveyed if geotiles.box_owns(box, *s['centre'][:2])]
                             if urban_rappel else nearby_surveyed)
                 if surveyed:

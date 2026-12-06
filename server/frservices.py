@@ -244,6 +244,40 @@ def _plate_icon(mesh, key, x, z, width):
         bar(-.207, .207, -.048, -.003)
         shape(((-.113, .1), (-.065, .1), (-.119, -.152), (-.172, -.152)))
         shape(((.065, .1), (.113, .1), (.172, -.152), (.119, -.152)))
+    elif key == 'wooded_picnic':
+        shape(((-.245, -.023), (-.041, -.023), (-.142, .154)))
+        shape(((-.211, .098), (-.073, .098), (-.142, .217)))
+        bar(-.165, -.121, -.206, -.023)
+        bar(.015, .216, .022, .060)
+        bar(-.006, .234, -.098, -.065)
+        shape(((.053, .023), (.089, .023), (.063, -.189), (.021, -.189)))
+        shape(((.141, .023), (.177, .023), (.210, -.189), (.169, -.189)))
+    elif key == 'viewpoint':
+        origin = np.array([0., -.143])
+        for angle in np.linspace(.19, dmath.pi-.19, 7):
+            apex = origin + .093*np.array([dmath.cos(angle), dmath.sin(angle)])
+            tips = [origin + .34*np.array([dmath.cos(a), dmath.sin(a)]) for a in (angle-.072, angle+.072)]
+            shape([apex, *tips])
+        shape([origin + .057*np.array([dmath.cos(a), dmath.sin(a)])
+               for a in np.linspace(0., 2*dmath.pi, 17, endpoint=False)])
+    elif key == 'exhibition':
+        bar(-.216, .216, .151, .194)
+        bar(-.216, .216, -.123, -.080)
+        bar(-.216, -.174, -.08, .151)
+        bar(.174, .216, -.08, .151)
+        bar(-.152, -.108, -.216, -.123)
+        bar(.108, .152, -.216, -.123)
+        bar(-.122, .121, .070, .101)
+        bar(-.122, .080, .013, .045)
+        bar(-.122, .110, -.044, -.012)
+    elif key == 'coach':
+        shape(((-.24, -.106), (.231, -.106), (.231, .067), (.173, .140), (-.24, .140)))
+        bar(-.181, -.106, -.167, -.106)
+        bar(.106, .181, -.167, -.106)
+        light = sm.print_ink(sm.WHITE)
+        for left, right in ((-.209, -.107), (-.078, .024), (.053, .156)):
+            cutout = ((left, .013), (right, .013), (right, .106), (left, .106))
+            mesh.face(light, [(x+a, y-3*gap, z+b) for a, b in cutout])
     elif key == 'lodging':
         bar(-.188, -.141, -.15, .16)
         bar(-.14, .189, -.058, .050)

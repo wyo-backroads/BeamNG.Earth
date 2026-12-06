@@ -184,6 +184,8 @@ def build_roads(out):
             # Keep the tint of a half-grey sRGB source in linear space. The wear mask supplies the variation on top
             # of the road below, whose aggregate runs at the road's metric UVs.
             colour = tuple(round(c * .214, 4) for c in colour)
+        elif source == frsurfaces.MILLAU_ASPHALT:
+            stage["baseColorMap"] = f"{frsurfaces.DIR}asphalt_b.png"
         elif source in frsurfaces.WALK_CONCRETE:
             stage.update(baseColorMap="/levels/beamng_earth/art/shapes/beamngEarth/eu_surfaces/concrete.color.dds",
                          useAnisotropic=True)
@@ -200,7 +202,7 @@ def build_roads(out):
         if source == "bne_deck_concrete":
             template = {**template, "castShadows": False}
         alpha = stage.get("baseColorFactor", [1, 1, 1, 1])[-1]
-        stage.update(baseColorFactor=[*colour, alpha], roughnessFactor=.90)
+        stage.update(baseColorFactor=[*colour, alpha], roughnessFactor=.94 if source == frsurfaces.MILLAU_ASPHALT else .90)
         materials[name] = {**template, "name": name, "mapTo": name, "Stages": [stage, {}, {}, {}],
                            "persistentId": str(uuid.uuid5(uuid.NAMESPACE_URL, name))}
     for source, (kind, colour) in frsurfaces.MARKINGS.items():

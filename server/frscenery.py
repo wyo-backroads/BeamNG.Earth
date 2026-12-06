@@ -11,6 +11,7 @@ import numpy as np
 
 import dnp
 import exitsigns
+import frmillau_signs
 import inferredsigns
 import signlayout
 import signplacement
@@ -29,17 +30,17 @@ REGIONAL_OFFSETS_M = (0., 18., 36., 54., 78., 102., 126.)
 REGIONAL_REVIEW_M = 240.
 RIVER_REVIEW_M = 350.
 ROAD_CLASSES = (*exitsigns.MAIN_CLASSES, *exitsigns.EXPRESSWAY_CLASSES)
-NAMED = {'tourist', 'river', 'viaduct', 'regional_welcome'}
+NAMED = {'tourist', 'river', 'viaduct', 'regional_welcome'} | frmillau_signs.KINDS
 FACILITIES = {'escape_ramp', 'truck_inspection', 'pull_over'}
-KINDS = NAMED | FACILITIES | {'crosswind'}
+KINDS = NAMED | FACILITIES | {'crosswind', 'emergency_shoulder'}
 
 
 @lru_cache(maxsize=1)
 def _catalogue():
     tiles = defaultdict(list)
-    digest = hashlib.sha256(b'fr-scenery-v4')
+    digest = hashlib.sha256(b'fr-scenery-v5')
     seen = set()
-    for path in (DATA, REVIEWED_A40, ARDIERE_DATA, NATIONAL_DATA, RIVER_DATA):
+    for path in (DATA, REVIEWED_A40, ARDIERE_DATA, NATIONAL_DATA, RIVER_DATA, frmillau_signs.DATA):
         try:
             content = path.read_bytes()
             data = json.loads(gzip.decompress(content) if path.suffix == '.gz' else content)
@@ -165,7 +166,10 @@ def _position(frame, site, box, elev, chunks, left_hand, occupied, pavement, bar
     kind, legend = site['kind'], site.get('name', '')
     entering = site['region_codes'][-1] if region_at is not None else None
     detail, distance = site.get('detail', ''), site.get('distance_m')
-    width, height = art.size(kind, legend, detail=detail, distance_m=distance)
+    if kind in frmillau_signs.KINDS:
+        width, height = frmillau_signs.size(kind, legend)
+    else:
+        width, height = art.size(kind, legend, detail=detail, distance_m=distance)
     if width <= 0. or height <= 0.:
         return None
     post_offsets = (0.,) if width <= 2. else (-.30, .30)
@@ -246,7 +250,18 @@ def _river_priority(frame, sites):
         first, _, last = name.partition(' ')
         return last if first in ('L', 'LE', 'LA', 'LES') and last else name
 
-    rivers = [dict(site, ways=site.get('road_ids', ())) for site in sites if site['kind'] == 'river']
+    def is_millau_tarn(site):
+        # Both bridgehead plaques already carry Le Tarn. Only retire the separate
+        # river board attached to this exact bridge, not other Tarn crossings.
+        lon, lat = site.get('feature_point', site['point'])
+        if river_name(site) != 'TARN' or not (44.068 <= lat <= 44.092 and 3.019 <= lon <= 3.027):
+            return False
+        import frmillau
+
+        return any(frmillau.applies(source.get('feature', '')) for source in site.get('source', ()))
+
+    rivers = [dict(site, ways=site.get('road_ids', ())) for site in sites
+              if site['kind'] == 'river' and not is_millau_tarn(site)]
     preferred = inferredsigns.prioritized(
         frame, rivers, distance=RIVER_REVIEW_M, lateral=12.,
         family=river_name)
@@ -359,6 +374,9 @@ def mesh(placed, origin):
 
     shape = sm.Mesh(origin)
     for sign in placed:
+        if sign['kind'] in frmillau_signs.KINDS:
+            frmillau_signs.draw(shape, sign)
+            continue
         art.draw(shape, sign['kind'], sign['centre'], sign['travel'], legend=sign['legend'], detail=sign['detail'],
                  distance_m=sign['distance_m'], bottom=sign['bottom'], post_z=sign['bases'],
                  post_offsets=sign['post_offsets'])

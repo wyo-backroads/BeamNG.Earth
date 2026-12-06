@@ -27,8 +27,11 @@ TRIANGLE_HEIGHT = TRIANGLE_WIDTH * .8660254037844386
 GROUND_CLEARANCE = {
     'tourist': 1.18, 'river': 1.42, 'viaduct': 1.42, 'next_service': 1.42,
     'regional_welcome': 1.47, 'crosswind': 1.55, 'truck_inspection': 1.53,
-    'escape_ramp': 1.53, 'pull_over': 1.46,
+    'escape_ramp': 1.53, 'pull_over': 1.46, 'emergency_shoulder': 1.55,
 }
+MILLAU_NOTICE = ('laissez libre la bande', 'd’arrêt d’urgence',
+                 'réservée aux véhicules', 'de secours')
+MILLAU_VIDEO = ('Pour votre', 'sécurité', 'autoroute sous', 'vidéosurveillance')
 
 
 @dataclass(frozen=True)
@@ -98,6 +101,10 @@ def _plan(kind, legend, detail, distance_m):
             return _Plan(2.72, 3.66, (legend, 'empreintes'))
         width, rows = _legend(legend, 3.50, 5.20, .34, .56, 'din')
         return _Plan(width, 1.44 + .46 * len(rows), rows)
+    if kind == 'viaduct' and detail == 'millau' and sm.clean(legend):
+        return _Plan(3.02, 2.13, (legend, 'longueur : 2,5 km', 'Le Tarn'))
+    if kind == 'emergency_shoulder':
+        return _Plan(3.05, 1.81, MILLAU_NOTICE)
     if kind in ('river', 'viaduct') and sm.clean(legend):
         margin = 1.02 if kind == 'river' else .44
         width, rows = _legend(legend, 1.62, 4.25, .30, margin, 'din')
@@ -261,11 +268,11 @@ def _dinoplagne(mesh, face_bottom, width, rows):
     _text_rows(mesh, rows, 0., face_bottom+.81, .31, width-.30, .42, mixed=True)
 
 
-def _waves(mesh, x, z):
+def _waves(mesh, x, z, levels=(-.066, .066)):
     white = sm.print_ink(sm.WHITE)
     samples = np.linspace(-.245, .245, 19)
     heights = [.038 * dmath.sin(4. * math.pi * i / 18) for i in range(19)]
-    for level in (-.066, .066):
+    for level in levels:
         outline = [(x + a, z + level + b - .021) for a, b in zip(samples, heights)]
         outline.extend((x + a, z + level + b + .021) for a, b in zip(samples[::-1], heights[::-1]))
         _paint(mesh, white, outline)
@@ -364,6 +371,36 @@ def _supports(mesh, offsets, bases, bottom, top, tab_z=None):
     mesh.box(sm.METAL, (0., .054, tab_z), (.065, .033, .045))
 
 
+def _millau_legend(mesh, text, x, z, cap, width):
+    from frhighwaysigns import text as italic_text
+
+    italic_text(mesh, text, x, z, cap, width, 'grey', italic=True, font='din', y=ART_Y)
+
+
+def _millau_board(mesh, plan, bottom, *, emergency):
+    width, height = plan.width, plan.body
+    black, pale = sm.BLACK, _colour(mesh, YELLOW_GLYPH)
+    if emergency:
+        fr.board(mesh, width, height, bottom + height/2., black, edge=pale, r=.035)
+        for row, z, cap in zip(plan.rows, (1.46, 1.05, .59, .28), (.26, .26, .19, .19)):
+            _millau_legend(mesh, row, 0., bottom+z, cap, width-.26)
+        return
+    fr.board(mesh, width, .90, bottom+1.68, black, r=.025)
+    _millau_legend(mesh, plan.rows[0], 0., bottom+1.82, .31, width-.33)
+    _millau_legend(mesh, plan.rows[1], 0., bottom+1.45, .22, width-.36)
+    fr.board(mesh, width, .49, bottom+.94, black, r=.025)
+    _waves(mesh, -.95, bottom+.94, (-.11, 0., .11))
+    _millau_legend(mesh, plan.rows[2], .31, bottom+.94, .28, 1.48)
+    # The narrow plaque attaches to the left-hand post.
+    x, video_width = -.92, .94
+    mesh.box(sm.METAL, (x, .002, bottom+.30), (video_width/2, .026, .30))
+    _rect(mesh, pale, x-video_width/2, x+video_width/2, bottom, bottom+.60, y=fr.BOARD_FACE_Y)
+    _rect(mesh, black, x-video_width/2+.023, x+video_width/2-.023, bottom+.024, bottom+.576,
+          y=fr.BOARD_FACE_Y-.002)
+    for row, z in zip(MILLAU_VIDEO, (.49, .37, .25, .13)):
+        _millau_legend(mesh, row, x, bottom+z, .078, video_width-.12)
+
+
 def draw(mesh, kind, centre, travel, *, legend='', detail='', distance_m=None, post_z=None,
          bottom=None, post_offsets=None):
     """Draw one plate set with planted posts. Heights and post samples are absolute Z."""
@@ -395,7 +432,11 @@ def draw(mesh, kind, centre, travel, *, legend='', detail='', distance_m=None, p
     face_bottom = low + (TAB_HEIGHT + TAB_GAP if plan.tab else 0.)
     z = face_bottom + height / 2
     tab_z = low + TAB_HEIGHT/2 if plan.tab else None
-    _supports(mesh, offsets, bases, face_bottom, face_bottom+height, tab_z)
+    millau = kind == 'viaduct' and detail == 'millau'
+    _supports(mesh, offsets, bases, face_bottom + (1.23 if millau else 0.), face_bottom+height, tab_z)
+    if kind == 'emergency_shoulder' or millau:
+        _millau_board(mesh, plan, face_bottom, emergency=kind == 'emergency_shoulder')
+        return True
     if plan.tab:
         tab_width = min(width, max(.67, min(2.45, sm.measure(plan.tab, 'din')[0]*.18+.26)))
         fr.board(mesh, tab_width, TAB_HEIGHT, tab_z, sm.WHITE, r=.026)

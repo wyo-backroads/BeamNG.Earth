@@ -5797,6 +5797,8 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
     the footprints kept off them (road_clearance; clear_stats its counts). years: osmyears.Fetch, OSM's construction
     years by way (a building's _year, its parts' too: era, tower_era). colours: osmcolours.Fetch, OSM's colours by way
     or relation, a building's or a part's facade_color / roof_color where Overture's is empty."""
+    import frmillau
+
     year_idx = years.years() if years is not None else None
     col_idx = osmcolours.Index(colours.colours()) if colours is not None else None
     # building id -> [(ring in the anchor frame, (own height, bottom), own attrs)]
@@ -5891,7 +5893,8 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
             if key is not None and (key in seen or key in skip):
                 continue
             src_record = source_records[i] if source_records is not None else None
-            if src_record and str(src_record).partition("@")[0] in FR_PORTAL_SHELL_RECORDS:
+            source_way = str(src_record).partition("@")[0] if src_record else ""
+            if source_way in FR_PORTAL_SHELL_RECORDS or source_way in frmillau.PYLON_WAYS:
                 continue
             parts = f.parts(i)
             if not parts or not parts[0]:
@@ -8742,9 +8745,10 @@ def bridge_slabs(parts, origin, box=None, owners=None, frame=None, skin_depth=No
             continue
         if skin_depth is not None:
             key = None if owners is None else (int(gx), int(gy))
-            UV = (P[:, :2] + origin) / roadmesh.DECK_TOP_TILE_M
-            out[key] = (P, UV, T, np.zeros(len(T), np.int64),
-                        [frsurfaces.road_material(roadmesh.DECK_TOP)], np.full((len(P), 4), 255, np.uint8))
+            mats = [frsurfaces.road_material(frsurfaces.MILLAU_ASPHALT)]
+            M = np.zeros(len(T), np.int64)
+            P, T, UV, _, _ = frsurfaces.asphalt_uv((P, T, np.zeros((len(P), 2)), mats, M), frame, (*origin, 0.))
+            out[key] = (P, UV, T, M, mats, np.full((len(P), 4), 255, np.uint8))
             continue
         UV = np.tile(np.asarray(SKY_UV, np.float64), (len(P), 1))
         mat = np.full(len(T), mi, np.int64)

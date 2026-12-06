@@ -42,7 +42,7 @@ def _carriageway(pavements, at, travel, cls=None, fid=None):
     return found
 
 
-def _support(frame, elev, pavements, found, width, decks):
+def _support(frame, elev, pavements, found, width, decks, *, own_face=False):
     opposite = frmotorway_layout.opposing_carriageway(pavements, found)
     if opposite is None:
         return None
@@ -79,10 +79,14 @@ def _support(frame, elev, pavements, found, width, decks):
                                           clearance=1.8, road_clearance=1.8)
         if support is None:
             continue
+        base, _, bottom = support
+        if own_face:
+            # An exact directed station may have a sloped median. Its face
+            # and both paved profiles are already horizontally disjoint.
+            return [*panel, base], bottom, post_offset-face_offset
         near_z, far_z = frsignshoulder._heights(frame, elev, np.vstack((at, far)))
         if not np.isfinite([near_z, far_z]).all() or abs(near_z-far_z) > 1.25:
             continue
-        base, _, bottom = support
         return [*panel, base], max(bottom, float(far_z)+1.8), post_offset-face_offset
     return None
 

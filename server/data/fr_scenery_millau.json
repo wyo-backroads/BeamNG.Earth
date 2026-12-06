@@ -1,0 +1,44 @@
+{
+  "format": 1,
+  "license": "OpenStreetMap contributors, ODbL 1.0 for road anchors",
+  "sites": [
+    {
+      "id": "a75-millau-rest-area-3km-northbound",
+      "kind": "millau_service_advance",
+      "name": "Aire du viaduc de Millau",
+      "distance_m": 3000,
+      "point": [3.0254103, 44.0660917],
+      "travel": [-0.2064786, 0.9784511],
+      "road_ids": [361682131, 4296811],
+      "route": "A75",
+      "approach": [[3.0254924, 44.0658283], [3.0254103, 44.0660917], [3.0253372, 44.0663565]],
+      "feature_point": [3.0211075, 44.0928858],
+      "source": [
+        {"url": "https://livingwines.com.au/wp-content/uploads/2021/12/Living_Wines_December_2021_newsletter.pdf#page=9", "feature": "Photograph confirms the 3 km sign on the approach from the south"},
+        {"url": "https://www.openstreetmap.org/way/361682131", "feature": "Northbound carriageway at the measured 3 km road station"},
+        {"url": "https://www.openstreetmap.org/way/4296811", "feature": "Overture road segment identifier for the same northbound carriageway at the sign"},
+        {"url": "https://www.openstreetmap.org/way/4296813", "feature": "Northbound viaduct carriageway on the route between sign and exit"},
+        {"url": "https://www.openstreetmap.org/way/16413555", "feature": "Northbound mainline containing the exit gore"},
+        {"url": "https://www.openstreetmap.org/way/43287782", "feature": "Northbound rest-area exit with the destination explicitly mapped"},
+        {"url": "https://www.leviaducdemillau.com/sites/viaducdemillau/accueil-viaduc-de-millau/sur-place/l-air-du-viaduc-de-millau.html", "feature": "Concessionaire verifies visitor information, picnic area, viewpoint, exhibit and coach parking"}
+      ]
+    },
+    {
+      "id": "a75-millau-larzac-southbound",
+      "kind": "larzac_scenic",
+      "name": "le Larzac",
+      "point": [3.0255118, 44.0653400],
+      "travel": [0.2568506, -0.9664511],
+      "road_ids": [472304180],
+      "route": "A75",
+      "approach": [[3.0254232, 44.0656023], [3.0255118, 44.0653400], [3.0256161, 44.0650807]],
+      "source": [
+        {"feature": "User photograph shows an illustrated le Larzac board. Approximate southbound roadside station inferred from the pictured A75 retention pond and the direction entering the plateau."},
+        {"url": "https://www.openstreetmap.org/way/157522004", "feature": "Hook-shaped retention pond visible on the west side of the route"},
+        {"url": "https://geoservices.ign.fr/bdtopo", "feature": "Ruisseau d’Issis culvert TRON_EAU0000000060465749 crosses the A75 just south of the pictured location"},
+        {"url": "https://www.openstreetmap.org/way/472304180", "feature": "Directed southbound motorway at the pictured locality"},
+        {"url": "https://www.tourisme-aveyron.com/fr/voir-faire/decouvrir-aveyron/sites-visiter/viaduc-millau/decouvrir-le-viaduc-millau", "feature": "Department tourism office places the Causse du Larzac on the south end of the viaduct"}
+      ]
+    }
+  ]
+}

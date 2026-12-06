@@ -5,8 +5,10 @@ from unittest.mock import patch
 
 import numpy as np
 
+import buildings
 import frmillau
 import geotiles
+import mapgeom
 import roads
 
 
@@ -85,6 +87,34 @@ class MillauViaductTest(unittest.TestCase):
         self.assertFalse(model.keep_pier((*p[:2], 1., 0., p[2] - 20., 555., 2.)))
         self.assertTrue(model.keep_pier((*p[:2], 1., 0., p[2] - 40., 555., 2.)))
         self.assertTrue(model.keep_beam((p - [0., 0., 220.], p - [0., 0., 220.], 1., 1.)))
+
+    def test_support_footprints_do_not_add_building_piers_over_the_landmark(self):
+        box = frmillau.bounds(FRAME)
+        model = frmillau.canonical(FRAME, box)
+        supports, _ = model._sample(frmillau.PIER_STATIONS)
+        near_support = supports[0, :2] + [45., 0.]
+        centres = np.vstack((supports[:, :2], near_support))
+        corners = np.array([[-4., -4.], [4., -4.], [4., 4.], [-4., 4.], [-4., -4.]])
+        rings = []
+        for centre in centres:
+            lonlat = np.c_[FRAME.enu_to_geodetic(*(centre + corners).T, 0.)[:2]][:, ::-1]
+            rings.append((mapgeom.POLYGON, [[lonlat]]))
+        buildings_layer = mapgeom.build('buildings', np.array([f'building-{i}' for i in range(len(centres))]), rings)
+        buildings_layer.attrs.update(
+            src_record=np.array([f'{way}@6' for way in sorted(frmillau.PYLON_WAYS)] + ['w239183208@6']),
+            src_dataset=np.full(len(centres), 'OpenStreetMap'),
+            **{'class': np.full(len(centres), 'bridge_structure')},
+            facade_material=np.full(len(centres), 'concrete'),
+            height=np.full(len(centres), 90.),
+            min_height=np.full(len(centres), np.nan),
+        )
+        terrain = lambda lat, lon: np.full(np.shape(lat), 500.)
+        # Both the near asset and the skyline index use the same ordinary building entry point.
+        for min_size in (None, (60., 0.)):
+            items = buildings.tile_buildings(FRAME, *box, [buildings_layer], terrain, min_size=min_size)
+            self.assertEqual(len(items), 1)
+            centre = np.asarray(items[0][0].ring)[:, :2].mean(0) + box[:2]
+            np.testing.assert_allclose(centre, near_support, atol=.02)
 
     def test_recorded_bridge_draws_both_drivable_spans_without_map_cells(self):
         model = frmillau.canonical(FRAME, frmillau.bounds(FRAME))

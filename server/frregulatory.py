@@ -330,7 +330,7 @@ def draw_sign(mesh, sign):
         frroadmesh.lettering(mesh, str(int(sign['kmh'])), base+.65, .29, .44, mixed=True)
         frroadmesh.lettering(mesh, 'RAPPEL', base+.156, .128, .68)
         return
-    z = base+DIAMETER/2. if kind == 'speed' else base+TAB_H+TAB_GAP+DIAMETER/2.
+    z = base+DIAMETER/2. if kind in ('speed', 'end_speed') else base+TAB_H+TAB_GAP+DIAMETER/2.
     low, high = -.18, z+.42
     mesh.transform(centre, travel)
     post_offset = sign.get('post_offset', 0.)
@@ -338,6 +338,11 @@ def draw_sign(mesh, sign):
     if abs(post_offset) > .025:
         for level in (z-.22, z+.22):
             mesh.box(sm.METAL, (post_offset/2, .058, level), (abs(post_offset)/2+.035, .040, .028))
+    if kind == 'end_speed':
+        import frregulatorymesh
+
+        frregulatorymesh.draw(mesh, 'B33', size=DIAMETER, centre_z=z, speed=sign['kmh'])
+        return
     _disc(mesh, z)
     if kind == 'speed':
         frroadmesh.lettering(mesh, str(int(sign['kmh'])), z, .43, DIAMETER*.66, mixed=True)

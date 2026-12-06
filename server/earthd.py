@@ -3780,12 +3780,6 @@ class Server:
             finish(guardrail_rows, paved_drives)
         if school_paint:
             chunks.extend(school_paint)
-        q = self.anchor_q(anchor)
-        mesh = roadmeshmod.build(anchor.frame, chunks, elev, (x0, y0, 0.0),
-                                 DETAIL_ROAD_LIFT if self.near_visual == "detail" else 0.0,
-                                 clip=box, follow=True, q=q, drawn=drawn)
-        if self.near_visual != "detail":        # (detail mode: the drawn block paints the squares)
-            mesh = blockworker._with_plazas(mesh, anchor.frame, box, drawn, (x0, y0, 0.0), self.surface, q=q)
         _piers, _beams = buildingsmod.bridge_stub_piers(
             _bridge_fps,
             anchor.bridges.piers_in(roadsmod.tile_bbox(tx, ty)) if anchor.bridges is not None else (),
@@ -3794,6 +3788,19 @@ class Server:
         dmesh = roadmeshmod.deck(chunks, (x0, y0, 0.0), _piers, ctx, _beams,
                                  ground=cover, parapets=parapets,
                                  low_parapet_decks=low_parapet_decks, pads=pads, landmark=landmark)
+        import frmillau
+        import plazas
+
+        origin = (x0, y0, 0.0)
+        q = self.anchor_q(anchor)
+        paint = frmillau.paint_mesh(anchor.frame, chunks, dmesh, origin)
+        skin_chunks = [c for c in chunks if not c.get("millau_mark")]
+        mesh = roadmeshmod.build(anchor.frame, skin_chunks, elev, origin,
+                                 DETAIL_ROAD_LIFT if self.near_visual == "detail" else 0.0,
+                                 clip=box, follow=True, q=q, drawn=drawn)
+        mesh = plazas.merge(mesh, paint)
+        if self.near_visual != "detail":        # (detail mode: the drawn block paints the squares)
+            mesh = blockworker._with_plazas(mesh, anchor.frame, box, drawn, origin, self.surface, q=q)
         tmesh = roadmeshmod.tunnel(chunks, (x0, y0, 0.0), rwalls)
         import railways
         rail_cells = _rcells if rail_early is not None else [

@@ -27,6 +27,7 @@ import cdae
 import heightmap
 import portals
 import shells
+from frsurfaces import MILLAU_ASPHALT
 from signmesh import printed_material
 import roadshape as _roadshape
 
@@ -1602,6 +1603,9 @@ def build(frame, chunks, elev, origin, lift=0.0, clip=None, follow=False, q=None
     # (the ground ribbons' lengths along and end distances to the deck ends, one call each as above)
     runs = _ground_runs([r for r, _c in rbc if r[5] is None and len(r[0]) >= 2], ab_pts) if len(deck_abuts) else None
     for (left, right, v, m, layer, fz), c in rbc:
+        if c.get("millau_slab_only"):
+            # This ribbon still fits the paint and abutments above. The colliding slab supplies its opaque asphalt.
+            continue
         k = len(left)
         if fz is None:
             cur_lift = np.full(k, lift)
@@ -2150,7 +2154,8 @@ def deck(chunks, origin, piers=(), context=(), beams=(), ground=(), parapets=Non
     def quads(a, b, ua, ub, va, vb, mi, up):
         """A strip between point rows a and b (k, 3); `up`: the side its faces look to (3,) or (k, 3)."""
         nonlocal nv
-        if active_field is not None and mi != top and np.array_equal(a[:, :2], b[:, :2]):
+        asphalt_top = mi == top or mats[mi] == MILLAU_ASPHALT
+        if active_field is not None and not asphalt_top and np.array_equal(a[:, :2], b[:, :2]):
             # A straight top edge between old profile samples can stick through the new top's triangles.
             # Cut vertical sides at every grid boundary and preserve their thickness below the common surface.
             xy, j, f = active_field.edge(a[:, :2] + origin[:2])
@@ -2173,7 +2178,7 @@ def deck(chunks, origin, piers=(), context=(), beams=(), ground=(), parapets=Non
         want = np.broadcast_to(np.concatenate([up[:-1], up[:-1]]) if np.ndim(up) == 2 else up, nrm.shape)
         flip = (nrm * want).sum(1) < 0
         tri[flip] = tri[flip][:, ::-1]
-        if active_field is not None and mi == top:
+        if active_field is not None and asphalt_top:
             pp, uu, tt, _src = active_field.top(P[-1] + origin, UV[-1], tri - nv)
             if getattr(active_field, 'cluster', False):     # (as the pads': world texture coordinates, build()'s note)
                 uu = pp[:, :2] / DECK_TOP_TILE_M
@@ -2220,9 +2225,13 @@ def deck(chunks, origin, piers=(), context=(), beams=(), ground=(), parapets=Non
         dd = float(c.get("dd") or (DECK_DEPTH + GIRDER_D))
         slab = DECK_DEPTH * dd / (DECK_DEPTH + GIRDER_D)
         has_landmark = landmark is not None and landmark.replaces_chunk(c.get('fid'), (left + right) / 2)
+        deck_top = top
         if has_landmark:
             from frmillau import DECK_SKIN_DEPTH
             slab = DECK_SKIN_DEPTH
+            if MILLAU_ASPHALT not in mats:
+                mats.append(MILLAU_ASPHALT)
+            deck_top = mats.index(MILLAU_ASPHALT)
         gird = dd - slab
         Lb, Rb = L - [0, 0, slab], R - [0, 0, slab]
         out_l = np.c_[u, np.zeros(k)]
@@ -2231,7 +2240,7 @@ def deck(chunks, origin, piers=(), context=(), beams=(), ground=(), parapets=Non
         across = float(np.median(dnp.hypot(*(el - er).T))) / DECK_TOP_TILE_M
         if not c.get("surface_ref"):
             i0, nv0 = len(P), nv
-            quads(L, R, 0.0, across, v * DECK_TOP_V, v * DECK_TOP_V, top if not c.get("tunnel") else side,
+            quads(L, R, 0.0, across, v * DECK_TOP_V, v * DECK_TOP_V, deck_top if not c.get("tunnel") else side,
                   np.array([0.0, 0.0, 1.0]))
             # the slab a closed solid from its top's own outline (the user, 2026-11-07: watertight): sides straight down
             # `slab` from every edge of the top as drawn (a junction field retriangulates the top: sides built from the
@@ -3535,16 +3544,18 @@ def write(path, mesh, close=True, collider=False, french=False, frame=None, orig
     off, and the others in the mesh ignore it or multiply by 1). collider: the drawn mesh is its own collider (the
     mod's "Visible Mesh Final": decks, tunnels, median barriers): moved off the axis-aligned lattice (cdae.unalign; a
     straight N-S / E-W deck's rows are a degenerate input for the Windows collision build, 8k triangles ~200 ms)."""
-    if french:
+    has_millau = MILLAU_ASPHALT in mesh[3]
+    if french or has_millau:
         from frsurfaces import asphalt_uv, road_material, walk_uv
-        mesh = walk_uv(asphalt_uv(mesh, frame, origin), frame, origin)
+        mesh = (walk_uv(asphalt_uv(mesh, frame, origin), frame, origin) if french else
+                asphalt_uv(mesh, frame, origin, materials={MILLAU_ASPHALT}))
     P, T, UV, mats, M = mesh[:5]
     uvs2 = mesh[5] if len(mesh) > 5 else None
     colors = None if uvs2 is None else np.full((len(P), 4), 255, np.uint8)
     over = np.array([overlay_material(m) for m in mats], bool) if len(mats) else np.zeros(0, bool)
     open_tris = over[np.asarray(M, np.int64)] if over.any() and M is not None else None
-    if french:
-        mats = [road_material(m) for m in mats]
+    if french or has_millau:
+        mats = [road_material(m) if french or m == MILLAU_ASPHALT else m for m in mats]
     import roadsurf3
     return cdae.write(path, P, T, uvs=UV, uvs2=uvs2, material=mats, tri_materials=M, object_name="road", open_tris=open_tris,
                       colors=colors, close=close, split_drawn=SURFACE_V2 or roadsurf3.ON, unaligned=bool(collider))

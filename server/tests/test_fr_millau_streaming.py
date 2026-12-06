@@ -16,6 +16,9 @@ import roadmesh
 import roads
 
 
+MILLAU_SURFACE = frsurfaces.road_material(frsurfaces.MILLAU_ASPHALT)
+
+
 class MillauStreamingTest(unittest.TestCase):
     def setUp(self):
         self.frame = geotiles.WorldFrame(44.080, 3.0228)
@@ -39,14 +42,14 @@ class MillauStreamingTest(unittest.TestCase):
             shape = cdae.read(path)
         material_names = [m['name'] for m in shape['materials']]
         self.assertIn(frmillau.WHITE_STEEL, material_names)
-        self.assertIn(roadmesh.DECK_TOP, material_names)
+        self.assertIn(MILLAU_SURFACE, material_names)
         faces = []
         for mesh_record in shape['meshes']:
             if mesh_record['type'] != 0:
                 continue
             data = cdae.mesh_arrays(mesh_record)
             for start, count, flags in data['primitives'].reshape(-1, 3):
-                if material_names[flags & cdae.PRIM_MATERIAL_MASK] == roadmesh.DECK_TOP:
+                if material_names[flags & cdae.PRIM_MATERIAL_MASK] == MILLAU_SURFACE:
                     faces.extend(data['verts'][data['indices'][start:start + count].reshape(-1, 3)] + origin)
         triangles = np.asarray(faces)
         self.assertGreater(len(triangles), 0)
@@ -80,7 +83,7 @@ class MillauStreamingTest(unittest.TestCase):
         self.assertTrue(source.prefetch.called)
         materials = {m['name'] for m in mesh['materials']}
         self.assertIn(frmillau.WHITE_STEEL, materials)
-        self.assertIn(frsurfaces.road_material(roadmesh.DECK_TOP), materials)
+        self.assertIn(MILLAU_SURFACE, materials)
 
     def test_far_geotile_publishes_both_decks_and_the_structure_when_cells_are_pending(self):
         source = Mock()
@@ -97,4 +100,32 @@ class MillauStreamingTest(unittest.TestCase):
         self.assertEqual(manifest['parts'].keys(), shapes.keys())
         self.assertGreater(len(shapes), 1)
         self.assertIn(frmillau.WHITE_STEEL, names)
-        self.assertIn(frsurfaces.road_material(roadmesh.DECK_TOP), names)
+        self.assertIn(MILLAU_SURFACE, names)
+
+    def test_deck_paint_keeps_its_fitting_ribbon_without_a_second_asphalt_draw(self):
+        context = []
+        chunks = roads.build_tile(self.frame, *self.tile, [], self.elev, bridges=self.view,
+                                 country='FR', deck_context=context)
+        deck = [c for c in chunks if c.get('deck')]
+        self.assertTrue(deck)
+        self.assertTrue(all(c.get('millau_slab_only') for c in deck))
+        origin = (*self.box[:2], 0.)
+        mesh = roadmesh.build(self.frame, chunks, self.elev, origin, context=context)
+        self.assertIsNotNone(mesh)
+        self.assertTrue(any(m.startswith('line_') for m in mesh[3]))
+        self.assertNotIn(roads.LOOK['paved']['m'], mesh[3])
+
+    def test_far_deck_shares_the_near_projection_across_frames(self):
+        shifted = geotiles.WorldFrame(44.084, 3.025)
+        model = frmillau.canonical(shifted, (-2000., -2000., 2000., 2000.))
+        origin = (-1021.3, -1035.6)
+        meshes = buildings.far_bridge_slabs([], origin, model, box=model.box, frame=shifted)[None]
+        self.assertEqual(len(meshes), 1)
+        p, uv, t, mat, mats, _ = meshes[0]
+        self.assertEqual(mats, [MILLAU_SURFACE])
+        moved = geotiles.world_map(shifted, self.frame, p + (*origin, 0.))
+        reference_origin = (*self.box[:2], 0.)
+        near = moved - reference_origin, t, np.zeros_like(uv), [frsurfaces.MILLAU_ASPHALT], mat
+        reference_uv = frsurfaces.asphalt_uv(near, self.frame, reference_origin)[2]
+        offset = reference_uv - uv
+        np.testing.assert_allclose(offset, np.rint(offset), atol=1e-7)

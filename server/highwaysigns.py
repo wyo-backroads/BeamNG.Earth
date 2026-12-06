@@ -303,6 +303,7 @@ class Source:
             import frdistanceboards
             import frhighwaysigns
             import frinterchange
+            import frmillauapproachsigns
             import frnextservice
             import frrappel
             import frroaddecor
@@ -316,7 +317,7 @@ class Source:
                       frdistanceboards.version(), frtollsource.version(), frsos.version(),
                       frscenery.version(), frnextservice.version(), frinterchange.version(), frrappel.version(),
                       frhighwaysigns.tourism_version(), frdestinationfallbacks.version(), frspeedsurvey.version(),
-                      frsubstitution.version())
+                      frsubstitution.version(), frmillauapproachsigns.VERSION)
         return (result,travelboards.version()) if self.boards is not None else result
 
     def french_overlay_version(self, frame, box):

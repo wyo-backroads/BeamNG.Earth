@@ -12566,7 +12566,8 @@ def _tunnel_chunks(tunnels, cells, exact, terrain_paint=True):
 
 
 def _bridge_chunks(frame, bseen, elev, exact, bridges=None, cells=None, walks=None, shift_of=None, width_of=None,
-                   context_of=None, context_m=None, left_hand=False, country=None, sheet_marks=None, surface=None):
+                   context_of=None, context_m=None, left_hand=False, country=None, sheet_marks=None, surface=None,
+                   millau=None):
     """The chunks of the bridges crossing the tile box `exact` (deck surfaces flagged "deck", their
     centre / edge lines; every bridge chunk "fixed": its z is the deck's, not the ground's). Deck
     heights: from `bridges` (BridgeProfiles: whole chains, shared by every tile), else from the
@@ -12676,7 +12677,7 @@ def _bridge_chunks(frame, bseen, elev, exact, bridges=None, cells=None, walks=No
         if not covered:
             return _deck_chunks(got, exact, bridges._ground, depth, walks, shift_of, width_of, context_m,
                                 marks_of=marks_of, shapes=shapes, sheet_wide=wide, sheet_marks=sheet_marks,
-                                profiled=pf)
+                                profiled=pf, millau=millau)
         if wide is not None:
             wide = [d for d in wide if _sheet_key(d[0], d[2]) not in covered]
         ordinary, by_group = [], {}
@@ -12696,7 +12697,7 @@ def _bridge_chunks(frame, bseen, elev, exact, bridges=None, cells=None, walks=No
             return _deck_chunks([got[i] for i in indices], exact, bridges._ground, depth, walks, shift_of,
                                 width_of, context_m, marks_of=marks_of, shapes=[shapes[i] for i in indices]
                                 if shapes is not None else None, sheet_wide=wide, sheet_marks=sheet_marks,
-                                profiled=pf, surface_cuts=cuts)
+                                profiled=pf, surface_cuts=cuts, millau=millau)
         for indices, cuts in by_group.values():
             face_chunks.extend(chunks_for(indices, cuts))
         return chunks_for(ordinary) + face_chunks
@@ -12735,7 +12736,7 @@ def _bridge_chunks(frame, bseen, elev, exact, bridges=None, cells=None, walks=No
             z = np.maximum(_smooth_pinned(z, DECK_STEP, grading.SIGMA_M), g)
         decks.append((fid, spec, np.c_[xy, z], lon))
     return _deck_chunks(decks, exact, ground, walks=walks, shift_of=shift_of, width_of=width_of,
-                        context_m=context_m, marks_of=marks_of, sheet_marks=sheet_marks)
+                        context_m=context_m, marks_of=marks_of, sheet_marks=sheet_marks, millau=millau)
 
 
 DECK_CONTEXT_M = 24.0   # m around a tile its bridges' decks are passed as context (roadmesh.deck: whether an edge has
@@ -13800,7 +13801,8 @@ def _cut_ends(ch, line, box):
 
 
 def _deck_chunks(decks, exact, ground_fn=None, depths=None, walks=None, shift_of=None, width_of=None, context_m=None,
-                 marks_of=None, shapes=None, sheet_wide=None, sheet_marks=None, profiled=None, surface_cuts=None):
+                 marks_of=None, shapes=None, sheet_wide=None, sheet_marks=None, profiled=None, surface_cuts=None,
+                 millau=None):
     """Deck + line chunks of bridge parts [(fid, spec, pts (k, 3), lon)] clipped to the box `exact`, and their decks
     within context_m (default DECK_CONTEXT_M) as "ctx" chunks (not drawn: build_tile's caller hands them to roadmesh.deck).
     ground_fn(xy) -> heights: a part's ends on the ground are its abutments (each deck chunk's "abut" points: the
@@ -13928,6 +13930,7 @@ def _deck_chunks(decks, exact, ground_fn=None, depths=None, walks=None, shift_of
         # from the narrower part's and the added lane widens it on the ramp's side alone; centred on its line it
         # stepped out both sides (the I-95 viaduct by the Middle Branch against the aerial, the user 2026-10-31)
         pts = shifted[i]
+        millau_deck = millau is not None and millau.replaces_chunk(fid, pts)
         dw, dc = _deck_frame(spec, walks.get(fid))
         lines = [({**_deck_look(spec), "deck": True}, dw, offset_polyline(pts, dc) if dc else pts)]
         ws = width_of(fid, pts) if width_of else None
@@ -13952,7 +13955,13 @@ def _deck_chunks(decks, exact, ground_fn=None, depths=None, walks=None, shift_of
                 tilted.append((look, w, line))
             lines = tilted
         for look, w, line in lines:
-            for piece in [q for p0 in clip_polyline(line, *exact)
+            millau_mark = (millau_deck and look.get("kind") in ("lane", "edge") and
+                           look["m"] == "line_bne_fr_white" and millau.replaces_chunk(fid, line))
+            # Millau marks are cut to the slab itself. A deck whose centre stays in this tile can extend
+            # a traffic lane into its neighbour, so retain the full stripe across that halo.
+            halo = dw / 2 + w
+            mark_box = (x0 - halo, y0 - halo, x1 + halo, y1 + halo) if millau_mark else exact
+            for piece in [q for p0 in clip_polyline(line, *mark_box)
                           for q in (_sheet_pieces(p0, line, sheet.get(i)) if look.get("deck") else (p0,))]:
                 for c in split((densify(piece) if i in unioned else _deck_rows(piece, shp))
                                if look.get("deck") else densify(simplify(piece, ztol=SIMPLIFY_Z_M))):
@@ -13960,6 +13969,8 @@ def _deck_chunks(decks, exact, ground_fn=None, depths=None, walks=None, shift_of
                         ch = _chunk(look, w, c)
                         ch["fixed"] = True
                         ch['fid'] = fid
+                        if millau_mark:
+                            ch["millau_mark"] = True
                         if shp is not None and look.get("deck"):
                             ch["kr"] = True
                             _deck_shape_ends(ch, line, shp, True)
@@ -14649,15 +14660,18 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                 deck_width_fn(frame, source_cells))
 
     bridge_out = []                             # (BNE_ROADSYS=surface: today's deck chunks its faces stand in for)
-    from frmillau import near as near_millau
+    from frmillau import canonical as millau_bridge
     bridge_box = (x0, y0, x1, y1)
-    millau_tile = near_millau(frame, bridge_box)
+    millau = millau_bridge(frame, bridge_box)
+    millau_tile = millau is not None
     for ch in _bridge_chunks(frame, bseen, elev, bridge_box, bridges, cells, deck_walk, deck_shift, deck_width,
                              bridge_context, context_m=context_m if traffic_context else None,
                              left_hand=left_hand, country=country, sheet_marks=sheet_marks,
-                             surface=v3 if v3_on and not millau_tile else None):
+                             surface=v3 if v3_on and not millau_tile else None, millau=millau):
         bridge_out.append(ch)
         if ch.get("deck"):
+            if millau is not None and millau.replaces_chunk(ch.get("fid"), ch["n"]):
+                ch["millau_slab_only"] = True
             decks_near.append(ch)
             traffic_decks.append(_deck_clearance(ch))
         if not ch.get("ctx"):
@@ -15806,8 +15820,15 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                     city_service_sources=city_service_sources))
                 if french:
                     import frairportways
+                    import frmillaugates
                     import frregulatorysigns
                     import frstreetsigns
+                    if frmillaugates.near(frame):
+                        added.extend(frmillaugates.add(
+                            frame, own_box, roads, way_ids, elev, ground, mesh, decks=terrain_decks,
+                            rings=pavement_rings, guardrails=guardrail_rows, obstacles=sign_obstacles,
+                            occupied=[r['pos'][:2] for r in (*sign_records, *added) if 'pos' in r]
+                            + [r[1:3] for r in props]))
                     if tunnels is not None and getattr(tunnels, 'mouth', None) is not None:
                         import frtunnelsigns
 
@@ -16866,7 +16887,7 @@ def write_tile(out_dir, vfs_dir, aid, tx, ty, chunks, walks=None, road_mesh=None
     # parses on its main thread
     data = {"v": VERSION, "chunks": [] if road_mesh is not None or not decals else
             [{k: v for k, v in c.items() if k != "waterguard"} for c in chunks
-             if not c.get("tube_only") and not c.get("wear")]}     # (road wear: a mesh's only, roadwear.py)
+             if not c.get("tube_only") and not c.get("wear") and not c.get("millau_slab_only")]}
     if french_surfaces:
         from frsurfaces import road_material
         for chunk in data["chunks"]:

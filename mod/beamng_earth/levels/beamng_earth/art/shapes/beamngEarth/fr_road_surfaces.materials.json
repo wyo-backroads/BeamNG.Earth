@@ -339,6 +339,32 @@
     "groundType": "ASPHALT",
     "translucent": false
   },
+  "bne_fr_surface_bne_millau_asphalt": {
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorMap": "/levels/beamng_earth/art/terrains/fr_ground/asphalt_b.png",
+        "useAnisotropic": true,
+        "baseColorFactor": [
+          0.61,
+          0.61,
+          0.61,
+          1
+        ],
+        "roughnessFactor": 0.94
+      },
+      {},
+      {},
+      {}
+    ],
+    "translucent": false,
+    "castShadows": false,
+    "groundType": "ASPHALT",
+    "name": "bne_fr_surface_bne_millau_asphalt",
+    "mapTo": "bne_fr_surface_bne_millau_asphalt",
+    "persistentId": "cb9113c7-9b0f-5311-8801-41e4f10b4d4c"
+  },
   "bne_fr_surface_bne_highway_concrete": {
     "name": "bne_fr_surface_bne_highway_concrete",
     "mapTo": "bne_fr_surface_bne_highway_concrete",

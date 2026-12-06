@@ -90,6 +90,13 @@ class FrenchSurfaces(unittest.TestCase):
             self.assertLessEqual(mask.max(), 67)
             self.assertFalse(mask[:, [0, -1]].any())
 
+    def test_millau_deck_has_matte_aggregate_without_a_normal_pattern(self):
+        mats = json.loads(MATERIALS.read_text())
+        stage = mats[frsurfaces.road_material(frsurfaces.MILLAU_ASPHALT)]['Stages'][0]
+        self.assertTrue(stage['baseColorMap'].endswith('/fr_ground/asphalt_b.png'))
+        self.assertNotIn('normalMap', stage)
+        self.assertGreaterEqual(stage['roughnessFactor'], .94)
+
     def test_mesh_road_mask_preserves_linear_bc1_pixels(self):
         mask = np.arange(16 * 16, dtype=np.uint8).reshape((16, 16))
         france = geodesy.EnuFrame(49.88237, 1.12765)

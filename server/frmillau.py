@@ -21,6 +21,8 @@ import geotiles
 ABUTMENTS = np.array(((44.09102025, 3.02115215), (44.06897190, 3.02460170)))
 CARRIAGEWAYS = ('4296812', '4296813')
 FEATURE_IDS = ('227e5200-de35-438b-8e72-00c530aa60a1', '62d20ba1-3841-4b19-b14a-8f509b62ad40')
+# The seven `support` members of OSM bridge relation 1558973 are also tagged building=yes.
+PYLON_WAYS = frozenset(f'w{way}' for way in range(239183201, 239183208))
 PROFILE_FILE = Path(__file__).with_name('data') / 'fr_millau_profile.npz'
 PROFILE_ANCHOR = (44.080, 3.022)
 PAVEMENT_WIDTHS = (10.487761510128735, 10.427265879599585)
@@ -37,6 +39,7 @@ PIER_HEIGHTS = (94.5, 244.96, 221.05, 144.21, 136.42, 111.94, 77.56)
 DECK_WIDTH = 32.05
 DECK_DEPTH = 4.20
 DECK_SKIN_DEPTH = .42
+PAINT_LIFT = .008               # Thin render overlay above the painted asphalt, with unchanged collision.
 PYLON_HEIGHT = 87.
 PYLON_JUNCTION = 38.
 PYLON_WIDTH = 3.50
@@ -74,6 +77,71 @@ def source_feature(fid):
     return FEATURE_FOR_WAY.get(_way(fid))
 
 
+def paint_mesh(frame, chunks, deck, origin):
+    """Fit full-width markings to the native slab, including pavement that crosses a tile's box."""
+    from frsurfaces import MILLAU_ASPHALT
+    import fast
+    import roadmesh
+
+    marks = [c for c in chunks if c.get("millau_mark")]
+    if not marks or deck is None or MILLAU_ASPHALT not in deck[3]:
+        return None
+    ink = roadmesh.build(frame, marks, None, origin)
+    if ink is None:
+        return None
+    fast.require(geotiles.NEED_CONTENT, "clip_tris_convex")
+    p, t, uv, mats, idx = ink
+    # Use the native paved top triangles only. Girders and under-deck streets can overlap in plan.
+    top = deck[0][deck[1][deck[4] == deck[3].index(MILLAU_ASPHALT)]]
+    ink_xy = p[t, :2]
+    lo, hi = ink_xy.min(axis=1), ink_xy.max(axis=1)
+    vertices, texture, faces, materials = [], [], [], []
+    count = 0
+    for face in top:
+        xy = face[:, :2]
+        near = np.flatnonzero(np.all((hi >= xy.min(axis=0)) & (lo <= xy.max(axis=0)), axis=1))
+        if not len(near):
+            continue
+        a, b = face[1:] - face[0]
+        det = a[0] * b[1] - a[1] * b[0]
+        if det <= 1e-9:
+            continue
+        fit, tex, tri, owners = fast._ef.clip_tris_convex(p, uv, np.ascontiguousarray(t[near]), xy.copy())
+        if not len(tri):
+            continue
+        d = fit[:, :2] - xy[0]
+        f = (d[:, 0] * b[1] - d[:, 1] * b[0]) / det
+        g = (a[0] * d[:, 1] - a[1] * d[:, 0]) / det
+        # The clipper can return the unused original vertices as well as the intersection.
+        used, sub = np.unique(tri, return_inverse=True)
+        fit[:, 2] = face[0, 2] + f * a[2] + g * b[2] + PAINT_LIFT
+        vertices.append(fit[used])
+        texture.append(tex[used])
+        faces.append(sub.reshape(-1, 3) + count)
+        materials.append(idx[near[owners]])
+        count += len(used)
+    if not count:
+        return None
+    p, uv, t = roadmesh._shared(np.concatenate(vertices), np.concatenate(texture), np.concatenate(faces))
+    valid = (t[:, 0] != t[:, 1]) & (t[:, 0] != t[:, 2]) & (t[:, 1] != t[:, 2])
+    if not valid.any():
+        return None
+    return p, t[valid], uv, mats, np.concatenate(materials)[valid]
+
+
+def place_paint(mesh, tile_frame, frame, tile_origin, origin, deck_part):
+    """A geotile's render-only paint rides the same rigid placement and exact shear as its deck."""
+    import roads
+
+    pivot = float(deck_part["pivot"])
+    r, t, c = geotiles.placement(tile_frame, frame, (0., 0., pivot))
+    p = mesh[0] + tile_origin
+    placed = p @ r.T + t
+    if roads.geo_exact_auto(tile_frame, frame, {"deck": deck_part}):
+        placed += np.outer(p[:, 2] - pivot, c)
+    return placed - origin, *mesh[1:]
+
+
 @lru_cache(maxsize=256)
 def _chord(frame):
     x, y, _ = frame.geodetic_to_enu(*ABUTMENTS.T, 0.)
@@ -100,7 +168,7 @@ def near(frame, box):
 def cache_parts(frame, box):
     x0, y0, x1, y1 = box
     pad = APPROACH_CACHE_M
-    return ('millau-bridge-v3',) if near(frame, (x0 - pad, y0 - pad, x1 + pad, y1 + pad)) else ()
+    return ('millau-bridge-v4', 'millau-pavement-v1') if near(frame, (x0 - pad, y0 - pad, x1 + pad, y1 + pad)) else ()
 
 
 def approach_cache_parts(key):

@@ -5,7 +5,8 @@ DIR = "/levels/beamng_earth/art/terrains/fr_ground/"
 PALETTE = DIR + "palette.json"
 ROAD_PREFIX = "bne_fr_surface_"
 ASPHALT_REPEAT_M = 4.0
-ASPHALT_PLANAR = {"road_asphalt_2lane", "bne_bridge_asphalt"}
+MILLAU_ASPHALT = "bne_millau_asphalt"
+ASPHALT_PLANAR = {"road_asphalt_2lane", "bne_bridge_asphalt", MILLAU_ASPHALT}
 ASPHALT_COLOR = (.71, .71, .73)
 CURB_REPEAT_M = .85
 WALK_CONCRETE = {"sidewalk_concrete", "sidewalk1", "gutter1", "curbs", "bne_eu_curb"}
@@ -64,6 +65,7 @@ ROAD = {
     "eca_bld_bricks_dark": ("brick", (.92, .68, .54)),
     "m_dirty_ground": ("loam", (.80, .72, .63)),
     "bne_bridge_asphalt": ("asphalt", ASPHALT_COLOR),
+    MILLAU_ASPHALT: ("asphalt", (.61, .61, .61)),
     "bne_highway_concrete": ("concrete", (.85, .84, .82)),
     "bne_bridge_concrete": ("concrete", (.95, .93, .88)),
     "bne_deck_concrete": ("concrete", (.80, .79, .78)),
@@ -131,7 +133,7 @@ def _asphalt_frame():
     return EnuFrame(46.5, 2.5)
 
 
-def asphalt_uv(mesh, frame, origin):
+def asphalt_uv(mesh, frame, origin, *, materials=ASPHALT_PLANAR):
     """Project opaque asphalt onto a 4 m grid shared by bridge and road tiles.
 
     Strip-shaped maps such as paint and wear keep their original UVs, including any second UV for masking.
@@ -140,7 +142,8 @@ def asphalt_uv(mesh, frame, origin):
     import numpy as np
 
     p, t, uv, mats, material = mesh[:5]
-    planar = np.array([name.removeprefix(ROAD_PREFIX) in ASPHALT_PLANAR for name in mats])
+    names = [name.removeprefix(ROAD_PREFIX) for name in mats]
+    planar = np.array([name in materials for name in names])
     if not planar.any():
         return mesh
     surface = np.full(len(t), planar[0]) if material is None else planar[np.asarray(material, np.int64)]
@@ -166,6 +169,16 @@ def asphalt_uv(mesh, frame, origin):
     uv = np.array(uv, dtype=np.float64, copy=True)
     original = uv[shared]
     uv[used] = xy / ASPHALT_REPEAT_M - np.floor(datum / ASPHALT_REPEAT_M)
+    if frame is not None and MILLAU_ASPHALT in names and MILLAU_ASPHALT in materials:
+        from geotiles import world_xy_map
+
+        # Bridge XY stores the location at zero height. Project that location consistently in both LODs.
+        millau = np.array([name == MILLAU_ASPHALT for name in names])
+        millau_faces = np.full(len(t), millau[0]) if material is None else millau[np.asarray(material, np.int64)]
+        vertices = np.unique(t[millau_faces])
+        ground = world_xy_map(frame, grid, p[vertices, :2] + np.asarray(origin)[:2])
+        base = world_xy_map(frame, grid, np.asarray(origin)[None, :2])
+        uv[vertices] = ground / ASPHALT_REPEAT_M - np.floor(base / ASPHALT_REPEAT_M)
     extra = mesh[5:]
     if len(shared):
         # A shared edge needs two UVs without moving either triangle or widening the render/collision geometry.
