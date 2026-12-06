@@ -2248,12 +2248,7 @@ def tile_items(frame, tx, ty, veg, cell_ready, elev, sea=None, as_json=False, ra
         it, e, n = it.take(keep), e[keep], n[keep]
     zg = np.asarray(elev(it.lat, it.lon), np.float64)
     it, e, n, zg = _off_graded(it, e, n, zg, raw)
-    if len(it) == 0:
-        return _no_items(as_json, clat, clon)
-    _, _, z = frame.geodetic_to_enu(it.lat, it.lon, zg)
-    z = _sink_rocks(frame, it, e, n, np.asarray(z, np.float64), elev)
-    it, z = _fit_cliffs(frame, it, e, n, z, elev)
-    return _tile_rows(it, e, n, z, _vine_tilt(frame, it, e, n, elev), as_json, clat, clon)
+    return _ground_rows(frame, it, e, n, zg, elev, as_json, clat, clon)[0]
 
 
 def geo_tile_items(gx, gy, veg, cell_ready, elev, sea=None, as_json=False, raw=None):
@@ -2288,13 +2283,35 @@ def geo_tile_items(gx, gy, veg, cell_ready, elev, sea=None, as_json=False, raw=N
         it, e, n = it.take(keep), e[keep], n[keep]
     zg = np.asarray(elev(it.lat, it.lon), np.float64)
     it, e, n, zg = _off_graded(it, e, n, zg, raw)
+    return _ground_rows(frame, it, e, n, zg, elev, as_json, clat, clon)
+
+
+def _ground_rows(frame, it, e, n, zg, elev, as_json, clat, clon):
+    """Fit vegetation to the road-graded ground for both anchor and global tiles."""
     if len(it) == 0:
         return _no_items(as_json, clat, clon), 0.0
     _, _, z = frame.geodetic_to_enu(it.lat, it.lon, zg)
-    z = _sink_rocks(frame, it, e, n, np.asarray(z, np.float64), elev)
+    z = np.asarray(z, np.float64)
+    crop = np.isin(it.group, CROP_GROUPS)
+    if crop.any():
+        index = it.group[crop] - CROP_GROUPS[0]
+        scale = np.round(it.height[crop].astype(np.float64), 1) / np.asarray(frcrops.HEIGHTS)[index]
+        fits, base, crop_tilt = frcrops.fit_ground(frame, e[crop], n[crop], it.yaw[crop], scale, elev)
+        z[crop] = base
+        keep = np.ones(len(it), bool)
+        keep[crop] = fits
+        it, e, n, z, crop = it.take(keep), e[keep], n[keep], z[keep], crop[keep]
+    if len(it) == 0:
+        return _no_items(as_json, clat, clon), 0.0
+    z = _sink_rocks(frame, it, e, n, z, elev)
     it, z = _fit_cliffs(frame, it, e, n, z, elev)
+    tilt = _vine_tilt(frame, it, e, n, elev)
+    if crop.any():
+        if tilt is None:
+            tilt = np.zeros((2, len(it)), np.float64)
+        tilt[:, crop] = crop_tilt[:, fits]
     pivot = round(float(np.median(z)), 2)
-    return _tile_rows(it, e, n, z, _vine_tilt(frame, it, e, n, elev), as_json, clat, clon), pivot
+    return _tile_rows(it, e, n, z, tilt, as_json, clat, clon), pivot
 
 
 TILT_STRIDE = 10            # a tile with vines: FLAT_STRIDE's numbers and the item's pitch and roll (_vine_tilt)
@@ -2329,15 +2346,14 @@ def _tile_rows(it, e, n, z, tilt, as_json, clat, clon):
 
 
 def _vine_tilt(frame, it, e, n, elev):
-    """(pitch, roll) in degrees of the vines and crop rows, or None without either: a vine group (Italy's
+    """(pitch, roll) in degrees of vine groups and straw bales, or None without either: a vine group (Italy's
     grape_vine_group, 15.9 m along its x, three rows across) lies on the slope as World-to-BeamNG's rows do, its x
     from the ground at its two ends, its y from the ground under its outer rows (VINE_ROW_M); laid flat its ends
     stood 0.8 m clear of a 10 % slope or sank into it. A single row (G_VINE_ROW, _row_fill) pitches from its own ends
     and does not roll (World-to-BeamNG's segments: upright across the row). Everything else 0 (upright)."""
     grp = np.asarray(it.group)
-    crop = np.isin(grp, CROP_GROUPS)
     bale = grp == G_FR_STRAW
-    tilted = (grp == G_VINE) | (grp == G_VINE_ROW) | crop | bale
+    tilted = (grp == G_VINE) | (grp == G_VINE_ROW) | bale
     if not tilted.any():
         return None
     k = np.flatnonzero(tilted)
@@ -2346,11 +2362,6 @@ def _vine_tilt(frame, it, e, n, elev):
     c, s = dnp.cos(yaw), dnp.sin(yaw)
     a = np.where(single, 0.5 * VINE_SEG_M - 0.3, 0.5 * VINE_ALONG_M - 1.0)
     w = np.full(len(k), VINE_ROW_M)
-    growing = crop[k]
-    crop_index = grp[k[growing]] - CROP_GROUPS[0]
-    size = np.asarray(it.height[k[growing]], np.float64) / np.asarray(frcrops.HEIGHTS)[crop_index]
-    a[growing] = (frcrops.HALF_ALONG_M-.45)*size
-    w[growing] = (frcrops.HALF_ACROSS_M-.35)*size
     size = np.asarray(it.height[k[bale[k]]], np.float64)/FR_BALE_H_M
     a[bale[k]], w[bale[k]] = .6*size, .72*size
     ex = np.concatenate([e[k] + a * c, e[k] - a * c, e[k] - w * s, e[k] + w * s])

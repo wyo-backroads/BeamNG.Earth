@@ -190,20 +190,22 @@ class FrenchMotorwayDecorTest(unittest.TestCase):
         self.assertAlmostEqual(brackets[:, :, 0].min(), 4.69)
         self.assertAlmostEqual(brackets[:, :, 0].max(), 8.31)
 
-    def test_millau_wind_warning_uses_a_single_span_and_one_tiled_face(self):
+    def test_millau_wind_warning_uses_the_right_verge_and_one_tiled_face(self):
         site = next(row for rows in frroaddecor.index().values() for row in rows if row['id'] == -5300075441045)
         self.assertEqual(site['message'], ['VENT FORT', 'SOYEZ PRUDENTS'])
-        south = signroads.Spec(10.5, 'motorway', True, 1)
-        north = signroads.Spec(10.5, 'motorway', True, -1)
+        south = signroads.Spec(10.737, 'motorway', True, 1)
+        north = south._replace(dir=-1)
         paved = signroads.Pavements([
             (f"osm:w{site['way']}:0", south, np.array([[-150., 0., 0.], [150., 0., 0.]]), south.width),
-            ('osm:w99:0', north, np.array([[-150., 14.75, 0.], [150., 14.75, 0.]]), north.width)])
+            ('osm:w99:0', north, np.array([[-150., 11.32, 0.], [150., 11.32, 0.]]), north.width)])
         context = SimpleNamespace(pavements=lambda *_: paved)
         plan = frroaddecor.plan(FRAME, dict(site, point=ll(0., 0.), travel=[1., 0.]),
                                 context, (-128., -128., 128., 128.), flat)
-        self.assertIsNotNone(plan)
-        self.assertGreater(plan['poles'][0], -(14.75 - north.width/2.))
-        self.assertLess(plan['display_x'], 0.)
+        self.assertTrue(plan['cantilever'])
+        foot, = plan['poles']
+        self.assertGreater(foot, south.width/2.)
+        self.assertGreater(plan['span'][0], -south.width/2.)
+        self.assertGreaterEqual(plan['bottom'] - plan['centre'][2], 6.)
         self.assertFalse(plan['lane_speeds'])
         mesh = signmesh.Mesh()
         frroaddecor.draw(mesh, plan)

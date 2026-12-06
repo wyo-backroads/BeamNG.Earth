@@ -35,8 +35,19 @@ def add_profiles(frame, box, features, chunks, bridge_view, urban=None, widths=N
     replaced = lanesections.replaced_roads([features])
     solved = []
     for fid, spec, xy, z, _ in bridge_view().parts([features], box):
-        if fid not in eligible or fid in replaced or len(xy) < 2 or not np.isfinite(z).all():
+        if len(xy) < 2 or not np.isfinite(z).all():
             continue
+        if fid not in eligible or fid in replaced:
+            import frmillau
+
+            # The permanent Millau profile uses the parent ID when a local deck solve
+            # is missing. Keep the lane section's live identity for directed signs.
+            base = fid.split('~lanes', 1)[0]
+            sections = [candidate for candidate in eligible
+                        if candidate not in replaced and candidate.split('~lanes', 1)[0] == base]
+            if len(sections) != 1 or not frmillau.is_span(fid, xy, frame):
+                continue
+            fid = sections[0]
         line = np.c_[xy, z]
         shift = shift_of(fid, line)
         if shift is not None:

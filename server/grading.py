@@ -3142,6 +3142,9 @@ class _Planner:
                 except Exception as e:
                     _caught(e)
                     log.warning("surface grading of %s: %s", key, e)
+            import frmillau
+            if plans and frmillau.approach_cache_parts(key):
+                frmillau.pin_approaches(self.frame, plans, ROAD_LIFT)
             if RAIL_GRADE_ON and own is not None and sub is not None and (np.asarray(sub).astype(str) == "rail").any():
                 try:            # the railways' bed lines (railways.grade_plans): cuttings and embankments for the track
                     import railways     # (the cells around only where this one has a line: their fetches cost)

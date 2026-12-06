@@ -7400,6 +7400,18 @@ def custom_models(frame, custom, ground, out_dir, vfs_dir, road_ends=None, items
     )
 
 
+def _road_tile_model_ids(lat, lon, cache_dir):
+    """Exclude the remote copy of the bundled Millau bridge from scenery and deck substitution."""
+    import threedmr
+
+    # https://3dmr.eu/api/info/100 is the same viaduct modelled by frmillau.py. Its
+    # footprint would remove the procedural carriageways in the near tiles only.
+    for value in threedmr.region_ids(lat, lon, cache_dir):
+        mid = int(value)
+        if mid != 100:
+            yield mid
+
+
 def road_tile_items(
     frame, tx, ty, md, ground, decks=None, skip=frozenset(), cache_dir=None, urban_fn=None, widths=None,
     left_hand=False, clear_stats=None, toll_plazas=None,
@@ -7521,8 +7533,7 @@ def road_tile_items(
         # (the region's models, one cached search per threedmr.REGION_DEG square: every model whose position -
         # model_position's, corrected where its api point is stale - stands in the tile; the PR's two per-tile
         # searches, tile radius and SEARCH_CORRECT_R_M, found the same models with a request per tile)
-        for mid in threedmr.region_ids(float(clat), float(clon), cache_dir):
-            mid = int(mid)
+        for mid in _road_tile_model_ids(float(clat), float(clon), cache_dir):
             try:
                 mlat, mlon, _corrected, source = threedmr.model_position(mid, cache_dir)
                 mx, my, _ = frame.geodetic_to_enu(mlat, mlon, 0.0)
@@ -7612,8 +7623,7 @@ def bridge_footprints(frame, tx, ty, cache_dir, cell_fn=None):
     clat, clon, _ = frame.enu_to_geodetic(cx, cy, 0.0)
     reach = math.hypot((x1 - x0) / 2, (y1 - y0) / 2) + threedmr.BRIDGE_REACH_M
     out = []
-    for mid in threedmr.region_ids(float(clat), float(clon), cache_dir):
-        mid = int(mid)
+    for mid in _road_tile_model_ids(float(clat), float(clon), cache_dir):
         try:
             mlat, mlon, _corrected, _source = threedmr.model_position(mid, cache_dir)
             mx, my, _ = frame.geodetic_to_enu(mlat, mlon, 0.0)
@@ -8656,13 +8666,14 @@ BRIDGE_SIDE_RGBA = (176, 174, 168, 255)    # its concrete
 FAR_NEED = 106             # earthfast.bridge_slabs
 
 
-def bridge_slabs(parts, origin, box=None, owners=None, frame=None):
+def bridge_slabs(parts, origin, box=None, owners=None, frame=None, skin_depth=None):
     """The slab meshes of the bridge parts [(xy (k, 2), z (k,), width m)] (in one frame), relative to origin (x, y),
     by owner (earthfast.bridge_slabs): box (x0, y0, x1, y1): the segments whose midpoint is in [x0, x1) x [y0, y1), one
     mesh under the key None; owners (frame, cz, pz, px, py): those whose midpoint's place lies in a zoom-cz geotile
     under the zoom-pz one (px, py), a mesh per geotile {(gx, gy): mesh}. Each (positions, uvs, tris, tri materials,
-    MATERIALS, colours) as build: the deck's top, its sides and its underside down to its girders, plain grey."""
+    MATERIALS, colours) as build. With a skin_depth, only draw the thin asphalt shell over a modeled structure."""
     import fast
+    import frsurfaces
     import roadmesh
     parts = [(np.asarray(xy, np.float64)[:, :2], np.asarray(z, np.float64), float(w)) for xy, z, w in parts]
     parts = [p for p in parts if len(p[0]) >= 2]
@@ -8681,12 +8692,19 @@ def bridge_slabs(parts, origin, box=None, owners=None, frame=None):
         frame, cz, pz, px, py = owners
         lat0, lon0, bb = float(frame.lat0), float(frame.lon0), (0.0, 0.0, 0.0, 0.0)
     got = fast._ef.bridge_slabs(xy, z, off, w, (float(origin[0]), float(origin[1])),
-                                float(roadmesh.DECK_DEPTH + roadmesh.GIRDER_D), BRIDGE_TOP_RGBA, BRIDGE_SIDE_RGBA, bb,
+                                float(roadmesh.DECK_DEPTH + roadmesh.GIRDER_D if skin_depth is None else skin_depth),
+                                BRIDGE_TOP_RGBA, BRIDGE_SIDE_RGBA, bb,
                                 lat0, lon0, int(cz), int(pz), int(px), int(py))
     mi = MATERIALS.index(MARBLE)
     out = {}
     for gx, gy, P, T, C in got:
         if not len(T):
+            continue
+        if skin_depth is not None:
+            key = None if owners is None else (int(gx), int(gy))
+            UV = (P[:, :2] + origin) / roadmesh.DECK_TOP_TILE_M
+            out[key] = (P, UV, T, np.zeros(len(T), np.int64),
+                        [frsurfaces.road_material(roadmesh.DECK_TOP)], np.full((len(P), 4), 255, np.uint8))
             continue
         UV = np.tile(np.asarray(SKY_UV, np.float64), (len(P), 1))
         mat = np.full(len(T), mi, np.int64)
@@ -8699,14 +8717,24 @@ def bridge_slabs(parts, origin, box=None, owners=None, frame=None):
     return out
 
 
-def millau_bridge(frame, box, parts, bridges):
-    """Keep the solved A75 road surface and replace its generic bridge structure where both decks are available."""
+def millau_bridge(frame, box):
+    """The same fixed Millau structure is available to both render distances."""
     import frmillau
-    import roadrecovery
+    return frmillau.canonical(frame, box)
 
-    if not parts or not frmillau.near(frame, box):
-        return None
-    return roadrecovery.detail('Millau bridge alignment', frmillau.plan, frame, box, parts, bridges._ground)
+
+def far_bridge_slabs(profiles, origin, landmark=None, **kwargs):
+    """Render generic bridges and the thin pavement attached to Millau's custom girder."""
+    import frmillau
+
+    parts = [(xy, z, float(sp.width)) for fid, sp, xy, z, _lon in profiles
+             if landmark is None or not landmark.replaces_chunk(fid, xy)]
+    meshes = {key: [mesh] for key, mesh in bridge_slabs(parts, origin, **kwargs).items()}
+    if landmark is not None:
+        pavement = [(xy, z, sp.width) for _fid, sp, xy, z, _lon in landmark.parts()]
+        for key, mesh in bridge_slabs(pavement, origin, skin_depth=frmillau.DECK_SKIN_DEPTH, **kwargs).items():
+            meshes.setdefault(key, []).append(mesh)
+    return meshes
 
 
 def millau_far_meshes(landmark, origin, owns=None):
@@ -8728,17 +8756,21 @@ def far_bridge_tile(frame, tx, ty, md, bridges, out_dir, vfs_dir, aid):
     import json
     import roads
     x0, y0, x1, y1 = roads.tile_bbox(tx, ty)
-    keys = roads.cells_of_tile(frame, tx, ty, margin=0.0)
-    if not all(md.has(k, "roads") for k in keys):
-        for k in keys:
-            md.prefetch(k, layers=("roads",))
-        return None
-    cells = [md.cell(k, layers=("roads",), kind="background").layers.get("roads") for k in keys]
     box = (x0, y0, x1, y1)
+    landmark = millau_bridge(frame, box)
+    keys = roads.cells_of_tile(frame, tx, ty, margin=0.0)
+    missing = [k for k in keys if not md.has(k, "roads")]
+    if missing:
+        import revisit
+        for k in missing:
+            md.prefetch(k, layers=("roads",))
+        if landmark is None:
+            return None
+        revisit.fault()
+    cells = [md.cell(k, layers=("roads",), kind="background").layers.get("roads") for k in keys if k not in missing]
     profiles = list(bridges.parts(cells, box))
-    parts = [(xy, z, float(spec.width)) for _fid, spec, xy, z, _lon in profiles]
-    slab = bridge_slabs(parts, (x0, y0), box=box, frame=frame).get(None) if parts else None
-    meshes = ([slab] if slab is not None else []) + millau_far_meshes(millau_bridge(frame, box, profiles, bridges), (x0, y0))
+    meshes = far_bridge_slabs(profiles, (x0, y0), landmark, box=box, frame=frame).get(None, [])
+    meshes.extend(millau_far_meshes(landmark, (x0, y0)))
     data = {"v": 1}
     if meshes:
         shape = f"brfar_{aid}_{tx}_{ty}.cdae"
@@ -8751,7 +8783,7 @@ def far_bridge_tile(frame, tx, ty, md, bridges, out_dir, vfs_dir, aid):
     with open(tmp, "w") as f:
         f.write(json.dumps(data))
     staging.replace(tmp, path)
-    return f"{vfs_dir}/{name}", len(parts) if meshes else 0
+    return f"{vfs_dir}/{name}", len(profiles) if meshes else 0
 
 
 # ------------------------------------------------------------------------------------------- the ground photo

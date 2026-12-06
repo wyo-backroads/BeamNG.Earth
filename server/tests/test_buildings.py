@@ -1277,6 +1277,29 @@ class OverRoadTest(unittest.TestCase):
             bld.road_tile_items(self.f, 0, 0, MD(), ground)
             self.assertIsNone(got.get("own"), "an anchor tile's square: its half-open box")
 
+    def test_remote_millau_copy_cannot_replace_the_bundled_bridge(self):
+        from geodesy import EnuFrame
+
+        class MD:
+            def cell(self, key, layers=None, kind=None):
+                return type('C', (), {'layers': {}})()
+
+        frame = EnuFrame(44.0795, 3.0220)
+        lat, lon, _ = frame.enu_to_geodetic(50., 60., 0.)
+        position = (float(lat), float(lon), False, 'api')
+        cache_dir = '/tmp/millau-model-test'
+        footprint = {'bridge': True}
+        with (mock.patch('threedmr.region_ids', return_value=[100, 24]),
+              mock.patch('threedmr.model_position', return_value=position) as looked_up,
+              mock.patch('threedmr.bridge_footprint', return_value=footprint) as traced):
+            _, custom = bld.road_tile_items(frame, 0, 0, MD(), lambda la, lo: np.zeros_like(la), cache_dir=cache_dir)
+            bridges = bld.bridge_footprints(frame, 0, 0, cache_dir)
+
+        self.assertEqual([row['id'] for row in custom], [24])
+        self.assertEqual([model for _, _, model in bridges], [24])
+        self.assertEqual(looked_up.call_args_list, [mock.call(24, cache_dir), mock.call(24, cache_dir)])
+        self.assertEqual(traced.call_args.args[:2], (24, cache_dir))
+
     def test_geosearch_uses_corrected_desc_coords(self):
         # threedmr.model_position (id 22's fix): when it returns corrected coordinates (its api point is far
         # from its desc's own osmgo.org link), both xy and custom["latlon"] must come from those corrected

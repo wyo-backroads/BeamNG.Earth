@@ -14,7 +14,9 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import borderfixtures  # noqa: E402
+import frmillau  # noqa: E402
 import geodesy  # noqa: E402
+import mapgeom  # noqa: E402
 import navgraph  # noqa: E402
 import roads  # noqa: E402
 from test_roads import FRAME, features, flat, rules  # noqa: E402
@@ -464,6 +466,35 @@ class GraphTest(unittest.TestCase):
         for n in on:
             self.assertAlmostEqual(n[2], 10.0 + 4.0 * (n[0] - 50.0) / 100.0, delta=0.05)
         self.assertTrue(all(n[2] == 10.0 for n in off), "the ground (flat 10 m) off the bridge")
+
+    def test_millau_deck_uses_two_lanes_and_110_between_the_abutments(self):
+        frame = geodesy.EnuFrame(44.080, 3.022)
+        site = frmillau.canonical(frame, frmillau.bounds(frame))
+        fid, spec, xy, z, _ = tuple(site.parts())[1]
+        south = xy[0] - 140. * (xy[1]-xy[0]) / np.linalg.norm(xy[1]-xy[0])
+        north = xy[-1] + 140. * (xy[-1]-xy[-2]) / np.linalg.norm(xy[-1]-xy[-2])
+        lat, lon, _ = frame.enu_to_geodetic(*np.vstack((south, xy, north)).T, 0.)
+        feats = mapgeom.build('roads', np.array([fid]), [(mapgeom.LINE, [[np.c_[lon, lat]]])])
+        feats.attrs.update({'class': np.array(['motorway']), 'subtype': np.array(['road']),
+                            'osm_lanes': np.array(['3'])})
+        feats.rules['oneway'] = rules([(0, 1)], 'float')
+        feats.rules['max_speed_kmh'] = rules([(0, 130)], 'float')
+        graph = navgraph.build(frame, [feats], flat, (0., 0.), window=1800., decks={fid: [(xy, z)]},
+                               mph=False, country='FR')
+        groups = {2: [], 3: []}
+        for edge in graph['edges']:
+            a, b = (graph['nodes'][name][:2] for name in edge[:2])
+            station = float(site.axis.station((np.array(a) + np.array(b)) / 2))
+            if 40. < station < frmillau.LENGTH-40.:
+                self.assertEqual(edge[3:5], [2, 0])
+                self.assertAlmostEqual(edge[7], navgraph.driving_width(spec)/2, places=2)
+                self.assertAlmostEqual(edge[10] if len(edge) > 10 and edge[10] is not None else edge[5],
+                                       110./3.6, delta=.1)
+                groups[2].append(edge)
+            elif station < -20. or station > frmillau.LENGTH+20.:
+                self.assertEqual(edge[3:5], [3, 0])
+                groups[3].append(edge)
+        self.assertTrue(all(groups.values()))
 
     def test_a_lane_section_takes_its_roads_deck(self):
         """A road's lane section ("<road>~lanes<a>-<b>", lanesections.split) stands on the deck planned under the

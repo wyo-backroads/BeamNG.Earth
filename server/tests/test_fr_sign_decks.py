@@ -1,9 +1,11 @@
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import numpy as np
 
 import exitsigns
+import frmillau
 import frmotorway_layout
 import frroaddecor
 import frsigndecks
@@ -13,7 +15,7 @@ import roads
 import signmesh
 import signroads
 import throughsigns
-from test_roads import features
+from test_roads import features, rules
 
 
 FRAME = geodesy.EnuFrame(46.141, 5.620)
@@ -27,8 +29,6 @@ def lonlat(x, y):
 
 class BridgeSignTest(unittest.TestCase):
     def setUp(self):
-        from test_roads import rules
-
         self.source = features([[(-100., 0.), (100., 0.)]], ['motorway'], ids=['bridge'], flags=[(0, 'is_bridge')])
         self.source.attrs['src_record'] = np.array(['w101@2'])
         self.source.rules['oneway'] = rules([(0, 1)], 'float')
@@ -39,6 +39,24 @@ class BridgeSignTest(unittest.TestCase):
         bridge = SimpleNamespace(parts=lambda *_: [('bridge', spec, xy, np.array([150., 152.]), 0.)])
         self.decks = frsigndecks.add_profiles(FRAME, BOX, self.source, [self.chunk], lambda: bridge)
         self.context = SimpleNamespace(pavements=lambda *_: [])
+
+    def test_millau_parent_fallback_retains_the_local_lane_section_identity(self):
+        frame = geodesy.EnuFrame(44.07493, 3.02321)
+        site = frmillau.canonical(frame, BOX)
+        part = next(site.parts())
+        parent = part[0]
+        section = parent + '~lanes000000000-990684628'
+        routes = features([[(-100., 0.), (100., 0.)]] * 2, ['motorway'] * 2,
+                          ids=[parent, section], flags=[(0, 'is_bridge'), (1, 'is_bridge')])
+        routes.attrs['src_record'] = np.array(['w4296812@2', 'w472304180@2'])
+        routes.rules['oneway'] = rules([(0, 1), (1, 1)], 'float')
+        fallback = SimpleNamespace(parts=lambda *_: [part])
+        with patch('lanesections.replaced_roads', return_value={parent}):
+            deck, = frsigndecks.add_profiles(frame, BOX, routes, [], lambda: fallback)
+        self.assertEqual(deck['fid'], section)
+        self.assertEqual(deck['bridge_id'], 'osm:w472304180:' + section)
+        self.assertEqual(deck['sign_road'][1].way_ids, {4296812, 472304180})
+        np.testing.assert_allclose(deck['sign_road'][2], np.c_[part[2], part[3]])
 
     def test_guides_and_variable_message_signs_use_the_deck(self):
         through = dict(id=9, through=dict(main_ids=[101], fr_bundled=True, point=lonlat(0., 0.),

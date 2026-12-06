@@ -3469,10 +3469,12 @@ class Server:
             if anchor.tunnels is None:
                 anchor.tunnels = self.chain_view(anchor, "tunnels", elev, g)
         fuel, skip, fuel_cuts, fuel_pads, fuel_tried = [], frozenset(), [], [], []
+        country = self.country(anchor)
+        deferred_ev = []
         if self.gas_stations:       # pumps and refuel areas; their canopy outlines left out of the buildings
             fuel, skip = gasstationsmod.tile_sites(anchor.frame, tx, ty, self.mapdata, elev, cuts=fuel_cuts,
-                                                   pads=fuel_pads, tried=fuel_tried)
-            Server.keep_fuel_tried(self, fuel_tried)
+                                                   pads=fuel_pads, tried=fuel_tried, country=country,
+                                                   deferred_ev=deferred_ev)
         if self.buildings:          # bus stations draw their own roofs: the sheds the map data makes of them are left out
             import busstations
             import busyard
@@ -3542,7 +3544,6 @@ class Server:
         cover = []                      # the ground carriageways for the decks' parapets (roadmesh.deck ground=)
         marks = []                  # stall lines along parking aisles (parking.finish_markings adds the lot polygons')
         near_roads = []             # the ground carriageways near the tile (the median barriers': medians.tile_rows)
-        country = self.country(anchor)
         median_clearance = [] if country == "FR" else None
         nkeys = roadsmod.cells_of_tile(anchor.frame, tx, ty, blockworker.SIGNALS_MARGIN_M)
         # (Germany's mapped nodes too: its junction signs on, the junctions it decides reach into Germany)
@@ -3557,6 +3558,8 @@ class Server:
         import euguardrails
         french_crossings = [] if signs is not None and country == 'FR' and euguardrails.enabled() else None
         french_parking_zones = [] if french_crossings is not None else None
+        french_parking_kit = ([] if signs is not None and (country == 'FR' or frontage_country == 'FR')
+                              and euguardrails.enabled() else None)
         pole_profile = Server.pole_profile(self, anchor)
         signal_keys, french_priority_warnings, rural_services, school_sources = blockworker._french_roadside_inputs(
             self.mapdata, anchor.frame, tx, ty, pole_profile, nkeys) if signs is not None else (nkeys, None, None, None)
@@ -3598,6 +3601,7 @@ class Server:
                                      signals=furnituremod.signals_for(self.mapdata, anchor.frame, signal_keys,
                                                                      marked_crossings_out=french_crossings,
                                                                      parking_zones_out=french_parking_zones,
+                                                                     parking_kit_out=french_parking_kit,
                                                                      priority_warnings_out=french_priority_warnings,
                                                                      regulatory_signs_out=french_regulatory_signs),
                                      french_crossings=french_crossings, french_parking_zones=french_parking_zones,
@@ -3667,6 +3671,21 @@ class Server:
                 import busstationpark
                 park = park + busstationpark.rows(anchor.frame, self.mapdata, box, elev)
             buildingsmod.brick_walks(walks, items, anchor.lat, anchor.lon)
+        if deferred_ev:
+            import evchargers
+            import roadrecovery
+
+            ev_pavement = roadrecovery.detail('French EV charger pavement', evchargers.pavement, chunks, near_roads,
+                                             drives)
+            if ev_pavement is not None:
+                ev_pads = []
+                ev_rows = gasstationsmod.finish_chargers(anchor.frame, self.mapdata, deferred_ev, elev, ev_pads,
+                                                        fuel_tried, drawn=ev_pavement)
+                fuel.extend(ev_rows)
+                park = gasstationsmod.clear_park(park, ev_rows)
+                self.keep_fuel_pads(ev_pads)
+        if self.gas_stations:
+            Server.keep_fuel_tried(self, fuel_tried)
         chunks += parkingmod.finish_markings(anchor.frame, tx, ty, self.mapdata, elev, items, marks,
                                              separate_bays=bool(frontage_country))
         chunks += blockworker._bay_lines(anchor.frame, tx, ty, self.mapdata)
@@ -3764,7 +3783,7 @@ class Server:
             _bridge_fps,
             anchor.bridges.piers_in(roadsmod.tile_bbox(tx, ty)) if anchor.bridges is not None else (),
             anchor.bridges.beams_in(roadsmod.tile_bbox(tx, ty)) if anchor.bridges is not None else ())
-        landmark = buildingsmod.millau_bridge(anchor.frame, box, deck_parts, anchor.bridges)
+        landmark = buildingsmod.millau_bridge(anchor.frame, box)
         dmesh = roadmeshmod.deck(chunks, (x0, y0, 0.0), _piers, ctx, _beams,
                                  ground=cover, parapets=parapets,
                                  low_parapet_decks=low_parapet_decks, pads=pads, landmark=landmark)
@@ -3796,6 +3815,15 @@ class Server:
                                             if _bridge_fps else None), records=rail_rec)
         if rail_props:
             props = (props or []) + rail_props
+        if french_parking_kit:
+            if props is None:
+                props = []
+            blockworker._add_parking_details(
+                anchor.frame, box, french_parking_kit, near_roads, chunks,
+                lambda xy: roadmeshmod.drawn_ground(anchor.frame, drawn, xy, q), sign_obstacles,
+                [(half, line) for line, half in paved_drives] +
+                [(ch['w'] / 2, ch['n']) for ch in (*guardrail_decks, *rail_decks)],
+                guardrail_rows, props, signs)
         bld = None
         garage_sound = ()
         oil_wells = []
@@ -3853,7 +3881,7 @@ class Server:
                 srows = places.street_rows(anchor.frame, box, self.mapdata, elev, near_roads,
                                            "FR" if french_town else self.country(anchor), mapped_out=mapped,
                                            french=french_town, obstacles=sign_obstacles)
-                props[:] = places.drop_inferred(props, mapped)
+                props[:] = places.drop_inferred(props, mapped, french=french_town)
                 props.extend(srows)
                 if french_town and places.ENABLED:
                     import frtownprops

@@ -1456,9 +1456,11 @@ def signs_tile(aid, lat, lon, zoom, tx, ty, out_dir, vfs_dir, left_hand=False, m
     overlay = ()
     if getattr(src, 'french_overlay', None) is not None:
         overlay = src.french_overlay_version(geodesy.EnuFrame(lat, lon), roadsmod_tile_bbox(tx, ty))
+    import frmillau
+    millau_key = frmillau.cache_parts(geodesy.EnuFrame(lat, lon), roadsmod_tile_bbox(tx, ty))
     k = revisit.key("signs", *revisit.frame_parts(lat, lon), zoom, tx, ty, bool(left_hand), bool(mph),
                     country, bool(dirs), bool(rsigns), bool(dej), bool(towns_on), _md_versions(), repr(sv),
-                    ("rules", _ground_rules()), *_radar_key(), *de, *overlay)
+                    ("rules", _ground_rules()), *_radar_key(), *de, *overlay, *millau_key)
     return _revisit_tile("signs", k, aid, tx, ty, out_dir, vfs_dir, f"signs_{aid}_{tx}_{ty}.json",
                          lambda: _signs_tile(aid, lat, lon, zoom, tx, ty, out_dir, vfs_dir, left_hand, mph, country,
                                              dirs, rsigns, dej, towns_on),
@@ -1512,6 +1514,14 @@ def _radar_key(country=None):
     return (() if sig is None else (sig,)) + droprails.key(country)
 
 
+def _ev_clearance_key(gas_stations, country):
+    if not gas_stations or country not in (None, 'FR'):
+        return ()
+    from evchargers import FR_CLEARANCE_VERSION
+
+    return (FR_CLEARANCE_VERSION,)
+
+
 def _sncf_key(frame, box, country):
     """The inventory version used by road tiles that can render French crossings."""
     import euguardrails
@@ -1549,7 +1559,7 @@ def _roads_tile_cached(aid, lat, lon, zoom, tx, ty, out_dir, vfs_dir, sidewalks,
                     *(frtollsites.cache_parts(frame, box) if buildings else ()),
                     *(frgondolas.cache_parts(frame, box) if buildings else ()),
                     *frmillau.cache_parts(frame, box), *frsurfaces.asphalt_cache_parts(frame, box),
-                    *_sncf_key(frame, box, country),
+                    *_sncf_key(frame, box, country), *_ev_clearance_key(gas_stations, country),
                     bool(de_junctions), *de)     # (the German junction parts last)
     wh = _where_enu(lat, lon, *roadsmod_tile_bbox(tx, ty),
                     sidewalks=bool(sidewalks), lift=float(lift), buildings=bool(buildings),
@@ -1963,6 +1973,33 @@ def _crossing_scenery(frame, tx, ty, cells, track_ground, left_hand, country, fr
     return props
 
 
+def _add_parking_details(frame, box, sources, near_roads, chunks, ground, obstacles, paved, guardrails,
+                         props, signs):
+    import countrybounds
+    import frparkingkit
+    import roadrecovery
+    import roads as roadsmod
+
+    index = countrybounds.bundled()
+
+    def parking_country(x, y):
+        lat, lon, _ = frame.enu_to_geodetic(x, y, 0.)
+        return index.at(float(lat), float(lon))
+
+    rows, mesh, records = roadrecovery.detail(
+        'French parking details', frparkingkit.build, frame, box, sources, near_roads,
+        ground=ground, country_at=parking_country, obstacles=obstacles, paved=paved, guardrails=guardrails,
+        rings=(np.asarray(ch['poly'])[:, :2] for ch in chunks
+               if ch['m'] in (roadsmod.LOOK['paved']['m'], roadsmod.CONCRETE['m']) and len(ch.get('poly', ())) >= 3),
+        records=[record for _, bundle in signs for record in bundle], occupied=props, fallback=([], None, []))
+    props.extend(rows)
+    if mesh is not None:
+        if signs and signs[0][0].append_mesh(mesh):
+            signs[0][1].extend(records)
+        else:
+            signs.append((mesh, records))
+
+
 DEM_WARM_MARGIN_M = 250.0   # m round a road tile whose DEM tiles _dem_warm fetches ahead (its roads' overlap, props)
 DEM_WARM_MAX = 64           # DEM tiles at most (a coarse zoom's tile covers the box anyway)
 _dem_warm_ex = None
@@ -2054,10 +2091,11 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
     walks = []
     urban = _s.surface.urban if _s.surface is not None else None
     fuel, skip, fuel_cuts, fuel_pads, fuel_tried = [], frozenset(), [], [], []
+    deferred_ev = []
     if gas_stations:                    # pumps and refuel areas; their canopy outlines left out of the buildings
         import gasstations              # (tried: which stations were laid out, for the station finder's map)
         fuel, skip = gasstations.tile_sites(frame, tx, ty, _s.md, elev, cuts=fuel_cuts, pads=fuel_pads,
-                                            tried=fuel_tried)
+                                            tried=fuel_tried, country=country, deferred_ev=deferred_ev)
     if buildings:                       # bus stations draw their own roofs: the sheds the map data makes of them are left out
         import busstations
         import busyard
@@ -2320,6 +2358,15 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
                 roadsmod.drape_walks(frame, elev, [area], ground=lambda x, y: roadmeshmod.drawn_ground(
                     frame, drawn, np.c_[x, y], q))
     mark("doors_park")
+    if deferred_ev:
+        import evchargers
+
+        ev_pavement = roadrecovery.detail('French EV charger pavement', evchargers.pavement, chunks, near_roads, drives)
+        if ev_pavement is not None:
+            ev_rows = gasstations.finish_chargers(frame, _s.md, deferred_ev, elev, fuel_pads, fuel_tried,
+                                                  drawn=ev_pavement)
+            fuel.extend(ev_rows)
+            park = gasstations.clear_park(park, ev_rows)
     chunks += parkingmod.finish_markings(frame, tx, ty, _s.md, elev, items, marks, separate_bays=bool(frontage_country))
     chunks += _bay_lines(frame, tx, ty, _s.md)
     mark("markings")
@@ -2426,7 +2473,7 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
         return buildingsmod.bridge_stub_piers(_bridge_fps, piers, beams) if _bridge_fps else (piers, beams)
 
     _piers, _beams = roadrecovery.detail('bridge support and truss layout', bridge_members, fallback=((), ()))
-    landmark = buildingsmod.millau_bridge(frame, box, deck_parts, bridges)
+    landmark = buildingsmod.millau_bridge(frame, box)
     P.dmesh = roadmeshmod.deck(chunks, (x0, y0, 0.0), _piers, ctx, _beams, ground=cover,
                                parapets=parapets, low_parapet_decks=low_parapet_decks, pads=pads, landmark=landmark)
     mark("deck_mesh")
@@ -2534,7 +2581,7 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
             mapped = {}
             srows = places.street_rows(frame, box, _s.md, elev, near_roads, "FR" if french_town else country,
                                        mapped_out=mapped, french=french_town, obstacles=sign_obstacles)
-            props[:] = places.drop_inferred(props, mapped)
+            props[:] = places.drop_inferred(props, mapped, french=french_town)
             props.extend(srows)
             if french_town and places.ENABLED:
                 import frtownprops
@@ -2646,29 +2693,9 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
                             obstacles=sign_obstacles, paved=roadside_pavement, guardrails=guardrail_rows,
                             props=props, signs=signs)
         if french_parking_kit:
-            import countrybounds
-            import frparkingkit
-
-            index = countrybounds.bundled()
-
-            def parking_country(x, y):
-                lat, lon, _ = frame.enu_to_geodetic(x, y, 0.)
-                return index.at(float(lat), float(lon))
-
-            rows, mesh, records = roadrecovery.detail(
-                'French parking details', frparkingkit.build, frame, box, french_parking_kit, near_roads,
-                ground=lambda xy: roadmeshmod.drawn_ground(frame, drawn, xy, q), country_at=parking_country,
-                obstacles=sign_obstacles, paved=roadside_pavement(), guardrails=guardrail_rows,
-                rings=(np.asarray(ch['poly'])[:, :2] for ch in chunks
-                       if ch['m'] in (roadsmod.LOOK['paved']['m'], roadsmod.CONCRETE['m']) and len(ch.get('poly', ())) >= 3),
-                records=[record for _, bundle in signs for record in bundle], occupied=props,
-                fallback=([], None, []))
-            props.extend(rows)
-            if mesh is not None:
-                if signs and signs[0][0].append_mesh(mesh):
-                    signs[0][1].extend(records)
-                else:
-                    signs.append((mesh, records))
+            _add_parking_details(frame, box, french_parking_kit, near_roads, chunks,
+                                 lambda xy: roadmeshmod.drawn_ground(frame, drawn, xy, q),
+                                 sign_obstacles, roadside_pavement(), guardrail_rows, props, signs)
     import racedig                  # (BNE_RACEWAY_DIG: no prop, pole or wire end on a racetrack's band)
     racedig.tile_clear(frame, cells, props, wires, elev, _s.md)
     if toll_plazas:
@@ -2988,7 +3015,7 @@ def _geo_content_key(key, zoom, buildings, left_hand, mph, gas_stations, buried,
                        *deck_key, *(frtollsites.cache_parts(tile.frame, tile.box) if buildings else ()),
                        *(frgondolas.cache_parts(tile.frame, tile.box) if buildings else ()),
                        *frmillau.cache_parts(tile.frame, tile.box), *frsurfaces.asphalt_cache_parts(tile.frame),
-                       *_sncf_key(tile.frame, tile.box, country),
+                       *_sncf_key(tile.frame, tile.box, country), *_ev_clearance_key(gas_stations, country),
                        bool(de_junctions), *de)     # (the German junction parts last)
 
 
@@ -4308,6 +4335,7 @@ def far_bridge_tile(aid, lat, lon, zoom, tx, ty, out_dir, vfs_dir):
     anchor's own roads.BridgeProfiles on the raw ground (grading cells kilometres away for them would cost far more
     than the metre it changes there), kept per anchor in this process; from the revisit cache when seen before."""
     import buildings as buildingsmod
+    import frmillau
     import revisit
     import roads as roadsmod
     frame = geodesy.EnuFrame(lat, lon)
@@ -4322,7 +4350,7 @@ def far_bridge_tile(aid, lat, lon, zoom, tx, ty, out_dir, vfs_dir):
                      lambda la, lo: ground(None, la, lo, _s.dem.sample(la, lo, zoom)), far_setup), frame,
         prefer=_chain_store("bridges", roadsmod.BridgeProfiles, None, _bridge_setup))
     k = revisit.key("brfar", *revisit.frame_parts(lat, lon), zoom, tx, ty,
-                    _s.md.versions() if _s.md is not None else None)
+                    _s.md.versions() if _s.md is not None else None, *frmillau.cache_parts(frame, roadsmod.tile_bbox(tx, ty)))
     return _revisit_tile("brfar", k, aid, tx, ty, out_dir, vfs_dir, f"brfar_{aid}_{tx}_{ty}.json",
                          lambda: buildingsmod.far_bridge_tile(frame, tx, ty, _s.md, bridges, out_dir, vfs_dir, aid),
                          lambda res: {"n": int(res[1])},
@@ -4423,6 +4451,7 @@ def _far_geo_build(kind, tile, gzoom, out_dir, vfs_dir, lamp_region):
     when its cells are not at hand (asked again later)."""
     import buildings as buildingsmod
     import geotiles
+    import revisit
     import roads as roadsmod
     frame = tile.frame
     x0, y0, x1, y1 = tile.box
@@ -4477,17 +4506,20 @@ def _far_geo_build(kind, tile, gzoom, out_dir, vfs_dir, lamp_region):
         return data, shapes, n
     else:                               # brfar: the slabs in a piece per road geotile under it
         keys = roadsmod.cells_of_tile(frame, tile, None, margin=0.0)
-        if not _far_cells_ready((kind, tile.key), keys, ("roads",)):
+        landmark = buildingsmod.millau_bridge(frame, tile.box)
+        ready = _far_cells_ready((kind, tile.key), keys, ("roads",))
+        if not ready and landmark is None:
             return None
-        cells = [_s.md.cell(k, layers=("roads",), kind="background").layers.get("roads") for k in keys]
+        if not ready:
+            revisit.fault()
+        cells = [_s.md.cell(k, layers=("roads",), kind="background").layers.get("roads")
+                 for k in keys if ready or _s.md.has(k, "roads")]
 
         # (the raw ground's chains of this DEM zoom: the same deck whatever the anchor or the order of the asks)
         bridges = _far_bridges(frame, gzoom, raw)
         profiles = list(bridges.parts(cells, tile.box))
-        parts = [(xy, z, float(spec.width)) for _fid, spec, xy, z, _lon in profiles]
-        meshes = buildingsmod.bridge_slabs(parts, (x0, y0), owners=(frame, geotiles.FAR_Z, tile.z, tile.gx,
-                                                                   tile.gy)) if parts else {}
-        landmark = buildingsmod.millau_bridge(frame, tile.box, profiles, bridges)
+        meshes = buildingsmod.far_bridge_slabs(profiles, (x0, y0), landmark,
+                                               owners=(frame, geotiles.FAR_Z, tile.z, tile.gx, tile.gy))
         if landmark is not None:
             import functools
 
@@ -4502,8 +4534,7 @@ def _far_geo_build(kind, tile, gzoom, out_dir, vfs_dir, lamp_region):
                     here = (gx, gy)
                     detail = buildingsmod.millau_far_meshes(landmark, (x0, y0), lambda x, y: owner(x, y) == here)
                     if detail:
-                        slab = meshes.get(here)
-                        meshes[here] = ([slab] if slab is not None else []) + detail
+                        meshes.setdefault(here, []).extend(detail)
         pieces = {}
         for (gx, gy), m in sorted(meshes.items()):
             sub = geotiles.key(gx, gy, geotiles.FAR_Z)
@@ -4515,7 +4546,7 @@ def _far_geo_build(kind, tile, gzoom, out_dir, vfs_dir, lamp_region):
             shapes[sub] = fname
         if pieces:
             data["parts"] = pieces
-        return data, shapes, len(parts) if pieces else 0
+        return data, shapes, len(profiles) if pieces else 0
     if mesh is not None:
         buildingsmod.write(os.path.join(out_dir, names["shape"]), mesh)
         data["shape"] = f"{vfs_dir}/{names['shape']}"
@@ -4557,6 +4588,7 @@ def far_geo(kind, gx, gy, gzoom, out_dir, vfs_dir, lamp_region=None):
     file name}) or None when its cells are not at hand yet."""
     import json
     import buildings as buildingsmod
+    import frmillau
     import geotiles
     import revisit
     z = far_geo_zoom(kind)
@@ -4567,7 +4599,8 @@ def far_geo(kind, gx, gy, gzoom, out_dir, vfs_dir, lamp_region=None):
     k = revisit.key(kind, "g", tile.key, int(gzoom), _md_versions(kind != "brfar"), lamp_region,
                     _nyc_key(tile.frame, tile.box) if kind in ("bldfar", "bldpack") else None,
                     *((f"style={style}",) if style != "lite" else ()),     # (the lite packs' keys as before)
-                    *toll_stamp, *(_bldhz_key(gx, gy) if kind == "bldhz" else ()))
+                    *toll_stamp, *(_bldhz_key(gx, gy) if kind == "bldhz" else ()),
+                    *(frmillau.cache_parts(tile.frame, tile.box) if kind == "brfar" else ()))
     frame_ll = (float(tile.frame.lat0), float(tile.frame.lon0))
     got = revisit.load(_s.cache_dir, kind, k)
     if got is not None:

@@ -140,6 +140,14 @@ CHARGER_SHAPES = {
     "europe": ("/levels/italy/art/shapes/buildings/charging_station_a.DAE",
                "/levels/italy/art/shapes/buildings/charging_station_b.DAE"),
 }
+# Measured stock-model XY bounds, metres, before the station's yaw is applied.
+CHARGER_BOUNDS = {
+    'charging_station_a.dae': (-.25, -.25, .30, .25),
+    'charging_station_b.dae': (-.25, -.25, .25, .25),
+    'eca_charging_station.dae': (-.32, -.25, .33, .25),
+    's_fuel_charger_car_2020.dae': (-.46, -.67, .46, .25),
+    's_fuel_charger_car_2022.dae': (-.49, -.44, .49, .25),
+}
 # the mod's yaw (gasstations.lua yawQuat) turns a charger's front to _yaw(front) + this (in game, 2026-10-29: yaw 0
 # faced -y, yaw 90 faced +x)
 CHARGER_DYAW = 90.0
@@ -259,9 +267,54 @@ KERB_GAP_M = 6.0            # kerbside chargers along the road (a parallel-parke
 DRIVE_HALF_M = 3.0          # a driveway's half width
 DRIVE_CLEAR_M = 3.5
 KERB_SLIDE = (0, 1, -1, 2, -2)
+KERB_OUT = (0., .35, .70, 1.05, 1.40)
+FR_KERB_REACH_M = 3.5        # A pin farther inside a forecourt or square stays at that site.
+FR_CLEARANCE_VERSION = 'fr-ev-pavement-1'
+NON_MOTOR_ROADS = frozenset(('footway', 'pedestrian', 'cycleway', 'path', 'steps', 'bridleway', 'track'))
 
 
-def _placements(ch, roads, service):
+def pavement(chunks, roads, drives=()):
+    """Traffic surface including the finished kerb returns, tapered ribbons and driveways."""
+    import roadmesh
+    import roads as roadsmod
+    import signplacement
+
+    materials = {roadsmod.LOOK[k]['m'] for k in ('paved', 'cobble')} | {roadsmod.CONCRETE['m']}
+    other = {ident for ident, spec, _, _ in roads if spec.cls in NON_MOTOR_ROADS}
+    ribbons, rings = [], []
+    for chunk in chunks:
+        if (chunk.get('m') not in materials or chunk.get('fid') in other or chunk.get('rs_hide')
+                or chunk.get('rs_mark') or chunk.get('tunnel')):
+            continue
+        if len(chunk.get('poly', ())) >= 3:
+            rings.append(chunk['poly'])
+        elif 'T' in chunk and len(chunk.get('xy', ())):
+            rings.extend(np.asarray(chunk['xy'])[np.asarray(chunk['T'], dtype=int)])
+        elif len(chunk.get('n', ())) >= 2:
+            ribbons.append(chunk)
+    for chunk in drives:
+        if len(chunk.get('poly', ())) >= 3:
+            rings.append(chunk['poly'])
+        elif len(chunk.get('n', ())) >= 2:
+            ribbons.append(chunk)
+    for left, right, *_ in roadmesh.ribbons(ribbons):
+        rings.append(np.vstack((left, right[::-1])))
+    return signplacement.pavement([(spec.width / 2, p) for ident, spec, p, _ in roads
+                                   if ident not in other and spec.kind in ('paved', 'cobble') and len(p) >= 2], rings)
+
+
+def _fits(points, front, shape, traffic):
+    if traffic is None:
+        return True
+    x0, y0, x1, y1 = CHARGER_BOUNDS[shape.rsplit('/', 1)[-1].lower()]
+    corners = np.array(((x0, y0), (x1, y0), (x1, y1), (x0, y1)))
+    yaw = math.radians(gs._yaw(front) + CHARGER_DYAW)
+    c, s = math.cos(yaw), math.sin(yaw)
+    rotated = corners @ np.array(((c, s), (-s, c)))
+    return all(context.clear_polygon(rotated + q, .15) for q in points for context in traffic)
+
+
+def _placements(ch, roads, service, strict=False):
     """[(kind, data)] to try, in order. "row" (centre, u, f): a row along the nearest aisle (the stalls toward it) or at
     the position facing the nearest public road, then away from it. "kerb" (q, u, n, half): on the nearest public
     road's kerb when its edge is within KERB_REACH_M. A big site tries the aisle, then the kerb; a small one the kerb
@@ -282,11 +335,17 @@ def _placements(ch, roads, service):
         got = _nearest([line], p)
         if got is not None and (best is None or got[2] - half < best[0][2] - best[1]):
             best = (got, half)
-    if best is not None and best[0][2] - best[1] <= KERB_REACH_M:
+    kerb_reach = FR_KERB_REACH_M if strict else KERB_REACH_M
+    if best is not None and best[0][2] - best[1] <= kerb_reach:
         (q, u, dist), half = best
         nrm = np.array([-u[1], u[0]])
-        if dnp.dot(p - q, nrm) < 0:
+        side = dnp.dot(p - q, nrm)
+        if strict and abs(side) < .30:
+            return []  # A centreline pin gives no side for an inferred street installation.
+        if side < 0:
             nrm = -nrm
+        if strict:
+            aisle_tries = [row for row in aisle_tries if dnp.dot(row[1][0] - q, nrm) > .30]
         kerb_tries += [("kerb", (q + u * (k * KERB_GAP_M), u, nrm, half)) for k in KERB_SLIDE]
     road = _nearest([r[0] for r in roads], p)
     f = (road[0] - p) / max(road[2], 1e-9) if road is not None and road[2] > 1e-6 else np.array([0.0, 1.0])
@@ -324,7 +383,7 @@ def _level(pts, height):
     return bool(np.all(np.abs(h - np.median(h)) <= FLAT_M))
 
 
-def _at_points(ch, blds, roads, service, shape, height=None):
+def _at_points(ch, blds, roads, service, shape, height=None, traffic=None):
     """A site with a charger at each mapped charge point, facing the nearest drive line within AISLE_REACH_M (else the
     nearest public road), its stall in front; a point whose charger or stall is in a building or on a road dropped.
     None when fewer than 2 stand (today's placements then). No pad: a mapped site's ground is there already."""
@@ -336,7 +395,7 @@ def _at_points(ch, blds, roads, service, shape, height=None):
             near = _nearest([r[0] for r in roads], p)
         f = (near[0] - p) / near[2] if near is not None and near[2] > 1e-6 else np.array([0.0, 1.0])
         stall = p + f * (CHARGER_BACK_M + STALL_M / 2.0)
-        if not gs._clear(np.array([p, stall]), blds, roads):
+        if not gs._clear(np.array([p, stall]), blds, roads) or not _fits(p[None], f, shape, traffic):
             continue
         keep.append((p, stall))
         yaw = gs._yaw(f)
@@ -351,13 +410,13 @@ def _at_points(ch, blds, roads, service, shape, height=None):
         ok = (np.abs(hp.ravel() - med) <= FLAT_M) & (np.abs(hs.ravel() - med) <= FLAT_M)
         props = [p for p, k in zip(props, ok) if k]
         areas = [a for a, k in zip(areas, ok) if k]
-    if len(props) < 2:
+    if len(props) < (1 if traffic is not None else 2):
         return None
     st = gs.Station(ch.id, ch.x, ch.y, ch.name or "EV charger", ch.brand, (ch.id,), True, True)
     return gs.Site(st, props, areas, (), shop_id="ev:" + ch.id, pad=[])
 
 
-def layout(ch, blds, roads, service=(), style="default", height=None):
+def layout(ch, blds, roads, service=(), style="default", height=None, *, strict=False, drawn=None):
     """A charger site (gasstations.Site): count_of(ch) chargers in a straight row CHARGER_GAP_M apart, each facing its
     stall STALL_M deep, along the nearest service line within AISLE_REACH_M (the stalls on the aisle's side) or at the
     site's position facing the nearest public road; or, by a public road, on its kerb KERB_GAP_M apart facing it, the
@@ -367,25 +426,42 @@ def layout(ch, blds, roads, service=(), style="default", height=None):
     even one charger fits (a charger in a parking garage)."""
     shapes = CHARGER_SHAPES.get(style, CHARGER_SHAPES["default"])
     shape = shapes[0] if ch.big else shapes[1]
-    if len(ch.points) >= 2:
-        site = _at_points(ch, blds, roads, service, shape, height)
+    traffic = None
+    if strict:
+        import signplacement
+
+        blocked = [(half, line) for line, half in roads] + [(DRIVE_HALF_M, line) for line in service]
+        traffic = (signplacement.pavement(blocked, [b.ring for b in blds]),)
+        if drawn is not None:
+            traffic += (drawn,)
+    if len(ch.points) >= (1 if strict else 2):
+        site = _at_points(ch, blds, roads, service, shape, height, traffic)
         if site is not None:
             return site
-    tries = _placements(ch, roads, service)
+        if strict:
+            return None  # An unsafe surveyed pedestal does not become a different inferred site.
+    tries = _placements(ch, roads, service, strict)
     for n in range(count_of(ch), 0, -1):
         for kind, data in tries:
             if kind == "kerb":
                 q, u, nrm, half = data
                 pts, stalls = _kerb_row(q, u, nrm, half, n)
-                if not _kerb_clear(pts, stalls, blds, roads, service):
-                    continue
                 front, area_yaw, pad = -nrm, gs._yaw(u), []
+                for outward in KERB_OUT if strict else (0.,):
+                    shifted = pts + outward * nrm
+                    if (_kerb_clear(shifted, stalls, blds, roads, service) and _fits(shifted, front, shape, traffic)
+                            and (not strict or height is None or _level(shifted, height))):
+                        pts = shifted
+                        break
+                else:
+                    continue
             else:
                 centre, u, f = data
                 for s in (ROW_SLIDE if height is not None else (0,)):     # (height(xs, ys): the ground, level rows)
                     pts, stalls, ring = _row(centre + u * (s * CHARGER_GAP_M), u, f, n)
                     both = np.vstack([pts, stalls])
-                    if gs._clear(both, blds, roads) and (height is None or _level(both, height)):
+                    if (gs._clear(both, blds, roads) and _fits(pts, f, shape, traffic)
+                            and (height is None or _level(both, height))):
                         break
                 else:
                     continue

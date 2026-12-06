@@ -103,6 +103,32 @@ class LayoutTest(unittest.TestCase):
         pts = [(p["x"], p["y"]) for p in site.props] + [(a["x"], a["y"]) for a in site.areas]
         return gs._clear(np.array(pts, np.float64), blds, roads)
 
+    def test_french_charger_footprint_clears_rendered_corner_on_same_curb(self):
+        road = (np.array([(-50., 0.), (50., 0.)]), 4.)
+        corner = np.array([(-15., 2.), (15., 2.), (15., 5.45), (-15., 5.45)])
+        drawn = ev.pavement([{'m': roads.LOOK['paved']['m'], 'poly': corner}], [])
+        site = ev.layout(charger(y=4.7), [], [road], style='europe', strict=True, drawn=drawn)
+        self.assertEqual(len(site.props), 2)
+        self.assertTrue(all(p['y'] > 5.85 for p in site.props))
+        self.assertTrue(all(a['y'] == 2.8 for a in site.areas))
+
+    def test_french_mapped_units_keep_safe_pedestals_and_drop_overlap(self):
+        import signplacement
+
+        drawn = signplacement.Context([[(.22, -.4), (.45, -.4), (.45, .4), (.22, .4)]])
+        ch = dataclasses.replace(charger(), points=((0., 0.), (3., 0.)))
+        site = ev.layout(ch, [], [], style='europe', strict=True, drawn=drawn)
+        self.assertEqual([(p['x'], p['y']) for p in site.props], [(3., 0.)])
+        self.assertEqual(len(site.areas), 1)
+        self.assertIsNone(ev.layout(dataclasses.replace(ch, points=((0., 0.),)), [], [], style='europe',
+                                    strict=True, drawn=drawn))
+
+    def test_french_off_street_site_does_not_jump_to_distant_curb(self):
+        road = (np.array([(-40., 0.), (40., 0.)]), 3.)
+        site = ev.layout(charger(y=9.9), [], [road], style='europe', strict=True)
+        self.assertEqual(len(site.props), 2)
+        self.assertTrue(all(abs(9.9 - p['y']) <= .01 for p in site.props))
+
     def test_big_row_along_aisle(self):
         site = ev.layout(charger(big=True, records=2), [], [ROAD], [AISLE], "default")
         self.assertEqual((len(site.props), len(site.areas)), (4, 4))
@@ -231,6 +257,18 @@ def ev_md(rows, osm=None, buildings=None):
 
 
 class TileTest(unittest.TestCase):
+    def test_french_deferred_site_uses_final_surface_and_drops_matching_areas(self):
+        import signplacement
+
+        md = ev_md([], [osm_row(5, 100., 100.)])
+        pending, tried, pads = [], [], []
+        rows, _ = gs.tile_sites(FRAME, 0, 0, md, flat, pads=pads, tried=tried, country='FR', deferred_ev=pending)
+        self.assertEqual((rows, tried, pads), ([], [], []))
+        self.assertEqual(len(pending), 1)
+        surface = signplacement.Context([[(70., 70.), (130., 70.), (130., 130.), (70., 130.)]])
+        self.assertEqual(gs.finish_chargers(FRAME, md, pending, flat, pads, tried, drawn=surface), [])
+        self.assertEqual((tried[0][0], tried[0][-1], pads), ('ev', False, []))
+
     def test_tile_has_chargers(self):
         pads = []
         md = ev_md([("pla-ev", (100.0, 100.0), {"basic_category": "ev_charging_station", "name": "ChargePoint"})], [])

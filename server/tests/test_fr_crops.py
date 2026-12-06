@@ -129,7 +129,26 @@ class FrenchCropTests(unittest.TestCase):
         self.assertGreaterEqual(np.count_nonzero(chosen[-1][near] < 1.), 2)
         self.assertGreaterEqual(np.count_nonzero(chosen[-1][~near] < 1.), 2)
 
-    def test_clipped_stands_fit_the_shared_pitch_from_south_to_north(self):
+    def test_broad_open_field_keeps_its_full_grid(self):
+        axis = np.array([1., 0.])
+        points = np.array([(i*frcrops.ALONG_M, j*frcrops.ACROSS_M) for i in range(50) for j in range(48)])
+        [field] = frcrops._budget([(points, 'broad', 1, axis, 0, np.ones(len(points)))], {'broad'})
+        np.testing.assert_array_equal(field[0], points)
+        self.assertLess(frcrops.ALONG_M, 2 * frcrops.HALF_ALONG_M)
+        self.assertLess(frcrops.ACROSS_M, 2 * frcrops.HALF_ACROSS_M)
+
+    def test_broad_field_keeps_open_cover_and_respects_mapped_obstacles(self):
+        crop, grass, built, scrub = (veg.WC[code] for code in ('crop', 'grass', 'built', 'shrub'))
+        cover = np.full((3, 9), grass)
+        cover[:2, 0] = crop
+        cover[1, -1] = built
+        cover[2, 0] = scrub
+        points = np.array([[0., 0.], [40., 0.], [80., 0.]])
+        actual = frcrops._crop_land(points, np.array([1., 0.]), np.array([0., 1.]), 17., 9.,
+                                   SimpleNamespace(sample=lambda *_: cover.ravel()))
+        np.testing.assert_array_equal(actual, [True, False, False])
+
+    def test_clipped_stands_fit_the_shared_pitch_with_small_overlaps(self):
         for lat in (41.3, 47.40653, 51.5):
             sec = 1. / math.cos(math.radians(lat))
             for nominal in frcrops.HEIGHTS:
@@ -138,17 +157,20 @@ class FrenchCropTests(unittest.TestCase):
                     self.assertGreaterEqual(len(heights), 3)
                     self.assertEqual(tuple(sorted(heights, reverse=True)), heights)
                     footprint = heights[0] / nominal * sec
-                    self.assertLessEqual(footprint * 2. * frcrops.HALF_ALONG_M, frcrops.ALONG_M * frcrops.CLIPPED_PITCH)
-                    self.assertLessEqual(footprint * 2. * frcrops.HALF_ACROSS_M, frcrops.ACROSS_M * frcrops.CLIPPED_PITCH)
+                    self.assertLessEqual(footprint * 2. * frcrops.HALF_ALONG_M,
+                                         1.06 * frcrops.ALONG_M * frcrops.CLIPPED_PITCH)
+                    self.assertLessEqual(footprint * 2. * frcrops.HALF_ACROSS_M,
+                                         1.02 * frcrops.ACROSS_M * frcrops.CLIPPED_PITCH)
 
-    def test_fringe_tilt_matches_the_decimetre_scale_sent_to_the_forest(self):
+    def test_fringe_footprint_matches_the_decimetre_scale_sent_to_the_forest(self):
         heights = np.array(frcrops.FRINGE_HEIGHTS, np.float32)
         zeros = np.zeros(len(heights))
         ones = np.ones(len(heights), np.float32)
         frame = geodesy.EnuFrame(43.59, 5.17)
-        items = veg.Items(zeros, zeros, heights, ones, ones.astype(np.uint8), np.array(veg.CROP_GROUPS, np.uint8),
-                          zeros.astype(np.float32), zeros.astype(np.float32), ones)
         east, north = np.arange(len(heights))*40., zeros
+        lat, lon, _ = frame.enu_to_geodetic(east, north, 0.)
+        items = veg.Items(lon, lat, heights, ones, ones.astype(np.uint8), np.array(veg.CROP_GROUPS, np.uint8),
+                          zeros.astype(np.float32), zeros.astype(np.float32), ones)
         probes = None
 
         def ground(lat, lon):
@@ -156,12 +178,33 @@ class FrenchCropTests(unittest.TestCase):
             probes = frame.geodetic_to_enu(lat, lon, 0.)[0]
             return np.zeros_like(lat)
 
-        tilts = veg._vine_tilt(frame, items, east, north, ground)
-        rows = veg._tile_rows(items, east, north, zeros, tilts, False, frame.lat0, frame.lon0)
+        rows, _ = veg._ground_rows(frame, items, east, north, zeros, ground, False, frame.lat0, frame.lon0)
         sent = np.array([row[6] for row in rows])
         self.assertEqual(tuple(sent), frcrops.FRINGE_HEIGHTS)
-        np.testing.assert_allclose(probes[:len(east)]-east,
-                                   sent/np.array(frcrops.HEIGHTS)*(frcrops.HALF_ALONG_M-.45), atol=1e-5)
+        np.testing.assert_allclose(probes.reshape(len(east), 5, 5)[:, -1, 2]-east,
+                                   sent/np.array(frcrops.HEIGHTS)*frcrops.HALF_ALONG_M, atol=1e-5)
+
+    def test_tile_keeps_workable_slopes_and_rejects_a_cliff_at_the_stand_edge(self):
+        frame = geodesy.EnuFrame(44.12643, 3.03108)
+        east = np.array([0., 60., 120., 182.])
+        north = np.zeros(len(east))
+        lat, lon, _ = frame.enu_to_geodetic(east, north, 0.)
+        kinds = np.array([veg.CROP_GROUPS[0]]*3 + [veg.G_SHRUB], np.uint8)
+        ones = np.ones(len(east), np.float32)
+        zeros = np.zeros_like(ones)
+        crops = veg.Items(lon, lat, np.array([.9, .9, .9, 1.], np.float32), ones, ones.astype(np.uint8),
+                          kinds, zeros, zeros, ones)
+
+        def ground(la, lo):
+            e, n, _ = frame.geodetic_to_enu(la, lo, 0.)
+            # First stand is a planar, cultivable slope. The second has a small
+            # cliff under its last rows. The third lies wholly on a steep hill.
+            return 720. + np.where(e < 35., .12*e + .08*n,
+                                   np.where(e < 90., np.where(e > 74., 4.5, 0.), .55*(e-120.)))
+
+        rows, _ = veg._ground_rows(frame, crops, east, north, ground(lat, lon), ground, False, frame.lat0, frame.lon0)
+        self.assertEqual([row[0] for row in rows], [veg.CROP_GROUPS[0], veg.G_SHRUB])
+        np.testing.assert_allclose(rows[0][8:], np.degrees(np.arctan([.12, .08])), atol=.1)
 
     def test_tint_preserves_openings_and_other_ground(self):
         kinds = np.full((32, 48), genground.CROP)

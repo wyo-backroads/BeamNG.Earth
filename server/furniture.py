@@ -1380,6 +1380,11 @@ def place(roads, walks, box, curb_h=0.15, wires=None, town=False, left_hand=Fals
     separate posts mounted at deck level by bridgelamps.plan."""
     pole_at = poleprofiles.selector(pole_profile, pole_frame)
     kit_at = poleprofiles.kit_selector(pole_profile, pole_frame)
+    import euguardrails
+
+    french_benches = (str(country or '').upper() == 'FR' and poleprofiles.kit_enabled(pole_profile)
+                      and euguardrails.enabled())
+    bench_candidates = []
     spacing_of = lamp_spacing(region, dense=not town)
     lighting = lighting or {}  # OSM way lighting; absent/unknown keeps the inferred rule
     mapped_lamps = list(mapped_lamps or ())
@@ -1524,10 +1529,32 @@ def place(roads, walks, box, curb_h=0.15, wires=None, town=False, left_hand=Fals
                 0.45, 0.9, lambda out: _h01(fid, "hy") * 360.0, optional=True)
         if (development is not None or spec.urban) and spec.cls in MAJOR:
             # benches at the back of the sidewalk facing the street, bins at the curb
-            put(G_BENCH, BENCH_SPACING, _h01(fid, side, "bench") * BENCH_SPACING, w - 0.45, 0.9,
-                lambda out: _yaw(-out[0], -out[1]) + BENCH_YAW, optional=True)
+            phase = _h01(fid, side, "bench") * BENCH_SPACING
+            if not french_benches:
+                put(G_BENCH, BENCH_SPACING, phase, w - 0.45, 0.9,
+                    lambda out: _yaw(-out[0], -out[1]) + BENCH_YAW, optional=True)
+            elif w >= 2.45:
+                import frbenches
+
+                reach = frbenches.INFERRED_GAP_M + .1
+                for p, out, station in _stations(run, line, BENCH_SPACING, phase, END_CLEAR_M + 3., side):
+                    q = p[:2] + out * (w/2 - .48)
+                    if (not (x0-reach <= q[0] <= x1+reach and y0-reach <= q[1] <= y1+reach)
+                            or on_bed(q) or not kit_at(*q, p[2])):
+                        continue
+                    k = int(round((station-phase)/BENCH_SPACING))
+                    if not decorated(G_BENCH, p, out, k):
+                        continue
+                    yaw = (_yaw(-out[0], -out[1])-90.) % 360.
+                    row = [G_BENCH, round(float(q[0]), 2), round(float(q[1]), 2), round(float(p[2]+curb_h), 2),
+                           round(yaw, 1), 1., .9, 0.]
+                    if not clearance.clear(row) or sign_obstacles is not None and not sign_obstacles.clear(q, 1.02):
+                        continue
+                    bench_candidates.append(((_h01(fid, side, k, 'bench-priority'), str(fid), side, k), row))
             put(G_BIN, BIN_SPACING, _h01(fid, side, "bin") * BIN_SPACING, 0.7, 1.1,
                 lambda out: _yaw(-out[0], -out[1]), optional=True)
+    if bench_candidates:
+        rows.extend(frbenches.spaced_inferred(bench_candidates, box))
     rows.extend(junction_props(roads, box, curb_h, left_hand, decks, signals, country, priority, ground, clearance,
                                 sign_obstacles=sign_obstacles, de_on=de_on, de_ctx=de_ctx, de_ctl=de_ctl))
     for fid, spec, line, _ in roads:

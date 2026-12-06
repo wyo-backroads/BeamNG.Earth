@@ -220,6 +220,27 @@ class DevelopmentDecorationTest(unittest.TestCase):
             parts += furniture.place([r], walks, (256, 0, 512, 256), development=context)
             self.assertEqual(self.optional(whole), self.optional(parts))
 
+    def test_french_inferred_seats_need_a_wide_sidewalk_and_face_the_street(self):
+        import euguardrails
+        import poleprofiles
+
+        street, _ = self.street()
+        fid, spec, line, _ = street
+
+        def benches(width):
+            walks = [{'fid': fid, 'w': width, 'side': side,
+                      'pts': line+[0., side*(spec.width+width)/2., 0.]} for side in (-1, 1)]
+            rows = furniture.place([street], walks, (0., 0., 512., 256.), country='FR',
+                                   pole_profile=poleprofiles.FR_KIT)
+            return [r for r in rows if r[0] == furniture.G_BENCH]
+
+        with mock.patch.object(euguardrails, 'enabled', return_value=True):
+            self.assertEqual(benches(1.8), [])
+            seats = benches(3.)
+        self.assertTrue(seats)
+        for row in seats:
+            self.assertAlmostEqual(row[4], 180. if row[2] > 50. else 0.)
+
     def test_procedural_trees_still_respect_bridge_headroom(self):
         r, walks = self.street()
         deck = (np.array([[-400., 50., 5.], [2100., 50., 5.]]), 20.)

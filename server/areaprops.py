@@ -935,30 +935,47 @@ def street_rows(frame, box, md, elev, roads=(), country=None, keys=None, mapped_
     mapped one (hidden ones too), for drop_inferred."""
     if md is None or not ENABLED:
         return []
+    region = _country(frame, box, country)
+    french = french and region == 'FR'
+    area = box
+    if french:
+        import frbenches
+
+        reach = frbenches.MAPPED_REACH_M
+        area = box[0]-reach, box[1]-reach, box[2]+reach, box[3]+reach
     if keys is None:
-        keys = _keys_of(frame, box)
+        keys = _keys_of(frame, area)
         if not keys:
             return []
-    pts = _street_points(frame, md, keys, box)
+    pts = _street_points(frame, md, keys, area)
+    if french:
+        # Benches at the edge can be owned by another tile after clearance. The
+        # other mapped furniture retains its original point ownership.
+        pts = [p for p in pts if p[0] == 'bench' or (box[0] <= p[3] < box[2] and box[1] <= p[4] < box[3])]
     if mapped_out is not None:
         for kind, hidden, fid, x, y, tags in pts:
             mapped_out.setdefault(kind, []).append((x, y))
     shown = [p for p in pts if not p[1]]
     if not shown:
         return []
-    region = _country(frame, box, country)
     na = region in NA
     styles, surface = {}, None
-    if french and region == 'FR':
+    rows = []
+    fast.require(NATIVE, "places.street_points")
+    if french:
         import frtownprops
         from geotiles import box_owns
 
+        benches = [p for p in shown if p[0] == 'bench']
+        if any(box[0]-frbenches.SNAP_M <= p[3] < box[2]+frbenches.SNAP_M and
+               box[1]-frbenches.SNAP_M <= p[4] < box[3]+frbenches.SNAP_M for p in benches):
+            rows.extend(frbenches.mapped_rows(frame, box, elev, benches, roads,
+                                            _layers(md, keys, 'land_use'), obstacles, area))
+        shown = [p for p in shown if p[0] != 'bench']
         styles = frtownprops.MODELS
         if any(p[0] in styles for p in shown):
             surface = frtownprops.pavement(roads)
     seg = _segments(roads)
-    fast.require(NATIVE, "places.street_points")
-    rows = []
     for kind, (g_na, g_eu, h, pad, yaw_add) in STREET_MODELS.items():
         mine = [p for p in shown if p[0] == kind]
         if not mine:
@@ -1007,10 +1024,11 @@ def street_rows(frame, box, md, elev, roads=(), country=None, keys=None, mapped_
     return rows
 
 
-def drop_inferred(props, mapped):
+def drop_inferred(props, mapped, *, french=False):
     """props without furniture.place's guessed hydrants, benches and bins where those are mapped: all of a kind when the
     tile has INFERRED_TILE_MIN of it mapped, else the ones within INFERRED_DROP of a mapped one. mapped: street_rows'
-    mapped_out. Call before the mapped rows are added (they use the same groups)."""
+    mapped_out. French benches check distance in the halo, independent of the tile's count. Call before the mapped
+    rows are added (they use the same groups)."""
     if not props or not mapped:
         return props
     groups = {k: np.asarray(v, np.float64).reshape(-1, 2) for k, v in mapped.items() if k in INFERRED_DROP}
@@ -1020,7 +1038,7 @@ def drop_inferred(props, mapped):
     for r in props:
         pts = groups.get(r[0]) if isinstance(r, (list, tuple)) and r else None
         if pts is not None and len(pts):
-            if len(pts) >= INFERRED_TILE_MIN:
+            if len(pts) >= INFERRED_TILE_MIN and not (french and r[0] == 'bench'):
                 continue
             d2 = dnp.sq(pts[:, 0] - float(r[1])) + dnp.sq(pts[:, 1] - float(r[2]))
             if float(d2.min()) < dnp.sq(INFERRED_DROP[r[0]]):

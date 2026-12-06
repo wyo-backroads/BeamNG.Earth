@@ -7,30 +7,12 @@ import numpy as np
 
 import frmillau
 import geotiles
+import roads
 
 
 FRAME = geotiles.WorldFrame(44.08, 3.023)
-MOTORWAY = SimpleNamespace(cls='motorway', width=10.49)
 GERS = ('227e5200-de35-438b-8e72-00c530aa60a1~lanes000000000-990684628.1',
         '62d20ba1-3841-4b19-b14a-8f509b62ad40~lanes000000000-989107446.2')
-
-
-def bridge(gers=GERS, offset=-.6):
-    x, y, _ = FRAME.geodetic_to_enu(*frmillau.ABUTMENTS.T, 0.)
-    north, south = np.c_[x, y]
-    delta = south - north
-    length = float(np.linalg.norm(delta))
-    along = delta / length
-    across = np.array([-along[1], along[0]])
-    s = np.linspace(0., frmillau.LENGTH, 415)
-    half_arc = np.arcsin(length / (2 * frmillau.CURVE_RADIUS))
-    theta = (2 * s / frmillau.LENGTH - 1.) * half_arc
-    mid = (north + south) / 2
-    curve = (mid + np.sin(theta)[:, None] * frmillau.CURVE_RADIUS * along
-             + (np.cos(half_arc) - np.cos(theta))[:, None] * frmillau.CURVE_RADIUS * across)
-    z = 596. + s * .03025
-    return [(gers[0], MOTORWAY, curve - across * 6.8, z, 3.023),
-            (gers[1], MOTORWAY, (curve + across * 6.8)[::-1], (z + offset)[::-1], 3.023)]
 
 
 def ground(xy):
@@ -48,7 +30,7 @@ def face_signatures(mesh):
 
 class MillauViaductTest(unittest.TestCase):
     def test_seven_supports_and_single_central_fan_for_each_way_pair(self):
-        model = frmillau.plan(FRAME, frmillau.bounds(FRAME), bridge(), ground)
+        model = frmillau.canonical(FRAME, frmillau.bounds(FRAME))
         self.assertIsNotNone(model)
         with (patch('frmillau._pier', wraps=frmillau._pier) as pier,
               patch('frmillau._pylon', wraps=frmillau._pylon) as pylon,
@@ -74,7 +56,7 @@ class MillauViaductTest(unittest.TestCase):
             self.assertGreater(p[2], foot[2])
 
     def test_tile_partition_has_identical_seams_and_no_duplicate_faces(self):
-        model = frmillau.plan(FRAME, frmillau.bounds(FRAME), bridge(), ground)
+        model = frmillau.canonical(FRAME, frmillau.bounds(FRAME))
         total = face_signatures(model.geometry())
         split_y = model._sample(frmillau.PIER_STATIONS[3])[0][1]
         north = face_signatures(model.geometry(lambda x, y: y >= split_y))
@@ -82,38 +64,94 @@ class MillauViaductTest(unittest.TestCase):
         self.assertEqual(total, north + south)
         self.assertFalse(north.keys() & south.keys())
 
-    def test_support_removal_requires_a_complete_validated_pair(self):
+    def test_legacy_removal_is_restricted_to_this_bridge(self):
         box = frmillau.bounds(FRAME)
-        one, other = bridge()
-        first = frmillau.plan(FRAME, box, [one], ground)
-        self.assertIsNone(first)
-        short = frmillau.plan(FRAME, box, [one, (*other[:2], other[2][:25], other[3][:25], other[4])], ground)
-        self.assertIsNone(short)
-        outside = ((box[2] + 100., box[1], box[2] + 200., box[3]))
-        self.assertIsNone(frmillau.plan(FRAME, outside, bridge(), ground))
+        outside = (box[2] + 500., box[1], box[2] + 600., box[3])
+        self.assertIsNone(frmillau.canonical(FRAME, outside))
         self.assertEqual(frmillau.cache_parts(FRAME, outside), ())
         self.assertTrue(frmillau.cache_parts(FRAME, box))
+        antipode = geotiles.WorldFrame(-44.080, -176.978)
+        self.assertIsNone(frmillau.canonical(antipode, (-2000., -2000., 2000., 2000.)))
 
-        sibling = (*one[:2], one[2][-3:] + [50., -400.], one[3][-3:], 3.023)
-        model = frmillau.plan(FRAME, box, [sibling, one, other], ground)
-        self.assertIsNotNone(model)
-        self.assertTrue(model.replaces_chunk(one[0], one[2]))
-        self.assertFalse(model.replaces_chunk(sibling[0], sibling[2]))
-        self.assertFalse(model.replaces_chunk('unrelated', one[2]))
+        model = frmillau.canonical(FRAME, box)
+        one = model.decks()[0][2]
+        sibling = one[-3:] + [50., -400., 0.]
+        self.assertEqual(tuple(map(frmillau.source_feature, GERS)), frmillau.FEATURE_IDS)
+        self.assertTrue(model.replaces_chunk(GERS[0], one))
+        self.assertFalse(model.replaces_chunk(GERS[0], sibling))
+        self.assertFalse(model.replaces_chunk('unrelated', one))
         p, _ = model._sample(1000.)
         self.assertFalse(model.keep_pier((*p[:2], 1., 0., p[2] - 2., 555., 2.)))
-        self.assertTrue(model.keep_pier((*p[:2], 1., 0., p[2] - 20., 555., 2.)))
+        self.assertFalse(model.keep_pier((*p[:2], 1., 0., p[2] - 20., 555., 2.)))
+        self.assertTrue(model.keep_pier((*p[:2], 1., 0., p[2] - 40., 555., 2.)))
         self.assertTrue(model.keep_beam((p - [0., 0., 220.], p - [0., 0., 220.], 1., 1.)))
 
+    def test_recorded_bridge_draws_both_drivable_spans_without_map_cells(self):
+        model = frmillau.canonical(FRAME, frmillau.bounds(FRAME))
+        paths = model.decks()
+        self.assertEqual(tuple(path[0] for path in paths), frmillau.FEATURE_IDS)
+        intervals = ((0., 128.), (400., 528.), (1170., 1298.), (1800., 1928.), (2332., 2460.))
+        for s, e in intervals:
+            with self.subTest(interval=(s, e)):
+                ends, _ = model._sample(np.array([s, e]))
+                limits = (*tuple(ends[:, :2].min(0) - [30., 2.]), *tuple(ends[:, :2].max(0) + [30., 2.]))
+                chunks = roads._deck_chunks(paths, limits)
+                seen = {c['fid'] for c in chunks if c.get('deck') and not c.get('ctx')}
+                self.assertEqual(seen, set(frmillau.FEATURE_IDS))
+        self.assertEqual(set(dict(model.geometry())), {frmillau.CONCRETE, frmillau.WHITE_STEEL})
+
+    def test_recorded_abutments_use_the_same_points_in_near_and_far_frames(self):
+        origin = geotiles.WorldFrame(*frmillau.PROFILE_ANCHOR)
+        far = frmillau.canonical(origin, frmillau.bounds(origin))
+        near = frmillau.canonical(FRAME, frmillau.bounds(FRAME))
+        for far_path, near_path, expected in zip(far.decks(), near.decks(), ((589.5, 672.), (669., 590.))):
+            self.assertTrue(frmillau.is_span(far_path[0], far_path[2][100:108], origin))
+            self.assertFalse(frmillau.is_span('unrelated', far_path[2], origin))
+            self.assertFalse(frmillau.is_span(far_path[0], far_path[2][-1:] + [0., -3000., 0.], origin))
+            np.testing.assert_allclose(geotiles.world_to_geodetic(origin, far_path[2][[0, -1]])[2], expected, atol=.001)
+            np.testing.assert_allclose(geotiles.world_map(origin, FRAME, far_path[2]), near_path[2], atol=1e-5)
+
+    def test_ground_approaches_meet_both_decks_in_the_grader_vertical_datum(self):
+        frame = geotiles.WorldFrame(44.21, 3.11)
+        model = frmillau.canonical(frame, frmillau.bounds(frame))
+        lift = .04
+        plans, tips, floors = [], [], []
+        for fid, _, xyz, _ in model.decks():
+            for end, inside in ((0, 4), (-1, -5)):
+                p = xyz[end]
+                d = p[:2] - xyz[inside, :2]
+                d /= np.linalg.norm(d)
+                run = np.arange(0., 241., 2.)
+                xy = p[:2] + run[:, None]*d
+                altitude = float(geotiles.world_to_geodetic(frame, p[None])[2][0])
+                self.assertGreater(abs(altitude - p[2]), 5.)
+                z = altitude - 5. + .02*run
+                i = end
+                if end == -1:
+                    xy, z = xy[::-1].copy(), z[::-1].copy()
+                plans.append((fid + '~lanes123-456', SimpleNamespace(xy=xy, z=z.copy())))
+                tips.append((i, altitude - lift))
+                floors.append(z[-1-i])
+        wrong_way = SimpleNamespace(xy=np.flip(plans[0][1].xy, axis=0) * 0., z=plans[0][1].z.copy())
+        before = wrong_way.z.copy()
+        plans.append(('unrelated', wrong_way))
+        self.assertEqual(frmillau.pin_approaches(frame, plans, lift), 4)
+        for (_, plan), (tip, target), far in zip(plans, tips, floors):
+            self.assertAlmostEqual(plan.z[tip], target)
+            self.assertAlmostEqual(plan.z[-1-tip], far)
+            self.assertLess(float(np.max(np.abs(np.diff(plan.z) / 2.))), .085)
+        np.testing.assert_array_equal(wrong_way.z, before)
+
     def test_steel_roof_follows_both_decks_and_foundations_reach_ground(self):
-        model = frmillau.plan(FRAME, frmillau.bounds(FRAME), bridge(offset=-5.), ground)
+        model = frmillau.canonical(FRAME, frmillau.bounds(FRAME))
         stations = frmillau.PIER_STATIONS
         p, tangent = model._sample_tangent(stations)
         _, heights = model._sample(stations)
+        heights[:, 1] = heights[:, 0] - 5.
         rings = frmillau._box_girder(p, tangent, heights)
         np.testing.assert_allclose(rings[:, (0, 5), 2], heights[:, (0, 0)] - .35)
         np.testing.assert_allclose(rings[:, (3, 4), 2], heights[:, (1, 1)] - .35)
-        np.testing.assert_allclose(rings[:, 1, 2], p[:, 2] - frmillau.DECK_DEPTH)
+        np.testing.assert_allclose(rings[:, 1, 2], heights.mean(axis=1) - frmillau.DECK_DEPTH)
         low = float(p[1, 2] - frmillau.DECK_DEPTH - frmillau.PIER_HEIGHTS[1])
         p2, _, _ = next(frmillau._pier(p[1], tangent[1], ground, frmillau.PIER_HEIGHTS[1]))
         self.assertLess(p2[:, 2].min(), low)

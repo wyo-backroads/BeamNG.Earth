@@ -258,6 +258,41 @@ class PlacesTest(unittest.TestCase):
         self.assertIn("hydrant_eu", [r[0] for r in eu])
         self.assertIn("postbox_eu", [r[0] for r in eu])
 
+    def test_french_park_benches_honor_direction_and_remove_only_overlapping_seats(self):
+        infra = feats('infrastructure', [
+            ('untagged-duplicate', mapgeom.POINT, [[[-.65, 2.]]], 'bench', {}),
+            ('directed', mapgeom.POINT, [[[.55, 2.]]], 'bench', {'direction': 'N'}),
+            ('park-edge', mapgeom.POINT, [[[3.55, 2.]]], 'bench', {}),
+            ('far-bench', mapgeom.POINT, [[[7.55, 2.]]], 'bench', {'direction': '270'}),
+            ('park-cluster-a', mapgeom.POINT, [[[-7., 8.]]], 'bench', {}),
+            ('park-cluster-b', mapgeom.POINT, [[[-7., 10.4]]], 'bench', {}),
+        ])
+        land = feats('land_use', [('park', mapgeom.POLYGON, [rect(-16., 0., 16., 20.)], 'park', {})])
+        md = FakeMD(infrastructure=infra, land_use=land)
+
+        def rows(box, country='FR'):
+            return places.street_rows(FRAME, box, md, flat, country=country, keys=KEYS, french=True)
+
+        whole = rows((-16., -1., 16., 20.))
+        split = rows((-16., -1., 0., 20.)) + rows((0., -1., 16., 20.))
+        self.assertEqual(sorted(whole), sorted(split))
+        self.assertEqual(sum(r[1] == -7. for r in whole), 1)
+        self.assertEqual([(r[1], r[2], r[4]) for r in sorted(whole) if r[1] > 0.],
+                         [(.55, 2., 0.), (3.55, 2., 0.), (7.55, 2., 90.)])
+        self.assertEqual(len(rows((-16., -1., 16., 20.), 'DE')), 6)
+
+    def test_french_benches_respect_the_halo_and_nearby_mapped_seats(self):
+        from frbenches import spaced_inferred
+
+        def bench(x):
+            return ['bench', x, 2., 0., 0., 1., .9, 0.]
+
+        guesses = [(2, bench(-.7)), (1, bench(.7)), (3, bench(46.))]
+        split = spaced_inferred(guesses, (-50., -5., 0., 5.)) + spaced_inferred(guesses, (0., -5., 50., 5.))
+        self.assertEqual(split, [bench(.7), bench(46.)])
+        mapped = {'bench': [(-1., 2.), (-4., 2.), (-8., 2.)]}
+        self.assertEqual(places.drop_inferred(split, mapped, french=True), [bench(46.)])
+
     def test_a_hydrant_at_a_junction_corner_lands_off_every_road(self):
         # (the player's report 5T7V9FNQ: a hydrant mapped 2-3 m from the lines of the roads meeting at a corner was
         # pushed off one onto the next) and one on a junction no spot within reach clears is left out

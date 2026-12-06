@@ -74,12 +74,40 @@ class FrenchParkingKitTest(unittest.TestCase):
         self.assertTrue({signmesh.BLUE, signmesh.print_ink(signmesh.GLYPH_WHITE)} <= used)
         other_boxes = [(-20., -20., 80., 3.4), (-20., 3.4, 80., 80.)]
         seen = [r['id'] for box in other_boxes for r in kit.build(FRAME, box, src, road(), **args)[2]]
-        self.assertCountEqual(seen, [row.ident for row in src])
+        self.assertCountEqual(seen, [r['id'] for r in records])
         building = signplacement.Context([[(1., 4.5), (3., 4.5), (3., 8.), (1., 8.)]])
         rows, *_ = kit.build(FRAME, BOX, src, road(), obstacles=building, **args)
         self.assertEqual(rows, [])
         existing = [{'code': 'C1C', 'pos': [40., 6., 16.]}]
-        self.assertEqual(len(kit.build(FRAME, BOX, src, road(), records=existing, **args)[2]), 2)
+        with_existing = kit.build(FRAME, BOX, src, road(), records=existing, **args)[2]
+        self.assertEqual({r['id'] for r in with_existing}, {'meter', 'bay', 'meter/c1c'})
+
+    def test_ticket_machine_gets_one_blue_meter_sign_on_its_own_kerb(self):
+        src = [kit.Source('machine', (10., 4.), kit.METER),
+               kit.Source('second', (19., 4.), kit.METER)]
+        args = dict(ground=lambda xy: np.full(len(xy), 16.), country_at=lambda *_: 'FR')
+        meters, mesh, records = kit.build(FRAME, BOX, src, road(), **args)
+        self.assertEqual(len(meters), 2)
+        board, = [r for r in records if r['code'] == kit.PAID]
+        self.assertEqual(board['id'], 'machine/c1c')
+        self.assertGreater(board['pos'][1], 3.)
+        self.assertGreater(abs(board['pos'][0] - meters[0][1]), 3.)
+        self.assertIn(signmesh.BLUE, mesh.tm)
+
+    def test_paid_zone_plates_require_mapped_text_or_a_meter_on_the_opposite_kerb(self):
+        sources = kit.mapped(FRAME, [features([
+            ('traffic_sign', {'traffic_sign': 'FR:B6b4;M9z[HORODATEUR EN FACE]'}, (0., 4.)),
+            ('traffic_sign', {'traffic_sign': 'FR:B6b4'}, (20., 4.)),
+            ('traffic_sign', {'traffic_sign': 'FR:B6b4'}, (50., 4.)),
+            ('parking_meter', {}, (20., -4.)),
+            ('parking_meter', {}, (50., 4.))
+        ])])
+        args = dict(ground=lambda xy: np.full(len(xy), 16.), country_at=lambda *_: 'FR')
+        _, mesh, records = kit.build(FRAME, BOX, sources, road(), **args)
+        boards = {r['id']: r for r in records if r['code'] == kit.PAID_ZONE}
+        self.assertEqual({ident: board.get('plate') for ident, board in boards.items()},
+                         {'n1': 'HORODATEUR EN FACE', 'n2': 'HORODATEUR EN FACE', 'n3': None})
+        self.assertTrue({signmesh.RED, signmesh.print_ink(signmesh.GLYPH)} <= set(mesh.tm))
 
     def test_parking_source_reuses_signal_infra_fetch(self):
         data = mock.Mock()
@@ -98,11 +126,21 @@ class FrenchParkingKitTest(unittest.TestCase):
         ns = {'c': 'http://www.collada.org/2005/11/COLLADASchema'}
         materials = json.loads((folder / 'parking_meter.materials.json').read_text())
         self.assertEqual({m.get('name') for m in asset.findall('.//c:material', ns)}, set(materials))
-        counts = [sum(int(t.get('count')) for t in g.findall('.//c:triangles', ns))
-                  for g in asset.findall('.//c:geometry', ns)]
+        geometries = asset.findall('.//c:geometry', ns)
+        counts = [sum(int(t.get('count')) for t in g.findall('.//c:triangles', ns)) for g in geometries]
         self.assertEqual(len(counts), 3)
         self.assertGreater(counts[0], counts[1])
         self.assertLess(counts[0], 460)
+        for geom in geometries[:2]:
+            pts = np.fromstring(geom.find('.//c:source/c:float_array', ns).text, sep=' ').reshape(-1, 3)
+            glyph = geom.find('.//c:triangles[@material="bne_fr_parking_meter_badge-mat"]/c:p', ns)
+            self.assertIsNotNone(glyph)
+            tri = pts[np.fromstring(glyph.text, sep=' ', dtype=int).reshape(-1, 3)]
+            normal = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+            self.assertTrue((np.linalg.norm(normal, axis=1) > 0.).all())
+            self.assertTrue((tri[:, :, 2] > 1.08).all())
+            self.assertEqual(set(map(tuple, np.sign(normal).astype(int))),
+                             {(-1, 0, 0), (1, 0, 0), (0, -1, 0), (0, 1, 0)})
         catalog = mod / 'lua/ge/extensions/beamngEarth/trees.lua'
         text = catalog.read_text()
         self.assertIn('fr_parking_meter = 1.45', text)

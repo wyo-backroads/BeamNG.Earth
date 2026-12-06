@@ -13,9 +13,11 @@ import franceroads
 
 GROUPS = ('fr_crop_cereal', 'fr_crop_maize', 'fr_crop_sunflower')
 HEIGHTS = (.9, 1.7, 1.3)
-CACHE_KEY = '-fr-crops4'
-ALONG_M = 35.0
-ACROSS_M = 20.0
+CACHE_KEY = '-fr-crops5'
+# Overlap the mature rows slightly along their ends. The footprints only
+# shrink at field boundaries and around obstacles.
+ALONG_M = 33.0
+ACROSS_M = 19.3
 HALF_ALONG_M = 17.4
 HALF_ACROSS_M = 9.8
 FRINGE_SCALE = .62
@@ -23,7 +25,9 @@ FRINGE_SCALE = .62
 FRINGE_HEIGHTS = tuple(round(height*FRINGE_SCALE, 1) for height in HEIGHTS)
 CLIPPED_PITCH = 1.49  # a shared Mercator pitch across clipped parts. Scale stands to fit it at different latitudes.
 MASK_BLOCK = 16
-CELL_MAX = 840
+CELL_MAX = 3200  # near-tile distance and vegetation caps still bound the visible stands
+MAX_GRADE = .40  # approximately 22 degrees over any sampled interval of a growing stand
+PITCH_SAMPLES = np.linspace(-1., 1., 5)
 REGION_BOX = (-5.6, 41., 10., 51.5)
 FIELD_COLOURS = np.array([(161, 130, 65), (91, 120, 60), (113, 129, 64)], dtype=np.uint16)
 TINT_HEADLAND_M = 5.0
@@ -227,8 +231,8 @@ def _crop_land(points, axis, turn, half_along, half_across, cover):
     lon, lat = v._to4326(*(points[:, None, :] + probe).reshape(-1, 2).T)
     lc = cover.sample(lon, lat).reshape(-1, len(probe))
     open_land = (lc == v.WC['crop']) | (lc == v.WC['grass'])
-    # Ten-metre pixels also cover thin hedges or mapped field edges. Let the detailed canopy and actual geometry
-    # decide where a stand intersects those, while requiring the majority of its sample points to be open land.
+    # A grassy or fallow field may have crop use. Accept its open pixels while
+    # the final terrain check keeps the stands off steep or uneven ground.
     protected = (lc == v.WC['built']) | (lc == v.WC['water'])
     return open_land[:, 0] & (np.count_nonzero(open_land, axis=1) >= 5) & ~protected.any(axis=1)
 
@@ -258,11 +262,36 @@ def _headland(points, axis, turn, sec, seeds):
 
 
 def _stand_heights(height, sec, pitch):
-    # Increase or shorten by the available pitch before scaling back in the engine. Round down the full height
-    # so the expanded stand always fits its own lane, even when the same clipped source spans different latitudes.
-    cap = min(ALONG_M / (2. * HALF_ALONG_M), ACROSS_M / (2. * HALF_ACROSS_M))
-    full = math.floor(10. * height * pitch / sec * cap + 1e-8) / 10.
+    # Match the shared pitch across clipped cells. The Forest protocol rounds
+    # the height to a decimetre. Round down so the small designed overlap stays bounded.
+    full = math.floor(10. * height * pitch / sec + 1e-8) / 10.
     return tuple(dict.fromkeys(round(full * scale, 1) for scale in (1., .84, .73, FRINGE_SCALE)))
+
+
+def fit_ground(frame, east, north, yaw, scale, elev):
+    """Return usable footprints, base heights and angles from the same terrain the player sees."""
+    yaw = np.radians(yaw)
+    co, si = dnp.cos(yaw)[:, None, None], dnp.sin(yaw)[:, None, None]
+    half_a, half_b = HALF_ALONG_M * scale, HALF_ACROSS_M * scale
+    a = half_a[:, None, None] * PITCH_SAMPLES[None, :, None]
+    b = half_b[:, None, None] * PITCH_SAMPLES[None, None, :]
+    x = east[:, None, None] + a * co - b * si
+    y = north[:, None, None] + a * si + b * co
+    lat, lon, _ = frame.enu_to_geodetic(x.ravel(), y.ravel(), 0.)
+    _, _, ground = frame.geodetic_to_enu(lat, lon, elev(lat, lon))
+    ground = np.asarray(ground, np.float64).reshape(x.shape)
+    grade_a = np.diff(ground, axis=1) / (half_a[:, None, None] / 2.)
+    grade_b = np.diff(ground, axis=2) / (half_b[:, None, None] / 2.)
+    steep = dnp.hypot(np.abs(grade_a).max(axis=(1, 2)), np.abs(grade_b).max(axis=(1, 2))) > MAX_GRADE
+    along = (ground[:, -1].mean(axis=1) - ground[:, 0].mean(axis=1)) / (2. * half_a)
+    across = (ground[:, :, -1].mean(axis=1) - ground[:, :, 0].mean(axis=1)) / (2. * half_b)
+    residual = ground - along[:, None, None] * a - across[:, None, None] * b
+    base = np.median(residual, axis=(1, 2))
+    # A steep bank at the edge can hide in the average grade. The rigid rows
+    # also need to follow a nearly planar patch so the plants stay planted.
+    even = np.abs(residual - base[:, None, None]).max(axis=(1, 2)) <= .75 * scale
+    angles = np.degrees(dnp.arctan2(np.stack((along, across)), 1.))
+    return ~steep & even, base, angles
 
 
 def _block_props(mask, chm, existing):
@@ -429,7 +458,9 @@ def items(feats, chm, blocked, canopy, bounds, existing, *, groups, harvested=()
     for points, fid, key, axis, kind, scales in _budget(fields, removed):
         bearing = math.degrees(dmath.atan2(float(axis[1]), float(axis[0])))
         xy = np.floor(points).astype(np.int64).astype(np.uint64)
-        rank = .24*v._hash01(xy[:, 0]^key, xy[:, 1], 64)
+        # Crop stands are the repeating blocks of a field. Keep them together
+        # through the near vegetation rings even on the lowest density setting.
+        rank = .16*v._hash01(xy[:, 0]^key, xy[:, 1], 64)
         count = len(points)
         lo, la = v._to4326(points[:, 0], points[:, 1])
         batches.append(v.Items(lo, la, np.asarray(HEIGHTS[kind]*scales, np.float32), np.full(count, 1., np.float32),

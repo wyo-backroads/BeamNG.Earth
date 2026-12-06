@@ -2075,13 +2075,13 @@ def deck(chunks, origin, piers=(), context=(), beams=(), ground=(), parapets=Non
     by build()), with sides and underside DECK_DEPTH below; the piers, and the truss beams (p, q, width, height:
     bridgetypes.truss_members) in painted steel (TRUSS_STEEL). (positions, tris, uvs, materials, tri
     material index) or None. ground: the tile's ground carriageways (roads.build_tile cover_out) for the parapet
-    test, drawn or not (with the roads painted into the ground the chunks have none). A built landmark supplies
-    its structure below and above the usual roadway slab. Pure."""
+    test, drawn or not (with the roads painted into the ground the chunks have none). A landmark replaces the
+    generic piers and girders and leaves a thin colliding pavement over its structure. Pure."""
     import roadrecovery
 
     structure = (roadrecovery.detail('landmark bridge structure', lambda: tuple(landmark.geometry()), fallback=None)
                  if landmark is not None else None)
-    if structure is not None:
+    if landmark is not None:
         piers = [p for p in piers if landmark.keep_pier(p)]
         beams = [b for b in beams if landmark.keep_beam(b)]
     chunks, context = _slab_chunks(_shown(chunks)), _slab_chunks(_shown(context))
@@ -2219,6 +2219,10 @@ def deck(chunks, origin, piers=(), context=(), beams=(), ground=(), parapets=Non
         # (a chunk's "dd": its bridge's slab and girders, roads.deck_depth of its span, split 1.2 : 1.0 as the full deck)
         dd = float(c.get("dd") or (DECK_DEPTH + GIRDER_D))
         slab = DECK_DEPTH * dd / (DECK_DEPTH + GIRDER_D)
+        has_landmark = landmark is not None and landmark.replaces_chunk(c.get('fid'), (left + right) / 2)
+        if has_landmark:
+            from frmillau import DECK_SKIN_DEPTH
+            slab = DECK_SKIN_DEPTH
         gird = dd - slab
         Lb, Rb = L - [0, 0, slab], R - [0, 0, slab]
         out_l = np.c_[u, np.zeros(k)]
@@ -2243,7 +2247,6 @@ def deck(chunks, origin, piers=(), context=(), beams=(), ground=(), parapets=Non
         # girders under the slab
         half = float(np.median(dnp.hypot(lat[:, 0], lat[:, 1]))) / 2
         ng = max(2, int(round(2 * half / GIRDER_EVERY)))
-        has_landmark = structure is not None and landmark.replaces_chunk(c.get('fid'), (left + right) / 2)
         for off in () if has_landmark else np.linspace(-(half - 0.6), half - 0.6, ng):
             mid = (left + right) / 2 + u * off
             gl, gr = mid + u * GIRDER_W / 2, mid - u * GIRDER_W / 2

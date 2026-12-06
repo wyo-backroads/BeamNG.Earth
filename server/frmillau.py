@@ -11,6 +11,7 @@ The abutment centre positions are averaged from OpenStreetMap ways 4296812 and 4
 from dataclasses import dataclass
 from functools import lru_cache
 import math
+from pathlib import Path
 
 import numpy as np
 
@@ -19,17 +20,23 @@ import geotiles
 
 ABUTMENTS = np.array(((44.09102025, 3.02115215), (44.06897190, 3.02460170)))
 CARRIAGEWAYS = ('4296812', '4296813')
+FEATURE_IDS = ('227e5200-de35-438b-8e72-00c530aa60a1', '62d20ba1-3841-4b19-b14a-8f509b62ad40')
+PROFILE_FILE = Path(__file__).with_name('data') / 'fr_millau_profile.npz'
+PROFILE_ANCHOR = (44.080, 3.022)
+PAVEMENT_WIDTHS = (10.487761510128735, 10.427265879599585)
 # Overture 2026-11-18.0 retains the predecessor OSM way ids inside each merged carriageway.
 SOURCE_WAYS = {
     '4296812': '4296812', '472304180': '4296812', '227e5200-de35-438b-8e72-00c530aa60a1': '4296812',
     '4296813': '4296813', '4296811': '4296813', '62d20ba1-3841-4b19-b14a-8f509b62ad40': '4296813',
 }
+FEATURE_FOR_WAY = dict(zip(CARRIAGEWAYS, FEATURE_IDS))
 LENGTH = 2460.
 CURVE_RADIUS = 20000.
 PIER_STATIONS = np.arange(7) * 342. + 204.
 PIER_HEIGHTS = (94.5, 244.96, 221.05, 144.21, 136.42, 111.94, 77.56)
 DECK_WIDTH = 32.05
 DECK_DEPTH = 4.20
+DECK_SKIN_DEPTH = .42
 PYLON_HEIGHT = 87.
 PYLON_JUNCTION = 38.
 PYLON_WIDTH = 3.50
@@ -37,6 +44,9 @@ CABLE_SPACING = 12.51
 CABLE_LANDINGS = 21. + np.arange(11) * CABLE_SPACING
 CABLE_HEIGHTS = np.linspace(41.486, 70., len(CABLE_LANDINGS))
 PANEL_LENGTH = 12.
+APPROACH_MATCH_M = 6.
+APPROACH_RUN_M = 170.
+APPROACH_CACHE_M = 370.
 CONCRETE = 'bne_bridge_concrete'
 WHITE_STEEL = 'bne_steel_white'
 
@@ -59,6 +69,11 @@ def applies(fid):
     return _way(fid) is not None
 
 
+def source_feature(fid):
+    """Canonical parent GERS id for an Overture, OSM, or lane-section identifier."""
+    return FEATURE_FOR_WAY.get(_way(fid))
+
+
 @lru_cache(maxsize=256)
 def _chord(frame):
     x, y, _ = frame.geodetic_to_enu(*ABUTMENTS.T, 0.)
@@ -76,12 +91,26 @@ def bounds(frame):
 
 
 def near(frame, box):
+    if abs(float(frame.lat0) - 44.080) > 3. or abs(float(frame.lon0) - 3.022) > 3.:
+        return False
     x0, y0, x1, y1 = bounds(frame)
     return box[0] <= x1 and box[2] >= x0 and box[1] <= y1 and box[3] >= y0
 
 
 def cache_parts(frame, box):
-    return ('millau-bridge-v1',) if near(frame, box) else ()
+    x0, y0, x1, y1 = box
+    pad = APPROACH_CACHE_M
+    return ('millau-bridge-v3',) if near(frame, (x0 - pad, y0 - pad, x1 + pad, y1 + pad)) else ()
+
+
+def approach_cache_parts(key):
+    """Keep earlier ground approaches out of the plan cache near the abutments."""
+    import mapcells
+
+    west, south, east, north = mapcells.CellKey(*key).bounds()
+    if west <= 3.030 and east >= 3.016 and south <= 44.095 and north >= 44.065:
+        return ('millau-approaches-v1',)
+    return ()
 
 
 @dataclass(frozen=True)
@@ -98,40 +127,9 @@ class DeckAxis:
         return (a / span + 1.) * LENGTH / 2
 
 
-def _profiles(parts, axis):
-    profiles = {way: [] for way in CARRIAGEWAYS}
-    for fid, spec, xy, z, _ in parts:
-        way = _way(fid)
-        if way is None or spec.cls != 'motorway' or len(xy) < 2:
-            continue
-        xyz = np.c_[xy, z]
-        if not np.isfinite(xyz).all():
-            continue
-        station = axis.station(xyz[:, :2])
-        if station[0] > station[-1]:
-            station, xyz = station[::-1], xyz[::-1]
-        if station[0] > LENGTH + 10. or station[-1] < -10.:
-            continue
-        if np.any(np.diff(station) < -.01) or station[-1] - station[0] < .1:
-            continue
-        profiles[way].append((station, xyz, np.full(len(station), float(spec.width))))
-
-    paired = []
-    for sections in profiles.values():
-        # A way may arrive as overlapping map-cell pieces. Prefer the fuller piece and
-        # use a fixed order so neighbours choose the same solved position.
-        sections.sort(key=lambda p: (p[0][0], -p[0][-1], *p[1][0]))
-        end = -2.
-        for station, _, _ in sections:
-            if station[0] > end + 12.:
-                return None
-            end = max(end, station[-1])
-        if end < LENGTH - 10.:
-            return None
-        station, xyz, width = (np.concatenate([p[i] for p in sections]) for i in (0, 1, 2))
-        station, first = np.unique(station, return_index=True)
-        paired.append((station, xyz[first], width[first]))
-    return paired
+def _axis(frame):
+    ends, along, length = _chord(frame)
+    return DeckAxis(ends[0], along, length)
 
 
 def _interpolate(station, s, p):
@@ -145,14 +143,57 @@ def _interpolate(station, s, p):
     return rows
 
 
+@lru_cache(maxsize=1)
+def _recorded_profiles():
+    with np.load(PROFILE_FILE, allow_pickle=False) as archive:
+        if int(archive['format_version']) != 1:
+            raise ValueError('unrecognized Millau road profile version')
+        profiles = tuple(np.ascontiguousarray(archive[direction], dtype=np.float64) for direction in ('sb', 'nb'))
+    for points in profiles:
+        if points.ndim != 2 or points.shape[1] != 3 or len(points) < 2 or not np.isfinite(points).all():
+            raise ValueError('invalid Millau road profile')
+        points.setflags(write=False)
+    return geotiles.WorldFrame(*PROFILE_ANCHOR), profiles
+
+
+@lru_cache(maxsize=32)
+def _canonical_profiles(frame):
+    source, paths = _recorded_profiles()
+    axis = _axis(frame)
+    profiles = []
+    for direction, (points, width) in enumerate(zip(paths, PAVEMENT_WIDTHS)):
+        world = geotiles.world_map(source, frame, points)
+        if direction:
+            world = world[::-1].copy()
+        station = axis.station(world[:, :2])
+        if np.any(np.diff(station) <= 0.):
+            raise ValueError('unordered Millau road profile')
+        for row in (station, world):
+            row.setflags(write=False)
+        profiles.append((station, world, np.full(len(station), width)))
+    return tuple(profiles)
+
+
 @dataclass(frozen=True)
 class MillauModel:
     box: tuple
     axis: DeckAxis
-    profiles: list
+    profiles: tuple
     ground_fn: object
 
-    applies = staticmethod(applies)
+    def parts(self):
+        """Complete road profiles in driving order, whether or not both source roads are loaded."""
+        import roads
+
+        for direction, (fid, (_, xyz, width)) in enumerate(zip(FEATURE_IDS, self.profiles)):
+            rows = xyz[::-1].copy() if direction else xyz.copy()
+            spec = roads.Spec(float(width[0]), 'paved', False, 'motorway', True, dir=1, kmh=110.,
+                              median=14., lanes=2, surf='asphalt', parking=False, france=True)
+            yield fid, spec, rows[:, :2], rows[:, 2], float(ABUTMENTS[0, 1])
+
+    def decks(self):
+        """Complete bridge parts as roads._deck_chunks takes them."""
+        return [(fid, spec, np.c_[xy, z], lon) for fid, spec, xy, z, lon in self.parts()]
 
     def _sides(self, station):
         return tuple(_interpolate(station, s, p) for s, p, _ in self.profiles)
@@ -185,12 +226,13 @@ class MillauModel:
         """A parent Overture feature can also cover other bridge parts on the motorway."""
         if not applies(fid) or len(xy) == 0:
             return False
-        centre = np.asarray(xy)[len(xy) // 2, :2]
-        station = float(self.axis.station(centre))
-        if not -8. <= station <= LENGTH + 8.:
+        points = np.asarray(xy)[:, :2]
+        station = self.axis.station(points)
+        inside = (-8. <= station) & (station <= LENGTH + 8.)
+        if not inside.any():
             return False
-        deck, _ = self._sample(station)
-        return float(np.linalg.norm(centre - deck[:2])) < DECK_WIDTH / 2 + 4.
+        deck, _ = self._sample(station[inside])
+        return bool(np.any(np.linalg.norm(points[inside] - deck[:, :2], axis=1) < DECK_WIDTH / 2 + 4.))
 
     def _on_deck(self, p, ztol):
         q = np.asarray(p)
@@ -202,7 +244,7 @@ class MillauModel:
 
     def keep_pier(self, pier):
         """Retain a generated pier unless its head supports the replaced deck."""
-        return not self._on_deck((pier[0], pier[1], pier[4]), 12.)
+        return not self._on_deck((pier[0], pier[1], pier[4]), 30.)
 
     def keep_beam(self, beam):
         """Retain a generated beam unless it belongs to the replaced deck's structure."""
@@ -241,21 +283,62 @@ class MillauModel:
                 yield material, _join(parts)
 
 
-def plan(frame, box, parts, ground_fn):
-    """Fit the structure to the two mapped decks before replacing any generic geometry."""
+def canonical(frame, box, ground_fn=None):
+    """The persistent site model, independent of the available road features."""
     if not near(frame, box):
         return None
-    ends, along, length = _chord(frame)
-    axis = DeckAxis(ends[0], along, length)
-    profiles = _profiles(parts, axis)
-    if profiles is None:
-        return None
-    model = MillauModel(box, axis, profiles, ground_fn)
-    a, b = model._sides(PIER_STATIONS)
-    spacing = np.linalg.norm(a[:, :2] - b[:, :2], axis=1)
-    if np.any((spacing < 7.) | (spacing > 22.)) or np.any(abs(a[:, 2] - b[:, 2]) > 6.):
-        return None
-    return model
+    return MillauModel(box, _axis(frame), _canonical_profiles(frame), ground_fn)
+
+
+def is_span(fid, xy, frame):
+    """Locate a legacy Millau bridge part even when its complete chain is unavailable."""
+    if not applies(fid) or len(xy) == 0:
+        return False
+    a = np.asarray(xy)[:, :2]
+    lo, hi = a.min(axis=0), a.max(axis=0)
+    model = canonical(frame, (*lo, *hi))
+    return model is not None and model.replaces_chunk(fid, a)
+
+
+def pin_approaches(frame, plans, road_lift):
+    """Match the ground collider and pavement to the four stored Millau abutments."""
+    import frportalprofiles
+
+    pinned = 0
+    for fid, plan in plans:
+        feature = source_feature(str(fid).split(':', 1)[0])
+        if feature is None or len(plan.xy) < 4:
+            continue
+        station, points, _ = _canonical_profiles(frame)[FEATURE_IDS.index(feature)]
+        xy = np.asarray(plan.xy, dtype=np.float64)[:, :2]
+        length = float(np.linalg.norm(np.diff(xy, axis=0), axis=1).sum())
+        for end in (0, -1):
+            head = points[end]
+            far = (int(np.searchsorted(station, station[0] + 15.)) if end == 0
+                   else int(np.searchsorted(station, station[-1] - 15.)) - 1)
+            outward = head - points[far]
+            outward_m = float(np.linalg.norm(outward[:2]))
+            direction = outward[:2] / outward_m
+            # Terrain plans store geographic elevations, even in a distant planning frame.
+            head_height, inland_height = geotiles.world_to_geodetic(frame, points[[end, far]])[2]
+            grade = float((head_height - inland_height) / outward_m)
+            d = xy[[0, -1]] - head[:2]
+            nearest = np.linalg.norm(d, axis=1)
+            j = int(np.argmin(nearest))
+            if nearest[j] > APPROACH_MATCH_M:
+                continue
+            start = 0 if j == 0 else -1
+            inland = xy[1 if start == 0 else -2] - xy[start]
+            if float(inland @ direction) < .55 * float(np.linalg.norm(inland)):
+                continue
+            elevation = float(head_height + (d[j] @ direction) * grade) - road_lift
+            reach = min(length * .90, max(APPROACH_RUN_M, 32. * abs(elevation - plan.z[start])))
+            corrected = frportalprofiles.ease(xy, plan.z, (start, elevation, grade), reach)
+            if corrected is plan.z:
+                continue
+            plan.z[:] = corrected
+            pinned += 1
+    return pinned
 
 
 def _join(parts):
@@ -325,7 +408,7 @@ def _pier(at, along, ground_fn, nominal_height):
     width = min(27., 10. + nominal_height * .073)
     footprint = np.vstack((at[:2], at[:2] + (8.6 * CHAMFER[:, :1]) * along +
                             (width * .5 * CHAMFER[:, 1:]) * cross))
-    ground = np.asarray(ground_fn(footprint), float)
+    ground = np.asarray(ground_fn(footprint), float) if ground_fn is not None else np.empty(0)
     finite = ground[np.isfinite(ground)]
     head = at[2] - DECK_DEPTH + .10
     surveyed_foot = head - nominal_height - 2.

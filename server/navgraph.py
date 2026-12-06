@@ -19,6 +19,7 @@ import numpy as np
 import dmath
 import dnp
 
+import frmillau
 import lanesections
 import roads
 import staging
@@ -512,6 +513,8 @@ def build(frame, feats_list, elev, centre, urban_fn=None, window=WINDOW_M, decks
     # (a lane section's nodes read its road's deck / tunnel floor and the other way round: _Roads)
     shifts = _section_shifts(feats_list) if (decks or tunnels or open_tunnels) else {}
     decks = _Roads(decks, shifts) if decks else decks
+    millau = frmillau.canonical(frame, (cx-window, cy-window, cx+window, cy+window)) if decks else None
+    millau_decks = {fid: (spec, xy[[0, -1]]) for fid, spec, xy, _, _ in millau.parts()} if millau is not None else {}
     tunnels = _Roads(tunnels, shifts) if tunnels else tunnels
     open_tunnels = _Roads(open_tunnels, shifts) if open_tunnels else open_tunnels
     nodes, edges, edge_fids, seen = {}, [], [], lanesections.replaced_roads(feats_list)
@@ -674,6 +677,16 @@ def build(frame, feats_list, elev, centre, urban_fn=None, window=WINDOW_M, decks
             full.append(order[-1])
             xy = np.stack([dnp.interp(full, s, p[:, 0]), dnp.interp(full, s, p[:, 1])], 1)
             deck_xy = xy.copy()
+            millau_road = millau_decks.get(frmillau.source_feature(fid)) if millau_decks else None
+            on_millau = None
+            if millau_road is not None:
+                from furniture import _project
+
+                millau_spec, abutments = millau_road
+                start, end = sorted(_project(p, abutments))
+                stations = (np.asarray(full[:-1]) + full[1:]) / 2
+                on_millau = (stations >= start) & (stations <= end)
+                millau_half = driving_width(millau_spec) / 2
             if placement.on:            # (the AI's lanes where the road tiles draw a placed carriageway's)
                 la_, lo_, _ = frame.enu_to_geodetic(xy[:, 0], xy[:, 1], 0.0)
                 psh = placement.shift(feats, i, lo_, la_, spec, fid)
@@ -725,7 +738,9 @@ def build(frame, feats_list, elev, centre, urban_fn=None, window=WINDOW_M, decks
                 if a == b:
                     continue
                 at = (full[j] + full[j + 1]) / (2 * L)
-                legal = road_mph(feats, i, spec, mph, at=at, country=country, de_on=de_on) * MPH
+                canonical_deck = on_millau is not None and on_millau[j]
+                legal = (millau_spec.kmh / 3.6 if canonical_deck else
+                         road_mph(feats, i, spec, mph, at=at, country=country, de_on=de_on) * MPH)
                 in_tunnel = False
                 if tunnel_ranges and any(t0 <= at <= t1 for t0, t1 in tunnel_ranges):
                     # each end inside the tunnel on its built floor (an end past a portal is on the ground)
@@ -769,14 +784,17 @@ def build(frame, feats_list, elev, centre, urban_fn=None, window=WINDOW_M, decks
                 half = w / 2 - (MOUNTAIN_EDGE_M if getattr(spec, "mountain", False) else 0.0) + float(max(hxm[j], hxm[j + 1]))
                 if section_width is not None:
                     half += float(max(section_width[j], section_width[j + 1]) - spec.width) / 2.
+                lanes_out, lanes_in = lo, li
+                if canonical_deck:
+                    lanes_out, lanes_in, half = millau_spec.lanes, 0, millau_half
                 if in_tunnel:
                     # (the AI keeps TUNNEL_AI_WALL_M off the tube's walls, roadmesh.tunnel's road + shoulders: with the
                     # road's half width it ran 5.3 m off its line at 56 mph into the Fort Pitt Tunnel's portal frame)
                     import roadmesh
                     half = max(1.5, min(half, spec.width / 2 + roadmesh.TUNNEL_SHOULDER - TUNNEL_AI_WALL_M))
-                edges.append([a, b, 1 if direction else 0, lo, li, round(target, 2), driv, round(half, 2)])
+                edges.append([a, b, 1 if direction else 0, lanes_out, lanes_in, round(target, 2), driv, round(half, 2)])
                 edge_fids.append(fid)
-                pf = posted_field(legal, target, mapped_limit(feats, i, (full[j] + full[j + 1]) / (2 * L)))
+                pf = posted_field(legal, target, canonical_deck or mapped_limit(feats, i, at))
                 if pf is not None:
                     posted[id(edges[-1])] = pf
                 if rough:

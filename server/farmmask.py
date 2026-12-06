@@ -36,7 +36,10 @@ def coarse(f, i):
         data = json.loads(tags[i])
     except (TypeError, ValueError):
         return False
-    return isinstance(data, dict) and "corine land cover" in str(data.get("source", "")).lower()
+    if not isinstance(data, dict):
+        return False
+    return ("corine land cover" in str(data.get("source", "")).lower()
+            or bool(data.get("CLC:id") and data.get("CLC:code")))
 
 
 def raster(features, to_px, shape):

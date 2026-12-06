@@ -15,6 +15,8 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import distanttraffic as dt
+import frmillau
+import geodesy
 from test_roads import FRAME, features, flat, rules
 import test_server
 
@@ -126,6 +128,24 @@ class RoutesTest(unittest.TestCase):
             self.assertAlmostEqual(path["points"][-1][2], 30, delta=0.01)
         far = dt.build(FRAME, [f], no_ground, BOX, major_only=True, bridges=bridges)
         self.assertEqual(paths, far, "both streams share the same bridge and motion identity")
+
+    def test_millau_routes_are_stable_without_legacy_road_features(self):
+        frame = geodesy.EnuFrame(44.080, 3.022)
+        box = frmillau.bounds(frame)
+        bridges = Mock()
+        bridges.parts_with_ids.return_value = []
+        def no_ground(*_):
+            self.fail('the canonical Millau routes use their own deck heights')
+
+        paths = dt.build(frame, [], no_ground, box, bridges=bridges)
+        self.assertEqual(len(paths), 4)
+        for index, (fid, _, _, deck_z, _) in enumerate(frmillau.canonical(frame, box).parts()):
+            own = [p for p in paths if p['id'].startswith(fid + ':millau:b0c')]
+            self.assertEqual(len(own), 2)
+            self.assertTrue(all((p['points'][-1][1] > p['points'][0][1]) == bool(index) for p in own))
+            self.assertTrue(all(p['speed'] == 28. for p in own))
+            self.assertAlmostEqual(min(q[2] for p in own for q in p['points']), float(deck_z.min()), places=2)
+            self.assertAlmostEqual(max(q[2] for p in own for q in p['points']), float(deck_z.max()), places=2)
 
     def test_missing_or_invalid_deck_is_not_replaced_by_water(self):
         f = features([[(0, 0), (600, 0)]], ["primary"], flags=[(0, "is_bridge", 0, 1)])

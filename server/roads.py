@@ -11023,7 +11023,29 @@ class ChainView:
                 out += self._map(pst, pst.parts_todo(solved, solved_only=True, **kw))
                 todo = [t for t in todo if t not in solved]
             out += self._map(st, st.parts_todo(todo, **kw))
-        return out
+        return self._millau_parts(box, out, part_ids=kw.get("part_ids", False))
+
+    def _millau_parts(self, box, parts, part_ids=False, shaped=False):
+        if self.cs.cls is not BridgeProfiles:
+            return parts
+        from frmillau import canonical, source_feature
+
+        landmark = canonical(self.frame, box)
+        if landmark is None:
+            return parts
+        kept, source_ids = [], {}
+        for row in parts:
+            pid = row[0]
+            fid = pid[0] if part_ids else pid
+            if landmark.replaces_chunk(fid, row[2]):
+                source_ids[source_feature(fid)] = pid
+            else:
+                kept.append(row)
+        for fid, spec, xy, z, lon in landmark.parts():
+            pid = source_ids.get(fid, (fid, -1) if part_ids else fid)
+            row = (pid, spec, xy, z, lon)
+            kept.append((*row, None) if shaped else row)
+        return kept
 
     def parts(self, cells_feats, box):
         return self._parts(cells_feats, box)
@@ -11100,7 +11122,7 @@ class ChainView:
                 out += self._map_shaped(pst, pst.parts_todo(solved, solved_only=True, part_ids=True))
                 todo = [t for t in todo if t not in solved]
             out += self._map_shaped(st, st.parts_todo(todo, part_ids=True))
-        return out
+        return self._millau_parts(box, out, shaped=True)
 
     def _map_shaped(self, st, got):
         # (each part's shape from the very line the store published, the two read as one: _shaped_line)
@@ -14625,9 +14647,13 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                 deck_width_fn(frame, source_cells))
 
     bridge_out = []                             # (BNE_ROADSYS=surface: today's deck chunks its faces stand in for)
-    for ch in _bridge_chunks(frame, bseen, elev, (x0, y0, x1, y1), bridges, cells, deck_walk, deck_shift, deck_width,
+    from frmillau import near as near_millau
+    bridge_box = (x0, y0, x1, y1)
+    millau_tile = near_millau(frame, bridge_box)
+    for ch in _bridge_chunks(frame, bseen, elev, bridge_box, bridges, cells, deck_walk, deck_shift, deck_width,
                              bridge_context, context_m=context_m if traffic_context else None,
-                             left_hand=left_hand, country=country, sheet_marks=sheet_marks, surface=v3 if v3_on else None):
+                             left_hand=left_hand, country=country, sheet_marks=sheet_marks,
+                             surface=v3 if v3_on and not millau_tile else None):
         bridge_out.append(ch)
         if ch.get("deck"):
             decks_near.append(ch)
@@ -14636,7 +14662,7 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
             chunks.append(ch)
         elif deck_context is not None:          # the decks around the tile (roadmesh.deck's parapet test)
             deck_context.append(ch)
-    if roadsys.SURFACE and bridges is not None and bridge_out:
+    if roadsys.SURFACE and bridges is not None and bridge_out and not millau_tile:
         # (M4: the decks drawn from the road system's own faces; today's deck chunks of those features stay for the
         # tile's other users, drawn by neither the road mesh nor the deck mesh)
         got = roadsys.deck_faces(frame, (x0, y0, x1, y1), bridges, cells, country)

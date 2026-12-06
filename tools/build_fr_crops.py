@@ -82,21 +82,22 @@ def module(material, height, near):
     seeds = Random(104)
     row_count = 21 if material.endswith('cereal') else 19
     for i in range(row_count):
-        # Each row has its own density, broken ends, bends and crown height.
+        # Mature rows nearly meet the next stand. Keep small bends and crown
+        # height changes so the join does not look like a solid block.
         # There are no transverse walls across an entire crop stand.
         across = (i+.5)/row_count-.5
         y = 19.4*across + seeds.uniform(-.16, .16)
         shoulder = (2.*across)**2
-        taper = 2.8*shoulder
-        xa = -17.38 + taper + seeds.uniform(0., .75)
-        xb = 17.38 - taper - seeds.uniform(0., .75)
+        taper = .25*shoulder
+        xa = -17.38 + taper + seeds.uniform(0., .28)
+        xb = 17.38 - taper - seeds.uniform(0., .28)
         phase = seeds.random()
         top = height*seeds.uniform(.80, 1.02)
         sway = seeds.uniform(-.49, .49)
-        points = [(xa, y, top*(seeds.uniform(.88, 1.) - .35*shoulder)),
+        points = [(xa, y, top*(seeds.uniform(.92, 1.) - .12*shoulder)),
                   (-6.+seeds.uniform(-1.4, 1.4), y+sway, top*seeds.uniform(.92, 1.05)),
                   (6.+seeds.uniform(-1.4, 1.4), y-sway, top*seeds.uniform(.91, 1.06)),
-                  (xb, y, top*(seeds.uniform(.88, 1.) - .35*shoulder))]
+                  (xb, y, top*(seeds.uniform(.92, 1.) - .12*shoulder))]
         offset = seeds.uniform(-12., 12.)
         wing = seeds.uniform(.26, .39)
         if near:

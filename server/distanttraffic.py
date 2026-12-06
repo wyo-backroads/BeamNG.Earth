@@ -10,6 +10,7 @@ import os
 import numpy as np
 
 import fast
+import frmillau
 import mapgeom
 import navgraph
 import roads
@@ -39,8 +40,18 @@ def build(frame, feats_list, elev, box, urban_fn=None, widths=None, left_hand=Fa
     """
     inputs, sources, decks = [], [], {}
     if bridges is not None:
+        millau = frmillau.canonical(frame, box)
         for (fid, part), _spec, xy, z, _lon in bridges.parts_with_ids(feats_list, box):
-            decks.setdefault(str(fid), []).append((part, np.ascontiguousarray(np.column_stack([xy, z]), np.float64)))
+            if millau is None or not millau.replaces_chunk(fid, xy):
+                xyz = np.ascontiguousarray(np.column_stack([xy, z]), np.float64)
+                decks.setdefault(str(fid), []).append((part, xyz))
+        if millau is not None:
+            # Keep one stable route across cells that use different lane-section IDs.
+            for ident, spec, xy, z, _lon in millau.parts():
+                xyz = np.ascontiguousarray(np.column_stack([xy, z]), np.float64)
+                inputs.append((ident + ':millau', spec.cls, spec.kind, True, float(spec.dir), navgraph.driving_width(spec),
+                               spec.kmh / (3.6 * navgraph.MPH), False, [(0, xyz)]))
+                sources.append(None)
     for feats in feats_list:
         if feats is None or not len(feats):
             continue
@@ -60,15 +71,17 @@ def build(frame, feats_list, elev, box, urban_fn=None, widths=None, left_hand=Fa
     planner = _KERNEL(inputs, box, left_hand, major_only)
     while (pending := planner.next()) is not None:
         source, xy = pending
-        feats, i = sources[source]
-        la, lo, _ = frame.enu_to_geodetic(xy[:, 0], xy[:, 1], 0.0)
-        shifts = roads.shift_at(roads.lane_shifts(feats, urban_fn, widths, left_hand)[i], lo, la)
-        import lanesections
-        prof = lanesections.profile(feats, i)
-        if prof and prof["extra"]:
-            # Through traffic stays on its original lane grid as an auxiliary
-            # lane opens outside it; a four-lane centre is between two lanes.
-            shifts = -prof["shift"] * lanesections.growth(prof, lo, la)
+        shifts = None
+        if sources[source] is not None:
+            feats, i = sources[source]
+            la, lo, _ = frame.enu_to_geodetic(xy[:, 0], xy[:, 1], 0.0)
+            shifts = roads.shift_at(roads.lane_shifts(feats, urban_fn, widths, left_hand)[i], lo, la)
+            import lanesections
+            prof = lanesections.profile(feats, i)
+            if prof and prof["extra"]:
+                # Through traffic stays on its original lane grid as an auxiliary
+                # lane opens outside it; a four-lane centre is between two lanes.
+                shifts = -prof["shift"] * lanesections.growth(prof, lo, la)
         lane = planner.lane_points(np.ascontiguousarray(shifts, np.float64) if shifts is not None else None)
         heights = planner.deck_heights()
         if heights is None:

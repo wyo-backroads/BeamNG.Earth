@@ -11,7 +11,7 @@ import dnp
 import geotiles
 
 
-SIGNATURE = 'fr-town-props-7'
+SIGNATURE = 'fr-town-props-8'
 MODELS = {
     'recyclebin': ('fr_bottle_bank', 1.72, 1.28, (.90, .82)),
     'bikestand': ('fr_cycle_rack', 1.18, .92, (1.04, .45)),
@@ -684,6 +684,7 @@ def _plaza_seating_edges(ring, holes):
 
 def _plaza_seating_rows(frame, box, md, elev, roads, obstacles, walks, access, used, squares, countries_at):
     import areaprops
+    import frbenches
     import parking
     import plazas
     import revisit
@@ -748,7 +749,8 @@ def _plaza_seating_rows(frame, box, md, elev, roads, obstacles, walks, access, u
             if group in covered:
                 continue
             q = point + offset * axis
-            if any(kind == group and dnp.norm(q-other) < 8. for kind, other in used):
+            spacing = frbenches.INFERRED_GAP_M if group == 'bench' else 8.
+            if any(kind == group and dnp.norm(q-other) < spacing for kind, other in used):
                 continue
             if any(dnp.norm(q-other) < float(dnp.norm(half)) + radius for _, other, radius in neighbours):
                 continue
