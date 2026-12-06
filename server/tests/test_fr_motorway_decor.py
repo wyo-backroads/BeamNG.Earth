@@ -154,7 +154,7 @@ class FrenchMotorwayDecorTest(unittest.TestCase):
         self.assertLessEqual(6., gantry['bottom']-gantry['centre'][2])
         mesh = signmesh.Mesh()
         frroaddecor.draw(mesh, gantry)
-        self.assertNotIn(frroaddecor.LED_AMBER, mesh.materials)
+        self.assertIn(frroaddecor.LED_AMBER, mesh.materials)
 
     def test_display_recovers_missing_source_way_only_on_verified_continuation(self):
         road = signroads.Spec(14., 'motorway', True, 1)
@@ -189,6 +189,26 @@ class FrenchMotorwayDecorTest(unittest.TestCase):
         self.assertAlmostEqual(brackets[:, :, 0].min(), 4.69)
         self.assertAlmostEqual(brackets[:, :, 0].max(), 8.31)
 
+    def test_every_catalogued_message_board_is_lit_and_fixed(self):
+        for rows in frroaddecor.index().values():
+            for row in rows:
+                message = frroaddecor._message(row)
+                if row.get('display'):
+                    self.assertTrue(message, row['id'])
+                    self.assertTrue(frroaddecor._pixels(message, 5.29, 1.29, 0.), row['id'])
+                    self.assertEqual(message, frroaddecor._message(dict(row, point=[8., 45.])))
+                elif not row.get('message'):
+                    self.assertFalse(message, row['id'])
+
+    def test_fallback_messages_fit_inside_the_cabinet(self):
+        for message in (*frroaddecor.SAFETY_MESSAGES, *frroaddecor.TUNNEL_MESSAGES, *frroaddecor.BRIDGE_MESSAGES):
+            with self.subTest(message=message):
+                self.assertTrue(all(len(line) <= 18 for line in message))
+                pixels = np.asarray(frroaddecor._pixels(message, 5.29, 1.29, 0.))
+                self.assertTrue(len(pixels))
+                self.assertLessEqual(np.abs(pixels[:, :2]).max(), 5.29 / 2)
+                self.assertLessEqual(np.abs(pixels[:, 2:]).max(), 1.29 / 2)
+
     def test_three_line_safety_message_draws_the_last_line(self):
         first = frroaddecor._pixels(('LES VIES DE NOS', 'AGENTS SONT'), 5.29, 1.29, 0.)
         all_lines = frroaddecor._pixels(('LES VIES DE NOS', 'AGENTS SONT', 'ENTRE VOS MAINS'), 5.29, 1.29, 0.)
@@ -206,7 +226,7 @@ class FrenchMotorwayDecorTest(unittest.TestCase):
         self.assertTrue(board['roadside'])
         self.assertAlmostEqual(board['centre'][1], -12.5, places=2)
         self.assertEqual(board['lane_control'], 0)
-        self.assertEqual(board['message'], ())
+        self.assertIn(board['message'], frroaddecor.SAFETY_MESSAGES)
         pavement.append(('osm:w43:0', signroads.Spec(9., 'service', False, 0), line - [0., 13., 0.], 9.))
         self.assertIsNone(frroaddecor.plan(FRAME, dict(row, support='roadside'), context, box, flat))
 
@@ -219,7 +239,7 @@ class FrenchMotorwayDecorTest(unittest.TestCase):
         self.assertTrue(plan['display'])
         self.assertEqual(plan['lane_positions'], ())
         self.assertEqual(plan['lane_control'], 0)
-        self.assertEqual(plan['message'], ())
+        self.assertIn(plan['message'], frroaddecor.SAFETY_MESSAGES)
 
     def test_mapped_display_only_takes_precedence_over_inferred_messages(self):
         mapped = dict(id=1, point=ll(-80., 0.), way=42, travel=[1., 0.], support='roadside', display=True)
@@ -245,7 +265,7 @@ class FrenchMotorwayDecorTest(unittest.TestCase):
         self.assertEqual(board['source'], 'official inventory')
         self.assertIn(12345, board['ways'])
 
-    def test_straight_gantry_has_two_lit_speed_heads_and_a_dark_message_board(self):
+    def test_straight_gantry_has_two_lit_speed_heads_and_a_lit_message_board(self):
         spec = signroads.Spec(14., 'motorway', True, 1, drive_width=8., lanes=2, drive_offset=1.25)
         line = np.array([[0., -200., 0.], [0., 200., 0.]])
         context = SimpleNamespace(pavements=lambda *_: signroads.Pavements([('osm:w42:0', spec, line, 14.)]))
@@ -254,7 +274,7 @@ class FrenchMotorwayDecorTest(unittest.TestCase):
         gantry = frroaddecor.plan(FRAME, row, context, (-128., -128., 128., 128.), flat)
         self.assertEqual(gantry['lane_positions'], (-3.25, .75))
         self.assertEqual(gantry['lane_speeds'], (130, 130))
-        self.assertEqual(gantry['message'], ())
+        self.assertIn(gantry['message'], frroaddecor.SAFETY_MESSAGES)
         self.assertGreater(gantry['poles'][1], gantry['display_x']+frroaddecor.DISPLAY_WIDTH_M/2)
         self.assertLess(gantry['poles'][0], -7.)
         mesh = signmesh.Mesh()

@@ -719,7 +719,7 @@ end
 vienna.install(M)
 -- Experimental French traffic signs (BNE_FR_ROADS=on); faces look along -local Y.
 for _, group in ipairs({'fr_giveway', 'fr_giveway_m9c', 'fr_a1a', 'fr_a1b', 'fr_a1c', 'fr_a1d'}) do
-  local height = group:match('^fr_a1') and 1.8 or 2.45
+  local height = group:match('^fr_a1') and 2.23 or 2.45
   M.CATALOG[group] = { { '/levels/beamng_earth/art/shapes/beamngEarth/fr_traffic/bne_' .. group, height } }
   M.GROUP_MAX_M[group] = 1000
 end

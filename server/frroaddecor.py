@@ -40,6 +40,26 @@ DISPLAY_ROWS = 3
 LED_AMBER = 'bne_fr_toll_amber'
 LED_RED = 'bne_fr_toll_red'
 LED_SEAM = 'bne_fr_toll_black_mark'
+SCENERY_MESSAGES = (
+    ('GARDEZ VOS', 'DISTANCES'),
+    ('ATTACHEZ VOS', 'CEINTURES'),
+    ('RESTEZ VIGILANTS',),
+    ('PENSEZ A FAIRE', 'UNE PAUSE'),
+)
+SAFETY_MESSAGES = (
+    *SCENERY_MESSAGES,
+    ('RESPECTEZ LES', 'LIMITATIONS'),
+    ('UNE PAUSE', 'TOUTES LES 2 H'),
+)
+TUNNEL_MESSAGES = (
+    ('EN TUNNEL', 'ALLUMEZ VOS FEUX'),
+    ('EN TUNNEL', 'GARDEZ VOS', 'DISTANCES'),
+)
+BRIDGE_MESSAGES = (
+    ('PAR VENT FORT', 'REDUISEZ', 'VOTRE VITESSE'),
+    ('GARDEZ VOS', 'DISTANCES'),
+    ('PAR TEMPS DE PLUIE', 'LEVEZ LE PIED'),
+)
 
 
 @lru_cache(maxsize=1)
@@ -64,7 +84,7 @@ def version():
         data = DATA.read_bytes()
     except OSError:
         data = b''
-    return (hashlib.sha256(b'fr-motorway-decor-10\0' + data).hexdigest()[:16], frspeedgantries.version(),
+    return (hashlib.sha256(b'fr-motorway-decor-11\0' + data).hexdigest()[:16], frspeedgantries.version(),
             _vms_catalogue()[1])
 
 
@@ -204,13 +224,25 @@ def _readable(sightline, match, destination=None):
     return all(sightline.visible(eye + right*width*offset, target, .18) for offset in (-.23, 0., .23))
 
 
-def _message(row):
+def _message(row, *, on_bridge=False):
+    """Keep source text, or assign fixed French safety advice to a message cabinet."""
     lines = row.get('message')
     if isinstance(lines, str):
         lines = lines.splitlines()
-    if not isinstance(lines, (list, tuple)):
+    if isinstance(lines, (list, tuple)):
+        message = tuple(line[:18] for line in map(sm.clean, lines[:3]) if line)
+        if message:
+            return message
+    if not row.get('display'):
         return ()
-    return tuple(line[:18] for line in map(sm.clean, lines[:3]) if line)
+    messages = SAFETY_MESSAGES
+    if row.get('tunnel_approach'):
+        messages = TUNNEL_MESSAGES
+    elif on_bridge:
+        messages = BRIDGE_MESSAGES
+    # A sign retains its message when placement shifts or tiles are rebuilt.
+    bucket = hashlib.blake2s(str(row['id']).encode('ascii'), digest_size=2).digest()
+    return messages[int.from_bytes(bucket, 'big') % len(messages)]
 
 
 def _stations(seed, pavements, direction, ways, classes, offsets):
@@ -400,7 +432,6 @@ def plan(frame, row, context, box, elev, chunks=(), left_hand=False, *, occupied
                if row.get('expressway') else exitsigns.MAIN_CLASSES)
     pavements = frsigndecks.pavements(context.pavements(frame, np.asarray([point]), left_hand), chunks)
     seed = throughsigns._candidate(pavements, q, direction, ways, exact=True, classes=classes)
-    display = bool(row.get('display'))
     raw_speeds = row.get('lane_speeds')
     if not isinstance(raw_speeds, (list, tuple)):
         raw_speeds = ()
@@ -408,6 +439,7 @@ def plan(frame, row, context, box, elev, chunks=(), left_hand=False, *, occupied
     clearance = row.get('clearance_m')
     if not isinstance(clearance, (float, int)) or not 3. <= clearance <= 6.5:
         clearance = None
+    display = bool(row.get('display')) and clearance is None
     inferred = bool(row.get('inferred'))
     support = row.get('support')
     lane_station = bool(controls or clearance is not None or support == 'box')
@@ -438,7 +470,6 @@ def plan(frame, row, context, box, elev, chunks=(), left_hand=False, *, occupied
     obj = dict(id=row['id'], through=dict(main_ids=ways, fr_bundled=True))
     panel = (dict(width=DISPLAY_WIDTH_M, height=DISPLAY_HEIGHT_M) if display else dict(width=3., height=1.2))
     count = int(row.get('heads', 0))
-    message = _message(row) if display else ()
     mounts = ('span', 'cantilever') if display and not lane_station and support != 'hoop' else ('span',)
     if display and support in ('pole', 'roadside'):
         mounts = ('cantilever',)
@@ -507,6 +538,7 @@ def plan(frame, row, context, box, elev, chunks=(), left_hand=False, *, occupied
                 if not _readable(sightline, match, np.asarray(result['centre'][:2])):
                     continue
             heads = min(8, 2 + 2*count) if count > 0 and mount != 'cantilever' else 0
+            message = _message(row, on_bridge=spec.deck) if display else ()
             return dict(result, display=display, heads=heads, road_width=match[4], message=message,
                         display_x=display_x, lane_control=station_controls, lane_positions=positions,
                         lane_speeds=station_speeds, support=support, hoop=support == 'hoop', clearance_m=clearance,

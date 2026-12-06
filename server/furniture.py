@@ -1350,11 +1350,15 @@ def off_buildings(rows, rings, groups=(G_STREET_TREE,), clear=STREET_TREE_WALL_M
     return [r for i, r in enumerate(rows) if i not in drop]
 
 
+class DeckLampRow(list):
+    """A deck post or lens. Ground-only furniture exclusions leave it in place."""
+
+
 def place(roads, walks, box, curb_h=0.15, wires=None, town=False, left_hand=False, decks=(),
           signals=None, buried=0.0, region=None, lighting=None, country=None, priority=None, ground=None,
           clearance=None, development=None, pole_profile=None, pole_frame=None,
           sign_obstacles=None, defer_gore=False, obstacles=(), mapped_poles=None, de_on=False, de_ctx=None,
-          de_ctl=None, mapped_lamps=None):
+          de_ctl=None, mapped_lamps=None, bridge_lamps=()):
     """Rows [group, x, y, z, yaw, scale, height, rank] (trees.lua's tile rows) of the lamps and poles of a
     tile box (x0, y0, x1, y1). roads: build_tile's (fid, spec, centreline (k, 3), lon); walks: its sidewalk
     runs (dicts with fid, pts, side, w); decks: the bridge decks over the tile [(centreline (k, 3), half
@@ -1370,7 +1374,8 @@ def place(roads, walks, box, curb_h=0.15, wires=None, town=False, left_hand=Fals
     utility poles (its lamps on posts in town, as where the lines are buried); None: none mapped. de_on, de_ctx,
     de_ctl: Germany's junction signs (junction_props). mapped_lamps: the rows of the mapped street lamps on and near the
     tile (worldprops.tile_props' lamps): the tile's own drawn as mapped (where the local posts stand, the default ones
-    become those), and a road with MAPPED_ALONG_MIN of them along it guesses no lamps (lit=no)."""
+    become those), and a road with MAPPED_ALONG_MIN of them along it guesses no lamps (lit=no). bridge_lamps:
+    separate posts mounted at deck level by bridgelamps.plan."""
     pole_at = poleprofiles.selector(pole_profile, pole_frame)
     kit_at = poleprofiles.kit_selector(pole_profile, pole_frame)
     spacing_of = lamp_spacing(region, dense=not town)
@@ -1607,7 +1612,7 @@ def place(roads, walks, box, curb_h=0.15, wires=None, town=False, left_hand=Fals
         rows=regionalstops.localize(rows,pole_profile,pole_frame,country_at)
         import regionaltraffic
         rows=regionaltraffic.localize(rows,country_at)
-        rows.extend(regionaltraffic.place(roads,box,country_at))
+        rows.extend(regionaltraffic.place(roads, box, country_at, ground))
         import euguardrails
         if euguardrails.enabled() and not defer_gore:
             import frgore
@@ -1617,11 +1622,17 @@ def place(roads, walks, box, curb_h=0.15, wires=None, town=False, left_hand=Fals
         # signs too; the poles were kept off it above, before their wires; Codex's review)
         rows = [r for r in rows if not on_bed((float(r[1]), float(r[2])))]
     # (the tile's own, at their mapped points: not moved off the clearance like a guessed one)
-    rows += [list(r) for r in mapped_lamps if _owns(box, r[1], r[2])]
-    rows = citylamps.localize(rows, poleprofiles.lamp_country_selector(pole_profile, pole_frame))
+    rows += [list(r[:9]) for r in mapped_lamps if _owns(box, r[1], r[2])]
+    country_at = poleprofiles.lamp_country_selector(pole_profile, pole_frame)
+    rows = citylamps.localize(rows, country_at)
     lenses = lamp_lenses(rows)
     rows = [r[:8] if len(r) == 9 else r for r in rows]     # (a mapped lamp's colour: its lens's, not the row's)
-    return under_decks(rows + lenses, list(decks), wires)
+    rows = under_decks(rows + lenses, list(decks), wires)
+    if bridge_lamps:
+        posts = citylamps.localize(bridge_lamps, country_at)
+        rows.extend(DeckLampRow(r[:8]) for r in posts)
+        rows.extend(DeckLampRow(r) for r in lamp_lenses(posts))
+    return rows
 
 
 def off_rail_beds(rows, obstacles):

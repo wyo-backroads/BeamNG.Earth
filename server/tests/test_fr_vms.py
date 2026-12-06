@@ -1,4 +1,4 @@
-"""Traffic-management roles produce directed, inactive motorway message signs."""
+"""Traffic-management roles produce directed motorway message signs."""
 
 import unittest
 from unittest.mock import patch
@@ -39,7 +39,8 @@ class MotorwayVmsTests(unittest.TestCase):
         row, = frvms.rows(FRAME, self.context, BOX, objects=[obj])
         same, = frvms.rows(FRAME, self.context, (143., -128., 399., 128.), objects=[obj])
         self.assertEqual(row, same)
-        self.assertEqual((row['route'], row['ways'], row['support'], row['message']), ('A 630', [123], 'roadside', []))
+        self.assertEqual((row['route'], row['ways'], row['support']), ('A 630', [123], 'roadside'))
+        self.assertIn(frroaddecor._message(row), frroaddecor.SAFETY_MESSAGES)
         lat, lon = reversed(row['point'])
         x, y, _ = FRAME.geodetic_to_enu(lat, lon, 0.)
         self.assertAlmostEqual(x, 420., places=2)
@@ -75,9 +76,12 @@ class MotorwayVmsTests(unittest.TestCase):
         self.assertEqual(row['support'], 'auto')
         self.assertEqual(row['lane_control'], 2)
         self.assertEqual(row['kind'], 'vms')
-        self.assertEqual(row['message'], [])
+        self.assertIn(frroaddecor._message(row), frroaddecor.TUNNEL_MESSAGES)
         self.assertTrue(row['display'])
         self.assertFalse(seed['display'])
+        explicit = ('ALLUMEZ VOS FEUX',)
+        signed, = frvms.rows(FRAME, self.context, BOX, tunnel_rows=[dict(seed, message=explicit)])
+        self.assertEqual(frroaddecor._message(signed), explicit)
 
 
 class SceneryVmsTests(unittest.TestCase):
@@ -101,9 +105,9 @@ class SceneryVmsTests(unittest.TestCase):
             xs = sorted(FRAME.geodetic_to_enu(r['point'][1], r['point'][0], 0.)[0] for r in route)
             self.assertTrue(all(2350. < gap < 2700. for gap in np.diff(xs)))
         self.assertEqual({r['support'] for r in rows}, {'auto', 'roadside'})
-        lit = [tuple(r['message']) for r in rows if r['message']]
-        self.assertTrue(0 < len(lit) < len(rows)//2)
-        self.assertLessEqual(set(lit), set(frvms.SAFETY_MESSAGES))
+        lit = [frroaddecor._message(r) for r in rows]
+        self.assertGreater(len(set(lit)), 1)
+        self.assertLessEqual(set(lit), set(frroaddecor.SAFETY_MESSAGES))
         self.assertTrue(all('lane_speeds' not in r for r in rows))
 
     def test_stations_are_stable_across_tiles_and_prefer_mapped_or_tunnel_rows(self):

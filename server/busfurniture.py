@@ -346,8 +346,10 @@ def drop_stock_lamps(rows, frame, md, box, wires=None):
     keep = busstationkeep.keepout(md, frame, box)
     if not keep:
         return rows
+    from furniture import DeckLampRow
+
     groups = _lamp_groups()
-    idx = [i for i, r in enumerate(rows) if r[0] in groups or _is_pole(r[0])]
+    idx = [i for i, r in enumerate(rows) if not isinstance(r, DeckLampRow) and (r[0] in groups or _is_pole(r[0]))]
     if not idx:
         return rows
     hit = keep.contains(np.array([[rows[i][1], rows[i][2]] for i in idx]), 0.0)

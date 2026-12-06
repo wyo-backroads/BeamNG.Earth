@@ -318,7 +318,22 @@ class TrafficTest(FrenchTest):
             rr = [("curve", spec(), np.asarray(pts, float), 7.8)]
             rows = regionaltraffic.place(rr, box, lambda *p: "FR")
             self.assertEqual({r[0] for r in rows}, want)
+            self.assertTrue(all(r[6] == assets.HEIGHTS[r[0]] == 2.23 for r in rows))
             self.assertEqual(regionaltraffic.place(rr, box, lambda *p: "DE"), [])
+
+    def test_bend_warning_grounds_its_taller_post_on_the_visible_shoulder(self):
+        line = np.array([[0., 0., 20.], [300., 0., 20.], [300., 300., 20.]])
+
+        def ground(x, y):
+            # Only the first roadside slot is below the main verge.
+            return np.where((x < 200.) & (y > -4.05) & (y < -3.75), 19., 20.18)
+
+        rows = regionaltraffic.place([("curve", spec(), line, 7.8)], (-100, -100, 400, 400),
+                                     lambda *p: "FR", ground=ground)
+        forward, = [r for r in rows if r[1] < 200.]
+        self.assertAlmostEqual(forward[2], -4.50)
+        self.assertAlmostEqual(forward[3], 20.18)
+        self.assertEqual(forward[6], 2.23)
 
     def test_sign_tile_ownership_is_unique_and_order_independent(self):
         rr = self.junction()
@@ -404,6 +419,9 @@ class AssetTest(unittest.TestCase):
                 face_tri = mesh.tri["bne_frt_" + kind]
             self.assertTrue(all(np.cross(p[b] - p[a], p[c] - p[a])[1] < 0 for a, b, c in face_tri))
             used = {i for tri in face_tri for i in tri}
+            if kind.startswith("fr_a1"):
+                self.assertAlmostEqual(np.ptp(p[list(used), 0]), .90)
+                self.assertAlmostEqual(p[list(used), 2].min(), 1.45, places=2)
             self.assertTrue(all(-1e-12 <= mesh.uv[i][0] <= 1 + 1e-12 and
                                 -1e-12 <= mesh.uv[i][1] <= 1 + 1e-12 for i in used))
             xml = ET.parse(assets.OUT / ("bne_" + kind + ".dae"))

@@ -8,9 +8,11 @@ import numpy as np
 import dnp
 
 import franceroads as fr
+from frwarningart import BEND_SIGN_HEIGHT_M
 
 GIVEWAY_GROUPS = ('fr_giveway', 'fr_giveway_m9c')
-VERSION = 'fr-traffic-2'
+VERSION = 'fr-traffic-3-bend-height'
+BEND_VERGE_RELIEF_M = .70
 
 
 def localize(rows, country_at):
@@ -28,27 +30,18 @@ def localize(rows, country_at):
     return out
 
 
-def place(roads, box, country_at):
+def place(roads, box, country_at, ground=None):
     import furniture as f
     from geotiles import box_owns
     import islands
+    from signplacement import Context
     if not fr.ON:
         return []
+    mount = Context(ground=ground)
+    low, high = np.asarray(box[:2]), np.asarray(box[2:])
     out = []
     ring = islands.ring_fids(roads)
     lines = [(fid, sp.width / 2, np.asarray(p)[:, :2]) for fid, sp, p, _ in roads if len(p) >= 2]
-
-    def put(group, p, right, height, fid):
-        if not box_owns(box, p[0], p[1]):
-            return
-        if any(other != fid and f._seg_dist_min(p[:2], line) < half + .35
-               for other, half, line in lines):
-            return
-        code = country_at(*map(float, p))
-        if group.startswith("fr_") and code != "FR":
-            return
-        out.append([group, *[round(float(v), 2) for v in p],
-                    round(f._yaw(*right), 1), 1., height, 0.])
 
     for fid, sp, line, _ in roads:
         if (fid in ring or not fr.enabled(sp) or sp.cls not in fr.RURAL_WIDTH
@@ -72,12 +65,22 @@ def place(roads, box, country_at):
                 p, d = fr.at(line, station)
                 d *= direction
                 right = np.array([d[1], -d[0]])
-                for offset in (.9, 1.5, 2.1):
-                    q = p.copy()
-                    q[:2] += right * (sp.width / 2 + offset)
-                    if any(other != fid and f._seg_dist_min(q[:2], ln) < half + .35
+                verge = p[:2] + (sp.width / 2 + np.array([.9, 1.5, 2.1]))[:, None] * right
+                if not ((verge >= low) & (verge < high)).all(1).any():
+                    continue
+                road_z = mount.z(p, p[2])
+                if not np.isfinite(road_z):
+                    continue
+                for xy in verge:
+                    if any(other != fid and f._seg_dist_min(xy, ln) < half + .35
                            for other, half, ln in lines):
                         continue
-                    put("fr_" + kind, q, right, 1.8, fid)
+                    z = mount.z(xy, road_z)
+                    if not np.isfinite(z) or abs(z - road_z) > BEND_VERGE_RELIEF_M:
+                        continue
+                    q = (*map(float, xy), z)
+                    if box_owns(box, *xy) and country_at(*q) == "FR":
+                        out.append(["fr_" + kind, *[round(float(v), 2) for v in q],
+                                    round(f._yaw(*right), 1), 1., BEND_SIGN_HEIGHT_M, 0.])
                     break
     return out

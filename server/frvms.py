@@ -9,6 +9,7 @@ import dnp
 import exitsigns
 import frhighwaysigns
 import frmotorway_layout
+from frroaddecor import SCENERY_MESSAGES
 import frsigndecks
 import lanesections
 import roads
@@ -34,8 +35,6 @@ SCENERY_SPACING_M = {'motorway': 2500., 'trunk': 3500.}
 GATE_SCALE = np.array((76_500., 111_100.))
 GATE_PHASE = ((1, .22), (-1, .69))
 SCENERY_STRAIGHT_M = 40.
-SAFETY_MESSAGES = (('GARDEZ VOS', 'DISTANCES'), ('ATTACHEZ VOS', 'CEINTURES'),
-                   ('RESTEZ VIGILANTS',), ('PENSEZ A FAIRE', 'UNE PAUSE'))
 
 
 def _ring_connection(extra):
@@ -112,7 +111,7 @@ def _roadside(frame, context, box, objects):
         seen.add(rid)
         yield dict(id=-(1 << 57)-rid, point=[float(lon), float(lat)], travel=travel.tolist(),
                    way=ways[0], ways=ways, route=f'{route[0]} {route[1:]}', support='roadside',
-                   kind='vms', display=True, message=[], heads=0, inferred=True,
+                   kind='vms', display=True, heads=0, inferred=True,
                    source=BORDEAUX_SOURCE, url=BORDEAUX_URL, source_ramp=rid)
 
 
@@ -179,7 +178,7 @@ def _scenery_station(frame, context, chunks, query, source, sign, gate, ways, cl
     return dict(id=-(1 << 58)-value, point=[float(lon), float(lat)], travel=travel.tolist(),
                 way=ids[0], ways=ids, kind='vms', display=True, heads=0,
                 support='hoop' if spec.deck else 'auto' if value & 1 else 'roadside',
-                message=list(SAFETY_MESSAGES[(value // 5) % len(SAFETY_MESSAGES)]) if value % 5 == 0 else [],
+                message=SCENERY_MESSAGES[(value // 5) % len(SCENERY_MESSAGES)] if value % 5 == 0 else (),
                 inferred=True, inference_priority=-10, source='French motorway scenery by directed road spacing')
 
 
@@ -224,7 +223,7 @@ def rows(frame, context, box, left_hand=False, *, tunnel_rows=(), objects=(), ro
     if left_hand:
         return []
     # Keep the lane-control positions on one shared overhead structure at a tunnel entry.
-    tunnels = [dict(row, kind='vms', display=True, message=[],
+    tunnels = [dict(row, kind='vms', display=True, tunnel_approach=True,
                     source='Inferred from mapped twin-tube motorway tunnel entrance') for row in tunnel_rows]
     placed = tunnels + list(_roadside(frame, context, box, objects))
     if road_features is not None:

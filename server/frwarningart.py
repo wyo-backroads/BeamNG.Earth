@@ -8,6 +8,9 @@ import math
 
 
 BENDS = frozenset(('A1A', 'A1B', 'A1C', 'A1D'))
+BEND_PANEL_WIDTH_M = .90
+BEND_CLEARANCE_M = 1.45
+BEND_SIGN_HEIGHT_M = round(BEND_CLEARANCE_M + BEND_PANEL_WIDTH_M * math.sqrt(3.) / 2., 2)
 SIGNATURE = 'fr-warning-art-1'
 
 

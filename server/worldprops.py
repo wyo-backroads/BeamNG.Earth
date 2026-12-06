@@ -137,8 +137,10 @@ def tile_props(frame, tx, ty, md, elev, lamps=None):
     for p, zz in zip(placed, z):
         row = [p["group"], round(p["x"], 2), round(p["y"], 2), round(float(zz) + p["lift"], 2),
                round(p["yaw"], 1), 1.0, round(p["h"], 2), round(p["rank"], 4)]
-        if p.get("light"):              # (BNE_LAMP_TAGS: its mapped colour, for its lens: furniture.lamp_lenses)
-            row.append(p["light"])
+        if p.get("light") or p.get("mount_level") is not None:
+            row.append(p.get("light"))  # (BNE_LAMP_TAGS: its mapped colour, for its lens: furniture.lamp_lenses)
+        if p.get("mount_level") is not None:
+            row.append(p["mount_level"])  # internal, before furniture emits its Forest rows
         (lamps if "lamp_id" in p else rows).append(row)
     return rows + farm, skip
 
@@ -266,7 +268,8 @@ def _street_lamps(frame, feats, rows, box, placed, squares=None):
         tags = _tags_of(feats, i)
         if cls is None and tags.get("highway") != "street_lamp":
             continue
-        if str(tags.get("location", "")).lower() in {"underground", "underwater", "indoor", "tunnel"} or any(
+        location = str(tags.get("location", "")).strip().lower()
+        if location in {"underground", "underwater", "indoor", "tunnel"} or any(
                 str(tags.get(k, "no")).lower() not in {"no", "false", "0", "", "none"} for k in _LAMP_OFF):
             continue
         xy = _ring_xy(feats, i, frame)
@@ -301,8 +304,14 @@ def _street_lamps(frame, feats, rows, box, placed, squares=None):
             layer = float(tags["layer"]) if "layer" in tags else math.nan
         except (TypeError, ValueError):
             layer = math.nan
+        mount_level = layer if math.isfinite(layer) else None
+        if location in {"ground", "surface"} or layer < 0:
+            mount_level = 0.
+        elif location in {"bridge", "on_bridge"} or str(tags.get("bridge", "")).strip().lower() in {"yes", "viaduct"}:
+            mount_level = mount_level if layer > 0 else "bridge"
         placed.append({"group": group, "x": x, "y": y, "lat": la, "lon": lo, "lift": 0., "h": height, "yaw": yaw,
-                       "rank": 0., "lamp_id": fid, "arm": LAMP_ARM_KIND.get(group, 0), "layer": layer, "light": light})
+                       "rank": 0., "lamp_id": fid, "arm": LAMP_ARM_KIND.get(group, 0), "layer": layer, "light": light,
+                       "mount_level": mount_level})
 
 
 def _aim_lamps(lamps, lines_fn):

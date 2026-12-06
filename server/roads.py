@@ -15400,11 +15400,26 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
         # (the speed-limit signs are the sign tiles' since 2026-10-28: speedsigns.py)
         import railxing
         import roadrecovery
+        import euguardrails
 
         rail_beds = railxing.rail_obstacles(frame, cells, own_box)
         if sign_obstacles is not None:
             sign_obstacles.ground = ground
         detail_wires = list(wires) if wires is not None else None
+        bridge_lamps = ()
+        if bridge_out and (str(country or "").upper() == "FR" or euguardrails.near_france(frame, own_box)):
+            import bridgelamps
+
+            sources = {fid: (feats, i, sp._replace(urban=seen[fid][2].urban) if fid in seen else sp)
+                       for fid, (feats, i, sp) in bseen.items()}
+
+            def in_france(x, y):
+                return euguardrails.country_at(frame, (x, y, 0.)) == "FR"
+
+            mapped_lamps, bridge_lamps = roadrecovery.detail(
+                'bridge street lighting', bridgelamps.plan, frame, own_box, bridge_out, roads,
+                mapped_lamps, sources, region=lamp_region, left_hand=left_hand, in_country=in_france,
+                fallback=(mapped_lamps, ()))
         placed = roadrecovery.detail('junction and street furniture', furniture.place, roads, walks, own_box,
                                      wires=detail_wires, town=bool(town), left_hand=left_hand,
                                      decks=[(p, h) for p, h, _depth in traffic_decks], clearance=clearance,
@@ -15412,6 +15427,7 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                                      priority=junction_priority, ground=ground, development=development,
                                      pole_profile=pole_profile, pole_frame=frame, sign_obstacles=sign_obstacles,
                                      defer_gore=detailed_signs, mapped_poles=mapped_poles, mapped_lamps=mapped_lamps,
+                                     bridge_lamps=bridge_lamps,
                                      obstacles=rail_beds,
                                      de_on=de_on, de_ctx=de_ctx, de_ctl=de_ctl,
                                      lighting={fid: str(f.attrs["osm_lit"][i]).strip().lower()

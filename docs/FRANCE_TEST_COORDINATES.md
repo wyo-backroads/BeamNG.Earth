@@ -6,7 +6,7 @@ Use **latitude, longitude** in the BeamNG.Earth map search. Spawn on a driving l
 
 ## A40 from the A404 fork to Sylans
 
-For the viaduct, drive east out of Chamoise and then back west toward the tunnel. The speed heads show a fixed value from the local limit or the reviewed reference. Message boards can still be blank between messages.
+For the viaduct, drive east out of Chamoise and then back west toward the tunnel. Speed heads show a fixed value from the local limit or the reviewed reference. Digital message boards show their recorded text or a fixed French safety advisory.
 
 | What to check | Latitude, longitude | How to approach |
 | --- | --- | --- |
@@ -24,7 +24,9 @@ For the viaduct, drive east out of Chamoise and then back west toward the tunnel
 | A40 PR 118 and SOS phones | `46.1420692, 5.6284304` / `46.1415376, 5.6252448` / `46.1429874, 5.6297255` | Rendered. First is the small red-and-white kilometre marker on the eastbound inner parapet. The other two are deck-mounted SOS phones. |
 | **LES VIES DE NOS AGENTS SONT ENTRE VOS MAINS** | `46.1438080, 5.6311046` | Rendered roadside digital board. Approach eastbound around the leftward curve at about 036°. |
 | Westbound viaduct digital approach | `46.1416631, 5.6266438` and `46.1423038, 5.6165308` | Head west toward Chamoise for the lit overhead speed heads. |
-| Westbound Chamoise portal cabinet | `46.14195, 5.61493` | Approach westbound for the dark message cabinet on the curved frame. |
+| Westbound Chamoise portal cabinet | `46.14195, 5.61493` | Approach westbound for the message cabinet and speed heads on the curved frame. |
+| Nantua viaduct deck lighting | `46.14248, 5.62064` | Use free camera to check the lamp bases on both decks and the lower roads beneath them. |
+| Les Neyrolles curved message gantry | `46.1451395, 5.6321152` | Look for the amber **PAR VENT FORT / REDUISEZ / VOTRE VITESSE** advisory. |
 | Sylans Exit 9, 500 m eastbound | `46.1504845, 5.6406471` | Rendered. Head northeast for **Saint-Germain-de-Joux / Aire du Lac**. |
 | Sylans Exit 9, 150 m westbound | `46.1599572, 5.6513040` | Head southwest for the **110** heads under the **Nantua / Aire des Neyrolles** guide. |
 | Sylans Exit 9, westbound decision gantry | `46.1589203, 5.6506136` | Rendered. Continue southwest. Compare the through and exit stacks. |
@@ -32,6 +34,7 @@ For the viaduct, drive east out of Chamoise and then back west toward the tunnel
 | Sylans Exit 9 underpass, west mouth | `46.1596608, 5.6507217` | Head east on the lower rest-area connector. Check the smooth grade into the tunnel and the split towards the D1084 at the far end. |
 | Nantua split-grade median and through guide | `46.1494116, 5.6392307` | Drive east toward Geneva. Look for a guide supported from the right shoulder and a steel rail alongside each of the two road levels. |
 | La Nitrière A40 and D31 bridges | `46.12795, 5.55986` | Check the exposed edges of both short decks for the custom French steel rails. The ground-level median rails follow their respective carriageways. |
+| La Nitrière bends-ahead sign | `46.1273841, 5.5592827` | Follow the D31 for the double-bend triangle. The bottom of the panel sits about 1.45 m above the verge. |
 | A40 PR 133 | `46.1114281, 5.4650249` | Rendered sample of a plain motorway PR plate. |
 
 [Chamoise and the viaduct on the map](https://www.openstreetmap.org/?mlat=46.14123&mlon=5.61330#map=16/46.14123/5.61330)

@@ -26,7 +26,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'server'))
 import frwarningsmesh  # noqa: E402
 import signmesh as sm  # noqa: E402
-from frwarningart import outline as warning_outline  # noqa: E402
+from frwarningart import BEND_PANEL_WIDTH_M, BEND_SIGN_HEIGHT_M, outline as warning_outline  # noqa: E402
 
 OUT = ROOT / "mod/beamng_earth/levels/beamng_earth/art/shapes/beamngEarth/fr_traffic"
 VFS = "/levels/beamng_earth/art/shapes/beamngEarth/fr_traffic"
@@ -34,7 +34,7 @@ KINDS = ("fr_noentry", "eu_noentry", "fr_giveway_m9c", "fr_a1a", "fr_a1b", "fr_a
 YIELDS = ("fr_giveway", "fr_giveway_m9c")
 MODELS = (*KINDS, YIELDS[0])
 H = 2.45
-HEIGHTS = {k: (1.8 if k.startswith("fr_a1") else H) for k in MODELS}
+HEIGHTS = {k: (BEND_SIGN_HEIGHT_M if k.startswith("fr_a1") else H) for k in MODELS}
 FONT = ROOT / "tools/fonts/DejaVuSans-Bold.ttf"
 METAL = "bne_frt_metal"
 WHITE, RED, BLACK = "#f3f2eb", "#ce1725", "#151719"
@@ -123,7 +123,7 @@ def board(m, kind, detail):
                   for a in np.linspace(0, 2 * math.pi, n, endpoint=False)]
         bounds = (-radius, top - 2 * radius, 2 * radius, 2 * radius)
     else:
-        side = .9
+        side = BEND_PANEL_WIDTH_M
         height = side * math.sqrt(3) / 2
         points = [(-side / 2, top - height), (side / 2, top - height), (0., top)]
         # Texture triangles use an equilateral triangle inside a square.

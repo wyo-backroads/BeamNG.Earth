@@ -430,7 +430,7 @@ def _draw_plate(mesh, width, height, plate):
 def _draw(mesh, position, travel, faces, size):
     # Set each sign above normal roadside clearance. Plates remain attached
     # to the particular sign they qualify.
-    height = 1.36
+    height = frwarningart.BEND_CLEARANCE_M if faces[-1].code in frwarningart.BENDS else 1.36
     mesh.transform(position, travel)
     for face in reversed(faces):
         renderer = _renderer(face.code)

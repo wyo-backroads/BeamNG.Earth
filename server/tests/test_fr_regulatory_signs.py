@@ -40,6 +40,8 @@ class FrenchMappedSignsTest(unittest.TestCase):
         [placed] = signs.add(FRAME, roads(1), BOX, mesh, **args)
         self.assertEqual(placed['codes'], ['A1C'])
         self.assertIn(sm.print_ink(sm.BLACK), mesh.tm)
+        face_vertices = np.asarray(mesh.t)[np.asarray(mesh.tm) == sm.WHITE].ravel()
+        self.assertAlmostEqual(np.asarray(mesh.p)[face_vertices, 2].min() - placed['pos'][2], 1.45, places=3)
 
     def test_bundled_ab2_stack_renders_offline_and_updates_once_from_live_tags(self):
         frame = geodesy.EnuFrame(46.2814424, 6.3508433)
