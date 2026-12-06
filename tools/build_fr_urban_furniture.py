@@ -6,7 +6,7 @@ from pathlib import Path
 import random
 import uuid
 
-from PIL import Image, ImageDraw, ImageFilter
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 from build_fr_town_props import beam, loft, polar
 from build_rail_crossing_props import Mesh, _font, write_dae
@@ -14,6 +14,7 @@ from build_rail_crossing_props import Mesh, _font, write_dae
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / 'mod/beamng_earth/levels/beamng_earth/art/shapes/beamngEarth/fr_urban_furniture'
+SOURCE = ROOT / 'mod/texture_sources/levels/beamng_earth/art/shapes/beamngEarth/fr_urban_furniture'
 BLACK = 'bne_fr_urban_cast_iron'
 EDGE = 'bne_fr_urban_cast_iron_edge'
 YELLOW = 'bne_fr_urban_ochre'
@@ -30,6 +31,16 @@ WOOD = 'bne_fr_bench_timber'
 WOOD_LIGHT = 'bne_fr_bench_timber_light'
 WOOD_DARK = 'bne_fr_bench_timber_dark'
 WOOD_COLORS = (WOOD_LIGHT, WOOD, WOOD_DARK, WOOD)
+NOTICE_FRAME = 'bne_fr_community_notice_frame'
+NOTICE_TILE = 'bne_fr_community_notice_tile'
+NOTICE_TILE_LIGHT = 'bne_fr_community_notice_tile_light'
+NOTICE_FACE = 'bne_fr_community_notice_face'
+PLANTER_STONE = 'bne_fr_stone_planter_limestone'
+PLANTER_SHADOW = 'bne_fr_stone_planter_shadow'
+PLANTER_SOIL = 'bne_fr_stone_planter_soil'
+PLANT_GREEN = 'bne_fr_stone_planter_leaf'
+PLANT_LIGHT = 'bne_fr_stone_planter_leaf_light'
+PLANT_BLOOM = ('bne_fr_stone_planter_pink', 'bne_fr_stone_planter_yellow', 'bne_fr_stone_planter_cream')
 
 
 def bollard(detail):
@@ -319,6 +330,174 @@ def street_prop_collision(mail):
     return mesh
 
 
+def notice_roof(mesh, detail):
+    for side in (-1., 1.):
+        def roof(x, length, top=0.):
+            return (x, side * length, 1.912 - length*.69 + top)
+
+        def patch(points, material):
+            mesh.face(material, points if side < 0. else points[::-1])
+
+        corners = ((-.68, .24), (.68, .24), (.68, 0.), (-.68, 0.))
+        patch([roof(x, d) for x, d in corners], NOTICE_TILE)
+        patch([roof(x, d, -.045) for x, d in corners][::-1], WOOD_DARK)
+        for edge in (((-.68, .24), (.68, .24)), ((.68, .24), (.68, 0.)),
+                     ((-.68, 0.), (-.68, .24))):
+            a, b = edge
+            patch([roof(*a, -.045), roof(*b, -.045), roof(*b), roof(*a)], NOTICE_TILE)
+        if detail:
+            # Staggered pan tiles with a visible raised crest and overlapping courses.
+            for row, (start, end) in enumerate(((0., .086), (.079, .163), (.156, .237))):
+                for i in range(12):
+                    x = -.594 + i*.108
+                    peak = .014 if (i + row) % 3 else .019
+                    color = NOTICE_TILE_LIGHT if (i + row * 2) % 5 in (1, 2) else NOTICE_TILE
+                    for a, b, ha, hb in ((x-.038, x, .004, peak), (x, x+.038, peak, .004)):
+                        patch([roof(a, end, ha), roof(b, end, hb), roof(b, start, hb), roof(a, start, ha)], color)
+    # Barrel ridge tiles cover the meeting of the two roof slopes.
+    if detail:
+        for i in range(12):
+            x = -.621 + i*.113
+            mesh.box(NOTICE_TILE_LIGHT if i % 3 else NOTICE_TILE,
+                     (x, 0., 1.930), (.055, .038, .020))
+    else:
+        mesh.box(NOTICE_TILE, (0., 0., 1.930), (.677, .035, .020))
+
+
+def community_notice(detail):
+    mesh = Mesh(8 if detail else 6)
+    for x in (-.511, .511):
+        mesh.box(WOOD_DARK, (x, .014, .894), (.046, .044, .894))
+        if detail:
+            mesh.box(NOTICE_FRAME, (x, .014, .034), (.051, .050, .034))
+            beam(mesh, WOOD_DARK, (x, .020, 1.595), (x, -.135, 1.745), .023)
+    mesh.box(WOOD, (0., .022, 1.264), (.569, .036, .423))
+    for x in (-.549, .549):
+        mesh.box(NOTICE_FRAME, (x, -.029, 1.262), (.025, .019, .429))
+    for z in (.852, 1.671):
+        mesh.box(NOTICE_FRAME, (0., -.031, z), (.525, .022, .023))
+    mesh.face(NOTICE_FACE, opening(-.523, .523, .876, 1.647, -.050),
+              ((0., .125), (1., .125), (1., .875), (0., .875)))
+    if detail:
+        for x in (-.550, .550):
+            for z in (.866, 1.662):
+                mesh.disc_y(BRASS, x, -.051, z, .006)
+        mesh.box(WOOD_DARK, (0., .004, 1.734), (.615, .094, .034))
+    notice_roof(mesh, detail)
+    return mesh
+
+
+def flower_cluster(mesh, detail):
+    positions = [(-.34, -.10, .566), (-.30, .10, .603), (-.21, .01, .565), (-.12, -.10, .582),
+                 (-.10, .12, .558), (-.024, .014, .610), (.071, -.115, .551), (.116, .093, .577),
+                 (.19, .002, .602), (.29, -.093, .575), (.31, .108, .586), (.36, .016, .554)]
+    for i, (x, y, h) in enumerate(positions):
+        if not detail and i % 2:
+            continue
+        angle = i * 2.39996
+        reach = .10
+        end_x, end_y = x + math.cos(angle)*.027, y + math.sin(angle)*.027
+        beam(mesh, PLANT_GREEN, (x, y, .330), (end_x, end_y, h-.007), .005)
+        for k in range(3 if detail else 2):
+            a = angle + k * 2.095
+            c, s = math.cos(a), math.sin(a)
+            axis = (c*reach, s*reach)
+            normal = (-s*.032, c*.032)
+            z = .367 + (.015*k)
+            peak = (x+axis[0]*.49, y+axis[1]*.49, z+.042)
+            corners = [(x, y, z), (x+axis[0]*.43-normal[0], y+axis[1]*.43-normal[1], z+.024),
+                       (x+axis[0], y+axis[1], z+.031),
+                       (x+axis[0]*.43+normal[0], y+axis[1]*.43+normal[1], z+.024)]
+            for j, q in enumerate(corners):
+                mesh.face(PLANT_LIGHT if (i+k) % 3 == 1 else PLANT_GREEN,
+                          [q, corners[(j+1) % 4], peak])
+        color = PLANT_BLOOM[i % len(PLANT_BLOOM)]
+        tilt_x, tilt_y = math.cos(angle)*.23, math.sin(angle)*.23
+        for a in range(5):
+            c, s = math.cos(angle+a*math.tau/5), math.sin(angle+a*math.tau/5)
+
+            def petal(length, spread, rise):
+                u, v = c*length-s*spread, s*length+c*spread
+                return end_x+u, end_y+v, h + u*tilt_x + v*tilt_y + rise
+
+            mesh.face(color, [petal(.006, 0., -.013), petal(.023, -.011, -.008),
+                              petal(.036, -.005, -.009), petal(.036, .006, -.009),
+                              petal(.021, .013, -.007)])
+        mesh.cylinder(PLANT_BLOOM[1], end_x, end_y, h-.020, h-.003, .008)
+
+
+def stone_planter(detail):
+    mesh = Mesh(5 if detail else 4)
+    segments = 3 if detail else 1
+    profile = ((0., .437, .223, .031), (.039, .472, .245, .040), (.286, .472, .245, .040),
+               (.300, .500, .270, .048), (.355, .500, .270, .048), (.368, .488, .258, .042))
+    rings = [post_ring(*row, segments) for row in profile]
+    mesh.face(PLANTER_STONE, rings[0][::-1])
+    for i, (a, b) in enumerate(zip(rings, rings[1:])):
+        loft(mesh, PLANTER_SHADOW if i == 2 else PLANTER_STONE, a, b)
+    top = post_ring(.368, .418, .196, .033, segments)
+    soil = post_ring(.329, .421, .201, .033, segments)
+    loft(mesh, PLANTER_STONE, rings[-1], top)
+    loft(mesh, PLANTER_SHADOW, top, soil)
+    mesh.face(PLANTER_SOIL, soil)
+    if detail:
+        # Two staggered courses of dressed limestone over recessed mortar.
+        for side in (-1., 1.):
+            for row, (z0, z1, edges) in enumerate(((.051, .158, (-.412, -.185, .020, .209, .412)),
+                                                    (.168, .273, (-.412, -.264, -.043, .172, .412)))):
+                for i, (x0, x1) in enumerate(zip(edges, edges[1:])):
+                    mesh.box(PLANTER_STONE if (i+row) % 4 else PLANTER_SHADOW,
+                             ((x0+x1)/2., side*.244, (z0+z1)/2.),
+                             ((x1-x0)/2.-.004, .006, (z1-z0)/2.))
+            for z in (.104, .219):
+                mesh.box(PLANTER_STONE, (side*.470, 0., z), (.007, .207, .051))
+    flower_cluster(mesh, detail)
+    return mesh
+
+
+def community_prop_collision(notice):
+    mesh = Mesh(4)
+    if notice:
+        for x in (-.511, .511):
+            mesh.box(WOOD_DARK, (x, .014, .861), (.046, .044, .861))
+        mesh.box(NOTICE_FRAME, (0., .012, 1.264), (.574, .051, .428))
+    else:
+        mesh.box(PLANTER_STONE, (0., 0., .181), (.478, .252, .181))
+    return mesh
+
+
+def notice_face():
+    """Local community messages and hand-drawn pictograms for the notice cabinet."""
+    image = Image.new('RGB', (512, 512), '#e9e1ce')
+    draw = ImageDraw.Draw(image)
+    font_dir = ROOT / 'server/data/fonts'
+    bold = lambda s: ImageFont.truetype(font_dir / 'Overpass-Bold.ttf', s)
+    body = lambda s: ImageFont.truetype(font_dir / 'FiraSansCondensed-Medium.ttf', s)
+    green, cream, ink, rust = '#25433d', '#faf2dc', '#304038', '#994b44'
+    draw.rectangle((0, 64, 511, 158), fill=green)
+    draw.text((22, 81), 'INFOS COMMUNALES', fill=cream, font=bold(35))
+    draw.text((24, 125), 'VIE LOCALE', fill='#dfc994', font=bold(18))
+    for x, section, title, sub, time, paper in (
+        (19, 'LECTURE', 'Bourse aux livres', 'Livres à partager', 'SAMEDI  •  10 H', '#faefce'),
+        (262, 'JARDIN', 'Troc de plants', 'Apportez vos semis', 'DIMANCHE  •  15 H', '#dce8d9'),
+    ):
+        draw.rectangle((x+3, 173, x+234, 407), fill='#c6bda9')
+        draw.rectangle((x, 169, x+230, 403), fill=paper)
+        draw.text((x+14, 184), section, fill=rust, font=bold(19))
+        draw.text((x+14, 246), title, fill=ink, font=bold(25))
+        draw.text((x+14, 282), sub, fill=ink, font=body(22))
+        draw.line((x+14, 332, x+216, 332), fill=rust, width=2)
+        draw.text((x+14, 350), time, fill=green, font=bold(19))
+    draw.line(((197, 211), (197, 237)), fill=green, width=3)
+    draw.line(((197, 217), (183, 210), (183, 230), (197, 237), (211, 230), (211, 210), (197, 217)),
+              fill=green, width=3)
+    draw.line(((440, 236), (446, 208), (461, 206), (454, 220), (443, 225), (431, 211), (421, 212), (436, 230)),
+              fill=green, width=3)
+    draw.text((24, 416), 'RENDEZ-VOUS DES HABITANTS', fill=green, font=bold(17))
+    SOURCE.mkdir(parents=True, exist_ok=True)
+    image.save(SOURCE / 'community_notice.color.webp', lossless=True, method=6)
+
+
 def postbox_label():
     """Original collection card, with a hand-drawn envelope and French schedule typography."""
     image = Image.new('RGB', (512, 256), '#eaf0ee')
@@ -370,6 +549,8 @@ def main():
         ('bne_fr_corner_rail_yellow', rail(YELLOW, True), rail(YELLOW, False), collision(YELLOW, True)),
         ('bne_fr_median_bollard_white', median_bollard(True), median_bollard(False), white_prop_collision(False)),
         ('bne_fr_sidewalk_rail_white', sidewalk_rail(True), sidewalk_rail(False), white_prop_collision(True)),
+        ('bne_fr_community_notice', community_notice(True), community_notice(False), community_prop_collision(True)),
+        ('bne_fr_stone_planter', stone_planter(True), stone_planter(False), community_prop_collision(False)),
     )
     for name, high, low, col in assets:
         write_dae(OUT / (name + '.dae'), name, [(24, high), (3, low)], col)
@@ -385,17 +566,32 @@ def main():
               POST_SLOT: ([.047, .053, .055, 1], .36, .41), POST_GAP: ([.013, .016, .015, 1], .02, .76),
               BRASS: ([.58, .50, .28, 1], .71, .36), POST_LABEL: ([1., 1., 1., 1.], 0., .57),
               WOOD: ([.318, .151, .060, 1], 0., .59), WOOD_LIGHT: ([.389, .207, .086, 1], 0., .57),
-              WOOD_DARK: ([.260, .116, .052, 1], 0., .64)}
+              WOOD_DARK: ([.260, .116, .052, 1], 0., .64),
+              NOTICE_FRAME: ([.064, .155, .116, 1], .12, .62), NOTICE_FACE: ([1., 1., 1., 1.], 0., .64),
+              NOTICE_TILE: ([.293, .081, .043, 1], 0., .76),
+              NOTICE_TILE_LIGHT: ([.450, .168, .081, 1], 0., .73),
+              PLANTER_STONE: ([.62, .543, .403, 1], 0., .87),
+              PLANTER_SHADOW: ([.484, .409, .303, 1], 0., .92),
+              PLANTER_SOIL: ([.087, .056, .036, 1], 0., .93),
+              PLANT_GREEN: ([.104, .252, .046, 1], 0., .81),
+              PLANT_LIGHT: ([.176, .348, .073, 1], 0., .77),
+              PLANT_BLOOM[0]: ([.69, .134, .258, 1], 0., .69),
+              PLANT_BLOOM[1]: ([.90, .614, .057, 1], 0., .72),
+              PLANT_BLOOM[2]: ([.94, .857, .686, 1], 0., .68)}
     mats = {name: {'name': name, 'mapTo': name, 'class': 'Material', 'version': 1.5,
                    'Stages': [{'baseColorFactor': color, 'metallicFactor': metal, 'roughnessFactor': rough}],
                    'persistentId': str(uuid.uuid5(uuid.NAMESPACE_OID, 'BeamNGEarth/' + name))}
             for name, (color, metal, rough) in styles.items()}
     textures = '/levels/beamng_earth/art/shapes/beamngEarth/fr_urban_furniture/'
     mats[POST_LABEL]['Stages'][0]['baseColorMap'] = textures + 'postbox_label.color.png'
+    mats[NOTICE_FACE]['Stages'][0]['baseColorMap'] = textures + 'community_notice.color.dds'
     for mat in (WOOD, WOOD_LIGHT, WOOD_DARK):
         mats[mat]['Stages'][0]['baseColorMap'] = textures + 'bench_grain.color.png'
+    for mat in (PLANT_GREEN, PLANT_LIGHT, *PLANT_BLOOM):
+        mats[mat]['doubleSided'] = True
     postbox_label()
     bench_grain()
+    notice_face()
     (OUT / 'main.materials.json').write_text(json.dumps(mats, indent=2) + '\n', encoding='utf-8')
 
 

@@ -19,15 +19,15 @@ SPACING_M = 285.
 TILE_LIMIT = 2
 
 
-def _stations(frame, ident, xy, box):
-    """Use geographic stations so splitting a way at a tile or a rebase keeps its posters."""
+def _stations(frame, ident, xy, box, spacing=SPACING_M, halo=14.):
+    """Use geographic stations so splitting a way at a tile or a rebase keeps its furniture."""
     lat, lon, _ = frame.enu_to_geodetic(xy[:, 0], xy[:, 1], np.zeros(len(xy)))
     along_east = abs(xy[-1, 0] - xy[0, 0]) > abs(xy[-1, 1] - xy[0, 1])
     metres_per_degree = 111132. * (math.cos(math.radians(round(float(lat[0])))) if along_east else 1.)
     coordinate = (np.asarray(lon) if along_east else np.asarray(lat)) * metres_per_degree
     digest = hashlib.blake2s(str(ident).split('~', 1)[0].encode(), digest_size=4).digest()
-    start = int.from_bytes(digest, 'little') % int(SPACING_M)
-    lo, hi = np.asarray(box[:2]) - 14., np.asarray(box[2:]) + 14.
+    start = int.from_bytes(digest, 'little') % int(spacing)
+    lo, hi = np.asarray(box[:2]) - halo, np.asarray(box[2:]) + halo
     for i, (a, b) in enumerate(zip(coordinate[:-1], coordinate[1:])):
         p, q = xy[i:i+2]
         if b == a or np.any(np.maximum(p, q) < lo) or np.any(np.minimum(p, q) > hi):
@@ -35,8 +35,8 @@ def _stations(frame, ident, xy, box):
         step = math.hypot(*(q-p))
         if step < .05:
             continue
-        for k in range(math.ceil((min(a, b)-start)/SPACING_M), math.ceil((max(a, b)-start)/SPACING_M)):
-            t = (start + k * SPACING_M - a) / (b-a)
+        for k in range(math.ceil((min(a, b)-start)/spacing), math.ceil((max(a, b)-start)/spacing)):
+            t = (start + k * spacing - a) / (b-a)
             point = p + t * (q-p)
             if 0. <= t <= 1. and np.all(lo <= point) and np.all(point <= hi):
                 yield point, (q-p)/step, k + start
@@ -48,6 +48,7 @@ def _slabs(walks):
 
     for walk in walks:
         if ('pts' not in walk or 'corner' in walk or walk.get('median') or walk.get('roundabout_curb')
+                or walk.get('fid') == 'island'
                 or len(walk['pts']) < 2 or walk.get('w', 0.) < WALK_MIN):
             continue
         curb, back = sidewalks._slab_edges(walk)
@@ -59,7 +60,7 @@ def _slabs(walks):
                ring.min(axis=0), ring.max(axis=0), furniture._arclen(curb)[-1])
 
 
-def _sites(road, direction, width, slabs):
+def _sites(road, direction, width, slabs, *, half_width=HALF_WIDTH, half_depth=HALF_DEPTH, walkway=WALKWAY):
     import furniture
 
     for curb, back, ring, gaps, lift, low, high, end in slabs:
@@ -79,15 +80,15 @@ def _sites(road, direction, width, slabs):
         if depth < WALK_MIN:
             continue
         outward = normal / depth
-        point = outer - .27 * outward
+        point = outer - (half_depth + .15) * outward
         if np.array([-axis[1], axis[0]]) @ outward < 0.:
             axis = -axis                  # the front face looks toward the street
-        tangent = axis * HALF_WIDTH
-        across = outward * HALF_DEPTH
+        tangent = axis * half_width
+        across = outward * half_depth
         footprint = np.array([point-tangent-across, point+tangent-across,
                               point+tangent+across, point-tangent+across])
         passage = footprint.copy()
-        passage[:2] -= WALKWAY * outward
+        passage[:2] -= walkway * outward
         samples = np.vstack((passage, (passage + np.roll(passage, 1, axis=0)) / 2.))
         if all(signplacement.inside(sample, ring) for sample in samples):
             yield point, axis, footprint, passage, lift

@@ -1534,6 +1534,16 @@ def _sncf_key(frame, box, country):
     return ()
 
 
+def _settlement_details_key(frame, box, buildings):
+    import euguardrails
+
+    if buildings and euguardrails.enabled() and euguardrails.near_france(frame, box):
+        from frsettlementdetails import CACHE_VERSION
+
+        return (CACHE_VERSION,)
+    return ()
+
+
 def _roads_tile_cached(aid, lat, lon, zoom, tx, ty, out_dir, vfs_dir, sidewalks, lift, buildings, left_hand, mph, q,
                        gas_stations, buried, lamp_region, country=None, pole_profile=None, de_junctions=False, towns_on=False, wear=None):
     import revisit
@@ -1560,6 +1570,7 @@ def _roads_tile_cached(aid, lat, lon, zoom, tx, ty, out_dir, vfs_dir, sidewalks,
                     *(frgondolas.cache_parts(frame, box) if buildings else ()),
                     *frmillau.cache_parts(frame, box), *frsurfaces.asphalt_cache_parts(frame, box),
                     *_sncf_key(frame, box, country), *_ev_clearance_key(gas_stations, country),
+                    *_settlement_details_key(frame, box, buildings),
                     bool(de_junctions), *de)     # (the German junction parts last)
     wh = _where_enu(lat, lon, *roadsmod_tile_bbox(tx, ty),
                     sidewalks=bool(sidewalks), lift=float(lift), buildings=bool(buildings),
@@ -2002,13 +2013,15 @@ def _add_parking_details(frame, box, sources, near_roads, chunks, ground, obstac
             signs.append((mesh, records))
 
 
-def _add_town_posters(frame, box, roads, walks, chunks, drives, ground, obstacles, props, signs):
+def _add_town_details(frame, box, roads, walks, chunks, drives, ground, obstacles, props, signs, *,
+                      development, mapped, crossings, guardrails, parking):
     import evchargers
     import frposters
+    import frsettlementdetails
 
-    occupied = [row[1:3] for row in props]
-    occupied.extend(record['pos'][:2] for _, bundle in signs or () for record in bundle if 'pos' in record)
-    # Build the actual paved outline only if a poster has a plausible sidewalk.
+    sign_points = [record['pos'][:2] for _, bundle in signs or () for record in bundle if 'pos' in record]
+    occupied = [row[1:3] for row in props] + sign_points
+    # Share the paved outline and build it only if there is a plausible site.
     class Pavement:
         context = None
 
@@ -2017,7 +2030,11 @@ def _add_town_posters(frame, box, roads, walks, chunks, drives, ground, obstacle
                 self.context = evchargers.pavement(chunks, roads, drives)
             return self.context.clear_polygon(ring, pad)
 
-    props.extend(frposters.rows(frame, box, roads, walks, ground, Pavement(), obstacles, occupied))
+    pavement = Pavement()
+    props.extend(frposters.rows(frame, box, roads, walks, ground, pavement, obstacles, occupied))
+    props.extend(frsettlementdetails.rows(frame, box, roads, walks, ground, pavement, obstacles, props,
+                                         development=development, mapped=mapped, signs=sign_points, crossings=crossings,
+                                         guardrails=guardrails, parking=parking))
 
 
 DEM_WARM_MARGIN_M = 250.0   # m round a road tile whose DEM tiles _dem_warm fetches ahead (its roads' overlap, props)
@@ -2228,6 +2245,7 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
     french_regulatory_signs = [] if french_priority_warnings is not None else None
     P.construction = []
     school_paint = [] if school_sources is not None else None
+    local_development = developmentmod.for_tile(_s.md, frame, tx, ty)
     sign_obstacles=None
     if buildings and euguardrails.enabled():
         import signplacement
@@ -2280,7 +2298,7 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
                                  french_regulatory_signs=french_regulatory_signs,
                                  construction=(P.construction, lambda: _worksite_sources(_s.md, frame, tx, ty)),
                                  school_paint_out=school_paint, school_sources=school_sources,
-                                 development=developmentmod.for_tile(_s.md, frame, tx, ty),
+                                 development=local_development,
                                  clearance_out=clearance, towns=towns, de_on=de_junctions, de_routes=de_routes,
                                  # (the mapped utility poles mappedpoles.tile_poles draws: no guessed ones along them)
                                  mapped_poles=(mappedpoles.road_points(_s.md, frame, tx, ty, pole_profile)
@@ -2720,10 +2738,12 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
                                  lambda xy: roadmeshmod.drawn_ground(frame, drawn, xy, q),
                                  sign_obstacles, roadside_pavement(), guardrail_rows, props, signs)
     if props is not None and frontage_country == 'FR' and euguardrails.enabled():
-        roadrecovery.detail('French town poster panels', _add_town_posters, frame, box, near_roads,
+        roadrecovery.detail('French town details', _add_town_details, frame, box, near_roads,
                             walks if walks_raw is None else walks_raw,
                             chunks, drives, lambda xy: roadmeshmod.drawn_ground(frame, drawn, xy, q),
-                            sign_obstacles, props, signs)
+                            sign_obstacles, props, signs, development=local_development,
+                            mapped=lambda: [infra_fn(key) for key in roadsmod.cells_of_tile(frame, tx, ty, 70.)],
+                            crossings=frontage_crossings, guardrails=guardrail_rows + (mapped_halo or []), parking=park or ())
     import racedig                  # (BNE_RACEWAY_DIG: no prop, pole or wire end on a racetrack's band)
     racedig.tile_clear(frame, cells, props, wires, elev, _s.md)
     if toll_plazas:
@@ -3044,6 +3064,7 @@ def _geo_content_key(key, zoom, buildings, left_hand, mph, gas_stations, buried,
                        *(frgondolas.cache_parts(tile.frame, tile.box) if buildings else ()),
                        *frmillau.cache_parts(tile.frame, tile.box), *frsurfaces.asphalt_cache_parts(tile.frame),
                        *_sncf_key(tile.frame, tile.box, country), *_ev_clearance_key(gas_stations, country),
+                       *_settlement_details_key(tile.frame, tile.box, buildings),
                        bool(de_junctions), *de)     # (the German junction parts last)
 
 

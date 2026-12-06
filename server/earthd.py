@@ -3582,6 +3582,7 @@ class Server:
                                      self.out_dir, self.vfs_dir, town_faces)
         sheet_marks = []        # (BNE_ROADSHAPE=sheet: the forks' nodes, deck_pads' skip: roads._sheet_marks)
         import roadsurf3
+        local_development = developmentmod.for_tile(self.mapdata, anchor.frame, tx, ty)
         chunks = roadsmod.build_tile(anchor.frame, tx, ty, cells, elev, urban, walks=walks, deck_context=ctx, bridges=anchor.bridges,
                                      sign_obstacles=sign_obstacles, sheet_marks=sheet_marks,
                                      v3=({"cell_fn": lambda key: self.mapdata.cell(key, layers=("roads",), kind="demand")
@@ -3615,7 +3616,7 @@ class Server:
                                          self.mapdata, anchor.frame, tx, ty)),
                                      driveways_out=mapped_drives,
                                      nodes=sign_nodes, clearance_out=clearance,
-                                     development=developmentmod.for_tile(self.mapdata, anchor.frame, tx, ty), towns=towns,
+                                     development=local_development, towns=towns,
                                      de_on=designsmod.enabled(self.dej_on), de_routes=de_routes, mapped_lamps=mapped_lamps,
                                      wear=Server.wear_arg(self),
                                      cover_fn=getattr(self.surface, "classes", None))
@@ -3953,10 +3954,13 @@ class Server:
         if props is not None and frontage_country == 'FR' and euguardrails.enabled():
             import roadrecovery
 
-            roadrecovery.detail('French town poster panels', blockworker._add_town_posters,
+            roadrecovery.detail('French town details', blockworker._add_town_details,
                                 anchor.frame, box, near_roads, walks, chunks, drives,
                                 lambda xy: roadmeshmod.drawn_ground(anchor.frame, drawn, xy, q),
-                                sign_obstacles, props, signs)
+                                sign_obstacles, props, signs, development=local_development,
+                                mapped=lambda: [infra_fn(key) for key in roadsmod.cells_of_tile(anchor.frame, tx, ty, 70.)],
+                                crossings=frontage_crossings, guardrails=guardrail_rows + (mapped_halo or []),
+                                parking=park or ())
         import racedig              # (BNE_RACEWAY_DIG: no prop, pole or wire end on a racetrack's band)
         racedig.tile_clear(anchor.frame, cells, props, wires, elev, self.mapdata)
         if toll_plazas:

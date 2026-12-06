@@ -759,7 +759,8 @@ end
 local FR_URBAN_FURNITURE = '/levels/beamng_earth/art/shapes/beamngEarth/fr_urban_furniture'
 for group, height in pairs({ fr_urban_bollard = .94, fr_corner_rail = .95, fr_corner_rail_yellow = .95,
                              fr_median_bollard_white = .72, fr_sidewalk_rail_white = .95,
-                             fr_parking_meter = 1.45, fr_postbox = 1.60, fr_park_bench = .88 }) do
+                             fr_parking_meter = 1.45, fr_postbox = 1.60, fr_park_bench = .88,
+                             fr_community_notice = 1.95, fr_stone_planter = .61 }) do
   M.CATALOG[group] = { { FR_URBAN_FURNITURE .. '/bne_' .. group, height } }
   M.GROUP_MAX_M[group] = 260
   M.ONE_SPELLING[group] = true

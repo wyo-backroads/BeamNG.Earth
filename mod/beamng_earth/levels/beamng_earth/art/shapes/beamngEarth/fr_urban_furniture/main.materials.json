@@ -287,5 +287,239 @@
       }
     ],
     "persistentId": "0217663b-05bc-51e1-a41f-eded63a7afb0"
+  },
+  "bne_fr_community_notice_frame": {
+    "name": "bne_fr_community_notice_frame",
+    "mapTo": "bne_fr_community_notice_frame",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.064,
+          0.155,
+          0.116,
+          1
+        ],
+        "metallicFactor": 0.12,
+        "roughnessFactor": 0.62
+      }
+    ],
+    "persistentId": "04f00db3-1b83-524d-a41e-821bb2bb40e4"
+  },
+  "bne_fr_community_notice_face": {
+    "name": "bne_fr_community_notice_face",
+    "mapTo": "bne_fr_community_notice_face",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.64,
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_urban_furniture/community_notice.color.dds"
+      }
+    ],
+    "persistentId": "16f1934b-7c2c-59cf-be5c-a8dd82258bc4"
+  },
+  "bne_fr_community_notice_tile": {
+    "name": "bne_fr_community_notice_tile",
+    "mapTo": "bne_fr_community_notice_tile",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.293,
+          0.081,
+          0.043,
+          1
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.76
+      }
+    ],
+    "persistentId": "e1d0824d-00ce-5971-b280-b88dab24d7a9"
+  },
+  "bne_fr_community_notice_tile_light": {
+    "name": "bne_fr_community_notice_tile_light",
+    "mapTo": "bne_fr_community_notice_tile_light",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.45,
+          0.168,
+          0.081,
+          1
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.73
+      }
+    ],
+    "persistentId": "d797c6fa-d936-554d-81b7-8b53ea2af1ce"
+  },
+  "bne_fr_stone_planter_limestone": {
+    "name": "bne_fr_stone_planter_limestone",
+    "mapTo": "bne_fr_stone_planter_limestone",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.62,
+          0.543,
+          0.403,
+          1
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.87
+      }
+    ],
+    "persistentId": "16ec30c6-11c4-5855-80e5-e8b625e21c53"
+  },
+  "bne_fr_stone_planter_shadow": {
+    "name": "bne_fr_stone_planter_shadow",
+    "mapTo": "bne_fr_stone_planter_shadow",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.484,
+          0.409,
+          0.303,
+          1
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.92
+      }
+    ],
+    "persistentId": "d07f2152-d2b3-5fd0-a990-981380dd479f"
+  },
+  "bne_fr_stone_planter_soil": {
+    "name": "bne_fr_stone_planter_soil",
+    "mapTo": "bne_fr_stone_planter_soil",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.087,
+          0.056,
+          0.036,
+          1
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.93
+      }
+    ],
+    "persistentId": "dddf3944-f2ee-5b25-ad5b-a392fef347b9"
+  },
+  "bne_fr_stone_planter_leaf": {
+    "name": "bne_fr_stone_planter_leaf",
+    "mapTo": "bne_fr_stone_planter_leaf",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.104,
+          0.252,
+          0.046,
+          1
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.81
+      }
+    ],
+    "persistentId": "9a2b5a0c-9977-53e4-b7c4-c54c3ce2aa79",
+    "doubleSided": true
+  },
+  "bne_fr_stone_planter_leaf_light": {
+    "name": "bne_fr_stone_planter_leaf_light",
+    "mapTo": "bne_fr_stone_planter_leaf_light",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.176,
+          0.348,
+          0.073,
+          1
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.77
+      }
+    ],
+    "persistentId": "bc3572cc-d62f-5f69-b3a5-c4c5a5c5d010",
+    "doubleSided": true
+  },
+  "bne_fr_stone_planter_pink": {
+    "name": "bne_fr_stone_planter_pink",
+    "mapTo": "bne_fr_stone_planter_pink",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.69,
+          0.134,
+          0.258,
+          1
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.69
+      }
+    ],
+    "persistentId": "6256a3e1-b343-579b-b3ff-46028ae0af32",
+    "doubleSided": true
+  },
+  "bne_fr_stone_planter_yellow": {
+    "name": "bne_fr_stone_planter_yellow",
+    "mapTo": "bne_fr_stone_planter_yellow",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.9,
+          0.614,
+          0.057,
+          1
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.72
+      }
+    ],
+    "persistentId": "2cf8c1d1-ac2b-5e41-b5de-041aaf104c31",
+    "doubleSided": true
+  },
+  "bne_fr_stone_planter_cream": {
+    "name": "bne_fr_stone_planter_cream",
+    "mapTo": "bne_fr_stone_planter_cream",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.94,
+          0.857,
+          0.686,
+          1
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.68
+      }
+    ],
+    "persistentId": "e4789806-b489-5683-9bbe-c592b7b14271",
+    "doubleSided": true
   }
 }
