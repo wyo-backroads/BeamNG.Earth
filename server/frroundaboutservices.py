@@ -15,10 +15,12 @@ import furniture
 import mapgeom
 import signmesh
 
-SOURCE_MARGIN_M = 380.
+SOURCE_MARGIN_M = 480.
 ROUTE_REACH_M = 325.
 ACCESS_M = 23.
-MIN_RING_AREA_M2 = 520.
+MIN_RING_AREA_M2 = 260.
+LARGE_RING_AREA_M2 = 520.
+SERVICE_ROADS = {'motorway', 'trunk', 'primary', 'secondary', 'tertiary'}
 MAX_ARMS_PER_EXIT = 48
 MAX_SERVICES_PER_EXIT = 3
 FACILITIES = {
@@ -246,24 +248,31 @@ def supplement(frame, graph, rings, box, french, urban, sources):
 
     result = []
     layers = None
-    x0, y0, x1, y1 = box
     for path, known in rings:
         poly = np.concatenate([arm.line[:-1, :2] for arm in path])
         centre = poly.mean(axis=0)
         q = poly - centre
         area = abs(np.sum(q[:, 0] * np.roll(q[:, 1], -1) - np.roll(q[:, 0], -1) * q[:, 1])) * .5
-        if (area < MIN_RING_AREA_M2 or not directions._near_box(box, centre, 112.)
-                or not french(*centre, 0.)):
+        if (area < MIN_RING_AREA_M2 or not french(*centre, 0.)
+                or not any(directions._near_box(box, point, directions.ADVANCE_REACH_M) for point in poly)):
             result.append((path, known))
             continue
-        exits = [arm for arm in directions._ring_legs(graph, path) if arm.allows(True)]
+        legs = list(directions._ring_legs(graph, path))
+        exits = [arm for arm in legs if arm.allows(True)]
         reviewed = _reviewed(frame, path, exits, centre)
         current = [(arm, panel) for arm, panel in known
                    if arm.key not in reviewed or panel['source'] in ('relation', 'road')]
         for arm, panels in reviewed.values():
             current.extend((arm, panel) for panel in panels)
-        if (sources is None or len(exits) < 3 or not any(urban(arm) for arm in exits)
-                or not any(x0-32. <= a.vertex[0] < x1+32. and y0-32. <= a.vertex[1] < y1+32. for a in exits)):
+        # Intermediate circles can sign facilities too. Require a through
+        # corridor when the island is small enough to be a local street circle.
+        enough_road = area >= LARGE_RING_AREA_M2 or sum(arm.spec.cls in SERVICE_ROADS for arm in exits) >= 2
+        # A board on the approach can be owned by an earlier tile than the exit.
+        nearby = (any(directions._near_box(box, arm.vertex, 32.) for arm in exits)
+                  or any(arm.allows(False) and directions._near_box(box, arm.vertex, directions.ADVANCE_REACH_M)
+                         for arm in legs))
+        if (sources is None or len(exits) < 3 or not enough_road or not any(urban(arm) for arm in exits)
+                or not nearby):
             result.append((path, current))
             continue
         if layers is None:

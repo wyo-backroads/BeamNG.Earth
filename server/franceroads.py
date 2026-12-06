@@ -12,10 +12,12 @@ import dmath
 import dnp
 
 ON = os.environ.get("BNE_FR_ROADS", "off").lower() in {"on", "1", "true"}
-VERSION = "fr-roads-signs-v8-busway-corridors"
+VERSION = "fr-roads-signs-v9-baseline-markings"
 PAINT_MATERIAL = "line_bne_fr_white"
 RURAL_WIDTH = {"primary": 7.0, "secondary": 6.0, "tertiary": 5.0,
                "unclassified": 4.5, "residential": 5.0, "service": 3.5}
+THROUGH_CLASSES = {"trunk", "primary", "secondary", "tertiary", "unclassified"}
+BASELINE_TWO_WAY = THROUGH_CLASSES | {"residential"}
 T1, TP1, T3, T2, T4 = (3., 10.), (1.5, 5.), (3., 1.33), (3., 3.5), (39., 13.)
 MEDIAN_PAVEMENT_M_PER_LANE = 3.9
 MEDIAN_PAVEMENT_MAX_TRIM_M = 2.0
@@ -153,9 +155,11 @@ def enabled(spec):
 
 
 def narrow(spec):
+    residential_through = spec.cls == "residential" and (
+        spec.kmh >= 50 if spec.kmh is not None else (spec.gap or 0.) >= 100.)
     return (not spec.urban and not spec.oneway and not spec.link and not spec.median
             and spec.kind == "paved" and 4.0 <= spec.width < 5.2
-            and spec.cls in {"primary", "secondary", "tertiary", "unclassified"})
+            and (spec.cls in {"primary", "secondary", "tertiary", "unclassified"} or residential_through))
 
 
 def edge_pattern(spec):
@@ -169,6 +173,16 @@ def edge_pattern(spec):
     if spec.cls in {"primary", "secondary", "trunk"} and spec.width >= 6.5:
         return T2
     return None
+
+
+def single_lane_edge_pattern(spec, drive, lanes):
+    """Broken edge guidance for an open through carriageway with a single traffic lane."""
+    if (not spec.oneway or lanes != 1 or drive < 3.75 or spec.link
+            or spec.cls not in THROUGH_CLASSES):
+        return None
+    if spec.kmh is not None:
+        return T2 if spec.kmh >= 50 else None
+    return T2 if not spec.urban and spec.cls in {"trunk", "primary", "secondary"} else None
 
 
 def unit(spec):
@@ -323,6 +337,8 @@ def paint(spec, pts, osm=None):
     import markings
     import roads
     out = []
+    if spec.kind != "paved":
+        return out
     osm = {k: v for k, v in (osm or {}).items() if v is not None}
     if osm.get("overtaking") in {"forward", "backward"}:
         allowed = osm.pop("overtaking")
@@ -420,6 +436,10 @@ def paint(spec, pts, osm=None):
             line("centre", off + how * gap)
             line("centre", off - how * gap, TP1 if spec.urban else T1)
     ep = edge_pattern(spec)
+    if ep is None and not no_lanes and spec.oneway:
+        ep = single_lane_edge_pattern(spec, drive, lanes)
+        if ep is not None and roads.parking_width(spec):
+            ep = None
     if spec.cls == "busway" and not no_lanes and not roads.has_sidewalks(spec):
         for side in (1, -1):
             line("edge", side * (spec.width / 2 - .22), side=side)

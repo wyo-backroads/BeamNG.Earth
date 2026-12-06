@@ -25,6 +25,21 @@ def _mock_ref_layer(ids, refs):
 
 
 class FrenchRouteInfoTest(unittest.TestCase):
+    def test_roundabout_fallback_keeps_only_direct_unrestricted_street_names(self):
+        fields = SimpleNamespace(attrs={'name': ['Place de la Gare', 'Rue du Verger', 'Rue Fermée', 'Bretelle'],
+                                        'osm_access': ['', 'private', 'yes', ''],
+                                        'osm_motorcar': ['', 'yes', 'no', '']})
+        cases = [('main', 'primary', False), ('residential', 'residential', False),
+                 ('closed', 'tertiary', False), ('link', 'primary', True)]
+        sources = {fid: (fields, i, SimpleNamespace(cls=cls, link=link))
+                   for i, (fid, cls, link) in enumerate(cases)}
+        self.assertEqual(frrouteinfo.collect(sources, sources, {}), {})
+        rows = frrouteinfo.collect(sources, sources, {}, roundabout_names=True)
+        self.assertEqual({fid: row['roundabout_exit_name'] for fid, row in rows.items() if 'roundabout_exit_name' in row},
+                         {'main': 'Place de la Gare', 'residential': 'Rue du Verger'})
+        self.assertTrue(rows['closed']['roundabout_restricted'])
+        self.assertNotIn('link', rows)
+
     def test_refs_match_exact_segments_and_local_lane_section_ranges(self):
         features = SimpleNamespace(attrs={'name': ['Rue à côté', 'D 86', '', 'Voie rapide nommée', '', '']})
         sources = {fid: (features, i, SimpleNamespace(cls=cls, link=False))

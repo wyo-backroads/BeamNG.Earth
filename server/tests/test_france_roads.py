@@ -18,6 +18,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "server"), str(ROOT / "tools"), str(Path(__file__).parent)]
 import franceroads as fr
+import europewalks
 import mod_textures_dds
 import furniture
 import geodesy
@@ -213,6 +214,37 @@ class PaintTest(FrenchTest):
         out = fr.paint(spec(6.), self.line)
         self.assertEqual({lk["kind"] for lk, _, _ in out}, {"centre"})
         self.assertTrue(all(abs(w - .10) < 1e-6 for _, w, _ in out))
+
+    def test_compact_two_way_town_street_keeps_markings_and_driving_lanes_in_agreement(self):
+        compact = spec(5.6, "residential", parking=False)._replace(urban=True)
+        self.assertEqual(roads.lane_layout(compact), (5.6, 2))
+        self.assertEqual({look["kind"] for look, _, _ in fr.paint(compact, self.line)}, {"centre"})
+        self.assertEqual(fr.paint(compact, self.line, {"lane_markings": "no"}), [])
+        for excluded in (compact._replace(width=5.4), compact._replace(lanes=1),
+                         compact._replace(cls="service"), compact._replace(cls="living_street"),
+                         compact._replace(width=7.4, street=europewalks.Street(None, None, 1., False))):
+            with self.subTest(excluded=excluded):
+                self.assertEqual(roads.lane_layout(excluded)[1], 1)
+                self.assertEqual(fr.paint(excluded, self.line), [])
+        self.assertEqual(roads.lane_layout(compact._replace(france=False))[1], 1)
+
+    def test_single_through_lane_gets_edge_guidance_where_there_is_room(self):
+        through = spec(4.25, "secondary", oneway=True, dir=1, kmh=50)
+        paint = fr.paint(through, self.line)
+        self.assertEqual({look["kind"] for look, _, _ in paint}, {"edge"})
+        self.assertEqual({look["side"] for look, _, _ in paint}, {-1, 1})
+        self.assertAlmostEqual(fr.stations(paint[0][2])[-1], 3.)
+        self.assertEqual(fr.paint(through, self.line, {"lane_markings": "no"}), [])
+        for excluded in (through._replace(width=3.5), through._replace(kmh=30), through._replace(link=True),
+                         through._replace(urban=True), through._replace(kind="gravel"), through._replace(cls="service")):
+            with self.subTest(excluded=excluded):
+                self.assertEqual(fr.paint(excluded, self.line), [])
+
+    def test_sparse_narrow_rural_residential_route_gets_guidance_blocks(self):
+        through = spec(5., "residential", gap=160.)
+        self.assertEqual({look["kind"] for look, _, _ in fr.paint(through, self.line)}, {"mre"})
+        self.assertEqual(fr.paint(through._replace(kmh=20), self.line), [])
+        self.assertEqual(fr.paint(through._replace(gap=50.), self.line), [])
 
     def test_primary_edge_t2_and_motorway_t4(self):
         for sp, dash in ((spec(7., "primary"), 3.), (spec(10., "motorway", oneway=True, dir=1), 39.)):
@@ -532,6 +564,18 @@ def osm_example(way_id):
 
 
 class RenderingRegressionTest(FrenchTest):
+    def test_compact_local_street_paint_survives_production_tile_build(self):
+        frame = geodesy.EnuFrame(49.02127, 7.80967)
+        lines = [[(-40, 80), (310, 80)], [(-40, 170), (310, 170)]]
+        f = french_features(lines, ["unclassified", "unclassified"], widths=[(0, 5.8), (1, 5.8)])
+        f.attrs["osm_lane_markings"] = np.array(["", "no"])
+        town = lambda la, lo: np.ones(np.shape(la), bool)
+        chunks = roads.build_tile(frame, 0, 0, [f], lambda la, lo: np.zeros(np.shape(la)),
+                                  urban_fn=town, country="FR")
+        paint = [c for c in chunks if c["m"] == fr.PAINT_MATERIAL and c["n"]]
+        self.assertGreater(len(paint), 20)
+        self.assertTrue(all(abs(n[1] - 80.) < .05 for c in paint for n in c["n"]))
+
     def test_d503_real_lane_markings_no_still_gets_guidance_blocks(self):
         for way in (24651289, 24651290, 754913915, 754913916):
             f, raw = osm_example(way)

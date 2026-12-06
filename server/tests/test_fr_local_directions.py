@@ -635,6 +635,106 @@ class LocalDirectionsTest(unittest.TestCase):
         rows[0] = road('in', [(112., 128.), (175., 128.)], cls='service', direction=1)
         self.assertEqual(directions.add(FRAME, rows, BOX, fr, signmesh.Mesh(), **options), [])
 
+    def test_compact_diagram_covers_a_short_low_speed_urban_entry(self):
+        _, rows = self.roundabout_case(exit_direction=1)
+        fid, spec, line, lon = road('in', [(137., 128.), (175., 128.)], direction=1)
+        options = dict(data=[], town_entries=[], roundabouts={'ring'}, urban_fn=lambda lat, lon: np.ones_like(lat, bool))
+        rows[0] = fid, spec._replace(kmh=50), line, lon
+        board, = directions.add(FRAME, rows, BOX, fr, signmesh.Mesh(), **options)
+        self.assertEqual(board['kind'], 'roundabout-advance')
+        self.assertEqual(board['distance_to_entry_m'], 25)
+        self.assertEqual(set(board['branches']), {'left', 'straight', 'right'})
+        rows[0] = fid, spec._replace(kmh=70), line, lon
+        self.assertEqual(directions.add(FRAME, rows, BOX, fr, signmesh.Mesh(), **options), [])
+
+    def test_compact_diagram_uses_geometry_only_after_mapped_board_cannot_fit(self):
+        plan, rows = self.roundabout_case(exit_direction=1)
+        plan['panels'] = [dict(panel, source='road') for panel in plan['panels']]
+        options = dict(way_ids=self.ways, data=[plan], town_entries=[], roundabouts={'ring'},
+                       urban_fn=lambda lat, lon: np.ones_like(lat, bool))
+        unrestricted = directions.add(FRAME, rows, BOX, fr, signmesh.Mesh(), **options)
+        full, = [r for r in unrestricted if r['kind'] == 'roundabout-advance']
+        self.assertTrue(full['panels'])
+
+        check = directions.Clearance.face
+
+        def narrow(self, point, z, facing, width, eyes, share=None):
+            return width <= 2.30 and check(self, point, z, facing, width, eyes, share)
+
+        with patch.object(directions.Clearance, 'face', narrow):
+            constrained = directions.add(FRAME, rows, BOX, fr, signmesh.Mesh(), **options)
+        compact, = [r for r in constrained if r['kind'] == 'roundabout-advance']
+        self.assertEqual(compact['id'], full['id'])
+        self.assertEqual(set(compact['branches']), set(full['branches']))
+        self.assertEqual(compact['panels'], [])
+
+    def test_unsigned_outlets_use_direct_public_names_without_overwriting_mapped_faces(self):
+        plan, rows = self.roundabout_case(exit_direction=1)
+        tags = {'n': {'roundabout_exit_name': 'Rue du Marché'},
+                'e': {'roundabout_exit_name': 'Avenue de la Gare'},
+                's': {'roundabout_exit_name': 'Rue des Écoles'}}
+        options = dict(town_entries=[], roundabouts={'ring'}, route_tags=tags, way_ids=self.ways)
+        mesh = signmesh.Mesh()
+        unlabeled = directions.add(FRAME, rows, BOX, fr, mesh, data=[], **options)
+        self.assertEqual({r['name'].upper() for r in unlabeled if r['kind'] == 'direction-exit'},
+                         {'RUE DU MARCHÉ', 'AVENUE DE LA GARE', 'RUE DES ÉCOLES'})
+        mapped = dict(plan, panels=[dict(plan['panels'][1], source='road')])
+        named = directions.add(FRAME, rows, BOX, fr, signmesh.Mesh(), data=[mapped], **options)
+        self.assertEqual({r['name'].upper() for r in named if r['kind'] == 'direction-exit'},
+                         {'RUE DU MARCHÉ', 'ÉLOYES', 'RUE DES ÉCOLES'})
+        tags['s']['roundabout_restricted'] = True
+        open_faces = directions.add(FRAME, rows, BOX, fr, signmesh.Mesh(), data=[], **options)
+        self.assertFalse(any('ÉCOLES' in r.get('name', '').upper() for r in open_faces))
+
+    def test_outlet_name_defers_to_mapped_face_at_nearby_vertex_of_the_same_road(self):
+        _, rows = self.roundabout_case(exit_direction=1)
+        rows[3] = road('e', [(205., 128.), (205.74, 128.), (252., 128.)], direction=1)
+        graph = directions.RoadGraph(rows, self.ways, {'ring'})
+        arm = next(a for a in graph.arms(np.array([175., 128.]), .05) if a.ring and a.allows(True))
+        path, closed = directions._ring_path(graph, arm)
+        self.assertTrue(closed)
+        outgoing = [a for a in directions._ring_legs(graph, path) if a.allows(True)]
+        mapped = next(a for a in graph.arms(np.array([205.74, 128.]), .01) if a.allows(True))
+        candidate = next(a for a in outgoing if graph.ids[a.part] == 'e')
+        self.assertNotEqual(mapped.key, candidate.key)
+        known = [(mapped, {'names': ['Éloyes'], 'source': 'road'})]
+        tags = {'e': {'roundabout_exit_name': 'Avenue de la Gare'}, 's': {'roundabout_exit_name': 'Rue des Écoles'}}
+        names = directions._roundabout_outlet_names(graph, path, outgoing, known, {}, tags)
+        self.assertEqual([row['names'] for _, row in names], [['Rue des Écoles']])
+
+    def test_ring_mouth_recovers_a_trimmed_fork_without_parallel_or_grade_false_matches(self):
+        polygon = [(110., 110.), (130., 110.), (150., 110.), (150., 130.), (150., 150.),
+                   (130., 150.), (110., 150.), (110., 130.), (110., 110.)]
+        parts = [road('ring', polygon, direction=1),
+                 road('trimmed', [(152., 130.), (152.55, 133.95), (157., 144.)], direction=1),
+                 road('overpass', [(130., 152.), (140., 173.)], direction=1, z=2.),
+                 road('parallel', [(108., 130.), (108., 123.), (108., 113.)], direction=1),
+                 road('inside', [(130., 112.), (143., 128.)], direction=1),
+                 road('private-service', [(130., 108.), (130., 85.)], cls='service', direction=1)]
+        graph = directions.RoadGraph(parts, {}, {'ring'})
+        arm = next(a for a in graph.arms(np.array([110., 110.]), .05) if a.ring and a.allows(True))
+        path, closed = directions._ring_path(graph, arm)
+        self.assertTrue(closed)
+        exit_arm, = directions._ring_legs(graph, path)
+        self.assertEqual(graph.ids[exit_arm.part], 'trimmed')
+        flow, _ = graph.trimmed_mouths[exit_arm.key]
+        np.testing.assert_allclose(flow[0], [150., 130., 0.])
+        self.assertLess(flow[1, 1], flow[0, 1])
+
+    def test_roundabout_advance_can_follow_an_exact_divided_entry_to_its_two_way_road(self):
+        inputs = [road('entry', [(100., 100.), (126., 100.)], direction=1),
+                  road('exit', [(123., 85.), (100., 100.)], direction=1),
+                  road('upstream', [(100., 100.), (2., 100.)])]
+        for intersecting in ([], [road('cross-street', [(100., 100.), (78., 143.)])]):
+            with self.subTest(intersecting=bool(intersecting)):
+                graph = directions.RoadGraph([*inputs, *intersecting], {}, ())
+                arm, = graph.arms(np.array([126., 100.]), .05)
+                opts = dict(reach=146., stop_at_junction=True, pass_minor_branches=True)
+                original = directions._approach_line(graph, arm, **opts)
+                self.assertEqual(original[-1, 0], 100.)
+                traced = directions._approach_line(graph, arm, paired_exits=((1, 1),), **opts)
+                self.assertEqual(traced[-1, 0], 100. if intersecting else 2.)
+
     def test_every_distinct_roundabout_entry_can_have_an_advance_board(self):
         arms = []
         rings = set()

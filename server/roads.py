@@ -6492,7 +6492,7 @@ def median_side(spec, left_hand=False):
     """The side (+1 left / -1 right of the geometry) of a divided road's carriageway that faces its median, or None."""
     if not has_median(spec):
         return None
-    return -walk_sides(spec, left_hand)[0]
+    return (1 if spec.dir >= 0 else -1) * (-1 if left_hand else 1)
 
 
 def median_width(spec):
@@ -7573,6 +7573,12 @@ def lane_layout(spec):
         lanes = int(spec.lanes) if spec.lanes else max(1 if spec.oneway else 2, int(drive // LANE_M))
         return drive, lanes
     lanes = int(spec.lanes) if spec.lanes else int(drive // LANE_M)
+    if (lanes < 2 and not spec.lanes and not spec.oneway and not spec.link and spec.kind == "paved"
+            and spec.cls in franceroads.BASELINE_TWO_WAY and drive >= 2 * markings.MIN_LANE_M
+            and franceroads.enabled(spec)):
+        # A compact two-way French street can accommodate opposing lanes.
+        # Use driving width so this does not paint through curbside parking.
+        lanes = 2
     if lanes > 1 and w / lanes < markings.MIN_LANE_M:   # (a count the road has no room for: a tag, or a way of a stretch)
         lanes = int(w // markings.MIN_LANE_M)
     return drive, max(1, lanes)
@@ -15141,6 +15147,29 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
     traffic_lines = []
     paint_continuations = franceroads.continuations(roads) if franceroads.ON else set()
     paint_joins = rampmerges.through_joins(roads, going_on)
+    french_town_medians = False
+    if european_walks and not left_hand:
+        import countrybounds
+        import euguardrails
+
+        in_france = str(country or '').upper() == 'FR'
+        if in_france or euguardrails.near_france(frame, own_box):
+            median_country = countrybounds.bundled()
+            french_town_medians = in_france or len(median_country.codes) > 1
+    if french_town_medians:
+        import frmedians
+
+        median_pairs = frmedians.paired_index(roads, seen, set(ring_dir) | jinternal | french_paved_rings)
+        median_crossing_cuts = []
+        for row in crosswalks:
+            if row.get('stop'):
+                continue
+            line = np.array([row['a'][:2], row['b'][:2]], float)
+            delta = line[1]-line[0]
+            length = float(dnp.norm(delta))
+            if length > .1:
+                line += np.array([-.9, .9])[:, None]*delta/length
+                median_crossing_cuts.append((line, row['w']/2.+.65))
     # (the cut lists below as masks of the tile's roads packed once, _RoadCuts: a list of every other road per cut kind
     # and road was O(roads^2) a tile, each packed again for the kernel)
     if roads:
@@ -15168,13 +15197,30 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
         if roadwear.tier_of(wear) > 0:
             grassy, leaves = roadwear.verges(frame, roads, cover_fn, has_sidewalks,
                                              roadwear.fall_of(wear, frame.lat0) if roadwear.tier_of(wear) >= 2 else 0.0)
-    for fid, spec, pts, lon in roads:
-        ws = None                               # (tapered where it meets a road of another width: road_tapers)
+
+    def widths_at(fid, spec, pts):
         if fid in seen:
             tp = joint_desc(road_copies.get(fid, [seen[fid][:2]]), lambda f: road_tapers(f, urban_fn, widths, left_hand))
             if tp:
                 tla, tlo, _ = frame.enu_to_geodetic(pts[:, 0], pts[:, 1], 0.0)
-                ws = taper_widths(spec.width, tp, tlo, tla)
+                return taper_widths(spec.width, tp, tlo, tla)
+        return None
+
+    # Check raised medians against widening at nearby turn lanes, including
+    # pavement belonging to a road later in the loop.
+    all_widths = None
+    median_widening = []
+    if french_town_medians:
+        all_widths = [widths_at(fid, spec, pts) for fid, spec, pts, _ in roads]
+        for (fid, spec, pts, _), ws in zip(roads, all_widths):
+            if ws is None:
+                continue
+            widened = np.maximum(ws[:-1], ws[1:])
+            median_widening.extend((fid, pts[k:k+2, :2], widened[k]/2.)
+                                   for k in np.flatnonzero(widened > spec.width+.01))
+
+    for road_index, (fid, spec, pts, lon) in enumerate(roads):
+        ws = widths_at(fid, spec, pts) if all_widths is None else all_widths[road_index]
         half = spec.width / 2 if ws is None else (ws[:-1] + ws[1:]) / 4  # surface paints each segment at its mean
         if french_curb_rounds:
             french_curb_half_widths[id(pts)] = half if ws is None else ws / 2.
@@ -15194,10 +15240,28 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
             # A single circulating lane is deliberately wider for swept paths.
             # Do not split it lengthwise merely because two very narrow lanes fit.
             paint_spec = spec._replace(lanes=1)
-        ex = extras(paint_spec, pts, lon, left_hand, line_country, lane_tags(*seen[fid][:2]) if fid in seen else None, ws,
+        osm = lane_tags(*seen[fid][:2]) if fid in seen else None
+        ex = extras(paint_spec, pts, lon, left_hand, line_country, osm, ws,
                     sh, defer_dashes=True, phase=phase) if fid not in jinternal or fid in whole else []    # inside a junction: none
         if fid in jinternal:                    # (a through road's piece between two close junctions: its lines only)
             ex = [e for e in ex if e[0].get("kind")]
+        if french_town_medians and in_france:
+            ex = [(dict(look, fr_median='paired') if look.get('median') else look, w, path)
+                  for look, w, path in ex]
+        if (french_town_medians and ws is None and sh is None and fid in seen and fid not in jinternal
+                and fid not in ring_dir and fid not in french_paved_rings):
+            if spec.oneway and not any(look.get('median') for look, _, _ in ex):
+                for width, band in frmedians.paired_bands(fid, spec, pts, median_pairs):
+                    ex.append(({**SIDEWALK, 'side': spec.dir, 'median': True, 'fr_median': 'paired'}, width, band))
+            elif not spec.oneway:
+                feats, i, _ = seen[fid]
+                width = frmedians.reserve_width(spec, feats, i, osm)
+                if width:
+                    edge = frmedians.RESERVE_MARGIN_M
+                    end = furniture._arclen(pts)[-1] - edge
+                    if end-edge >= MIN_PIECE_M:
+                        centre = franceroads.segment(pts, edge, end)
+                        ex.insert(0, ({**SIDEWALK, 'side': 1, 'median': True, 'fr_median': 'reserve'}, width, centre))
         bus_parts = ()
         if (fid not in jinternal and fid not in ring_dir and not spec.link and ws is None and sh is None
                 and franceroads.enabled(spec) and fid in seen):
@@ -15248,6 +15312,7 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                     continue
                 chunks.extend(stencil)
         lb_memo = {}                            # (line_blockers by look kind and side, below)
+        cut_centres = []                         # accepted raised reserves replace paint over their own footprint
         line_ok = nst.copy()                    # (nor a ramp's related road or its continuation)
         for j in np.flatnonzero(nst).tolist():
             if rampmerges.related(fid, fids_l[j], merge_layouts) or \
@@ -15284,6 +15349,12 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                 line_blockers = lb_memo[lb_key] = _RoadCuts(
                     tr, tr.mask(stems_of, fid, keep) if centre_kind else keep, hw_cut, zebras)
             wb = curb_blockers if look.get("median") else walk_blockers
+            if look.get('fr_median'):
+                width_pad = w/2.+.22
+                extras_ = [(path, half + width_pad) for path, half in (*walk_cuts, *crossing_rails, *trams,
+                                                                     *median_crossing_cuts)]
+                extras_.extend((path, half + width_pad) for other, path, half in median_widening if other != fid)
+                wb = _RoadCuts(tr, ne, tr.half + width_pad, extras_)
             if (walk or gutter) and (fid, side) in inner:
                 continue                        # facing a traffic island: no sidewalk there
             if walk and walks is not None:
@@ -15298,6 +15369,8 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                 for piece in clip_polyline(line, *near):
                     for cpiece, (j0, j1) in junctions.apply_cuts(piece, [] if detached else jcuts.get((fid, side), [])):
                         pieces = (densify(simplify(r0)) for r0 in cut_outside(cpiece, wb, 0.5))
+                        if look.get('fr_median') and len(median_country.codes) > 1:
+                            pieces = (run for p in pieces for run in frmedians.french_sections(frame, p, w, median_country))
                         for run in (pieces if detached else (r for p in pieces for r in _on_level(frame, elev, p))):
                             if len(run) < 2:
                                 continue
@@ -15305,8 +15378,11 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                             at_j1 = j1 and dnp.hypot(*(run[-1, :2] - cpiece[-1, :2])) < 0.6
                             runs_near.append({"pts": run, "side": side, "w": w, "fid": fid, "j": (at_j0, at_j1),
                                               "median": bool(look.get("median")),
-                                              "open": (not _on_box(run[0], near), not _on_box(run[-1], near)),
+                                              "open": ((False, False) if look.get('fr_median') else
+                                                       (not _on_box(run[0], near), not _on_box(run[-1], near))),
                                               **({"footway": footway} if footway is not None else {})})
+                            if look.get('fr_median') == 'reserve':
+                                cut_centres.append((run[:, :2], w/2.))
                 continue
             if walks is not None and gutter:     # gutters end where their curb turns
                 gcuts = jcuts.get((fid, side), [])
@@ -15337,6 +15413,8 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                     DASH_MIN_M if look.get("dash") else min(MIN_PIECE_M, _length(piece) * 0.9)
                 if french_paint:              # (PR #505: French paint keeps its short blocks, cut at its own continuations)
                     keep_m, lines_by = .02, paint_blockers
+                if cut_centres and look.get('kind') == 'centre':
+                    lines_by = lines_by + cut_centres
                 for run in cut_outside(piece, wb if walk else lines_by, 0.5 if walk or look.get("dash") else 2.0, keep_m):
                     for c in split(densify(simplify(run))):
                         if len(c) >= 2:
@@ -15783,7 +15861,8 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
             if route_ids:
                 ref_keys = cells_of_tile(frame, tx, ty, direction_margin)
                 sign_route_layers = route_layers(ref_keys) if route_layers is not None else ()
-                route_tags = frrouteinfo.collect(direction_sources, route_ids, way_ids, sign_route_layers)
+                route_tags = frrouteinfo.collect(direction_sources, route_ids, way_ids, sign_route_layers,
+                                                    roundabout_names=bool(route_site))
         bridge_ways = {way for plan in local_plans for way in plan.get('bridge_ways', ())}
         if bridge_ways:
             for fid, (feats, i, spec) in sorted(bseen.items()):

@@ -122,6 +122,7 @@ def geographic_profile(mode):
             import frjunctioncontrols
             import frkilometermarkers
             import frlocaldirections
+            import frmedians
             import frmotorwaymarkers
             import frparkingzones
             import frplaygrounds
@@ -134,6 +135,7 @@ def geographic_profile(mode):
             import roadphones
             fingerprint += ':'.join(('', euguardrails.VERSION, roadphones.signature(), directionsigns.ROAD_DATA_SHA256,
                                      frjunctioncontrols.SIGNATURE, frlocaldirections.SIGNATURE,
+                                     frmedians.VERSION,
                                      frmotorwaymarkers.signature(), frkilometermarkers.signature(), frbridgedecor.VERSION,
                                      frbridgedecor.bridge_id_version(),
                                      frsafetyboards.SIGNATURE,

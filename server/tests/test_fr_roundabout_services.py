@@ -129,6 +129,49 @@ class RoundaboutServicesTest(unittest.TestCase):
                                     (-115., -115., 115., 115.), lambda *_: True, lambda _: False, sources)
         self.assertEqual(found, [(self.ring_path, [])])
 
+    def test_intermediate_roundabout_signs_a_reachable_service_but_quiet_circle_skips_lookup(self):
+        places = self.places([('library', 'Médiathèque du Parc', (1., 41.), {'amenity': 'library'})])
+        for cls in ('tertiary', 'residential'):
+            with self.subTest(cls=cls):
+                rows = [(key, spec._replace(cls=cls), line * .5, lon) for key, spec, line, lon in self.roads]
+                graph = frlocaldirections.RoadGraph(rows, {}, {'ring': 1})
+                at = np.array([-12.5, 0.])
+                entry = next(a for a in graph.arms(at, .3) if a.ring and a.sense == 1)
+                path, closed = frlocaldirections._ring_path(graph, entry)
+                self.assertTrue(closed)
+
+                def sources():
+                    self.assertEqual(cls, 'tertiary')
+                    return ((places,),)
+
+                (_, panels), = services.supplement(self.frame, graph, [(path, [])], (-65., -65., 65., 65.),
+                                                   lambda *_: True, lambda arm: arm.spec.urban, sources)
+                if cls == 'residential':
+                    self.assertEqual(panels, [])
+                else:
+                    (outlet, panel), = panels
+                    self.assertEqual(graph.ids[outlet.part], 'north')
+                    self.assertEqual(panel['names'], ('Médiathèque du Parc',))
+
+    def test_advance_board_tile_sees_same_services_even_if_it_owns_no_exits(self):
+        museum = self.places([('museum', 'Musée du Canal', (54., 2.), {'tourism': 'museum'})])
+        rows = [(key, spec._replace(oneway=False) if key == 'north' else spec, line, lon)
+                for key, spec, line, lon in self.roads]
+        graph = frlocaldirections.RoadGraph(rows, {}, {'ring': 1})
+        at = np.array([-25., 0.])
+        entry = next(a for a in graph.arms(at, .3) if a.ring and a.sense == 1)
+        path, closed = frlocaldirections._ring_path(graph, entry)
+        self.assertTrue(closed)
+
+        def signs(box):
+            (_, panels), = services.supplement(self.frame, graph, [(path, [])], box, lambda *_: True,
+                                               lambda arm: arm.spec.urban, lambda: ((museum,),))
+            return [(graph.ids[outlet.part], panel['names']) for outlet, panel in panels]
+
+        expected = [('east', ('Musée du Canal',))]
+        self.assertEqual(signs((-25., 0., 25., 60.)), expected)
+        self.assertEqual(signs((-25., 95., 25., 185.)), expected)
+
     def test_multilingual_service_panel_is_one_arrow_face(self):
         panel = {'names': ['Tourist office', 'Turismo bulegoa', 'Ofici de torisme'], 'turn': 'right',
                  'source': 'reviewed', 'local': True, 'stack_rows': True, 'symbol': 'information'}

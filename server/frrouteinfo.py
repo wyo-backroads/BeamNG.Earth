@@ -22,6 +22,8 @@ DESTINATION_FIELDS = ('destination:ref', 'destination:ref:to')
 DESTINATION_KEYS = tuple(field+lane+direction for field in DESTINATION_FIELDS
                          for lane in ('', ':lanes') for direction in ('', ':forward', ':backward'))
 DESTINATION_ATTRS = tuple((key, 'osm_'+key.replace(':', '_')) for key in DESTINATION_KEYS)
+ROUNDABOUT_NAME_CLASSES = {'primary', 'secondary', 'tertiary', 'unclassified', 'residential'}
+RESTRICTED_ACCESS = {'no', 'private', 'customers', 'delivery', 'destination', 'permit', 'agricultural', 'forestry'}
 
 
 @lru_cache(maxsize=1)
@@ -159,7 +161,14 @@ def with_destination_refs(label, tags, direction):
     return label
 
 
-def collect(sources, ids, way_ids, layers=()):
+def _road_access(features, i):
+    for key in ('motorcar', 'motor_vehicle', 'vehicle', 'access'):
+        if value := _value(features, i, f'osm_{key}') or _value(features, i, key):
+            return value.lower()
+    return ''
+
+
+def collect(sources, ids, way_ids, layers=(), *, roundabout_names=False):
     """Per feature ref string, verified expressway flag and optional mapped name."""
     wanted = {}
     for ident in sorted(ids):
@@ -188,6 +197,11 @@ def collect(sources, ids, way_ids, layers=()):
         refs = dict.fromkeys(ref.strip() for ref in refs if ref.strip())
         name = _value(f, i, 'name') or (known[1] if known else '')
         route = {'ref': ';'.join(refs), 'expressway': flagged, 'name': name}
+        if roundabout_names:
+            if _road_access(f, i) in RESTRICTED_ACCESS:
+                route['roundabout_restricted'] = True
+            elif name and spec.cls in ROUNDABOUT_NAME_CLASSES and not spec.link:
+                route['roundabout_exit_name'] = name
         keys = {key: value for key, attr in DESTINATION_ATTRS if attr in f.attrs or key in f.attrs
                 if (value := _value(f, i, attr) or _value(f, i, key))}
         live = {sense: found for sense in (1, -1) if keys and (found := destination_refs(keys, sense))}
@@ -213,7 +227,9 @@ def collect(sources, ids, way_ids, layers=()):
                 destinations = destinations or mapped_destinations
                 if destinations:
                     route['destination_ref'] = destinations
-        if (refs or flagged or 'linked_route' in route or 'destination_refs_by_dir' in route or (spec.cls == 'secondary' and name)
+        keep_name = name and (spec.cls == 'secondary' or 'roundabout_exit_name' in route)
+        if (refs or flagged or 'linked_route' in route or 'destination_refs_by_dir' in route or keep_name
+                or route.get('roundabout_restricted')
                 or (spec.cls == 'motorway' and not spec.link)):
             result[fid] = route
     return result
