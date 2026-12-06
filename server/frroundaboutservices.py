@@ -20,8 +20,10 @@ ROUTE_REACH_M = 325.
 ACCESS_M = 23.
 MIN_RING_AREA_M2 = 520.
 MAX_ARMS_PER_EXIT = 48
+MAX_SERVICES_PER_EXIT = 3
 FACILITIES = {
     'town_centre': ('centre', None), 'city_center': ('centre', None),
+    'town_center': ('centre', None), 'city_centre': ('centre', None),
     'tourist_information': ('information', 'information'), 'visitor_center': ('information', 'information'),
     'tourist_information_center': ('information', 'information'),
     'hospital': ('hospital', 'hospital'),
@@ -29,16 +31,20 @@ FACILITIES = {
     'parking_garage': ('parking', 'parking'), 'parking_structure': ('parking', 'parking'),
     'cathedral': ('culture', 'monument'), 'museum': ('culture', 'monument'), 'monument': ('culture', 'monument'),
     'castle': ('culture', 'chateau'), 'historic_monument': ('culture', 'monument'),
+    'library': ('library', None), 'public_library': ('library', None),
     'stadium': ('sport', None), 'arena': ('sport', None),
     'university': ('education', None), 'college': ('education', None),
-    'port': ('port', None), 'seaport': ('port', None), 'ferry_terminal': ('port', 'ferry'),
+    'port': ('port', None), 'seaport': ('port', None), 'harbour': ('port', None), 'harbor': ('port', None),
+    'ferry_terminal': ('port', 'ferry'),
+    'airport': ('airport', 'airport'), 'aerodrome': ('airport', 'airport'), 'airport_terminal': ('airport', 'airport'),
     'train_station': ('transport', None), 'railway_station': ('transport', None),
     'suburb': ('district', None), 'quarter': ('district', None),
 }
-DISABLED = {'no', 'private', 'customers', 'employees', 'closed', 'permanently_closed',
+DISABLED = {'no', 'private', 'customers', 'employees', 'permit', 'closed', 'permanently_closed',
             'temporarily_closed', 'disused', 'abandoned'}
-FACILITY_TAGS = re.compile('|'.join(map(re.escape, (*FACILITIES, '"information"', 'centre-ville', 'centre ville',
-                                                  'railway'))), re.IGNORECASE)
+WORSHIP = {'church', 'place_of_worship'}
+FACILITY_TAGS = re.compile('|'.join(map(re.escape, (*FACILITIES, *sorted(WORSHIP), '"information"',
+                                                  'centre-ville', 'centre ville', 'railway', '"aeroway"'))), re.IGNORECASE)
 
 # Sign faces in the supplied photos, anchored to the outgoing OSM branches.
 # Road geometry © OpenStreetMap contributors, ODbL 1.0.
@@ -85,24 +91,38 @@ def _classified(feats, i, tags):
         return None
     values = [_token(value) for value in (
         tags.get('amenity'), tags.get('tourism'), tags.get('historic'), tags.get('leisure'),
-        tags.get('building'), tags.get('class'), tags.get('industrial'), tags.get('place'),
+        tags.get('building'), tags.get('class'), tags.get('industrial'), tags.get('place'), tags.get('aeroway'),
         _value(feats, 'basic_category', i), _value(feats, 'taxonomy', i), _value(feats, 'class', i))]
     if tags.get('tourism') == 'information' and tags.get('information') in ('office', 'visitor_centre'):
         values.insert(0, 'tourist_information')
     if tags.get('railway') == 'station':
         values.insert(0, 'railway_station')
-    if frdestinations.key(name) in ('CENTRE VILLE', 'CENTRE HISTORIQUE'):
+    aeroway = _token(tags.get('aeroway'))
+    if aeroway == 'terminal':
+        values.insert(0, 'airport_terminal')
+    name_key = frdestinations.key(name)
+    if name_key in ('CENTRE VILLE', 'CENTRE HISTORIQUE'):
         values.insert(0, 'town_centre')
+    if name_key.startswith('CATHEDRALE ') and WORSHIP.intersection(values):
+        values.insert(0, 'cathedral')
     kind = next((value for value in values if value in FACILITIES), None)
     if kind is None:
         return None
+    if kind in ('airport', 'airport_terminal', 'aerodrome'):
+        if (aeroway and aeroway not in ('aerodrome', 'terminal') or
+                _token(tags.get('operator:type')) == 'military' or
+                _token(tags.get('military')) not in ('', 'no') or name_key.startswith('BASE AERIENNE')):
+            return None
+        # An airport area can span several kilometres. Its centre is no evidence of public road access.
+        if feats.kind[i] != mapgeom.POINT and kind != 'airport_terminal':
+            return None
     if kind.startswith('parking'):
         # Generic stubs, tiny private lots and single handicapped bays do not
         # warrant direction signs at the whole roundabout.
         capacity = str(tags.get('capacity', '')).strip()
         if capacity.isdigit() and int(capacity) < 24:
             return None
-        if frdestinations.key(name) in ('PARKING', 'PARKING PUBLIC', 'PARKING PRIVE'):
+        if name_key in ('PARKING', 'PARKING PUBLIC', 'PARKING PRIVE'):
             return None
         name = name.removeprefix('Parking ').removeprefix('parking ')
     category, symbol = FACILITIES[kind]
@@ -120,7 +140,7 @@ def place_candidates(feats):
     possible = np.zeros(len(feats), bool)
     for col in ('basic_category', 'taxonomy', 'class'):
         if (values := feats.attrs.get(col)) is not None:
-            possible |= np.isin(values, tuple(FACILITIES))
+            possible |= np.isin(values, (*FACILITIES, *WORSHIP))
     if (tags := feats.attrs.get('tags')) is not None:
         possible |= np.fromiter((FACILITY_TAGS.search(str(raw)) is not None for raw in tags),
                                 bool, count=len(feats))
@@ -277,7 +297,7 @@ def supplement(frame, graph, rings, box, french, urban, sources):
                                       'preserve_colour': True, 'stack_rows': True, 'symbol': symbol}))
                 chosen.add(category)
                 existing.add(name)
-                if len(chosen) >= 2:
+                if len(chosen) >= MAX_SERVICES_PER_EXIT:
                     break
         result.append((path, current))
     return result

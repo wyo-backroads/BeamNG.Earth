@@ -72,6 +72,55 @@ class RoundaboutServicesTest(unittest.TestCase):
         mapped = {'names': ['Parking des Halles'], 'source': 'relation'}
         self.assertEqual(self.supplement(labels, [(north, mapped)]), [(north, mapped)])
 
+    def test_city_services_follow_access_roads_and_fit_on_exit_arrows(self):
+        places = self.places([
+            ('airport', 'Aérogare des Rives', (94., 69.), {'aeroway': 'terminal'}),
+            ('cathedral', 'Cathédrale Saint-Pierre', (13., 113.), {'amenity': 'place_of_worship'}),
+            ('library', 'Médiathèque des Tilleuls', (49., 2.), {'amenity': 'library'}),
+            ('centre', 'Centre-ville', (2., 62.), {'place': 'city_centre'}),
+            ('hospital', 'Hôpital des Rives', (3., 51.), {'amenity': 'hospital'}),
+            ('harbour', 'Port des Rives', (2., -77.), {'class': 'harbour'}),
+            ('private', 'Bibliothèque du personnel', (1., -49.), {'amenity': 'library', 'access': 'employees'}),
+            ('runway', 'Piste principale', (2., -60.), {'aeroway': 'runway', 'class': 'airport'}),
+        ])
+        with patch.object(euguardrails, 'enabled', return_value=True):
+            slim = mapdata.slim_places(places)
+        supported = self.supplement(slim)
+        self.assertEqual({p['names'][0]: (self.graph.ids[a.part], p['symbol']) for a, p in supported}, {
+            'Aérogare des Rives': ('east', 'airport'),
+            'Cathédrale Saint-Pierre': ('east', 'monument'),
+            'Médiathèque des Tilleuls': ('east', None),
+            'Centre-ville': ('north', None),
+            'Hôpital des Rives': ('north', 'hospital'),
+            'Port des Rives': ('south', None),
+        })
+        mesh = signmesh.Mesh()
+        with patch.object(frroadmesh, 'pictogram', wraps=frroadmesh.pictogram) as pictograms:
+            records = frlocaldirections.add(self.frame, self.roads, (-115., -115., 115., 115.), lambda *_: True, mesh,
+                                           data=[], roundabouts={'ring': 1}, city_service_sources=lambda: ((slim,),))
+        exits = [record for record in records if record['kind'] == 'direction-exit']
+        east, = [record for record in exits if record['id'].startswith('exit/east/')]
+        self.assertEqual({name for row in east['panels'] for name in row['names']},
+                         {'Aérogare des Rives', 'Cathédrale Saint-Pierre', 'Médiathèque des Tilleuls'})
+        self.assertEqual({call.args[1] for call in pictograms.call_args_list}, {'airport', 'hospital', 'monument'})
+
+    def test_airport_areas_and_military_airfields_do_not_supply_public_access(self):
+        xy = np.array([(35., 5.), (65., 5.), (65., -5.), (35., -5.), (35., 5.)])
+        la, lo, _ = self.frame.enu_to_geodetic(*xy.T, 0.)
+        area = mapgeom.build('land_use', np.array(['airport-area']),
+                             [(mapgeom.POLYGON, [[np.c_[lo, la]]])])
+        area.attrs['tags'] = np.array([json.dumps({'aeroway': 'aerodrome', 'name': 'Aéroport des Rives'})])
+        points = self.places([
+            ('military', 'Base aérienne des Rives', (49., 2.), {'aeroway': 'aerodrome', 'operator:type': 'military'}),
+            ('public', 'Aéroport des Rives', (2., -61.), {}),
+        ])
+        points.attrs['basic_category'] = np.array(['airport', 'airport'])
+        rows = services.supplement(self.frame, self.graph, [(self.ring_path, [])], (-115., -115., 115., 115.),
+                                   lambda *_: True, lambda a: a.spec.urban, lambda: ((area,), (points,)))[0][1]
+        (arm, panel), = rows
+        self.assertEqual((self.graph.ids[arm.part], panel['names'], panel['symbol']),
+                         ('south', ('Aéroport des Rives',), 'airport'))
+
     def test_rural_roundabout_does_not_load_extra_places(self):
         def sources():
             self.fail('Rural roundabouts should not load city-service data')

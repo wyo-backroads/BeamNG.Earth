@@ -17,7 +17,7 @@ import geotiles
 import signplacement
 import townsigns
 
-SIGNATURE = 'fr-local-directions-20'
+SIGNATURE = 'fr-local-directions-21'
 CHECKED_ROUTING = 6     # the priority catalogue's routing version whose route faces compare competing turns
 SOURCE_ORDER = {'reviewed': -1, 'relation': 0, 'road': 1, 'route': 2, 'legacy_route': 3, 'network': 4}
 LOCAL = frozenset(
@@ -1488,6 +1488,8 @@ def _exit_position(graph, leave, width, clearance, anchor=None, preferred=None):
 
 
 def _exit_boards(frame, graph, rings, places, urban_fn, mesh, clearance, route_tags=None):
+    from frroundaboutservices import MAX_SERVICES_PER_EXIT
+
     exits = {}
     for _, known in rings:
         known = _prefer_current(list(_attach_routes(graph, known, route_tags or {})))
@@ -1538,7 +1540,8 @@ def _exit_boards(frame, graph, rings, places, urban_fn, mesh, clearance, route_t
                                                     p.get('local', False))):
             for row in _tourist_rows(_display(panel, urban, locality)):
                 confirmed = survey or row['source'] in ('relation', 'road')
-                slots, limit = (scenic, 1) if row.get('colour') == 'brown' else (panels, 5 if confirmed else 2)
+                limit = 5 if confirmed else MAX_SERVICES_PER_EXIT if row.get('city_service') else 2
+                slots, limit = (scenic, 1) if row.get('colour') == 'brown' else (panels, limit)
                 if len(slots) >= limit:
                     continue
                 labels = [(name, distance) for name, distance in zip(row['names'], row['display_distance'])
@@ -1556,7 +1559,7 @@ def _exit_boards(frame, graph, rings, places, urban_fn, mesh, clearance, route_t
             choices.append([*panels, *scenic])
         if scenic and not survey:
             choices.append(panels)
-        if documented and not survey and len(panels) > 2:
+        if not survey and len(panels) > 2 and (documented or any(p.get('city_service') for p in panels)):
             choices.extend([panels[:2]+scenic, panels[:2]] if scenic else [panels[:2]])
         max_base = 5 if survey or documented else None
         hit = None
