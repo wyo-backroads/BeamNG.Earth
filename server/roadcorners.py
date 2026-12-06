@@ -331,6 +331,32 @@ def curb_pads(cells, urban=None, widths=None, frame=None, bounds=None, lonlat_bo
     return out
 
 
+def sett_pads(cells, urban, widths, lonlat_bounds, grow):
+    """Junction fills joining two cobbled edges, including shared streets without kerbs."""
+    import frhistoricpaving
+
+    entry = _entry(cells, urban, widths, lonlat_bounds=lonlat_bounds)
+    frame, rows = entry[:2]
+    setts = {fid for fid, spec, _, _ in rows if spec.kind == "cobble" and spec.cls in frhistoricpaving.LOCAL_STREETS}
+    if len(setts) < 2:
+        return []
+    corners = junctions.find(rows, lambda sp: sp.kind == "cobble" and sp.cls in frhistoricpaving.LOCAL_STREETS,
+                             None, pavement=True)[0]
+    out = []
+    for corner in corners:
+        edges = corner.get("road_sides", ())
+        if len(edges) != 2 or any(fid not in setts for fid, _ in edges):
+            continue
+        at = np.asarray(corner["arc"])[len(corner["arc"]) // 2]
+        lat, lon, _ = frame.enu_to_geodetic(*at)
+        if not frhistoricpaving.contains(lon, lat):
+            continue
+        for poly in polygons(corner, grow):
+            lat, lon, _ = frame.enu_to_geodetic(poly[:, 0], poly[:, 1], 0.)
+            out.append((lat, lon))
+    return out
+
+
 def _edge_inset(sp):
     import roads
     return roads.motorway_shoulder(sp) if roads.rural_motorway(sp) else roads.EDGE_LINE["inset"]

@@ -326,6 +326,7 @@ _IMPORT = re.compile(r"^[ \t]*(?:from[ \t]+([A-Za-z_]\w*)[\w.]*[ \t]+import\b|im
 # Modules that change how items are kept, not what they hold: left out of the key (a change of the pack format keeps
 # the items; revisitpack reads its own files' versions)
 STORAGE_ONLY = ("revisitpack",)
+SCENERY_DATA_FILES = ("fr_historic_districts.json.gz",)
 
 
 def source_closure(here):
@@ -361,6 +362,7 @@ def source_id(here):
     """The fingerprint of source_closure's files and the native module (a packaged app's REVISIT_ID, tools/build_app.py)."""
     h = hashlib.sha1()
     names = source_closure(here) + sorted(n for n in os.listdir(here) if n.startswith("earthfast"))
+    names.extend(SCENERY_DATA_FILES)
     for name in names:
         try:
             with open(os.path.join(here, name), "rb") as f:
@@ -376,9 +378,10 @@ def all_source_id(here):
     (Compute sharing v1's peerwork.source_id until 2026-11-16: the same bytes.)"""
     h = hashlib.sha256()
     for name in sorted(os.listdir(here)):
-        if name.endswith(".py"):
+        if name.endswith(".py") or name in SCENERY_DATA_FILES:
             with open(os.path.join(here, name), "rb") as f:
-                h.update(name.encode() + b"\0" + f.read().replace(b"\r\n", b"\n"))
+                data = f.read()
+                h.update(name.encode() + b"\0" + (data.replace(b"\r\n", b"\n") if name.endswith(".py") else data))
     return h.hexdigest()[:16]
 
 

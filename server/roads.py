@@ -3495,6 +3495,10 @@ def _road_specs(feats, urban_fn, left_hand, towns=None):
     out = franceroads.adjust_specs(feats, de, fitted_widths=fitted)
     if european:
         out = _eu_street_pass(feats, out, d["frontage"], surveyed, urban_fn)
+    if franceroads.ON:
+        import frhistoricpaving
+
+        out = frhistoricpaving.apply(feats, out)
     # This width is a cap on the existing street treatment. A village road
     # with an already narrower lane must stay narrow.
     if fitted:
@@ -4210,6 +4214,12 @@ def _measured_widths(feats, specs, widths):
                         houses = frontage(ll, sp.width)
                         if houses is not None:
                             left, right = europewalks.village_walks(sp, country, sidewalk, buildings=houses)
+                            if country == "FR" and sp.kind == "cobble":
+                                import frhistoricpaving
+
+                                if frhistoricpaving.contains(*ll[len(ll) // 2]):
+                                    left = frhistoricpaving.match_walk(feats, j, "left", left)
+                                    right = frhistoricpaving.match_walk(feats, j, "right", right)
                             edge = sp.street._replace(left=left, right=right)
                             out[j] = europewalks.finish_width(sp._replace(street=edge), sp.width)
             continue
@@ -15134,7 +15144,9 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                     c["roll_ends"] = corner_rolls(c["arc"], *corner_ctx)
                 walks.append({"corner": c, **({"surface": style.surface, "height": style.height, "europe": True}
                                                if style is not None else {})})
-                fill_look = _corner_look(p, roads)
+                from frhistoricpaving import WALK_SURFACE as HISTORIC_WALK
+
+                fill_look = LOOK["cobble"] if style is not None and style.surface == HISTORIC_WALK else _corner_look(p, roads)
                 fills = ([c["fill"]] if c["fill"] is not None else []) + c.get("fills", [])
                 if pavement_pads_out is not None:
                     pavement_pads_out.extend(fills)

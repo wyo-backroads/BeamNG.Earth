@@ -127,6 +127,51 @@ class FrenchLandmarkTest(unittest.TestCase):
         mesh = buildings.build([(spec, 0., 0.)], lite=True)
         self.assertAlmostEqual(float(mesh[0][:, 2].max()), total, places=5)
 
+    def test_bayonne_uses_the_nave_eave_and_two_documented_spires(self):
+        site = (43.49055, -1.47731)
+        ring = footprint(44., 12.)
+        for identity in ({'_src_way': 'w72680580'}, {'wikidata': 'Q1736171'},
+                         {'name': 'Cathédrale Sainte-Marie de Bayonne'}):
+            with self.subTest(identity=identity), patch('house_regions.profile', return_value='basque'):
+                spec = buildings.plan(ring, {'class': 'cathedral', 'height': 14.6,
+                                            'height_src': 'ign_bdtopo_eave', **identity}, lat=site[0], lon=site[1])
+                self.assertEqual(spec.fr_church_era, 'gothic')
+                self.assertEqual(spec.fr_landmark, ('bayonne_sainte_marie', 85.))
+                self.assertEqual(spec.height, 29.5)
+                item = (spec, 0., 0.)
+                near, = buildings.build_parts([item], with_lod=True)
+                for mesh in (near, near[6], buildings.collision_mesh([item])):
+                    vertices = mesh[0]
+                    self.assertAlmostEqual(float(vertices[:, 2].max()), 85.)
+                    spires = vertices[vertices[:, 2] > 84.95]
+                    self.assertGreater(float(np.ptp(spires[:, 1])), 6.)
+                    self.assertTrue((spires[:, 0] < -15.).all())
+
+    def test_french_cathedral_survey_roof_and_tagged_total_height_are_distinct(self):
+        with patch('house_regions.profile', return_value='southwest'):
+            attrs = {'building': 'cathedral', 'architecture': 'gothique', 'roof_shape': 'flat'}
+            survey = self.plan('religious', 'survey', height_src='ign_bdtopo', height=24., roof_rise=8., **attrs)
+            tagged = self.plan('religious', 'survey', height_src='OpenStreetMap', height=53., **attrs)
+            self.assertEqual(survey.height, 16.)
+            self.assertIn(survey.fr_landmark[0], landmarks.SPIRED_CATHEDRALS)
+            self.assertGreater(survey.fr_landmark[1], 50.)
+            self.assertEqual(tagged.fr_landmark, (survey.fr_landmark[0], 53.))
+
+    def test_missing_cathedral_part_heights_fall_back_to_one_complete_model(self):
+        frame = geodesy.EnuFrame(*self.site)
+        ring = [[-28., -9.], [28., -9.], [28., 9.], [-28., 9.], [-28., -9.]]
+        lat, lon, _ = frame.enu_to_geodetic(*np.asarray(ring).T, 0.)
+        layer = mapgeom.build('buildings', np.array(['cathedral']),
+                              [(mapgeom.POLYGON, [[np.column_stack((lon, lat))]])])
+        layer.attrs.update({'class': np.array(['church']), 'building': np.array(['cathedral']),
+                            'has_parts': np.array([True]), 'start_date': np.array(['1250'])})
+        with patch.object(buildings, 'ground_pieces', side_effect=AssertionError('cathedral split into pieces')):
+            items = buildings.tile_buildings(frame, -45., -20., 45., 20., [layer],
+                                             lambda lat, lon: np.zeros_like(lat), structures=({}, []))
+        (spec, _, _), = items
+        self.assertEqual(spec.fr_church_era, 'gothic')
+        self.assertIn(spec.fr_landmark[0], landmarks.SPIRED_CATHEDRALS)
+
     def test_dijon_footprints_use_centred_spires_and_their_own_west_towers(self):
         frame = geodesy.EnuFrame(47.322, 5.038)
         ring = footprint(34., 11.)

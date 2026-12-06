@@ -3167,6 +3167,21 @@ class MlHeightTest(unittest.TestCase):
 class SkeletonRoofTest(unittest.TestCase):
     """The straight skeleton's roofs: an L house hipped over its own outline, a pitched block round its yard."""
 
+    def test_mapped_octagonal_spire_keeps_its_height_in_all_visual_meshes(self):
+        ring = np.array([[-3.5, -1.6], [-1.6, -3.5], [1.6, -3.5], [3.5, -1.6],
+                         [3.5, 1.6], [1.6, 3.5], [-1.6, 3.5], [-3.5, 1.6]])
+        spec = bld.plan(ring, {"class": "cathedral", "height": 34., "building_height": 112.,
+                              "roof_shape": "pyramidal", "roof_height": 28., "_part_min": 78.},
+                        lat=48.448, lon=1.488)
+        spec.min_h = 78.
+        self.assertTrue(spec.skel)
+        self.assertEqual(spec.height, 6.)
+        items = [(spec, 0., 0.)]
+        near, = bld.build_parts(items, with_lod=True)
+        sky, = bld._sky_mesh(bld._sky_simplify(items, copy=True))
+        for mesh in (near, near[6], sky):
+            self.assertAlmostEqual(float(mesh[0][:, 2].max()), 112., delta=.01)
+
     def test_an_l_house_hipped_to_its_mapped_top(self):
         L = np.array([[0, 0], [12, 0], [12, 8], [5, 8], [5, 14], [0, 14]], float)
         s = bld.plan(L, {"class": "house", "roof_shape": "hipped", "height": 9.0, "roof_height": 3.0}, 0, 48.1, 11.5)

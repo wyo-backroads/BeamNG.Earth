@@ -35,3 +35,12 @@ class FinishedBenchClearanceTest(unittest.TestCase):
         native = furniture.RoadClearance([], [(line, 4., 1.6)])
         underneath, blocking = bench(0., 0.), bench(12., 0., z=11.)
         self.assertEqual(frbenches.clear_roadway([underneath, blocking], [bridge], (), (), (), native), [underneath])
+
+    def test_overlapping_sources_keep_the_mapped_seat_and_separate_levels(self):
+        guessed = bench(10.25, 10.)
+        surveyed = frbenches.MappedBenchRow(bench(10., 10., yaw=180.))
+        upper = bench(10., 10., z=4.)
+        neighbour = bench(10., 11.65)
+        bin_row = ['bin', 10., 10., 0., 0., 1., 1.1, 0.]
+        self.assertEqual(frbenches.clear_roadway([guessed, upper, bin_row, surveyed, neighbour], (), (), (), (), None),
+                         [upper, bin_row, surveyed, neighbour])

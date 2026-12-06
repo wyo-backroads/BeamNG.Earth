@@ -13,7 +13,7 @@ import signplacement
 
 HALF = np.array([.94, .31])       # the French model is 1.84 m wide, with room for its feet
 GAP_M = .32
-PARK_SEAT_GAP_M = 2.65
+AUTO_SEAT_GAP_M = 2.65
 SPACING_CELL_M = 3.               # larger than the spacing rule and either footprint diagonal
 SNAP_M = 2.5
 ROAD_FACING_M = 8.
@@ -21,11 +21,17 @@ MAPPED_REACH_M = 30.
 INFERRED_GAP_M = 9.
 SEAT_GROUP_M = 4.5
 SEAT_GROUP_SPAN_M = 14.
-CLEARANCE_VERSION = 'fr-bench-roadway-1'
+CLEARANCE_VERSION = 'fr-bench-roadway-2'
 SURFACE_LEVEL_MARGIN_M = 1.15
+SEPARATE_LEVEL_M = .60
+PARALLEL_FACES = math.cos(math.radians(20.))
 PATHS = frozenset(('footway', 'path', 'cycleway', 'steps', 'pedestrian'))
 COMPASS = {code: i * 22.5 for i, code in enumerate(
     ('N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'))}
+
+
+class MappedBenchRow(list):
+    """A surveyed seat. Give it priority over guessed scenery before serialization."""
 
 
 def _yaw(tags):
@@ -119,8 +125,42 @@ def _axes(yaw):
     return np.array([[c, s], [-s, c]])
 
 
+def _seat_cell(point):
+    return tuple(math.floor(v / SPACING_CELL_M) for v in point)
+
+
+def _seat_neighbours(grid, cell):
+    x, y = cell
+    return (other for i in (-1, 0, 1) for j in (-1, 0, 1) for other in grid.get((x+i, y+j), ()))
+
+
+def _feet_overlap(delta, left, right):
+    axes = np.vstack((left, right))
+    half = HALF + GAP_M / 2
+    limits = np.abs(axes @ left.T) @ half + np.abs(axes @ right.T) @ half
+    return bool(np.all(np.abs(axes @ delta) < limits))
+
+
+def _distinct_seats(rows, bench):
+    """Check physical clearance once all of the tile's bench producers have run."""
+    seats = [(i, row) for i, row in enumerate(rows) if row[0] == bench]
+    if len(seats) < 2:
+        return rows
+    grid = defaultdict(list)
+    removed = set()
+    for i, row in sorted(seats, key=lambda item: not isinstance(item[1], MappedBenchRow)):
+        point, z, axes = np.asarray(row[1:3]), row[3], _axes(row[4])
+        cell = _seat_cell(point)
+        if any(abs(z-height) < SEPARATE_LEVEL_M and _feet_overlap(point-other, axes, facing)
+               for other, height, facing in _seat_neighbours(grid, cell)):
+            removed.add(i)
+        else:
+            grid[cell].append((point, z, axes))
+    return [row for i, row in enumerate(rows) if i not in removed] if removed else rows
+
+
 def clear_roadway(rows, chunks, roads, drives, pads, clearance, ground=None):
-    """Keep every source's seats off the finished roadway and its at-grade fills."""
+    """Keep every source's seats clear of the finished roadway and each other."""
     import furniture
 
     bench = furniture.G_BENCH
@@ -147,26 +187,24 @@ def clear_roadway(rows, chunks, roads, drives, pads, clearance, ground=None):
                 if z is None or not np.isfinite(z).all() or not np.all(abs(z-row[3]) > SURFACE_LEVEL_MARGIN_M):
                     continue
         result.append(row)
-    return result
+    return _distinct_seats(result, bench)
 
 
 def _overlap(a, b):
     delta = b[1]-a[1]
     distance2 = np.dot(delta, delta)
-    if distance2 >= SPACING_CELL_M**2:
+    if distance2 >= SPACING_CELL_M**2 or abs(a[2] - b[2]) >= SEPARATE_LEVEL_M:
         return False
-    # Closely mapped seats with no individual orientation share room in the
-    # park. Explicitly directed benches still use their fitted footprints.
-    if a[5] is not None and a[5] == b[5] and distance2 < PARK_SEAT_GAP_M**2:
-        return True
-    axes = np.vstack((a[3], b[3]))
-    half = HALF+GAP_M/2
-    limits = np.abs(axes @ a[3].T) @ half + np.abs(axes @ b[3].T) @ half
-    return bool(np.all(np.abs(axes @ delta) < limits))
+    if a[0][0] and b[0][0] and distance2 < AUTO_SEAT_GAP_M**2:
+        # Reserve room in front of nearby seats that the fitter points the same
+        # way, including courtyards and squares without a mapped park polygon.
+        if (a[5] is not None and a[5] == b[5]) or np.dot(a[3][1], b[3][1]) > PARALLEL_FACES:
+            return True
+    return _feet_overlap(delta, a[3], b[3])
 
 
 def mapped_rows(frame, box, elev, benches, roads, land, obstacles, halo):
-    """Fit surveyed seats before excluding only physical co-location conflicts."""
+    """Fit surveyed seats and give their footprints and fronts enough room."""
     from areaprops import CURB_H, _h01, _segments
     from frtownprops import _samples, pavement
     import fast
@@ -227,12 +265,12 @@ def mapped_rows(frame, box, elev, benches, roads, land, obstacles, halo):
     grid = defaultdict(list)
     for plan in plans:
         (_, _, fid), point, z, _, yaw, _ = plan
-        x, y = (math.floor(v/SPACING_CELL_M) for v in point)
-        nearby = (other for i in (-1, 0, 1) for j in (-1, 0, 1) for other in grid.get((x+i, y+j), ()))
+        cell = _seat_cell(point)
+        nearby = _seat_neighbours(grid, cell)
         if geotiles.box_owns(box, *point) and not any(_overlap(plan, other) for other in nearby):
-            rows.append(['bench', *np.round(point, 2).tolist(), round(z, 2), round(yaw, 1) % 360., 1., .9,
-                         round(.3*_h01(fid, 0, 'r'), 4)])
-        grid[x, y].append(plan)
+            rows.append(MappedBenchRow(['bench', *np.round(point, 2).tolist(), round(z, 2), round(yaw, 1) % 360.,
+                                       1., .9, round(.3*_h01(fid, 0, 'r'), 4)]))
+        grid[cell].append(plan)
     return rows
 
 

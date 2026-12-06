@@ -10,6 +10,7 @@ import dnp
 import mapgeom
 import polygon
 import roadwidth
+import frhistoricpaving
 
 MAX_GAP_M = 2.4
 BUILT_FRONT_M = 18.0
@@ -269,6 +270,8 @@ def _paving(poly, surface):
     import sidewalks
     if surface == "road_asphalt":
         material, repeat = roadmesh.FRONTAGE_ASPHALT, roadmesh.FRONTAGE_REPEAT_M
+    elif surface == frhistoricpaving.WALK_SURFACE:
+        material, repeat = frhistoricpaving.MATERIAL, frhistoricpaving.REPEAT_M
     else:
         material = sidewalks.MATERIALS[sidewalks.EU_SLAB[surface]]
         repeat = sidewalks.BRICK_REPEAT_M if surface == "brick" else 2.
@@ -289,8 +292,11 @@ def pad_items(frame, box, tile_key, paving, grass=()):
         ends = np.cumsum([len(ring) for ring in rings])[:-1]
         return list(zip(np.split(lat, ends), np.split(lon, ends)))
 
+    hard = [c for c in paving if c.get("frontage")]
     return [(surface.FRONTAGE_PAD_PREFIX + tile_key,
-             rings_in_tile(c["poly"] for c in paving if c.get("frontage"))),
+             rings_in_tile(c["poly"] for c in hard if c["m"] != frhistoricpaving.MATERIAL)),
+            (surface.FRONTAGE_COBBLE_PREFIX + tile_key,
+             rings_in_tile(c["poly"] for c in hard if c["m"] == frhistoricpaving.MATERIAL)),
             (surface.FRONTAGE_GRASS_PREFIX + tile_key, rings_in_tile(grass))]
 
 
@@ -367,19 +373,24 @@ def widen_walks(walks, photo, buildings, excluded, barriers, carriageways):
     return changed
 
 
-def _road_edges(carriageways, box):
+def _road_edges(frame, carriageways, box):
     """A frontage can start at the road edge on a street with no drawn sidewalk."""
     import europewalks
     import roads
 
     for fid, spec, points, _ in carriageways:
-        if (spec.cls not in europewalks.STREETS or spec.kind != "paved" or spec.link or spec.median
+        if (spec.cls not in europewalks.STREETS or spec.kind not in roads.BUILT or spec.link or spec.median
                 or not (spec.urban or spec.street and spec.street.village)):
             continue
+        if spec.kind == "cobble":
+            lat, lon, _ = frame.enu_to_geodetic(*points[len(points) // 2])
+            if not frhistoricpaving.contains(lon, lat):
+                continue
         for side in (1, -1):
             edge = roads.offset_polyline(points, side * spec.width / 2)
             for piece in roads.clip_polyline(edge, *box):
-                yield {"pts": piece, "side": side, "w": 0., "fid": fid, "road_edge": True}
+                yield {"pts": piece, "side": side, "w": 0., "fid": fid, "road_edge": True,
+                       "surface": frhistoricpaving.WALK_SURFACE if spec.kind == "cobble" else None}
 
 
 def _street_edge_distance(points, carriageways):
@@ -509,12 +520,16 @@ def chunks(frame, walks, buildings, lots, carriageways, drives, box, *, shops=()
     result = list(access)
     for rings, raw in explicit:
         surface = europewalks.MAPPED_SURFACE.get(raw, "pavers")
+        if frhistoricpaving.enabled() and frhistoricpaving.can_use_setts(raw):
+            lat, lon, _ = frame.enu_to_geodetic(*rings[0].mean(axis=0), 0.)
+            if frhistoricpaving.contains(lon, lat):
+                surface = frhistoricpaving.WALK_SURFACE
         result.extend(_paving(part, surface) for part in coverage.claim(rings[0]))
     # Mapped paving is continuous with its sidewalk. Inferred sidewalks and
     # street edges share one finish for the rest of the frontage.
     candidates.sort(key=lambda w: not w.get("mapped"))
     if extend and residential:
-        candidates.extend(_road_edges(carriageways, box))
+        candidates.extend(_road_edges(frame, carriageways, box))
     target_bounds = _RingBounds(targets + green)
     retail_bounds = _RingBounds(retail)
     for walk in candidates:
@@ -560,7 +575,9 @@ def chunks(frame, walks, buildings, lots, carriageways, drives, box, *, shops=()
                 if len(lawns):
                     grass.extend(lawns[photo.strip_share(lawns, photo.green) >= .58])
             end = boundary
-        style = walk.get("surface") if walk.get("mapped") and walk.get("surface") in PAVER_SURFACES else "road_asphalt"
+        walk_surface = walk.get("surface")
+        style = walk_surface if (walk_surface == frhistoricpaving.WALK_SURFACE
+                                  or walk.get("mapped") and walk_surface in PAVER_SURFACES) else "road_asphalt"
         start = back - .035 * normal
         for run in np.split(i, np.flatnonzero(np.diff(i) != 1) + 1):
             at = slice(run[0], run[-1] + 2)

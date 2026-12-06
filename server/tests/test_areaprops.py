@@ -296,6 +296,24 @@ class PlacesTest(unittest.TestCase):
         mapped = {'bench': [(-1., 2.), (-4., 2.), (-8., 2.)]}
         self.assertEqual(places.drop_inferred(split, mapped, french=True), [bench(46.)])
 
+    def test_french_courtyard_benches_resolve_crowding_across_tile_edges(self):
+        infra = feats('infrastructure', [
+            ('duplicate-a', mapgeom.POINT, [[[1., -.95]]], 'bench', {}),
+            ('duplicate-b', mapgeom.POINT, [[[1.68, 1.0]]], 'bench', {}),
+            ('deliberate-front', mapgeom.POINT, [[[7., -.95]]], 'bench', {'direction': 'N'}),
+            ('deliberate-back', mapgeom.POINT, [[[7.68, 1.0]]], 'bench', {'direction': 'S'}),
+        ])
+        md = FakeMD(infrastructure=infra)
+
+        def benches(box):
+            return places.street_rows(FRAME, box, md, flat, country='FR', keys=KEYS, french=True)
+
+        full = benches((-10., -10., 10., 10.))
+        across_edge = benches((-10., -10., 10., 0.)) + benches((-10., 0., 10., 10.))
+        self.assertEqual(sorted(full), sorted(across_edge))
+        self.assertEqual(len([r for r in full if r[1] < 2.]), 1)
+        self.assertEqual({r[4] for r in full if r[1] > 6.}, {0., 180.})
+
     def test_french_bench_near_a_road_faces_it_even_inside_a_park(self):
         from types import SimpleNamespace
 

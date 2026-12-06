@@ -744,6 +744,10 @@ def _line_rows(layer, f):
     """line_items' [(order, id, kind, half m, row)] of one layer's Features."""
     out = []
     if layer == "roads":
+        import europewalks
+        import frhistoricpaving
+
+        historic = frhistoricpaving.enabled()
         lines_ = np.flatnonzero(np.asarray(f.kind) == 2)
         cls_all = f.attrs.get("class")
         sub_all = f.attrs.get("subtype")
@@ -773,6 +777,10 @@ def _line_rows(layer, f):
                 kind, half = LINE_ROADS[cls]
                 if surf in SURFACE_KIND:
                     kind = SURFACE_KIND[surf]
+                if historic and cls in frhistoricpaving.LOCAL_PATHS:
+                    walk = europewalks.mapped_walk(f, i)
+                    if walk is not None and walk.surface == frhistoricpaving.WALK_SURFACE:
+                        kind, width = PAVERS, walk.width
                 out.append((1, str(f.ids[i]), kind, width / 2 if width else half, i))
             elif cls == "service" and surf in UNPAVED:
                 half = width / 2 if width else SERVICE_HALF.get(_attr(f, "osm_service", i) or "", 2.0)

@@ -26,6 +26,7 @@ import dnp
 
 import cdae
 import fast
+from frhistoricpaving import MATERIAL as HISTORIC_MATERIAL, REPEAT_M as HISTORIC_REPEAT_M, WALK_SURFACE as HISTORIC_WALK
 
 _ef = fast.native(508, "sidewalks._normals_2d")
 
@@ -78,8 +79,11 @@ TOWN_PAVERS, TOWN_SETT = len(MATERIALS), len(MATERIALS) + 1
 TOWN_MATERIALS = (*MATERIALS[:3], "eca_bld_bricks_dark", *MATERIALS[4:], "italy_sidewalk_tiles", "italy_cobblestone",
                   "road_crack", "m_dirty_ground", "repair1_west_coast_usa", "m_gm_concrete_plain",
                   "road_asphalt_2lane", "m_dirt_road")
+HISTORIC_SLAB = len(MATERIALS)
+EU_SLAB[HISTORIC_WALK] = HISTORIC_SLAB
 TOWN_FOOTWAY = {"asphalt": TOWN_MATERIALS.index("road_asphalt_2lane"),
                 "light_asphalt": TOWN_MATERIALS.index("road_asphalt_2lane"),
+                HISTORIC_WALK: TOWN_SETT,
                 "gravel": TOWN_MATERIALS.index("m_dirt_road")}
 BRICK_REPEAT_M = 1.2        # m per repeat of the brick paver texture
 
@@ -289,7 +293,7 @@ class Builder:
         self.pieces = []            # (kind 0 run / 1 corner, points (k, 3), dirs (k, 2), outer (m, 3), ramps, w, h, caps,
         self._built = None          # slab, europe, mat, surface, taper); the Rust meshes once built (full, lean)
         self.areas = []
-        self.materials = TOWN_MATERIALS if V2 else MATERIALS
+        self.materials = TOWN_MATERIALS if V2 else (*MATERIALS, HISTORIC_MATERIAL)
         self.discs = []             # island plantings (add_disc)
         self.col = _Lean(self) if collision else None
 
@@ -527,7 +531,7 @@ class Builder:
                     if surface is None:
                         UV[slab] = P[slab, :2] / 2.
                     else:
-                        repeat = BRICK_REPEAT_M if surface == "brick" else 2.
+                        repeat = {"brick": BRICK_REPEAT_M, HISTORIC_WALK: HISTORIC_REPEAT_M}.get(surface, 2.)
                         UV[slab] = (P[slab, :2] + self.origin[:2]) / repeat
                     drawn = P, T, UV, np.take((4, EU_SLAB.get(surface, 5), 6, 3), M)
                 if mat:                      # an island's apron or planting: its slab in its own material (plan 038)

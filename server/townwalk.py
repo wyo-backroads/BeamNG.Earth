@@ -58,8 +58,8 @@ def paving(frame, tile, md, walks, rings, carriageways, drives, margin, photo_ca
         if (poly[:, 0].max() < box[0] or poly[:, 0].min() > box[2] or
                 poly[:, 1].max() < box[1] or poly[:, 1].min() > box[3]):
             continue
-        look = plazas.paving(surface_value, ring[0, 1], ring[0, 0])
-        if surface_value in ("concrete", "concrete:plates", "concrete_plates", "paved"):
+        look = plazas.paving(surface_value, float(ring[:, 1].mean()), float(ring[:, 0].mean()))
+        if look != plazas.STONE and surface_value in ("concrete", "concrete:plates", "concrete_plates", "paved"):
             look = "concrete"
         if look is not None and look != plazas.ASPHALT:
             areas.append((poly, [xy(h) for h in holes], look))

@@ -920,7 +920,7 @@ class Spec:
                  "sign", "porch", "cls", "seed", "deck", "pitch", "portal", "gring", "ship", "fr_house", "across", "hi",
                  "roof_h", "hf", "holes", "skel", "skel_cap", "tank", "street", "slope_dir", "ml", "pp", "fr_church",
                  "fr_church_finish", "fr_church_era", "fr_church_top", "fr_landmark", "fr_landmark_part", "fr_historic",
-                 "fr_fourviere", "fr_arques", "fr_ruin",
+                 "fr_fourviere", "fr_arques", "fr_ruin", "fr_landmark_towers",
                  "toll_posts", "fr_awning", "fr_detail", "fr_invalides_dome",
                  "fr_office", "fr_apartment", "fr_apartment_front", "fr_commercial", "fr_hospital", "industrial",
                  "fr_materials")
@@ -1533,7 +1533,9 @@ def _plan(ring, attrs, neighbours, lat, lon, look, town, dense, west_town, alpin
         if s1 > 0.3:
             rh_ = mapped_roof_h(roof, attrs.get("roof_height"))
             k_ = rh_ / s1 if rh_ else dmath.tan(math.radians(style.pitch or PITCH.get(roof, PITCH["gabled"])))
-            k_ = min(max(k_, dmath.tan(math.radians(MAPPED_PITCH[0]))), dmath.tan(math.radians(MAPPED_PITCH[1])))
+            # A mapped narrow pyramid is a spire even when it needs the footprint-fitted roof.
+            top_pitch = SPIRE_PITCH if rh_ and roof == "pyramidal" and shw <= SPIRE_MAX_M else MAPPED_PITCH[1]
+            k_ = min(max(k_, dmath.tan(math.radians(MAPPED_PITCH[0]))), dmath.tan(math.radians(top_pitch)))
             skel, skel_pitch = True, math.degrees(dmath.atan(k_))
             skel_cap = None if rh_ else SKEL_CAP_M
             shw = min(s1, (SKEL_CAP_M / k_) if skel_cap else s1)     # (the roof_rise below: the skeleton's)
@@ -1868,8 +1870,8 @@ def _plan(ring, attrs, neighbours, lat, lon, look, town, dense, west_town, alpin
                       and not str(spec.facade or "").startswith((OFFICE, PANEL))
                       and fm not in ("glass", "metal", "steel", "aluminium")
                       and spec.windows is not False and 3.6 <= spec.height <= 29.)
-    large_church = (landmark_kind in ("church", "cathedral") and cls != "chapel"
-                    and frlandmarkbuildings.large_church(hw, hl, abs(area)))
+    large_church = (landmark_kind == "cathedral" or (landmark_kind == "church" and cls != "chapel"
+                    and frlandmarkbuildings.large_church(hw, hl, abs(area))))
     spec.fr_church, spec.fr_church_era = _french_church_profile(spec, attrs, lat, lon, landmark_kind, large_church)
     if landmark_kind == "castle_ruin" and spec.fr_church:
         import frcastleruins
@@ -1894,6 +1896,8 @@ def _plan(ring, attrs, neighbours, lat, lon, look, town, dense, west_town, alpin
                 if custom is not None:
                     variant, spec.height, total = custom
                     spec.fr_landmark = (variant, total)
+                    if variant == "bayonne_sainte_marie":
+                        spec.fr_church_era = "gothic"
             if spec.fr_landmark is None and (cls not in CHURCH_CLASSES or len(ring) > 96):
                 spec.fr_church = None
         else:
@@ -6039,8 +6043,6 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
             if francehouses.ON:
                 if "has_parts" in a and a["has_parts"][i]:
                     at["has_parts"] = True
-                if at["class"] in CHURCH_CLASSES and isinstance(src_record, str):
-                    at["_src_way"] = src_record.partition("@")[0]
                 for field, values in historic_columns:
                     if values[i]:
                         at[field] = values[i]
@@ -6053,6 +6055,9 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
                         for field in FR_HISTORIC_FIELDS + BUILDING_USE_FIELDS:
                             if field in tags and field not in at:
                                 at[field] = tags[field]
+                if isinstance(src_record, str) and (at["class"] in CHURCH_CLASSES
+                                                    or frlandmarkbuildings.cathedral_candidate(at)):
+                    at["_src_way"] = src_record.partition("@")[0]
             if row_cols is not None and row_cols[i] != (None, None):
                 at = osmcolours.fill_from(at, row_cols[i])
             if pp_records and a.get("src_record") is not None:
@@ -6107,6 +6112,12 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
                 continue
             if bparts and francehouses.ON:
                 at["has_parts"] = True
+            cathedral = francehouses.ON and frlandmarkbuildings.cathedral_candidate(at) \
+                and frlandmarkbuildings.kind(at) == "cathedral"
+            if cathedral and at.get("has_parts") and not (bparts and any(p[1] is not None for p in bparts)):
+                # A parts flag without height-bearing geometry cannot provide a cathedral silhouette.
+                bparts = None
+                at.pop("has_parts", None)
             nyc_group = None
             if not bparts and nyc_rows and i in nyc_rows and nycmassing.takes(a, i):
                 # (no parts of its own: New York's measured setbacks, a band per roof level, its bulkheads too; its
@@ -6288,7 +6299,7 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
                 if frcastleruins.catalogue_evidence(at.get("name"), at.get("ref:mhs"), castle_lat, castle_lon):
                     at["_fr_castle_ruin"] = True
             keep_ruin = francehouses.ON and frlandmarkbuildings.is_castle_ruin(at)
-            pieces, drop = ([ring], 0.0) if (is_ml or mh > 0.5 or not flat or keep_ruin
+            pieces, drop = ([ring], 0.0) if (is_ml or mh > 0.5 or not flat or keep_ruin or cathedral
                 or str(at.get("class") or "") in BRIDGE_CLASSES) else ground_pieces(frame, ring, x0, y0, elev)
             if len(pieces) > 1:         # the pieces whose centre is this tile's (each piece in one tile)
                 pc_ = np.array([r_.mean(0) for r_ in pieces]) + [x0, y0]     # (clean rings: no closing point)
@@ -6512,6 +6523,9 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
         spec = plan(ring, at, int(sh) if look is None else 0, clat, clon, look, town, dense, west_town, alpine,
                     variety=variety)
         spec.min_h = mh
+        if spec.fr_landmark and (towers := frlandmarkbuildings.CHURCH_TOWER_SITES.get(spec.fr_landmark[0])):
+            spec.fr_landmark_towers = tuple((np.asarray(frame.geodetic_to_enu(lat, lon, 0.)[:2]) - (x0, y0), half)
+                                           for lat, lon, half in towers)
         # (a building drawn from its parts (the map's, New York's 3-D model's): its tank on its topmost part, the
         # building's storeys from its whole height; without, the setbacks took New York's tanks away)
         top_b = at.get("building_height")
@@ -8611,7 +8625,11 @@ def _sky_mesh(items, day=False, *, foundations=False):
             _ceiling(m, ring, (), z1, roof)
         if spec.roof == "pyramidal":    # (a tower's crown or a spire: its apex over the middle, sky_items)
             c = ring.mean(0)
-            top = (c[0], c[1], z1 + oriented_box(ring)[3] * dmath.tan(math.radians(roof_pitch(spec))))
+            hw = oriented_box(ring)[3]
+            rise = hw * dmath.tan(math.radians(roof_pitch(spec)))
+            if spec.skel and spec.roof_h and hw <= SPIRE_MAX_M:
+                rise = min(rise, spec.roof_h)
+            top = (c[0], c[1], z1 + rise)
             for i in range(n):
                 a, b = ring[i], ring[(i + 1) % n]
                 m.tri((a[0], a[1], z1), (b[0], b[1], z1), top, uv, uv, uv, wall)

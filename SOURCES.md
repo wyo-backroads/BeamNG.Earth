@@ -149,6 +149,10 @@ Baden-Wurttemberg (`owsproxy.lgl-bw.de`), Lower Saxony (`opendata.lgln.niedersac
   steam plumes and lights, the real cooling towers and chimneys.
 - **Bridge types** (the US National Bridge Inventory and Wikidata): trusses, arches, suspension and cable-stayed
   bridges, and their real spans and heights.
+- **French historic districts** (Ministère de la Culture via IGN / Géoportail de l’urbanisme, AC4, 6 December 2026).
+  The bundled extract keeps compact Sites patrimoniaux remarquables boundaries to infer stone setts on eligible
+  local streets. The extract is available under the [Licence Ouverte](https://www.geoportail-urbanisme.gouv.fr/cgu/).
+  [Géoplateforme WFS source](https://data.geopf.fr/wfs/ows) · `tools/gen_fr_historic_districts.py`.
 - **The Overture Maps file index**: a copy for when its server does not answer.
 - **Interstate mile references** (`server/mile_markers_us.json`): the restored Michigan DOT and Kentucky
   Transportation Cabinet inventory from the 1.7.0 custom build, dated 2026-10-23. Source URLs and calibration

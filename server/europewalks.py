@@ -255,17 +255,29 @@ def plan(spec, country, lon, lat, name, sidewalk, mapped_width, frontage, infer)
 
 
 def mapped_walk(feats, i):
-    """Profile of a sidewalk mapped as its own line."""
+    """Profile of a sidewalk or historic path mapped as its own line."""
+    import frhistoricpaving
     import mapgeom
     import roads
 
     classes, subclasses = feats.attrs.get("class"), feats.attrs.get("subclass")
-    if classes is None or str(classes[i]) != "footway" or int(feats.kind[i]) != mapgeom.LINE:
+    if classes is None or int(feats.kind[i]) != mapgeom.LINE:
         return None
+    cls = str(classes[i])
+    if cls not in frhistoricpaving.LOCAL_PATHS:
+        return None
+    subclass = str(subclasses[i] or "") if subclasses is not None else ""
     footways = feats.attrs.get("osm_footway")
-    if not ((subclasses is not None and str(subclasses[i]) == "sidewalk")
-            or (footways is not None and str(footways[i]) == "sidewalk")
-            or roads._rule_value(feats.rules.get("subclass"), i) == "sidewalk"):
+    footway = str(footways[i] or "") if footways is not None else ""
+    rule = roads._rule_value(feats.rules.get("subclass"), i)
+    sidewalk = cls == "footway" and "sidewalk" in (subclass, footway, rule)
+    if not sidewalk and not frhistoricpaving.enabled():
+        return None
+    raw = str(roads._surface_value(feats, i) or "").strip().lower()
+    historic = frhistoricpaving.walk_profile(feats, i, cls, footway or subclass or rule, raw)
+    if historic is not None:
+        return historic
+    if not sidewalk:
         return None
     if roads.unbuilt(feats, i):
         return None
@@ -277,7 +289,6 @@ def mapped_walk(feats, i):
     if width is None:
         width = roads._rule_value(feats.rules.get("width"), i)
     width = float(width) if width is not None and .55 <= float(width) <= 12. else 1.4
-    raw = str(roads._surface_value(feats, i) or "").strip().lower()
     surface = MAPPED_SURFACE.get(raw, MAPPED_SURFACE.get(roads.surface_token(raw), "light_asphalt"))
     return Walk(width, .2, .035, surface)
 

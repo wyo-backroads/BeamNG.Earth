@@ -29,6 +29,8 @@ DESIGNS = {
     'gothic_flanked': Design('cathedral', 'gable', ('gothic_flanked',), .35, .51, 'stone', (.94, .89, .79)),
     'gothic_twin_spire': Design('cathedral', 'gable', ('gothic_twin_spire', 'gothic_twin_spire'),
                                .33, .49, 'stone', (.91, .85, .76)),
+    'bayonne_sainte_marie': Design('cathedral', 'gable', ('gothic_twin_spire', 'gothic_twin_spire'),
+                                 29.5/85., 38./85., 'stone', (.92, .88, .80), True),
     'gothic_crossing': Design('cathedral', 'gable', ('gothic_crossing', 'belfry_cap', 'belfry_cap'),
                               .34, .51, 'stone', (.90, .85, .76)),
     'dijon_saint_benigne': Design('cathedral', 'gable', ('gothic_crossing', 'belfry_cap', 'belfry_cap'),
@@ -48,12 +50,21 @@ DESIGNS = {
 }
 
 SPIRED_CATHEDRALS = {'asymmetric', 'gothic_needle', 'gothic_flanked', 'gothic_twin_spire', 'gothic_crossing',
-                    'parish_spire'}
+                    'bayonne_sainte_marie', 'parish_spire'}
 # Dijon Tourisme records Saint-Bénigne's 93 m spire. IGN BD TOPO gives an 18.5 m
 # eave for Notre-Dame, whose crossing lantern is documented by Dijon Patrimoine.
-DIJON_CHURCH_SITES = {
+# The Ministry of Culture documents Sainte-Marie's 85 m twin spires and tiled nave.
+# IGN BD TOPO batiment.4120311 measures the nave's eave at 29.5 m. The larger
+# adjoining side aisles are the survey match for the footprint as a whole (14.6 m).
+CHURCH_SITES = {
+    'w72680580': ('bayonne_sainte_marie', 85., 29.5),
     'w41495874': ('dijon_saint_benigne', 93., None),
     'w41514630': ('dijon_notre_dame', None, 18.5),
+}
+CHURCH_WIKIDATA = {'Q1736171': 'w72680580', 'Q1711691': 'w41495874'}
+# Tower centres and approximate half widths from Bayonne's 2025 orthophoto.
+CHURCH_TOWER_SITES = {
+    'bayonne_sainte_marie': ((43.49074, -1.47763, 3.9), (43.49056, -1.47771, 4.3)),
 }
 CATHEDRAL_NAMES = ('cathédrale ', 'cathedrale ', 'cathedral ', 'basilique ', 'basilica ')
 CHURCH_NAMES = ('église ', 'eglise ', 'collégiale ', 'collegiale ', 'abbatiale ')
@@ -63,6 +74,7 @@ NAME_CLASSES = {'', 'yes', 'religious', 'public', 'civic', 'church', 'house', 'r
                 'place_of_worship', 'historic'}
 SOUTH = {'toulouse', 'southwest', 'basque', 'mediterranean', 'southern_alps', 'corsica'}
 CHURCHES = {'church', 'chapel', 'cathedral', 'basilica', 'collegiate_church'}
+CATHEDRAL_TYPES = {'cathedral', 'basilica'}
 FORTIFICATIONS = {'castle', 'fort', 'fortress', 'chateau', 'keep', 'citadel'}
 RUIN_LABELS = {'ruin', 'ruins'}
 NAMED_RUIN_CLASSES = NAME_CLASSES | RUIN_LABELS | FORTIFICATIONS
@@ -75,6 +87,12 @@ INTACT_VALUES = {'no', 'false', '0'}
 
 def _text(value):
     return str(value or '').strip().lower().replace('’', "'")
+
+
+def cathedral_candidate(attrs):
+    cls = _text(attrs.get('class'))
+    return (cls in CATHEDRAL_TYPES or _text(attrs.get('building')) in CATHEDRAL_TYPES
+            or (cls in NAME_CLASSES and _text(attrs.get('name')).startswith(CATHEDRAL_NAMES)))
 
 
 def castle_catalogue_candidate(attrs):
@@ -125,8 +143,7 @@ def kind(attrs):
             or _text(attrs.get('ruins')) in ('yes', 'true', '1')
             or any(w in name for w in ('ruines', 'ruins', "château d'eau", "chateau d'eau", 'water tower'))):
         return None
-    if (cls in ('cathedral', 'basilica') or tagged in ('cathedral', 'basilica')
-            or (cls in NAME_CLASSES and name.startswith(CATHEDRAL_NAMES))):
+    if cls in CATHEDRAL_TYPES or tagged in CATHEDRAL_TYPES or (cls in NAME_CLASSES and name.startswith(CATHEDRAL_NAMES)):
         return 'cathedral'
     if cls in CHURCHES or tagged in CHURCHES or (cls in NAME_CLASSES and name.startswith(CHURCH_NAMES)):
         return 'church'
@@ -158,20 +175,22 @@ def profile(spec, attrs, region, category, half, length, area):
                    or not large_church(half, length, area)):
         return None
     if category in ('church', 'cathedral'):
-        if area < 390. or length < 11. or half < 4.0:
+        if category == 'cathedral' and (area < 240. or length < 8. or half < 3.5):
             return None
         era = getattr(spec, 'fr_church_era', None) or era_from(attrs)
         source = attrs.get('height_src')
-        site = DIJON_CHURCH_SITES.get(attrs.get('_src_way'))
-        if site is None and attrs.get('wikidata') == 'Q1711691':
-            site = DIJON_CHURCH_SITES['w41495874']
-        if site is not None and _crossing_fits(spec):
+        site = CHURCH_SITES.get(attrs.get('_src_way')) or CHURCH_SITES.get(CHURCH_WIKIDATA.get(attrs.get('wikidata')))
+        if site is None and category == 'cathedral' and _text(attrs.get('name')) in (
+                'cathédrale sainte-marie de bayonne', 'cathedrale sainte-marie de bayonne'):
+            site = CHURCH_SITES['w72680580']
+        if site is not None and (site[0] == 'bayonne_sainte_marie' or _crossing_fits(spec)):
             variant, known_top, known_eave = site
             eave = known_eave
-            if source == 'ign_bdtopo_eave' and measured is not None and (known_top is None or measured < known_top):
+            if (variant != 'bayonne_sainte_marie' and source == 'ign_bdtopo_eave' and measured is not None
+                    and (known_top is None or measured < known_top)):
                 eave = measured
-            tip = measured if source != 'ign_bdtopo_eave' and source not in b.ML_HEIGHT_SOURCES else None
-            total = tip if tip is not None and tip > (eave or 0.) else known_top or eave/.41
+            tip = measured if source not in ('ign_bdtopo', 'ign_bdtopo_eave') and source not in b.ML_HEIGHT_SOURCES else None
+            total = known_top or (tip if tip is not None and tip > (eave or 0.) else eave/.41)
             eave = eave if eave is not None else total*DESIGNS[variant].eave
             return variant, eave, total
         if parish and area < 1050. and era not in ('romanesque', 'renaissance', 'baroque', 'neoclassical'):
@@ -179,7 +198,7 @@ def profile(spec, attrs, region, category, half, length, area):
                 variant = 'southern'
             else:
                 variant = 'parish_spire' if era == 'gothic' or b._hash01(spec.seed, 'parish tower') < .62 else 'parish_belfry'
-        elif era == 'gothic' and (measured is None or measured >= 18. or source == 'ign_bdtopo_eave'
+        elif era == 'gothic' and (measured is None or measured >= 18. or source in ('ign_bdtopo', 'ign_bdtopo_eave')
                                 or source in b.ML_HEIGHT_SOURCES):
             variation = b._hash01(spec.seed, 'Gothic cathedral spires')
             variant = 'gothic_needle'
@@ -214,6 +233,8 @@ def profile(spec, attrs, region, category, half, length, area):
         'estate': np.clip(half*.96 + 5., 8., 28.),
     }[category]
     source = attrs.get('height_src')
+    if category == 'cathedral' and era == 'gothic':
+        expected = max(expected, min(88., half*2.1 + length*.9 + 9.))
     if measured is None:
         levels = attrs.get('num_floors')
         leveled = levels is not None and np.isfinite(levels) and levels >= 1.
@@ -222,12 +243,15 @@ def profile(spec, attrs, region, category, half, length, area):
     elif source in b.ML_HEIGHT_SOURCES:
         total = max(float(expected), measured)
         eave = total * design.eave
-    elif source == 'ign_bdtopo_eave':
-        eave = measured
+    elif source == 'ign_bdtopo_eave' or (source == 'ign_bdtopo' and category == 'cathedral'):
+        rise = attrs.get('roof_rise')
+        rise = float(rise) if source == 'ign_bdtopo' and rise is not None and np.isfinite(rise) and rise > 0. else 0.
+        eave = max(2.5, measured - rise)
         # A surveyed eave stays in place. With no surveyed tip, avoid extrapolating
-        # the full church from the smaller eave fraction used for an estimated nave.
+        # from the smaller eave fraction used for an estimated nave. For cathedrals,
+        # the survey may describe a lower aisle or the roof, below the towers.
         fraction = .41 if variant in SPIRED_CATHEDRALS else design.eave
-        total = max(measured + 2.5, measured / fraction)
+        total = max(measured + 2.5, eave/fraction, expected if category == 'cathedral' else 0.)
     else:
         if measured < (10. if category in ('church', 'cathedral') else 4.):
             return None
@@ -352,6 +376,20 @@ def _separate_towers(towers):
     return len(towers) == 2 and math.hypot(*(towers[0][2]-towers[1][2])) > math.sqrt(2.)*(towers[0][3]+towers[1][3])
 
 
+def _mapped_towers(ring, sites, axis, across, forms):
+    """Fit the documented tower bases to the outline supplied by the tile."""
+    from frchurches import _inside_rectangle
+
+    towers = []
+    for k, (form, (point, half)) in enumerate(zip(forms, sites or ())):
+        for scale in (1., .80, .62):
+            size = half*scale
+            if _inside_rectangle(ring, point, axis, across, size+.12, size+.12):
+                towers.append((k, form, point, size))
+                break
+    return towers if _separate_towers(towers) else []
+
+
 def _twin_sites_fit(spec):
     import buildings as b
 
@@ -407,7 +445,7 @@ def _rose(mesh, a, q, minimum, top, stone, glass):
         mesh.tri((*centre, z), at(start, .20), at(stop, .20), *uv[:3], stone)
 
 
-def _towers(mesh, towers, axis, across, base, eave, roof_cap, total_top, looks, detail, windows, crossing_cover=None):
+def _towers(mesh, towers, axis, across, base, eave, roof_cap, total_top, looks, detail, windows, spire_cover=None):
     import buildings as b
     from frchurches import GOTHIC_CROWNS, _crown_roof, _cross, _gothic_crown, _hip_roof, _rect, _ring_section, _surface
 
@@ -449,8 +487,8 @@ def _towers(mesh, towers, axis, across, base, eave, roof_cap, total_top, looks, 
             if form == 'spire':
                 _crown_roof(mesh, square, p, head, rise, cover, 'needle')
             else:
-                spire_cover = crossing_cover if form == 'gothic_crossing' and crossing_cover is not None else cover
-                _gothic_crown(mesh, square, p, axis, across, size, head, rise, spire_cover, trim, form, detail=detail)
+                spire_mat = cover if spire_cover is None else spire_cover
+                _gothic_crown(mesh, square, p, axis, across, size, head, rise, spire_mat, trim, form, detail=detail)
             _cross(mesh, p, across, top-cross, cross, metal)
         else:
             cross = min(.61, size*.21) if form == 'bell' else 0.
@@ -500,7 +538,9 @@ def draw(mesh, spec, gmin, gmax, looks, ring, faces, *, lite=False, collision=Fa
     if crossing:
         towers = _crossing_towers(ring, centre, axis, across, length, half, design.towers, end)
     else:
-        towers = list(_tower_sites(ring, centre, axis, across, length, half, design.towers, design.family, end))
+        towers = _mapped_towers(ring, spec.fr_landmark_towers, axis, across, design.towers)
+        if not towers:
+            towers = list(_tower_sites(ring, centre, axis, across, length, half, design.towers, design.family, end))
         # A narrow wing can force both towers towards the same centre.
         if len(towers) == 2 and not _separate_towers(towers):
             towers.pop()
@@ -569,9 +609,13 @@ def draw(mesh, spec, gmin, gmax, looks, ring, faces, *, lite=False, collision=Fa
         if detail and pointed and i == front:
             _rose(mesh, a, a+edge, ground, min(roof(a), roof(a+edge)), trim, glass)
     b._underside(mesh, ring, (), base, stone, repeat=b.SIDING_UV_M)
-    crossing_cover = looks[f'{b.ROOF_SLATE_DARK}|0'] if crossing and design.clay else None
+    spire_cover = None
+    if variant == 'bayonne_sainte_marie':
+        spire_cover = trim
+    elif crossing and design.clay:
+        spire_cover = looks[f'{b.ROOF_SLATE_DARK}|0']
     _towers(mesh, towers, axis, across, base, eave, crown, total_top, (stone, trim, shade, cover, metal), detail, bells,
-            crossing_cover)
+            spire_cover)
     return True
 
 

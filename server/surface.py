@@ -234,6 +234,7 @@ def paint_roads(idx, lat, lon, feats_list, square, urban_fn=None, widths=None, e
     corners, no width tapers: nothing that waits on the session's lidar decisions, roads.quick_ground_parts; the
     tapers' bridge specs held a cold Bozeman stand-in 16.5 s). Pure (a new array)."""
     import europewalks
+    import frhistoricpaving
 
     european = europewalks.enabled()
     h, w = idx.shape
@@ -263,7 +264,7 @@ def paint_roads(idx, lat, lon, feats_list, square, urban_fn=None, widths=None, e
             pavement = roadsurf3.paint_coverage(geom, np.c_[c + 0.5, r + 0.5], w, h, False).any(axis=0)
     segs = {k: ([], []) for k in ROAD_ORDER}    # kind -> (segments (m, 4) in samples, half widths in samples)
     lawn, verge, grass_verge = ([], []), ([], []), ([], [])
-    footpaths = ([], [])
+    footpaths, stone_paths = ([], []), ([], [])
     seen = set()
     # The rural grass treatment is local to Romania and Hungary.
     eastern = european and 43. < la_c < 50. and 15. < lo_c < 31.
@@ -300,7 +301,9 @@ def paint_roads(idx, lat, lon, feats_list, square, urban_fn=None, widths=None, e
             return
         add(segs[kind], c, r, width / 2 + ROAD_EDGE_M)
         if band:
-            add(footpaths, c, r, (width + band) / 2 + ROAD_EDGE_M)
+            historic = kind == "cobble" and frhistoricpaving.contains(*((x[0] + x[-1]) / 2, (y[0] + y[-1]) / 2))
+            add(stone_paths if historic else footpaths,
+                c, r, (width + band) / 2 + ROAD_EDGE_M)
         if street is not None:
             for side, walk in street.walks():
                 # Independent strips leave the setback to the original ground.
@@ -309,7 +312,8 @@ def paint_roads(idx, lat, lon, feats_list, square, urban_fn=None, widths=None, e
                 offset = side * (width / 2 + walk.setback + walk.width / 2)
                 xy = roadsmod.offset_polyline(np.c_[(ll - ll[0]) * scale, np.zeros(len(ll))], offset)
                 wc, wr = to_px(*(xy[:, :2] / scale + ll[0]).T)
-                add(footpaths, wc, wr, walk.width / 2 + .15)
+                add(stone_paths if walk.surface == frhistoricpaving.WALK_SURFACE else footpaths,
+                    wc, wr, walk.width / 2 + .15)
             if not street.walks():
                 add(verge, c, r, width / 2 + ROAD_EDGE_M + .45)
         elif not walks:
@@ -348,7 +352,8 @@ def paint_roads(idx, lat, lon, feats_list, square, urban_fn=None, widths=None, e
                         seen.add(fid)
                         for ring in roadsmod.ground_parts(feats, i):
                             c, r = to_px(ring[:, 0], ring[:, 1])
-                            add(footpaths, c, r, walk.width / 2 + .15)
+                            add(stone_paths if walk.surface == frhistoricpaving.WALK_SURFACE else footpaths,
+                                c, r, walk.width / 2 + .15)
                 continue
             seen.add(fid)
             if pavement is not None and roadsurf3.replaces_ground_paint(specs[i]):
@@ -430,6 +435,15 @@ def paint_roads(idx, lat, lon, feats_list, square, urban_fn=None, widths=None, e
         out[mask(grass_verge) & np.isin(out, (GRASS, LAWN, DIRT, FOREST, DRYGRASS, CROP, FRENCH_CROP))] = GRASS
     if footpaths[0]:
         out[mask(footpaths)] = ROAD_MATERIAL["paved"]
+    if stone_paths[0]:
+        out[mask(stone_paths)] = ROAD_MATERIAL["cobble"]
+    if segs["cobble"][0] and frhistoricpaving.enabled() and not quick:
+        import roadcorners
+
+        pads = roadcorners.sett_pads(feats_list, urban_fn, widths, lonlat_bounds, ROAD_EDGE_M)
+        stone_corner = _pad_mask(pads, to_px, (h, w))
+        if stone_corner is not None:
+            out[stone_corner] = COBBLE
     for k in ROAD_ORDER:
         out[mask(segs[k])] = ROAD_MATERIAL[k]
     if pavement is not None:
@@ -444,6 +458,10 @@ def _corner_mask(feats_list, urban_fn, widths, lonlat_bounds, to_px, shape, grow
     (roadcorners.pads, their arcs grown by grow m), or None (none on the grid)."""
     import roadcorners
     pads = roadcorners.pads(feats_list, urban_fn, widths, lonlat_bounds=lonlat_bounds, grow=grow)
+    return _pad_mask(pads, to_px, shape)
+
+
+def _pad_mask(pads, to_px, shape):
     if not pads:
         return None
     h, w = shape
@@ -1269,9 +1287,8 @@ def paint_plazas(idx, lat, lon, feats_list, us_looks=None):
         sel = _plazas(feats)
         if sel is None:
             continue
-        sf = feats.attrs.get("surface")
         for i in np.flatnonzero(sel & (feats.kind == 3)):
-            sv = str(sf[i]).strip().lower() if sf is not None and sf[i] is not None else ""
+            sv = plazas.mapped_surface(feats, i)
             for part in feats.parts(i):
                 if not part or len(part[0]) < 3:
                     continue
@@ -1319,6 +1336,7 @@ FUEL_PAD_STATIONS = 4096        # stations' pads kept (a few small rings each)
 FRONTAGE_PAD_TILES = 512
 FRONTAGE_PAD_PREFIX = "frontage:"
 FRONTAGE_GRASS_PREFIX = FRONTAGE_PAD_PREFIX + "grass:"
+FRONTAGE_COBBLE_PREFIX = FRONTAGE_PAD_PREFIX + "cobble:"
 
 
 def paint_pads(idx, lat, lon, pads):
@@ -2074,11 +2092,13 @@ class Surface:
 
     def paint_ground_pads(self, idx, lat, lon):
         idx = paint_pads(idx, lat, lon, self.fuel_pads(lat, lon))
-        hard, grass = [], []
+        hard, grass, cobble = [], [], []
         for sid, rings in self.frontage_pad_items(lat, lon):
-            (grass if sid.startswith(FRONTAGE_GRASS_PREFIX) else hard).extend(rings)
+            dest = grass if sid.startswith(FRONTAGE_GRASS_PREFIX) else cobble if sid.startswith(FRONTAGE_COBBLE_PREFIX) else hard
+            dest.extend(rings)
         idx = paint_frontage_pads(idx, lat, lon, grass, GRASS)
-        return paint_frontage_pads(idx, lat, lon, hard)
+        idx = paint_frontage_pads(idx, lat, lon, hard)
+        return paint_frontage_pads(idx, lat, lon, cobble, COBBLE)
 
     def fuel_pads(self, lat, lon):
         """[(lat (k,), lon (k,))] of the kept pads within the points' bounding box (the painters'; never waits), and

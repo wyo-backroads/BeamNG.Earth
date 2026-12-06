@@ -63,14 +63,23 @@ def polygons(feats_list):
         m = surface._plazas(f)
         if m is None:
             continue
-        sf = f.attrs.get("surface")
         for i in np.flatnonzero(m):
-            v = str(sf[i]).strip().lower() if sf is not None and sf[i] is not None else ""
+            v = mapped_surface(f, i)
             for part in f.parts(i):
                 if len(part) and len(part[0]) >= 4:
                     out.append((np.asarray(part[0], np.float64), [np.asarray(h, np.float64) for h in part[1:]],
                                 v or None))
     return out
+
+
+def mapped_surface(feats, i):
+    from streetfront import tags_of
+
+    column = feats.attrs.get("surface")
+    raw = column[i] if column is not None else None
+    if not raw:
+        raw = tags_of(feats, i).get("surface")
+    return str(raw or "").strip().lower()
 
 
 # A US square mapped paving_stones (or nothing) was red brick (Fells Point's squares); New York's are mostly grey granite
@@ -134,8 +143,12 @@ def tag_look(tags):
 
 def paving(surface_value, lat, lon):
     """(material, m per repeat) of a square with this mapped surface at (lat, lon), None for an unpaved one."""
+    import frhistoricpaving
+
     if surface_value in UNPAVED:
         return None
+    if frhistoricpaving.can_use_setts(surface_value) and frhistoricpaving.contains(lon, lat):
+        return STONE
     if surface_value is None and 41.2 <= lat <= 51.3 and -5.4 <= lon <= 9.7:
         import europewalks
 
