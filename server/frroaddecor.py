@@ -84,7 +84,7 @@ def version():
         data = DATA.read_bytes()
     except OSError:
         data = b''
-    return (hashlib.sha256(b'fr-motorway-decor-12\0' + data).hexdigest()[:16], frspeedgantries.version(),
+    return (hashlib.sha256(b'fr-motorway-decor-13\0' + data).hexdigest()[:16], frspeedgantries.version(),
             _vms_catalogue()[1])
 
 
@@ -442,8 +442,11 @@ def plan(frame, row, context, box, elev, chunks=(), left_hand=False, *, occupied
     display = bool(row.get('display')) and clearance is None
     inferred = bool(row.get('inferred'))
     support = row.get('support')
+    single_carriageway = bool(row.get('single_carriageway'))
+    offset = row.get('display_offset_m') if display and single_carriageway else None
+    face_offset = float(offset) if isinstance(offset, Real) and np.isfinite(offset) else 0.
     lane_station = bool(controls or clearance is not None or support == 'box')
-    local_search = lane_station or inferred
+    local_search = lane_station or inferred or single_carriageway
     offsets = LANE_STATIONS if local_search else DISPLAY_STATIONS if display else (0.,)
     if seed is None or seed[0] > (9. if local_search else 24.):
         if len(offsets) < 2 or len(ways) < 2:
@@ -470,7 +473,7 @@ def plan(frame, row, context, box, elev, chunks=(), left_hand=False, *, occupied
     obj = dict(id=row['id'], through=dict(main_ids=ways, fr_bundled=True))
     panel = (dict(width=DISPLAY_WIDTH_M, height=DISPLAY_HEIGHT_M) if display else dict(width=3., height=1.2))
     count = int(row.get('heads', 0))
-    mounts = ('span', 'cantilever') if display and not lane_station and support != 'hoop' else ('span',)
+    mounts = ('span', 'cantilever') if display and not (lane_station or single_carriageway) and support != 'hoop' else ('span',)
     if display and support in ('pole', 'roadside'):
         mounts = ('cantilever',)
     if support == 'hoop' and not elevated:
@@ -500,8 +503,8 @@ def plan(frame, row, context, box, elev, chunks=(), left_hand=False, *, occupied
             station_speeds = lane_speeds(spec, station_controls, raw_speeds, inferred=inferred,
                                         tunnel_approach=bool(row.get('tunnel_approach')))
             positions = lane_positions(match, station_controls or 2) if station_controls or clearance is not None else ()
-            display_x = 0.
-            panels = [panel]
+            display_x = face_offset
+            panels = [dict(panel, offset=display_x)]
             if lane_station:
                 panels = [dict(width=3., height=2.9, offset=0.)]
                 if station_controls:
@@ -524,8 +527,8 @@ def plan(frame, row, context, box, elev, chunks=(), left_hand=False, *, occupied
             else:
                 result = throughsigns._assembly(frame, obj, pavements, at, heading, box, elev,
                                                decks, None, branch_panels=panels, match=match, check_span=True,
-                                               panel_offsets=lane_station,
-                                               single_carriageway=lane_station and mount != 'wide')
+                                               panel_offsets=lane_station or bool(display_x),
+                                               single_carriageway=(lane_station or single_carriageway) and mount != 'wide')
                 if mount == 'wide' and result is not None:
                     if not _verified_wide_span(pavements, match, result['poles']):
                         continue
@@ -540,7 +543,8 @@ def plan(frame, row, context, box, elev, chunks=(), left_hand=False, *, occupied
             heads = min(8, 2 + 2*count) if count > 0 and mount != 'cantilever' else 0
             message = _message(row, on_bridge=spec.deck) if display else ()
             result.update(display=display, heads=heads, road_width=match[4], message=message,
-                          display_x=display_x, lane_control=station_controls, lane_positions=positions,
+                          display_x=display_x, display_pictogram=row.get('display_pictogram'),
+                          lane_control=station_controls, lane_positions=positions,
                           lane_speeds=station_speeds, support=support, hoop=support == 'hoop', clearance_m=clearance,
                           inferred=inferred)
             if lights is None or lights.clear(result, DISPLAY_WIDTH_M):
@@ -606,20 +610,36 @@ def _pixels(message, width, height, centre):
     return dots
 
 
-def _tile_face(mesh, lit, dots, a, b, low, high, y):
+def _tile_face(mesh, dots, a, b, low, high, y):
     nearby = [p for p in dots if a < p[1] and p[0] < b and low < p[3] and p[2] < high]
     cuts = sorted({low, high, *(max(low, min(high, z)) for p in nearby for z in p[2:])})
     for z0, z1 in zip(cuts, cuts[1:]):
         left = a
-        for x0, x1 in sorted((max(a, p[0]), min(b, p[1])) for p in nearby if p[2] < z1 and p[3] > z0):
+        for x0, x1, material in sorted((max(a, p[0]), min(b, p[1]), p[4])
+                                      for p in nearby if p[2] < z1 and p[3] > z0):
             _rectangle(mesh, sm.BLACK, left, x0, z0, z1, y)
-            _rectangle(mesh, lit, x0, x1, z0, z1, y)
+            _rectangle(mesh, material, x0, x1, z0, z1, y)
             left = x1
         _rectangle(mesh, sm.BLACK, left, b, z0, z1, y)
 
 
-def _display(mesh, deck, message, *, markers=False, offset=0.):
-    """The same cabinet and mounting brackets fit every variable-message gantry."""
+def _crosswind_pixels(x, z, material):
+    """Red triangle and windsock as dots on the cabinet's LED grid."""
+    strokes = (((-10, -8), (0, 9), (10, -8), (-10, -8)),
+               ((4, -6), (4, 1), (3, 1), (-6, -5), (-5, -6), (4, -1)),
+               ((-3, -5), (-3, -3)), ((0, -3), (0, -1)))
+    grid = set()
+    for stroke in strokes:
+        for (x0, z0), (x1, z1) in zip(stroke, stroke[1:]):
+            steps = max(abs(x1-x0), abs(z1-z0))
+            grid.update((round(x0 + (x1-x0)*i/steps), round(z0 + (z1-z0)*i/steps)) for i in range(steps+1))
+    pitch, radius = .049, .019
+    return [(x+dx*pitch-radius, x+dx*pitch+radius, z+dz*pitch-radius, z+dz*pitch+radius, material)
+            for dx, dz in sorted(grid)]
+
+
+def _display(mesh, deck, message, *, markers=False, offset=0., pictogram=None):
+    """The cabinet's message and optional pictogram share one tiled LED face."""
     width, height = DISPLAY_WIDTH_M, DISPLAY_HEIGHT_M
     centre = deck+.79
     front, rear, bezel = -.653, -.335, .055
@@ -635,8 +655,12 @@ def _display(mesh, deck, message, *, markers=False, offset=0.):
         _rectangle(mesh, sm.BLACK, *bounds, front)
     lit = _material(mesh, LED_AMBER) if message else sm.BLACK
     seam = _material(mesh, LED_SEAM)
-    dots = [(left+offset, right+offset, bottom, top)
-            for left, right, bottom, top in _pixels(message, b-a, high-low, centre)]
+    text_left = a + 1.27 if pictogram == 'crosswind' else a
+    text_centre = (text_left + b)/2
+    dots = [(left+text_centre, right+text_centre, bottom, top, lit)
+            for left, right, bottom, top in _pixels(message, b-text_left, high-low, centre)]
+    if pictogram == 'crosswind':
+        dots.extend(_crosswind_pixels(a+.65, centre-.02, _material(mesh, LED_RED)))
     widths = np.linspace(a, b, DISPLAY_COLUMNS+1)
     heights = np.linspace(low, high, DISPLAY_ROWS+1)
     for i, (left, right) in enumerate(zip(widths, widths[1:])):
@@ -645,7 +669,7 @@ def _display(mesh, deck, message, *, markers=False, offset=0.):
         for j, (bottom, top) in enumerate(zip(heights, heights[1:])):
             gap_z = .006 if j else 0.
             _rectangle(mesh, seam, left+gap_x, right, bottom, bottom+gap_z, front)
-            _tile_face(mesh, lit, dots, left+gap_x, right, bottom+gap_z, top, front)
+            _tile_face(mesh, dots, left+gap_x, right, bottom+gap_z, top, front)
     for x in (offset-width*.32, offset+width*.32):
         mesh.box(sm.METAL, (x, -.342, deck+.32), (.082, .267, .31))
     if markers:
@@ -735,6 +759,7 @@ def draw(mesh, gantry):
         fra40clearance.draw(mesh, gantry)
         return
     support = gantry.get('support')
+    pictogram = gantry.get('display_pictogram')
     if support == 'box' or gantry.get('hoop'):
         hoop = gantry.get('hoop')
         controls = gantry.get('lane_control', 0)
@@ -754,7 +779,7 @@ def draw(mesh, gantry):
                                positions=gantry.get('lane_positions', ()),
                                speeds=speeds, tall=tall, lower=beam-.43 if tall else None)
         if gantry['display']:
-            _display(mesh, beam+.08, gantry.get('message', ()), offset=display_x)
+            _display(mesh, beam+.08, gantry.get('message', ()), offset=display_x, pictogram=pictogram)
         elif hoop and not tall:
             mesh.box(sm.BLACK, ((left+right)/2, .04, beam+.52), (3.25, .15, .415))
         return
@@ -764,7 +789,7 @@ def draw(mesh, gantry):
         mesh.box(sm.METAL, (0., .10, (base+top)/2), (.135, .17, (top-base)/2))
         mesh.box(sm.METAL, (0., .10, base+.12), (.16, .22, .12))
         mesh.box(sm.METAL, (0., -.20, deck+.34), (DISPLAY_WIDTH_M*.34, .15, .08))
-        _display(mesh, deck, gantry['message'], markers=True)
+        _display(mesh, deck, gantry['message'], markers=True, pictogram=pictogram)
         return
     for x, ground in zip(gantry['poles'], gantry['bases']):
         ground -= datum
@@ -783,7 +808,7 @@ def draw(mesh, gantry):
             for x in np.linspace(left, right, max(3, int(span/2.55)+1)):
                 mesh.box(sm.METAL, (x, y, deck+.53), (.028, .027, .54))
     if gantry['display']:
-        _display(mesh, deck, gantry.get('message', ()))
+        _display(mesh, deck, gantry.get('message', ()), offset=gantry.get('display_x', 0.), pictogram=pictogram)
     if controls := gantry.get('lane_control'):
         draw_lane_controls(mesh, controls, min(gantry['road_width'], controls*3.55), soffit+.82,
                            positions=gantry.get('lane_positions', ()), speeds=gantry.get('lane_speeds', ()))

@@ -23,6 +23,10 @@ SIGN_GAP_M = 70.
 MIN_MATCH_MARGIN_M = 8.
 SIDE_REACH_M = 18.
 ROAD_CLASSES = frozenset(('motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'unclassified', 'residential'))
+# DSR reports both 110 RAPPEL faces at the northbound Millau bridgehead.
+# The photograph identifies one outside shoulder and one median face.
+# https://images.trvl-media.com/place/6160043/20347f7e-0428-40b7-aab4-10485f048d1c.jpg
+REVIEWED_MEDIAN_REPEATS = frozenset(((440685, 30248, -110), (440685, 30249, -110)))
 
 
 @lru_cache(maxsize=1)
@@ -32,7 +36,7 @@ def _load():
         rows = np.load(io.BytesIO(gzip.decompress(data)), allow_pickle=False)
         if rows.ndim != 1 or rows.dtype != ROW or np.any(rows['lat'][1:] < rows['lat'][:-1]):
             raise ValueError('Invalid survey index')
-        return 'fr-speed-survey-1:' + hashlib.sha256(data).hexdigest()[:16], rows
+        return 'fr-speed-survey-2:' + hashlib.sha256(data).hexdigest()[:16], rows
     except (OSError, ValueError, EOFError):
         return None, np.zeros(0, dtype=ROW)
 
@@ -118,7 +122,7 @@ def placements(frame, box, context, elev, decks, source, native, other, rows):
     pavements = context.pavements(frame, ll, False)
     outlines = exitsigns._outlines(pavements)
     candidates = []
-    for (x, y), point, signed in zip(ll, points, rows['speed']):
+    for (x, y), point, (lat, lon, signed) in zip(ll, points, rows):
         match = _match(pavements, point)
         if match is None:
             continue
@@ -157,6 +161,9 @@ def placements(frame, box, context, elev, decks, source, native, other, rows):
             sign = dict(kind='rappel' if repeat else 'speed', centre=[*centre, datum], travel=travel, bottom=bottom,
                         width=width, height=height, kmh=kmh, road_point=station, road_id=road_id,
                         source='DSR VMA 2025-11')
+            if ((lat, lon, signed) in REVIEWED_MEDIAN_REPEATS and near[2].cls == 'motorway'
+                    and travel[1] > .90):
+                sign['reviewed_median'] = True
             candidates.append((not repeat, round(distance, 2), x, y, sign))
             break
     selected = []

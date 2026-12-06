@@ -7,7 +7,9 @@ import numpy as np
 
 import frregulatory
 import frspeedmedian
+import frspeedsurvey
 import geodesy
+import mapgeom
 import signroads
 import speedsigns
 
@@ -86,6 +88,37 @@ class FrenchMedianSpeedTest(unittest.TestCase):
         self.assertGreater(draw.call_args.args[1]['centre'][1], 256.)
         self.assertLess(owner[0][:, 1].min(), 241.)
         self.assertGreater(owner[0][:, 1].max(), 256.)
+
+    def test_millau_survey_duplicates_produce_one_shoulder_and_one_median_face(self):
+        frame = geodesy.EnuFrame(44.0683, 3.02484)
+        main = ('a75-north', signroads.Spec(10.4, 'motorway', True, 1, kmh=110.),
+                np.array([[-3., -200., 0.], [-3., 200., 0.]]), 10.4)
+        opposite = ('a75-south', signroads.Spec(10.4, 'motorway', True, -1, kmh=130.),
+                    np.array([[-16., -200., 0.], [-16., 200., 0.]]), 10.4)
+        context = SimpleNamespace(pavements=lambda *_: signroads.Pavements([main, opposite]))
+        feats = mapgeom.empty('roads')
+        feats.rules['max_speed_kmh'] = None
+        rows = np.array([(440685, 30248, -110), (440685, 30249, -110)], dtype=frspeedsurvey.ROW)
+
+        def build(tx):
+            return speedsigns.build_tile(frame, tx, 0, flat, context, mph=False, french=True, source_roads=feats)
+
+        with (patch.object(speedsigns, 'place', return_value=np.empty((0, 12))),
+              patch('frrappel.version', return_value=None),
+              patch.object(frspeedsurvey, 'records', return_value=rows),
+              patch.object(frspeedsurvey, '_verified_speed', return_value=True),
+              patch.object(frregulatory, 'draw_sign', wraps=frregulatory.draw_sign) as draw):
+            self.assertIsNone(build(-1))
+            self.assertIsNotNone(build(0))
+            shoulder, median = (call.args[1] for call in draw.call_args_list)
+            self.assertEqual([(face['kind'], face['kmh']) for face in (shoulder, median)], [('rappel', 110)] * 2)
+            np.testing.assert_array_equal(shoulder['travel'], median['travel'])
+            self.assertGreater(shoulder['centre'][0], 0.)
+            self.assertLess(median['centre'][0], 0.)
+            draw.reset_mock()
+            with patch.object(frspeedsurvey, 'REVIEWED_MEDIAN_REPEATS', ()):
+                self.assertIsNotNone(build(0))
+                self.assertEqual(draw.call_count, 1)
 
     def test_paired_overtaking_stack_reuses_both_regulatory_faces(self):
         roads = [highway(20.), highway(36., fid='a16-west', direction=-1)]

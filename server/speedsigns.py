@@ -347,7 +347,7 @@ def build_tile(frame, tx, ty, elev, context, decks=(), left_hand=False, mph=True
     if de_on:                   # (Germany's zone signs: dezones.py)
         import dezones
         signs, extra = dezones.tile(frame, box, elev, context, signs, decks, left_hand, mph)
-    repeats, stacks, supplementary = [], [], []
+    repeats, stacks, surveyed, supplementary = [], [], [], []
     if french and not mph and face == STYLE_VIENNA:
         import frregulatory
         import frrappel
@@ -400,7 +400,8 @@ def build_tile(frame, tx, ty, elev, context, decks=(), left_hand=False, mph=True
         if not left_hand:
             try:
                 import frspeedmedian
-                median = frspeedmedian.placements(frame, box, context, elev, signs, [*stacks, *repeats], decks)
+                reviewed_pairs = [sign for sign in surveyed if sign.get('reviewed_median')]
+                median = frspeedmedian.placements(frame, box, context, elev, signs, [*stacks, *repeats, *reviewed_pairs], decks)
                 if median:
                     supplementary.append(frregulatory.mesh(median, (*box[:2], 0.)))
             except CancelledError:
