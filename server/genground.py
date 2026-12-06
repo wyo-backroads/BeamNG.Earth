@@ -114,7 +114,7 @@ LAND_USE_KIND = {
     **{c: WETLAND for c in ("wetland", "marsh", "swamp", "bog", "reedbed")},
     # (stage 2: OSM's surfaces and patterns)
     "orchard": ORCHARD, "vineyard": VINEYARD, "allotments": ALLOTMENT, "greenhouse_horticulture": GREENHOUSE,
-    "cemetery": CEMETERY, "grave_yard": CEMETERY, "track": TARTAN, "railway": GRAVEL,
+    "track": TARTAN, "railway": GRAVEL,
     **{c: BUILT if c == "residential" else LOT for c in farmmask.SETTLEMENT_CLASSES},
 }
 # a pitch's surface (OSM surface=*) -> kind; without one, by its sport, else grass
@@ -519,6 +519,10 @@ def polygon_kind(layer, f, i):
     surf = _attr(f, "surface", i) or str(tags.get("surface") or "").strip().lower()
     if layer == "water":
         return (POOL if cls == "swimming_pool" or tags.get("leisure") == "swimming_pool" else WATER), 2
+    if (cls in ("cemetery", "grave_yard") or tags.get("landuse") == "cemetery"
+            or tags.get("amenity") == "grave_yard"):
+        # Grave markers are physical scenery. Give them a ground surface without baked-in stones.
+        return SURFACE_KIND.get(surf, LAWN), 0
     if layer == "infrastructure":
         if cls in INFRA_KIND:
             return INFRA_KIND[cls], 3

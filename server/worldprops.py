@@ -129,8 +129,9 @@ def tile_props(frame, tx, ty, md, elev, lamps=None, *, ground=None):
                                                (x0 - reach, y0 - reach, x1 + reach, y1 + reach)))
         placed.extend(mapped)
     farm = _farm_rows(frame, tx, ty, md, elev, box, land, blds, placed)
+    cemetery = _cemetery_rows(frame, tx, ty, md, elev, ground, box, land, infra, bld_rings)
     if not placed:
-        return farm, skip
+        return farm + cemetery, skip
     z = np.full(len(placed), np.nan)
     if ground is not None:
         on_ground = np.array(["lamp_id" not in p and p.get("ground", True) for p in placed])
@@ -151,7 +152,37 @@ def tile_props(frame, tx, ty, md, elev, lamps=None, *, ground=None):
         if p.get("mount_level") is not None:
             row.append(p["mount_level"])  # internal, before furniture emits its Forest rows
         (lamps if "lamp_id" in p else rows).append(row)
-    return rows + farm, skip
+    return rows + farm + cemetery, skip
+
+
+def _cemetery_rows(frame, tx, ty, md, elev, ground, box, land, infrastructure, building_rings):
+    import cemeteries
+    import roadrecovery
+    import roads
+
+    def build():
+        areas = [*land, *infrastructure]
+        present, clipped = cemeteries.source_coverage(frame, box, areas)
+        if not present:
+            return []
+        if clipped:
+            keys = roads.cells_of_tile(frame, tx, ty, margin=cemeteries.SPAN_M)
+            areas = [*_layer(md, keys, 'land_use', strict=True, dedup=False),
+                     *_layer(md, keys, 'infrastructure', strict=True, dedup=False)]
+        keys = roads.cells_of_tile(frame, tx, ty, margin=32.)
+        paths = _layer(md, keys, 'roads', strict=True, dedup=False)
+        xys, own, first, last, bounds = building_rings()
+        near = ((bounds[:, 0] <= box[2] + 3.) & (bounds[:, 1] >= box[0] - 3.)
+                & (bounds[:, 2] <= box[3] + 3.) & (bounds[:, 3] >= box[1] - 3.))
+        outlines = [xys[k][a:b] for k, a, b in zip(own[near], first[near], last[near])]
+
+        def source_ground(x, y):
+            lat, lon, _ = frame.enu_to_geodetic(x, y, 0.)
+            return frame.geodetic_to_enu(lat, lon, np.asarray(elev(lat, lon), float))[2]
+
+        return cemeteries.layout(frame, box, areas, infrastructure, paths, outlines, ground or source_ground)
+
+    return roadrecovery.detail('mapped cemetery props', build, fallback=[], recovery_tile=(tx, ty))
 
 
 def _farm_rows(frame, tx, ty, md, elev, box, land, blds, placed):

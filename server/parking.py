@@ -6,7 +6,8 @@ Stall markings (lot_markings, aisle_markings): the same rows, drawn as white lin
 lane lines are (a line_white ribbon in the road mesh). A mapped lot (class "parking", unless its surface
 is grass or gravel) gets a divider and a line across the head of each stall. A lot that the map gives
 only as its aisles (road subclass parking_aisle) gets the same lines along both sides of each aisle.
-The asphalt under them is the ground itself (surface.paint_lots, surface.photo_lots).
+Mapped lots use asphalt painted into the ground (surface.paint_lots, surface.photo_lots).
+Generated aisle bays have a separate paved surface, with paint drawn above it.
 
 The stock system spawns its parked cars onto the spots of a sites object and moves them to spots near the
 player as the player drives (the mod's parking.lua feeds it these). Each spot is a row [x, y, z, heading]:
@@ -417,7 +418,7 @@ def _line_chunk(a, b):
                   [round(float(b[0]), 3), round(float(b[1]), 3), round(float(b[2]), 3)]]}
 
 
-def _boxed_chunks(segs, box):
+def _boxed_chunks(segs, box, *, parking_surface=None):
     """2-point line chunks of segs [((x, y, z), (x, y, z))] clipped to the half-open tile box."""
     x0, y0, x1, y1 = box
     if x1 - x0 <= MARK_EDGE_M or y1 - y0 <= MARK_EDGE_M:
@@ -431,7 +432,10 @@ def _boxed_chunks(segs, box):
         p, q = got
         if math.hypot(q[0] - p[0], q[1] - p[1]) < MIN_MARK_M:
             continue
-        out.append(_line_chunk(p, q))
+        chunk = _line_chunk(p, q)
+        if parking_surface is not None:
+            chunk["parking_surface"] = parking_surface
+        out.append(chunk)
     return out
 
 
@@ -527,16 +531,18 @@ def _row_spots(rows, box, z_at=None):
     return [[round(x, 2), round(y, 2), round(z, 2), h, kind] for x, y, z, h, kind in result]
 
 
-def _row_paint(rows, box, z_at=None):
-    segments = []
+def _row_paint(rows, box, z_at=None, *, with_paving=False):
+    ground_segments, paved_segments = [], []
     for row in rows:
         if not row.paint:
             continue
+        segments = paved_segments if with_paving and row.pave else ground_segments
         for a, b in _groups(row.keep):
             segments.extend(zip(row.entry[a:b+2], row.head[a:b+2]))
             if row.head_line:
                 segments.append((row.head[a], row.head[b+1]))
-    chunks = _boxed_chunks(segments, box)
+    chunks = _boxed_chunks(ground_segments, box, parking_surface="ground")
+    chunks.extend(_boxed_chunks(paved_segments, box, parking_surface="frontage"))
     if z_at is not None and chunks:
         points = np.array([n[:2] for c in chunks for n in c['n']])
         z = np.asarray(z_at(*points.T)).reshape(-1, 2)
@@ -661,7 +667,7 @@ def finish_layout(frame, tx, ty, md, ground, items, existing, near_roads, aisles
             for row in _clear_rows(((None, row) for row in _lot_bands(ring, box)), blockers, corridors, occupied=occupied):
                 row.paint = False
                 rows.append(row)
-    marks = [*_pave_rows(rows), *_row_paint(rows, box, ground)]
+    marks = [*_pave_rows(rows), *_row_paint(rows, box, ground, with_paving=True)]
     if existing is None:
         return None, marks
     pts = np.asarray([r[:2] for r in existing]).reshape(-1, 2)

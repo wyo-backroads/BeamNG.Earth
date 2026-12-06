@@ -14,6 +14,7 @@ import numpy as np
 import dnp
 import frlocaldirections as local
 import frprioritywarning
+import frradioplaques
 import frregulatorymesh
 import frroadmesh
 import frwarningart
@@ -130,8 +131,8 @@ def _plate(code, supplement, value):
         return supplement, ''
     if code == 'A13A' and supplement in ('M9', 'M9Z') and _winter_legend(value) == 'ECOLE':
         return 'M9Z', 'ÉCOLE'
-    if code == 'CE22' and supplement in ('M9', 'M9Z') and _winter_legend(value) in ('APRR', 'SANEF', 'INFO-ROUTE'):
-        return 'M9Z', _winter_legend(value)
+    if code == 'CE22' and supplement in ('M9', 'M9Z') and (label := frradioplaques.legend(value)):
+        return 'M9Z', label
     if supplement in ('M9', 'M9Z') and (legend := WINTER_LEGENDS.get(code, {}).get(_winter_legend(value))):
         return 'M9Z', legend
     return None
@@ -417,10 +418,8 @@ def _post_locations(site, road, travel, eyes, line, station, sense, edge, side, 
 
 def _draw_plate(mesh, width, height, plate):
     kind, text = plate
-    if plate == ('M9Z', 'APRR'):
-        from frmotorwaymarkers import aprr_plaque
-
-        return aprr_plaque(mesh, height, width) + .035
+    if kind == 'M9Z' and (top := frradioplaques.draw(mesh, text, height, width)) is not None:
+        return top + .035
     if kind == 'M6A' or kind in frregulatorymesh.PARKING_EXTENTS:
         return frregulatorymesh.parking_plate(mesh, width, height, kind, text)
     lines = _WINTER_LINES.get(text, (text,))

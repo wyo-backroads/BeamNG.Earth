@@ -73,6 +73,8 @@ FRONTAGE_ASPHALT = "bne_eu_frontage_asphalt"
 FRONTAGE_REPEAT_M = 5.
 FRONTAGE_TERRAIN_REPEAT_M = 4.
 FRONTAGE_TEXEL_M = .2
+# Clearance includes the stall line and asphalt's separate draping tolerances.
+PARKING_MARK_LIFT = {"ground": .007, "frontage": LIFT["frontage"] + .008}
 
 # Dirt and gravel strips (from PR #455 by AnthonyGraceffa; roads.DIRT_STRIPS): BeamNG's continuous rutted road strips
 # (roads.DIRT_LOOK, our copies in dirtroad.materials.json) over the ground photo's tint, fading into the ground.
@@ -1607,6 +1609,7 @@ def build(frame, chunks, elev, origin, lift=0.0, clip=None, follow=False, q=None
             # This ribbon still fits the paint and abutments above. The colliding slab supplies its opaque asphalt.
             continue
         k = len(left)
+        ground_lift = PARKING_MARK_LIFT.get(c.get("parking_surface"), LIFT[layer])
         if fz is None:
             cur_lift = np.full(k, lift)
             if len(deck_abuts) and k >= 2:
@@ -1625,7 +1628,7 @@ def build(frame, chunks, elev, origin, lift=0.0, clip=None, follow=False, q=None
                     w1 = np.clip(s_from_end / 4.0, 0.0, 1.0)
                     cur_lift = np.minimum(cur_lift, DECK_SKIN + (lift - DECK_SKIN) * w1)
             lift_2k = np.concatenate((cur_lift, cur_lift))
-            z = u[k0:k0 + 2 * k] + LIFT[layer] + lift_2k
+            z = u[k0:k0 + 2 * k] + ground_lift + lift_2k
             k0 += 2 * k
         else:                                   # on a deck: over its opaque concrete top
             bk = _bank_rows(c, k)
@@ -1678,7 +1681,7 @@ def build(frame, chunks, elev, origin, lift=0.0, clip=None, follow=False, q=None
             P[-1], UV[-1], tri = pp, uu, tt + nverts
         T.append(tri)
         M.append(np.full(len(tri), mi))
-        TL.append(np.full(len(tri), np.nan if fz is not None else LIFT[layer] + lift))
+        TL.append(np.full(len(tri), np.nan if fz is not None else ground_lift + lift))
         RI.append(np.full(len(tri), len(rpar)))  # only emitted ribbons have a fade parameter row
         RW.append(np.full(len(tri), str(c.get("fid", "")).startswith("osm-raceway-")))
         ends = c.get("fends") or (1, 1)
@@ -1752,6 +1755,11 @@ def build(frame, chunks, elev, origin, lift=0.0, clip=None, follow=False, q=None
                 batches = [(dr & ~asphalt, .002), (asphalt, .004)]
             else:
                 batches = [(dr & ~front, road_tol(q)), (front, .004)]
+            parking_lifts = {k + lift for k in PARKING_MARK_LIFT.values()}
+            parking_paint = (dr & np.isin(TL, tuple(parking_lifts))
+                             if any(c.get("parking_surface") for _, c in rbc) else None)
+            if parking_paint is not None:
+                batches = [(m & ~parking_paint, t) for m, t in batches]
             wear = np.isin(TL, [LIFT[k] + lift for k in WEAR_STRIPS]) & dr
             if wear.any():                          # (the wear strips: their own looser batch, WEAR_TOL)
                 batches = [(m & ~wear, t) for m, t in batches] + [(wear, WEAR_TOL)]
@@ -1765,6 +1773,10 @@ def build(frame, chunks, elev, origin, lift=0.0, clip=None, follow=False, q=None
                 batches = [(m & ~RW, t, None) for m, t in batches] + [(m & RW, t, float("inf")) for m, t in batches]
             else:
                 batches = [(m, t, None) for m, t in batches]
+            if parking_paint is not None:
+                # A thin stripe may cover just one side of a steep terrain cell. Seat it
+                # on that cell's surface rather than pinning it to the cell's lowest point.
+                batches.append((parking_paint, .002, float("inf")))
             batches = [(m, t, st, None) for m, t, st in batches]
             if SURFACE_V2:          # (each overlay lift its own batch, raised where the ground bulges past MARK_MIN_M)
                 v2 = []
@@ -1776,8 +1788,8 @@ def build(frame, chunks, elev, origin, lift=0.0, clip=None, follow=False, q=None
                             continue
                         sel = m & (TL == L)
                         rest &= ~sel
-                        v2.append((sel, t, st, max(0.0, up - MARK_MIN_M),
-                                   0 if float(L) == LIFT["mark"] + lift else FOLLOW_REFINE))
+                        paint = float(L) == LIFT["mark"] + lift or float(L) in parking_lifts
+                        v2.append((sel, t, st, max(0.0, up - MARK_MIN_M), 0 if paint else FOLLOW_REFINE))
                     v2.append((rest, t, st, None, 0))
                 batches = v2
             else:

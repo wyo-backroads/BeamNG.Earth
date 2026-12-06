@@ -63,7 +63,7 @@ class _Built:
     index, masks, tunnel holes, .ter), and the cache's Build of it."""
 
     def __init__(self, test, cache_dir, chunks, cx, cy, out, holes=False, surface=None, frame=None, fault=False,
-                 pool_data=None):
+                 site_data=None):
         frame = frame or test.frame
         name, ter = f"hm_{int(cx)}_{int(cy)}.png", f"hm_{int(cx)}_{int(cy)}.ter"
         self.bc = blockcache.begin(cache_dir, frame, 16, cx, cy, SIZE, test.q, ("test",), None, surface, chunks)
@@ -79,15 +79,20 @@ class _Built:
                 revisit.fault()
             return elev(la, lo)
         keep = {}
-        def pool_cut(u, _keep):
-            import swimmingpools
-            return swimmingpools.carve(u, pool_data['poolCuts'], cx, cy, heightmap.SQUARE)
+        def finish_sites(u, _keep):
+            if site_data.get('sportPads'):
+                import sportsgrade
+                u = sportsgrade.Grade(frame, site_data['sportPads']).grid(u, cx, cy)
+            if site_data.get('poolCuts'):
+                import swimmingpools
+                u = swimmingpools.carve(u, site_data['poolCuts'], cx, cy, heightmap.SQUARE)
+            return u
 
         info = heightmap.generate(frame, counted, os.path.join(out, name), cx, cy, q=test.q, size=SIZE, keep=keep,
                                   chunks=chunks, ground_at=(0.0, 0.0), disk=self.bc.disk if self.bc else None,
-                                  post=pool_cut if pool_data is not None else None)
-        if pool_data is not None:
-            info.update(pool_data)
+                                  post=finish_sites if site_data is not None else None)
+        if site_data is not None:
+            info.update(site_data)
         idx = material_index(keep["u"])
         info["layers"] = surfacemod.write_masks(idx[::-1], out, name[:-4])
         info["surfaceComplete"] = info["roadsComplete"] = True
@@ -150,13 +155,26 @@ class BlockCacheTest(unittest.TestCase):
                                          lambda xy: np.full(len(xy), rim - .08)))
         pools = {'poolCuts': swimmingpools.excavation(basin), 'poolWater': swimmingpools.native_water(basin)}
         self.assertEqual(len(pools['poolWater']), 1)
-        miss = _Built(self, self.cache, heightmap.ChunkCache(), 0., 0., self.out('pool-a'), pool_data=pools)
+        miss = _Built(self, self.cache, heightmap.ChunkCache(), 0., 0., self.out('pool-a'), site_data=pools)
         hit = _Built(self, self.cache, heightmap.ChunkCache(), 0., 0., self.out('pool-b'))
         self.assertTrue(miss.kept)
         self.assertIsNotNone(hit.hit)
         self.assertEqual(hit.info['poolWater'], pools['poolWater'])
         self.assertLess(hit.info['groundZ'], pools['poolWater'][0][2] - swimmingpools.DEPTH_M)
         self.assertEqual(_files(self.out('pool-a'), miss.info, 0, 0), _files(self.out('pool-b'), hit.info, 0, 0))
+
+    def test_sports_terrain_pad_survives_a_cache_hit(self):
+        level = 14.25
+        ring = [[-16, -24], [16, -24], [16, 24], [-16, 24]]
+        sites = {'sportPads': [(1536., level, 8., [ring])]}
+        cold = self.out('sports-cold')
+        warm = self.out('sports-warm')
+        miss = _Built(self, self.cache, heightmap.ChunkCache(), 0., 0., cold, site_data=sites)
+        hit = _Built(self, self.cache, heightmap.ChunkCache(), 0., 0., warm)
+        self.assertTrue(miss.kept)
+        self.assertIsNotNone(hit.hit)
+        self.assertAlmostEqual(hit.info['groundZ'], level, places=2)
+        self.assertEqual(_files(cold, miss.info, 0, 0), _files(warm, hit.info, 0, 0))
 
     def test_cached_block_equals_rebuilt(self):
         """A miss keeps the block; a later build (new process: empty memory) is a hit, byte for byte the rebuild's;

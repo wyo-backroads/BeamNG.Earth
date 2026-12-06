@@ -3501,6 +3501,10 @@ class Server:
                                              (box[0] - 8, box[1] - 8, box[2] + 8, box[3] + 8),
                                              bridges=lambda: anchor.bridges)
 
+        import sportsgrade
+        mapped_sports = blockworker._mapped_sports(self.mapdata, self.dem, anchor.frame, box)
+        drawn = sportsgrade.Grade(anchor.frame, mapped_sports[2]).wrap(drawn)
+
         def drawn_ground(x, y):
             return roadmeshmod.drawn_ground(anchor.frame, drawn, np.c_[x, y], self.anchor_q(anchor))
 
@@ -3811,7 +3815,8 @@ class Server:
                                  clip=box, follow=True, q=q, drawn=drawn)
         mesh = plazas.merge(mesh, paint)
         sport_plan, sport_gear, sport_fences = blockworker._sports_tile(
-            self.mapdata, anchor.frame, box, elev, drawn, q, near_roads, chunks, frontage_country, origin)
+            self.mapdata, anchor.frame, box, elev, drawn, q, near_roads, chunks, frontage_country, origin,
+            mapped=mapped_sports)
         mesh = blockworker._with_sports(mesh, sport_plan, anchor.frame, anchor.frame, box, drawn, origin, q)
         pool_parts = blockworker._swimming_pool_parts(self.mapdata, anchor.frame, box)
         pool_mesh = blockworker._swimming_pool_mesh(pool_parts, anchor.frame, anchor.frame, box, drawn, origin, q)
@@ -5068,15 +5073,15 @@ class Server:
 
         l0_st = {}              # (a provisional block's L0 roads: its painted roads' corridors flattened, l0roads.py)
         def heights():
-            pool_data, pool_post = ({}, None) if provisional else blockworker._pool_terrain(
-                self.mapdata, anchor.frame, cx, cy, self.layout.block, gen, q)
+            site_data, site_post = ({}, None) if provisional else blockworker._terrain_sports_and_pools(
+                self.mapdata, self.dem, anchor.frame, cx, cy, self.layout.block, gen, q)
             info = heightmap.generate(anchor.frame, with_fields if field_heights is not None else gen,
                                       os.path.join(self.out_dir, name), cx, cy, q=q,
                                       size=self.layout.block, keep=keep, chunks=None if provisional else anchor.chunks,
                                       ground_at=ground_at,
                                       post=l0roads.post_for(anchor.frame, self.surface, cx, cy, self.layout.block, l0_st)
-                                      if provisional else pool_post, disk=bc.disk if bc is not None else None)
-            info.update(pool_data)
+                                      if provisional else site_post, disk=bc.disk if bc is not None else None)
+            info.update(site_data)
             if field_heights is not None:
                 part_s['farmRelief'] = field_heights.seconds
                 if anchor.chunks is not None and field_heights.incomplete:

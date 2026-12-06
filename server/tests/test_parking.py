@@ -197,6 +197,31 @@ class AisleTest(unittest.TestCase):
         for x, y, *_ in spots:
             self.assertTrue(any(parking.Path(c['poly']).contains_points([[x, y]])[0] for c in paving))
 
+    def test_stall_paint_is_above_the_generated_asphalt(self):
+        from types import SimpleNamespace
+        import roadmesh
+        from test_roads import FRAME, flat
+
+        aisle = self.aisle('a', (5., 40.), (75., 40.))
+        md = SimpleNamespace(cell=lambda *_a, **_k: SimpleNamespace(layers={}))
+        _, chunks = parking.finish_layout(FRAME, 0, 0, md, _z, None, [], [aisle], {'a'})
+        self.assertTrue(any(c.get('parking_surface') == 'frontage' for c in chunks))
+        for lift in (0., .025):
+            with self.subTest(lift=lift):
+                mesh = roadmesh.build(FRAME, chunks, flat, (0., 0., 0.), lift,
+                                      clip=(0., 0., 80., 80.), follow=True, q=1/32)
+                vertices, faces, _, materials, ids = mesh[:5]
+                paint = vertices[faces[ids == materials.index('line_white')], 2]
+                asphalt = vertices[faces[ids == materials.index(roadmesh.FRONTAGE_ASPHALT)], 2]
+                self.assertGreater(paint.min() - asphalt.max(), .006)
+                self.assertLess(paint.max() - asphalt.max(), .010)
+
+        # Parking painted on the terrain keeps the ordinary ground offset.
+        ordinary = parking.lot_markings([np.array([[10., 10.], [65., 10.], [65., 65.], [10., 65.]])],
+                                        (0., 0., 80., 80.), _z)
+        self.assertTrue(ordinary)
+        self.assertTrue(all(c.get('parking_surface') == 'ground' for c in ordinary))
+
 
 def _z(*_a, **_k):
     return np.zeros(len(_a[0]))

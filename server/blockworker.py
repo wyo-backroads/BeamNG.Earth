@@ -1018,14 +1018,14 @@ def _build(aid, lat, lon, hm_zoom, q, cx, cy, size, out_dir, name, ter_name=None
 
     l0_st = {}                  # (a provisional block's L0 roads: its painted roads' corridors flattened, l0roads.py)
     def heights():
-        pool_data, pool_post = ({}, None) if provisional else _pool_terrain(getattr(_s, 'md', None), frame,
-                                                                             cx, cy, size, gen, q)
+        site_data, site_post = ({}, None) if provisional else _terrain_sports_and_pools(
+            getattr(_s, 'md', None), _s.dem, frame, cx, cy, size, gen, q)
         info = heightmap.generate(frame, with_fields if field_heights is not None else gen,
                                   os.path.join(out_dir, name), cx, cy, q=q, size=size, keep=keep,
                                   chunks=chunks, ground_at=tuple(ground_at),
-                                  post=l0roads.post_for(frame, _s.surface, cx, cy, size, l0_st) if provisional else pool_post,
+                                  post=l0roads.post_for(frame, _s.surface, cx, cy, size, l0_st) if provisional else site_post,
                                   disk=bc.disk if bc is not None else None)
-        info.update(pool_data)
+        info.update(site_data)
         if field_heights is not None:
             part_s['farmRelief'] = field_heights.seconds
             if chunks is not None and field_heights.incomplete:
@@ -2219,6 +2219,11 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
         return roadsmod.block_arch_raise(tunnels, cell_fn, frame, la, lo, elev(la, lo),
                                          (box[0] - 8, box[1] - 8, box[2] + 8, box[3] + 8), bridges=lambda: bridges)
 
+    import sportsgrade
+    mapped_sports = _mapped_sports(_s.md, _s.dem, frame, box)
+    P.sport_pads = mapped_sports[2]
+    drawn = sportsgrade.Grade(frame, P.sport_pads).wrap(drawn)
+
     def drawn_ground(x, y):
         return roadmeshmod.drawn_ground(frame, drawn, np.c_[x, y], q)
 
@@ -2842,7 +2847,7 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
     P.signs, P.toll_plazas = signs, toll_plazas
     P.chunks, P.ctx, P.walks, P.box, P.origin = chunks, ctx, walks, box, (x0, y0, 0.0)
     P.sports, P.sports_gear, sports_fences = _sports_tile(
-        _s.md, frame, box, elev, drawn, q, near_roads, chunks, frontage_country, P.origin)
+        _s.md, frame, box, elev, drawn, q, near_roads, chunks, frontage_country, P.origin, mapped=mapped_sports)
     P.swimming_pools = _swimming_pool_parts(_s.md, frame, box)
     if sports_fences:
         props = (props or []) + sports_fences
@@ -3101,11 +3106,14 @@ def _write_geo_content(out_dir, vfs_dir, tile, P):
         data["frame"] = [float(tile.frame.lat0), float(tile.frame.lon0)]
         data["box"] = [round(float(v), 4) for v in tile.box]
         sports = getattr(P, "sports", None)
-        if sports is not None:
+        sport_pads = getattr(P, "sport_pads", ())
+        if sports is not None or sport_pads:
             # Surface-only sites still change the content that owns the anchor's skin.
-            revision = hashlib.sha1(repr(sports[3]).encode("utf-8"))
-            for values in (*sports[:3], sports[4]):
-                revision.update(np.ascontiguousarray(values))
+            revision = hashlib.sha1(repr(sport_pads).encode("utf-8"))
+            if sports is not None:
+                revision.update(repr(sports[3]).encode("utf-8"))
+                for values in (*sports[:3], sports[4]):
+                    revision.update(np.ascontiguousarray(values))
             data["sportsHash"] = revision.hexdigest()[:16]
         swimming_pools = getattr(P, "swimming_pools", ())
         if swimming_pools:
@@ -3123,6 +3131,8 @@ def _write_geo_content(out_dir, vfs_dir, tile, P):
         inputs = {"chunks": P.chunks, "ctx": P.ctx, "walks": P.walks_raw, "h": h}
         if sports is not None:
             inputs["sports"] = sports
+        if sport_pads:
+            inputs["sportPads"] = sport_pads
         if swimming_pools:
             inputs["swimming_pools"] = swimming_pools
         if any(c.get("millau_mark") for c in P.chunks):
@@ -3675,6 +3685,9 @@ def _geo_skin_build(aid, lat, lon, zoom, gx, gy, out_dir, vfs_dir, sidewalks, li
         return roadsmod.block_arch_raise(tunnels, cell_fn, frame, la, lo, elev(la, lo),
                                          (qx0 - 8, qy0 - 8, qx1 + 8, qy1 + 8),
                                          bridges=lambda: _bridges(aid, frame, elev))
+    if inputs.get("sportPads"):
+        import sportsgrade
+        drawn = sportsgrade.Grade(tile.frame, inputs["sportPads"]).wrap(drawn)
     chunks = _map_chunks(tile.frame, frame, inputs.get("chunks") or [])
     ctx = _map_chunks(tile.frame, frame, inputs.get("ctx") or [])
     mark("map")
@@ -4298,35 +4311,34 @@ def _with_plazas(mesh, frame, box, drawn, origin, surface, quad=None, *, q=None)
         return mesh
 
 
-def _sports_tile(md, frame, box, elev, drawn, q, roads, chunks, country, origin):
+def _mapped_sports(md, dem, frame, box):
+    import roadrecovery
+    import sportsgrade
+
+    return roadrecovery.detail("mapped sports terrain", sportsgrade.mapped, md, frame, box, dem,
+                               fallback=((), (), ()), recovery_tile=(frame.lat0, frame.lon0, *box[:2]))
+
+
+def _sports_tile(md, frame, box, elev, drawn, q, roads, chunks, country, origin, *, mapped=None):
     """Gather full sports sites, and place their owned fixtures in the road content tile."""
     if md is None:
         return None, None, []
-    import mapcells
     import roadmesh
     import roadrecovery
-    import sportssource
+    import sportsgrade
 
     def build():
         import sportsfences
         import sportsfields
 
-        # Adjacent source cells can contain the other half of a pitch whose rendered part is in this tile.
-        x0, y0, x1, y1 = np.asarray(box) + (-sportssource.MAX_SPAN_M, -sportssource.MAX_SPAN_M,
-                                         sportssource.MAX_SPAN_M, sportssource.MAX_SPAN_M)
-        lat, lon, _ = frame.enu_to_geodetic(np.array((x0, x1, x1, x0)), np.array((y0, y0, y1, y1)), 0.)
-        keys = mapcells.cells_for_points(lat, lon, max_cells=64)
-        cells = mapcells.load_cells(md, keys, ("land_use", "infrastructure"))
-        land = [c.layers.get("land_use") for c in cells]
-        infrastructure = [c.layers.get("infrastructure") for c in cells]
-        fields = sportsfields.fields(sportssource.sites(frame, box, land, infrastructure))
+        fields, infrastructure = mapped[:2] if mapped is not None else sportsgrade.fields_for_box(md, frame, box)
         if not fields:
             return None, None, []
 
         paths = [np.asarray(ch['n'], np.float64) for ch in chunks
                  if len(ch.get('n', ())) >= 2 and 0. < ch.get('w', 0.) <= 3.
                  and not ch.get('deck') and not ch.get('tunnel') and roadmesh.layer_of(ch) == 'base']
-        fences = sportsfences.rows(frame, box, elev, [(f.sport, f.outer, f.tags) for f in fields],
+        fences = sportsfences.rows(frame, box, drawn, [(f.sport, f.outer, f.tags) for f in fields],
                                    infrastructure=infrastructure, roads=roads, paths=paths, french=country == 'FR')
         collider_boxes = []
         gear = sportsfields.equipment(fields, box, lambda xy: roadmesh.drawn_ground(frame, drawn, xy, q),
@@ -4334,6 +4346,25 @@ def _sports_tile(md, frame, box, elev, drawn, q, roads, chunks, country, origin)
         return sportsfields.planar(fields, box), (gear, collider_boxes) if gear is not None else None, fences
 
     return roadrecovery.detail("mapped sports areas", build, fallback=(None, None, []))
+
+def _terrain_sports_and_pools(md, dem, frame, cx, cy, size, drawn, q):
+    """Post-process the finished block while keeping the reusable DEM chunks intact."""
+    import sportsgrade
+
+    half = size * heightmap.SQUARE / 2.
+    box = cx - half, cy - half, cx + half, cy + half
+    _, _, pads = _mapped_sports(md, dem, frame, box)
+    grade = sportsgrade.Grade(frame, pads)
+    data, pool = _pool_terrain(md, frame, cx, cy, size, grade.wrap(drawn), q)
+    if not pads:
+        return data, pool
+    data["sportPads"] = pads
+
+    def post(grid, keep):
+        grid = grade.grid(grid, cx, cy)
+        return pool(grid, keep) if pool is not None else grid
+
+    return data, post
 
 
 def _with_sports(mesh, plan, source, frame, box, drawn, origin, q, quad=None):

@@ -352,5 +352,5 @@ def tile_layout(frame, box, features, carriageways, driveways, walks, buildings,
         for a, b in _paint(rect, kind, tags, q, streets):
             a, b = tuple(round(v, 3) for v in a), tuple(round(v, 3) for v in b)
             segs.add(tuple(sorted((a, b))))
-    marks = parking._boxed_chunks(sorted(segs), box)
+    marks = parking._boxed_chunks(sorted(segs), box, parking_surface="ground")
     return rows, marks

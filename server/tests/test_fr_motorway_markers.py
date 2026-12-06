@@ -8,6 +8,7 @@ from unittest.mock import patch
 import numpy as np
 
 import frmotorwaymarkers as motorway
+import frradioplaques
 import frregulatorysigns
 import frroaddecor
 import frroadmesh
@@ -113,8 +114,8 @@ class NationalMotorwayRadioTest(unittest.TestCase):
     def test_only_one_direction_and_one_tile_own_a_scheduled_board(self):
         board, = self.radios()
         self.assertTrue(board['inferred'])
-        self.assertEqual(board['name'], 'FM 107.7')
-        self.assertNotIn('operator', board)
+        self.assertEqual(board['name'], 'FM 107.7 VINCI AUTOROUTES')
+        self.assertEqual(board['operator'], 'COFIROUTE')
         self.assertGreater(np.dot(board['pos'][:2], self.right), 15.)
         self.assertEqual(self.radios(roads_to_test=self.highways[::-1]), [board])
         self.assertEqual(self.radios((-50., -50., 0., 50.)) + self.radios((0., -50., 50., 50.)), [board])
@@ -135,13 +136,40 @@ class NationalMotorwayRadioTest(unittest.TestCase):
         self.assertTrue(any(call.args[1] == '101.5' for call in text.call_args_list))
 
     def test_national_branding_follows_the_operator_on_each_section(self):
-        for pr, operator in ((9, 'APRR'), (11, None)):
-            with self.subTest(pr=pr):
-                self.configure('A 75', pr)
-                with patch.object(motorway, 'aprr_plaque', wraps=motorway.aprr_plaque) as plaque:
+        for route, pr, operator, expected in (
+                ('A 75', 9, 'APRR', 'APRR'), ('A 75', 11, None, None),
+                ('A 40', 101, 'ATMB', 'ATMB'), ('A 40', 103, 'APRR', 'APRR'),
+                ('A 63', 138, 'ATLANDES', 'ATLANDES'), ('A 63', 140, 'ASF', 'VINCI AUTOROUTES'),
+                ('A 19', 27, 'APRR', 'APRR'), ('A 19', 29, 'ARCOUR', 'VINCI AUTOROUTES'),
+                ('A 150', 13, 'ALBEA', 'SANEF'), ('A 88', 3, 'ALICORNE', 'NORMANDIE TRAFIC')):
+            with self.subTest(route=route, pr=pr):
+                self.configure(route, pr)
+                with patch.object(frradioplaques, 'draw', wraps=frradioplaques.draw) as plaque:
                     board, = self.radios()
                 self.assertEqual(board.get('operator'), operator)
-                self.assertEqual(plaque.call_count, int(operator == 'APRR'))
+                self.assertEqual(board.get('plaque'), expected)
+                self.assertEqual([call.args[1] for call in plaque.call_args_list], [expected] if expected else [])
+
+    def test_each_confirmed_operator_has_scheduled_boards(self):
+        _, operators = motorway._catalogue()
+        eligible = {owners for row in motorway.radio_stations()
+                    if frradioplaques.coverage(row[2], owners := operators.get(row))}
+        self.assertGreaterEqual(eligible, frradioplaques.OPERATORS.keys())
+        self.assertIsNone(frradioplaques.coverage('A 69', 'ATOSCA'))
+        self.assertIsNone(frradioplaques.coverage('A 28', 'ALIS'))
+        self.assertIsNone(frradioplaques.coverage('A 43', 'DIRCE'))
+
+    def test_mapped_ce22_keeps_its_caption_and_frequency(self):
+        for caption, expected in (('VINCI Autoroutes', 'VINCI AUTOROUTES'), ('A’LIÉNOR', "A'LIÉNOR"),
+                                  ('SAPN', 'SAPN'), ('Normandie Trafic', 'NORMANDIE TRAFIC')):
+            faces = frregulatorysigns._faces(f'FR:CE22[107.7],M9z[{caption}]')
+            self.assertEqual((faces[0].frequency, faces[0].plate), ('107.7', ('M9Z', expected)))
+            mesh = signmesh.Mesh()
+            with patch.object(frradioplaques, 'draw', wraps=frradioplaques.draw) as plaque:
+                frregulatorysigns._draw(mesh, (0., 0., 0.), self.travel, faces, .93)
+            self.assertEqual(plaque.call_args.args[1], expected)
+            self.assertTrue(mesh.p)
+        self.assertIsNone(frregulatorysigns._faces('FR:CE22[107.7]')[0].plate)
 
     def test_radio_snapshot_keeps_mapped_labels_and_frequencies(self):
         snapshot = json.loads(gzip.decompress(frregulatorysigns.RADIO_DATA.read_bytes()))
@@ -163,7 +191,7 @@ class NationalMotorwayRadioTest(unittest.TestCase):
             with patch.object(frroadmesh, 'lettering', wraps=frroadmesh.lettering) as label:
                 frregulatorysigns._draw(mesh, (0., 0., 0.), self.travel, site.faces, .93)
             self.assertIn(frequency, {call.args[1] for call in label.call_args_list})
-            self.assertEqual(signmesh.print_ink(signmesh.RED) in mesh.tm, operator == 'APRR')
+            self.assertEqual(signmesh.print_ink(signmesh.RED) in mesh.tm, operator in ('APRR', 'SANEF'))
 
     def test_overlapping_motorway_shoulders_can_leave_a_clear_verge(self):
         roads_to_test = [(fid, spec._replace(width=16.5), line, s) for fid, spec, line, s in self.highways]

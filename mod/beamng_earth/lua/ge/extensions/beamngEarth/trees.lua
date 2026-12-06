@@ -660,6 +660,7 @@ local FR_SHOP_PROPS = '/levels/beamng_earth/art/shapes/beamngEarth/fr_shop_props
 local FR_FARM_PROPS = '/levels/beamng_earth/art/shapes/beamngEarth/fr_farm_props'
 local FR_INDUSTRIAL_YARDS = '/levels/beamng_earth/art/shapes/beamngEarth/fr_industrial_yards'
 local FR_CIVIC_PROPS = '/levels/beamng_earth/art/shapes/beamngEarth/fr_civic_props'
+local CEMETERY_PROPS = '/levels/beamng_earth/art/shapes/beamngEarth/cemetery_props'
 for folder, props in pairs({
   [FR_TOWN_ASSETS] = { fr_bottle_bank = {1.72, 175}, fr_cafe_set = {2.48, 130, true},
                       fr_cycle_rack = {1.18, 145, true}, fr_bus_c6 = {2.65, 235, true} },
@@ -674,6 +675,8 @@ for folder, props in pairs({
                            fr_yard_reels = {1.36, 165}, fr_yard_totes = {2.18, 190} },
   [FR_CIVIC_PROPS] = { fr_fountain_round = {2.38, 350}, fr_fountain_octagonal = {2.65, 350},
                       fr_fountain_mirror = {.20, 320, true} },
+  [CEMETERY_PROPS] = { cemetery_grave_slab = {.50, 290}, cemetery_grave_upright = {1.18, 310},
+                       cemetery_grave_vault = {.84, 310}, cemetery_memorial = {2.62, 460} },
 }) do
   for group, a in pairs(props) do
     M.CATALOG[group] = { { folder .. '/bne_' .. group, a[1] } }
@@ -815,6 +818,7 @@ local MATERIALS = {
   FR_FARM_PROPS,
   FR_INDUSTRIAL_YARDS,
   FR_CIVIC_PROPS,
+  CEMETERY_PROPS,
   FR_WORKSITE_PROPS,
   FR_STRAW_BALES,
   '/levels/beamng_earth/art/shapes/beamngEarth/fr_radars',

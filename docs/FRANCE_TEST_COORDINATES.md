@@ -72,7 +72,9 @@ For the viaduct, drive east out of Chamoise and then back west toward the tunnel
 | D1084, L’Ain near Chazey-sur-Ain | `45.9071975, 5.2361497` and `45.9070931, 5.2348429` | Rendered. The first point is the black river board and the second is a blue parapet plaque. |
 | A42, L’Ain near Chazey-sur-Ain | `45.9062687, 5.2356671` and `45.9056997, 5.2346352` | Rendered motorway example of the same river board and plain blue parapet plaque. |
 | A10, La Loire at Tours | `47.4037439, 0.7132853` and `47.4024199, 0.7122489` | Rendered river board, then a sample blue **PONT** plaque near the crossing. |
-| A89 near PR 98 | `45.10913, 0.50483` | Route sample for a plain FM 107.7 roadside board. |
+| A89 near PR 98 | `45.10913, 0.50483` | Route sample for an FM 107.7 board with the VINCI Autoroutes plaque. |
+| A63 across the Atlandes / VINCI boundary | `43.7455419, -1.2246355` and `43.6792414, -1.3056528` | Generated ATLANDES and VINCI AUTOROUTES plaques on the Bordeaux-bound carriageway. |
+| A40 across the ATMB / APRR boundary | `46.1356786, 5.7975335` and `46.0950319, 5.4201039` | Generated ATMB and APRR plaques on the Mâcon-bound carriageway. |
 
 [A6 l’Ardière bridge on the map](https://www.openstreetmap.org/?mlat=46.11165&mlon=4.76108#map=17/46.11165/4.76108) · [IGN road reference points](https://www.data.gouv.fr/datasets/point-de-repere-des-routes-departementales-nationales-et-autoroutes)
 
@@ -166,6 +168,7 @@ For the night reflection check, use the same car and viewing angle with the head
 | Eiffel Tower at night | `48.8582685, 2.2945138` | Mapped footprint centre. Compare the tower lighting in daylight and after dark. |
 | Paris façades and offices | `48.85699, 2.35002` and `48.89250, 2.23700` | Hôtel de Ville for historic façades and dense street fronts, then La Défense for office frontage styles. |
 | Paris Pitié-Salpêtrière hospital | `48.83680, 2.36442` | Inspect the civilian facade on the Antonin Gosset building. |
+| Cimetière Saint-Léon, Bayonne | `43.48522, -1.48400` | Enter from Rue de Baltet or use free camera. Check rows of uninscribed slabs, upright stones and vaults, with clear aisles along mapped paths. A generic monument marks the mapped military memorial at `43.4859602, -1.4831656`. [OpenStreetMap cemetery boundary](https://www.openstreetmap.org/way/45457108) · [Bayonne cemetery register](https://cimetiere.gescime.com/Cimetiere/bayonne-cimetiere-64101/CimetiereSaintLeon). |
 | Calais concrete water tower, bakery and café | `50.9571147, 1.8761574` / `50.9578848, 1.8495759` / `50.95158, 1.85380` | Check the water tower surface, bakery display and terrace seating. |
 | Regional industry and retail frontages | `50.72514, 2.16942` / `50.95278, 1.91576` / `45.60001, 5.23453` | Wisques workshops, Calais industrial sheds and L’Isle-d’Abeau retail halls. |
 | Norges-la-Ville farmland | `47.40866, 5.07665` / `47.40653, 5.07927` / `47.40692, 5.08173` | Check the village edge, then hover above Rue des Sources. At the last pin, drive slowly across the plowed rows to feel up to 16 cm of relief from crest to trough in Detail or Terrain mode. |

@@ -483,6 +483,9 @@ class Build:
     def _write(self, got, out_dir, name, ter_name, ground_at):
         idx, holes, meta, u = got
         import surface as surfacemod
+        if meta.get("sportPads"):
+            import sportsgrade
+            u = sportsgrade.Grade(self.frame, meta["sportPads"]).grid(u, self.cx, self.cy)
         if meta.get("poolCuts"):
             import swimmingpools
             u = swimmingpools.carve(u, meta["poolCuts"], self.cx, self.cy, heightmap.SQUARE)
@@ -529,6 +532,8 @@ class Build:
             holes = h if h.any() else None
         meta = {"surface": idx_pre is not None, "surfaceComplete": info.get("surfaceComplete"),
                 "roadsComplete": info.get("roadsComplete")}
+        if info.get("sportPads"):
+            meta["sportPads"] = info["sportPads"]
         if info.get("poolCuts"):
             meta["poolCuts"] = info["poolCuts"]
             meta["poolWater"] = info["poolWater"]

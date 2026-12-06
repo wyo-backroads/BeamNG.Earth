@@ -1,0 +1,78 @@
+{
+  "bne_cemetery_foundation": {
+    "name": "bne_cemetery_foundation",
+    "class": "Material",
+    "mapTo": "bne_cemetery_foundation",
+    "version": 1.5,
+    "persistentId": "5a317532-f288-59c3-9626-dada5d489464",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.29,
+          0.27,
+          0.24,
+          1.0
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.92
+      }
+    ]
+  },
+  "bne_cemetery_granite": {
+    "name": "bne_cemetery_granite",
+    "class": "Material",
+    "mapTo": "bne_cemetery_granite",
+    "version": 1.5,
+    "persistentId": "92d975ff-0769-528e-812c-60f585148a2e",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.41,
+          0.43,
+          0.46,
+          1.0
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.67
+      }
+    ]
+  },
+  "bne_cemetery_limestone": {
+    "name": "bne_cemetery_limestone",
+    "class": "Material",
+    "mapTo": "bne_cemetery_limestone",
+    "version": 1.5,
+    "persistentId": "337cedbb-f941-5ad8-a0e7-3d255f5ff0de",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.65,
+          0.6,
+          0.51,
+          1.0
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.86
+      }
+    ]
+  },
+  "bne_cemetery_polished": {
+    "name": "bne_cemetery_polished",
+    "class": "Material",
+    "mapTo": "bne_cemetery_polished",
+    "version": 1.5,
+    "persistentId": "daf3c8c0-45d0-514e-9b38-545ca0b27b50",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.2,
+          0.22,
+          0.24,
+          1.0
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.39
+      }
+    ]
+  }
+}
