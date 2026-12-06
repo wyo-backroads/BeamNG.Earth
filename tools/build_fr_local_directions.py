@@ -49,7 +49,7 @@ def labels(value):
             for s in str(value).split(";")
             if 1 < len(s.strip()) <= 90 and s.strip().lower() not in {"none", "yes", "no"}
         )
-    )[:4]
+    )[:6]
 
 
 def colour(value):
@@ -63,18 +63,16 @@ def _destination_art(names, paint='', symbols=''):
     colours = str(paint).split(';')
     if len(colours) == 1:
         colours *= len(names)
-    if len(colours) != len(names):
-        colours = [''] * len(names)
+    paints = [colour(value) for value in colours] if str(paint).strip() and len(colours) == len(names) else []
     icons = str(symbols).split(';')
     if len(icons) != len(names):
         icons = [''] * len(names)
     kinds = [frdestinations.tourist_kind(name, colour=c, symbol=s) or ''
-             for name, c, s in zip(names, colours, icons)]
-    paints = {colour(c) for c in colours}
-    board = next(iter(paints)) if len(paints) == 1 else 'white'
-    if not str(paint).strip() and kinds and all(kinds):
+             for name, c, s in zip(names, paints or [''] * len(names), icons)]
+    board = paints[0] if paints and len(set(paints)) == 1 else None
+    if not paints and kinds and all(kinds):
         board = 'brown'
-    return board, kinds
+    return board, kinds, dict(zip(names, paints))
 
 
 def mapped_distances(value, names):
@@ -140,14 +138,30 @@ def _destination(tags, forward, oneway):
     if not raw_names and not routes:
         return None
 
-    # Route legends carry no distance of their own. Keep destination distance and pictogram indices aligned.
-    places = [i for i, name in enumerate(raw_names) if not frrouterefs.labels(name, strict=True)]
+    board, kinds, paints = _destination_art(raw_names, paint, symbols if not street_only else '')
+    if street_only:
+        kinds = []
+    # A bare motorway number explicitly tinted blue is a destination register
+    # in its own right. Other route labels belong in the cartouches.
+    places, colour_counts = [], Counter()
+    named_routes = set()
+    for i, name in enumerate(raw_names):
+        refs = frrouterefs.labels(name, strict=True)
+        background = paints.get(name)
+        if refs and not (background == 'blue' and all(ref.startswith('A ') for ref in refs)):
+            continue
+        if background and colour_counts[background] == 4:
+            continue
+        colour_counts[background] += 1
+        places.append(i)
+        named_routes.update(refs)
     names = [raw_names[i] for i in places]
-    board, kinds = (colour(paint), []) if street_only else _destination_art(raw_names, paint, symbols)
+    routes = tuple(ref for ref in routes if ref not in named_routes)
     distances_tag = _directed(tags, 'destination:distance', suffix, oneway)
     all_distances = mapped_distances(distances_tag, raw_names)
     distances = [all_distances[i] for i in places] if all_distances else mapped_distances(distances_tag, names)
-    return names or list(routes), routes, board, distances, [kinds[i] for i in places] if kinds else []
+    return (names or list(routes), routes, board, distances, [kinds[i] for i in places] if kinds else [],
+            {name: paints[name] for name in names if name in paints})
 
 
 @dataclass(frozen=True)
@@ -400,23 +414,25 @@ class Graph:
         return "left" if angle > 33 else "right" if angle < -33 else "straight"
 
 
-def _panel(g, edge, names, routes, paint, source, ring=None, *, tourism=()):
+def _panel(g, edge, names, routes, paint, source, ring=None, *, tourism=(), colours=()):
     node = g.src[edge]
     routes = frrouterefs.labels(routes)
     # A substitution route is a separate yellow register, even when the same
     # movement also carries ordinary route cartouches.
     itineraries = [ref.replace(' ', '') for ref in routes if ref.startswith('S ')] if source != 'route' else []
     routes = [ref for ref in routes if not ref.startswith('S ')]
+    count = 6 if colours else 3
     return {
         "out": g.leave[edge].tolist(),
         "way": g.way(edge),
-        "names": names[:3],
+        "names": names[:count],
         "ref": routes[0] if routes else '',
-        "colour": paint,
         "source": source,
+        **({"colour": paint} if paint else {}),
+        **({"colours_by_name": colours} if colours else {}),
         **({"routes": routes} if routes else {}),
         **({"fr_itineraries": itineraries} if itineraries else {}),
-        **({"tourist_kinds": tourism[:3]} if any(tourism[:3]) else {}),
+        **({"tourist_kinds": tourism[:count]} if any(tourism[:count]) else {}),
         **(
             {"exit": g.xy[node].tolist(), "ring": g.leave[ring].tolist()}
             if ring is not None
@@ -526,12 +542,12 @@ def mapped_relations(g, notes):
                 inbound = [ranked[0][1]]
             elif len(inbound) > 1 and len({g.way(e) for e in inbound} & from_ways) != len(inbound):
                 continue
-            names, routes, paint, distances, tourism = content
+            names, routes, paint, distances, tourism, colours = content
             for edge in inbound:
-                panel = _panel(g, out, names, routes, paint, 'relation', tourism=tourism)
+                panel = _panel(g, out, names, routes, paint, 'relation', tourism=tourism, colours=colours)
                 panel["relation"] = ident
                 if distances:
-                    panel['distance'] = distances[:3]
+                    panel['distance'] = distances[:len(panel['names'])]
                 plans[edge].append((out, panel, site))
             break
     return plans
@@ -578,13 +594,13 @@ def add_tagged(g, notes, plans):
                 continue
             if any(item[0] == out for item in plans[incoming]):
                 continue
-            names, routes, paint, distance, tourism = tag
+            names, routes, paint, distance, tourism, colours = tag
             if not routes:
                 routes = tuple(ref for ref in frrouterefs.labels(notes['refs'][g.refs[g.edgeway[out]]])
                                if not ref.startswith('S '))
-            panel = _panel(g, out, names, routes, paint, "road", tourism=tourism)
+            panel = _panel(g, out, names, routes, paint, "road", tourism=tourism, colours=colours)
             if distance:
-                panel['distance'] = distance[:3]
+                panel['distance'] = distance[:len(panel['names'])]
             plans[incoming].append((out, panel, None))
 
 

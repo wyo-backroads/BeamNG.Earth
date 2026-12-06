@@ -108,7 +108,8 @@ def geographic_profile(mode):
         import frroundaboutlights
         import signmesh
         import frurbanfurniture
-        fingerprint += ":" + townsigns.DATA_SHA256 + ":" + directionsigns.DATA_SHA256 + ":" + FR_KIT + ":" + EU_KIT
+        fingerprint += ':' + ':'.join((townsigns.DATA_SHA256, directionsigns.DATA_SHA256,
+                                      directionsigns.WIDTH_VERSION, FR_KIT, EU_KIT))
         fingerprint += ':'+townsigns.VERSION+':'+signmesh.font_signature()+':'+regionaltraffic.VERSION
         fingerprint += ':' + frroundaboutlights.VERSION
         fingerprint += ':' + frurbanfurniture.VERSION + ':' + frornatelamps.VERSION

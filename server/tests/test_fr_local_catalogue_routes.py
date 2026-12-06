@@ -21,16 +21,29 @@ class LocalCatalogueRoutes(unittest.TestCase):
             'destination:ref:to:forward': 'A40;M 3', 'destination:ref:lanes:forward': 'S5;C7|S 5;T2',
             'destination:distance:forward': '1;4;7',
         }
-        names, routes, colour, distances, tourism = local._destination(tags, True, False)
+        names, routes, colour, distances, tourism, colours = local._destination(tags, True, False)
         self.assertEqual(names, ['Nantua', 'Les Neyrolles'])
         self.assertEqual(routes, ('D 1084', 'E 62', 'S 5', 'A 40', 'M 3', 'S 4'))
         self.assertEqual(distances, [4000, 7000])
         self.assertEqual(local._destination(tags, False, False)[:2], (['Oyonnax'], ('D 39',)))
         graph = SimpleNamespace(src=[0], leave=np.array([[17, -10]]), way=lambda edge: 12)
-        panel = local._panel(graph, 0, names, routes, colour, 'road', tourism=tourism)
+        panel = local._panel(graph, 0, names, routes, colour, 'road', tourism=tourism, colours=colours)
         self.assertEqual(panel['ref'], 'D 1084')
         self.assertEqual(panel['routes'], ['D 1084', 'E 62', 'A 40', 'M 3'])
         self.assertEqual(panel['fr_itineraries'], ['S5', 'S4'])
+
+    def test_mapped_mixed_registers_keep_names_and_colours_in_the_correct_direction(self):
+        tags = {'destination:forward': 'Riom;Clermont-Ferrand;Vichy;Bègues;Ébreuil',
+                'destination:colour:forward': 'green;green;green;;',
+                'destination:backward': 'A 719;Moulins',
+                'destination:colour:backward': 'blue;green'}
+        graph = SimpleNamespace(src=[0], leave=np.array([[17, -10]]), way=lambda edge: 12)
+        names, routes, colour, _, tourism, colours = local._destination(tags, True, False)
+        row = local._panel(graph, 0, names, routes, colour, 'road', tourism=tourism, colours=colours)
+        self.assertEqual(names, ['Riom', 'Clermont-Ferrand', 'Vichy', 'Bègues', 'Ébreuil'])
+        self.assertEqual(list(row['colours_by_name'].values()), ['green', 'green', 'green', 'white', 'white'])
+        names, routes, _, _, _, colours = local._destination(tags, False, False)
+        self.assertEqual((names, routes, colours), (['A 719', 'Moulins'], (), {'A 719': 'blue', 'Moulins': 'green'}))
 
     def test_route_only_exact_and_blank_lane(self):
         tags = {'destination:ref:to:lanes:backward': 'N 7;S12|N7;S 12',

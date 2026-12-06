@@ -695,10 +695,14 @@ class LocalDirectionsTest(unittest.TestCase):
         rows.append(road('m', [(190., 60.), (190., -100.)], 'motorway', 1))
         tags = {'m': {'ref': 'A 75;E 11'}, 'e': {'ref': 'D 301', 'expressway': True}, 'n': {'ref': 'D 42'}}
         mesh = signmesh.Mesh()
-        board, = directions.add(FRAME, rows, BOX, fr, mesh, data=[], roundabouts={'ring'}, route_tags=tags)
+        records = directions.add(FRAME, rows, BOX, fr, mesh, data=[], roundabouts={'ring'}, route_tags=tags)
+        board, = [record for record in records if record['kind'] == 'roundabout-advance']
         self.assertEqual(board['kind'], 'roundabout-advance')
         self.assertEqual({p['turn']: p['names'] for p in board['panels']},
                          {'left': ['D 42'], 'straight': ['D 301'], 'right': ['A75', 'E 11']})
+        exits = [record['panels'][0] for record in records if record['kind'] == 'direction-exit']
+        self.assertEqual([(p['names'], p.get('colour'), p.get('symbol')) for p in exits],
+                         [(['A75'], 'blue', 'motorway'), (['D 301'], None, None)])
         self.assertIn(signmesh.print_ink(signmesh.BLUE), mesh.tm)
 
     def test_roundabout_network_requires_a_drivable_outlet(self):
@@ -706,8 +710,9 @@ class LocalDirectionsTest(unittest.TestCase):
         tags = {'e': {'ref': 'D 301', 'expressway': True}}
         mesh = signmesh.Mesh()
         options = dict(data=[], roundabouts={'ring'}, route_tags=tags)
-        board, = directions.add(FRAME, rows, BOX, fr, mesh, **options)
-        self.assertEqual(board['name'], 'D 301')
+        boards = directions.add(FRAME, rows, BOX, fr, mesh, **options)
+        self.assertEqual({r['kind']: r['name'] for r in boards},
+                         {'direction-exit': 'D 301', 'roundabout-advance': 'D 301'})
         self.assertNotIn(signmesh.print_ink(signmesh.BLUE), mesh.tm)
 
         rows[3] = road('e', [(205., 128.), (252., 128.)], 'trunk', -1)
@@ -744,6 +749,67 @@ class LocalDirectionsTest(unittest.TestCase):
         rows[2] = road('s', [(190., 113.), (190., 60.)], 'motorway', -1, link=True)
         _, records = self.place(rows, plan=plan, roundabouts={'ring'}, route_tags=tags)
         self.assertFalse(any('A16-A26' in r.get('name', '') for r in records))
+
+    def test_urban_exit_arrow_combines_motorway_and_green_city_without_recolouring_mapped_white(self):
+        plan, rows = self.roundabout_case(exit_direction=1)
+        plan['junction'] = 'roundabout'
+        ramp = plan['panels'][2]
+        ramp.update(source='route', names=['Clermont-Ferrand', 'Gare'])
+        plan['panels'].append(dict(ramp, source='road', names=['Lyon'], colour='white'))
+        rows[2] = road('s', [(190., 113.), (190., 60.)], 'motorway', 1, link=True)
+        options = dict(roundabouts={'ring'}, route_tags={'s': {'linked_route': {'kind': 'motorway', 'ref': 'A71'}}},
+                       urban_fn=lambda lat, lon: np.ones_like(lat, bool))
+        _, records = self.place(rows, plan=plan, **options)
+        sign, = [r for r in records if r['kind'] == 'direction-exit' and r['id'].startswith('exit/s/')]
+        self.assertEqual([(p['names'], p.get('colour', 'white')) for p in sign['panels']],
+                         [(['A71'], 'blue'), (['CLERMONT-FERRAND'], 'green'), (['LYON'], 'white')])
+        self.assertTrue(all(p['turn'] == 'right' for p in sign['panels']))
+
+        ramp.update(source='road', names=['A 71'], colour='blue', symbol='motorway')
+        _, records = self.place(rows, plan=plan, **options)
+        sign, = [r for r in records if r['kind'] == 'direction-exit' and r['id'].startswith('exit/s/')]
+        blue, = [p for p in sign['panels'] if p.get('colour') == 'blue']
+        self.assertEqual((blue['names'], blue['source']), (['A 71'], 'road'))
+
+    def test_urban_junction_position_arrow_keeps_explicit_motorway_access_in_the_signed_direction(self):
+        self.plan['panels'][0].update(source='road', names=['Clermont-Ferrand', 'Gare'])
+        tags = {'n': {'motorway_destinations': {1: ('A71',), -1: ('A75',)}}}
+        _, (sign,) = self.place(route_tags=tags, urban_fn=lambda lat, lon: np.ones_like(lat, bool))
+        self.assertEqual([(p['names'], p['turn'], p.get('colour', 'white')) for p in sign['panels']],
+                         [(['A71'], 'left', 'blue'), (['CLERMONT-FERRAND'], 'left', 'green'),
+                          (['GARE'], 'left', 'white')])
+
+    def test_mapped_register_colours_are_preserved_on_a_position_arrow(self):
+        plan, rows = self.roundabout_case(exit_direction=1)
+        plan['junction'] = 'roundabout'
+        panel = plan['panels'][2]
+        colours = {'A 719': 'blue', 'Riom': 'green', 'Clermont-Ferrand': 'green',
+                   'Vichy': 'green', 'Bègues': 'white', 'Ébreuil': 'white'}
+        panel.update(source='road', names=list(colours), colours_by_name=colours)
+        _, records = self.place(rows, plan=plan, roundabouts={'ring'})
+        sign, = [r for r in records if r['kind'] == 'direction-exit' and r['id'].startswith('exit/s/')]
+        actual = {name: p.get('colour', 'white') for p in sign['panels'] for name in p['names']}
+        self.assertEqual(actual, {name.upper(): paint for name, paint in colours.items()})
+        self.assertEqual(sign['panels'][0]['symbol'], 'motorway')
+
+    def test_a_wider_motorway_arrow_preserves_the_named_position_board_tile_owner(self):
+        plan, rows = self.roundabout_case(exit_direction=1)
+        plan['junction'] = 'roundabout'
+        plan['panels'] = [dict(plan['panels'][2], source='road', names=['Gare'], colour='white')]
+        rows[2] = road('s', [(190., 113.), (190., 60.)], 'motorway', 1, link=True)
+        boxes = [(0., 0., 185.4, 256.), (185.4, 0., 256., 256.)]
+        tags = {'s': {'linked_route': {'kind': 'motorway', 'ref': 'A16;A26;A71;A75'}}}
+        options = dict(roundabouts={'ring'}, urban_fn=lambda lat, lon: np.ones_like(lat, bool))
+
+        def exits(route_tags):
+            return [(index, record) for index, box in enumerate(boxes)
+                    for record in self.place(rows, box, plan, route_tags=route_tags, **options)[1]
+                    if record['kind'] == 'direction-exit']
+
+        (before_owner, before), = exits({})
+        (after_owner, after), = exits(tags)
+        self.assertEqual((before_owner, before['id']), (after_owner, after['id']))
+        self.assertIn('A16-A26-A71-A75', after['name'])
 
     def test_roundabout_uses_the_existing_board_if_the_extra_panels_exceed_clearance(self):
         plan, rows = self.roundabout_case(exit_direction=1)

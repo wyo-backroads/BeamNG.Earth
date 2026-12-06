@@ -221,10 +221,11 @@ def compile_sites(graph, notes, goals, searches, shard=0, shards=1):
                 routes = tuple(ref for ref in frrouterefs.labels(refs[graph.refs[way[edge]]]) if not ref.startswith('S '))
                 tagged = _destination(tags.get(str(graph.way(edge)), {}), graph.forward[edge], graph.dir[way[edge]] != 0)
                 if tagged:
-                    names, signed_routes, paint, distance, tourism = tagged
-                    panel = _panel(graph, edge, names, signed_routes or routes, paint, "road", entry, tourism=tourism)
+                    names, signed_routes, paint, distance, tourism, colours = tagged
+                    panel = _panel(graph, edge, names, signed_routes or routes, paint, "road", entry,
+                                   tourism=tourism, colours=colours)
                     if distance:
-                        panel["distance"] = distance[:3]
+                        panel["distance"] = distance[:len(panel['names'])]
                     panels.append(panel)
                     signed.update(name.casefold() for name in names)
 

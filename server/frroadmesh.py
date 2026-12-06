@@ -236,13 +236,24 @@ def arrow(mesh,x,z,height=.65,exit=False,side=1):
         mesh.face(sm.print_ink(sm.WHITE),pp)
 
 
-def direction(mesh,position,travel,labels,arrow_side='right',route='',body=True,start_row=0,colour='white'):
+def _direction_legend(label):
+    label = sm.clean(label, False)
+    mixed = not label.isupper() and any(c.islower() for c in label)
+    return label, mixed
+
+
+def direction_width(labels):
+    return max((max(1.2, min(4.2, sm.measure(label, 'din' if mixed else 'l1')[0] * .18 + .48))
+                for label, mixed in map(_direction_legend, labels)), default=1.2)
+
+
+def direction(mesh,position,travel,labels,arrow_side='right',route='',body=True,start_row=0,colour='white',*,width=None):
     mesh.transform(position,travel)
-    for row,label in enumerate(labels[:4]):
-        label=sm.clean(label,False);mixed=not label.isupper() and any(c.islower() for c in label)
+    labels = labels[:4]
+    w = direction_width(labels) if width is None else width
+    for row,(label,mixed) in enumerate(map(_direction_legend,labels)):
         # Local destinations preserve source case; capitals remain capitals.
-        key='din' if mixed else 'l1'
-        w=max(1.2,min(4.2,sm.measure(label,key)[0]*.18+.48));h=.39
+        h=.39
         z=2.55-(start_row+row)*.46;side=1 if arrow_side=='right' else -1
         bg={'white':sm.WHITE,'blue':sm.BLUE,'green':sm.GREEN}.get(colour,sm.WHITE)
         border=sm.BLACK if bg==sm.WHITE else sm.WHITE
@@ -313,13 +324,34 @@ def _direction_colour(mesh, colour, paint=False):
     return sm.print_ink(material) if paint and material is not None else material
 
 
-def _tourist_lines(name, cap, width):
-    """Prefer an intact short name or a balanced break between words."""
-    if sm.measure(name, 'din')[0] * cap <= width:
+LOCAL_BOARD_MAX_WIDTH = 3.15
+LOCAL_LETTER_HEIGHT = .155
+_CONTINUATION_WITHOUT_DASH = re.compile(
+    r"(?:[dl]['’]|(?:à|au|aux|de|des|du|en|la|le|les|par|pour|sur|sous|dans|vers)\b)", re.IGNORECASE,
+)
+
+
+def _legend_lines(name, cap, width, key='din', *, continuation=False):
+    """Keep fitting names intact, otherwise balance a break between words."""
+    if sm.measure(name, key)[0] * cap <= width:
         return (name,)
     cuts = [(name[:part.end()].strip(), name[part.end():].strip())
             for part in re.finditer(r'[\s\-‑–]+', name) if part.end() < len(name)]
-    return min(cuts, key=lambda lines: max(sm.measure(line, 'din')[0] for line in lines), default=(name,))
+    if continuation:
+        # IISR 81-1 A marks a carried-over mention, except before an article or preposition.
+        cuts = [(first, second if _CONTINUATION_WITHOUT_DASH.match(second)
+                 else '- ' + second) for first, second in cuts]
+    return min(cuts, key=lambda lines: max(sm.measure(line, key)[0] for line in lines), default=(name,))
+
+
+def _local_legend(panel, names, key, distance_w, *, wrap):
+    symbols = [_direction_symbol(panel, name) for name in names]
+    margin = .45 + distance_w + (.25 if any(symbols) else 0.)
+    available = LOCAL_BOARD_MAX_WIDTH - margin
+    continuation = not _is_tourist(panel)
+    lines = [_legend_lines(name, LOCAL_LETTER_HEIGHT, available, key, continuation=continuation)
+             if wrap else (name,) for name in names]
+    return symbols, margin, lines
 
 
 def _italic_label(mesh, text, x, z, cap, width, colour, face_y=BOARD_FACE_Y):
@@ -357,12 +389,13 @@ def local_layout(panels, *, max_base=None, separate_routes=False, advance=False)
             group = labels[start:start+group_size]
             distances = [names[name] for name in group]
             distance_w = .15 + .155 * max(sm.measure(d, 'l1')[0] for d in distances) if any(distances) else 0.
-            symbol_w = .25 if any(_direction_symbol(panel, name) for name in group) else 0.
-            margin = .45 + distance_w + symbol_w
-            legend = max(.155 * max(sm.measure(s, key)[0] for s in group), .10 * sm.measure(subline, 'din')[0])
-            width = max(1.02, min(3.15, margin + legend))
-            wrap = tourist and len(_tourist_lines(group[0], .155, width - margin)) > 1
-            height = .66 if len(group) == 3 else .49 if len(group) == 2 or subline or wrap else .32
+            _, margin, lines = _local_legend(panel, group, key, distance_w, wrap=not advance or tourist)
+            measured = group if advance else [line for name_lines in lines for line in name_lines]
+            legend = max(LOCAL_LETTER_HEIGHT * max(sm.measure(s, key)[0] for s in measured),
+                         .10 * sm.measure(subline, 'din')[0])
+            width = max(1.02, min(LOCAL_BOARD_MAX_WIDTH, margin + legend))
+            line_count = sum(map(len, lines)) + bool(subline)
+            height = (.32, .49, .66)[min(3, line_count) - 1] + .21 * max(0, line_count - 3)
             rows.append((panel, group, width, height, mixed, distances, distance_w))
     reviewed = any(row[0].get('source') == 'reviewed' for row in rows)
     if max_base is None:
@@ -377,6 +410,13 @@ def local_layout(panels, *, max_base=None, separate_routes=False, advance=False)
     network = network[:min(2, 6-len(base)-len(tourist))]
     colours = {'blue': 0, 'green': 1, 'white': 2, 'yellow': 3, 'brown': 4}
     rows = sorted((*base, *network, *tourist), key=lambda row: colours.get(_local_colour(row[0], row[1][0]), 2))
+    if not advance:
+        # D20 blades for the same direction align at the flat ends and the tips.
+        widths = {}
+        for panel, _, width, *_ in rows:
+            turn = panel['turn']
+            widths[turn] = max(widths.get(turn, 0.), width)
+        rows = [(panel, names, widths[panel['turn']], *details) for panel, names, _, *details in rows]
     routes = {group[1] if (group := _cartouche_group(panel)) else () for panel, *_ in rows
               if panel.get('source') != 'network' and not panel.get('itinerary')}
     separate = (separate_routes or len(routes) > 1) and any(_cartouche_group(panel) for panel, *_ in rows)
@@ -431,28 +471,31 @@ def local_direction(mesh, position, travel, layout, yield_top=None):
             mesh.face(bg, [(x,-.028,centre+y) for x,y in inner])
             text_x = -.058 * side
         subline = sm.clean(panel.get('subline'), False)
-        for i, (name, distance) in enumerate(zip(names, distances)):
-            zz = centre + .21 * ((len(names)-1)/2 - i)
+        symbols, _, legend = _local_legend(panel, names, 'din' if mixed else 'l1', distance_w, wrap=True)
+        line_count = sum(map(len, legend))
+        zz = centre + .105 * (line_count-1) + (.058 if subline else 0.)
+        for i, (lines, distance, symbol) in enumerate(zip(legend, distances, symbols)):
+            label_centre = zz - .105 * (len(lines)-1)
             x = text_x-side*distance_w/2
-            width = w-.42-distance_w
-            if symbol := _direction_symbol(panel, name):
+            label_width = w-.42-distance_w
+            if symbol:
                 shared = panel.get('stack_rows') and panel.get('symbol') == symbol
                 if not shared or i == 0:
-                    pictogram(mesh, symbol, x-width/2+.112, centre if shared else zz, .208, white=white)
+                    pictogram(mesh, symbol, x-label_width/2+.112, centre if shared else label_centre, .208, white=white)
                 x += .125
-                width -= .25
-            zz += .058 if subline else 0.
-            if tourist or panel.get('italic'):
-                lines = _tourist_lines(name, .155, width - .04) if tourist and h > .32 else (name,)
-                for j, line in enumerate(lines):
-                    _italic_label(mesh, line, x, zz + (.103-.206*j if len(lines) > 1 else 0.), .155, width, colour)
-            else:
-                lettering(mesh, name, zz, .155, width, white=white, x=x, mixed=mixed)
+                label_width -= .25
+            for line in lines:
+                if tourist or panel.get('italic'):
+                    _italic_label(mesh, line, x, zz, LOCAL_LETTER_HEIGHT, label_width, colour)
+                else:
+                    lettering(mesh, line, zz, LOCAL_LETTER_HEIGHT, label_width, white=white, x=x, mixed=mixed)
+                zz -= .21
             if distance:
                 x = text_x + side * ((w-.42)/2-distance_w/2)
-                lettering(mesh, distance, zz, .155, distance_w-.09, white=white, x=x)
+                lettering(mesh, distance, label_centre, LOCAL_LETTER_HEIGHT, distance_w-.09, white=white, x=x)
         if subline:
-            _italic_label(mesh, subline, text_x-side*distance_w/2, centre-.106, .108, w-.46-distance_w, colour)
+            _italic_label(mesh, subline, text_x-side*distance_w/2, centre-.106-.105*(line_count-1),
+                          .108, w-.46-distance_w, colour)
         z += h + .032
         if not ref and (group := _cartouche_group(panel)) and (
                 row_number == len(rows) or _cartouche_group(rows[-row_number-1][0]) != group):
@@ -508,7 +551,7 @@ def rural_advance(mesh, position, travel, layout):
                 x += .125
                 text_width -= .25
             if _is_tourist(panel) or panel.get('italic'):
-                lines = _tourist_lines(name, .178, text_width-.04)
+                lines = _legend_lines(name, .178, text_width-.04)
                 for j, line in enumerate(lines):
                     _italic_label(mesh, line, x, zz + (.098-.196*j if len(lines) > 1 else 0.), .178, text_width, colour)
             else:
@@ -716,7 +759,7 @@ def _roundabout_label(mesh, label, x, z, width, detailed):
         pictogram(mesh, icon, icon_x, z, .208, y=icon_y, white=inset or bg is not None)
     if italic:
         inside = width-.14-gap
-        lines = _tourist_lines(text, .153, inside - .04) if colour == 'brown' else (text,)
+        lines = _legend_lines(text, .153, inside - .04) if colour == 'brown' else (text,)
         for i, line in enumerate(lines):
             zz = z + (.053-.106*i if len(lines) > 1 else 0.)
             _italic_label(mesh, line, x+gap/2, zz, .091 if len(lines) > 1 else .153, inside, colour, face_y)

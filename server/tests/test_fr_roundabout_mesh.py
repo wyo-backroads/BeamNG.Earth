@@ -10,6 +10,36 @@ import signmesh as sm
 
 
 class FrenchRoundaboutMeshTest(TestCase):
+    def test_same_direction_blades_align_and_long_legends_get_two_lines(self):
+        long_name = 'Médiathèque intercommunale des Coteaux du Lyonnais'
+        panels = [dict(source='network', names=['A 719'], symbol='motorway', turn='right'),
+                  dict(source='road', names=['Riom', 'Clermont-Fd'], colour='green', turn='right'),
+                  dict(source='road', names=[long_name], local=True, turn='right'),
+                  dict(source='road', names=['Biozat'], turn='left'),
+                  dict(source='road', names=['Gannat'], turn='left')]
+        layout = frroadmesh.local_layout(panels)
+        rows, _, width = layout
+        self.assertEqual([row[3] for row in rows], [.32, .49, .49, .32, .32])
+        self.assertEqual({row[2] for row in rows[:3]}, {width})
+        left_width = rows[-1][2]
+        self.assertEqual(rows[-2][2], left_width)
+        self.assertLess(left_width, width)
+
+        mesh = sm.Mesh()
+        with (patch.object(mesh, 'face', wraps=mesh.face) as faces,
+              patch.object(frroadmesh, 'lettering', wraps=frroadmesh.lettering) as lettering):
+            frroadmesh.local_direction(mesh, (0., 0., 0.), (0., 1.), layout)
+        shells = [vertices for call in faces.call_args_list if call.args[0] == sm.METAL
+                  and len(vertices := call.args[1]) == 5 and all(y == .028 for _, y, _ in vertices)]
+        self.assertEqual(len(shells), 5)
+        for shell, row in zip(reversed(shells), rows):
+            xs = [x for x, _, _ in shell]
+            self.assertAlmostEqual(min(xs), -row[2]/2)
+            self.assertAlmostEqual(max(xs), row[2]/2)
+        legends = [call.args[1] for call in lettering.call_args_list]
+        self.assertEqual(' '.join(line.removeprefix('- ') for line in legends[2:4]), long_name)
+        self.assertEqual(legends[4:], ['RIOM', 'CLERMONT-FD', 'A 719'])
+
     def test_fingerpost_cartouches_follow_the_verified_routes_of_each_turn(self):
         panels = [dict(source='road', names=['Briançon'], colour='green', cartouche='N 94', turn='left'),
                   dict(source='road', names=['L’Argentière-la-Bessée'], colour='white', cartouche='N 94', turn='left'),

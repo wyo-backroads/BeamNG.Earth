@@ -16,6 +16,8 @@ DATA_PATH=Path(__file__).with_name('data')/'fr_direction_signs.json.gz'
 DATA_SHA256='be2a2a625ef55710c34c55f11a9ff05ac691d20775d6690da7c374b00702397f'
 ROAD_DATA_PATH=DATA_PATH.with_name('fr_road_direction_signs.json.gz')
 ROAD_DATA_SHA256='998beeb3fad9b48f029dcaafebab391b45acb8f6e571543479cc1bd43f79d874'
+WIDTH_VERSION='fr-d21-width-1'
+SAME_DIRECTION_COS=math.cos(math.radians(12.))
 
 @lru_cache(maxsize=2)
 def bundled(expanded=False):
@@ -28,6 +30,7 @@ def bundled(expanded=False):
 
 def add(frame,roads,box,french,mesh,ground=None,data=None):
     import furniture as f
+    import signmesh
     from townsigns import _nearest
     import euguardrails
     data=bundled(euguardrails.enabled()) if data is None else data;x0,y0,x1,y1=box;posts=[];records=[]
@@ -35,6 +38,7 @@ def add(frame,roads,box,french,mesh,ground=None,data=None):
     near=data.nearby((float(min(lo)),float(min(la)),float(max(lo)),float(max(la))))
     lines=[(r[1].width/2,np.asarray(r[2])[:,:2]) for r in roads if len(r[2])>=2]
     occupied=set(); support_rows={}
+    directions, faces = {}, []
     for s in near:
         x,y,_=frame.geodetic_to_enu(s['lat'],s['lon'],0);xy=np.array([x,y])
         hit=_nearest(xy,roads)
@@ -68,11 +72,21 @@ def add(frame,roads,box,french,mesh,ground=None,data=None):
         support_rows[support]=first+len(labels)
         ref=s.get('ref','') if first==0 else ''
         colour=s.get('colour','white')
-        mesh.direction(p,travel,labels,'right',ref,start_row=first,colour=colour)
-        mesh.direction(p,-travel,labels,'left',ref,body=False,start_row=first,colour=colour)
+        groups = directions.setdefault(support, [])
+        labels_in_direction = next((group for facing, group in groups if dnp.dot(facing, travel) >= SAME_DIRECTION_COS),
+                                   None)
+        if labels_in_direction is None:
+            labels_in_direction = []
+            groups.append((travel, labels_in_direction))
+        labels_in_direction.extend(labels)
+        faces.append((p, travel, labels, ref, first, colour, labels_in_direction))
         if first==0:
             posts.append(['fr_signpost',round(p[0],3),round(p[1],3),round(p[2],3),0.,1.,3. if ref else 2.7,0.])
         records.append({'id':s['id'],'name':'; '.join(labels),'kind':'direction',
                         'source':'mapped-direction' if s.get('mapped_position',True) else 'mapped-relation/position-estimated',
                         'pos':p.tolist(),'route':s.get('ref','')})
+    for p, travel, labels, ref, first, colour, labels_in_direction in faces:
+        width = signmesh.direction_width(labels_in_direction)
+        mesh.direction(p, travel, labels, 'right', ref, start_row=first, colour=colour, width=width)
+        mesh.direction(p, -travel, labels, 'left', ref, body=False, start_row=first, colour=colour, width=width)
     return posts,records

@@ -17,7 +17,7 @@ import geotiles
 import signplacement
 import townsigns
 
-SIGNATURE = 'fr-local-directions-21'
+SIGNATURE = 'fr-local-directions-22'
 CHECKED_ROUTING = 6     # the priority catalogue's routing version whose route faces compare competing turns
 SOURCE_ORDER = {'reviewed': -1, 'relation': 0, 'road': 1, 'route': 2, 'legacy_route': 3, 'network': 4}
 LOCAL = frozenset(
@@ -779,7 +779,7 @@ def _network_sites(frame, graph, legs, sites, box, french, route_tags, *, ring=T
     panels = [(arm, panel) for arm in outgoing if arm.spec.cls in RING_THROUGH
               and (panel := _network_panel(frame, graph, arm, route_tags)) is not None]
     if not panels:
-        return
+        return panels
     for arm in legs:
         if arm.spec.cls not in RING_THROUGH or not arm.allows(False) or not _near_box(box, arm.vertex, ADVANCE_REACH_M):
             continue
@@ -808,6 +808,7 @@ def _network_sites(frame, graph, legs, sites, box, french, route_tags, *, ring=T
             site = sites[arm.key] = Site({'id': ident, 'advance_only': True}, arm, [], True)
         site.network = tuple(options)
         site.unlabelled = tuple(sorted({turn for turn in turns.values() if turn}))
+    return panels
 
 
 def _complete_local_destinations(frame, graph, legs, sites, box, french, labels, entries, route_tags):
@@ -850,6 +851,7 @@ def _sites(frame, graph, data, box, french, route_tags=None, *, possible=False, 
     sites = {}
     junctions = {}
     rings = {}
+    outlet_routes = {}
     mini_arms = set()
     reviewed_stacks = [plan for plan in data if plan.get('exit_stack')]
     margin = ADVANCE_REACH_M + CONTINUATION_M
@@ -934,6 +936,8 @@ def _sites(frame, graph, data, box, french, route_tags=None, *, possible=False, 
                 # A destination on another face does not inherit its survey
                 # coordinates or exact mileage. Its road must still lead out.
                 copy = {k: v for k, v in panel.items() if k not in {'distance', 'centre'}}
+                if panel.get('colour') and panel['source'] in ('road', 'relation'):
+                    copy['preserve_colour'] = True
                 copy['source'] = 'route'
                 if ring:
                     copy.pop('route_m', None)
@@ -1007,7 +1011,9 @@ def _sites(frame, graph, data, box, french, route_tags=None, *, possible=False, 
                              for leave in legs if leave.key != arm.key and leave.allows(True)}
                     site.unlabelled = tuple(sorted(turn for turn in turns if turn))
         if route_tags:
-            _network_sites(frame, graph, legs, sites, box, french, route_tags)
+            outlet_routes.update((arm.key, (arm, panel)) for arm, panel in
+                                 _network_sites(frame, graph, legs, sites, box, french, route_tags)
+                                 if _near_box(box, arm.vertex, 30.))
     for approaches, known in junctions.values():
         complete(approaches, known, ring=False)
         if possible and (entries or labelled):
@@ -1021,7 +1027,7 @@ def _sites(frame, graph, data, box, french, route_tags=None, *, possible=False, 
         # Identify each separately matched outlet on the diagram by its arm.
         site.outlets = [(arm, dict(panel, exit=arm.key)) for arm, panel in site.outlets]
         site.network = tuple((arm, dict(panel, exit=arm.key)) for arm, panel in site.network)
-    return sites.values(), rings.values()
+    return sites.values(), rings.values(), outlet_routes
 
 
 def _settlements(frame, box):
@@ -1085,9 +1091,11 @@ def _tourist_rows(panel):
     names, distances = [], []
     tourist = []
     for name, distance in zip(panel['names'], panel['display_distance']):
+        colour = (panel.get('colours_by_name') or {}).get(name)
         symbol = (panel.get('tourist_symbols', {}).get(name) or (panel.get('symbols_by_name') or {}).get(name)
                   or panel.get('symbol'))
-        kind = tourist_kind(name, colour=panel.get('colour'), symbol=symbol) if panel['source'] != 'network' else None
+        kind = (tourist_kind(name, colour=colour or panel.get('colour'), symbol=symbol)
+                if panel['source'] != 'network' and colour in (None, 'brown') else None)
         if kind:
             tourist.append(dict(panel, names=[name], display_distance=[distance],
                                 colour='brown', symbol=kind, local=True))
@@ -1132,24 +1140,31 @@ def _attach_routes(graph, outlets, tags):
         yield leave, dict(panel, routes=refs, cartouche='; '.join(refs))
 
 
-def _rural_colours(panels):
-    """Use green for an otherwise uncoloured legend in the official inventory."""
+def _destination_colours(panels):
+    """Preserve mapped colour registers and fill uncoloured green-pole names."""
     from frdestinations import is_green
 
     for panel in panels:
         paint = panel.get('colour')
-        if (paint and (paint != 'white' or panel['source'] != 'route')
-                or panel.get('local') or panel['source'] == 'network'):
+        exact = panel.get('colours_by_name') or {}
+        use_default = ((not paint or paint == 'white' and panel['source'] == 'route')
+                       and not panel.get('local') and not panel.get('preserve_colour')
+                       and panel['source'] not in ('network', 'reviewed'))
+        if not exact and not use_default:
             yield panel
             continue
-        names = zip(panel['names'], panel['display_distance'])
         groups = {}
-        for name, distance in names:
-            colour = 'green' if is_green(name) else 'white'
-            groups.setdefault(colour, []).append((name, distance))
-        for colour, matched in groups.items():
+        for name, distance in zip(panel['names'], panel['display_distance']):
+            colour = exact.get(name)
+            if not colour:
+                colour = ('green' if is_green(name) else 'white') if use_default else paint or 'white'
+            refs = frrouterefs.labels(name, strict=True) if name in exact and colour == 'blue' else ()
+            motorway = bool(refs and all(ref.startswith('A ') for ref in refs))
+            groups.setdefault((colour, motorway), []).append((name, distance))
+        for (colour, motorway), matched in groups.items():
             names, distances = zip(*matched)
-            yield dict(panel, names=names, display_distance=distances, colour=colour)
+            yield dict(panel, names=names, display_distance=distances, colour=colour,
+                       **({'symbol': 'motorway'} if motorway else {}))
 
 
 def _rural_choice(site, urban, graph, route_tags):
@@ -1417,7 +1432,9 @@ def _direction_record(ident, kind, layout, position, surveyed=False, support=Non
         'panels': [
             {
                 'names': names, 'turn': panel['turn'], 'source': panel['source'],
-                **({'colour': 'yellow', 'itinerary': True} if panel.get('itinerary') else {}),
+                **({'colour': colour} if (colour := frroadmesh._local_colour(panel, names[0])) != 'white' else {}),
+                **({'symbol': symbol} if (symbol := frroadmesh._direction_symbol(panel, names[0])) else {}),
+                **({'itinerary': True} if panel.get('itinerary') else {}),
                 **({'route': panel['cartouche']} if panel.get('cartouche') else {}),
                 **({'routes': list(panel['routes'])} if len(panel.get('routes') or ()) > 1 else {}),
                 **({'distance_km': distances} if any(distances) else {}),
@@ -1427,7 +1444,7 @@ def _direction_record(ident, kind, layout, position, surveyed=False, support=Non
     }
 
 
-def _exit_position(graph, leave, width, clearance, anchor=None, preferred=None):
+def _exit_position(graph, leave, width, clearance, anchor=None, preferred=None, owner_width=None):
     """Face cars approaching this exit along the actual circulating lane."""
     vertex = leave.vertex
     incoming = [
@@ -1462,7 +1479,7 @@ def _exit_position(graph, leave, width, clearance, anchor=None, preferred=None):
         return None
     points, tangents = furniture._at(leave.line, np.asarray(stations))
     half = leave.spec.width / 2
-    nominal = points[0, :2] + _right(tangents[0]) * (half + width / 2 + .55)
+    nominal = points[0, :2] + _right(tangents[0]) * (half + (owner_width or width) / 2 + .55)
     if not geotiles.box_owns(clearance.box, *nominal):
         return None
     for p, outward in zip(points, tangents):
@@ -1487,12 +1504,12 @@ def _exit_position(graph, leave, width, clearance, anchor=None, preferred=None):
     return None
 
 
-def _exit_boards(frame, graph, rings, places, urban_fn, mesh, clearance, route_tags=None):
+def _exit_boards(frame, graph, rings, places, urban_fn, mesh, clearance, route_tags, outlet_routes):
     from frroundaboutservices import MAX_SERVICES_PER_EXIT
 
     exits = {}
     for _, known in rings:
-        known = _prefer_current(list(_attach_routes(graph, known, route_tags or {})))
+        known = _prefer_current(list(_attach_routes(graph, known, route_tags)))
         # Each inferred place belongs to its strongest documented exit. A
         # surveyed destination can legitimately occur on more than one face.
         votes = {}
@@ -1522,6 +1539,11 @@ def _exit_boards(frame, graph, rings, places, urban_fn, mesh, clearance, route_t
                 if 0 not in indices:
                     panel.pop('route_m', None)
             exits.setdefault(leave.key, (leave, []))[1].append(panel)
+    # A proved motorway or expressway can have a position arrow even if it has
+    # no place-name legend. Reserve space for the mapped or reviewed stacks.
+    for key, (leave, route) in outlet_routes.items():
+        if route.get('network_class') in ('motorway', 'expressway'):
+            exits.setdefault(key, (leave, []))
     result = []
     for leave, choices in exits.values():
         if len(result) >= 6:
@@ -1538,7 +1560,8 @@ def _exit_boards(frame, graph, rings, places, urban_fn, mesh, clearance, route_t
         documented = any(p['source'] in ('relation', 'road') for p in choices)
         for panel in sorted(choices, key=lambda p: (not p.get('itinerary'), _source_priority(p),
                                                     p.get('local', False))):
-            for row in _tourist_rows(_display(panel, urban, locality)):
+            colours = _destination_colours(_tourist_rows(_display(panel, urban, locality)))
+            for row in colours:
                 confirmed = survey or row['source'] in ('relation', 'road')
                 limit = 5 if confirmed else MAX_SERVICES_PER_EXIT if row.get('city_service') else 2
                 slots, limit = (scenic, 1) if row.get('colour') == 'brown' else (panels, limit)
@@ -1551,8 +1574,9 @@ def _exit_boards(frame, graph, rings, places, urban_fn, mesh, clearance, route_t
                     slots.append(dict(row, names=names, display_distance=distances, turn='right'))
                     seen.update(map(_name, names))
         routes = []
-        if route_tags and not urban and not survey and panels:
-            if (route := _network_panel(frame, graph, leave, route_tags)) is not None:
+        if not survey and leave.key in outlet_routes:
+            route = outlet_routes[leave.key][1]
+            if route.get('network_class') in ('motorway', 'expressway') or (not urban and panels):
                 routes = list(_rural_routes(panels, [dict(route, turn='right')]))
         choices = [[*panels, *routes, *scenic]]
         if routes:
@@ -1563,9 +1587,15 @@ def _exit_boards(frame, graph, rings, places, urban_fn, mesh, clearance, route_t
             choices.extend([panels[:2]+scenic, panels[:2]] if scenic else [panels[:2]])
         max_base = 5 if survey or documented else None
         hit = None
+        # Adding a route panel must keep the named board's tile owner.
+        owner_width = frroadmesh.local_layout([*panels, *scenic], max_base=max_base)[2] if routes and panels else None
         for candidate in choices:
             layout = frroadmesh.local_layout(candidate, max_base=max_base)
-            if layout[0] and (hit := _exit_position(graph, leave, layout[2], clearance, anchor, preferred)) is not None:
+            if not layout[0]:
+                continue
+            owner_width = owner_width or layout[2]
+            hit = _exit_position(graph, leave, layout[2], clearance, anchor, preferred, owner_width)
+            if hit is not None:
                 break
         if hit is None:
             continue
@@ -1676,14 +1706,15 @@ def add(
     ground_roads = [*roads, *context_roads]
     route_tags = route_tags or {}
     graph = RoadGraph(ground_roads, way_ids, roundabouts, route_tags)
-    sites, rings = _sites(frame, graph, data, box, french, route_tags, possible=possible, town_entries=town_entries)
+    sites, rings, outlet_routes = _sites(frame, graph, data, box, french, route_tags,
+                                        possible=possible, town_entries=town_entries)
     import frroundaboutservices
 
     rings = frroundaboutservices.supplement(
         frame, graph, rings, box, french, lambda arm: _urban(frame, arm.vertex, arm.spec, urban_fn),
         city_service_sources)
     large_rings = list(_large_islands(graph, rings, ground_roads, box))
-    if not sites and not large_rings and not any(known for _, known in rings):
+    if not sites and not large_rings and not outlet_routes and not any(known for _, known in rings):
         return []
     pavement = signplacement.pavement(
         [(sp.width / 2, line) for _, sp, line, _ in roads] + [(half, line) for line, half in decks],
@@ -1696,7 +1727,7 @@ def add(
     mounts = [(i, r) for i, r in enumerate(props) if r[0] == 'fr_giveway_m9c']
     clearance = Clearance(box, french, pavement, obstacles, rails, occupied)
     places = _settlements(frame, box) if sites or any(known for _, known in rings) else ()
-    result = _exit_boards(frame, graph, rings, places, urban_fn, mesh, clearance, route_tags)
+    result = _exit_boards(frame, graph, rings, places, urban_fn, mesh, clearance, route_tags, outlet_routes)
     result.extend(_large_island_arrows(graph, large_rings, ground_roads, mesh, clearance, decks, pavement_rings))
     candidates = []
     for site in sites:
@@ -1712,16 +1743,18 @@ def add(
                          for ref in frrouterefs.labels(panel.get('cartouche'))}
             network = [(leave, panel) for leave, panel in site.network if not leave.spec.link
                        if not all((leave.key, _name(name)) in announced for name in panel['names'])]
-            panels = list(_rural_colours(_panels(at[:2], site.approach, outlets, urban, locality)))
-            diagram_panels = list(_rural_colours(_panels(at[:2], site.approach, [*outlets, *network], urban, locality))) if network else panels
+            panels = list(_destination_colours(_panels(at[:2], site.approach, outlets, urban, locality)))
+            diagram_panels = list(_destination_colours(
+                _panels(at[:2], site.approach, [*outlets, *network], urban, locality))) if network else panels
         else:
             outlets = list(_attach_routes(graph, site.outlets, route_tags))
-            panels = _panels(at[:2], site.approach, outlets, urban, locality)
+            panels = list(_destination_colours(_panels(at[:2], site.approach, outlets, urban, locality)))
             diagram_panels = panels
             if site.network:
                 if site.ring:
                     outlets = list(_roundabout_access_symbols(outlets, site.network))
-                diagram_panels = _panels(at[:2], site.approach, [*outlets, *site.network], urban, locality)
+                diagram_panels = list(_destination_colours(
+                    _panels(at[:2], site.approach, [*outlets, *site.network], urban, locality)))
         if not diagram_panels:
             continue
         turns = {panel['turn'] for panel in diagram_panels}
@@ -1731,7 +1764,8 @@ def add(
         priority = (not (site.ring or site.plan.get('junction') == 'mini'),
                     min(_source_priority(panel) for panel in diagram_panels), -len(turns),
                     'junction' not in site.plan, site.plan['id'])
-        extra = list(_rural_routes(panels, diagram_panels)) if panels and not urban else []
+        additional = (panel for panel in diagram_panels if not urban or panel.get('network_class') == 'motorway')
+        extra = list(_rural_routes(panels, additional)) if panels else []
         candidates.append((priority, site, panels, diagram_panels, extra, rural, urban))
     local_count = advances = 0
     for _, site, panels, diagram_panels, extra, rural, urban in sorted(candidates, key=lambda row: row[0]):
@@ -1749,10 +1783,12 @@ def add(
             choices = [[*panels, *extra], panels] if extra else [panels]
             if original and len(original) != len(panels):
                 choices.append(original)
+            owner_width = frroadmesh.local_layout(panels, separate_routes=rural)[2] if extra else None
             for candidate in choices:
                 layout = frroadmesh.local_layout(candidate, separate_routes=rural)
                 if not layout[0]:
                     continue
+                owner_width = owner_width or layout[2]
                 hit = _position(
                     frame,
                     plan,
@@ -1762,6 +1798,7 @@ def add(
                     clearance,
                     mounts=mounts if len(layout[0]) <= 3 and layout[2] <= 2.45 else (),
                     across={p['turn'] for p in candidate} == {'left', 'right'},
+                    owner_width=owner_width,
                 )
                 if hit is not None:
                     break

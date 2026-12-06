@@ -125,6 +125,21 @@ def layout(name,uppercase=True,style=None,details=()):
     return clean(name,uppercase),plan.width,plan.height,plan.lines[0].cap
 
 
+def _direction_width(label):
+    return max(1.1, min(3.6, advance(label) * .23 + .45))
+
+
+def direction_width(labels):
+    """Width of a mapped direction stack with the active panel renderer's metrics."""
+    import euguardrails
+
+    if euguardrails.enabled():
+        from frroadmesh import direction_width as french_width
+
+        return french_width(labels)
+    return max((_direction_width(clean(label)) for label in labels), default=1.1)
+
+
 class Mesh:
     def __init__(self,origin=(0,0,0)):
         self.origin=np.asarray(origin,float);self.p=[];self.uv=[];self.t=[];self.tm=[]
@@ -347,15 +362,15 @@ class Mesh:
             self.transform(position,-np.asarray(into))
             self._town_face(plan, style, exit=True)
         return plan.width
-    def direction(self,position,travel,labels,arrow='right',route='',body=True,start_row=0,colour='white'):
+    def direction(self,position,travel,labels,arrow='right',route='',body=True,start_row=0,colour='white',*,width=None):
         import euguardrails
         if euguardrails.enabled():
             from frroadmesh import direction
-            return direction(self,position,travel,labels,arrow,route,body,start_row,colour)
+            return direction(self,position,travel,labels,arrow,route,body,start_row,colour,width=width)
         self.transform(position,travel)
         for row,label in enumerate(labels[:4]):
             label=clean(label)
-            w=max(1.1,min(3.6,advance(label)*.23+.45));z=2.5-(start_row+row)*.38
+            w=_direction_width(label) if width is None else width;z=2.5-(start_row+row)*.38
             sign=1 if arrow=='right' else -1
             p=[(-w/2,-.025,z-.16),(w/2-.20,-.025,z-.16),(w/2,-.025,z),(w/2-.20,-.025,z+.16),(-w/2,-.025,z+.16)]
             if sign<0:p=[(-x,y,zz) for x,y,zz in reversed(p)]
