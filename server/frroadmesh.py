@@ -178,8 +178,8 @@ def draw_cartouches(mesh, refs, z, width=3.15):
     return z
 
 
-def motorway_marker(mesh, position, travel, route, pr, bottom, width):
-    """A double-faced E52a plate with a red crown and one slim support."""
+def motorway_marker(mesh, position, travel, route, pr, bottom, width, *, crown=sm.RED):
+    """A double-faced kilometre plate with its numbered network crown."""
     radius = width / 2
     seam = bottom + .34
     angles = np.linspace(0., math.pi, 17)
@@ -203,8 +203,8 @@ def motorway_marker(mesh, position, travel, route, pr, bottom, width):
             j = (i + 1) % len(outer)
             mesh.face(sm.WHITE, [(x, -.027, z) for x, z in (a, outer[j], inner[j], inner[i])])
         mesh.face(sm.WHITE, [(x, -.027, z) for x, z in (*inner[:3], inner[-1])])
-        mesh.face(sm.RED, [(x, -.027, z) for x, z in inner[2:]])
-        lettering(mesh, route, seam + .076, .100, width - .09, white=True, face_y=-.027)
+        mesh.face(crown, [(x, -.027, z) for x, z in inner[2:]])
+        lettering(mesh, route, seam + .076, .100, width - .09, white=crown == sm.RED, face_y=-.027)
         lettering(mesh, pr, bottom + .166, .168, width - .055, face_y=-.027)
 
 

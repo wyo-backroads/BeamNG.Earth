@@ -8,8 +8,8 @@ approach's own heights, how far the headwall may reach either side before anothe
 (earthfast.portal_style: a mountain bore, a cut-and-cover mouth, a lesser road's shorter hood).
 structure(): the mesh pieces of one mouth for roadmesh.tunnel.
 
-The ground is the tile's own (the graded ground the terrain shows); nothing here changes a tunnel's floor, sections
-or holes. BNE_PORTALS=0: the old portal face (one frame round the opening).
+The ground is the tile's own (the graded ground the terrain shows). trim_vault_holes() keeps whole terrain squares
+where they clear a French tunnel's opening. BNE_PORTALS=0: the old portal face (one frame round the opening).
 """
 import os
 
@@ -52,6 +52,7 @@ FOLLOW_DIP = 0.2           # (T1) m a record's cover's top lies under the ground
                             # second surface under the terrain or a road on it, no hand-over lip against it)
 COVER_REACH = 1.0           # the ground over the tube: the lowest of its axis and this far beyond its walls either side
                             # (the terrain's holes reach TUNNEL_HOLE_MARGIN and a square past the wall)
+CUT_RIM_M = 0.2             # clearance around the generated vault and between adjacent swept sections
 TWIN_GAP = 0.5              # m a headwall keeps from another tube's wall (a twin bore's collar)
 MAJOR = {"motorway", "motorway_link", "trunk", "trunk_link", "primary", "primary_link"}
 
@@ -73,6 +74,56 @@ LOOKS = {
 }
 HOOD_FACE = 0.6             # the hill's face: the ground over the floor this share of the opening's height
 LOOK_SIDE = {0: 2.2, 1: FACE_SIDE, 2: 2.0, 3: FACE_SIDE}    # m of headwall beside the opening at most, per look
+
+
+def trim_vault_holes(mask, ground, x0, y0, square, xy, z, hw, th, *, box=False):
+    """Keep only candidate terrain squares that can intersect the swept opening of a bore or underpass.
+
+    BeamNG removes an entire square per bit. Testing the four corners against the vault's planes keeps a square
+    whenever a terrain triangle might still cross the opening, even with every corner outside a different plane.
+    It discards squares wholly beside the opening or above its curved shoulders. The caller owns mouth reach.
+    """
+    import roadmesh
+
+    iy, ix = np.nonzero(mask)
+    if not len(ix):
+        return mask
+    ey = np.minimum(iy + 1, ground.shape[0] - 1)
+    ex = np.minimum(ix + 1, ground.shape[1] - 1)
+    heights = np.column_stack((ground[iy, ix], ground[iy, ex], ground[ey, ix], ground[ey, ex]))
+    centers = np.column_stack((x0 + (ix + 0.5) * square, y0 + (iy + 0.5) * square))
+    offsets = np.array([[-0.5, -0.5], [0.5, -0.5], [-0.5, 0.5], [0.5, 0.5]]) * square
+    low = th < roadmesh.TUNNEL_H - 0.05
+    vault = roadmesh._tunnel_section(hw, th, low, box=low and box)[2:-2]
+    slopes = np.diff(vault[:, 1]) / np.diff(vault[:, 0])
+    intercepts = vault[:-1, 1] - slopes * vault[:-1, 0] + CUT_RIM_M * (1.0 + np.abs(slopes))
+    reach = hw + CUT_RIM_M + square
+    keep = np.zeros(len(ix), bool)
+    bounds = centers.min(axis=0) - reach, centers.max(axis=0) + reach
+    axy, bxy = xy[:-1, :2], xy[1:, :2]
+    low_xy, high_xy = np.minimum(axy, bxy), np.maximum(axy, bxy)
+    local = np.flatnonzero(((low_xy <= bounds[1]) & (high_xy >= bounds[0])).all(axis=1))
+    for j in local:
+        a, b, floor0, floor1 = axy[j], bxy[j], z[j], z[j + 1]
+        dx, dy = b - a
+        length = float(dnp.hypot(dx, dy))
+        if length < 1e-6:
+            continue
+        near = np.flatnonzero(~keep & (centers >= low_xy[j] - reach).all(axis=1)
+                              & (centers <= high_xy[j] + reach).all(axis=1))
+        if not len(near):
+            continue
+        corners = centers[near, None] + offsets - a
+        station = (corners[..., 0] * dx + corners[..., 1] * dy) / length
+        lateral = (corners[..., 1] * dx - corners[..., 0] * dy) / length
+        height = heights[near] - floor0 - station * ((floor1 - floor0) / length)
+        outside = ((station < -CUT_RIM_M).all(axis=1) | (station > length + CUT_RIM_M).all(axis=1)
+                   | (lateral > hw + CUT_RIM_M).all(axis=1) | (lateral < -hw - CUT_RIM_M).all(axis=1)
+                   | (height < -CUT_RIM_M).all(axis=1))
+        above = height[:, :, None] > lateral[:, :, None] * slopes + intercepts
+        keep[near] = ~(outside | above.all(axis=1).any(axis=1))
+    mask[iy[~keep], ix[~keep]] = False
+    return mask
 
 
 def _others(roads, cells, frame, parts):

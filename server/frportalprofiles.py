@@ -16,13 +16,30 @@ WEST_MOUTHS = {
     "ecc2526f-e878-47bf-b0e0-cf8910e01e45": (46.1269173, 5.5768244),
     "7e1e1a15-a906-48be-b605-e27b7492a612": (46.1271352, 5.5764294),
 }
+# IGN BD TOPO A40 records TRONROUT0000000009036442 and 9036443.
+# The access road crosses over the buried concrete throats, not at grade.
+WEST_FLOORS = {
+    "ecc2526f-e878-47bf-b0e0-cf8910e01e45": 583.2,
+    "7e1e1a15-a906-48be-b605-e27b7492a612": 583.1,
+}
+WEST_BOX_M = 64.0
+WEST_BOX_HEIGHT = 5.5
+WEST_APPROACH_M = 125.0
+
+# IGN BD TOPO access road TRONROUT0000000009038566 (Licence Ouverte 2.0).
+WEST_ACCESS = "21722581-6b62-4763-a848-5a118040d9a3"
+WEST_ACCESS_PROFILE = np.array([
+    (5.57521165, 582.7), (5.57543500, 584.7), (5.57575579, 586.8),
+    (5.57603119, 588.1), (5.57625852, 588.5), (5.57639275, 589.0),
+    (5.57657305, 589.6), (5.57666642, 589.7), (5.57678001, 589.7),
+    (5.57711582, 590.0), (5.57728809, 589.8), (5.57746302, 589.9),
+])
+WEST_ACCESS_BLEND_DEG = .00030
 MATCH_M = 8.0
 DAYLIGHT_M = 8.0
 DECK_EASE_M = 100.0
 TUNNEL_EASE_M = 320.0
 GROUND_EASE_M = 205.0
-GRADE_SAMPLE_M = 1.0
-SHOULDER_BLEND_M = 2.0
 
 # IGN BD TOPO, TRONROUT0000000009027959 (Licence Ouverte 2.0), matched to the
 # Overture centreline. The DEM samples the A40 embankment at both of these mouths.
@@ -56,7 +73,7 @@ def plan_tags(key):
     w, s, e, n = mapcells.CellKey(*key).bounds()
     tags = []
     if s <= 46.146 and n >= 46.122 and w <= 5.620 and e >= 5.570:
-        tags.append("chamoise-portals-v1")
+        tags.append("chamoise-portals-v2")
     if s <= 46.161 and n >= 46.158 and w <= 5.654 and e >= 5.649:
         tags.append("sylans-underpass-v1")
     return tuple(tags)
@@ -143,36 +160,43 @@ def west_end(frame, fid, xy):
     return matched[0] if matched is not None else None
 
 
-def near_west_mouths(lat, lon):
-    return lat.min() < 46.130 and lat.max() > 46.124 and lon.min() < 5.580 and lon.max() > 5.575
+def west_station(frame, fid, xy):
+    """The surveyed floor where the motorway enters the hillside."""
+    matched = _match(frame, WEST_MOUTHS, fid, xy)
+    if matched is None:
+        return None
+    end, _ = matched
+    height = WEST_FLOORS[str(fid).split("~lanes", 1)[0].split(".", 1)[0]]
+    return end, float(_height(frame, xy[[end]], height)[0]), 0.
 
 
-def hold_west_cuts(frame, plans, east, north, z, lift):
-    """Keep the open cut's planned running surface through the overlapping access road."""
-    lat, lon = np.asarray(list(WEST_MOUTHS.values())).T
-    mouths = np.column_stack(frame.geodetic_to_enu(lat, lon, 0.)[:2])
-    for p in plans:
-        if not p.open_tunnel or np.min(dnp.hypot(*(p.xy[[0, -1], None, :] - mouths).T)) > MATCH_M:
+def west_box(s, kinds, target):
+    """Keep the west approach covered across the service road up to the deeper bore."""
+    if target is None:
+        return
+    distance = np.abs(s - s[target[0]])
+    # The legacy solve can leave the first 70–90 m open through the crossing.
+    # Any residual open stubs inside the surveyed throat belong to the bore.
+    kinds[(distance <= WEST_BOX_M) | ((distance <= WEST_APPROACH_M) & (kinds == 0))] = 1
+
+
+def west_approaches(frame, plans, lift):
+    """Fit the three ground roads serving the west portals to the survey."""
+    for fid, plan in plans:
+        if fid == WEST_ACCESS:
+            _, lon, _ = frame.enu_to_geodetic(*np.asarray(plan.xy).T, 0.)
+            stations, heights = WEST_ACCESS_PROFILE.T
+            outside = np.maximum(stations[0] - lon, lon - stations[-1])
+            fade = np.clip(outside / WEST_ACCESS_BLEND_DEG, 0., 1.)
+            keep = 1. - fade**2 * (3. - 2. * fade)
+            target = dnp.interp(lon, stations, heights)
+            plan.z[:] += keep * (target - lift - plan.z)
             continue
-        reach = p.road_half + SHOULDER_BLEND_M
-        west, south = p.xy.min(0) - reach
-        east_edge, top = p.xy.max(0) + reach
-        indices = np.flatnonzero((east >= west) & (east <= east_edge) & (north >= south) & (north <= top))
-        xy = np.column_stack((east[indices], north[indices]))
-        d = np.diff(p.xy, axis=0)
-        along = np.sum((xy - p.xy[0]) * d[0], axis=1) >= 0.
-        along &= np.sum((xy - p.xy[-1]) * d[-1], axis=1) <= 0.
-        indices, xy = indices[along], xy[along]
-        delta = xy[:, None] - p.xy[:-1]
-        t = np.clip((delta * d).sum(2) / np.maximum((d*d).sum(1), 1e-12), 0., 1.)
-        dist = dnp.hypot(*(delta - t[..., None]*d).transpose(2, 0, 1))
-        nearest = dist.argmin(1)
-        row = np.arange(len(nearest))
-        frac = t[row, nearest]
-        w = np.clip((reach - dist[row, nearest]) / SHOULDER_BLEND_M, 0., 1.)
-        w *= w * (3. - 2. * w)
-        target = p.z[nearest] + frac*(p.z[nearest+1] - p.z[nearest]) + lift
-        z[indices] += w * (target - z[indices])
+        matched = _match(frame, WEST_MOUTHS, fid, plan.xy)
+        if matched is not None:
+            end, _ = matched
+            height = WEST_FLOORS[str(fid).split("~lanes", 1)[0]]
+            plan.z[:] = ease(plan.xy, plan.z, (end, height - lift, 0.), WEST_APPROACH_M)
 
 
 def station(frame, fid, xy, *, deck):
@@ -184,24 +208,6 @@ def station(frame, fid, xy, *, deck):
     lat, lon, _ = frame.enu_to_geodetic(*xy[end, :2], 0.0)
     z = float(frame.geodetic_to_enu(lat, lon, height)[2])
     return end, z, grade if deck else -grade
-
-
-def ground_station(frame, fid, xy, ground_fn):
-    """The height and grade of the ground approach at a western mouth."""
-    matched = _match(frame, WEST_MOUTHS, fid, xy)
-    if matched is None:
-        return None
-    end, _ = matched
-    p = xy[end, :2]
-    d = p - xy[1 if end == 0 else -2, :2]
-    length = float(dnp.hypot(*d))
-    if length < 1e-6:
-        return None
-    z, before = np.asarray(ground_fn(np.stack((p, p + d * (GRADE_SAMPLE_M / length)))), np.float64)
-    if not np.isfinite(z) or not np.isfinite(before):
-        return None
-    grade = float(np.clip((z - before) / GRADE_SAMPLE_M, -.15, .15))
-    return end, float(z), grade
 
 
 def ease(xy, z, target, reach):

@@ -5,6 +5,7 @@ road and the ground (earthfast.portal_style)."""
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 
@@ -34,6 +35,58 @@ def _ridge(peak=40.0, slope=0.8, half=30.0):
 
 @unittest.skipUnless(portals.ON, "BNE_PORTALS=0")
 class Entrance(unittest.TestCase):
+    def test_french_mountain_vault_keeps_the_bank_without_blocking_the_lanes(self):
+        import tunnelrec
+
+        spec = roads.Spec(10.4, "paved", False, "motorway", True)
+        xy = np.array([[0., 0.], [8., 0.], [16., 0.]])
+        z = np.zeros(len(xy))
+        part = ("vault", spec, xy, z, 0.)
+        for square in (1., 2.):
+            grid = np.arange(-18., 18., square)
+            x, y = np.meshgrid(grid, grid)
+            ground = np.clip(x * 3.2, 0., 6.2)
+            for record in (False, True):
+                def opening(french):
+                    if not record:
+                        return roads.tunnel_hole_mask([part], ground, 0., 0., square, french=french)
+                    mask = np.zeros(ground.shape, bool)
+                    tunnelrec.holes(mask, ground, grid[0], grid[0], square, [part], {}, {"vault": (16., 0.)},
+                                    french=french)
+                    return mask
+
+                with self.subTest(square=square, record=record):
+                    french, customary = opening(True), opening(False)
+                    shoulder = (x == 2.) & (y == 6.)
+                    self.assertTrue(customary[shoulder].all(), "flat-crown cut leaves a scar on the bank")
+                    self.assertFalse(french[shoulder].any())
+                    lane = (x >= 0.) & (x < 12.) & (np.abs(y) <= 2.)
+                    self.assertTrue(french[lane].all(), "both lanes at the mouth and under the arch are open")
+
+    def test_low_box_cut_is_selected_by_the_blocks_country(self):
+        from types import SimpleNamespace
+        from geodesy import EnuFrame
+        import franceroads
+
+        grid = np.arange(-18., 18.)
+        x, y = np.meshgrid(grid, grid)
+        ground = np.where(x <= roads.LOW_HOLE_M, -.02, 6.1)
+        part = ("box", roads.Spec(10.8, "paved", False, "motorway", True),
+                np.array([[0., 0.], [8., 0.], [16., 0.]]), np.zeros(3), 0.)
+        tubes = SimpleNamespace(parts=lambda *_: [part], heights={"box": 5.5}, mouths={"box": (True, False)})
+
+        def opening(frame):
+            lat, lon, _ = frame.enu_to_geodetic(x, y, 0.)
+            return roads.block_tunnel_holes(tubes, lambda _: None, frame, dict(lat=lat, lon=lon, u=ground), 0., 0., 1.)
+
+        with mock.patch.object(franceroads, "ON", True):
+            french = opening(EnuFrame(46.12719, 5.57697))
+            foreign = opening(EnuFrame(51.501, -.125))
+        at_box = x == roads.LOW_HOLE_M
+        self.assertTrue(foreign[at_box & (y == 7.)].all())
+        self.assertFalse(french[at_box & (y == 7.)].any())
+        self.assertTrue(french[at_box & (np.abs(y) <= 4.)].all())
+
     def test_a_mountain_bore_gets_a_headwall_not_a_slab(self):
         tube = _tube("primary", _ridge())
         self.assertTrue(tube)

@@ -1,4 +1,5 @@
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import numpy as np
@@ -61,6 +62,8 @@ class FrenchBridgeDecorTest(unittest.TestCase):
         self.assertLess(placed[0]['pos'][1], -5.45)
         self.assertAlmostEqual(placed[0]['pos'][2], 102.34)
         self.assertIn(signmesh.WINTER_GREY_INK, mesh.tm)
+        self.assertIn(signmesh.print_ink(signmesh.GLYPH_WHITE), mesh.tm)
+        self.assertNotIn(signmesh.print_ink(signmesh.GLYPH), mesh.tm)
 
     def test_ardiere_bridge_id_only_uses_its_northbound_outer_parapet(self):
         signature, (site,) = frbridgedecor._bridge_id_catalogue()
@@ -101,6 +104,14 @@ class FrenchBridgeDecorTest(unittest.TestCase):
         self.assertTrue(all(row['inferred'] and 'structure_ref' not in row for row in rows))
         self.assertTrue(all(abs(row['pos'][1]) > 5.45 for row in rows))
         self.assertFalse(frbridgedecor.inferred_plates(FRAME, BOX, [part], [], (), mapped, (), mesh))
+
+    def test_plate_source_reads_numbered_roads_and_stays_off_private_bridges(self):
+        fields = SimpleNamespace(attrs={'tags': [
+            '{"ref":"A40;E62","bridge:name":"Viaduc de Nantua"}',
+            '{"ref":"D 1084 bis","access":"private"}',
+        ]})
+        self.assertEqual(frbridgedecor.plate_source(fields, 0, 42), (42, 'A 40', 'VIADUC DE NANTUA'))
+        self.assertIsNone(frbridgedecor.plate_source(fields, 1, 43))
 
 
 if __name__ == '__main__':

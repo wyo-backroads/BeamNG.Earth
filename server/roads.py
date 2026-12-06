@@ -10369,20 +10369,20 @@ class TunnelProfiles(BridgeProfiles):
         self._tls.staged = {}           # (committed by parts() right after, the rest dropped with the next solve)
         chamoise = {k: target for k in comp if (target := frportalprofiles.station(
             self.frame, k[0], pool[k][1], deck=False)) is not None}
-        chamoise_ground = {k: target for k in comp if (target := frportalprofiles.ground_station(
-            self.frame, k[0], pool[k][1], self._ends_ground)) is not None}
+        chamoise_west = {k: target for k in comp if (target := frportalprofiles.west_station(
+            self.frame, k[0], pool[k][1])) is not None}
         sylans = {k: floor for k in comp if (floor := frportalprofiles.sylans_floor(
             self.frame, k[0], pool[k][1])) is not None}
-        # The west approaches meet daylight cuts. Their floor eases onto the grade at the road hand-over.
+        # Each surveyed western throat eases into its original deeper bore.
         portal_curves = [(stations, reach) for stations, reach in (
-            (chamoise, frportalprofiles.TUNNEL_EASE_M), (chamoise_ground, frportalprofiles.GROUND_EASE_M)) if stations]
+            (chamoise, frportalprofiles.TUNNEL_EASE_M), (chamoise_west, frportalprofiles.GROUND_EASE_M)) if stations]
 
         def join_floor(k, xy, floor):
             for stations, reach in portal_curves:
                 floor = frportalprofiles.ease(xy, floor, stations.get(k), reach)
             return floor
 
-        if roadsys.TUNNELS and not sylans:
+        if roadsys.TUNNELS and not (sylans or chamoise_west):
             # (T1, BNE_ROADSYS_TUNNELS: the road system's record decides the floor, sections, portals and holes of a dry
             # network; one under water stays on this solve until T3)
             import tunnelrec
@@ -10453,10 +10453,15 @@ class TunnelProfiles(BridgeProfiles):
                 ge[at] = np.asarray(self._ends_ground(xy[[0, -1]][at]), np.float64)
             g = g.copy()
             g[0], g[-1] = ge[0], ge[-1]
+            west = chamoise_west.get(k)
+            if west is not None and not underwater:
+                g[west[0]] = west[1]
             pinned = [False, False]
             race_cap = None             # (racedig: the height the vault's soil keeps under a racetrack over it)
             gc = None                   # (the ground the cover is read on, where g's ends are pinned)
             for e, pz in enumerate(pins.get(k, ())):
+                if west is not None and (0 if e == 0 else -1) == west[0]:
+                    continue
                 if np.isfinite(pz):     # (a joint inside the hill: the network's floor there, no portal)
                     if gc is None:
                         gc = g.copy()
@@ -10484,6 +10489,7 @@ class TunnelProfiles(BridgeProfiles):
                     if dug is not None:
                         floor, kinds, race_cap = dug
                 frportalprofiles.close_stub(s, kinds, chamoise.get(k))
+                frportalprofiles.west_box(s, kinds, west)
             secs, i = [], 0
             while i < len(kinds):
                 j = i
@@ -10503,6 +10509,12 @@ class TunnelProfiles(BridgeProfiles):
             for n, (a, b, kd) in enumerate(secs):
                 if kd == 0:
                     subs[n] = (0, None, None, None, None)
+                    continue
+                if kd == 1 and west is not None and (a == 0 if west[0] == 0 else b == len(xy) - 1):
+                    # The surveyed service road lies only 6–7 m above this throat.
+                    # Use a flat concrete roof and omit the raised portal soil cap.
+                    subs[n] = (kd, frportalprofiles.WEST_BOX_HEIGHT, (1., 1.),
+                               (west[0] == 0, west[0] == -1), (0., 0.))
                     continue
                 th = roadmesh.TUNNEL_H
                 low_h = MAJOR_LOW_H if pool[k][0] is not None and pool[k][0].cls in CONCRETE_WALL_CLASSES \
@@ -11252,13 +11264,14 @@ LOW_HOLE_STEP = roadmesh.GRID_M + 0.5  # ... the cut a terrain grid step further
 TUNNEL_HOLE_MARGIN = 0.5    # m around the tube a portal's terrain hole reaches (above, below and sideways)
 
 
-def tunnel_hole_mask(parts, u, cx, cy, square, heights=None, mouths=None):
+def tunnel_hole_mask(parts, u, cx, cy, square, heights=None, mouths=None, *, french=False):
     """Where the terrain block (heights u [iy, ix]: sample (ix, iy) at (cx - half + ix * square, cy - half +
     iy * square), half = n * square / 2) must be a hole for the tunnels `parts` ([(fid, spec, xy, z, lon)]: a
     TunnelProfiles' parts): the samples over a tube's footprint whose ground lies between its floor and its
     vault (+- TUNNEL_HOLE_MARGIN): the portals' openings into the hillside (the ground over the vault stays, as
     does ground under a tube crossing a hollow). Pure."""
     import fast
+    import portals
     import roadmesh
     n = u.shape[0]
     half = n * square / 2
@@ -11268,6 +11281,7 @@ def tunnel_hole_mask(parts, u, cx, cy, square, heights=None, mouths=None):
     # cut whatever the height (the ground left between the carriageways sloped into the shared opening, its portal face
     # covering what is above)
     parts = list(parts)
+    trim = portals.ON and french
     n_own = len(parts)
     parts += [(parts[i][0], parts[i][1]._replace(width=w), mid[:, :2], mid[:, 2], parts[i][4])
               for i, j, mid, w in twin_tunnels([p for p in parts if np.isfinite(np.asarray(p[3])).all()]) if len(mid) >= 2]
@@ -11290,11 +11304,15 @@ def tunnel_hole_mask(parts, u, cx, cy, square, heights=None, mouths=None):
             mask |= mouth_mask
         # the Rust kernel: the samples over the part between its floor and vault (a low arch: its mouths only)
         m0, m1 = (mouths or {}).get(_fid, (True, True))
+        candidate = np.zeros_like(mask) if trim else mask
         # (a low arch: the squares from its flat mouth band, LOW_HOLE_M, up to the soil over its vault)
-        fast._ef.tunnel_holes(mask, u, float(x0), float(y0), float(square), np.ascontiguousarray(xy),
+        fast._ef.tunnel_holes(candidate, u, float(x0), float(y0), float(square), np.ascontiguousarray(xy),
                               np.ascontiguousarray(z), float(hw), float(th), bool(low), bool(m0), bool(m1),
                               float(TUNNEL_HOLE_MARGIN), float(LOW_HOLE_M if low else LOW_HOLE_M + LOW_HOLE_STEP),
                               float(ARCH_SIDE_M + 1.0), not low)
+        if trim:
+            mask |= portals.trim_vault_holes(candidate, u, x0, y0, square, xy, z, hw - TUNNEL_HOLE_MARGIN, th,
+                                             box=spec.cls in CONCRETE_WALL_CLASSES)
     return mask
 
 
@@ -11431,6 +11449,9 @@ def block_tunnel_holes(tunnels, cell_fn, frame, keep, cx, cy, square, rail_parts
             return None
     if not parts and not rail:
         return None
+    # Structural tunnel specs come from the bridge path, which has no French scenery classification.
+    import frsurfaces
+    french = bool(parts) and frsurfaces.frame_in_france(frame, box)
     mask = None
     if parts and roadsys.TUNNELS:
         # (T1: the record's sections cut by its hole rule, only where a tube enters a hill; the legacy rule for the rest)
@@ -11438,15 +11459,15 @@ def block_tunnel_holes(tunnels, cell_fn, frame, keep, cx, cy, square, rail_parts
         half_ = u.shape[0] * square / 2
         mask = np.zeros(u.shape, bool)
         rest = tunnelrec.holes(mask, u, cx - half_, cy - half_, square, parts, getattr(tunnels, "heights", None),
-                               getattr(tunnels, "holes", {}) or {})
+                               getattr(tunnels, "holes", {}) or {}, french=french)
         if rest:
             mask |= tunnel_hole_mask(rest, u, cx, cy, square, getattr(tunnels, "heights", None),
-                                     getattr(tunnels, "mouths", None))
+                                     getattr(tunnels, "mouths", None), french=french)
         if mask.any():
             mask = spare_carriageways(mask, parts, cells, frame, cx, cy, square)
     elif parts:
         mask = tunnel_hole_mask(parts, u, cx, cy, square, getattr(tunnels, "heights", None),
-                                getattr(tunnels, "mouths", None))
+                                getattr(tunnels, "mouths", None), french=french)
         if mask is not None and mask.any():
             mask = spare_carriageways(mask, parts, cells, frame, cx, cy, square)
     if rail:
@@ -12496,6 +12517,10 @@ def _tunnel_chunks(tunnels, cells, exact, terrain_paint=True):
                                 ch["tunnel_h"] = tunnels.height(fid)
                                 if (ch["tunnel_h"] == frportalprofiles.SYLANS_HEIGHT
                                         and str(fid).split(".", 1)[0] == frportalprofiles.SYLANS_TUNNEL):
+                                    ch["cut_and_cover"] = True
+                                if (ch["tunnel_h"] == frportalprofiles.WEST_BOX_HEIGHT and
+                                        getattr(tunnels, "frame", None) is not None and
+                                        frportalprofiles.west_end(tunnels.frame, fid, line[:, :2]) is not None):
                                     ch["cut_and_cover"] = True
                             if getattr(tunnels, "portal_ups", None) is not None:
                                 u0, u1 = tunnels.portal_ups(fid)
@@ -15477,6 +15502,7 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
         advance_context = []
         reviewed_bridges = []
         route_tags = {}
+        sign_route_layers = ()
         town_entries = ()
         direction_sources = seen
         direction_margin = 0.0
@@ -15607,8 +15633,8 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                          if sp.cls in route_classes and sp.kind == "paved" and fid not in roundabouts}
             if route_ids:
                 ref_keys = cells_of_tile(frame, tx, ty, direction_margin)
-                route_tags = frrouteinfo.collect(
-                    direction_sources, route_ids, way_ids, route_layers(ref_keys) if route_layers is not None else ())
+                sign_route_layers = route_layers(ref_keys) if route_layers is not None else ()
+                route_tags = frrouteinfo.collect(direction_sources, route_ids, way_ids, sign_route_layers)
         bridge_ways = {way for plan in local_plans for way in plan.get('bridge_ways', ())}
         if bridge_ways:
             for fid, (feats, i, spec) in sorted(bseen.items()):
@@ -15836,27 +15862,46 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                         added.extend(frbridgedecor.inferred_plates(
                             frame, own_box, bridge_parts, parapets, lowered, plate_sources,
                             [np.asarray(row['pos']) for row in (*sign_records, *added) if 'pos' in row], mesh))
-                if french and (bridge_roads or sum(sp.cls == "motorway" and sp.oneway and not sp.link
-                                                   for _, sp, _, _ in roads) >= 2):
+                if french and (roads or bridge_parts):
+                    import frkilometermarkers
                     import frmotorwaymarkers
                     import signplacement
 
-                    markers = frmotorwaymarkers.nearby(frame, own_box)
-                    kit = poleprofiles.kit_selector(pole_profile, frame)
-                    if markers and bridge_roads:
-                        mounted, markers = frbridgedecor.markers(frame, own_box, bridge_roads, parapets, lowered,
-                                                               guardrail_rows, markers, kit, mesh)
-                        added.extend(mounted)
-                    if markers:
+                    marker_data = frkilometermarkers.nearby(frame, own_box)
+                    motorway = bridge_roads or sum(sp.cls == 'motorway' and sp.oneway and not sp.link
+                                                   for _, sp, _, _ in roads) >= 2
+                    markers = frmotorwaymarkers.nearby(frame, own_box) if motorway else []
+                    if markers or marker_data:
+                        kit = poleprofiles.kit_selector(pole_profile, frame)
                         pavement = signplacement.pavement([(sp.width / 2, line) for _, sp, line, _ in roads]
                                                          + [(half, line) for line, half in terrain_decks], pavement_rings)
                         obstacles = sign_obstacles if sign_obstacles is not None else signplacement.Context(ground=ground)
-                        added.extend(frmotorwaymarkers.add(
-                            frame, roads, own_box, kit, mesh,
-                            pavement, obstacles, frlocaldirections.barrier_context(guardrail_rows),
-                            guardrails_rows=guardrail_rows, decks=terrain_decks, data=markers, way_ids=way_ids,
-                            mapped_sites=french_regulatory_signs or (),
-                            occupied=[r['pos'][:2] for r in (*sign_records, *added) if 'pos' in r]))
+                        barriers = frlocaldirections.barrier_context(guardrail_rows)
+                        occupied = [r['pos'][:2] for r in (*sign_records, *added) if 'pos' in r]
+                        mounted = []
+                        suppressed = set()
+                        if marker_data:
+                            deck_marker_roads = frkilometermarkers.bridge_roads(bridge_parts) if parapets else []
+                            sources = {**bseen, **seen}
+                            refs = frkilometermarkers.road_refs(
+                                [*roads, *deck_marker_roads], sources, sign_route_layers or ())
+                            mounted = frkilometermarkers.plan(
+                                frame, own_box, marker_data, roads, deck_marker_roads, parapets, lowered, kit,
+                                pavement, obstacles, barriers, refs=refs, rings=roundabouts,
+                                occupied=occupied, legacy=markers)
+                            suppressed = frkilometermarkers.suppressed_legacy(frame, markers, [p.row for p in mounted])
+                        if markers and bridge_roads:
+                            bridge_data = [row for row in markers if tuple(row) not in suppressed]
+                            deck_refs, remaining = frbridgedecor.markers(
+                                frame, own_box, bridge_roads, parapets, lowered, guardrail_rows, bridge_data, kit, mesh)
+                            markers = [*remaining, *(row for row in markers if tuple(row) in suppressed)]
+                            added.extend(deck_refs)
+                        if markers:
+                            added.extend(frmotorwaymarkers.add(
+                                frame, roads, own_box, kit, mesh, pavement, obstacles, barriers,
+                                guardrails_rows=guardrail_rows, decks=terrain_decks, data=markers, way_ids=way_ids,
+                                mapped_sites=french_regulatory_signs or (), occupied=occupied, suppressed_pr=suppressed))
+                        added.extend(frkilometermarkers.draw(mesh, mounted))
                 if french and construction is not None and roads:
                     import frworkzones
 

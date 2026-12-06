@@ -68,38 +68,42 @@ class Profile(unittest.TestCase):
 
 
 class ChamoiseViaductProfile(unittest.TestCase):
-    def test_open_approach_holds_floor_only_through_the_cut(self):
-        import frportalprofiles
+    def test_surveyed_west_portals_join_the_approaches_below_the_access_road(self):
+        import frportalprofiles as fr
         from geodesy import EnuFrame
 
-        lat, lon = next(iter(frportalprofiles.WEST_MOUTHS.values()))
-        xy = line(0., 60.)
-        plan = grading.Plan(xy, 591. + .01 * xy[:, 0], 5.)
-        plan.open_tunnel = True
-        x = np.array([-1., 20., 20., 20., 61.])
-        y = np.array([0., 0., 6., 8., 0.])
-        z = np.full(len(x), 590.)
-        frportalprofiles.hold_west_cuts(EnuFrame(lat, lon), [plan], x, y, z, .02)
-        np.testing.assert_allclose(z, [590., 591.22, 590.61, 590., 590.])
+        cross = (590.0, 589.7)
+        for backwards, (fid, (lat, lon)) in enumerate(fr.WEST_MOUTHS.items()):
+            with self.subTest(fid=fid):
+                frame = EnuFrame(lat, lon)
+                motorway = Spec(12., "paved", False, "motorway", True)
+                eastward = line(0., 500., 2.)
+                xy = eastward[::-1].copy() if backwards else eastward
 
-    def test_west_mouth_starts_on_the_grade_of_its_open_road(self):
-        import frportalprofiles
-        from geodesy import EnuFrame
+                def terrain(la, lo):
+                    x, _, _ = frame.geodetic_to_enu(la, lo, 0.)
+                    return np.where(x < 90., 591., 612.)
 
-        fid, (lat, lon) = next(iter(frportalprofiles.WEST_MOUTHS.items()))
-        frame = EnuFrame(lat, lon)
-        xy = line(0., 500., 2.)
-        old = 590. - xy[:, 0] * .01
-
-        def approach(points):
-            return 590. + points[:, 0] * .12
-
-        target = frportalprofiles.ground_station(frame, fid, xy, approach)
-        z = frportalprofiles.ease(xy, old, target, frportalprofiles.GROUND_EASE_M)
-        self.assertEqual(z[0], old[0])
-        self.assertAlmostEqual((z[1] - z[0]) / 2., .12, delta=.003)
-        self.assertLess(np.max(np.abs(np.diff(z, n=2))) / 4. * (110. / 3.6)**2, 2.6)
-        np.testing.assert_array_equal(z[xy[:, 0] >= 206.], old[xy[:, 0] >= 206.])
+                approach = grading.Plan(line(-200., 0., 2.), np.linspace(582., 591., 101), 6.)
+                fr.west_approaches(frame, [(fid, approach)], grading.ROAD_LIFT)
+                tube = roads.TunnelProfiles(frame, None, terrain)
+                key = (fid, 0)
+                pool = {key: (motorway, xy, lon, -1, len(xy))}
+                with mock.patch.object(roads.roadsys, "TUNNELS", True):
+                    floor, = tube._solve([key], pool, {})
+                entry = -1 if backwards else 0
+                self.assertAlmostEqual(floor[entry], approach.z[-1] + grading.ROAD_LIFT, places=5)
+                self.assertAlmostEqual(floor[entry], fr.WEST_FLOORS[fid], places=5)
+                section_rows, attrs, _, *_ = tube._tls.staged[key]
+                section = len(section_rows) - 1 if backwards else 0
+                a, b, kind = section_rows[section]
+                self.assertEqual(kind, 1)
+                _, height, _, mouths, caps = attrs[section]
+                self.assertEqual(height, fr.WEST_BOX_HEIGHT)
+                self.assertEqual(mouths, (not backwards, bool(backwards)))
+                self.assertEqual(caps, (0., 0.))
+                np.testing.assert_array_less(floor[a:b+1][np.abs(xy[a:b+1, 0] - 20.) < 3.] + height,
+                                             cross[backwards])
 
     def test_bridge_and_tunnel_publish_the_same_portal_surface(self):
         import frportalprofiles

@@ -44,7 +44,7 @@ MATERIALS = sm.MATERIALS + ['bne_fr_highway_blue', 'bne_fr_highway_green',
                            'bne_fr_highway_glyph_yellow', sm.PRINT_PREFIX + 'highway_blue',
                            SCENIC_BROWN, SCENIC_CREAM]
 BLUE, GREEN, YELLOW_GLYPH, BLUE_INK, BROWN, CREAM = range(len(sm.MATERIALS), len(MATERIALS))
-LIGHT_LETTERS = ('blue', 'green', 'brown')
+LIGHT_LETTERS = ('blue', 'green', 'brown', 'grey')
 TOURIST_DATA = Path(__file__).with_name('data') / 'fr_tourist_destination_symbols.json'
 # The château's official access directions and the signed OSM A10 Exit 16 ramp
 # both identify this route. Other roads labelled for the commune are independent.

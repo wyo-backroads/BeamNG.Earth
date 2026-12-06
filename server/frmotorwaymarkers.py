@@ -320,7 +320,7 @@ def _inferred_radio(roads, station, row, ident, source, french, mesh, pavement, 
 
 
 def add(frame, roads, box, french, mesh, pavement, obstacles, rails, guardrails_rows=(), decks=(), data=None,
-        *, way_ids=None, occupied=(), mapped_sites=()):
+        *, way_ids=None, occupied=(), mapped_sites=(), suppressed_pr=()):
     highways = [
         r for r in roads if r[1].cls == "motorway" and r[1].kind == "paved"
         and r[1].oneway and r[1].dir and not r[1].link and len(r[2]) > 1
@@ -361,7 +361,7 @@ def add(frame, roads, box, french, mesh, pavement, obstacles, rails, guardrails_
                                     obstacles, rails, occupied, mapped)
             if radio is not None:
                 records.append(radio)
-        if pair is None:
+        if pair is None or row in suppressed_pr:
             continue
         centre, travel, normal, gap, carriageways = pair
         offsets = [s for s in (0., .42, -.42, .8, -.8) if abs(s) < gap / 2 - WIDTH / 2 - .15]

@@ -2685,7 +2685,6 @@ class _Planner:
         plans = list(plans)
         covers, opens = [], []
         if feats is not None and len(feats):
-            import frportalprofiles
             portals = {}
             rec_subs = set()
             secs = self._tunnel_sections(feats, key, portals=portals, rec=rec_subs)
@@ -2700,8 +2699,6 @@ class _Planner:
                     # Vienna: a bus lane stepped 1.2 m down to it, GitHub #1169). An open stretch by a portal is a real
                     # trench, the roads beside it on the cover: they keep their ground)
                     p.open_tunnel = OPEN_TUNNEL_EASE and fid.rsplit("#", 1)[0] not in covered
-                    if frportalprofiles.west_end(self.frame, fid, xy) is not None:
-                        p.open_tunnel = True
                     plans.append((fid + TUNNEL_TAG, p))
             plans.extend(self._mouth_plans(secs, portals))
             covers = [(xy, spec.width / 2 + TUNNEL_KEEP_M) for _f, spec, xy, _z, k in _twin_trimmed(secs, rec_subs) if k]
@@ -3102,8 +3099,11 @@ class _Planner:
                     log.debug("grading: traffic calming of %s: %s: %s", key, type(e).__name__, e)
             if plans:
                 import frportalprofiles
-                if "sylans-underpass-v1" in frportalprofiles.plan_tags(key):
+                portal_tags = frportalprofiles.plan_tags(key)
+                if "sylans-underpass-v1" in portal_tags:
                     frportalprofiles.sylans_approaches(self.frame, plans)
+                if "chamoise-portals-v2" in portal_tags:
+                    frportalprofiles.west_approaches(self.frame, plans, ROAD_LIFT)
             if drivefeat.ENDS and plans:
                 # the mapped turning circles' bulbs and passing places held at their roads' heights (roadends.py)
                 try:
@@ -7733,10 +7733,6 @@ class _Planner:
                 out = out + d
         if self.water is not None and plans and not roads_only:
             _keep_water_by_approaches(pack, e, n, lat.ravel(), lon.ravel(), base.ravel(), out, self.water)
-        if plans and not roads_only:
-            import frportalprofiles
-            if frportalprofiles.near_west_mouths(lat, lon):
-                frportalprofiles.hold_west_cuts(self.frame, plans, e, n, out, lift)
         return out.reshape(shape)
 
     def road_band(self, lat, lon, reach, planned_only=False):

@@ -13,6 +13,7 @@ import dnp
 import exitsigns
 import frmotorwaymarkers
 import frroadmesh
+import frrouterefs
 import geotiles
 import inferredsigns
 import roadmesh
@@ -20,7 +21,7 @@ import roadphones
 import signmesh
 
 
-VERSION = 'fr-bridge-decor-3'
+VERSION = 'fr-bridge-decor-4'
 # The photo places the plaque just beyond the eastbound Chamoise portal.
 # Approximate longitudinal station on the surveyed exit deck, OSM w990570483.
 NANTUA = (46.14140, 5.61376)
@@ -232,7 +233,7 @@ def nantua(frame, box, roads, parapets, lowered, ways, mesh):
     frroadmesh.board(mesh, NANTUA_WIDTH, NANTUA_HEIGHT, board_h, signmesh.WINTER_GREY_INK, r=.05)
     for index, label in enumerate(NANTUA_LINES):
         frroadmesh._italic_label(mesh, label, 0., board_h + .51 - .34 * index,
-                                 .227, NANTUA_WIDTH - .18, 'white')
+                                 .227, NANTUA_WIDTH - .18, 'grey')
     for y in (-.14, .14):
         # Cantilever brackets wrap the top of the rendered kerb and carry the sign beyond the lane edge.
         mesh.box(signmesh.METAL, (-.46, y, -.05), (.52, .055, .047))
@@ -284,8 +285,7 @@ def plate_source(feats, i, way):
     if access in ('private', 'no', 'employees', 'customers', 'permit'):
         return None
     refs = tags.get('ref') or _value(feats, i, 'osm_ref') or _value(feats, i, 'ref')
-    ref = next((value.strip() for value in refs.split(';')
-                if frroadmesh.ROUNDABOUT_ROUTE_REF.fullmatch(value.strip())), '')
+    ref = next(iter(frrouterefs.labels(refs)), '')
     name = _value(feats, i, 'osm_bridge_name') or tags.get('bridge:name') or ''
     road_name = tags.get('name') or _value(feats, i, 'name')
     if not name and road_name.casefold().startswith(('pont ', 'viaduc ')):

@@ -203,13 +203,16 @@ def solve(store, comp, pool, ground=None, chamoise=None, join_floor=None):
     return out
 
 
-def holes(mask, u, x0, y0, square, parts, heights, holes_of):
+def holes(mask, u, x0, y0, square, parts, heights, holes_of, *, french=False):
     """mask with the record's holes of the parts ([(fid#n, spec, xy, z, lon)], those with holes_of entries) set: the
     plan's rule (4.4), earthfast tunnel_record_holes. Returns the parts left for the legacy rule (none from the record)."""
     import fast
+    import portals
+    import roads
     import roadmesh
     fast.require(KERNEL, "tunnel_record_holes")
     rest = []
+    trim = portals.ON and french
     u = np.ascontiguousarray(u, np.float64)
     for p in parts:
         fid, spec, xy, z, _lon = p
@@ -223,7 +226,11 @@ def holes(mask, u, x0, y0, square, parts, heights, holes_of):
             continue
         hw = spec.width / 2 + roadmesh.TUNNEL_SHOULDER
         th = (heights or {}).get(fid, roadmesh.TUNNEL_H)
-        fast._ef.tunnel_record_holes(mask, u, float(x0), float(y0), float(square), np.ascontiguousarray(xy[:, :2]),
+        candidate = np.zeros_like(mask) if trim else mask
+        fast._ef.tunnel_record_holes(candidate, u, float(x0), float(y0), float(square), np.ascontiguousarray(xy[:, :2]),
                                      np.ascontiguousarray(z), float(hw), float(th), float(h[0]), float(h[1]),
                                      HOLE_MARGIN_M, HOLE_OVER_M)
+        if trim:
+            mask |= portals.trim_vault_holes(candidate, u, x0, y0, square, xy, z, hw, th,
+                                             box=spec.cls in roads.CONCRETE_WALL_CLASSES)
     return rest

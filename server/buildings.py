@@ -2231,6 +2231,83 @@ def _open_tunnels(frame, lines, x0, y0, elev):
     return out
 
 
+# Two generic building shells on top of the Chamoise tunnel throats at Les Pélissiers. The actual surveyed road
+# and tunnel structures are drawn separately. Leave out these reviewed footprints at every building distance.
+FR_PORTAL_SHELL_RECORDS = frozenset(("w265158638", "w357235998"))
+FR_PORTAL_SHELL_CLASSES = {"", "yes", "building", "unknown"}
+FR_PORTAL_BORE_CLASSES = {"motorway", "trunk", "primary", "secondary"}
+FR_PORTAL_END_M = 120.0
+
+
+class _PortalShells:
+    """Anonymous French buildings across a major tunnel entrance, where the ground cannot support the shell."""
+
+    def __init__(self, frame, origin, elev, bores):
+        self.frame, self.origin, self.elev = frame, origin, elev
+        self.bores = bores
+        self.profiles = {}
+
+    def _profile(self, line):
+        import roads
+        import roadmesh
+
+        arc = np.r_[0., np.cumsum(dnp.hypot(*np.diff(line, axis=0).T))]
+        if arc[-1] < roads.UNDERPASS_MAX_M:
+            return ()
+        s = np.unique(np.r_[np.arange(0., arc[-1], 4.), arc[-1]])
+        xy = np.stack([dnp.interp(s, arc, axis) for axis in line.T], axis=1)
+        lat, lon, _ = self.frame.enu_to_geodetic(*(xy + self.origin).T, 0.)
+        ground = np.asarray(self.elev(lat, lon), np.float64)
+        if not np.isfinite(ground).all():
+            return ()
+        floor, kinds = roads.tunnel_sections(s, ground)
+        covered = np.flatnonzero(kinds > 0)
+        if not len(covered):
+            return ()
+        # Require a covering transition near a mapped end, including shallow arches; an inland part of a long
+        # tunnel or a feature clipped at a cell boundary does not make a new entrance.
+        mouths = []
+        for end, k in ((0., covered[0]), (s[-1], covered[-1])):
+            if abs(s[k] - end) > FR_PORTAL_END_M or kinds[0 if end == 0. else -1] != 0:
+                continue
+            near = np.abs(s - s[k]) <= FR_PORTAL_END_M / 2.
+            crown = floor[near] + np.choose(kinds[near], [0., roads.MAJOR_LOW_H, roadmesh.TUNNEL_H])
+            mouths.append((xy[near], crown))
+        return mouths
+
+    def unsupported(self, ring, outer, attrs):
+        if str(attrs.get("class") or "").lower() not in FR_PORTAL_SHELL_CLASSES or attrs.get("name") \
+                or attrs.get("has_parts") or str(attrs.get("building") or "").lower() not in FR_PORTAL_SHELL_CLASSES \
+                or any(attrs.get(field) for field in FR_HISTORIC_FIELDS if field != "building"):
+            return False
+        base = attrs.get("min_height")
+        if base is not None and np.isfinite(base) and base > 0.5:
+            return False
+        lo, hi = ring.min(axis=0), ring.max(axis=0)
+        lon, lat = outer[:-1].mean(axis=0)
+        ground = None
+        for line in self.bores:
+            ends = line[[0, -1]]
+            reach = FR_PORTAL_END_M * 1.5
+            if not np.any(((ends >= lo - reach) & (ends <= hi + reach)).all(axis=1)) \
+                    or not frbuildingmaterials.at(lat, lon) or road_through(ring, [line]) < TUNNEL_THROUGH_M:
+                continue
+            key = id(line)
+            if key not in self.profiles:
+                self.profiles[key] = self._profile(line)
+            for mouth, crown in self.profiles[key]:
+                if road_through(ring, [mouth]) < TUNNEL_THROUGH_M:
+                    continue
+                inside = ((mouth >= lo - 4.) & (mouth <= hi + 4.)).all(axis=1)
+                if ground is None:
+                    # A genuinely supported building may straddle the covered crown: preserve it if any footing
+                    # is high enough. With missing height data, leave the map feature in place.
+                    ground = np.asarray(self.elev(np.r_[outer[:-1, 1], lat], np.r_[outer[:-1, 0], lon]), np.float64)
+                if inside.any() and np.isfinite(ground).all() and ground.max() < crown[inside].min() + .25:
+                    return True
+        return False
+
+
 def base_z(spec, gmin, gmax):
     """The ground a building's floors stand on: the footprint's highest, but the lowest for one over a tunnel's portal
     (the road at its mouth: from the hill over it, Wabash's portal house floated ~10 m over the portal and
@@ -3735,11 +3812,11 @@ THROUGH_CLASSES = {"motorway", "trunk", "primary", "secondary", "tertiary", "res
 ML_ROAD_CLASSES = THROUGH_CLASSES | {"raceway"}
 
 
-def tunnel_lines(frame, road_layers, x0, y0, margin=50.0, size=256.0):
+def tunnel_lines(frame, road_layers, x0, y0, margin=50.0, size=256.0, *, portal_only=False):
     """Polylines (k, 2) relative to (x0, y0) of the road tunnels near the tile (roads.tunnel_parts; for
     road_through: a building a tunnel runs into is its portal building, its floor over the tube), but those of
     PORTAL_SKIP_CLASSES. A RoadLines: their half widths in .half (an open one's passage, _open_tunnels). A road in two
-    cells is taken once."""
+    cells is taken once. portal_only gathers only the roads relevant to the French portal building filter."""
     import roads as roadsmod
     out, seen = RoadLines(), set()
     for f in road_layers:
@@ -3747,7 +3824,8 @@ def tunnel_lines(frame, road_layers, x0, y0, margin=50.0, size=256.0):
             continue
         ts = roadsmod.tunnel_specs(f)
         for i in range(len(f.kind)):
-            if ts[i] is None or ts[i].cls in PORTAL_SKIP_CLASSES or str(f.ids[i]) in seen:
+            if ts[i] is None or ts[i].cls in PORTAL_SKIP_CLASSES or str(f.ids[i]) in seen \
+                    or portal_only and ts[i].cls not in FR_PORTAL_BORE_CLASSES:
                 continue
             seen.add(str(f.ids[i]))
             w = float(ts[i].width) if ts[i].width is not None and np.isfinite(ts[i].width) else ROAD_PASSAGE_W
@@ -3759,6 +3837,8 @@ def tunnel_lines(frame, road_layers, x0, y0, margin=50.0, size=256.0):
                     continue
                 out.append(xy)
                 out.half.append(w / 2.0)
+                if ts[i].cls in FR_PORTAL_BORE_CLASSES:
+                    out.main_bores.append(xy)
     return out
 
 
@@ -4063,6 +4143,7 @@ class RoadLines(list):
     def __init__(self, *a):
         super().__init__(*a)
         self.half = []
+        self.main_bores = []
 
 
 
@@ -5657,7 +5738,7 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
                    ml_roads_xy=None, ways_xy=None, skip=frozenset(), min_size=None, own=None, house_land_layers=(),
                    passage_xy=None, rails_xy=None, roofs=None, photo=None, bag3d=None, tanks=None,
                    industrial=None, parts_min_top=None, nyc=None, carriageways=None, clear_stats=None, years=None,
-                   colours=None, structures=None, *, variety=True):
+                   colours=None, structures=None, *, variety=True, portal_bores=()):
     """[(Spec, gmin, gmax)] of the buildings whose footprint centroid is in the tile [x0, x1) x [y0, y1) (own: the
     tile's box when it says which points are its own, roads.box_owns: a geotile's)
     (anchor frame), rings relative to (x0, y0). layers: mapgeom.Features of buildings (one per map cell; a
@@ -5691,6 +5772,8 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
     tun_covered, tun_passages = None, ([], [])      # (the covered tunnels' lines; the open ones' (segments, half widths))
     if tunnels_xy is not None and not hasattr(tunnels_xy, "half"):
         tunnels_xy = RoadLines(tunnels_xy)          # (a plain list of lines: no widths, ROAD_PASSAGE_W)
+    portal_bores = portal_bores or getattr(tunnels_xy, "main_bores", ())
+    portal_shells = _PortalShells(frame, [x0, y0], elev, portal_bores) if portal_bores else None
     # (the mapped chimneys: those OSM maps as buildings by their way, the others drawn after the loop)
     pp_records, pp_free = _power_structures(frame, x0, y0, x1, y1, structures)
     historic = None
@@ -5767,6 +5850,9 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
             key = ids[i] if ids is not None else None
             if key is not None and (key in seen or key in skip):
                 continue
+            src_record = source_records[i] if source_records is not None else None
+            if src_record and str(src_record).partition("@")[0] in FR_PORTAL_SHELL_RECORDS:
+                continue
             parts = f.parts(i)
             if not parts or not parts[0]:
                 continue
@@ -5779,7 +5865,6 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
             if ml_c is not None and not np.isnan(ml_c[0][i]):
                 cx, cy = float(ml_c[0][i]), float(ml_c[1][i])
             edge = not (x0 <= cx < x1 and y0 <= cy < y1) if own is None else not own.owns(cx, cy)
-            src_record = source_records[i] if source_records is not None else None
             lm = landmarks.of(src_record)
             if edge and (min_size is not None or float(dnp.hypot(np.ptp(e), np.ptp(n))) < SPLIT_MIN_L
                          or lm is not None
@@ -5874,6 +5959,8 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
                 continue                # a mapped area, not a building (the Golden Gate toll plaza's 0.01 m footprint
                                         # drew a slab with a rim round the booths, 2026-10-21)
             bparts = parts_of.get(str(key)) if key is not None else None
+            if portal_shells and not bparts and portal_shells.unsupported(np.stack([e - x0, n - y0], 1), outer, at):
+                continue
             if bparts and francehouses.ON:
                 at["has_parts"] = True
             nyc_group = None
@@ -7397,7 +7484,7 @@ def road_tile_items(
                               classes=ROAD_PASSAGE_CLASSES, skip_sub=ROAD_PASSAGE_SKIP),
         rails_xy=rail_lines(frame, [c.layers.get("roads") for c in cds], x0, y0),
         ways_xy=way_lines(frame, [c.layers.get("roads") for c in cds], x0, y0),
-        tunnels_xy=tunnel_lines(frame, [c.layers.get("roads") for c in cds], x0, y0),
+        tunnels_xy=tunnel_lines(frame, road_layers, x0, y0, size=max(x1 - x0, y1 - y0)),
         garages_xy=garage_rings(
             frame, [c.layers.get("infrastructure") for c in cds], x0, y0
         ),
@@ -8082,10 +8169,12 @@ def far_items(frame, tile, ty, md, ground, lamp_region=None, urban_fn=None, widt
     import worldprops
     skip = stock_toll_roof_ids(frame, box, roofs) | worldprops.water_building_ids(
         frame, box, roofs, [c.layers.get("infrastructure") for c in cds])
+    size = max(x1 - x0, y1 - y0)
+    bores = tunnel_lines(frame, [c.layers.get("roads") for c in cds], x0, y0, size=size, portal_only=True).main_bores
     items = tile_buildings(frame, x0, y0, x1, y1, roofs, ground, own=own,
                            part_layers=[c.layers.get("building_parts") for c in cds], nyc=nyc, years=years,
                            colours=colours, variety=False,
-                           skip=skip,
+                           skip=skip, portal_bores=bores,
                            house_land_layers=[c.layers.get("land_use") for c in cds],
                            industrial=industrial_rings(frame, [c.layers.get("land_use") for c in cds],
                                                        x0, y0, size=max(x1 - x0, y1 - y0)),
@@ -8102,7 +8191,6 @@ def far_items(frame, tile, ty, md, ground, lamp_region=None, urban_fn=None, widt
                            carriageways=carriageway_segments(frame, [c.layers.get("roads") for c in cds], x0, y0,
                                                              x1 - x0, urban_fn=urban_fn, widths=widths,
                                                              left_hand=left_hand))
-    size = max(x1 - x0, y1 - y0)
     lamps = far_lamps(frame, [c.layers.get("roads") for c in cds], x0, y0, size,
                       built_squares(items, 0.0, 0.0, size), ground, lamp_region, own=own)
     return items, lamps, box
@@ -8499,12 +8587,13 @@ def sky_items(frame, box, keys, md, ground, lamp_region=None, own=None):
     layers = [c.layers.get("buildings") for c in cds]
     skip = stock_toll_roof_ids(frame, box, layers) | worldprops.water_building_ids(
         frame, box, layers, [c.layers.get("infrastructure") for c in cds])
+    size = max(x1 - x0, y1 - y0)
+    bores = tunnel_lines(frame, [c.layers.get("roads") for c in cds], x0, y0, size=size, portal_only=True).main_bores
     items = tile_buildings(frame, x0, y0, x1, y1, layers, ground, min_size=(SKY_SLENDER_H, SKY_MIN_AREA_M2), own=own,
                            part_layers=[c.layers.get("building_parts") for c in cds] if SKY_PARTS else (),
                            house_land_layers=[c.layers.get("land_use") for c in cds],
                            parts_min_top=SKY_PARTS_MIN_M, years=years, colours=colours, variety=False,
-                           skip=skip)
-    size = max(x1 - x0, y1 - y0)
+                           skip=skip, portal_bores=bores)
     lamps = far_lamps(frame, [c.layers.get("roads") for c in cds], x0, y0, size,
                       built_squares(items, 0.0, 0.0, size), ground, lamp_region, own=own)
     _sky_simplify(items)
