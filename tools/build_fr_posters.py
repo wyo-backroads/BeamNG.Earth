@@ -5,13 +5,15 @@ from functools import lru_cache
 from math import cos, pi, sin
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 
 ROOT = Path(__file__).resolve().parents[1]
 FONTS = ROOT / 'server/data/fonts'
 SOURCE = ROOT / 'mod/texture_sources/levels/beamng_earth/art/shapes/beamngEarth/fr_posters'
-VIVACE_PHOTO = Path(__file__).with_name('assets') / 'fr_posters' / 'vivace-110-studio.jpg'
+POSTER_ART = Path(__file__).with_name('assets') / 'fr_posters'
+MAKEUP_PORTRAIT = POSTER_ART / 'atelier-rouge-velours.webp'
+VIVACE_PHOTO = POSTER_ART / 'vivace-110-studio.jpg'
 ART_SIZE = (512, 768)
 TEXTURE_SIZE = (512, 1024)
 SCALE = 2
@@ -181,107 +183,25 @@ def market_poster():
 
 
 def makeup_poster():
-    paper, wine, red = '#f7e9df', '#6a263e', '#bf2b42'
-    black, shine = '#211d27', '#3e3344'
-    skin, shade = '#e7ae95', '#cc8674'
-    image, draw = layer(paper)
+    paper, ink, berry = '#fbf5fb', '#3c2649', '#972944'
+    image, _ = layer(paper)
+    with Image.open(MAKEUP_PORTRAIT) as source:
+        art = source.convert('RGB').resize(scaled((512, 512)), Image.Resampling.LANCZOS)
+    # Feather the pale illustration edges into the poster without affecting the face.
+    fade = Image.new('L', art.size, 255)
+    upper = Image.linear_gradient('L').resize(scaled((512, 42)))
+    lower = Image.linear_gradient('L').resize(scaled((512, 65))).transpose(Image.Transpose.FLIP_TOP_BOTTOM)
+    fade.paste(upper, (0, 0))
+    fade.paste(lower, (0, art.height - lower.height))
+    image.paste(art, scaled((0, 176)), fade)
 
-    def shape(start, sections, color):
-        polygon(draw, curves(start, sections), color)
-
-    title(draw, 'ROUGE', 42, 103, wine)
-    title(draw, 'À LÈVRES', 146, 83, wine)
-    ellipse(draw, (46, 251, 462, 667), '#edc2be')
-    ellipse(draw, (72, 275, 436, 639), '#e4abae')
-
-    # The hair falls around the bowed head and curls back across one shoulder.
-    shape((102, 633), [(124, 593, 116, 551, 103, 513), (89, 472, 97, 435, 105, 394),
-                       (112, 329, 140, 281, 198, 266), (269, 246, 325, 276, 350, 333),
-                       (371, 376, 359, 436, 370, 489), (377, 529, 411, 558, 402, 602),
-                       (396, 631, 371, 645, 342, 644), (357, 629, 360, 613, 354, 599),
-                       (320, 627, 239, 647, 176, 638), (137, 635, 114, 640, 102, 633)], black)
-    shape((121, 438), [(122, 374, 143, 309, 201, 281), (168, 313, 157, 353, 157, 398),
-                       (155, 485, 186, 553, 153, 600), (161, 535, 117, 482, 121, 438)], shine)
-    shape((321, 297), [(349, 331, 361, 380, 354, 414), (348, 449, 363, 489, 379, 515),
-                       (394, 540, 399, 568, 394, 589), (390, 555, 367, 531, 351, 502),
-                       (328, 462, 334, 424, 339, 389), (346, 353, 331, 314, 321, 297)], shine)
-
-    # The open collar and narrow shoulder line leave space for the sweep of hair.
-    shape((82, 663), [(84, 617, 146, 592, 183, 578), (217, 565, 246, 563, 285, 563),
-                      (334, 571, 381, 607, 405, 663), (82, 663)], wine)
-    shape((198, 587), [(219, 564, 221, 538, 213, 506), (281, 494),
-                       (278, 523, 290, 552, 321, 580), (300, 608, 275, 624, 241, 617),
-                       (217, 614, 207, 603, 198, 587)], skin)
-    shape((221, 509), [(239, 519, 257, 521, 282, 516), (282, 536, 289, 551, 300, 562),
-                       (269, 555, 244, 548, 220, 539), (221, 509)], shade)
-    shape((115, 653), [(141, 615, 158, 599, 194, 581), (204, 592, 218, 609, 238, 617),
-                       (208, 629, 191, 644, 186, 662), (115, 653)], '#8e3c52')
-    shape((323, 579), [(302, 603, 274, 620, 248, 618), (281, 630, 298, 647, 301, 661),
-                       (355, 662), (351, 624, 340, 596, 323, 579)], '#8e3c52')
-
-    shape((170, 396), [(174, 352, 202, 325, 239, 329), (285, 333, 326, 364, 336, 405),
-                       (341, 430, 332, 448, 339, 463), (348, 474, 344, 482, 335, 484),
-                       (334, 510, 309, 534, 290, 543), (273, 552, 251, 550, 233, 539),
-                       (201, 520, 180, 490, 170, 458), (162, 433, 165, 416, 170, 396)], skin)
-    shape((318, 383), [(338, 411, 331, 450, 339, 463), (347, 473, 344, 480, 335, 484),
-                       (334, 511, 310, 532, 290, 543), (276, 550, 267, 549, 258, 547),
-                       (292, 536, 310, 513, 315, 487), (319, 448, 320, 403, 318, 383)], '#d89782')
-    shape((167, 435), [(149, 423, 154, 460, 168, 473), (180, 478, 181, 460, 176, 449),
-                       (172, 441, 170, 438, 167, 435)], '#d99780')
-    ellipse(draw, (186, 462, 230, 486), '#df968b')
-    ellipse(draw, (296, 472, 331, 490), '#df968b')
-
-    # Heavy fringe follows the tilt rather than sitting level across the frames.
-    shape((155, 426), [(157, 385, 151, 350, 177, 321), (203, 286, 266, 286, 306, 311),
-                       (343, 332, 357, 381, 345, 419), (333, 420, 321, 412, 312, 405),
-                       (291, 409, 272, 407, 260, 402), (254, 400), (251, 405), (226, 402),
-                       (217, 396), (215, 403), (193, 400), (184, 392), (175, 407, 161, 421, 155, 426)], black)
-    shape((169, 364), [(182, 330, 210, 311, 247, 313), (214, 323, 191, 345, 182, 364),
-                       (176, 374), (169, 364)], shine)
-
-    lens_a = curves((176, 414), [(195, 411, 229, 414, 244, 423), (255, 432, 244, 459, 232, 466),
-                                (213, 476, 188, 465, 180, 453), (174, 441, 172, 425, 176, 414)])
-    lens_b = curves((273, 428), [(288, 426, 314, 429, 329, 436), (339, 443, 332, 468, 320, 473),
-                                (306, 479, 287, 472, 279, 465), (275, 458, 269, 438, 273, 428)])
-    for outline in (lens_a, lens_b):
-        polygon(draw, outline, '#eec0a8')
-        line(draw, outline, wine, 7)
-    line(draw, curves((247, 432), [(254, 427, 265, 429, 273, 437)]), wine, 6)
-    line(draw, [(154, 417), (176, 426)], wine, 5)
-    line(draw, [(329, 440), (342, 438)], wine, 5)
-
-    # Closed eyelids and individual lashes point down over both lenses.
-    line(draw, curves((186, 439), [(198, 452, 219, 455, 235, 446)]), black, 4)
-    line(draw, curves((278, 450), [(288, 463, 309, 466, 324, 456)]), black, 4)
-    for start, end in [((194, 446), (187, 452)), ((203, 450), (199, 457)), ((213, 452), (212, 459)),
-                       ((286, 457), (280, 462)), ((296, 461), (294, 467)), ((307, 462), (308, 468))]:
-        line(draw, [start, end], black, 2)
-    line(draw, curves((264, 445), [(264, 459, 259, 464, 264, 472), (273, 477, 285, 478, 288, 474)]), shade, 3)
-    shape((262, 493), [(272, 486, 282, 488, 289, 492), (299, 489, 306, 492, 314, 495),
-                       (304, 505, 297, 510, 286, 509), (275, 508, 269, 502, 262, 493)], red)
-    line(draw, curves((266, 495), [(277, 497, 285, 501, 310, 495)]), '#8d253d', 2)
-    line(draw, curves((278, 505), [(282, 506, 290, 507, 296, 506)]), '#ed6874', 2)
-    ellipse(draw, (157, 470, 176, 500), None, '#dca665', 4)
-
-    # A foreground lock curls across the collar and reveals the gold earring.
-    shape((138, 463), [(141, 496, 159, 525, 181, 552), (205, 581, 219, 607, 184, 632),
-                       (203, 629, 216, 620, 225, 607), (233, 642, 194, 653, 159, 650),
-                       (126, 648, 111, 625, 117, 600), (131, 615, 146, 612, 155, 599),
-                       (176, 569, 136, 532, 126, 506), (121, 490, 125, 476, 138, 463)], black)
-    shape((140, 511), [(155, 549, 205, 584, 190, 612), (180, 629, 164, 635, 150, 632),
-                       (177, 621, 182, 603, 171, 579), (164, 561, 145, 531, 140, 511)], shine)
-
-    ellipse(draw, (357, 618, 455, 638), '#be7f91')
-    shape((386, 529), [(386, 505), (390, 492, 412, 475, 421, 476), (423, 484, 422, 505, 422, 532),
-                       (386, 529)], red)
-    shape((389, 503), [(397, 490, 413, 474, 421, 476), (426, 482, 404, 502, 389, 503)], '#e56771')
-    rect(draw, (382, 527, 426, 565), '#d5a761')
-    rect(draw, (389, 530, 397, 565), '#f5cf8f')
-    rect(draw, (378, 563, 431, 625), '#3c2230')
-    rect(draw, (385, 566, 394, 621), '#633748')
-
-    rect(draw, (0, 657, 512, 768), wine)
-    title(draw, 'ATELIER ROUGE', 689, 42, paper, family='FiraSansCondensed-Medium.ttf')
+    draw = ImageDraw.Draw(image)
+    draw.text(scaled((40, 49)), 'ATELIER ROUGE', fill=berry, font=font('Overpass-Bold.ttf', 30), anchor='lt')
+    line(draw, [(42, 94), (105, 94)], '#a97da5', 2)
+    draw.text(scaled((33, 116)), 'VELOURS', fill=ink,
+              font=font('FiraSansCondensed-Medium.ttf', 102), anchor='lt')
+    line(draw, [(42, 702), (99, 702)], '#a97da5', 2)
+    draw.text(scaled((40, 718)), 'ROUGE À LÈVRES', fill=berry, font=font('Overpass-Bold.ttf', 31), anchor='lt')
     return image
 
 
@@ -355,28 +275,94 @@ def chamonix_poster():
     return image
 
 def vivace_poster():
-    purple, ink, cream, peach = '#463052', '#231d32', '#fff1d8', '#efae9c'
-    image, draw = layer(purple)
-    title(draw, 'CHERRIER', 49, 43, peach)
-    title(draw, 'VIVACE', 107, 107, cream)
-    line(draw, [(208, 230), (304, 230)], '#eb996d', 3)
+    ink, paper = '#34294f', '#fffafd'
+    image, _ = layer(paper)
 
-    # BeamNG's official Vivace 110 (M) studio image matching the supplied reference.
+    def wash(color, outline, softness):
+        mask = Image.new('L', image.size)
+        polygon(ImageDraw.Draw(mask), outline, 255)
+        image.paste(color, (0, 0, *image.size), mask.filter(ImageFilter.GaussianBlur(softness * SCALE)))
+
+    wash('#c5cff8', curves((449, -65), [
+        (503, 101, 343, 221, 207, 294), (111, 344, 64, 440, 127, 522),
+        (212, 636, 433, 591, 569, 474), (569, -65),
+    ]), 24)
+    wash('#ecc5e2', curves((-75, 517), [
+        (101, 442, 185, 514, 211, 618), (230, 696, 365, 735, 446, 805),
+        (-75, 807),
+    ]), 26)
+    wash('#e0e4fc', curves((555, 483), [
+        (388, 600, 271, 596, 125, 574), (27, 560, 79, 643, 231, 656),
+        (397, 665, 471, 633, 555, 591),
+    ]), 18)
+    draw = ImageDraw.Draw(image)
+    line(draw, curves((515, 171), [
+        (468, 274, 378, 298, 262, 335), (140, 374, 55, 403, -19, 500),
+    ]), '#faf8ff', 3)
+    line(draw, curves((-16, 594), [
+        (117, 544, 189, 583, 294, 594), (405, 608, 451, 571, 534, 522),
+    ]), '#fffafd', 4)
+    line(draw, curves((274, 626), [
+        (381, 635, 462, 610, 531, 558),
+    ]), '#f9edfb', 2)
+
+    for x, y, radius, color in (
+        (443, 80, 19, '#fff9fd'), (468, 104, 7, '#956da8'), (417, 276, 22, '#fffaff'),
+        (57, 310, 12, '#ad84bc'), (87, 292, 5, '#fef5fa'), (427, 575, 13, '#fffafd'),
+        (457, 593, 7, '#ae81bd'), (104, 590, 10, '#fffafd'),
+    ):
+        polygon(draw, [(x, y-radius), (x+radius*.17, y-radius*.17), (x+radius*.74, y),
+                       (x+radius*.17, y+radius*.17), (x, y+radius), (x-radius*.17, y+radius*.17),
+                       (x-radius*.74, y), (x-radius*.17, y-radius*.17)], color)
+
+    brand_face = font('Overpass-Bold.ttf', 34)
+    position = 40.0
+    for char in 'CHERRIER':
+        draw.text(scaled((position, 78)), char, fill=ink, font=brand_face, anchor='lt')
+        position += brand_face.getlength(char) / SCALE + 4.1
+    line(draw, [(40, 127), (103, 127)], '#ad83b7', 2)
+
+    word = Image.new('RGBA', scaled((466, 155)))
+    title_draw = ImageDraw.Draw(word)
+    title_draw.text(scaled((10, 14)), 'VIVACE', fill=ink, font=font('FiraSansCondensed-Medium.ttf', 128),
+                    anchor='lt', stroke_width=1, stroke_fill=ink)
+    word = word.rotate(7, Image.Resampling.BICUBIC, expand=True)
+    image.paste(word, scaled((22, 137)), word)
+
+    # BeamNG's official Vivace 110 (M) image matching the supplied reference.
     # https://documentation.beamng.com/game/e9a4153073d7a894fd06fdbd5337ee339889b543.jpg
-    with Image.open(VIVACE_PHOTO) as original:
-        width = image.width
-        photo = original.convert('RGB').resize((width, round(width * original.height / original.width)),
-                                                Image.Resampling.LANCZOS)
-    image.paste(photo, scaled((0, 270)))
-    line(draw, [(0, 268), (512, 268)], '#826885', 2)
-    line(draw, [(0, 558), (512, 558)], '#826885', 2)
-    polygon(draw, [(0, 625), (512, 574), (512, 652), (0, 652)], '#312640')
-    line(draw, [(0, 634), (512, 583)], '#b37386', 3)
-    for x, y in ((45, 617), (208, 601), (370, 585)):
-        line(draw, [(x, y), (x + 50, y - 5)], '#edb9a8', 2)
+    # Keep the car's colors and remove the studio backdrop with a traced outline.
+    with Image.open(VIVACE_PHOTO) as source:
+        photo = source.convert('RGBA')
+    car_outline = curves((57, 232), [
+        (58, 208, 60, 177, 65, 169), (78, 152, 106, 130, 120, 106),
+        (115, 101), (111, 94, 167, 87, 212, 83), (277, 75, 353, 75, 406, 80),
+        (472, 84, 509, 105, 566, 154), (608, 158, 650, 164, 679, 176),
+        (718, 190, 744, 218, 745, 251), (746, 268, 742, 282, 738, 289),
+        (738, 301), (727, 315, 656, 332, 621, 336), (510, 337),
+        (502, 347, 489, 361, 474, 365), (439, 376, 407, 362, 396, 326),
+        (150, 276), (146, 300, 128, 313, 106, 312), (81, 312, 73, 289, 69, 271),
+        (61, 264, 56, 247, 57, 232),
+    ])
+    mask = Image.new('L', (photo.width*SCALE, photo.height*SCALE))
+    polygon(ImageDraw.Draw(mask), car_outline, 255)
+    mask = mask.resize(photo.size, Image.Resampling.LANCZOS)
+    photo.putalpha(mask)
+    photo = photo.crop((56, 74, 747, 371))
+    photo = photo.resize(scaled((439, 189)), Image.Resampling.LANCZOS).rotate(
+        7, Image.Resampling.BICUBIC, expand=True
+    )
 
-    rect(draw, (0, 652, 512, 768), peach)
-    title(draw, 'L’ÉLAN AU QUOTIDIEN', 691, 40, ink, family='FiraSansCondensed-Medium.ttf')
+    wash('#a398bc', curves((46, 531), [
+        (164, 527, 312, 519, 448, 490), (485, 499, 467, 519, 399, 532),
+        (284, 550, 157, 563, 64, 549), (37, 543, 38, 537, 46, 531),
+    ]), 10)
+    image.paste(photo, scaled((18, 320)), photo)
+    draw = ImageDraw.Draw(image)
+
+    line(draw, [(42, 645), (123, 645)], '#a47bab', 2)
+    draw.text(scaled((40, 664)), 'L’ÉLAN AU QUOTIDIEN', fill=ink,
+              font=font('Overpass-Bold.ttf', 35), anchor='lt')
     return image
 
 
