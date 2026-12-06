@@ -22,6 +22,35 @@ from test_sign_layout import FRAME, BOX, fixture, flat, ll
 
 
 class CompositionTest(unittest.TestCase):
+    def test_full_french_route_set_fits_each_motorway_direction_face(self):
+        routes = ['A 16;E 05;D 940BIS', 'C 32;M 6202BIS;N 165;T 20', 'S 4']
+        label = dict(names=['Calais'], routes=routes, distances=['22'])
+        for options in ({}, {'exit': True, 'distance': '500 m'}, {'exit': True, 'roadside': True},
+                        {'roadside': True, 'confirmation': True}):
+            with self.subTest(options=options):
+                plan = fr.compose(label, **options)
+                self.assertEqual(plan['routes'], ['A16', 'E05', 'D940BIS', 'C32', 'M6202BIS', 'N165', 'T20'])
+                self.assertEqual([code for panel in plan['panels'] for code in panel.get('itineraries', ())], ['S4'])
+                mesh = sm.Mesh()
+                fr.draw(mesh, plan)
+                self.assertIn(fr.YELLOW_GLYPH, mesh.tm)
+                self.assertLessEqual(np.abs(np.asarray(mesh.p)[:, 0]).max(), plan['width']/2+.001)
+                if options.get('roadside'):
+                    self.assertLessEqual(plan['width'], 7.2)
+
+    def test_reviewed_destination_can_carry_coloured_route_badges_on_the_same_row(self):
+        label = {'fr_blocks': [{'names': ['Lyon'], 'colour': 'blue',
+                                'route_badge': ['A 6; E 15; D 31; C 32; M 6; N 7; T 20; S 4']}]}
+        plan = fr.compose(label, roadside=True, confirmation=True)
+        self.assertEqual(plan['panels'][0]['route_badges'], ['A6;E15;D31;C32;M6;N7;T20;S4'])
+        mesh = sm.Mesh()
+        fr.draw(mesh, plan)
+        self.assertIn(fr.BLUE_INK, mesh.tm)
+        self.assertIn(fr.YELLOW_GLYPH, mesh.tm)
+        for colour in (sm.GREEN, sm.YELLOW, sm.WHITE, sm.CYAN_ROUTE, sm.RED):
+            self.assertIn(sm.print_ink(colour), mesh.tm)
+        self.assertLessEqual(np.abs(np.asarray(mesh.p)[:, 0]).max(), plan['width']/2+.001)
+
     def test_itinerary_extraction_reads_complete_tokens_and_keeps_routes_separate(self):
         label = dict(names=['Saint-Étienne', 'S 5', 'Centre S 6', 'S 4 PL', 'S 1234', 'S20A'],
                      fr_full_names=['Saint-Étienne', 'S 5', '[S 1]', 'S 3 - S 13 - S 10'],

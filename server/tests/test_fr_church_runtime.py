@@ -6,6 +6,7 @@ import numpy as np
 
 import buildings
 import countrybounds
+from frbuildingmaterials import replacement
 from frchurchfacades import BUTTRESS_DEPTH_M
 import frchurchprofiles
 import geodesy
@@ -66,7 +67,7 @@ class FrenchChurchRuntimeTest(unittest.TestCase):
         self.assertTrue(len(collision[2]))
         for mesh in (near, lite, collision):
             self.assertTrue(np.isfinite(mesh[0]).all())
-        self.assertIn(buildings.ROOF_SLATE_DARK, {near[4][int(i)] for i in near[3]})
+        self.assertIn("bne_fr_bld_roof_slate_dark", {near[4][int(i)] for i in near[3]})
         # Keep the mapped ring and silhouette when the near tile hands off to the skyline.
         skyline = buildings._sky_simplify(items, copy=True)
         np.testing.assert_array_equal(skyline[0][0].ring, spec.ring)
@@ -154,7 +155,7 @@ class FrenchChurchGeographicTest(unittest.TestCase):
                     self.assertTrue(np.all(mesh[0][:, :2].min(0) >= self.ring.min(0) - allowance))
                     self.assertTrue(np.all(mesh[0][:, :2].max(0) <= self.ring.max(0) + allowance))
                     self.assertAlmostEqual(mesh[0][:, 2].max(), lite[0][:, 2].max(), places=4)
-                    self.assertTrue(set(palette) <= {mesh[4][int(i)] for i in mesh[3]})
+                    self.assertTrue({replacement(mat) for mat in palette} <= {mesh[4][int(i)] for i in mesh[3]})
                 silhouettes.add(tuple(np.unique(lite[0][:, 2].round(3))))
         self.assertEqual(len(silhouettes), len(cases))
 
@@ -165,8 +166,8 @@ class FrenchChurchGeographicTest(unittest.TestCase):
         for lite in (False, True):
             mesh = buildings.build(items, lite)
             palette = {mesh[4][int(i)] for i in mesh[3]}
-            self.assertTrue({buildings.STONE, buildings.ROOF_METAL, buildings.ROOF_SLATE_DARK} <= palette)
-            self.assertNotIn(buildings.BRICK_WALL, palette)
+            self.assertTrue({"bne_fr_bld_stone", "bne_fr_bld_roof_metal", "bne_fr_bld_roof_slate_dark"} <= palette)
+            self.assertNotIn("bne_fr_bld_brick", palette)
 
 
 if __name__ == '__main__':

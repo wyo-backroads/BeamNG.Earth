@@ -66,6 +66,7 @@ M.NAMES = {
   sidewalk_concrete = 'concrete', sidewalk1 = 'concrete', curbs = 'concrete', gutter1 = 'concrete',
   m_gm_concrete_plain = 'concrete', italy_sidewalk_tiles = 'concrete', italy_cobblestone = 'concrete',
   bne_highway_concrete = 'concrete', bne_bridge_concrete = 'concrete', bne_deck_concrete = 'concrete', bne_eu_curb = 'concrete',
+  bne_fr_bld_concrete = 'concrete',
   tactile_indicator = 'marking', bne_eu_tactile = 'marking',
   line_white = 'marking', line_yellow = 'marking', line_dashed_long = 'marking', crossing_white = 'marking',
   roadmarkings1 = 'marking', bne_rail_xing_rubber = 'asphalt',
@@ -73,6 +74,7 @@ M.NAMES = {
   bne_truss_steel = 'metal', bne_wire = 'metal',
 }
 M.PREFIXES = {
+  { '^bne_fr_bld_roof', 'roof' }, { '^bne_fr_bld_', 'wall' },
   { '^bne_bld_roof', 'roof' }, { '^bne_bld_', 'wall' }, { '^bne_sidewalk_', 'concrete' }, { '^bne_eu_walk_', 'concrete' },
   { '^bne_steel_', 'metal' }, { '^bne_wear_', 'asphalt' }, { '^bne_spot_', 'asphalt' }, { '^bne_crack_', 'asphalt' },
   { '^line_', 'marking' }, { '^bne_rr_concrete', 'concrete' }, { '^bne_eui_concrete', 'concrete' },
@@ -87,7 +89,8 @@ M.WORDS = { { 'sidewalk', 'concrete' }, { 'curb', 'concrete' }, { 'kerb', 'concr
 -- call 0.3 ms: the engine's next frame; broker wl2 / wl3, 2026-11-28), once per new wet step a session: the lag felt in
 -- changing rain. Not a road surface: never wetted.)
 M.WORDS_NOT = { 'glass', 'light', 'lamp', 'sign', 'glow', 'decal_', 'skidmark', 'tirewear', 'asphaltroad_track' }
-M.NOT = { bne_bld_sky = true, bne_bld_skywin = true, bne_bld_glasshouse = true, bne_bld_lobby = true }   -- (lit windows)
+M.NOT = { bne_bld_sky = true, bne_bld_skywin = true, bne_bld_glasshouse = true, bne_bld_lobby = true,
+          bne_fr_bld_sky = true, bne_fr_bld_skywin = true, bne_fr_bld_glasshouse = true, bne_fr_bld_lobby = true }
 M.WET_DARK = 0.85         -- a porosity-1 surface's colour at full wetness: x (1 - WET_DARK) (Lagarde's 0.2..0.5); at 0.6 the
                           -- Tokyo sidewalks hardly showed it in the broker shots (wb9), at 0.95 clearly (wb11); 0.7 with
                           -- concrete 0.6 still read pale under the sheen (wc19, wc21): concrete x 0.24, asphalt x 0.36 now
@@ -193,7 +196,7 @@ M.CONDITION_WET = { dry = 0, damp = 0.35, wet = 0.8, salt_wet = 0.8, slush = 1, 
 
 -- Pure: the class of a material name, or nil.
 function M.classOf(name)
-  name = tostring(name or '')
+  name = tostring(name or ''):gsub('^bne_fr_surface_', '')
   if M.NOT[name] then return nil end
   if M.NAMES[name] then return M.NAMES[name] end
   for _, p in ipairs(M.PREFIXES) do

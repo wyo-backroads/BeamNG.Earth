@@ -1,0 +1,210 @@
+{
+  "bngEarthGroundAsphalt": {
+    "baseColorDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/asphalt_b.png",
+    "normalDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/asphalt_nm.png",
+    "roughnessDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png",
+    "aoDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png",
+    "baseColorMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/asphalt_macro_b.png",
+    "normalMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/asphalt_macro_nm.png",
+    "roughnessMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png",
+    "aoMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png"
+  },
+  "bngEarthGroundGrass": {
+    "baseColorDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/meadow_b.png",
+    "normalDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/meadow_nm.png",
+    "roughnessDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png",
+    "aoDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png",
+    "baseColorMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/meadow_macro_b.png",
+    "normalMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/meadow_macro_nm.png",
+    "roughnessMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png",
+    "aoMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png"
+  },
+  "bngEarthGroundDusty": {
+    "baseColorDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/chalk_b.png",
+    "normalDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/chalk_nm.png",
+    "roughnessDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png",
+    "aoDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png",
+    "baseColorMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/soil_macro_b.png",
+    "normalMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/soil_macro_nm.png",
+    "roughnessMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png",
+    "aoMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png"
+  },
+  "bngEarthGroundLoose": {
+    "baseColorDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/gravel_b.png",
+    "normalDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/gravel_nm.png",
+    "roughnessDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png",
+    "aoDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png",
+    "baseColorMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/soil_macro_b.png",
+    "normalMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/soil_macro_nm.png",
+    "roughnessMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png",
+    "aoMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png"
+  },
+  "bngEarthGroundRock": {
+    "baseColorDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/limestone_b.png",
+    "normalDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/limestone_nm.png",
+    "roughnessDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png",
+    "aoDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png",
+    "baseColorMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/rock_macro_b.png",
+    "normalMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/rock_macro_nm.png",
+    "roughnessMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png",
+    "aoMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png"
+  },
+  "bngEarthGroundSnow": {
+    "baseColorDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/snow_b.png",
+    "normalDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/snow_nm.png",
+    "roughnessDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png",
+    "aoDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png",
+    "baseColorMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/snow_macro_b.png",
+    "normalMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/snow_macro_nm.png",
+    "roughnessMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png",
+    "aoMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png"
+  },
+  "bngEarthGroundMud": {
+    "baseColorDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/mud_b.png",
+    "normalDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/mud_nm.png",
+    "roughnessDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png",
+    "aoDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png",
+    "baseColorMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/soil_macro_b.png",
+    "normalMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/soil_macro_nm.png",
+    "roughnessMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png",
+    "aoMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png"
+  },
+  "bngEarthGroundCobble": {
+    "baseColorDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/setts_b.png",
+    "normalDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/setts_nm.png",
+    "roughnessDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png",
+    "aoDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png",
+    "baseColorMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/asphalt_macro_b.png",
+    "normalMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/asphalt_macro_nm.png",
+    "roughnessMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png",
+    "aoMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png"
+  },
+  "bngEarthGroundLawn": {
+    "baseColorDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/meadow_b.png",
+    "normalDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/meadow_nm.png",
+    "roughnessDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png",
+    "aoDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png",
+    "baseColorMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/meadow_macro_b.png",
+    "normalMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/meadow_macro_nm.png",
+    "roughnessMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png",
+    "aoMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png"
+  },
+  "bngEarthGroundGolfRough": {
+    "baseColorDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/meadow_b.png",
+    "normalDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/meadow_nm.png",
+    "roughnessDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png",
+    "aoDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png",
+    "baseColorMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/meadow_macro_b.png",
+    "normalMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/meadow_macro_nm.png",
+    "roughnessMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png",
+    "aoMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png"
+  },
+  "bngEarthGroundGolfFairway": {
+    "baseColorDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/meadow_b.png",
+    "normalDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/meadow_nm.png",
+    "roughnessDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png",
+    "aoDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png",
+    "baseColorMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/meadow_macro_b.png",
+    "normalMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/meadow_macro_nm.png",
+    "roughnessMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png",
+    "aoMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png"
+  },
+  "bngEarthGroundGolfGreen": {
+    "baseColorDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/meadow_b.png",
+    "normalDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/meadow_nm.png",
+    "roughnessDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png",
+    "aoDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png",
+    "baseColorMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/meadow_macro_b.png",
+    "normalMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/meadow_macro_nm.png",
+    "roughnessMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png",
+    "aoMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png"
+  },
+  "bngEarthGroundGolfBunker": {
+    "baseColorDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/sand_b.png",
+    "normalDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/sand_nm.png",
+    "roughnessDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png",
+    "aoDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png",
+    "baseColorMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/snow_macro_b.png",
+    "normalMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/snow_macro_nm.png",
+    "roughnessMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png",
+    "aoMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png"
+  },
+  "bngEarthGroundPavers": {
+    "baseColorDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/pavers_b.png",
+    "normalDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/pavers_nm.png",
+    "roughnessDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png",
+    "aoDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png",
+    "baseColorMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/asphalt_macro_b.png",
+    "normalMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/asphalt_macro_nm.png",
+    "roughnessMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png",
+    "aoMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png"
+  },
+  "bngEarthGroundBrick": {
+    "baseColorDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/brick_b.png",
+    "normalDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/brick_nm.png",
+    "roughnessDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png",
+    "aoDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png",
+    "baseColorMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/asphalt_macro_b.png",
+    "normalMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/asphalt_macro_nm.png",
+    "roughnessMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png",
+    "aoMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png"
+  },
+  "beamngEarthDirt": {
+    "baseColorDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/loam_b.png",
+    "normalDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/loam_nm.png",
+    "roughnessDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png",
+    "aoDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png",
+    "baseColorMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/soil_macro_b.png",
+    "normalMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/soil_macro_nm.png",
+    "roughnessMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png",
+    "aoMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png"
+  },
+  "bngEarthGroundForest": {
+    "baseColorDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/litter_b.png",
+    "normalDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/litter_nm.png",
+    "roughnessDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png",
+    "aoDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png",
+    "baseColorMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/meadow_macro_b.png",
+    "normalMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/meadow_macro_nm.png",
+    "roughnessMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png",
+    "aoMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png"
+  },
+  "bngEarthGroundDryGrass": {
+    "baseColorDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/dry_grass_b.png",
+    "normalDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/dry_grass_nm.png",
+    "roughnessDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png",
+    "aoDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png",
+    "baseColorMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/meadow_macro_b.png",
+    "normalMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/meadow_macro_nm.png",
+    "roughnessMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png",
+    "aoMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png"
+  },
+  "bngEarthGroundCrop": {
+    "baseColorDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/loam_b.png",
+    "normalDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/loam_nm.png",
+    "roughnessDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png",
+    "aoDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png",
+    "baseColorMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/soil_macro_b.png",
+    "normalMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/soil_macro_nm.png",
+    "roughnessMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png",
+    "aoMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png"
+  },
+  "bngEarthGroundSand": {
+    "baseColorDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/sand_b.png",
+    "normalDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/sand_nm.png",
+    "roughnessDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png",
+    "aoDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png",
+    "baseColorMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/snow_macro_b.png",
+    "normalMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/snow_macro_nm.png",
+    "roughnessMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png",
+    "aoMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png"
+  },
+  "bngEarthGroundFrenchCrop": {
+    "roughnessDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png",
+    "aoDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png",
+    "baseColorMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/soil_macro_b.png",
+    "normalMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/soil_macro_nm.png",
+    "roughnessMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png",
+    "aoMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png"
+  }
+}

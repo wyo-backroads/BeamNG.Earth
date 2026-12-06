@@ -12,7 +12,6 @@ from itertools import chain
 from pathlib import Path
 
 import numpy as np
-import osmium
 
 CLASSES = (
     "motorway",
@@ -125,6 +124,8 @@ def destination_tags(tags):
 
 
 def _source_entities(source, priority=False):
+    import osmium
+
     classes = CLASSES[:-1] if priority else CLASSES
     filters = [("highway", c + suffix) for c in classes for suffix in ("", "_link")]
     filters += [(key, value) for key, values in SITE_KEYS.items() for value in sorted(values)]
@@ -261,7 +262,11 @@ def extract(source, output, priority=False):
                 else 0
             )
         )
-        ref = tags.get("ref", "").split(";")[0].strip()
+        # Keep concurrent domestic numbers and the explicitly mapped E-road
+        # number. The catalogue decides which families are valid sign legends.
+        ref = ';'.join(dict.fromkeys(part.strip()
+                                    for field in ('ref', 'int_ref') for part in tags.get(field, '').split(';')
+                                    if part.strip()))
         refs.append(ref_index.setdefault(ref, len(ref_index)))
         if mapped := destination_tags(tags):
             notes["tags"][str(obj.id)] = mapped

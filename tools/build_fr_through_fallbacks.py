@@ -285,7 +285,7 @@ def records(main, links, coords, countries=None):
 def _mapped_records(ways, coords, countries, exits, relations, kind, *, allow_lane_groups=False):
     tags_by_way = {wid: tags for wid, _, tags in ways}
     records = throughsigns.index_records(ways, coords, exits, relations, allow_bridges=True,
-                                         allow_lane_groups=allow_lane_groups)
+                                         allow_lane_groups=allow_lane_groups, french=True)
     for obj in records:
         extra = obj['ways'][0]
         if countries is not None:
@@ -313,7 +313,7 @@ def mapped_lane_groups(main, coords, countries=None, *, exits=(), relations=None
     for row in main:
         wid, _, tags = row
         if _public(tags) and any(key.startswith('destination:ref:lanes') for key in tags):
-            label = throughsigns.label(tags, relations.get(wid, ()), allow_lane_groups=True)
+            label = throughsigns.label(tags, relations.get(wid, ()), allow_lane_groups=True, french=True)
             if label and label.get('fr_through_lane_count'):
                 ways.append(row)
     return _mapped_records(ways, coords, countries, exits, relations, 'mapped_lane_group', allow_lane_groups=True)

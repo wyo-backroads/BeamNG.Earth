@@ -1,0 +1,132 @@
+{
+  "bne_fr_bld_facade": {
+    "name": "bne_fr_bld_facade",
+    "mapTo": "bne_fr_bld_facade",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "fe273ba5-74d1-5533-9a96-4c3d88c7598e",
+    "Stages": [
+      {
+        "roughnessFactor": 0.85,
+        "metallicFactor": 0,
+        "vertColor": true,
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_buildings_facades/facade.color.dds",
+        "emissiveMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_buildings_facades/facade.emissive.dds",
+        "emissiveFactor": [
+          0,
+          0,
+          0
+        ],
+        "emissiveIntensity": 115
+      }
+    ],
+    "translucent": false
+  },
+  "bne_fr_bld_shop": {
+    "name": "bne_fr_bld_shop",
+    "mapTo": "bne_fr_bld_shop",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "69c9b324-b525-574c-a49f-4fad2f8c9a55",
+    "Stages": [
+      {
+        "roughnessFactor": 0.68,
+        "metallicFactor": 0,
+        "vertColor": true,
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_buildings_facades/commerce.color.dds",
+        "emissiveMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_buildings_facades/commerce.emissive.dds",
+        "emissiveFactor": [
+          0,
+          0,
+          0
+        ],
+        "emissiveIntensity": 30
+      }
+    ],
+    "translucent": false
+  },
+  "bne_fr_bld_office": {
+    "name": "bne_fr_bld_office",
+    "mapTo": "bne_fr_bld_office",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "531950f3-1d03-59f3-bf7e-39770c6a356a",
+    "Stages": [
+      {
+        "roughnessFactor": 0.41,
+        "metallicFactor": 0,
+        "vertColor": true,
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_buildings_facades/commerce.color.dds",
+        "emissiveMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_buildings_facades/commerce.emissive.dds",
+        "emissiveFactor": [
+          0,
+          0,
+          0
+        ],
+        "emissiveIntensity": 70
+      }
+    ],
+    "translucent": false
+  },
+  "bne_fr_bld_lobby": {
+    "name": "bne_fr_bld_lobby",
+    "mapTo": "bne_fr_bld_lobby",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "f178412f-0a2c-5a13-9a2c-dd580ca3d430",
+    "Stages": [
+      {
+        "roughnessFactor": 0.43,
+        "metallicFactor": 0,
+        "vertColor": true,
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_buildings_facades/lobby.color.dds"
+      }
+    ],
+    "translucent": false
+  },
+  "bne_fr_bld_sky": {
+    "name": "bne_fr_bld_sky",
+    "mapTo": "bne_fr_bld_sky",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "a0b5ba95-8e88-5aad-af35-4f8c50792a84",
+    "Stages": [
+      {
+        "roughnessFactor": 0.86,
+        "metallicFactor": 0,
+        "vertColor": true,
+        "emissiveMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_buildings_facades/skyline.emissive.dds",
+        "emissiveFactor": [
+          0,
+          0,
+          0
+        ],
+        "emissiveIntensity": 145
+      }
+    ],
+    "translucent": false
+  },
+  "bne_fr_bld_skywin": {
+    "name": "bne_fr_bld_skywin",
+    "mapTo": "bne_fr_bld_skywin",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "220deddc-ca14-5368-bab2-f20d40973a31",
+    "Stages": [
+      {
+        "roughnessFactor": 0.86,
+        "metallicFactor": 0,
+        "vertColor": true,
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_buildings_facades/skyline.color.dds",
+        "emissiveMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_buildings_facades/skyline.emissive.dds",
+        "emissiveFactor": [
+          0,
+          0,
+          0
+        ],
+        "emissiveIntensity": 145
+      }
+    ],
+    "translucent": false
+  }
+}

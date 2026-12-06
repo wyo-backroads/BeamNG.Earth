@@ -66,30 +66,46 @@ class ArquesRuntimeTest(unittest.TestCase):
     def test_castle_keeps_open_courtyards_and_samples_the_slope(self):
         site = frarques.CASTLE
         frame = geodesy.EnuFrame(*site.centre)
-        outline = [rectangle(100., 25.), rectangle(40., 20., x=-22.), rectangle(18., 14., x=58.)]
-        f = self.layer(frame, [outline], [site.ref+'@10'], height=[28.])
-        near, = self.build(frame, (-125., -90., 120., 90.), [f])
-        far, = self.build(frame, (-125., -90., 120., 90.), [f], variety=False, min_size=(17., 40.))
+        bounds = (-125., -120., 125., 120.)
+        clipped = self.layer(frame, [[rectangle(24., 24., x=-20., y=30.)]], [site.ref+'@10'], height=[28.])
+        near, = self.build(frame, bounds, [clipped])
+        far, = self.build(frame, bounds, [], variety=False, min_size=(17., 40.))
         for spec, gmin, gmax in (near, far):
             plan = spec.fr_arques
             self.assertEqual(plan.kind, 'castle')
-            self.assertEqual(len(plan.walls), 2)
+            self.assertEqual(len(plan.walls), 14)
             self.assertEqual([len(w) for w in plan.walls], [len(z) for z in plan.wall_grade])
-            self.assertTrue(all(np.isfinite(z).all() and np.ptp(z) > 3. for z in plan.wall_grade))
+            self.assertTrue(all(np.isfinite(z).all() for z in plan.wall_grade))
+            self.assertGreater(max(np.ptp(z) for z in plan.wall_grade), 3.)
             self.assertGreater(gmax - gmin, 5.)
             self.assertEqual(len(spec.gring), len(spec.ring))
             self.assertGreater(len(spec.ring), 100)
             self.assertEqual(len(buildings._sky_simplify([(spec, gmin, gmax)], copy=True)[0][0].ring), len(spec.ring))
+        np.testing.assert_array_equal(near[0].ring, far[0].ring)
         vertices, _, triangles = buildings.build([near])[:3]
         a, b, c = vertices[triangles][:, :, :2].transpose(1, 0, 2)
-        for court in near[0].fr_arques.walls:
+        courts = [wall for wall in near[0].fr_arques.walls if abs(buildings._area2(wall)) > 1400.]
+        self.assertEqual(len(courts), 2)
+        for court in courts:
             point = court.mean(axis=0)
             vectors = ((b-a, point-a), (c-b, point-b), (a-c, point-c))
             sides = np.array([u[:, 0]*v[:, 1] - u[:, 1]*v[:, 0] for u, v in vectors])
             cover = np.all(sides > 1.e-5, axis=0) | np.all(sides < -1.e-5, axis=0)
             self.assertFalse(cover.any())
-        disconnected = self.layer(frame, [[outline[0]]], [site.ref+'@10'], height=[28.])
-        self.assertEqual(list(frarques.placements(frame, (-120., -80., 120., 80.), [disconnected], frozenset())), [])
+
+    def test_stripped_building_row_is_replaced_but_nearby_buildings_remain(self):
+        site = frarques.CHURCH
+        frame = geodesy.EnuFrame(*site.centre)
+        bounds = (-65., -45., 65., 45.)
+        surveyed = frarques._footprints()[site.kind][0]
+        reverse = np.column_stack(frame.geodetic_to_enu(*surveyed[:-1].T, 0.)[:2])[::-1]
+        layer = self.layer(frame, [[reverse], [rectangle(4., 3., x=12., y=13.)]], ['', 'w1@2'],
+                           **{'class': ['', 'house']})
+        placement, = frarques.placements(frame, bounds, [layer], frozenset())
+        self.assertEqual(placement.replaced, {(id(layer), 0)})
+        items = self.build(frame, bounds, [layer])
+        self.assertEqual(len(items), 2)
+        self.assertEqual(sum(item[0].fr_arques is not None for item in items), 1)
 
     def test_church_reuses_footprint_sections_across_detail_and_ground_changes(self):
         site = frarques.CHURCH

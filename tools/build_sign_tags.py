@@ -487,6 +487,7 @@ def _german_block(e, g, junctions):
 def exit_records(found, *, overlay=False):
     """The shard records of the exits, with compact French and German data where available."""
     if overlay:
+        import frrouteinfo
         import frsubstitution
 
     out = []
@@ -518,7 +519,9 @@ def exit_records(found, *, overlay=False):
             for field, posted in (("label", e.get("ramp_tags", {})), ("through_label", tags),
                                   ("fr_through_label", e.get("fr_continuation_tags", {}))):
                 if field in d:
-                    d[field] = frsubstitution.with_source(d[field], posted, exitsigns._direction(posted))
+                    direction = exitsigns._direction(posted)
+                    d[field] = frrouteinfo.with_destination_refs(d[field], posted, direction)
+                    d[field] = frsubstitution.with_source(d[field], posted, direction)
         if "de" in e:
             d["de_approach"], d["de_ramp"] = e["de_approach"], e["de_ramp"]
             d["de"] = json.loads(json.dumps(e["de"]))          # (a copy: its branch paths are encoded below)
@@ -539,14 +542,20 @@ def through(main, found, relations, places, *, overlay=False):
     light = [o for o in found if o["ways"][0].get("through_label")]
     rows = throughsigns.index_records(ways, coords, light, relations)
     if overlay:
+        import frrouteinfo
         import frsubstitution
 
-        refs_by_way = {wid: refs for wid, _, tags in ways
-                       if (refs := frsubstitution.source_refs(tags, exitsigns._direction(tags)))}
+        tagged = {wid: (tags, exitsigns._direction(tags)) for wid, _, tags in ways}
+        refs_by_way = {wid: refs for wid, (tags, direction) in tagged.items()
+                       if (refs := frsubstitution.source_refs(tags, direction))}
+        posted_by_way = {wid: refs for wid, (tags, direction) in tagged.items()
+                         if (refs := frrouteinfo.destination_refs(tags, direction))}
         for row in rows:
             data = row['ways'][0]
             if refs := frsubstitution.common_refs(data['main_ids'], refs_by_way):
                 data['label'] = dict(data['label'], fr_itineraries=list(refs))
+            if posted := frsubstitution.common_refs(data['main_ids'], posted_by_way):
+                data['label'] = dict(data['label'], fr_posted_route_refs=list(posted))
     return [_record("through", o["id"], o["lon"], o["lat"], o["ways"][0]) for o in rows]
 
 

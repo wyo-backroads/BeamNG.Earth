@@ -9,12 +9,19 @@ import math
 from pathlib import Path
 import re
 
+import frdetourways
+import frrouterefs
+
 
 DATA = Path(__file__).with_name('data') / 'fr_roundabout_expressways.json.gz'
 REVIEWED = DATA.with_name('fr_roundabout_reviewed_refs.json')
 LINKS = DATA.with_name('fr_roundabout_link_routes.json.gz')
 SECTION = re.compile(r'(.+)~lanes(\d+)-(\d+)')
 YES = {'yes', 'true', '1'}
+DESTINATION_FIELDS = ('destination:ref', 'destination:ref:to')
+DESTINATION_KEYS = tuple(field+lane+direction for field in DESTINATION_FIELDS
+                         for lane in ('', ':lanes') for direction in ('', ':forward', ':backward'))
+DESTINATION_ATTRS = tuple((key, 'osm_'+key.replace(':', '_')) for key in DESTINATION_KEYS)
 
 
 @lru_cache(maxsize=1)
@@ -59,6 +66,7 @@ def link_routes():
 @lru_cache(maxsize=1)
 def signature():
     digest = hashlib.sha256()
+    digest.update((frdetourways.signature() or '').encode('ascii'))
     for path in (DATA, REVIEWED, LINKS):
         digest.update(path.name.encode('utf-8'))
         try:
@@ -110,6 +118,31 @@ def _value(fields, row, key):
     return value if value.lower() not in ('nan', 'none', 'null') else ''
 
 
+def destination_refs(tags, direction):
+    """Route labels on a directed sign, with lane-only refs read from shared lanes."""
+    if direction not in (-1, 1):
+        return ()
+    suffix = ':forward' if direction > 0 else ':backward'
+    refs = []
+    for field in DESTINATION_FIELDS:
+        direct = tags.get(field+suffix, tags.get(field, ''))
+        if direct and '|' not in direct:
+            refs.extend(frrouterefs.compact(direct))
+        lanes = tags.get(field+':lanes'+suffix, tags.get(field+':lanes', ''))
+        if lanes:
+            groups = [frrouterefs.compact(value) for value in lanes.split('|')]
+            refs.extend(ref for ref in groups[0] if all(ref in group for group in groups[1:]))
+    return tuple(dict.fromkeys(refs))
+
+
+def with_destination_refs(label, tags, direction):
+    posted = destination_refs(tags, direction)
+    current = frrouterefs.compact((label or {}).get('routes', ()))
+    if any(ref not in current for ref in posted):
+        return dict(label or {'ref': '', 'names': [], 'routes': []}, fr_posted_route_refs=list(posted))
+    return label
+
+
 def collect(sources, ids, way_ids, layers=()):
     """Per feature ref string, verified expressway flag and optional mapped name."""
     wanted = {}
@@ -139,15 +172,30 @@ def collect(sources, ids, way_ids, layers=()):
         refs = dict.fromkeys(ref.strip() for ref in refs if ref.strip())
         name = _value(f, i, 'name') or (known[1] if known else '')
         route = {'ref': ';'.join(refs), 'expressway': flagged, 'name': name}
+        keys = {key: value for key, attr in DESTINATION_ATTRS if attr in f.attrs or key in f.attrs
+                if (value := _value(f, i, attr) or _value(f, i, key))}
+        live = {sense: found for sense in (1, -1) if keys and (found := destination_refs(keys, sense))}
+        posted = dict(live)
+        for sense in (1, -1):
+            if way is not None and not any(ref.startswith('S') for ref in live.get(sense, ())):
+                if supplemental := frdetourways.refs(way, sense):
+                    posted[sense] = (*live.get(sense, ()), *supplemental)
+        if posted:
+            route['destination_refs_by_dir'] = posted
         if way is not None and spec.link and getattr(spec, 'oneway', False):
             linked = link_routes().get(way)
             if linked:
                 kind, number, destination_name, main_way, mapped_destinations = linked
                 route['linked_route'] = {'kind': kind, 'ref': number, 'name': destination_name, 'way': main_way}
-                destinations = _value(f, i, 'osm_destination_ref') or mapped_destinations
+                sense = getattr(spec, 'dir', 1)
+                signed = live.get(sense or 1, ())
+                destinations = keys.get('destination:ref') if not signed else ';'.join(signed)
+                if signed == frrouterefs.compact(keys.get('destination:ref', '')):
+                    destinations = keys.get('destination:ref')
+                destinations = destinations or mapped_destinations
                 if destinations:
                     route['destination_ref'] = destinations
-        if (refs or flagged or 'linked_route' in route or (spec.cls == 'secondary' and name)
+        if (refs or flagged or 'linked_route' in route or 'destination_refs_by_dir' in route or (spec.cls == 'secondary' and name)
                 or (spec.cls == 'motorway' and not spec.link)):
             result[fid] = route
     return result

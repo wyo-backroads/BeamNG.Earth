@@ -2698,6 +2698,7 @@ def _roads_tile(aid, lat, lon, zoom, tx, ty, out_dir, vfs_dir, sidewalks, lift, 
     mesh = _with_rail_stations(mesh, frame, P.box, P.elev, P.origin, getattr(_s, "md", None),
                                drawn_fn=lambda xy: roadmeshmod.drawn_ground(frame, P.drawn, xy, q))
     mark("plazas")
+    import frsurfaces
     out = roadsmod.write_tile(out_dir, vfs_dir, aid, tx, ty, P.chunks, P.walks if sidewalks else None, mesh, P.dmesh,
                               P.bld, P.props, P.wires, P.park, tunnel_mesh=P.tmesh, fuel=P.fuel, rail_mesh=P.rmesh,
                               guardrail_rows=P.guardrail_rows, garage_sound=P.garage_sound,
@@ -2705,7 +2706,8 @@ def _roads_tile(aid, lat, lon, zoom, tx, ty, out_dir, vfs_dir, sidewalks, lift, 
                                barrier_mesh=P.barrier_mesh, barrier_chunks=P.barrier_chunks, turbines=P.turbines, towns=P.town_faces,
                                walk_ground=lambda x, y: roadmeshmod.drawn_ground(frame, P.drawn, np.c_[x, y], q),
                                speed_traps=P.speed_traps, bus_col=P.bus_col, cliff_mesh=P.cliff,
-                               construction=P.construction, reward_lights=P.reward_lights) + (P.fuel_pads, P.fuel_tried)
+                               construction=P.construction, reward_lights=P.reward_lights,
+                               french_surfaces=frsurfaces.frame_in_france(frame, P.box)) + (P.fuel_pads, P.fuel_tried)
     mark("write")
     return out
 
@@ -2835,6 +2837,7 @@ def _write_geo_content(out_dir, vfs_dir, tile, P):
     import hashlib
     import json
     import pickle
+    import frsurfaces
     import roads as roadsmod
     names = geo_names(tile.key)
     # (written aside in the staging folder, outside the game's user folder: in the session folder each of its files was
@@ -2855,7 +2858,8 @@ def _write_geo_content(out_dir, vfs_dir, tile, P):
                                    turbines=getattr(P, "turbines", ()), towns=getattr(P, "town_faces", None),
                                    speed_traps=getattr(P, "speed_traps", ()), bus_col=getattr(P, "bus_col", None),
                                    cliff_mesh=getattr(P, "cliff", None), construction=getattr(P, "construction", None),
-                                   reward_lights=getattr(P, "reward_lights", ()))
+                                   reward_lights=getattr(P, "reward_lights", ()),
+                                   french_surfaces=frsurfaces.in_france(tile.frame.lat0, tile.frame.lon0))
         with open(os.path.join(tmpdir, f"roads_0_{tile}_None.json"), encoding="utf-8") as f:
             data = json.loads(f.read())
         files = roadsmod.shape_files(0, tile, None)
@@ -3408,12 +3412,14 @@ def _geo_skin_build(aid, lat, lon, zoom, gx, gy, out_dir, vfs_dir, sidewalks, li
     JSON, {"lift": m}) or None without inputs."""
     import json
     import cdae
+    import frsurfaces
     import geotiles
     import roadmesh as roadmeshmod
     import roads as roadsmod
     import sidewalks as sidewalksmod
     _stages, mark = _stage_clock()
     tile = geotiles.geobox(gx, gy)
+    french_surfaces = frsurfaces.in_france(tile.frame.lat0, tile.frame.lon0)
     inputs = _skin_inputs(tile.key, out_dir, content)
     mark("inputs")
     if inputs is None:
@@ -3470,7 +3476,7 @@ def _geo_skin_build(aid, lat, lon, zoom, gx, gy, out_dir, vfs_dir, sidewalks, li
     pz = float(np.median(np.asarray(mesh[0], np.float64)[:, 2])) if mesh is not None and len(mesh[0]) else 0.0
     data["pivot"] = [round(float(quad[:, 0].mean()), 3), round(float(quad[:, 1].mean()), 3), round(pz, 3)]
     if mesh is not None:
-        roadmeshmod.write(os.path.join(out_dir, names["road"]), mesh)
+        roadmeshmod.write(os.path.join(out_dir, names["road"]), mesh, french=french_surfaces)
         data["road"] = {"shape": f"{vfs_dir}/{names['road']}", "pos": list(origin)}
         mark("road_write")
         # the puddles (roadwear.puddle_chunks): a mesh of their own, draped as the road's, which the mod draws only
@@ -3503,7 +3509,8 @@ def _geo_skin_build(aid, lat, lon, zoom, gx, gy, out_dir, vfs_dir, sidewalks, li
             if wm is not None and snow is not None:
                 wm = snowroad.remap_walks(wm, snow_lines, origin)
             if wm is not None:
-                cdae.write(os.path.join(out_dir, names["walk"]), wm[0], wm[1], uvs=wm[2], material=wm[3],
+                materials = [frsurfaces.road_material(m) for m in wm[3]] if french_surfaces else wm[3]
+                cdae.write(os.path.join(out_dir, names["walk"]), wm[0], wm[1], uvs=wm[2], material=materials,
                            tri_materials=wm[4], object_name="walk")
                 data["walk"] = {"shape": f"{vfs_dir}/{names['walk']}", "pos": list(origin)}
                 if sidewalksmod.V2 and np.any(wm[4] == sidewalksmod.BRICK):
@@ -3619,6 +3626,7 @@ def _deck_handover(blob, pos, tile, frame, piv, aid, lat, lon, zoom, q):
     a shape it does not take)."""
     import cdae
     import fast
+    import frsurfaces
     import geotiles
     import heightmap
     import roadmesh as roadmeshmod
@@ -3629,7 +3637,8 @@ def _deck_handover(blob, pos, tile, frame, piv, aid, lat, lon, zoom, q):
     shape = cdae.decode(blob)
     meshes = [m for m in shape["meshes"] if m.get("type") == 0]
     names = [m["name"] for m in shape["materials"]]
-    if not meshes or roadmeshmod.DECK_TOP not in names:
+    top_name = next((m for m in (roadmeshmod.DECK_TOP, frsurfaces.road_material(roadmeshmod.DECK_TOP)) if m in names), None)
+    if not meshes or top_name is None:
         return None
     P, UV, T, M = [], [], [], []
     nv = 0
@@ -3689,7 +3698,7 @@ def _deck_handover(blob, pos, tile, frame, piv, aid, lat, lon, zoom, q):
             dr = roadsys.handover_drop(fr, cell_fn, keep["lat"], keep["lon"])
         zg[b0:b1 + 1, a0:a1 + 1] = zq
         dg[b0:b1 + 1, a0:a1 + 1] = np.asarray(dr, np.float64).reshape(zq.shape)
-    top = names.index(roadmeshmod.DECK_TOP)
+    top = names.index(top_name)
     if os.environ.get("BNGE_HANDOVER_DUMP"):    # (probes: the zone's whole input, for `roadsys handover` elsewhere)
         with open(os.path.join(os.environ["BNGE_HANDOVER_DUMP"], f"ho_{aid}_{tile.key}.rsho"), "wb") as f:
             f.write(fast._ef.roadsys_handover_input(
@@ -5099,7 +5108,7 @@ def _far_tile_(aid, lat, lon, tile, zoom, q, ref_zoom, with_sink, layout, tex, m
             import surface as surfacemod
             m = surfacemod.road_mask(frame, *sq, mask[1], _paint_surface(), _s.widths)
             if m is not None:
-                imagerymod.write_dds(mask[0], np.repeat(m[..., None], 3, axis=2))
+                surfacemod.write_road_mask(mask[0], m, frame, tile.bbox)
         except Exception as e:
             log.debug("road mask of %s: %s", tile.key, e)
     if rgb is not None:

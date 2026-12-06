@@ -24,10 +24,11 @@ from scipy.sparse import csr_matrix
 from scipy.sparse.csgraph import dijkstra
 
 from build_fr_local_directions import (
-    CELL, MAJOR, LOCAL, SCALE, Graph, _destination, _panel, route_ref,
+    CELL, MAJOR, LOCAL, SCALE, Graph, _destination, _panel,
 )
 from extract_fr_direction_network import CLASSES, ROUNDABOUT, SEPARATED
 import countrybounds
+import frrouterefs
 
 LOCAL_PARTITIONS = 6
 CITY_PARTITIONS = 2
@@ -217,13 +218,13 @@ def compile_sites(graph, notes, goals, searches, shard=0, shards=1):
                 turn = graph.turn(approach, edge, entry)
                 if turn is None or not 2 <= kind[edge] <= LOCAL or flags[edge] & SEPARATED:
                     continue
-                ref = route_ref(refs[graph.refs[way[edge]]])
+                routes = tuple(ref for ref in frrouterefs.labels(refs[graph.refs[way[edge]]]) if not ref.startswith('S '))
                 tagged = _destination(tags.get(str(graph.way(edge)), {}), graph.forward[edge], graph.dir[way[edge]] != 0)
                 if tagged:
-                    names, signed_ref, paint, distance = tagged
-                    panel = _panel(graph, edge, names, signed_ref or ref, paint, "road", entry)
+                    names, signed_routes, paint, distance, tourism = tagged
+                    panel = _panel(graph, edge, names, signed_routes or routes, paint, "road", entry, tourism=tourism)
                     if distance:
-                        panel["distance"] = distance
+                        panel["distance"] = distance[:3]
                     panels.append(panel)
                     signed.update(name.casefold() for name in names)
 
@@ -250,14 +251,14 @@ def compile_sites(graph, notes, goals, searches, shard=0, shards=1):
                     name = goal.name.casefold()
                     rank = (score, length, edge)
                     if name not in estimated or rank < estimated[name][0]:
-                        estimated[name] = (rank, goal, ref, own, distant)
+                        estimated[name] = (rank, goal, routes, own, distant)
 
             # Keep one local name and, on useful through routes, one more
             # distant town or city. Explicitly mapped labels take precedence.
             branches = {}
-            for name, (rank, goal, ref, own, distant) in sorted(estimated.items(), key=lambda row: row[1][0]):
+            for name, (rank, goal, routes, own, distant) in sorted(estimated.items(), key=lambda row: row[1][0]):
                 if name not in signed:
-                    branches.setdefault(rank[2], {}).setdefault(distant, (rank, goal, ref, own))
+                    branches.setdefault(rank[2], {}).setdefault(distant, (rank, goal, routes, own))
             for edge, choices in branches.items():
                 ranked = [choices[key] for key in (True, False) if key in choices]
                 # Centre-ville is a separate local face; don't convert a

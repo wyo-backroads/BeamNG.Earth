@@ -997,7 +997,7 @@ def _square_pads(frame, x0, y0, size, surface):
 # The near tiles' asphalt (mesh near-visual mode, where the tiles are the ground seen): a mask of the built
 # carriageways (paved, cobble) beside the tile's texture, far_<a>_<key>_road.dds (road_mask_name), finer than the photo
 # (farfield.NEAR_MASK_PX; the GPU has room, the CPU less, the user 2026-10-22); the mod's material gives the masked
-# part a second layer of the stock asphalt (its colour, grain and bumps, world-locked; satmat.lua), the rest the photo.
+# part a second layer of asphalt (its colour, grain and bumps, world-locked; satmat.lua), the rest the photo.
 ROAD_MASK_MAX_TEXEL = 1.0       # m per texel of the mask
 ROAD_MASK_KINDS = ("paved", "cobble", "concrete")
 
@@ -1006,6 +1006,25 @@ def road_mask_name(texture):
     """The road mask file beside a far tile's texture (far_<a>_<key>[_r<n>].dds -> far_<a>_<key>_road.dds)."""
     import re
     return re.sub(r"(_r\d+)?\.dds$", "_road.dds", texture)
+
+
+def write_road_mask(path, mask, frame, box):
+    """Write the same linear BC1 opacity pixels in either DDS header format.
+
+    The French mask uses the equivalent DX10 BC1_UNORM header so the client can select local asphalt under
+    it. The distinction travels with the mask through worker outputs and the existing hard-linked caches.
+    """
+    import frsurfaces
+    import imagery
+    rgb = np.repeat(mask[..., None], 3, axis=2)
+    if not frsurfaces.frame_in_france(frame, box):
+        return imagery.write_dds(path, rgb)
+    data = bytearray(imagery.encode_dds(rgb, srgb=True))  # obtain the DX10 header; the BC1 payload is identical
+    struct.pack_into("<I", data, imagery.DDS_HEADER, 71)   # DXGI_FORMAT_BC1_UNORM (linear opacity)
+    with staging.staged_write(path) as temp:
+        with open(temp, "wb") as out:
+            out.write(data)
+    return len(data)
 
 
 def road_mask(frame, x0, y0, size, px, surface, widths=None, corners=True):

@@ -206,6 +206,69 @@ local function missingFrenchSoil()
   return not FS:fileExists(look.baseColorDetailTex) or not FS:fileExists(look.normalDetailTex)
 end
 
+local frenchPalette, frenchOriginal = nil, {}
+local frenchActive = false
+
+local function surfaceField(m, name, field, value, weather)
+  local original = frenchOriginal[name]
+  local regional = original and frenchPalette[name][field]
+  if regional then
+    -- The bindings remain reversible even if a rainy or snowy look arrives during a drive.
+    if not weather then original[field] = value end
+    if not weather or value == original[field] then value = regional end
+  end
+  m:setField(field, 0, value)
+end
+
+local function surfaceValue(m, name, field)
+  local original = frenchOriginal[name]
+  return original and original[field] or m:getField(field, 0)
+end
+
+local function frenchLook()
+  if frenchPalette then return frenchPalette end
+  local ok, palette = pcall(function() return jsonReadFile(TERRAIN_DIR .. 'fr_ground/palette.json') end)
+  frenchPalette = ok and type(palette) == 'table' and palette or {}
+  for _, fields in pairs(frenchPalette) do
+    for field, path in pairs(fields) do
+      if not FS:fileExists(path) then fields[field] = nil end
+    end
+  end
+  return frenchPalette
+end
+
+local function applyFrench(slots, enabled)
+  if not enabled then
+    if not frenchActive then return end
+    for name, fields in pairs(frenchOriginal) do
+      local m = scenetree.findObject(name)
+      if m then
+        for field, value in pairs(fields) do
+          -- A live weather override can currently own a field. Its dry value is restored on the next wet change.
+          if m:getField(field, 0) == frenchPalette[name][field] then m:setField(field, 0, value) end
+        end
+      end
+    end
+    frenchOriginal, frenchActive = {}, false
+    return
+  end
+  local palette = frenchLook()
+  for _, name in ipairs(slots) do
+    local m, fields = scenetree.findObject(name), palette[name]
+    if m and fields and not frenchOriginal[name] then
+      local original = {}
+      frenchOriginal[name] = original
+      for field, path in pairs(fields) do
+        local value = m:getField(field, 0)
+        local dry = M.frenchWetOriginal(name, field)
+        original[field] = dry or value
+        if not dry or dry == value then m:setField(field, 0, path) end
+      end
+    end
+  end
+  frenchActive = true
+end
+
 local function applyLook(m, name)
   local l = M.LOOKS[name]
   if not l then return end
@@ -213,7 +276,7 @@ local function applyLook(m, name)
   for k, v in pairs(l) do
     if k:sub(-7) == 'TexSize' then v = toSamples(v) end
     if M.stockOf(v) and not FS:fileExists(v) then v = M.stockOf(v) end -- (a zero-mean copy not written: the stock one)
-    pcall(function() m:setField(k, 0, tostring(v)) end)
+    pcall(surfaceField, m, name, k, tostring(v))
   end
 end
 
@@ -227,18 +290,18 @@ function M.setLookOverride(name, look)
   local saved = M.overridden[name]
   if look == nil then
     if not saved then return false end
-    for k, v in pairs(saved) do pcall(function() m:setField(k, 0, v) end) end
+    for k, v in pairs(saved) do pcall(surfaceField, m, name, k, v) end
     M.overridden[name] = nil
     return true
   end
   saved = saved or {}
   for k, v in pairs(look) do
     if saved[k] == nil then
-      local ok, old = pcall(function() return m:getField(k, 0) end)
+      local ok, old = pcall(surfaceValue, m, name, k)
       saved[k] = ok and old or ''
     end
     if k:sub(-7) == 'TexSize' then v = toSamples(v) end
-    pcall(function() m:setField(k, 0, tostring(v)) end)
+    pcall(surfaceField, m, name, k, tostring(v))
   end
   M.overridden[name] = saved
   M.looked[name] = M.square     -- (sized for this square already: no level rescale of these values)
@@ -608,7 +671,7 @@ end
 -- The caller rebuilds collision (be:reloadCollision) once all world edits of the frame are done.
 -- layers (optional, server --surface on): { masks = { path, ... }, materials = { { name, gm }, ... } }
 -- base / baseSize (optional, detail mode): the block's aerial photo (setBase)
-function M.load(path, squareSize, maxHeight, x, y, z, layers, base, baseSize)
+function M.load(path, squareSize, maxHeight, x, y, z, layers, base, baseSize, french)
   require('beamngEarth/texdbg').log('load', path, base)
   if not FS:fileExists(path) then return false, 'heightmap not found: ' .. tostring(path) end
   M.square = tonumber(squareSize) or M.square
@@ -625,17 +688,23 @@ function M.load(path, squareSize, maxHeight, x, y, z, layers, base, baseSize)
       layers = nil
     end
   end
-  if layers then          -- (the paved layers' wet maps before the import binds them: weather phase C)
-    local names = {}
+  local oldSlots, wasFrench = M.slots, frenchActive
+  local names = { M.MATERIAL }
+  if layers then
+    names = {}
     for i, nm in ipairs(layers.materials) do names[i] = nm[1] end
-    pcall(M.applyWet, names)
   end
+  applyFrench(names, french)
+  pcall(M.applyWet, names) -- the paved layers' wet maps before the import binds them
   local ok, err = importMaps(tb, path, squareSize, maxHeight, true, layers)
   if not ok then
     -- Ground without a material still collides; it just renders as the placeholder.
     log('W', 'beamngEarth', 'importMaps with material failed (' .. tostring(err) .. '), retrying without')
     ok, err = importMaps(tb, path, squareSize, maxHeight, false)
-    if not ok then return false, err end
+    if not ok then
+      applyFrench(oldSlots or { M.MATERIAL }, wasFrench)
+      return false, err
+    end
   end
   tb:setField('castShadows', 0, shadowsField(tb))   -- (kept across imports, set again to be sure)
   tb:setPosition(vec3(x, y, z))
@@ -651,7 +720,7 @@ end
 -- importMaps (the block exists with its material set-up) and at the same square size: returns false
 -- (nothing changed) otherwise, and the caller imports. The .ter names its materials (server
 -- surface.write_ter: layers.materials, or M.MATERIAL alone). The caller does NOT rebuild collision.
-function M.swap(terPath, squareSize, maxHeight, x, y, z, layers, base, baseSize, allowShadowSkip)
+function M.swap(terPath, squareSize, maxHeight, x, y, z, layers, base, baseSize, allowShadowSkip, french)
   require('beamngEarth/texdbg').log('swap', terPath, base)
   local tb = M.get()
   local sq = tonumber(squareSize)
@@ -670,7 +739,9 @@ function M.swap(terPath, squareSize, maxHeight, x, y, z, layers, base, baseSize,
   local sw = stopwatch.new()
   local saved = {}
   local heldThisSwap = false
+  local wasFrench = frenchActive
   local ok, err = pcall(function()
+    applyFrench(slots, french)
     M.applyWet(slots)        -- (the wet look of the paved layers rides on the swap's own rebind: weather phase C)
     if base ~= nil then
       local path = base or nil
@@ -702,6 +773,7 @@ function M.swap(terPath, squareSize, maxHeight, x, y, z, layers, base, baseSize,
   local tApply = sw()
   if not ok then
     if heldThisSwap then M.finishShadowFrame() end
+    pcall(applyFrench, M.slots, wasFrench)
     for name, old in pairs(saved) do
       pcall(function() old.material:setField('baseColorBaseTex', 0, old.tex) end)
       pcall(function() old.material:setField('baseColorBaseTexSize', 0, old.size) end)
@@ -768,6 +840,7 @@ end
 
 function M.delete()
   M.finishShadowFrame()
+  applyFrench({}, false)
   local tb = M.get()
   if tb then tb:delete() end
   shadowHoldId = nil
@@ -815,6 +888,9 @@ M.WET_FIELDS = {
 }
 local wetWant = 0
 local wetHave, wetOrig = {}, {}     -- layer name -> the field list on it; -> { field = its own value }
+function M.frenchWetOriginal(name, field)
+  return wetHave[name] and wetOrig[name] and wetOrig[name][field] or nil
+end
 M.wetSets = 0
 -- The ground photo sizes whose wet packs the server has on disk (hello.wetPacks, 'wet_packs'; nil: a server that does
 -- not say: no wait). The game packs a missing one on its main thread at the first wet bind (12.4 s on a Steam Deck,
@@ -926,11 +1002,11 @@ function M.applyWet(slots)
           if not e.layers or name:find(e.layers) then want[e[1]] = M.wetValue(e[2]) end
         end
         for f in pairs(want) do
-          if orig[f] == nil then orig[f] = m:getField(f, 0) or '' end
+          if orig[f] == nil then orig[f] = surfaceValue(m, name, f) or '' end
         end
         for f, v in pairs(orig) do
           local nv = want[f] or M.baseMapFor(v, M.BASE_TEX_SIZE)     -- (its own, at the photo size now)
-          if tostring(m:getField(f, 0)) ~= tostring(nv) then m:setField(f, 0, nv) end
+          surfaceField(m, name, f, nv, true)
         end
         wetHave[name] = list
         M.wetSets = M.wetSets + 1
@@ -942,6 +1018,7 @@ end
 function M.onLevelChanged()
   M.finishShadowFrame()
   materialsChecked = false
+  frenchPalette, frenchOriginal, frenchActive = nil, {}, false
   wetHave, wetOrig = {}, {}
   M.wetDirty = false
 end

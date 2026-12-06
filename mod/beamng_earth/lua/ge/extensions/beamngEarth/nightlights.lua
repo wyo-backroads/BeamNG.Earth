@@ -15,6 +15,11 @@ M.MATERIALS = {
   bne_fr_urban_stone = { '1 1 1', 115 },
   bne_fr_urban_brick = { '1 1 1', 115 },
   bne_fr_urban_render = { '1 1 1', 115 },
+  bne_fr_bld_facade = { '1 1 1', 115 },
+  bne_fr_bld_office = { '1 1 1', 70 },
+  bne_fr_bld_shop = { '1 1 1', 30 },
+  bne_fr_bld_sky = { '1 1 1', 145 },
+  bne_fr_bld_skywin = { '1 1 1', 145 },
   bne_bld_facade = { '1 1 1', 200 },
   -- (offices: 150 nits drew Manhattan's curtain-wall towers as white lanterns, TGForever Discord 2026-10-28)
   bne_bld_office = { '1 1 1', 70 },
@@ -67,6 +72,11 @@ M.MAPS = {
   bne_fr_urban_stone = steps('fr_urban/windows', '.emissive.dds'),
   bne_fr_urban_brick = steps('fr_urban/windows', '.emissive.dds'),
   bne_fr_urban_render = steps('fr_urban/windows', '.emissive.dds'),
+  bne_fr_bld_facade = steps('fr_buildings_facades/facade', '.emissive.dds'),
+  bne_fr_bld_office = steps('fr_buildings_facades/commerce', '.emissive.dds'),
+  bne_fr_bld_shop = steps('fr_buildings_facades/commerce', '.emissive.dds'),
+  bne_fr_bld_sky = steps('fr_buildings_facades/skyline', '.emissive.dds'),
+  bne_fr_bld_skywin = steps('fr_buildings_facades/skyline', '.emissive.dds'),
 }
 M.LATE = { { 23.25, 2 }, { 3, 3 }, { 6.5, 1 } }
 

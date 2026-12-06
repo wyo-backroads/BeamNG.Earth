@@ -3,7 +3,6 @@
 These assemblies are scenery estimates from mapped road geometry and labels,
 not a survey of the actual gantries. No through-city name is inferred from an exit.
 """
-import re
 from collections import OrderedDict
 from concurrent.futures import CancelledError
 from functools import lru_cache
@@ -32,6 +31,7 @@ def read_main_tags(tags, remote, bounds, ids):
     cached highway source as the road renderer, never a nearby road's reference.
     """
     import osmtags
+    import frrouteinfo
     rd, files = tags._reader, {osmtags.PATH: remote}
     con, proto, errors = rd._connect(files, 'demand')
     try:
@@ -44,8 +44,8 @@ def read_main_tags(tags, remote, bounds, ids):
         available = set.intersection(*(set(groups[g]['cols']) for g in candidates))
         optional = [c for c in ('oneway', 'lanes', 'int_ref', 'destination', 'destination:forward',
                     'destination:backward', 'destination:lanes', 'destination:lanes:forward',
-                    'destination:lanes:backward', 'destination:ref', 'destination:distance',
-                    'motorroad', 'expressway') if c in available]
+                    'destination:lanes:backward', 'destination:distance',
+                    'motorroad', 'expressway', *frrouteinfo.DESTINATION_KEYS) if c in available]
         rd._fetch(files, {osmtags.PATH: [p for g in candidates for c in (*columns, *optional)
                                        for p in groups[g]['cols'][c]]}, 'demand')
         x0, y0, x1, y1 = map(float, bounds)
@@ -124,10 +124,10 @@ class MainlineTags:
                         extra = dict(extra, main_tags=tag)
                         posted = {}
                         for row in rows:
-                            label = frhighwaysigns.full_label(throughsigns.label(row))
+                            label = frhighwaysigns.full_label(throughsigns.label(row, french=True))
                             if label:
-                                signature = (tuple(label['names']), tuple(label['routes']),
-                                             tuple(label.get('distances', ())))
+                                signature = (tuple(label['names']), tuple(frhighwaysigns.refs(label)),
+                                             tuple(label.get('distances', ())), frhighwaysigns.itinerary_refs(label))
                                 posted[signature] = label
                         if len(posted) == 1:
                             extra['through_label'] = next(iter(posted.values()))
@@ -144,15 +144,18 @@ class MainlineTags:
 
 
 def through_content(extra):
-    content = extra.get('through_label') or throughsigns.label(extra.get('main_tags', {}))
+    import frrouterefs
+
+    tags = extra.get('main_tags', {})
+    content = extra.get('through_label') or throughsigns.label(tags, french=True)
     if content:
         return content
     # A mapped current-road reference is usable without inventing destinations.
     # Never borrow destination:ref or the ramp's reference for the mainline.
-    refs = throughsigns.values(extra.get('main_tags', {}).get('ref'))
-    if not any(re.fullmatch(r'A\s*\d+[A-Z]?', ref, re.I) for ref in refs):
+    refs = frrouterefs.compact(throughsigns.values(tags.get('ref')) + throughsigns.values(tags.get('int_ref')))
+    if not refs:
         return None
-    return dict(ref='', names=refs[:3], routes=refs[:3], direction='', route_only=True)
+    return dict(ref='', names=list(refs), routes=list(refs), direction='', route_only=True)
 
 
 def _has_destinations(label):
@@ -655,8 +658,7 @@ def add_overheads(frame, roadside, objects, contexts, area, elev, chunks, replac
                 if not _has_destinations(content):
                     # Draw just the mapped current-road cartouches when the
                     # index has no through names. Never reuse the ramp's refs.
-                    refs = throughsigns.values(tags.get('ref'))+throughsigns.values(tags.get('int_ref'))
-                    refs = frhighwaysigns.refs({'routes': refs})
+                    refs = (content or {}).get('routes', ())
                     content = dict(routes=refs, route_only=True) if refs else None
                 if content:
                     content = dict(content, fr_expressway=True)

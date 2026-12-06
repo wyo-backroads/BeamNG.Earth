@@ -2,6 +2,7 @@
 from unittest import TestCase
 from unittest.mock import patch
 
+import frrouterefs
 import frroadmesh
 import frhighwaysigns
 from frscenery_signs import BROWN
@@ -44,10 +45,10 @@ class FrenchRoundaboutMeshTest(TestCase):
     def test_only_proven_autoroute_references_use_a_blue_symbol_register(self):
         labels = {'source': 'network', 'names': ['A16-A26', 'N 216', 'D 301', 'E 40'], 'symbol': 'motorway'}
         self.assertEqual(list(frroadmesh._roundabout_registers(labels)),
-                         [('A16-A26', 'blue', 'motorway', False), ('N 216', None, '', False),
-                          ('D 301', None, '', False), ('E 40', None, '', False)])
+                         [('A16-A26', 'blue', 'motorway', False), ('N 216', 'route', '', False),
+                          ('D 301', 'route', '', False), ('E 40', 'route', '', False)])
         self.assertEqual(list(frroadmesh._roundabout_registers(dict(labels, names=['A 16'], symbol=''))),
-                         [('A 16', None, '', False)])
+                         [('A 16', 'route', '', False)])
 
     def test_mixed_motorway_branch_keeps_the_bands_and_two_ordinary_destinations(self):
         right = dict(source='road', turn='right', exit=(1, 2))
@@ -103,6 +104,31 @@ class FrenchRoundaboutMeshTest(TestCase):
                 self.assertEqual(layout[0]['right']['names'], expected)
                 self.assertEqual(layout[0]['left']['names'], ['Fretin'])
 
+    def test_each_route_family_compacts_into_badges_on_its_verified_exit(self):
+        refs = ('A 6', 'C 5', 'D 31BIS', 'E 62', 'M 6202TER', 'N 84', 'S 19', 'T 20')
+        right = dict(source='road', turn='right', exit=(1, 2))
+        panels = [
+            dict(right, names=['Nantua', 'Oyonnax', 'Les Neyrolles'], routes=refs),
+            dict(right, names=['S 19 S 23'], itinerary=True, colour='yellow', cartouche='N84'),
+            dict(right, names=['Wrong outlet'], exit=(3, 4), ref='S 99'),
+            dict(right, names=['Saint-Martin-du-Frêne', 'A 4 / Centre-ville'],
+                 turn='left', exit=(5, 6), ref='D 42'),
+        ]
+        layout = frroadmesh.roundabout_layout(panels)
+        self.assertEqual(layout[0]['right']['names'], [*panels[0]['names'], *refs, 'S 23'])
+        self.assertEqual(layout[0]['left']['names'], [*panels[3]['names'], 'D 42'])
+        badge_rows = [frrouterefs.labels(text) for text, style, *_ in layout[0]['right']['registers'] if style == 'route']
+        self.assertLess(len(badge_rows), len(refs))
+        mesh = sm.Mesh()
+        with patch.object(frroadmesh, 'cartouche', wraps=frroadmesh.cartouche) as badges:
+            frroadmesh.roundabout(mesh, (0., 0., 0.), (0., 1.), layout)
+        self.assertEqual([call.args[1] for call in badges.call_args_list], [*refs, 'S 23', 'D 42'])
+        self.assertTrue(all(call.kwargs['flat'] for call in badges.call_args_list))
+        self.assertIn(mesh.materials.index('bne_fr_highway_glyph_yellow'), mesh.tm)
+        self.assertTrue(any(mesh.materials[material].endswith('cyan_route') for material in mesh.tm))
+        self.assertLessEqual(
+            max(call.args[2] + .125 * call.kwargs['scale'] for call in badges.call_args_list), 1.48 + layout[2])
+
     def test_reviewed_five_panel_fingerpost_includes_the_autoroute_and_toll_subline(self):
         reviewed = dict(turn='right', source='reviewed', ref='D 343')
         panels = [dict(reviewed, names=['A 26'], colour='blue', symbol='motorway'),
@@ -131,8 +157,10 @@ class FrenchRoundaboutMeshTest(TestCase):
         network = dict(source='network', turn='right', names=['D 108', 'A 26'], colour='blue', symbol='motorway')
         road = dict(source='reviewed', turn='right', names=['Lumbres'], ref='D 108')
         layout = frroadmesh.local_layout([tourist, road, network])
-        self.assertEqual(layout[1], 'D 108')
+        self.assertEqual(layout[1], '')
         self.assertEqual([row[1] for row in layout[0]], [['A 26'], ['LUMBRES'], ['D 108'], [name]])
+        self.assertEqual([group for row in layout[0] if (group := frroadmesh._cartouche_group(row[0]))],
+                         [('right', ('D 108',))])
         self.assertEqual(layout[0][-1][3], .49)
         mesh = sm.Mesh()
         with (patch.object(frroadmesh, 'pictogram', wraps=frroadmesh.pictogram) as icons,

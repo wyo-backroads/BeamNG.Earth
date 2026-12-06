@@ -16,7 +16,6 @@ import json
 import math
 from pathlib import Path
 import pickle
-import re
 import sys
 
 import numpy as np
@@ -34,6 +33,7 @@ import exitsigns
 import frdestinations
 import frdistanceboards
 import frhighway_refs
+import frrouterefs
 import throughsigns
 import townsigns
 from build_sign_tags import first_pass, _rail
@@ -41,7 +41,6 @@ from build_sign_tags import first_pass, _rail
 
 LOOKAHEAD_M = 32000.
 NEAR_STATION_M = 80.
-ROUTE_REF = re.compile(r'[ANM]\d{1,4}[A-Z]?')
 LOCALITY_CLASSES = {'city': 3, 'town': 2, 'village': 1}
 ACCESS_RADIUS = {'city': 5700., 'town': 2800., 'village': 1500.}
 
@@ -66,8 +65,7 @@ def route_key(tags):
     cls = tags['highway']
     if not exitsigns._direction(tags) or (cls not in exitsigns.MAIN_CLASSES and not exitsigns.is_expressway(tags)):
         return None
-    refs = [ref for value in throughsigns.values(tags.get('ref'))
-            if ROUTE_REF.fullmatch(ref := ''.join(value.upper().split()))]
+    refs = [ref for ref in frrouterefs.compact(tags.get('ref')) if not ref.startswith('S')]
     return (cls, refs[0]) if refs else None
 
 
@@ -120,7 +118,7 @@ def network(main, links, places):
             cuts = len(coords) - 1 - cuts[::-1]
             vertices = vertices[::-1]
         signed.append(dict(id=oid, route=key, arc=arc, coords=coords, cuts=cuts, vertices=vertices,
-                           label=throughsigns.label(tags, allow_lane_groups=True),
+                           label=throughsigns.label(tags, allow_lane_groups=True, french=True),
                            ground=all(tags.get(k, 'no') in ('no', '0', 'false', '')
                                       for k in ('bridge', 'tunnel', 'covered'))))
     # Match city centres to the outward end of an exit, or the end of the major
@@ -210,7 +208,9 @@ def potential_stations(ways, measured):
             cost = float(way['arc'][way['cuts'][after]] - s)
             yield dict(way=way['id'], kind=way['route'][0], route=way['route'][1],
                        point=point, approach=approach, vertex=int(way['vertices'][after]), cost=cost,
-                       names=posted.get('fr_full_names', posted['names']), routes=posted['routes'])
+                       names=posted.get('fr_full_names', posted['names']),
+                       routes=[ref for ref in frrouterefs.compact(posted['routes']) if not ref.startswith('S')],
+                       posted=posted if i == j else {})
 
 
 def locality_names(candidates, wanted):
@@ -301,9 +301,11 @@ def build(main, links, coords, places, countries, measured):
             continue
         point = np.round(station['point'], 7).tolist()
         uid = f'{station["way"]}:{point}'
-        routes = list(dict.fromkeys(''.join(ref.upper().split()) for ref in
-                                    (station['route'], *station['routes'])))[:4]
+        routes = list(frrouterefs.compact((station['route'], *station['routes'])))
         label = dict(ref='', names=names, routes=routes, distances=distances, colour='blue', fr_estimated_distances=True)
+        for field in ('fr_posted_route_refs', 'fr_itineraries'):
+            if field in station['posted']:
+                label[field] = station['posted'][field]
         rows.append({'id': -(1 << 59) - int.from_bytes(hashlib.blake2b(uid.encode(), digest_size=7).digest(), 'little'),
                      'class': station['kind'], 'point': point, 'approach': np.round(station['approach'], 7).tolist(),
                      'main_ids': [station['way']], 'label': label})

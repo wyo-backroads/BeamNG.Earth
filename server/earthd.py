@@ -3913,6 +3913,7 @@ class Server:
         if toll_plazas:
             import frtollsites
             signs = frtollsites.add_plazas(signs, toll_plazas, (x0, y0, 0.))
+        import frsurfaces
         return roadsmod.write_tile(self.out_dir, self.vfs_dir, aid, tx, ty, chunks, walks if self.sidewalks else None,
                                    mesh, dmesh, bld, props, wires, park, tunnel_mesh=tmesh, fuel=fuel,
                                    rail_mesh=rmesh, guardrail_rows=guardrail_rows, garage_sound=garage_sound,
@@ -3923,7 +3924,8 @@ class Server:
                                    turbines=turbine_rows, towns=town_faces,
                                    walk_ground=lambda x, y: roadmeshmod.drawn_ground(
                                        anchor.frame, drawn, np.c_[x, y], self.anchor_q(anchor)),
-                                   speed_traps=speed_traps, construction=construction)
+                                   speed_traps=speed_traps, construction=construction,
+                                   french_surfaces=frsurfaces.frame_in_france(anchor.frame, box))
 
     def set_dej(self, on):
         """The settings page's German junction signs switch (message german_junctions): True when it changed (the road
@@ -7541,8 +7543,8 @@ class Server:
             mask = surfacemod.road_mask(anchor.frame, *imagerymod.gutter_square(x0, y0, tile.size, px), mpx,
                                         self.surface, self.road_widths)
             if mask is not None:
-                imagerymod.write_dds(os.path.join(self.out_dir, surfacemod.road_mask_name(texture)),
-                                     np.repeat(mask[..., None], 3, axis=2))
+                surfacemod.write_road_mask(os.path.join(self.out_dir, surfacemod.road_mask_name(texture)),
+                                           mask, anchor.frame, tile.bbox)
         except Exception as e:          # the tile without its asphalt layer
             log.debug("road mask of %s: %s", tile.key, e)
 
@@ -10557,6 +10559,13 @@ class Connection:
     def terrain_msg(self, key, info):
         fast.require(578, "terrain message")
         out = fast._ef.terrain_message(self, key, info, heightmap.SQUARE, surfacemod.MATERIALS)
+        if franceroads.ON and getattr(self.s, "near_visual", None) in BLOCK_DRAWN:
+            import frsurfaces
+            anchor = self.s.anchors.get(key[0])
+            if anchor is not None:
+                lat, lon, _ = anchor.frame.enu_to_geodetic(key[1], key[2], 0.0)
+                if frsurfaces.in_france(float(lat), float(lon)):
+                    out["frenchGround"] = True
         cover = self.far_cover(key, info)
         if cover:
             out["cover"] = cover

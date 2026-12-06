@@ -71,7 +71,7 @@ def _through_lanes(tags, get, suffix):
     return destination, len(selected), len(names)
 
 
-def label(tags, relations=(), *, allow_lane_groups=False):
+def label(tags, relations=(), *, allow_lane_groups=False, french=False):
     """One unambiguous destination block for a separated, directed mainline.
 
     Lane groups are usable when the route and destination are explicit on each selected lane.
@@ -127,6 +127,15 @@ def label(tags, relations=(), *, allow_lane_groups=False):
             content['fr_full_distances'] = [re.sub(r'\s*km$', '', d) for d in distances[:6]]
     if tags.get('int_ref'):
         content['routes'] = list(dict.fromkeys(content['routes']+values(tags['int_ref'])))[:4]
+    if french:
+        import frrouteinfo
+        import frsubstitution
+
+        current = list(dict.fromkeys(values(tags.get('ref')) + values(tags.get('int_ref'))))
+        if current:
+            content['routes'] = current
+        content = frrouteinfo.with_destination_refs(content, tags, direction)
+        content = frsubstitution.with_source(content, tags, direction)
     return content
 
 
@@ -139,7 +148,8 @@ def annotate_exits(objects, relations=None):
                                        relations.get(extra.get('main_id'), ()))
 
 
-def index_records(main_ways, coords, exits=(), relations=None, *, allow_bridges=False, allow_lane_groups=False):
+def index_records(main_ways, coords, exits=(), relations=None, *, allow_bridges=False, allow_lane_groups=False,
+                  french=False):
     """Join contiguous equally labelled ways before choosing sparse sign stations.
 
     Station IDs and placement depend on the source corridor, never tile bounds.
@@ -163,7 +173,7 @@ def index_records(main_ways, coords, exits=(), relations=None, *, allow_bridges=
                 (allow_bridges and tags.get('covered', 'no') not in ('no', 'false', '0', '')) or
                 tags.get('access') in ('private', 'no')):
             continue
-        content = label(tags, relations.get(wid, ()), allow_lane_groups=allow_lane_groups)
+        content = label(tags, relations.get(wid, ()), allow_lane_groups=allow_lane_groups, french=french)
         if content is None:
             continue
         path = refs[::-1] if signs._direction(tags) < 0 else refs

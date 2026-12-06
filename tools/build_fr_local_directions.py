@@ -52,11 +52,6 @@ def labels(value):
     )[:4]
 
 
-def route_ref(value):
-    value = str(value).split(";")[0].strip().upper()
-    return value if frrouterefs.parse(value) else ""
-
-
 def colour(value):
     value = str(value).strip().casefold()
     if value in frdestinations.TOURIST_COLOURS:
@@ -101,37 +96,58 @@ def mapped_distances(value, names):
     return result
 
 
+def _directed(tags, key, suffix, allow_plain):
+    return tags.get(key + suffix) or (tags.get(key, '') if allow_plain else '')
+
+
+def _shared_routes(value, *, destination_name=False):
+    lanes = value.split('|')
+    if destination_name:
+        lanes = [tuple(ref for text in lane.split(';') for ref in frrouterefs.labels(text, strict=True))
+                 for lane in lanes]
+    else:
+        lanes = [frrouterefs.labels(lane) for lane in lanes]
+    return (ref for ref in lanes[0] if all(ref in lane for lane in lanes[1:]))
+
+
+def _signed_routes(tags, suffix, allow_plain):
+    refs = []
+    for key in ('destination:ref', 'destination:ref:to', 'destination', 'destination:street'):
+        destination_name = key in ('destination', 'destination:street')
+        refs.extend(_shared_routes(_directed(tags, key, suffix, allow_plain), destination_name=destination_name))
+        refs.extend(_shared_routes(_directed(tags, key + ':lanes', suffix, allow_plain), destination_name=destination_name))
+    return tuple(dict.fromkeys(refs))
+
+
 def _destination(tags, forward, oneway):
-    suffix = ":forward" if forward else ":backward"
+    suffix = '' if forward is None else ':forward' if forward else ':backward'
     paint = tags.get('destination:colour' + suffix) or tags.get('destination:colour', '')
     symbols = tags.get('destination:symbol' + suffix) or tags.get('destination:symbol', '')
-    for key in ("destination", "destination:street"):
-        value = tags.get(key + suffix) or (tags.get(key) if oneway else None)
-        if value and (names := labels(value)):
-            board, kinds = _destination_art(names, paint, symbols) if key == 'destination' else (colour(paint), [])
-            return (
-                names,
-                route_ref(tags.get("destination:ref" + suffix) or tags.get("destination:ref", "")),
-                board,
-                mapped_distances(
-                    tags.get('destination:distance' + suffix)
-                    or (tags.get('destination:distance') if oneway else ''),
-                    names,
-                ),
-                kinds,
-            )
-    # A mixed lane list cannot reliably label one outgoing road. Identical
-    # non-empty lanes still carry an unambiguous destination for this branch.
-    value = tags.get("destination:lanes" + suffix) or (
-        tags.get("destination:lanes") if oneway else None
-    )
-    if value:
-        lanes = {tuple(labels(v)) for v in value.split("|") if labels(v)}
-        if len(lanes) == 1:
-            names = list(lanes.pop())
-            board, kinds = _destination_art(names, paint, symbols)
-            return names, route_ref(tags.get("destination:ref", "")), board, [], kinds
-    return None
+    raw_names = []
+    street_only = False
+    for key in ('destination', 'destination:street'):
+        value = _directed(tags, key, suffix, oneway)
+        if '|' not in value and (raw_names := labels(value)):
+            street_only = key == 'destination:street'
+            break
+    if not raw_names:
+        # Blank lanes and conflicting destinations cannot describe a sign for the whole branch.
+        value = _directed(tags, 'destination:lanes', suffix, oneway)
+        lanes = [labels(lane) for lane in value.split('|')]
+        if lanes[0] and all(lane == lanes[0] for lane in lanes[1:]):
+            raw_names = lanes[0]
+    routes = _signed_routes(tags, suffix, oneway)
+    if not raw_names and not routes:
+        return None
+
+    # Route legends carry no distance of their own. Keep destination distance and pictogram indices aligned.
+    places = [i for i, name in enumerate(raw_names) if not frrouterefs.labels(name, strict=True)]
+    names = [raw_names[i] for i in places]
+    board, kinds = (colour(paint), []) if street_only else _destination_art(raw_names, paint, symbols)
+    distances_tag = _directed(tags, 'destination:distance', suffix, oneway)
+    all_distances = mapped_distances(distances_tag, raw_names)
+    distances = [all_distances[i] for i in places] if all_distances else mapped_distances(distances_tag, names)
+    return names or list(routes), routes, board, distances, [kinds[i] for i in places] if kinds else []
 
 
 @dataclass(frozen=True)
@@ -384,15 +400,22 @@ class Graph:
         return "left" if angle > 33 else "right" if angle < -33 else "straight"
 
 
-def _panel(g, edge, names, ref, paint, source, ring=None, *, tourism=()):
+def _panel(g, edge, names, routes, paint, source, ring=None, *, tourism=()):
     node = g.src[edge]
+    routes = frrouterefs.labels(routes)
+    # A substitution route is a separate yellow register, even when the same
+    # movement also carries ordinary route cartouches.
+    itineraries = [ref.replace(' ', '') for ref in routes if ref.startswith('S ')] if source != 'route' else []
+    routes = [ref for ref in routes if not ref.startswith('S ')]
     return {
         "out": g.leave[edge].tolist(),
         "way": g.way(edge),
         "names": names[:3],
-        "ref": ref,
+        "ref": routes[0] if routes else '',
         "colour": paint,
         "source": source,
+        **({"routes": routes} if routes else {}),
+        **({"fr_itineraries": itineraries} if itineraries else {}),
         **({"tourist_kinds": tourism[:3]} if any(tourism[:3]) else {}),
         **(
             {"exit": g.xy[node].tolist(), "ring": g.leave[ring].tolist()}
@@ -418,14 +441,15 @@ def mapped_relations(g, notes):
     mapped_by_id = {ident: tags for ident, _, _, tags in notes["mapped_nodes"]}
     for ident, tags, members in notes["relations"]:
         signs = [i for typ, i, role in members if typ == "n" and role == "sign"]
-        names = labels(tags.get("destination") or tags.get("destination:street") or "")
-        if not names:
-            names = labels(
-                next(
-                    (mapped_by_id[i].get("destination", "") for i in signs if i in mapped_by_id), ""
-                )
-            )
-        if not names or not is_public(tags):
+        local_tags = dict(tags)
+        # A relation may put the panel's labels on its one physical sign node.
+        mapped_signs = [mapped_by_id[i] for i in signs if i in mapped_by_id]
+        if len(mapped_signs) == 1:
+            local_tags = mapped_signs[0] | local_tags
+        local_tags.setdefault('destination:colour', local_tags.get('colour:back', ''))
+        local_tags.setdefault('destination:distance', local_tags.get('distance', ''))
+        content = _destination(local_tags, None, True)
+        if not content or not is_public(tags):
             continue
         if any(
             tags.get(key) in {'yes', 'designated'} for key in ('foot', 'hiking', 'bicycle')
@@ -502,22 +526,12 @@ def mapped_relations(g, notes):
                 inbound = [ranked[0][1]]
             elif len(inbound) > 1 and len({g.way(e) for e in inbound} & from_ways) != len(inbound):
                 continue
-            paint, tourism = _destination_art(names, tags.get('colour:back', ''), tags.get('destination:symbol', ''))
+            names, routes, paint, distances, tourism = content
             for edge in inbound:
-                panel = _panel(
-                    g,
-                    out,
-                    names,
-                    route_ref(tags.get("destination:ref", "")),
-                    paint,
-                    "relation",
-                    tourism=tourism,
-                )
+                panel = _panel(g, out, names, routes, paint, 'relation', tourism=tourism)
                 panel["relation"] = ident
-                if distances := mapped_distances(
-                    tags.get('destination:distance') or tags.get('distance', ''), names
-                ):
-                    panel['distance'] = distances
+                if distances:
+                    panel['distance'] = distances[:3]
                 plans[edge].append((out, panel, site))
             break
     return plans
@@ -564,11 +578,13 @@ def add_tagged(g, notes, plans):
                 continue
             if any(item[0] == out for item in plans[incoming]):
                 continue
-            names, ref, paint, distance, tourism = tag
-            ref = ref or route_ref(notes["refs"][g.refs[g.edgeway[out]]])
-            panel = _panel(g, out, names, ref, paint, "road", tourism=tourism)
+            names, routes, paint, distance, tourism = tag
+            if not routes:
+                routes = tuple(ref for ref in frrouterefs.labels(notes['refs'][g.refs[g.edgeway[out]]])
+                               if not ref.startswith('S '))
+            panel = _panel(g, out, names, routes, paint, "road", tourism=tourism)
             if distance:
-                panel['distance'] = distance
+                panel['distance'] = distance[:3]
             plans[incoming].append((out, panel, None))
 
 
@@ -727,9 +743,9 @@ def infer(g, plans, refs, jobs):
             if goal.kind in {"city", "town"} and air < 1450 and city_goals:
                 _, i = city_tree.query(at * SCALE)
                 centre = city_goals[int(i)] == goal
-            ref = route_ref(refs[g.refs[g.edgeway[out]]])
+            routes = frrouterefs.labels(refs[g.refs[g.edgeway[out]]])
             tourism = [goal.kind] if goal.kind in {'castle', 'museum'} else []
-            panel = _panel(g, out, [name], ref, 'brown' if tourism else 'white', 'route', ring, tourism=tourism)
+            panel = _panel(g, out, [name], routes, 'brown' if tourism else 'white', 'route', ring, tourism=tourism)
             if goal.kind not in PLACES:
                 panel['local'] = True
             if (

@@ -30,6 +30,8 @@ CYAN_ROUTE = len(MATERIALS)
 MATERIALS.append('bne_fr_sign_cyan_route')
 WINTER_GREY_INK = len(MATERIALS)
 MATERIALS.append(PRINT_PREFIX + 'winter_grey')
+_PRINT_MATERIALS[CYAN_ROUTE] = len(MATERIALS)
+MATERIALS.append(PRINT_PREFIX + 'cyan_route')
 
 
 def print_ink(material):

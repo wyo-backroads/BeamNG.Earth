@@ -72,9 +72,30 @@ class FrenchRouteInfoTest(unittest.TestCase):
         self.assertEqual(rows['a']['ref'], 'A 16')
         self.assertEqual(rows['a']['destination_ref'], 'A 26')
         self.assertEqual(rows['a']['linked_route'], {'kind': 'motorway', 'ref': 'A 26', 'name': '', 'way': 90})
-        self.assertNotIn('b', rows)
-        self.assertNotIn('c', rows)
-        self.assertNotIn('linked_route', rows['d'])
+        for way in ('b', 'c', 'd'):
+            self.assertNotIn('linked_route', rows[way])
+            self.assertEqual(rows[way]['destination_refs_by_dir'], {1: ('A26',), -1: ('A26',)})
+
+    def test_directed_destination_references_keep_only_whole_approach_lane_numbers(self):
+        tags = {'destination:ref': 'D 31', 'destination:ref:forward': 'M 6202 BIS',
+                'destination:ref:to:backward': 'T 20; S 5',
+                'destination:ref:lanes:forward': 'E 05; N 7; S 4|E 05; C 32; S 4'}
+        self.assertEqual(frrouteinfo.destination_refs(tags, 1), ('M6202BIS', 'E05', 'S4'))
+        self.assertEqual(frrouteinfo.destination_refs(tags, -1), ('D31', 'T20', 'S5'))
+        attrs = {'osm_'+key.replace(':', '_'): [value] for key, value in tags.items()}
+        spec = SimpleNamespace(cls='secondary', link=False, oneway=False)
+        source = {'arm': (SimpleNamespace(attrs=attrs), 0, spec)}
+        rows = frrouteinfo.collect(source, source, {'arm': 46})
+        self.assertEqual(rows['arm']['destination_refs_by_dir'],
+                         {1: ('M6202BIS', 'E05', 'S4'), -1: ('D31', 'T20', 'S5')})
+
+    def test_an_exact_directed_detour_supplements_a_way_without_live_detour_tags(self):
+        spec = SimpleNamespace(cls='motorway', link=False, oneway=True, dir=1)
+        for ref, expected in (('N 7', ('N7', 'S1')), ('N 7;S 9', ('N7', 'S9'))):
+            attrs = {'osm_destination_ref_forward': [ref]}
+            source = {'arm': (SimpleNamespace(attrs=attrs), 0, spec)}
+            rows = frrouteinfo.collect(source, source, {'arm': 4043014})
+            self.assertEqual(rows['arm']['destination_refs_by_dir'], {1: expected})
 
     def test_link_builder_requires_one_way_and_unambiguous_shared_nodes(self):
         france = SimpleNamespace(at=lambda *_: 'FR')

@@ -561,9 +561,13 @@ class Builder:
         P, T, UV, M = self._build()[0]
         return P, T, UV, M
 
-    def write(self, path):
+    def write(self, path, french=False):
         P, T, UV, M = self.arrays()
-        return cdae.write(path, P, T, uvs=UV, material=list(self.materials), tri_materials=M, object_name="walk")
+        mats = list(self.materials)
+        if french:
+            from frsurfaces import road_material
+            mats = [road_material(m) for m in mats]
+        return cdae.write(path, P, T, uvs=UV, material=mats, tri_materials=M, object_name="walk")
 
     def write_collision(self, path):
         """The lean collision mesh (Builder(collision=True)) as a never-drawn collision shape."""

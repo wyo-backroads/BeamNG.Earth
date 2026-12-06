@@ -2,9 +2,13 @@
 
 import argparse
 import csv
+import gzip
 import io
+import json
 import math
 from pathlib import Path
+import re
+import sys
 from zipfile import ZIP_DEFLATED, ZipFile
 
 
@@ -72,7 +76,38 @@ def spreadsheet_text(value):
     return value
 
 
-def build(source, destination, source_date):
+def write_ruins(rows, destination):
+    """Export evidence of an open-air ruin. The runtime still needs a matching map outline."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'server'))
+    from frcastleruins import catalogue_name
+
+    records = []
+    castles = {'château', 'château fort', 'forteresse', 'fort'}
+    ruin_words = {'ruine', 'ruines', 'vestige', 'vestiges', 'reste', 'restes'}
+    for ref, title, kind, commune, _, _, _, condition, _, lat, lon, coordinate_source, *_ in rows:
+        if coordinate_source != 'Mérimée' or not set(kind.lower().split(';')) & castles:
+            continue
+        title_words = set(catalogue_name(title).split())
+        condition_words = set(catalogue_name(condition).split())
+        if not condition_words & ruin_words and not ('fragment' in condition_words and title_words & ruin_words):
+            continue
+        base = catalogue_name(re.sub(r'\([^()]*\)', '', title))
+        base = re.sub(r'^(?:ensemble des )?(?:ruines?|vestiges?|restes?) (?:de l ancien |du |des |de la |de l |de )', '', base)
+        base = re.sub(r'^ancien ', '', base)
+        if not re.match(r'^(?:chateau|forteresse|fort)(?: |$)', base):
+            continue
+        aliases = {base, re.sub(r'^chateau (?:fort|feodal) ', 'chateau ', base)}
+        if base in ('chateau', 'chateau fort', 'chateau feodal', 'forteresse', 'fort'):
+            component = 'chateau' if base.startswith('chateau') else base
+            place = catalogue_name(commune)
+            aliases = {f'{component} {particle} {place}' for particle in ('de', 'd', 'du', 'des')} if place else set()
+        records.append((ref, round(lat, 6), round(lon, 6), sorted(aliases)))
+    payload = json.dumps(sorted(records), separators=(',', ':'), ensure_ascii=True).encode('ascii')
+    destination.write_bytes(gzip.compress(payload, mtime=0))
+    return len(records)
+
+
+def build(source, destination, source_date, ruin_index=None):
     with source.open(encoding='utf-8-sig', newline='') as raw:
         rows = [make_row(row) for row in csv.DictReader(raw, delimiter='|')]
     rows.sort(key=lambda row: (row[5], row[4], row[3], row[1], row[0]))
@@ -107,6 +142,9 @@ def build(source, destination, source_date):
     with ZipFile(destination, 'w', ZIP_DEFLATED, compresslevel=8) as archive:
         archive.writestr('French Landmarks.csv', buffer.getvalue().encode('utf-8-sig'))
         archive.writestr('Read me.txt', readme.encode())
+    if ruin_index is not None:
+        count = write_ruins(rows, ruin_index)
+        print(f'{count:,} ruin records with Ministry coordinates')
     return len(rows), count_geocoded, count_modelled
 
 
@@ -115,8 +153,9 @@ def main():
     parser.add_argument('source', type=Path, help='Full pipe-delimited Mérimée MH export')
     parser.add_argument('destination', type=Path, help='Destination ZIP file')
     parser.add_argument('--source-date', required=True, help='Published date of the source snapshot')
+    parser.add_argument('--ruin-index', type=Path, help='Optional runtime ruin evidence in JSON.GZ format')
     args = parser.parse_args()
-    count, geocoded, modelled = build(args.source, args.destination, args.source_date)
+    count, geocoded, modelled = build(args.source, args.destination, args.source_date, args.ruin_index)
     print(f'{count:,} notices, {geocoded:,} ministry coordinates, {modelled} named models')
 
 

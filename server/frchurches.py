@@ -284,6 +284,10 @@ def draw(mesh, spec, gmin, gmax, looks, lite=False, collision=False):
     """Append a church to a building tile, or leave the normal renderer in charge."""
     import buildings as b
 
+    if spec.fr_ruin is not None:
+        import frcastleruins
+
+        return frcastleruins.draw(mesh, spec, gmin, gmax, looks, lite=lite, collision=collision)
     if not fits(spec, 384 if spec.fr_landmark else 96):
         return False
     ring = np.asarray(spec.ring, np.float64)

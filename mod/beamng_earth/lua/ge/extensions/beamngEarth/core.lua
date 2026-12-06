@@ -428,7 +428,7 @@ local function loadBlock(tr, aid, allowShadowSkip)
     end
   end
   local ter = M.TER_SWAP and type(tr.ter) == 'string'
-  if ter and terrain.swap(tr.ter, sq, maxH, x, y, tr.zBase, layers, base, baseSize, allowShadowSkip) then
+  if ter and terrain.swap(tr.ter, sq, maxH, x, y, tr.zBase, layers, base, baseSize, allowShadowSkip, tr.frenchGround) then
     M._rewetDrop(tr.ter)
     st.blockLoads = (st.blockLoads or 0) + 1      -- (M.groundSerial)
     roads.terrainSwapped()      -- its collision follows by itself next frame: no other rebuild meanwhile
@@ -437,8 +437,8 @@ local function loadBlock(tr, aid, allowShadowSkip)
     st.blockMsg = tr            -- (the block in use, as it was sent: a generation swap's rollback installs it again)
     return true, nil, true
   end
-  local ok, err = terrain.load(tr.heightmap, sq, maxH, x, y, tr.zBase, layers, base, baseSize)
-  if ok and ter and terrain.swap(tr.ter, sq, maxH, x, y, tr.zBase, layers, base, baseSize) then
+  local ok, err = terrain.load(tr.heightmap, sq, maxH, x, y, tr.zBase, layers, base, baseSize, tr.frenchGround)
+  if ok and ter and terrain.swap(tr.ter, sq, maxH, x, y, tr.zBase, layers, base, baseSize, nil, tr.frenchGround) then
     roads.terrainSwapped()
   end
   -- every block import / move drops all the grass on it; rebuild it before this frame is drawn

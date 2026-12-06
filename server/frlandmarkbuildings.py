@@ -1,4 +1,4 @@
-"""Footprint-fitted cathedrals, castles and country houses for French scenery."""
+"""Footprint-fitted churches, castles and country houses for French scenery."""
 from dataclasses import dataclass
 import math
 
@@ -38,6 +38,8 @@ DESIGNS = {
     'romanesque': Design('cathedral', 'gable', ('bell', 'bell'), .61, .78, 'rubble', (.81, .77, .69), pointed=False),
     'classical_cathedral': Design('cathedral', 'gable', ('bell',), .64, .81, 'stone', (.92, .86, .76), pointed=False),
     'southern': Design('cathedral', 'gable', ('bell',), .55, .70, 'brick', (.90, .76, .65), True),
+    'parish_spire': Design('cathedral', 'gable', ('spire',), .43, .64, 'stone', (.90, .85, .77)),
+    'parish_belfry': Design('cathedral', 'gable', ('bell',), .54, .72, 'rubble', (.83, .79, .71)),
     'round_keep': Design('fort', 'terrace', ('round', 'round'), .67, .72, 'rubble', (.76, .73, .64)),
     'square_keep': Design('fort', 'terrace', ('square_keep', 'short_keep'), .63, .71, 'rubble', (.68, .66, .57)),
     'loire': Design('estate', 'hip', ('pavilion', 'pavilion'), .49, .83, 'stone', (.99, .93, .81)),
@@ -45,23 +47,68 @@ DESIGNS = {
     'southern_manor': Design('estate', 'hip', (), .78, 1., 'plaster', (.94, .84, .68), True),
 }
 
-SPIRED_CATHEDRALS = {'asymmetric', 'gothic_needle', 'gothic_flanked', 'gothic_twin_spire', 'gothic_crossing'}
+SPIRED_CATHEDRALS = {'asymmetric', 'gothic_needle', 'gothic_flanked', 'gothic_twin_spire', 'gothic_crossing',
+                    'parish_spire'}
 # Dijon Tourisme records Saint-Bénigne's 93 m spire. IGN BD TOPO gives an 18.5 m
 # eave for Notre-Dame, whose crossing lantern is documented by Dijon Patrimoine.
 DIJON_CHURCH_SITES = {
     'w41495874': ('dijon_saint_benigne', 93., None),
     'w41514630': ('dijon_notre_dame', None, 18.5),
 }
-CATHEDRAL_NAMES = ('cathédrale ', 'cathedrale ', 'cathedral ')
-CASTLE_NAMES = ('château ', 'chateau ', 'castle ')
+CATHEDRAL_NAMES = ('cathédrale ', 'cathedrale ', 'cathedral ', 'basilique ', 'basilica ')
+CHURCH_NAMES = ('église ', 'eglise ', 'collégiale ', 'collegiale ', 'abbatiale ')
+CASTLE_NAMES = ('château ', 'chateau ', 'castle ', 'forteresse ', 'fortress ')
 MANOR_NAMES = ('manoir ', 'manor ')
-NAME_CLASSES = {'', 'yes', 'religious', 'public', 'civic', 'church', 'house', 'residential', 'detached'}
+NAME_CLASSES = {'', 'yes', 'religious', 'public', 'civic', 'church', 'house', 'residential', 'detached',
+                'place_of_worship', 'historic'}
 SOUTH = {'toulouse', 'southwest', 'basque', 'mediterranean', 'southern_alps', 'corsica'}
-CHURCHES = {'church', 'chapel', 'cathedral'}
+CHURCHES = {'church', 'chapel', 'cathedral', 'basilica', 'collegiate_church'}
+FORTIFICATIONS = {'castle', 'fort', 'fortress', 'chateau', 'keep', 'citadel'}
+RUIN_LABELS = {'ruin', 'ruins'}
+NAMED_RUIN_CLASSES = NAME_CLASSES | RUIN_LABELS | FORTIFICATIONS
+CASTLE_TYPES = FORTIFICATIONS | {'defensive'}
+RUIN_NAMES = ('ruines du château', 'ruines du chateau', 'ruines de la forteresse',
+              'vestiges du château', 'vestiges du chateau', 'vestiges de la forteresse', 'castle ruins')
+RETIRED_BUILDINGS = {'demolished', 'razed', 'proposed', 'construction', 'destroyed'}
+INTACT_VALUES = {'no', 'false', '0'}
 
 
 def _text(value):
     return str(value or '').strip().lower().replace('’', "'")
+
+
+def castle_catalogue_candidate(attrs):
+    return ((_text(attrs.get('name')).startswith(CASTLE_NAMES) or attrs.get('ref:mhs'))
+            and _text(attrs.get('class')) in NAMED_RUIN_CLASSES
+            and _text(attrs.get('roof_shape')) in ('', 'flat')
+            and _text(attrs.get('ruins')) not in INTACT_VALUES
+            and all(_text(attrs.get(key)) not in RETIRED_BUILDINGS for key in ('historic', 'building'))
+            and not attrs.get('has_parts'))
+
+
+def is_castle_ruin(attrs):
+    """Require evidence of both surviving ruins and fortifications on this footprint."""
+    if not (attrs.get('name') or attrs.get('historic') or attrs.get('building') or attrs.get('ruins')
+            or attrs.get('ruins:building') or attrs.get('_fr_castle_ruin') or attrs.get('class') in RUIN_LABELS):
+        return False
+    cls, tagged, historic = (_text(attrs.get(key)) for key in ('class', 'building', 'historic'))
+    ruins = _text(attrs.get('ruins'))
+    name = _text(attrs.get('name'))
+    if (cls in RETIRED_BUILDINGS or tagged in RETIRED_BUILDINGS or historic in RETIRED_BUILDINGS
+            or any(word in name for word in ("château d'eau", "chateau d'eau", 'water tower'))):
+        return False
+    if ruins in INTACT_VALUES:
+        return False
+    if (attrs.get('_fr_castle_ruin') or ruins in FORTIFICATIONS
+            or _text(attrs.get('ruins:building')) in FORTIFICATIONS):
+        return True
+    ruined = cls in RUIN_LABELS or tagged in RUIN_LABELS or historic in RUIN_LABELS or ruins in ('yes', 'true', '1')
+    fortification = (cls in FORTIFICATIONS or tagged in FORTIFICATIONS or historic in FORTIFICATIONS
+                     or _text(attrs.get('castle_type')) in CASTLE_TYPES)
+    named_castle = name.startswith(CASTLE_NAMES) and (cls in RUIN_LABELS or tagged in RUIN_LABELS)
+    named_ruins = cls in NAMED_RUIN_CLASSES and (name.startswith(RUIN_NAMES) or (
+        name.startswith(CASTLE_NAMES) and name.endswith((' (ruines)', ' (vestiges)', ' (ruins)'))))
+    return (ruined and (fortification or named_castle)) or named_ruins
 
 
 def kind(attrs):
@@ -71,12 +118,17 @@ def kind(attrs):
     historic = _text(attrs.get('historic'))
     name = _text(attrs.get('name'))
     castle_type = _text(attrs.get('castle_type'))
-    if (historic in ('ruins', 'archaeological_site') or _text(attrs.get('ruins')) in ('yes', 'true')
+    if (attrs.get('_fr_castle_ruin') or historic or tagged or cls in RUIN_LABELS or attrs.get('ruins')
+            or attrs.get('ruins:building') or name.startswith((*CASTLE_NAMES, *RUIN_NAMES))) and is_castle_ruin(attrs):
+        return 'castle_ruin'
+    if (historic in ('ruins', 'archaeological_site') or cls in RUIN_LABELS or tagged in RUIN_LABELS
+            or _text(attrs.get('ruins')) in ('yes', 'true', '1')
             or any(w in name for w in ('ruines', 'ruins', "château d'eau", "chateau d'eau", 'water tower'))):
         return None
-    if cls == 'cathedral' or tagged == 'cathedral' or (cls in NAME_CLASSES and name.startswith(CATHEDRAL_NAMES)):
+    if (cls in ('cathedral', 'basilica') or tagged in ('cathedral', 'basilica')
+            or (cls in NAME_CLASSES and name.startswith(CATHEDRAL_NAMES))):
         return 'cathedral'
-    if cls in CHURCHES or tagged in CHURCHES:
+    if cls in CHURCHES or tagged in CHURCHES or (cls in NAME_CLASSES and name.startswith(CHURCH_NAMES)):
         return 'church'
     if cls in ('manor', 'manor_house', 'chateau') or tagged in ('manor', 'manor_house', 'chateau'):
         return 'estate'
@@ -90,6 +142,10 @@ def kind(attrs):
     return None
 
 
+def large_church(half, length, area):
+    return area >= 600. and length >= 11. and half >= 4.6
+
+
 def profile(spec, attrs, region, category, half, length, area):
     """Choose a stable silhouette and a height envelope for a validated exterior."""
     import buildings as b
@@ -97,11 +153,11 @@ def profile(spec, attrs, region, category, half, length, area):
 
     measured = attrs.get('height')
     measured = float(measured) if measured is not None and np.isfinite(measured) and measured > 0 else None
-    if category == 'church':
-        if spec.cls == 'chapel' or area < 1050. or (measured is not None and measured < 15.):
-            return None
-        category = 'cathedral'
-    if category == 'cathedral':
+    parish = category == 'church'
+    if parish and (spec.cls == 'chapel' or _text(attrs.get('building')) == 'chapel'
+                   or not large_church(half, length, area)):
+        return None
+    if category in ('church', 'cathedral'):
         if area < 390. or length < 11. or half < 4.0:
             return None
         era = getattr(spec, 'fr_church_era', None) or era_from(attrs)
@@ -118,7 +174,12 @@ def profile(spec, attrs, region, category, half, length, area):
             total = tip if tip is not None and tip > (eave or 0.) else known_top or eave/.41
             eave = eave if eave is not None else total*DESIGNS[variant].eave
             return variant, eave, total
-        if era == 'gothic' and (measured is None or measured >= 18. or source == 'ign_bdtopo_eave'
+        if parish and area < 1050. and era not in ('romanesque', 'renaissance', 'baroque', 'neoclassical'):
+            if region in SOUTH and era != 'gothic':
+                variant = 'southern'
+            else:
+                variant = 'parish_spire' if era == 'gothic' or b._hash01(spec.seed, 'parish tower') < .62 else 'parish_belfry'
+        elif era == 'gothic' and (measured is None or measured >= 18. or source == 'ign_bdtopo_eave'
                                 or source in b.ML_HEIGHT_SOURCES):
             variation = b._hash01(spec.seed, 'Gothic cathedral spires')
             variant = 'gothic_needle'
@@ -147,6 +208,7 @@ def profile(spec, attrs, region, category, half, length, area):
             variant = 'loire' if b._hash01(spec.seed, 'estate-roof') < .61 else 'classical'
     design = DESIGNS[variant]
     expected = {
+        'church': np.clip(half*1.4 + length*.43 + 6., 15., 49.),
         'cathedral': np.clip(half*1.9 + length*.61 + 7., 19., 62.),
         'fort': np.clip(half*1.1 + 4., 8., 29.),
         'estate': np.clip(half*.96 + 5., 8., 28.),
@@ -167,7 +229,7 @@ def profile(spec, attrs, region, category, half, length, area):
         fraction = .41 if variant in SPIRED_CATHEDRALS else design.eave
         total = max(measured + 2.5, measured / fraction)
     else:
-        if measured < (10. if category == 'cathedral' else 4.):
+        if measured < (10. if category in ('church', 'cathedral') else 4.):
             return None
         total = measured
         eave = total * design.eave

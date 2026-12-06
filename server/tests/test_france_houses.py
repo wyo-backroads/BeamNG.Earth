@@ -139,7 +139,7 @@ class HouseTest(unittest.TestCase):
                 np.testing.assert_array_equal(b.drawn_ring(spec), ring)
                 for lite in (False, True):
                     _, _, _, slots, mats, _ = b.build([(spec, 0., 0.)], lite=lite)
-                    self.assertIn(b.CONCRETE, {mats[i] for i in slots})
+                    self.assertIn("bne_fr_bld_concrete", {mats[i] for i in slots})
 
     def test_yard_context_preserves_mapped_heights_floors_and_offices(self):
         ring, lat, lon = rect(w=16., d=8.), 50.95278, 1.91576
@@ -527,7 +527,8 @@ class PipelineTest(unittest.TestCase):
         shape = out / Path(data["bld"]["shape"]).name
         mats = {m["name"] for m in cdae.read(shape)["materials"]}
         self.assertTrue(any(m.startswith("bne_fr_house_") for m in mats), mats)
-        self.assertTrue(any(m.startswith("bne_bld_") for m in mats), "the apartment keeps its upstream materials")
+        self.assertTrue(any(m.startswith("bne_fr_bld_") for m in mats), mats)
+        self.assertFalse(any(m.startswith("bne_bld_") for m in mats), mats)
         original = shape.read_bytes()
         for aid, lon in ((1, 7.816), (2, 8.02)):
             bw._geo_skin(aid, 49.026, lon, 15, self.gx, self.gy, str(out), "/test", True, 0., 1 / 32,

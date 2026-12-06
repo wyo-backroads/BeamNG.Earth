@@ -80,6 +80,10 @@ def materials():
             if name.isupper():
                 _marks(v, out)
                 _named(v, out)
+    import franceroads
+    if franceroads.ON:
+        import frsurfaces
+        out.update(frsurfaces.road_material(m) for m in (*frsurfaces.ROAD, *frsurfaces.MARKINGS))
     return sorted(out)
 
 
@@ -97,6 +101,10 @@ def road_materials():
         for name, v in vars(mod).items():
             if name.isupper():
                 _marks(v, out)
+    import franceroads
+    if franceroads.ON:
+        import frsurfaces
+        out.update(frsurfaces.road_material(m) for m in (*out, *frsurfaces.MARKINGS))
     return sorted(out)
 
 

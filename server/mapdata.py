@@ -521,6 +521,7 @@ def _fresh(arrays, since):
 def building_versions(md):
     """Map and addon sources that can change the tiles containing buildings."""
     import euguardrails
+    import francehouses
     import frtollsource
     import osmcolours
     import osmyears
@@ -529,6 +530,10 @@ def building_versions(md):
     versions = dict(md.versions(), osmyears=osmyears.identity(md), osmcolours=osmcolours.identity(md))
     if railtags.SIGNS_ON and euguardrails.enabled():
         versions['fr_toll_crossings'] = frtollsource.version()
+    if francehouses.ON:
+        import frcastleruins
+
+        versions['fr_castle_ruins'] = frcastleruins.version()
     return versions
 
 

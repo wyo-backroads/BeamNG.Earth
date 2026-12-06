@@ -21,6 +21,7 @@ import numpy as np
 from build_sign_tags import Places, _head, _simplify, exits
 import countrybounds
 import exitsigns
+import frrouteinfo
 import throughsigns
 
 
@@ -56,7 +57,8 @@ def mapped_legend(tags):
     selected = {key: tags.get(key + suffix, tags.get(key, '')) for key in keys}
     if any('|' in selected[key] for key in keys[:-1]):
         return None
-    return exitsigns.labels({}, selected)
+    label = exitsigns.labels({}, selected)
+    return frrouteinfo.with_destination_refs(label, tags, -1 if backwards else 1)
 
 
 def delta(a, b):
@@ -283,7 +285,8 @@ def candidates(network, junctions, countries):
                             and math.hypot(*delta(split.start, donor.start)) <= 1800.
                             and flows[donor.ramp.way][1:] == (endpoint, 'end')):
                         matches[donor.ramp.way] = (label, edge[0])
-            keys = {(tuple(label['names']), tuple(label['routes'])) for label, _ in matches.values()}
+            keys = {(tuple(label['names']), tuple(label['routes']), tuple(label.get('fr_posted_route_refs', ())))
+                    for label, _ in matches.values()}
             if len(keys) == 1:
                 wid = min(matches)
                 label, shared_way = matches[wid]

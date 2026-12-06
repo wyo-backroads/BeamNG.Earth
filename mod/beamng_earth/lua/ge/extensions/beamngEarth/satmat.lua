@@ -73,6 +73,7 @@ M.ASPHALT_FIELDS = {
   { 'roughnessFactor', '0.9' },
   { 'useAnisotropic', '1' },
 }
+local FRENCH_GROUND = '/levels/beamng_earth/art/terrains/fr_ground/'
 
 -- The road mask beside a far tile's texture (its revision suffix dropped), or nil.
 function M.maskOf(texture)
@@ -91,18 +92,25 @@ end
 M.SRGB_V15 = true
 local srgbOf, nSrgb = {}, 0     -- texture path -> its DDS header says sRGB (read once a path)
 
-local function ddsHeader(texture)
+local function ddsHeader(texture, length)
+  length = length or 88   -- the usual imagery check needs the FourCC, at bytes 85–88
   -- Streamed DDS files live in the game's writable VFS. As in baretrees.lua,
   -- binary io.open can open them without creating a full-file Lua string.
   if io and io.open and texture:find('/temp/beamngEarth/', 1, true) == 1 then
     local ok, file = pcall(io.open, texture, 'rb')
     if ok and file then
-      local data = file:read(88)   -- the FourCC occupies bytes 85–88
+      local data = file:read(length)
       file:close()
-      if data and #data == 88 then return data end
+      if data and #data == length then return data end
     end
   end
   return readFile and readFile(texture)
+end
+
+function M.frenchRoadMask(path)
+  local data = ddsHeader(path, 132)
+  -- The server writes ordinary masks as legacy DXT1 and French ones as the equivalent DX10 linear BC1.
+  return type(data) == 'string' and data:sub(85, 88) == 'DX10' and data:sub(129, 132) == 'G\0\0\0'
 end
 
 function M.isSrgb(texture)
@@ -136,6 +144,10 @@ local function setTexture(m, texture, detail)
     m:setField('activeLayers', 0, '2')
     m:setField('opacityMap', 1, mask)
     for _, f in ipairs(M.ASPHALT_FIELDS) do m:setField(f[1], 1, f[2]) end
+    if M.frenchRoadMask(mask) then
+      m:setField('detailMap', 1, FRENCH_GROUND .. 'asphalt_b.png')
+      m:setField('detailNormalMap', 1, FRENCH_GROUND .. 'asphalt_nm.png')
+    end
   else
     m:setField('activeLayers', 0, '1')
   end

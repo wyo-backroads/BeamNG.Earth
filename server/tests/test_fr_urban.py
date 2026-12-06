@@ -78,8 +78,8 @@ class UrbanFacadesTest(unittest.TestCase):
         (mesh,) = parts
         materials = {mesh[4][int(k)] for k in mesh[3]}
         self.assertIn(frurban.STONE, materials)
-        self.assertIn(buildings.SHOP, materials)
-        self.assertTrue({buildings.ROOF_SLATE_DARK, buildings.ROOF_METAL} & materials)
+        self.assertIn("bne_fr_bld_shop", materials)
+        self.assertTrue({"bne_fr_bld_roof_slate_dark", "bne_fr_bld_roof_metal"} & materials)
         self.assertTrue(np.isfinite(mesh[0]).all())
         self.assertAlmostEqual(np.asarray(mesh[0])[:, 2].max(), 20., delta=.2)
         lod = mesh[6]

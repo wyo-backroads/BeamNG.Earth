@@ -101,7 +101,7 @@ class FrenchLandmarkTest(unittest.TestCase):
                     self.assertTrue(np.isfinite(mesh[0]).all())
                 self.assertLess(spec.height, 52.*.37)
                 ridge = 2.+52.*landmarks.DESIGNS[variant].ridge
-                slate = lite[4].index(buildings.ROOF_SLATE_DARK)
+                slate = lite[4].index("bne_fr_bld_roof_slate_dark")
                 roof = lite[0][lite[2][lite[3] == slate]]
                 spires = roof[roof[:, :, 2].max(axis=1) > ridge+(54.-ridge)*.25]
                 spire_roof_clearance = float(spires[:, :, 2].min())-ridge

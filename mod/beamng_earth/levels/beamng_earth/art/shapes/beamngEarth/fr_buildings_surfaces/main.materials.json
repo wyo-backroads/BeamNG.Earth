@@ -1,0 +1,440 @@
+{
+  "bne_fr_bld_brick": {
+    "Stages": [
+      {
+        "baseColorFactor": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_buildings_surfaces/brick.color.dds",
+        "metallicFactor": 0,
+        "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_buildings_surfaces/brick.normal.dds",
+        "roughnessFactor": 0.87,
+        "vertColor": true
+      }
+    ],
+    "class": "Material",
+    "mapTo": "bne_fr_bld_brick",
+    "name": "bne_fr_bld_brick",
+    "persistentId": "849a5497-2399-5957-8a9a-d043d0a27542",
+    "translucent": false,
+    "version": 1.5
+  },
+  "bne_fr_bld_cinder": {
+    "Stages": [
+      {
+        "baseColorFactor": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_buildings_surfaces/cinder.color.dds",
+        "metallicFactor": 0,
+        "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_buildings_surfaces/cinder.normal.dds",
+        "roughnessFactor": 0.9,
+        "vertColor": true
+      }
+    ],
+    "class": "Material",
+    "mapTo": "bne_fr_bld_cinder",
+    "name": "bne_fr_bld_cinder",
+    "persistentId": "35b4b2e9-3428-5a87-9982-657139318f0d",
+    "translucent": false,
+    "version": 1.5
+  },
+  "bne_fr_bld_concrete": {
+    "Stages": [
+      {
+        "baseColorFactor": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_buildings_surfaces/concrete.color.dds",
+        "metallicFactor": 0,
+        "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_buildings_surfaces/concrete.normal.dds",
+        "roughnessFactor": 0.87,
+        "vertColor": true
+      }
+    ],
+    "class": "Material",
+    "groundType": "CONCRETE",
+    "mapTo": "bne_fr_bld_concrete",
+    "name": "bne_fr_bld_concrete",
+    "persistentId": "9ed311cf-3737-55a3-9bdb-f8d7941d0328",
+    "translucent": false,
+    "version": 1.5
+  },
+  "bne_fr_bld_glasshouse": {
+    "Stages": [
+      {
+        "baseColorFactor": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_buildings_surfaces/glasshouse.color.dds",
+        "metallicFactor": 0.06,
+        "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_buildings_surfaces/glasshouse.normal.dds",
+        "roughnessFactor": 0.35,
+        "vertColor": true
+      }
+    ],
+    "class": "Material",
+    "mapTo": "bne_fr_bld_glasshouse",
+    "name": "bne_fr_bld_glasshouse",
+    "persistentId": "57272ef3-1a8f-5be0-a9a0-aa64732aafe1",
+    "translucent": false,
+    "version": 1.5
+  },
+  "bne_fr_bld_marble": {
+    "Stages": [
+      {
+        "baseColorFactor": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_buildings_surfaces/marble.color.dds",
+        "metallicFactor": 0,
+        "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_buildings_surfaces/marble.normal.dds",
+        "roughnessFactor": 0.48,
+        "vertColor": true
+      }
+    ],
+    "class": "Material",
+    "mapTo": "bne_fr_bld_marble",
+    "name": "bne_fr_bld_marble",
+    "persistentId": "c15b74f5-601b-58a3-89dc-2762af2bd991",
+    "translucent": false,
+    "version": 1.5
+  },
+  "bne_fr_bld_metalwall": {
+    "Stages": [
+      {
+        "baseColorFactor": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_buildings_surfaces/metalwall.color.dds",
+        "metallicFactor": 0.38,
+        "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_buildings_surfaces/metalwall.normal.dds",
+        "roughnessFactor": 0.6,
+        "vertColor": true
+      }
+    ],
+    "class": "Material",
+    "mapTo": "bne_fr_bld_metalwall",
+    "name": "bne_fr_bld_metalwall",
+    "persistentId": "e252a1da-eddb-54c1-81de-6022cd6a38a1",
+    "translucent": false,
+    "version": 1.5
+  },
+  "bne_fr_bld_panel": {
+    "Stages": [
+      {
+        "baseColorFactor": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_buildings_surfaces/panel.color.dds",
+        "metallicFactor": 0,
+        "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_buildings_surfaces/panel.normal.dds",
+        "roughnessFactor": 0.85,
+        "vertColor": true
+      }
+    ],
+    "class": "Material",
+    "mapTo": "bne_fr_bld_panel",
+    "name": "bne_fr_bld_panel",
+    "persistentId": "8da5ac6c-f831-59db-8a44-8229f77161dc",
+    "translucent": false,
+    "version": 1.5
+  },
+  "bne_fr_bld_roof_flat": {
+    "Stages": [
+      {
+        "baseColorFactor": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_buildings_surfaces/roof_flat.color.dds",
+        "metallicFactor": 0,
+        "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_buildings_surfaces/roof_flat.normal.dds",
+        "roughnessFactor": 0.92,
+        "vertColor": true
+      }
+    ],
+    "class": "Material",
+    "mapTo": "bne_fr_bld_roof_flat",
+    "name": "bne_fr_bld_roof_flat",
+    "persistentId": "d7c88fbf-a058-57d5-89f7-54c3057ab1bb",
+    "translucent": false,
+    "version": 1.5
+  },
+  "bne_fr_bld_roof_metal": {
+    "Stages": [
+      {
+        "baseColorFactor": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_buildings_surfaces/roof_metal.color.dds",
+        "metallicFactor": 0.7,
+        "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_buildings_surfaces/roof_metal.normal.dds",
+        "roughnessFactor": 0.44,
+        "vertColor": true
+      }
+    ],
+    "class": "Material",
+    "mapTo": "bne_fr_bld_roof_metal",
+    "name": "bne_fr_bld_roof_metal",
+    "persistentId": "245ba6d8-7835-5aa3-99de-6e9788f6a107",
+    "translucent": false,
+    "version": 1.5
+  },
+  "bne_fr_bld_roof_shingle": {
+    "Stages": [
+      {
+        "baseColorFactor": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_buildings_surfaces/roof_shingle.color.dds",
+        "metallicFactor": 0,
+        "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_buildings_surfaces/roof_shingle.normal.dds",
+        "roughnessFactor": 0.84,
+        "vertColor": true
+      }
+    ],
+    "class": "Material",
+    "mapTo": "bne_fr_bld_roof_shingle",
+    "name": "bne_fr_bld_roof_shingle",
+    "persistentId": "7f8d39f7-95b1-52bf-b1cb-d39b50fdcf08",
+    "translucent": false,
+    "version": 1.5
+  },
+  "bne_fr_bld_roof_slate": {
+    "Stages": [
+      {
+        "baseColorFactor": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_buildings_surfaces/roof_slate.color.dds",
+        "metallicFactor": 0,
+        "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_buildings_surfaces/roof_slate.normal.dds",
+        "roughnessFactor": 0.78,
+        "vertColor": true
+      }
+    ],
+    "class": "Material",
+    "mapTo": "bne_fr_bld_roof_slate",
+    "name": "bne_fr_bld_roof_slate",
+    "persistentId": "6e1c6eb4-541b-5940-96d7-edd3efc6003c",
+    "translucent": false,
+    "version": 1.5
+  },
+  "bne_fr_bld_roof_slate_dark": {
+    "Stages": [
+      {
+        "baseColorFactor": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_buildings_surfaces/roof_slate_dark.color.dds",
+        "metallicFactor": 0,
+        "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_buildings_surfaces/roof_slate_dark.normal.dds",
+        "roughnessFactor": 0.78,
+        "vertColor": true
+      }
+    ],
+    "class": "Material",
+    "mapTo": "bne_fr_bld_roof_slate_dark",
+    "name": "bne_fr_bld_roof_slate_dark",
+    "persistentId": "fc12292a-e815-5c6b-b4d7-097357a15783",
+    "translucent": false,
+    "version": 1.5
+  },
+  "bne_fr_bld_roof_slate_round": {
+    "Stages": [
+      {
+        "baseColorFactor": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_buildings_surfaces/roof_slate_round.color.dds",
+        "metallicFactor": 0,
+        "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_buildings_surfaces/roof_slate_round.normal.dds",
+        "roughnessFactor": 0.78,
+        "vertColor": true
+      }
+    ],
+    "class": "Material",
+    "mapTo": "bne_fr_bld_roof_slate_round",
+    "name": "bne_fr_bld_roof_slate_round",
+    "persistentId": "0b5f0f29-ad9e-59cc-8a68-e082e86b8191",
+    "translucent": false,
+    "version": 1.5
+  },
+  "bne_fr_bld_roof_tiles": {
+    "Stages": [
+      {
+        "baseColorFactor": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_buildings_surfaces/roof_tiles.color.dds",
+        "metallicFactor": 0,
+        "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_buildings_surfaces/roof_tiles.normal.dds",
+        "roughnessFactor": 0.83,
+        "vertColor": true
+      }
+    ],
+    "class": "Material",
+    "mapTo": "bne_fr_bld_roof_tiles",
+    "name": "bne_fr_bld_roof_tiles",
+    "persistentId": "dd798c86-34bd-5a70-b0e5-301c6c937a8f",
+    "translucent": false,
+    "version": 1.5
+  },
+  "bne_fr_bld_roof_wood": {
+    "Stages": [
+      {
+        "baseColorFactor": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_buildings_surfaces/roof_wood.color.dds",
+        "metallicFactor": 0,
+        "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_buildings_surfaces/roof_wood.normal.dds",
+        "roughnessFactor": 0.86,
+        "vertColor": true
+      }
+    ],
+    "class": "Material",
+    "mapTo": "bne_fr_bld_roof_wood",
+    "name": "bne_fr_bld_roof_wood",
+    "persistentId": "c9969ae8-e19c-5079-a339-595f72b230e2",
+    "translucent": false,
+    "version": 1.5
+  },
+  "bne_fr_bld_siding": {
+    "Stages": [
+      {
+        "baseColorFactor": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_buildings_surfaces/siding.color.dds",
+        "metallicFactor": 0,
+        "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_buildings_surfaces/siding.normal.dds",
+        "roughnessFactor": 0.85,
+        "vertColor": true
+      }
+    ],
+    "class": "Material",
+    "mapTo": "bne_fr_bld_siding",
+    "name": "bne_fr_bld_siding",
+    "persistentId": "8a9ff17e-272d-5a4d-af55-6ef1089a80a9",
+    "translucent": false,
+    "version": 1.5
+  },
+  "bne_fr_bld_stone": {
+    "Stages": [
+      {
+        "baseColorFactor": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_buildings_surfaces/stone.color.dds",
+        "metallicFactor": 0,
+        "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_buildings_surfaces/stone.normal.dds",
+        "roughnessFactor": 0.87,
+        "vertColor": true
+      }
+    ],
+    "class": "Material",
+    "mapTo": "bne_fr_bld_stone",
+    "name": "bne_fr_bld_stone",
+    "persistentId": "d39add7c-a31c-580c-b519-dea0f577f39f",
+    "translucent": false,
+    "version": 1.5
+  },
+  "bne_fr_bld_stone_rubble": {
+    "Stages": [
+      {
+        "baseColorFactor": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_buildings_surfaces/stone_rubble.color.dds",
+        "metallicFactor": 0,
+        "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_buildings_surfaces/stone_rubble.normal.dds",
+        "roughnessFactor": 0.91,
+        "vertColor": true
+      }
+    ],
+    "class": "Material",
+    "mapTo": "bne_fr_bld_stone_rubble",
+    "name": "bne_fr_bld_stone_rubble",
+    "persistentId": "92551b21-152b-5a3c-9ce7-c42ea831182f",
+    "translucent": false,
+    "version": 1.5
+  },
+  "bne_fr_bld_stucco": {
+    "Stages": [
+      {
+        "baseColorFactor": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_buildings_surfaces/stucco.color.dds",
+        "metallicFactor": 0,
+        "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_buildings_surfaces/stucco.normal.dds",
+        "roughnessFactor": 0.92,
+        "vertColor": true
+      }
+    ],
+    "class": "Material",
+    "mapTo": "bne_fr_bld_stucco",
+    "name": "bne_fr_bld_stucco",
+    "persistentId": "96318deb-cba8-541c-83ac-1282b952010e",
+    "translucent": false,
+    "version": 1.5
+  }
+}

@@ -193,7 +193,7 @@ class LocalDirectionsTest(unittest.TestCase):
         other = next(s for s in signs if s['id'] != self.plan['id'])
         self.assertGreater(other['pos'][0], 150.)
         self.assertEqual(other['panels'], [{
-            'names': ['MONTGON', 'LE CHESNE'], 'turn': 'right', 'source': 'route',
+            'names': ['MONTGON', 'LE CHESNE'], 'turn': 'right', 'source': 'route', 'route': 'D 25',
         }])
 
     def test_yield_support_is_shared_and_the_board_faces_the_driver(self):
@@ -304,12 +304,10 @@ class LocalDirectionsTest(unittest.TestCase):
         plan, rows = self.roundabout_case(exit_direction=1)
         incoming, ring, right, ahead, left = rows
         mesh, records = self.place(rows, plan=plan, roundabouts={'ring'})
-        local, = [r for r in records if r['kind'] == 'direction']
-        advance, = [r for r in records if r['kind'] == 'roundabout-advance']
+        advance, = [r for r in records if r['kind'] in ('direction', 'roundabout-advance')]
         exits = [r for r in records if r['kind'] == 'direction-exit']
         self.assertGreaterEqual(len(exits), 2)
         self.assertTrue(all(p['turn'] in {'left', 'right'} for r in exits for p in r['panels']))
-        self.assertEqual(local['kind'], 'direction')
         self.assertEqual(advance['kind'], 'roundabout-advance')
         self.assertEqual(advance['distance_to_entry_m'], 100)
         self.assertEqual({p['turn'] for p in advance['panels']}, {'left', 'right', 'straight'})
@@ -325,9 +323,9 @@ class LocalDirectionsTest(unittest.TestCase):
         _, junction_signs = self.place(
             rows, box=(120.0, 0.0, 376.0, 256.0), plan=plan, roundabouts={'ring'}
         )
-        junction, = [r for r in junction_signs if r['kind'] == 'direction']
         self.assertEqual(upstream['id'], advance['id'])
-        self.assertEqual(junction['id'], local['id'])
+        self.assertTrue(junction_signs)
+        self.assertTrue(all(r['kind'] == 'direction-exit' for r in junction_signs))
         island = road('ring', ring[2][:, :2], direction=-1)
         self.assertEqual(
             self.place([incoming, island, right, ahead, left], plan=plan, roundabouts={'ring'})[1],
@@ -335,7 +333,7 @@ class LocalDirectionsTest(unittest.TestCase):
         )
         self.assertIsNone(frroadmesh.roundabout_layout([dict(plan['panels'][0], turn='left')]))
 
-    def test_reviewed_motorway_link_uses_a_white_roundabout_board_with_200_m_text(self):
+    def test_reviewed_motorway_link_uses_one_white_roundabout_board_at_100_m(self):
         plan, rows = self.roundabout_case(exit_direction=1)
         rows[0] = road('in', [(-75., 128.), (175., 128.)], cls='motorway', direction=1, link=True)
         panel = plan['panels'][1]
@@ -346,10 +344,13 @@ class LocalDirectionsTest(unittest.TestCase):
         self.ways.update(s=6, e=5, n=4)
         with patch.object(frroadmesh, 'lettering', wraps=frroadmesh.lettering) as letters:
             mesh, records = self.place(rows, box=(-100., 0., 256., 256.), plan=plan, roundabouts={'ring'})
-        sign, = [record for record in records if record['kind'] == 'roundabout-advance']
-        self.assertEqual(sign['distance_to_entry_m'], 200)
-        self.assertAlmostEqual(sign['pos'][0], -25., delta=.1)
-        self.assertIn('200 m', [call.args[1] for call in letters.call_args_list])
+        sign, = [record for record in records if record['kind'] in ('direction', 'roundabout-advance')]
+        self.assertEqual(sign['kind'], 'roundabout-advance')
+        self.assertEqual(sign['distance_to_entry_m'], 100)
+        self.assertAlmostEqual(sign['pos'][0], 75., delta=.1)
+        printed = [call.args[1] for call in letters.call_args_list]
+        self.assertIn('100 m', printed)
+        self.assertNotIn('200 m', printed)
         self.assertIn(signmesh.WHITE, mesh.tm)
         self.assertIn(signmesh.print_ink(signmesh.GREEN), mesh.tm)
         self.ways['in'] = 777
@@ -381,8 +382,8 @@ class LocalDirectionsTest(unittest.TestCase):
             mesh, records = self.place(rows, plan=plan, roundabouts={'ring'})
         self.assertFalse(any(r['kind'] in ('direction', 'direction-exit') for r in records))
         advance, = [r for r in records if r['kind'] == 'roundabout-advance']
-        self.assertAlmostEqual(advance['pos'][0], 80., delta=.1)
-        self.assertEqual(advance['distance_to_entry_m'], 95)
+        self.assertAlmostEqual(advance['pos'][0], 75., delta=.1)
+        self.assertEqual(advance['distance_to_entry_m'], 100)
         self.assertEqual({p['turn']: p['names'] for p in advance['panels']},
                          {'left': ['Calais-Centre'], 'right': ['A16-A26', 'TOUTES DIRECTIONS', 'terminal intermodal']})
         self.assertTrue(draw.call_args.kwargs['straight_stub'])
@@ -392,6 +393,7 @@ class LocalDirectionsTest(unittest.TestCase):
         self.assertTrue(styled.call_args.kwargs['italic'])
         printed = {call.args[1]: call.args[2] for call in letters.call_args_list}
         self.assertGreater(printed['TOUTES'], printed['DIRECTIONS'])
+        self.assertIn('100 m', printed)
         self.assertNotIn('95 m', printed)
         self.assertTrue({signmesh.print_ink(signmesh.BLUE), signmesh.print_ink(signmesh.GREEN)} <= set(mesh.tm))
 
@@ -406,8 +408,8 @@ class LocalDirectionsTest(unittest.TestCase):
         self.assertFalse(self.place(rows, plan=plan, roundabouts={'ring'})[1])
         _, (advance,) = self.place(rows, plan=plan, roundabouts={'ring'}, reviewed_bridges=[bridge])
         self.assertEqual(advance['kind'], 'roundabout-advance')
-        self.assertAlmostEqual(advance['pos'][0], 55., delta=.1)
-        self.assertEqual(advance['distance_to_entry_m'], 120)
+        self.assertAlmostEqual(advance['pos'][0], 75., delta=.1)
+        self.assertEqual(advance['distance_to_entry_m'], 100)
         # An uphill overpass ending above this ground road is not a continuation.
         self.assertFalse(self.place(rows, plan=plan, roundabouts={'ring'},
                                     reviewed_bridges=[road('deck', bridge[2][:, :2], z=4.)])[1])
@@ -584,17 +586,70 @@ class LocalDirectionsTest(unittest.TestCase):
     def test_roundabout_completes_other_incoming_branches_but_never_an_exit_only(self):
         plan, rows = self.roundabout_case(exit_direction=0)
         rows[2] = road('s', [(190.0, 113.0), (190.0, 60.0)], direction=1)
-        _, inferred = self.place(rows, plan=plan, roundabouts={'ring'})
-        self.assertEqual([r['id'] for r in inferred if r['kind'] == 'direction'], ['ring/1'])
+        rows[3] = road('e', [(205.0, 128.0), (340.0, 128.0)])
+        rows[4] = road('n', [(190.0, 143.0), (190.0, 280.0)])
+        entire = (0., 0., 356., 300.)
+        _, inferred = self.place(rows, box=entire, plan=plan, roundabouts={'ring'})
+        self.assertEqual([r['id'] for r in inferred if r['kind'] == 'roundabout-advance'], ['ring/1/roundabout'])
         for panel in plan['panels']:
             panel['source'] = 'road'
-        _, records = self.place(rows, plan=plan, roundabouts={'ring'})
-        local = [r for r in records if r['kind'] == 'direction']
-        self.assertEqual(len(local), 3)
-        north = next(r for r in local if r['id'].startswith('junction/n/'))
-        self.assertNotIn('ÉPINAL', north['name'])
-        self.assertIn('ÉLOYES', north['name'])
+        _, records = self.place(rows, box=entire, plan=plan, roundabouts={'ring'})
+        approaches = [r for r in records if r['kind'] == 'roundabout-advance']
+        self.assertEqual(len(approaches), 3)
+        self.assertTrue(all(r['distance_to_entry_m'] == 100 for r in approaches))
+        north = next(r for r in approaches if r['id'].startswith('junction/n/'))
+        self.assertNotIn('ÉPINAL', north['name'].upper())
+        self.assertIn('ÉLOYES', north['name'].upper())
         self.assertFalse(any(r['id'].startswith('junction/s/') for r in records))
+
+    def test_roundabout_deduplicates_mapped_and_inferred_faces_on_the_same_approach(self):
+        plan, rows = self.roundabout_case(exit_direction=1)
+        mapped = dict(plan, id='mapped', panels=[dict(panel, source='relation') for panel in plan['panels']])
+        records = directions.add(FRAME, rows, BOX, fr, signmesh.Mesh(), way_ids=self.ways,
+                                 data=[plan, mapped], roundabouts={'ring'})
+        approach, = [r for r in records if r['kind'] in ('direction', 'roundabout-advance')]
+        self.assertEqual(approach['id'], 'mapped/roundabout')
+        self.assertEqual(approach['distance_to_entry_m'], 100)
+        self.assertTrue(all(panel['source'] == 'relation' for panel in approach['panels']))
+        self.assertTrue(any(r['kind'] == 'direction-exit' for r in records))
+
+    def test_roundabout_with_no_clear_100_m_site_does_not_add_a_closer_board(self):
+        plan, rows = self.roundabout_case(exit_direction=1)
+        clearance = directions.Clearance.face
+
+        def clear(self, point, *args, **kwargs):
+            return abs(point[0] - 75.) > .5 and clearance(self, point, *args, **kwargs)
+
+        with patch.object(directions.Clearance, 'face', clear):
+            _, records = self.place(rows, plan=plan, roundabouts={'ring'})
+        self.assertTrue(records)
+        self.assertTrue(all(record['kind'] == 'direction-exit' for record in records))
+
+    def test_mapped_mini_roundabout_uses_one_100_m_diagram(self):
+        plan = dict(self.plan, junction='mini')
+        _, (approach,) = self.place(plan=plan)
+        self.assertEqual(approach['kind'], 'roundabout-advance')
+        self.assertEqual(approach['distance_to_entry_m'], 100)
+        self.assertAlmostEqual(approach['pos'][0], 50.0, delta=.1)
+        self.assertEqual({p['turn'] for p in approach['panels']}, {'left', 'straight'})
+
+    def test_a_one_way_approach_can_use_the_left_shoulder_at_100_m(self):
+        plan, rows = self.roundabout_case(exit_direction=1)
+        two_way = rows[0]
+        rows[0] = road('in', two_way[2][:, :2], direction=1)
+        clearance = directions.Clearance.face
+
+        def clear(self, point, *args, **kwargs):
+            return (abs(point[0] - 75.) > .5 or point[1] > 128.) and clearance(self, point, *args, **kwargs)
+
+        with patch.object(directions.Clearance, 'face', clear):
+            _, records = self.place(rows, plan=plan, roundabouts={'ring'})
+            sign, = [r for r in records if r['kind'] == 'roundabout-advance']
+            self.assertEqual(sign['distance_to_entry_m'], 100)
+            self.assertGreater(sign['pos'][1], 128.)
+            rows[0] = two_way
+            _, records = self.place(rows, plan=plan, roundabouts={'ring'})
+            self.assertFalse(any(r['kind'] == 'roundabout-advance' for r in records))
 
     def test_display_keeps_estimated_distances_aligned_with_regional_names(self):
         panel = {'source': 'route', 'names': ['Haguenau', 'Saudoy'], 'route_distances': [18_000, 0]}
@@ -629,7 +684,7 @@ class LocalDirectionsTest(unittest.TestCase):
         board, = directions.add(FRAME, rows, BOX, fr, mesh, data=[], roundabouts={'ring'}, route_tags=tags)
         self.assertEqual(board['kind'], 'roundabout-advance')
         self.assertEqual({p['turn']: p['names'] for p in board['panels']},
-                         {'left': ['D 42'], 'straight': ['D 301'], 'right': ['A75']})
+                         {'left': ['D 42'], 'straight': ['D 301'], 'right': ['A75', 'E 11']})
         self.assertIn(signmesh.print_ink(signmesh.BLUE), mesh.tm)
 
     def test_roundabout_network_requires_a_drivable_outlet(self):

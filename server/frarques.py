@@ -1,10 +1,15 @@
-"""Footprint and terrain fit for the historic landmarks of Arques-la-Bataille."""
+"""Surveyed placement and terrain fit for the historic landmarks of Arques-la-Bataille."""
 
 from dataclasses import dataclass, replace
+from functools import lru_cache
+import gzip
+import json
+from pathlib import Path
 import unicodedata
 
 import numpy as np
 
+import fast
 import mapgeom
 
 
@@ -13,9 +18,10 @@ class Site:
     kind: str
     ref: str
     name: str
+    heritage: str
+    wikidata: str
     centre: tuple[float, float]
     heading: tuple[float, float]
-    area: tuple[float, float]
     height: float
     margin: float
 
@@ -23,9 +29,10 @@ class Site:
 # POP PA00100545 and PA00100544. The church's positive axis points toward its
 # east-southeast chancel, and the castle's toward its northern foregate.
 CHURCH = Site('church', 'w32499204', 'eglise notre dame de l assomption',
-              (49.8821801, 1.1281984), (.9314, -.3639), (1000., 1600.), 39., 45.)
+              'PA00100545', 'Q21558945', (49.8821801, 1.1281984), (.9314, -.3639), 39., 45.)
 CASTLE = Site('castle', 'r8514361', 'chateau d arques la bataille',
-              (49.8774776, 1.1268073), (-.4640, .8858), (7700., 12300.), 26., 125.)
+              'PA00100544', 'Q2968129', (49.8774776, 1.1268073), (-.4640, .8858), 26., 125.)
+FOOTPRINTS = Path(__file__).with_name('data') / 'fr_arques_footprints.json.gz'
 WALL_SAMPLE_M = 4.
 
 
@@ -71,61 +78,80 @@ def _wall_samples(ring):
     return np.concatenate([p + np.arange(n)[:, None] / n * d for p, d, n in zip(ring, edge, counts)])
 
 
+@lru_cache(maxsize=1)
+def _footprints():
+    # OSM w32499204@7 and r8514361@10. Keep every courtyard in the survey.
+    with gzip.open(FOOTPRINTS, 'rt', encoding='utf-8') as raw:
+        data = json.load(raw)
+    return {site.kind: tuple(np.asarray(ring, np.float64) for ring in data[site.kind]['rings'])
+            for site in (CHURCH, CASTLE)}
+
+
 def placements(frame, bounds, layers, skip):
-    """Find intact source polygons from layers already needed by the building tile."""
+    """Use the surveyed footprints at every LOD, even on a partial map extract."""
     for site in (CHURCH, CASTLE):
-        pin = _near(frame, bounds, site)
-        if pin is not None and (found := _placement(frame, bounds, layers, skip, site, pin)) is not None:
-            yield found
+        if (pin := _near(frame, bounds, site)) is not None:
+            yield _placement(frame, bounds, layers, skip, site, pin)
+
+
+def _same_building(survey, candidate):
+    """Use the normal footprint-twin rule for rows without a preserved identity."""
+    import buildings as b
+
+    fast.require(266, 'footprint_twins')
+    start = np.array([0, len(survey), len(survey) + len(candidate)], np.int64)
+    xy = np.ascontiguousarray(np.vstack((survey, candidate)))
+    return bool(fast._ef.footprint_twins(xy, start, np.array([1., 0.]), b.TWIN_SHARE, b.TWIN_STEP_M)[1])
+
+
+def _identity(attrs, i, site):
+    for key, expected in (('src_record', site.ref), ('ref:mhs', site.heritage), ('wikidata', site.wikidata)):
+        if key in attrs and str(attrs[key][i]).partition('@')[0] == expected:
+            return True
+    return 'name' in attrs and _name(attrs['name'][i]) == site.name
+
+
+def _replaced(frame, layers, skip, site, survey):
+    lo, hi = survey.min(axis=0), survey.max(axis=0)
+    targets = set()
+    for layer in layers:
+        if not isinstance(layer, mapgeom.Features) or not len(layer):
+            continue
+        attrs = layer.attrs
+        box = layer.boxes(frame)
+        nearby = (box[:, :2] < hi).all(axis=1) & (box[:, 2:] > lo).all(axis=1) & (layer.kind == mapgeom.POLYGON)
+        for i in np.flatnonzero(nearby):
+            if layer.ids[i] in skip:
+                continue  # Already replaced by a different scenery layer.
+            if ('is_underground' in attrs and attrs['is_underground'][i]) or ('level' in attrs and attrs['level'][i] < 0):
+                continue
+            if _identity(attrs, i, site):
+                targets.add((id(layer), int(i)))
+                continue
+            # An unrelated small building within the site's envelope does not
+            # match the full survey, and remains part of the ordinary scenery.
+            parts = layer.parts(i)
+            if len(parts) == 1 and parts[0] and len(parts[0][0]) >= 4:
+                xy = np.column_stack(mapgeom.enu_xy(layer, frame, np.asarray(parts[0][0], np.float64)))
+                if _same_building(survey, xy[:-1]):
+                    targets.add((id(layer), int(i)))
+    return frozenset(targets)
 
 
 def _placement(frame, bounds, layers, skip, site, pin):
     import buildings
 
+    survey = [np.column_stack(frame.geodetic_to_enu(*raw.T, 0.)[:2]) for raw in _footprints()[site.kind]]
+    targets = _replaced(frame, layers, skip, site, survey[0][:-1])
     tile_origin = np.asarray(bounds[:2])
-    targets = set()
-    best = None
-    for layer in layers:
-        if not isinstance(layer, mapgeom.Features) or not len(layer):
-            continue
-        cx, cy = layer.outer_centres(frame)
-        attrs = layer.attrs
-        src, names = attrs.get('src_record'), attrs.get('name')
-        for i in np.flatnonzero((abs(cx - pin[0]) < 23.) & (abs(cy - pin[1]) < 24.)):
-            if layer.kind[i] != mapgeom.POLYGON or layer.ids[i] in skip:
-                continue
-            if ('is_underground' in attrs and attrs['is_underground'][i]) or ('level' in attrs and attrs['level'][i] < 0):
-                continue
-            exact = src is not None and str(src[i]).partition('@')[0] == site.ref
-            if not exact and (names is None or _name(names[i]) != site.name):
-                continue
-            parts = layer.parts(i)
-            if len(parts) != 1 or not parts[0]:
-                continue
-            rings = []
-            for raw in parts[0]:
-                xy = np.column_stack(mapgeom.enu_xy(layer, frame, np.asarray(raw, np.float64))) - tile_origin
-                ring = buildings.clean_ring(xy)
-                if ring is not None:
-                    rings.append(ring)
-            if not rings or not (site.area[0] <= abs(buildings._area2(rings[0])) / 2 <= site.area[1]):
-                continue
-            if site.kind == 'castle' and sum(abs(buildings._area2(hole)) / 2 > 700. for hole in rings[1:]) < 2:
-                continue   # A clipped footprint without its courtyards would fill the ruin again.
-            rank = (exact, len(rings), len(rings[0]))
-            targets.add((id(layer), int(i)))
-            if best is None or rank > best[0]:
-                best = rank, rings, (float(cx[i]), float(cy[i]))
-    if best is None:
-        return None
-    _, rings, point = best
+    rings = [buildings.clean_ring(raw - tile_origin) for raw in survey]
     origin, along, _, _ = buildings.oriented_box(rings[0])
     if np.dot(along, site.heading) < 0.:
         along = -along
     across = (-float(along[1]), float(along[0]))
-    walls = tuple(_wall_samples(ring) for ring in rings[1:]) if site.kind == 'castle' else ()
+    walls = tuple(_wall_samples(ring) for ring in rings[1:])
     plan = Plan(site.kind, site.height, tuple(origin), tuple(along), across, walls)
-    return Placement(plan, _wall_samples(rings[0]) if walls else rings[0], point, frozenset(targets))
+    return Placement(plan, _wall_samples(rings[0]) if walls else rings[0], pin, targets)
 
 
 def with_wall_grade(plan, frame, x0, y0, elev, fallback):

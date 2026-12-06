@@ -15588,15 +15588,16 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                                 line, lon) for fid, sp, line, lon in extra]
         else:
             roundabouts = guide_rings
-        if route_site:
+        if route_site or (detailed_signs and roads and near_france and (local_plans or destination_site)):
             import frrouteinfo
 
-            route_classes = {"motorway", "trunk", "primary", "secondary", "tertiary"}
+            route_classes = frlocaldirections.RING_ROADS
             route_ids = {fid for fid, sp, *_ in (*roads, *advance_context)
                          if sp.cls in route_classes and sp.kind == "paved" and fid not in roundabouts}
             if route_ids:
+                ref_keys = cells_of_tile(frame, tx, ty, direction_margin)
                 route_tags = frrouteinfo.collect(
-                    direction_sources, route_ids, way_ids, route_layers(route_keys) if route_layers is not None else ())
+                    direction_sources, route_ids, way_ids, route_layers(ref_keys) if route_layers is not None else ())
         bridge_ways = {way for plan in local_plans for way in plan.get('bridge_ways', ())}
         if bridge_ways:
             for fid, (feats, i, spec) in sorted(bseen.items()):
@@ -16731,7 +16732,7 @@ def write_tile(out_dir, vfs_dir, aid, tx, ty, chunks, walks=None, road_mesh=None
                rail_mesh=None, garage_sound=(), wells=(), guardrail_rows=None, custom_entries=None, decals=True,
                bld_none=False, barrier_mesh=None, barrier_chunks=(), turbines=(), signs=None, towns=None,
                walk_ground=None, speed_traps=(), bus_col=None, cliff_mesh=None, *, toll_plazas=None, construction=None,
-               reward_lights=()):
+               reward_lights=(), french_surfaces=False):
     """Write a tile's chunks (atomically), its sidewalk mesh (walks: build_tile's runs, if any:
     `walks_<a>_<tx>_<ty>.cdae`, announced in the tile as "walk": {shape, pos}) and its road mesh
     (road_mesh: roadmesh.build's result: `road_<a>_<tx>_<ty>.cdae`, "road": {shape, pos}; the mod then
@@ -16751,6 +16752,10 @@ def write_tile(out_dir, vfs_dir, aid, tx, ty, chunks, walks=None, road_mesh=None
     data = {"v": VERSION, "chunks": [] if road_mesh is not None or not decals else
             [{k: v for k, v in c.items() if k != "waterguard"} for c in chunks
              if not c.get("tube_only") and not c.get("wear")]}     # (road wear: a mesh's only, roadwear.py)
+    if french_surfaces:
+        from frsurfaces import road_material
+        for chunk in data["chunks"]:
+            chunk["m"] = road_material(chunk["m"])
     if cliff_mesh is not None:
         import cliffscene
         x0, y0, _, _ = tile_bbox(tx, ty)
@@ -16772,17 +16777,17 @@ def write_tile(out_dir, vfs_dir, aid, tx, ty, chunks, walks=None, road_mesh=None
     if road_mesh is not None:
         x0, y0, _, _ = tile_bbox(tx, ty)
         shape = f"road_{aid}_{tx}_{ty}.cdae"
-        roadmesh.write(os.path.join(out_dir, shape), road_mesh)
+        roadmesh.write(os.path.join(out_dir, shape), road_mesh, french=french_surfaces)
         data["road"] = {"shape": f"{vfs_dir}/{shape}", "pos": [x0, y0, 0.0]}
     if deck_mesh is not None:
         x0, y0, _, _ = tile_bbox(tx, ty)
         shape = f"deck_{aid}_{tx}_{ty}.cdae"
-        roadmesh.write(os.path.join(out_dir, shape), deck_mesh, collider=True)
+        roadmesh.write(os.path.join(out_dir, shape), deck_mesh, collider=True, french=french_surfaces)
         data["deck"] = {"shape": f"{vfs_dir}/{shape}", "pos": [x0, y0, 0.0]}
     if tunnel_mesh is not None:     # roadmesh.tunnel: the tubes and portals (colliding)
         x0, y0, _, _ = tile_bbox(tx, ty)
         shape = f"tunnel_{aid}_{tx}_{ty}.cdae"
-        roadmesh.write(os.path.join(out_dir, shape), tunnel_mesh, close="under", collider=True)
+        roadmesh.write(os.path.join(out_dir, shape), tunnel_mesh, close="under", collider=True, french=french_surfaces)
         data["tunnel"] = {"shape": f"{vfs_dir}/{shape}", "pos": [x0, y0, 0.0]}
     if guardrail_rows:              # mapped guard rails and the median barriers (guardrails / medians): Forest rows
         import guardrails
@@ -16794,7 +16799,7 @@ def write_tile(out_dir, vfs_dir, aid, tx, ty, chunks, walks=None, road_mesh=None
         for k, part in enumerate(railways.split_mesh(railways.render_mesh(rail_mesh), parts_max=RAIL_PARTS_MAX)):
             what = "rail" if k == 0 else f"rail{k + 1}"
             shape = shape_files(aid, tx, ty)[what]
-            roadmesh.write(os.path.join(out_dir, shape), part)
+            roadmesh.write(os.path.join(out_dir, shape), part, french=french_surfaces)
             data[what] = {"shape": f"{vfs_dir}/{shape}", "pos": [x0, y0, 0.0]}
         col = railways.collision_mesh(rail_mesh)
         for k, part in enumerate(railways.split_mesh(col, parts_max=RAIL_PARTS_MAX)):
@@ -16839,7 +16844,7 @@ def write_tile(out_dir, vfs_dir, aid, tx, ty, chunks, walks=None, road_mesh=None
             b.add_walk(wk, SIDEWALK["w"])
         if not b.empty():
             shape = f"walks_{aid}_{tx}_{ty}.cdae"
-            b.write(os.path.join(out_dir, shape))
+            b.write(os.path.join(out_dir, shape), french=french_surfaces)
             data["walk"] = {"shape": f"{vfs_dir}/{shape}", "pos": [x0, y0, 0.0]}
             if sidewalks.V2 and np.any(b.arrays()[3] == sidewalks.BRICK):
                 data["walk"]["townBrick"] = True
@@ -16851,7 +16856,7 @@ def write_tile(out_dir, vfs_dir, aid, tx, ty, chunks, walks=None, road_mesh=None
         import medianbarriers
         x0, y0, _, _ = tile_bbox(tx, ty)
         shape = shape_files(aid, tx, ty)["barrier"]
-        roadmesh.write(os.path.join(out_dir, shape), barrier_mesh, collider=True)
+        roadmesh.write(os.path.join(out_dir, shape), barrier_mesh, collider=True, french=french_surfaces)
         data["barrier"] = {"shape": f"{vfs_dir}/{shape}", "pos": [x0, y0, 0.0]}
         boxes["barrier"] = medianbarriers.collider_boxes(barrier_chunks)
     if bus_col is not None and bus_col[0] is not None:     # the bus stations' lean collision (busstationmesh.collision)

@@ -201,8 +201,9 @@ connected approaches to motorway entries.
 
 Wide medians can carry single-post destination stacks using mapped directions.
 French roundabout entries can get a square J5 marker on the splitter nose and a
-round B21-1 arrow on the central island where each sign fits. Advance diagrams
-group the route numbers and destinations for each exit on the same board.
+round B21-1 arrow on the central island where each sign fits. One advance diagram
+100 m before the entry groups the route numbers and destinations for each exit.
+Exit signs face drivers already circulating in the roundabout.
 Motorway references use blue panels with the motorway pictogram. A green
 all-directions panel can carry a separate blue motorway pictogram when the
 exit leads to a verified motorway. Expressway and secondary road references

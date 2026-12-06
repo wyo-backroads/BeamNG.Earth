@@ -48,6 +48,18 @@ T.check(satmat.isSrgb('/temp/s/far_3_2_0_0.dds') and not satmat.isSrgb('/temp/s/
 satmat._setTexture(s, '/temp/s/far_3_3_0_0.dds')
 T.check(s.f['version/0'] == '1' and s.f['colorMap/0'] == '/temp/s/far_3_3_0_0.dds', 'then a plain one: 1.0 again')
 
+local regional = '/temp/s/far_3_6_0_0.dds'
+local regionalMask = satmat.maskOf(regional)
+exists[regionalMask] = true
+head[regionalMask] = 'DDS ' .. string.rep('\0', 80) .. 'DX10' .. string.rep('\0', 40) .. 'G\0\0\0'
+satmat._setTexture(s, regional)
+T.check(s.f['baseColorMap/0'] == regional and s.f['opacityMap/1'] == regionalMask,
+  'a French road keeps the tile photo and the original opacity mask')
+T.check(s.f['detailMap/1']:find('/fr_ground/asphalt_b.png', 1, true) ~= nil and
+  s.f['detailNormalMap/1']:find('/fr_ground/asphalt_nm.png', 1, true) ~= nil, 'French road texture and normals')
+satmat._setTexture(s, '/temp/s/far_3_-1_0_-1.dds')
+T.check(s.f['detailMap/1']:find('/assets/materials/', 1, true) == 1, 'a reused slot restores the ordinary asphalt')
+
 local direct = '/temp/beamngEarth/session/far_3_4_0_0.dds'
 local fallback = '/temp/beamngEarth/session/far_3_5_0_0.dds'
 local reads, opens, closed, fullReads = {}, 0, 0, {}

@@ -15,10 +15,8 @@ import signmesh as sm
 
 BOARD_FACE_Y = -.028
 LETTERING_Y = BOARD_FACE_Y - sm.PRINT_GAP_M
-_ROUTE_NUMBER = frrouterefs.NUMBER
-ROUNDABOUT_ROUTE_REF = re.compile(rf'(?:[CDNMET]\s*{_ROUTE_NUMBER}|A\s*{_ROUTE_NUMBER}(?:-A\s*{_ROUTE_NUMBER})*)')
 _ROUTE_COLOURS = {'A': sm.RED, 'C': sm.WHITE, 'D': sm.YELLOW, 'E': sm.GREEN,
-                  'M': sm.CYAN_ROUTE, 'N': sm.RED, 'T': sm.CYAN_ROUTE}
+                  'M': sm.CYAN_ROUTE, 'N': sm.RED, 'S': sm.BLACK, 'T': sm.CYAN_ROUTE}
 
 
 def _outline(w,h,z,r):
@@ -122,15 +120,62 @@ def route_colour(ref):
     return _ROUTE_COLOURS[route[0]] if route else sm.WHITE
 
 
-def cartouche(mesh,ref,z,x=0.):
-    ref=sm.clean(ref)
-    if not frrouterefs.parse(ref):return 0.
-    bg=route_colour(ref);w=max(.55,sm.measure(ref,'l1')[0]*.15+.14)
-    anchor=mesh.offset.copy();mesh.offset=anchor+dnp.matmul(np.array([x,0,0]), mesh.axes)
-    board(mesh,w,.25,z,bg,r=.02)
-    lettering(mesh,ref,z,.15,w-.12,white=bg in (sm.RED,sm.GREEN,sm.BLUE,sm.CYAN_ROUTE))
-    mesh.offset=anchor
+def route_ink(ref):
+    bg = route_colour(ref)
+    return sm.YELLOW if bg == sm.BLACK else sm.BLACK if bg in (sm.WHITE, sm.YELLOW) else sm.WHITE
+
+
+def cartouche_width(ref, scale=1.):
+    route = frrouterefs.parse(ref)
+    return max(.55, sm.measure(' '.join(route), 'l1')[0]*.15+.14)*scale if route else 0.
+
+
+def cartouche(mesh, ref, z, x=0., *, face_y=BOARD_FACE_Y, scale=1., flat=False):
+    route = frrouterefs.parse(ref)
+    if route is None:
+        return 0.
+    ref = ' '.join(route)
+    bg, ink = route_colour(ref), route_ink(ref)
+    w = cartouche_width(ref, scale)
+    anchor = mesh.offset.copy()
+    mesh.offset = anchor + dnp.matmul(np.array([x, 0., 0.]), mesh.axes)
+    face = sm.print_ink(bg) if flat else bg
+    edge = sm.print_ink(ink) if flat else ink
+    board(mesh, w, .25*scale, z, face, edge=edge, r=.02*scale, body=not flat, face_y=face_y)
+    start = len(mesh.tm)
+    lettering(mesh, ref, z, .15*scale, w-.12*scale, white=ink != sm.BLACK, face_y=face_y)
+    if ink == sm.YELLOW:
+        name = 'bne_fr_highway_glyph_yellow'
+        materials = getattr(mesh, 'materials', sm.MATERIALS)
+        if name not in materials:
+            mesh.materials = materials = [*materials, name]
+        mesh.tm[start:] = [materials.index(name)] * (len(mesh.tm)-start)
+    mesh.offset = anchor
     return w
+
+
+def cartouche_rows(refs, width, *, scale=1., gap=.045):
+    row = []
+    room = width
+    for ref in frrouterefs.labels(refs):
+        w = cartouche_width(ref, scale)
+        if row and w > room:
+            yield row
+            row, room = [], width
+        row.append((ref, w))
+        room -= w + gap
+    if row:
+        yield row
+
+
+def draw_cartouches(mesh, refs, z, width=3.15):
+    for row in cartouche_rows(refs, width):
+        left = -(sum(w for _, w in row) + .045 * (len(row)-1))/2
+        for ref, w in row:
+            cartouche(mesh, ref, z+.125, left+w/2)
+            left += w+.045
+        z += .29
+    return z
 
 
 def motorway_marker(mesh, position, travel, route, pr, bottom, width):
@@ -199,7 +244,8 @@ def direction(mesh,position,travel,labels,arrow_side='right',route='',body=True,
             mesh.face(border,[(x,-.028,zz),(p[j][0],-.028,p[j][1]),(inner[j][0],-.028,inner[j][1]),(inner[i][0],-.028,inner[i][1])])
         mesh.face(bg,[(x,-.028,zz)for x,zz in inner])
         lettering(mesh,label,z,.18,w-.48,white=bg!=sm.WHITE,x=-side*.065,mixed=mixed)
-    if route and start_row==0:cartouche(mesh,route,2.99)
+    if route and start_row == 0:
+        draw_cartouches(mesh, route, 2.865)
 
 
 def distance_label(metres, estimated=False):
@@ -269,8 +315,9 @@ def _italic_label(mesh, text, x, z, cap, width, colour, face_y=BOARD_FACE_Y):
 
 
 def _cartouche_group(panel):
-    ref = panel.get('cartouche', '')
-    return (panel['turn'], ref) if ref else None
+    raw = panel.get('cartouche') or panel.get('routes') or panel.get('ref')
+    refs = () if panel.get('itinerary') else frrouterefs.labels(raw)
+    return (panel['turn'], refs) if refs else None
 
 
 def local_layout(panels, *, max_base=None, separate_routes=False, advance=False):
@@ -305,30 +352,38 @@ def local_layout(panels, *, max_base=None, separate_routes=False, advance=False)
     reviewed = any(row[0].get('source') == 'reviewed' for row in rows)
     if max_base is None:
         max_base = 5 if reviewed else 4
-    base = [row for row in rows if row[0].get('source') != 'network' and not _is_tourist(row[0])][:max_base]
+    base = [row for row in rows if row[0].get('source') != 'network' and not _is_tourist(row[0])]
+    # Keep alternate routes when a stack has room for only some destination rows.
+    markers = [row for row in base if row[0].get('itinerary')]
+    base = [row for row in base if not row[0].get('itinerary')][:max(0, max_base-len(markers))]
+    base.extend(markers[:max_base])
     tourist = [row for row in rows if _is_tourist(row[0])][:min(2, 6-len(base))]
     network = [row for row in rows if row[0].get('source') == 'network' and not _is_tourist(row[0])]
     network = network[:min(2, 6-len(base)-len(tourist))]
     colours = {'blue': 0, 'green': 1, 'white': 2, 'yellow': 3, 'brown': 4}
     rows = sorted((*base, *network, *tourist), key=lambda row: colours.get(_local_colour(row[0], row[1][0]), 2))
-    if separate_routes and any(_cartouche_group(panel) for panel, *_ in rows):
+    routes = {group[1] if (group := _cartouche_group(panel)) else () for panel, *_ in rows
+              if panel.get('source') != 'network' and not panel.get('itinerary')}
+    separate = (separate_routes or len(routes) > 1) and any(_cartouche_group(panel) for panel, *_ in rows)
+    if separate:
         # Keep the green and white panels of each signed outlet together so its
         # cartouche cannot be mistaken for the route of a neighbouring turn.
         groups = {}
-        for row in rows:
-            groups.setdefault(_cartouche_group(row[0]), []).append(row)
+        for i, row in enumerate(rows):
+            groups.setdefault(_cartouche_group(row[0]) or i, []).append(row)
         rows = [row for group in groups.values() for row in group]
-        return rows, '', max(r[2] for r in rows)
-    refs = {p.get('ref', '') for p, *_ in rows if p.get('source') != 'network'
-            and not p.get('itinerary') and (p.get('ref') or not (reviewed or _is_tourist(p)))}
-    ref = next(iter(refs)) if len(refs) == 1 else ''
-    route = frrouterefs.parse(ref, 'CD')
-    return rows, ' '.join(route) if route else '', max((r[2] for r in rows), default=0.)
+        badge_width = max((cartouche_width(ref) for group in groups if isinstance(group, tuple) for ref in group[1]),
+                          default=0.)
+        return rows, '', max(badge_width, max(r[2] for r in rows))
+    # A shared route heading is printed once, above the complete stack.
+    refs = next(iter(routes)) if len(routes) == 1 else ()
+    width = max((r[2] for r in rows), default=0.)
+    return rows, '; '.join(refs), max(width, max(map(cartouche_width, refs), default=0.))
 
 
 def local_direction(mesh, position, travel, layout, yield_top=None):
     """One driver-facing stack of D21-style chevrons."""
-    rows, ref, _ = layout
+    rows, ref, width = layout
     mesh.transform(position, travel)
     z = 1.78 if yield_top is None else yield_top + .12
     for row_number, (panel, names, w, h, mixed, distances, distance_w) in enumerate(reversed(rows), 1):
@@ -382,13 +437,11 @@ def local_direction(mesh, position, travel, layout, yield_top=None):
         if subline:
             _italic_label(mesh, subline, text_x-side*distance_w/2, centre-.106, .108, w-.46-distance_w, colour)
         z += h + .032
-        if (group := _cartouche_group(panel)) and (
+        if not ref and (group := _cartouche_group(panel)) and (
                 row_number == len(rows) or _cartouche_group(rows[-row_number-1][0]) != group):
-            cartouche(mesh, group[1], z + .125)
-            z += .28
+            z = draw_cartouches(mesh, group[1], z, width)
     if ref:
-        cartouche(mesh, ref, z + .125)
-        z += .25
+        z = draw_cartouches(mesh, ref, z, width)
     # A shared support starts inside the existing yield pole, above the ground.
     base = 0.0 if yield_top is None else yield_top - .23
     offset, half = (.062, .046) if yield_top is None else (0.0, .032)
@@ -446,12 +499,10 @@ def rural_advance(mesh, position, travel, layout):
         if subline:
             _italic_label(mesh, subline, -side*.20, centre-.120, .11, width-.67, colour)
         z += height+.04
-        if (group := _cartouche_group(panel)) and (i == len(rows) or _cartouche_group(rows[-i-1][0]) != group):
-            cartouche(mesh, group[1], z+.125)
-            z += .29
+        if not ref and (group := _cartouche_group(panel)) and (i == len(rows) or _cartouche_group(rows[-i-1][0]) != group):
+            z = draw_cartouches(mesh, group[1], z, width)
     if ref:
-        cartouche(mesh, ref, z+.125)
-        z += .25
+        z = draw_cartouches(mesh, ref, z, width)
     for x in (-width*.32, width*.32):
         mesh.box(sm.METAL, (x, .07, (z-.12)/2), (.044, .038, (z+.12)/2))
 
@@ -460,68 +511,88 @@ def _roundabout_registers(panel):
     """Keep the source's destinations and route numbers in distinct registers."""
     import frdestinations
 
-    if _is_tourist(panel):
-        for name in panel['names']:
-            label = sm.clean(name, False)
-            if label:
-                yield label, 'brown', _direction_symbol(panel, label), True
-        return
-    if panel['source'] == 'network':
-        for name in panel['names']:
-            label = sm.clean(name)
-            if not label:
-                continue
-            motorway = _network_motorway(panel, label)
-            # Downstream road refs are directions, not identification cartouches
-            # for the road carrying the sign. Only a proven autoroute is blue.
-            yield label, 'blue' if motorway else None, 'motorway' if motorway else '', False
-        return
-    route = panel.get('motorway_refs') or (panel.get('ref', '') if panel['source'] != 'route' else '')
-    if isinstance(route, (tuple, list)):
-        route = ';'.join(route)
-    refs = [frrouterefs.normalize(ref, 'A') for ref in re.split(r'[;,/–-]', route or '')]
-    if all(refs):
-        yield '-'.join(dict.fromkeys(refs)), 'blue', 'motorway', False
+    tourist = _is_tourist(panel)
+    marks = {}
+    motorway_refs = frrouterefs.labels(panel.get('motorway_refs'))
+    motorways = [ref for ref in motorway_refs if ref.startswith('A ')]
+    if motorways:
+        yield '-'.join(ref.replace(' ', '') for ref in motorways), 'blue', 'motorway', False
+    for raw in (panel.get('routes'), panel.get('cartouche'), panel.get('ref'),
+                [ref for ref in motorway_refs if not ref.startswith('A ')]):
+        marks.update(dict.fromkeys(frrouterefs.labels(raw)))
     colours = panel.get('colours_by_name') or {}
     symbols = panel.get('symbols_by_name') or {}
     for name in panel['names']:
         normalized = frdestinations.key(name)
         if not normalized:
             continue
-        explicit = symbols.get(name, panel.get('symbol'))
-        if re.fullmatch(rf'A\s*{_ROUTE_NUMBER}(?: A\s*{_ROUTE_NUMBER})*', normalized):
-            routes = re.findall(rf'A\s*{_ROUTE_NUMBER}', normalized)
-            yield '-'.join(frrouterefs.normalize(ref) for ref in routes), 'blue', 'motorway', False
+        if tourist:
+            label = sm.clean(name, False)
+            yield label, 'brown', _direction_symbol(panel, label), True
             continue
+        explicit = symbols.get(name, panel.get('symbol'))
         colour = colours.get(name, panel.get('colour'))
+        refs = frrouterefs.labels(name, strict=True)
+        motorway = panel['source'] == 'reviewed' or colour == 'blue' or explicit == 'motorway'
+        if _network_motorway(panel, name) or (motorway and refs and all(ref.startswith('A ') for ref in refs)):
+            yield '-'.join(ref.replace(' ', '') for ref in refs) if refs else sm.clean(name), 'blue', 'motorway', False
+            continue
+        if refs:
+            marks.update(dict.fromkeys(refs))
+            continue
+        if panel['source'] == 'network':
+            yield sm.clean(name), None, '', False
+            continue
         if name not in colours and colour not in ('blue', 'green') and normalized in ('TOUTES DIRECTIONS', 'AUTRES DIRECTIONS'):
             colour = 'green'
         italic = bool(panel.get('local') or panel.get('italic') or normalized.startswith('TERMINAL '))
         yield sm.clean(name, False), colour, frdestinations.pictogram(name, explicit), italic
+    for ref in marks:
+        yield ref, 'route', '', False
 
 
-def _roundabout_stack(registers, network_names):
+_ROUNDABOUT_BADGE_SCALE = .74
+_ROUNDABOUT_BADGE_GAP = .047
+_ROUNDABOUT_DETAIL_MIN_W = 3.34
+# Leave a margin inside the narrowest side-branch label area.
+_ROUNDABOUT_BADGE_ROW_M = _ROUNDABOUT_DETAIL_MIN_W / 2 - .22 - .11
+
+
+def _roundabout_route_rows(refs):
+    """Pack the badges independently of destination rows."""
+    for row in cartouche_rows(tuple(refs), _ROUNDABOUT_BADGE_ROW_M, scale=_ROUNDABOUT_BADGE_SCALE,
+                              gap=_ROUNDABOUT_BADGE_GAP):
+        yield ' / '.join(ref for ref, _ in row), 'route', '', False
+
+
+def _roundabout_stack(registers):
+    refs = [text for text, colour, _, _ in registers if colour == 'route']
+    registers = [row for row in registers if row[1] != 'route']
     mixed = (any(colour == 'blue' and icon == 'motorway' for _, colour, icon, _ in registers)
              and any(colour == 'green' for _, colour, _, _ in registers))
     if not mixed:
-        base = registers[:3]
-        for extra in registers[3:]:
-            if extra[0] in network_names and ROUNDABOUT_ROUTE_REF.fullmatch(extra[0]):
-                return [extra, *base] if extra[1] == 'blue' else [*base, extra]
-        return base
-    bands = {'blue': [], 'green': [], 'white': [], 'brown': []}
-    for register in registers:
-        colour = register[1]
-        bands[colour if colour in bands else 'white'].append(register)
-    # Retain each verified band before filling any remaining space. This keeps
-    # ordinary and tourist destinations visible beneath grouped motorway access.
-    remaining = 4 - sum(bool(rows) for rows in bands.values())
-    stack = []
-    for rows in bands.values():
-        if rows:
-            additional = min(remaining, len(rows) - 1)
-            stack.extend(rows[:1+additional])
-            remaining -= additional
+        motorway = [row for row in registers[3:] if row[1:3] == ('blue', 'motorway')
+                    and frrouterefs.labels(row[0])]
+        stack = motorway + registers[:3]
+    else:
+        bands = {'blue': [], 'green': [], 'white': [], 'brown': []}
+        for register in registers:
+            colour = register[1]
+            bands[colour if colour in bands else 'white'].append(register)
+        # Retain each verified band before filling any remaining space.
+        remaining = 4 - sum(bool(rows) for rows in bands.values())
+        stack = []
+        for rows in bands.values():
+            if rows:
+                additional = min(remaining, len(rows) - 1)
+                stack.extend(rows[:1+additional])
+                remaining -= additional
+    signed_motorways = {ref for text, colour, icon, _ in stack if colour == 'blue' and icon == 'motorway'
+                        for ref in frrouterefs.labels(text)}
+    # If a proven blue legend is outside the display budget, its refs still belong to the exit.
+    refs.extend(ref for text, colour, icon, _ in registers if colour == 'blue' and icon == 'motorway'
+                for ref in frrouterefs.labels(text))
+    stack.extend(_roundabout_route_rows(ref for ref in dict.fromkeys(refs) if ref not in signed_motorways))
     return stack
 
 
@@ -547,8 +618,9 @@ def roundabout_layout(panels, *, unlabelled=()):
                 seen.add(register[0])
                 current['registers'].append(register)
     for turn, panel in exits.items():
-        panel['registers'] = _roundabout_stack(panel['registers'], network_names.get(turn, ()))
-        panel['names'] = [row[0] for row in panel['registers']]
+        panel['registers'] = _roundabout_stack(panel['registers'])
+        panel['names'] = [name for text, colour, _, _ in panel['registers']
+                          for name in (frrouterefs.labels(text) if colour == 'route' else (text,))]
     exits = {turn: panel for turn, panel in exits.items() if panel['registers']}
     if (any(panel.get('live_destination') for panel in exits.values())
             or any(names.intersection(exits[turn]['names']) for turn, names in network_names.items() if turn in exits)):
@@ -557,14 +629,16 @@ def roundabout_layout(panels, *, unlabelled=()):
                 exits[turn] = {'turn': turn, 'source': 'network', 'names': [], 'registers': []}
     if len(exits) < 2:
         return None
-    longest = max(sm.measure(txt if italic else sm.clean(txt), 'din' if italic else 'l1')[0]
-                  for p in exits.values() for txt, _, _, italic in p['registers'])
-    rich = any(len(p['registers']) > 2 or any(icon or italic for _, _, icon, italic in p['registers'])
+    longest = max((sm.measure(txt if italic else sm.clean(txt), 'din' if italic else 'l1')[0]
+                   for p in exits.values() for txt, colour, _, italic in p['registers'] if colour != 'route'),
+                  default=0.)
+    rich = any(len(p['registers']) > 2 or any(icon or italic or (colour == 'route' and ' / ' in text)
+                                              for text, colour, icon, italic in p['registers'])
                for p in exits.values())
     if not rich:
         return exits, min(3.65, max(2.78, 1.62 + longest * .16)), 1.92
     side, ahead = _roundabout_track_rows(exits)
-    width = min(4.26, max(3.34, 2.00 + longest * .17))
+    width = min(4.26, max(_ROUNDABOUT_DETAIL_MIN_W, 2.00 + longest * .17))
     height = max(width / 1.42, 1.51 + .27*(side + ahead))
     return exits, width, height
 
@@ -576,6 +650,14 @@ def _roundabout_track_rows(exits):
 
 def _roundabout_label(mesh, label, x, z, width, detailed):
     text, colour, icon, italic = label
+    if colour == 'route':
+        refs = frrouterefs.labels(text)
+        widths = [cartouche_width(ref, _ROUNDABOUT_BADGE_SCALE) for ref in refs]
+        left = x - (sum(widths) + _ROUNDABOUT_BADGE_GAP * (len(widths) - 1)) / 2
+        for ref, width in zip(refs, widths):
+            cartouche(mesh, ref, z, left + width / 2, face_y=LETTERING_Y, scale=_ROUNDABOUT_BADGE_SCALE, flat=True)
+            left += width + _ROUNDABOUT_BADGE_GAP
+        return
     bg = _direction_colour(mesh, colour, paint=True)
     face_y = BOARD_FACE_Y
     if bg is not None:
@@ -658,7 +740,7 @@ def roundabout(mesh, position, travel, layout, *, distance_m=None, straight_stub
                 label_x = horizontal * (w/2-limit/2-.13)
                 label_z = bottom + 1.24 + .27*(len(panel['registers'])-.5)
                 if not ahead_rows:
-                    label_z += .5 * max(0., h - 2.35)
+                    label_z += .5 * max(0., h - max(2.35, 1.51 + .27*side_rows))
         else:
             ray = np.array([0., 1.])
             end = ring + ray * .69
@@ -721,9 +803,9 @@ def sos(mesh,position,travel):
 
 def guide_panel(mesh,content,w,h,z,exit=False,distance='',side=1):
     # An exit is white unless an explicit motorway reference makes it blue.
-    refs=content.get('routes',[])
-    motorway=any(re.fullmatch(r'A\s*\d+[A-Z]?',r,re.I)for r in refs)
-    ordinary_route=any(re.fullmatch(r'[NDM]\s*\d+[A-Z]?',r,re.I)for r in refs)
+    refs = frrouterefs.labels(content.get('routes'))
+    motorway = any(ref.startswith('A') for ref in refs)
+    ordinary_route = any(ref[0] in 'NDM' for ref in refs)
     bg=sm.BLUE if motorway else sm.WHITE if exit else sm.GREEN if ordinary_route else sm.BLUE
     board(mesh,w,h,z,bg,r=.10)
     names=content.get('names',[])[:3] or (['SORTIE '+content['ref']] if content.get('ref') else refs)
@@ -739,11 +821,8 @@ def guide_panel(mesh,content,w,h,z,exit=False,distance='',side=1):
     else:arrow(mesh,0,z-h/2+(1.03 if not exit else .40),.65,exit,side)
     if distance:lettering(mesh,distance,z-h/2+.22,.20,w-.40,bg!=sm.WHITE,mixed=True)
     # Route cartouches above each block; uniformly sized, never US shields.
-    valid=[] if content.get('route_only') else [r for r in refs[:2] if re.fullmatch(r'[ADNMET]\s*\d{1,4}[A-Z]?',sm.clean(r))]
-    sizes=[max(.55,sm.measure(sm.clean(r),'l1')[0]*.15+.14)for r in valid]
-    cursor=-(sum(sizes)+.045*max(0,len(sizes)-1))/2
-    for ref,rw in zip(valid,sizes):
-        cartouche(mesh,ref,top+.17,cursor+rw/2);cursor+=rw+.045
+    if refs:
+        draw_cartouches(mesh, refs, top+.045, w)
     if exit and content.get('ref'):
         lettering(mesh,'SORTIE '+content['ref'],top-.21,.17,w-.30,bg!=sm.WHITE)
 

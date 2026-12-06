@@ -192,7 +192,7 @@ def level_slot_px(materials):
     return px
 
 
-def wanted(materials, lua_text=None, base_sizes=BASE_SIZES, *, tileable_paths=()):
+def wanted(materials, lua_text=None, base_sizes=BASE_SIZES, *, tileable_paths=(), french=False):
     """{key: Pack} of every packed texture our ground materials can list: materials = the level's
     main.materials.json (dict), lua_text = terrain.lua's source (its fallback and runtime-made looks), the base slot
     at each of base_sizes. tileable_paths: available paving detail maps for any mixed stock fallback."""
@@ -227,6 +227,19 @@ def wanted(materials, lua_text=None, base_sizes=BASE_SIZES, *, tileable_paths=()
                 add(slot_packs(f, slot, px[slot], name + " runtime"))
     for _name, _n, packs in _wet_packs(materials, lua_text, base_sizes, looks):
         add(packs)
+    if french:
+        import frsurfaces
+        _layers, wet = lua_wet(lua_text)
+        for name, textures in frsurfaces.palette().items():
+            if name not in level:
+                continue
+            f = {**level[name], **textures}
+            for slot in ("Detail", "Macro"):
+                add(slot_packs(f, slot, px[slot], name + " French"))
+            if any(_lua_pattern_match(p, name) for p in _layers) and wet:
+                # The damp and wet stages share a black macro colour while preserving French relief.
+                macro = {**f, "baseColorMacroTex": LEVEL_TERRAINS + wet[1]["baseColorMacroTex"]}
+                add(slot_packs(macro, "Macro", px["Macro"], name + " French wet"))
     return out
 
 
@@ -544,7 +557,9 @@ def prefill(user_dir, game_dir, materials=None, lua_text=None, mod_src=MOD_SRC, 
             except OSError:
                 lua_text = ""
         d = terraincache.cache_dir(user_dir)
-        want = wanted(materials, lua_text, base_sizes, tileable_paths=tileable_paths)
+        import franceroads
+        want = wanted(materials, lua_text, base_sizes, tileable_paths=tileable_paths,
+                      french=franceroads.ON and not only_tileables and not only_wet)
         if only_tileables:
             want = {k: p for k, p in want.items() if not startup_paths.isdisjoint(p.sources)}
         layer_keys = wet_layer_keys(materials, lua_text, active_px, base_sizes) if active_px else {}
