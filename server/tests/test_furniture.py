@@ -91,6 +91,47 @@ class LampTest(unittest.TestCase):
         xs = sorted(x[1] for x in a + b if x[0] == furniture.G_LAMP)
         self.assertTrue(np.allclose(np.diff(xs), furniture.LAMP_SPACING["residential"][0], atol=0.5))
 
+    def test_highway_lamp_feet_follow_the_verge_and_deck_lamps_stay_mounted(self):
+        fid, spec, line, lon = road('verge', 'motorway', False, y=0., width=10.)
+        spec = spec._replace(oneway=True, dir=1)
+        line[:, 2] = 100.
+        ground = lambda x, y: 100. + .30 * np.asarray(y)
+        deck_post = [furniture.G_LAMP, 30., -30., 114., 0., 1., 9., 0.]
+        mapped = [[furniture.G_LAMP, 60., -30., 99., 0., 1., 9., 0.]]
+        rows = furniture.place([(fid, spec, line, lon)], [], (0., -40., 256., 40.),
+                               ground=ground, lighting={fid: 'yes'}, mapped_lamps=mapped, bridge_lamps=[deck_post])
+        posts = [row for row in rows if row[0] == furniture.G_LAMP and not isinstance(row, furniture.DeckLampRow)]
+        self.assertTrue(any(row[2] > -10. for row in posts))
+        self.assertTrue(any(row[1] == 60. and row[2] == -30. for row in posts))
+        for row in posts:
+            self.assertAlmostEqual(row[3], ground(*row[1:3]), delta=.006)
+        self.assertTrue(any(isinstance(row, furniture.DeckLampRow) and row == deck_post for row in rows))
+
+    def test_wire_neighbour_feet_follow_the_same_terrain_across_tiles(self):
+        r = road('sloping-verge', 'secondary', False, y=0.)
+
+        def ground(x, y):
+            return .04 * x + .2 * y
+
+        wires = []
+        furniture.place([r], [], (0, -50, 256, 50), ground=ground, wires=wires)
+        self.assertTrue(wires)
+        for wire in wires:
+            for pole in furniture.wire_ends(wire):
+                self.assertAlmostEqual(pole[3], ground(*pole[1:3]), delta=.006)
+
+    def test_support_uses_real_walk_surface_and_ignores_an_unrelated_upper_deck(self):
+        import propground
+
+        walk = self.walks(road('slab', 'residential', True, y=0.), 1)[0]
+        upper = {**walk, 'pts': walk['pts'] + [0., 0., 8.]}
+        points = [[30., 5.], [30., 20.]]
+        flat = lambda x, y: np.zeros_like(x)
+        heights = propground.heights(points, [-2., -2.], flat, (walk, upper))
+        self.assertGreater(heights[0], .10)
+        self.assertLess(heights[0], .30)
+        self.assertEqual(heights[1], 0.)
+
     def test_town_streets_get_wired_poles(self):
         r = road("t", "residential", True)
         rows, wires = [], []

@@ -605,4 +605,36 @@ do
   T.check(snapshot().state == 'tileMissing' and #objsWith('mapped_chain_signs') == 0, 'tile drop cleans up the recovered sign')
   createObject = originalCreate
 end
+do
+  local interval = roads.COLLIDE_CHECK_S
+  roads.COLLIDE_CHECK_S = 0
+  local x, y = B:geodeticToWorld(clat, clon, 0)
+  car.x, car.y = x + 2000, y
+  local msg = { anchorId = 2, key = key, data = { frame = { clat, clon }, h = 'sports',
+    sports = { shape = '/s/goals.cdae', pos = { 0, 0, 0 } },
+    sportscol = { shape = '/s/goals_collision.cdae', pos = { 0, 0, 0 } },
+    colliders = { sportscol = { { -1, -1, -1, 1, 1, 3 } } } } }
+  T.check(roads.onTile(msg, 2, B), 'sports equipment geotile accepted')
+  run(2, B)
+  local goals = objsWith('goals.cdae')[1]
+  T.check(goals and goals.fields.collisionType == 'None' and #objsWith('goals_collision') == 0,
+    'goals are drawn beyond the car collision radius')
+  car.x = x
+  run(2, B)
+  T.check(#objsWith('goals_collision') == 0 and objsWith('goals.cdae')[1] == goals,
+    'the collider waits while the car occupies the goal bounds')
+  car.x = x + 20
+  run(2, B)
+  local rigid = objsWith('goals_collision')[1]
+  T.check(rigid and rigid.fields.collisionType == 'Collision Mesh' and objsWith('goals.cdae')[1] == goals,
+    'approaching adds the lean collider without replacing the goals')
+  car.x = x + 2000
+  run(2, B)
+  T.check(#objsWith('goals_collision') == 0 and objsWith('goals.cdae')[1] == goals,
+    'moving away releases collision while the goals remain visible')
+  roads.onDrop({ anchorId = 2, key = key })
+  run(2, B)
+  T.check(#objsWith('goals') == 0, 'dropping sports content removes its visual mesh')
+  roads.COLLIDE_CHECK_S = interval
+end
 T.done('test_roadgeo')

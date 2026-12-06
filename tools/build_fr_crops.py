@@ -3,7 +3,6 @@ import json
 from pathlib import Path
 from random import Random
 
-import numpy as np
 from PIL import Image, ImageDraw, ImageEnhance
 
 from build_rail_crossing_props import Mesh, write_dae
@@ -77,13 +76,8 @@ def _ribbon(mesh, material, points, phase):
         u0, u1 = phase + x*.233, phase + xx*.233
         pts = ((x, y, -.75), (xx, yy, -.75), (xx, yy, tt), (x, y, top))
         uvs = ((u0, 0.), (u1, 0.), (u1, 1.), (u0, 1.))
-        # These cards represent upright stems mixed with inclined leaves. Give each visible side
-        # an upward lighting normal so the side facing away from the sun still picks up daylight.
-        for verts, coords in ((pts, uvs), (pts[::-1], uvs[::-1])):
-            mesh.face(material, verts, coords)
-            normal = mesh.n[-1] * .7 + [0., 0., .72]
-            normal /= np.linalg.norm(normal)
-            mesh.n[-4:] = [normal] * 4
+        # BeamNG's thin-foliage shading uses the opposite face normal for transmitted light.
+        mesh.face(material, pts, uvs)
 
 
 def module(material, height, near, footprint=1.):
@@ -139,7 +133,8 @@ def main():
             lods = [(round(125 * footprint), module(name, height, True, footprint)),
                     (2, module(name, height, False, footprint))]
             write_dae(OUT / f'{shape}.dae', shape, lods, Mesh())
-        materials[name] = {'name': name, 'mapTo': name, 'class': 'Material', 'doubleSided': False,
+        materials[name] = {'name': name, 'mapTo': name, 'class': 'Material', 'doubleSided': True,
+                           'invertBackFaceNormals': True, 'subSurface': True, 'subSurfaceIntensity': 1,
                            'alphaTest': True, 'alphaRef': 66, 'translucent': False, 'castShadows': False,
                            'version': 1.5, 'Stages': [{'baseColorMap': f'{VFS}/{name}_b.color.dds',
                                                       'opacityMap': f'{VFS}/{name}_o.data.dds',

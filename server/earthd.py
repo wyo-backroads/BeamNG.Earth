@@ -3492,12 +3492,25 @@ class Server:
         items = town = None
         wrows, mapped_lamps = [], None
         _bridge_fps, _bridge_ends = [], {}      # 3dmr model bridges over the tile (as blockworker._tile_parts)
+
+        box = roadsmod.tile_bbox(tx, ty)
+        cell_fn = lambda key: self.mapdata.cell(key, layers=("roads",), kind="demand").layers.get("roads")  # noqa: E731
+
+        def drawn(la, lo):      # the block's ground: raised over the low arches as the terrain is (_make_heightmap_here)
+            return roadsmod.block_arch_raise(anchor.tunnels, cell_fn, anchor.frame, la, lo, elev(la, lo),
+                                             (box[0] - 8, box[1] - 8, box[2] + 8, box[3] + 8),
+                                             bridges=lambda: anchor.bridges)
+
+        def drawn_ground(x, y):
+            return roadmeshmod.drawn_ground(anchor.frame, drawn, np.c_[x, y], self.anchor_q(anchor))
+
         if self.buildings:
             # stock towers, containers, billboards and barns; a replaced barn's id is left out of the buildings
             try:
                 import worldprops
                 mapped_lamps = [] if worldprops.MAPPED_LAMPS else None     # (furniture.place draws them)
-                wrows, barn_ids = worldprops.tile_props(anchor.frame, tx, ty, self.mapdata, elev, lamps=mapped_lamps)
+                wrows, barn_ids = worldprops.tile_props(anchor.frame, tx, ty, self.mapdata, elev, lamps=mapped_lamps,
+                                                        ground=drawn_ground)
                 skip = frozenset(skip) | frozenset(barn_ids)
             except Exception as ex:
                 log.warning("world props: tile %s_%s: %s: %s", tx, ty, type(ex).__name__, ex)
@@ -3525,7 +3538,6 @@ class Server:
             town = buildingsmod.coverage(items) < buildingsmod.POLES_COVERAGE
         rwalls = []
         ctx = []
-        box = roadsmod.tile_bbox(tx, ty)
         de_routes = ()      # (the German junction signs' ref ranks near Germany: blockworker._tile_parts' cells, gate)
         if designsmod.enabled(self.dej_on) and designsmod.near(anchor.frame, box):
             reach = 200 if poleprofiles.kit_enabled(Server.pole_profile(self, anchor)) else roadsmod.OVERLAP
@@ -3536,12 +3548,6 @@ class Server:
         frontage_country = streetfront.country_at_tile(anchor.frame, box) if items is not None else None
         if frontage_country == "FR" and signs is None:
             signs = []
-        cell_fn = lambda key: self.mapdata.cell(key, layers=("roads",), kind="demand").layers.get("roads")  # noqa: E731
-
-        def drawn(la, lo):      # the block's ground: raised over the low arches as the terrain is (_make_heightmap_here)
-            return roadsmod.block_arch_raise(anchor.tunnels, cell_fn, anchor.frame, la, lo, elev(la, lo),
-                                             (box[0] - 8, box[1] - 8, box[2] + 8, box[3] + 8),
-                                             bridges=lambda: anchor.bridges)
         cover = []                      # the ground carriageways for the decks' parapets (roadmesh.deck ground=)
         parking_aisles = set()
         near_roads = []             # the ground carriageways near the tile (the median barriers': medians.tile_rows)
@@ -3595,8 +3601,7 @@ class Server:
                                      lamp_region=self.lamp_region(anchor), country=country, pole_profile=pole_profile, signs=signs,
                                      structures=buildingsmod.centres(items, tx, ty) if items else (),
                                      tunnels=anchor.tunnels, walls=rwalls,
-                                     ground=lambda x, y: roadmeshmod.drawn_ground(anchor.frame, drawn, np.c_[x, y],
-                                                                                  self.anchor_q(anchor)),
+                                     ground=drawn_ground,
                                      terrain_paint=self.surface is not None, cover_out=cover,
                                      parking_aisles_out=parking_aisles,
                                      roads_out=near_roads, median_clearance_out=median_clearance,
@@ -3808,14 +3813,14 @@ class Server:
         sport_plan, sport_gear, sport_fences = blockworker._sports_tile(
             self.mapdata, anchor.frame, box, elev, drawn, q, near_roads, chunks, frontage_country, origin)
         mesh = blockworker._with_sports(mesh, sport_plan, anchor.frame, anchor.frame, box, drawn, origin, q)
-        pool_parts = blockworker._swimming_pool_parts(self.mapdata, anchor.frame, box, chunks, near_roads, drives)
-        mesh = blockworker._with_swimming_pools(mesh, pool_parts, anchor.frame, anchor.frame, box, drawn, origin, q)
+        pool_parts = blockworker._swimming_pool_parts(self.mapdata, anchor.frame, box)
+        pool_mesh = blockworker._swimming_pool_mesh(pool_parts, anchor.frame, anchor.frame, box, drawn, origin, q)
+        mesh = plazas.merge(mesh, pool_mesh)
         if sport_fences:
             props = (props or []) + sport_fences
         if self.near_visual != "detail":        # (detail mode: the drawn block paints the squares)
             mesh = blockworker._with_plazas(mesh, anchor.frame, box, drawn, origin, self.surface, q=q)
         tmesh = roadmeshmod.tunnel(chunks, (x0, y0, 0.0), rwalls)
-        tmesh = plazas.merge(tmesh, sport_gear)
         import railways
         rail_cells = _rcells if rail_early is not None else [
             cell_fn(k) for k in roadsmod.cells_of_tile(anchor.frame, tx, ty, railways.REACH_M)]
@@ -4014,6 +4019,7 @@ class Server:
                                    walk_ground=lambda x, y: roadmeshmod.drawn_ground(
                                        anchor.frame, drawn, np.c_[x, y], self.anchor_q(anchor)),
                                    speed_traps=speed_traps, construction=construction,
+                                   sports_gear=sport_gear, pool_mesh=pool_mesh,
                                    french_surfaces=frsurfaces.frame_in_france(anchor.frame, box),
                                    surface_frame=anchor.frame)
 
@@ -5062,12 +5068,15 @@ class Server:
 
         l0_st = {}              # (a provisional block's L0 roads: its painted roads' corridors flattened, l0roads.py)
         def heights():
+            pool_data, pool_post = ({}, None) if provisional else blockworker._pool_terrain(
+                self.mapdata, anchor.frame, cx, cy, self.layout.block, gen, q)
             info = heightmap.generate(anchor.frame, with_fields if field_heights is not None else gen,
                                       os.path.join(self.out_dir, name), cx, cy, q=q,
                                       size=self.layout.block, keep=keep, chunks=None if provisional else anchor.chunks,
                                       ground_at=ground_at,
                                       post=l0roads.post_for(anchor.frame, self.surface, cx, cy, self.layout.block, l0_st)
-                                      if provisional else None, disk=bc.disk if bc is not None else None)
+                                      if provisional else pool_post, disk=bc.disk if bc is not None else None)
+            info.update(pool_data)
             if field_heights is not None:
                 part_s['farmRelief'] = field_heights.seconds
                 if anchor.chunks is not None and field_heights.incomplete:
@@ -8459,7 +8468,7 @@ BOOST_FULL_MAX_S = 300.0    # full priority loading (Server.load_boost's telepor
 # (rs / rx: the road geotiles' skins and exact variants of the anchor; rail / railcol / tunnel: its road tiles' rail and
 # tunnel shapes. Left out until 2026-11-02: kept until the server stopped, GitHub #599's 9 GB session folder)
 ANCHOR_TILE_FILES = ("roads", "road", "walks", "walkcol", "deck", "bld", "bldcol", "bldfar", "wire", "veg", "navgraph",
-                     "rs", "rx", "rail", "railcol", "tunnel", "buscol")
+                     "rs", "rx", "rail", "railcol", "tunnel", "buscol", "sports", "sportscol")
 
 
 def _far_cfg():
@@ -10665,6 +10674,8 @@ class Connection:
     def terrain_msg(self, key, info):
         fast.require(578, "terrain message")
         out = fast._ef.terrain_message(self, key, info, heightmap.SQUARE, surfacemod.MATERIALS)
+        if info.get("poolWater"):
+            out["poolWater"] = info["poolWater"]
         if franceroads.ON and getattr(self.s, "near_visual", None) in BLOCK_DRAWN:
             import frsurfaces
             anchor = self.s.anchors.get(key[0])

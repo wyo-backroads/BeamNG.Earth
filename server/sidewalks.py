@@ -580,8 +580,19 @@ class Builder:
 
     def write_collision(self, path):
         """The lean collision mesh (Builder(collision=True)) as a never-drawn collision shape."""
-        P, T, UV, M = self.col.arrays()
-        return cdae.write(path, P, T, uvs=UV, material=MATERIALS[0], collision_only=True)
+        return write_collision(path, self.col.arrays())
+
+
+def write_collision(path, walks, pools=None):
+    """Physics-only concrete surfaces, with pool basins sharing the sidewalk shape slot."""
+    if walks is None:
+        p, t, uv = pools[:3]
+    else:
+        p, t, uv = walks[:3]
+        if pools is not None:
+            pp, pt, puv = pools[:3]
+            p, t, uv = np.vstack((p, pp)), np.vstack((t, pt + len(p))), np.vstack((uv, puv))
+    return cdae.write(path, p, t, uvs=uv, material=MATERIALS[0], collision_only=True)
 
 
 def write_drawn(path, mesh, origin, french=False, frame=None):

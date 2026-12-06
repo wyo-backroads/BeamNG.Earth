@@ -62,7 +62,8 @@ class _Built:
     """One block built the way blockworker._build does it (heights through the chunk cache and the disk, material
     index, masks, tunnel holes, .ter), and the cache's Build of it."""
 
-    def __init__(self, test, cache_dir, chunks, cx, cy, out, holes=False, surface=None, frame=None, fault=False):
+    def __init__(self, test, cache_dir, chunks, cx, cy, out, holes=False, surface=None, frame=None, fault=False,
+                 pool_data=None):
         frame = frame or test.frame
         name, ter = f"hm_{int(cx)}_{int(cy)}.png", f"hm_{int(cx)}_{int(cy)}.ter"
         self.bc = blockcache.begin(cache_dir, frame, 16, cx, cy, SIZE, test.q, ("test",), None, surface, chunks)
@@ -78,8 +79,15 @@ class _Built:
                 revisit.fault()
             return elev(la, lo)
         keep = {}
+        def pool_cut(u, _keep):
+            import swimmingpools
+            return swimmingpools.carve(u, pool_data['poolCuts'], cx, cy, heightmap.SQUARE)
+
         info = heightmap.generate(frame, counted, os.path.join(out, name), cx, cy, q=test.q, size=SIZE, keep=keep,
-                                  chunks=chunks, ground_at=(0.0, 0.0), disk=self.bc.disk if self.bc else None)
+                                  chunks=chunks, ground_at=(0.0, 0.0), disk=self.bc.disk if self.bc else None,
+                                  post=pool_cut if pool_data is not None else None)
+        if pool_data is not None:
+            info.update(pool_data)
         idx = material_index(keep["u"])
         info["layers"] = surfacemod.write_masks(idx[::-1], out, name[:-4])
         info["surfaceComplete"] = info["roadsComplete"] = True
@@ -134,6 +142,21 @@ class BlockCacheTest(unittest.TestCase):
         d = os.path.join(self.tmp, name)
         os.makedirs(d, exist_ok=True)
         return d
+
+    def test_pool_terrain_and_native_water_survive_a_cache_hit(self):
+        import swimmingpools
+        rim = float(elev(self.frame.lat0, self.frame.lon0)) + .1
+        basin = list(swimmingpools.basins([(np.array(((-5, -3), (5, -3), (5, 3), (-5, 3))),)],
+                                         lambda xy: np.full(len(xy), rim - .08)))
+        pools = {'poolCuts': swimmingpools.excavation(basin), 'poolWater': swimmingpools.native_water(basin)}
+        self.assertEqual(len(pools['poolWater']), 1)
+        miss = _Built(self, self.cache, heightmap.ChunkCache(), 0., 0., self.out('pool-a'), pool_data=pools)
+        hit = _Built(self, self.cache, heightmap.ChunkCache(), 0., 0., self.out('pool-b'))
+        self.assertTrue(miss.kept)
+        self.assertIsNotNone(hit.hit)
+        self.assertEqual(hit.info['poolWater'], pools['poolWater'])
+        self.assertLess(hit.info['groundZ'], pools['poolWater'][0][2] - swimmingpools.DEPTH_M)
+        self.assertEqual(_files(self.out('pool-a'), miss.info, 0, 0), _files(self.out('pool-b'), hit.info, 0, 0))
 
     def test_cached_block_equals_rebuilt(self):
         """A miss keeps the block; a later build (new process: empty memory) is a hit, byte for byte the rebuild's;

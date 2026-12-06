@@ -42,6 +42,17 @@ class DensityTest(unittest.TestCase):
             np.testing.assert_allclose(np.diff(xs), 50., atol=.011)
         self.assertEqual({r[1] for r in rows if r[2] < 0}, {r[1] for r in rows if r[2] > 0})
 
+    def test_regional_delineators_follow_both_sloping_verges(self):
+        ground = lambda x, y: .01 * x + .3 * y
+        box = (-20, -200, 1020, 200)
+        for fid, code in (('test', 'DE'), (next(str(i) for i in range(100)
+                                               if furniture._h01(str(i), 'fr-j6-section-v2') < .08), 'FR')):
+            with self.subTest(country=code):
+                rows = regionalmarkers.place([self.road(fid)], box, lambda *p: code, ground=ground)
+                self.assertTrue(rows)
+                for row in rows:
+                    self.assertAlmostEqual(row[3], ground(*row[1:3]), delta=.006)
+
     def test_fragmented_roads_under_250m_do_not_disappear(self):
         rr = []
         for i in range(10):

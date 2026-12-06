@@ -107,12 +107,12 @@ class MappedPolesTest(unittest.TestCase):
         self.box = (-100., -100., 100., 100.)
         self.clearance = furniture.RoadClearance(ROAD, bounds=self.box)
 
-    def build(self, records, clearance="default"):
+    def build(self, records, clearance="default", ground=None):
         props, wires = [], []
         layers = [infrastructure(self.frame, records)]
         mappedpoles.place(self.frame, self.box, layers, lambda la, lo: np.zeros(np.shape(la)), props, wires,
                           None, everywhere=True,
-                          clearance=self.clearance if clearance == "default" else clearance)
+                          clearance=self.clearance if clearance == "default" else clearance, ground=ground)
         return props, wires
 
     def test_a_pole_mapped_on_the_carriageway_is_moved_off_it(self):
@@ -120,6 +120,22 @@ class MappedPolesTest(unittest.TestCase):
         self.assertEqual(len(props), 1)
         self.assertTrue(self.clearance.clear(props[0]))
         self.assertLessEqual(float(np.hypot(props[0][1], props[0][2] - 2.5)), 3.0 + 0.01)
+
+    def test_relocated_pole_and_wire_footing_follow_drawn_terrain(self):
+        records = [pole("n1", 0., 2.5), pole("n2", 30., 10.), line([[0., 2.5], [30., 10.]])]
+
+        def ground(x, y):
+            return -.25 * y
+
+        props, wires = self.build(records, ground=ground)
+        self.assertEqual(len(props), 2)
+        self.assertGreater(props[0][2], 3.5)
+        for prop in props:
+            self.assertAlmostEqual(prop[3], ground(*prop[1:3]), delta=.0051)
+        self.assertEqual(len(wires), len(furniture.WIRE_ARMS))
+        for span in wires:
+            self.assertEqual(furniture.wire_ends(span), tuple(props))
+            np.testing.assert_allclose(span[[0, -1], 2], [r[3] + furniture.WIRE_Z for r in props])
 
     def test_a_pole_mapped_in_the_middle_of_the_road_is_left_out(self):
         self.assertEqual(self.build([pole("n1", 0., 0.5)])[0], [])

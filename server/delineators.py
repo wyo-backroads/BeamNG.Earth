@@ -38,7 +38,7 @@ def place(roads, box, country_at, clearance_roads, lighting=None):
     return rows
 
 
-def motorway_verges(roads, box, country_at, guardrails, decks=()):
+def motorway_verges(roads, box, country_at, guardrails, decks=(), ground=None):
     """Italian motorway delineators on open outer verges only."""
     import euguardrails
     import fast
@@ -73,4 +73,6 @@ def motorway_verges(roads, box, country_at, guardrails, decks=()):
                 continue
             yaw = math.degrees(dmath.atan2(-travel[0], travel[1])) % 360
             rows.append(['eu_marker_it_motorway', *map(float, q), yaw, 1., 1.15, 0.])
+    import propground
+    propground.seat(rows, ground)
     return rows

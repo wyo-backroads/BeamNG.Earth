@@ -30,6 +30,7 @@ import mapgeom
 import roads
 import build_french_houses as assets
 import mod_textures_dds
+from test_buildings import front_face_hit
 import test_regional_geotiles as regional_geo
 import blockworker as bw
 
@@ -306,6 +307,21 @@ class HouseTest(unittest.TestCase):
             signed_area = np.cross(base[:, 1] - base[:, 0], base[:, 2] - base[:, 0])[:, 2] / 2.
             self.assertTrue(np.all(signed_area < 0.))
             self.assertAlmostEqual(float(-signed_area.sum()), 12. * 9.)
+
+    @unittest.mock.patch("shells.ON", False)
+    def test_pitched_house_eaves_are_visible_looking_up(self):
+        for form in ("gabled", "hipped", "half-hipped"):
+            spec = self.plan(roof_shape=form)
+            c, u, _, hw = fm.model_box(b.drawn_ring(spec))
+            outside = c + np.array([-u[1], u[0]]) * (hw + spec.fr_house["eave"] * .5)
+            eave = spec.height
+            for lite in (False, True):
+                with self.subTest(form=form, lite=lite):
+                    mesh = b.build([(spec, 0., 0.)], lite=lite)
+                    ray = np.array([0., 0., 1.])
+                    hit = front_face_hit(mesh, [*outside, eave - 2.], ray)
+                    self.assertGreater(hit, 1.)
+                    self.assertLess(hit, 2.)
 
     def test_hip_roof_uvs_cover_both_directions(self):
         for width, depth in ((12., 9.), (10., 10.)):

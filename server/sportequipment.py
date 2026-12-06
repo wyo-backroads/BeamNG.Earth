@@ -13,6 +13,8 @@ MATERIALS = (
     'bne_fr_play_red', 'bne_fr_play_rubber', 'bne_fr_fence_mat_white',
     'bne_fr_fence_mat_anthracite', 'bne_sign_black',
 )
+NON_COLLIDING = frozenset(MATERIALS[i] for i in (ROPE, DARK_ROPE, INK))
+_RIGID = np.array([name not in NON_COLLIDING for name in MATERIALS])
 
 
 def _tube(mesh, start, stop, radius, mat, sides=8):
@@ -182,13 +184,14 @@ def _backstop(mesh, floor, width):
         _tube(mesh, top[i], top[i + 1], .020, METAL)
 
 
-def build(items, transform, ground, origin):
+def build(items, transform, ground, origin, *, collider_boxes=None):
     """Return `(positions, triangles, uvs, materials, triangle_materials)` or None.
 
     Items supply `kind, x, y` and optional `yaw` (radians from +X) and `width`.
     `transform` maps the field's local Nx2 points into world XY. `ground` samples
     absolute world heights at those points. A fixture samples its feet, then its
     crossbars and other rigid parts are built on one level at those positions.
+    If supplied, collider_boxes receives each rigid fixture's bounds in world XY and Z.
     """
     built = Mesh()
     default_width = {'soccer_goal': 7.32, 'futsal_goal': 3., 'handball_goal': 3., 'field_hockey_goal': 3.66,
@@ -233,9 +236,15 @@ def build(items, transform, ground, origin):
 
         v = np.asarray(m.p, float)
         offset = len(built.p)
-        positions = np.column_stack((world(v[:, :2]), v[:, 2] + level)) - origin
-        built.p.extend(positions)
-        built.t.extend(np.asarray(m.t, np.int64) + offset)
+        positions = np.column_stack((world(v[:, :2]), v[:, 2] + level))
+        faces = np.asarray(m.t, np.int64)
+        if collider_boxes is not None:
+            rigid = positions[faces[_RIGID[np.asarray(m.tm, np.int64)]].ravel()]
+            if len(rigid):
+                # A small margin covers the collider's lattice-breaking vertex adjustment.
+                collider_boxes.append(np.round(np.r_[rigid.min(0) - .01, rigid.max(0) + .01], 3).tolist())
+        built.p.extend(positions - origin)
+        built.t.extend(faces + offset)
         built.tm.extend(m.tm)
         built.uv.extend(m.uv)
     if not built.t:
@@ -248,10 +257,24 @@ def collision(mesh):
     if mesh is None:
         return None
     vertices, faces, _, names, face_materials = mesh
-    excluded = {MATERIALS[i] for i in (ROPE, DARK_ROPE, INK)}
-    keep = np.array([material not in excluded for material in names], bool)[face_materials]
+    keep = np.array([material not in NON_COLLIDING for material in names], bool)[face_materials]
     if not keep.any():
         return None
     faces = faces[keep]
     use, remapped = np.unique(faces.ravel(), return_inverse=True)
     return vertices[use], remapped.reshape(-1, 3), face_materials[keep]
+
+
+def write(path, collision_path, mesh):
+    """Keep the drawn equipment resident and let only its rigid collider stream near the car."""
+    import cdae
+
+    positions, faces, uvs, materials, ids = mesh
+    cdae.write(path, positions, faces, uvs=uvs, material=materials, tri_materials=ids,
+               object_name='sports', close=False, split_drawn=True)
+    rigid = collision(mesh)
+    if rigid is not None:
+        positions, faces, ids = rigid
+        cdae.write(collision_path, positions, faces, material=materials, tri_materials=ids,
+                   close=False, collision_only=True)
+    return rigid is not None

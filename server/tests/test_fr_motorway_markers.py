@@ -64,7 +64,7 @@ class ArdiereMotorwayMarkersTest(unittest.TestCase):
         blocker = np.array([[14., -50.], [21., -50.], [21., 50.], [14., 50.]])
         self.assertEqual(self.scene(rails=signplacement.Context([blocker]))[0], [])
 
-    def test_reviewed_concession_can_have_a_plain_inferred_radio_board(self):
+    def test_reviewed_concession_has_an_inferred_radio_board_with_aprr_plaque(self):
         row = next(row for row in motorway.INFERRED_RADIO if row[3] == 379)
         frame = geodesy.EnuFrame(row[1] * 1e-7, row[0] * 1e-7)
         known_way = motorway.INFERRED_RADIO[row][0]
@@ -80,17 +80,17 @@ class ArdiereMotorwayMarkersTest(unittest.TestCase):
         with patch.object(frroadmesh, '_italic_label', wraps=frroadmesh._italic_label) as italic:
             emitted, = radio(self.highways)
         self.assertTrue(emitted['inferred'])
-        self.assertEqual(emitted['name'], 'FM 107.7')
-        self.assertNotIn('operator', emitted)
-        italic.assert_not_called()
+        self.assertEqual(emitted['name'], 'FM 107.7 APRR')
+        self.assertEqual(emitted['operator'], 'APRR')
+        self.assertEqual([call.args[1] for call in italic.call_args_list], ['APRR'])
         self.assertEqual(radio(self.highways, occupied=[emitted['pos']]), [])
         self.assertEqual(radio(self.highways + ramp), [])
 
 
 class NationalMotorwayRadioTest(unittest.TestCase):
-    def setUp(self):
+    def configure(self, route, pr):
         schedule = motorway.radio_stations()
-        self.row = next(row for row in schedule if row[2:] == ('A 10', 78))
+        self.row = next(row for row in schedule if row[2:] == (route, pr))
         lon, lat, *_ = self.row
         self.frame = geodesy.EnuFrame(lat*1e-7, lon*1e-7)
         self.travel = np.array(schedule[self.row])
@@ -100,6 +100,9 @@ class NationalMotorwayRadioTest(unittest.TestCase):
         spec = roads.Spec(14., 'paved', False, 'motorway', True, dir=1)
         self.highways = [('one', spec, north, None), ('two', spec, south, None)]
         self.pavement = signplacement.pavement([(7., north), (7., south)])
+
+    def setUp(self):
+        self.configure('A 10', 78)
 
     def radios(self, box=(-50., -50., 50., 50.), *, roads_to_test=None, mapped=()):
         records = motorway.add(self.frame, self.highways if roads_to_test is None else roads_to_test, box,
@@ -131,6 +134,15 @@ class NationalMotorwayRadioTest(unittest.TestCase):
             self.assertEqual(frregulatorysigns._draw(mesh, (0., 0., 0.), self.travel, faces, .93), ['CE22'])
         self.assertTrue(any(call.args[1] == '101.5' for call in text.call_args_list))
 
+    def test_national_branding_follows_the_operator_on_each_section(self):
+        for pr, operator in ((9, 'APRR'), (11, None)):
+            with self.subTest(pr=pr):
+                self.configure('A 75', pr)
+                with patch.object(motorway, 'aprr_plaque', wraps=motorway.aprr_plaque) as plaque:
+                    board, = self.radios()
+                self.assertEqual(board.get('operator'), operator)
+                self.assertEqual(plaque.call_count, int(operator == 'APRR'))
+
     def test_radio_snapshot_keeps_mapped_labels_and_frequencies(self):
         snapshot = json.loads(gzip.decompress(frregulatorysigns.RADIO_DATA.read_bytes()))
         self.assertEqual(snapshot['license'], 'ODbL-1.0')
@@ -147,6 +159,11 @@ class NationalMotorwayRadioTest(unittest.TestCase):
             sites = frregulatorysigns.nearby(frame, (-4., -4., 4., 4.))
             site = next(s for s in sites if s.ident == ident and s.bearing == direction)
             self.assertEqual((site.faces[0].frequency, site.faces[0].plate), (frequency, ('M9Z', operator)))
+            mesh = signmesh.Mesh()
+            with patch.object(frroadmesh, 'lettering', wraps=frroadmesh.lettering) as label:
+                frregulatorysigns._draw(mesh, (0., 0., 0.), self.travel, site.faces, .93)
+            self.assertIn(frequency, {call.args[1] for call in label.call_args_list})
+            self.assertEqual(signmesh.print_ink(signmesh.RED) in mesh.tm, operator == 'APRR')
 
     def test_overlapping_motorway_shoulders_can_leave_a_clear_verge(self):
         roads_to_test = [(fid, spec._replace(width=16.5), line, s) for fid, spec, line, s in self.highways]

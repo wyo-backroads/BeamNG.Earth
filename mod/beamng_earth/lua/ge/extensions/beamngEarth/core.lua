@@ -435,6 +435,7 @@ local function loadBlock(tr, aid, allowShadowSkip)
     groundcover.afterBlockChange()
     M._blockPhotoInstalled(base)
     st.blockMsg = tr            -- (the block in use, as it was sent: a generation swap's rollback installs it again)
+    sea.setPoolWater(aid, tr.poolWater)
     return true, nil, true
   end
   local ok, err = terrain.load(tr.heightmap, sq, maxH, x, y, tr.zBase, layers, base, baseSize, tr.frenchGround)
@@ -447,6 +448,7 @@ local function loadBlock(tr, aid, allowShadowSkip)
     st.blockLoads = (st.blockLoads or 0) + 1
     M._blockPhotoInstalled(base)
     st.blockMsg = tr
+    sea.setPoolWater(aid, tr.poolWater)
   end
   return ok, err
 end
@@ -3346,7 +3348,7 @@ local function onUpdate(dtReal, dtSim)
     t = mark('roads', t)
     farfield.update(gov, (gov.w1 or dtReal * 1000) / 1000, st.cam, st.player)
     t = mark('far', t)
-    sea.update(st.anchorId, st.player)
+    sea.update(st.anchorId, st.player, st.cam)
     -- the trees' own Lua time a frame (trees.lua FRAME_MS), more while the world loads, none in a heavy frame or the
     -- quiet frames round it (governor.lua: a heavy frame stays a lone spike). fill (every new shape at once): only the
     -- real fills - a teleport's cover, the level's start - not a stop, where the player sees each first load's frame

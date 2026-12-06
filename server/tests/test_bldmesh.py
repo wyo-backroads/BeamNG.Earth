@@ -9,6 +9,7 @@ import os
 import random
 import sys
 import unittest
+from unittest import mock
 
 import numpy as np
 
@@ -86,6 +87,7 @@ DIGEST = "09454b3b7c9438ea061efd7037226bc2ff3d3b51ef3cfda795afaefa22ccf82d"
 
 
 class BldMeshTest(unittest.TestCase):
+    @mock.patch.object(bld, "_box_roof_edges", lambda *_: None)  # The render closure is covered in test_buildings.
     def test_pieces_match_try598(self):
         self.assertEqual(digest(bld), DIGEST)
 

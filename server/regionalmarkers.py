@@ -16,7 +16,7 @@ import delineatorprofiles
 CLASSES = {'primary', 'secondary', 'tertiary', 'unclassified'}
 
 
-def place(roads, box, french_at, lighting=None):
+def place(roads, box, french_at, lighting=None, ground=None):
     import furniture as f
     import islands
     # Keep every road for clearance, even those that receive no markers.
@@ -100,4 +100,6 @@ def place(roads, box, french_at, lighting=None):
             right=np.array([-u[1],u[0]])
             q=f.signal_spot(c,u,right,wide,spec.width/2,lines)
             if q is not None:put('j3',q,c[2])
+    import propground
+    propground.seat(rows, ground)
     return rows

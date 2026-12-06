@@ -348,8 +348,8 @@ def generate(frame, elev_fn, path, cx=0.0, cy=0.0, ground_at=(0.0, 0.0), q=Q_DEF
     groundZ is the terrain height at ground_at (None if that point is outside the block). keep (a
     dict, optional) receives "lat", "lon" and "u" of the grid ([gy, gx], gy = north) and write_png's
     "qgrid". chunks: a ChunkCache of this frame (the heights it holds are reused, the new ones added).
-    post(u, keep): the grid's heights changed before they are written (a provisional block's L0 roads, l0roads.py;
-    needs keep, never with chunks: the chunks keep the heights as computed). disk: grid_u_chunked's (with chunks)."""
+    post(u, keep): change the output grid before writing (stand-in roads or pool cuts). Needs keep.
+    Chunked builds pass an independent grid to post and keep the original samples. disk: grid_u_chunked's."""
     if chunks is None:
         u = grid_u(frame, elev_fn, cx, cy, size, keep)
     else:

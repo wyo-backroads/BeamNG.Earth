@@ -62,6 +62,23 @@ def elev(la, lo):
 
 
 class WorldPropsTest(unittest.TestCase):
+    def test_ordinary_props_use_drawn_ground_and_keep_model_lift(self):
+        points = feats("infrastructure", [
+            ("cell", (60., 60.), {"class": "communication_tower"}),
+            ("water", (80., 60.), {"class": "water_tower"}),
+            ("roof", (100., 60.), {"class": "communication_tower", "tags": '{"location":"roof"}'}),
+            ("lamp", (120., 60.), {"class": "street_lamp", "src_record": "n123@1"}),
+        ], mg.POINT)
+        md = FakeMD({"infrastructure": points})
+        old_rows, old_lamps = self.lamps(md)
+        lamps = []
+        rows, _ = wp.tile_props(FRAME, 0, 0, md, elev, lamps=lamps, ground=lambda x, y: 20. + .25 * x)
+        by_x = {r[1]: r[3] for r in rows}
+        self.assertAlmostEqual(by_x[60.], 35. + wp.CELL_LIFT, places=2)
+        self.assertAlmostEqual(by_x[80.], 40. + wp.WATER_LIFT, places=2)
+        self.assertEqual(by_x[100.], next(r[3] for r in old_rows if r[1] == 100.))
+        self.assertEqual(lamps, old_lamps)
+
     # Mapped street lamps (PR #981 by wyo-backroads): OSM nodes, the stock post by lamp_mount, the arm toward the road.
     def lamps(self, md, tx=0, ty=0):
         out = []

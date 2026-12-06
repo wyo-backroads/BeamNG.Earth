@@ -24,6 +24,25 @@ def rect(x, y, w, d):
     return np.array([(x, y), (x + w, y), (x + w, y + d), (x, y + d)], np.float64)
 
 
+def front_face_hit(mesh, origin, ray):
+    """Distance from a camera to the first front-facing triangle, or infinity."""
+    p, _, t, *_ = mesh
+    a, b, c = p[t].transpose(1, 0, 2)
+    ab, ac = b - a, c - a
+    h = np.cross(ray, ac)
+    det = np.einsum("ij,ij->i", ab, h)
+    forward = det > 1e-9
+    if not forward.any():
+        return np.inf
+    ab, ac, h, det = ab[forward], ac[forward], h[forward], det[forward]
+    s = np.array(origin) - a[forward]
+    q = np.cross(s, ab)
+    u, v = np.einsum("ij,ij->i", s, h) / det, q @ ray / det
+    distance = np.einsum("ij,ij->i", ac, q) / det
+    hit = (u >= -1e-9) & (v >= -1e-9) & (u + v <= 1.0 + 1e-9) & (distance > 1e-9)
+    return np.min(distance[hit], initial=np.inf)
+
+
 class PolygonTest(unittest.TestCase):
     def test_clean_ring_ccw_without_collinear(self):
         p = np.array([(0, 0), (0, 10), (5, 10.1), (10, 10), (10, 0), (0, 0)], np.float64)    # clockwise, closed
@@ -613,7 +632,7 @@ class MeshTest(unittest.TestCase):
         mid = P[T].mean(1)
         good = ((mid - c) * n).sum(1) > 0
         nz = n[:, 2] / np.maximum(np.linalg.norm(n, axis=1), 1e-12)
-        good |= (nz < -0.99) & (mid[:, 2] > spec.height - 1.0)     # a cornice's underside faces down
+        good |= (nz < 0) & (mid[:, 2] > spec.height - 1.0)         # soffits, ceilings and cornice bottoms face down
         good |= mid[:, 2] > spec.height + bld.CORNICE_UP_M + 0.01   # roof boxes: their own outsides
         lip = (mid[:, 2] > spec.height) & (mid[:, 2] < spec.height + bld.CORNICE_UP_M + 0.01) & (np.abs(nz) < 0.01)
         good |= lip                                                   # the cornice lip's inner face, above the roof
@@ -652,6 +671,43 @@ class MeshTest(unittest.TestCase):
         direction = np.cross(base[:, 1] - base[:, 0], base[:, 2] - base[:, 0])[:, 2]
         self.assertTrue(np.all(direction < 0.))
         self.assertAlmostEqual(float(-direction.sum()) / 2., 24. * 20.)
+
+    @mock.patch("shells.ON", False)
+    def test_roof_is_opaque_from_below_and_end_wall_meets_ridge(self):
+        ring = rect(0., 0., 16., 8.)
+        for form in ("gabled", "gambrel"):
+            spec = bld.plan(ring, {"class": "house", "roof_shape": form, "height": 8.})
+            self.assertFalse(spec.hf or spec.skel)
+            for lite in (False, True):
+                with self.subTest(form=form, lite=lite):
+                    mesh = bld.build([(spec, 0., 0.)], lite=lite)
+                    up = np.array([0., 0., 1.])
+                    self.assertLess(front_face_hit(mesh, [8., 3., spec.height - 2.], up), 3.)
+                    self.assertLess(front_face_hit(mesh, [8., -.15, spec.height - 2.], up), 3.)
+                    if form == "gabled":
+                        rise = 4. * np.tan(np.radians(bld.roof_pitch(spec)))
+                    else:
+                        shoulder = 4. * bld.GAMBREL_BREAK
+                        low, high = np.tan(np.radians(bld.GAMBREL_PITCHES))
+                        rise = low * (4. - shoulder) + high * shoulder
+                    # The old kernel ends the gable 7 cm below this roof ridge.
+                    ray = np.array([1., 0., 0.])
+                    hit = front_face_hit(mesh, [-2., 4.01, spec.height + rise - 0.035], ray)
+                    self.assertAlmostEqual(hit, 2.)
+
+    @mock.patch("shells.ON", False)
+    def test_ceilings_respect_courtyards_and_compact_pack(self):
+        ring = rect(0., 0., 24., 20.)
+        spec = bld.plan(ring, {"class": "apartments", "height": 12., "roof_shape": "flat"})
+        spec.holes = [rect(7., 6., 8., 6.)[::-1]]
+        items = [(spec, 82., 85.)]
+        up = np.array([0., 0., 1.])
+        for mesh in (bld.build(items), *bld.pack_meshes(items, "sky")):
+            self.assertTrue(np.isfinite(front_face_hit(mesh, [4., 4., 87.], up)))
+            self.assertEqual(front_face_hit(mesh, [11., 9., 87.], up), np.inf)
+        spec.holes = ()
+        mesh, = bld.pack_meshes(items, "sky")
+        self.assertTrue(np.isfinite(front_face_hit(mesh, [11., 9., 87.], up)))
 
     def test_watertight_cornice_leaves_one_flat_roof_surface(self):
         import shells
@@ -2184,12 +2240,15 @@ class MappedRoofShapesTest(unittest.TestCase):
         for shape in self.SHAPES:
             for seed in (0.2, 0.8):
                 s = self.spec(shape, seed)
-                f = self.faces(s)
-                f = f[f[:, :, 2].min(1) >= s.height - 0.5]          # the roof and the walls under it
+                points, _, tris, materials, _, _ = bld.build([(s, 0.0, 0.0)])
+                f = points[tris]
                 n = np.cross(f[:, 1] - f[:, 0], f[:, 2] - f[:, 0])
-                f, n = f[np.linalg.norm(n, axis=1) > 1e-6], n[np.linalg.norm(n, axis=1) > 1e-6]
+                roof = (f[:, :, 2].min(1) >= s.height - 0.5) & (np.linalg.norm(n, axis=1) > 1e-6)
+                f, n, materials = f[roof], n[roof], materials[roof]
                 out = (f.mean(1) - np.array([7.0, 4.5, 0.0]))[:, :2]
-                ok = (n[:, 2] > 1e-6) | ((n[:, :2] * out).sum(1) > 0)
+                looks = bld._Looks(s.seed)
+                underside = np.isin(materials, [looks["bne_marble"][0], looks[bld.frurban.gable_look(s.facade)][0]])
+                ok = (n[:, 2] > 1e-6) | ((n[:, :2] * out).sum(1) > 0) | (underside & (n[:, 2] < -1e-6))
                 self.assertTrue(ok.all(), f"{shape}: {int((~ok).sum())} of {len(ok)} faces look inwards")
 
     def test_each_form_is_its_own_shape(self):

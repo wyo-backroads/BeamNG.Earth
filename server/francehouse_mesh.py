@@ -133,15 +133,21 @@ def _half_hip_dimensions(length, width):
     return width * .42, min(width * .45, length * .40)
 
 
-def roof(m, spec, ze, mats):
+def roof(m, spec, ze, mats, *, collision=False):
     import buildings as b
+    import shells
+
     ring = b.drawn_ring(spec)
+    style = spec.fr_house
     if spec.roof == "flat":
         m.poly([(*p, ze) for p in ring], [(p[0] / 2.4, p[1] / 2.4) for p in ring], mats[spec.roof_mat])
+        if not collision:
+            b._ceiling(m, ring, spec.holes, ze, mats[style["trim"]])
         return
-    style = spec.fr_house
     if style.get("fitted_road_outline"):
         b._hf_roof(m, spec, ring, ze, mats[spec.roof_mat], mats[style["wall"]])
+        if not collision:
+            b._ceiling(m, ring, spec.holes, ze, mats[style["trim"]])
         return
     c, u, hl, hw = model_box(ring)
     v = np.array([-u[1], u[0]])
@@ -151,6 +157,8 @@ def roof(m, spec, ze, mats):
     rm, wall = mats[spec.roof_mat], mats[style["wall"]]
     if style["family"] == "chalet":
         wall = mats[style["timber"]]
+    under = mats[style["trim"]] if not (collision or shells.ON) else None
+
     def p(s, t, h):
         xy = c + u * s + v * t
         return (*xy, h)
@@ -165,7 +173,10 @@ def roof(m, spec, ze, mats):
             # have the same s and |t|, so a side-slope UV collapses the face.
             scale = float(dnp.hypot(1., end_pitch)) / 2.4
             uv = [(t / 2.4, (L - abs(s)) * scale) for s, t, _ in stz]
-        face(m, [p(*r) for r in stz], rm, (0, 0, 1), uv)
+        points = [p(*r) for r in stz]
+        face(m, points, rm, (0, 0, 1), uv)
+        if under is not None:
+            face(m, points, under, (0, 0, -1), uv)
     if spec.roof == "hipped":
         r = 0. if L - W < .01 else L - W
         facet([(-L, -W, z), (L, -W, z), (r, 0, top), (-r, 0, top)])
@@ -337,7 +348,7 @@ def draw(m, spec, gmin, gmax, mats, lite=False, collision=False):
                 for sign in (-1, 1):
                     s = .10 if sign == 1 else length - .10
                     beam(m, a, d, out, s, lo + .1, s + sign * .65, lo + 1.0, timber, .10, coarse=lite)
-    roof(m, spec, top, mats)
+    roof(m, spec, top, mats, collision=collision)
     b._underside(m, ring, spec.holes, bottom, mats[st["wall"]], repeat=2.4)
     if collision or lite or st.get("fitted_road_outline"):
         return

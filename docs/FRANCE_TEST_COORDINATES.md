@@ -67,7 +67,7 @@ For the viaduct, drive east out of Chamoise and then back west toward the tunnel
 | **A6 411** marker and **FM 107.7 APRR** sign | `46.1125780, 4.7615905` and `46.1125753, 4.7616011` | Rendered northbound signs just past the bridge. The first coordinate is the PR marker. |
 | Southbound **l’Ardières** board and blue **PONT** plate | `46.1129146, 4.7613230` and `46.1118981, 4.7608051` | Rendered inferred scenery. Return southbound, starting north of the crossing. |
 | A6 Azergues bridge | `45.9116764, 4.7275203` and `45.9116884, 4.7270604` | Rendered plain **PONT** plates on the two decks. |
-| A6 PR 379 | `46.3835354, 4.8493538` | Rendered sample. Drive toward Paris for the plain FM 107.7 and PR details. |
+| A6 PR 379 | `46.3835354, 4.8493538` | Drive toward Paris for the FM 107.7 board with an APRR plaque and PR details. |
 | A6 PR 247 | `47.3637233, 4.4173231` | Rendered sample of a plain motorway PR sign. |
 | D1084, L’Ain near Chazey-sur-Ain | `45.9071975, 5.2361497` and `45.9070931, 5.2348429` | Rendered. The first point is the black river board and the second is a blue parapet plaque. |
 | A42, L’Ain near Chazey-sur-Ain | `45.9062687, 5.2356671` and `45.9056997, 5.2346352` | Rendered motorway example of the same river board and plain blue parapet plaque. |

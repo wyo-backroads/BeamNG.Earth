@@ -21,8 +21,8 @@ import signmesh
 import signplacement
 
 DATA_PATH = Path(__file__).with_name("data") / "fr_motorway_markers.json.gz"
-DATA_SHA256 = "c576d0263eef6124e9d6c475bcb22c3c774b142b895c27ced6ab2b7a61e2fa4c"
-SIGNATURE = "fr-motorway-pr-5:" + DATA_SHA256
+DATA_SHA256 = "5d9076d3f38104529f144814fbd465da890e453e9d1da3b5736503df438e28b3"
+SIGNATURE = "fr-motorway-pr-6:" + DATA_SHA256
 WIDTH = .43
 GRID = 1_000_000
 # The mapped milestone n14095607907 fixes the longitudinal station. Its pin
@@ -39,7 +39,7 @@ RADIO_GANTRY_CLEAR_M = 110.
 # APRR documents the A6 as part of its concession network and 107.7 as its
 # traffic-information frequency. These two station estimates use real RRN
 # PRs, matched to open ground mainlines tagged operator=APRR in OSM. Neither
-# local survey box contains a mapped radio board. The faces carry no plaque.
+# local survey box contains a mapped radio board.
 # https://voyage.aprr.fr/nos-autoroutes
 # https://voyage.aprr.fr/autoroute-info/frequence-1077
 INFERRED_RADIO = {
@@ -67,7 +67,8 @@ def _catalogue():
         if tuple(row) == ARDIERE_IGN_PR:
             row = list(ARDIERE_OSM_PR)
         grid[row[0] // GRID, row[1] // GRID].append(row)
-    return grid
+    aprr = frozenset(tuple(doc["rows"][index]) for index in doc["aprr"])
+    return grid, aprr
 
 
 def nearby(frame, box):
@@ -79,7 +80,7 @@ def nearby(frame, box):
     c, d = math.ceil(max(lon) * 1e7), math.ceil(max(lat) * 1e7)
     if c < -55_000_000 or a > 100_000_000 or d < 410_000_000 or b > 515_000_000:
         return []
-    grid = _catalogue()
+    grid, _ = _catalogue()
     return [
         row for x in range(a // GRID, c // GRID + 1) for y in range(b // GRID, d // GRID + 1)
         for row in grid.get((x, y), ())
@@ -91,7 +92,8 @@ def nearby(frame, box):
 def radio_stations():
     """Stagger boards on surveyed PRs, alternating carriageway every two km."""
     routes = defaultdict(lambda: defaultdict(list))
-    for entries in _catalogue().values():
+    markers, _ = _catalogue()
+    for entries in markers.values():
         for lon, lat, route, pr in entries:
             routes[route][pr].append((lon, lat, route, pr))
 
@@ -211,18 +213,25 @@ def _radio_board(mesh, base, travel, *, aprr=False):
     top = z + .25
     mesh.box(signmesh.METAL, (0., .058, top / 2), (.035, .035, top / 2))
     radio_face(mesh, z)
-    if not aprr:
-        return
-    plaque_z = 2.02
+    if aprr:
+        aprr_plaque(mesh, 1.86)
+
+
+def aprr_plaque(mesh, bottom, size=RADIO_WIDTH):
+    """Draw the operator plaque below a CE22 radio board."""
+    scale = size / RADIO_WIDTH
+    height = .32 * scale
+    plaque_z = bottom + height/2
     y = frroadmesh.BOARD_FACE_Y
-    frroadmesh.board(mesh, .97, .32, plaque_z, signmesh.WHITE, edge=signmesh.METAL, r=.041)
+    frroadmesh.board(mesh, .97*scale, height, plaque_z, signmesh.WHITE, edge=signmesh.METAL, r=.041*scale)
     red = signmesh.print_ink(signmesh.RED)
     # Angular red ribbons beside the black italic operator legend.
     for stripe in (((-.37, -.075), (-.19, -.075), (-.166, -.036), (-.349, -.036)),
                    ((-.342, -.023), (-.159, -.023), (-.134, .016), (-.321, .016)),
                    ((-.314, .029), (-.127, .029), (-.098, .075), (-.289, .075))):
-        mesh.face(red, [(x, y-signmesh.PRINT_GAP_M, plaque_z+h) for x, h in stripe])
-    frroadmesh._italic_label(mesh, 'APRR', .126, plaque_z, .149, .50, 'black')
+        mesh.face(red, [(x*scale, y-signmesh.PRINT_GAP_M, plaque_z+h*scale) for x, h in stripe])
+    frroadmesh._italic_label(mesh, 'APRR', .126*scale, plaque_z, .149*scale, .50*scale, 'black')
+    return bottom + height
 
 
 def _radio_station(highways, point, direction):
@@ -323,7 +332,7 @@ def _gantry_nearby(gantries, station):
 
 
 def _inferred_radio(roads, station, row, ident, source, french, mesh, pavement, obstacles, rails, occupied,
-                    mapped, gantries, exit_clear):
+                    mapped, gantries, exit_clear, *, aprr):
     if station is None or _mapped_radio_nearby(mapped, station):
         return None
     xy, travel, right, _, half = station
@@ -338,10 +347,13 @@ def _inferred_radio(roads, station, row, ident, source, french, mesh, pavement, 
         if base is None:
             continue
         _, _, route, _ = row
-        _radio_board(mesh, base, travel)
-        return dict(id=ident, kind='motorway-radio', name='FM 107.7', route=route,
-                    pos=base.tolist(), frequency_mhz=107.7, inferred=True, support='right-shoulder-post',
-                    source=source)
+        _radio_board(mesh, base, travel, aprr=aprr)
+        record = dict(id=ident, kind='motorway-radio', name='FM 107.7', route=route,
+                      pos=base.tolist(), frequency_mhz=107.7, inferred=True, support='right-shoulder-post',
+                      source=source)
+        if aprr:
+            record.update(name='FM 107.7 APRR', operator='APRR')
+        return record
     return None
 
 
@@ -356,6 +368,7 @@ def add(frame, roads, box, french, mesh, pavement, obstacles, rails, guardrails_
     way_ids = way_ids or {}
     records = []
     schedule = radio_stations()
+    _, aprr_stations = _catalogue()
     mapped = None
     gantries = None
     for lon, lat, route, pr in nearby(frame, box) if data is None else data:
@@ -389,7 +402,7 @@ def add(frame, roads, box, french, mesh, pavement, obstacles, rails, guardrails_
                 gantries = _gantry_anchors(frame, box)
             radio = _inferred_radio(roads, station, row, radio_id, radio_source, french, mesh, pavement,
                                     obstacles, rails, occupied, mapped, () if reviewed else gantries,
-                                    65. if reviewed else RADIO_EXIT_CLEAR_M)
+                                    65. if reviewed else RADIO_EXIT_CLEAR_M, aprr=reviewed or row in aprr_stations)
             if radio is not None:
                 records.append(radio)
         if pair is None or row in suppressed_pr:

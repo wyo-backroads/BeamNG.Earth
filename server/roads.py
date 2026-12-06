@@ -16063,7 +16063,7 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                 if gore_input is not None and gore_planners is None:
                     plan_gores(guardrail_rows, extra_pavement)
                 props.extend(furniture.off_rail_beds(delineators.motorway_verges(
-                    roads, own_box, country_at, guardrail_rows, [*sign_decks, *extra_pavement]), rail_beds))
+                    roads, own_box, country_at, guardrail_rows, [*sign_decks, *extra_pavement], ground=ground), rail_beds))
             if signs is not None:
                 mesh = sign_mesh if sign_mesh is not None else signmesh.Mesh((x0, y0, 0.))
                 terrain_decks = [*sign_decks, *extra_pavement]
@@ -17054,7 +17054,8 @@ def shape_files(aid, tx, ty):
            "bld": f"bld_{aid}_{tx}_{ty}.cdae", "tunnel": f"tunnel_{aid}_{tx}_{ty}.cdae",
            "rail": f"rail_{aid}_{tx}_{ty}.cdae", "signs": f"signs_{aid}_{tx}_{ty}.cdae", "railcol": f"railcol_{aid}_{tx}_{ty}.cdae",
            "barrier": f"barrier_{aid}_{tx}_{ty}.cdae", "buscol": f"buscol_{aid}_{tx}_{ty}.cdae",
-           "construction": f"construction_{aid}_{tx}_{ty}.cdae"}
+           "construction": f"construction_{aid}_{tx}_{ty}.cdae",
+           "sports": f"sports_{aid}_{tx}_{ty}.cdae", "sportscol": f"sportscol_{aid}_{tx}_{ty}.cdae"}
     for k in range(2, BLD_PARTS_MAX + 1):
         out[f"bld{k}"] = f"bld_{aid}_{tx}_{ty}_{k}.cdae"
     for k in range(2, RAIL_PARTS_MAX + 1):
@@ -17135,7 +17136,7 @@ def write_tile(out_dir, vfs_dir, aid, tx, ty, chunks, walks=None, road_mesh=None
                rail_mesh=None, garage_sound=(), wells=(), guardrail_rows=None, custom_entries=None, decals=True,
                bld_none=False, barrier_mesh=None, barrier_chunks=(), turbines=(), signs=None, towns=None,
                walk_ground=None, speed_traps=(), bus_col=None, cliff_mesh=None, *, toll_plazas=None, construction=None,
-               reward_lights=(), french_surfaces=False, surface_frame=None):
+               reward_lights=(), french_surfaces=False, surface_frame=None, sports_gear=None, pool_mesh=None):
     """Write a tile's chunks (atomically), its sidewalk mesh (walks: build_tile's runs, if any:
     `walks_<a>_<tx>_<ty>.cdae`, announced in the tile as "walk": {shape, pos}) and its road mesh
     (road_mesh: roadmesh.build's result: `road_<a>_<tx>_<ty>.cdae`, "road": {shape, pos}; the mod then
@@ -17194,6 +17195,19 @@ def write_tile(out_dir, vfs_dir, aid, tx, ty, chunks, walks=None, road_mesh=None
         shape = f"tunnel_{aid}_{tx}_{ty}.cdae"
         roadmesh.write(os.path.join(out_dir, shape), tunnel_mesh, close="under", collider=True, french=french_surfaces)
         data["tunnel"] = {"shape": f"{vfs_dir}/{shape}", "pos": [x0, y0, 0.0]}
+    if sports_gear is not None:
+        import roadrecovery
+        import sportequipment
+
+        x0, y0, _, _ = tile_bbox(tx, ty)
+        shape = f"sports_{aid}_{tx}_{ty}.cdae"
+        col = f"sportscol_{aid}_{tx}_{ty}.cdae"
+        written = roadrecovery.detail('sports equipment mesh', sportequipment.write, os.path.join(out_dir, shape),
+                                      os.path.join(out_dir, col), sports_gear[0], recovery_tile=(tx, ty))
+        if written is not None:
+            data["sports"] = {"shape": f"{vfs_dir}/{shape}", "pos": [x0, y0, 0.0]}
+        if written:
+            data["sportscol"] = {"shape": f"{vfs_dir}/{col}", "pos": [x0, y0, 0.0]}
     if guardrail_rows:              # mapped guard rails and the median barriers (guardrails / medians): Forest rows
         import guardrails
         data["guardrails"] = {"items": guardrail_rows, "groups": list(guardrails.groups_for(guardrail_rows))}
@@ -17242,6 +17256,7 @@ def write_tile(out_dir, vfs_dir, aid, tx, ty, chunks, walks=None, road_mesh=None
         if roadrecovery.detail('worksite mesh', mesh.write, os.path.join(out_dir, shape)):
             data["construction"] = {"shape": f"{vfs_dir}/{shape}", "pos": [x0, y0, 0.0]}
             data["constructionSigns"] = records
+    walk_collision = None
     if walks:
         x0, y0, _, _ = tile_bbox(tx, ty)
         b = sidewalks.Builder((x0, y0, 0.0), collision=True, ground=walk_ground)
@@ -17253,10 +17268,18 @@ def write_tile(out_dir, vfs_dir, aid, tx, ty, chunks, walks=None, road_mesh=None
             data["walk"] = {"shape": f"{vfs_dir}/{shape}", "pos": [x0, y0, 0.0]}
             if sidewalks.V2 and np.any(b.arrays()[3] == sidewalks.BRICK):
                 data["walk"]["townBrick"] = True
-            shape = f"walkcol_{aid}_{tx}_{ty}.cdae"     # the lean physics-only mesh (the drawn one then only renders)
-            b.write_collision(os.path.join(out_dir, shape))
-            data["walkcol"] = {"shape": f"{vfs_dir}/{shape}", "pos": [x0, y0, 0.0]}
+            walk_collision = b.col.arrays()
     boxes = collider_boxes(walks if data.get("walk") else None, chunks if data.get("deck") else None)
+    if walk_collision is not None or pool_mesh is not None:
+        import swimmingpools
+        x0, y0, _, _ = tile_bbox(tx, ty)
+        origin = [x0, y0, 0.0]
+        shape = f"walkcol_{aid}_{tx}_{ty}.cdae"
+        sidewalks.write_collision(os.path.join(out_dir, shape), walk_collision, pool_mesh)
+        data["walkcol"] = {"shape": f"{vfs_dir}/{shape}", "pos": origin}
+        boxes["walkcol"] = boxes.get("walk", []) + swimmingpools.collider_boxes(pool_mesh, origin)
+    if "sportscol" in data:
+        boxes["sportscol"] = sports_gear[1]
     if barrier_mesh is not None:
         import medianbarriers
         x0, y0, _, _ = tile_bbox(tx, ty)
@@ -17274,8 +17297,6 @@ def write_tile(out_dir, vfs_dir, aid, tx, ty, chunks, walks=None, road_mesh=None
                    collision_only=True)
         data["buscol"] = {"shape": f"{vfs_dir}/{shape}", "pos": [x0, y0, 0.0]}
         boxes["buscol"] = bus_col[1]
-    if "walk" in boxes and data.get("walkcol"):
-        boxes["walkcol"] = boxes["walk"]
     if bld is None and bld_none:
         data["bldNone"] = True
     if bld is not None:             # buildings.road_tile: the tile's buildings, colliding ("bld")

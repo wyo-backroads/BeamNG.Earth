@@ -282,7 +282,7 @@ def planar(fields_in_tile, box):
     return plazas.merge_many(pieces)
 
 
-def equipment(fields_in_tile, box, ground, origin, roads=()):
+def equipment(fields_in_tile, box, ground, origin, roads=(), *, collider_boxes=None):
     """Own each fixed prop by the anchor shown in its input layout."""
     import plazas
     import sportequipment
@@ -299,7 +299,7 @@ def equipment(fields_in_tile, box, ground, origin, roads=()):
         keep = owned & _inside(field, points) & ~blocked.near(points, 1.)
         picked = [e for e, yes in zip(items, keep) if yes]
         if picked:
-            meshes.append(sportequipment.build(picked, field.world, ground, origin))
+            meshes.append(sportequipment.build(picked, field.world, ground, origin, collider_boxes=collider_boxes))
     return plazas.merge_many(meshes)
 
 

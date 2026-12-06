@@ -71,11 +71,13 @@ BILL_ROAD_M = 120.0
 ROAD_MARGIN_M = 140.0
 
 
-def tile_props(frame, tx, ty, md, elev, lamps=None):
+def tile_props(frame, tx, ty, md, elev, lamps=None, *, ground=None):
     """(rows, barn ids) of road tile (tx, ty). barn ids are the footprints replaced by the stock barn
     (buildings.road_tile_items skip). elev(lat, lon) is the ground. md None, or a cell that cannot be
     read, yields nothing of that layer. lamps: a list that gets the rows of the mapped street lamps on and within
-    LAMP_NEAR_M of the tile (_street_lamps; furniture.place's mapped_lamps draws the tile's own), None: none made."""
+    LAMP_NEAR_M of the tile (_street_lamps; furniture.place's mapped_lamps draws the tile's own), None: none made.
+    ground(x, y) resolves the ordinary freestanding props against the rendered terrain. The lamp mounting pipeline
+    resolves its own support and the farm props model their own foundations."""
     import buildings
     import roads
     if md is None:
@@ -129,10 +131,17 @@ def tile_props(frame, tx, ty, md, elev, lamps=None):
     farm = _farm_rows(frame, tx, ty, md, elev, box, land, blds, placed)
     if not placed:
         return farm, skip
-    lat = np.array([p["lat"] for p in placed], np.float64)
-    lon = np.array([p["lon"] for p in placed], np.float64)
-    _, _, z = frame.geodetic_to_enu(lat, lon, np.asarray(elev(lat, lon), np.float64))
-    z = np.asarray(z, np.float64)
+    z = np.full(len(placed), np.nan)
+    if ground is not None:
+        on_ground = np.array(["lamp_id" not in p and p.get("ground", True) for p in placed])
+        if on_ground.any():
+            xy = np.array([(p["x"], p["y"]) for p, on in zip(placed, on_ground) if on])
+            z[on_ground] = ground(*np.round(xy, 2).T)
+    missing = ~np.isfinite(z)
+    if missing.any():
+        lat = np.array([p["lat"] for p, use in zip(placed, missing) if use], np.float64)
+        lon = np.array([p["lon"] for p, use in zip(placed, missing) if use], np.float64)
+        z[missing] = frame.geodetic_to_enu(lat, lon, np.asarray(elev(lat, lon), np.float64))[2]
     rows = []
     for p, zz in zip(placed, z):
         row = [p["group"], round(p["x"], 2), round(p["y"], 2), round(float(zz) + p["lift"], 2),
@@ -557,7 +566,7 @@ def _calais_water(frame, box):
     return (float(x), float(y)) if z > -1000. and x0 - 15. <= x < x1 + 15. and y0 - 15. <= y < y1 + 15. else None
 
 
-def _ground_water(feats, i):
+def _at_ground(feats, i):
     tags = _tags_of(feats, i)
     if str(tags.get("location")).lower() in {"roof", "rooftop", "underground", "indoor"}:
         return False
@@ -602,7 +611,7 @@ def water_building_ids(frame, box, layers, infrastructure=()):
         if cls is None:
             continue
         for i in np.flatnonzero(np.isin(cls, tuple(WATER_CLASSES))):
-            if int(feats.kind[i]) not in (mapgeom.POINT, mapgeom.POLYGON) or not _ground_water(feats, i):
+            if int(feats.kind[i]) not in (mapgeom.POINT, mapgeom.POLYGON) or not _at_ground(feats, i):
                 continue
             xy = _ring_xy(feats, i, frame)
             if xy is None:
@@ -658,16 +667,17 @@ def _towers(frame, feats, rows, box, placed):
             continue
         fid = ids[i] if ids is not None else (round(x, 1), round(y, 1))
         la, lo = _ll(frame, x, y)
+        ground = _at_ground(feats, i)
         if kind in WATER_CLASSES:
             import franceroads
             import geotiles
             if franceroads.ON and _water_ids(feats, i) & CAL_WATER_IDS:
                 continue  # the reviewed tower uses exact tile ownership and its surveyed site and height
-            if _ground_water(feats, i) and _french_water(la, lo):
+            if ground and _french_water(la, lo):
                 if not geotiles.box_owns(box, x, y):
                     continue
                 group, h, lift = FR_WATER_GROUP, FR_WATER_H * water_scale(feats, i, FR_WATER_H), 0.
-        placed.append({"group": group, "x": x, "y": y, "lat": la, "lon": lo, "lift": lift, "h": h,
+        placed.append({"group": group, "x": x, "y": y, "lat": la, "lon": lo, "lift": lift, "h": h, "ground": ground,
                        "yaw": _hash(fid, "yaw") * 360.0, "rank": 0.0})
 
 
@@ -696,6 +706,7 @@ def _billboards(frame, feats, rows, box, roads_xy, placed):
             continue
         la, lo = _ll(frame, x, y)
         placed.append({"group": "billboard", "x": x, "y": y, "lat": la, "lon": lo, "lift": BILL_LIFT,
+                       "ground": _at_ground(feats, i),
                        "h": BILL_H, "yaw": yaw, "rank": _hash(fid, "face") * 0.3})
 
 

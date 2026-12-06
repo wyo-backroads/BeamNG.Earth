@@ -417,6 +417,10 @@ def _post_locations(site, road, travel, eyes, line, station, sense, edge, side, 
 
 def _draw_plate(mesh, width, height, plate):
     kind, text = plate
+    if plate == ('M9Z', 'APRR'):
+        from frmotorwaymarkers import aprr_plaque
+
+        return aprr_plaque(mesh, height, width) + .035
     if kind == 'M6A' or kind in frregulatorymesh.PARKING_EXTENTS:
         return frregulatorymesh.parking_plate(mesh, width, height, kind, text)
     lines = _WINTER_LINES.get(text, (text,))

@@ -2939,6 +2939,24 @@ def _underside(m, ring, holes, z, mat, *, repeat=None):
         _bld.bld_lid(m, np.asarray(ring, np.float64), float(z), repeat, True, mat)
 
 
+def _ceiling(m, ring, holes, eave, mat):
+    """Opaque interior face below the eave, clear of the outer roof and its courtyard."""
+    import shells
+
+    # The optional solid-shell pass already closes exposed edges. Adding an internal
+    # one-sided plane there would make its own open loop and an extra upward face.
+    if not shells.ON:
+        _underside(m, ring, holes, eave - 0.04, mat, repeat=ROOF_UV_M)
+
+
+def _soffit(m, outer, inner, mat):
+    """Bridge a CCW eave outline to the facade with downward-facing faces."""
+    uv = ((0.0, 0.995), (0.02, 0.995), (0.02, 0.999), (0.0, 0.999))
+    for i in range(len(outer)):
+        j = (i + 1) % len(outer)
+        m.quad(outer[i], inner[i], inner[j], outer[j], *uv, mat)
+
+
 # The straight skeleton's roofs (earthfast skeleton_roof, research 2026-11-10): gabled, hipped, half-hipped and pyramidal
 # roofs on an outline that is no rectangle (Spec.hf) and over a block's yards are its hipped roof (each wall's slope
 # up to where the wavefront met; an L or a T house's wings each hipped), SKEL_CAP_M high at most without a mapped roof
@@ -3002,6 +3020,10 @@ def _skel_roof(m, spec, ring, z_eave, rm, fac):
         tri, grad, gab = fast._ef.skeleton_roof(
             np.ascontiguousarray(eave), holes, float(k), float(z_eave - drop),
             float(spec.skel_cap + drop) if spec.skel_cap else 0.0, False)
+        if len(grad):
+            # The eave slopes meet the walls at z_eave. Close the exposed strip
+            # under those slopes, without spanning any courtyard.
+            _soffit(m, [(*xy, z_eave - drop) for xy in eave], [(*xy, z_eave) for xy in ring], fac)
     if not len(grad):       # (no eaves, or the skeleton failed on the eave line: the roof on the walls, as before)
         tri, grad, gab = fast._ef.skeleton_roof(
             np.ascontiguousarray(np.asarray(ring, np.float64)[:, :2]), holes, float(k), float(z_eave),
@@ -3232,8 +3254,71 @@ def _roof(m, spec, ring, z_eave, mat_idx, lite=False):
                   [float(v) for v in (EAVE_M, ROOF_UV_M, SKILLION_PITCH, ROUND_RISE, ROUND_SEGS, *GAMBREL_PITCHES,
                                       GAMBREL_BREAK, *MANSARD_PITCHES, MANSARD_INSET_M, HALF_HIP, CHIMNEY_SHARE,
                                       *CHIMNEY_HALF_M, CHIMNEY_OVER_M, CHIMNEY_MAX_M2, 0.0)])
+    if spec.roof != "round":
+        _box_roof_edges(m, spec, c, u, hl, hw, z_eave, hi, wm)
     if not lite and spec.roof == 'mansard' and getattr(spec, 'fr_detail', None) == 'historic':
         frurban.mansard_detail(m, spec, ring, c, u, hl, hw, z_eave, mat_idx)
+
+
+def _box_roof_edges(m, spec, c, u, hl, hw, eave, hi, mat):
+    """Finish the box roof's exposed underside and the slit atop its native gable."""
+    if getattr(spec, "across", False):
+        u, hl, hw = np.array([-u[1], u[0]]), hw, hl
+    v = np.array([-u[1], u[0]])
+    length, width = hl + EAVE_M, hw + EAVE_M
+    k = dmath.tan(math.radians(roof_pitch(spec)))
+    edge = eave - EAVE_M * k
+    peak = eave + hw * k
+    outer = [(-width, edge), (width, edge)]
+    inner = [(-hw, eave), (hw, eave)]
+    gable = None
+    if spec.roof == "gabled":
+        outer.insert(1, (0.0, peak))
+        inner.insert(1, (0.0, peak))
+        gable = hw, eave
+    elif spec.roof == "gambrel":
+        low, high = (dmath.tan(math.radians(p)) for p in GAMBREL_PITCHES)
+        shoulder = hw * GAMBREL_BREAK
+        shoulder_z = eave + (hw - shoulder) * low
+        peak = shoulder_z + shoulder * high
+        middle = [(-shoulder, shoulder_z), (0., peak), (shoulder, shoulder_z)]
+        outer = [(-width, eave - EAVE_M * low), *middle, (width, eave - EAVE_M * low)]
+        inner[1:1] = middle
+        gable = shoulder, shoulder_z
+    elif spec.roof == "half-hipped":
+        shoulder = width * HALF_HIP
+        outer_z = peak - shoulder * k
+        end_run = min(length, shoulder)
+        fraction = min(1., EAVE_M / end_run)
+        inner_w = min(hw, shoulder * (1. - fraction))
+        inner_z = outer_z + (peak - outer_z) * fraction
+        outer[1:1] = [(-shoulder, outer_z), (shoulder, outer_z)]
+        inner[1:1] = [(-inner_w, inner_z), (inner_w, inner_z)]
+    elif spec.roof == "skillion":
+        rise = getattr(spec, "roof_h", None)
+        slope = rise / (2. * max(hw, 0.5)) if rise else dmath.tan(math.radians(SKILLION_PITCH))
+        outer = [(t, eave + (hi * t + hw) * slope) for t in (-width, width)]
+        inner = [(t, eave + (hi * t + hw) * slope) for t in (-hw, hw)]
+    elif spec.roof == "mansard":
+        edge = eave - EAVE_M * dmath.tan(math.radians(MANSARD_PITCHES[0]))
+        outer = [(-width, edge), (width, edge)]
+
+    def at(s, t, z):
+        return (*(c + u * s + v * t), z)
+
+    _soffit(m, [at(length, *p) for p in outer] + [at(-length, *p) for p in reversed(outer)],
+            [at(hl, *p) for p in inner] + [at(-hl, *p) for p in reversed(inner)], mat)
+    if gable is not None:
+        # The box kernel stops the end wall 7 cm below the peak. Match its
+        # upper seams and continue them to the actual roof at the wall plane.
+        shoulder, shoulder_z = gable
+        a, b, top = (0.0, .995), (.02, .995), (.01, .999)
+        for side in (-1.0, 1.0):
+            s = side * hl
+            left, right = at(s, -side * shoulder, shoulder_z), at(s, side * shoulder, shoulder_z)
+            old, new = at(s, 0., peak - EAVE_M * .2), at(s, 0., peak)
+            m.tri(left, old, new, a, top, top, mat)
+            m.tri(old, right, new, top, b, top, mat)
 
 
 # The engine draws a shape's mesh with 16-bit indices: past 65,535 vertices they wrap and triangles join far-apart
@@ -3663,6 +3748,7 @@ def build(specs_and_ground, lite=False, *, variety=True):
         for hole in (spec.holes or ()):               # (a courtyard's walls, facing the yard: the hole clockwise)
             _walls(m, spec, hole, z0, z_eave, mat_idx, lite, hole=True)
         _underside(m, ring, spec.holes, z0, mat_idx[spec.facade])
+        _ceiling(m, ring, spec.holes, z_eave, mat_idx["bne_marble"])
         _roof(m, spec, ring, z_eave, mat_idx, lite)
         if spec.roof == "flat" and not spec.plain and spec.floors <= 6 and not lite:
             _cornice(m, spec, ring, z_eave, mat_idx)
@@ -8522,6 +8608,7 @@ def _sky_mesh(items, day=False, *, foundations=False):
         m.poly([(p[0], p[1], float(z)) for p, z in zip(ring, zt)], [uv] * n, roof)
         if foundations:
             _underside(m, ring, (), z0, (mi, _sky_colour(spec.facade, f, facade_mean)))
+            _ceiling(m, ring, (), z1, roof)
         if spec.roof == "pyramidal":    # (a tower's crown or a spire: its apex over the middle, sky_items)
             c = ring.mean(0)
             top = (c[0], c[1], z1 + oriented_box(ring)[3] * dmath.tan(math.radians(roof_pitch(spec))))

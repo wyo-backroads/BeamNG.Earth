@@ -164,10 +164,11 @@ WIRE_Z = 7.9                    # m above the pole's base (s_powerpole_3wire: 8.
 WIRE_SAG = 0.012                # sag per metre of span
 WIRE_SEG_M = 5.0
 WIRE_R = 0.012                  # m half width of a wire's ribbons
+WIRE_MAX_SPAN_M = 80.0
 WIRE_VERTS_MAX = 60000          # a tile's wire mesh at most (the engine's 16-bit index buffers; railways.VERTS_MAX)
 
 
-def wire_lines(poles, anchors=None, radius=None, max_span=80.0):
+def wire_lines(poles, anchors=None, radius=None, max_span=WIRE_MAX_SPAN_M):
     """Polylines (k, 3) of the wires between consecutive poles [(x, y, z, yaw_deg)] of one road side."""
     out = []
     for (x0, y0, z0, w0), (x1, y1, z1, w1) in zip(poles[:-1], poles[1:]):
@@ -1399,6 +1400,7 @@ def place(roads, walks, box, curb_h=0.15, wires=None, town=False, left_hand=Fals
     pole_at = poleprofiles.selector(pole_profile, pole_frame)
     kit_at = poleprofiles.kit_selector(pole_profile, pole_frame)
     import euguardrails
+    import propground
 
     french_benches = (str(country or '').upper() == 'FR' and poleprofiles.kit_enabled(pole_profile)
                       and euguardrails.enabled())
@@ -1469,12 +1471,15 @@ def place(roads, walks, box, curb_h=0.15, wires=None, town=False, left_hand=Fals
         return False
 
     rows = []
+    walk_rows = []
     lit = set(french_ring_lit)
     if french_ring_lit:
         import frroundaboutlights
 
-        rows.extend(frroundaboutlights.lamps(roads, french_ring, french_ring_lit, box, clearance, mapped_lamps,
-                                            ground, on_bed, curb_h))
+        ring_lamps = frroundaboutlights.lamps(roads, french_ring, french_ring_lit, box, clearance, mapped_lamps,
+                                             ground, on_bed, curb_h)
+        rows.extend(ring_lamps)
+        walk_rows.extend(ring_lamps)
     for wk in walks:
         fid = wk.get("fid")
         if fid is None or "pts" not in wk or fid not in by_fid:
@@ -1531,6 +1536,7 @@ def place(roads, walks, box, curb_h=0.15, wires=None, town=False, left_hand=Fals
                             if row[0] == frornatelamps.GROUP and np.any(((mapped_xy-q)**2).sum(1) < 3.0**2):
                                 continue
                     rows.append(row)
+                    walk_rows.append(row)
         rule = spacing_of.get(spec.cls)
         # (none along a mountain pass road: no line follows the Stelvio's hairpins, Mapillary 2026-10-31; nor the
         # country roads' below)
@@ -1541,13 +1547,15 @@ def place(roads, walks, box, curb_h=0.15, wires=None, town=False, left_hand=Fals
                 lit.add(fid)
                 run_poles = []
                 ph = _h01(fid, "tphase") * TOWN_POLE_SPACING
-                for p, out, _ in _stations(run, line, TOWN_POLE_SPACING, ph, END_CLEAR_M, side):
-                    q = p[:2] - out * (w / 2 - 0.6)
+                stations = _stations(run, line, TOWN_POLE_SPACING, ph, END_CLEAR_M, side)
+                points = [p[:2] - out * (w / 2 - 0.6) for p, out, _ in stations]
+                bases = propground.heights(points, [p[2] for p, _, _ in stations], ground, (wk,))
+                for (p, out, _), q, base_z in zip(stations, points, bases):
                     if on_bed(q):
                         continue
                     yaw = _yaw(out[0], out[1])
-                    pole_style = pole_at(fid, float(q[0]), float(q[1]), float(p[2]))
-                    pole = [pole_style.group, round(float(q[0]), 2), round(float(q[1]), 2), round(float(p[2]), 2),
+                    pole_style = pole_at(fid, float(q[0]), float(q[1]), float(base_z))
+                    pole = [pole_style.group, round(float(q[0]), 2), round(float(q[1]), 2), round(float(base_z), 2),
                             round(yaw, 1), 1.0, pole_style.height, 0.0]
                     if not clearance.clear(pole):
                         if wires is not None and len(run_poles) > 1:
@@ -1556,7 +1564,7 @@ def place(roads, walks, box, curb_h=0.15, wires=None, town=False, left_hand=Fals
                         continue
                     k = int(round((float(_project(line, q[None])[0]) - ph) / TOWN_POLE_SPACING))
                     lamp = ([G_POLELAMP, round(float(q[0]), 2), round(float(q[1]), 2),
-                             round(float(p[2]) + POLE_LAMP_Z, 2), round(yaw, 1), 1.0, 1.1, 0.0]
+                             round(float(base_z) + POLE_LAMP_Z, 2), round(yaw, 1), 1.0, 1.1, 0.0]
                             if lamp_ok(fid) and pole_lamp(spec.cls, k, region) else None)
                     # (with its arm: the next tile's span to it goes when the arm culls the pole there)
                     run_poles.append((pole[1], pole[2], pole[3], pole[4], pole_style, lamp))
@@ -1589,9 +1597,11 @@ def place(roads, walks, box, curb_h=0.15, wires=None, town=False, left_hand=Fals
                     if not decorated(G_STREET_TREE, p, out, k):
                         continue
                     h = 6.5 + 3.5 * _h01(fid, side, k, "th")
-                    rows.append([G_STREET_TREE, round(float(q[0]), 2), round(float(q[1]), 2), round(float(p[2] + curb_h), 2),
-                                 round(_h01(fid, side, k, "ty") * 360.0, 1), 1.0, round(h, 1),
-                                 round(_h01(fid, side, k, "tr"), 3)])
+                    row = [G_STREET_TREE, round(float(q[0]), 2), round(float(q[1]), 2), round(float(p[2] + curb_h), 2),
+                           round(_h01(fid, side, k, "ty") * 360.0, 1), 1.0, round(h, 1),
+                           round(_h01(fid, side, k, "tr"), 3)]
+                    rows.append(row)
+                    walk_rows.append(row)
         if development is not None or spec.urban:
             # fire hydrants at the curb (US practice ~90-150 m apart), alternating sides
             put(G_HYDRANT, HYDRANT_SPACING, _h01(fid, "hyd") * HYDRANT_SPACING + (HYDRANT_SPACING / 2 if side < 0 else 0),
@@ -1624,8 +1634,13 @@ def place(roads, walks, box, curb_h=0.15, wires=None, town=False, left_hand=Fals
                 lambda out: _yaw(-out[0], -out[1]), optional=True)
     if bench_candidates:
         rows.extend(frbenches.spaced_inferred(bench_candidates, box))
-    rows.extend(junction_props(roads, box, curb_h, left_hand, decks, signals, country, priority, ground, clearance,
-                                sign_obstacles=sign_obstacles, de_on=de_on, de_ctx=de_ctx, de_ctl=de_ctl))
+    control_rows = junction_props(roads, box, curb_h, left_hand, decks, signals, country, priority, ground, clearance,
+                                  sign_obstacles=sign_obstacles, de_on=de_on, de_ctx=de_ctx, de_ctl=de_ctl)
+    rows.extend(control_rows)
+    # Keep switchable signals where their traffic controller expects them.
+    walk_rows.extend(row for row in control_rows if row[0] not in SIGNAL_HEIGHTS)
+    propground.seat(walk_rows, ground, walks)
+    verge_runs = []
     for fid, spec, line, _ in roads:
         if fid in lit or len(line) < 2:
             continue
@@ -1660,10 +1675,27 @@ def place(roads, walks, box, curb_h=0.15, wires=None, town=False, left_hand=Fals
         if not len(s):
             continue
         P, D = _at(line, s)
+        side_normals = side * np.column_stack((-D[:, 1], D[:, 0]))
+        points = P[:, :2] + side_normals * (spec.width / 2 + (POLE_OFF_M if poles else LAMP_EDGE_M))
+        # Include neighbours that can share a wire without querying the full source way's terrain.
+        pad = WIRE_MAX_SPAN_M + .02 if poles and wires is not None else .02
+        near = np.flatnonzero(((points >= [x0-pad, y0-pad]) & (points <= [x1+pad, y1+pad])).all(axis=1))
+        if len(near):
+            verge_runs.append((fid, spec, highway, drawn, poles, near, points[near], side_normals[near], P[near, 2]))
+    bases = propground.heights(np.concatenate([r[6] for r in verge_runs]),
+                               np.concatenate([r[8] for r in verge_runs]), ground) if verge_runs else ()
+    offset = 0
+    for fid, spec, highway, drawn, poles, stations, points, normals, _ in verge_runs:
+        base_zs = bases[offset:offset + len(stations)]
+        offset += len(stations)
         run = []
-        for k, (p, d) in enumerate(zip(P, D)):
-            n = np.array([-d[1], d[0]]) * side
-            q = p[:2] + n * (spec.width / 2 + (POLE_OFF_M if poles else LAMP_EDGE_M))
+        previous = -1
+        for k, q, n, base_z in zip(stations, points, normals, base_zs):
+            if k != previous + 1 and run:
+                if wires is not None:
+                    wires.extend(_own_spans(run, box))
+                run = []
+            previous = k
             inside = _owns(box, q[0], q[1])
             if on_bed(q):
                 if len(run) > 1 and wires is not None:
@@ -1675,15 +1707,15 @@ def place(roads, walks, box, curb_h=0.15, wires=None, town=False, left_hand=Fals
                     h = (HIGHWAY_LAMP_H["na" if _na(region) else None] if highway and not spec.link
                          else LAMP_H[G_LAMP])
                     group = G_LAMP
-                    if town and spec.cls in {"residential", "tertiary", "unclassified", "living_street"} and _h01(fid, "lantern") < .7 and kit_at(*q, p[2]):
+                    if town and spec.cls in {"residential", "tertiary", "unclassified", "living_street"} and _h01(fid, "lantern") < .7 and kit_at(*q, base_z):
                         group, h = "fr_lantern", 5.4
-                    rows.append([group, round(float(q[0]), 2), round(float(q[1]), 2), round(float(p[2]), 2),
+                    rows.append([group, round(float(q[0]), 2), round(float(q[1]), 2), round(float(base_z), 2),
                                  round(_yaw(-n[0], -n[1]), 1), 1.0, h, 0.0])
                 continue
             # the cross-arm (local x) across the road, the wires (local y) along it
             yaw = _yaw(n[0], n[1])
-            pole_style = pole_at(fid, float(q[0]), float(q[1]), float(p[2]))
-            pole = [pole_style.group, round(float(q[0]), 2), round(float(q[1]), 2), round(float(p[2]), 2),
+            pole_style = pole_at(fid, float(q[0]), float(q[1]), float(base_z))
+            pole = [pole_style.group, round(float(q[0]), 2), round(float(q[1]), 2), round(float(base_z), 2),
                     round(yaw, 1), 1.0, pole_style.height, 0.0]
             if not clearance.clear(pole):
                 if len(run) > 1 and wires is not None:
@@ -1691,7 +1723,7 @@ def place(roads, walks, box, curb_h=0.15, wires=None, town=False, left_hand=Fals
                 run = []
                 continue
             lamp = ([G_POLELAMP, round(float(q[0]), 2), round(float(q[1]), 2),
-                     round(float(p[2]) + POLE_LAMP_Z, 2), round(yaw, 1), 1.0, 1.1, 0.0]
+                     round(float(base_z) + POLE_LAMP_Z, 2), round(yaw, 1), 1.0, 1.1, 0.0]
                     if drawn and pole_lamp(spec.cls, k, region) else None)
             run.append((pole[1], pole[2], pole[3], pole[4], pole_style, lamp))
             if inside:
@@ -1705,7 +1737,7 @@ def place(roads, walks, box, curb_h=0.15, wires=None, town=False, left_hand=Fals
     if poleprofiles.kit_enabled(pole_profile):
         import regionalmarkers
         country_at=poleprofiles.country_selector(pole_profile,pole_frame)
-        rows.extend(regionalmarkers.place(roads, box, country_at, lighting=lighting))
+        rows.extend(regionalmarkers.place(roads, box, country_at, lighting=lighting, ground=ground))
         import regionalstops
         rows=regionalstops.localize(rows,pole_profile,pole_frame,country_at)
         import regionaltraffic
@@ -1720,6 +1752,7 @@ def place(roads, walks, box, curb_h=0.15, wires=None, town=False, left_hand=Fals
         # signs too; the poles were kept off it above, before their wires; Codex's review)
         rows = [r for r in rows if not on_bed((float(r[1]), float(r[2])))]
     # (the tile's own, at their mapped points: not moved off the clearance like a guessed one)
+    ground_lamps = []
     for r in mapped_lamps:
         if not _owns(box, r[1], r[2]):
             continue
@@ -1730,6 +1763,9 @@ def place(roads, walks, box, curb_h=0.15, wires=None, town=False, left_hand=Fals
             elif row[0] == G_LAMP and beside_ornate_walk(row):
                 row = ornate(row, frornatelamps.HEIGHT)
         rows.append(row)
+        if len(r) < 10 or r[9] is None or (r[9] != "bridge" and r[9] <= 0.):
+            ground_lamps.append(row)
+    propground.seat(ground_lamps, ground, walks)
     country_at = poleprofiles.lamp_country_selector(pole_profile, pole_frame)
     rows = citylamps.localize(rows, country_at)
     lenses = lamp_lenses(rows)

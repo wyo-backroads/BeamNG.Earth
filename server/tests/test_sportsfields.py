@@ -1,13 +1,16 @@
 """The sports scenery follows the anchor's terrain and owns fixtures once."""
 import json
 from pathlib import Path
+import tempfile
 import unittest
 from types import SimpleNamespace
 
 import numpy as np
 
 import blockworker
+import cdae
 import geodesy
+import geotiles
 import mapgeom
 import sportsfields
 
@@ -61,6 +64,52 @@ class SportsSceneryTest(unittest.TestCase):
         centre = p[tri, :2].mean(1)
         self.assertFalse(((np.abs(centre[:, 1]) < 12.) & (np.abs(centre[:, 0]) < 50.)).any())
         self.assertTrue((idx >= 0).all())
+
+    def test_soccer_and_futsal_goals_owned_at_both_end_lines(self):
+        for sport, half_length, half_width in (('soccer', 55., 35.), ('futsal', 19., 12.)):
+            with self.subTest(sport=sport):
+                source = SimpleNamespace(sport=sport, surface='grass', tags={}, geometry=mapgeom.POLYGON,
+                                         parts=[(outline(-half_length, -half_width, half_length, half_width),)])
+                field, = sportsfields.fields([source])
+                full_box = (-half_length, -half_width, half_length, half_width)
+                ground = lambda xy: xy[:, 1] * .025
+                full = sportsfields.equipment([field], full_box, ground, (0., 0., 0.))
+                total = 0
+                for direction in (-1., 1.):
+                    x0, x1 = sorted((0., direction * half_length))
+                    gear = sportsfields.equipment([field], (x0, -half_width, x1, half_width), ground, (0., 0., 0.))
+                    station = gear[0][:, 0] * direction
+                    self.assertGreater(station.min(), field.layout.length / 2. - .1)
+                    self.assertGreater(station.max(), field.layout.length / 2. + .6)
+                    total += len(gear[1])
+                self.assertEqual(total, len(full[1]))
+
+    def test_goal_equipment_is_written_as_resident_visual_and_lean_collision(self):
+        tile = geotiles.geobox(*geotiles.tile_of(43.49, -1.48))
+        source = SimpleNamespace(sport='soccer', surface='grass', tags={}, geometry=mapgeom.POLYGON,
+                                 parts=[(outline(-55., -35., 55., 35.),)])
+        collider_boxes = []
+        gear = sportsfields.equipment(sportsfields.fields([source]), tile.box, lambda xy: np.full(len(xy), 8.),
+                                      (*tile.box[:2], 0.), collider_boxes=collider_boxes)
+        parts = SimpleNamespace(chunks=[], ctx=[], walks_raw=[], dmesh=None, bld=None, props=None, wires=None,
+                                park=None, tmesh=None, fuel=None, rmesh=None, guardrail_rows=None, garage_sound=(),
+                                wells=[], sports_gear=(gear, collider_boxes))
+        with tempfile.TemporaryDirectory() as folder:
+            path, _, info = blockworker._write_geo_content(folder, '/v', tile, parts)
+            data = json.loads(Path(folder, Path(path).name).read_text())
+            self.assertNotIn('tunnel', data)
+            self.assertFalse(info['parts']['sports']['col'])
+            self.assertTrue(info['parts']['sportscol']['col'])
+            left, right = data['colliders']['sportscol']
+            self.assertLess(left[3], -52.)
+            self.assertGreater(right[0], 52.)
+            self.assertLess(right[3] - right[0], 2.5)
+            self.assertLess(right[2], 8.)
+            self.assertGreater(right[5], 10.4)
+            visual = cdae.read(Path(folder, Path(data['sports']['shape']).name))
+            rigid = cdae.read(Path(folder, Path(data['sportscol']['shape']).name))
+            self.assertEqual({m['name'] for m in visual['materials']}, {'bne_steel_white', 'bne_fr_fence_mat_white'})
+            self.assertEqual({m['name'] for m in rigid['materials']}, {'bne_steel_white'})
 
     def test_sports_materials_reference_bundled_textures(self):
         mod = Path(__file__).resolve().parents[2] / 'mod'
