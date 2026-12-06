@@ -3536,8 +3536,8 @@ def write(path, mesh, close=True, collider=False, french=False, frame=None, orig
     mod's "Visible Mesh Final": decks, tunnels, median barriers): moved off the axis-aligned lattice (cdae.unalign; a
     straight N-S / E-W deck's rows are a degenerate input for the Windows collision build, 8k triangles ~200 ms)."""
     if french:
-        from frsurfaces import asphalt_uv, road_material
-        mesh = asphalt_uv(mesh, frame, origin)
+        from frsurfaces import asphalt_uv, road_material, walk_uv
+        mesh = walk_uv(asphalt_uv(mesh, frame, origin), frame, origin)
     P, T, UV, mats, M = mesh[:5]
     uvs2 = mesh[5] if len(mesh) > 5 else None
     colors = None if uvs2 is None else np.full((len(P), 4), 255, np.uint8)

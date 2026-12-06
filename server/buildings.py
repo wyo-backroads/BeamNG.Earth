@@ -1984,9 +1984,12 @@ WIN_W, WIN_H, WIN_SILL = 1.05, 1.75, 0.85   # m
 HOUSE_BAY_M = 3.4           # m between a house's windows
 DOOR_GAP_M = 0.75           # m each side of a front door kept free of the ground floor's windows
 WIN_OUT_M = 0.03            # m the window stands proud of its wall
+PLAIN_STRIP = 0.3           # share of a bay for the plain wall between windows
 
 
-_WALL_CONSTS = None
+_WALL_CONSTS = [float(v) for v in (SIDING_UV_M, TILE_PX_M, FOUNDATION_M, BANDS, BAND_SHOP[0], BAND_SHOP[1],
+                                  DOOR_GAP_M, PLAIN_STRIP, GROUND_FLOOR_SHOP_M, WIN_OUT_M, HOUSE_BAY_M,
+                                  *WIN_UV, WIN_W, WIN_H, WIN_SILL)]
 
 
 def _walls(m, spec, ring, z0, z_eave, mat_idx, lite=False, hole=False, detail=True):
@@ -1995,11 +1998,6 @@ def _walls(m, spec, ring, z0, z_eave, mat_idx, lite=False, hole=False, detail=Tr
     under the floors on a slope; a shopfront ground floor; the good bays only where a band has some; the front door's
     bay as the band's plain strip, at the sheet's scale. The Rust loop (earthfast.building_walls: the quads the Python
     made, in its order and arithmetic)."""
-    global _WALL_CONSTS
-    if _WALL_CONSTS is None:
-        _WALL_CONSTS = [float(v) for v in (SIDING_UV_M, TILE_PX_M, FOUNDATION_M, BANDS, BAND_SHOP[0], BAND_SHOP[1],
-                                           DOOR_GAP_M, PLAIN_STRIP, GROUND_FLOOR_SHOP_M, WIN_OUT_M, HOUSE_BAY_M,
-                                           *WIN_UV, WIN_W, WIN_H, WIN_SILL)]
     fast.require(197, "building_walls")
     band = spec.band or (0, 1)
     good = list(band[2]) if len(band) > 2 else []
@@ -2076,7 +2074,29 @@ _SHEET_MI = tuple(MATERIALS.index(mat) for mat in (FACADE, OFFICE, *frurban.MATE
                                                    # a floor shifted by a bay would cut its windows; left as it was)
 
 
-PLAIN_STRIP = 0.3           # of a bay: the plain wall between two windows of a sheet's band (centred on a bay edge)
+def _shop_has_upper_storeys(spec):
+    return (spec.fr_materials and spec.shop and not spec.industrial and not spec.plain
+            and (spec.min_h or 0.) <= .5 and (spec.floors or 0) > 1 and (spec.floor_h or 0.) >= 2.2)
+
+
+def _shop_upper_windows(m, spec, ring, z_eave, mat_idx):
+    """Reuse the native sash windows on upper floors of otherwise blank storefront walls."""
+    floor = float(spec.floor_h)
+    grade = float(z_eave - spec.floors * floor)
+    sill = min(WIN_SILL, .26 * floor)
+    height = min(WIN_H, floor - sill - .30)
+    constants = [*_WALL_CONSTS[:-2], height, sill]
+    seed = float(spec.seed) if isinstance(spec.seed, float) else 0.0
+    fast.require(240, "building_walls_np")
+    vertices, uv, slots = fast._ef.building_walls_np(
+        np.ascontiguousarray(ring, np.float64), grade, float(z_eave), True, False, 0, 1, [],
+        int(spec.floors), floor, False, -1, 0.0, spec.roof == "flat", seed, False,
+        -1, True, constants, [], WIN_CELLS)
+    quads = vertices.reshape(-1, 4, 3)
+    upper = (slots == 2) & (quads[:, 0, 2] >= grade + floor)
+    if upper.any():
+        m.quads(quads[upper].ravel(), uv.reshape(-1, 8)[upper].ravel(), np.zeros(upper.sum(), np.uint8),
+                [mat_idx["bne_bld_fac_white"]])
 
 
 def _cornice(m, spec, ring, z_eave, mat_idx):
@@ -3612,17 +3632,19 @@ def build(specs_and_ground, lite=False, *, variety=True):
 
             frlandmarkbuildings.measured_walls(m, spec, ring, z0, z_eave, mat_idx)
         else:
-            walls_drawn = apartment_details = False
+            walls_drawn = commercial_walls = apartment_details = False
             if variety and not lite and mh <= .5:
                 if spec.fr_office:
                     walls_drawn = frcommercial_offices.draw_walls(m, spec, ring, z0, z_eave, mat_idx)
                 elif spec.fr_commercial:
-                    walls_drawn = frcommercial_industrial.walls(m, spec, ring, z0, z_eave, mat_idx)
+                    walls_drawn = commercial_walls = frcommercial_industrial.walls(m, spec, ring, z0, z_eave, mat_idx)
                 elif spec.fr_apartment and not spec.holes:
                     apartment_details = frcommercial_apartments.add_details(
                         m, spec, ring, z_eave, mat_idx, spec.fr_apartment, grade=gmax)
             if not walls_drawn:
                 _walls(m, spec, ring, z0, z_eave, mat_idx, lite, detail=not apartment_details)
+            if (commercial_walls or not walls_drawn and spec.windows is False) and _shop_has_upper_storeys(spec):
+                _shop_upper_windows(m, spec, ring, z_eave, mat_idx)
         for hole in (spec.holes or ()):               # (a courtyard's walls, facing the yard: the hole clockwise)
             _walls(m, spec, hole, z0, z_eave, mat_idx, lite, hole=True)
         if mh > 0.5:                                  # a part standing on another / over a street: its underside
@@ -8581,7 +8603,7 @@ def pack_meshes(items, style=None):
         # greenhouses, steeples ...): sloped, domed and steepled buildings keep the lite mesh, flat ones lose nothing.
         return (s.cls != landmarks.LANDMARK and not s.fr_house and not s.fr_church and s.cls not in BRIDGE_CLASSES and s.cls != "ship"
                 and s.cls not in CANOPY_CLASSES and s.cls != "toll_booth" and s.roof in (None, "flat")
-                and not (s.steeple or s.fr_invalides_dome))
+                and not (s.steeple or s.fr_invalides_dome or s.windows is False and _shop_has_upper_storeys(s)))
     sky = [it for it in items if boxy(it[0]) and (style == "sky" or int(it[0].floors or 0) > PACK_SKY_FLOORS)]
     ids = {id(it) for it in sky}
     rest = [it for it in items if id(it) not in ids]

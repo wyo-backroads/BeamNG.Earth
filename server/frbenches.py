@@ -21,6 +21,8 @@ MAPPED_REACH_M = 30.
 INFERRED_GAP_M = 9.
 SEAT_GROUP_M = 4.5
 SEAT_GROUP_SPAN_M = 14.
+CLEARANCE_VERSION = 'fr-bench-roadway-1'
+SURFACE_LEVEL_MARGIN_M = 1.15
 PATHS = frozenset(('footway', 'path', 'cycleway', 'steps', 'pedestrian'))
 COMPASS = {code: i * 22.5 for i, code in enumerate(
     ('N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'))}
@@ -115,6 +117,37 @@ def _axes(yaw):
     a = math.radians(yaw)
     c, s = math.cos(a), math.sin(a)
     return np.array([[c, s], [-s, c]])
+
+
+def clear_roadway(rows, chunks, roads, drives, pads, clearance, ground=None):
+    """Keep every source's seats off the finished roadway and its at-grade fills."""
+    import furniture
+
+    bench = furniture.G_BENCH
+    if not any(row[0] == bench for row in rows):
+        return rows
+    terrain = None
+    nominal, boxes = furniture.COLLISION_BOXES[bench]
+    low, high = np.asarray(boxes[0])[:2], np.asarray(boxes[0])[3:5]
+    corners = np.array([low, (high[0], low[1]), high, (low[0], high[1])])
+    result = []
+    for row in rows:
+        if row[0] == bench:
+            if clearance is not None and not clearance.clear(row):
+                continue
+            if terrain is None:
+                terrain = signplacement.road_pavement(chunks, roads, drives, ground_only=True, pads=pads)
+            scale = np.clip(float(row[6])/nominal, .3, 2.5)
+            point = np.asarray(row[1:3])
+            footprint = scale * (corners @ _axes(row[4])) + point
+            if not terrain.clear_polygon(footprint, furniture.ROAD_PROP_GAP_M):
+                # The heightfield polygons do not describe an elevated platform.
+                # The deck's own three-dimensional clearance was checked above.
+                z = None if ground is None else np.asarray(ground(np.vstack((point, footprint))))
+                if z is None or not np.isfinite(z).all() or not np.all(abs(z-row[3]) > SURFACE_LEVEL_MARGIN_M):
+                    continue
+        result.append(row)
+    return result
 
 
 def _overlap(a, b):

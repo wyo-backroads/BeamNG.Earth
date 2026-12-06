@@ -109,8 +109,8 @@
     "version": 1.5,
     "Stages": [
       {
-        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_buildings_surfaces/concrete.color.dds",
-        "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_buildings_surfaces/concrete.normal.dds",
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/eu_surfaces/concrete.color.dds",
+        "useAnisotropic": true,
         "baseColorFactor": [
           0.94,
           0.92,
@@ -135,8 +135,8 @@
     "version": 1.5,
     "Stages": [
       {
-        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_buildings_surfaces/concrete.color.dds",
-        "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_buildings_surfaces/concrete.normal.dds",
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/eu_surfaces/concrete.color.dds",
+        "useAnisotropic": true,
         "baseColorFactor": [
           0.92,
           0.91,
@@ -156,13 +156,39 @@
     "mapTo": "bne_fr_surface_curbs",
     "persistentId": "c77e7dfd-931b-59ce-a0eb-db7528d4ed18"
   },
+  "bne_fr_surface_bne_eu_curb": {
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/eu_surfaces/concrete.color.dds",
+        "useAnisotropic": true,
+        "baseColorFactor": [
+          0.12,
+          0.115,
+          0.11,
+          1
+        ],
+        "roughnessFactor": 0.9
+      },
+      {},
+      {},
+      {}
+    ],
+    "translucent": false,
+    "castShadows": false,
+    "groundType": "ASPHALT",
+    "name": "bne_fr_surface_bne_eu_curb",
+    "mapTo": "bne_fr_surface_bne_eu_curb",
+    "persistentId": "c62bb453-182c-5ddc-9b6a-979db691f809"
+  },
   "bne_fr_surface_sidewalk1": {
     "class": "Material",
     "version": 1.5,
     "Stages": [
       {
-        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_buildings_surfaces/concrete.color.dds",
-        "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_buildings_surfaces/concrete.normal.dds",
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/eu_surfaces/concrete.color.dds",
+        "useAnisotropic": true,
         "baseColorFactor": [
           0.92,
           0.89,
@@ -187,8 +213,8 @@
     "version": 1.5,
     "Stages": [
       {
-        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_buildings_surfaces/concrete.color.dds",
-        "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_buildings_surfaces/concrete.normal.dds",
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/eu_surfaces/concrete.color.dds",
+        "useAnisotropic": true,
         "baseColorFactor": [
           0.83,
           0.81,

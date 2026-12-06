@@ -2235,6 +2235,7 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
     cover = []                          # the ground carriageways for the decks' parapets (roadmesh.deck ground=)
     marks = []                          # stall lines along parking aisles (parking.finish_markings adds the lot polygons')
     near_roads = []                     # the ground carriageways near the tile (the median barriers': medians.tile_rows)
+    bench_pavement = [] if props is not None and (country == 'FR' or frontage_country == 'FR') else None
     median_clearance = [] if country == "FR" else None
     frontage_crossings = [] if frontage_country == "FR" else None
     near_cells = roadsmod.cells_of_tile(frame, tx, ty, SIGNALS_MARGIN_M)
@@ -2317,6 +2318,7 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
                                  french_parking_zones=french_parking_zones,
                                  french_priority_warnings=french_priority_warnings, rural_services_sources=rural_services,
                                  city_service_sources=city_services,
+                                 pavement_pads_out=bench_pavement,
                                  french_regulatory_signs=french_regulatory_signs,
                                  construction=(P.construction, lambda: _worksite_sources(_s.md, frame, tx, ty)),
                                  school_paint_out=school_paint, school_sources=school_sources,
@@ -2777,6 +2779,12 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
     if buildings:
         signs = roadrecovery.detail('French gondola scenery', _add_gondolas, signs, frame, tx, ty, box, elev,
                                     _s.md, items, skip, near_roads, sign_obstacles, fallback=signs)
+    if bench_pavement is not None:
+        import frbenches
+
+        props[:] = roadrecovery.detail('French bench road clearance', frbenches.clear_roadway, props, chunks,
+                                       near_roads, drives, bench_pavement, clearance[0] if clearance else None,
+                                       lambda xy: roadmeshmod.drawn_ground(frame, drawn, xy, q), fallback=props)
     P.signs, P.toll_plazas = signs, toll_plazas
     P.chunks, P.ctx, P.walks, P.box, P.origin = chunks, ctx, walks, box, (x0, y0, 0.0)
     P.custom, P.custom_entries = _custom, _entries
@@ -3630,9 +3638,7 @@ def _geo_skin_build(aid, lat, lon, zoom, gx, gy, out_dir, vfs_dir, sidewalks, li
             if wm is not None and snow is not None:
                 wm = snowroad.remap_walks(wm, snow_lines, origin)
             if wm is not None:
-                materials = [frsurfaces.road_material(m) for m in wm[3]] if french_surfaces else wm[3]
-                cdae.write(os.path.join(out_dir, names["walk"]), wm[0], wm[1], uvs=wm[2], material=materials,
-                           tri_materials=wm[4], object_name="walk")
+                sidewalksmod.write_drawn(os.path.join(out_dir, names["walk"]), wm, origin, french_surfaces, frame)
                 data["walk"] = {"shape": f"{vfs_dir}/{names['walk']}", "pos": list(origin)}
                 if sidewalksmod.V2 and np.any(wm[4] == sidewalksmod.BRICK):
                     data["walk"]["townBrick"] = True

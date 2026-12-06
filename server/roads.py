@@ -14431,7 +14431,8 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                drive=None, median_clearance_out=None, gore_planners=None, route_layers=None, route_roads=None,
                french_crossings=None, french_parking_zones=(), french_priority_warnings=(), rural_services_sources=None,
                french_regulatory_signs=(), french_roundabout_refuges=None, construction=None,
-               school_paint_out=None, school_sources=None, crosswalks_out=None, city_service_sources=None):
+               school_paint_out=None, school_sources=None, crosswalks_out=None, city_service_sources=None,
+               pavement_pads_out=None):
     """The chunks of one tile. cells: the mapgeom.Features of the "roads" layer of every cell touching
     the tile; elev(lat, lon) -> metres (the DEM); urban_fn: as road_specs. Features in several cells are
     taken once (by id). The carriageways, then each road's sidewalks / gutters / markings (extras), cut
@@ -14444,6 +14445,7 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
     made-up driveway: gasstations.tile_sites cuts). roads_out: a list that gets the ground carriageways near the tile
     ((fid, spec, centreline (k, 3), lon): the median barriers', medians.tile_rows). median_clearance_out captures
     ground pavement where width tapers extend beyond its nominal width for French median clearance.
+    pavement_pads_out collects junction fills that can be painted into the ground instead of meshed.
     skin_margin (m, a geotile's content:
     blockworker.roads_geo): the draped surfaces' pieces (sidewalk runs and corners, markings, crosswalks, corner fills)
     taken this far past the tile's box, its own, the skin clipping them exactly at the tile's quad in the anchor's
@@ -14956,7 +14958,10 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                 walks.append({"corner": c, **({"surface": style.surface, "height": style.height, "europe": True}
                                                if style is not None else {})})
                 fill_look = _corner_look(p, roads)
-                for fill in ([] if ROADS_IN_GROUND else ([c["fill"]] if c["fill"] is not None else []) + c.get("fills", [])):
+                fills = ([c["fill"]] if c["fill"] is not None else []) + c.get("fills", [])
+                if pavement_pads_out is not None:
+                    pavement_pads_out.extend(fills)
+                for fill in (() if ROADS_IN_GROUND else fills):
                     chunks.append({"m": fill_look["m"], "w": 0.0, "tl": fill_look["tl"], "p": fill_look["p"],
                                    "poly": [[round(float(v), 3) for v in q] for q in fill], "n": []})
         import markings as _mk
@@ -15025,7 +15030,8 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
     corner_chunks, corner_cuts = roadcorners.tile(
         roads, box, not ROADS_IN_GROUND, line_country, left_hand,
         rings=french_paved_rings | {fid for fid, (f, i, sp) in seen.items() if is_ring(f, i)},
-        no_decal=lot_aisles, exact=wexact, roundabout_joins=french_roundabout_joins or ())
+        no_decal=lot_aisles, exact=wexact, roundabout_joins=french_roundabout_joins or (),
+        pavement_pads_out=pavement_pads_out)
     chunks.extend(corner_chunks)
     import rampmerges, roadmarkings
     merge_layouts = rampmerges.ground(frame, cells, urban_fn, widths, left_hand)
@@ -16955,7 +16961,7 @@ def write_tile(out_dir, vfs_dir, aid, tx, ty, chunks, walks=None, road_mesh=None
             b.add_walk(wk, SIDEWALK["w"])
         if not b.empty():
             shape = f"walks_{aid}_{tx}_{ty}.cdae"
-            b.write(os.path.join(out_dir, shape), french=french_surfaces)
+            b.write(os.path.join(out_dir, shape), french=french_surfaces, frame=surface_frame)
             data["walk"] = {"shape": f"{vfs_dir}/{shape}", "pos": [x0, y0, 0.0]}
             if sidewalks.V2 and np.any(b.arrays()[3] == sidewalks.BRICK):
                 data["walk"]["townBrick"] = True

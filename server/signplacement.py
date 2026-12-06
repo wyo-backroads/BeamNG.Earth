@@ -289,6 +289,37 @@ def pavement(lines, rings=()):
     return Context([*outlines, *rings])
 
 
+def road_pavement(chunks, roads, drives=(), *, ground_only=False, pads=()):
+    """Motor pavement from the rendered ribbons, filled junctions and driveways."""
+    import roadmesh
+    import roads as roadsmod
+
+    materials = {roadsmod.LOOK[k]['m'] for k in ('paved', 'cobble')} | {roadsmod.CONCRETE['m']}
+    nonmotor = ('footway', 'pedestrian', 'cycleway', 'path', 'steps', 'bridleway', 'track')
+    other = {ident for ident, spec, _, _ in roads if spec.cls in nonmotor}
+    ribbons, rings = [], list(pads)
+    for chunk in chunks:
+        if (chunk.get('m') not in materials or chunk.get('fid') in other or chunk.get('rs_hide')
+                or chunk.get('rs_mark') or chunk.get('tunnel')
+                or ground_only and (chunk.get('deck') or 'deck_z' in chunk)):
+            continue
+        if len(chunk.get('poly', ())) >= 3:
+            rings.append(chunk['poly'])
+        elif 'T' in chunk and len(chunk.get('xy', ())):
+            rings.extend(np.asarray(chunk['xy'])[np.asarray(chunk['T'], dtype=int)])
+        elif len(chunk.get('n', ())) >= 2:
+            ribbons.append(chunk)
+    for chunk in drives:
+        if len(chunk.get('poly', ())) >= 3:
+            rings.append(chunk['poly'])
+        elif len(chunk.get('n', ())) >= 2:
+            ribbons.append(chunk)
+    for left, right, *_ in roadmesh.ribbons(ribbons):
+        rings.append(np.vstack((left, right[::-1])))
+    return pavement([(spec.width / 2, p) for ident, spec, p, _ in roads
+                     if ident not in other and spec.kind in ('paved', 'cobble') and len(p) >= 2], rings)
+
+
 def arm_line(lines, arm):
     """Polyline leading out of the junction on this exact feature part."""
     fid, _, u, c, start, *_ = arm

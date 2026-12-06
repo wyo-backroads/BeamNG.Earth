@@ -29,15 +29,45 @@ class TownPosterTest(unittest.TestCase):
         self.box = (self.x-55., -20., self.x+55., 20.)
         self.pavement = signplacement.pavement([(5., ROAD)])
 
-    def test_panel_uses_back_of_wide_sidewalk_and_one_owner_at_a_tile_seam(self):
+    def test_panel_faces_traffic_from_the_back_of_a_sidewalk_and_has_one_tile_owner(self):
         out = frposters.rows(FRAME, self.box, ROADS, [WALK], ground, self.pavement)
         row, = out
         self.assertIn(row[0], frposters.POSTERS)
-        self.assertAlmostEqual(row[2], 7.23)
+        self.assertAlmostEqual(row[2], 7.28)
         self.assertAlmostEqual(row[3], 16.12)
+        self.assertEqual(row[4], 90.)
         boxes = [(self.box[0], -20., self.x, 20.), (self.x, -20., self.box[2], 20.)]
         merged = [row for box in boxes for row in frposters.rows(FRAME, box, ROADS, [WALK], ground, self.pavement)]
         self.assertEqual(out, merged)
+
+    def test_diagonal_panel_faces_follow_the_actual_road(self):
+        angle = np.deg2rad(35.)
+        rotation = np.array([[np.cos(angle), np.sin(angle)], [-np.sin(angle), np.cos(angle)]])
+        road = ROAD.copy()
+        road[:, :2] = road[:, :2] @ rotation
+        walk_points = np.array(WALK['pts'])
+        walk_points[:, :2] = walk_points[:, :2] @ rotation
+        walk = dict(WALK, pts=walk_points)
+        box = (-100., -100., 100., 100.)
+        row, = frposters.rows(FRAME, box, [('d810', SPEC, road, None)], [walk], ground,
+                               signplacement.pavement([(5., road)]))
+        yaw = np.deg2rad(row[4])
+        artwork_normal = np.array([-np.sin(yaw), np.cos(yaw)])
+        self.assertAlmostEqual(abs(artwork_normal @ rotation[0]), 1.)
+
+    def test_panel_checks_its_rotated_width_and_keeps_walkway_clear(self):
+        x = self.x
+        behind = signplacement.Context([[(x-.4, 7.7), (x+.4, 7.7), (x+.4, 8.), (x-.4, 8.)]])
+        self.assertEqual(frposters.rows(FRAME, self.box, ROADS, [WALK], ground, self.pavement, behind), [])
+        rear_road = ROAD + np.array([0., 8.25, 0.])
+        pavement = signplacement.pavement([(5., ROAD), (.5, rear_road)])
+        self.assertEqual(frposters.rows(FRAME, self.box, ROADS, [WALK], ground, pavement), [])
+        narrow = dict(WALK, w=2.4, pts=[[p, 6.2, z] for p, _, z in WALK['pts']])
+        self.assertEqual(frposters.rows(FRAME, self.box, ROADS, [narrow], ground, self.pavement), [])
+        wider = dict(WALK, w=3.4, pts=[[p, 6.7, z] for p, _, z in WALK['pts']])
+        row, = frposters.rows(FRAME, self.box, ROADS, [wider], ground, self.pavement)
+        self.assertGreaterEqual(row[2] - frposters.HALF_WIDTH - 5., frposters.WALKWAY)
+        self.assertLess(row[2] + frposters.HALF_WIDTH, 8.4)
 
     def test_panel_keeps_out_of_narrow_walks_driveways_and_passage_blockers(self):
         narrow = dict(WALK, w=1.6)
@@ -59,7 +89,9 @@ class TownPosterTest(unittest.TestCase):
             for at, _, _ in frposters._stations(FRAME, road[0][0], ROAD[:, :2], (-350., -20., 350., 20.)):
                 box = (at[0]-30., -20., at[0]+30., 20.)
                 row, = frposters.rows(FRAME, box, road, [WALK, opposite], ground, self.pavement)
-                by_side[1 if row[2] > 0 else -1].add(row[0])
+                side = 1 if row[2] > 0 else -1
+                self.assertEqual(row[4], 90. if side == 1 else 270.)
+                by_side[side].add(row[0])
         self.assertEqual(by_side, {side: set(frposters.POSTERS) for side in by_side})
 
     def test_every_poster_has_a_registered_asset_and_an_installable_texture(self):

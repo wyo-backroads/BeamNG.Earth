@@ -184,6 +184,9 @@ def build_roads(out):
             # Keep the tint of a half-grey sRGB source in linear space. The wear mask supplies the variation on top
             # of the road below, whose aggregate runs at the road's metric UVs.
             colour = tuple(round(c * .214, 4) for c in colour)
+        elif source in frsurfaces.WALK_CONCRETE:
+            stage.update(baseColorMap="/levels/beamng_earth/art/shapes/beamngEarth/eu_surfaces/concrete.color.dds",
+                         useAnisotropic=True)
         elif kind == "concrete":
             stage.update(baseColorMap=base + "concrete.color.dds", normalMap=base + "concrete.normal.dds")
         else:

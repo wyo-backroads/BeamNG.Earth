@@ -9,12 +9,14 @@ import geotiles
 import signplacement
 
 
-VERSION = 'fr-posters-2'
+VERSION = 'fr-posters-3'
 POSTERS = ('fr_poster_bottes', 'fr_poster_football', 'fr_poster_marche',
            'fr_poster_maquillage', 'fr_poster_chamonix', 'fr_poster_vivace')
 ROAD_CLASSES = ('primary', 'secondary', 'tertiary', 'trunk')
 PANEL_HEIGHT = 2.36
 HALF_WIDTH, HALF_DEPTH = .62, .12
+BASE_HALF_WIDTH, BASE_HALF_DEPTH = .14, .11
+MAX_BACK_OVERHANG = .42
 WALKWAY = 1.65
 WALK_MIN = 2.10
 SPACING_M = 285.
@@ -62,7 +64,35 @@ def _slabs(walks):
                ring.min(axis=0), ring.max(axis=0), furniture._arclen(curb)[-1])
 
 
-def _sites(road, direction, width, slabs, *, half_width=HALF_WIDTH, half_depth=HALF_DEPTH, walkway=WALKWAY):
+def _rectangle(point, a, b):
+    return np.array([point-a-b, point+a-b, point+a+b, point-a+b])
+
+
+def _traffic_site(outer, outward, direction, depth, half_width, half_depth, walkway):
+    # The model's two printed sides have ±Y normals. Place its local X axis
+    # across the road so drivers in either direction approach a printed face.
+    across = np.array([-direction[1], direction[0]])
+    if across @ outward < 0.:
+        across = -across
+    walk_axis = np.array([outward[1], -outward[0]])
+    span = abs(across @ outward) * half_width + abs(direction @ outward) * half_depth
+    along = abs(across @ walk_axis) * half_width + abs(direction @ walk_axis) * half_depth
+    setback = min(span + .15, depth - span - walkway - .01)
+    if setback < span - MAX_BACK_OVERHANG:
+        return None
+    point = outer - setback * outward
+    footprint = _rectangle(point, direction * half_depth, across * half_width)
+    support = _rectangle(point, direction * BASE_HALF_DEPTH, across * BASE_HALF_WIDTH)
+    path_centre = point - (span + walkway / 2.) * outward
+    path = _rectangle(path_centre, walk_axis * along, outward * (walkway / 2.))
+    passage = _rectangle(point - walkway / 2. * outward, walk_axis * along,
+                         outward * (span + walkway / 2.))
+    samples = np.vstack((path, support, (path + np.roll(path, 1, axis=0)) / 2.))
+    return point, across, footprint, passage, samples
+
+
+def _sites(road, direction, width, slabs, *, half_width=HALF_WIDTH, half_depth=HALF_DEPTH,
+           walkway=WALKWAY, face_traffic=False):
     import furniture
 
     for curb, back, ring, gaps, lift, low, high, end in slabs:
@@ -82,6 +112,15 @@ def _sites(road, direction, width, slabs, *, half_width=HALF_WIDTH, half_depth=H
         if depth < WALK_MIN:
             continue
         outward = normal / depth
+        if face_traffic:
+            site = _traffic_site(outer, outward, direction, depth, half_width, half_depth, walkway)
+            if site is not None:
+                point, panel_axis, footprint, passage, samples = site
+                # Only the upper panel may project slightly beyond the back
+                # edge. Its full envelope still goes through the site checks.
+                if all(signplacement.inside(sample, ring) for sample in samples):
+                    yield point, panel_axis, footprint, passage, lift
+            continue
         point = outer - (half_depth + .15) * outward
         if np.array([-axis[1], axis[0]]) @ outward < 0.:
             axis = -axis                  # the front face looks toward the street
@@ -109,7 +148,7 @@ def rows(frame, box, roads, walks, ground, pavement, obstacles=None, occupied=()
     result = []
     for ident, spec, xy in sorted(majors, key=lambda item: (ROAD_CLASSES.index(item[1].cls), item[0])):
         for road, direction, index in _stations(frame, ident, xy, box):
-            options = list(_sites(road, direction, spec.width / 2., slabs))
+            options = list(_sites(road, direction, spec.width / 2., slabs, face_traffic=True))
             if not options:
                 continue
             # Both sides use the same order before tile ownership is assigned.
@@ -119,7 +158,8 @@ def rows(frame, box, roads, walks, ground, pavement, obstacles=None, occupied=()
                 if (any(math.hypot(*(point-old[1:3])) < 35. for old in result)
                         or np.any(np.linalg.norm(occupied-point, axis=1) < 1.9)
                         or not obstacles.clear_polygon(passage, .10)
-                        or not pavement.clear_polygon(passage, .10)):
+                        or not pavement.clear_polygon(footprint, .10)
+                        or not pavement.clear_polygon(passage, 0.)):
                     continue
                 z = np.asarray(ground(np.vstack((point, footprint))), float)
                 if not np.isfinite(z).all() or np.ptp(z) > .23:

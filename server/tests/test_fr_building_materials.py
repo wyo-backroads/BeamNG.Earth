@@ -2,6 +2,7 @@
 from copy import copy
 import json
 from pathlib import Path
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -81,6 +82,53 @@ class FrenchBuildingMaterialsTest(unittest.TestCase):
                         self.assertIn('bne_fr_bld_stucco', names(mesh))
             spec.min_h = 3.
             self.assertNotIn('bne_fr_bld_shop', names(buildings.build([(spec, 5., 5.)], variety=False)))
+
+    def test_fitted_retail_front_retains_glazing_and_uses_each_upper_storey(self):
+        attrs = {'class': 'retail', 'height': 9.6, 'num_floors': 3, 'roof_shape': 'flat'}
+        with (patch.object(countrybounds, 'bundled', return_value=SimpleNamespace(at=lambda *_: 'FR')),
+              patch.object(buildings.francehouses, 'ON', True)):
+            spec = buildings.plan(RING, attrs, lat=43.49252, lon=-1.48054)
+        self.assertIsNotNone(spec.fr_commercial)
+        spec.street = (0,)
+        p, uv, t, slots, materials, _ = buildings.build([(spec, 2., 2.)])
+        glass = p[t[slots == materials.index('bne_fr_house_glass')], 2]
+        self.assertGreater(len(glass), 0)
+        self.assertLess(glass.max(), 2. + spec.floor_h)
+        facade = t[slots == materials.index('bne_fr_bld_facade')]
+        v = uv[facade, 1]
+        upper = facade[np.isclose(v.min(axis=1), buildings.WIN_UV[2]) &
+                       np.isclose(v.max(axis=1), buildings.WIN_UV[3])]
+        sill = min(buildings.WIN_SILL, .26 * spec.floor_h)
+        starts = np.unique(np.round(p[upper, 2].min(axis=1), 4))
+        np.testing.assert_allclose(starts, [round(2. + i * spec.floor_h + sill, 4) for i in (1, 2)])
+        self.assertLessEqual(p[upper, 2].max(), 2. + spec.height - .29)
+
+    def test_large_store_upper_windows_survive_lite_and_far_pack_without_changing_storefront(self):
+        ring = RING * [3.5, 2.]
+        for floors in (1, 2):
+            with self.subTest(floors=floors):
+                spec = buildings.plan(ring, {'class': 'retail', 'height': 7.8, 'num_floors': floors,
+                                             'roof_shape': 'flat'}, lat=43.49252, lon=-1.48054, variety=False)
+                self.assertFalse(spec.windows)
+                spec.front = 0
+                item = (spec, 5., 5.)
+                stock = copy(spec)
+                stock.fr_materials = False
+                stock_mesh = buildings.build([(stock, 5., 5.)], lite=True)
+                lite = buildings.build([item], lite=True)
+                self.assertEqual('bne_fr_bld_facade' in names(lite), floors > 1)
+                for mesh, name in ((stock_mesh, buildings.SHOP), (lite, 'bne_fr_bld_shop')):
+                    p, uv, t, slots, materials, _ = mesh
+                    shop_faces = t[slots == materials.index(name)]
+                    self.assertGreater(len(shop_faces), 0)
+                    if name == buildings.SHOP:
+                        expected = (p[shop_faces], uv[shop_faces])
+                    else:
+                        np.testing.assert_array_equal(p[shop_faces], expected[0])
+                        np.testing.assert_array_equal(uv[shop_faces], expected[1])
+                if floors > 1:
+                    (pack,) = buildings.pack_meshes([item], style='sky')
+                    self.assertIn('bne_fr_bld_facade', names(pack))
 
     def test_each_procedural_replacement_material_has_local_maps(self):
         materials = {}

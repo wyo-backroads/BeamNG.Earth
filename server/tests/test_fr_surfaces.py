@@ -15,11 +15,13 @@ import frsurfaces
 import geodesy
 import imagery
 import roadmesh
+import sidewalks
 import surface
 
 
 MOD = Path(__file__).resolve().parents[2] / "mod" / "beamng_earth"
 MATERIALS = MOD / "levels/beamng_earth/art/shapes/beamngEarth/fr_road_surfaces.materials.json"
+TEXTURE_SOURCES = MOD.parent / "texture_sources"
 
 
 class FrenchSurfaces(unittest.TestCase):
@@ -47,6 +49,7 @@ class FrenchSurfaces(unittest.TestCase):
 
     def test_road_surface_materials_have_artwork_and_keep_fade_uv(self):
         mats = json.loads(MATERIALS.read_text())
+        packed = json.loads((TEXTURE_SOURCES / 'textures.json').read_text())['textures']
         self.assertEqual(set(mats), {frsurfaces.road_material(name) for name in (*frsurfaces.ROAD, *frsurfaces.MARKINGS)})
         for key, mat in mats.items():
             self.assertEqual(mat['mapTo'], key)
@@ -55,6 +58,9 @@ class FrenchSurfaces(unittest.TestCase):
                     path = MOD / value.lstrip('/')
                     if path.name == 'dirt_fade_o.data.dds':
                         # The original fade is compiled by modtextures.py from the shared texture manifest.
+                        continue
+                    if (entry := packed.get(value.lstrip('/'))) is not None:
+                        self.assertTrue((TEXTURE_SOURCES / entry['source']).is_file(), entry)
                         continue
                     self.assertTrue(path.is_file(), path)
         dirt = mats[frsurfaces.road_material('bne_dirt_gravel')]
@@ -163,6 +169,62 @@ class FrenchSurfaces(unittest.TestCase):
         np.testing.assert_array_equal(pp[tt], p[t])
         np.testing.assert_array_equal(uu[tt[1]], uv[t[1]])
         np.testing.assert_array_equal(ff[tt], fade[t])
+
+    def test_walk_concrete_uses_grain_without_facade_formwork(self):
+        mats = json.loads(MATERIALS.read_text())
+        for source in frsurfaces.WALK_CONCRETE:
+            stage = mats[frsurfaces.road_material(source)]['Stages'][0]
+            self.assertTrue(stage['baseColorMap'].endswith('/eu_surfaces/concrete.color.dds'))
+            self.assertNotIn('normalMap', stage)
+
+    def test_curb_wall_and_top_retain_area_and_keep_shared_paint_uvs(self):
+        p = np.array([[0., 0., 0.], [0., 1.7, 0.], [0., 0., .17], [.17, 0., 0.]])
+        t, m = np.array([[0, 1, 2], [0, 1, 3], [1, 2, 3]]), np.array([0, 0, 1])
+        uv, fade = p[:, :2] / 8, p[:, :2] / 3
+        mats = ['bne_fr_surface_curbs', 'line_white']
+        pp, tt, uu, _, _, ff = frsurfaces.walk_uv((p, t, uv, mats, m, fade), None, (0., 0., 0.))
+        np.testing.assert_array_equal(pp[tt], p[t])
+        np.testing.assert_array_equal(uu[tt[2]], uv[t[2]])
+        np.testing.assert_array_equal(ff[tt], fade[t])
+        for tri in tt[:2]:
+            np.testing.assert_allclose(np.linalg.norm(uu[tri[1:]] - uu[tri[0]], axis=1), [2., .2])
+
+    def test_walk_run_repeat_is_independent_of_width_and_preserves_native_collision(self):
+        for v2 in (False, True):
+            for width in (.65, 2.4, 5.1):
+                with self.subTest(v2=v2, width=width), patch.object(sidewalks, 'V2', v2):
+                    builder = sidewalks.Builder((0., 0., 0.), collision=True)
+                    curb = [[0., 0., 0.], [8., 0., 0.]]
+                    builder.add_run(curb, [[0., 1.], [0., 1.]], width, europe=True, surface='concrete')
+                    p, t, uv, m = builder.arrays()
+                    collision = tuple(a.copy() for a in builder.col.arrays())
+                    mesh = p, t, uv, list(builder.materials), m
+                    pp, tt, uu, _, mm = frsurfaces.walk_uv(mesh, None, (0., 0., 0.), sidewalk_mesh=True)
+                    np.testing.assert_array_equal(pp[tt], p[t])
+                    base = 'sidewalk1' if v2 else 'bne_eu_walk_concrete'
+                    top = np.unique(tt[mm == builder.materials.index(base)])
+                    self.assertGreater(len(top), 0)
+                    np.testing.assert_allclose(uu[top], pp[top, :2] / 1.6)
+                    with tempfile.TemporaryDirectory() as tmp:
+                        local, collider = Path(tmp) / 'walk.cdae', Path(tmp) / 'walkcol.cdae'
+                        self.assertTrue(builder.write(local, french=True))
+                        self.assertTrue(builder.write_collision(collider))
+                        shape = cdae.read(local)
+                        self.assertIn(frsurfaces.road_material(base), {m['name'] for m in shape['materials']})
+                    for prior, after in zip(collision, builder.col.arrays()):
+                        np.testing.assert_array_equal(prior, after)
+
+    def test_walk_projection_retains_phase_across_anchors_and_corner(self):
+        walk = np.array([[2., 21., 6.], [3.6, 21., 6.], [2., 22.6, 6.]])
+        straight_frame = geodesy.EnuFrame(43.48818, -1.48282)
+        corner_frame = geodesy.EnuFrame(43.49318, -1.48982)
+        points = np.column_stack(corner_frame.ecef_to_enu(*straight_frame.enu_to_ecef(*walk.T)))
+        origin_a, origin_b = (-10., -100., 0.), (-20., -90., 0.)
+        t, m, uv = np.array([[0, 1, 2]]), np.array([0]), walk[:, :2] / 45.
+        a = frsurfaces.walk_uv((walk - origin_a, t, uv, ['sidewalk1'], m), straight_frame, origin_a)[2]
+        b = frsurfaces.walk_uv((points - origin_b, t, uv, ['bne_eu_walk_concrete'], m), corner_frame, origin_b)[2]
+        np.testing.assert_allclose(a - b, np.rint(a - b), atol=1e-7)
+        np.testing.assert_allclose(np.linalg.norm(a[1:] - a[0], axis=1), [1., 1.], atol=.005)
 
 
 if __name__ == '__main__':

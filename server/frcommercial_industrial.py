@@ -251,5 +251,7 @@ def walls(mesh, spec, ring, z0, z_eave, looks, *, lite=False):
         if edge[4] > .01:
             _face(mesh, edge, 0., edge[4], z0, z_eave, skin)
     grade = z_eave - spec.height
-    _front(mesh, edges[front], style, colors, grade, z_eave, not fit.paint)
+    # Keep the storefront fascia and displays below the first row of upper windows.
+    front_top = grade + min(spec.floor_h, b.GROUND_FLOOR_SHOP_M) if b._shop_has_upper_storeys(spec) else z_eave
+    _front(mesh, edges[front], style, colors, grade, front_top, not fit.paint)
     return True

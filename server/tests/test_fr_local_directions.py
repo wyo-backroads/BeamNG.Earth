@@ -368,13 +368,15 @@ class LocalDirectionsTest(unittest.TestCase):
         self.assertIn(signmesh.WHITE, mesh.tm)
         self.assertIn(signmesh.print_ink(signmesh.GREEN), mesh.tm)
         self.ways['in'] = 777
-        self.assertEqual(self.place(rows, box=(-100., 0., 256., 256.), plan=plan, roundabouts={'ring'})[1], [])
+        _, (topology,) = self.place(rows, box=(-100., 0., 256., 256.), plan=plan, roundabouts={'ring'})
+        self.assertEqual(topology['panels'], [])
         plan['ring_ways'] = (23,)
         self.ways['ring'] = 23
         self.assertTrue(any(record['kind'] == 'roundabout-advance' for record in self.place(
             rows, box=(-100., 0., 256., 256.), plan=plan, roundabouts={'ring'})[1]))
         self.ways['ring'] = 24
-        self.assertEqual(self.place(rows, box=(-100., 0., 256., 256.), plan=plan, roundabouts={'ring'})[1], [])
+        _, (topology,) = self.place(rows, box=(-100., 0., 256., 256.), plan=plan, roundabouts={'ring'})
+        self.assertEqual(topology['panels'], [])
 
     def test_roundabout_advanced_registers_use_verified_turns_and_stay_on_one_board(self):
         import frhighwaysigns
@@ -553,7 +555,8 @@ class LocalDirectionsTest(unittest.TestCase):
         self.assertTrue(records)
         self.assertNotIn('ÉPINAL', {n.upper() for r in records for p in r['panels'] for n in p['names']})
         self.ways['in'] = 21
-        self.assertEqual(self.place(rows, plan=source, roundabouts={'ring'})[1], [])
+        _, (topology,) = self.place(rows, plan=source, roundabouts={'ring'})
+        self.assertEqual(topology['panels'], [])
 
     def test_current_road_destination_wins_on_a_matching_country_road_outlet(self):
         self.plan['junction'] = 'intersection'
@@ -604,7 +607,10 @@ class LocalDirectionsTest(unittest.TestCase):
         rows[4] = road('n', [(190.0, 143.0), (190.0, 280.0)])
         entire = (0., 0., 356., 300.)
         _, inferred = self.place(rows, box=entire, plan=plan, roundabouts={'ring'})
-        self.assertEqual([r['id'] for r in inferred if r['kind'] == 'roundabout-advance'], ['ring/1/roundabout'])
+        advance = [r for r in inferred if r['kind'] == 'roundabout-advance']
+        self.assertEqual(len(advance), 3)
+        self.assertEqual([r['id'] for r in advance if r['panels']], ['ring/1/roundabout'])
+        self.assertFalse(any(r['id'].startswith('junction/s/') for r in inferred))
         for panel in plan['panels']:
             panel['source'] = 'road'
         _, records = self.place(rows, box=entire, plan=plan, roundabouts={'ring'})
@@ -615,6 +621,38 @@ class LocalDirectionsTest(unittest.TestCase):
         self.assertNotIn('ÉPINAL', north['name'].upper())
         self.assertIn('ÉLOYES', north['name'].upper())
         self.assertFalse(any(r['id'].startswith('junction/s/') for r in records))
+
+    def test_short_urban_roundabout_uses_a_clear_measured_geometry_board(self):
+        _, rows = self.roundabout_case(exit_direction=1)
+        rows[0] = road('in', [(112., 128.), (175., 128.)], direction=1)
+        options = dict(data=[], roundabouts={'ring'}, urban_fn=lambda lat, lon: np.ones_like(lat, bool))
+        diagram, = directions.add(FRAME, rows, BOX, fr, signmesh.Mesh(), **options)
+        self.assertEqual(diagram['kind'], 'roundabout-advance')
+        self.assertEqual(diagram['distance_to_entry_m'], 50)
+        self.assertEqual(set(diagram['branches']), {'left', 'right', 'straight'})
+        self.assertEqual(diagram['panels'], [])
+
+        rows[0] = road('in', [(112., 128.), (175., 128.)], cls='service', direction=1)
+        self.assertEqual(directions.add(FRAME, rows, BOX, fr, signmesh.Mesh(), **options), [])
+
+    def test_every_distinct_roundabout_entry_can_have_an_advance_board(self):
+        arms = []
+        rings = set()
+        for suffix, x in (('a', 170.), ('b', 470.)):
+            y = 165.
+            r = 14.
+            west, south, east, north = (x-r, y), (x, y-r), (x+r, y), (x, y+r)
+            ring = 'ring' + suffix
+            arms.append(road(ring, [west, south, east, north, west], direction=1))
+            rings.add(ring)
+            for side, point, stop in [('w', west, (x-140., y)), ('s', south, (x, y-147.)),
+                                      ('e', east, (x+140., y)), ('n', north, (x, y+147.))]:
+                arms.append(road(side + suffix, [point, stop]))
+        records = directions.add(FRAME, arms, (0., 0., 638., 330.), fr, signmesh.Mesh(),
+                                 data=[], town_entries=[], roundabouts=rings)
+        self.assertEqual(len(records), 8)
+        self.assertEqual(len({r['id'] for r in records}), 8)
+        self.assertTrue(all(r['kind'] == 'roundabout-advance' and r['branches'] and not r['panels'] for r in records))
 
     def test_roundabout_deduplicates_mapped_and_inferred_faces_on_the_same_approach(self):
         plan, rows = self.roundabout_case(exit_direction=1)
@@ -702,7 +740,7 @@ class LocalDirectionsTest(unittest.TestCase):
                          {'left': ['D 42'], 'straight': ['D 301'], 'right': ['A75', 'E 11']})
         exits = [record['panels'][0] for record in records if record['kind'] == 'direction-exit']
         self.assertEqual([(p['names'], p.get('colour'), p.get('symbol')) for p in exits],
-                         [(['A75'], 'blue', 'motorway'), (['D 301'], None, None)])
+                         [(['A75'], 'blue', 'motorway'), (['D 301'], None, None), (['D 42'], None, None)])
         self.assertIn(signmesh.print_ink(signmesh.BLUE), mesh.tm)
 
     def test_roundabout_network_requires_a_drivable_outlet(self):
@@ -715,10 +753,11 @@ class LocalDirectionsTest(unittest.TestCase):
                          {'direction-exit': 'D 301', 'roundabout-advance': 'D 301'})
         self.assertNotIn(signmesh.print_ink(signmesh.BLUE), mesh.tm)
 
-        rows[3] = road('e', [(205., 128.), (252., 128.)], 'trunk', -1)
-        self.assertEqual(directions.add(FRAME, rows, BOX, fr, signmesh.Mesh(), **options), [])
-        rows[3] = road('e', [(205., 128.), (252., 128.)], 'trunk', 1, z=6.)
-        self.assertEqual(directions.add(FRAME, rows, BOX, fr, signmesh.Mesh(), **options), [])
+        for direction, z in ((-1, 0.), (1, 6.)):
+            rows[3] = road('e', [(205., 128.), (252., 128.)], 'trunk', direction, z=z)
+            topology, = directions.add(FRAME, rows, BOX, fr, signmesh.Mesh(), **options)
+            self.assertEqual(topology['panels'], [])
+            self.assertEqual(set(topology['branches']), {'left', 'right'})
 
     def test_urban_feeder_motorway_legend_requires_the_exact_signed_direction(self):
         _, rows = self.roundabout_case(exit_direction=1)
@@ -763,7 +802,7 @@ class LocalDirectionsTest(unittest.TestCase):
         sign, = [r for r in records if r['kind'] == 'direction-exit' and r['id'].startswith('exit/s/')]
         self.assertEqual([(p['names'], p.get('colour', 'white')) for p in sign['panels']],
                          [(['A71'], 'blue'), (['CLERMONT-FERRAND'], 'green'), (['LYON'], 'white')])
-        self.assertTrue(all(p['turn'] == 'right' for p in sign['panels']))
+        self.assertEqual(len({p['turn'] for p in sign['panels']}), 1)
 
         ramp.update(source='road', names=['A 71'], colour='blue', symbol='motorway')
         _, records = self.place(rows, plan=plan, **options)
@@ -916,7 +955,8 @@ class LocalDirectionsTest(unittest.TestCase):
         # cannot supply a name even if it projects onto the same geometry.
         for way, heading in ((99, 'W'), (3, 'E')):
             rejected = dict(options, town_entries=[self.entry(238., 128., 'Altwiller', way, heading)])
-            self.assertEqual(directions.add(FRAME, rows, BOX, fr, signmesh.Mesh(), self.ways, **rejected), [])
+            topology, = directions.add(FRAME, rows, BOX, fr, signmesh.Mesh(), self.ways, **rejected)
+            self.assertEqual(topology['panels'], [])
 
     def test_corsican_territorial_ref_is_a_verified_numbered_outlet(self):
         self.assertEqual(directions._route_refs('E 25;T20'), (('E', '25'), ('T', '20')))

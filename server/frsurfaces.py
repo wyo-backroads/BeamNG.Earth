@@ -7,6 +7,22 @@ ROAD_PREFIX = "bne_fr_surface_"
 ASPHALT_REPEAT_M = 4.0
 ASPHALT_PLANAR = {"road_asphalt_2lane", "bne_bridge_asphalt"}
 ASPHALT_COLOR = (.71, .71, .73)
+CURB_REPEAT_M = .85
+WALK_CONCRETE = {"sidewalk_concrete", "sidewalk1", "gutter1", "curbs", "bne_eu_curb"}
+CURB_MATERIALS = {"curbs", "bne_eu_curb"}
+WALK_REPEAT = {
+    "sidewalk_concrete": 1.6, "sidewalk1": 1.6, "gutter1": 1.6,
+    "bne_eu_walk_concrete": 1.6,
+    "bne_eu_asphalt_walk": 2., "bne_eu_walk_light_asphalt": 2.,
+    "bne_eu_walk_slabs": 2.4, "bne_eu_walk_pavers": 2., "bne_eu_walk_pavers_mixed": 2.,
+    "bne_eu_walk_stone": 2.5, "bne_eu_walk_gravel": 2.,
+    "italy_sidewalk_tiles": 1.6, "eca_bld_bricks_dark": 1.8,
+    "bne_sidewalk_brick": 1.2, "bne_sidewalk_sett": 1.2,
+    **dict.fromkeys(CURB_MATERIALS, CURB_REPEAT_M),
+}
+# These names can also mean a carriageway. Limit their walk projection to the separate sidewalk mesh.
+WALK_ONLY_REPEAT = {"road_asphalt_2lane": ASPHALT_REPEAT_M, "italy_cobblestone": 2.5,
+                    "m_gm_concrete_plain": 1.6, "m_dirty_ground": 2., "m_dirt_road": 2.}
 
 # (fine relief, large-scale grain). The French furrows retain their own detail.
 GROUND = {
@@ -41,6 +57,7 @@ ROAD = {
     "m_dirt_road": ("loam", (.81, .72, .61)),
     "sidewalk_concrete": ("concrete", (.94, .92, .88)),
     "curbs": ("concrete", (.92, .91, .87)),
+    "bne_eu_curb": ("concrete", (.12, .115, .11)),
     "sidewalk1": ("concrete", (.92, .89, .85)),
     "gutter1": ("concrete", (.83, .81, .77)),
     "italy_sidewalk_tiles": ("pavers", (1.0, .96, .87)),
@@ -162,6 +179,73 @@ def asphalt_uv(mesh, frame, origin):
     return p, t, uv, mats, material, *extra
 
 
+def walk_uv(mesh, frame, origin, *, sidewalk_mesh=False):
+    """Tile pedestrian surfaces in world metres and unfold curb walls onto a vertical plane."""
+    import dnp
+    import numpy as np
+
+    p, t, uv, mats, material = mesh[:5]
+    if not len(t) or not len(mats):
+        return mesh
+    names = [name.removeprefix(ROAD_PREFIX) for name in mats]
+    only = WALK_ONLY_REPEAT if sidewalk_mesh else {}
+    scale = np.array([WALK_REPEAT.get(name, only.get(name, 0.)) for name in names])
+    if not scale.any():
+        return mesh
+    repeats = np.full(len(t), scale[0]) if material is None else scale[np.asarray(material, np.int64)]
+    if not repeats.any():
+        return mesh
+    datum = np.asarray(origin, np.float64)
+    if frame is None:
+        rotation = np.eye(3)
+    else:
+        grid = _asphalt_frame()
+        rotation = dnp.matmul(frame.rot, grid.rot.T)
+        datum = dnp.matmul(grid.rot, frame.origin - grid.origin) + dnp.matmul(datum, rotation)
+
+    groups = [(np.flatnonzero(repeats == m), (0, 1), m)
+              for m in np.unique(repeats) if m > 0. and m != CURB_REPEAT_M]
+    curb = np.flatnonzero(repeats == CURB_REPEAT_M)
+    if len(curb):
+        q = p[t[curb]]
+        normals = dnp.matmul(np.cross(q[:, 1] - q[:, 0], q[:, 2] - q[:, 0]), rotation)
+        planes = np.argmax(np.abs(normals), axis=1)
+        groups.extend((curb[planes == axis], dims, CURB_REPEAT_M)
+                      for axis, dims in enumerate(((1, 2), (0, 2), (0, 1))))
+
+    # Vertices shared by two projections need separate UVs. Keep their positions and secondary UVs identical.
+    t = np.array(t, copy=True)
+    out_uv = np.array(uv, dtype=np.float64, copy=True)
+    used = np.zeros(len(p), bool)
+    used[t[repeats == 0.]] = True
+    copies, values = [], []
+    size = len(p)
+    for faces, dims, repeat in groups:
+        if not len(faces):
+            continue
+        vertices, inverse = np.unique(t[faces], return_inverse=True)
+        local = dnp.matmul(p[vertices], rotation[:, dims])
+        phase = (datum[list(dims)] / repeat) % 1.
+        mapped = local / repeat + phase
+        shared = used[vertices]
+        out_uv[vertices[~shared]] = mapped[~shared]
+        if shared.any():
+            originals = vertices[shared].copy()
+            copies.append(originals)
+            values.append(mapped[shared])
+            vertices[shared] = size + np.arange(len(originals))
+            size += len(originals)
+            t[faces] = vertices[inverse].reshape(-1, 3)
+        used[vertices[~shared]] = True
+    extra = mesh[5:]
+    if copies:
+        copies = np.concatenate(copies)
+        p = np.concatenate((p, p[copies]))
+        out_uv = np.concatenate((out_uv, *values))
+        extra = tuple(np.concatenate((a, a[copies])) if a is not None else None for a in extra)
+    return p, t, out_uv, mats, material, *extra
+
+
 def frame_in_france(frame, box):
     """Decide by the tile centre rather than the position of the active car."""
     import franceroads
@@ -173,9 +257,9 @@ def frame_in_france(frame, box):
 
 
 def asphalt_cache_parts(frame, box=None):
-    """Keep old ribbon UVs out of the replacement tiles submitted by the stale-generation cache."""
+    """Keep old road and sidewalk UVs out of the stale-generation cache."""
     french = in_france(frame.lat0, frame.lon0) if box is None else frame_in_france(frame, box)
-    return ("fr-asphalt-uv-v1",) if french else ()
+    return ("fr-asphalt-uv-v1", "fr-walk-uv-v1") if french else ()
 
 
 def palette():

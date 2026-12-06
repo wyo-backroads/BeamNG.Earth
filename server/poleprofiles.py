@@ -103,6 +103,7 @@ def geographic_profile(mode):
     if mode in ("fr-varied", "europe"):
         import townsigns
         import directionsigns
+        import frbenches
         import frornatelamps
         import regionaltraffic
         import frroundaboutlights
@@ -112,6 +113,7 @@ def geographic_profile(mode):
                                       directionsigns.WIDTH_VERSION, FR_KIT, EU_KIT))
         fingerprint += ':'+townsigns.VERSION+':'+signmesh.font_signature()+':'+regionaltraffic.VERSION
         fingerprint += ':' + frroundaboutlights.VERSION
+        fingerprint += ':' + frbenches.CLEARANCE_VERSION
         fingerprint += ':' + frurbanfurniture.VERSION + ':' + frornatelamps.VERSION
         import euguardrails
         if euguardrails.enabled():

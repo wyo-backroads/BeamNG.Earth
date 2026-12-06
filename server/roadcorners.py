@@ -377,7 +377,7 @@ def _cut_decal(piece, blockers):
 
 
 def tile(rows, box, draw_pavement, country=None, left_hand=False, rings=(), no_decal=(), exact=None,
-         roundabout_joins=()):
+         roundabout_joins=(), pavement_pads_out=None):
     """(chunks, cuts) of a road tile: the corners' fill polygons (draw_pavement: the roads are meshes, not painted into
     the ground; each corner by the tile its arc's middle is in, exact (x0, y0, x1, y1)), the gravel edge decal along each
     arc and, where both roads have edge lines, the curved edge line, clipped to box; cuts {(fid, side): [(node xy, u,
@@ -391,10 +391,12 @@ def tile(rows, box, draw_pavement, country=None, left_hand=False, rings=(), no_d
     by_id = {fid: sp for fid, sp, _, _ in rows}
     x0, y0, x1, y1 = box
     ex0, ey0, ex1, ey1 = exact if exact is not None else box
-    if draw_pavement:
+    if draw_pavement or pavement_pads_out is not None:
         for c in roundabout_joins:
             p = np.asarray(c["fill"], np.float64)
-            if roads._box_meets(p, (ex0, ey0, ex1, ey1)):
+            if pavement_pads_out is not None and roads._box_meets(p, box):
+                pavement_pads_out.append(p)
+            if draw_pavement and roads._box_meets(p, (ex0, ey0, ex1, ey1)):
                 look = roads._corner_look(np.asarray(c["arc"])[len(c["arc"]) // 2], rows)
                 chunks.append({"m": look["m"], "w": 0.0, "tl": look["tl"], "p": look["p"],
                                "poly": np.round(p, 3).tolist(), "n": []})
@@ -409,6 +411,8 @@ def tile(rows, box, draw_pavement, country=None, left_hand=False, rings=(), no_d
         allp = np.vstack([arc] + polys)
         if allp[:, 0].max() < x0 or allp[:, 0].min() > x1 or allp[:, 1].max() < y0 or allp[:, 1].min() > y1:
             continue
+        if pavement_pads_out is not None:
+            pavement_pads_out.extend(polys)
         specs = [by_id[fid] for fid, _ in sides]
         mid = arc[len(arc) // 2]
         if draw_pavement and ex0 <= mid[0] < ex1 and ey0 <= mid[1] < ey1:

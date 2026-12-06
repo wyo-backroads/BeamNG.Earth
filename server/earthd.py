@@ -3544,6 +3544,7 @@ class Server:
         cover = []                      # the ground carriageways for the decks' parapets (roadmesh.deck ground=)
         marks = []                  # stall lines along parking aisles (parking.finish_markings adds the lot polygons')
         near_roads = []             # the ground carriageways near the tile (the median barriers': medians.tile_rows)
+        bench_pavement = [] if props is not None and (country == 'FR' or frontage_country == 'FR') else None
         median_clearance = [] if country == "FR" else None
         frontage_crossings = [] if frontage_country == "FR" else None
         nkeys = roadsmod.cells_of_tile(anchor.frame, tx, ty, blockworker.SIGNALS_MARGIN_M)
@@ -3610,6 +3611,7 @@ class Server:
                                      french_crossings=french_crossings, french_parking_zones=french_parking_zones,
                                      french_priority_warnings=french_priority_warnings, rural_services_sources=rural_services,
                                      city_service_sources=city_services,
+                                     pavement_pads_out=bench_pavement,
                                      french_regulatory_signs=french_regulatory_signs, school_paint_out=school_paint,
                                      school_sources=school_sources,
                                      construction=(construction, lambda: blockworker._worksite_sources(
@@ -3969,6 +3971,14 @@ class Server:
         if toll_plazas:
             import frtollsites
             signs = frtollsites.add_plazas(signs, toll_plazas, (x0, y0, 0.))
+        if bench_pavement is not None:
+            import frbenches
+            import roadrecovery
+
+            props[:] = roadrecovery.detail('French bench road clearance', frbenches.clear_roadway, props, chunks,
+                                           near_roads, drives, bench_pavement, clearance[0] if clearance else None,
+                                           lambda xy: roadmeshmod.drawn_ground(anchor.frame, drawn, xy,
+                                                                               self.anchor_q(anchor)), fallback=props)
         import frsurfaces
         return roadsmod.write_tile(self.out_dir, self.vfs_dir, aid, tx, ty, chunks, walks if self.sidewalks else None,
                                    mesh, dmesh, bld, props, wires, park, tunnel_mesh=tmesh, fuel=fuel,
@@ -3981,7 +3991,8 @@ class Server:
                                    walk_ground=lambda x, y: roadmeshmod.drawn_ground(
                                        anchor.frame, drawn, np.c_[x, y], self.anchor_q(anchor)),
                                    speed_traps=speed_traps, construction=construction,
-                                   french_surfaces=frsurfaces.frame_in_france(anchor.frame, box))
+                                   french_surfaces=frsurfaces.frame_in_france(anchor.frame, box),
+                                   surface_frame=anchor.frame)
 
     def set_dej(self, on):
         """The settings page's German junction signs switch (message german_junctions): True when it changed (the road

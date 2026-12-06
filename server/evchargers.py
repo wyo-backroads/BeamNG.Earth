@@ -19,6 +19,7 @@ import numpy as np
 import dnp
 
 import gasstations as gs
+from signplacement import road_pavement as pavement
 
 log = logging.getLogger("earthd.evchargers")
 
@@ -270,37 +271,6 @@ KERB_SLIDE = (0, 1, -1, 2, -2)
 KERB_OUT = (0., .35, .70, 1.05, 1.40)
 FR_KERB_REACH_M = 3.5        # A pin farther inside a forecourt or square stays at that site.
 FR_CLEARANCE_VERSION = 'fr-ev-pavement-1'
-NON_MOTOR_ROADS = frozenset(('footway', 'pedestrian', 'cycleway', 'path', 'steps', 'bridleway', 'track'))
-
-
-def pavement(chunks, roads, drives=()):
-    """Traffic surface including the finished kerb returns, tapered ribbons and driveways."""
-    import roadmesh
-    import roads as roadsmod
-    import signplacement
-
-    materials = {roadsmod.LOOK[k]['m'] for k in ('paved', 'cobble')} | {roadsmod.CONCRETE['m']}
-    other = {ident for ident, spec, _, _ in roads if spec.cls in NON_MOTOR_ROADS}
-    ribbons, rings = [], []
-    for chunk in chunks:
-        if (chunk.get('m') not in materials or chunk.get('fid') in other or chunk.get('rs_hide')
-                or chunk.get('rs_mark') or chunk.get('tunnel')):
-            continue
-        if len(chunk.get('poly', ())) >= 3:
-            rings.append(chunk['poly'])
-        elif 'T' in chunk and len(chunk.get('xy', ())):
-            rings.extend(np.asarray(chunk['xy'])[np.asarray(chunk['T'], dtype=int)])
-        elif len(chunk.get('n', ())) >= 2:
-            ribbons.append(chunk)
-    for chunk in drives:
-        if len(chunk.get('poly', ())) >= 3:
-            rings.append(chunk['poly'])
-        elif len(chunk.get('n', ())) >= 2:
-            ribbons.append(chunk)
-    for left, right, *_ in roadmesh.ribbons(ribbons):
-        rings.append(np.vstack((left, right[::-1])))
-    return signplacement.pavement([(spec.width / 2, p) for ident, spec, p, _ in roads
-                                   if ident not in other and spec.kind in ('paved', 'cobble') and len(p) >= 2], rings)
 
 
 def _fits(points, front, shape, traffic):

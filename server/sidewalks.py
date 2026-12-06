@@ -561,18 +561,25 @@ class Builder:
         P, T, UV, M = self._build()[0]
         return P, T, UV, M
 
-    def write(self, path, french=False):
+    def write(self, path, french=False, frame=None):
         P, T, UV, M = self.arrays()
-        mats = list(self.materials)
-        if french:
-            from frsurfaces import road_material
-            mats = [road_material(m) for m in mats]
-        return cdae.write(path, P, T, uvs=UV, material=mats, tri_materials=M, object_name="walk")
+        return write_drawn(path, (P, T, UV, list(self.materials), M), self.origin, french, frame)
 
     def write_collision(self, path):
         """The lean collision mesh (Builder(collision=True)) as a never-drawn collision shape."""
         P, T, UV, M = self.col.arrays()
         return cdae.write(path, P, T, uvs=UV, material=MATERIALS[0], collision_only=True)
+
+
+def write_drawn(path, mesh, origin, french=False, frame=None):
+    """Serialize the visible sidewalk, including a clipped geotile skin."""
+    if french:
+        from frsurfaces import road_material, walk_uv
+        mesh = walk_uv(mesh, frame, origin, sidewalk_mesh=True)
+    p, t, uv, mats, material = mesh
+    if french:
+        mats = [road_material(m) for m in mats]
+    return cdae.write(path, p, t, uvs=uv, material=mats, tri_materials=material, object_name="walk")
 
 
 class _Lean:

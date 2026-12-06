@@ -326,6 +326,8 @@ def _direction_colour(mesh, colour, paint=False):
 
 LOCAL_BOARD_MAX_WIDTH = 3.15
 LOCAL_LETTER_HEIGHT = .155
+COMPACT_BOARD_MAX_WIDTH = 1.52
+COMPACT_LETTER_HEIGHT = .10
 _CONTINUATION_WITHOUT_DASH = re.compile(
     r"(?:[dl]['’]|(?:à|au|aux|de|des|du|en|la|le|les|par|pour|sur|sous|dans|vers)\b)", re.IGNORECASE,
 )
@@ -347,9 +349,11 @@ def _legend_lines(name, cap, width, key='din', *, continuation=False):
 def _local_legend(panel, names, key, distance_w, *, wrap):
     symbols = [_direction_symbol(panel, name) for name in names]
     margin = .45 + distance_w + (.25 if any(symbols) else 0.)
-    available = LOCAL_BOARD_MAX_WIDTH - margin
+    cap = COMPACT_LETTER_HEIGHT if panel.get('compact') else LOCAL_LETTER_HEIGHT
+    maximum = COMPACT_BOARD_MAX_WIDTH if panel.get('compact') else LOCAL_BOARD_MAX_WIDTH
+    available = maximum - margin
     continuation = not _is_tourist(panel)
-    lines = [_legend_lines(name, LOCAL_LETTER_HEIGHT, available, key, continuation=continuation)
+    lines = [_legend_lines(name, cap, available, key, continuation=continuation)
              if wrap else (name,) for name in names]
     return symbols, margin, lines
 
@@ -383,17 +387,19 @@ def local_layout(panels, *, max_base=None, separate_routes=False, advance=False)
                 names.setdefault(name, values[i] if i < len(values) else '')
         key = 'din' if mixed else 'l1'
         labels = list(names)
+        cap = COMPACT_LETTER_HEIGHT if panel.get('compact') else LOCAL_LETTER_HEIGHT
+        maximum = COMPACT_BOARD_MAX_WIDTH if panel.get('compact') else LOCAL_BOARD_MAX_WIDTH
         subline = sm.clean(panel.get('subline'), False)
         group_size = 1 if tourist or panel.get('source') == 'network' or subline else 3 if panel.get('stack_rows') else 2
         for start in range(0, len(labels), group_size):
             group = labels[start:start+group_size]
             distances = [names[name] for name in group]
-            distance_w = .15 + .155 * max(sm.measure(d, 'l1')[0] for d in distances) if any(distances) else 0.
+            distance_w = .15 + cap * max(sm.measure(d, 'l1')[0] for d in distances) if any(distances) else 0.
             _, margin, lines = _local_legend(panel, group, key, distance_w, wrap=not advance or tourist)
             measured = group if advance else [line for name_lines in lines for line in name_lines]
-            legend = max(LOCAL_LETTER_HEIGHT * max(sm.measure(s, key)[0] for s in measured),
+            legend = max(cap * max(sm.measure(s, key)[0] for s in measured),
                          .10 * sm.measure(subline, 'din')[0])
-            width = max(1.02, min(LOCAL_BOARD_MAX_WIDTH, margin + legend))
+            width = max(1.02, min(maximum, margin + legend))
             line_count = sum(map(len, lines)) + bool(subline)
             height = (.32, .49, .66)[min(3, line_count) - 1] + .21 * max(0, line_count - 3)
             rows.append((panel, group, width, height, mixed, distances, distance_w))
@@ -472,6 +478,7 @@ def local_direction(mesh, position, travel, layout, yield_top=None):
             text_x = -.058 * side
         subline = sm.clean(panel.get('subline'), False)
         symbols, _, legend = _local_legend(panel, names, 'din' if mixed else 'l1', distance_w, wrap=True)
+        cap = COMPACT_LETTER_HEIGHT if panel.get('compact') else LOCAL_LETTER_HEIGHT
         line_count = sum(map(len, legend))
         zz = centre + .105 * (line_count-1) + (.058 if subline else 0.)
         for i, (lines, distance, symbol) in enumerate(zip(legend, distances, symbols)):
@@ -486,13 +493,13 @@ def local_direction(mesh, position, travel, layout, yield_top=None):
                 label_width -= .25
             for line in lines:
                 if tourist or panel.get('italic'):
-                    _italic_label(mesh, line, x, zz, LOCAL_LETTER_HEIGHT, label_width, colour)
+                    _italic_label(mesh, line, x, zz, cap, label_width, colour)
                 else:
-                    lettering(mesh, line, zz, LOCAL_LETTER_HEIGHT, label_width, white=white, x=x, mixed=mixed)
+                    lettering(mesh, line, zz, cap, label_width, white=white, x=x, mixed=mixed)
                 zz -= .21
             if distance:
                 x = text_x + side * ((w-.42)/2-distance_w/2)
-                lettering(mesh, distance, label_centre, LOCAL_LETTER_HEIGHT, distance_w-.09, white=white, x=x)
+                lettering(mesh, distance, label_centre, cap, distance_w-.09, white=white, x=x)
         if subline:
             _italic_label(mesh, subline, text_x-side*distance_w/2, centre-.106-.105*(line_count-1),
                           .108, w-.46-distance_w, colour)
@@ -657,7 +664,7 @@ def _roundabout_stack(registers, reviewed=False):
     return stack
 
 
-def roundabout_layout(panels, *, unlabelled=()):
+def roundabout_layout(panels, *, unlabelled=(), geometry=False):
     branches = {}
     seen_names = {}
     network_names = {}
@@ -701,7 +708,7 @@ def roundabout_layout(panels, *, unlabelled=()):
         for suffix, (branch, panel) in zip(suffixes, available):
             exits[turn + suffix] = panel
             retained.add(branch)
-    if (any(panel.get('live_destination') for panel in exits.values())
+    if (geometry or any(panel.get('live_destination') for panel in exits.values())
             or any(network_names.get(branch, set()).intersection(branches[branch]['names']) for branch in retained)):
         for turn in unlabelled:
             if turn in ('left', 'straight', 'right') and turn not in exits:
