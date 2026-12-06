@@ -16972,6 +16972,10 @@ def write_tile(out_dir, vfs_dir, aid, tx, ty, chunks, walks=None, road_mesh=None
                        object_name="wires")
             data["wire"] = {"shape": f"{vfs_dir}/{shape}", "pos": [x0, y0, 0.0]}
     if props:                       # roadside Forest items (trees.lua), groups by index
+        if french_surfaces:
+            models = {"bench": ("fr_park_bench", .88), "postbox_eu": ("fr_postbox", 1.60)}
+            props = [[models[row[0]][0], *row[1:6], models[row[0]][1], *row[7:]] if row[0] in models else row
+                     for row in props]
         groups = sorted({r[0] for r in props})
         data["props"] = {"groups": groups, "items": [[groups.index(r[0])] + r[1:] for r in props]}
         stride = max(map(len, props))

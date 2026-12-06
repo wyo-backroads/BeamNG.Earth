@@ -20,6 +20,7 @@ import dnp
 
 import citylamps
 import designsigns
+import frplaygrounds
 import poleprofiles
 
 # class: (spacing m along one side, both sides staggered: a lamp every half that along the road). Measured (the user,
@@ -947,6 +948,7 @@ COLLISION_BOXES = {
 COLLISION_BOXES.update(citylamps.COLLISION_BOXES)
 COLLISION_BOXES.update(poleprofiles.COLLISION_BOXES)     # (the regional poles: every group a pole style names)
 COLLISION_BOXES.update(designsigns.BOXES)
+COLLISION_BOXES.update(frplaygrounds.COLLISION_BOXES)
 ROAD_PROP_GAP_M = 0.15
 
 

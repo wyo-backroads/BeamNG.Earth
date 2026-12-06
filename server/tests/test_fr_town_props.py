@@ -111,6 +111,48 @@ class FrenchTerracesTest(TestCase):
         obstacle = signplacement.Context([rect(8., 4., 36., 16.)])
         self.assertEqual(frtownprops.rows(FRAME, BOX, md, flat, street, obstacle), [])
 
+    def test_street_cafe_fits_beside_door_on_wide_uninterrupted_sidewalk(self):
+        cafes = feats('places', [('coffee', mapgeom.POINT, [[[24., 9.5]]], 'coffee_shop', {})])
+        cafes.attrs['basic_category'] = cafes.attrs.pop('class')
+        md = FakeMD(places=cafes)
+        spec = SimpleNamespace(width=8., kind='paved', cls='secondary', urban=True)
+        street = [('street', spec, np.array([[-100., 0., 0.], [100., 0., 0.]]), None)]
+        building = signplacement.Context([rect(12., 8.6, 36., 16.)])
+        walk = {'pts': np.array([[-55., 6.4, 0.], [55., 6.4, 0.]]), 'side': 1, 'w': 4.4, 'h': .14}
+
+        def find(sidewalk, access=(), corners=()):
+            return frtownprops.rows(FRAME, BOX, md, flat, street, building, walks=[sidewalk, *corners], access=access)
+
+        (model,) = find(walk)
+        self.assertEqual(model[0], 'fr_cafe_set')
+        self.assertGreater(abs(model[1] - 24.), 1.16 + 1.35)
+        self.assertAlmostEqual(model[3], .14, delta=.01)
+        self.assertEqual(find({**walk, 'w': 2.0}), [])
+        self.assertEqual(find({**walk, 'ramps': [(0., 100.)]}), [])
+        self.assertEqual(find(walk, [(np.array([[17., 6.1, 0.], [32., 6.1, 0.]]), .55)]), [])
+        corner = {'corner': {'arc': [[15., 4.2], [32., 4.2]], 'outer': [[32., 8.6], [15., 8.6]]}}
+        self.assertEqual(find(walk, corners=[corner]), [])
+        md.layers['infrastructure'] = feats('infrastructure', [
+            ('declined', mapgeom.POINT, [[[24.2, 9.5]]], 'cafe', {'outdoor_seating': 'no'})])
+        self.assertEqual(find(walk), [])
+
+    def test_mapped_terrace_fits_multiple_tables_without_duplication_across_tiles(self):
+        terrace = feats('infrastructure', [
+            ('patio', mapgeom.POLYGON, [rect(17., 7., 31., 13.)], 'outdoor_seating', {}),
+            ('cafe', mapgeom.POINT, [[[29., 10.]]], 'cafe', {'outdoor_seating': 'yes'})])
+        md = FakeMD(infrastructure=terrace)
+        spec = SimpleNamespace(width=8., kind='paved', cls='secondary', urban=True)
+        street = [('street', spec, np.array([[-100., 0., 0.], [100., 0., 0.]]), None)]
+
+        def find(box):
+            return frtownprops.rows(FRAME, box, md, flat, street)
+
+        tables = find(BOX)
+        self.assertEqual(len(tables), 3)
+        self.assertEqual(sorted(r[1] for r in tables), [20.4, 24., 27.6])
+        self.assertTrue(all(r[2] == 10. for r in tables))
+        self.assertEqual(sorted(tables), sorted(find((-128, -128, 24, 128)) + find((24, -128, 128, 128))))
+
     def test_background_result_marks_revisit_and_never_starts_a_request(self):
         source = picnicsource.Source.__new__(picnicsource.Source)
         source._lock, source._ready, source._threads = threading.Lock(), {}, {}

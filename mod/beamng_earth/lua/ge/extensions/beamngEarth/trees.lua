@@ -676,6 +676,12 @@ for folder, props in pairs({
     if a[3] then M.NO_COLLIDE[group] = true end
   end
 end
+local FR_PLAYGROUNDS = '/levels/beamng_earth/art/shapes/beamngEarth/fr_playgrounds'
+for group, height in pairs({ fr_play_slide = 2.60, fr_play_swings = 2.47, fr_play_seesaw = .91 }) do
+  M.CATALOG[group] = { { FR_PLAYGROUNDS .. '/bne_' .. group, height } }
+  M.GROUP_MAX_M[group] = 170
+  M.ONE_SPELLING[group] = true
+end
 M.GROUP_MAX_M.celltower = 2500
 M.GROUP_MAX_M.watertower = 2000
 M.GROUP_MAX_M.fr_watertower = 2000
@@ -752,7 +758,7 @@ for suffix, height in pairs({ rain_speed_reminder = 3.77, corridor_slow = 2.63,
 end
 local FR_URBAN_FURNITURE = '/levels/beamng_earth/art/shapes/beamngEarth/fr_urban_furniture'
 for group, height in pairs({ fr_urban_bollard = .94, fr_corner_rail = .95, fr_corner_rail_yellow = .95,
-                             fr_parking_meter = 1.45 }) do
+                             fr_parking_meter = 1.45, fr_postbox = 1.60, fr_park_bench = .88 }) do
   M.CATALOG[group] = { { FR_URBAN_FURNITURE .. '/bne_' .. group, height } }
   M.GROUP_MAX_M[group] = 260
   M.ONE_SPELLING[group] = true

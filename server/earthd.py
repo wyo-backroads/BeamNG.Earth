@@ -3656,7 +3656,7 @@ class Server:
                                                mapped_drives, drives, lambda x, y: roadmeshmod.drawn_ground(
                                                    anchor.frame, drawn, np.c_[x, y], self.anchor_q(anchor)),
                                                frontage_country, self.left_hand(anchor), redrape=True, props=props,
-                                               grass=front_grass)
+                                               grass=front_grass, furniture_clearance=clearance[0] if clearance else None)
             chunks += paving
             if frontage_country and front_grass is not None:
                 key = f"{anchor.frame.lat0:.8f}:{anchor.frame.lon0:.8f}:{tx}:{ty}"
@@ -3891,6 +3891,13 @@ class Server:
                     Server.pole_profile(self, anchor), anchor.frame)))
             except Exception as ex:
                 log.warning("rail station furniture: tile %s_%s: %s: %s", tx, ty, type(ex).__name__, ex)
+            if french_town and places.ENABLED:
+                import frplaygrounds
+                import roadrecovery
+
+                props.extend(roadrecovery.detail('French playground equipment', frplaygrounds.tile_rows,
+                                                 anchor.frame, box, self.mapdata, elev, near_roads, existing=props,
+                                                 clearance=clearance[0] if clearance else None, fallback=()))
             import industry
             garage_sound = (garage_sound + industry.refinery_sound_rows(anchor.frame, tx, ty, self.mapdata, elev)
                             + industry.power_plant_sound_rows(anchor.frame, tx, ty, self.mapdata, elev))

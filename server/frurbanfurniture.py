@@ -21,8 +21,13 @@ RAIL = 'fr_corner_rail'
 YELLOW_RAIL = 'fr_corner_rail_yellow'
 RAIL_LENGTH = 1.46
 ARTERIALS = {'primary', 'secondary', 'tertiary'}
-MAPPED_OBSTACLES = {'bollard', 'gate', 'lift_gate', 'swing_gate', 'bus_stop', 'crossing', 'street_lamp'}
-MAX_TREES, MAX_POSTS, MAX_RAILS = 24, 44, 12
+MAPPED_OBSTACLES = {'bollard', 'gate', 'lift_gate', 'swing_gate', 'bus_stop', 'crossing', 'street_lamp',
+                    'bench', 'post_box', 'bicycle_parking', 'recycling', 'waste_basket'}
+MAX_TREES, MAX_POSTS, MAX_RAILS = 24, 128, 12
+BOLLARD_RADIUS_M = .075
+BOLLARD_PASSAGE_M = 1.40
+BOLLARD_MIN_OFFSET_M = .17
+BOLLARD_CURB_CLEAR_M = .09
 
 
 @dataclass
@@ -76,8 +81,10 @@ def _run_candidates(walk, fid, spec, line):
     depth = walk.get('height', walk.get('h', sidewalks.CURB_H))
     ramps = [*walk.get('ramps', ()), *walk.get('drives', ())]
     tree_row = width >= 2.45 and (spec.cls in ARTERIALS or furniture._h01(fid, 'fr trees') < .66)
-    post_row = width >= 1.88 and (spec.cls in ARTERIALS or furniture._h01(fid, 'fr posts') < .60)
-    for group, active, spacing, offset in ((TREE, tree_row, 19., .78), (BOLLARD, post_row, 6.6, .44)):
+    post_offset = min(.44, width - BOLLARD_PASSAGE_M - BOLLARD_RADIUS_M)
+    post_spacing = 3.2 if spec.cls in ARTERIALS else 4.
+    for group, active, spacing, offset in ((TREE, tree_row, 19., .78),
+                                           (BOLLARD, post_offset >= BOLLARD_MIN_OFFSET_M, post_spacing, post_offset)):
         if not active:
             continue
         phase = furniture._h01(fid, side, group) * spacing
@@ -150,7 +157,8 @@ def _grounded(pending, ground, clearance):
         z = (z0 + z1) / 2. + item.curb_height - .04
         row = [item.group, *np.round(item.point, 2).tolist(), round(float(z), 2), round(item.yaw, 1), 1.,
                round(item.height, 2), round(item.rank, 3)]
-        if clearance is not None and not clearance.clear(row, margin=.13):
+        clearance_margin = BOLLARD_CURB_CLEAR_M if item.group == BOLLARD else .13
+        if clearance is not None and not clearance.clear(row, margin=clearance_margin):
             continue
         if item.ends is not None and abs(z1 - z0) > .025:
             direction = item.ends[1] - item.ends[0]
@@ -205,7 +213,8 @@ def augment(frame, box, features, walks, rings, roads, drives, spots, barriers, 
                 obstacles = signplacement.pavement(road_lines, rings=blocked)
                 used = _occupied(frame, features, box, props, spots)
             probes = q[None] if item.ends is None else np.vstack((q, item.ends))
-            if any(not obstacles.clear(p, pad) for p in probes):
+            road_pad = BOLLARD_RADIUS_M + BOLLARD_CURB_CLEAR_M if group == BOLLARD else pad
+            if any(not obstacles.clear(p, road_pad) for p in probes):
                 continue
             if item.ends is not None and (not obstacles.visible(*item.ends, pad) or
                                           not buildings.visible(*item.ends, pad)):

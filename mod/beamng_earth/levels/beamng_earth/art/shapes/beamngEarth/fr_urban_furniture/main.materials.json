@@ -55,5 +55,180 @@
       }
     ],
     "persistentId": "ad2d4090-f0de-5f8b-b53b-16f1ed3f2d01"
+  },
+  "bne_fr_postbox_yellow": {
+    "name": "bne_fr_postbox_yellow",
+    "mapTo": "bne_fr_postbox_yellow",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.97,
+          0.654,
+          0.016,
+          1
+        ],
+        "metallicFactor": 0.18,
+        "roughnessFactor": 0.35
+      }
+    ],
+    "persistentId": "1567b1fd-e632-5c6f-bd82-7e3511430b9e"
+  },
+  "bne_fr_postbox_ochre": {
+    "name": "bne_fr_postbox_ochre",
+    "mapTo": "bne_fr_postbox_ochre",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.78,
+          0.439,
+          0.013,
+          1
+        ],
+        "metallicFactor": 0.16,
+        "roughnessFactor": 0.44
+      }
+    ],
+    "persistentId": "e51ceb7d-02c5-5445-bad5-87de74fa49f2"
+  },
+  "bne_fr_postbox_slot": {
+    "name": "bne_fr_postbox_slot",
+    "mapTo": "bne_fr_postbox_slot",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.047,
+          0.053,
+          0.055,
+          1
+        ],
+        "metallicFactor": 0.36,
+        "roughnessFactor": 0.41
+      }
+    ],
+    "persistentId": "6c461148-0461-54c2-83fd-c732ab39697b"
+  },
+  "bne_fr_postbox_gap": {
+    "name": "bne_fr_postbox_gap",
+    "mapTo": "bne_fr_postbox_gap",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.013,
+          0.016,
+          0.015,
+          1
+        ],
+        "metallicFactor": 0.02,
+        "roughnessFactor": 0.76
+      }
+    ],
+    "persistentId": "b1c183f0-9bab-5c11-a6e1-5a5fe8b23fa2"
+  },
+  "bne_fr_postbox_lock": {
+    "name": "bne_fr_postbox_lock",
+    "mapTo": "bne_fr_postbox_lock",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.58,
+          0.5,
+          0.28,
+          1
+        ],
+        "metallicFactor": 0.71,
+        "roughnessFactor": 0.36
+      }
+    ],
+    "persistentId": "92a4abc3-d566-541a-9a3f-6a267ddf57a1"
+  },
+  "bne_fr_postbox_label": {
+    "name": "bne_fr_postbox_label",
+    "mapTo": "bne_fr_postbox_label",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.57,
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_urban_furniture/postbox_label.color.png"
+      }
+    ],
+    "persistentId": "709b0810-fcb6-5fce-a5c5-1f4baf175137"
+  },
+  "bne_fr_bench_timber": {
+    "name": "bne_fr_bench_timber",
+    "mapTo": "bne_fr_bench_timber",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.318,
+          0.151,
+          0.06,
+          1
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.59,
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_urban_furniture/bench_grain.color.png"
+      }
+    ],
+    "persistentId": "cad67749-b7b7-540e-b72c-3fa48238e1e7"
+  },
+  "bne_fr_bench_timber_light": {
+    "name": "bne_fr_bench_timber_light",
+    "mapTo": "bne_fr_bench_timber_light",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.389,
+          0.207,
+          0.086,
+          1
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.57,
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_urban_furniture/bench_grain.color.png"
+      }
+    ],
+    "persistentId": "c46c41d3-e364-5b65-b635-df0cda8e4686"
+  },
+  "bne_fr_bench_timber_dark": {
+    "name": "bne_fr_bench_timber_dark",
+    "mapTo": "bne_fr_bench_timber_dark",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.26,
+          0.116,
+          0.052,
+          1
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.64,
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_urban_furniture/bench_grain.color.png"
+      }
+    ],
+    "persistentId": "0217663b-05bc-51e1-a41f-eded63a7afb0"
   }
 }

@@ -1,7 +1,9 @@
 """French street furniture uses finished sidewalks and keeps public routes clear."""
 
 from copy import deepcopy
+import json
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest import TestCase
 from xml.etree import ElementTree
 
@@ -62,6 +64,35 @@ class FrenchUrbanFurnitureTest(TestCase):
         self.assertTrue(all(abs(r[1] + 32.) >= 2.5 for r in protected))
         self.assertEqual(street_rows(footway={**walk(), 'bay_shifted': True}), [])
 
+    def test_close_bollard_rows_on_town_streets_preserve_a_clear_footway(self):
+        for road_class, spacing in (('tertiary', 3.2), ('residential', 4.)):
+            with self.subTest(road_class=road_class):
+                footway = {**walk(), 'w': 1.8, 'pts': LINE + (0., 4.7, 0.)}
+                streets = [('road', SPEC._replace(cls=road_class), LINE, None)]
+                props = urban.augment(FRAME, BOX, [], [footway], BUILDINGS, streets, [], [], [], [], ground, [])
+                positions = np.array([r[1:3] for r in props if r[0] == urban.BOLLARD])
+                self.assertGreaterEqual(len(positions), 22)
+                np.testing.assert_allclose(np.diff(positions[:, 0]), spacing, atol=.011)
+                self.assertTrue(all(5.6 - y - urban.BOLLARD_RADIUS_M >= 1.4 - .01 for y in positions[:, 1]))
+        standard = {**walk(), 'w': 1.65, 'pts': LINE + (0., 4.625, 0.)}
+        traffic = furniture.RoadClearance([(SPEC.width / 2, LINE)], bounds=BOX)
+        row = street_rows(footway=standard, clearance=traffic)
+        self.assertGreaterEqual(len(row), 22)
+        self.assertTrue(all(5.45 - r[2] - urban.BOLLARD_RADIUS_M >= 1.4 - .01 for r in row))
+        narrow = {**walk(), 'w': 1.60, 'pts': LINE + (0., 4.60, 0.)}
+        self.assertEqual(street_rows(footway=narrow), [])
+
+    def test_french_tiles_replace_mailbox_and_bench_assets_at_serialization(self):
+        props = [['postbox_eu', 3., 2., .15, 280., 1., 1.6, 0.], ['bench', 5., 2., .15, 10., 1., .9, 0.]]
+        with TemporaryDirectory() as directory:
+            for french in (False, True):
+                name, _ = roads.write_tile(directory, '/world', 1, 0, 0, [], props=props, french_surfaces=french)
+                stored = json.loads((Path(directory) / Path(name).name).read_text())['props']
+                groups = [stored['groups'][row[0]] for row in stored['items']]
+                self.assertEqual(groups, ['fr_postbox', 'fr_park_bench'] if french else ['postbox_eu', 'bench'])
+                self.assertEqual([row[1:6] for row in stored['items']], [prop[1:6] for prop in props])
+                self.assertEqual(stored['items'][1][6], .88 if french else .9)
+
     def test_mapped_furniture_and_canopy_clearance_keep_open_space(self):
         first = next(r for r in street_rows() if r[0] == urban.TREE)
         old = [furniture.G_STREET_TREE, *first[1:]]
@@ -101,8 +132,10 @@ class FrenchUrbanFurnitureTest(TestCase):
 
     def test_original_meshes_include_two_lods_and_collision(self):
         root = Path(__file__).resolve().parents[2] / 'mod/beamng_earth/levels/beamng_earth/art/shapes/beamngEarth'
-        for group in (urban.BOLLARD, urban.RAIL, urban.YELLOW_RAIL):
+        lods = {urban.BOLLARD: (24, 3), urban.RAIL: (24, 3), urban.YELLOW_RAIL: (24, 3),
+                'fr_postbox': (36, 6), 'fr_park_bench': (36, 6)}
+        for group, (near, far) in lods.items():
             name = f'bne_{group}'
             mesh = ElementTree.parse(root / 'fr_urban_furniture' / f'{name}.dae')
             nodes = {n.get('name') for n in mesh.iterfind('.//{*}node')}
-            self.assertTrue({name + '24', name + '3', f'Colmesh_{name}-1'} <= nodes)
+            self.assertTrue({f'{name}{near}', f'{name}{far}', f'Colmesh_{name}-1'} <= nodes)

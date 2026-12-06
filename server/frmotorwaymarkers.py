@@ -22,7 +22,7 @@ import signplacement
 
 DATA_PATH = Path(__file__).with_name("data") / "fr_motorway_markers.json.gz"
 DATA_SHA256 = "c576d0263eef6124e9d6c475bcb22c3c774b142b895c27ced6ab2b7a61e2fa4c"
-SIGNATURE = "fr-motorway-pr-4:" + DATA_SHA256
+SIGNATURE = "fr-motorway-pr-5:" + DATA_SHA256
 WIDTH = .43
 GRID = 1_000_000
 # The mapped milestone n14095607907 fixes the longitudinal station. Its pin
@@ -32,8 +32,10 @@ ARDIERE_IGN_PR = (47612655, 461123424, 'A 6', 411)
 ARDIERE_OSM_PR = (47614110, 461126241, 'A 6', 411)
 ARDIERE_NORTHBOUND = 177808035
 RADIO_WIDTH = 1.08
-RADIO_DIRECTION_SPACING_KM = 8
+RADIO_DIRECTION_SPACING_KM = 4
 RADIO_MAPPED_HALO_M = 180.
+RADIO_EXIT_CLEAR_M = 145.
+RADIO_GANTRY_CLEAR_M = 110.
 # APRR documents the A6 as part of its concession network and 107.7 as its
 # traffic-information frequency. These two station estimates use real RRN
 # PRs, matched to open ground mainlines tagged operator=APRR in OSM. Neither
@@ -44,6 +46,12 @@ INFERRED_RADIO = {
     (44174218, 473638204, 'A 6', 247): (94481953, (.821, -.571), 'lyon'),
     (48491485, 463835938, 'A 6', 379): (665333431, (.379, .926), 'paris'),
 }
+
+
+def signature():
+    from frroaddecor import version
+
+    return f'{SIGNATURE}:{version()}'
 
 
 @lru_cache(maxsize=1)
@@ -81,7 +89,7 @@ def nearby(frame, box):
 
 @lru_cache(maxsize=1)
 def radio_stations():
-    """A staggered grid on the published autoroute PRs and their real alignment."""
+    """Stagger boards on surveyed PRs, alternating carriageway every two km."""
     routes = defaultdict(lambda: defaultdict(list))
     for entries in _catalogue().values():
         for lon, lat, route, pr in entries:
@@ -297,12 +305,30 @@ def _mapped_radio_nearby(mapped, station):
     return False
 
 
-def _inferred_radio(roads, station, row, ident, source, french, mesh, pavement, obstacles, rails, occupied, mapped):
+def _gantry_anchors(frame, box):
+    from frroaddecor import records
+
+    rows = [row for row in records(frame, box) if row.get('support') not in ('roadside', 'pole')]
+    if not rows:
+        return ()
+    return tuple(zip(exitsigns._xy(frame, [row['point'] for row in rows]), (row['travel'] for row in rows)))
+
+
+def _gantry_nearby(gantries, station):
+    from inferredsigns import directed_conflict
+
+    xy, travel, _, _, half = station
+    return any(directed_conflict(xy, travel, point, direction, distance=RADIO_GANTRY_CLEAR_M, lateral=half+6.)
+               for point, direction in gantries)
+
+
+def _inferred_radio(roads, station, row, ident, source, french, mesh, pavement, obstacles, rails, occupied,
+                    mapped, gantries, exit_clear):
     if station is None or _mapped_radio_nearby(mapped, station):
         return None
     xy, travel, right, _, half = station
     ramp = exitsigns._nearest(xy, [r for r in roads if r[1].link])
-    if ramp is not None and ramp[0] < 65.:
+    if (ramp is not None and ramp[0] < exit_clear) or _gantry_nearby(gantries, station):
         return None
     for offset in (1.45, 2.0, 2.65, 3.35):
         q = xy + right * (half + offset)
@@ -331,6 +357,7 @@ def add(frame, roads, box, french, mesh, pavement, obstacles, rails, guardrails_
     records = []
     schedule = radio_stations()
     mapped = None
+    gantries = None
     for lon, lat, route, pr in nearby(frame, box) if data is None else data:
         at = np.asarray(frame.geodetic_to_enu(lat * 1e-7, lon * 1e-7, 0.))
         if not geotiles.box_owns(box, *at[:2]) or not french(*at):
@@ -357,8 +384,12 @@ def add(frame, roads, box, french, mesh, pavement, obstacles, rails, guardrails_
 
                 sites = (*mapped_sites, *regulatory_nearby(frame, box, halo=RADIO_MAPPED_HALO_M + 24.))
                 mapped = [site for site in sites if not site.inferred and any(f.code == 'CE22' for f in site.faces)]
+            reviewed = row in INFERRED_RADIO
+            if not reviewed and gantries is None:
+                gantries = _gantry_anchors(frame, box)
             radio = _inferred_radio(roads, station, row, radio_id, radio_source, french, mesh, pavement,
-                                    obstacles, rails, occupied, mapped)
+                                    obstacles, rails, occupied, mapped, () if reviewed else gantries,
+                                    65. if reviewed else RADIO_EXIT_CLEAR_M)
             if radio is not None:
                 records.append(radio)
         if pair is None or row in suppressed_pr:

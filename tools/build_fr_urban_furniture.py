@@ -1,11 +1,15 @@
-"""Generate the French cast-metal sidewalk posts and cross-braced corner rails."""
+"""Generate French cast-metal sidewalk furniture, park benches and public postboxes."""
 
 import json
+import math
 from pathlib import Path
+import random
 import uuid
 
+from PIL import Image, ImageDraw, ImageFilter
+
 from build_fr_town_props import beam, loft, polar
-from build_rail_crossing_props import Mesh, write_dae
+from build_rail_crossing_props import Mesh, _font, write_dae
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -13,6 +17,16 @@ OUT = ROOT / 'mod/beamng_earth/levels/beamng_earth/art/shapes/beamngEarth/fr_urb
 BLACK = 'bne_fr_urban_cast_iron'
 EDGE = 'bne_fr_urban_cast_iron_edge'
 YELLOW = 'bne_fr_urban_ochre'
+POST_YELLOW = 'bne_fr_postbox_yellow'
+POST_BEVEL = 'bne_fr_postbox_ochre'
+POST_SLOT = 'bne_fr_postbox_slot'
+POST_GAP = 'bne_fr_postbox_gap'
+POST_LABEL = 'bne_fr_postbox_label'
+BRASS = 'bne_fr_postbox_lock'
+WOOD = 'bne_fr_bench_timber'
+WOOD_LIGHT = 'bne_fr_bench_timber_light'
+WOOD_DARK = 'bne_fr_bench_timber_dark'
+WOOD_COLORS = (WOOD_LIGHT, WOOD, WOOD_DARK, WOOD)
 
 
 def bollard(detail):
@@ -72,6 +86,215 @@ def collision(color, rail_panel):
     return mesh
 
 
+def rounded_rectangle(width, depth, radius, segments):
+    """A rounded rectangle, with a straight front boundary from its last point to its first."""
+    points = []
+    for x, y, start in ((width-radius, -depth+radius, -math.pi/2),
+                        (width-radius, depth-radius, 0.),
+                        (-width+radius, depth-radius, math.pi/2),
+                        (-width+radius, -depth+radius, math.pi)):
+        for i in range(segments + 1):
+            a = start + i * math.pi / (2 * segments)
+            points.append((x + radius * math.cos(a), y + radius * math.sin(a)))
+    return points
+
+
+def post_ring(z, width, depth, radius, segments, shift=0.):
+    return [(x, y+shift, z) for x, y in rounded_rectangle(width, depth, radius, segments)]
+
+
+def front_panel(mesh, material, width, height, radius, y, z, segments):
+    mesh.face(material, [(x, y, z+v) for x, v in rounded_rectangle(width, height, radius, segments)])
+
+
+def opening(x0, x1, z0, z1, y):
+    return [(x0, y, z0), (x1, y, z0), (x1, y, z1), (x0, y, z1)]
+
+
+def mail_slots(mesh, detail):
+    """Two recessed intakes set into one divided frame under the yellow hood."""
+    front = -.265
+    # Front band with actual holes left open for the throat walls and inner flaps.
+    for x0, x1, z0, z1 in ((-.282, .282, 1.242, 1.301), (-.282, .282, 1.389, 1.424),
+                          (-.282, -.253, 1.301, 1.389), (.253, .282, 1.301, 1.389),
+                          (-.016, .016, 1.301, 1.389)):
+        mesh.face(POST_SLOT, opening(x0, x1, z0, z1, front))
+    for sign in (-1., 1.):
+        x0, x1 = sorted((.016*sign, .253*sign))
+        mouth = opening(x0, x1, 1.301, 1.389, front)
+        jamb = opening(x0+.013, x1-.013, 1.307, 1.379, -.231)
+        for i in range(4):
+            j = (i+1) % 4
+            mesh.face(POST_GAP if i == 2 else POST_SLOT, [mouth[i], mouth[j], jamb[j], jamb[i]])
+        mesh.face(POST_GAP, jamb)
+        if detail:
+            mesh.face(EDGE, [(x0+.015, -.232, 1.361), (x1-.015, -.232, 1.361),
+                             (x1-.015, -.249, 1.379), (x0+.015, -.249, 1.379)])
+    for z in (1.246, 1.420):
+        mesh.box(POST_BEVEL, (0., -.254, z), (.283, .014, .004))
+
+
+def postbox(detail):
+    mesh = Mesh(12 if detail else 6)
+    segments = 5 if detail else 2
+    # Low stepped plinth and a heavy cast pedestal with a flared head.
+    stand = ((0., .212, .181, .024), (.039, .212, .181, .024),
+             (.058, .193, .162, .025), (.087, .193, .162, .027),
+             (.113, .169, .144, .026), (.22, .151, .130, .027),
+             (.570, .126, .110, .027), (.660, .141, .116, .030),
+             (.720, .184, .143, .035), (.755, .223, .166, .040),
+             (.796, .223, .166, .040))
+    foot = [post_ring(*row, segments) for row in stand]
+    mesh.face(POST_BEVEL, foot[0][::-1])
+    for i, (lower, upper) in enumerate(zip(foot, foot[1:])):
+        loft(mesh, POST_BEVEL if i in (1, 3, 7) else POST_YELLOW, lower, upper)
+
+    # The canopy stands out over the slot; its front and side corners roll into the crown.
+    cabinet = ((.768, .292, .205, .063, .008), (.815, .345, .244, .073, .003),
+               (.845, .357, .255, .075, 0.), (1.242, .357, .255, .075, 0.),
+               (1.424, .357, .255, .075, 0.), (1.454, .357, .285, .075, -.013),
+               (1.493, .350, .282, .075, -.013), (1.535, .332, .262, .073, -.010),
+               (1.570, .306, .231, .068, -.007), (1.594, .268, .198, .065, -.004),
+               (1.600, .235, .171, .061, 0.))
+    body = [post_ring(z, w, d, r, segments, shift) for z, w, d, r, shift in cabinet]
+    mesh.face(POST_YELLOW, body[0][::-1])
+    for i, (lower, upper) in enumerate(zip(body, body[1:])):
+        if i == 3:
+            # The straight front segment is replaced by the recessed intake.
+            for j in range(len(lower)-1):
+                mesh.face(POST_YELLOW, [lower[j], lower[j+1], upper[j+1], upper[j]])
+            for x in (-.282, .282):
+                wall = [(x, -.255, 1.242), (x, -.265, 1.242), (x, -.265, 1.424), (x, -.255, 1.424)]
+                mesh.face(POST_SLOT, wall if x < 0. else wall[::-1])
+        else:
+            loft(mesh, POST_BEVEL if i == 4 else POST_YELLOW, lower, upper)
+    mesh.face(POST_YELLOW, body[-1])
+    mail_slots(mesh, detail)
+
+    # The shallow door reveal sits around a plain yellow hinged panel.
+    front_panel(mesh, POST_GAP, .276, .188, .021, -.256, 1.051, segments)
+    front_panel(mesh, POST_YELLOW, .272, .184, .018, -.260, 1.051, segments)
+    front_panel(mesh, POST_SLOT, .236, .083, .013, -.264, 1.143, segments)
+    mesh.face(POST_LABEL, opening(-.227, .227, 1.066, 1.220, -.269),
+              ((0., 0.), (1., 0.), (1., 1.), (0., 1.)))
+    for x in (-.063, .063):
+        mesh.box(POST_BEVEL, (x, -.269, 1.023), (.009, .010, .009))
+    mesh.box(POST_BEVEL, (0., -.280, 1.023), (.067, .007, .009))
+    mesh.disc_y(BRASS, 0., -.264, .909, .018)
+    if detail:
+        mesh.box(POST_GAP, (0., -.266, .909), (.006, .001, .003))
+        for z in (.924, 1.171):
+            mesh.box(POST_BEVEL, (-.280, -.254, z), (.010, .010, .027))
+        for x in (-.222, .222):
+            mesh.disc_y(BRASS, x, -.270, 1.144, .005)
+    return mesh
+
+
+def timber_slat(mesh, color, centre, length, width, thickness, angle):
+    """A bevel-edged slat with its grain running along the plank."""
+    x, y, z = centre
+    c, s = math.cos(angle), math.sin(angle)
+    ring = rounded_rectangle(width / 2, thickness / 2, .004, 1)
+    ends = [[(x + dist, y + a*c-b*s, z + a*s+b*c) for a, b in ring]
+            for dist in (-length/2, length/2)]
+    mesh.face(color, ends[0][::-1])
+    mesh.face(color, ends[1])
+    for i in range(len(ring)):
+        j = (i+1) % len(ring)
+        edge = math.dist(ring[i], ring[j]) / width
+        mesh.face(color, [ends[0][i], ends[0][j], ends[1][j], ends[1][i]],
+                  ((0., 0.), (0., edge), (1., edge), (1., 0.)))
+
+
+def park_bench(detail):
+    mesh = Mesh(10 if detail else 6)
+    for i, y in enumerate((-.180, -.085, .010, .105)):
+        timber_slat(mesh, WOOD_COLORS[i], (0., y, .460 + y*.06), 1.84, .086, .035, .06)
+    for i, z in enumerate((.620, .724, .828)):
+        timber_slat(mesh, WOOD_COLORS[i], (0., .203 + (z-.620)*.28, z), 1.84, .096, .030, 1.298)
+    for x in (-.725, .725):
+        forefoot, aftfoot = (x, -.212, .020), (x, .242, .020)
+        front, back = (x, -.156, .421), (x, .157, .421)
+        # Cast frames with subtly splayed feet and a shaped rear upright.
+        for a, b, w in ((forefoot, (x, -.195, .161), .025), ((x, -.195, .161), front, .021),
+                        (aftfoot, (x, .198, .192), .025), ((x, .198, .192), back, .023),
+                        (front, back, .025), (back, (x, .189, .596), .026),
+                        ((x, .189, .596), (x, .263, .857), .022)):
+            beam(mesh, BLACK, a, b, w)
+        for p in (forefoot, aftfoot):
+            mesh.box(EDGE, p, (.040, .035, .020))
+        arm = [(x, -.126, .449), (x, -.172, .534), (x, -.164, .595),
+               (x, -.128, .629), (x, -.038, .651), (x, .076, .647), (x, .188, .616)]
+        if not detail:
+            arm = [arm[i] for i in (0, 2, 3, 5, 6)]
+        for a, b in zip(arm, arm[1:]):
+            beam(mesh, BLACK, a, b, .018)
+        if detail:
+            for y in (-.180, -.085, .010, .105):
+                z = .478 + y*.06
+                mesh.cylinder(EDGE, x, y, z, z+.002, .008)
+            for z in (.620, .724, .828):
+                mesh.disc_y(EDGE, x, .185 + (z-.620)*.28, z, .008)
+    if detail:
+        beam(mesh, BLACK, (-.724, .082, .393), (.724, .082, .393), .018)
+    return mesh
+
+
+def street_prop_collision(mail):
+    mesh = Mesh(6)
+    if mail:
+        mesh.box(POST_YELLOW, (0., 0., 1.174), (.344, .244, .405))
+        mesh.box(POST_YELLOW, (0., 0., .391), (.140, .124, .391))
+    else:
+        mesh.box(BLACK, (0., -.038, .457), (.914, .191, .021))
+        mesh.box(BLACK, (0., .223, .725), (.914, .026, .150),
+                 ((1., 0., 0.), (0., .962, -.273), (0., .273, .962)))
+    return mesh
+
+
+def postbox_label():
+    """Original collection card, with a hand-drawn envelope and French schedule typography."""
+    image = Image.new('RGB', (512, 256), '#eaf0ee')
+    draw = ImageDraw.Draw(image)
+    navy, mid, white = '#203b67', '#36679b', '#f7fbfa'
+    draw.rectangle((0, 0, 511, 88), fill=navy)
+    draw.rectangle((30, 24, 84, 63), outline=white, width=4)
+    draw.line(((31, 26), (57, 47), (83, 26)), fill=white, width=4)
+    draw.text((107, 11), 'COURRIER', fill=white, font=_font(44))
+    draw.text((109, 61), 'CENTRE-VILLE  •  BOÎTE PUBLIQUE', fill=white, font=_font(16))
+    draw.text((32, 100), 'HORAIRES DE LEVÉE', fill=navy, font=_font(26))
+    draw.line(((30, 138), (482, 138)), fill=mid, width=2)
+    for y, day, hour in ((152, 'LUNDI – VENDREDI', '16 h 00'), (192, 'SAMEDI', '12 h 00')):
+        draw.text((32, y), day, fill='#344554', font=_font(21))
+        draw.text((480, y), hour, fill=navy, font=_font(22), anchor='rt')
+    draw.rectangle((0, 238, 511, 255), fill=mid)
+    image.save(OUT / 'postbox_label.color.png', optimize=True)
+
+
+def bench_grain():
+    """Subtle lengthwise timber grain shared by the slat colour variants."""
+    image = Image.new('RGB', (512, 128), (228, 224, 216))
+    draw = ImageDraw.Draw(image)
+    rand = random.Random(241)
+    for y in range(-3, 132, 2):
+        tint = rand.randint(196, 239)
+        colour = (tint, tint, tint)
+        amplitude = rand.uniform(.8, 3.5)
+        phase = rand.uniform(0., math.tau)
+        points = [(x, y + amplitude * math.sin(phase + x / 110.)) for x in range(0, 516, 8)]
+        draw.line(points, fill=colour, width=rand.choice((1, 1, 2)))
+    image.filter(ImageFilter.GaussianBlur(.35)).save(OUT / 'bench_grain.color.png', optimize=True)
+
+
+def rotate_front(mesh, c, s):
+    """Rotate the authored -Y front onto the placement catalog's front axis."""
+    def rotate(vertices):
+        return [(c*x-s*y, s*x+c*y, z) for x, y, z in vertices]
+
+    mesh.p, mesh.n = rotate(mesh.p), rotate(mesh.n)
+    return mesh
+
+
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     assets = (
@@ -81,12 +304,27 @@ def main():
     )
     for name, high, low, col in assets:
         write_dae(OUT / (name + '.dae'), name, [(24, high), (3, low)], col)
+    for name, model, mail, c, s in (('bne_fr_postbox', postbox, True, 0., 1.),
+                                   ('bne_fr_park_bench', park_bench, False, -1., 0.)):
+        lods = [(36, rotate_front(model(True), c, s)), (6, rotate_front(model(False), c, s))]
+        write_dae(OUT / (name + '.dae'), name, lods, rotate_front(street_prop_collision(mail), c, s))
     styles = {BLACK: ([.025, .035, .032, 1], .28, .49), EDGE: ([.054, .065, .060, 1], .30, .42),
-              YELLOW: ([.72, .47, .054, 1], .14, .56)}
+              YELLOW: ([.72, .47, .054, 1], .14, .56),
+              POST_YELLOW: ([.97, .654, .016, 1], .18, .35), POST_BEVEL: ([.78, .439, .013, 1], .16, .44),
+              POST_SLOT: ([.047, .053, .055, 1], .36, .41), POST_GAP: ([.013, .016, .015, 1], .02, .76),
+              BRASS: ([.58, .50, .28, 1], .71, .36), POST_LABEL: ([1., 1., 1., 1.], 0., .57),
+              WOOD: ([.318, .151, .060, 1], 0., .59), WOOD_LIGHT: ([.389, .207, .086, 1], 0., .57),
+              WOOD_DARK: ([.260, .116, .052, 1], 0., .64)}
     mats = {name: {'name': name, 'mapTo': name, 'class': 'Material', 'version': 1.5,
                    'Stages': [{'baseColorFactor': color, 'metallicFactor': metal, 'roughnessFactor': rough}],
                    'persistentId': str(uuid.uuid5(uuid.NAMESPACE_OID, 'BeamNGEarth/' + name))}
             for name, (color, metal, rough) in styles.items()}
+    textures = '/levels/beamng_earth/art/shapes/beamngEarth/fr_urban_furniture/'
+    mats[POST_LABEL]['Stages'][0]['baseColorMap'] = textures + 'postbox_label.color.png'
+    for mat in (WOOD, WOOD_LIGHT, WOOD_DARK):
+        mats[mat]['Stages'][0]['baseColorMap'] = textures + 'bench_grain.color.png'
+    postbox_label()
+    bench_grain()
     (OUT / 'main.materials.json').write_text(json.dumps(mats, indent=2) + '\n', encoding='utf-8')
 
 

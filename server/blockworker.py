@@ -2592,6 +2592,12 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
             props.extend(railstationprops.rows(frame, _s.md, box, elev, poleprofiles.lamp_country_selector(pole_profile, frame)))
         except Exception as ex:
             log.warning("rail station furniture: tile %s_%s: %s: %s", tx, ty, type(ex).__name__, ex)
+        if french_town and places.ENABLED:
+            import frplaygrounds
+
+            props.extend(roadrecovery.detail('French playground equipment', frplaygrounds.tile_rows,
+                                             frame, box, _s.md, elev, near_roads, existing=props,
+                                             clearance=clearance[0] if clearance else None, fallback=()))
         import industry
         garage_sound = (garage_sound + industry.refinery_sound_rows(frame, tx, ty, _s.md, elev)
                         + industry.power_plant_sound_rows(frame, tx, ty, _s.md, elev))

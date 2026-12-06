@@ -9,6 +9,7 @@ import numpy as np
 
 import frmotorwaymarkers as motorway
 import frregulatorysigns
+import frroaddecor
 import frroadmesh
 import geodesy
 import roads
@@ -154,11 +155,37 @@ class NationalMotorwayRadioTest(unittest.TestCase):
         emitted, = self.radios(roads_to_test=roads_to_test)
         self.assertGreater(np.dot(emitted['pos'][:2], self.right), 16.25)
 
+    def test_procedural_radio_leaves_room_for_an_approaching_ramp(self):
+        spec = self.highways[0][1]._replace(link=True)
+        ramp = np.c_[np.array([115., 130.])[:, None]*self.travel + 42.*self.right, [0., 0.]]
+        self.assertEqual(self.radios(roads_to_test=[*self.highways, ('ramp', spec, ramp, None)]), [])
+        farther = ramp + [*(50.*self.travel), 0.]
+        self.assertEqual(self.radios(roads_to_test=[*self.highways, ('ramp', spec, farther, None)]), self.radios())
+
+    def test_known_gantry_clears_only_its_own_carriageway(self):
+        def anchor(heading, side):
+            x, y = self.travel*84. + self.right*8.*side
+            lat, lon, _ = self.frame.enu_to_geodetic(x, y, 0.)
+            return dict(point=[lon, lat], travel=heading, support='box')
+
+        board = self.radios()
+        with patch.object(frroaddecor, 'records', return_value=[anchor(self.travel, 1)]):
+            self.assertEqual(self.radios(), [])
+        with patch.object(frroaddecor, 'records', return_value=[anchor(-self.travel, -1)]):
+            self.assertEqual(self.radios(), board)
+
     def test_schedule_is_widespread_without_repeating_the_a6_references(self):
         schedule = motorway.radio_stations()
-        self.assertGreater(len(schedule), 2000)
+        self.assertGreater(len(schedule), 5500)
         self.assertTrue({'A 4', 'A 10', 'A 16', 'A 40', 'A 64', 'A 75', 'A 89'} <= {row[2] for row in schedule})
         self.assertFalse(any(r in schedule for r in (*motorway.INFERRED_RADIO, motorway.ARDIERE_OSM_PR)))
+
+    def test_schedule_alternates_direction_every_two_kilometres(self):
+        stretch = sorted((row[3], direction[1]) for row, direction in motorway.radio_stations().items()
+                         if row[2] == 'A 10' and 72 <= row[3] <= 82)
+        self.assertEqual([pr for pr, _ in stretch], list(range(72, 83, 2)))
+        self.assertEqual([pr for pr, north in stretch if north > .95], [74, 78, 82])
+        self.assertEqual([pr for pr, north in stretch if north < -.95], [72, 76, 80])
 
 
 if __name__ == '__main__':

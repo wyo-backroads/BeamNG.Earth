@@ -1,6 +1,7 @@
 """Small French models on mapped furniture, terrace, plaza, shop and waste sites."""
 
 import hashlib
+from itertools import chain
 import math
 
 import numpy as np
@@ -10,7 +11,7 @@ import dnp
 import geotiles
 
 
-SIGNATURE = 'fr-town-props-6'
+SIGNATURE = 'fr-town-props-7'
 MODELS = {
     'recyclebin': ('fr_bottle_bank', 1.72, 1.28, (.90, .82)),
     'bikestand': ('fr_cycle_rack', 1.18, .92, (1.04, .45)),
@@ -21,7 +22,11 @@ OUTDOOR_VENUE_KINDS = (*CAFE_KINDS, 'restaurant', 'pub')
 NEAR_M = 10.
 MAX_SHIFT_M = 7.
 PLAZA_EDGE_M = 2.35
-MAX_INFERRED = 3
+MAX_INFERRED = 6
+MAX_CAFE_SETS = 12
+MAX_TERRACE_SETS = 3
+MAX_CAFE_TRIALS = 64
+CAFE_SPACING_M = 3.6
 MAX_TOWN_PROPS = 12
 MAX_HOME_BINS = 4
 MAX_HOME_TRIALS = 20
@@ -155,6 +160,7 @@ def _terraces(frame, box, layers):
     """Explicit mapped terraces, café candidates and opt-outs."""
     import shelters
     import mapgeom
+    from signplacement import ring_of
 
     for feats in layers:
         classes = feats.attrs.get('class')
@@ -171,14 +177,21 @@ def _terraces(frame, box, layers):
             tags = shelters._tags(feats, int(i))
             venue = tags.get('amenity', kind)
             state = _seating(feats, int(i), tags)
-            if kind == 'outdoor_seating' or tags.get('leisure') == 'outdoor_seating':
+            terrace = kind == 'outdoor_seating' or tags.get('leisure') == 'outdoor_seating'
+            if terrace:
                 state = 'no' if state == 'no' else 'yes'
             elif venue not in CAFE_KINDS and (venue not in OUTDOOR_VENUE_KINDS or state != 'yes'):
                 continue
-            if feats.kind[i] in (mapgeom.POINT, mapgeom.POLYGON):
-                point = shelters._spot(feats, frame, int(i))
-                if point is not None:
-                    yield str(feats.ids[i]), np.asarray(point), state
+            site = None
+            if terrace and feats.kind[i] == mapgeom.POLYGON and (feats.clipped is None or not feats.clipped[i]):
+                parts = feats.parts(int(i))
+                if len(parts) == 1:
+                    rings = [ring_of(np.column_stack(mapgeom.enu_xy(feats, frame, p))) for p in parts[0]]
+                    if rings and rings[0] is not None:
+                        site = rings[0], tuple(r for r in rings[1:] if r is not None)
+            point = site[0].mean(0) if site is not None else shelters._spot(feats, frame, int(i))
+            if point is not None:
+                yield str(feats.ids[i]), np.asarray(point), state, site
 
 
 def _squares(frame, box, layers):
@@ -257,7 +270,7 @@ def _bounds(points):
     return x0, y0, x1, y1
 
 
-def _walk_lift(point, probes, walks, squares):
+def _walk_lift(point, probes, walks, squares, *, crossing_margin=1.1):
     from furniture import _project
     from signplacement import inside
 
@@ -268,7 +281,7 @@ def _walk_lift(point, probes, walks, squares):
         if all(inside(q, ring) for q in probes):
             if crossings:
                 station = float(_project(curb, point[None, :])[0])
-                if any(a-1.1 < station < b+1.1 for a, b in crossings):
+                if any(a-crossing_margin < station < b+crossing_margin for a, b in crossings):
                     continue
             return height
     for ring, holes, (left, bottom, right, top) in squares:
@@ -406,7 +419,7 @@ def _mapped_sites(frame, md, box, urban, service_roads, walk_cover, home_streets
     has_sites = urban or service_roads or walk_cover
     infra = areaprops._layers(md, keys, 'infrastructure') if has_sites else ()
     land = areaprops._layers(md, keys, 'land_use') if has_sites else ()
-    batches = [infra] if urban else []
+    batches = [infra] if urban or walk_cover else []
     ready = getattr(getattr(md, 'picnic_osm', None), 'terrace_cells', None)
     if ready is not None:
         # Use the same POI columns and requests already made by the picnic
@@ -429,11 +442,11 @@ def _mapped_sites(frame, md, box, urban, service_roads, walk_cover, home_streets
             if feats is None:
                 continue
             place_layers.append(feats)
-            if squares:
+            if squares or walk_cover:
                 for i, state in place_candidates(feats):
                     point = _spot(feats, frame, i)
                     if point is not None and _near(box, point):
-                        venues.append((str(feats.ids[i]), np.asarray(point), state))
+                        venues.append((str(feats.ids[i]), np.asarray(point), state, None))
         for feats in place_layers:
             candidates = shop_candidates(feats)
             if not candidates:
@@ -457,6 +470,51 @@ def _within_site(probes, site):
 
     ring, holes = site
     return all(inside(p, ring) and not any(inside(p, h) for h in holes) for p in probes)
+
+
+def _terrace_positions(point, axis, cross):
+    offsets = (axis, -axis, cross, -cross, axis+cross, -axis+cross, axis-cross, -axis-cross)
+    yield point
+    yield from (point + CAFE_SPACING_M * off for off in offsets)
+
+
+def _cafe_fit(frame, elev, point, axis, outward, half, paths, surface, access, obstacles, used,
+              *, site=None, needs_paving=False):
+    """Fit the furniture and reserve a pedestrian strip wherever it occupies a walking surface."""
+    from signplacement import Context
+
+    footprint = _samples(point, axis, outward, half)
+    perimeter = footprint[[0, 2, 8, 6]]
+    if site is not None:
+        if not _within_site(footprint, site) or site[1] and not Context(site[1]).clear_polygon(perimeter, .04):
+            return None
+
+    def clear(poly):
+        return (surface.clear_polygon(poly, .12) and access.clear_polygon(poly, .18)
+                and (obstacles is None or obstacles.clear_polygon(poly, .10)))
+
+    if not clear(perimeter):
+        return None
+    walks, squares, pavement = paths()
+    lift = 0.
+    if needs_paving or not pavement.clear_polygon(perimeter, .10):
+        lift = None
+        for rim in (outward, -outward):
+            probes = _samples(point, axis, rim, half, PASSAGE_M)
+            candidate = _walk_lift(point, probes, walks, squares, crossing_margin=1.1 + float(dnp.norm(half)))
+            if candidate is None or not clear(probes[[0, 4, 14, 10]]):
+                continue
+            # Existing poles, planters or seats cannot use up the promised 1.45 m passage.
+            if any(abs(float(dnp.dot(p-point, axis))) < half[0] + PROP_REACH.get(kind, .65) and
+                   half[1] - PROP_REACH.get(kind, .65) < float(dnp.dot(p-point, rim)) <
+                   half[1] + PASSAGE_M + PROP_REACH.get(kind, .65) for kind, p in used):
+                continue
+            lift = candidate
+            break
+        if lift is None:
+            return None
+    z = _ground_height(frame, elev, footprint)
+    return None if z is None else z + lift
 
 
 def _waste_mounts(point, street, half):
@@ -706,6 +764,7 @@ def _plaza_seating_rows(frame, box, md, elev, roads, obstacles, walks, access, u
 
 def rows(frame, box, md, elev, roads, obstacles=None, occupied=(), *, walks=(), access=(), countries_at=None):
     """Fit French public and service-side props to their existing sites."""
+    from signplacement import Context, pavement as lane_pavement
     from worldprops import _Once
 
     streets = [row for row in roads if row[1].kind in ('paved', 'cobble') and row[1].cls not in ('motorway', 'trunk')]
@@ -714,7 +773,7 @@ def rows(frame, box, md, elev, roads, obstacles=None, occupied=(), *, walks=(), 
     nearby = []
     for ident, (lat, lon), style in REVIEWED:
         point = np.asarray(frame.geodetic_to_enu(lat, lon, 0.))[:2]
-        nearby.append((ident, point, style, False))
+        nearby.append((ident, point, style, False, None))
     urban = any(row[1].urban for row in streets)
     service_roads = any(row[1].cls in SERVICE_STREETS for row in streets)
     home_streets = obstacles is not None and any(row[1].cls in HOME_STREETS for row in streets)
@@ -723,10 +782,11 @@ def rows(frame, box, md, elev, roads, obstacles=None, occupied=(), *, walks=(), 
         if md is not None else ((), (), (), (), (), {}))
     if obstacles is None:
         square_seats = {}
-    refused = [point for _, point, state in venues if state == 'no']
-    nearby.extend((ident, point, CAFE, False) for ident, point, state in venues if state == 'yes')
-    if squares:
-        nearby.extend((ident, point, CAFE, True) for ident, point, state in venues
+    refused = [point for _, point, state, _ in venues if state == 'no']
+    nearby.extend((ident, point, CAFE, False, site) for ident, point, state, site in
+                  sorted(venues, key=lambda item: item[3] is None) if state == 'yes')
+    if squares or walks:
+        nearby.extend((ident, point, CAFE, True, None) for ident, point, state, _ in venues
                       if not state and not any(dnp.norm(point-p) < 3.5 for p in refused))
     nearby = [item for item in nearby if _near(box, item[1])]
     shops = [item for item in shops if geotiles.box_owns(box, *item[1])]
@@ -735,61 +795,101 @@ def rows(frame, box, md, elev, roads, obstacles=None, occupied=(), *, walks=(), 
         return []
     closest = _road_lookup(streets)
     surface = _Once(lambda: pavement(roads))
+    cafe_roads = _Once(lambda: pavement(roads, all_surfaces=True))
+
+    def cafe_approaches():
+        from sidewalks import _slab_edges
+
+        corners = []
+        for walk in walks:
+            if 'corner' in walk:
+                curb, back = _slab_edges(walk)
+                corners.append(np.vstack((curb, back[::-1])))
+        return lane_pavement(((half, line) for line, half in access), corners)
+
+    cafe_access = _Once(cafe_approaches)
+
+    def cafe_paths():
+        walk_data = [(*walk, _bounds(walk[0])) for walk in _walks(walks)]
+        square_data = [(ring, holes, _bounds(ring)) for ring, holes in squares]
+        return walk_data, square_data, Context([row[0] for row in (*walk_data, *square_data)])
+
+    paths = _Once(cafe_paths)
     used = [(r[0], np.asarray(r[1:3])) for r in occupied if isinstance(r[0], str)]
     result, seen, terraces = [], set(), []
     # Exact reviewed sites take precedence, then mapped infrastructure, then
     # the OSM POI supplement. Compare site centres before relocating a model.
-    inferred_count = 0
-    for ident, point, (group, height, pad, half), inferred in nearby:
+    inferred_count, cafe_count, cafe_trials = 0, 0, 0
+    for ident, point, (group, height, pad, half), inferred, site in nearby:
+        is_cafe = group == CAFE[0]
         if inferred and inferred_count >= MAX_INFERRED:
             continue
-        if ident in seen or (group == CAFE[0] and any(dnp.norm(point-p) < 3.5 for p in terraces)):
+        if ident in seen or (is_cafe and (cafe_count >= MAX_CAFE_SETS or cafe_trials >= MAX_CAFE_TRIALS or
+                                         any(dnp.norm(point-p) < 3.5 or footprint is not None and
+                                             _within_site((point,), footprint) for p, footprint in terraces))):
             continue
+        cafe_trials += is_cafe
         hit = closest(*point)
         if hit is None:
-            if group != CAFE[0]:
+            if not is_cafe:
                 continue
             # A mapped terrace can sit beyond the car park or forecourt.
             # Place at its source centre only, with no inferred road setback.
             yaw, candidates = 0., (point,)
+            along, away = np.array([1., 0.]), np.array([0., 1.])
         else:
             cx, cy, tx, ty, half_road = hit
             along, cross = np.array([tx, ty]), np.array([-ty, tx])
             centre = np.array([cx, cy])
             local = point-centre
             lateral = float(dnp.matmul(local, cross))
-            if abs(lateral) < .5:
+            if abs(lateral) < .5 and site is None:
                 continue
             away = cross * math.copysign(1., lateral)
             yaw = math.degrees(dmath.atan2(-away[1], -away[0]))+90.
-            if group == CAFE[0]:
+            if is_cafe:
                 # A square can extend past a road endpoint. Use the road for
                 # orientation without pulling the terrace along to that end.
                 centre += along*float(dnp.matmul(local, along))
             minimum = half_road+pad
             setback = max(minimum, abs(lateral))
             setbacks = (setback,)
-            if group == CAFE[0] and setback > minimum:
+            if is_cafe and setback > minimum:
                 # An amenity point often sits inside the venue. Try its public
                 # frontage on the same side of the road and close to the pin.
                 setbacks += tuple(sorted({max(minimum, setback-d) for d in (1.1, 2.2, 3.4, 4.8, 6.1)}, reverse=True))
             candidates = (centre+away*offset+along*shift for offset in setbacks for shift in (0., -2.3, 2.3, -4.2, 4.2))
-        for q in candidates:
-            if (dnp.norm(q-point) > MAX_SHIFT_M or (inferred and not _on_square(q, squares))
-                    or any(dnp.norm(q-p) < (3.3 if kind == group else 1.55) for kind, p in used)):
+        if site is not None:
+            candidates = _terrace_positions(point, along, away)
+        street_positions = ((q, yaw, along, away, inferred) for q in candidates
+                            if not inferred or _on_square(q, squares))
+        if is_cafe and site is None and walks:
+            frontages = ((*pos, True) for pos in _frontage_mounts(point, hit, half, obstacles))
+            street_positions = chain(street_positions, frontages)
+        placed = 0
+        radius = float(dnp.norm(half)) + .10
+        for q, heading, axis, outward, needs_paving in street_positions:
+            if (dnp.norm(q-point) > MAX_SHIFT_M or any(dnp.norm(q-p) <
+                    (radius + PROP_REACH.get(kind, .65) if is_cafe else 3.3 if kind == group else 1.55)
+                    for kind, p in used)):
                 continue
-            z = fits(frame, elev, q, yaw, half, surface(), obstacles)
+            z = (_cafe_fit(frame, elev, q, axis, outward, half, paths, cafe_roads(), cafe_access(), obstacles, used,
+                           site=site, needs_paving=needs_paving)
+                 if is_cafe else fits(frame, elev, q, heading, half, surface(), obstacles))
             if z is None:
                 continue
             seen.add(ident)
-            if group == CAFE[0]:
-                terraces.append(point)
+            if is_cafe and placed == 0:
+                terraces.append((point, site))
             used.append((group, q))
+            placed += 1
             if geotiles.box_owns(box, *q):
                 inferred_count += inferred
+                cafe_count += is_cafe
                 result.append([group, round(float(q[0]), 2), round(float(q[1]), 2), round(z, 2),
-                               round(yaw, 1) % 360., 1., height, .15])
-            break
+                               round(heading, 1) % 360., 1., height, .15])
+            if site is None or placed >= MAX_TERRACE_SETS or cafe_count >= MAX_CAFE_SETS:
+                break
     if shops or waste or homes:
         site_surface = (_Once(lambda: pavement(roads, all_surfaces=True))
                         if any(row[1].kind not in ('paved', 'cobble') for row in roads) else surface)
