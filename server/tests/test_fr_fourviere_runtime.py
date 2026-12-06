@@ -38,8 +38,8 @@ class FourviereRuntimeTest(unittest.TestCase):
         return result
 
     def outlines(self, main_way=frfourviere.MAIN_WAY, entrance_way=frfourviere.ENTRANCE_WAY):
-        kiosk = rectangle(-59., 23., 2., 2.)
-        separate = rectangle(-50., -24., 2., 2.)
+        kiosk = rectangle(-59., 23., 3.5, 3.5)
+        separate = rectangle(-50., -24., 3.5, 3.5)
         return self.layer('buildings', ['basilica', 'force', 'justice', 'prudence', 'temperance', 'annex', 'steps',
                                         'kiosk', 'outbuilding'],
                           [self.main, *self.towers, self.annex, self.steps, kiosk, separate],
@@ -92,17 +92,17 @@ class FourviereRuntimeTest(unittest.TestCase):
         (item,) = self.build((-60., -55., 60., 50.), [tower])
         self.assertIsNone(item[0].fr_fourviere)
 
-    def test_stock_mode_keeps_mapped_features(self):
+    def test_stock_mode_keeps_mapped_features_above_the_france_cutoff(self):
         with patch.object(buildings.francehouses, 'ON', False):
             items = self.build((-60., -55., 60., 50.), [self.outlines()])
-        self.assertEqual(len(items), 9)
+        self.assertEqual(len(items), 8)
         self.assertTrue(all(item[0].fr_fourviere is None for item in items))
 
     def test_theatre_excludes_only_the_two_reported_footprint_revisions(self):
         self.frame = geodesy.EnuFrame(*frfourviere.THEATRE)
         theatre = self.layer('buildings', ['garden-a', 'garden-b', 'shed', 'new-survey'],
-                             [rectangle(-72., 24., 3., 4.), rectangle(-33., 39., 2., 2.),
-                              rectangle(-16., 67., 2., 2.), rectangle(-37., 52., 2., 2.)],
+                             [rectangle(-72., 24., 3., 4.), rectangle(-33., 39., 3.5, 3.5),
+                              rectangle(-16., 67., 3.5, 3.5), rectangle(-37., 52., 3.5, 3.5)],
                              src_record=['w125690879@2', 'w125690824@2', 'w125690979@1', 'w125690824@3'],
                              height=[13.6, 7.3, 2.6, 3.])
         bounds = (-90., -8., 12., 80.)

@@ -53,6 +53,7 @@ FOUNDATION_M = 0.6          # m the walls reach under the lowest ground of the f
 SKIRT_M = 3.0
 SKIRT_LITE_M = 10.0
 MIN_AREA_M2 = 12.0          # footprints smaller than this are skipped (kiosks, sheds' slivers)
+FR_MIN_BUILDING_AREA_M2 = 40.0  # omit tiny independent building footprints in France
 MAX_VERTS = 64              # footprints with more vertices are simplified until under this
 SIMPLIFY_M = 0.35           # m: vertices closer than this to the line of their neighbours are dropped
 TILE_PX_M = 12.0            # m of wall per 1024 px of the window sheets (5 sash bays of 2.4 m)
@@ -5718,6 +5719,7 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
                 looks.append(None)
                 mins.append(0.0)
     has_invalides_dome = False
+    omitted_small = False
     for f in layers:
         if f is None or len(f.kind) == 0:
             continue
@@ -5784,12 +5786,13 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
                          or (key is not None and parts_of.get(str(key)))
                          or (nyc_rows and i in nyc_rows and nycmassing.takes(a, i))):
                 continue                # (its centre's tile's: only a long one's pieces may be this tile's)
+            area = abs(float(dnp.dot(e[:-1], n[1:]) - dnp.dot(e[1:], n[:-1]))) / 2
             if min_size is not None:
                 h_ = a["height"][i] if a.get("height") is not None else None
                 if h_ is None or not np.isfinite(h_):
                     fl_ = a["num_floors"][i] if a.get("num_floors") is not None else None
                     h_ = float(fl_) * 3.2 if fl_ is not None and np.isfinite(fl_) else 0.0
-                if h_ < min_size[0] and abs(float(dnp.dot(e[:-1], n[1:]) - dnp.dot(e[1:], n[:-1]))) / 2 < min_size[1]:
+                if h_ < min_size[0] and area < min_size[1]:
                     continue
             if turbines is None:
                 turbines = turbine_points(frame, x0, y0, x1, y1)
@@ -5857,6 +5860,14 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
                         mins.append(0.0)
                         if key is not None:
                             seen.add(key)
+                        continue
+            if area < FR_MIN_BUILDING_AREA_M2:
+                cls = str(at.get("class") or "").lower()
+                if cls not in BRIDGE_CLASSES and cls not in POWER_CLASSES and cls not in TANK_CLASSES:
+                    lon, lat = outer[:-1].mean(0)
+                    # Filter the original footprint before a model can acquire its own building parts or collision.
+                    if frbuildingmaterials.at(lat, lon):
+                        omitted_small = True
                         continue
             hh_ = at.get("height")
             if hh_ is not None and np.isfinite(hh_) and 0 < hh_ < FLAT_FOOTPRINT_M and not parts_of.get(str(key)):
@@ -6128,8 +6139,6 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
                 attrs.append(at)
                 looks.append(None)
                 mins.append(mh)
-    if not rings:
-        return []
     # a quay structure alongside a moored ship: a low deck (its scanned height is the ship's flank). The ship may be
     # the next tile's: those are looked for only when this tile has water and a long thin candidate
     piers = [k_ for k_, (r, at) in enumerate(zip(rings, attrs)) if not at.get("ship") and not at.get("ml")
@@ -6151,8 +6160,11 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
                 keep = [k_ for k_ in range(len(rings)) if k_ not in drop]
                 rings, attrs = [rings[k_] for k_ in keep], [attrs[k_] for k_ in keep]
                 looks, mins = [looks[k_] for k_ in keep], [mins[k_] for k_ in keep]
-                if not rings:
-                    return []
+    if not rings:
+        if omitted_small:
+            return (_tank_items(frame, x0, y0, x1, y1, elev, tanks or (), set(), own)
+                    + _chimney_items(frame, x0, y0, x1, y1, elev, pp_free, own))
+        return []
     if len(rings) > 1:                  # the same building mapped twice: one of them (footprint_twins)
         rings, attrs, looks, mins = _drop_twins(rings, attrs, looks, mins)
     if bridges_xy or decks:             # a road bridge through a building: a passage (Tower Bridge's towers and gate)
