@@ -9,7 +9,9 @@ import geotiles
 import signplacement
 
 
-POSTERS = ('fr_poster_bottes', 'fr_poster_football', 'fr_poster_marche')
+VERSION = 'fr-posters-2'
+POSTERS = ('fr_poster_bottes', 'fr_poster_football', 'fr_poster_marche',
+           'fr_poster_maquillage', 'fr_poster_chamonix', 'fr_poster_vivace')
 ROAD_CLASSES = ('primary', 'secondary', 'tertiary', 'trunk')
 PANEL_HEIGHT = 2.36
 HALF_WIDTH, HALF_DEPTH = .62, .12
@@ -123,7 +125,10 @@ def rows(frame, box, roads, walks, ground, pavement, obstacles=None, occupied=()
                 if not np.isfinite(z).all() or np.ptp(z) > .23:
                     continue
                 if geotiles.box_owns(box, *point):
-                    group = POSTERS[index % len(POSTERS)]
+                    # The artwork's choice is independent of which side of the street wins the station.
+                    station = f'{ident.split("~", 1)[0]}:{index}'.encode()
+                    choice = int.from_bytes(hashlib.blake2s(station, digest_size=4).digest(), 'little')
+                    group = POSTERS[choice % len(POSTERS)]
                     yaw = math.degrees(math.atan2(axis[1], axis[0])) % 360.
                     result.append([group, *np.round(point, 2).tolist(), round(float(z.min()+lift), 2),
                                    round(yaw, 1) % 360., 1., PANEL_HEIGHT, .16])

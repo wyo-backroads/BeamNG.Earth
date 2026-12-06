@@ -769,7 +769,7 @@ M.GROUP_MAX_M.fr_parking_meter = 142
 M.GROUP_MAX_M.fr_street_tree = 600
 
 local FR_POSTERS = '/levels/beamng_earth/art/shapes/beamngEarth/fr_posters'
-for _, poster in ipairs({'bottes', 'football', 'marche'}) do
+for _, poster in ipairs({'bottes', 'football', 'marche', 'maquillage', 'chamonix', 'vivace'}) do
   local group = 'fr_poster_' .. poster
   M.CATALOG[group] = { { FR_POSTERS .. '/bne_' .. group, 2.36 } }
   M.GROUP_MAX_M[group] = 220

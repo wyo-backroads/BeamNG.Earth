@@ -1,4 +1,4 @@
-"""Build the three French pavement poster panels with their own adverts."""
+"""Build the French pavement poster panels with their own adverts."""
 
 import json
 from pathlib import Path
@@ -9,7 +9,7 @@ from build_rail_crossing_props import Mesh, write_dae
 
 FOLDER = 'levels/beamng_earth/art/shapes/beamngEarth/fr_posters'
 OUT = Path(__file__).resolve().parents[1] / 'mod/beamng_earth' / FOLDER
-POSTERS = ('bottes', 'football', 'marche')
+POSTERS = ('bottes', 'football', 'marche', 'maquillage', 'chamonix', 'vivace')
 FRAME = 'bne_fr_poster_frame'
 SEAL = 'bne_fr_poster_seal'
 

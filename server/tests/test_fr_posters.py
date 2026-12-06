@@ -51,6 +51,17 @@ class TownPosterTest(unittest.TestCase):
         self.assertEqual(frposters.rows(FRAME, self.box, [('d810', rural, ROAD, None)],
                                        [WALK], ground, self.pavement), [])
 
+    def test_all_artwork_can_spawn_on_either_side_of_the_street(self):
+        opposite = dict(WALK, pts=[[x, -y, z] for x, y, z in WALK['pts']], side=-1)
+        by_side = {1: set(), -1: set()}
+        for way in range(810, 842):
+            road = [(f'w{way}', SPEC, ROAD, None)]
+            for at, _, _ in frposters._stations(FRAME, road[0][0], ROAD[:, :2], (-350., -20., 350., 20.)):
+                box = (at[0]-30., -20., at[0]+30., 20.)
+                row, = frposters.rows(FRAME, box, road, [WALK, opposite], ground, self.pavement)
+                by_side[1 if row[2] > 0 else -1].add(row[0])
+        self.assertEqual(by_side, {side: set(frposters.POSTERS) for side in by_side})
+
     def test_every_poster_has_a_registered_asset_and_an_installable_texture(self):
         root = Path(__file__).resolve().parents[2] / 'mod'
         folder = 'levels/beamng_earth/art/shapes/beamngEarth/fr_posters/'

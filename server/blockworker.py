@@ -1538,9 +1538,10 @@ def _settlement_details_key(frame, box, buildings):
     import euguardrails
 
     if buildings and euguardrails.enabled() and euguardrails.near_france(frame, box):
+        from frposters import VERSION as poster_version
         from frsettlementdetails import CACHE_VERSION
 
-        return (CACHE_VERSION,)
+        return (CACHE_VERSION, poster_version)
     return ()
 
 

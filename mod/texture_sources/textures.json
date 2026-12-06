@@ -1065,13 +1065,28 @@
    "format": "BC7_SRGB",
    "role": "color"
   },
+  "levels/beamng_earth/art/shapes/beamngEarth/fr_posters/chamonix.color.dds": {
+   "source": "levels/beamng_earth/art/shapes/beamngEarth/fr_posters/chamonix.color.webp",
+   "format": "BC7_SRGB",
+   "role": "color"
+  },
   "levels/beamng_earth/art/shapes/beamngEarth/fr_posters/football.color.dds": {
    "source": "levels/beamng_earth/art/shapes/beamngEarth/fr_posters/football.color.webp",
    "format": "BC7_SRGB",
    "role": "color"
   },
+  "levels/beamng_earth/art/shapes/beamngEarth/fr_posters/maquillage.color.dds": {
+   "source": "levels/beamng_earth/art/shapes/beamngEarth/fr_posters/maquillage.color.webp",
+   "format": "BC7_SRGB",
+   "role": "color"
+  },
   "levels/beamng_earth/art/shapes/beamngEarth/fr_posters/marche.color.dds": {
    "source": "levels/beamng_earth/art/shapes/beamngEarth/fr_posters/marche.color.webp",
+   "format": "BC7_SRGB",
+   "role": "color"
+  },
+  "levels/beamng_earth/art/shapes/beamngEarth/fr_posters/vivace.color.dds": {
+   "source": "levels/beamng_earth/art/shapes/beamngEarth/fr_posters/vivace.color.webp",
    "format": "BC7_SRGB",
    "role": "color"
   },
