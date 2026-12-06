@@ -18,9 +18,11 @@ import dmath
 import dnp
 import signmesh as sm
 import frdestinations
+import frrouterefs
 from frroadmesh import BOARD_FACE_Y
 from frscenery_signs import BROWN as SCENIC_BROWN, CREAM as SCENIC_CREAM
 import frservices
+from frsubstitution import tokens as _itinerary_tokens
 
 GAP = .065
 TOLL_BAND = .36
@@ -30,6 +32,8 @@ TOLL_BADGE_GAP = .05
 PICTOGRAM_WIDTH = .38
 PICTOGRAM_GAP = .065
 MARK_GUTTER = .14
+ITINERARY_CAP = .23
+ITINERARY_GAP = .10
 # One small separation per printed layer keeps the artwork on its own panel.
 LEGEND_Y = BOARD_FACE_Y - sm.PRINT_GAP_M
 INSET_FACE_Y = LEGEND_Y
@@ -61,10 +65,24 @@ def face_font(colour):
 def refs(content):
     result = []
     for value in content.get('routes', ()):
-        value = re.sub(r'\s+', '', sm.clean(value))
-        if re.fullmatch(r'[ADNMET]\d{1,4}[A-Z]?', value) and value not in result:
+        value = frrouterefs.normalize(sm.clean(value))
+        if value and value not in result:
             result.append(value)
     return result[:4]
+
+
+def itinerary_refs(label):
+    """Directed S itineraries from explicit reference fields and complete legend rows."""
+    if not label:
+        return ()
+    values = [label.get('fr_itinerary')]
+    fields = ('fr_itineraries',) if isinstance(label.get('fr_itineraries'), (list, tuple)) else (
+        'routes', 'fr_full_names', 'names')
+    for field in fields:
+        items = label.get(field)
+        if isinstance(items, (list, tuple)):
+            values.extend(items)
+    return tuple(dict.fromkeys(code for value in values for code in _itinerary_tokens(value)))
 
 
 def departmental(content):
@@ -270,8 +288,8 @@ def reviewed_register(block):
         if not name:
             continue
         register['names'].append(name)
-        badge = sm.clean(raw_badges[i] or '').replace(' ', '') if i < len(raw_badges) else ''
-        badges.append(badge if re.fullmatch(r'A\d{1,4}[A-Z]?', badge) else '')
+        badge = frrouterefs.normalize(sm.clean(raw_badges[i]), 'A') if i < len(raw_badges) else ''
+        badges.append(badge)
         marked.append(symbols[i])
     if any(badges):
         register['route_badges'] = badges
@@ -297,7 +315,8 @@ def registers(content, exit=False, directional=False):
     raw_names = content.get('names', ())
     symbols = _destination_symbols(content, raw_names)
     destinations = [(i, name) for i, value in enumerate(raw_names)
-                    if (name := sm.clean(value)) and name.casefold() not in service_keys][:6]
+                    if (name := sm.clean(value)) and not _itinerary_tokens(name)
+                    and name.casefold() not in service_keys][:6]
     if content.get('route_only'):
         return []                 # a current route number is not a city destination
     tourist = tourist_names(content)
@@ -352,6 +371,14 @@ def cartouche_width(ref):
     return max(.70, sm.measure(ref, 'l1')[0]*.22+.18)
 
 
+def _itinerary_width(code, cap=ITINERARY_CAP):
+    return max(.68, sm.measure(code, 'fr_motorway')[0]*cap+.15)
+
+
+def _exit_badge_width(ref):
+    return max(.88, .55+sm.measure(ref, 'l1')[0]*.23)
+
+
 def compose(content, exit=False, distance='', lanes=2, roadside=False, confirmation=False, side=1):
     content = full_label(content)
     long_advance = roadside and confirmation and content.get('fr_advance_distance', '')
@@ -367,10 +394,13 @@ def compose(content, exit=False, distance='', lanes=2, roadside=False, confirmat
     branch_lanes = (branch_lane_count(content)
                     if exit and not (numbered or route_ref or roadside or distance) else 0)
     blocks = registers(content, exit, directional)
-    route_only = bool(not exit and content.get('fr_expressway') and content.get('route_only') and route_refs)
-    if not blocks and not route_only and not (exit and (numbered or route_ref)):
-        return None
     reviewed = bool(content.get('fr_blocks'))
+    reviewed_chip = str(content.get('fr_itinerary') or '')
+    reviewed_chip = reviewed_chip if re.fullmatch(r'S\d{1,3}', reviewed_chip) else ''
+    mapped = () if reviewed else tuple(code for code in itinerary_refs(content) if code != reviewed_chip)
+    route_only = bool(not exit and content.get('fr_expressway') and content.get('route_only') and route_refs)
+    if not blocks and not route_only and not mapped and not (exit and (numbered or route_ref)):
+        return None
     if not reviewed:
         blocks = prop_registers(blocks, exit=exit, overhead=not (exit or roadside or confirmation),
                                 confirmation=confirmation)
@@ -392,11 +422,23 @@ def compose(content, exit=False, distance='', lanes=2, roadside=False, confirmat
     mapped_through_lanes = content.get('fr_through_lane_count', lanes)
     arrow_lanes = branch_lanes or (lanes if mapped_through_lanes == lanes and
                                   not (exit or confirmation or roadside or route_only) else 0)
-    face_lanes = branch_lanes or (lanes if not (exit or roadside) else 0)
+    face_lanes = branch_lanes or (lanes if blocks and not (exit or roadside) else 0)
     width = max(2.8, max(widths, default=0.), face_lanes*3.25)
     width = min(7.2 if (exit and not branch_lanes) or roadside else 16., width)
     if route_only:
         width = sum(cartouche_width(ref) for ref in route_refs)+.04*(len(route_refs)-1)
+    header = bool(exit and not branch_lanes and (numbered or route_ref or distance or not roadside))
+    chip, chip_width = reviewed_chip, .68
+    if header and numbered and not chip and len(mapped) == 1:
+        candidate, = mapped
+        badge = ('N°' if full_size_advance else '')+numbered
+        proposed = _itinerary_width(candidate, .21)
+        right_space = 1.24 if distance else .88
+        if (distance or side == 1) and .18 + _exit_badge_width(badge) + proposed + right_space <= width:
+            chip, chip_width, mapped = candidate, proposed, ()
+    itinerary_rows = [mapped[i:i+4] for i in range(0, len(mapped), 4)]
+    for row in itinerary_rows:
+        width = max(width, .36 + sum(_itinerary_width(code) for code in row) + ITINERARY_GAP*(len(row)-1))
     if max(widths, default=0.) > width:
         scale = max(.70, (width-margin*2)/(max(widths)-margin*2))
         cap *= scale
@@ -417,13 +459,12 @@ def compose(content, exit=False, distance='', lanes=2, roadside=False, confirmat
             height += arrow_band
         panels.append(dict(b, height=height, cap=cap, margin=margin,
                            arrow_lanes=arrow_lanes if i == arrow_panel else 0))
-    header = bool(exit and not branch_lanes and (numbered or route_ref or distance or not roadside))
+    panels.extend(dict(colour='yellow', names=[], height=.55, itineraries=row) for row in itinerary_rows)
     if header:
-        itinerary = str(content.get('fr_itinerary') or '')
         panels.insert(0, dict(colour='white', names=[], height=.58, header=True,
                              ref=numbered, route_ref=route_ref, distance=distance,
                              numbered_badge=full_size_advance,
-                             itinerary=itinerary if re.fullmatch(r'S\d{1,3}', itinerary) else '',
+                             itinerary=chip, itinerary_width=chip_width,
                              exit_arrow=not bool(distance), side=side))
     if route_ref:
         route_refs.remove(route_ref)
@@ -498,13 +539,18 @@ def finalize(sign):
     main = [p for p in panels if not p['exit']]
     exits = [p for p in panels if p['exit']]
     if len(main) > 1:
-        names, symbols, routes, tourist = [], {}, [], {}
+        names, symbols, routes, tourist, itineraries = [], {}, [], {}, []
         for p in main:
             label = full_label(p['label'])
+            codes = itinerary_refs(label)
+            if codes or 'fr_itineraries' in label or not label.get('route_only'):
+                itineraries.append(codes)
             if not label.get('route_only'):
                 group = label.get('names', ())
                 tourist.update(tourist_names(label))
                 for name, symbol in zip(group, _mapped_symbols(label, group)):
+                    if _itinerary_tokens(name):
+                        continue
                     if name not in names:
                         names.append(name)
                     if symbol:
@@ -512,6 +558,11 @@ def finalize(sign):
             routes.extend(r for r in label.get('routes', ()) if r not in routes)
         first = next((p for p in main if not p['label'].get('route_only')), main[0])
         label = dict(first['label'], names=names[:6], routes=routes)
+        # A common carriageway can have separate lane or station legends. Only
+        # promote detours shared by all of them onto the combined through face.
+        label['fr_itineraries'] = ([code for code in itineraries[0] if all(code in row for row in itineraries[1:])]
+                                   if itineraries else [])
+        label.pop('fr_itinerary', None)
         if label['names'] != list(full_label(first['label']).get('names', ())):
             label.pop('fr_blocks', None)
         for field in ('fr_full_names', 'fr_full_distances', 'distances', 'symbols',
@@ -524,6 +575,8 @@ def finalize(sign):
             label['fr_tourist_names'] = {name: tourist[name] for name in label['names'] if name in tourist}
         first['label'] = label
         plan = compose(first['label'], lanes=first.get('fr_lanes', 2))
+        if plan is None:
+            return None            # keep the individual approaches eligible for their own supports
         first.update(fr_plan=plan, width=plan['width'], height=plan['height'])
         main = [first]
         panels = main+exits
@@ -722,8 +775,9 @@ def route_cartouches(mesh, rows, z):
         for ref, width in zip(row, sizes):
             local = mesh.offset.copy()
             mesh.offset = local+dnp.matmul(np.array([cursor+width/2, 0., 0.]), mesh.axes)
-            material = {'E': GREEN, 'D': sm.YELLOW, 'M': BLUE, 'T': sm.CYAN_ROUTE}.get(ref[0], sm.RED)
-            dark = material == sm.YELLOW
+            material = {'E': GREEN, 'D': sm.YELLOW, 'C': sm.WHITE,
+                        'M': sm.CYAN_ROUTE, 'T': sm.CYAN_ROUTE}.get(ref[0], sm.RED)
+            dark = material in (sm.YELLOW, sm.WHITE)
             fr.board(mesh, width, .36, z, material, edge=sm.BLACK if dark else sm.WHITE, r=.014)
             mesh.text(ref, z, LEGEND_Y, .23, width-.12, white=not dark,
                       font_key='l1' if dark else 'fr_motorway', centre_ink=True, printed=True)
@@ -750,16 +804,24 @@ def draw(mesh, plan, x=0., bottom=0.):
         if p.get('header'):
             if p['ref']:
                 number = ('N°' if p.get('numbered_badge') else '')+p['ref']
-                badge_width = max(.88, .55+sm.measure(number, 'l1')[0]*.23)
+                badge_width = _exit_badge_width(number)
                 exit_badge(mesh, number, -width/2+.16+badge_width/2, z)
                 if p['itinerary']:
-                    itinerary_chip(mesh, p['itinerary'], -width/2+.18+badge_width+.34, z, .68, .35, .21)
+                    w = p['itinerary_width']
+                    itinerary_chip(mesh, p['itinerary'], -width/2+.18+badge_width+w/2, z, w, .35, .21)
             elif p.get('route_ref'):
                 departmental_inset(mesh, p['route_ref'], width, z, 1 if p['distance'] else p['side'])
             if p['distance']:
                 text(mesh, p['distance'], width/2-.65, z, .24, 1.05)
             elif p['exit_arrow']:
                 arrow(mesh, p['side']*(width/2-.45), z-.23, .48, p['side'], 'white')
+            continue
+        if codes := p.get('itineraries'):
+            widths = [_itinerary_width(code) for code in codes]
+            left = -(sum(widths)+ITINERARY_GAP*(len(widths)-1))/2
+            for code, w in zip(codes, widths):
+                itinerary_chip(mesh, code, left+w/2, z, w, .35, ITINERARY_CAP)
+                left += w+ITINERARY_GAP
             continue
         if p['colour'] == 'yellow' and len(p['names']) == 1 and re.fullmatch(r'S\s*\d+', p['names'][0]):
             # Alternate itinerary: a yellow S-number in a black inset.

@@ -184,6 +184,34 @@ class FrenchOverlayTest(unittest.TestCase):
                                           [same_place, opposite, distinct_station, distinct_way, collision], self.country)
         self.assertEqual(result, [current, milestone, opposite, distinct_station, distinct_way])
 
+    def test_mapped_itineraries_fill_matching_directed_exit_and_through_labels(self):
+        for kind in ('exit', 'through'):
+            with self.subTest(kind=kind):
+                current = guide(10, 100, 'Signed city', kind=kind)
+                current[kind]['label']['routes'] = ['A20']
+                local = guide(10, 100, 'S 4', kind=kind)
+                opposite = guide(10, 100, 'S 5', kind=kind, reverse=True)
+                wrong_way = guide(10, 200, 'S 5', kind=kind)
+                result, = highwaysigns._merge_french([current], [opposite, wrong_way, local], self.country)
+                self.assertEqual(result[kind]['label'], dict(ref='7', names=['Signed city'], routes=['A20'],
+                                                            fr_itineraries=['S4']))
+                self.assertNotIn('fr_itineraries', current[kind]['label'])
+
+                current[kind]['label']['fr_itineraries'] = ['S8']
+                result, = highwaysigns._merge_french([current], [local], self.country)
+                self.assertIs(result, current)
+
+                current[kind]['label']['fr_itineraries'] = []
+                result, = highwaysigns._merge_french([current], [local], self.country)
+                self.assertIs(result, current)
+
+    def test_reviewed_itinerary_registers_are_not_changed_by_the_overlay(self):
+        reviewed = guide(10, 100, 'Signed city', fr_reference='checked')
+        reviewed['exit']['label']['fr_blocks'] = [{'colour': 'yellow', 'names': ['S10']}]
+        local = guide(10, 100, 'S 4')
+        result, = highwaysigns._merge_french([reviewed], [local], self.country)
+        self.assertIs(result, reviewed)
+
     def test_reviewed_site_is_retained_with_local_copy_of_the_exact_ramp(self):
         site = next(s for s in frhighway_refs.addon_catalogue()['exits'] if s['review'].get('fallback_only'))
         lo, la = site['review']['junction']

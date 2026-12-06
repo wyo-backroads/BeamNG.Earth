@@ -22,6 +22,77 @@ from test_sign_layout import FRAME, BOX, fixture, flat, ll
 
 
 class CompositionTest(unittest.TestCase):
+    def test_itinerary_extraction_reads_complete_tokens_and_keeps_routes_separate(self):
+        label = dict(names=['Saint-Étienne', 'S 5', 'Centre S 6', 'S 4 PL', 'S 1234', 'S20A'],
+                     fr_full_names=['Saint-Étienne', 'S 5', '[S 1]', 'S 3 - S 13 - S 10'],
+                     routes=['N 7', 'D 57', 'E 15', 'S 5', 'S 6 S 10'])
+        self.assertEqual(fr.itinerary_refs(label), ('S5', 'S6', 'S10', 'S1', 'S3', 'S13'))
+        self.assertEqual(fr.refs(label), ['N7', 'D57', 'E15'])
+        self.assertEqual(fr.refs(dict(routes=['E 05', 'D 57 bis', 'M35 Ter', 'A 6a', 'S 14'])),
+                         ['E05', 'D57BIS', 'M35TER', 'A6A'])
+        self.assertEqual(fr.itinerary_refs(dict(label, fr_itineraries=[])), ())
+        self.assertEqual(fr.itinerary_refs(dict(label, fr_itineraries=['S 8'])), ('S8',))
+        self.assertEqual(fr.itinerary_refs(dict(names=['Saint-Martin', 'Paris Nord 2', 'S 4 PL',
+                                                        'S 20A', 'S 1234', 'S 4 - Hôtel'])), ())
+
+    def test_mapped_itineraries_fit_exit_headers_and_keep_multi_route_chips_separate(self):
+        single = fr.compose(dict(ref='4', names=['Saint-Maur', 'Joinville', 'S 2'], routes=['D 4']), exit=True)
+        self.assertEqual(single['panels'][0]['itinerary'], 'S2')
+        self.assertEqual(single['panels'][1]['names'], ['SAINT-MAUR', 'JOINVILLE'])
+        self.assertEqual(single['routes'], ['D4'])
+        compact = fr.compose(dict(ref='4', names=['S 2']), exit=True, distance='1000 m', roadside=True)
+        self.assertEqual(compact['panels'][0]['itinerary'], '')
+        self.assertEqual(compact['panels'][1]['itineraries'], ('S2',))
+
+        label = dict(names=['A 9', 'Montpellier', 'Mauguio', 'Méditerranée', 'S 3 - S 13 - S 10'], routes=['M 66'])
+        multi = fr.compose(label)
+        self.assertEqual(multi['routes'], ['M66'])
+        self.assertEqual([p['names'] for p in multi['panels'][:-1]],
+                         [['A 9', 'MONTPELLIER', 'MAUGUIO'], ['MÉDITERRANÉE']])
+        self.assertEqual([p['arrow_lanes'] for p in multi['panels'][:-1]], [0, 2])
+        self.assertEqual(multi['panels'][-1]['itineraries'], ('S3', 'S13', 'S10'))
+        mesh = sm.Mesh()
+        with mock.patch.object(fr, 'itinerary_chip', wraps=fr.itinerary_chip) as draw:
+            fr.draw(mesh, multi)
+        self.assertEqual([call.args[1] for call in draw.call_args_list], ['S3', 'S13', 'S10'])
+        self.assertIn(fr.YELLOW_GLYPH, mesh.tm)
+        for left, right in zip(draw.call_args_list, draw.call_args_list[1:]):
+            self.assertGreater(right.args[2]-right.args[4]/2, left.args[2]+left.args[4]/2)
+
+    def test_itinerary_only_and_reviewed_faces_keep_their_own_layouts(self):
+        standalone = fr.compose(dict(names=[], routes=['S 1', 'S 3']))
+        self.assertEqual(standalone['route_rows'], [])
+        plate, = standalone['panels']
+        self.assertEqual(plate['itineraries'], ('S1', 'S3'))
+        self.assertEqual(plate['colour'], 'yellow')
+        self.assertEqual(fr.compose(dict(names=['S 2'], fr_itineraries=[])), None)
+        reviewed = dict(ref='8', names=['Oyonnax'], fr_itinerary='S4', fr_itineraries=['S6'], fr_blocks=[
+            dict(colour='white', names=['Oyonnax']), dict(colour='yellow', names=['S19 S23 S9'])])
+        plan = fr.compose(reviewed, exit=True)
+        self.assertEqual(plan['panels'][0]['itinerary'], 'S4')
+        self.assertEqual(plan['panels'][-1]['names'], ['S19 S23 S9'])
+        self.assertFalse(plan['panels'][-1].get('itineraries'))
+        with mock.patch.object(fr, 'itinerary_chip', wraps=fr.itinerary_chip) as draw:
+            fr.draw(sm.Mesh(), plan)
+        self.assertEqual([call.args[1] for call in draw.call_args_list], ['S4'])
+
+    def test_combined_mainline_requires_agreement_on_itineraries(self):
+        def combined(*labels):
+            panels = [p for label in labels for p in fr.planned_panels(label, None, 2, '', 1)]
+            combined_sign = fr.finalize(dict(panels=panels, distance='', side=1))
+            return combined_sign['panels'][0]['label'] if combined_sign else None
+
+        first = dict(names=['Montauban', 'S 1'], routes=['A 20', 'S 8'], fr_itinerary='S3')
+        stub = dict(names=[], routes=['A 20'], route_only=True, fr_expressway=True)
+        second = dict(names=['Montauban', 'Lafrançaise', 'S 9'], routes=['A 20', 'S 8'])
+        self.assertEqual(fr.itinerary_refs(combined(first, stub)), ('S3', 'S8', 'S1'))
+        shared = combined(first, second)
+        self.assertEqual(fr.itinerary_refs(shared), ('S8',))
+        self.assertEqual(shared['names'], ['Montauban', 'Lafrançaise'])
+        self.assertEqual(fr.refs(shared), ['A20'])
+        self.assertEqual(fr.itinerary_refs(combined(first, dict(second, fr_itineraries=[]))), ())
+        self.assertIsNone(combined(dict(routes=['S 1']), dict(routes=['S 2'])))
+
     def test_corsican_territorial_route_cartouches_use_cyan(self):
         materials = Path(__file__).resolve().parents[2] / 'mod/beamng_earth/levels/beamng_earth/art/shapes/beamngEarth/regional_signs/main.materials.json'
         self.assertEqual(fr.refs(dict(routes=['T 20', 'D3'])), ['T20', 'D3'])

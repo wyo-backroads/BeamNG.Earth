@@ -95,6 +95,10 @@ For the viaduct, take an eastbound pass out of Chamoise and then drive westbound
 | A22 toward Lille | `50.75752, 3.15118` | Approach southwest for the dual **110** gantry. Other installations are farther along the corridor. |
 | A63 south of Bordeaux | `44.74773, -0.69920` and `44.74005, -0.71168` | Drive toward Bayonne for a dark two-lane gantry, followed by a roadside **RESTEZ VIGILANTS** board. |
 | Bordeaux A630 / A62 and A10 north of Bordeaux | `44.77847, -0.56769` and `44.8952852, -0.4972150` | Pole-mounted digital boards at the motorway branch and on the A10. At Exit 19, try the roundabout approach at `44.7779915, -0.5682499`, heading 143°. |
+| A20 Montauban, Exit 62 **S4** | `44.0017004, 1.3751049` | Rendered 500 m advance. Drive east along the A20 toward Exit 62. The opposite approach carries **S5**. |
+| A4 Champigny-sur-Marne, Exit 5 **S4** | `48.8290964, 2.4815493` | Rendered at the branch for Nogent-sur-Marne and Champigny–La Fourchette. Approach from Paris. |
+| Local **S1 / S3** guides near Nogent-sur-Marne | `48.8354475, 2.4937054` and `48.8356719, 2.4937868` | Rendered. The first board points right and the second points straight ahead on its own approach. |
+| A36 near Belfort, Exit 11b **S6** | `47.5851194, 6.8559770` | Rendered 500 m advance. Drive north toward the N19 branch. |
 | Calais A16 / A26 split | `50.9349, 1.8965` | Drive east toward Dunkerque for split gantries. From `50.9362988, 1.9120693`, check the speed and 3.5 t plates on the westbound approach to Exit 47. |
 | Calais A216 and ferry terminal | `50.9455024, 1.9047803` and `50.96386, 1.90436` | First pin is the southbound shared gantry toward A16. Second pin is northbound toward the ferry terminal for the diagram and sound walls. |
 | Marck A16 destination fallback | `50.9346909, 1.9852743` | Head 279°. Nearby at `50.9472062, 1.9669221`, head south-southeast for the 80 km/h and no-overtaking stack. |
@@ -112,6 +116,7 @@ For the viaduct, take an eastbound pass out of Chamoise and then drive westbound
 | A89 Tunnel de Violay | `45.8642208, 4.3782243` | Head 246° westbound for a dark inferred gantry and C111 entrance. Drive through to the C112 exit. |
 | A5 distance board and A11 rain reminder | `48.22920, 4.17964` and `48.5116, 1.7640` | A5 eastbound toward Langres. A11 westbound toward Chartres for the 130/110 km/h rain reminder. |
 | N165 Quimper / N118 Saclay / D751 Port-Saint-Père | `48.19493, -4.04484` / `48.7227358, 2.1679996` / `47.1302072, -1.7466757` | South on the N165 for Quimper 25 km, north on the N118 toward Paris, west on the D751 toward Exit D758. |
+| Dirinon communal **C10** | `48.4166235, -4.2962593` | Mapped sign location. Check the white route cartouche with dark lettering. |
 | Dijon A31 southbound through gantry | `47.3559301, 5.1622881` | Rendered. Head 180° for Lyon, Besançon, Dole and Dijon-Sud on the same guide. |
 | Dijon D700 and N274 | `47.3445220, 5.1521456` and `47.3369, 5.1217` | Begin the D700 at 283° for Varois-et-Chaignot / Couternon, and repeat the opposing approach. The bypass has a surveyed 110 km/h board. |
 | D942 Monteux expressway | `44.0444579, 4.9823855` and `44.0462958, 4.9940418` | Rendered 1,000 m white guide at 065°, then head east for the gantry. Check Loriol-du-Comtat, Monteux-Est and BIS Lyon. |

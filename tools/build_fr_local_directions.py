@@ -31,6 +31,7 @@ from extract_fr_direction_network import CLASSES, ROUNDABOUT, SEPARATED, PLACES,
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "server"))
 import countrybounds
 import frdestinations
+import frrouterefs
 
 SCALE = np.array([0.00767, 0.01112])  # metres per degree E7 near the centre of France
 CELL = 2_500_000  # 0.25 degree archive shards
@@ -38,7 +39,6 @@ MAJOR = CLASSES.index("unclassified")
 LOCAL = CLASSES.index("living_street")
 RADIUS = {"city": 7500, "town": 5200, "village": 3400, "hamlet": 2100, "suburb": 2500}
 PRIORITY = {"relation": 0, "road": 1, "route": 2}
-ROUTE = re.compile(r"[ADNMET]\s*\d{1,4}[A-Z]?", re.I)
 DISTANCE = re.compile(r"(\d{1,4}(?:[.,]\d{1,2})?)\s*(km|m)?", re.I)
 
 
@@ -54,7 +54,7 @@ def labels(value):
 
 def route_ref(value):
     value = str(value).split(";")[0].strip().upper()
-    return value if ROUTE.fullmatch(value) else ""
+    return value if frrouterefs.parse(value) else ""
 
 
 def colour(value):

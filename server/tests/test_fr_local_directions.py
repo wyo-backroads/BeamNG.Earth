@@ -107,6 +107,38 @@ class LocalDirectionsTest(unittest.TestCase):
         self.assertNotIn('distance_km', urban['panels'][1])
         self.assertEqual(urban['panels'][0]['distance_km'], ['2,5', '7'])
 
+    def test_exact_mapped_itinerary_has_separate_yellow_panel_and_keeps_cartouche(self):
+        panel = self.plan['panels'][0]
+        panel['names'] = ['Montgon', 'S 4', 'Le Chesne']
+        panel['distance'] = [2500, 1200, 7000]
+        panel['fr_itineraries'] = ['[S4]', 'S 12']
+        mesh, (sign,) = self.place()
+        place, marker = sign['panels']
+        self.assertEqual(sign['route'], 'D 25')
+        self.assertEqual(place['names'], ['MONTGON', 'LE CHESNE'])
+        self.assertEqual(place['distance_km'], ['2,5', '7'])
+        self.assertEqual(marker, {'names': ['S 4', 'S 12'], 'turn': 'left', 'source': 'relation',
+                                  'colour': 'yellow', 'itinerary': True})
+        self.assertIn(signmesh.YELLOW, mesh.tm)
+        self.assertIn(signmesh.print_ink(signmesh.GLYPH), mesh.tm)
+
+    def test_explicit_straight_itinerary_uses_a_local_up_arrow_board(self):
+        self.plan['panels'][1].update(names=['Semuy', 'S19'], source='road')
+        mesh, (sign,) = self.place(urban_fn=lambda lat, lon: np.ones_like(lat, bool))
+        markers = [p for p in sign['panels'] if p.get('itinerary')]
+        self.assertEqual([(p['names'], p['turn']) for p in markers], [(['S 19'], 'straight')])
+        self.assertIn(signmesh.YELLOW, mesh.tm)
+        self.assertIn(signmesh.print_ink(signmesh.BLACK), mesh.tm)
+
+    def test_itinerary_requires_source_and_exact_approach_and_exit_ways(self):
+        panel = self.plan['panels'][0]
+        panel['names'].append('S 4')
+        for changes, owner in (({'source': 'route'}, 1), ({'way': 25}, 1), ({'fr_itineraries': []}, 1), ({}, 25)):
+            with self.subTest(changes=changes, owner=owner):
+                plan = dict(self.plan, way=owner, panels=[dict(panel, **changes)])
+                _, records = self.place(plan=plan)
+                self.assertFalse(any(p.get('itinerary') for sign in records for p in sign['panels']))
+
     def test_keeps_safe_surveyed_position_and_moves_away_from_rail(self):
         self.plan['site'] = coordinate(132.0, 114.0)
         _, (surveyed,) = self.place()

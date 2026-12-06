@@ -9,12 +9,16 @@ import re
 import numpy as np
 import dmath
 import dnp
+import frrouterefs
 import signmesh as sm
 
 
 BOARD_FACE_Y = -.028
 LETTERING_Y = BOARD_FACE_Y - sm.PRINT_GAP_M
-ROUNDABOUT_ROUTE_REF = re.compile(r'(?:[DNMET] ?\d{1,4}[A-Z]?|A ?\d{1,4}[A-Z]?(?:-A ?\d{1,4}[A-Z]?)*)')
+_ROUTE_NUMBER = frrouterefs.NUMBER
+ROUNDABOUT_ROUTE_REF = re.compile(rf'(?:[CDNMET]\s*{_ROUTE_NUMBER}|A\s*{_ROUTE_NUMBER}(?:-A\s*{_ROUTE_NUMBER})*)')
+_ROUTE_COLOURS = {'A': sm.RED, 'C': sm.WHITE, 'D': sm.YELLOW, 'E': sm.GREEN,
+                  'M': sm.CYAN_ROUTE, 'N': sm.RED, 'T': sm.CYAN_ROUTE}
 
 
 def _outline(w,h,z,r):
@@ -114,15 +118,13 @@ def pictogram(mesh, kind, x, z, size, *, y=LETTERING_Y, white=False):
 
 
 def route_colour(ref):
-    ref=ref.upper().replace(' ','')
-    if re.fullmatch(r'T\d+[A-Z]?', ref):
-        return sm.CYAN_ROUTE
-    return sm.RED if re.fullmatch(r'[AN]\d+[A-Z]?',ref) else sm.GREEN if re.fullmatch(r'E\d+',ref) else sm.YELLOW if ref.startswith('D') else sm.BLUE if ref.startswith('M') else sm.WHITE
+    route = frrouterefs.parse(ref)
+    return _ROUTE_COLOURS[route[0]] if route else sm.WHITE
 
 
 def cartouche(mesh,ref,z,x=0.):
     ref=sm.clean(ref)
-    if not re.fullmatch(r'[ADNMET]\s*\d{1,4}[A-Z]?',ref):return 0.
+    if not frrouterefs.parse(ref):return 0.
     bg=route_colour(ref);w=max(.55,sm.measure(ref,'l1')[0]*.15+.14)
     anchor=mesh.offset.copy();mesh.offset=anchor+dnp.matmul(np.array([x,0,0]), mesh.axes)
     board(mesh,w,.25,z,bg,r=.02)
@@ -246,7 +248,7 @@ def _direction_colour(mesh, colour, paint=False):
         from frscenery_signs import BROWN, _colour
 
         return _colour(mesh, BROWN)
-    material = {'green': sm.GREEN, 'blue': sm.BLUE}.get(colour)
+    material = {'green': sm.GREEN, 'blue': sm.BLUE, 'yellow': sm.YELLOW}.get(colour)
     return sm.print_ink(material) if paint and material is not None else material
 
 
@@ -275,7 +277,7 @@ def local_layout(panels, *, max_base=None, separate_routes=False, advance=False)
     """Panel widths are also used to check clearance before making the mesh."""
     rows = []
     for panel in panels:
-        if panel['turn'] not in ('left', 'right') and not (advance and panel['turn'] == 'straight'):
+        if panel['turn'] not in ('left', 'right') and not ((advance or panel.get('itinerary')) and panel['turn'] == 'straight'):
             continue
         tourist = _is_tourist(panel)
         mixed = tourist or panel.get('local', False)
@@ -307,7 +309,7 @@ def local_layout(panels, *, max_base=None, separate_routes=False, advance=False)
     tourist = [row for row in rows if _is_tourist(row[0])][:min(2, 6-len(base))]
     network = [row for row in rows if row[0].get('source') == 'network' and not _is_tourist(row[0])]
     network = network[:min(2, 6-len(base)-len(tourist))]
-    colours = {'blue': 0, 'green': 1, 'white': 2, 'brown': 3}
+    colours = {'blue': 0, 'green': 1, 'white': 2, 'yellow': 3, 'brown': 4}
     rows = sorted((*base, *network, *tourist), key=lambda row: colours.get(_local_colour(row[0], row[1][0]), 2))
     if separate_routes and any(_cartouche_group(panel) for panel, *_ in rows):
         # Keep the green and white panels of each signed outlet together so its
@@ -318,9 +320,10 @@ def local_layout(panels, *, max_base=None, separate_routes=False, advance=False)
         rows = [row for group in groups.values() for row in group]
         return rows, '', max(r[2] for r in rows)
     refs = {p.get('ref', '') for p, *_ in rows if p.get('source') != 'network'
-            and (p.get('ref') or not (reviewed or _is_tourist(p)))}
+            and not p.get('itinerary') and (p.get('ref') or not (reviewed or _is_tourist(p)))}
     ref = next(iter(refs)) if len(refs) == 1 else ''
-    return rows, sm.valid_route(ref), max((r[2] for r in rows), default=0.)
+    route = frrouterefs.parse(ref, 'CD')
+    return rows, ' '.join(route) if route else '', max((r[2] for r in rows), default=0.)
 
 
 def local_direction(mesh, position, travel, layout, yield_top=None):
@@ -334,30 +337,36 @@ def local_direction(mesh, position, travel, layout, yield_top=None):
         colour = _local_colour(panel, names[0])
         face = _direction_colour(mesh, colour)
         bg = sm.WHITE if face is None else face
-        ink = sm.BLACK if bg == sm.WHITE else sm.WHITE
-        side = 1 if panel['turn'] == 'right' else -1
-        tip = min(.24, h * .60)
-        edge = [(-w/2, -h/2), (w/2-tip, -h/2), (w/2, 0.),
-                (w/2-tip, h/2), (-w/2, h/2)]
-        if side < 0:
-            edge = [(-x, y) for x, y in reversed(edge)]
-        inner = [(x * (1-.05/w) - (side*.083 if abs(x) == w/2 and y == 0. else 0.),
-                  y * (1-.05/h)) for x, y in edge]
-        mesh.face(sm.METAL, [(x,.028,centre+y) for x,y in reversed(edge)])
-        for (x,y), (xx,yy), (a,b), (aa,bb) in zip(edge, edge[1:]+edge[:1], inner, inner[1:]+inner[:1]):
-            mesh.face(sm.METAL, [(x,-.028,centre+y),(x,.028,centre+y),
-                                 (xx,.028,centre+yy),(xx,-.028,centre+yy)])
-            mesh.face(ink, [(x,-.028,centre+y),(xx,-.028,centre+yy),
-                            (aa,-.028,centre+bb),(a,-.028,centre+b)])
-        mesh.face(bg, [(x,-.028,centre+y) for x,y in inner])
-        text_x = -.058 * side
+        white = bg not in (sm.WHITE, sm.YELLOW)
+        ink = sm.WHITE if white else sm.BLACK
+        side = -1 if panel['turn'] == 'left' else 1
+        if panel['turn'] == 'straight':
+            board(mesh, w, h, centre, bg, ink)
+            _rural_arrow(mesh, w/2-.23, centre, 'straight', ink)
+            text_x = -.16
+        else:
+            tip = min(.24, h * .60)
+            edge = [(-w/2, -h/2), (w/2-tip, -h/2), (w/2, 0.),
+                    (w/2-tip, h/2), (-w/2, h/2)]
+            if side < 0:
+                edge = [(-x, y) for x, y in reversed(edge)]
+            inner = [(x * (1-.05/w) - (side*.083 if abs(x) == w/2 and y == 0. else 0.),
+                      y * (1-.05/h)) for x, y in edge]
+            mesh.face(sm.METAL, [(x,.028,centre+y) for x,y in reversed(edge)])
+            for (x,y), (xx,yy), (a,b), (aa,bb) in zip(edge, edge[1:]+edge[:1], inner, inner[1:]+inner[:1]):
+                mesh.face(sm.METAL, [(x,-.028,centre+y),(x,.028,centre+y),
+                                     (xx,.028,centre+yy),(xx,-.028,centre+yy)])
+                mesh.face(ink, [(x,-.028,centre+y),(xx,-.028,centre+yy),
+                                (aa,-.028,centre+bb),(a,-.028,centre+b)])
+            mesh.face(bg, [(x,-.028,centre+y) for x,y in inner])
+            text_x = -.058 * side
         subline = sm.clean(panel.get('subline'), False)
         for i, (name, distance) in enumerate(zip(names, distances)):
             zz = centre + (.105-.21*i if len(names) == 2 else 0.)
             x = text_x-side*distance_w/2
             width = w-.42-distance_w
             if symbol := _direction_symbol(panel, name):
-                pictogram(mesh, symbol, x-width/2+.112, zz, .208, white=bg != sm.WHITE)
+                pictogram(mesh, symbol, x-width/2+.112, zz, .208, white=white)
                 x += .125
                 width -= .25
             zz += .058 if subline else 0.
@@ -366,10 +375,10 @@ def local_direction(mesh, position, travel, layout, yield_top=None):
                 for j, line in enumerate(lines):
                     _italic_label(mesh, line, x, zz + (.103-.206*j if len(lines) > 1 else 0.), .155, width, colour)
             else:
-                lettering(mesh, name, zz, .155, width, white=bg != sm.WHITE, x=x, mixed=mixed)
+                lettering(mesh, name, zz, .155, width, white=white, x=x, mixed=mixed)
             if distance:
                 x = text_x + side * ((w-.42)/2-distance_w/2)
-                lettering(mesh, distance, zz if len(names) == 2 else centre, .155, distance_w-.09, white=bg != sm.WHITE, x=x)
+                lettering(mesh, distance, zz if len(names) == 2 else centre, .155, distance_w-.09, white=white, x=x)
         if subline:
             _italic_label(mesh, subline, text_x-side*distance_w/2, centre-.106, .108, w-.46-distance_w, colour)
         z += h + .032
@@ -413,7 +422,7 @@ def rural_advance(mesh, position, travel, layout):
         centre = z + height/2
         colour = _local_colour(panel, names[0])
         bg = _direction_colour(mesh, colour) or sm.WHITE
-        white = bg != sm.WHITE
+        white = bg not in (sm.WHITE, sm.YELLOW)
         side = 1. if panel['turn'] == 'right' else -1.
         board(mesh, width, height, centre, bg, sm.WHITE if white else sm.BLACK)
         _rural_arrow(mesh, side*(width/2-.24), centre, panel['turn'], sm.WHITE if white else sm.BLACK)
@@ -470,8 +479,8 @@ def _roundabout_registers(panel):
     route = panel.get('motorway_refs') or (panel.get('ref', '') if panel['source'] != 'route' else '')
     if isinstance(route, (tuple, list)):
         route = ';'.join(route)
-    refs = [ref.upper().replace(' ', '') for ref in re.split(r'[;,/–-]', route or '')]
-    if refs and all(re.fullmatch(r'A\d{1,4}[A-Z]?', ref) for ref in refs):
+    refs = [frrouterefs.normalize(ref, 'A') for ref in re.split(r'[;,/–-]', route or '')]
+    if all(refs):
         yield '-'.join(dict.fromkeys(refs)), 'blue', 'motorway', False
     colours = panel.get('colours_by_name') or {}
     symbols = panel.get('symbols_by_name') or {}
@@ -480,9 +489,9 @@ def _roundabout_registers(panel):
         if not normalized:
             continue
         explicit = symbols.get(name, panel.get('symbol'))
-        if re.fullmatch(r'A ?\d{1,4}[A-Z]?(?: A ?\d{1,4}[A-Z]?)*', normalized):
-            routes = re.findall(r'A ?\d{1,4}[A-Z]?', normalized)
-            yield '-'.join(ref.replace(' ', '') for ref in routes), 'blue', 'motorway', False
+        if re.fullmatch(rf'A\s*{_ROUTE_NUMBER}(?: A\s*{_ROUTE_NUMBER})*', normalized):
+            routes = re.findall(rf'A\s*{_ROUTE_NUMBER}', normalized)
+            yield '-'.join(frrouterefs.normalize(ref) for ref in routes), 'blue', 'motorway', False
             continue
         colour = colours.get(name, panel.get('colour'))
         if name not in colours and colour not in ('blue', 'green') and normalized in ('TOUTES DIRECTIONS', 'AUTRES DIRECTIONS'):
@@ -595,7 +604,7 @@ def _roundabout_label(mesh, label, x, z, width, detailed):
         for step, word in zip((.052, -.052), sm.clean(text).split()):
             lettering(mesh, word, z+step, .095, width-.09-gap, white=True, x=x+gap/2, face_y=face_y)
     else:
-        lettering(mesh, text, z, .160 if detailed else .138, width-.09-gap, white=bg is not None,
+        lettering(mesh, text, z, .160 if detailed else .138, width-.09-gap, white=bg is not None and colour != 'yellow',
                   x=x+gap/2, face_y=face_y)
 
 

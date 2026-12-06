@@ -28,7 +28,7 @@ import throughsigns
 import travelboards
 
 log = logging.getLogger('earthd.highwaysigns')
-FRANCE_LAYOUT_VERSION = 25
+FRANCE_LAYOUT_VERSION = 26
 FRANCE_OVERLAY_DIR = Path(__file__).with_name('data') / 'fr_signs'
 FRANCE_MATCH_M = 150.
 FRANCE_MAIN_TAGS = ('highway', 'ref', 'lanes', 'int_ref', 'oneway', 'motorroad', 'expressway')
@@ -103,6 +103,18 @@ def _same_directed_station(a, b, kind):
     return dnp.matmul(*headings) >= .85
 
 
+def _supplement_itineraries(current, supplemental):
+    """Fill absent diversion numbers from another record of the same directed sign."""
+    import frhighwaysigns
+
+    if (current.get('fr_blocks') or isinstance(current.get('fr_itineraries'), (list, tuple))
+            or frhighwaysigns.itinerary_refs(current)):
+        return current
+    if refs := frhighwaysigns.itinerary_refs(supplemental):
+        return dict(current, fr_itineraries=list(refs))
+    return current
+
+
 def _supplement_french_exit(official, local, country):
     current, supplemental = official['exit'], local['exit']
     if current.get('fr_mapped_fallback') and _same_directed_station(official, local, 'exit'):
@@ -127,11 +139,13 @@ def _supplement_french_exit(official, local, country):
             fields['fr_continuation_id'] = supplemental['fr_continuation_id']
     import frservices
     service_names = frservices.names(supplemental['label'])
-    label = current['label']
+    label = _supplement_itineraries(current['label'], supplemental['label'])
     known_services = {name.casefold() for name in frservices.names(label)}
     if any(name.casefold() not in known_services for name in service_names):
-        fields['label'] = dict(label, fr_services=frservices.names(label)+[
+        label = dict(label, fr_services=frservices.names(label)+[
             name for name in service_names if name.casefold() not in known_services])
+    if label is not current['label']:
+        fields['label'] = label
     if not fields:
         return official
     if not _same_directed_station(official, local, 'exit') or country.at(official['lat'], official['lon']) != 'FR':
@@ -171,11 +185,20 @@ def _merge_french(live, local, country):
             same_ramp.append(len(keep))
         elif extra := obj.get('through'):
             main = extra.get('main_ids', ())
-            if not main or obj['id'] in by_id:
+            if not main:
                 continue
             same_way = {i for way in main for i in ways.get(way, ())}
-            if any(_same_directed_station(keep[i], obj, 'through')
-                   and country.at(keep[i]['lat'], keep[i]['lon']) == 'FR' for i in same_way):
+            matches = [i for i in same_way if _same_directed_station(keep[i], obj, 'through')
+                       and country.at(keep[i]['lat'], keep[i]['lon']) == 'FR']
+            if matches:
+                if len(matches) == 1:
+                    i = matches[0]
+                    current = keep[i]['through']
+                    label = _supplement_itineraries(current['label'], extra['label'])
+                    if label is not current['label']:
+                        keep[i] = dict(keep[i], through=dict(current, label=label))
+                continue
+            if obj['id'] in by_id:
                 continue
             for way in main:
                 ways.setdefault(way, []).append(len(keep))
@@ -287,11 +310,13 @@ class Source:
             import frservices
             import frsos
             import frspeedsurvey
+            import frsubstitution
             import frtollsource
             result = (result, FRANCE_LAYOUT_VERSION, frroaddecor.version(), frservices.version(),
                       frdistanceboards.version(), frtollsource.version(), frsos.version(),
                       frscenery.version(), frnextservice.version(), frinterchange.version(), frrappel.version(),
-                      frhighwaysigns.tourism_version(), frdestinationfallbacks.version(), frspeedsurvey.version())
+                      frhighwaysigns.tourism_version(), frdestinationfallbacks.version(), frspeedsurvey.version(),
+                      frsubstitution.version())
         return (result,travelboards.version()) if self.boards is not None else result
 
     def french_overlay_version(self, frame, box):
@@ -410,6 +435,7 @@ def _interchange_objects(source, frame, box, nearby):
     """Expand the directed-junction lookup without planning ordinary exit guides over that whole area."""
     import countrybounds
     import frhighway_refs
+    import frsubstitution
 
     area = _interchange_search_box(box)
     bounds = _query_bounds(frame, area)
@@ -417,7 +443,7 @@ def _interchange_objects(source, frame, box, nearby):
     extra = index.query(*bounds, kinds=('exit', 'through')) if index is not None else []
     objects = _merge_french(nearby, extra, countrybounds.bundled())
     primary = frhighway_refs.supplement(objects, frame, area)
-    return frhighway_refs.enrich(_destination_fallbacks(primary, bounds))
+    return frsubstitution.enrich(frhighway_refs.enrich(_destination_fallbacks(primary, bounds)))
 
 
 def guide_layout(frame, objects, context, box, elev, chunks=(), left_hand=False, mph=True, french=False,
@@ -602,6 +628,7 @@ def build_tile(md, frame, tx, ty, elev, chunks=(), left_hand=False, mph=True, ur
             import frservices
             import frsignshoulder
             import frsos
+            import frsubstitution
             import frtollsites
             import frtunnelgantries
             import frvms
@@ -609,6 +636,7 @@ def build_tile(md, frame, tx, ty, elev, chunks=(), left_hand=False, mph=True, ur
             objects = frhighway_refs.enrich(objects)
             if getattr(source, 'french_mainlines', None) is not None:
                 objects = source.french_mainlines.enrich(objects)
+            objects = _optional_french('substitute routes', frsubstitution.enrich, objects, objects)
             objects = _optional_french('service-area data', frservices.enrich, objects,
                                        objects, frame, _guide_search_box(box))
             objects = [frhighwaysigns.with_tourist_destinations(obj) for obj in objects]

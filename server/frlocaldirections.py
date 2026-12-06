@@ -10,12 +10,14 @@ import dmath
 import dnp
 
 import frroadmesh
+import frrouterefs
+import frsubstitution
 import furniture
 import geotiles
 import signplacement
 import townsigns
 
-SIGNATURE = 'fr-local-directions-15'
+SIGNATURE = 'fr-local-directions-17'
 CHECKED_ROUTING = 6     # the priority catalogue's routing version whose route faces compare competing turns
 SOURCE_ORDER = {'reviewed': -1, 'relation': 0, 'road': 1, 'route': 2, 'legacy_route': 3, 'network': 4}
 LOCAL = frozenset(
@@ -36,7 +38,6 @@ THROUGH = LOCAL - {'residential', 'living_street'}
 RING_THROUGH = THROUGH | {'trunk', 'motorway'}
 CONNECTOR_REACH_M = 240.0
 LARGE_RING_MAX_AREA_M2 = 44_000.
-NUMBERED_ROUTES = re.compile(r'\b([ADENMT])\s*(\d{1,4}[A-Z]?)\b')
 PLACE_REACH = {'city': 3600.0, 'town': 2200.0, 'village': 1300.0, 'hamlet': 420.0}
 
 # Northbound A216 exit toward Calais-Port. The live directed ways still have to agree.
@@ -371,6 +372,31 @@ def _ring_reaches(path, leaving):
     return False
 
 
+def _signed_outlet(approach, leave, plan, panel):
+    """Keep alternate routes on the exact mapped approach and outlet."""
+    labels = panel['names']
+    codes = [frsubstitution.tokens(name) for name in labels]
+    ordinary = [i for i, ref in enumerate(codes) if not ref]
+    if ordinary:
+        if len(ordinary) != len(labels):
+            panel = dict(panel, names=[labels[i] for i in ordinary])
+            for field in ('distance', 'route_distances', 'tourist_kinds'):
+                if field in panel:
+                    panel[field] = [panel[field][i] for i in ordinary if i < len(panel[field])]
+        yield leave, panel
+    if (panel['source'] not in ('road', 'relation') or leave.spec.link or leave.way is None
+            or leave.way != panel.get('way') or approach.way is None or approach.way != plan.get('way')):
+        return
+    if 'fr_itineraries' in panel:
+        typed = panel['fr_itineraries'] or ()
+        codes = [frsubstitution.tokens(value) for value in ((typed,) if isinstance(typed, str) else typed)]
+    if names := list(dict.fromkeys('S ' + ref[1:] for group in codes for ref in group)):
+        marker = dict(names=names, source=panel['source'], colour='yellow', itinerary=True)
+        if 'exit' in panel:
+            marker['exit'] = panel['exit']
+        yield leave, marker
+
+
 def _outlets(frame, graph, plan, at, arms, approach, ring_path):
     """Yield the catalogue labels whose outgoing branches exist in the live graph."""
     priority_ring = plan.get('junction') in ('roundabout', 'mini') and bool(ring_path)
@@ -391,17 +417,17 @@ def _outlets(frame, graph, plan, at, arms, approach, ring_path):
             ]
             leave = _match(options, fork, hint, panel.get('way'), True, exact=exact)
             if leave is not None:
-                yield leave, panel
+                yield from _signed_outlet(approach, leave, plan, panel)
         elif priority_ring:
             options = [arm for arm in arms if not arm.ring and _ring_reaches(ring_path, arm)]
             leave = _match(options, at, hint, panel.get('way'), True, exact=exact)
             if leave is not None:
                 lat, lon, _ = frame.enu_to_geodetic(*leave.vertex)
-                yield leave, dict(panel, exit=[round(lon * 1e7), round(lat * 1e7)])
+                yield from _signed_outlet(approach, leave, plan, dict(panel, exit=[round(lon * 1e7), round(lat * 1e7)]))
         else:
             leave = _match((arm for arm in arms if arm.spec.cls in LOCAL_DECISIONS), at, hint, panel.get('way'), True, exact=exact)
             if leave is not None and _connected(approach, leave):
-                yield leave, panel
+                yield from _signed_outlet(approach, leave, plan, panel)
 
 
 def _name(value):
@@ -447,7 +473,8 @@ def _straight_labels(sites):
         pts, _ = furniture._at(arm.line, np.array([12.0]))
         incoming = arm.vertex[:2] - pts[0, :2]
         for leave, panel in site.outlets:
-            if panel['source'] == 'route' or panel.get('local') or panel.get('centre') or leave.spec.cls not in THROUGH:
+            if (panel['source'] == 'route' or panel.get('local') or panel.get('centre') or panel.get('itinerary')
+                    or leave.spec.cls not in THROUGH):
                 continue
             pts, _ = furniture._at(leave.line, np.array([12.0]))
             ray = pts[0, :2] - leave.vertex[:2]
@@ -589,7 +616,7 @@ def _entry_label(graph, branch, entries):
 
 
 def _route_refs(raw):
-    return tuple(dict.fromkeys(NUMBERED_ROUTES.findall(str(raw).upper())))
+    return frrouterefs.find(raw)
 
 
 def _route_continuation(graph, branch):
@@ -845,7 +872,7 @@ def _sites(frame, graph, data, box, french, route_tags=None, *, possible=False, 
             verified = {leave.key for leave, _ in site.outlets} if checked else None
             inherited = []
             for leave, panel in known:
-                if (leave.key == arm.key or panel.get('local') or panel['source'] == 'reviewed'
+                if (leave.key == arm.key or panel.get('local') or panel.get('itinerary') or panel['source'] == 'reviewed'
                         or panel['source'] == 'route' and not panel.get('live_destination')):
                     continue
                 if site is not None and site.plan.get('reviewed') and panel.get('live_destination'):
@@ -1030,9 +1057,12 @@ def _rural_outlets(graph, outlets, tags):
         if leave.spec.link:
             # The interchange planner owns slip ramps and grade separations.
             continue
+        if panel.get('itinerary'):
+            yield leave, panel
+            continue
         direct = _route_refs(tags.get(graph.ids[leave.part], {}).get('ref', ''))
-        signed = NUMBERED_ROUTES.fullmatch(str(panel.get('ref') or '').strip().upper())
-        ref = ' '.join(signed.groups()) if signed else ''
+        signed = frrouterefs.parse(panel.get('ref'))
+        ref = ' '.join(signed) if signed else ''
         if not ref and len(direct) == 1:
             ref = ' '.join(direct[0])
         yield leave, dict(panel, cartouche=ref)
@@ -1318,6 +1348,7 @@ def _direction_record(ident, kind, layout, position, surveyed=False, support=Non
         'panels': [
             {
                 'names': names, 'turn': panel['turn'], 'source': panel['source'],
+                **({'colour': 'yellow', 'itinerary': True} if panel.get('itinerary') else {}),
                 **({'route': panel['cartouche']} if panel.get('cartouche') else {}),
                 **({'distance_km': distances} if any(distances) else {}),
             }

@@ -53,6 +53,11 @@ road routing and the bundled OSM place centres for destination access. The
 builder samples eligible corridors every 20 km and estimates distances from
 the mapped network. Photographed and mapped distances take priority.
 
+`fr_substitution_refs.json` uses the same France extract to recover mapped S
+numbers from directed destination tags at matching sign stations. The runtime
+keeps those numbers with their mapped approach. The file records the source
+metadata and ODbL attribution. The builder is `tools/build_fr_substitution_refs.py`.
+
 Corsican territorial route cartouches are styled after the
 [photographed T301 directional sign](https://commons.wikimedia.org/wiki/File:Route_territoriale_301_-_Corse.jpg).
 

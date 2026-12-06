@@ -107,11 +107,13 @@ def arrange(frame, roadside, overheads, contexts, objects, elev, chunks, *, fork
     Input covers the tile plus MARGIN; ownership is deliberately tested afterwards.
     No labels are inferred. A panel with no safe position is omitted.
     """
+    from frhighwaysigns import itinerary_refs
     import throughsigns
     overheads = sorted(overheads, key=lambda s: (s['centre'], s['id']))
     def board_key(panel, sign):
+        itineraries = tuple(sorted(itinerary_refs(panel['label']))) if panel.get('fr_plan') and not panel['exit'] else ()
         return (label_key(panel['label']), panel.get('side', sign.get('side', 1)) if panel['exit'] else 0,
-                panel.get('kind', 'advance'))
+                panel.get('kind', 'advance'), itineraries)
     gantries = []
     for sign in overheads:
         signature = sign['distance'], tuple(board_key(p, sign) for p in sign['panels'])

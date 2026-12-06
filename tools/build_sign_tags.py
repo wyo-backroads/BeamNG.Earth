@@ -95,16 +95,21 @@ def _rail():
     return build_rail_tags
 
 
-def first_pass(src, de_tags=None):
+def first_pass(src, de_tags=None, *, french=False):
     """(main ways, links [(id, node refs, tags)], junction node tags {id: tags}, milestones {id: (lon, lat, tags)},
     relations {way id: [{direction, role}]}, route ways [(way id, route, direction, state)]). de_tags, a dict, gets
     {way id: its DE_WAY_KEYS} of the motorway / trunk ways and links that have any (the German block's extra keys)."""
     with _rail()._Source(src) as f:
-        return _first_pass(f, de_tags)
+        return _first_pass(f, de_tags, french=french)
 
 
-def _first_pass(src, de_tags=None):
+def _first_pass(src, de_tags=None, *, french=False):
     import osmium
+    way_keys = WAY_KEYS
+    if french:
+        import frsubstitution
+
+        way_keys = tuple(dict.fromkeys(WAY_KEYS + frsubstitution.SOURCE_KEYS))
     main, links, junctions, milestones = [], [], {}, {}
     relations, route_rows, cache, de_cache = defaultdict(list), [], {}, {}
     main_ids = set()
@@ -132,7 +137,7 @@ def _first_pass(src, de_tags=None):
             if not (mainline or link) or len(o.nodes) < 2:
                 continue
             row = (o.id, np.array([n.ref for n in o.nodes], np.int64),
-                   _intern(cache, {key: tags[key] for key in WAY_KEYS if key in tags}))
+                   _intern(cache, {key: tags[key] for key in way_keys if key in tags}))
             if de_tags is not None and hw in MAIN | LINKS:
                 extra = {key: tags[key] for key in DE_WAY_KEYS if key in tags}
                 if extra:
@@ -481,6 +486,9 @@ def _german_block(e, g, junctions):
 
 def exit_records(found, *, overlay=False):
     """The shard records of the exits, with compact French and German data where available."""
+    if overlay:
+        import frsubstitution
+
     out = []
     for obj in found:
         e = obj["ways"][0]
@@ -506,6 +514,11 @@ def exit_records(found, *, overlay=False):
         names = exitsigns.extended_destination_names(e["label"], e.get("ramp_tags", {}))
         if names:
             d["label"] = dict(e["label"], fr_full_names=names)
+        if overlay:
+            for field, posted in (("label", e.get("ramp_tags", {})), ("through_label", tags),
+                                  ("fr_through_label", e.get("fr_continuation_tags", {}))):
+                if field in d:
+                    d[field] = frsubstitution.with_source(d[field], posted, exitsigns._direction(posted))
         if "de" in e:
             d["de_approach"], d["de_ramp"] = e["de_approach"], e["de_ramp"]
             d["de"] = json.loads(json.dumps(e["de"]))          # (a copy: its branch paths are encoded below)
@@ -525,6 +538,15 @@ def through(main, found, relations, places, *, overlay=False):
     coords = places.coords(np.concatenate([np.asarray(r, np.int64) for _, r, _ in ways]))
     light = [o for o in found if o["ways"][0].get("through_label")]
     rows = throughsigns.index_records(ways, coords, light, relations)
+    if overlay:
+        import frsubstitution
+
+        refs_by_way = {wid: refs for wid, _, tags in ways
+                       if (refs := frsubstitution.source_refs(tags, exitsigns._direction(tags)))}
+        for row in rows:
+            data = row['ways'][0]
+            if refs := frsubstitution.common_refs(data['main_ids'], refs_by_way):
+                data['label'] = dict(data['label'], fr_itineraries=list(refs))
     return [_record("through", o["id"], o["lon"], o["lat"], o["ways"][0]) for o in rows]
 
 
@@ -631,7 +653,7 @@ def main():
         countries = BandIndex(a.country_bands)
     t0 = time.time()
     de_tags = None if a.france_overlay else {}
-    main_ways, links, junctions, milestones, relations, route_rows = first_pass(a.planet, de_tags)
+    main_ways, links, junctions, milestones, relations, route_rows = first_pass(a.planet, de_tags, french=a.france_overlay)
     print(f"pass 1: {len(main_ways):,} mainline ways, {len(links):,} links, {len(junctions):,} junctions, "
           f"{len(milestones):,} milestones, {len(route_rows):,} Interstate members, {time.time() - t0:.0f} s",
           flush=True)
