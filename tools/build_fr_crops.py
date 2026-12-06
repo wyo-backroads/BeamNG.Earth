@@ -3,7 +3,8 @@ import json
 from pathlib import Path
 from random import Random
 
-from PIL import Image, ImageDraw
+import numpy as np
+from PIL import Image, ImageDraw, ImageEnhance
 
 from build_rail_crossing_props import Mesh, write_dae
 
@@ -14,6 +15,7 @@ OUT = ROOT / 'mod/beamng_earth' / VFS.lstrip('/')
 SOURCES = ROOT / 'mod/texture_sources' / VFS.lstrip('/')
 HEIGHTS = {'cereal': .9, 'maize': 1.7, 'sunflower': 1.3}
 UNDERTONE = {'cereal': (160, 133, 78), 'maize': (83, 117, 37), 'sunflower': (86, 110, 44)}
+FOOTPRINTS = (('', 1.), ('_half', .5), ('_quarter', .25))
 
 
 def _wheat(draw, x, top, lean, rand):
@@ -73,39 +75,48 @@ def texture(kind):
 def _ribbon(mesh, material, points, phase):
     for (x, y, top), (xx, yy, tt) in zip(points[:-1], points[1:]):
         u0, u1 = phase + x*.233, phase + xx*.233
-        mesh.face(material, ((x, y, -.75), (xx, yy, -.75), (xx, yy, tt), (x, y, top)),
-                  ((u0, 0.), (u1, 0.), (u1, 1.), (u0, 1.)))
+        pts = ((x, y, -.75), (xx, yy, -.75), (xx, yy, tt), (x, y, top))
+        uvs = ((u0, 0.), (u1, 0.), (u1, 1.), (u0, 1.))
+        # These cards represent upright stems mixed with inclined leaves. Give each visible side
+        # an upward lighting normal so the side facing away from the sun still picks up daylight.
+        for verts, coords in ((pts, uvs), (pts[::-1], uvs[::-1])):
+            mesh.face(material, verts, coords)
+            normal = mesh.n[-1] * .7 + [0., 0., .72]
+            normal /= np.linalg.norm(normal)
+            mesh.n[-4:] = [normal] * 4
 
 
-def module(material, height, near):
+def module(material, height, near, footprint=1.):
     m = Mesh()
     seeds = Random(104)
-    row_count = 21 if material.endswith('cereal') else 19
+    row_count = round((21 if material.endswith('cereal') else 19) * footprint)
     for i in range(row_count):
         # Mature rows nearly meet the next stand. Keep small bends and crown
         # height changes so the join does not look like a solid block.
         # There are no transverse walls across an entire crop stand.
         across = (i+.5)/row_count-.5
-        y = 19.4*across + seeds.uniform(-.16, .16)
+        y = 19.4 * footprint * across + seeds.uniform(-.16, .16)
         shoulder = (2.*across)**2
         taper = .25*shoulder
-        xa = -17.38 + taper + seeds.uniform(0., .28)
-        xb = 17.38 - taper - seeds.uniform(0., .28)
+        xa = footprint * (-17.38 + taper + seeds.uniform(0., .28))
+        xb = footprint * (17.38 - taper - seeds.uniform(0., .28))
         phase = seeds.random()
-        top = height*seeds.uniform(.80, 1.02)
-        sway = seeds.uniform(-.49, .49)
-        points = [(xa, y, top*(seeds.uniform(.92, 1.) - .12*shoulder)),
-                  (-6.+seeds.uniform(-1.4, 1.4), y+sway, top*seeds.uniform(.92, 1.05)),
-                  (6.+seeds.uniform(-1.4, 1.4), y-sway, top*seeds.uniform(.91, 1.06)),
-                  (xb, y, top*(seeds.uniform(.92, 1.) - .12*shoulder))]
-        offset = seeds.uniform(-12., 12.)
-        wing = seeds.uniform(.26, .39)
+        top = height * seeds.uniform(.94, 1.01)
+        margin = 9.8 * footprint - abs(y)
+        sway = min(.49, margin) * seeds.uniform(-1., 1.)
+        points = [(xa, y, top*(seeds.uniform(.97, 1.) - .025*shoulder)),
+                  (footprint*(-6.+seeds.uniform(-1.4, 1.4)), y+sway, top*seeds.uniform(.97, 1.03)),
+                  (footprint*(6.+seeds.uniform(-1.4, 1.4)), y-sway, top*seeds.uniform(.97, 1.03)),
+                  (xb, y, top*(seeds.uniform(.97, 1.) - .025*shoulder))]
+        offset = seeds.uniform(-12., 12.) * footprint
+        wing = min(margin, seeds.uniform(.26, .39))
         if near:
             _ribbon(m, material, points, phase)
             # One short diagonal leaf cluster lends the furrow depth when
             # viewed end-on, without filling the bare space between rows.
             _ribbon(m, material, [(offset-.48, y-wing, top*.96), (offset+.52, y+wing, top*.92)], phase+.41)
-        elif i % 2 == 0:
+        else:
+            # Simplify the bends at a distance, keeping the rows and their light consistent.
             _ribbon(m, material, (points[0], points[-1]), phase)
     return m
 
@@ -120,11 +131,15 @@ def main():
         opacity = image.getchannel('A')
         colour = Image.new('RGB', image.size, UNDERTONE[kind])
         colour.paste(image, mask=opacity)
+        colour = ImageEnhance.Brightness(colour).enhance(1.16 if kind == 'cereal' else 1.13)
         colour.save(SOURCES / f'{name}_b.color.webp', lossless=True)
         opacity.save(SOURCES / f'{name}_o.data.webp', lossless=True)
-        write_dae(OUT / f'{name}.dae', name, [(125, module(name, height, True)),
-                                              (2, module(name, height, False))], Mesh())
-        materials[name] = {'name': name, 'mapTo': name, 'class': 'Material', 'doubleSided': True,
+        for suffix, footprint in FOOTPRINTS:
+            shape = name + suffix
+            lods = [(round(125 * footprint), module(name, height, True, footprint)),
+                    (2, module(name, height, False, footprint))]
+            write_dae(OUT / f'{shape}.dae', shape, lods, Mesh())
+        materials[name] = {'name': name, 'mapTo': name, 'class': 'Material', 'doubleSided': False,
                            'alphaTest': True, 'alphaRef': 66, 'translucent': False, 'castShadows': False,
                            'version': 1.5, 'Stages': [{'baseColorMap': f'{VFS}/{name}_b.color.dds',
                                                       'opacityMap': f'{VFS}/{name}_o.data.dds',

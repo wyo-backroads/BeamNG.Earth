@@ -3258,7 +3258,7 @@ class Server:
                                             de_junctions=designsmod.enabled(self.dej_on),
                                             towns_on=Server.towns_enabled(self), wear=Server.wear_arg(self),
                                             rules=Server.ground_rules(self),
-                                            cache_dir=getattr(self.mapdata, "cache_dir", None))
+                                            cache_dir=getattr(self.mapdata, "cache_dir", None), sidewalks=self.sidewalks)
 
     def ground_rules(self):
         """This server's ground rules fingerprint (blockcache.ground_rules), as its road processes make it
@@ -3317,7 +3317,7 @@ class Server:
             blockworker.prebuild_geo, gx, gy, gzoom, scratch, self.buildings, lh, mph, self.gas_stations, buried,
             lamps, country, "/temp/beamngEarth/areas_scratch", pole_profile=Server.pole_profile(self),
             wait_gaps=fast is not None, de_junctions=designsmod.enabled(self.dej_on),
-            towns_on=Server.towns_enabled(self), wear=Server.wear_arg(self)), timeout)
+            towns_on=Server.towns_enabled(self), wear=Server.wear_arg(self), sidewalks=self.sidewalks), timeout)
 
     LATE_TIMEOUT_S = 1200.0         # s a late build may take (its process waits for the lidar it lacks itself)
 
@@ -3381,7 +3381,7 @@ class Server:
                 blockworker.prebuild_geo, gx, gy, gzoom, os.path.join(self.root, "late_scratch"), self.buildings, lh,
                 mph, self.gas_stations, buried, lamps, country, "/temp/beamngEarth/late_scratch",
                 pole_profile=Server.pole_profile(self), wait_gaps=True, de_junctions=designsmod.enabled(self.dej_on),
-                towns_on=Server.towns_enabled(self), wear=Server.wear_arg(self))
+                towns_on=Server.towns_enabled(self), wear=Server.wear_arg(self), sidewalks=self.sidewalks)
         else:
             fut = self.late_pool.submit(blockworker.late_plan, *item[1:4])
         try:
@@ -3994,6 +3994,8 @@ class Server:
                                            near_roads, drives, bench_pavement, clearance[0] if clearance else None,
                                            lambda xy: roadmeshmod.drawn_ground(anchor.frame, drawn, xy,
                                                                                self.anchor_q(anchor)), fallback=props)
+        props = blockworker._ground_postboxes(props, walks if self.sidewalks else (), anchor.frame, drawn, q,
+                                              chunks, near_roads, drives)
         import frsurfaces
         return roadsmod.write_tile(self.out_dir, self.vfs_dir, aid, tx, ty, chunks, walks if self.sidewalks else None,
                                    mesh, dmesh, bld, props, wires, park, tunnel_mesh=tmesh, fuel=fuel,

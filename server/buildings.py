@@ -1563,6 +1563,11 @@ def _plan(ring, attrs, neighbours, lat, lon, look, town, dense, west_town, alpin
         if nf is None:
             # a church: one tall storey (Cluj's St. Michael's, 25 m, came out as three 8 m floors)
             nf = 1 if church else max(1, int(round(h / floor_h)))
+    # On Allées Paulmy, BD TOPO gives several traditional shops a single floor below 8–11 m eaves.
+    # When a full upper floor fits above the storefront, use the measured height to lay out window rows.
+    if (nf == 1 and attrs.get("_bdtopo_floors") and shop and not (part or industrial or shed or barn or garage or terminal)
+            and roof in ("gabled", "hipped", "half-hipped", "mansard", "gambrel") and h >= GROUND_FLOOR_SHOP_M + FLOOR_M):
+        nf = 1 + int((h - GROUND_FLOOR_SHOP_M) / FLOOR_M)
     nf = max(1, min(nf, 120))
     floor_h = h / nf
     # (a tower built before the curtain walls, by its year: tower_era; with a mapped material, that material)
@@ -5930,6 +5935,8 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
                   ("class", "subtype", "height", "num_floors", "min_height", "roof_shape", "roof_height", "name",
                    "facade_material", "facade_color", "roof_material", "roof_color", "roof_orientation",
                    "roof_direction", "height_src", "roof_rise")}
+            if "_bdtopo_floors" in a and a["_bdtopo_floors"][i]:
+                at["_bdtopo_floors"] = True
             if house_land_layers and "_bdtopo_business" in a and a["_bdtopo_business"][i]:
                 if campuses is None:
                     campuses = _institutional_areas(house_land_layers)

@@ -723,17 +723,65 @@ def roundabout_layout(panels, *, unlabelled=(), geometry=False):
                for p in exits.values())
     if not rich:
         return exits, min(3.65, max(2.78, 1.62 + longest * .16)), 1.92
-    side, ahead = _roundabout_track_rows(exits)
     width = min(4.26, max(_ROUNDABOUT_DETAIL_MIN_W, 2.00 + longest * .17))
-    height = max(width / 1.42, 1.51 + .27*(side + ahead))
+    height, _, _ = _roundabout_diagram(exits, width)
     return exits, width, height
 
 
-def _roundabout_track_rows(exits):
-    columns = [[len(panel['registers']) for turn, panel in exits.items() if turn.startswith(side)]
-               for side in ('left', 'right')]
-    side = max(sum(col) + 2 * max(0, len(col)-1) for col in columns)
-    return side, len(exits.get('straight', {}).get('registers', ()))
+_ROUNDABOUT_ROW_M = .27
+_ROUNDABOUT_RING_M = .44
+_ROUNDABOUT_SIDE_INSET_M = .70
+_ROUNDABOUT_SIDE_TURNS = ('', '-lower', '-lowest')
+
+
+def _roundabout_diagram(exits, width):
+    """Fit the leaders and destination stacks together in three separate lanes."""
+    centre_x = .27 if 'right' not in exits else -.27 if 'left' not in exits else 0.
+    low, high = -_ROUNDABOUT_RING_M, _ROUNDABOUT_RING_M
+    highest_side_arrow = 0.
+    branches = {}
+    for side, sign in (('left', -1), ('right', 1)):
+        turns = [side + suffix for suffix in _ROUNDABOUT_SIDE_TURNS if side + suffix in exits]
+        if not turns:
+            continue
+        halves = [max(0, len(exits[turn]['registers'])-1) * _ROUNDABOUT_ROW_M / 2 for turn in turns]
+        if len(turns) == 1:
+            anchors = [.15 if abs(exits[side].get('angle', 90.)) < 75. else 0.]
+            rises = [.35 if anchors[0] > 0. else 0.]
+        elif len(turns) == 2:
+            anchors = [halves[0] + .27, -halves[1] - .27]
+            rises = [.55, -.55]
+        else:
+            anchors = [halves[0] + halves[1] + .42, 0., -halves[1] - halves[2] - .42]
+            rises = [.71, 0., -.71]
+        label_width = width / 2 - .13 - _ROUNDABOUT_SIDE_INSET_M - sign * centre_x
+        label_x = centre_x + sign * (_ROUNDABOUT_SIDE_INSET_M + label_width/2)
+        for turn, half, anchor_z, rise in zip(turns, halves, anchors, rises):
+            low = min(low, anchor_z - half - .114)
+            high = max(high, anchor_z + half + .114)
+            highest_side_arrow = max(highest_side_arrow, anchor_z)
+            start_x = sign * .81 * _ROUNDABOUT_RING_M * math.sqrt(1. - rise*rise)
+            start_z = .81 * _ROUNDABOUT_RING_M * rise
+            path = [(start_x, start_z), (sign * .47, anchor_z), (sign * .62, anchor_z)]
+            branches[turn] = (label_x, anchor_z + half, label_width, path)
+
+    if 'straight' in exits:
+        rows = exits['straight']['registers']
+        end = _ROUNDABOUT_RING_M + .34
+        if rows:
+            end = max(end, highest_side_arrow + .13)
+        top = end + .20 + max(0, len(rows)-1) * _ROUNDABOUT_ROW_M
+        high = max(high, top + .114 if rows else end)
+        path = [(0., .81 * _ROUNDABOUT_RING_M), (0., end)]
+        branches['straight'] = (centre_x, top, 2 * _ROUNDABOUT_SIDE_INSET_M - .16, path)
+    else:
+        high = max(high, _ROUNDABOUT_RING_M + .22)
+
+    # Reserve the foot of the board for the approach stem and distance legend.
+    inner_height = high - low + .59
+    height = max(width / 1.55, inner_height)
+    centre_z = .43 - low + (height - inner_height) / 2
+    return height, (centre_x, centre_z), branches
 
 
 def _roundabout_label(mesh, label, x, z, width, detailed):
@@ -741,10 +789,13 @@ def _roundabout_label(mesh, label, x, z, width, detailed):
     if colour == 'route':
         refs = frrouterefs.labels(text)
         widths = [cartouche_width(ref, _ROUNDABOUT_BADGE_SCALE) for ref in refs]
-        left = x - (sum(widths) + _ROUNDABOUT_BADGE_GAP * (len(widths) - 1)) / 2
-        for ref, width in zip(refs, widths):
-            cartouche(mesh, ref, z, left + width / 2, face_y=LETTERING_Y, scale=_ROUNDABOUT_BADGE_SCALE, flat=True)
-            left += width + _ROUNDABOUT_BADGE_GAP
+        total = sum(widths) + _ROUNDABOUT_BADGE_GAP * (len(widths) - 1)
+        fit = min(1., width / total)
+        left = x - total * fit / 2
+        for ref, badge_width in zip(refs, widths):
+            cartouche(mesh, ref, z, left + badge_width * fit / 2, face_y=LETTERING_Y,
+                      scale=_ROUNDABOUT_BADGE_SCALE * fit, flat=True)
+            left += (badge_width + _ROUNDABOUT_BADGE_GAP) * fit
         return
     bg = _direction_colour(mesh, colour, paint=True)
     face_y = BOARD_FACE_Y
@@ -774,8 +825,15 @@ def _roundabout_label(mesh, label, x, z, width, detailed):
         for step, word in zip((.052, -.052), sm.clean(text).split()):
             lettering(mesh, word, z+step, .095, width-.09-gap, white=True, x=x+gap/2, face_y=face_y)
     else:
-        lettering(mesh, text, z, .160 if detailed else .138, width-.09-gap, white=bg is not None and colour != 'yellow',
-                  x=x+gap/2, face_y=face_y)
+        inside = width-.09-gap
+        minimum_cap = .076 if colour in ('green', 'blue') else .105
+        lines = _legend_lines(sm.clean(text), minimum_cap, inside, 'l1') if detailed else (text,)
+        for i, line in enumerate(lines):
+            wrapped = len(lines) > 1
+            zz = z + (.052-.104*i if wrapped else 0.)
+            cap = .097 if wrapped else .160 if detailed else .138
+            lettering(mesh, line, zz, cap, inside, white=bg is not None and colour != 'yellow',
+                      x=x+gap/2, face_y=face_y)
 
 
 def roundabout(mesh, position, travel, layout, *, distance_m=None, straight_stub=False):
@@ -785,11 +843,12 @@ def roundabout(mesh, position, travel, layout, *, distance_m=None, straight_stub
     mesh.transform(position, travel)
     board(mesh, w, h, bottom + h / 2, sm.WHITE, r=.035)
     detailed = h > 1.92
-    side_rows, ahead_rows = _roundabout_track_rows(exits)
-    cx = .31 if 'left' in exits and 'right' not in exits else -.31 if 'right' in exits and 'left' not in exits else 0.
-    multiple = any('-' in turn for turn in exits)
-    cz = bottom + (1.06 if multiple else .86 if detailed else .68)
-    ring = np.array([cx, cz])
+    if detailed:
+        _, (cx, centre_height), branches = _roundabout_diagram(exits, w)
+    else:
+        cx = .31 if 'right' not in exits else -.31 if 'left' not in exits else 0.
+        centre_height = .68
+    ring = np.array([cx, bottom + centre_height])
 
     def ink(points):
         p = np.asarray(points)
@@ -803,9 +862,9 @@ def roundabout(mesh, position, travel, layout, *, distance_m=None, straight_stub
         n = np.array([-n[1], n[0]]) * (half / max(dnp.norm(n), .001))
         ink([a - n, b - n, b + n, a + n])
 
-    radius = .40 if detailed else .34
+    radius = _ROUNDABOUT_RING_M if detailed else .34
     stroke_half = .052 if detailed else .042
-    radians = np.deg2rad(np.linspace(-90., 243. if multiple else 203., 40 if multiple else 36))
+    radians = np.deg2rad(np.linspace(-90., 243. if detailed else 203., 40 if detailed else 36))
     circle = np.c_[dnp.cos(radians), dnp.sin(radians)]
     for a, b in zip(circle, circle[1:]):
         ink([ring + a*radius, ring + b*radius, ring + b*radius*.697, ring + a*radius*.697])
@@ -813,48 +872,34 @@ def roundabout(mesh, position, travel, layout, *, distance_m=None, straight_stub
     if straight_stub and 'straight' not in exits:
         stroke(ring + np.array([0., .8*radius]), ring + np.array([0., radius+.22]), stroke_half)
     for turn, panel in exits.items():
-        side = turn.split('-')[0]
-        horizontal = -1. if side == 'left' else 1. if side == 'right' else 0.
-        if horizontal:
-            # Preserve the side of the real exit, with enough space for the label block.
-            dy = .24 if abs(panel.get('angle', 90.)) < 75. else .05
-            ray = np.array([horizontal, dy])
-            ray /= dnp.norm(ray)
-            end = ring + ray * .69
-            label_x = horizontal * (w/2 - .68)
-            label_z = bottom + 1.16
-            limit = min(1.17, w*.42)
-            if detailed:
-                end = ring + ray * 1.03
-                limit = min(1.92, w / 2 - .22)
-                label_x = horizontal * (w/2-limit/2-.13)
-                label_z = bottom + 1.24 + .27*(len(panel['registers'])-.5)
-                if not ahead_rows:
-                    label_z += .5 * max(0., h - max(2.35, 1.51 + .27*side_rows))
-                column = [key for key in exits if key.startswith(side)]
-                if len(column) > 1:
-                    index = column.index(turn)
-                    angles = (50., 124.) if len(column) == 2 else (48., 86., 132.)
-                    angle = math.radians(angles[index])
-                    ray = np.array([horizontal * math.sin(angle), math.cos(angle)])
-                    end = ring + ray * .77
-                    below = column[index + 1:]
-                    offset = sum(.27*len(exits[key]['registers']) + .45 for key in below)
-                    label_z = bottom + .89 + offset + .27 * (len(panel['registers']) - 1)
+        if detailed:
+            label_x, label_z, limit, points = branches[turn]
+            path = ring + np.asarray(points)
+            label_z += ring[1]
         else:
-            ray = np.array([0., 1.])
-            end = ring + ray * .69
-            label_x, label_z, limit = cx, bottom + 1.65, w - .4 - abs(cx)
-            if detailed:
-                limit = min(2.14, w-.36)
-                label_x = w/2-limit/2-.14
-                label_z = bottom + 1.28 + .27*(side_rows + ahead_rows-.5)
+            horizontal = -1. if turn == 'left' else 1. if turn == 'right' else 0.
+            if horizontal:
+                dy = .24 if abs(panel.get('angle', 90.)) < 75. else .05
+                ray = np.array([horizontal, dy])
+                ray /= dnp.norm(ray)
+                label_x = horizontal * (w/2 - .68)
+                label_z = bottom + 1.16
+                limit = min(1.17, w*.42)
+            else:
+                ray = np.array([0., 1.])
+                label_x, label_z, limit = cx, bottom + 1.65, w - .4 - abs(cx)
+            path = (ring + ray*(.81*radius), ring + ray*.69)
+        end = path[-1]
+        ray = end - path[-2]
+        ray /= dnp.norm(ray)
         shaft = end - ray * .10
         normal = np.array([-ray[1], ray[0]]) * .105
-        stroke(ring + ray*(.81*radius), shaft, stroke_half)
+        for a, b in zip(path[:-2], path[1:-1]):
+            stroke(a, b + ray * stroke_half, stroke_half)
+        stroke(path[-2], shaft, stroke_half)
         ink([shaft + normal, shaft - normal, end])
         for i, label in enumerate(panel['registers']):
-            _roundabout_label(mesh, label, label_x, label_z - i*(.27 if detailed else .19), limit, detailed)
+            _roundabout_label(mesh, label, label_x, label_z - i*(_ROUNDABOUT_ROW_M if detailed else .19), limit, detailed)
     if distance_m is not None:
         lettering(mesh, f'{distance_m} m', bottom + .24, .17, 1.03, x=w/2-.63, mixed=True)
     for x in (-w*.29, w*.29):

@@ -2,6 +2,8 @@
 from unittest import TestCase
 from unittest.mock import patch
 
+import numpy as np
+
 import frrouterefs
 import frroadmesh
 import frhighwaysigns
@@ -179,6 +181,56 @@ class FrenchRoundaboutMeshTest(TestCase):
         self.assertEqual(len(arrows), 3)
         self.assertGreater(max(p[2] for p in arrows[0]), max(p[2] for p in arrows[1]) + .50)
         self.assertEqual([call.args[1] for call in icons.call_args_list], ['motorway', 'hospital', 'parking'])
+
+    def test_dense_roundabout_face_keeps_destination_groups_clear_of_the_diagram(self):
+        main = dict(source='reviewed', turn='left', angle=51., exit=(1, 2))
+        panels = [
+            dict(main, names=['Saint-Jean-de-Luz', 'Saint-Sébastien'], colour='green',
+                 motorway_refs=('A 63',), ref='D 810'),
+            dict(main, names=['Anglet / Cambo / Aéroport'], symbol='airport'),
+            dict(main, exit=(3, 4), angle=86., names=['Saint-Léon Hôpital', 'Avenue Raymond de Martres'],
+                 symbols_by_name={'Saint-Léon Hôpital': 'hospital'}),
+            dict(main, exit=(5, 6), angle=134., names=['des Tennis'], local=True, symbol='parking'),
+            dict(main, exit=(7, 8), turn='straight', angle=0., local=True,
+                 names=['Centre Ville', 'Hiri Barnea', 'Còr de Vila']),
+            dict(main, exit=(9, 10), turn='right', angle=-80., local=True,
+                 names=['Bayonne-Cathédrale', 'Baiona-Katedrala', 'Bayoune-Catedrala']),
+        ]
+        layout = frroadmesh.roundabout_layout(panels)
+        exits, width, height = layout
+        self.assertLess(height, width)
+        self.assertEqual([len(row['registers']) for row in exits.values()], [5, 2, 1, 3, 3])
+
+        mesh = sm.Mesh()
+        intervals = []
+        draw_label = frroadmesh._roundabout_label
+
+        def capture_label(*args):
+            start = len(mesh.p)
+            draw_label(*args)
+            intervals.append(range(start, len(mesh.p)))
+
+        with (patch.object(frroadmesh, '_roundabout_label', side_effect=capture_label),
+              patch.object(frroadmesh, 'lettering', wraps=frroadmesh.lettering) as lettering):
+            frroadmesh.roundabout(mesh, (0., 0., 0.), (0., 1.), layout, distance_m=35)
+
+        self.assertEqual(len(intervals), 14)
+        self.assertEqual(lettering.call_args.args[1], '35 m')
+        self.assertIn('ANGLET / CAMBO / AÉROPORT', ' '.join(call.args[1] for call in lettering.call_args_list))
+        vertices = np.asarray(mesh.p)[:, (0, 2)]
+        labels = [vertices[interval] for interval in intervals]
+        label_indices = {index for interval in intervals for index in interval}
+        diagram = [vertices[list(triangle)] for triangle, material in zip(mesh.t, mesh.tm)
+                   if material == sm.print_ink(sm.BLACK) and triangle[0] not in label_indices]
+        for label in labels:
+            low, high = label.min(axis=0), label.max(axis=0)
+            self.assertGreater(low[0], -width/2)
+            self.assertLess(high[0], width/2)
+            self.assertGreater(low[1], 1.48)
+            self.assertLess(high[1], 1.48 + height)
+            for triangle in diagram:
+                intersection = np.minimum(high, triangle.max(axis=0)) - np.maximum(low, triangle.min(axis=0))
+                self.assertFalse(np.all(intersection > 0.))
 
     def test_reviewed_five_panel_fingerpost_includes_the_autoroute_and_toll_subline(self):
         reviewed = dict(turn='right', source='reviewed', ref='D 343')

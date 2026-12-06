@@ -415,6 +415,28 @@ class SceneRecoveryTest(unittest.TestCase):
                 hashes.append(info['h'])
         self.assertNotEqual(*hashes)
 
+    def test_changed_facade_uvs_with_the_same_bounds_change_tile_hash(self):
+        from types import SimpleNamespace
+
+        import blockworker
+
+        tile = geotiles.geobox(*geotiles.tile_of(LAT, LON))
+        parts = SimpleNamespace(chunks=[], ctx=[], walks_raw=[], dmesh=None, props=None, wires=None,
+                                park=None, tmesh=None, fuel=None, rmesh=None, guardrail_rows=None, garage_sound=(),
+                                wells=[])
+        positions = np.array([(0., 0., 0.), (2., 0., 0.), (0., 0., 4.)])
+        faces = np.array([(0, 1, 2)])
+        built = []
+        with tempfile.TemporaryDirectory() as folder:
+            for lower_v in (.25, .50):
+                uvs = np.array([(0., lower_v), (1., lower_v), (0., lower_v + .2)])
+                mesh = (positions, uvs, faces, np.array([0]), ["bne_fr_bld_facade"], None)
+                parts.bld = (mesh, [])
+                _, _, info = blockworker._write_geo_content(folder, '/v', tile, parts)
+                built.append(info)
+        self.assertEqual(built[0]['parts']['bld'], built[1]['parts']['bld'])
+        self.assertNotEqual(built[0]['h'], built[1]['h'])
+
     def test_failed_sign_export_keeps_tile_and_marks_its_skin_incomplete(self):
         from types import SimpleNamespace
         from unittest.mock import Mock

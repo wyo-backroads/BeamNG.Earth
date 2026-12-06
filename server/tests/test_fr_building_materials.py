@@ -103,6 +103,31 @@ class FrenchBuildingMaterialsTest(unittest.TestCase):
         np.testing.assert_allclose(starts, [round(2. + i * spec.floor_h + sill, 4) for i in (1, 2)])
         self.assertLessEqual(p[upper, 2].max(), 2. + spec.height - .29)
 
+    def test_tall_surveyed_hipped_shop_has_upper_windows_in_both_meshes(self):
+        shop = {"class": "commercial", "height": 13.7, "num_floors": 1, "roof_shape": "hipped",
+                "roof_height": 5.2, "height_src": "ign_bdtopo"}
+        for attrs, floors in ((dict(shop, _bdtopo_floors=True), 2),
+                              (shop, 1),
+                              (dict(shop, _bdtopo_floors=True, height=10.), 1),
+                              (dict(shop, _bdtopo_floors=True, roof_shape="flat", roof_height=None), 1)):
+            with self.subTest(attrs=attrs):
+                spec = buildings.plan(RING, attrs, lat=43.49252, lon=-1.48054, variety=False)
+                self.assertEqual(spec.floors, floors)
+                if floors == 1:
+                    continue
+                self.assertAlmostEqual(spec.height, 8.5)
+                spec.street = (0,)
+                for lite in (False, True):
+                    p, uv, t, slots, materials, _ = buildings.build([(spec, 2., 2.)], lite=lite)
+                    shop_faces = t[slots == materials.index("bne_fr_bld_shop")]
+                    self.assertAlmostEqual(p[shop_faces, 2].max(), 2. + buildings.GROUND_FLOOR_SHOP_M)
+                    facade = t[slots == materials.index("bne_fr_bld_facade")]
+                    window_faces = facade[(p[facade, 1] == 0.).all(axis=1)
+                                          & (p[facade, 2].min(axis=1) >= 2. + spec.floor_h)
+                                          & (np.ptp(uv[facade, 1], axis=1) > .10)]
+                    self.assertGreater(len(window_faces), 0)
+                    self.assertAlmostEqual(p[window_faces, 2].max(), 2. + spec.height)
+
     def test_large_store_upper_windows_survive_lite_and_far_pack_without_changing_storefront(self):
         ring = RING * [3.5, 2.]
         for floors in (1, 2):

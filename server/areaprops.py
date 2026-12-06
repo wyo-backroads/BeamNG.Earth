@@ -873,6 +873,7 @@ STREET_MODELS = {   # kind: (group in North America, group elsewhere, height (No
     "recyclebin": ("recyclebin", "recyclebin", 1.48, 0.8, 90.0),
 }
 STREET_H = {"hydrant": 1.5, "hydrant_eu": 0.79, "postbox_us": 1.56, "postbox_eu": 1.60}
+WALK_CLASSES = frozenset(("footway", "pedestrian", "cycleway", "path", "steps", "bridleway"))
 STREET_REACH_M = 25.0           # a road this near turns the item toward it
 SIDEWALK_M = 6.0                # an item this near a carriageway's edge stands on the sidewalk (CURB_H up)
 CURB_H = 0.15
@@ -999,7 +1000,11 @@ def street_rows(frame, box, md, elev, roads=(), country=None, keys=None, mapped_
         if model:
             group, h, pad, half = model
         xy = np.array([[p[3], p[4]] for p in mine], np.float64)
-        got = fast._ef.street_points(xy, seg, float(pad), STREET_REACH_M)
+        lanes = seg
+        # A freestanding box mapped on a pedestrian way may use that slab.
+        if kind == "postbox":
+            lanes = _segments(r for r in roads if getattr(r[1], "cls", None) not in WALK_CLASSES)
+        got = fast._ef.street_points(xy, lanes, float(pad), STREET_REACH_M)
         ok = np.isfinite(got[:, 0]) & np.isfinite(got[:, 1])    # (no spot clear of the carriageways: left out)
         if not ok.all():
             mine = [p for p, k in zip(mine, ok.tolist()) if k]
@@ -1032,7 +1037,9 @@ def street_rows(frame, box, md, elev, roads=(), country=None, keys=None, mapped_
                     if z is None:
                         continue
                 else:
-                    z = zz+lift
+                    # Mailboxes stand on the rendered ground or a real slab. Their
+                    # final support is resolved after the tile's walks are built.
+                    z = zz if kind == "postbox" else zz + lift
                 rows.append([group, round(x + ox, 2), round(y + oy, 2), round(z, 2), round(yaw, 1), 1.0,
                              height, round(0.3 * _h01(fid, k, "r"), 4)])
     return rows

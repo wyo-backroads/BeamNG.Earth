@@ -708,13 +708,14 @@ local FR_CROPS_ROOT = '/levels/beamng_earth/art/shapes/beamngEarth/fr_crops'
 local FR_CROP_GROUPS = {}
 for suffix, height in pairs({ cereal = .9, maize = 1.7, sunflower = 1.3 }) do
   local group = 'fr_crop_' .. suffix
+  local shape = FR_CROPS_ROOT .. '/bne_fr_crop_' .. suffix
   FR_CROP_GROUPS[group] = true
-  M.CATALOG[group] = { { FR_CROPS_ROOT .. '/bne_fr_crop_' .. suffix, height } }
+  M.CATALOG[group] = { { shape, height }, { shape .. '_half', height }, { shape .. '_quarter', height } }
   M.GROUP_MAX_M[group] = 370
   M.NO_COLLIDE[group] = true
   M.ONE_SPELLING[group] = true
 end
-M.CATALOG.fr_crop_cereal_preharvest = M.CATALOG.fr_crop_cereal  -- retained only to recognize old cached rows
+M.CATALOG.fr_crop_cereal_preharvest = { M.CATALOG.fr_crop_cereal[1] } -- retained only to recognize old cached rows
 local FR_STRAW_BALES = '/levels/beamng_earth/art/shapes/beamngEarth/fr_straw_bales'
 M.CATALOG.fr_round_straw_bale = { { FR_STRAW_BALES .. '/bne_fr_round_straw_bale', 1.53 } }
 M.GROUP_MAX_M.fr_round_straw_bale = 400
@@ -1169,6 +1170,17 @@ function M.pick(group, h, rank, scale)
   local list = M.CATALOG[group] or M.CATALOG.deciduous
   if (clifftalus.enabled and clifftalus.isGroup(group)) then return clifftalus.pick(group, list, h, rank) end
   local v = list[1]
+  if FR_CROP_GROUPS[group] then
+    -- Select a narrower stand of mature plants when the field boundary needs a smaller footprint.
+    -- Every shape has the same plant height. Uniform scale only accounts for latitude or legacy rows.
+    if scale and scale > 2.2 and scale <= 3.25 then
+      local footprint = scale - 2
+      if footprint < .375 then return list[3][1], footprint / .25 end
+      if footprint < .75 then return list[2][1], footprint / .5 end
+      return v[1], footprint
+    end
+    return v[1], math.max(0.3, math.min(2.5, h / v[2]))
+  end
   if list[2] then
     local n = candidateCount(list, h * 0.8, h * 1.25)
     if n == 0 then n = candidateCount(list, h * 0.6, h * 1.6) end
@@ -1183,8 +1195,6 @@ function M.pick(group, h, rank, scale)
       end
     end
   end
-  -- New crop rows carry a precise footprint at 2 + scale. Old crop tiles and the other groups use height.
-  if FR_CROP_GROUPS[group] and scale and scale > 2.2 and scale <= 3.25 then return v[1], scale - 2 end
   return v[1], math.max(0.3, math.min(2.5, h / v[2]))
 end
 

@@ -13,14 +13,14 @@ import franceroads
 
 GROUPS = ('fr_crop_cereal', 'fr_crop_maize', 'fr_crop_sunflower')
 HEIGHTS = (.9, 1.7, 1.3)
-CACHE_KEY = '-fr-crops6'
+CACHE_KEY = '-fr-crops7'
 # Overlap the mature rows slightly along their ends. The footprints only
 # shrink at field boundaries and around obstacles.
 ALONG_M = 33.0
 ACROSS_M = 19.3
 HALF_ALONG_M = 17.4
 HALF_ACROSS_M = 9.8
-CLIPPED_PITCH = 1.49  # a shared Mercator pitch across clipped parts. Scale stands to fit it at different latitudes.
+CLIPPED_PITCH = 1.49  # Fallback shared Mercator pitch for clipped fields without a source centre.
 CROP_SCALE_OFFSET = 2.  # Exact crop scale in the existing Forest row. Older rows sent 1 and scaled by height.
 CORNER_M = 4.
 HALO_MERCATOR_M = 62.
@@ -29,7 +29,7 @@ CELL_MAX = 4600  # a full source cell's coarse grid plus a margin for smaller pe
 MAX_GRADE = .40  # approximately 22 degrees over any sampled interval of a growing stand
 PITCH_SAMPLES = np.linspace(-1., 1., 5)
 REGION_BOX = (-5.6, 41., 10., 51.5)
-FIELD_COLOURS = np.array([(161, 130, 65), (91, 120, 60), (113, 129, 64)], dtype=np.uint16)
+FIELD_COLOURS = np.array([(175, 143, 77), (99, 130, 66), (123, 140, 70)], dtype=np.uint16)
 TINT_HEADLAND_M = 5.0
 _TINT_PALETTE = [0, 0, 0, *FIELD_COLOURS.ravel().tolist()]
 _CROP_COVERAGE = [0] + [255] * 255
@@ -213,6 +213,12 @@ def _source_centre(feats, row):
 def _raster_scale(scales, heights, group):
     exact = np.round(scales, 3) - CROP_SCALE_OFFSET
     return np.where(exact > .20, exact, np.round(heights.astype(np.float64), 1) / np.asarray(HEIGHTS)[group])
+
+
+def _stand_height(height, footprints):
+    """The canopy matches the narrower authored meshes used by the Forest client."""
+    width = np.where(footprints < .375, .25, np.where(footprints < .75, .5, 1.))
+    return height * footprints / width
 
 
 def _round_corners(ring, corner, clip=None):
@@ -524,7 +530,8 @@ def items(feats, chm, blocked, canopy, bounds, existing, *, groups, harvested=()
             continue
         ring = np.column_stack(v._to3857(*np.asarray(source[0][0]).T))
         clipped = feats.clipped is not None and bool(feats.clipped[index])
-        choice = _field_choice(fid, ring, laws, _source_centre(feats, index))
+        source_centre = _source_centre(feats, index)
+        choice = _field_choice(fid, ring, laws, source_centre)
         if choice is None:
             continue
         kind, lat, key, seeds = choice
@@ -535,7 +542,8 @@ def items(feats, chm, blocked, canopy, bounds, existing, *, groups, harvested=()
             if landcover is None:
                 continue
         sec = 1./max(.25, dmath.cos(math.radians(lat)))
-        pitch = CLIPPED_PITCH if clipped else sec
+        # Every part of a source polygon gets the same centre from Overture, including across cell cuts.
+        pitch = CLIPPED_PITCH if clipped and source_centre is None else sec
         parts = _field_parts(feats, index, box if clipped else None, CORNER_M * pitch)
         if clipped:
             for (nw, ns, ne, nn), neighbour in neighbours:
@@ -606,7 +614,7 @@ def items(feats, chm, blocked, canopy, bounds, existing, *, groups, harvested=()
         rank = .16*v._hash01(xy[:, 0]^key, xy[:, 1], 64)
         count = len(points)
         lo, la = v._to4326(points[:, 0], points[:, 1])
-        batches.append(v.Items(lo, la, np.asarray(HEIGHTS[kind]*scales, np.float32), np.full(count, 1., np.float32),
+        batches.append(v.Items(lo, la, np.asarray(_stand_height(HEIGHTS[kind], scales), np.float32), np.full(count, 1., np.float32),
                                np.full(count, v.KIND_BUSH, np.uint8), np.full(count, groups[kind], np.uint8),
                                rank.astype(np.float32), np.full(count, bearing, np.float32),
                                np.asarray(CROP_SCALE_OFFSET + scales, np.float32)))

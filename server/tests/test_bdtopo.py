@@ -146,6 +146,7 @@ class JoinTest(unittest.TestCase):
                          ("brick", "slate", "apartments"))
         self.assertAlmostEqual(float(a["height"][1]), 16.2, places=3)      # (the ML height: measured instead)
         self.assertEqual(str(a["class"][1]), "commercial")                  # (a generic class)
+        self.assertEqual(a["_bdtopo_floors"].tolist(), [False, True])
 
     def test_disproportionate_shed_heights_leave_the_small_buildings_in_place(self):
         rings = [square(self.lon + i * .001, self.lat, .000035, .000035) for i in range(4)]

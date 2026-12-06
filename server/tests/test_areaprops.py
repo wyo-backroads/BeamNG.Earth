@@ -245,7 +245,9 @@ class PlacesTest(unittest.TestCase):
             ("w1", pt, [[[90.0, 6.0]]], "waste_basket", {"amenity": "waste_basket", "level": "-1"})])
         md = FakeMD(infrastructure=infra)
         spec = type("S", (), {"width": 8.0})()
-        road = [("r", spec, np.array([[-100.0, 0.0, 0.0], [200.0, 0.0, 0.0]]), 0.0)]
+        foot = type("S", (), {"width": 2.0, "cls": "footway"})()
+        road = [("r", spec, np.array([[-100.0, 0.0, 0.0], [200.0, 0.0, 0.0]]), 0.0),
+                ("foot", foot, np.array([[55.0, 6.0, 0.0], [65.0, 6.0, 0.0]]), 0.0)]
         mapped = {}
         us = places.street_rows(FRAME, BOX, md, flat, road, "US", keys=KEYS, mapped_out=mapped)
         groups = sorted(r[0] for r in us)
@@ -254,6 +256,7 @@ class PlacesTest(unittest.TestCase):
         self.assertGreaterEqual(bench[2], 4.0 + 0.8 - 1e-6)        # moved off the carriageway (half width 4)
         self.assertAlmostEqual(bench[3], places.CURB_H)            # on the sidewalk
         self.assertEqual(len(mapped["hydrant"]), 2)                # the underground one counts as mapped
+        self.assertEqual(next(r[1:4] for r in us if r[0] == "postbox_us"), [60., 6., 0.])
         eu = places.street_rows(FRAME, BOX, md, flat, road, "DE", keys=KEYS)
         self.assertIn("hydrant_eu", [r[0] for r in eu])
         self.assertIn("postbox_eu", [r[0] for r in eu])

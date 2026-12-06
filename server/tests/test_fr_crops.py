@@ -1,8 +1,10 @@
 """Regional modelled crops fit only unlabelled, open mapped fields."""
 import math
+from pathlib import Path
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
+from xml.etree import ElementTree
 
 import numpy as np
 
@@ -174,6 +176,28 @@ class FrenchCropTests(unittest.TestCase):
         self.assertGreater(np.count_nonzero(cross & (scale > .9)), 5)
         self.assertGreater(np.count_nonzero(scale < .7), 15)
         self.assertEqual(len(np.unique(np.round(points, 3), axis=0)), len(points))
+        np.testing.assert_allclose(np.r_[a.height, b.height], frcrops.HEIGHTS[0])
+
+    def test_crop_shapes_keep_plant_height_and_row_density_across_footprints(self):
+        assets = (Path(__file__).resolve().parents[2] / 'mod/beamng_earth/levels/beamng_earth/art/shapes/'
+                  'beamngEarth/fr_crops')
+        ns = {'c': 'http://www.collada.org/2005/11/COLLADASchema'}
+        for crop, height in zip(('cereal', 'maize', 'sunflower'), frcrops.HEIGHTS):
+            for suffix, footprint in (('', 1.), ('_half', .5), ('_quarter', .25)):
+                with self.subTest(crop=crop, footprint=footprint):
+                    shape = ElementTree.parse(assets / f'bne_fr_crop_{crop}{suffix}.dae')
+                    near, far = shape.findall('.//c:geometry/c:mesh', ns)
+                    for mesh in (near, far):
+                        pos, normals, _ = mesh.findall('c:source/c:float_array', ns)
+                        vertices = np.fromstring(pos.text, sep=' ').reshape(-1, 3)
+                        light = np.fromstring(normals.text, sep=' ').reshape(-1, 3)
+                        self.assertLessEqual(abs(vertices[:, 0]).max(), 17.4 * footprint)
+                        self.assertLessEqual(abs(vertices[:, 1]).max(), 9.8 * footprint)
+                        self.assertGreater(vertices[:, 2].max(), .95 * height)
+                        self.assertLess(vertices[:, 2].max(), 1.05 * height)
+                        self.assertTrue(np.all(light[:, 2] > .7))
+                    self.assertEqual(int(near.find('c:triangles', ns).get('count')),
+                                     int(far.find('c:triangles', ns).get('count')) * 4)
 
     def test_broad_field_budget_keeps_smaller_stands_in_each_area(self):
         grass = np.array([(a*18., b*20.) for a in range(8) for b in range(5)])

@@ -339,6 +339,10 @@ def join(feats, recs):
     t = ~np.isfinite(floors[m]) & np.isfinite(rec_f) & ~suspect
     floors[matched_rows[t]] = rec_f[t]
     a["num_floors"] = floors
+    if t.any():
+        from_survey = np.zeros(n, bool)
+        from_survey[matched_rows[t]] = True
+        a["_bdtopo_floors"] = from_survey
     # the measured rise (plan: a pitched or flat roof where the map names none), and the roof's own height
     rise = np.full(n, np.nan, np.float32)
     rec_r = it["roof_rise"][j]

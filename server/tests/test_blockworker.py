@@ -398,6 +398,21 @@ class GermanCacheKeyTest(unittest.TestCase):
             self.assertEqual(absent[-1], on[-1] + germany.ABSENT, kind)
 
 
+class GeotilePostboxCacheKeyTest(unittest.TestCase):
+    def test_geotile_postbox_support_has_a_key_for_each_sidewalk_setting(self):
+        import geotiles
+
+        tile = geotiles.key(*geotiles.tile_of(43.4824, -1.4823))
+        with tempfile.TemporaryDirectory() as out, \
+                mock.patch.object(blockworker, '_s', SimpleNamespace(md=None, cache_dir=out)):
+            def key(buildings, sidewalks):
+                return blockworker._geo_content_key(tile, 15, buildings, False, False, False, 0., None, 'FR',
+                                                    models_dir=out, sidewalks=sidewalks)
+
+            self.assertNotEqual(key(True, True), key(True, False))
+            self.assertEqual(key(False, True), key(False, False))
+
+
 class FrenchCrossingCacheKeyTest(unittest.TestCase):
     def test_inventory_refresh_updates_both_french_road_keys(self):
         import frsncfcrossings

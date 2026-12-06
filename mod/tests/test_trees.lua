@@ -78,6 +78,12 @@ T.check(shape:find('/regional_poles/bne_pole_concrete_recessed', 1, true) ~= nil
 shape, sc = trees.pick('fr_crop_cereal', .9, 0, 3.063)
 T.check(shape:find('/fr_crops/bne_fr_crop_cereal', 1, true) and math.abs(sc - 1.063) < .0001,
         'crop patches meet at the precise transmitted scale')
+shape, sc = trees.pick('fr_crop_cereal', .9, 0, 2.5)
+T.check(shape:match('bne_fr_crop_cereal_half$') and math.abs(sc - 1) < .0001,
+        'half-width field edges use mature cereal')
+shape, sc = trees.pick('fr_crop_maize', 1.7, 0, 2.265)
+T.check(shape:match('bne_fr_crop_maize_quarter$') and math.abs(sc - 1.06) < .0001,
+        'quarter-width field edges use mature maize and preserve their exact footprint')
 local _, oldCropScale = trees.pick('fr_crop_cereal', .6, 0, 1)
 T.check(math.abs(oldCropScale - 2/3) < .0001, 'older crop tiles retain their height-derived scale')
 for _, rank in ipairs({0, .5, .999}) do

@@ -2063,6 +2063,27 @@ def _add_town_details(frame, box, roads, walks, chunks, drives, ground, obstacle
                                          guardrails=guardrails, parking=parking))
 
 
+def _ground_postboxes(props, walks, frame, drawn, q, chunks, near_roads, drives, *, raw_walk_elev=None):
+    import postboxes
+
+    if not props or not any(row[0] in postboxes.GROUPS for row in props):
+        return props
+
+    import roadmesh
+    import signplacement
+
+    def ground(x, y):
+        return roadmesh.drawn_ground(frame, drawn, np.c_[x, y], q)
+
+    def drape(local):
+        import roads
+
+        roads.drape_walks(frame, raw_walk_elev, local, ground)
+
+    return postboxes.ground_rows(props, walks, ground, pavement=signplacement.road_pavement(chunks, near_roads, drives),
+                                 drape=drape if raw_walk_elev is not None else None)
+
+
 DEM_WARM_MARGIN_M = 250.0   # m round a road tile whose DEM tiles _dem_warm fetches ahead (its roads' overlap, props)
 DEM_WARM_MAX = 64           # DEM tiles at most (a coarse zoom's tile covers the box anyway)
 _dem_warm_ex = None
@@ -2106,7 +2127,7 @@ def _dem_warm(frame, box, zoom):
 @profile_step('Road tile assembly')
 def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stations, buried, lamp_region, country,
                 q, rkey, centre, skin_margin=0.0, walks_raw=None, cache_dir=None, out_dir=None, vfs_dir=None, pole_profile=None,
-                de_junctions=False, towns_on=False, wear=None):
+                de_junctions=False, towns_on=False, wear=None, *, sidewalks=True):
     """A road tile's parts in frame: tile (tx, ty) of an anchor, or a geotiles.GeoBox (its own frame, no anchor in
     it). g: the frame's grading.Grader view (None: no grading); q: the height quantum the sidewalks' curbs are put on
     (None: the ground as it is: a geotile's content); rkey: the railways' ground cache key; centre (lat, lon): the
@@ -2792,6 +2813,9 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
         props[:] = roadrecovery.detail('French bench road clearance', frbenches.clear_roadway, props, chunks,
                                        near_roads, drives, bench_pavement, clearance[0] if clearance else None,
                                        lambda xy: roadmeshmod.drawn_ground(frame, drawn, xy, q), fallback=props)
+    mailbox_walks = walks if walks_raw is None else walks_raw
+    props = _ground_postboxes(props, mailbox_walks if sidewalks else (), frame, drawn, q, chunks, near_roads, drives,
+                              raw_walk_elev=elev if walks_raw is not None else None)
     P.signs, P.toll_plazas = signs, toll_plazas
     P.chunks, P.ctx, P.walks, P.box, P.origin = chunks, ctx, walks, box, (x0, y0, 0.0)
     P.sports, sports_gear, sports_fences = _sports_tile(
@@ -2826,7 +2850,7 @@ def _roads_tile(aid, lat, lon, zoom, tx, ty, out_dir, vfs_dir, sidewalks, lift, 
     P = _tile_parts(mark, frame, (tx, ty), zoom, g, buildings, left_hand, mph, gas_stations, buried, lamp_region,
                     country, q, (aid, lat, lon), (lat, lon),
                     pole_profile=pole_profile, cache_dir=os.path.dirname(out_dir), out_dir=out_dir, vfs_dir=vfs_dir,
-                    de_junctions=de_junctions, towns_on=towns_on, wear=wear)
+                    de_junctions=de_junctions, towns_on=towns_on, wear=wear, sidewalks=sidewalks)
     paint = frmillau.paint_mesh(frame, P.chunks, P.dmesh, P.origin)
     skin_chunks = [c for c in P.chunks if not c.get("millau_mark")]
     mesh = roadmeshmod.build(frame, skin_chunks, P.elev, P.origin, lift, clip=P.box, follow=True, q=q, drawn=P.drawn,
@@ -3019,8 +3043,8 @@ def _write_geo_content(out_dir, vfs_dir, tile, P):
             with open(src, "rb") as fh:
                 shape = fh.read()
             _write_bytes(os.path.join(out_dir, dst), shape)
-            if what in ("deck", "signs", "construction"):
-                # Recovered bridge details or toll artwork can change the mesh without changing its bounds.
+            if what.startswith("bld") or what in ("deck", "signs", "construction"):
+                # Facade UVs and sign artwork can change without moving the bounds.
                 e["meshHash"] = hashlib.sha1(shape).hexdigest()[:16]
             e["shape"] = f"{vfs_dir}/{dst}"
             e.update(info)
@@ -3101,7 +3125,7 @@ def _geo_lat(key):
 
 
 def _geo_content_key(key, zoom, buildings, left_hand, mph, gas_stations, buried, lamp_region, country, md=None, pole_profile=None,
-                     models_dir=None, de_junctions=False, towns_on=False, wear=None, rules=None, cache_dir=None):
+                     models_dir=None, de_junctions=False, towns_on=False, wear=None, rules=None, cache_dir=None, *, sidewalks=True):
     """The revisit key of a geotile's content (md: the map data's versions, when not this worker's: the server's own
     check, earthd.Server.geo_prebuilt; models_dir: the folder of the 3dmr.eu models' cache, whose local models are
     built in: threedmr.local_signature; de_junctions: the German junction signs, near Germany with the border data
@@ -3136,11 +3160,13 @@ def _geo_content_key(key, zoom, buildings, left_hand, mph, gas_stations, buried,
                        *frmillau.cache_parts(tile.frame, tile.box), *frsurfaces.asphalt_cache_parts(tile.frame),
                        *_sncf_key(tile.frame, tile.box, country), *_ev_clearance_key(gas_stations, country),
                        *_settlement_details_key(tile.frame, tile.box, buildings),
+                       ("sidewalks", bool(sidewalks)) if buildings else None,
                        bool(de_junctions), *de)     # (the German junction parts last)
 
 
 def prebuild_geo(gx, gy, zoom, scratch, buildings, left_hand, mph, gas_stations, buried=0.0, lamp_region=None,
-                 country=None, scratch_vfs="/x", pole_profile=None, wait_gaps=False, de_junctions=False, towns_on=False, wear=None):
+                 country=None, scratch_vfs="/x", pole_profile=None, wait_gaps=False, de_junctions=False, towns_on=False,
+                 wear=None, sidewalks=True):
     """Saved areas' world phase (areas.py, the user 2026-10-29: "pre generate along a route or area"): geotile (gx, gy)'s
     road content (_geo_content: roads, sidewalks, bridges, buildings, street furniture) built into the revisit cache
     ahead of play; nothing for the game (its files written to scratch, then removed). The revisit key when the content
@@ -3149,13 +3175,14 @@ def prebuild_geo(gx, gy, zoom, scratch, buildings, left_hand, mph, gas_stations,
     import revisit
     tile_key = geotiles.geobox(gx, gy).key
     k = _geo_content_key(tile_key, zoom, buildings, left_hand, mph, gas_stations, buried, lamp_region, country,
-                         pole_profile=pole_profile, models_dir=os.path.dirname(scratch), de_junctions=de_junctions, towns_on=towns_on, wear=wear)
+                         pole_profile=pole_profile, models_dir=os.path.dirname(scratch), de_junctions=de_junctions,
+                         towns_on=towns_on, wear=wear, sidewalks=sidewalks)
     if _LATE[0] and not _LATE_JOB[0] and not revisit.has(_s.cache_dir, "roadsg", k):
         # (the late pool's: a job of its own planning state, as late_plan; its geotile builds read the process's
         # planners, whose memory kept a first try's short plans after the cells had been made complete and kept)
         late_job(lambda: revisit.has(_s.cache_dir, "roadsg", k), prebuild_geo, gx, gy, zoom, scratch, buildings,
                  left_hand, mph, gas_stations, buried, lamp_region, country, scratch_vfs, pole_profile, wait_gaps,
-                 de_junctions, towns_on, wear)
+                 de_junctions, towns_on, wear, sidewalks)
     elif not revisit.has(_s.cache_dir, "roadsg", k):
         os.makedirs(scratch, exist_ok=True)
         try:
@@ -3164,11 +3191,11 @@ def prebuild_geo(gx, gy, zoom, scratch, buildings, left_hand, mph, gas_stations,
                 with roadz.precache_gaps_wait():
                     _geo_content(gx, gy, zoom, scratch, scratch_vfs, buildings, left_hand, mph, gas_stations, buried,
                                  lamp_region, country, pole_profile=pole_profile, de_junctions=de_junctions,
-                                 towns_on=towns_on, wear=wear)
+                                 towns_on=towns_on, wear=wear, sidewalks=sidewalks)
             else:               # (the live road pool: keep its short lidar wait, live play shares these processes)
                 _geo_content(gx, gy, zoom, scratch, scratch_vfs, buildings, left_hand, mph, gas_stations, buried,
                              lamp_region, country, pole_profile=pole_profile, de_junctions=de_junctions,
-                             towns_on=towns_on, wear=wear)
+                             towns_on=towns_on, wear=wear, sidewalks=sidewalks)
         finally:
             for name in geo_names(tile_key).values():
                 try:
@@ -3205,7 +3232,7 @@ def prebuild_geo_skin(aid, lat, lon, zoom, gx, gy, gzoom, scratch, scratch_vfs, 
     def keys():
         ck = _geo_content_key(tile_key, gzoom, buildings, left_hand, mph, gas_stations, buried, lamp_region, country,
                               pole_profile=pole_profile, models_dir=os.path.dirname(scratch),
-                              de_junctions=de_junctions, towns_on=towns_on, wear=wear)
+                              de_junctions=de_junctions, towns_on=towns_on, wear=wear, sidewalks=sidewalks)
         return ck, _skin_key(ck, lat, lon, zoom, sidewalks, lift, q, wear)
     with revisit.stale(()):             # (this version's alone, whatever scope the caller is in)
         ck, sk = keys()
@@ -3228,7 +3255,7 @@ def prebuild_geo_skin(aid, lat, lon, zoom, gx, gy, gzoom, scratch, scratch_vfs, 
 
 @profile_step('Road geometry')
 def _geo_content(gx, gy, zoom, out_dir, vfs_dir, buildings, left_hand, mph, gas_stations, buried, lamp_region,
-                 country, pole_profile=None, de_junctions=False, towns_on=False, wear=None):
+                 country, pole_profile=None, de_junctions=False, towns_on=False, wear=None, *, sidewalks=True):
     """Geotile (gx, gy)'s content (_write_geo_content), from the revisit cache (kind "roadsg": its key, settings and
     code; no anchor, no height quantum, no lift) or built in its own frame. (vfs path, chunks, info, fuel pads)."""
     import geotiles
@@ -3237,7 +3264,8 @@ def _geo_content(gx, gy, zoom, out_dir, vfs_dir, buildings, left_hand, mph, gas_
     tile = geotiles.geobox(gx, gy)
     names = geo_names(tile.key)
     k = _geo_content_key(tile.key, zoom, buildings, left_hand, mph, gas_stations, buried, lamp_region, country,
-                         pole_profile=pole_profile, models_dir=os.path.dirname(out_dir), de_junctions=de_junctions, towns_on=towns_on, wear=wear)
+                         pole_profile=pole_profile, models_dir=os.path.dirname(out_dir), de_junctions=de_junctions,
+                         towns_on=towns_on, wear=wear, sidewalks=sidewalks)
     got = revisit.load(_s.cache_dir, "roadsg", k)
     if got is not None:
         blobs, extra = got
@@ -3255,7 +3283,7 @@ def _geo_content(gx, gy, zoom, out_dir, vfs_dir, buildings, left_hand, mph, gas_
         P = _tile_parts(mark, tile.frame, tile, zoom, g, buildings, left_hand, mph, gas_stations, buried, lamp_region,
                         country, None, ("g", tile.key), geotiles.centre(gx, gy), GEO_SKIN_MARGIN_M, walks_raw,
                         pole_profile=pole_profile, cache_dir=os.path.dirname(out_dir), out_dir=out_dir,
-                        vfs_dir=vfs_dir, de_junctions=de_junctions, towns_on=towns_on, wear=wear)
+                        vfs_dir=vfs_dir, de_junctions=de_junctions, towns_on=towns_on, wear=wear, sidewalks=sidewalks)
         P.walks_raw = walks_raw
         P.recovered = omitted
         path, n, info = _write_geo_content(out_dir, vfs_dir, tile, P)
@@ -3945,7 +3973,7 @@ def roads_geo(aid, lat, lon, zoom, gx, gy, gzoom, out_dir, vfs_dir, sidewalks, l
             with buildingsmod.urgent_photos(near):      # (the tiles round the car: their roof photos first)
                 return _geo_content(gx, gy, gzoom, out_dir, vfs_dir, buildings, left_hand, mph, gas_stations, buried,
                                     lamp_region, country, pole_profile, de_junctions=de_junctions, towns_on=towns_on,
-                                    wear=wear)
+                                    wear=wear, sidewalks=sidewalks)
         if content:
             out["content"] = build_content()
             out["stages"]["content"] = last_tile_stages()
@@ -3958,7 +3986,7 @@ def roads_geo(aid, lat, lon, zoom, gx, gy, gzoom, out_dir, vfs_dir, sidewalks, l
             ckey = _geo_content_key(geotiles.geobox(gx, gy).key, gzoom, buildings, left_hand, mph, gas_stations, buried,
                                     lamp_region, country, pole_profile=pole_profile,
                                     models_dir=os.path.dirname(out_dir), de_junctions=de_junctions, towns_on=towns_on,
-                                    wear=wear)
+                                    wear=wear, sidewalks=sidewalks)
             out["skin"] = _geo_skin(aid, lat, lon, zoom, gx, gy, out_dir, vfs_dir, sidewalks, lift, q, build_content,
                                     ckey, wear)
             out["stages"]["skin"] = last_tile_stages()
