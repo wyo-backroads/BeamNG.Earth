@@ -49,7 +49,8 @@ def add_profiles(frame, box, features, chunks, bridge_view, urban=None, widths=N
         road_id = eligible[fid]
         aliases = frozenset(aliases_of[fid.split('~lanes', 1)[0]])
         road_spec = signroads.spec(spec, left_hand=left_hand)._replace(deck=True, way_ids=aliases)
-        deck.update(bridge_id=road_id, sign_road=(road_id, road_spec, line, deck_width), widths=measured)
+        deck.update(bridge_id=road_id, sign_road=(road_id, road_spec, line, deck_width), widths=measured,
+                    fid=fid, ws=measured)
         solved.append(deck)
     return [*chunks, *solved]
 

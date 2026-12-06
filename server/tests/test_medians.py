@@ -126,8 +126,8 @@ class MedianTest(unittest.TestCase):
             with self.subTest(gap=gap):
                 def bank(lat, lon):
                     x, y, _ = frame.geodetic_to_enu(lat, lon, 0.)
-                    # A sharp step from each bench into the bank between them.
-                    return 60. + .015 * y + np.where(x >= gap / 2 - .20, 8., np.where(x < -gap / 2 + .20, 0., 3.))
+                    # A shoulder supports the rail before the sharp step into the bank.
+                    return 60. + .015 * y + np.where(x >= gap / 2 - .72, 8., np.where(x < -gap / 2 + .72, 0., 3.))
 
                 def place(box, country="FR"):
                     return medians.tile_rows(frame, pair(gap), box, bank, country=country)
@@ -141,6 +141,29 @@ class MedianTest(unittest.TestCase):
                 self.assertTrue(all(abs(row[1]) < .3 for row in place(BOX, "DE")))
                 tiles = place((-128., -128., 0., 128.)) + place((0., -128., 128., 128.))
                 self.assertEqual(sorted(rows.tolist()), sorted(tiles))
+
+    def test_french_split_grade_moves_to_grounded_ledge_or_leaves_a_gap(self):
+        import geodesy
+
+        frame = geodesy.EnuFrame(46.14458, 5.63152)
+        gap = 17.
+
+        def place(shelf, west=60.):
+            def bank(lat, lon):
+                x, y, _ = frame.geodetic_to_enu(lat, lon, 0.)
+                return .015 * y + np.where(x >= gap / 2 - shelf, 68., np.where(x < -gap / 2 + shelf, west, 54.))
+
+            return np.asarray(medians.tile_rows(frame, pair(gap), BOX, bank, country="FR"))
+
+        for west in (60., 68.):
+            with self.subTest(west=west):
+                rows = place(.34, west)
+                self.assertGreater(len(rows), 120)
+                margin = gap / 2 - np.abs(rows[:, 1])
+                self.assertTrue(np.all((margin >= .249) & (margin <= .341)))
+                heights = rows[:, 3] - .015 * rows[:, 2]
+                np.testing.assert_allclose(heights, np.where(rows[:, 1] > 0., 68., west), atol=.03)
+                self.assertEqual(len(place(.10, west)), 0)
 
     def test_widened_pavement_cuts_only_the_overlapping_median_span(self):
         import geodesy

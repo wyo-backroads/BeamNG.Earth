@@ -9,7 +9,34 @@ import fences
 import frsignshoulder
 import geodesy
 import mapgeom
+import signplacement
 import signroads
+
+
+class RockClearanceTest(unittest.TestCase):
+    def test_a_rotated_cliff_blocks_the_sign_face_and_the_driving_view(self):
+        obstacles = signplacement.Context()
+        obstacles.add_rocks([["cliff", 0., 0., 0., 90., 1., 2.90, .3]])
+        self.assertFalse(obstacles.clear((0., 4.8)))
+        self.assertFalse(obstacles.post((1.9, 3.5), (1., 0.), 1.7, [(-10., 3.5)]))
+        self.assertTrue(obstacles.post((1.9, 7.5), (1., 0.), 1.7, [(-10., 7.5)]))
+        obstacles.add_rocks([["talus_face_a41400", 21., 0., 0., 0., 1., 1.2, .2]])
+        self.assertFalse(obstacles.clear((22., 1.)))
+        self.assertFalse(obstacles.clear((0., 4.8)))
+        self.assertTrue(obstacles.clear((25., 0.)))
+
+    def test_streamed_roadside_sign_rejects_a_steep_cut_behind_its_face(self):
+        frame = geodesy.EnuFrame(46.14458, 5.63152)
+        road, centre, travel = (0., 0.), (8., 0.), (0., 1.)
+
+        def ground(lat, lon):
+            x, y, _ = frame.geodetic_to_enu(lat, lon, 0.)
+            z = 400. + 2.4 * np.maximum(x - 9.2, 0.)
+            return frame.enu_to_geodetic(x, y, z)[2]
+
+        with patch("roads.CLIFF_WALLS_ON", True):
+            self.assertIsNone(frsignshoulder.supports(frame, ground, road, centre, travel, 2., (.0,)))
+            self.assertIsNotNone(frsignshoulder.supports(frame, ground, road, (6.5, 0.), travel, 2., (.0,)))
 
 
 class NoiseSightTest(unittest.TestCase):

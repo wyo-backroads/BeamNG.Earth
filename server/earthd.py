@@ -3699,6 +3699,7 @@ class Server:
         deck_parts = []                 # the bridges' parts near the tile (the median barriers' on joined decks too)
         guardrail_decks = []
         rail_decks = []                 # railways.tile_mesh fills these in below (fences.py stands walls on them)
+        rail_ground = lambda xy: roadmeshmod.drawn_ground(anchor.frame, drawn, xy, self.anchor_q(anchor))  # noqa: E731
         stone_drops = droprails.stone_enabled(country)
         mapped_halo = [] if country == "FR" or stone_drops else None
         paved_drives = [(np.asarray(ch['n']), ch['w'] / 2) for ch in drives if 'n' in ch and 'w' in ch]
@@ -3717,7 +3718,8 @@ class Server:
                                                        supported_decks_out=low_parapet_decks, roads=near_roads,
                                                        mapped_halo_out=mapped_halo, gore_planners=gore_planners,
                                                        gore_pavement=paved_drives,
-                                                       mapped_halo_m=5.0 if stone_drops and country != "FR" else None)
+                                                       mapped_halo_m=5.0 if stone_drops and country != "FR" else None,
+                                                       french_ground=rail_ground)
         except Exception as ex:
             log.warning("mapped guardrails: tile %s_%s: %s: %s", tx, ty, type(ex).__name__, ex)
             # A failed mapped-data pass cannot establish that a bridge needs rails.
@@ -3729,15 +3731,15 @@ class Server:
         guardrail_rows = medianbarriers.mapped_rows(guardrail_rows, barrier_chunks)
         guardrail_rows = guardrail_rows + blockworker._median_rows(
             anchor.frame, near_roads, box, elev, self.left_hand(anchor), country, guardrail_rows + (mapped_halo or []), tx, ty,
-            deck_parts, barrier_chunks, widened=median_clearance)
+            deck_parts, barrier_chunks, widened=median_clearance, french_ground=rail_ground)
         stones, wall_context = blockworker._stone_walls(anchor.frame, infra_fn, box, elev, near_roads, country,
-                                                        tx, ty, stone_drops)
+                                                        tx, ty, stone_drops, decks=guardrail_decks, bridges=anchor.bridges)
         if stone_drops:
             rwalls = droprails.prefer_mapped_parapets(rwalls, wall_context)
         drop_walls = [] if stone_drops else None
         guardrail_rows = guardrail_rows + blockworker._drop_rows(
             anchor.frame, near_roads, box, elev, guardrail_rows + (mapped_halo or []), tx, ty, guardrail_decks,
-            stone_out=drop_walls, walls=rwalls + wall_context, drives=paved_drives)
+            stone_out=drop_walls, walls=rwalls + wall_context, drives=paved_drives, french_ground=rail_ground)
         rwalls = rwalls + stones + (drop_walls or [])
         wide = {}                       # (the wider cells' ways, both of these want the same)
         guardrail_rows = guardrail_rows + blockworker._motesfri_rows(

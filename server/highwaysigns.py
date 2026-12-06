@@ -626,6 +626,7 @@ def build_tile(md, frame, tx, ty, elev, chunks=(), left_hand=False, mph=True, ur
             import frroadmesh
             import frscenery
             import frservices
+            import frsignlamps
             import frsignshoulder
             import frsos
             import frsubstitution
@@ -719,8 +720,13 @@ def build_tile(md, frame, tx, ty, elev, chunks=(), left_hand=False, mph=True, ur
                     parts.append(_optional_french(label + ' geometry', module.mesh, None, placement, origin))
             parts.append(_optional_french('SOS approach boards', frsos.build, None, md, frame, box, elev,
                                           context, chunks, left_hand, origin, occupied))
+            lights = (_optional_french('traffic equipment lamp clearance', frsignlamps.nearby, None,
+                                       md, frame, box, elev, chunks, road_features, context, left_hand,
+                                       frroaddecor.HALO_M + frroaddecor.DISPLAY_SEARCH_M + 10.)
+                      if decor_rows and hasattr(md, 'cell') else None)
             parts.append(_optional_french('traffic equipment', frroaddecor.build, None,
-                                          frame, context, box, elev, chunks, left_hand, frames, origin, decor_rows))
+                                          frame, context, box, elev, chunks, left_hand, frames, origin, decor_rows,
+                                          lights=lights))
             return plazas.merge_many(parts), None
         exits, overheads = guide_layout(frame, objects, context, box, elev, chunks, left_hand, mph, french=french)
         miles = []

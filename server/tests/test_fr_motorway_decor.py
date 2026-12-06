@@ -12,6 +12,7 @@ import frhighway_refs
 import frhighwaysigns
 import frroaddecor
 import frservices
+import frsignlamps
 import geodesy
 import mapcells
 import mapgeom
@@ -415,6 +416,35 @@ class FrenchMotorwayDecorTest(unittest.TestCase):
         light = np.asarray(mesh.p)[np.asarray(mesh.t)[np.asarray(mesh.tm) == mesh.materials.index(frroaddecor.LED_RED)]]
         self.assertEqual(np.count_nonzero((light[:, :, 0] < 0.).all(axis=1)), 120)
         self.assertEqual(np.count_nonzero((light[:, :, 0] > 0.).all(axis=1)), 120)
+
+    def test_mapped_and_inferred_displays_yield_to_the_deck_lamp_across_tile_seams(self):
+        fid = 'osm:w42:deck'
+        spec = signroads.Spec(14., 'motorway', True, 1, drive_width=8., lanes=2, deck=True)
+        line = np.array([[0., -150., 71.], [0., 150., 71.]])
+        chunk = exitsigns.deck_chunk(line, 14.)
+        chunk.update(sign_road=(fid, spec, line, 14.), bridge_id=fid, widths=None)
+        context = SimpleNamespace(pavements=lambda *_: ())
+        row = dict(id=91, point=ll(0., 0.), way=42, travel=[0., 1.], support='roadside', display=True)
+        lamp = ['streetlight', 7.17, 0., 71., 0., 1., 9., 0.]
+        lights = frsignlamps.Clearance([lamp])
+        below = frsignlamps.Clearance([[*lamp[:3], 50., *lamp[4:]]])
+        box = (-128., -128., 128., 128.)
+        for inferred in (False, True):
+            with self.subTest(inferred=inferred):
+                source = dict(row, inferred=inferred)
+                original = frroaddecor.plan(FRAME, source, context, box, flat, [chunk], lights=below)
+                self.assertAlmostEqual(original['centre'][1], 0., places=2)
+                self.assertFalse(lights.clear(original, frroaddecor.DISPLAY_WIDTH_M))
+                with mock.patch.object(euguardrails, 'country_at', return_value='FR'), mock.patch.object(
+                        frroaddecor, 'draw', wraps=frroaddecor.draw) as draw:
+                    for tile in ((-128., -128., 128., 0.), (-128., 0., 128., 128.)):
+                        frroaddecor.build(FRAME, context, tile, flat, [chunk], False, [], (0., 0., 0.), [source],
+                                          lights=lights)
+                draw.assert_called_once()
+                relocated = draw.call_args.args[1]
+                self.assertLess(relocated['centre'][1], -10.)
+                self.assertTrue(relocated['fr_deck'])
+                self.assertTrue(lights.clear(relocated, frroaddecor.DISPLAY_WIDTH_M))
 
     def test_display_model_is_constant_while_supports_fit_each_road(self):
         row = dict(id=1, point=ll(0., 0.), way=42, travel=[0., 1.], display=True)

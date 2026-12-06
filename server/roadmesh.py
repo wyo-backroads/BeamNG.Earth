@@ -3026,12 +3026,10 @@ def parapet_runs(chunks, context=(), _rb=None, ground=(), pads=()):
     return out
 
 
-def _pier(p, origin, P, T, UV, M, mat):
-    """One pier (roads.pier_sites) appended to P, T, UV, M: a tapered wall with a cap under the girders, or for a deck
-    wider than PIER_BENT_W a bent: square columns under a cap beam."""
+def pier_boxes(p):
+    """The cap and tapered wall or square columns used by a generated bridge pier."""
     x, y, ux, uy, zt, zb, width = p[:7]
     thick = p[7] if len(p) > 7 else None        # a truss's anchor pier: one solid wall this thick, the truss's width
-    t = np.array([ux, uy])
     nrm = np.array([-uy, ux])
     c = np.array([x, y])
     boxes = []                                  # (centre, half along t, half across, z0, z1, widen per m down)
@@ -3049,7 +3047,14 @@ def _pier(p, origin, P, T, UV, M, mat):
     else:
         wall = float(np.clip(0.7 * width, 2.5, 14.0)) / 2
         boxes.append((c, PIER_T / 2, wall, zb, zt - PIER_CAP_H, PIER_TAPER))
-    for cc, ht, hn, z0, z1, taper in boxes:
+    return boxes
+
+
+def _pier(p, origin, P, T, UV, M, mat):
+    """Append one solid deck support to the bridge mesh."""
+    t = np.array(p[2:4])
+    nrm = np.array([-t[1], t[0]])
+    for cc, ht, hn, z0, z1, taper in pier_boxes(p):
         grow = taper * max(z1 - z0, 0.0)
         top = [cc + t * a * ht + nrm * b * hn for a, b in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
         bot = [cc + t * a * (ht + grow * 0.5) + nrm * b * (hn + grow) for a, b in ((-1, -1), (1, -1), (1, 1), (-1, 1))]

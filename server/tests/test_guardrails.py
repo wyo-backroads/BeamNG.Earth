@@ -185,6 +185,28 @@ class GuardrailForestTest(unittest.TestCase):
         for a, b in zip(centres, centres[1:]):
             self.assertAlmostEqual(b - a, guardrails.MODULE_STEP_M, places=4)
 
+    def test_french_mapped_rail_is_fitted_to_the_drawn_shoulder_or_omitted(self):
+        import euguardrails
+
+        mapped = self.features('guard_rail', xy=[[10., 5.], [90., 5.]])
+        road = roads.Spec(8., 'paved', False, 'primary', False)
+        carriageways = [('approach', road, np.array([[0., 0., 26.], [100., 0., 26.]]), 5.63152)]
+
+        def rows(shelf):
+            return guardrails.forest_rows(self.frame, lambda _key: mapped, (0., 0., 100., 100.),
+                                          lambda lat, lon: np.zeros_like(lat), roads=carriageways,
+                                          french_ground=lambda xy: np.where(xy[:, 1] <= shelf, 26., 14.))
+
+        with (unittest.mock.patch.dict(os.environ, {'BNE_EU_ROAD_DETAILS': 'on'}),
+              unittest.mock.patch.object(euguardrails, 'near_france', return_value=True),
+              unittest.mock.patch.object(euguardrails, '_french_stations', side_effect=lambda _, xy: np.ones(len(xy), bool)),
+              unittest.mock.patch.object(euguardrails, 'country_at', return_value='FR')):
+            fitted = np.asarray(rows(4.62))
+            self.assertTrue(len(fitted))
+            self.assertTrue(((fitted[:, 2] > 4.4) & (fitted[:, 2] <= 4.62)).all())
+            np.testing.assert_allclose(fitted[:, 3], 26.)
+            self.assertEqual(rows(4.35), [])
+
     def test_two_sided_guardrails_create_reversed_instances(self):
         feats = self.features("guard_rail", tags={"two_sided": "yes"},
                               xy=[[10.0, 50.0], [90.0, 50.0]])

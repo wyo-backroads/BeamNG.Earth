@@ -25,7 +25,7 @@ import dnp
 
 import geotiles
 
-VERSION = "drop-rails-2"
+VERSION = "drop-rails-3-supported-shoulder"
 STONE_VERSION = "drop-parapets-1"
 CLASSES = {"motorway", "trunk", "primary", "secondary", "tertiary", "unclassified"}
 STONE_CLASSES = {"primary", "secondary", "tertiary", "unclassified"}
@@ -262,7 +262,7 @@ def _row(group, p, a, b, za, zb, z, rank):
 
 
 def tile_rows(frame, near_roads, box, elev, mapped=(), decks=(), *, stone_out=None, walls=(), drives=(),
-              french_verges=False):
+              french_verges=False, french_ground=None):
     """Forest rows (guardrails.forest_rows' layout and GROUPS) of road tile box: near_roads build_tile's roads_out
     (fid, spec, centreline (k, 3), ...), elev(lat, lon) the ground, mapped the tile's barrier rows so far, decks
     guardrails' deck dicts. A stone_out list opts in to low masonry on eligible roads and receives wall mesh runs."""
@@ -361,12 +361,16 @@ def tile_rows(frame, near_roads, box, elev, mapped=(), decks=(), *, stone_out=No
                         shoulder_clearance = euguardrails._verge_clearance(rsegs)
                     points = np.stack((q[indices], a[indices], b[indices]), axis=1)
                     z = np.column_stack((zq[indices], za[indices], zb[indices]))
+                    if french_ground is not None:
+                        z = french_ground(points.reshape(-1, 2)).reshape(-1, 3)
                     samples = np.concatenate((points, z[..., None]), axis=2)
-                    samples, heights = euguardrails.fit_french_verge(
-                        samples, z, np.c_[n[indices], np.zeros(len(indices))],
-                        lambda xyz: _ground(frame, elev, xyz[:, :2]), OUT_M, shoulder_clearance)
+                    def sample(xyz):
+                        return french_ground(xyz[:, :2]) if french_ground is not None else _ground(frame, elev, xyz[:, :2])
+                    samples, heights, supported = euguardrails.fit_french_verge(
+                        samples, z, np.c_[n[indices], np.zeros(len(indices))], sample, OUT_M, shoulder_clearance)
                     q[indices], a[indices], b[indices] = samples[:, :, :2].transpose(1, 0, 2)
                     zq[indices], za[indices], zb[indices] = heights.T
+                    cover[indices] &= supported
             # the smooth face (-back, the right of forward) toward the road: forward along the line on its left side
             idx = list(range(len(q))) if side > 0 else list(range(len(q)))[::-1]
             if side < 0:

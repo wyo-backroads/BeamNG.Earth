@@ -2353,6 +2353,7 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
     deck_parts = []                 # the bridges' parts near the tile (the median barriers' on joined decks too)
     guardrail_decks = []
     rail_decks = []                 # railways.tile_mesh fills these in below (fences.py stands walls on them)
+    rail_ground = lambda xy: roadmeshmod.drawn_ground(frame, drawn, xy, q)  # noqa: E731
     stone_drops = droprails.stone_enabled(country)
     mapped_halo = [] if country == "FR" or stone_drops else None
     paved_drives = [(np.asarray(ch['n']), ch['w'] / 2) for ch in drives if 'n' in ch and 'w' in ch]
@@ -2372,7 +2373,8 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
                                                    supported_decks_out=low_parapet_decks, roads=near_roads,
                                                    mapped_halo_out=mapped_halo, gore_planners=gore_planners,
                                                    gore_pavement=paved_drives,
-                                                   mapped_halo_m=5.0 if stone_drops and country != "FR" else None)
+                                                   mapped_halo_m=5.0 if stone_drops and country != "FR" else None,
+                                                   french_ground=rail_ground)
     except Exception as ex:
         log.warning("mapped guardrails: tile %s_%s: %s: %s", tx, ty, type(ex).__name__, ex)
         low_parapet_decks.clear()
@@ -2383,14 +2385,15 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
     guardrail_rows = medianbarriers.mapped_rows(guardrail_rows, barrier_chunks)
     guardrail_rows = guardrail_rows + _median_rows(frame, near_roads, box, elev, left_hand, country,
                                                    guardrail_rows + (mapped_halo or []), tx, ty, deck_parts, barrier_chunks,
-                                                   widened=median_clearance)
-    stones, wall_context = _stone_walls(frame, infra_fn, box, elev, near_roads, country, tx, ty, stone_drops)
+                                                   widened=median_clearance, french_ground=rail_ground)
+    stones, wall_context = _stone_walls(frame, infra_fn, box, elev, near_roads, country, tx, ty, stone_drops,
+                                        decks=guardrail_decks, bridges=bridges)
     if stone_drops:
         rwalls = droprails.prefer_mapped_parapets(rwalls, wall_context)
     drop_walls = [] if stone_drops else None
     guardrail_rows = guardrail_rows + _drop_rows(frame, near_roads, box, elev, guardrail_rows + (mapped_halo or []),
                                                 tx, ty, guardrail_decks, stone_out=drop_walls,
-                                                walls=rwalls + wall_context, drives=paved_drives)
+                                                walls=rwalls + wall_context, drives=paved_drives, french_ground=rail_ground)
     rwalls = rwalls + stones + (drop_walls or [])
     wide = {}                           # (the wider cells' ways, both of these want the same)
     guardrail_rows = guardrail_rows + _motesfri_rows(frame, cell_fn, near_roads, box, elev, urban, _s.widths, left_hand,
@@ -2399,6 +2402,17 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
     guardrail_rows = guardrail_rows + _sign_rows(frame, cell_fn, near_roads, nodes, box, elev, urban, _s.widths, left_hand,
                                                  country, tx, ty, wide)
     mark("medians")
+    from cliffsettings import SETTINGS as cliff_settings
+    P.cliff = None
+    if cliff_settings.enabled:
+        import cliffrocks
+        P.cliff = cliffrocks.tile_mesh(
+            frame, box, drawn, _s.surface, cells, _s.widths, cache_dir=_s.cache_dir,
+            source_elev=lambda la, lo: ground(frame, la, lo, _s.dem.sample(la, lo, zoom)),
+            settings=cliff_settings, defer_strips=hasattr(tile, "box"))
+        if P.cliff is not None and sign_obstacles is not None and (country == "FR" or frontage_country == "FR"):
+            sign_obstacles.add_rocks(P.cliff.talus)
+        mark("cliffs")
     for finish in roadside_jobs:
         finish(guardrail_rows, paved_drives, deck_parts, parapets, low_parapet_decks)
     if school_paint:
@@ -2414,15 +2428,6 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
     mark("deck_mesh")
     P.tmesh = roadmeshmod.tunnel(chunks, (x0, y0, 0.0), rwalls)
     mark("tunnel_mesh")
-    from cliffsettings import SETTINGS as cliff_settings
-    P.cliff = None
-    if cliff_settings.enabled:
-        import cliffrocks
-        P.cliff = cliffrocks.tile_mesh(
-            frame, box, drawn, _s.surface, cells, _s.widths, cache_dir=_s.cache_dir,
-            source_elev=lambda la, lo: ground(frame, la, lo, _s.dem.sample(la, lo, zoom)),
-            settings=cliff_settings, defer_strips=hasattr(tile, "box"))
-        mark("cliffs")
     import railways
     rcells = [cell_fn(k) for k in roadsmod.cells_of_tile(frame, tx, ty, railways.REACH_M)]
     rground = railways.point_ground(frame, elev, rkey)
@@ -3829,12 +3834,14 @@ def _town_face_files(out_dir, vfs_dir, json_name):
     return out
 
 
-def _median_rows(frame, near_roads, box, elev, left_hand, country, mapped, tx, ty, decks=(), custom=(), widened=None):
+def _median_rows(frame, near_roads, box, elev, left_hand, country, mapped, tx, ty, decks=(), custom=(), widened=None,
+                 *, french_ground=None):
     """The median barriers' Forest rows of a road tile (medians.tile_rows; none where the mapped rows have one; decks:
     the bridges' parts near it), [] if they fail (logged: the tile goes on without them)."""
     import medians
     try:
-        rows = medians.tile_rows(frame, near_roads, box, elev, left_hand, country, mapped, decks, custom, widened)
+        rows = medians.tile_rows(frame, near_roads, box, elev, left_hand, country, mapped, decks, custom, widened,
+                                 french_ground=french_ground)
         import euguardrails
         return euguardrails.localize(frame, rows)
     except Exception as ex:
@@ -3842,19 +3849,26 @@ def _median_rows(frame, near_roads, box, elev, left_hand, country, mapped, tx, t
         return []
 
 
-def _stone_walls(frame, infra_fn, box, elev, near_roads, country, tx, ty, with_context):
+def _stone_walls(frame, infra_fn, box, elev, near_roads, country, tx, ty, with_context, *, decks=(), bridges=None):
     """Mapped stone and its nearby extent, from the same infrastructure pass."""
     import fences
     context = [] if with_context else None
     try:
-        walls = fences.stone_walls(frame, infra_fn, box, elev, roads=near_roads, country=country, context_out=context)
+        piers = ()
+        if country == 'FR' and bridges is not None and fences.STONE_ON:
+            margin = fences.STONE_CONTEXT_M + 20.
+            x0, y0, x1, y1 = box
+            piers = bridges.piers_in((x0-margin, y0-margin, x1+margin, y1+margin))
+        walls = fences.stone_walls(frame, infra_fn, box, elev, roads=near_roads, country=country, context_out=context,
+                                  decks=decks, piers=piers)
         return walls, context if context is not None else walls
     except Exception as ex:
         log.warning("stone walls: tile %s_%s: %s: %s", tx, ty, type(ex).__name__, ex)
         return [], []
 
 
-def _drop_rows(frame, near_roads, box, elev, mapped, tx, ty, decks=(), *, stone_out=None, walls=(), drives=()):
+def _drop_rows(frame, near_roads, box, elev, mapped, tx, ty, decks=(), *, stone_out=None, walls=(), drives=(),
+               french_ground=None):
     """Estimated drop-side barriers, with masonry runs returned separately for the solid road mesh."""
     import droprails
     import euguardrails
@@ -3865,7 +3879,8 @@ def _drop_rows(frame, near_roads, box, elev, mapped, tx, ty, decks=(), *, stone_
             return []
         planned = [] if stone_out is not None else None
         rows = droprails.tile_rows(frame, near_roads, box, elev, mapped, decks,
-                                   stone_out=planned, walls=walls, drives=drives, french_verges=french_verges)
+                                   stone_out=planned, walls=walls, drives=drives, french_verges=french_verges,
+                                   french_ground=french_ground)
         rows = euguardrails.localize(frame, rows)
         if stone_out is not None:
             stone_out.extend(planned)

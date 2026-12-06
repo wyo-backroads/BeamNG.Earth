@@ -856,9 +856,59 @@ def _self_doubles(rows, dist=0.9, dot=0.8, dz=1.5):
     return kept
 
 
+def _fit_french_mapped_shoulders(frame, placements, heights, exact, elev, roads, french_ground):
+    """Check mapped side rails against the carriageway they follow and its actual shoulder."""
+    valid = np.ones(len(placements), bool)
+    if not euguardrails.enabled() or not euguardrails.near_france(frame, exact):
+        return valid
+    indices, normals, offsets = [], [], []
+    for i, pl in enumerate(placements):
+        road = pl['road']
+        if (pl['group'] >= G_JERSEY or pl['mode'] not in ('ground', 'join') or pl['hint'] is True
+                or road is None or road['median'] or abs(road['lat']) <= LANE_CENTER_M):
+            continue
+        normal = math.copysign(1., road['lat']) * np.array([road['unit'][1], -road['unit'][0]])
+        offset = dnp.matmul(pl['p'] - road['origin'], normal) - road['half']
+        # A rail already within the margin may keep its mapped line, but can never move any closer.
+        if offset >= -.05:
+            indices.append(i)
+            normals.append(normal)
+            offsets.append(float(offset))
+    if not indices:
+        return valid
+    at = np.asarray(indices)
+    z = heights[:len(placements) * 3].reshape(-1, 3)[at]
+    xy = np.asarray([(placements[i]['p'], placements[i]['ma'], placements[i]['mb']) for i in at])
+    samples = np.concatenate((xy, z[..., None]), axis=2)
+    french = euguardrails._french_stations(frame, samples[:, 0])
+    if not french.any():
+        return valid
+    at = at[french]
+    samples = samples[french]
+    normals = np.asarray(normals)[french]
+
+    def ground(points):
+        return french_ground(points[:, :2]) if french_ground is not None else _surface_info(frame, points[:, :2], elev, ())[1]
+    actual = ground(samples.reshape(-1, 3)).reshape(-1, 3) if french_ground is not None else z[french]
+    fitted, new_z, supported = euguardrails.fit_french_verge(
+        samples, actual, np.c_[normals, np.zeros(len(normals))], ground, np.asarray(offsets)[french],
+        euguardrails._verge_clearance(roads), min_offset=.45)
+    valid[at] = supported
+    heights[:len(placements) * 3].reshape(-1, 3)[at] = new_z
+    for i, positions in zip(at[supported], fitted[supported]):
+        pl = placements[i]
+        shift = positions[0, :2] - pl['p']
+        pl['p'], pl['ma'], pl['mb'] = positions[:, :2]
+        pl['supported_shoulder'] = True
+        if np.any(shift):
+            pl['a'], pl['b'] = pl['a'] + shift, pl['b'] + shift
+            pl['match'] = True  # the relocated rail must repeat the bridge coverage test
+    return valid
+
+
 
 def _mapped_forest_rows(frame, infra_fn, exact, elev, decks=(), parapets=(), bridge_rails=False,
-                supported_decks_out=None, roads=()):
+                supported_decks_out=None, roads=(), *, french_ground=None):
     """Return Forest-item rows for the stock Italy guardrail model.
 
     Row layout matches trees.lua:
@@ -1077,7 +1127,7 @@ def _mapped_forest_rows(frame, infra_fn, exact, elev, decks=(), parapets=(), bri
                             distance_limit=OUTER_PARAPET_DUPLICATE_M, outer_only=True)
                     placements.append({"group": group, "a": source_a, "b": source_b, "rank": rank,
                                        "reverse": reverse, "two_sided": two_sided, "hint": deck_hint,
-                                       "mode": mode, "join": shifts, "match": parapet_xy_match})
+                                       "mode": mode, "join": shifts, "match": parapet_xy_match, "road": road})
 
     # Build rails only for parapet runs supported by at least two mapped modules (about 5.8 m
     # of mapped guardrail). This filters out incidental crossings and bridges with no mapped rail data.
@@ -1136,8 +1186,11 @@ def _mapped_forest_rows(frame, infra_fn, exact, elev, decks=(), parapets=(), bri
                 sample_deck_hints.append(None)
     heights, ground_z, deck_z = _surface_info(frame, np.asarray(sample_points, np.float64), elev, decks,
                                               deck_preference=sample_deck_hints)
+    supported = _fit_french_mapped_shoulders(frame, placements, heights, exact, elev, rsegs, french_ground)
     rows = []
     for i, pl in enumerate(placements):
+        if not supported[i]:
+            continue
         j = slice(3 * i, 3 * i + 3)
         z, za, zb = (float(heights[3 * i]), float(heights[3 * i + 1]), float(heights[3 * i + 2]))
         mode = pl["mode"]
@@ -1156,7 +1209,7 @@ def _mapped_forest_rows(frame, infra_fn, exact, elev, decks=(), parapets=(), bri
             z, za, zb = (float(dz[0]) if np.isfinite(dz[0]) else z,
                          float(dz[1]) if np.isfinite(dz[1]) else za,
                          float(dz[2]) if np.isfinite(dz[2]) else zb)
-        elif mode == "join":
+        elif mode == "join" and not pl.get('supported_shoulder'):
             gz = ground_z[j]
             at = pl["axis_at"]
             zs = []
@@ -1294,7 +1347,7 @@ def bridge_rows(parapets, frame=None):
 
 def forest_rows(frame, infra_fn, exact, elev, decks=(), parapets=(), bridge_rails=False,
                 supported_decks_out=None, roads=(), mapped_halo_out=None, gore_planners=(), gore_pavement=(), *,
-                mapped_halo_m=None):
+                mapped_halo_m=None, french_ground=None):
     enabled = euguardrails.enabled()
     context_box = exact
     french = (mapped_halo_out is not None and mapped_halo_m is None) or (enabled and euguardrails.near_france(frame, exact))
@@ -1311,7 +1364,7 @@ def forest_rows(frame, infra_fn, exact, elev, decks=(), parapets=(), bridge_rail
         x0, y0, x1, y1 = exact
         context_box = x0 - pad, y0 - pad, x1 + pad, y1 + pad
     context = _mapped_forest_rows(frame, infra_fn, context_box, elev, decks, parapets, bridge_rails,
-                                  supported_decks_out, roads)
+                                  supported_decks_out, roads, french_ground=french_ground)
     rows = context
     if context_box is not exact:
         rows = []
@@ -1323,4 +1376,5 @@ def forest_rows(frame, infra_fn, exact, elev, decks=(), parapets=(), bridge_rail
     if not enabled:
         return rows
     plans = [plan for planner in gore_planners for plan in planner(context, gore_pavement)]
-    return euguardrails.extend(frame, roads, exact, elev, rows, decks, context=context, gore_plans=plans)
+    return euguardrails.extend(frame, roads, exact, elev, rows, decks, context=context, gore_plans=plans,
+                                french_ground=french_ground)

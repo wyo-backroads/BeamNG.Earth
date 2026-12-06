@@ -84,7 +84,7 @@ def version():
         data = DATA.read_bytes()
     except OSError:
         data = b''
-    return (hashlib.sha256(b'fr-motorway-decor-11\0' + data).hexdigest()[:16], frspeedgantries.version(),
+    return (hashlib.sha256(b'fr-motorway-decor-12\0' + data).hexdigest()[:16], frspeedgantries.version(),
             _vms_catalogue()[1])
 
 
@@ -422,7 +422,7 @@ def _verified_wide_span(pavements, match, poles):
     return True
 
 
-def plan(frame, row, context, box, elev, chunks=(), left_hand=False, *, occupied=()):
+def plan(frame, row, context, box, elev, chunks=(), left_hand=False, *, occupied=(), lights=None):
     """Try clear stations on the mapped carriageway before dropping a display."""
     point = row['point']
     q, = exitsigns._xy(frame, [point])
@@ -539,10 +539,12 @@ def plan(frame, row, context, box, elev, chunks=(), left_hand=False, *, occupied
                     continue
             heads = min(8, 2 + 2*count) if count > 0 and mount != 'cantilever' else 0
             message = _message(row, on_bridge=spec.deck) if display else ()
-            return dict(result, display=display, heads=heads, road_width=match[4], message=message,
-                        display_x=display_x, lane_control=station_controls, lane_positions=positions,
-                        lane_speeds=station_speeds, support=support, hoop=support == 'hoop', clearance_m=clearance,
-                        inferred=inferred)
+            result.update(display=display, heads=heads, road_width=match[4], message=message,
+                          display_x=display_x, lane_control=station_controls, lane_positions=positions,
+                          lane_speeds=station_speeds, support=support, hoop=support == 'hoop', clearance_m=clearance,
+                          inferred=inferred)
+            if lights is None or lights.clear(result, DISPLAY_WIDTH_M):
+                return result
     return None
 
 
@@ -798,14 +800,14 @@ def draw(mesh, gantry):
             mesh.box(sm.METAL, (x, -.626, high+.132), (.116, .146, .014))
 
 
-def build(frame, context, box, elev, chunks, left_hand, occupied, origin, rows):
+def build(frame, context, box, elev, chunks, left_hand, occupied, origin, rows, *, lights=None):
     import euguardrails
 
     mesh = sm.Mesh(origin)
     seen = list(occupied)
     area = (box[0]-HALO_M, box[1]-HALO_M, box[2]+HALO_M, box[3]+HALO_M)
     for row in _preferred_rows(frame, rows):
-        gantry = plan(frame, row, context, area, elev, chunks, left_hand, occupied=seen)
+        gantry = plan(frame, row, context, area, elev, chunks, left_hand, occupied=seen, lights=lights)
         if gantry is None or euguardrails.country_at(frame, gantry['centre']) != 'FR':
             continue
         seen.append(gantry)

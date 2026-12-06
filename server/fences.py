@@ -1324,6 +1324,13 @@ STONE_STEP_M = 1.0
 STONE_ROAD_GAP_M = 0.6
 STONE_GATE_GAP_M = 1.6
 STONE_CONTEXT_M = 5.0
+# Short, very steep pieces in an unmeasured earth bank look like detached strips.
+STONE_CREST_GRADE = .75
+STONE_GRADE_SLACK_M = .12
+STONE_BANK_RELIEF_M = .85
+STONE_BANK_FREEBOARD_M = .20
+STONE_MIN_BANK_RUN_M = 3.0
+STONE_STRUCTURE_GAP_M = .25
 
 
 def stone_height(feats, i):
@@ -1390,31 +1397,60 @@ def _wall_runs(keep):
     return np.flatnonzero(np.diff(np.r_[False, keep, False])).reshape(-1, 2)
 
 
-def _retaining_ground(frame, elev, runs):
-    """Probe the wall footprint and the slope flanks in a batch for newly supported retaining walls."""
-    selected = [(xy, normal) for xy, _along, normal, _h, _masonry, retaining in runs if retaining]
-    if not selected:
-        return iter(())
-    probes = np.concatenate([xy[:, None] + normal[:, None] * np.array(
-        [-STONE_RETAINING_PROBE_M, -STONE_THICK_M / 2, STONE_THICK_M / 2, STONE_RETAINING_PROBE_M])[None, :, None]
-                             for xy, normal in selected])
-    heights = _ground_samples(frame, elev, probes.reshape(-1, 2)).reshape(-1, 4)
-    cuts = np.cumsum([len(xy) for xy, _normal in selected])[:-1]
-    return iter(np.split(heights, cuts))
+def _wall_ground(frame, elev, runs, all_walls):
+    """Probe the wall footprint and the slope flanks in one terrain read."""
+    probes = []
+    for xy, _along, normal, _h, _masonry, retaining in runs:
+        offsets = [0.]
+        if retaining or all_walls:
+            offsets += [-STONE_RETAINING_PROBE_M, -STONE_THICK_M / 2, STONE_THICK_M / 2, STONE_RETAINING_PROBE_M]
+        probes.append(xy[:, None] + normal[:, None] * np.asarray(offsets)[None, :, None])
+    sizes = [len(line) * line.shape[1] for line in probes]
+    heights = _ground_samples(frame, elev, np.concatenate([line.reshape(-1, 2) for line in probes]))
+    cuts = np.cumsum(sizes)[:-1]
+    return (segment.reshape(line.shape[:2]) for segment, line in zip(np.split(heights, cuts), probes))
 
 
-def stone_walls(frame, infra_fn, box, elev, roads=(), *, country=None, context_out=None):
+def _wall_structure_clear(xy, normal, foot, top, decks, piers):
+    """Check both edges and the midpoint of each wall segment against nearby solid bridge members."""
+    from roads import _deck_floor, WALL_DECK_OVER_M
+
+    vertices = xy[:, None] + normal[:, None] * np.array([-.5, 0., .5])[None, :, None] * STONE_THICK_M
+    points = np.concatenate((vertices, (vertices[:-1]+vertices[1:]) / 2.)).reshape(-1, 2)
+    low = np.repeat(np.r_[foot, (foot[:-1]+foot[1:])/2.], 3)
+    high = np.repeat(np.r_[top, (top[:-1]+top[1:])/2.], 3)
+    blocked = _deck_floor(points, low - WALL_DECK_OVER_M, decks) <= high + STONE_STRUCTURE_GAP_M
+    if piers:
+        import roadmesh
+
+        for pier in piers:
+            direction = np.asarray(pier[2:4])
+            lateral = np.array([-direction[1], direction[0]])
+            for centre, half_length, half_width, bottom, crest, taper in roadmesh.pier_boxes(pier):
+                grow = taper * max(crest - bottom, 0.)
+                delta = points - centre
+                blocked |= ((np.abs(dnp.matmul(delta, direction)) <= half_length + grow/2 + STONE_STRUCTURE_GAP_M)
+                            & (np.abs(dnp.matmul(delta, lateral)) <= half_width + grow + STONE_STRUCTURE_GAP_M)
+                            & (low <= crest + STONE_STRUCTURE_GAP_M) & (high >= bottom - STONE_STRUCTURE_GAP_M))
+    blocked = blocked.reshape(-1, 3).any(axis=1)
+    n = len(xy)
+    return ~(blocked[:n-1] | blocked[1:n] | blocked[n:])
+
+
+def stone_walls(frame, infra_fn, box, elev, roads=(), *, country=None, context_out=None, decks=(), piers=()):
     """The mapped stone walls in box (x0, y0, x1, y1) as roads.retaining_walls' wall dicts (base, top, foot, toward,
     thick, back_top, parapet), for roadmesh.tunnel's stone: each mapped line's pieces whose segments' middles are in
     the box (a wall split across tiles meets at the edge, not drawn twice), cut where a ground road (roads: build_tile's
     roads_out, (fid, spec, pts, ...)) runs or a gate stands. If supplied, context_out includes a small halo for other
-    barriers' clearance. elev(lat, lon) -> the ground's height."""
+    barriers' clearance. French walls fit both feet to the bank and clear the bridge geometry.
+    elev(lat, lon) -> the ground's height."""
     if infra_fn is None or not STONE_ON:
         return []
     import geotiles
 
     x0, y0, x1, y1 = map(float, box)
-    pad = STONE_CONTEXT_M if context_out is not None else 0.0
+    french = country == 'FR'
+    pad = STONE_CONTEXT_M if context_out is not None or french else 0.0
     lo_xy, hi_xy = np.asarray([x0, y0]), np.asarray([x1, y1])
     la, lo, _ = frame.enu_to_geodetic(np.array([x0-pad, x0-pad, x1+pad, x1+pad]),
                                       np.array([y0-pad, y1+pad, y0-pad, y1+pad]), np.zeros(4))
@@ -1514,30 +1550,37 @@ def stone_walls(frame, infra_fn, box, elev, roads=(), *, country=None, context_o
             runs.append((xy[sl], along[sl], normal[sl], h, masonry, retaining))
     if not runs:
         return []
-    allxy = np.concatenate([r[0] for r in runs])
-    lat, lon, _ = frame.enu_to_geodetic(allxy[:, 0], allxy[:, 1], np.zeros(len(allxy)))
-    _, _, z = frame.geodetic_to_enu(lat, lon, np.asarray(elev(lat, lon), np.float64))
-    z = np.asarray(z, np.float64)
-    flanks = _retaining_ground(frame, elev, runs)
-    out, k = [], 0
-    for xy, along, normal, h, masonry, retaining in runs:
-        zz = z[k:k + len(xy)]
-        k += len(xy)
+    out = []
+    for (xy, along, normal, h, masonry, retaining), profile in zip(runs, _wall_ground(frame, elev, runs, french)):
+        zz = profile[:, 0]
+        terrain = profile[:, 1:]
+        low = np.minimum(zz, terrain[:, 1:3].min(1)) if terrain.shape[1] else zz
+        feet = low - STONE_FOOT_M
+        bank = french and retaining and not np.isfinite(h)
         if retaining:
-            terrain = next(flanks)
-            low = np.minimum(zz, terrain[:, 1:3].min(1))
             relief = np.abs(terrain[:, -1] - terrain[:, 0])
             height = h if np.isfinite(h) else np.clip(relief + .20, STONE_RETAINING_H_M, STONE_H_RANGE[1])
             # Keep the cap visible at the mapped line and the foundation buried on the lower face.
             tops = np.maximum(low + height, zz + .10)
-            feet = low - STONE_FOOT_M
+            if bank:
+                bank_top = np.maximum.reduce((terrain[:, 0], terrain[:, -1], zz))
+                tops = np.where(relief >= STONE_BANK_RELIEF_M, np.minimum(tops, bank_top + STONE_BANK_FREEBOARD_M), tops)
             finite = np.isfinite(tops) & np.isfinite(feet) & (tops - low <= STONE_H_RANGE[1] + .01)
         else:
-            tops, feet = zz + h, zz - STONE_FOOT_M
-            finite = np.isfinite(zz)
+            tops = zz + h
+            finite = np.isfinite(tops) & np.isfinite(feet)
         mid = (xy[:-1] + xy[1:]) / 2
         inside = geotiles.box_owns(box, *mid.T)
         valid = finite[:-1] & finite[1:]
+        if french:
+            rise = np.maximum.reduce((abs(np.diff(tops)), abs(np.diff(feet)), abs(np.diff(zz))))
+            valid &= rise <= np.diff(along) * STONE_CREST_GRADE + STONE_GRADE_SLACK_M
+            if decks or piers:
+                valid &= _wall_structure_clear(xy, normal, feet, tops, decks, piers)
+            if bank:
+                for a, b in _wall_runs(valid):
+                    if along[b] - along[a] < STONE_MIN_BANK_RUN_M:
+                        valid[a:b] = False
         options = [(out, inside & valid)]
         if context_out is not None:
             options.append((context_out, valid))

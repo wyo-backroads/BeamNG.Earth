@@ -14648,6 +14648,7 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
         if sm:
             return wexact[0] <= px < wexact[2] and wexact[1] <= py < wexact[3]
         return box_owns(own_box, px, py)
+    rock_rows = []
     if walls is not None:                       # retaining walls where a road is cut into the ground (roadmesh.tunnel)
         tile_walls = retaining_walls(frame, roads, elev, exact, decks=decks_near)
         if props is None:                       # (no props here: stone)
@@ -14655,7 +14656,7 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                 w["rock"] = False
         walls.extend(w for w in tile_walls if not w["rock"])
         if props is not None:                   # a rural cut: rock-face pieces instead (cliff_rows)
-            props.extend(cliff_rows([w for w in tile_walls if w["rock"]], roads))
+            rock_rows.extend(cliff_rows([w for w in tile_walls if w["rock"]], roads))
         chunks = _off_wall_tops(chunks, [w for w in tile_walls if not w["rock"]])
         if SLOPE_ROCKS_ON:                      # (the vanilla slopes: soil along the walls' feet, wall_skirts)
             def _elev_xy(x, y):
@@ -14663,7 +14664,17 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                 return frame.geodetic_to_enu(la, lo, np.asarray(elev(la, lo), np.float64))[2]
             wall_skirts(tile_walls, ground if ground is not None else _elev_xy, roads)
     if SLOPE_ROCKS_ON and props is not None:    # (the vanilla slopes: rocks on the steep graded ground, slope_rocks)
-        props.extend(slope_rocks(frame, roads, elev, exact, decks_near, own_box))
+        rock_rows.extend(slope_rocks(frame, roads, elev, exact, decks_near, own_box))
+    if rock_rows:
+        props.extend(rock_rows)
+        import euguardrails
+
+        if euguardrails.enabled() and (country == "FR" or euguardrails.near_france(frame, own_box)):
+            import signplacement
+
+            if sign_obstacles is None:
+                sign_obstacles = signplacement.Context(ground=ground)
+            sign_obstacles.add_rocks(rock_rows)
     import franceroads
 
     de_ctx = de_ctl = None                      # Germany's junctions (de_on): the tile's roads read once

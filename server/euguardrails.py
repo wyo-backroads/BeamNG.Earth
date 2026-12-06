@@ -11,10 +11,15 @@ import dmath
 import dnp
 import geotiles
 
-VERSION='eu-road-details-2026-12-v10-slope-rails'
+VERSION='eu-road-details-2026-12-v11-supported-rails'
 VERGE_CONTEXT_M = 32.0
 _VERGE_SPAN = np.array([[-1.5, 0., 0., 1.5, 0., 0.]], np.float64)
 _VERGE_GROUND_OFFSETS = {'run': (-.5, .5), 'start': (-1., 0.), 'end': (0., 1.)}
+RAIL_EDGE_PROBE_M = .4
+RAIL_LEVEL_TOLERANCE_M = .5
+RAIL_GRADE_TOLERANCE_M = .4
+RAIL_FOOT_TOLERANCE_M = .26
+SHOULDER_RETRIES = (.25, .5, .75, 1.)
 PROFILES={c:('a','red') for c in
           'AD AL AM AT AX AZ BA BE BG BY CH CY CZ DE DK EE ES FI FO FR GB GE GG GI GR HR HU IE IM IS IT JE LI LT LU LV MC MD ME MK MT NL NO PL PT RO RS RU SE SI SK SM TR UA VA XK'.split()}
 for c in 'DE IE ME TR'.split():PROFILES[c]=('mixed','red')
@@ -195,7 +200,7 @@ def road_key(fid, line):
     return str(fid), tuple(np.round(line[0, :2], 2)), tuple(np.round(line[-1, :2], 2))
 
 
-def sos_access(rows,phones,road_segments=None):
+def sos_access(rows,phones,road_segments=None,french_ground=None):
     """Recess existing and estimated steel rails; two sloped ends leave access.
 
     The dimensions are scenery estimates. Concrete, cable, bridge-level rails
@@ -218,11 +223,18 @@ def sos_access(rows,phones,road_segments=None):
             amount=min(.85,max(0.,across-.6))*dnp.sq(1-abs(along)/22.)
             moved=q.copy();moved[:2]+=n*amount
             if not _clear(moved,road_segments):continue
-            r[1:4]=list(map(float,moved))
             # Chords follow the shallow bend instead of keeping the old tangent.
             forward=np.array(r[8:11],float)
             slope=2*min(.85,max(0.,across-.6))*(1-abs(along)/22.)/22.*np.sign(along)
             forward[:2]+=n*slope*float(dnp.matmul(forward[:2], t))
+            if french_ground is not None:
+                stations = np.array([-1.5, 0., 1.5])
+                z = french_ground(moved[:2] + stations[:, None] * forward[:2])
+                if not (np.abs(z - (q[2] + stations * forward[2])) <= RAIL_FOOT_TOLERANCE_M).all():
+                    continue
+                moved[2] = z[1]
+                forward[2] = (z[2] - z[0]) / 3.
+            r[1:4]=list(map(float,moved))
             forward/=max(dnp.norm(forward),1e-9)
             back=np.cross([0.,0.,1.],forward);back/=max(dnp.norm(back),1e-9)
             r[8:17]=list(forward)+list(back)+list(np.cross(forward,back))
@@ -237,33 +249,52 @@ def sos_access(rows,phones,road_segments=None):
     return [r for i,r in enumerate(rows)if i not in removed]+caps
 
 
-def fit_french_verge(samples, heights, outward, ground, offset, clearance=None):
-    """Keep each French verge module on a supported shoulder when a bank starts near the road."""
-    # Read the running surface just inside the pavement edge at the same stations.
-    inside = samples - outward[:, None, :] * (offset + .4)
+def fit_french_verge(samples, heights, outward, ground, offset, clearance=None, *, min_offset=.55):
+    """Choose the nearest supported shoulder for each rail module.
+
+    Samples are its origin and the two ends. All three ground samples must agree with the running level
+    of the same carriageway and the rail's rigid chord. A steep cut can leave no supported position.
+    """
+    offset = np.broadcast_to(offset, (len(samples),))
+    inside = samples - outward[:, None, :] * (offset[:, None, None] + RAIL_EDGE_PROBE_M)
     edge = ground(inside.reshape(-1, 3)).reshape(len(samples), 3)
-    diff = np.where(np.isfinite(edge) & np.isfinite(heights), heights - edge, 0.)
-    weight = np.clip((np.abs(diff).max(1) - .4) / .8, 0., 1.)
-    at = np.flatnonzero(weight > 0.)
+    direction = samples[:, 2, :2] - samples[:, 1, :2]
+    dist2 = (direction * direction).sum(1)
+    fraction = ((samples[:, 0, :2] - samples[:, 1, :2]) * direction).sum(1) / np.maximum(dist2, 1e-9)
+    fraction = np.clip(fraction, 0., 1.)
+
+    def supported(z, road, t):
+        diff = z - road
+        chord = z[..., 1] + t * (z[..., 2] - z[..., 1])
+        return ((np.abs(diff) <= RAIL_LEVEL_TOLERANCE_M).all(axis=-1)
+                & (np.abs(diff[..., 2] - diff[..., 1]) <= RAIL_GRADE_TOLERANCE_M)
+                & (np.abs(z[..., 0] - chord) <= RAIL_FOOT_TOLERANCE_M))
+
+    valid = supported(heights, edge, fraction) & (dist2 > 1e-8)
+    at = np.flatnonzero(~valid & (offset > min_offset + 1e-6) & (dist2 > 1e-8) & np.isfinite(edge).all(1))
     if not len(at):
-        return samples, heights
-    fit = samples[at] - outward[at, None, :] * ((offset - .55) * weight[at, None, None])
-    if clearance is not None:
-        for i, points in enumerate(fit):
-            dx, dy = points[2, :2] - points[1, :2]
-            q = points[0]
-            if not clearance.clear(*q, dmath.atan2(dy, dx), _VERGE_SPAN, .4, 0.):
-                fit[i] = samples[at[i]]
-    terrain = ground(fit.reshape(-1, 3)).reshape(-1, 3)
-    heights = heights.copy()
-    samples = samples.copy()
-    samples[at] = fit
-    near = np.clip(terrain, edge[at] - .22, edge[at] + .22)
-    heights[at] = np.where(np.isfinite(near), terrain + weight[at, None] * (near - terrain), terrain)
-    return samples, heights
+        return samples, heights, valid
+    shift = (offset[at, None] - min_offset) * np.asarray(SHOULDER_RETRIES)
+    trial = samples[at, None] - outward[at, None, None, :] * shift[..., None, None]
+    terrain = ground(trial.reshape(-1, 3)).reshape(trial.shape[:-1])
+    choices = supported(terrain, edge[at, None], fraction[at, None])
+    samples, heights = samples.copy(), heights.copy()
+    for row, i in enumerate(at):
+        for j in np.flatnonzero(choices[row]):
+            points = trial[row, j]
+            if clearance is not None:
+                xy = (points[1, :2] + points[2, :2]) * .5
+                h = (terrain[row, j, 1] + terrain[row, j, 2]) * .5
+                dx, dy = direction[i]
+                if not clearance.clear(*xy, h, dmath.atan2(dy, dx), _VERGE_SPAN, .4, 0.):
+                    continue
+            samples[i], heights[i], valid[i] = points, terrain[row, j], True
+            break
+    return samples, heights, valid
 
 
-def _verge_forest_rows(frame, sites, elev, module_length, module_step, clearance=None, french_normals=()):
+def _verge_forest_rows(frame, sites, elev, module_length, module_step, clearance=None, french_normals=(),
+                       french_ground=None):
     """Sample each visible rail's footprint on the same ground as its pivot."""
     if not sites:
         return []
@@ -281,19 +312,27 @@ def _verge_forest_rows(frame, sites, elev, module_length, module_step, clearance
         lat, lon, _ = frame.enu_to_geodetic(*points.T)
         return np.asarray(frame.geodetic_to_enu(lat, lon, elev(lat, lon))[2])
 
+    valid = np.ones(len(sites), bool)
+    french = np.array([normal is not None for normal in french_normals], bool)
     try:
         heights = ground(samples.reshape(-1, 3)).reshape(-1, 3)
-        if any(normal is not None for normal in french_normals):
-            french = np.array([normal is not None for normal in french_normals])
+        if french.any():
             normals = np.stack([normal for normal in french_normals if normal is not None])
-            samples[french], heights[french] = fit_french_verge(
-                samples[french], heights[french], np.c_[normals, np.zeros(len(normals))], ground, 1., clearance)
+            sample = ground
+            if french_ground is not None:
+                def sample(points):
+                    return french_ground(points[:, :2])
+                heights[french] = sample(samples[french].reshape(-1, 3)).reshape(-1, 3)
+            samples[french], heights[french], valid[french] = fit_french_verge(
+                samples[french], heights[french], np.c_[normals, np.zeros(len(normals))], sample, 1., clearance)
             centres = samples[:, 0]
     except DemUnavailable:
         # A module can reach a neighbouring terrain tile even when its pivot
         # is available. Keep the previous road grade while that data retries.
         revisit.fault(here=True)
         z, grade = ground(centres), road_grade
+        if french.any():
+            valid[french] = False   # cannot establish a supported French shoulder until the terrain arrives
     else:
         z = heights[:, 0]
         grade = (heights[:, 2] - heights[:, 1]) / module_length
@@ -309,10 +348,10 @@ def _verge_forest_rows(frame, sites, elev, module_length, module_step, clearance
     up = np.cross(forward, back)
     yaw = np.degrees(dnp.arctan2(forward[:, 1], forward[:, 0]))
     return [[site[0], float(centre[0]), float(centre[1]), float(h), float(a), 0., .9, 0., *fwd, *bk, *u]
-            for site, centre, h, a, fwd, bk, u in zip(sites, centres, z, yaw, forward, back, up)]
+            for site, centre, h, a, fwd, bk, u, kept in zip(sites, centres, z, yaw, forward, back, up, valid) if kept]
 
 
-def extend(frame,roads,box,elev,mapped,decks=(),*,context=None,gore_plans=()):
+def extend(frame,roads,box,elev,mapped,decks=(),*,context=None,gore_plans=(),french_ground=None):
     """Verge rails with clearance from junctions, bridges and mapped barriers.
 
     Full-feature station origins and half-open ownership keep the rail at tile seams.
@@ -398,5 +437,6 @@ def extend(frame,roads,box,elev,mapped,decks=(),*,context=None,gore_plans=()):
             road_grade = side * (after[:, 2] - before[:, 2]) / g.MODULE_LENGTH_M
             sites.extend(zip(profile, verge[accepted], tans[accepted]*side, road_grade, parts))
             all_french_normals.extend(french_normals)
-    result = _verge_forest_rows(frame, sites, elev, g.MODULE_LENGTH_M, g.MODULE_STEP_M, clearance, all_french_normals)
-    return sos_access(localize(frame, list(mapped) + result), phones, rsegs)
+    result = _verge_forest_rows(frame, sites, elev, g.MODULE_LENGTH_M, g.MODULE_STEP_M, clearance, all_french_normals,
+                                french_ground)
+    return sos_access(localize(frame, list(mapped) + result), phones, rsegs, french_ground)

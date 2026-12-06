@@ -141,6 +141,40 @@ class StoneWallTest(unittest.TestCase):
         mesh = roadmesh.tunnel([], (0., 0., 0.), walls=[left, middle, right])
         self.assertTrue(all(n == 2 for n in edge_counts(mesh[0], mesh[1]).values()))
 
+    def test_french_retaining_wall_follows_supported_bank_but_breaks_at_the_cliff(self):
+        feature = self.line({'barrier': 'retaining_wall'}, [[10., 50.], [90., 50.]], cls='retaining_wall')
+
+        def ground(lat, lon):
+            x, y, _ = self.frame.geodetic_to_enu(lat, lon, np.zeros(np.shape(lat)))
+            return GROUND + np.clip(2. * (x - 40.), 0., 8.) + .7 * (y - 50.)
+
+        left, right = fences.stone_walls(self.frame, lambda key: feature, (0., 0., 100., 100.), ground, country='FR')
+        self.assertLessEqual(left['base'][-1, 0], 40.01)
+        self.assertGreaterEqual(right['base'][0, 0], 43.99)
+        for wall, z in ((left, GROUND), (right, GROUND+8.)):
+            crest = z + .7*fences.STONE_RETAINING_PROBE_M + fences.STONE_BANK_FREEBOARD_M
+            np.testing.assert_allclose(wall['top'], crest, atol=.01)
+            np.testing.assert_allclose(wall['foot'], z - .7*fences.STONE_THICK_M/2 - fences.STONE_FOOT_M, atol=.01)
+        mesh = roadmesh.tunnel([], (0., 0., 0.), walls=[left, right])
+        self.assertTrue(all(n == 2 for n in edge_counts(mesh[0], mesh[1]).values()))
+
+    def test_french_stone_wall_avoids_low_decks_and_pier_footprints(self):
+        feature = self.line({'barrier': 'wall', 'wall': 'dry_stone'}, [[10., 50.], [90., 50.]])
+
+        def deck(z):
+            return {'n': [[42., 27., z], [42., 70., z]], 'w': 6.}
+
+        # A deck far above the wall leaves it intact, while its support does not.
+        high = deck(18.)
+        self.assertEqual(len(self.walls(feature, country='FR', decks=[high])), 1)
+        pier = (42., 50., 0., 1., 16., 3., 6.)
+        first, second = self.walls(feature, country='FR', decks=[high], piers=[pier])
+        self.assertLess(first['base'][-1, 0], 40.)
+        self.assertGreater(second['base'][0, 0], 44.)
+        below, above = self.walls(feature, country='FR', decks=[deck(7.5)])
+        self.assertLess(below['base'][-1, 0], 38.)
+        self.assertGreater(above['base'][0, 0], 46.)
+
     def test_mapped_gates_break_the_physical_wall(self):
         wall = self.line({'barrier': 'wall'}, [[10., 50.], [90., 50.]])
         gate = self.point((42., 50.), 'gate')

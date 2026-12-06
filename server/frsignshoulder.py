@@ -11,6 +11,7 @@ GROUND_CLEARANCE_M = 1.95
 MAX_POST_M = 4.35
 WALL_MEMO_AREAS = 6
 WALL_MEMO_SAMPLES = 16384
+ROCK_CUT_PROBE_M = (0.75, 1.75, 3.0)
 
 
 def supports(frame, elev, road, centre, travel, width, offsets, *, clearance=GROUND_CLEARANCE_M,
@@ -38,6 +39,18 @@ def supports(frame, elev, road, centre, travel, width, offsets, *, clearance=GRO
     bottom = max(float(bases.max())+clearance, road_z+road_clearance)
     if bottom-min(bases) > MAX_POST_M or bottom-road_z > 4.35:
         return None
+    from roads import CLIFF_WALLS_ON
+
+    if CLIFF_WALLS_ON:
+        # Motorway signs stream separately from the rock instances. Keep the
+        # uphill panel edge clear of the steep cut that those instances dress.
+        outward = across if dnp.dot(centre-road, across) >= 0. else -across
+        edge = centre + outward * width/2
+        cut = (edge + np.asarray(ROCK_CUT_PROBE_M)[:, None] * outward
+               + np.array([-.65, 0., .65])[:, None, None] * travel)
+        slope = _heights(frame, elev, cut.reshape(-1, 2)).reshape(3, -1)
+        if not np.isfinite(slope).all() or np.any(slope > datum + np.array([1.85, 2.5, 3.5])):
+            return None
     return float(datum), bases, float(bottom)
 
 

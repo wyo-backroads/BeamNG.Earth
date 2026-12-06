@@ -129,8 +129,9 @@ SE_KMH = 70.0            # Sweden: a rural primary, secondary or tertiary at thi
 FR_EXPRESSWAY_KMH = 70.0  # a lower-class road needs both detected dual carriageways and an expressway-like speed
 FR_SPLIT_DROP_M = 1.4     # minimum difference between the two running surfaces
 FR_SHOULDER_M = .60        # rail position outside the pavement
+FR_MIN_SHOULDER_M = .25    # closest supported median rail permitted outside the pavement
 FR_EDGE_REFERENCE_M = .40  # probe just inside the pavement for the running surface
-FR_MOUNT_TOLERANCE_M = .22 # a steel post's foot can penetrate or stand just above its grade
+FR_CENTRE_STEP_M = .75     # terrain outside both road levels by this much lacks a usable center line
 
 
 def flags_of(spec, deck=False, country=None):
@@ -234,13 +235,16 @@ def _french_inner_shoulders(roads_near, box, left_hand):
     return np.concatenate(edges) if edges else np.empty((0, 7))
 
 
-def _split_french_medians(frame, roads_near, box, elev, mods, left_hand, mapped, widened):
+def _split_french_medians(frame, roads_near, box, elev, mods, left_hand, mapped, widened, french_ground=None):
     """Fit one independently supported rail to each carriageway where the median is a bank."""
     from droprails import _ground, _row
-    from euguardrails import _rail_segments
+    from euguardrails import _rail_segments, fit_french_verge
     from furniture import RoadClearance
     from geotiles import box_owns
     from roads import BUILT, _Segs
+
+    def ground(points):
+        return french_ground(points) if french_ground is not None else _ground(frame, elev, points)
 
     ids = np.flatnonzero(~np.isfinite(mods[:, 9]) & ~np.isfinite(mods[:, 10]))
     if not len(ids):
@@ -266,8 +270,9 @@ def _split_french_medians(frame, roads_near, box, elev, mods, left_hand, mapped,
                  & ((delta * out).sum(2) < .07) & (along >= -1.) & (along <= length + 1.))
         score = np.where(valid, distance, np.inf)
         indices = np.arange(len(group))
-        sides = np.stack([np.where(lateral * side > .05, score, np.inf).argmin(1) for side in (-1., 1.)], axis=1)
-        good = np.isfinite(score[indices[:, None], sides]).all(1)
+        side_scores = np.where(lateral[:, None] * np.array([-1., 1.])[None, :, None] > .05, score[:, None], np.inf)
+        sides = side_scores.argmin(2)
+        good = np.isfinite(side_scores[indices[:, None], np.arange(2), sides]).all(1)
         result_ids.extend(group[good])
         edge_ids.extend(sides[good])
     if not result_ids:
@@ -279,26 +284,42 @@ def _split_french_medians(frame, roads_near, box, elev, mods, left_hand, mapped,
     delta = ends[:, None, :, :] - a[edge_ids, None]
     projected = a[edge_ids, None] + ((delta * u[edge_ids, None]).sum(3)[..., None] * u[edge_ids, None])
     outward = out[edge_ids, None]
-    road = _ground(frame, elev, (projected - outward * FR_EDGE_REFERENCE_M).reshape(-1, 2)).reshape(-1, 2, 2)
     gap = dnp.norm((projected[:, 0] - projected[:, 1]), axis=2).min(1)
-    bank = (np.abs(road[:, 0] - road[:, 1]).min(1) >= FR_SPLIT_DROP_M) & np.isfinite(road).all((1, 2))
+    # A ravine can also cross between two level carriageways. Using its terrain for the center barrier would
+    # run the barrier down the ravine even though it protects neither road.
+    centre_span = np.concatenate((ends, ends.mean(1, keepdims=True)), axis=1)
+    reference = projected - outward * FR_EDGE_REFERENCE_M
+    reference = np.concatenate((reference, reference.mean(2, keepdims=True)), axis=2)
+    samples = np.concatenate((reference.reshape(-1, 6, 2), centre_span), axis=1)
+    levels = ground(samples.reshape(-1, 2)).reshape(-1, 9)
+    centre_ground, road_span = levels[:, 6:], levels[:, :6].reshape(-1, 2, 3)
+    centre_step = ((centre_ground < road_span.min(1) - FR_CENTRE_STEP_M) |
+                   (centre_ground > road_span.max(1) + FR_CENTRE_STEP_M)).any(1)
+    bank = ((np.abs(road_span[:, 0] - road_span[:, 1]).min(1) >= FR_SPLIT_DROP_M) | centre_step)
+    bank &= np.isfinite(road_span).all((1, 2))
     if not bank.any():
         return mods, []
     keep = np.ones(len(mods), bool)
     keep[ids[bank]] = False
-    ids, projected, outward, road, gap = (data[bank] for data in (ids, projected, outward, road, gap))
+    ids, projected, outward, road_span, gap = (data[bank] for data in (ids, projected, outward, road_span, gap))
     count = len(ids)
-    supports = projected + outward * np.minimum(FR_SHOULDER_M, gap[:, None, None, None] * .3)
-    bases = _ground(frame, elev, supports.reshape(-1, 2)).reshape(count, 2, 2)
-    bases = np.clip(bases, road - FR_MOUNT_TOLERANCE_M, road + FR_MOUNT_TOLERANCE_M)
+    offset = np.minimum(FR_SHOULDER_M, gap * .3)
+    supports = projected + outward * offset[:, None, None, None]
+    footprint = np.concatenate((supports.mean(2, keepdims=True), supports), axis=2).reshape(-1, 3, 2)
+    heights = ground(footprint.reshape(-1, 2)).reshape(-1, 3)
+    samples = np.concatenate((footprint, heights[..., None]), axis=2)
+    normals = np.column_stack((outward.reshape(-1, 2), np.zeros(2 * count)))
+    fitted, heights, supported = fit_french_verge(samples, heights, normals, lambda p: ground(p[:, :2]),
+                                                  np.repeat(offset, 2), min_offset=FR_MIN_SHOULDER_M)
+    fitted = fitted[..., :2].reshape(count, 2, 3, 2)
+    heights = heights.reshape(count, 2, 3)
+    midpoints, supports = fitted[:, :, 0], fitted[:, :, 1:]
     pavement = _Segs({i: (p[:, :2], float(sp.width) / 2.) for i, (_, sp, p, *_) in enumerate(roads_near)
                       if sp is not None and len(p) >= 2 and sp.kind in BUILT})
-    midpoints = supports.mean(2)
-    footprint = np.concatenate((supports, midpoints[:, :, None]), axis=2)
-    clear = ~pavement.near(footprint.reshape(-1, 2), .17).reshape(count, 2, 3).any(2)
-    clear &= box_owns(box, midpoints[..., 0], midpoints[..., 1]) & np.isfinite(bases).all(2)
+    clear = supported.reshape(count, 2) & ~pavement.near(fitted.reshape(-1, 2), .17).reshape(count, 2, 3).any(2)
+    clear &= box_owns(box, midpoints[..., 0], midpoints[..., 1])
     # If there is room for only one rail, keep the one protecting the drop.
-    level = road.mean(2)
+    level = road_span.mean(2)
     clear &= (gap[:, None] >= 1.15) | (level >= level[:, ::-1])
     widened = RoadClearance(widened)._fast if widened else None
     ma, mb = _rail_segments(mapped)
@@ -307,7 +328,7 @@ def _split_french_medians(frame, roads_near, box, elev, mods, left_hand, mapped,
     span_box = np.array([[-MODULE_M / 2, -.18, 0., MODULE_M / 2, .18, 0.]])
     for i, j in zip(*np.nonzero(clear)):
         p, q = supports[i, j]
-        z0, z1 = bases[i, j]
+        zm, z0, z1 = heights[i, j]
         mid = midpoints[i, j]
         dx, dy = q - p
         if len(ma):
@@ -320,12 +341,12 @@ def _split_french_medians(frame, roads_near, box, elev, mods, left_hand, mapped,
             continue
         if dnp.dot(np.array([-dy, dx]), outward[i, j, 0]) < 0.:
             p, q, z0, z1 = q, p, z1, z0
-        rows.append(_row(0, mid, p, q, z0, z1, (z0 + z1) / 2., mods[ids[i], 6]))
+        rows.append(_row(0, mid, p, q, z0, z1, zm, mods[ids[i], 6]))
     return mods[keep], rows
 
 
 def tile_rows(frame, roads_near, box, elev, left_hand=False, country=None, mapped_rows=(), decks=(), custom=(),
-              widened=None):
+              widened=None, *, french_ground=None):
     """Forest rows (guardrails.forest_rows' layout and GROUPS) of the median barriers in road tile box (x0, y0, x1,
     y1): roads_near the tile's ground carriageways (roads.build_tile roads_out: (fid, spec, centreline (k, 3), lon)),
     decks its bridges' (BridgeProfiles.parts: (fid, spec, xy, z, lon)), elev(lat, lon) the ground, mapped_rows the
@@ -341,7 +362,8 @@ def tile_rows(frame, roads_near, box, elev, left_hand=False, country=None, mappe
     if french and len(mods):
         from geotiles import box_owns
 
-        mods, split = _split_french_medians(frame, roads_near, box, elev, mods, left_hand, mapped_rows, widened)
+        mods, split = _split_french_medians(frame, roads_near, box, elev, mods, left_hand, mapped_rows, widened,
+                                            french_ground)
         mid = (mods[:, 2:4] + mods[:, 4:6]) / 2.
         mods = mods[box_owns(box, *mid.T)]
     if widened and len(mods):
@@ -355,8 +377,11 @@ def tile_rows(frame, roads_near, box, elev, left_hand=False, country=None, mappe
     z = np.concatenate([mods[:, 9], mods[:, 10]])           # (a deck's own height)
     ground = ~np.isfinite(z)
     if ground.any():
-        la, lo, _ = frame.enu_to_geodetic(ends[ground, 0], ends[ground, 1], np.zeros(int(ground.sum()), np.float64))
-        z[ground] = np.asarray(frame.geodetic_to_enu(la, lo, np.asarray(elev(la, lo), np.float64))[2], np.float64)
+        if french and french_ground is not None:
+            z[ground] = french_ground(ends[ground])
+        else:
+            la, lo, _ = frame.enu_to_geodetic(ends[ground, 0], ends[ground, 1], np.zeros(int(ground.sum()), np.float64))
+            z[ground] = np.asarray(frame.geodetic_to_enu(la, lo, np.asarray(elev(la, lo), np.float64))[2], np.float64)
     n = len(mods)
     rows = np.asarray(fast._ef.median_rows(np.ascontiguousarray(mods), np.ascontiguousarray(z[:n]),
                                           np.ascontiguousarray(z[n:])), np.float64)

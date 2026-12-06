@@ -5,6 +5,7 @@ facades never become wall mounts. All coordinates are in the tile's ENU frame.
 """
 
 from dataclasses import dataclass
+import math
 import numpy as np
 import dnp
 
@@ -59,8 +60,15 @@ class Context:
     def __init__(self, rings=(), walls=(), ground=None, get_footprints=None):
         self.ground = ground
         self._get_footprints = get_footprints
+        self._rocks = None
         if get_footprints is None:
             self._set_footprints(rings, walls)
+
+    def add_rocks(self, rows):
+        """Add the footprints of the same rock instances the tile will draw."""
+        footprints = rock_footprints(rows)
+        if footprints:
+            self._rocks = Context([*(self._rocks.rings if self._rocks is not None else ()), *footprints])
 
     def _set_footprints(self, rings, walls):
         if hasattr(rings, 'lo') and hasattr(rings, 'hi'):
@@ -115,6 +123,8 @@ class Context:
 
     def clear(self, point, pad=0.15):
         p = np.asarray(point)[:2]
+        if self._rocks is not None and not self._rocks.clear(p, pad):
+            return False
         for i in self._near_bounds(p - pad, p + pad):
             r = self._ring(i)
             if r is not None and (inside(p, r) or distance(p, r) < pad):
@@ -126,6 +136,8 @@ class Context:
         footprint = ring_of(footprint)
         if footprint is None:
             return False
+        if self._rocks is not None and not self._rocks.clear_polygon(footprint, pad):
+            return False
         near = self._near_bounds(footprint.min(0) - pad, footprint.max(0) + pad)
         if not len(near):
             return True
@@ -136,6 +148,8 @@ class Context:
     def visible(self, eye, target, pad=0.06):
         a = np.asarray(eye)[:2]
         b = np.asarray(target)[:2]
+        if self._rocks is not None and not self._rocks.visible(a, b, pad):
+            return False
         v = b - a
         lo = np.minimum(a, b) - pad
         hi = np.maximum(a, b) + pad
@@ -231,6 +245,32 @@ def span(q, front, width):
     front = np.asarray(front)[:2]
     axis = np.array([front[1], -front[0]])
     return [q + axis * s for s in (-width / 2, 0.0, width / 2)]
+
+
+def rock_footprints(rows):
+    """Conservative projected bounds for the generated cliff and boulder models."""
+    from roads import CLIFF_SHAPES, CLIFF_TALL_M
+
+    result = []
+    for group, x, y, _z, yaw, scale, height, *_ in rows:
+        if group == 'cliff':
+            source_h, _, front, width, depth = CLIFF_SHAPES[int(height >= CLIFF_TALL_M)]
+            sc = scale * height / source_h
+            half, near, far = width * sc / 2, -front * sc, (depth - front) * sc
+        elif group == 'slope_rock' or group.startswith('talus_'):
+            # Include shapes with wide pivots and the extra projection of a tilted instance.
+            half = scale * height * (1.05 if group == 'slope_rock' else 2.25)
+            near, far = -half, half
+        else:
+            continue
+        angle = math.radians(yaw)
+        c, s = math.cos(angle), math.sin(angle)
+        axes = np.array([[c, s], [-s, c]])
+        margin = .25
+        half += margin
+        corners = np.array([[-half, near-margin], [half, near-margin], [half, far+margin], [-half, far+margin]])
+        result.append(corners @ axes + [x, y])
+    return result
 
 
 def pavement(lines, rings=()):
