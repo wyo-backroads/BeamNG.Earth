@@ -135,6 +135,22 @@ def destination_refs(tags, direction):
     return tuple(dict.fromkeys(refs))
 
 
+def motorway_destinations(tags, oneway, direction):
+    """A motorway sign on a city street needs an exact directed 'to' route ref."""
+    field = 'destination:ref:to'
+    explicit = {}
+    for sense, suffix in ((1, ':forward'), (-1, ':backward')):
+        if oneway and sense != direction:
+            continue
+        keys = (field + suffix, field + ':lanes' + suffix)
+        if oneway:
+            keys += (field, field + ':lanes')
+        if refs := tuple(ref for ref in destination_refs({k: tags[k] for k in keys if k in tags}, sense)
+                         if ref.startswith('A')):
+            explicit[sense] = refs
+    return explicit
+
+
 def with_destination_refs(label, tags, direction):
     posted = destination_refs(tags, direction)
     current = frrouterefs.compact((label or {}).get('routes', ()))
@@ -182,6 +198,8 @@ def collect(sources, ids, way_ids, layers=()):
                     posted[sense] = (*live.get(sense, ()), *supplemental)
         if posted:
             route['destination_refs_by_dir'] = posted
+        if keys and (motorways := motorway_destinations(keys, getattr(spec, 'oneway', False), getattr(spec, 'dir', 1))):
+            route['motorway_destinations'] = motorways
         if way is not None and spec.link and getattr(spec, 'oneway', False):
             linked = link_routes().get(way)
             if linked:

@@ -16,6 +16,7 @@ GAP_M = .32
 PARK_SEAT_GAP_M = 2.65
 SPACING_CELL_M = 3.               # larger than the spacing rule and either footprint diagonal
 SNAP_M = 2.5
+ROAD_FACING_M = 8.
 MAPPED_REACH_M = 30.
 INFERRED_GAP_M = 9.
 SEAT_GROUP_M = 4.5
@@ -149,12 +150,18 @@ def mapped_rows(frame, box, elev, benches, roads, land, obstacles, halo):
     seg = _segments(roads)
     road_seg = _segments([r for r in roads if r[1].cls not in PATHS])
     fit = fast._ef.street_points(points, seg, .85, 12.)
-    roadside = fast._ef.street_points(points, road_seg, 0., 4.)
+    roadside = fast._ef.street_points(points, road_seg, 0., ROAD_FACING_M)
     proposals = []
-    for i, (p, (_, _, fid, _, _, _), (x, y, toward, _), (_, _, _, edge)) in enumerate(zip(points, benches, fit, roadside)):
+    for i, (p, (_, _, fid, _, _, _), (x, y, toward, _), (_, _, street_yaw, edge)) in enumerate(
+            zip(points, benches, fit, roadside)):
         site = rooms[i]
         bearing = explicit[i]
-        yaw = bearing if bearing is not None else area_yaws.get(i)
+        # Street-facing seats at a park's perimeter use the roadway across the sidewalk.
+        yaw = bearing
+        if yaw is None and math.isfinite(street_yaw):
+            yaw = (street_yaw-90.) % 360.
+        if yaw is None:
+            yaw = area_yaws.get(i)
         if yaw is None:
             yaw = (toward-90.) % 360. if math.isfinite(toward) else 0.
         axes = _axes(yaw)

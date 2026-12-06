@@ -1,4 +1,4 @@
-"""French C20a and C113 faces at painted crossings and mapped cycleway entrances."""
+"""French crossing boards and the signed ends of mapped public cycleways."""
 import math
 
 import numpy as np
@@ -6,6 +6,7 @@ import numpy as np
 import dmath
 import dnp
 import exitsigns
+import frregulatorymesh
 import frroadmesh
 import furniture
 import geotiles
@@ -13,7 +14,7 @@ import signmesh as sm
 import signplacement
 
 
-SIGNATURE = 'fr-crossing-cycle-1'
+SIGNATURE = 'fr-crossing-cycle-2'
 WIDTH, CENTRE_Z = .68, 2.34
 NEAR_M = 16.
 STREETS = {'primary', 'secondary', 'tertiary', 'unclassified', 'residential', 'living_street', 'service'}
@@ -33,20 +34,18 @@ def _stroke(mesh, material, points, width):
         _shape(mesh, material, (a-offset, b-offset, b+offset, a+offset), layer=1)
 
 
-def _disc(mesh, material, x, z, radius, rim=0.):
-    circle = [(dmath.cos(t*math.tau/20), dmath.sin(t*math.tau/20)) for t in range(20)]
-    at = lambda p, r: (x+p[0]*r, z+p[1]*r)
-    if not rim:
-        _shape(mesh, material, [at(p, radius) for p in circle], layer=1)
-        return
-    for a, b in zip(circle, circle[1:]+circle[:1]):
-        _shape(mesh, material, (at(a, radius), at(b, radius), at(b, radius-rim), at(a, radius-rim)), layer=1)
+def _disc(mesh, material, x, z, radius):
+    circle = [(x+radius*dmath.cos(t*math.tau/20), z+radius*dmath.sin(t*math.tau/20)) for t in range(20)]
+    _shape(mesh, material, circle, layer=1)
 
 
 def draw(mesh, point, travel, code):
     mesh.transform(point, travel)
     post_bottom, post_top = -.18, CENTRE_Z+.13
     mesh.box(sm.METAL, (0., .066, (post_bottom+post_top)/2), (.033, .033, (post_top-post_bottom)/2))
+    if code in ('C113', 'C114'):
+        frregulatorymesh.draw(mesh, code, size=WIDTH, centre_z=CENTRE_Z)
+        return
     frroadmesh.board(mesh, WIDTH, WIDTH, CENTRE_Z, sm.BLUE, edge=sm.WHITE, r=.035)
     if code == 'C20a':
         _shape(mesh, sm.WHITE, [(-.259, -.218), (.259, -.218), (0., .244)])
@@ -58,14 +57,6 @@ def draw(mesh, point, travel, code):
                        ((-.025, .068), (-.050, .028), (-.081, .010)),
                        ((-.018, .060), (.027, .046), (.053, .012))):
             _stroke(mesh, sm.BLACK, branch, .023)
-    else:
-        for x in (-.172, .173):
-            _disc(mesh, sm.WHITE, x, -.054, .089, .022)
-        for branch in (((-.172, -.054), (-.091, .068), (.074, .068), (.173, -.054)),
-                       ((-.172, -.054), (.006, -.054), (.074, .068)),
-                       ((.006, -.054), (-.091, .068), (-.105, .099)),
-                       ((-.143, .101), (-.072, .101)), ((.074, .068), (.068, .125), (.103, .143))):
-            _stroke(mesh, sm.WHITE, branch, .021)
 
 
 def _in_area(point, box):
@@ -194,6 +185,7 @@ def _attribute(features, i, name):
 
 def _cycle_sources(frame, cells, box):
     import mapgeom
+    import osmtags
     import roads
 
     seen = set()
@@ -221,6 +213,8 @@ def _cycle_sources(frame, cells, box):
             direction = int(roads._rule_value(feats.rules.get('oneway'), i) or 0)
             bicycle = _attribute(feats, i, 'oneway_bicycle')
             direction = {'no': 0, '-1': -1, 'yes': direction or 1}.get(bicycle, direction)
+            source = feats.attrs.get('src_record')
+            way = osmtags.way_id(str(source[i])) if source is not None else None
             for ring in roads.quick_ground_parts(feats, i):
                 if len(ring) < 2:
                     continue
@@ -228,14 +222,34 @@ def _cycle_sources(frame, cells, box):
                 path = np.column_stack((e, n))
                 for k, forward in ((0, 1), (-1, -1)):
                     if (_in_area(path[k], box) and np.min(np.max(np.abs(originals-ring[k, :2]), axis=1)) < 1e-8):
-                        yield fid, path if forward > 0 else path[::-1], width/2, direction in (0, forward)
+                        yield fid, path if forward > 0 else path[::-1], width/2, forward, direction, way
 
 
-def _cycle_entrances(nearest_street, sources):
-    for fid, path, half, enters in sources:
+def regulatory_cycle_roads(frame, cells, box, ground):
+    """Supply the actual public cycle ribbon to directed mapped C113/C114 signs."""
+    import roads
+
+    paths, way_ids = {}, {}
+    for fid, path, half, forward, direction, way in _cycle_sources(frame, cells, box):
+        path = path[::forward]
+        key = fid, *path[0]
+        if key not in paths:
+            levels = np.zeros(len(path)) if ground is None else np.broadcast_to(np.asarray(ground(*path.T)), len(path))
+            ident = f'{fid}:{len(paths)}'
+            spec = roads.Spec(2*half, 'paved', False, 'cycleway', bool(direction), dir=direction)
+            paths[key] = ident, spec, np.c_[path, levels], None
+            if way is not None:
+                way_ids[ident] = way
+    return list(paths.values()), way_ids
+
+
+def _cycle_signs(nearest_street, sources, mapped):
+    from frprioritywarning import _direction
+
+    for fid, path, half, forward, direction, way in sources:
         start = path[0]
-        if not enters or any(other != fid and dnp.norm(branch[0]-start) < 1.6 for other, branch, _, _ in sources):
-            continue  # a split of a continuous cycleway is not a new facility entrance
+        if any(other != fid and dnp.norm(branch[0]-start) < 1.6 for other, branch, *_ in sources):
+            continue  # a split of a continuous cycleway is neither an entrance nor a terminus
         road = nearest_street(start)
         if road is None or road[0] > road[2].width/2+.85:
             continue
@@ -244,7 +258,8 @@ def _cycle_entrances(nearest_street, sources):
         length = furniture._arclen(path)[-1]
         if length < 8.:
             continue
-        # Follow the signed facility onto its own clear side of the street.
+        codes = ((forward, 'C113'), (-forward, 'C114'))
+        # Both faces stay on the cycleway side of the junction.
         for advance in (2.5, 4.5, 6.5, 8.5):
             if advance >= length-1.:
                 break
@@ -253,11 +268,23 @@ def _cycle_entrances(nearest_street, sources):
             # A mapped track running along the road is not a turn into a new facility.
             if abs(dnp.dot(travel, road[7])) > .9 and 1e-4 < fraction < 1.-1e-4:
                 break
-            yield (fid, *start), 'C113', np.r_[points[0, :2], z], travel, half
+            for sense, code in codes:
+                if direction and direction != sense:
+                    continue
+                into = (sense * forward) * travel
+                at = points[0, :2]
+                across = (into[1], -into[0])
+                if any(code in faces and (site.way is None or way is None or way == site.way)
+                       and dnp.norm(np.asarray(site.xy)-at) < 24.
+                       and abs(dnp.dot(np.asarray(site.xy)-at, across)) < 5.
+                       and (site.way is None and site.bearing is None or _direction(site, into, sense))
+                       for site, faces in mapped):
+                    continue
+                yield (fid, *start, code), code, np.r_[points[0, :2], z], into, half
 
 
 def add(frame, roads, cells, crosswalks, box, mesh, *, country_at, left_hand=False, signals=None, ground=None,
-        obstacles=None, decks=(), guardrails=(), occupied=(), pavement_rings=()):
+        obstacles=None, decks=(), guardrails=(), occupied=(), pavement_rings=(), mapped_sites=()):
     """Add signs to the normal regional mesh, deciding each position before tile ownership."""
     if left_hand or not roads:
         return []
@@ -265,8 +292,16 @@ def add(frame, roads, cells, crosswalks, box, mesh, *, country_at, left_hand=Fal
     if nearest_street is None:
         return []
     cycleways = list(_cycle_sources(frame, cells, box))
+    mapped = []
+    if cycleways:
+        from frregulatorysigns import nearby
+
+        for site in (*nearby(frame, box), *mapped_sites):
+            codes = {face.code for face in site.faces} & {'C113', 'C114'}
+            if codes:
+                mapped.append((site, codes))
     crossings = [(None, *pose) for pose in _crossings(nearest_street, crosswalks, signals, box)]
-    candidates = [*crossings, *_cycle_entrances(nearest_street, cycleways)]
+    candidates = [*crossings, *_cycle_signs(nearest_street, cycleways, mapped)]
     if not candidates:
         return []
     from frlocaldirections import barrier_context

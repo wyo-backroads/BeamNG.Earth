@@ -830,6 +830,15 @@ def build(frame, feats_list, elev, centre, urban_fn=None, window=WINDOW_M, decks
 
     import islands
     ring = islands.ring_directions(ring_cands, left_hand)
+    roundabout_signals = ()
+    if country == 'FR' and not left_hand and ring and signals is not None and len(signals):
+        import franceroads
+        import frroundaboutlights
+
+        if franceroads.ON:
+            approaches_on_ground = [(fid, spec, np.column_stack([line, np.zeros(len(line))]), None)
+                                    for fid, spec, _raw, _lon in ring_cands for line in pieces.get(fid, ())]
+            roundabout_signals, signals = frroundaboutlights.controls(approaches_on_ground, ring, signals)
     ring_nodes = {nm for fid, e in zip(edge_fids, edges) if fid in ring for nm in e[:2]}
     for fid, e in zip(edge_fids, edges):
         if fid in ring:
@@ -845,7 +854,11 @@ def build(frame, feats_list, elev, centre, urban_fn=None, window=WINDOW_M, decks
             e[5] = min(e[5], round(RING_MS, 2))
     # keep the edges with both ends in the window; z of their nodes from the ground
     inside = {nm for nm, (x, y) in pending.items() if abs(x - cx) <= window and abs(y - cy) <= window}
-    edges = [e for e in edges if e[0] in inside and e[1] in inside]
+    if roundabout_signals:
+        kept = [(e, fid) for e, fid in zip(edges, edge_fids) if e[0] in inside and e[1] in inside]
+        edges, edge_fids = [e for e, _ in kept], [fid for _, fid in kept]
+    else:
+        edges = [e for e in edges if e[0] in inside and e[1] in inside]
     used = sorted({e[0] for e in edges} | {e[1] for e in edges})
     if used:
         X = np.array([pending[nm][0] for nm in used])
@@ -882,6 +895,17 @@ def build(frame, feats_list, elev, centre, urban_fn=None, window=WINDOW_M, decks
     signals = _signals(prop_arms, approaches, nodes, left_hand, set(ring), carriage, signals, country, junction_priority,
                        decks=signal_decks, ground=signal_ground, de_ctx=de_ctx, pieces=pieces, yields=yields,
                        priorities=priorities)
+    if roundabout_signals:
+        import furniture
+
+        clearance = furniture.RoadClearance(carriage, signal_decks, bounds=(cx-window, cy-window, cx+window, cy+window))
+        directed = {row['j']: row for row in frroundaboutlights.active(
+            roundabout_signals, edges, edge_fids, nodes, clearance, signal_ground)}
+        for row in signals:
+            if row['kind'] == 'signal' and (precise := directed.get(row['j'])) is not None:
+                incoming = {app[0] for app in precise['app']}
+                precise['app'].extend(app for app in row['app'] if app[0] not in incoming)
+        signals = [row for row in signals if row['j'] not in directed] + list(directed.values())
     if yields:
         _give_way(edges, approaches, yields)
     if priorities:

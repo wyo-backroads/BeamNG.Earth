@@ -17,7 +17,7 @@ import geotiles
 import signplacement
 import townsigns
 
-SIGNATURE = 'fr-local-directions-19'
+SIGNATURE = 'fr-local-directions-20'
 CHECKED_ROUTING = 6     # the priority catalogue's routing version whose route faces compare competing turns
 SOURCE_ORDER = {'reviewed': -1, 'relation': 0, 'road': 1, 'route': 2, 'legacy_route': 3, 'network': 4}
 LOCAL = frozenset(
@@ -37,6 +37,8 @@ DESTINATION_REACH_M = 325.0
 MAX_RUNTIME_JUNCTIONS = 16
 THROUGH = LOCAL - {'residential', 'living_street'}
 RING_THROUGH = THROUGH | {'trunk', 'motorway'}
+ROAD_TIER = {name: rank for rank, name in enumerate(
+    ('motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'unclassified', 'residential', 'living_street'))}
 CONNECTOR_REACH_M = 240.0
 LARGE_RING_MAX_AREA_M2 = 44_000.
 PLACE_REACH = {'city': 3600.0, 'town': 2200.0, 'village': 1300.0, 'hamlet': 420.0}
@@ -72,6 +74,23 @@ REVIEWED_ROUNDABOUTS = ({
          'way': 1076669706, 'exit': [18731053, 509668090], 'out': [18731969, 509670289]},
         {'names': ['terminal intermodal'], 'source': 'reviewed', 'local': True, 'diagram_turn': 'right', 'way': 1076669706,
          'exit': [18731053, 509668090], 'out': [18731969, 509670289]},
+    ],
+}, {
+    # Northbound D810 photograph at Carrefour Saint-Léon. Each signed group is tied to its own directed OSM exit.
+    'id': 'bayonne-saint-leon-northbound', 'reviewed': True, 'junction': 'roundabout', 'advance_only': True,
+    'way': 807120956, 'at': [-14817376, 434882508], 'in': [-14816127, 434880951],
+    'ring_ways': (23501918, 364193920, 586086192, 789683694, 789683695, 812944455, 933426047, 1265283158),
+    'panels': [
+        {'names': ['Saint-Jean-de-Luz', 'Saint-Sébastien', 'Biarritz'], 'source': 'reviewed', 'colour': 'green',
+         'motorway_refs': ('A 63',), 'ref': 'D 810',
+         'way': 28338747, 'exit': [-14827900, 434882413], 'out': [-14828844, 434880748]},
+        {'names': ['Anglet / Cambo / Aéroport'], 'source': 'reviewed', 'colour': 'white',
+         'way': 28338747, 'exit': [-14827900, 434882413], 'out': [-14828844, 434880748]},
+        {'names': ['Saint-Léon Hôpital'], 'source': 'reviewed', 'local': True, 'symbol': 'hospital',
+         'way': 45457111, 'exit': [-14827654, 434881265], 'out': [-14827765, 434879483]},
+        {'names': ['Centre Ville', 'Paulmy', 'Port et Z.I.'], 'source': 'reviewed', 'survey_turn': 'right',
+         'symbols_by_name': {'Paulmy': 'parking'},
+         'way': 812929232, 'exit': [-14819956, 434885719], 'out': [-14821473, 434887125]},
     ],
 },)
 
@@ -308,21 +327,31 @@ def _connected(a, b):
     )
 
 
-def _continuation(graph, arm, outbound, stop_at_junction=False):
+def _continuation(graph, arm, outbound, stop_at_junction=False, pass_minor_branches=False):
     at = arm.line[-1]
     tail = at[:2] - arm.line[-2, :2]
     tail /= max(_length(tail), 0.01)
     matches = []
+    side_roads = []
     for option in graph.arms(at[:2], 1.8):
         if option.ring != arm.ring or not option.end or abs(option.vertex[2] - at[2]) > 1.15:
             continue
         ray = option.line[1, :2] - option.vertex[:2]
         angle = float(dnp.matmul(ray, tail)) / _length(ray)
         if stop_at_junction and option.part != arm.part and -0.85 < angle <= 0.82:
-            return None
+            if not pass_minor_branches or ROAD_TIER[option.spec.cls] <= ROAD_TIER[arm.spec.cls]:
+                return None
+            side_roads.append(option)
         if option.allows(outbound) and angle > (-0.15 if arm.ring else 0.82):
             matches.append(option)
     if stop_at_junction:
+        if side_roads and len(matches) == 1:
+            chosen = matches[0]
+            ray = chosen.line[1, :2] - chosen.vertex[:2]
+            if (chosen.spec.cls != arm.spec.cls or chosen.spec.link != arm.spec.link
+                    or _length(chosen.vertex[:2] - at[:2]) > .5
+                    or float(dnp.matmul(ray, tail)) < .94 * _length(ray)):
+                return None
         return matches[0] if len(matches) == 1 else None
     if len(matches) == 1:
         return matches[0]
@@ -330,14 +359,14 @@ def _continuation(graph, arm, outbound, stop_at_junction=False):
     return same[0] if len(same) == 1 else None
 
 
-def _approach_line(graph, arm, reach=62.0, stop_at_junction=False):
+def _approach_line(graph, arm, reach=62.0, stop_at_junction=False, pass_minor_branches=False):
     """Follow a split approach upstream across a clear continuation."""
     lines = [arm.line]
     used = {arm.part}
     for _ in range(7):
         if sum(furniture._arclen(line)[-1] for line in lines) >= reach:
             break
-        arm = _continuation(graph, arm, False, stop_at_junction)
+        arm = _continuation(graph, arm, False, stop_at_junction, pass_minor_branches)
         if arm is None or arm.part in used:
             break
         used.add(arm.part)
@@ -669,6 +698,10 @@ def _network_panel(frame, graph, leave, route_tags):
         seen.add(branch.part)
         tags = route_tags.get(graph.ids[branch.part], {})
         ref = tags.get('ref', '')
+        posted_motorways = tags.get('motorway_destinations', {}).get(branch.sense, ())
+        if signed is None and posted_motorways:
+            signed = _network_legend('motorway', ';'.join(posted_motorways))
+            routes[signed] = frrouterefs.labels(posted_motorways)
         if branch.spec.link and branch.spec.oneway:
             destination = tags.get('destination_ref', '')
             if not destination and branch.spec.cls == 'motorway':
@@ -1045,6 +1078,10 @@ def _tourist_rows(panel):
     """A destination stack can sign a landmark independently of its town names."""
     from frdestinations import tourist_kind
 
+    if panel.get('preserve_colour'):
+        yield panel
+        return
+
     names, distances = [], []
     tourist = []
     for name, distance in zip(panel['names'], panel['display_distance']):
@@ -1390,7 +1427,7 @@ def _direction_record(ident, kind, layout, position, surveyed=False, support=Non
     }
 
 
-def _exit_position(graph, leave, width, clearance, anchor=None):
+def _exit_position(graph, leave, width, clearance, anchor=None, preferred=None):
     """Face cars approaching this exit along the actual circulating lane."""
     vertex = leave.vertex
     incoming = [
@@ -1439,12 +1476,14 @@ def _exit_position(graph, leave, width, clearance, anchor=None):
                 facing = q - (eyes[0] + eyes[1]) / 2
                 facing /= _length(facing)
                 points_to = float(dnp.matmul(_right(facing), outward))
+                turn = 'right' if points_to > 0. else 'left'
                 if (abs(points_to) < .23 or (anchor is not None and points_to < 0.)
+                        or (preferred is not None and turn != preferred)
                         or not clearance.face(q, p[2], facing, width, eyes)):
                     continue
                 z = clearance.obstacles.z(q, p[2])
                 if abs(z - p[2]) <= 1.35:
-                    return np.r_[q, z], facing, 'right' if points_to > 0 else 'left'
+                    return np.r_[q, z], facing, turn
     return None
 
 
@@ -1492,7 +1531,8 @@ def _exit_boards(frame, graph, rings, places, urban_fn, mesh, clearance, route_t
         scenic = []
         reviewed = next((p for p in choices if 'survey_stack' in p), None)
         survey = reviewed['survey_stack'] if reviewed else None
-        anchor = _xy(frame, reviewed['stack_anchor']) if reviewed else None
+        anchor = _xy(frame, reviewed['stack_anchor']) if reviewed and 'stack_anchor' in reviewed else None
+        preferred = reviewed.get('preferred_turn') if reviewed else None
         documented = any(p['source'] in ('relation', 'road') for p in choices)
         for panel in sorted(choices, key=lambda p: (not p.get('itinerary'), _source_priority(p),
                                                     p.get('local', False))):
@@ -1522,7 +1562,7 @@ def _exit_boards(frame, graph, rings, places, urban_fn, mesh, clearance, route_t
         hit = None
         for candidate in choices:
             layout = frroadmesh.local_layout(candidate, max_base=max_base)
-            if layout[0] and (hit := _exit_position(graph, leave, layout[2], clearance, anchor)) is not None:
+            if layout[0] and (hit := _exit_position(graph, leave, layout[2], clearance, anchor, preferred)) is not None:
                 break
         if hit is None:
             continue
@@ -1532,7 +1572,7 @@ def _exit_boards(frame, graph, rings, places, urban_fn, mesh, clearance, route_t
         clearance.occupied.append((p[:2], max(3.8, layout[2] / 2 + 1.8), None))
         lat, lon, _ = frame.enu_to_geodetic(*leave.vertex)
         ident = survey or f'exit/{graph.ids[leave.part]}/{lon:.7f},{lat:.7f}/{leave.sense}'
-        result.append(_direction_record(ident, 'direction-exit', layout, p, surveyed=bool(survey)))
+        result.append(_direction_record(ident, 'direction-exit', layout, p, surveyed=anchor is not None))
     return result
 
 
@@ -1613,6 +1653,7 @@ def add(
     reviewed_bridges=(),
     route_tags=None,
     town_entries=None,
+    city_service_sources=None,
 ):
     if not roads or not any(sp.cls in RING_ROADS and sp.kind == 'paved' for _, sp, _, _ in roads):
         return []
@@ -1633,6 +1674,11 @@ def add(
     route_tags = route_tags or {}
     graph = RoadGraph(ground_roads, way_ids, roundabouts, route_tags)
     sites, rings = _sites(frame, graph, data, box, french, route_tags, possible=possible, town_entries=town_entries)
+    import frroundaboutservices
+
+    rings = frroundaboutservices.supplement(
+        frame, graph, rings, box, french, lambda arm: _urban(frame, arm.vertex, arm.spec, urban_fn),
+        city_service_sources)
     large_rings = list(_large_islands(graph, rings, ground_roads, box))
     if not sites and not large_rings and not any(known for _, known in rings):
         return []
@@ -1683,9 +1729,9 @@ def add(
                     min(_source_priority(panel) for panel in diagram_panels), -len(turns),
                     'junction' not in site.plan, site.plan['id'])
         extra = list(_rural_routes(panels, diagram_panels)) if panels and not urban else []
-        candidates.append((priority, site, panels, diagram_panels, extra, rural))
+        candidates.append((priority, site, panels, diagram_panels, extra, rural, urban))
     local_count = advances = 0
-    for _, site, panels, diagram_panels, extra, rural in sorted(candidates, key=lambda row: row[0]):
+    for _, site, panels, diagram_panels, extra, rural, urban in sorted(candidates, key=lambda row: row[0]):
         if local_count >= 10 and advances >= 4:
             break
         plan, approach = site.plan, site.approach
@@ -1761,7 +1807,9 @@ def add(
                 if not bridges:
                     continue
                 approach_graph = RoadGraph([*ground_roads, *bridges], way_ids, roundabouts)
-            line = _approach_line(approach_graph, approach, reach=reach, stop_at_junction=True)
+            # A long city approach may contain minor access roads or an outgoing slip along its same through road.
+            line = _approach_line(approach_graph, approach, reach=reach, stop_at_junction=True,
+                                  pass_minor_branches=roundabout and urban)
             owner_width = fallback[width_at] if fallback is not None else None
             for diagram in choices:
                 hit = _position(frame, plan, approach, line, diagram[width_at], clearance, advance=True,

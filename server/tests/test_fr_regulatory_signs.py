@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 import numpy as np
 
+import build_fr_regulatory_signs
 import frregulatorysigns as signs
 import furniture
 import geodesy
@@ -22,6 +23,23 @@ def roads(direction=0):
 
 
 class FrenchMappedSignsTest(unittest.TestCase):
+    def test_priority_end_compiler_only_uses_directed_entrances_once(self):
+        def way(ident, nodes, coords, **tags):
+            return dict(type='way', id=ident, nodes=nodes, tags={'highway': 'secondary', **tags},
+                        geometry=[dict(lon=x, lat=y) for x, y in coords])
+
+        entries = [
+            way(1, [1, 2], [(1., 45.), (1.01, 45.)], priority_road='end'),
+            way(2, [2, 3], [(1.01, 45.), (1.02, 45.)], priority_road='end'),
+            way(3, [4, 5], [(1., 46.), (1.01, 46.)], oneway='-1', **{'priority_road:backward': 'end'}),
+            way(4, [6, 7], [(1., 47.), (1.01, 47.)], highway='motorway', priority_road='end'),
+        ]
+        borders = SimpleNamespace(codes_at=lambda coords: ['FR'] * len(coords))
+        first, backward = build_fr_regulatory_signs.priority_end_rows(entries, borders)
+        self.assertEqual((first[0], first[3]['direction']), ('priority-end-w1-forward', '270.0'))
+        self.assertEqual((backward[0], backward[3]['direction']), ('priority-end-w3-backward', '90.0'))
+        self.assertEqual(backward[1:3], [10100000, 460000000])
+
     def test_mapped_sign_codes_preserve_exact_speed_distance_and_extent(self):
         got = signs._faces('FR:AB7,EB10;FR:B6d,M2[1500m];FR:C4a[70];FR:A17,M1[150]')
         self.assertEqual(got, (signs.Face('AB7'), signs.Face('B6D', plate=('M2', '1500 m')),
@@ -99,6 +117,29 @@ class FrenchMappedSignsTest(unittest.TestCase):
         self.assertIn(sm.print_ink(sm.BLACK), mesh.tm)
         self.assertFalse(signs.add(FRAME, roads(1), BOX, mesh, way_ids={'road': 20},
                                    country_at=lambda *_: 'BE', sites=[sign]))
+
+    def test_priority_end_way_evidence_uses_its_direction_and_yields_to_a_measured_post(self):
+        end = signs.Site('priority-end-w20-forward', (45., 40.), (signs.Face('AB7'),),
+                         bearing=270., way=20, inferred=True)
+        args = dict(way_ids={'road': 21}, country_at=lambda *_: 'FR')
+        matched, = signs.add(FRAME, roads(), BOX, sm.Mesh(), sites=[end], **args)
+        self.assertEqual((matched['kind'], matched['code'], matched['into']), ('fr-priority-end', 'AB7', [1., 0.]))
+        explicit = signs.Site('n10', (59., 35.), end.faces, bearing=270.)
+        preferred, = signs.add(FRAME, roads(), BOX, sm.Mesh(), sites=[explicit, end], **args)
+        self.assertEqual((preferred['kind'], preferred['id']), ('fr-mapped-sign', explicit.ident))
+        opposite = signs.Site('n11', (59., 45.), end.faces, bearing=90.)
+        self.assertEqual(len(signs.add(FRAME, roads(), BOX, sm.Mesh(), sites=[opposite, end], **args)), 2)
+        motorway = roads()
+        motorway[0][1].cls = 'motorway'
+        self.assertFalse(signs.add(FRAME, motorway, BOX, sm.Mesh(), sites=[end], **args))
+
+    def test_bicycle_prohibition_remaps_only_with_a_verified_direction(self):
+        prohibition = signs.Site('n12', (50., 39.), (signs.Face('B9B'),), bearing=270., way=20)
+        args = dict(way_ids={'road': 21}, country_at=lambda *_: 'FR')
+        row, = signs.add(FRAME, roads(), BOX, sm.Mesh(), sites=[prohibition], **args)
+        self.assertEqual((row['code'], row['into']), ('B9B', [1., 0.]))
+        uncertain = signs.Site('n13', (50., 40.), prohibition.faces, side=1, way=20)
+        self.assertFalse(signs.add(FRAME, roads(), BOX, sm.Mesh(), sites=[uncertain], **args))
 
     def test_ambiguous_centerline_sign_needs_direction_and_known_stacks_share_one_post(self):
         faces = (signs.Face('AB6'), signs.Face('B6D', plate=('M2', '250 m')))

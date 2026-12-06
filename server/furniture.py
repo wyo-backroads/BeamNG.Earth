@@ -689,7 +689,6 @@ def junction_props(roads, box, curb_h=0.15, left_hand=False, decks=(), signals=N
     yellow_b1 = str(country or "").upper() in YELLOW_B1_COUNTRIES   # (Sweden's and Finland's yellow give-way sign)
     rows = []
     junctions = _arms(roads)
-    link_ok = _link_check(junctions, signals)
     import islands
     ring = islands.ring_fids(roads)
     lines = [(spec.width / 2, np.asarray(pts, np.float64)) for _, spec, pts, _ in roads if len(pts) >= 2]
@@ -697,6 +696,16 @@ def junction_props(roads, box, curb_h=0.15, left_hand=False, decks=(), signals=N
     for fid, _sp, pts, _lon in roads:
         own_lines.setdefault(fid, []).append(pts)
     clearance = clearance if clearance is not None else RoadClearance(lines, decks, bounds=box)
+    if country == 'FR' and not left_hand and ring:
+        import franceroads
+        import frroundaboutlights
+
+        if franceroads.ON:
+            directed, signals = frroundaboutlights.controls(roads, ring, signals)
+            for control in directed:
+                if _owns(box, *control.point[:2]) and (row := frroundaboutlights.pole(control, clearance, ground, curb_h)):
+                    rows.append(row)
+    link_ok = _link_check(junctions, signals)
     paved = arm_lines = None
     german = de_on and de_ctx is not None
     if german:
@@ -941,6 +950,8 @@ COLLISION_BOXES = {
     "fr_urban_bollard": (.94, ((-.075, -.075, -.05, .075, .075, .94),)),
     "fr_corner_rail": (.95, ((-.73, -.07, -.05, .73, .07, .95),)),
     "fr_corner_rail_yellow": (.95, ((-.73, -.07, -.05, .73, .07, .95),)),
+    "fr_median_bollard_white": (.72, ((-.11, -.11, -.04, .11, .11, .72),)),
+    "fr_sidewalk_rail_white": (.95, ((-.70, -.06, -.04, .70, .06, .95),)),
     # the game's wooden power pole (powerlines.G_POLE): its Colmesh, the trunk and the cross-arm's head
     "hvpole": (9.96, ((-0.162, -0.162, -0.083, 0.162, 0.162, 5.803),
                       (-0.731, -0.189, 5.803, 0.769, 0.162, 9.948))),
@@ -1388,12 +1399,21 @@ def place(roads, walks, box, curb_h=0.15, wires=None, town=False, left_hand=Fals
     spacing_of = lamp_spacing(region, dense=not town)
     lighting = lighting or {}  # OSM way lighting; absent/unknown keeps the inferred rule
     mapped_lamps = list(mapped_lamps or ())
+    french_ring, french_ring_lit = {}, set()
+    if country == 'FR' and not left_hand and 'yes' in lighting.values():
+        import franceroads
+        import islands
+
+        if franceroads.ON:
+            french_ring = islands.ring_directions(roads)
+            french_ring_lit = {fid for fid, spec, _line, _lon in roads if fid in french_ring
+                               and lighting.get(fid) == 'yes' and spec.kind == 'paved' and spec.cls in MAJOR | MINOR}
     # (the mapped lamps stand instead of guessed ones along their road, which keeps its utility poles, without their
     # lamps; the other roads keep their rules)
     lamps_mapped = roads_with_points(roads, [r[1:3] for r in mapped_lamps], MAPPED_ALONG_M)
 
     def lamp_ok(fid):           # may this road get guessed lamps (posts or on its poles)?
-        return lighting.get(fid) != "no" and fid not in lamps_mapped
+        return lighting.get(fid) != "no" and fid not in lamps_mapped and fid not in french_ring_lit
     x0, y0, x1, y1 = box
     by_fid = {fid: (spec, pts) for fid, spec, pts, _ in roads}
     poles_along = roads_with_points(roads, mapped_poles, MAPPED_ALONG_M)
@@ -1417,7 +1437,12 @@ def place(roads, walks, box, curb_h=0.15, wires=None, town=False, left_hand=Fals
     def on_bed(q):              # is q on (or by) an obstacle's ground?
         return bed is not None and not bed.clear(np.array([q[0], q[1]]), None, CLEAR_OTHER_M)
     rows = []
-    lit = set()
+    lit = set(french_ring_lit)
+    if french_ring_lit:
+        import frroundaboutlights
+
+        rows.extend(frroundaboutlights.lamps(roads, french_ring, french_ring_lit, box, clearance, mapped_lamps,
+                                            ground, on_bed, curb_h))
     for wk in walks:
         fid = wk.get("fid")
         if fid is None or "pts" not in wk or fid not in by_fid:
@@ -1498,7 +1523,7 @@ def place(roads, walks, box, curb_h=0.15, wires=None, town=False, left_hand=Fals
                 if wires is not None and len(run_poles) > 1:
                     wires.extend(_own_spans(run_poles, box))
             rule = None
-        if rule is not None and lighting.get(fid) != "no":
+        if rule is not None and lighting.get(fid) != "no" and fid not in french_ring_lit:
             spacing, both = rule
             lamp_side = 1 if _h01(fid, "side") < 0.5 else -1
             if both or side == lamp_side:

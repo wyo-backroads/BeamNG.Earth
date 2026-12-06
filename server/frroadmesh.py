@@ -91,6 +91,9 @@ PICTOGRAM_OUTLINES = {
 }
 
 
+SERVICE_PICTOGRAMS = {'parking': 'P', 'information': 'i', 'hospital': '+'}
+
+
 @lru_cache(maxsize=len(PICTOGRAM_OUTLINES))
 def _pictogram_triangles(kind):
     import buildings
@@ -110,6 +113,13 @@ def _pictogram_triangles(kind):
 
 def pictogram(mesh, kind, x, z, size, *, y=LETTERING_Y, white=False):
     """Paint a flat original destination symbol with consistent front-facing winding."""
+    if kind in SERVICE_PICTOGRAMS:
+        h = size * .5
+        ink = sm.RED if kind == 'hospital' else sm.BLUE
+        mesh.face(sm.print_ink(ink), [(x-h, y, z-h), (x+h, y, z-h), (x+h, y, z+h), (x-h, y, z+h)])
+        mesh.text(SERVICE_PICTOGRAMS[kind], z, y-sm.PRINT_GAP_M, size*.69, size*.86,
+                  white=True, uppercase=False, x_offset=x, font_key='din', centre_ink=True, printed=True)
+        return
     material = sm.print_ink(sm.WHITE if white else sm.RED if kind == 'park' else sm.BLACK)
     for triangle in _pictogram_triangles(kind):
         mesh.face(material, [(x+dx*size, y, z+dz*size) for dx, dz in triangle])
@@ -291,7 +301,7 @@ def _direction_symbol(panel, name):
 
         kind = tourist_kind(name, colour='brown', symbol=explicit or panel.get('detail'))
         return {'castle': 'chateau', 'monument': 'monument', 'museum': 'monument'}.get(kind, '')
-    return explicit if explicit in PICTOGRAM_OUTLINES else ''
+    return explicit if explicit in PICTOGRAM_OUTLINES or explicit in SERVICE_PICTOGRAMS else ''
 
 
 def _direction_colour(mesh, colour, paint=False):
@@ -342,7 +352,7 @@ def local_layout(panels, *, max_base=None, separate_routes=False, advance=False)
         key = 'din' if mixed else 'l1'
         labels = list(names)
         subline = sm.clean(panel.get('subline'), False)
-        group_size = 1 if tourist or panel.get('source') == 'network' or subline else 2
+        group_size = 1 if tourist or panel.get('source') == 'network' or subline else 3 if panel.get('stack_rows') else 2
         for start in range(0, len(labels), group_size):
             group = labels[start:start+group_size]
             distances = [names[name] for name in group]
@@ -352,7 +362,7 @@ def local_layout(panels, *, max_base=None, separate_routes=False, advance=False)
             legend = max(.155 * max(sm.measure(s, key)[0] for s in group), .10 * sm.measure(subline, 'din')[0])
             width = max(1.02, min(3.15, margin + legend))
             wrap = tourist and len(_tourist_lines(group[0], .155, width - margin)) > 1
-            height = .49 if len(group) == 2 or subline or wrap else .32
+            height = .66 if len(group) == 3 else .49 if len(group) == 2 or subline or wrap else .32
             rows.append((panel, group, width, height, mixed, distances, distance_w))
     reviewed = any(row[0].get('source') == 'reviewed' for row in rows)
     if max_base is None:
@@ -422,11 +432,13 @@ def local_direction(mesh, position, travel, layout, yield_top=None):
             text_x = -.058 * side
         subline = sm.clean(panel.get('subline'), False)
         for i, (name, distance) in enumerate(zip(names, distances)):
-            zz = centre + (.105-.21*i if len(names) == 2 else 0.)
+            zz = centre + .21 * ((len(names)-1)/2 - i)
             x = text_x-side*distance_w/2
             width = w-.42-distance_w
             if symbol := _direction_symbol(panel, name):
-                pictogram(mesh, symbol, x-width/2+.112, zz, .208, white=white)
+                shared = panel.get('stack_rows') and panel.get('symbol') == symbol
+                if not shared or i == 0:
+                    pictogram(mesh, symbol, x-width/2+.112, centre if shared else zz, .208, white=white)
                 x += .125
                 width -= .25
             zz += .058 if subline else 0.
@@ -438,7 +450,7 @@ def local_direction(mesh, position, travel, layout, yield_top=None):
                 lettering(mesh, name, zz, .155, width, white=white, x=x, mixed=mixed)
             if distance:
                 x = text_x + side * ((w-.42)/2-distance_w/2)
-                lettering(mesh, distance, zz if len(names) == 2 else centre, .155, distance_w-.09, white=white, x=x)
+                lettering(mesh, distance, zz, .155, distance_w-.09, white=white, x=x)
         if subline:
             _italic_label(mesh, subline, text_x-side*distance_w/2, centre-.106, .108, w-.46-distance_w, colour)
         z += h + .032
@@ -551,7 +563,8 @@ def _roundabout_registers(panel):
         if name not in colours and colour not in ('blue', 'green') and normalized in ('TOUTES DIRECTIONS', 'AUTRES DIRECTIONS'):
             colour = 'green'
         italic = bool(panel.get('local') or panel.get('italic') or normalized.startswith('TERMINAL '))
-        yield sm.clean(name, False), colour, frdestinations.pictogram(name, explicit), italic
+        icon = explicit if explicit in SERVICE_PICTOGRAMS else frdestinations.pictogram(name, explicit)
+        yield sm.clean(name, False), colour, icon, italic
     for ref in marks:
         yield ref, 'route', '', False
 
@@ -570,7 +583,7 @@ def _roundabout_route_rows(refs):
         yield ' / '.join(ref for ref, _ in row), 'route', '', False
 
 
-def _roundabout_stack(registers):
+def _roundabout_stack(registers, reviewed=False):
     refs = [text for text, colour, _, _ in registers if colour == 'route']
     registers = [row for row in registers if row[1] != 'route']
     mixed = (any(colour == 'blue' and icon == 'motorway' for _, colour, icon, _ in registers)
@@ -585,7 +598,7 @@ def _roundabout_stack(registers):
             colour = register[1]
             bands[colour if colour in bands else 'white'].append(register)
         # Retain each verified band before filling any remaining space.
-        remaining = 4 - sum(bool(rows) for rows in bands.values())
+        remaining = (5 if reviewed else 4) - sum(bool(rows) for rows in bands.values())
         stack = []
         for rows in bands.values():
             if rows:
@@ -602,7 +615,7 @@ def _roundabout_stack(registers):
 
 
 def roundabout_layout(panels, *, unlabelled=()):
-    exits = {}
+    branches = {}
     seen_names = {}
     network_names = {}
     for panel in sorted(panels, key=_is_tourist):
@@ -612,23 +625,41 @@ def roundabout_layout(panels, *, unlabelled=()):
         # A surveyed diagram may depict an oblique outlet as a side branch.
         if panel['source'] == 'reviewed' and panel.get('diagram_turn') == 'right' and panel.get('angle', 0.) < -15.:
             key = 'right'
-        if key in exits and panel['exit'] != exits[key]['exit']:
-            continue
-        current = exits.setdefault(key, dict(panel, names=[], registers=[]))
-        seen = seen_names.setdefault(key, set())
+        branch = key, tuple(panel['exit'])
+        current = branches.setdefault(branch, dict(panel, names=[], registers=[]))
+        seen = seen_names.setdefault(branch, set())
         for register in _roundabout_registers(panel):
             if panel['source'] == 'network':
-                network_names.setdefault(key, set()).add(register[0])
+                network_names.setdefault(branch, set()).add(register[0])
             if register[0] not in seen:
                 seen.add(register[0])
                 current['registers'].append(register)
-    for turn, panel in exits.items():
-        panel['registers'] = _roundabout_stack(panel['registers'])
+    for panel in branches.values():
+        panel['registers'] = _roundabout_stack(panel['registers'], reviewed=panel['source'] == 'reviewed')
         panel['names'] = [name for text, colour, _, _ in panel['registers']
                           for name in (frrouterefs.labels(text) if colour == 'route' else (text,))]
-    exits = {turn: panel for turn, panel in exits.items() if panel['registers']}
+    exits = {}
+    retained = set()
+    for turn in dict.fromkeys(branch[0] for branch in branches):
+        available = [(branch, panel) for branch, panel in branches.items() if branch[0] == turn and panel['registers']]
+        if not available:
+            continue
+        if turn != 'straight':
+            # A second arrow requires a separately measured direction from the live approach. This also
+            # keeps labels and route badges from drifting onto a duplicate or unverified nearby exit.
+            distinct = [available[0]]
+            for branch, panel in available[1:]:
+                angle = panel.get('angle')
+                if angle is not None and all(other.get('angle') is not None and abs(angle-other['angle']) >= 7.
+                                             for _, other in distinct):
+                    distinct.append((branch, panel))
+            available = sorted(distinct, key=lambda row: abs(row[1].get('angle') or 0.))
+        suffixes = ('',) if turn == 'straight' else ('', '-lower', '-lowest')
+        for suffix, (branch, panel) in zip(suffixes, available):
+            exits[turn + suffix] = panel
+            retained.add(branch)
     if (any(panel.get('live_destination') for panel in exits.values())
-            or any(names.intersection(exits[turn]['names']) for turn, names in network_names.items() if turn in exits)):
+            or any(network_names.get(branch, set()).intersection(branches[branch]['names']) for branch in retained)):
         for turn in unlabelled:
             if turn in ('left', 'straight', 'right') and turn not in exits:
                 exits[turn] = {'turn': turn, 'source': 'network', 'names': [], 'registers': []}
@@ -637,7 +668,7 @@ def roundabout_layout(panels, *, unlabelled=()):
     longest = max((sm.measure(txt if italic else sm.clean(txt), 'din' if italic else 'l1')[0]
                    for p in exits.values() for txt, colour, _, italic in p['registers'] if colour != 'route'),
                   default=0.)
-    rich = any(len(p['registers']) > 2 or any(icon or italic or (colour == 'route' and ' / ' in text)
+    rich = any('-' in turn for turn in exits) or any(len(p['registers']) > 2 or any(icon or italic or (colour == 'route' and ' / ' in text)
                                               for text, colour, icon, italic in p['registers'])
                for p in exits.values())
     if not rich:
@@ -649,7 +680,9 @@ def roundabout_layout(panels, *, unlabelled=()):
 
 
 def _roundabout_track_rows(exits):
-    side = max((len(panel['registers']) for turn, panel in exits.items() if turn != 'straight'), default=0)
+    columns = [[len(panel['registers']) for turn, panel in exits.items() if turn.startswith(side)]
+               for side in ('left', 'right')]
+    side = max(sum(col) + 2 * max(0, len(col)-1) for col in columns)
     return side, len(exits.get('straight', {}).get('registers', ()))
 
 
@@ -704,7 +737,8 @@ def roundabout(mesh, position, travel, layout, *, distance_m=None, straight_stub
     detailed = h > 1.92
     side_rows, ahead_rows = _roundabout_track_rows(exits)
     cx = .31 if 'left' in exits and 'right' not in exits else -.31 if 'right' in exits and 'left' not in exits else 0.
-    cz = bottom + (.86 if detailed else .68)
+    multiple = any('-' in turn for turn in exits)
+    cz = bottom + (1.06 if multiple else .86 if detailed else .68)
     ring = np.array([cx, cz])
 
     def ink(points):
@@ -721,7 +755,7 @@ def roundabout(mesh, position, travel, layout, *, distance_m=None, straight_stub
 
     radius = .40 if detailed else .34
     stroke_half = .052 if detailed else .042
-    radians = np.deg2rad(np.linspace(-90., 203., 36))
+    radians = np.deg2rad(np.linspace(-90., 243. if multiple else 203., 40 if multiple else 36))
     circle = np.c_[dnp.cos(radians), dnp.sin(radians)]
     for a, b in zip(circle, circle[1:]):
         ink([ring + a*radius, ring + b*radius, ring + b*radius*.697, ring + a*radius*.697])
@@ -729,7 +763,8 @@ def roundabout(mesh, position, travel, layout, *, distance_m=None, straight_stub
     if straight_stub and 'straight' not in exits:
         stroke(ring + np.array([0., .8*radius]), ring + np.array([0., radius+.22]), stroke_half)
     for turn, panel in exits.items():
-        horizontal = -1. if turn == 'left' else 1. if turn == 'right' else 0.
+        side = turn.split('-')[0]
+        horizontal = -1. if side == 'left' else 1. if side == 'right' else 0.
         if horizontal:
             # Preserve the side of the real exit, with enough space for the label block.
             dy = .24 if abs(panel.get('angle', 90.)) < 75. else .05
@@ -746,6 +781,16 @@ def roundabout(mesh, position, travel, layout, *, distance_m=None, straight_stub
                 label_z = bottom + 1.24 + .27*(len(panel['registers'])-.5)
                 if not ahead_rows:
                     label_z += .5 * max(0., h - max(2.35, 1.51 + .27*side_rows))
+                column = [key for key in exits if key.startswith(side)]
+                if len(column) > 1:
+                    index = column.index(turn)
+                    angles = (50., 124.) if len(column) == 2 else (48., 86., 132.)
+                    angle = math.radians(angles[index])
+                    ray = np.array([horizontal * math.sin(angle), math.cos(angle)])
+                    end = ring + ray * .77
+                    below = column[index + 1:]
+                    offset = sum(.27*len(exits[key]['registers']) + .45 for key in below)
+                    label_z = bottom + .89 + offset + .27 * (len(panel['registers']) - 1)
         else:
             ray = np.array([0., 1.])
             end = ring + ray * .69

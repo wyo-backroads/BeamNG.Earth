@@ -82,6 +82,69 @@ class FrenchUrbanFurnitureTest(TestCase):
         narrow = {**walk(), 'w': 1.60, 'pts': LINE + (0., 4.60, 0.)}
         self.assertEqual(street_rows(footway=narrow), [])
 
+    def test_large_urban_white_rails_leave_room_and_respect_gaps(self):
+        spec = SPEC._replace(cls='primary', width=8., kmh=50)
+        streets = [('road', spec, LINE, None)]
+        footway = {**walk(), 'pts': LINE + (0., 5.45, 0.)}
+        crossings = [{'a': np.array([0., -4., 0.]), 'b': np.array([0., 4., 0.]), 'w': 3.}]
+        drives = [{'n': [[20., 3.], [20., 9.]], 'w': 4.}]
+        barrier = [np.array([[33., 4.5], [50., 4.5]])]
+        traffic = furniture.RoadClearance([(spec.width / 2, LINE)], bounds=BOX)
+
+        def place(box, slab, props=()):
+            return urban.augment(FRAME, box, [], [slab], BUILDINGS, streets, drives, [], barrier, [],
+                                 lambda x, y: .04*x, list(props), clearance=traffic, crossings=crossings)
+
+        rows = place(BOX, footway)
+        rails = [r for r in rows if r[0] == urban.WHITE_RAIL]
+        self.assertGreater(len(rails), 8)
+        self.assertFalse(any(r[0] == urban.BOLLARD for r in rows))
+        for row in rails:
+            self.assertGreater(abs(row[1]), 3.5)
+            self.assertGreater(abs(row[1] - 20.), 2.75)
+            self.assertLess(row[1], 32.3)
+            self.assertAlmostEqual(row[2], 4.42, places=2)
+            self.assertGreater(6.90 - row[2] - urban.WHITE_RAIL_DEPTH, 1.4)
+            np.testing.assert_allclose(np.array(row[8:]).reshape(3, 3) @
+                                       np.array(row[8:]).reshape(3, 3).T, np.eye(3), atol=1e-7)
+        halves = place((-52., -20., 0., 20.), footway) + place((0., -20., 52., 20.), footway)
+        self.assertEqual(sorted(rows), sorted(halves))
+        mapped = ['bollard', *rails[0][1:]]
+        self.assertNotIn(rails[0], place(BOX, footway, props=[mapped]))
+        small = {**footway, 'w': 1.8, 'pts': LINE + (0., 4.9, 0.)}
+        self.assertFalse(any(r[0] == urban.WHITE_RAIL for r in place(BOX, small)))
+        # WorldCover marks athletic fields as open land. A real raised walk on
+        # a local-speed street can still host a rail beside the pitch.
+        default = {**footway, 'w': 1.95, 'pts': LINE + (0., 4.975, 0.)}
+        props = []
+        park_street = [('road', spec._replace(urban=False), LINE, None)]
+        streetfront.tile(FRAME, BOX, [], [default], [], [], park_street, [], [], ground, 'FR', False, props=props)
+        self.assertTrue(any(r[0] == urban.WHITE_RAIL for r in props))
+
+    def test_median_posts_need_one_raised_slab_between_opposing_roads(self):
+        spec = SPEC._replace(cls='primary', width=8., kmh=50, oneway=True, dir=1, median=9.6)
+        other = LINE + (0., 9.6, 0.)
+        first = {'fid': 'east', 'pts': LINE + (0., 4.30, 0.), 'side': 1, 'w': .60, 'median': True}
+        second = {'fid': 'west', 'pts': other[::-1] - (0., 4.30, 0.), 'side': 1, 'w': .60, 'median': True}
+        crossings = [{'a': np.array([0., -4., 0.]), 'b': np.array([0., 13.6, 0.]), 'w': 3.}]
+
+        def place(walks, other_road=other[::-1], opposite=spec):
+            paths = [('east', spec, LINE, None), ('west', opposite, other_road, None)]
+            traffic = furniture.RoadClearance([(sp.width / 2, line) for _, sp, line, _ in paths], bounds=BOX)
+            return urban.augment(FRAME, BOX, [], walks, [], paths, [], [], [], [], ground, [],
+                                 clearance=traffic, crossings=crossings)
+
+        rows = place([first, second])
+        self.assertGreater(len(rows), 14)
+        self.assertEqual(rows, place([second, first]))
+        self.assertEqual(rows, place([first, {**second, 'side': -1, 'pts': second['pts'][::-1]}],
+                                     other, spec._replace(dir=-1)))
+        self.assertEqual({r[0] for r in rows}, {urban.WHITE_MEDIAN_POST})
+        self.assertTrue(all(abs(r[1]) > 3.1 and 4.35 <= r[2] <= 4.49 for r in rows))
+        self.assertEqual(place([{**first, 'median': False}, {**second, 'median': False}]), [])
+        self.assertEqual(place([first, second], other), [])
+        self.assertEqual(place([{**first, 'height': 0.}, second]), [])
+
     def test_french_tiles_replace_mailbox_and_bench_assets_at_serialization(self):
         props = [['postbox_eu', 3., 2., .15, 280., 1., 1.6, 0.], ['bench', 5., 2., .15, 10., 1., .9, 0.]]
         with TemporaryDirectory() as directory:

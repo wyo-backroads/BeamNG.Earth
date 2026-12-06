@@ -9,6 +9,7 @@ from collections import defaultdict
 from datetime import datetime
 import gzip
 import json
+import math
 from pathlib import Path
 import re
 import sys
@@ -28,7 +29,7 @@ CODES = ('A1A', 'A1B', 'A1C', 'A1D', 'A3', 'A3A', 'A3B', 'A4', 'A13A', 'A13B', '
          'B9D', 'B9F', 'B9G', 'B9H', 'B15', 'B16', 'B21-1', 'B21-2', 'B21A1', 'B21A2',
          'B21B', 'B21C1', 'B21C2', 'B21D1', 'B21D2', 'B21E', 'B22A', 'B22B', 'B25', 'B26', 'B31',
          'B33', 'B34', 'B34A', 'B40', 'B41', 'B43', 'B44', 'B58', 'B59',
-         'C1A', 'C4A', 'C4B', 'C12', 'C13A', 'CE22')
+         'C1A', 'C4A', 'C4B', 'C12', 'C13A', 'C113', 'C114', 'CE22')
 SIGN = re.compile(r'(?:^|[,;])\s*(?:FR:\s*)?(?:' + '|'.join(CODES) + r')(?=$|[\s,;\[(])', re.I)
 MOTOR_ROADS = {'motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'unclassified', 'residential',
                'living_street', 'service', 'road', 'motorway_link', 'trunk_link', 'primary_link',
@@ -49,9 +50,10 @@ class Extract:
             self.nodes[ident] = (version, round(lon * 1e7), round(lat * 1e7), values)
 
     def way(self, ident, highway, refs):
-        if highway in MOTOR_ROADS:
+        if highway in MOTOR_ROADS or highway == 'cycleway':
             for nid in refs:
-                if nid in self.nodes:
+                if nid in self.nodes and (highway != 'cycleway' or any(
+                        re.search(r'\b(?:C113|C114|B9B)\b', value, re.I) for value in self.nodes[nid][-1].values())):
                     self.ways[nid].add(ident)
 
 
@@ -115,6 +117,54 @@ def rows(extract, borders):
             yield [ident, lon, lat, tags, next(iter(matches)) if len(matches) == 1 else None]
 
 
+def _angle(a, b):
+    dx = (b['lon']-a['lon']) * math.cos(math.radians(a['lat']))
+    return math.atan2(dx, b['lat']-a['lat'])
+
+
+def priority_end_rows(entries, borders):
+    """Derive the AB7 face and approach only from a way bearing OSM's end-of-priority tag."""
+    candidates = {}
+    for entry in entries:
+        tags = entry.get('tags', {})
+        geometry = entry.get('geometry', ())
+        nodes = entry.get('nodes', ())
+        highway = tags.get('highway', '')
+        if (entry.get('type') != 'way' or highway not in MOTOR_ROADS or highway.startswith('motorway')
+                or len(geometry) < 2 or len(nodes) != len(geometry)):
+            continue
+        oneway = {'yes': 1, 'true': 1, '1': 1, '-1': -1}.get(tags.get('oneway'), 0)
+        for sense, direction in ((1, 'forward'), (-1, 'backward')):
+            if oneway and oneway != sense:
+                continue
+            default = tags.get('priority_road') if sense == (oneway or 1) else None
+            if tags.get('priority_road:'+direction, default) != 'end':
+                continue
+            points = geometry[::sense]
+            start = points[0]
+            nxt = next((p for p in points[1:] if p != start), None)
+            if nxt is None:
+                continue
+            finish = points[-1]
+            prev = next(p for p in reversed(points[:-1]) if p != finish)
+            key = entry['id'], direction
+            candidates[key] = (nodes[::sense][0], nodes[::sense][-1], start['lat'], start['lon'],
+                               _angle(start, nxt), _angle(prev, finish))
+
+    countries = borders.codes_at([(r[2], r[3]) for r in candidates.values()])
+    french = {k: row for (k, row), country in zip(candidates.items(), countries) if country == 'FR'}
+    ends = defaultdict(list)
+    for _, end, _, _, _, angle in french.values():
+        ends[end].append(angle)
+    for (way, direction), (start, _, lat, lon, angle, _) in sorted(french.items()):
+        # An end tag duplicated on contiguous subdivisions denotes one entrance.
+        if any(math.cos(angle - prev) > .80 for prev in ends[start]):
+            continue
+        bearing = (math.degrees(angle) + 180.) % 360.
+        yield [f'priority-end-w{way}-{direction}', round(lon*1e7), round(lat*1e7),
+               {'traffic_sign': 'FR:AB7', 'direction': f'{bearing:.1f}'}, way]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('sources', nargs='+', help='OSM XML, Overpass JSON, PBF paths or a PBF URL')
@@ -123,19 +173,34 @@ def main():
                         help='ISO date or timestamp of the source extraction')
     parser.add_argument('--coverage', choices=('national', 'local'), required=True)
     parser.add_argument('--source-url', help='Public URL of the snapshot or query endpoint, for provenance')
+    parser.add_argument('--priority-ends', action='store_true', help='Read directed priority_road=end way geometries from Overpass JSON')
+    parser.add_argument('--cycle-ends', action='store_true', help='Keep only nodes carrying the C114 cycle facility end face')
     parser.add_argument('--out', type=Path, default=ROOT / 'server/data/fr_regulatory_signs.json.gz')
     args = parser.parse_args()
     from countrybounds import BandIndex
 
-    extract = Extract()
-    for source in args.sources:
-        if source.endswith(('.xml', '.osm')):
-            xml_input(source, extract)
-        elif source.endswith('.json'):
-            overpass_input(source, extract)
-        else:
-            pbf_input(source, extract)
-    sites = list(rows(extract, BandIndex(args.country_bands)))
+    borders = BandIndex(args.country_bands)
+    if args.priority_ends:
+        entries = []
+        for source in args.sources:
+            with open(source, encoding='utf-8') as stream:
+                data = json.load(stream)
+            if data.get('remark'):
+                parser.error(f'{source} is an incomplete Overpass response')
+            entries.extend(data['elements'])
+        sites = list(priority_end_rows(entries, borders))
+    else:
+        extract = Extract()
+        for source in args.sources:
+            if source.endswith(('.xml', '.osm')):
+                xml_input(source, extract)
+            elif source.endswith('.json'):
+                overpass_input(source, extract)
+            else:
+                pbf_input(source, extract)
+        sites = list(rows(extract, borders))
+    if args.cycle_ends:
+        sites = [row for row in sites if any(re.search(r'\bC114\b', row[3].get(key, ''), re.I) for key in SIGN_KEYS)]
     if not sites:
         parser.error('no matching French mapped sign nodes found')
     data = {'format': 1, 'license': 'ODbL-1.0', 'source': 'OpenStreetMap contributors',

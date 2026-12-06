@@ -1,0 +1,78 @@
+{
+  "bne_fr_poster_frame": {
+    "name": "bne_fr_poster_frame",
+    "mapTo": "bne_fr_poster_frame",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.69,
+          0.71,
+          0.71,
+          1.0
+        ],
+        "metallicFactor": 0.35,
+        "roughnessFactor": 0.44
+      }
+    ],
+    "persistentId": "dd4b5970-00e8-551b-af11-c85540e30fdb"
+  },
+  "bne_fr_poster_seal": {
+    "name": "bne_fr_poster_seal",
+    "mapTo": "bne_fr_poster_seal",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.068,
+          0.074,
+          0.081,
+          1.0
+        ],
+        "roughnessFactor": 0.65
+      }
+    ],
+    "persistentId": "6da634ce-ec0d-57ff-83f5-399d08f0b7ec"
+  },
+  "bne_fr_poster_bottes_ink": {
+    "name": "bne_fr_poster_bottes_ink",
+    "mapTo": "bne_fr_poster_bottes_ink",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_posters/bottes.color.dds",
+        "roughnessFactor": 0.71
+      }
+    ],
+    "persistentId": "1bad6ee8-a664-58aa-a620-36b5c9ed7c9b"
+  },
+  "bne_fr_poster_football_ink": {
+    "name": "bne_fr_poster_football_ink",
+    "mapTo": "bne_fr_poster_football_ink",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_posters/football.color.dds",
+        "roughnessFactor": 0.71
+      }
+    ],
+    "persistentId": "d70ea31b-7ff2-5254-8ceb-a15afa3d675c"
+  },
+  "bne_fr_poster_marche_ink": {
+    "name": "bne_fr_poster_marche_ink",
+    "mapTo": "bne_fr_poster_marche_ink",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_posters/marche.color.dds",
+        "roughnessFactor": 0.71
+      }
+    ],
+    "persistentId": "ae47bc87-46d6-5e88-86b0-25d9cf615986"
+  }
+}

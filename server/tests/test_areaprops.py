@@ -293,6 +293,22 @@ class PlacesTest(unittest.TestCase):
         mapped = {'bench': [(-1., 2.), (-4., 2.), (-8., 2.)]}
         self.assertEqual(places.drop_inferred(split, mapped, french=True), [bench(46.)])
 
+    def test_french_bench_near_a_road_faces_it_even_inside_a_park(self):
+        from types import SimpleNamespace
+
+        infra = feats('infrastructure', [
+            ('south', mapgeom.POINT, [[[-5., -6.]]], 'bench', {}),
+            ('north', mapgeom.POINT, [[[-5., 6.]]], 'bench', {}),
+            ('directed', mapgeom.POINT, [[[5., 6.]]], 'bench', {'direction': 'N'}),
+        ])
+        land = feats('land_use', [('park', mapgeom.POLYGON, [rect(-16., 4., 16., 20.)], 'park', {})])
+        street = [('road', SimpleNamespace(width=8., cls='primary'),
+                   np.array([[-32., 0., 0.], [32., 0., 0.]]), None)]
+        md = FakeMD(infrastructure=infra, land_use=land)
+        rows = places.street_rows(FRAME, BOX, md, flat, street, 'FR', keys=KEYS, french=True)
+        directions = {(r[1], r[2]): r[4] for r in rows}
+        self.assertEqual(directions, {(-5., -6.): 0., (-5., 6.): 180., (5., 6.): 0.})
+
     def test_a_hydrant_at_a_junction_corner_lands_off_every_road(self):
         # (the player's report 5T7V9FNQ: a hydrant mapped 2-3 m from the lines of the roads meeting at a corner was
         # pushed off one onto the next) and one on a junction no spot within reach clears is left out

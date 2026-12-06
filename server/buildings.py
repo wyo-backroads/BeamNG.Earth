@@ -2004,9 +2004,11 @@ def _walls(m, spec, ring, z0, z_eave, mat_idx, lite=False, hole=False, detail=Tr
     band = spec.band or (0, 1)
     good = list(band[2]) if len(band) > 2 else []
     door = spec.door
-    lobby = bool(spec.shop) and not spec.wall and str(spec.facade or "").startswith(OFFICE) \
+    upper_part = spec.fr_materials and (spec.min_h or 0.) > .5
+    shop = bool(spec.shop) and not upper_part
+    lobby = shop and not spec.wall and str(spec.facade or "").startswith(OFFICE) \
         and spec.cls not in LOBBY_NOT
-    mats = [mat_idx[spec.facade], mat_idx[LOBBY if lobby else SHOP] if (spec.shop or spec.wall) else None,
+    mats = [mat_idx[spec.facade], mat_idx[LOBBY if lobby else SHOP] if (shop or spec.wall) else None,
             mat_idx["bne_bld_fac_white"] if spec.wall else None]
     # each window its own brightness at night (see WIN_CELLS): the bands whose floors start at a hashed cell, near tiles
     # in runs of two band lengths (the shopfronts' two bays: a bay each)
@@ -2025,13 +2027,29 @@ def _walls(m, spec, ring, z0, z_eave, mat_idx, lite=False, hole=False, detail=Tr
     P, UV, mid = fast._ef.building_walls_np(
         np.ascontiguousarray(np.asarray(ring, np.float64)[:, :2]), float(z0), float(z_eave), bool(spec.wall),
         bool(spec.plain), int(band[0]), int(band[1]), [int(g) for g in good], int(floors), float(floor_h),
-        bool(spec.shop), int(door[0]) if door else -1, float(door[1]) if door else 0.0, spec.roof == "flat",
+        shop, int(door[0]) if door else -1, float(door[1]) if door else 0.0, spec.roof == "flat",
         float(spec.seed) if isinstance(spec.seed, float) else 0.0, spec.windows is False,
-        int(spec.front) if spec.front is not None else -1, bool(lite or spec.fr_hospital), constants, vary,
+        int(spec.front) if spec.front is not None and not upper_part else -1,
+        bool(lite or spec.fr_hospital), constants, vary,
         WIN_CELLS if spec.wall else [],
         [-1] if hole else [int(e) for e in (spec.street or ())],    # (a shop's ground floor on its street walls: doors())
         LOBBY_BAND if lobby else None)
     if len(mid):
+        # A large mapped ground floor still gets a human-scale storefront. Fill the wall up to the first
+        # floor line with matching plaster, retaining the texture's full vertical UV range on the shop.
+        if spec.fr_materials and shop and not lobby and floor_h > GROUND_FLOOR_SHOP_M and np.any(mid == 1):
+            wall = P.reshape(-1, 4, 3)
+            cap = z_eave - floors * floor_h + GROUND_FLOOR_SHOP_M
+            split = (mid == 1) & (wall[:, 2, 2] > cap + .04) & (wall[:, 0, 2] < cap)
+            if split.any():
+                upper = wall[split].copy()
+                upper[:, :2, 2] = cap
+                wall[split, 2:, 2] = cap
+                upper_uv = np.zeros((len(upper), 4, 2), np.float64)
+                upper_uv[:, 1:3, 0] = np.linalg.norm(upper[:, 1, :2]-upper[:, 0, :2], axis=1)[:, None] / SIDING_UV_M
+                upper_uv[:, :, 1] = (upper[:, :, 2] - cap) / SIDING_UV_M
+                m.quads(upper.ravel(), upper_uv.ravel(), np.zeros(len(upper), np.uint8),
+                        [(MATERIALS.index(STUCCO), mats[0][1])])
         m.quads(P, UV, mid, mats)
         if detail and not (lite or hole) and spec.fr_detail and (spec.min_h or 0.) <= .5:
             frurban.facade_detail(m, spec, ring, z_eave, mat_idx, P, UV, mid)

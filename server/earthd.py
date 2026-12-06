@@ -3545,6 +3545,7 @@ class Server:
         marks = []                  # stall lines along parking aisles (parking.finish_markings adds the lot polygons')
         near_roads = []             # the ground carriageways near the tile (the median barriers': medians.tile_rows)
         median_clearance = [] if country == "FR" else None
+        frontage_crossings = [] if frontage_country == "FR" else None
         nkeys = roadsmod.cells_of_tile(anchor.frame, tx, ty, blockworker.SIGNALS_MARGIN_M)
         # (Germany's mapped nodes too: its junction signs on, the junctions it decides reach into Germany)
         de_nodes = designsmod.reads_here(designsmod.enabled(self.dej_on), anchor.frame, designsmod.tile_reach(box))
@@ -3561,8 +3562,8 @@ class Server:
         french_parking_kit = ([] if signs is not None and (country == 'FR' or frontage_country == 'FR')
                               and euguardrails.enabled() else None)
         pole_profile = Server.pole_profile(self, anchor)
-        signal_keys, french_priority_warnings, rural_services, school_sources = blockworker._french_roadside_inputs(
-            self.mapdata, anchor.frame, tx, ty, pole_profile, nkeys) if signs is not None else (nkeys, None, None, None)
+        signal_keys, french_priority_warnings, rural_services, school_sources, city_services = blockworker._french_roadside_inputs(
+            self.mapdata, anchor.frame, tx, ty, pole_profile, nkeys) if signs is not None else (nkeys, None, None, None, None)
         french_regulatory_signs = [] if french_priority_warnings is not None else None
         construction = []
         school_paint = [] if school_sources is not None else None
@@ -3595,6 +3596,7 @@ class Server:
                                                                                   self.anchor_q(anchor)),
                                      terrain_paint=self.surface is not None, cover_out=cover, marks=marks,
                                      roads_out=near_roads, median_clearance_out=median_clearance,
+                                     crosswalks_out=frontage_crossings,
                                      roadside_jobs=roadside_jobs, gore_planners=gore_planners,
                                      route_layers=lambda keys: blockworker._de_routes(self.mapdata, keys),
                                      route_roads=lambda keys: blockworker._roundabout_roads(self.mapdata, keys, road_keys),
@@ -3606,6 +3608,7 @@ class Server:
                                                                      regulatory_signs_out=french_regulatory_signs),
                                      french_crossings=french_crossings, french_parking_zones=french_parking_zones,
                                      french_priority_warnings=french_priority_warnings, rural_services_sources=rural_services,
+                                     city_service_sources=city_services,
                                      french_regulatory_signs=french_regulatory_signs, school_paint_out=school_paint,
                                      school_sources=school_sources,
                                      construction=(construction, lambda: blockworker._worksite_sources(
@@ -3660,7 +3663,8 @@ class Server:
                                                mapped_drives, drives, lambda x, y: roadmeshmod.drawn_ground(
                                                    anchor.frame, drawn, np.c_[x, y], self.anchor_q(anchor)),
                                                frontage_country, self.left_hand(anchor), redrape=True, props=props,
-                                               grass=front_grass, furniture_clearance=clearance[0] if clearance else None)
+                                               grass=front_grass, furniture_clearance=clearance[0] if clearance else None,
+                                               crossings=frontage_crossings or ())
             chunks += paving
             if frontage_country and front_grass is not None:
                 key = f"{anchor.frame.lat0:.8f}:{anchor.frame.lon0:.8f}:{tx}:{ty}"
@@ -3946,6 +3950,13 @@ class Server:
         radar_props, speed_traps = radars.tile_rows(anchor.frame, box, self.mapdata, elev, self.road_widths, urban)
         if radar_props:
             props = (props or []) + radar_props
+        if props is not None and frontage_country == 'FR' and euguardrails.enabled():
+            import roadrecovery
+
+            roadrecovery.detail('French town poster panels', blockworker._add_town_posters,
+                                anchor.frame, box, near_roads, walks, chunks, drives,
+                                lambda xy: roadmeshmod.drawn_ground(anchor.frame, drawn, xy, q),
+                                sign_obstacles, props, signs)
         import racedig              # (BNE_RACEWAY_DIG: no prop, pole or wire end on a racetrack's band)
         racedig.tile_clear(anchor.frame, cells, props, wires, elev, self.mapdata)
         if toll_plazas:

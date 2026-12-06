@@ -27,6 +27,8 @@ import signshards
 
 DATA = Path(__file__).with_name('data') / 'fr_regulatory_signs.json.gz'
 RADIO_DATA = DATA.with_name('fr_radio_signs.json.gz')
+PRIORITY_ENDS = DATA.with_name('fr_priority_ends.json.gz')
+CYCLE_DATA = DATA.with_name('fr_cycle_signs.json.gz')
 WINTER_DATA = DATA.with_name('fr_winter_signs.json.gz')
 WINTER_PASSES = DATA.with_name('fr_winter_passes.json.gz')
 WINTER_ZONES = DATA.with_name('fr_winter_zones.json.gz')
@@ -40,6 +42,9 @@ ICE_CODES = frozenset(('A4',))
 CHAIN_CODES = frozenset(('B26', 'B44'))
 ZONE_CODES = frozenset(('B58', 'B59'))
 WINTER_CODES = ICE_CODES | CHAIN_CODES | ZONE_CODES
+PRIORITY_END_CODES = frozenset(('AB7',))
+CYCLE_INFORMATION = frozenset(('C113', 'C114'))
+REMAP_CODES = PRIORITY_END_CODES | CYCLE_INFORMATION | {'B9B'}
 PASS_CLASSES = frozenset(('primary', 'secondary', 'tertiary', 'unclassified'))
 TAG_SIDES = {'forward': 1, 'backward': -1}
 DIRECTED_TAGS = ('traffic_sign:forward', 'traffic_sign:backward')
@@ -244,7 +249,8 @@ def _source_rows(source, inferred, allowed=ICE_CODES):
 def _bundle():
     buckets = defaultdict(list)
     digests = []
-    sources = ((DATA, None), (RADIO_DATA, None), (STREET_RESTRICTIONS, None), (WINTER_DATA, None),
+    sources = ((DATA, None), (RADIO_DATA, None), (STREET_RESTRICTIONS, None), (WINTER_DATA, None), (CYCLE_DATA, None),
+               (PRIORITY_ENDS, PRIORITY_END_CODES),
                (WINTER_PASSES, ICE_CODES), (WINTER_ZONES, ZONE_CODES), (WINTER_CHAIN, CHAIN_CODES | ICE_CODES))
     for path, allowed in sources:
         try:
@@ -265,7 +271,7 @@ def _bundle():
 
 
 def version():
-    return frwarningart.SIGNATURE + ':ab2-mapped:' + (_bundle()[1] or 'no-mapped-regulatory-index')
+    return frwarningart.SIGNATURE + ':regulatory-cycle-priority:' + (_bundle()[1] or 'no-mapped-regulatory-index')
 
 
 def _in_frame(frame, rows):
@@ -337,12 +343,19 @@ def _road_candidates(roads):
 def _match(site, roads, way_ids, parallel=False):
     at = np.asarray(site.xy)
     best = []
-    chain_section = site.inferred and any(face.code in CHAIN_CODES for face in site.faces)
+    codes = {face.code for face in site.faces}
+    chain_section = site.inferred and bool(codes & CHAIN_CODES)
+    priority_end = site.inferred and codes == PRIORITY_END_CODES
     for fid, spec, line, lo, hi in roads:
         exact = site.way is None or site.way == way_ids.get(fid)
-        if not exact and not site.inferred:
+        # Remap rare explicit signs across GERS splits only with absolute facing
+        # or a one-way carriageway. A bare two-way road can reverse its axis.
+        directed_remap = bool(codes & REMAP_CODES) and (site.bearing is not None or spec.oneway)
+        if not exact and not (site.inferred or directed_remap):
             continue
         good_class = spec.cls in PASS_CLASSES or chain_section and spec.cls == 'trunk'
+        if priority_end:
+            good_class = spec.cls in PASS_CLASSES | {'trunk', 'residential', 'living_street'}
         if site.inferred and (not good_class or spec.kind != 'paved' or getattr(spec, 'link', False)):
             continue
         # A centreline pin can survive an Overture way merge or split when
@@ -500,31 +513,41 @@ def priority_anchors(frame, box, roads, way_ids, mapped_sites=()):
 
 
 def add(frame, roads, box, mesh, *, way_ids, country_at, mapped_sites=(), ground=None, obstacles=None,
-        decks=(), guardrails=(), pavement_rings=(), occupied=(), roundabout_arrows=(), sites=None):
+        decks=(), guardrails=(), pavement_rings=(), occupied=(), roundabout_arrows=(), sites=None,
+        cycle_roads=None):
     """Fit verified regulatory/information signs to the visible shoulder."""
     bundled = nearby(frame, box) if sites is None else sites
     pins = _pins(bundled, mapped_sites, box, HALO_M)
     if not pins:
         return []
     rows = _road_candidates(roads)
-    if not rows:
+    cycles, cycle_ids = [], {}
+    if cycle_roads is not None and any(any(face.code in CYCLE_INFORMATION for face in site.faces) for site in pins.values()):
+        paths, cycle_ids = cycle_roads()
+        cycles = _road_candidates(paths)
+    if not (rows or cycles):
         return []
-    pavement = signplacement.pavement([(sp.width/2, line) for _, sp, line, *_ in rows]
+    pavement = signplacement.pavement([(sp.width/2, line) for _, sp, line, *_ in (*rows, *cycles)]
                                       + [(half, line) for line, half in decks], rings=pavement_rings)
     clearance = local.Clearance(box, lambda x, y, z: country_at(x, y, z) == 'FR', pavement,
                                 obstacles or signplacement.Context(ground=ground),
                                 local.barrier_context(guardrails),
                                 [(np.asarray(p)[:2], 2.9, None) for p in occupied])
     result = []
-    actual_winter, actual_xy = (), ()
+    actual_winter, actual_xy, actual_priority = (), (), ()
     if any(site.inferred for site in pins.values()):
         nearby_posts = nearby(frame, box, HALO_M+WINTER_WARNING_CLEARANCE_M) if sites is None else bundled
         actual_winter = [site for site in (*nearby_posts, *mapped_sites)
                          if not site.inferred and any(face.code in WINTER_CODES for face in site.faces)]
         actual_xy = np.asarray([site.xy for site in actual_winter])
+        if any(site.inferred and any(f.code == 'AB7' for f in site.faces) for site in pins.values()):
+            actual_priority = [(hit[1][:2], hit[2]) for site in (*nearby_posts, *mapped_sites)
+                               if not site.inferred and any(f.code == 'AB7' for f in site.faces)
+                               and (hit := _match(site, rows, way_ids)) is not None]
     for site in sorted(pins.values(), key=lambda row: (row.inferred, row.ident.startswith('pass-'), row.ident,
                                                        row.side, row.bearing or 0.)):
-        if site.inferred and _covered_by_mapping(site, actual_winter, actual_xy):
+        priority_end = site.inferred and any(face.code == 'AB7' for face in site.faces)
+        if site.inferred and not priority_end and _covered_by_mapping(site, actual_winter, actual_xy):
             continue
         faces = site.faces[:3]
         parallel = any(p and p[0] in PARALLEL_EXTENTS for f in faces for p in (f.plate, f.extent))
@@ -532,10 +555,18 @@ def add(frame, roads, box, mesh, *, way_ids, country_at, mapped_sites=(), ground
             # A parallel-facing parking panel takes its own orientation. Leave
             # mixed stacks with approach-facing controls to the mapped layout.
             faces = tuple(f for f in faces if any(p and p[0] in PARALLEL_EXTENTS for p in (f.plate, f.extent)))
-        found = _match(site, rows, way_ids, parallel)
+        use_cycleway = any(face.code in CYCLE_INFORMATION for face in faces)
+        found = _match(site, cycles, cycle_ids, parallel) if use_cycleway else None
+        if found is None:
+            found = _match(site, rows, way_ids, parallel)
         if found is None:
             continue
         spec, road, travel, offset, eyes, line, station, sense = found
+        if priority_end:
+            from inferredsigns import directed_conflict
+
+            if any(directed_conflict(road[:2], travel, p, axis, distance=35., lateral=5.) for p, axis in actual_priority):
+                continue
         sign_size = .93 if spec.cls in ('motorway', 'trunk') else .75
         if any(face.code == 'B21-1' for face in faces) and any(
                 dnp.norm(np.asarray(pos)[:2] - site.xy) <= 6. and dnp.dot(travel, into) >= .91
@@ -564,7 +595,10 @@ def add(frame, roads, box, mesh, *, way_ids, country_at, mapped_sites=(), ground
                 pos = (float(point[0]), float(point[1]), float(z))
                 codes = _draw(mesh, pos, facing, faces, sign_size)
                 clearance.occupied.append((point, 2.9, None))
-                kind = ('fr-winter-warning' if codes == ['A4'] else 'fr-winter-sign') if site.inferred else 'fr-mapped-sign'
+                if priority_end:
+                    kind = 'fr-priority-end'
+                else:
+                    kind = ('fr-winter-warning' if codes == ['A4'] else 'fr-winter-sign') if site.inferred else 'fr-mapped-sign'
                 result.append({'id': site.ident, 'kind': kind,
                                'code': codes[0], 'codes': codes, 'pos': list(pos), 'into': facing.tolist()})
                 break

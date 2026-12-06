@@ -12,6 +12,8 @@ import frrappel
 import frregulatory
 import geodesy
 import mapgeom
+import signmesh
+import signplacement
 import signroads
 import speedsigns
 
@@ -152,3 +154,45 @@ class FrenchRepeaterTest(unittest.TestCase):
         self.assertGreater(len(mesh[1]), len(tab[1]))
         self.assertIn('bne_guide_red', mesh[3])
         self.assertIn('bne_fr_sign_ink_red', mesh[3])
+
+    def test_town_rappels_upgrade_steady_signed_50_and_fill_gaps_on_the_legal_side(self):
+        path = np.array([[-250., 80., 0.], [350., 80., 0.]])
+        feats = mapgeom.build('roads', np.array(['arterial']), [(mapgeom.LINE, [[ll(path[:, :2])]])])
+        limits = mapgeom.RuleTable(np.array([0], np.int32), np.array([50.]),
+                                   np.array([0.], np.float32), np.array([1.], np.float32))
+        feats.rules['max_speed_kmh'] = limits
+        spec = signroads.Spec(8., 'primary', True, 1)
+        context = SimpleNamespace(urban=lambda *_: True, pavements=lambda *_: signroads.Pavements([
+            ('osm:w34:arterial', spec, path, 8.)]))
+        box = (0., 0., 256., 256.)
+
+        def row(x, kind=3, *, sign=50., direction=1., rank=5., urban=1.):
+            return [x, 80.-5.*direction, direction, 0., sign, 1., x, 80., urban, kind, 0., rank]
+
+        ordinary = np.asarray([row(10., 2), row(30., 0, direction=-1.), row(40., 3, sign=30.),
+                               row(45., 3, direction=-1.), row(50., 3, rank=2.), row(65., 3, urban=0.)])
+        dense = np.asarray([row(20.), row(225.), row(240.)])
+        self.assertTrue(frrappel.urban_available(context, feats))
+        with patch('euguardrails.country_at', return_value='FR'):
+            keep, faces = frrappel.urban_repeats(FRAME, box, ordinary, ordinary, dense, (), context, flat, (), feats)
+            np.testing.assert_array_equal(keep, ordinary[1:])
+            self.assertEqual([(s['road_point'][0], s['kmh'], s['town_plate']) for s in faces],
+                             [(10., 50, True), (225., 50, True)])
+            self.assertTrue(all(s['travel'][0] == 1. and s['centre'][1] < 80. for s in faces))
+            surveyed = [dict(road_point=np.array([228., 80.]), travel=np.array([1., 0.]))]
+            _, preferred = frrappel.urban_repeats(FRAME, box, ordinary, ordinary, dense, surveyed, context, flat, (), feats)
+            self.assertEqual([s['road_point'][0] for s in preferred], [10.])
+            structure = signplacement.Context([[(8., 73.), (13., 73.), (13., 76.), (8., 76.)]])
+            restored, clear = frrappel.urban_repeats(FRAME, box, ordinary, ordinary, dense, surveyed, context, flat, (),
+                                                     feats, structure)
+            np.testing.assert_array_equal(restored, ordinary)
+            self.assertFalse(clear)
+            feats.attrs['osm_junction'] = np.array(['circular'])
+            self.assertFalse(frrappel.urban_repeats(FRAME, box, ordinary, ordinary, dense, (), context, flat, (), feats)[1])
+            del feats.attrs['osm_junction']
+            limits.value[0] = 30.
+            self.assertFalse(frrappel.urban_available(context, feats))
+            self.assertFalse(frrappel.urban_repeats(FRAME, box, ordinary, ordinary, dense, (), context, flat, (), feats)[1])
+        points, _, _, _, materials = frregulatory.mesh(faces[:1], (0., 0., 0.))
+        self.assertEqual(np.count_nonzero(materials == signmesh.print_ink(signmesh.RED)), 72)
+        self.assertAlmostEqual(float(np.ptp(points[:, 1])), frregulatory.URBAN_RAPPEL_WIDTH)

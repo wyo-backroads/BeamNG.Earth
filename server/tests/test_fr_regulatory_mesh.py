@@ -51,6 +51,16 @@ class RegulatoryMeshTest(unittest.TestCase):
             with self.subTest(code=code, point=point):
                 self.assertEqual(_paint_at(self.build(code), *point), color)
 
+    def test_cycleway_end_and_prohibition_have_distinct_paint_and_shapes(self):
+        end = self.build('C114')
+        restriction = self.build('B9B')
+        self.assertEqual(_paint_at(end, .65, .65), sm.print_ink(sm.RED))
+        self.assertEqual(_paint_at(end, -.85, .85), sm.BLUE)
+        self.assertEqual(_paint_at(restriction, 0., .87), sm.RED)
+        self.assertIn(sm.print_ink(sm.WHITE), end.tm)
+        self.assertIn(sm.print_ink(sm.BLACK), restriction.tm)
+        self.assertNotIn(sm.BLUE, restriction.tm)
+
     def test_b7b_adds_a_moped_to_car_and_motorcycle_restriction(self):
         black = sm.print_ink(sm.BLACK)
         variants = []

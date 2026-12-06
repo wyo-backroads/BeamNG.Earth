@@ -22,7 +22,8 @@ _DATES = {'B6A2': (('1.15', .30, .28),),
           'B6B2': (('1.15', .30, .28), ('16.31', -.30, -.28))}
 CODES = _DIRECTIONS | _NO_TURNS | frozenset(_DATES) | frozenset((
     'AB6', 'AB7', 'B0', 'B6A1', 'B6D', 'B7A', 'B7B', 'B8', 'B9A', 'B9B', 'B9D', 'B9F', 'B9G', 'B9H',
-    'B15', 'B16', 'B22A', 'B22B', 'B25', 'B26', 'B31', 'B33', 'B34', 'B34A', 'B40', 'B41', 'B43', 'B44', 'CE22'))
+    'B15', 'B16', 'B22A', 'B22B', 'B25', 'B26', 'B31', 'B33', 'B34', 'B34A', 'B40', 'B41', 'B43', 'B44',
+    'C113', 'C114', 'CE22'))
 SPEED_CODES = frozenset(('B25', 'B33', 'B43'))
 PARKING_EXTENTS = {
     'M8A': (0., 1.), 'M8B': (0., -1.), 'M8C': (0., 1.),
@@ -33,7 +34,8 @@ BACK_Y = .023
 INK_Y = FACE_Y-sm.PRINT_GAP_M
 STRIPE_Y = INK_Y-sm.PRINT_GAP_M
 
-_BLUE = _DIRECTIONS | {'B6A1', 'B6D', 'B22A', 'B22B', 'B25', 'B26', 'B40', 'B41', 'B43', 'B44'}
+_CYCLE_INFORMATION = frozenset(('C113', 'C114'))
+_BLUE = _DIRECTIONS | _CYCLE_INFORMATION | {'B6A1', 'B6D', 'B22A', 'B22B', 'B25', 'B26', 'B40', 'B41', 'B43', 'B44'}
 _NO_PARKING = frozenset(('B6A1', 'B6A2', 'B6A3', 'B6D'))
 _END_OBLIGATION = frozenset(('B40', 'B41', 'B43', 'B44'))
 _MOTOR_RESTRICTION = frozenset(('B7A', 'B7B'))
@@ -48,6 +50,8 @@ def _circle(radius=1., x=0., z=0., count=24):
 
 
 _CIRCLE = _circle()
+_SQUARE = ((.95, -1.), (1., -.95), (1., .95), (.95, 1.),
+           (-.95, 1.), (-1., .95), (-1., -.95), (-.95, -1.))
 # Small corner radii are approximated at the four tips of the rotated square.
 _DIAMOND = ((1., 0.), (.991, .023), (.023, .991), (0., 1.), (-.023, .991), (-.991, .023),
             (-1., 0.), (-.991, -.023), (-.023, -.991), (0., -1.), (.023, -.991), (.991, -.023))
@@ -296,13 +300,14 @@ def _symbol_layout(code):
     if code in _END_OVERTAKING:
         return (('car' if code == 'B34' else 'truck', .52, -.343, -.017), ('car', .52, .343, -.017))
     kind = {'B8': 'truck', 'B9A': 'pedestrian', 'B9B': 'cycle', 'B9D': 'tractor', 'B9F': 'bus',
-            'B9G': 'moped', 'B9H': 'motorcycle', 'B16': 'horn', 'B22A': 'cycle', 'B40': 'cycle'}.get(code)
+            'B9G': 'moped', 'B9H': 'motorcycle', 'B16': 'horn', 'B22A': 'cycle', 'B40': 'cycle',
+            'C113': 'cycle', 'C114': 'cycle'}.get(code)
     return ((kind, 1., 0., 0.),) if kind else ()
 
 
 @lru_cache(maxsize=len(CODES))
 def _art(code):
-    outer = _DIAMOND if code.startswith('AB') else _CIRCLE
+    outer = _DIAMOND if code.startswith('AB') else _SQUARE if code in _CYCLE_INFORMATION else _CIRCLE
     regions = tuple((material, poly) for material, poly in _face_colours(code, outer) if len(poly) >= 3)
     ink = sm.WHITE if code in _BLUE else sm.BLACK
     marks = tuple((ink, _scale(tri, scale, x, z)) for kind, scale, x, z in _symbol_layout(code) for tri in _symbol(kind))
@@ -319,7 +324,10 @@ def _art(code):
         marks = (tuple((sm.BLACK, tri) for tri in _triangulated(oncoming))
                  +tuple((sm.RED, tri) for tri in _triangulated(own)))
     slashed = ()
-    if code in _SLASH_ART:
+    if code == 'C114':
+        _, stripe, _ = _split(_scale(outer, .947), _RISING, .126)
+        slashed = (stripe,)
+    elif code in _SLASH_ART:
         scale = .944 if code in _BLACK_SLASH else .947 if code in _END_OBLIGATION else .777
         stripe_base = _scale(outer, scale)
         if code == 'B33':

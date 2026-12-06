@@ -1867,7 +1867,7 @@ def _roundabout_roads(md, keys, loaded):
 
 
 def _french_roadside_inputs(md, frame, tx, ty, pole_profile, keys):
-    """Share the mapped sign-node request and defer rural service data until the road tile can use it."""
+    """Share the mapped sign-node request and defer place data until a tile can use it."""
     from functools import cache
 
     import euguardrails
@@ -1876,18 +1876,19 @@ def _french_roadside_inputs(md, frame, tx, ty, pole_profile, keys):
 
     if not (md is not None and euguardrails.enabled() and poleprofiles.kit_enabled(pole_profile)
             and euguardrails.near_france(frame, roadsmod.tile_bbox(tx, ty))):
-        return keys, None, None, None
+        return keys, None, None, None, None
 
     import frprioritywarning
+    import frroundaboutservices
     import frruralservices
     import frschoolzones
     from concurrent.futures import CancelledError
 
     @cache
-    def read_source(key, land):
+    def read_source(key, layer):
         try:
-            if land:
-                return md.cell(key, layers=('land_use',), kind='demand').layers.get('land_use')
+            if layer != 'places':
+                return md.cell(key, layers=(layer,), kind='demand').layers.get(layer)
             return mapdatamod.places_of(md, key)
         except CancelledError:
             raise
@@ -1896,14 +1897,15 @@ def _french_roadside_inputs(md, frame, tx, ty, pole_profile, keys):
             revisit.fault(here=True)
             log.debug('French roadside places of %s: %s', key, error)
 
-    def sources(margin):
+    def sources(margin, layers=('land_use', 'places')):
         nearby = roadsmod.cells_of_tile(frame, tx, ty, margin)
-        return tuple([layer for key in nearby if (layer := read_source(key, land)) is not None]
-                     for land in (True, False))
+        return tuple([found for key in nearby if (found := read_source(key, layer)) is not None]
+                     for layer in layers)
 
     sign_keys = roadsmod.cells_of_tile(frame, tx, ty, max(SIGNALS_MARGIN_M, frprioritywarning.MARGIN_M))
     return (sign_keys, [], lambda: sources(frruralservices.SOURCE_MARGIN_M),
-            lambda: sources(frschoolzones.SOURCE_MARGIN_M))
+            lambda: sources(frschoolzones.SOURCE_MARGIN_M),
+            lambda: sources(frroundaboutservices.SOURCE_MARGIN_M, ('land_use', 'infrastructure', 'places')))
 
 
 def _worksite_sources(md, frame, tx, ty):
@@ -1998,6 +2000,24 @@ def _add_parking_details(frame, box, sources, near_roads, chunks, ground, obstac
             signs[0][1].extend(records)
         else:
             signs.append((mesh, records))
+
+
+def _add_town_posters(frame, box, roads, walks, chunks, drives, ground, obstacles, props, signs):
+    import evchargers
+    import frposters
+
+    occupied = [row[1:3] for row in props]
+    occupied.extend(record['pos'][:2] for _, bundle in signs or () for record in bundle if 'pos' in record)
+    # Build the actual paved outline only if a poster has a plausible sidewalk.
+    class Pavement:
+        context = None
+
+        def clear_polygon(self, ring, pad):
+            if self.context is None:
+                self.context = evchargers.pavement(chunks, roads, drives)
+            return self.context.clear_polygon(ring, pad)
+
+    props.extend(frposters.rows(frame, box, roads, walks, ground, Pavement(), obstacles, occupied))
 
 
 DEM_WARM_MARGIN_M = 250.0   # m round a road tile whose DEM tiles _dem_warm fetches ahead (its roads' overlap, props)
@@ -2177,6 +2197,7 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
     marks = []                          # stall lines along parking aisles (parking.finish_markings adds the lot polygons')
     near_roads = []                     # the ground carriageways near the tile (the median barriers': medians.tile_rows)
     median_clearance = [] if country == "FR" else None
+    frontage_crossings = [] if frontage_country == "FR" else None
     near_cells = roadsmod.cells_of_tile(frame, tx, ty, SIGNALS_MARGIN_M)
     de_nodes = False                # (Germany's mapped nodes: its junction signs on, the junctions it decides reach
     if de_junctions:                # into Germany)
@@ -2202,8 +2223,8 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
 
         if roundabouts.enabled():
             french_roundabout_refuges = []
-    signal_cells, french_priority_warnings, rural_services, school_sources = _french_roadside_inputs(
-        _s.md, frame, tx, ty, pole_profile, near_cells) if signs is not None else (near_cells, None, None, None)
+    signal_cells, french_priority_warnings, rural_services, school_sources, city_services = _french_roadside_inputs(
+        _s.md, frame, tx, ty, pole_profile, near_cells) if signs is not None else (near_cells, None, None, None, None)
     french_regulatory_signs = [] if french_priority_warnings is not None else None
     P.construction = []
     school_paint = [] if school_sources is not None else None
@@ -2239,7 +2260,7 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
                                  ground=lambda x, y: roadmeshmod.drawn_ground(frame, drawn, np.c_[x, y], q),
                                  terrain_paint=getattr(_s, "surface", None) is not None, cover_out=cover, marks=marks,
                                  roads_out=near_roads, median_clearance_out=median_clearance, skin_margin=skin_margin,
-                                 walks_raw=walks_raw,
+                                 walks_raw=walks_raw, crosswalks_out=frontage_crossings,
                                  pole_profile=pole_profile, signs=signs, roadside_jobs=roadside_jobs, gore_planners=gore_planners,
                                  route_layers=lambda keys: _de_routes(_s.md, keys),
                                  route_roads=lambda keys: _roundabout_roads(_s.md, keys, cell_keys),
@@ -2255,6 +2276,7 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
                                  french_roundabout_refuges=french_roundabout_refuges,
                                  french_parking_zones=french_parking_zones,
                                  french_priority_warnings=french_priority_warnings, rural_services_sources=rural_services,
+                                 city_service_sources=city_services,
                                  french_regulatory_signs=french_regulatory_signs,
                                  construction=(P.construction, lambda: _worksite_sources(_s.md, frame, tx, ty)),
                                  school_paint_out=school_paint, school_sources=school_sources,
@@ -2316,7 +2338,8 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
                                            mapped_drives, drives, lambda x, y: roadmeshmod.drawn_ground(
                                                frame, drawn, np.c_[x, y], q), frontage_country, left_hand,
                                            redrape=walks_raw is None, props=props, grass=front_grass,
-                                           furniture_clearance=clearance[0] if clearance else None)
+                                           furniture_clearance=clearance[0] if clearance else None,
+                                           crossings=frontage_crossings or ())
         if frontage_country == "FR" and natural.TREES:
             import frurbanfurniture
 
@@ -2696,6 +2719,11 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
             _add_parking_details(frame, box, french_parking_kit, near_roads, chunks,
                                  lambda xy: roadmeshmod.drawn_ground(frame, drawn, xy, q),
                                  sign_obstacles, roadside_pavement(), guardrail_rows, props, signs)
+    if props is not None and frontage_country == 'FR' and euguardrails.enabled():
+        roadrecovery.detail('French town poster panels', _add_town_posters, frame, box, near_roads,
+                            walks if walks_raw is None else walks_raw,
+                            chunks, drives, lambda xy: roadmeshmod.drawn_ground(frame, drawn, xy, q),
+                            sign_obstacles, props, signs)
     import racedig                  # (BNE_RACEWAY_DIG: no prop, pole or wire end on a racetrack's band)
     racedig.tile_clear(frame, cells, props, wires, elev, _s.md)
     if toll_plazas:

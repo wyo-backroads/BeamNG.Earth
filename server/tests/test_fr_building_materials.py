@@ -64,6 +64,24 @@ class FrenchBuildingMaterialsTest(unittest.TestCase):
         self.assertFalse(any(row[0] == buildings.G_DOOR for row in rows))
         self.assertTrue({"bne_fr_house_wood", "bne_fr_house_trim"} <= names(buildings.build([item])))
 
+    def test_shop_windows_keep_their_height_on_tall_ground_floors_at_both_lods(self):
+        for floors, height in ((1, 3.5), (1, 8.), (3, 18.)):
+            attrs = {'class': 'retail', 'height': height, 'num_floors': floors, 'roof_shape': 'hipped'}
+            spec = buildings.plan(RING, attrs, lat=43.49252, lon=-1.48054, variety=False)
+            spec.shop, spec.plain, spec.wall, spec.street = True, False, None, [0]
+            spec.floors, spec.floor_h, spec.height = floors, height / floors, height
+            for lite in (False, True):
+                with self.subTest(floors=floors, height=height, lite=lite):
+                    mesh = buildings.build([(spec, 5., 5.)], lite=lite, variety=False)
+                    mat = mesh[4].index('bne_fr_bld_shop')
+                    pane = mesh[0][mesh[2][mesh[3] == mat], 2]
+                    self.assertGreater(len(pane), 0)
+                    self.assertAlmostEqual(pane.max(), 5. + min(spec.floor_h, buildings.GROUND_FLOOR_SHOP_M))
+                    if height > buildings.GROUND_FLOOR_SHOP_M:
+                        self.assertIn('bne_fr_bld_stucco', names(mesh))
+            spec.min_h = 3.
+            self.assertNotIn('bne_fr_bld_shop', names(buildings.build([(spec, 5., 5.)], variety=False)))
+
     def test_each_procedural_replacement_material_has_local_maps(self):
         materials = {}
         for folder in ("fr_buildings_facades", "fr_buildings_surfaces"):

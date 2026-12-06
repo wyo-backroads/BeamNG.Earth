@@ -209,7 +209,7 @@ def _tile_rows(frame, box, context, left_hand, mph, face, margin=MARGIN_M):
     return rows
 
 
-def place(frame, box, context, left_hand=False, mph=True, face=STYLE_VIENNA):
+def place(frame, box, context, left_hand=False, mph=True, face=STYLE_VIENNA, *, repeat=REPEAT_M):
     """The speed-limit signs of box (x0, y0, x1, y1): (k, 12) [x, y, travel x, travel y, value, size class, road x,
     road y, urban, kind (0 a change, 1 a merge, 2 past a junction, 3 a reminder), a change's limit before it (0 not
     known), the road's rank] (speed_sign_place's)."""
@@ -223,7 +223,7 @@ def place(frame, box, context, left_hand=False, mph=True, face=STYLE_VIENNA):
     poly, poly_off = _outlines(context.pavements(frame, np.c_[clo, cla], left_hand))
     import roundabouts
     got = fast._ef.speed_sign_place(*arrays, poly, poly_off, [float(v) for v in box], _kernel_style(face),
-                                    bool(left_hand), [float(v) for v in REPEAT_M])
+                                    bool(left_hand), [float(v) for v in repeat])
     return roundabouts.drop_on_islands(got, rows)          # (none on a roundabout's island, plan 038)
 
 
@@ -318,7 +318,7 @@ def general(signs, towns):
 
 
 def build_tile(frame, tx, ty, elev, context, decks=(), left_hand=False, mph=True, face=STYLE_VIENNA, de_on=False,
-               towns=None, *, french=False, source_roads=None):
+               towns=None, *, french=False, source_roads=None, obstacles=None):
     """The mesh (signstream.write_tile's) of road tile (tx, ty)'s speed-limit signs, or None (none). de_on (the German
     junction signs, designs.enabled's): near Germany its zone signs too, in one mesh, and not the 274s they replace
     (dezones.tile); otherwise today's. towns: the town signs' towns (townentry.Towns.town_state) when they are on:
@@ -328,14 +328,20 @@ def build_tile(frame, tx, ty, elev, context, decks=(), left_hand=False, mph=True
               and source_roads is not None and 'max_speed_kmh' in source_roads.rules)
     survey_rows = ()
     stations_box = box
+    urban_rappel = False
     if survey:
+        import frrappel
         import frspeedsurvey
 
         survey_rows = frspeedsurvey.records(frame, box)
         if len(survey_rows):
             stations_box = frspeedsurvey.halo(box)
+        urban_rappel = frrappel.urban_available(context, source_roads, frame, box)
+        if urban_rappel:
+            margin = frrappel.URBAN_SIGN_GAP_M
+            stations_box = tuple(np.asarray(box) + [-margin, -margin, margin, margin])
     native = place(frame, stations_box, context, left_hand, mph, face)
-    if len(survey_rows):
+    if stations_box != box:
         import geotiles
 
         signs = native[geotiles.box_owns(box, native[:, 0], native[:, 1])]
@@ -347,7 +353,7 @@ def build_tile(frame, tx, ty, elev, context, decks=(), left_hand=False, mph=True
     if de_on:                   # (Germany's zone signs: dezones.py)
         import dezones
         signs, extra = dezones.tile(frame, box, elev, context, signs, decks, left_hand, mph)
-    repeats, stacks, surveyed, supplementary = [], [], [], []
+    repeats, stacks, surveyed, nearby_surveyed, supplementary = [], [], [], [], []
     if french and not mph and face == STYLE_VIENNA:
         import frregulatory
         import frrappel
@@ -356,7 +362,8 @@ def build_tile(frame, tx, ty, elev, context, decks=(), left_hand=False, mph=True
             ordinary = signs
             indexed = []
             if frrappel.version() is not None:
-                nearby_repeats = frrappel.placements(frame, stations_box, context, elev, decks, source_roads,
+                index_box = frspeedsurvey.halo(box) if len(survey_rows) else box
+                nearby_repeats = frrappel.placements(frame, index_box, context, elev, decks, source_roads,
                                                      native if len(survey_rows) else signs, left_hand)
                 indexed = ([s for s in nearby_repeats if geotiles.box_owns(box, *s['centre'][:2])]
                            if len(survey_rows) else nearby_repeats)
@@ -375,8 +382,11 @@ def build_tile(frame, tx, ty, elev, context, decks=(), left_hand=False, mph=True
             log.warning('French RAPPEL boards unavailable; ordinary speed signs continue: %s', error)
         if len(survey_rows):
             try:
-                surveyed = frspeedsurvey.placements(frame, box, context, elev, decks, source_roads, native,
-                                                    nearby_repeats, survey_rows)
+                survey_box = frspeedsurvey.halo(box) if urban_rappel else box
+                nearby_surveyed = frspeedsurvey.placements(frame, survey_box, context, elev, decks, source_roads, native,
+                                                           nearby_repeats, survey_rows)
+                surveyed = ([s for s in nearby_surveyed if geotiles.box_owns(box, *s['centre'][:2])]
+                            if urban_rappel else nearby_surveyed)
                 if surveyed:
                     supplementary.append(frregulatory.mesh(surveyed, (*box[:2], 0.)))
             except CancelledError:
@@ -385,6 +395,21 @@ def build_tile(frame, tx, ty, elev, context, decks=(), left_hand=False, mph=True
                 import revisit
                 revisit.fault(here=True)
                 log.warning('French surveyed signs unavailable; other speed signs continue: %s', error)
+        if urban_rappel:
+            try:
+                dense = place(frame, stations_box, context, left_hand, mph, face, repeat=(frrappel.URBAN_CADENCE_M, 0.))
+                ordinary, urban_faces = frrappel.urban_repeats(frame, box, signs, native, dense, nearby_surveyed, context,
+                                                              elev, decks, source_roads, obstacles)
+                if urban_faces:
+                    supplementary.append(frregulatory.mesh(urban_faces, (*box[:2], 0.)))
+                    signs = ordinary
+                    repeats.extend(urban_faces)
+            except CancelledError:
+                raise
+            except Exception as error:
+                import revisit
+                revisit.fault(here=True)
+                log.warning('French town RAPPEL boards unavailable; other speed signs continue: %s', error)
         try:
             import frovertaking
             signs, stack_mesh, stacks = frovertaking.combine(frame, box, context, elev, decks, source_roads,

@@ -333,6 +333,20 @@ class LocalDirectionsTest(unittest.TestCase):
         )
         self.assertIsNone(frroadmesh.roundabout_layout([dict(plan['panels'][0], turn='left')]))
 
+    def test_city_roundabout_approach_continues_past_minor_side_road_at_100_m(self):
+        plan, rows = self.roundabout_case(exit_direction=1)
+        rows[0] = road('in', [(138., 128.), (175., 128.)], 'primary', 1)
+        rows.append(road('previous', [(5., 128.), (138., 128.)], 'primary', 1))
+        def advances(cls):
+            access = road('side', [(138., 128.), (118., 105.)], cls, 1)
+            _, records = self.place([*rows, access], plan=plan, roundabouts={'ring'},
+                                    urban_fn=lambda lat, lon: np.ones_like(lat, bool))
+            return [r for r in records if r['kind'] == 'roundabout-advance']
+        board, = advances('tertiary')
+        self.assertEqual(board['distance_to_entry_m'], 100)
+        self.assertAlmostEqual(board['pos'][0], 75., delta=.1)
+        self.assertEqual(advances('primary'), [])
+
     def test_reviewed_motorway_link_uses_one_white_roundabout_board_at_100_m(self):
         plan, rows = self.roundabout_case(exit_direction=1)
         rows[0] = road('in', [(-75., 128.), (175., 128.)], cls='motorway', direction=1, link=True)
@@ -700,6 +714,17 @@ class LocalDirectionsTest(unittest.TestCase):
         self.assertEqual(directions.add(FRAME, rows, BOX, fr, signmesh.Mesh(), **options), [])
         rows[3] = road('e', [(205., 128.), (252., 128.)], 'trunk', 1, z=6.)
         self.assertEqual(directions.add(FRAME, rows, BOX, fr, signmesh.Mesh(), **options), [])
+
+    def test_urban_feeder_motorway_legend_requires_the_exact_signed_direction(self):
+        _, rows = self.roundabout_case(exit_direction=1)
+        rows[3] = road('e', [(205., 128.), (252., 128.)], 'primary', 0)
+        route_info = {'e': {'motorway_destinations': {1: ('A63',), -1: ('A64',)}}}
+        graph = directions.RoadGraph(rows, {}, {'ring'}, route_info)
+        outlet = next(arm for arm in graph.arms(np.array([205., 128.]), .1) if graph.ids[arm.part] == 'e')
+        label = directions._network_panel(FRAME, graph, outlet, route_info)
+        self.assertEqual((label['names'], label['symbol']), (['A63'], 'motorway'))
+        route_info['e']['motorway_destinations'].pop(1)
+        self.assertIsNone(directions._network_panel(FRAME, graph, outlet, route_info))
 
     def test_roundabout_adds_a_verified_motorway_to_the_existing_signed_exit(self):
         plan, rows = self.roundabout_case(exit_direction=1)

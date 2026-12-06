@@ -112,8 +112,13 @@ def build_tile(md, frame, aid, tx, ty, elev, out_dir, vfs_dir, urban=None, width
     # German Autobahn signs: a tile in Germany (real borders, behind a box) whose shards carry the German block
     german = _german(source, frame, tx, ty)
     autobahn = _autobahn(md, frame, tx, ty, elev, context, left_hand) if german else None
+    obstacles = None
+    if french:
+        import signplacement
+
+        obstacles = signplacement.for_tile(frame, tx, ty, md, None)
     speeds = _speeds(frame, tx, ty, elev, context, decks, left_hand, mph, speedsigns.style(country, us), dej, towns,
-                     french=french, source_roads=feats)
+                     french=french, source_roads=feats, obstacles=obstacles)
     dir_mesh, dir_faces = (_dirs(md, frame, tx, ty, elev, context, decks, left_hand, mph, out_dir, vfs_dir, aid,
                                  autobahn=german) if dirs else (None, {}))
     rsign_mesh = _rsigns(md, frame, tx, ty, elev, context, decks, left_hand, mph, country) if rsigns else None
@@ -153,13 +158,13 @@ _warned = -float('inf')
 
 
 def _speeds(frame, tx, ty, elev, context, decks, left_hand, mph, face, de_on=False, towns=None, *, french=False,
-            source_roads=None):
+            source_roads=None, obstacles=None):
     """speedsigns.build_tile, or None: optional scenery never stops the other signs (towns: the town signs' towns,
     townentry.Towns.town_state, when they are on)."""
     global _warned
     try:
         return speedsigns.build_tile(frame, tx, ty, elev, context, decks, left_hand, mph, face, de_on=de_on,
-                                     towns=towns, french=french, source_roads=source_roads)
+                                     towns=towns, french=french, source_roads=source_roads, obstacles=obstacles)
     except Exception as error:
         _short()
         now = time.monotonic()

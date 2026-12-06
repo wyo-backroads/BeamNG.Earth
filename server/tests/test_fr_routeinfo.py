@@ -97,6 +97,13 @@ class FrenchRouteInfoTest(unittest.TestCase):
             rows = frrouteinfo.collect(source, source, {'arm': 4043014})
             self.assertEqual(rows['arm']['destination_refs_by_dir'], {1: expected})
 
+    def test_motorway_destinations_require_direction_on_two_way_streets(self):
+        tags = {'destination:ref:to': 'A 63', 'destination:ref:to:backward': 'A 64;D 810',
+                'destination:ref:forward': 'A 65'}
+        self.assertEqual(frrouteinfo.motorway_destinations(tags, False, 0), {-1: ('A64',)})
+        self.assertEqual(frrouteinfo.motorway_destinations(tags, True, 1), {1: ('A63',)})
+        self.assertEqual(frrouteinfo.motorway_destinations(tags, True, -1), {-1: ('A64',)})
+
     def test_link_builder_requires_one_way_and_unambiguous_shared_nodes(self):
         france = SimpleNamespace(at=lambda *_: 'FR')
         coords = {n: (2. + n*.00010, 47.) for n in range(1, 6)}

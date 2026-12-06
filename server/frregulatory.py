@@ -17,6 +17,8 @@ TAB_H = .33
 TAB_GAP = .045
 WIDTH = 1.10
 HEIGHT = DIAMETER + TAB_H + TAB_GAP
+URBAN_RAPPEL_WIDTH = .84
+URBAN_RAPPEL_HEIGHT = 1.06
 ENTRY_MARGIN = 170.
 MAX_RAMP_BRIDGE_M = 450.
 MOTORWAYS = 'motorway', 'trunk'
@@ -268,8 +270,8 @@ def placements(frame, context, features, box, elev, chunks=(), left_hand=False, 
     return [sign for sign in out if signlayout.owns(box, sign)]
 
 
-def _disc(mesh, z):
-    radius = DIAMETER/2
+def _disc(mesh, z, diameter=DIAMETER, *, painted=False):
+    radius = diameter/2
     y = frroadmesh.BOARD_FACE_Y
     front, back = [], []
     for i in range(36):
@@ -277,14 +279,16 @@ def _disc(mesh, z):
         px, pz = radius*dmath.cos(a), radius*dmath.sin(a)
         front.append((px, y, z+pz))
         back.append((px, .025, z+pz))
-    mesh.face(sm.WHITE, front)
-    mesh.face(sm.METAL, back[::-1])
+    if not painted:
+        mesh.face(sm.WHITE, front)
+        mesh.face(sm.METAL, back[::-1])
     red = sm.print_ink(sm.RED)
     ink = y-sm.PRINT_GAP_M
     for i, p in enumerate(front):
         j = (i+1) % len(front)
         q = front[j]
-        mesh.face(sm.METAL, [p, back[i], back[j], q])
+        if not painted:
+            mesh.face(sm.METAL, [p, back[i], back[j], q])
         mesh.face(red, [(xx*factor, ink, z+(zz-z)*factor) for xx, _, zz, factor in
                         ((*p, .97), (*q, .97), (*q, .729), (*p, .729))])
 
@@ -315,6 +319,16 @@ def draw_sign(mesh, sign):
     if kind == 'overtaking':
         from frovertaking import draw
         draw(mesh, sign)
+        return
+    if sign.get('town_plate'):
+        height = URBAN_RAPPEL_HEIGHT
+        low, high = -.18, base+height-.07
+        mesh.transform(centre, travel)
+        mesh.box(sm.METAL, (0., .067, (low+high)/2.), (.042, .044, (high-low)/2.))
+        frroadmesh.board(mesh, URBAN_RAPPEL_WIDTH, height, base+height/2., sm.WHITE, r=.041)
+        _disc(mesh, base+.65, .65, painted=True)
+        frroadmesh.lettering(mesh, str(int(sign['kmh'])), base+.65, .29, .44, mixed=True)
+        frroadmesh.lettering(mesh, 'RAPPEL', base+.156, .128, .68)
         return
     z = base+DIAMETER/2. if kind == 'speed' else base+TAB_H+TAB_GAP+DIAMETER/2.
     low, high = -.18, z+.42

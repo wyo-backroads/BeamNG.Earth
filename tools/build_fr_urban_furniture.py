@@ -17,6 +17,9 @@ OUT = ROOT / 'mod/beamng_earth/levels/beamng_earth/art/shapes/beamngEarth/fr_urb
 BLACK = 'bne_fr_urban_cast_iron'
 EDGE = 'bne_fr_urban_cast_iron_edge'
 YELLOW = 'bne_fr_urban_ochre'
+MEDIAN_WHITE = 'bne_fr_median_bollard_white_plastic'
+MEDIAN_GROOVE = 'bne_fr_median_bollard_white_recess'
+RAIL_WHITE = 'bne_fr_sidewalk_rail_white_enamel'
 POST_YELLOW = 'bne_fr_postbox_yellow'
 POST_BEVEL = 'bne_fr_postbox_ochre'
 POST_SLOT = 'bne_fr_postbox_slot'
@@ -83,6 +86,70 @@ def collision(color, rail_panel):
         mesh.box(color, (0., 0., .47), (.729, .042, .51))
     else:
         mesh.cylinder(color, 0., 0., -.04, .94, .067)
+    return mesh
+
+
+def median_bollard(detail):
+    mesh = Mesh(12 if detail else 8)
+    levels = [(0., .110), (.014, .110), (.031, .097), (.048, .087), (.285, .087),
+              (.598, .087), (.643, .087), (.683, .081), (.709, .063), (.720, .046)]
+    if detail:
+        # Shallow grooves are part of the moulding, with rounded shoulders in the same plastic.
+        levels[5:5] = [(h + d, r) for h in (.320, .380, .440, .500, .560)
+                       for d, r in ((-.012, .087), (-.006, .080), (.006, .080), (.012, .087))]
+    circle = polar(mesh.segs)
+    rings = [[(u*r, v*r, z) for u, v in circle] for z, r in levels]
+    mesh.face(MEDIAN_WHITE, rings[0][::-1])
+    for i, (low, high) in enumerate(zip(rings, rings[1:])):
+        r0, r1 = levels[i][1], levels[i+1][1]
+        color = MEDIAN_GROOVE if detail and r0 == .080 and r1 == .080 else MEDIAN_WHITE
+        loft(mesh, color, low, high)
+    mesh.face(MEDIAN_WHITE, rings[-1])
+    return mesh
+
+
+def rail_tube(mesh, points, radius):
+    """A circular tube swept along a path in the XZ plane."""
+    rings = []
+    circle = [(-v, u) for u, v in polar(mesh.segs)]
+    for i, (x, z) in enumerate(points):
+        a, b = points[max(0, i-1)], points[min(i+1, len(points)-1)]
+        dx, dz = b[0]-a[0], b[1]-a[1]
+        length = math.hypot(dx, dz)
+        rings.append([(x - v*radius*dz/length, u*radius, z + v*radius*dx/length) for u, v in circle])
+    mesh.face(RAIL_WHITE, rings[0][::-1])
+    for low, high in zip(rings, rings[1:]):
+        loft(mesh, RAIL_WHITE, low, high)
+    mesh.face(RAIL_WHITE, rings[-1])
+
+
+def sidewalk_rail(detail):
+    mesh = Mesh(10 if detail else 6)
+    end, bend, shoulder = .664, .105, .814
+    steps = 5 if detail else 2
+    # One continuous white handrail rolls into both posts.
+    left = [(-end + bend + bend*math.cos(math.pi*(1. - i/(2*steps))),
+             shoulder + bend*math.sin(math.pi*(1. - i/(2*steps)))) for i in range(steps+1)]
+    right = [(-x, z) for x, z in reversed(left)]
+    rail_tube(mesh, [(-end, .013), *left, *right, (end, .013)], .031)
+    rail_tube(mesh, [(-end+.008, .425), (end-.008, .425)], .021)
+    for x in (-end, end):
+        mesh.box(RAIL_WHITE, (x, 0., .011), (.036, .060, .011))
+        if detail:
+            for y in (-.045, .045):
+                mesh.cylinder(RAIL_WHITE, x, y, .022, .027, .007)
+    return mesh
+
+
+def white_prop_collision(rail_panel):
+    mesh = Mesh(6)
+    if rail_panel:
+        for x in (-.664, .664):
+            mesh.box(RAIL_WHITE, (x, 0., .423), (.031, .031, .423))
+        mesh.box(RAIL_WHITE, (0., 0., .906), (.600, .031, .044))
+        mesh.box(RAIL_WHITE, (0., 0., .425), (.632, .021, .021))
+    else:
+        mesh.cylinder(MEDIAN_WHITE, 0., 0., 0., .70, .090)
     return mesh
 
 
@@ -301,6 +368,8 @@ def main():
         ('bne_fr_urban_bollard', bollard(True), bollard(False), collision(BLACK, False)),
         ('bne_fr_corner_rail', rail(BLACK, True), rail(BLACK, False), collision(BLACK, True)),
         ('bne_fr_corner_rail_yellow', rail(YELLOW, True), rail(YELLOW, False), collision(YELLOW, True)),
+        ('bne_fr_median_bollard_white', median_bollard(True), median_bollard(False), white_prop_collision(False)),
+        ('bne_fr_sidewalk_rail_white', sidewalk_rail(True), sidewalk_rail(False), white_prop_collision(True)),
     )
     for name, high, low, col in assets:
         write_dae(OUT / (name + '.dae'), name, [(24, high), (3, low)], col)
@@ -310,6 +379,8 @@ def main():
         write_dae(OUT / (name + '.dae'), name, lods, rotate_front(street_prop_collision(mail), c, s))
     styles = {BLACK: ([.025, .035, .032, 1], .28, .49), EDGE: ([.054, .065, .060, 1], .30, .42),
               YELLOW: ([.72, .47, .054, 1], .14, .56),
+              MEDIAN_WHITE: ([.91, .92, .89, 1], .0, .66), MEDIAN_GROOVE: ([.71, .73, .70, 1], .0, .74),
+              RAIL_WHITE: ([.88, .89, .86, 1], .18, .48),
               POST_YELLOW: ([.97, .654, .016, 1], .18, .35), POST_BEVEL: ([.78, .439, .013, 1], .16, .44),
               POST_SLOT: ([.047, .053, .055, 1], .36, .41), POST_GAP: ([.013, .016, .015, 1], .02, .76),
               BRASS: ([.58, .50, .28, 1], .71, .36), POST_LABEL: ([1., 1., 1., 1.], 0., .57),

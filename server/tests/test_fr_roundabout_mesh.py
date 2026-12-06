@@ -129,6 +129,27 @@ class FrenchRoundaboutMeshTest(TestCase):
         self.assertLessEqual(
             max(call.args[2] + .125 * call.kwargs['scale'] for call in badges.call_args_list), 1.48 + layout[2])
 
+    def test_same_side_measured_exits_keep_distinct_arrows_and_route_registers(self):
+        panels = [dict(source='reviewed', turn='left', angle=69., exit=(1, 2), names=['Biarritz'],
+                       colour='green', ref='D 810', motorway_refs=('A 63',)),
+                  dict(source='reviewed', turn='left', angle=79., exit=(3, 4), names=['Saint-Léon Hôpital'],
+                       symbol='hospital'),
+                  dict(source='reviewed', turn='right', angle=-27., exit=(5, 6), names=['Paulmy'], symbol='parking'),
+                  dict(source='road', turn='left', angle=72., exit=(6, 7), names=['Duplicate'], ref='S 99')]
+        layout = frroadmesh.roundabout_layout(panels)
+        self.assertEqual({turn: p['names'] for turn, p in layout[0].items()},
+                         {'left': ['A63', 'Biarritz', 'D 810'], 'left-lower': ['Saint-Léon Hôpital'],
+                          'right': ['Paulmy']})
+        mesh = sm.Mesh()
+        with (patch.object(mesh, 'face', wraps=mesh.face) as faces,
+              patch.object(frroadmesh, 'pictogram', wraps=frroadmesh.pictogram) as icons):
+            frroadmesh.roundabout(mesh, (0., 0., 0.), (0., 1.), layout, distance_m=100)
+        arrows = [call.args[1] for call in faces.call_args_list
+                  if call.args[0] == sm.print_ink(sm.BLACK) and len(call.args[1]) == 3]
+        self.assertEqual(len(arrows), 3)
+        self.assertGreater(max(p[2] for p in arrows[0]), max(p[2] for p in arrows[1]) + .50)
+        self.assertEqual([call.args[1] for call in icons.call_args_list], ['motorway', 'hospital', 'parking'])
+
     def test_reviewed_five_panel_fingerpost_includes_the_autoroute_and_toll_subline(self):
         reviewed = dict(turn='right', source='reviewed', ref='D 343')
         panels = [dict(reviewed, names=['A 26'], colour='blue', symbol='motorway'),

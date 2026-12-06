@@ -56,6 +56,63 @@
     ],
     "persistentId": "ad2d4090-f0de-5f8b-b53b-16f1ed3f2d01"
   },
+  "bne_fr_median_bollard_white_plastic": {
+    "name": "bne_fr_median_bollard_white_plastic",
+    "mapTo": "bne_fr_median_bollard_white_plastic",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.91,
+          0.92,
+          0.89,
+          1
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.66
+      }
+    ],
+    "persistentId": "d5841c24-134e-5252-8d8d-68e1e4c953cc"
+  },
+  "bne_fr_median_bollard_white_recess": {
+    "name": "bne_fr_median_bollard_white_recess",
+    "mapTo": "bne_fr_median_bollard_white_recess",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.71,
+          0.73,
+          0.7,
+          1
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.74
+      }
+    ],
+    "persistentId": "d98b5b74-a109-559f-a0d6-a5dd2b3279f8"
+  },
+  "bne_fr_sidewalk_rail_white_enamel": {
+    "name": "bne_fr_sidewalk_rail_white_enamel",
+    "mapTo": "bne_fr_sidewalk_rail_white_enamel",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.88,
+          0.89,
+          0.86,
+          1
+        ],
+        "metallicFactor": 0.18,
+        "roughnessFactor": 0.48
+      }
+    ],
+    "persistentId": "25b237ea-a93a-5d46-8eea-f0d65e3d2b77"
+  },
   "bne_fr_postbox_yellow": {
     "name": "bne_fr_postbox_yellow",
     "mapTo": "bne_fr_postbox_yellow",

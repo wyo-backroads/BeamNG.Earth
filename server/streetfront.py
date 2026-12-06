@@ -723,7 +723,8 @@ def country_at_tile(frame, box):
 
 def barrier_lines(frame, features, box):
     """Mapped boundaries block inferred ground and vehicles even where the model is not drawn."""
-    classes = {"fence", "wall", "hedge", "ditch", "drain", "retaining_wall", "noise_barrier", "guard_rail", "guardrail"}
+    classes = {"fence", "wall", "hedge", "ditch", "drain", "retaining_wall", "noise_barrier", "guard_rail", "guardrail",
+               "railing", "cycle_barrier"}
     out, seen = [], set()
     x0, y0, x1, y1 = box
     for feats in features:
@@ -745,7 +746,7 @@ def barrier_lines(frame, features, box):
 
 
 def tile(frame, box, features, walks, rings, items, carriageways, driveways, drives, z_at, country, left_hand,
-         photo=None, redrape=False, props=None, grass=None, furniture_clearance=None):
+         photo=None, redrape=False, props=None, grass=None, furniture_clearance=None, crossings=()):
     """Common street frontage pass for anchor tiles and retained geotiles."""
     import buildings
     import europewalks
@@ -802,7 +803,7 @@ def tile(frame, box, features, walks, rings, items, carriageways, driveways, dri
         protected = areas[1] + [parts[0] for _, _, parts, _ in bays]
         props[:] = roadrecovery.detail('French sidewalk furniture', frurbanfurniture.augment, frame, box, features,
                                       walks, rings, carriageways, drives, spots, barriers, protected, z_at, props,
-                                      clearance=furniture_clearance, fallback=props)
+                                      clearance=furniture_clearance, crossings=crossings, fallback=props)
     if yards:
         import fences
         occupied = areas[0] + [parts[0] for _, _, parts, _ in bays]
@@ -813,7 +814,7 @@ def tile(frame, box, features, walks, rings, items, carriageways, driveways, dri
 
 
 def finish(frame, tx, ty, md, walks, rings, items, carriageways, driveways, drives, z_at, country, left_hand,
-           redrape=False, props=None, grass=None, furniture_clearance=None):
+           redrape=False, props=None, grass=None, furniture_clearance=None, crossings=()):
     import logging
     import roads
 
@@ -829,4 +830,4 @@ def finish(frame, tx, ty, md, walks, rings, items, carriageways, driveways, driv
     cache_dir = getattr(md, "cache_dir", None)
     photo = cached_photo(frame, box, cache_dir) if cache_dir and rings else None
     return tile(frame, box, features, walks, rings, items, carriageways, driveways, drives, z_at, country,
-                left_hand, photo, redrape, props, grass, furniture_clearance)
+                left_hand, photo, redrape, props, grass, furniture_clearance, crossings)

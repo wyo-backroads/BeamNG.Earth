@@ -1060,6 +1060,21 @@
    "format": "BC7_SRGB",
    "role": "color"
   },
+  "levels/beamng_earth/art/shapes/beamngEarth/fr_posters/bottes.color.dds": {
+   "source": "levels/beamng_earth/art/shapes/beamngEarth/fr_posters/bottes.color.webp",
+   "format": "BC7_SRGB",
+   "role": "color"
+  },
+  "levels/beamng_earth/art/shapes/beamngEarth/fr_posters/football.color.dds": {
+   "source": "levels/beamng_earth/art/shapes/beamngEarth/fr_posters/football.color.webp",
+   "format": "BC7_SRGB",
+   "role": "color"
+  },
+  "levels/beamng_earth/art/shapes/beamngEarth/fr_posters/marche.color.dds": {
+   "source": "levels/beamng_earth/art/shapes/beamngEarth/fr_posters/marche.color.webp",
+   "format": "BC7_SRGB",
+   "role": "color"
+  },
   "levels/beamng_earth/art/shapes/beamngEarth/fr_radars/sr3a_512.color.dds": {
    "source": "levels/beamng_earth/art/shapes/beamngEarth/fr_radars/sr3a_512.color.webp",
    "format": "BC7_SRGB",

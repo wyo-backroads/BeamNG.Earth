@@ -14431,7 +14431,7 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                drive=None, median_clearance_out=None, gore_planners=None, route_layers=None, route_roads=None,
                french_crossings=None, french_parking_zones=(), french_priority_warnings=(), rural_services_sources=None,
                french_regulatory_signs=(), french_roundabout_refuges=None, construction=None,
-               school_paint_out=None, school_sources=None):
+               school_paint_out=None, school_sources=None, crosswalks_out=None, city_service_sources=None):
     """The chunks of one tile. cells: the mapgeom.Features of the "roads" layer of every cell touching
     the tile; elev(lat, lon) -> metres (the DEM); urban_fn: as road_specs. Features in several cells are
     taken once (by id). The carriageways, then each road's sidewalks / gutters / markings (extras), cut
@@ -14831,6 +14831,8 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
         teeth = teeth + rb_marks
         for fid_, cut_ in rb_cuts.items():
             jlines.setdefault(fid_, []).extend(cut_)
+    if crosswalks_out is not None:
+        crosswalks_out.extend(cw for cw in crosswalks if not cw.get("stop"))
     # (no curb extensions: they were on every town street with parking, after Fells Point's, and most streets have none:
     # the corners stuck out into the road in Tustin's suburbs, GitHub #208)
     # small road loops (roundabouts, turnaround loops): no sidewalks facing their inside, a curbed island instead
@@ -15463,6 +15465,7 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
         import railxing
         import roadrecovery
         import euguardrails
+        import frroundaboutlights
 
         rail_beds = railxing.rail_obstacles(frame, cells, own_box)
         if sign_obstacles is not None:
@@ -15492,8 +15495,7 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                                      bridge_lamps=bridge_lamps,
                                      obstacles=rail_beds,
                                      de_on=de_on, de_ctx=de_ctx, de_ctl=de_ctl,
-                                     lighting={fid: str(f.attrs["osm_lit"][i]).strip().lower()
-                                               for fid, (f, i, _sp) in seen.items() if "osm_lit" in f.attrs})
+                                     lighting=frroundaboutlights.lighting(seen, country == 'FR'))
         if placed is not None:
             props.extend(placed)
             if wires is not None:
@@ -15794,7 +15796,8 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                     guardrails=guardrail_rows, roundabouts=roundabouts, props=props, records=sign_records,
                     urban_fn=urban_fn, data=local_plans, context_roads=advance_context,
                     reviewed_bridges=reviewed_bridges, route_tags=route_tags,
-                    pavement_rings=pavement_rings, town_entries=town_entries))
+                    pavement_rings=pavement_rings, town_entries=town_entries,
+                    city_service_sources=city_service_sources))
                 if french:
                     import frregulatorysigns
                     import frstreetsigns
@@ -15817,6 +15820,7 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                         left_hand=left_hand, signals=signals, ground=ground, obstacles=sign_obstacles,
                         decks=terrain_decks, guardrails=guardrail_rows,
                         occupied=[r['pos'][:2] for r in (*sign_records, *added) if 'pos' in r],
+                        mapped_sites=french_regulatory_signs or (),
                         pavement_rings=(np.asarray(ch['poly'])[:, :2] for ch in chunks if ch['m'] in
                                         (LOOK['paved']['m'], CONCRETE['m']) and len(ch.get('poly', ())) >= 3),
                     ))
@@ -15839,6 +15843,7 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                         mapped_sites=regulatory_sites, ground=ground, obstacles=sign_obstacles,
                         decks=terrain_decks, guardrails=guardrail_rows, pavement_rings=pavement_rings,
                         occupied=[r['pos'][:2] for r in (*sign_records, *added) if 'pos' in r],
+                        cycle_roads=lambda: frstreetsigns.regulatory_cycle_roads(frame, cells, own_box, ground),
                         roundabout_arrows=[(r['pos'], r['into']) for r in (*sign_records, *added)
                                            if r.get('kind') == 'fr_roundabout_right']))
                     if school_paint_out is not None and school_sources is not None:

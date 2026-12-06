@@ -104,9 +104,13 @@ def geographic_profile(mode):
         import townsigns
         import directionsigns
         import regionaltraffic
+        import frroundaboutlights
         import signmesh
+        import frurbanfurniture
         fingerprint += ":" + townsigns.DATA_SHA256 + ":" + directionsigns.DATA_SHA256 + ":" + FR_KIT + ":" + EU_KIT
         fingerprint += ':'+townsigns.VERSION+':'+signmesh.font_signature()+':'+regionaltraffic.VERSION
+        fingerprint += ':' + frroundaboutlights.VERSION
+        fingerprint += ':' + frurbanfurniture.VERSION
         import euguardrails
         if euguardrails.enabled():
             import frbridgedecor
