@@ -50,7 +50,7 @@ def _offset(pts, d):
     return roads.offset_polyline(pts, d)
 
 
-def _graph(roads_list):
+def _graph(roads_list, join_height=None):
     """(edges [(fid, spec, pts, a, b, length)], adjacency {node: [edge index]}) of roads_list: road ends closer than
     JOIN_M are one node."""
     nodes = []                       # node xy
@@ -64,12 +64,14 @@ def _graph(roads_list):
         for gx in (cx - 1, cx, cx + 1):
             for gy in (cy - 1, cy, cy + 1):
                 for i in grid.get((gx, gy), ()):
-                    if (best is None or i < best) and math.hypot(p[0] - nodes[i][0], p[1] - nodes[i][1]) < JOIN_M:
+                    if ((best is None or i < best)
+                            and (join_height is None or abs(p[2] - nodes[i][2]) <= join_height)
+                            and math.hypot(p[0] - nodes[i][0], p[1] - nodes[i][1]) < JOIN_M):
                         best = i
                         break               # ascending: the cell's first hit is its lowest
         if best is not None:
             return best
-        nodes.append((float(p[0]), float(p[1])))
+        nodes.append(tuple(float(v) for v in p[:3]))
         k = len(nodes) - 1
         grid.setdefault((math.floor(nodes[k][0] / JOIN_M), math.floor(nodes[k][1] / JOIN_M)), []).append(k)
         return k

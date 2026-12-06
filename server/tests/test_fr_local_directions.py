@@ -654,6 +654,59 @@ class LocalDirectionsTest(unittest.TestCase):
         self.assertEqual(len({r['id'] for r in records}), 8)
         self.assertTrue(all(r['kind'] == 'roundabout-advance' and r['branches'] and not r['panels'] for r in records))
 
+    def test_layered_roundabout_diagrams_only_face_traffic_on_their_level(self):
+        west, south, east, north = (140., 160.), (160., 140.), (180., 160.), (160., 180.)
+        upper = road('upper', [west, south, east], direction=1, z=6.)
+        lower = road('lower', [east, north, west], direction=1, z=6.)
+        approach = road('driving-entry', [(5., 160.), west], z=6.)
+        fake_entry = road('underpass', [(160., 3.), south, (160., 157.)], z=0.)
+        rows = [approach, fake_entry, road('out-east', [east, (250., 160.)], direction=1, z=6.),
+                road('out-north', [north, (160., 250.)], direction=1, z=6.)]
+        for height in (0., 6.):
+            with self.subTest(ground=height):
+                result = directions.add(FRAME, rows, BOX, fr, signmesh.Mesh(), data=[], town_entries=[],
+                                        roundabouts={'lower', 'upper'}, context_roads=[upper, lower],
+                                        ground=lambda x, y: np.full_like(x, height))
+                self.assertEqual([r['kind'] for r in result], ['roundabout-advance'] if height else [])
+                if height:
+                    self.assertIn('/driving-entry/', result[0]['id'])
+
+    def test_layered_roundabout_keep_right_uses_clear_same_level_island(self):
+        west, south, east, north = (140., 160.), (160., 140.), (180., 160.), (160., 180.)
+        parts = [road('one', [west, south, east], direction=1, z=6.),
+                 road('two', [east, north, west], direction=1, z=6.)]
+        approach = road('in', [(5., 160.), west], direction=1, z=6.)
+        island = {'inner': {'one': 1, 'two': 1}, 'poly': np.array([west, south, east, north]),
+                  'ring': None, 'round': True, 'layered': True}
+        underpass = np.array([(138., 160.), (182., 160.)])
+        for height, covered, expected in ((6., (), True), (0., (), False), (6., ((underpass, 20.),), False)):
+            with self.subTest(height=height, covered=bool(covered)):
+                result = directions.add(FRAME, [approach], BOX, fr, signmesh.Mesh(), data=[], town_entries=[],
+                                        roundabouts={'one', 'two'}, context_roads=parts, layered_islands=[island],
+                                        covered_routes=covered, ground=lambda x, y: np.full_like(x, height))
+                self.assertEqual([r['kind'] for r in result], ['fr_roundabout_right'] if expected else [])
+                if expected:
+                    self.assertGreater(result[0]['into'][0], .95)
+                    self.assertEqual(result[0]['pos'][2], 6.)
+
+    def test_skew_roundabout_entry_shows_distinct_unlabelled_exits(self):
+        origin = np.array([180., 125.])
+        west, southeast, northeast = (-29.8, -5.7), (12.1, -21.2), (17.9, 10.6)
+        outline = np.array([west, (-25., -17.), (-13., -26.), (4., -26.), southeast, (21., -.6), northeast,
+                            (10., 19.), (-.2, 23.4), (-11.8, 22.7), (-25., 13.), (-30., .5), west])
+        roads = [road('ring', outline + origin, direction=1),
+                 road('west', np.array([(-155., 65.), (-63., 23.), (-36.2, 5.4), west]) + origin, direction=1),
+                 road('north-road', np.array([northeast, (16.6, 24.8), (18.1, 31.7)]) + origin, direction=1),
+                 road('east-road', np.array([southeast, (20.8, -22.), (101.3, -51.6)]) + origin, direction=1)]
+        for tags in ({}, {'east-road': {'name': 'Allées Marines'}}):
+            with self.subTest(tags=tags):
+                records = directions.add(FRAME, roads, (0., 0., 290., 256.), fr, signmesh.Mesh(), data=[],
+                                         town_entries=[], roundabouts={'ring'}, route_tags=tags)
+                record, = [r for r in records if r['kind'] == 'roundabout-advance']
+                self.assertEqual(set(record['branches']), {'left', 'straight'})
+                self.assertEqual([(panel['turn'], panel['names'][0].casefold()) for panel in record['panels']],
+                                 [('straight', 'allées marines')] if tags else [])
+
     def test_roundabout_deduplicates_mapped_and_inferred_faces_on_the_same_approach(self):
         plan, rows = self.roundabout_case(exit_direction=1)
         mapped = dict(plan, id='mapped', panels=[dict(panel, source='relation') for panel in plan['panels']])

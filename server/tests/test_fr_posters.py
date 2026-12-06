@@ -81,6 +81,17 @@ class TownPosterTest(unittest.TestCase):
         self.assertEqual(frposters.rows(FRAME, self.box, [('d810', rural, ROAD, None)],
                                        [WALK], ground, self.pavement), [])
 
+    def test_arterial_station_retries_a_driveway_and_keeps_the_next_ad(self):
+        limit = self.x + frposters.SPACING_M + 36.
+        box = (self.x-36., -45., limit, 45.)
+        driveway = self.x + 425.
+        walk = dict(WALK, drives=[(driveway-1., driveway+1.)])
+        first, second = frposters.rows(FRAME, box, ROADS, [walk], ground, self.pavement)
+        self.assertAlmostEqual(abs(first[1]-self.x), 8., places=2)
+        self.assertAlmostEqual(second[1]-self.x, frposters.SPACING_M, delta=1.5)
+        self.assertEqual(first[0], frposters.rows(FRAME, box, ROADS, [WALK], ground, self.pavement)[0][0])
+        self.assertLess(second[1]-first[1], 180.)
+
     def test_all_artwork_can_spawn_on_either_side_of_the_street(self):
         opposite = dict(WALK, pts=[[x, -y, z] for x, y, z in WALK['pts']], side=-1)
         by_side = {1: set(), -1: set()}

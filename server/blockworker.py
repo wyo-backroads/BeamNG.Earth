@@ -995,7 +995,9 @@ def _build(aid, lat, lon, hm_zoom, q, cx, cy, size, out_dir, name, ter_name=None
         def gen(la, lo):        # the ground over the low arches raised over their vaults (roads.arch_raise)
             z = elev(la, lo)
             t1 = time.perf_counter()
-            z = roadsmod.block_arch_raise(tun, cell_fn, frame, la, lo, z, (cx - half, cy - half, cx + half, cy + half))
+            z = roadsmod.block_arch_raise(tun, cell_fn, frame, la, lo, z,
+                                         (cx - half, cy - half, cx + half, cy + half),
+                                         bridges=lambda: _bridges(aid, frame, elev))
             part_s["arch"] = part_s.get("arch", 0.0) + time.perf_counter() - t1
             return z
     import farmheight
@@ -2053,7 +2055,8 @@ def _add_town_details(frame, box, roads, walks, chunks, drives, ground, obstacle
         props.extend(metro)
         pavement.metro = signplacement.Context(footprints)
     occupied = [row[1:3] for row in props] + sign_points
-    props.extend(frposters.rows(frame, box, roads, walks, ground, pavement, obstacles, occupied))
+    props.extend(frposters.rows(frame, box, roads, walks, ground, pavement, obstacles, occupied,
+                               guardrails=guardrails))
     props.extend(frsettlementdetails.rows(frame, box, roads, walks, ground, pavement, obstacles, props,
                                          development=development, mapped=mapped, signs=sign_points, crossings=crossings,
                                          guardrails=guardrails, parking=parking))
@@ -2230,7 +2233,7 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
 
     def drawn(la, lo):          # the block's ground: raised over the low arches as the terrain is (_make_heightmap)
         return roadsmod.block_arch_raise(tunnels, cell_fn, frame, la, lo, elev(la, lo),
-                                         (box[0] - 8, box[1] - 8, box[2] + 8, box[3] + 8))
+                                         (box[0] - 8, box[1] - 8, box[2] + 8, box[3] + 8), bridges=lambda: bridges)
     P.drawn = drawn
     cover = []                          # the ground carriageways for the decks' parapets (roadmesh.deck ground=)
     marks = []                          # stall lines along parking aisles (parking.finish_markings adds the lot polygons')
@@ -3584,7 +3587,8 @@ def _geo_skin_build(aid, lat, lon, zoom, gx, gy, out_dir, vfs_dir, sidewalks, li
 
     def drawn(la, lo):
         return roadsmod.block_arch_raise(tunnels, cell_fn, frame, la, lo, elev(la, lo),
-                                         (qx0 - 8, qy0 - 8, qx1 + 8, qy1 + 8))
+                                         (qx0 - 8, qy0 - 8, qx1 + 8, qy1 + 8),
+                                         bridges=lambda: _bridges(aid, frame, elev))
     chunks = _map_chunks(tile.frame, frame, inputs.get("chunks") or [])
     ctx = _map_chunks(tile.frame, frame, inputs.get("ctx") or [])
     mark("map")
@@ -3758,10 +3762,12 @@ def _anchor_drawn(aid, lat, lon, zoom, box):
     cell_fn = lambda key: _s.md.cell(key, layers=("roads",), kind="demand").layers.get("roads")   # noqa: E731
 
     def drawn(la, lo):
-        return roadsmod.block_arch_raise(tunnels, cell_fn, frame, la, lo, elev(la, lo), box)
+        return roadsmod.block_arch_raise(tunnels, cell_fn, frame, la, lo, elev(la, lo), box,
+                                         bridges=lambda: _bridges(aid, frame, elev))
 
     def pre(la, lo):            # (drawn before the road system's cut: the hand-over's lowering is pre - drawn)
-        return roadsmod._block_arch_raise(tunnels, cell_fn, frame, la, lo, elev(la, lo), box)
+        return roadsmod._block_arch_raise(tunnels, cell_fn, frame, la, lo, elev(la, lo), box,
+                                          bridges=lambda: _bridges(aid, frame, elev))
     return frame, drawn, cell_fn, pre
 
 

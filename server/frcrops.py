@@ -13,19 +13,19 @@ import franceroads
 
 GROUPS = ('fr_crop_cereal', 'fr_crop_maize', 'fr_crop_sunflower')
 HEIGHTS = (.9, 1.7, 1.3)
-CACHE_KEY = '-fr-crops5'
+CACHE_KEY = '-fr-crops6'
 # Overlap the mature rows slightly along their ends. The footprints only
 # shrink at field boundaries and around obstacles.
 ALONG_M = 33.0
 ACROSS_M = 19.3
 HALF_ALONG_M = 17.4
 HALF_ACROSS_M = 9.8
-FRINGE_SCALE = .62
-# Forest items scale from the transmitted height, rounded to a decimetre.
-FRINGE_HEIGHTS = tuple(round(height*FRINGE_SCALE, 1) for height in HEIGHTS)
 CLIPPED_PITCH = 1.49  # a shared Mercator pitch across clipped parts. Scale stands to fit it at different latitudes.
+CROP_SCALE_OFFSET = 2.  # Exact crop scale in the existing Forest row. Older rows sent 1 and scaled by height.
+CORNER_M = 4.
+HALO_MERCATOR_M = 62.
 MASK_BLOCK = 16
-CELL_MAX = 3200  # near-tile distance and vegetation caps still bound the visible stands
+CELL_MAX = 4600  # a full source cell's coarse grid plus a margin for smaller perimeter stands
 MAX_GRADE = .40  # approximately 22 degrees over any sampled interval of a growing stand
 PITCH_SAMPLES = np.linspace(-1., 1., 5)
 REGION_BOX = (-5.6, 41., 10., 51.5)
@@ -69,6 +69,24 @@ def open_fields(feats):
     return farm & ~known, known
 
 
+def needs_halo(feats, bounds):
+    """Only crop cells with fields near an exported edge need neighbouring canopy strips."""
+    import vegetation as v
+
+    if feats is None or not len(feats):
+        return False
+    generic, _ = open_fields(feats)
+    if not generic.any():
+        return False
+    boxes = feats.lonlat_boxes()[generic]
+    x, y = v._to3857(boxes[:, (0, 2)], boxes[:, (1, 3)])
+    w, s, e, n = bounds
+    x0, y0 = v._to3857(w, s)
+    x1, y1 = v._to3857(e, n)
+    return bool(np.any((x[:, 0] < x0 + HALO_MERCATOR_M) | (x[:, 1] > x1 - HALO_MERCATOR_M) |
+                       (y[:, 0] < y0 + HALO_MERCATOR_M) | (y[:, 1] > y1 - HALO_MERCATOR_M)))
+
+
 def _kind(lon, lat, value):
     if lat >= 48.7:
         cereal, maize = .81, .17
@@ -81,10 +99,10 @@ def _kind(lon, lat, value):
     return 0 if value < cereal else 1 if value < cereal+maize else 2
 
 
-def _field_choice(fid, ring, laws):
+def _field_choice(fid, ring, laws, centre=None):
     import vegetation as v
 
-    lon, lat = map(float, v._to4326(*ring.mean(axis=0)))
+    lon, lat = centre if centre is not None else map(float, v._to4326(*ring.mean(axis=0)))
     if laws.at(lat, lon) != 'FR':
         return None
     key = np.uint64(v._fid_key(fid))
@@ -100,10 +118,10 @@ def ground_colour(feats, row, laws):
     if not parts or not parts[0] or len(parts[0][0]) < 3:
         return 0
     ring = np.asarray(parts[0][0], np.float64)
-    if len(ring) >= 2 and np.allclose(ring[0], ring[-1]):
+    if len(ring) >= 2 and np.array_equal(ring[0], ring[-1]):
         ring = ring[:-1]
     ring = np.column_stack(v._to3857(ring[:, 0], ring[:, 1]))
-    choice = _field_choice(feats.ids[row], ring, laws)
+    choice = _field_choice(feats.ids[row], ring, laws, _source_centre(feats, row))
     return 1 + choice[0] if choice is not None else 0
 
 
@@ -178,14 +196,118 @@ def _clear(points, axis, turn, half_along, half_across, chm, mask, *, summary=No
     return clear
 
 
-def _staggered(ring, holes, axis, along, across, seeds):
+def _crop_lattice(ring, axis, along, across, seeds):
     import vegetation as v
 
-    # Alternate swaths start half a stand farther along the growing direction.
-    # Absolute field phases keep adjoining vegetation cells in the same pattern.
-    parts = [v._lattice(ring, holes, axis, along, 2.*across, along*(seeds[0]+.5*i),
-                       across*(seeds[1]+i), max_steps=350) for i in (0, 1)]
-    return np.concatenate(parts) if all(part is not None for part in parts) else None
+    return v._lattice(ring, (), axis, along, across, along*seeds[0], across*seeds[1], max_steps=350)
+
+
+def _source_centre(feats, row):
+    """Overture keeps the original bbox centre on every piece of a clipped source feature."""
+    lon, lat = feats.attrs.get("cx"), feats.attrs.get("cy")
+    if lon is None or lat is None or not np.isfinite((lon[row], lat[row])).all():
+        return None
+    return float(lon[row]), float(lat[row])
+
+
+def _raster_scale(scales, heights, group):
+    exact = np.round(scales, 3) - CROP_SCALE_OFFSET
+    return np.where(exact > .20, exact, np.round(heights.astype(np.float64), 1) / np.asarray(HEIGHTS)[group])
+
+
+def _round_corners(ring, corner, clip=None):
+    """Inset sharp convex perimeter vertices without changing concave corners or cell cuts."""
+    original = np.asarray(ring, np.float64)
+    if len(original) > 3 and np.array_equal(original[0], original[-1]):
+        original = original[:-1]
+    a, b = np.roll(original, 1, axis=0) - original, np.roll(original, -1, axis=0) - original
+    na, nb = np.linalg.norm(a, axis=1), np.linalg.norm(b, axis=1)
+    det = a[:, 0]*b[:, 1] - a[:, 1]*b[:, 0]
+    xy = original - original[0]
+    signed_area = np.sum(xy[:, 0] * np.roll(xy[:, 1], -1) - xy[:, 1] * np.roll(xy[:, 0], -1))
+    convex = (det * signed_area < 0.) & (np.abs(det) > .35 * na * nb)
+    if clip is not None:
+        for i, side in enumerate(clip):
+            convex &= abs(original[:, i % 2] - side) > corner
+    keep = np.flatnonzero(convex)
+    if not len(keep):
+        return original
+    reach = np.minimum(corner, .30 * np.minimum(na[keep], nb[keep]))
+    q = original[keep]
+    start = q + (reach / na[keep])[:, None] * a[keep]
+    stop = q + (reach / nb[keep])[:, None] * b[keep]
+    t = np.linspace(0., 1., 5)[None, :, None]
+    curves = (1.-t)**2 * start[:, None] + 2.*t*(1.-t)*q[:, None] + t*t*stop[:, None]
+    offsets = np.r_[0, np.cumsum(convex[:-1])]*4 + np.arange(len(original))
+    rounded = np.zeros((len(original) + 4 * len(keep), 2))
+    rounded[offsets[~convex]] = original[~convex]
+    rounded[(offsets[keep, None] + np.arange(5)).ravel()] = curves.reshape(-1, 2)
+    return rounded
+
+
+class _Field:
+    """The pieces of one parcel, with holes evaluated inside the part that owns them."""
+
+    def __init__(self, parts):
+        self.parts = parts
+
+    def contains_points(self, points):
+        keep = np.zeros(len(points), bool)
+        for path, holes, _ in self.parts:
+            inside = path.contains_points(points)
+            for hole in holes:
+                inside &= ~hole.contains_points(points)
+            keep |= inside
+        return keep
+
+
+def _field_parts(feats, row, clip, corner):
+    from polygon import Path
+    import vegetation as v
+
+    result = []
+    for part in feats.parts(row):
+        if not part or len(part[0]) < 3:
+            continue
+        rings = [np.column_stack(v._to3857(r[:, 0], r[:, 1])) for r in part if len(r) >= 3]
+        path = Path(_round_corners(rings[0], corner, clip))
+        result.append((path, [Path(r) for r in rings[1:]], clip))
+    return result
+
+
+def _field_edges(parts, basis):
+    """Keep perimeter sections, removing only matching intervals between two pieces of the same field."""
+    edges, sides = [], {}
+    for shape, holes, clip in parts:
+        for path in (shape, *holes):
+            a, b = path.vertices, np.roll(path.vertices, -1, axis=0)
+            keep = np.any(a != b, axis=1)
+            for i, line in enumerate(clip or ()):
+                col = i % 2
+                border = np.flatnonzero(keep & (abs(a[:, col]-line) <= .002) & (abs(b[:, col]-line) <= .002))
+                for j in border:
+                    p, q = sorted((a[j, 1-col], b[j, 1-col]))
+                    sides.setdefault((col, line, i // 2), []).append((p, q))
+                keep[border] = False
+            edges.append(np.stack((a[keep], b[keep]), axis=1))
+    for (col, line, side), intervals in sides.items():
+        opposite = sorted(sides.get((col, line, 1-side), ()))
+        remainder = []
+        for p, q in intervals:
+            for a, b in opposite:
+                if b <= p or a >= q:
+                    continue
+                if a > p:
+                    remainder.append((p, a))
+                p = max(p, b)
+            if q > p:
+                remainder.append((p, q))
+        if remainder:
+            seg = np.zeros((len(remainder), 2, 2))
+            seg[:, :, col] = line
+            seg[:, :, 1-col] = remainder
+            edges.append(seg)
+    return _edge_coords(np.concatenate(edges), basis)
 
 
 def _boundary(path, holes, basis, clip):
@@ -199,7 +321,11 @@ def _boundary(path, holes, basis, clip):
                 col = i % 2
                 keep &= (abs(start[:, col] - side) > .002) | (abs(end[:, col] - side) > .002)
         segments.append(np.stack((start[keep], end[keep]), axis=1))
-    p, q = dnp.matmul(np.concatenate(segments), basis).transpose(1, 0, 2)
+    return _edge_coords(np.concatenate(segments), basis)
+
+
+def _edge_coords(segments, basis):
+    p, q = dnp.matmul(segments, basis).transpose(1, 0, 2)
     mid = (p + q) * .5
     span = (q - p) * .5
     normal = np.column_stack((-span[:, 1], span[:, 0]))
@@ -259,13 +385,6 @@ def _headland(points, axis, turn, sec, seeds):
     along = dnp.matmul(points, axis) / (37. * sec) + seeds[0]
     across = dnp.matmul(points, turn) / (29. * sec) + seeds[1]
     return sec * (2. + .59 * dnp.sin(along * math.tau) + .41 * dnp.sin(across * math.tau))
-
-
-def _stand_heights(height, sec, pitch):
-    # Match the shared pitch across clipped cells. The Forest protocol rounds
-    # the height to a decimetre. Round down so the small designed overlap stays bounded.
-    full = math.floor(10. * height * pitch / sec + 1e-8) / 10.
-    return tuple(dict.fromkeys(round(full * scale, 1) for scale in (1., .84, .73, FRINGE_SCALE)))
 
 
 def fit_ground(frame, east, north, yaw, scale, elev):
@@ -370,7 +489,7 @@ def _budget(batches, broad=()):
     return kept
 
 
-def items(feats, chm, blocked, canopy, bounds, existing, *, groups, harvested=(), landcover=None):
+def items(feats, chm, blocked, canopy, bounds, existing, *, groups, harvested=(), landcover=None, neighbours=()):
     """Crop placements plus generic farmland IDs whose synthetic shrub filler can be skipped."""
     import countrybounds
     from polygon import Path
@@ -396,13 +515,16 @@ def items(feats, chm, blocked, canopy, bounds, existing, *, groups, harvested=()
     w, s, e, n = bounds
     x0, y0 = v._to3857(w, s)
     x1, y1 = v._to3857(e, n)
+    box = (x0, y0, x1, y1)
     fields, removed = [], set()
-    indices = {str(feats.ids[i]): i for i in np.flatnonzero(generic)}
-    for fid, ring, holes, _ in v._field_rings(feats, 'farmland', 4300.):
-        index = indices.get(str(fid))
-        if index is None:
+    for index in np.flatnonzero(generic):
+        fid = feats.ids[index]
+        source = feats.parts(index)
+        if not source or not source[0] or len(source[0][0]) < 3:
             continue
-        choice = _field_choice(fid, ring, laws)
+        ring = np.column_stack(v._to3857(*np.asarray(source[0][0]).T))
+        clipped = feats.clipped is not None and bool(feats.clipped[index])
+        choice = _field_choice(fid, ring, laws, _source_centre(feats, index))
         if choice is None:
             continue
         kind, lat, key, seeds = choice
@@ -412,8 +534,23 @@ def items(feats, chm, blocked, canopy, bounds, existing, *, groups, harvested=()
             removed.add(str(fid))
             if landcover is None:
                 continue
-        clipped = feats.clipped is not None and feats.clipped[index]
         sec = 1./max(.25, dmath.cos(math.radians(lat)))
+        pitch = CLIPPED_PITCH if clipped else sec
+        parts = _field_parts(feats, index, box if clipped else None, CORNER_M * pitch)
+        if clipped:
+            for (nw, ns, ne, nn), neighbour in neighbours:
+                index2 = neighbour.index(fid)
+                if index2 < 0:
+                    continue
+                sx, sy = v._to3857(nw, ns)
+                ex, ey = v._to3857(ne, nn)
+                parts.extend(_field_parts(neighbour, index2, (sx, sy, ex, ey), CORNER_M * pitch))
+        area = 0.
+        for pth, _holes, _clip in parts:
+            xy = pth.vertices - pth.vertices[0]
+            area += .5 * abs(float(np.sum(xy[:, 0] * np.roll(xy[:, 1], -1) - xy[:, 1] * np.roll(xy[:, 0], -1))))
+        if area < 4300.:
+            continue
         if clipped:
             # Each map tile sees only its part of the same source feature. Use the shared id, not the clip rectangle.
             angle = (seeds[0] - .5) * math.pi
@@ -423,35 +560,41 @@ def items(feats, chm, blocked, canopy, bounds, existing, *, groups, harvested=()
             else:
                 axis = np.array([dmath.cos(angle), dmath.sin(angle)])
         else:
-            axis = v._orchard_axis(ring)
+            axis = v._edge_axis(ring)
         turn = np.array([-axis[1], axis[0]])
-        pitch = CLIPPED_PITCH if clipped else sec
         along, across = ALONG_M*pitch, ACROSS_M*pitch
-        points = _staggered(ring, holes, axis, along, across, seeds)
+        halo = np.abs(axis) * along/2. + np.abs(turn) * across/2.
+        xy = np.concatenate([p.vertices for p, _h, _c in parts])
+        lo = np.maximum(np.array((x0, y0)), xy.min(axis=0)) - halo
+        hi = np.minimum(np.array((x1, y1)), xy.max(axis=0)) + halo
+        rectangle = np.array(((lo[0], lo[1]), (hi[0], lo[1]), (hi[0], hi[1]), (lo[0], hi[1])))
+        points = _crop_lattice(rectangle, axis, along, across, seeds)
         if points is None or not len(points):
             continue
-        own = ((points[:, 0] >= x0) & (points[:, 0] < x1) & (points[:, 1] > y0) & (points[:, 1] <= y1))
-        points = points[own]
-        if not len(points):
-            continue
-        path = Path(ring)
-        excluded = [Path(np.column_stack(v._to3857(h[:, 0], h[:, 1]))) for h in map(np.asarray, holes) if len(h) >= 3]
-        excluded.extend(settlements)
-        edges = _boundary(path, excluded, np.column_stack((axis, turn)), (x0, y0, x1, y1) if clipped else None)
-        headland = _headland(points, axis, turn, pitch, seeds)
-        scales = np.zeros(len(points), np.float64)
-        for height in _stand_heights(HEIGHTS[kind], sec, pitch):
-            pending = scales == 0.
-            if not pending.any():
+        path = _Field(parts)
+        obstacles = [(p, (), None) for p in settlements]
+        edges = _field_edges([*parts, *obstacles], np.column_stack((axis, turn)))
+        centres, scales = [], []
+        offsets = np.array([a*along*axis + b*across*turn for a in (-.25, .25) for b in (-.25, .25)])
+        for split in (1., .5, .25):
+            scale = round(split * pitch / sec, 3)
+            headland = _headland(points, axis, turn, pitch, seeds)
+            fits = _plantable(points, path, settlements, axis, turn, sec, scale, chm, mask,
+                              headland=headland, edges=edges, cover=landcover if coarse else None, summary=summary)
+            own = ((points[:, 0] >= x0) & (points[:, 0] < x1) & (points[:, 1] > y0) & (points[:, 1] <= y1))
+            if (fits & own).any():
+                centres.append(points[fits & own])
+                scales.append(np.full(np.count_nonzero(fits & own), scale))
+            if fits.all() or split == .25:
                 break
-            scale = height / HEIGHTS[kind]
-            fits = _plantable(points[pending], path, excluded, axis, turn, sec, scale, chm, mask,
-                              headland=headland[pending], edges=edges, cover=landcover if coarse else None,
-                              summary=summary)
-            scales[np.flatnonzero(pending)[fits]] = scale
-        kept = scales > 0.
-        if kept.any():
-            fields.append((points[kept], fid, key, axis, kind, scales[kept]))
+            missing = points[~fits]
+            # Only subdivide cells that are close enough to meet a real perimeter or obstacle.
+            children = (missing[:, None] + offsets * split).reshape(-1, 2)
+            points = children[path.contains_points(children)]
+            if not len(points):
+                break
+        if centres:
+            fields.append((np.concatenate(centres), fid, key, axis, kind, np.concatenate(scales)))
     if not fields:
         return v._empty(), frozenset(removed)
     batches = []
@@ -465,6 +608,7 @@ def items(feats, chm, blocked, canopy, bounds, existing, *, groups, harvested=()
         lo, la = v._to4326(points[:, 0], points[:, 1])
         batches.append(v.Items(lo, la, np.asarray(HEIGHTS[kind]*scales, np.float32), np.full(count, 1., np.float32),
                                np.full(count, v.KIND_BUSH, np.uint8), np.full(count, groups[kind], np.uint8),
-                               rank.astype(np.float32), np.full(count, bearing, np.float32), np.ones(count, np.float32)))
+                               rank.astype(np.float32), np.full(count, bearing, np.float32),
+                               np.asarray(CROP_SCALE_OFFSET + scales, np.float32)))
         removed.add(str(fid))
     return v._concat_all(batches), frozenset(removed)

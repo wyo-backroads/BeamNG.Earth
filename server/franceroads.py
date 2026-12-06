@@ -12,7 +12,7 @@ import dmath
 import dnp
 
 ON = os.environ.get("BNE_FR_ROADS", "off").lower() in {"on", "1", "true"}
-VERSION = "fr-roads-signs-v7-roundabout-arms"
+VERSION = "fr-roads-signs-v8-busway-corridors"
 PAINT_MATERIAL = "line_bne_fr_white"
 RURAL_WIDTH = {"primary": 7.0, "secondary": 6.0, "tertiary": 5.0,
                "unclassified": 4.5, "residential": 5.0, "service": 3.5}
@@ -104,6 +104,7 @@ def adjust_specs(feats, specs, *, fitted_widths=None):
         return specs
     out = list(specs)
     unmeasured = set()
+    inferred_width = feats.attrs.get('inferred_width')
     for i, sp in enumerate(out):
         if sp is None or sp.kind != "paved" or not french_feature(feats, i):
             continue
@@ -111,7 +112,7 @@ def adjust_specs(feats, specs, *, fitted_widths=None):
         mapped = roads.mapped_rule_width(feats, i)
         if mapped is None:
             mapped = roads.mapped_osm_width(feats, i, *roads.OSM_WIDTH_M)
-        if mapped is None:
+        if mapped is None or (sp.cls == 'busway' and inferred_width is not None and inferred_width[i]):
             unmeasured.add(i)
             sp = sp._replace(width=_median_pavement_width(feats, i, sp))
         if (not sp.urban and not sp.link and not sp.median and not getattr(sp, "mountain", False)
@@ -127,8 +128,10 @@ def adjust_specs(feats, specs, *, fitted_widths=None):
             sp = sp._replace(width=width)
         out[i] = sp
     if unmeasured:
+        import frbuscorridors
         import frroundaboutwidths
 
+        frbuscorridors.fit(feats, out, unmeasured)
         fitted = frroundaboutwidths.fit(feats, out, unmeasured)
         if fitted_widths is None:
             cap_roundabout_approaches(out, fitted)
@@ -417,6 +420,9 @@ def paint(spec, pts, osm=None):
             line("centre", off + how * gap)
             line("centre", off - how * gap, TP1 if spec.urban else T1)
     ep = edge_pattern(spec)
+    if spec.cls == "busway" and not no_lanes and not roads.has_sidewalks(spec):
+        for side in (1, -1):
+            line("edge", side * (spec.width / 2 - .22), side=side)
     if ep is not None and not roads.has_sidewalks(spec) and osm.get("_fr_edge") != "no":
         inset = roads.motorway_shoulder(spec) if roads.rural_motorway(spec) else .25
         for side in (1, -1):

@@ -80,7 +80,18 @@ class GroundRulesTest(unittest.TestCase):
 
     def test_the_blocks_settings_begin_with_the_ground_rules(self):
         s = blockcache.settings(True, None, object(), None, object(), None, object())
-        self.assertEqual(blockcache.ground_rules(True, None, object(), None, object(), None, object()), s[:9])
+        self.assertEqual(blockcache.ground_rules(True, None, object(), None, object(), None, object()), s[:10])
+
+    def test_cut_and_fill_mode_distinguishes_graded_terrain(self):
+        import grading
+
+        states = []
+        for enabled in (False, True):
+            with mock.patch.object(grading, "BATTER_ON", enabled):
+                states.append(tuple(blockcache.ground_rules(on, None, None, None, None, None, None)
+                                    for on in (False, True)))
+        self.assertEqual(states[0][0], states[1][0])
+        self.assertNotEqual(states[0][1], states[1][1])
 
     def test_the_other_kept_kinds_hold_the_rules(self):
         import earthd

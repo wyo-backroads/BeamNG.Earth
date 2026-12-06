@@ -100,6 +100,15 @@ class Batter(unittest.TestCase):
             far = off > day + grading.BATTER_SMOOTH_K
             np.testing.assert_array_equal(g[far], nat[far])
 
+    def test_steep_hillside_keeps_its_cut_without_restricting_the_gentle_road(self):
+        def ground(x, y):
+            # Across the northern road the source climbs steadily at 58%. Around the southern road it climbs at 25%.
+            return np.where(y > 0., .58 * (y - 100.), .25 * (y + 100.))
+
+        pack = packed([road(y0=-100., rid=1), road(y0=100., rid=2)], ground)
+        np.testing.assert_array_equal(pack.bt[2][pack.of == 0], 0)
+        np.testing.assert_array_equal(pack.bt[2][pack.of == 1], 1)
+
     def test_surface_outline_is_the_start_of_each_fill(self):
         from types import SimpleNamespace
         from unittest.mock import patch
@@ -434,8 +443,8 @@ class Batter(unittest.TestCase):
         off = plancache.plans_format()
         grading.BATTER_ON = True
         on = plancache.plans_format()
-        self.assertFalse(off.endswith(".bv3"))
-        self.assertEqual(on, off + ".bv3")
+        self.assertFalse(off.endswith(".bv4"))
+        self.assertEqual(on, off + ".bv4")
 
     def test_bins_and_today_where_it_weighs(self):
         # batter.rs meets each bin's segments nearest first (stopping at today's weight 1) and grade_points makes

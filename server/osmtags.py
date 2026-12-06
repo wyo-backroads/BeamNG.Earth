@@ -544,6 +544,7 @@ def _appended_features(ways, cls, default_width=None, oneway=False):
     if not ways:
         return mg.empty("roads")
     coords, coord_off, flags, levels, surfaces, widths, oneways = [], [0], [], [], [], [], []
+    defaulted_widths = np.zeros(len(ways), bool)
     for i, w in enumerate(ways):
         c = np.asarray(w["coords"], np.float64)
         coords.append(c)
@@ -564,6 +565,7 @@ def _appended_features(ways, cls, default_width=None, oneway=False):
             wd = float(re.match(r"^\s*([0-9]+(?:\.[0-9]+)?)", str(w.get("width") or "")).group(1))
         except (AttributeError, ValueError):
             wd = default_width
+            defaulted_widths[i] = wd is not None
         if wd is not None:
             widths.append((i, wd, None))
         ow = str(w.get("oneway") or "").lower()
@@ -582,6 +584,10 @@ def _appended_features(ways, cls, default_width=None, oneway=False):
                "cy": np.array([float(c[:, 1].min() + c[:, 1].max()) / 2 for c in coords])}
     f.rules = {"flags": mg.rule_table(flags), "level": mg.rule_table(levels, "float"),
                "surface": mg.rule_table(surfaces), "width": mg.rule_table(widths, "float")}
+    if default_width is not None:
+        # The width rule also preserves the seven-metre default for ordinary busways.
+        # Keep its provenance so the corridor fit can protect measured widths.
+        f.attrs['inferred_width'] = defaulted_widths
     if oneway:
         f.rules["oneway"] = mg.rule_table(oneways, "float")
     f.clipped = np.zeros(n, bool)

@@ -705,8 +705,10 @@ M.GROUP_MAX_M.golfflag = 400
 M.GROUP_MAX_M.vine = 450
 M.GROUP_MAX_M.vine_row = 450
 local FR_CROPS_ROOT = '/levels/beamng_earth/art/shapes/beamngEarth/fr_crops'
+local FR_CROP_GROUPS = {}
 for suffix, height in pairs({ cereal = .9, maize = 1.7, sunflower = 1.3 }) do
   local group = 'fr_crop_' .. suffix
+  FR_CROP_GROUPS[group] = true
   M.CATALOG[group] = { { FR_CROPS_ROOT .. '/bne_fr_crop_' .. suffix, height } }
   M.GROUP_MAX_M[group] = 370
   M.NO_COLLIDE[group] = true
@@ -1163,7 +1165,7 @@ local function candidateCount(list, low, high)
   return n
 end
 
-function M.pick(group, h, rank)
+function M.pick(group, h, rank, scale)
   local list = M.CATALOG[group] or M.CATALOG.deciduous
   if (clifftalus.enabled and clifftalus.isGroup(group)) then return clifftalus.pick(group, list, h, rank) end
   local v = list[1]
@@ -1181,6 +1183,8 @@ function M.pick(group, h, rank)
       end
     end
   end
+  -- New crop rows carry a precise footprint at 2 + scale. Old crop tiles and the other groups use height.
+  if FR_CROP_GROUPS[group] and scale and scale > 2.2 and scale <= 3.25 then return v[1], scale - 2 end
   return v[1], math.max(0.3, math.min(2.5, h / v[2]))
 end
 
@@ -1188,7 +1192,7 @@ local GROUPS = { 'deciduous', 'conifer', 'shrub', 'rock' }
 local releaseGhosts
 
 -- A tile's items are one flat array of numbers, STRIDE numbers an item: { group, x, y, z, yaw, scale, height, rank, ... }
--- (server vegetation.tile_items; scale unused: M.pick scales by height). They were a table per item, and a forest holds
+-- (server vegetation.tile_items; crops carry a precise scale, most groups scale by height). They were a table per item, and a forest holds
 -- ~300k (Bodø, GitHub #66: 1.66 M before the tile cap): every garbage collection walks each one, and freeing a place's
 -- items held a frame. In-game 2026-10-26, Green Ridge, Maryland (311k items in 138 tiles; same items placed): Lua heap
 -- 176 -> 149 MB, a full collection 92-96 -> 76-78 ms, the longest garbage collection frame of a teleport away
@@ -1288,7 +1292,7 @@ local function shapeOf(t, i)
     leftSignalReady = ok and made or false
     if not leftSignalReady then log('W', 'beamngEarth.trees', 'left signal shape: ' .. tostring(made)) end
   end
-  s, sc = M.pick(g, f[b + F_HEIGHT], f[b + F_RANK])
+  s, sc = M.pick(g, f[b + F_HEIGHT], f[b + F_RANK], f[b + F_SCALE])
   if M.bareMap then s = M.bareMap(s, f[b + F_RANK]) end     -- (winter: baretrees.lua, nil otherwise)
   s = spelled(s, (M.ONE_SPELLING[g] or (g:sub(1, 5) == 'speed')) and 0 or spellingFor(s, t.variant))
   t.shapes[i], t.scales[i] = s, sc

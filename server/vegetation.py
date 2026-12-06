@@ -545,6 +545,79 @@ class Vegetation:
             log.debug("vegetation: road specs: %s: %s", type(e).__name__, e)
             return [None] * len(f.kind)
 
+    def _crop_halo(self, cell, chm, exclusions, canopy, cover, neighbours):
+        """The canopy and obstacles on either side of a crop cell edge, read in narrow strips."""
+        import farmmask
+        from maprasters import Raster
+
+        rasters = getattr(self.md, "rasters", None)
+        if rasters is None:
+            return chm, exclusions, canopy, cover, ()
+        h, w = exclusions.shape
+        p = int(math.ceil(frcrops.HALO_MERCATOR_M / min(chm.dx, chm.dy))) + 1
+        halo = np.ones((h + 2*p, w + 2*p), bool)
+        tall = np.zeros(halo.shape, np.uint8)
+        grid = Raster(tall, chm.crs, chm.x0 - p*chm.dx, chm.y0 + p*chm.dy, chm.dx, chm.dy)
+        xs = ((w-p, w, 0), (0, w, p), (0, p, p+w))
+        ys = ((h-p, h, 0), (0, h, p), (0, p, p+h))
+        land, infra = [], []
+        for dx, dy in neighbours:
+            if (dx, dy) == (0, 0):
+                continue
+            key = mapcells.CellKey(cell.z, cell.x + dx, cell.y + dy)
+            a, b, x = xs[dx + 1]
+            c, d, y = ys[dy + 1]
+            try:
+                strip = rasters.canopy(key, window=(a, c, b, d))
+                context = self.md.cell(key, layers=("land_use", "infrastructure")).layers
+            except fast.NativeMissing:
+                raise
+            except Exception as e:
+                log.debug("vegetation: crop margin %s: %s", key, e)
+                self._tl.dem_failed = True       # retry the field when the neighbouring data is available
+                continue
+            if strip is None or strip.data.shape != (d - c, b - a):
+                continue
+            dst = np.s_[y:y+d-c, x:x+b-a]
+            present = strip.data != strip.nodata
+            halo[dst] = ~present
+            tall[dst] = 2 * (present & (strip.data >= 2))
+            lu = context.get("land_use")
+            if lu is not None and len(lu):
+                land.append((key.bounds(), lu))
+            inf = context.get("infrastructure")
+            if inf is not None and len(inf):
+                infra.append(inf)
+        for _, lu in land:
+            _, known = frcrops.open_fields(lu)
+            subtype = lu.attrs.get("subtype")
+            cls = lu.attrs.get("class")
+            protected = known | np.isin(cls, ('orchard', 'vineyard', *farmmask.SETTLEMENT_CLASSES))
+            if subtype is not None:
+                protected |= subtype == "pedestrian"
+            _mask_polys(lu, halo, grid, 0., select=protected)
+        for f in infra:
+            _mask_polys(f, halo, grid, 0., select=np.isin(f.attrs.get("class"), ("parking", "bus_station")))
+        for data in neighbours.values():
+            _mask_polys(data.get("buildings"), halo, grid, 1.)
+            _mask_polys(data.get("water"), halo, grid, 0.)
+            _mask_roads(data.get("roads"), halo, grid, specs=self._specs, walks=True)
+            _mask_decks(data.get("roads"), halo, grid, self._specs)
+        mid = np.s_[p:p+h, p:p+w]
+        halo[mid] = exclusions
+        tall[mid] = 2 * (canopy >= 1.2)
+        if cover is not None and land:
+            w0, s0 = _to4326(grid.x0, grid.y0 - grid.dy*tall.shape[0])
+            e0, n0 = _to4326(grid.x0 + grid.dx*tall.shape[1], grid.y0)
+            try:
+                cover = rasters.worldcover(cell, bounds=(w0, s0, e0, n0))
+            except fast.NativeMissing:
+                raise
+            except Exception as e:
+                log.debug("vegetation: crop land cover margin %s: %s", cell, e)
+                self._tl.dem_failed = True
+        return grid, halo, tall, cover, land
+
     def _build(self, x, y):
         key = (mapcells.ZOOM, x, y)
         cd = self.md.cell(key, layers=("canopy", "landcover", "buildings", "roads", "water"))
@@ -577,6 +650,7 @@ class Vegetation:
         road_cells = []
         clump_roads = []                    # (the carriageways the far clumps keep off: clumps)
         lands = {}                          # (the natural features, natural.py: each cell's land layer; switches on)
+        crop_neighbours = {} if frcrops.relevant(cd.bounds) else None
         for dy in (-1, 0, 1):
             for dx in (-1, 0, 1):
                 kk = (mapcells.ZOOM, x + dx, y + dy)
@@ -585,6 +659,8 @@ class Vegetation:
                 except Exception as e:          # a neighbour not at hand: its features unmasked
                     log.debug("vegetation: neighbour %s: %s", kk, e)
                     continue
+                if crop_neighbours is not None:
+                    crop_neighbours[(dx, dy)] = c2.layers
                 _mask_polys(c2.layers.get("buildings"), blocked, chm, 1.0)
                 _mask_polys(c2.layers.get("water"), blocked, chm, 0.0, kind=3)
                 _mask_roads(c2.layers.get("roads"), road, chm, specs=self._specs, walks=True)
@@ -737,8 +813,13 @@ class Vegetation:
                            crop_blocked=field_exclusions | (hs >= 1.2) if french_fields else None)
         crops, crop_fields = _empty(), frozenset()
         if french_fields:
-            crops, crop_fields = frcrops.items(lu, chm, field_exclusions, hs, bounds, bales,
-                                                groups=CROP_GROUPS, harvested=harvested, landcover=lc)
+            crop_chm, crop_blocked, crop_canopy, crop_cover, crop_land = chm, field_exclusions, hs, lc, ()
+            if frcrops.needs_halo(lu, bounds):
+                crop_chm, crop_blocked, crop_canopy, crop_cover, crop_land = self._crop_halo(
+                    mapcells.CellKey(*key), chm, field_exclusions, hs, lc, crop_neighbours)
+            crops, crop_fields = frcrops.items(lu, crop_chm, crop_blocked, crop_canopy, bounds, bales,
+                                                groups=CROP_GROUPS, harvested=harvested, landcover=crop_cover,
+                                                neighbours=crop_land)
         cows = _empty()
         if frpasture.relevant(bounds):
             cows = frpasture.items(lu, chm, field_exclusions, hs, lc, bounds, bales, group=G_FR_COW)
@@ -1777,8 +1858,13 @@ def bale_items(feats, chm, blocked, bounds=None, *, french=False, harvested=None
             if area > BALE_FIELD_MAX_M2 * sec * sec:
                 continue                    # (many fields in one polygon: no field's edges to follow)
             if country is not None and cls_name == 'farmland':
-                choice = frcrops._field_choice(fid, xy, country)
+                row = feats.index(fid)
+                choice = frcrops._field_choice(fid, xy, country, frcrops._source_centre(feats, row))
                 if choice is not None:
+                    # Only whole parcels can be declared harvested. A clipped piece's area and windrows
+                    # can describe a fraction of the field and otherwise cut its crop at the cell edge.
+                    if feats.clipped is not None and feats.clipped[row]:
+                        continue
                     fid_name = str(fid)
                     if fid_name in straw_crops and (straw_crops[fid_name] or choice[0] == 0):
                         _, _, key, seeds = choice
@@ -2295,7 +2381,7 @@ def _ground_rows(frame, it, e, n, zg, elev, as_json, clat, clon):
     crop = np.isin(it.group, CROP_GROUPS)
     if crop.any():
         index = it.group[crop] - CROP_GROUPS[0]
-        scale = np.round(it.height[crop].astype(np.float64), 1) / np.asarray(frcrops.HEIGHTS)[index]
+        scale = frcrops._raster_scale(it.scale[crop], it.height[crop], index)
         fits, base, crop_tilt = frcrops.fit_ground(frame, e[crop], n[crop], it.yaw[crop], scale, elev)
         z[crop] = base
         keep = np.ones(len(it), bool)

@@ -75,6 +75,11 @@ T.check(shape:find('rock') ~= nil and math.abs(sc - 0.6 / select(2, unpack({ sha
 shape, sc = trees.pick('pole_concrete_recessed', 8.5, 0)
 T.check(shape:find('/regional_poles/bne_pole_concrete_recessed', 1, true) ~= nil and sc == 1,
         'regional pole: its own model at the authored height, not a fallback tree')
+shape, sc = trees.pick('fr_crop_cereal', .9, 0, 3.063)
+T.check(shape:find('/fr_crops/bne_fr_crop_cereal', 1, true) and math.abs(sc - 1.063) < .0001,
+        'crop patches meet at the precise transmitted scale')
+local _, oldCropScale = trees.pick('fr_crop_cereal', .6, 0, 1)
+T.check(math.abs(oldCropScale - 2/3) < .0001, 'older crop tiles retain their height-derived scale')
 for _, rank in ipairs({0, .5, .999}) do
   shape, sc = trees.pick('bin', 1.1, rank)
   T.check(shape:find('/street_furniture/bne_garbage_bags', 1, true) ~= nil and sc == 1,

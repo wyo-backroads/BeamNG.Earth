@@ -52,8 +52,12 @@ class FrenchCropTests(unittest.TestCase):
         self.assertGreater(len(crops) * frcrops.ALONG_M * frcrops.ACROSS_M, 40000.)
         self.assertGreater(len(vines), 0)
         x, y, _ = frame.geodetic_to_enu(crops.lat, crops.lon, 0.)
-        self.assertTrue((x < -20.).all())
-        self.assertTrue((abs(y) > 8.).all())
+        scale = frcrops._raster_scale(crops.scale, crops.height, crops.group - veg.CROP_GROUPS[0])
+        yaw = np.radians(crops.yaw)
+        span_x = scale * (abs(np.cos(yaw))*frcrops.HALF_ALONG_M + abs(np.sin(yaw))*frcrops.HALF_ACROSS_M)
+        span_y = scale * (abs(np.sin(yaw))*frcrops.HALF_ALONG_M + abs(np.cos(yaw))*frcrops.HALF_ACROSS_M)
+        self.assertTrue((x + span_x < -15.).all())
+        self.assertTrue((abs(y) - span_y > 3.).all())
         self.assertTrue(np.isin(crops.group, veg.CROP_GROUPS).all())
         self.assertEqual(veg.vineyard_items(f, chm, blocked, (w, s, e, n)).group.tolist(), vines.group.tolist())
         self.assertEqual(sum(bool(style) for style in styles), 1)
@@ -74,19 +78,19 @@ class FrenchCropTests(unittest.TestCase):
         self.assertLessEqual(np.abs(a[0][:, 1]-7.).max(), 1.)
         np.testing.assert_equal(a[0], b[0]-50.)
 
-    def test_field_lanes_stagger_and_reduced_footprints_fit_the_margin(self):
+    def test_field_lanes_align_and_reduced_footprints_fit_the_margin(self):
         from polygon import Path
 
         field = np.array([[-100., -60.], [100., -60.], [100., 60.], [-100., 60.]])
         axis, turn = np.array([1., 0.]), np.array([0., 1.])
-        points = frcrops._staggered(field, (), axis, 35., 20., (.2, .4))
-        np.testing.assert_allclose(np.unique(points[:, 0] % 35.), [7., 24.5])
+        points = frcrops._crop_lattice(field, axis, 35., 20., (.2, .4))
+        np.testing.assert_allclose(np.unique(np.round(points[:, 0] % 35., 7)), [7.])
         self.assertTrue(all(len(np.unique(points[points[:, 1] == y, 0] % 35.)) == 1 for y in set(points[:, 1])))
         chm = SimpleNamespace(x0=-120., y0=80., dx=1., dy=1.)
         mask = np.zeros((160, 240), bool)
         points = np.array([[0., 54.], [40., 51.]])
         full = frcrops._plantable(points, Path(field), (), axis, turn, 1., 1., chm, mask)
-        margin = frcrops._plantable(points, Path(field), (), axis, turn, 1., frcrops.FRINGE_SCALE, chm, mask)
+        margin = frcrops._plantable(points, Path(field), (), axis, turn, 1., .62, chm, mask)
         np.testing.assert_array_equal(full, [False, False])
         np.testing.assert_array_equal(margin, [False, True])
 
@@ -117,6 +121,59 @@ class FrenchCropTests(unittest.TestCase):
         edges = frcrops._boundary(shape, [hole], np.eye(2), (0., -45., 70., 45.))
         clipped = frcrops._plantable(pts, shape, [hole], axis, turn, 1., 1., chm, cells, edges=edges)
         np.testing.assert_array_equal(clipped, [False, True, False])
+
+    def test_clipped_parcel_matches_only_its_shared_intervals_and_rounds_free_corners(self):
+        from polygon import Path
+
+        west = np.array([[-100., -100.], [0., -100.], [0., 90.], [-100., 90.]])
+        east = np.array([[0., -80.], [100., -80.], [100., 60.], [0., 60.]])
+        west_box = (-150., -150., 0., 150.)
+        east_box = (0., -150., 150., 150.)
+        rounded = frcrops._round_corners(west, 6., west_box)
+        self.assertFalse(Path(rounded).contains_points([[-99.8, -99.8]])[0])
+        np.testing.assert_array_equal(rounded[np.isclose(rounded[:, 0], 0.)], west[1:3])
+        edges = frcrops._field_edges([(Path(rounded), (), west_box), (Path(east), (), east_box)], np.eye(2))
+        pts = np.array([[-.2, 0.], [-.2, 81.], [-.2, -91.], [-91., 30.]])
+        half = np.full(len(pts), 5.)
+        np.testing.assert_array_equal(frcrops._inside_boundary(pts, edges, half, half), [True, False, False, True])
+
+    def test_split_patches_fill_an_irregular_field_without_duplicate_centres(self):
+        lon0, lat0 = 3.02186, 44.08423
+        ox, oy = veg._to3857(lon0, lat0)
+
+        def geographic(xy):
+            return np.column_stack(veg._to4326(ox + xy[:, 0], oy + xy[:, 1]))
+
+        def parcel(points):
+            f = mapgeom.build('land_use', np.array(['crop']), [(mapgeom.POLYGON, [[geographic(np.array(points))]])])
+            f.clipped = np.array([True])
+            f.attrs.update({'class': np.array(['farmland']), 'cx': np.array([lon0]), 'cy': np.array([lat0])})
+            return f
+
+        west = parcel([[-246., -144.], [0., -150.], [0., 125.], [-190., 165.], [-246., -144.]])
+        east = parcel([[0., -150.], [260., -165.], [210., 160.], [0., 125.], [0., -150.]])
+        w, s, e, n = geographic(np.array([[-300., -180.], [300., 180.]])).ravel()
+        bounds = ((w, s, lon0, n), (lon0, s, e, n))
+        cells = np.zeros((520, 760), bool)
+        chm = SimpleNamespace(x0=ox-380., y0=oy+260., dx=1., dy=1.)
+        with (patch.object(frcrops.franceroads, 'ON', True), patch('countrybounds.bundled') as countries,
+              patch.object(frcrops, '_kind', return_value=0)):
+            countries.return_value.at.return_value = 'FR'
+            a, _ = frcrops.items(west, chm, cells, cells, bounds[0], veg._empty(), groups=veg.CROP_GROUPS,
+                                  neighbours=((bounds[1], east),))
+            b, _ = frcrops.items(east, chm, cells, cells, bounds[1], veg._empty(), groups=veg.CROP_GROUPS,
+                                  neighbours=((bounds[0], west),))
+        self.assertTrue(np.all(a.lon < lon0))
+        self.assertTrue(np.all(b.lon >= lon0))
+        points = np.column_stack(veg._to3857(np.r_[a.lon, b.lon], np.r_[a.lat, b.lat])) - [ox, oy]
+        scale = np.r_[a.scale, b.scale] - frcrops.CROP_SCALE_OFFSET
+        axis = np.radians(float(a.yaw[0]))
+        sec = 1. / math.cos(math.radians(lat0))
+        cross = (np.abs(points[:, 0]) < scale*sec *
+                 (abs(math.cos(axis))*frcrops.HALF_ALONG_M + abs(math.sin(axis))*frcrops.HALF_ACROSS_M))
+        self.assertGreater(np.count_nonzero(cross & (scale > .9)), 5)
+        self.assertGreater(np.count_nonzero(scale < .7), 15)
+        self.assertEqual(len(np.unique(np.round(points, 3), axis=0)), len(points))
 
     def test_broad_field_budget_keeps_smaller_stands_in_each_area(self):
         grass = np.array([(a*18., b*20.) for a in range(8) for b in range(5)])
@@ -151,19 +208,15 @@ class FrenchCropTests(unittest.TestCase):
     def test_clipped_stands_fit_the_shared_pitch_with_small_overlaps(self):
         for lat in (41.3, 47.40653, 51.5):
             sec = 1. / math.cos(math.radians(lat))
-            for nominal in frcrops.HEIGHTS:
-                with self.subTest(lat=lat, nominal=nominal):
-                    heights = frcrops._stand_heights(nominal, sec, frcrops.CLIPPED_PITCH)
-                    self.assertGreaterEqual(len(heights), 3)
-                    self.assertEqual(tuple(sorted(heights, reverse=True)), heights)
-                    footprint = heights[0] / nominal * sec
-                    self.assertLessEqual(footprint * 2. * frcrops.HALF_ALONG_M,
-                                         1.06 * frcrops.ALONG_M * frcrops.CLIPPED_PITCH)
-                    self.assertLessEqual(footprint * 2. * frcrops.HALF_ACROSS_M,
-                                         1.02 * frcrops.ACROSS_M * frcrops.CLIPPED_PITCH)
+            footprint = round(frcrops.CLIPPED_PITCH / sec, 3) * sec
+            with self.subTest(lat=lat):
+                self.assertGreater(footprint * 2. * frcrops.HALF_ALONG_M, frcrops.ALONG_M * frcrops.CLIPPED_PITCH)
+                self.assertLess(footprint * 2. * frcrops.HALF_ALONG_M, 1.06 * frcrops.ALONG_M * frcrops.CLIPPED_PITCH)
+                self.assertGreater(footprint * 2. * frcrops.HALF_ACROSS_M, frcrops.ACROSS_M * frcrops.CLIPPED_PITCH)
+                self.assertLess(footprint * 2. * frcrops.HALF_ACROSS_M, 1.02 * frcrops.ACROSS_M * frcrops.CLIPPED_PITCH)
 
-    def test_fringe_footprint_matches_the_decimetre_scale_sent_to_the_forest(self):
-        heights = np.array(frcrops.FRINGE_HEIGHTS, np.float32)
+    def test_older_fringe_footprint_still_uses_the_decimetre_height(self):
+        heights = np.array([.6, 1.1, .8], np.float32)
         zeros = np.zeros(len(heights))
         ones = np.ones(len(heights), np.float32)
         frame = geodesy.EnuFrame(43.59, 5.17)
@@ -180,7 +233,7 @@ class FrenchCropTests(unittest.TestCase):
 
         rows, _ = veg._ground_rows(frame, items, east, north, zeros, ground, False, frame.lat0, frame.lon0)
         sent = np.array([row[6] for row in rows])
-        self.assertEqual(tuple(sent), frcrops.FRINGE_HEIGHTS)
+        np.testing.assert_allclose(sent, heights)
         np.testing.assert_allclose(probes.reshape(len(east), 5, 5)[:, -1, 2]-east,
                                    sent/np.array(frcrops.HEIGHTS)*frcrops.HALF_ALONG_M, atol=1e-5)
 

@@ -3540,7 +3540,8 @@ class Server:
 
         def drawn(la, lo):      # the block's ground: raised over the low arches as the terrain is (_make_heightmap_here)
             return roadsmod.block_arch_raise(anchor.tunnels, cell_fn, anchor.frame, la, lo, elev(la, lo),
-                                             (box[0] - 8, box[1] - 8, box[2] + 8, box[3] + 8))
+                                             (box[0] - 8, box[1] - 8, box[2] + 8, box[3] + 8),
+                                             bridges=lambda: anchor.bridges)
         cover = []                      # the ground carriageways for the decks' parapets (roadmesh.deck ground=)
         marks = []                  # stall lines along parking aisles (parking.finish_markings adds the lot polygons')
         near_roads = []             # the ground carriageways near the tile (the median barriers': medians.tile_rows)
@@ -5034,7 +5035,8 @@ class Server:
 
             def gen(la, lo):        # the ground over the low arches raised over their vaults (roads.arch_raise)
                 return roadsmod.block_arch_raise(tun, cell_fn, anchor.frame, la, lo, elev(la, lo),
-                                                 (cx - half, cy - half, cx + half, cy + half))
+                                                 (cx - half, cy - half, cx + half, cy + half),
+                                                 bridges=lambda: self.bridges_of(anchor, elev))
         import farmheight
 
         field_heights = (farmheight.for_block(anchor.frame, self.surface, cx, cy, self.layout.block)
@@ -5092,6 +5094,13 @@ class Server:
             info['farmWait'] = tuple(sorted(field_heights.waiting))
         return self._finish_heightmap(anchor, cx, cy, info, t0, base, urgent=True,       # (a teleport's, a first block:
                                       ground=ground)                                    # waited for)
+
+    def bridges_of(self, anchor, elev):
+        """The anchor's shared bridge profiles when preparing terrain or roads."""
+        with self.grader_lock:
+            if anchor.bridges is None:
+                anchor.bridges = self.chain_view(anchor, "bridges", elev)
+            return anchor.bridges
 
     def tunnels_of(self, anchor, elev, g):
         """anchor.tunnels (roads.TunnelProfiles), made now if not yet (elev: the caller's ground; g: the anchor's

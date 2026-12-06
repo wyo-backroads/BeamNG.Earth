@@ -17,7 +17,7 @@ import geotiles
 import signplacement
 import townsigns
 
-SIGNATURE = 'fr-local-directions-23'
+SIGNATURE = 'fr-local-directions-24'
 CHECKED_ROUTING = 6     # the priority catalogue's routing version whose route faces compare competing turns
 SOURCE_ORDER = {'reviewed': -1, 'relation': 0, 'road': 1, 'route': 2, 'legacy_route': 3, 'network': 4}
 LOCAL = frozenset(
@@ -477,6 +477,7 @@ class Site:
     ring: bool
     network: tuple = ()
     unlabelled: tuple = ()
+    diagram_turns: dict | None = None
 
 
 def _near_box(box, p, margin):
@@ -1061,6 +1062,22 @@ def _roundabout_approaches(frame, graph, rings, sites, box, french):
             names = [(leave, dict(panel, exit=leave.key, source='route', live_destination=True))
                      for leave, panel in known if leave.key in turns
                      and (panel.get('city_service') or panel.get('verified_outlet'))]
+            diagram_turns = None
+            if len(set(turns.values())) < 2:
+                # On an oval or a skew approach, two distinct exits may
+                # project to the same side from the entry point. Use the
+                # exit bearings for geometry; keep confirmed turns intact.
+                centre = polygon.mean(axis=0)
+                named = {leave.key for leave, _ in names}
+                if site is not None:
+                    named.update(leave.key for leave, panel in site.outlets if panel['names'])
+                bearings = {leave.key: _turn(centre, travel, leave, True) for leave in outgoing
+                            if leave.key in turns and leave.key not in named}
+                adjusted = {key: bearings[key][0] if key in bearings and bearings[key][0] else turn
+                            for key, turn in turns.items()}
+                if len(set(adjusted.values())) > len(set(turns.values())):
+                    diagram_turns = {key: bearings[key] for key in bearings if adjusted[key] != turns[key]}
+                    turns = adjusted
             if site is None and arm.spec.cls in RING_ROADS:
                 if len(set(turns.values())) < 2 and not names:
                     continue
@@ -1074,6 +1091,7 @@ def _roundabout_approaches(frame, graph, rings, sites, box, french):
                                        if leave.key not in verified or panel['source'] != 'route']
                 site.outlets.extend(names)
                 site.unlabelled = tuple(sorted(set(turns.values())))
+                site.diagram_turns = diagram_turns
 
 
 def _settlements(frame, box):
@@ -1238,7 +1256,7 @@ def _turn(at, travel, leave, roundabout):
     return ('left' if angle > 33.0 else 'right' if angle < -33.0 else 'straight'), angle
 
 
-def _panels(at, approach, outlets, urban, locality):
+def _panels(at, approach, outlets, urban, locality, diagram_turns=None):
     travel = _incoming_direction(approach)
     result = []
     seen = set()
@@ -1249,6 +1267,8 @@ def _panels(at, approach, outlets, urban, locality):
         if approach.key == leave.key:
             continue
         turn, angle = _turn(at, travel, leave, 'exit' in panel)
+        if panel['source'] == 'network' and diagram_turns and leave.key in diagram_turns:
+            turn, angle = diagram_turns[leave.key]
         if panel['source'] == 'reviewed':
             turn = panel.get('survey_turn', turn)
         if turn is None:
@@ -1433,6 +1453,8 @@ def _position(
             if not clearance.face(q, points[0, 2], facing, width, eyes, share=index):
                 continue
             z = clearance.obstacles.z(q, points[0, 2]) if mount is None else row[3]
+            if roundabout and not plan.get('reviewed') and (not np.isfinite(z) or abs(z - points[0, 2]) > 2.):
+                continue  # An exposed verge must be at the driver's level, not beneath a deck.
             top = None if mount is None else row[6] * row[5]
             return np.r_[q, z], facing, fixed is not None and mount is None, station, top
     return _across(approach, line, width, clearance) if across else None
@@ -1678,12 +1700,19 @@ def _exit_boards(frame, graph, rings, places, urban_fn, mesh, clearance, route_t
     return result
 
 
-def _large_islands(graph, rings, roads, box):
-    """Use connected, directed rings beyond the general island size limit."""
+def _sign_islands(graph, rings, roads, box, layered_islands):
+    """Closed rings with a solved stacked island or outside the ordinary island size limit."""
     import frroundabouts
     import islands
 
+    layered = {frozenset(island['inner']): island for island in layered_islands}
     for path, known in rings:
+        key = frozenset(graph.ids[arm.part] for arm in path)
+        if key in layered:
+            island = layered[key]
+            if frroundabouts.has_island_in_tile([island], box):
+                yield path, island
+            continue
         poly = np.concatenate([arm.line[:-1, :2] for arm in path])
         area = islands._area(poly)
         if abs(area) <= islands.MAX_AREA_M2:
@@ -1706,17 +1735,19 @@ def _large_islands(graph, rings, roads, box):
         yield path, island
 
 
-def _large_island_arrows(graph, rings, roads, mesh, clearance, decks, pavement_rings):
+def _sign_island_arrows(graph, rings, roads, mesh, clearance, decks, pavement_rings, covered_routes):
     """Face incoming drivers from a clear island position on the same grade."""
     import frroundabouts
 
     result = []
     for path, island in rings:
+        layered = island.get('layered')
         entries = [(graph.ids[arm.part], arm.spec, arm.line, 0.) for arm in _ring_legs(graph, path)
                    if arm.end and arm.allows(False)]
         arrows = frroundabouts.placements(entries, [island], roads, clearance.box,
                                           occupied=[p for p, _, _ in clearance.occupied],
-                                          obstacles=clearance.obstacles, decks=decks, pavement_rings=pavement_rings)
+                                          obstacles=clearance.obstacles, decks=[*decks, *covered_routes] if layered else decks,
+                                          pavement_rings=pavement_rings)
         nearby = [(arm.line[:, :2].min(0), arm.line[:, :2].max(0), arm.line) for arm in path]
         for point, travel in arrows:
             lines = [line for lo, hi, line in nearby if np.all(lo-19. <= point) and np.all(point <= hi+19.)]
@@ -1725,7 +1756,8 @@ def _large_island_arrows(graph, rings, roads, mesh, clearance, decks, pavement_r
             at = [furniture._at(line, furniture._project(line, point[None, :]))[0][0] for line in lines]
             reference = min(at, key=lambda p: _length(p[:2]-point))[2]
             z = clearance.obstacles.z(point, reference)
-            if not np.isfinite(z) or abs(z-reference) > 3. or not clearance.french(*point, z):
+            if (not np.isfinite(z) or abs(z-reference) > (2. if layered else 3.) or not clearance.french(*point, z)
+                    or layered and not clearance.rails.clear(point, .55)):
                 continue
             position = (*map(float, point), float(z))
             mesh.roundabout_arrow(position, travel)
@@ -1756,6 +1788,8 @@ def add(
     route_tags=None,
     town_entries=None,
     city_service_sources=None,
+    layered_islands=(),
+    covered_routes=(),
 ):
     if not roads or not any(sp.cls in RING_ROADS and sp.kind == 'paved' for _, sp, _, _ in roads):
         return []
@@ -1784,8 +1818,8 @@ def add(
         frame, graph, rings, box, french, lambda arm: _urban(frame, arm.vertex, arm.spec, urban_fn),
         city_service_sources)
     _roundabout_approaches(frame, graph, rings, sites, box, french)
-    large_rings = list(_large_islands(graph, rings, ground_roads, box))
-    if not sites and not large_rings and not outlet_routes and not any(known for _, known in rings):
+    sign_islands = list(_sign_islands(graph, rings, ground_roads, box, layered_islands))
+    if not sites and not sign_islands and not outlet_routes and not any(known for _, known in rings):
         return []
     pavement = signplacement.pavement(
         [(sp.width / 2, line) for _, sp, line, _ in roads] + [(half, line) for line, half in decks],
@@ -1799,7 +1833,8 @@ def add(
     clearance = Clearance(box, french, pavement, obstacles, rails, occupied)
     places = _settlements(frame, box) if sites or any(known for _, known in rings) else ()
     result = _exit_boards(frame, graph, rings, places, urban_fn, mesh, clearance, route_tags, outlet_routes)
-    result.extend(_large_island_arrows(graph, large_rings, ground_roads, mesh, clearance, decks, pavement_rings))
+    result.extend(_sign_island_arrows(graph, sign_islands, ground_roads, mesh, clearance, decks,
+                                     pavement_rings, covered_routes))
     candidates = []
     for site in sites.values():
         at = site.approach.vertex
@@ -1825,7 +1860,8 @@ def add(
                 if site.ring:
                     outlets = list(_roundabout_access_symbols(outlets, site.network))
                 diagram_panels = list(_destination_colours(
-                    _panels(at[:2], site.approach, [*outlets, *site.network], urban, locality)))
+                    _panels(at[:2], site.approach, [*outlets, *site.network], urban, locality,
+                            diagram_turns=site.diagram_turns)))
         if not diagram_panels and not site.unlabelled:
             continue
         turns = {panel['turn'] for panel in diagram_panels}

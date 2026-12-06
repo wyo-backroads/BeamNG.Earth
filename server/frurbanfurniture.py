@@ -1,11 +1,13 @@
 """Small trees and protective street furniture on French town sidewalks."""
 
 import math
+from collections import defaultdict
 from dataclasses import dataclass
 from itertools import chain
 
 import numpy as np
 
+import bcproj
 import dnp
 import europewalks
 import furniture
@@ -17,7 +19,7 @@ import signplacement
 import signroads
 
 
-VERSION = 'fr-urban-furniture-2'
+VERSION = 'fr-urban-furniture-3'
 TREE = 'fr_street_tree'
 BOLLARD = 'fr_urban_bollard'
 RAIL = 'fr_corner_rail'
@@ -30,10 +32,13 @@ WHITE_RAIL_OFFSET = .42
 WHITE_RAIL_DEPTH = .06
 WHITE_MEDIAN_RADIUS = .11
 WHITE_RAIL_WALK = WHITE_RAIL_OFFSET + WHITE_RAIL_DEPTH + 1.42
+WHITE_RAIL_SPACING = 2.35
+WHITE_MEDIAN_SPACING = 3.2
+STATION_AXES = np.array([[1., 0.], [.5**.5, .5**.5], [0., 1.], [-.5**.5, .5**.5]])
 ARTERIALS = {'primary', 'secondary', 'tertiary'}
 MAPPED_OBSTACLES = {'bollard', 'gate', 'lift_gate', 'swing_gate', 'bus_stop', 'crossing', 'street_lamp',
                     'bench', 'post_box', 'bicycle_parking', 'recycling', 'waste_basket', 'cycle_barrier'}
-MAX_TREES, MAX_POSTS, MAX_RAILS = 24, 128, 12
+MAX_TREES, MAX_RAILS = 24, 12
 BOLLARD_RADIUS_M = .075
 BOLLARD_PASSAGE_M = 1.40
 BOLLARD_MIN_OFFSET_M = .17
@@ -50,6 +55,7 @@ class Placement:
     rank: float = 0.
     ends: np.ndarray | None = None
     passage: np.ndarray | None = None
+    frontage: bool = False
 
     @property
     def clearance(self):
@@ -63,12 +69,13 @@ def _urban(spec):
 
 def _larger_urban(spec):
     local_speed = spec.kmh is not None and 20 <= spec.kmh <= 60
+    divided = spec.oneway and spec.median is not None and spec.width + .55 <= spec.median <= 25.
     # Parks and sports corridors can read as grass in WorldCover. A raised
     # sidewalk still supports railings if the road has a local speed limit.
     return (spec.cls in {'primary', 'secondary', 'trunk', 'tertiary'} and spec.kind in ('paved', 'cobble')
             and not spec.link and (local_speed or spec.urban or getattr(spec.street, 'village', False))
             and (spec.kmh is None or spec.kmh <= 70)
-            and (spec.cls in {'primary', 'secondary'} or (spec.cls == 'tertiary' and spec.width >= 8.)
+            and (spec.cls in {'primary', 'secondary'} or (spec.cls == 'tertiary' and (spec.width >= 8. or divided))
                  or (spec.cls == 'trunk' and spec.kmh is not None)))
 
 
@@ -96,35 +103,55 @@ def _occupied(frame, features, box, props, spots):
     return np.asarray(used, np.float64).reshape(-1, 3)
 
 
-def _run_candidates(walk, fid, spec, line, white_rail=False):
-    """Road-based stations remain stable when the tile cuts the sidewalk at a different point."""
+def _trees(walk, fid, spec, line):
+    """Keep tree locations and varieties on their original street-based grid."""
     side, width = walk['side'], walk['w']
+    if width < 2.45 or (spec.cls not in ARTERIALS and furniture._h01(fid, 'fr trees') >= .66):
+        return
     curb, _ = sidewalks.run_geometry(walk['pts'], side, width, walk.get('end_n'))
     depth = walk.get('height', walk.get('h', sidewalks.CURB_H))
     ramps = [*walk.get('ramps', ()), *walk.get('drives', ())]
-    tree_row = width >= 2.45 and (spec.cls in ARTERIALS or furniture._h01(fid, 'fr trees') < .66)
-    post_offset = min(.44, width - BOLLARD_PASSAGE_M - BOLLARD_RADIUS_M)
-    post_spacing = 3.2 if spec.cls in ARTERIALS else 4.
-    for group, active, spacing, offset in ((TREE, tree_row, 19., .78),
-                                           (BOLLARD, not white_rail and post_offset >= BOLLARD_MIN_OFFSET_M,
-                                            post_spacing, post_offset)):
-        if not active:
+    phase = furniture._h01(fid, side, TREE) * 19.
+    samples = furniture._stations(curb, line, 19., phase, 2.4, side)
+    if samples and ramps:
+        along = furniture._project(curb, np.stack([p[:2] for p, _, _ in samples]))
+        samples = [s for s, a in zip(samples, along) if _outside_ramps(a, ramps, 1.05)]
+    for p, outward, station in samples:
+        seed = furniture._h01(fid, side, round((station - phase) / 19.), TREE)
+        yield Placement(TREE, p[:2] + .78 * outward, 5.9 + 1.8 * seed, depth, seed * 360., seed, frontage=True)
+
+
+def _stations(frame, line, spacing, ramps, margin):
+    """Intersect a curb with one geographic grid, including on either side of a source-way split."""
+    lat, lon, _ = frame.enu_to_geodetic(line[:, 0], line[:, 1], 0.)
+    # One chart covers mainland France and Corsica. Overseas islands use a local zone.
+    mainland = -8. <= frame.lon0 <= 12. and 40. <= frame.lat0 <= 53.
+    zone = 31 if mainland else int((frame.lon0+180.)//6.)+1
+    chart = np.column_stack(bcproj.utm(lat, lon, zone, k0=1., fe=0.))
+    steps = np.diff(line[:, :2], axis=0)
+    lengths = dnp.norm(steps, axis=1)
+    along = np.r_[0., np.cumsum(lengths)]
+    grid = chart @ STATION_AXES.T
+    axes = np.abs(np.diff(grid, axis=0)).argmax(axis=1)
+    samples = []
+    for i, axis in enumerate(axes):
+        a, b = grid[i:i+2, axis]
+        if lengths[i] < .001 or abs(b-a) < .001:
             continue
-        phase = furniture._h01(fid, side, group) * spacing
-        samples = furniture._stations(curb, line, spacing, phase, 2.4, side)
-        if samples and ramps:
-            along = furniture._project(curb, np.stack([p[:2] for p, _, _ in samples]))
-            samples = [s for s, a in zip(samples, along) if _outside_ramps(a, ramps, 1.05)]
-        for p, outward, station in samples:
-            # Arclength spans beside a sharp joint can project twice. Keep off
-            # wrapped corners, which have their own protective panels.
-            point = p[:2] + offset * outward
-            key = round((station - phase) / spacing)
-            seed = furniture._h01(fid, side, key, group)
-            if group == TREE:
-                yield Placement(group, point, 5.9 + 1.8 * seed, depth, seed * 360., seed)
-            else:
-                yield Placement(group, point, .94, depth)
+        for k in range(math.ceil(min(a, b)/spacing), math.ceil(max(a, b)/spacing)):
+            fraction = (k*spacing-a)/(b-a)
+            station = along[i]+fraction*lengths[i]
+            if not _outside_ramps(station, ramps, margin):
+                continue
+            point = line[i, :2]+fraction*steps[i]
+            samples.append((station, point, steps[i]/lengths[i]))
+    # A bend can switch grid axes and put two stations too close together.
+    ordered = sorted(samples, key=lambda sample: sample[0])
+    prior = -math.inf
+    for station, point, tangent in ordered:
+        if station-prior >= .72*spacing:
+            yield point, tangent
+            prior = station
 
 
 def _median_road(spec):
@@ -138,7 +165,9 @@ def _owned_median_stations(fid, spec, curb, outward, medians):
     owner = np.zeros(len(curb), bool)
     lo, hi = curb.min(0) - 10., curb.max(0) + 10.
     tangent = np.column_stack((outward[:, 1], -outward[:, 0]))
-    for other, opposite, line, bounds, length in medians:
+    axis = STATION_AXES[np.abs(tangent @ STATION_AXES.T).argmax(axis=1)]
+    preferred = np.sum(tangent*axis, axis=1) > 0.
+    for other, opposite, line, bounds in medians:
         if other == fid or np.any(bounds[0] > hi) or np.any(bounds[1] < lo):
             continue
         along = furniture._project(line, curb)
@@ -146,55 +175,129 @@ def _owned_median_stations(fid, spec, curb, outward, medians):
         delta = points[:, :2] - curb
         width = (delta * outward).sum(1) - opposite.width / 2.
         separation = dnp.norm(delta, axis=1)
+        same_station = np.abs((delta*tangent).sum(axis=1)) <= .60
         opposite_direction = (tangent * heading).sum(1) * opposite.dir <= -.90
         # The actual space left between the pavements must match the declared median, with
         # room for the bollard's foot and shoulder clearance on the opposite carriageway.
         valid = ((width >= .55) & (width <= 5.25) & (np.abs(width - (spec.median - spec.width)) <= 1.35)
-                 & (along >= 3.0) & (along <= length - 3.0)
+                 & same_station
                  & (separation <= width + opposite.width / 2. + .7) & opposite_direction & (separation < distance))
         distance[valid] = separation[valid]
-        owner[valid] = str(fid) < str(other)
+        # Use a physical direction so changing an Overture segment's id does
+        # not make the posts jump across a continuing median.
+        owner[valid] = preferred[valid]
     return np.flatnonzero(owner)
 
 
-def _street_edge_candidates(walk, fid, spec, line, medians, median=False):
-    """A white barrier sits entirely on a raised slab with room behind it to pass."""
-    side, width = walk['side'], walk['w']
-    curb, outward = sidewalks.run_geometry(walk['pts'], side, width, walk.get('end_n'))
-    back = curb[:, :2] + width * outward
+def _edge_geometry(walk):
+    curb, outward = sidewalks.run_geometry(walk['pts'], walk['side'], walk['w'], walk.get('end_n'))
+    back = curb[:, :2] + walk['w']*outward
     if walk.get('front_widths'):
         curb, back = sidewalks.fitted_edges(walk)
-    slab = signplacement.ring_of(np.vstack((curb[:, :2], back[::-1, :2])))
-    if slab is None:
-        return
+    return curb[:, :2], back[:, :2]
+
+
+def _touches(a, b):
+    """A model may span a cut only if both slab edges still meet as one sidewalk."""
+    for i, j in ((0, -1), (-1, 0), (0, 0), (-1, -1)):
+        if max(dnp.norm(a[0][i]-b[0][j]), dnp.norm(a[1][i]-b[1][j])) > .16:
+            continue
+        towards = a[0][i] - a[0][1 if i == 0 else -2]
+        away = b[0][1 if j == 0 else -2] - b[0][j]
+        if np.dot(towards, away) >= .88*dnp.norm(towards)*dnp.norm(away):
+            return True
+    return False
+
+
+def _covers(probes, slab, neighbours):
+    valid = polygon.contains_points(slab, probes)
+    for neighbour in neighbours:
+        if valid.all():
+            break
+        valid |= polygon.contains_points(neighbour, probes)
+    return valid.all()
+
+
+def _mapped_side(points, tangents, roads, width):
+    """Identify a mapped sidewalk's road-facing edge from a parallel at-grade carriageway."""
+    left = np.column_stack((-tangents[:, 1], tangents[:, 0]))
+    distance = np.full(len(points), np.inf)
+    side = np.zeros(len(points))
+    lo, hi = points.min(axis=0)-10., points.max(axis=0)+10.
+    for _, spec, line, bounds in roads:
+        if np.any(bounds[0] > hi) or np.any(bounds[1] < lo):
+            continue
+        along = furniture._project(line, points)
+        road, heading = furniture._at(line, along)
+        delta = road[:, :2]-points
+        lateral = (delta*left).sum(axis=1)
+        reach = dnp.norm(delta, axis=1)
+        gap = np.abs(lateral)-spec.width/2.-width/2.
+        valid = ((gap >= .33) & (gap <= 3.5) & (np.abs((delta*tangents).sum(axis=1)) <= .60)
+                 & (np.abs((heading*tangents).sum(axis=1)) >= .87) & (reach < distance))
+        if spec.oneway and spec.median:
+            # This path borders the outside of the divided street. The
+            # inside edge uses the separate, paired median rule.
+            valid &= (heading[:, 1]*delta[:, 0]-heading[:, 0]*delta[:, 1])*spec.dir < 0.
+        distance[valid] = reach[valid]
+        side[valid] = np.sign(lateral[valid])
+    return left*side[:, None]
+
+
+def _street_edge_candidates(frame, walk, fid, spec, geometry, slab, neighbours, roads, medians, group, large):
+    """Use the available curb and keep the full prop clear of the passage behind it."""
+    median, mapped = group == WHITE_MEDIAN_POST, bool(walk.get('mapped'))
+    width = walk['w']
+    curb = np.asarray(walk['pts'])[:, :2] if mapped else geometry[0]
     depth = walk.get('height', walk.get('h', sidewalks.CURB_H))
-    if depth < .08:
+    if not mapped and depth < .08:
         return
-    group, spacing = (WHITE_MEDIAN_POST, 4.6) if median else (WHITE_RAIL, 5.4)
-    phase = furniture._h01(fid, side, group) * spacing
-    samples = furniture._stations(curb, line, spacing, phase, 3.4, side)
+    black = group == BOLLARD
+    spacing = (3.2 if large or spec.cls in ARTERIALS else 4.) if black else (
+        WHITE_MEDIAN_SPACING if median else WHITE_RAIL_SPACING)
     ramps = [*walk.get('ramps', ()), *walk.get('drives', ())]
-    if samples and ramps:
-        along = furniture._project(curb, np.array([p[:2] for p, _, _ in samples]))
-        samples = [sample for sample, at in zip(samples, along) if _outside_ramps(at, ramps, 1.7)]
-    if median and samples:
-        positions = np.array([p[:2] for p, _, _ in samples])
-        directions = np.array([out for _, out, _ in samples])
-        keep = _owned_median_stations(fid, spec, positions, directions, medians)
-        samples = [samples[i] for i in keep]
-    for p, out, _ in samples:
-        tangent = np.array([out[1], -out[0]])
+    samples = list(_stations(frame, curb, spacing, ramps, 1.05 if black else 1.7))
+    if not samples:
+        return
+    points, tangents = map(np.asarray, zip(*samples))
+    if mapped:
+        road_side = _mapped_side(points, tangents, roads, width)
+        points = points+road_side*(width/2.)
+        directions = -road_side
+    else:
+        directions = walk['side']*np.column_stack((-tangents[:, 1], tangents[:, 0]))
+    indices = _owned_median_stations(fid, spec, points, directions, medians) if median else range(len(points))
+    for i in indices:
+        p, out, tangent = points[i], directions[i], tangents[i]
+        if mapped and not out.any():
+            continue
         if median:
-            q = p[:2] + min(.70 * width, width - WHITE_MEDIAN_RADIUS - .055) * out
-            if polygon.contains_points(slab, q + .16 * np.array([out, -out, tangent, -tangent])).all():
+            q = p + min(.70 * width, width - WHITE_MEDIAN_RADIUS - .055) * out
+            if _covers(q + .16*np.array([out, -out, tangent, -tangent]), slab, neighbours):
                 yield Placement(group, q, .72, depth)
+        elif black:
+            offset = min(.44, width - BOLLARD_PASSAGE_M - BOLLARD_RADIUS_M)
+            q = p+offset*out
+            front = q+BOLLARD_RADIUS_M*np.array([out, -out, tangent, -tangent])
+            if _covers(front, slab, neighbours):
+                yield Placement(group, q, .94, depth, frontage=not large)
         else:
-            q = p[:2] + WHITE_RAIL_OFFSET * out
+            q = p + (-.13 if mapped else WHITE_RAIL_OFFSET) * out
             ends = q + np.array([-WHITE_RAIL_HALF, WHITE_RAIL_HALF])[:, None] * tangent
-            probes = np.vstack((ends - WHITE_RAIL_DEPTH * out, ends + (WHITE_RAIL_DEPTH + 1.4) * out))
-            if polygon.contains_points(slab, probes).all():
-                yield Placement(group, q, .95, depth, furniture._yaw(*tangent), ends=ends,
-                                passage=ends + .79 * out)
+            if mapped:
+                # The rail is on the roadside verge of the mapped path. Its
+                # footprint leaves the existing path's entire width available.
+                verge = np.vstack((ends, q)) + WHITE_RAIL_DEPTH*out
+                if any(polygon.contains_points(ring, verge).any() for ring in (slab, *neighbours)):
+                    continue
+                probes = np.vstack((ends+.27*out, ends+(width+.03)*out, q+.27*out))
+                passed = ends+(.13+width/2.)*out
+            else:
+                probes = np.vstack((ends-WHITE_RAIL_DEPTH*out, ends+(WHITE_RAIL_DEPTH+1.4)*out, q))
+                passed = ends+.79*out
+            if _covers(probes, slab, neighbours):
+                yield Placement(group, q, .95, 0. if mapped else depth, furniture._yaw(*tangent),
+                                ends=ends, passage=passed)
 
 
 def _crossing_rings(crossings):
@@ -282,6 +385,49 @@ def _building_outlines(rings):
     return signroads.Outlines(outlines), ()
 
 
+def _edge_runs(walks, by_road, larger, built):
+    runs, ends = {}, defaultdict(list)
+    for i, walk in enumerate(walks):
+        if (len(walk.get('pts', ())) < 2 or walk.get('bay_shifted') or walk.get('roundabout_curb')):
+            continue
+        fid, width = walk.get('fid'), walk['w']
+        large = fid in larger
+        spec = (larger if large else by_road).get(fid, (None,))[0]
+        if walk.get('median'):
+            if not (large and _median_road(spec) and walk['side'] == spec.dir and width >= .37):
+                continue
+            group = WHITE_MEDIAN_POST
+        elif walk.get('mapped'):
+            if not (larger and width >= 1.4):
+                continue
+            group = WHITE_RAIL
+        elif walk.get('detached'):
+            continue
+        elif large and width >= WHITE_RAIL_WALK:
+            group = WHITE_RAIL
+        elif (large or (spec is not None and built)) and width >= BOLLARD_PASSAGE_M+BOLLARD_RADIUS_M+BOLLARD_MIN_OFFSET_M:
+            group = BOLLARD
+        else:
+            continue
+        geometry = _edge_geometry(walk)
+        slab = signplacement.ring_of(np.vstack((geometry[0], geometry[1][::-1])))
+        if slab is None:
+            continue
+        runs[i] = (group, spec, large, geometry, slab)
+        for x, y in np.floor(geometry[0][[0, -1]]/.2).astype(int):
+            ends[(group, bool(walk.get('mapped')), x, y)].append(i)
+    return runs, ends
+
+
+def _neighbour_slabs(i, mapped, runs, ends):
+    group, _, _, geometry, _ = runs[i]
+    nearby = set()
+    for x, y in np.floor(geometry[0][[0, -1]]/.2).astype(int):
+        nearby.update(k for dx in (-1, 0, 1) for dy in (-1, 0, 1)
+                      for k in ends.get((group, mapped, x+dx, y+dy), ()))
+    return [runs[k][4] for k in sorted(nearby-{i}) if _touches(geometry, runs[k][3])]
+
+
 def augment(frame, box, features, walks, rings, roads, drives, spots, barriers, blocked, z_at, props,
             clearance=None, crossings=()):
     """Return the existing props plus the owned additions, deduplicating generic street trees nearby."""
@@ -289,39 +435,37 @@ def augment(frame, box, features, walks, rings, roads, drives, spots, barriers, 
     larger = {fid: (spec, line) for fid, spec, line, _ in roads if _larger_urban(spec)}
     if not walks or not (larger or (by_road and rings)):
         return props
-    medians = sorted(((fid, sp, line, (line[:, :2].min(0), line[:, :2].max(0)), furniture._arclen(line)[-1])
-                      for fid, (sp, line) in larger.items() if _median_road(sp)), key=lambda row: str(row[0]))
+    arterials = [(fid, sp, line, (line[:, :2].min(0), line[:, :2].max(0)))
+                 for fid, (sp, line) in sorted(larger.items(), key=lambda pair: str(pair[0]))]
+    medians = [r for r in arterials if _median_road(r[1])]
+    runs, ends = _edge_runs(walks, by_road, larger, bool(rings))
     buildings = signplacement.Context(get_footprints=lambda: _building_outlines(rings))
     obstacles, used = None, None
     crossings = signplacement.Context(list(_crossing_rings(crossings)))
     pending = []
-    maximum = {TREE: MAX_TREES, BOLLARD: MAX_POSTS, RAIL: MAX_RAILS, WHITE_RAIL: 36, WHITE_MEDIAN_POST: 48}
+    maximum = {TREE: MAX_TREES, RAIL: MAX_RAILS}
     totals = dict.fromkeys(maximum, 0)
     # Reserve the curb returns before placing posts on the straight runs.
-    for walk in sorted(walks, key=lambda w: 'corner' not in w):
+    for i, walk in sorted(enumerate(walks), key=lambda entry: 'corner' not in entry[1]):
         fid = walk.get('fid')
         if 'corner' in walk and by_road and rings:
             candidates = _corner_candidates(box, walk)
-        elif (len(walk.get('pts', ())) >= 2 and not any(walk.get(k) for k in ('detached', 'mapped', 'bay_shifted'))):
-            median = walk.get('median', False)
-            wide = fid in larger and not (median or walk.get('roundabout_curb')) and walk['w'] >= WHITE_RAIL_WALK
-            if (median and fid in larger and _median_road(larger[fid][0])
-                    and walk['side'] == larger[fid][0].dir and walk['w'] >= .37):
-                candidates = _street_edge_candidates(walk, fid, *larger[fid], medians, median=True)
-            elif not median and (wide or (fid in by_road and rings)):
-                white = _street_edge_candidates(walk, fid, *larger[fid], medians) if wide else ()
-                ordinary = _run_candidates(walk, fid, *by_road[fid], white_rail=wide) if fid in by_road and rings else ()
-                candidates = chain(white, ordinary)
-            else:
-                continue
         else:
-            continue
+            edge, trees = (), ()
+            if i in runs:
+                group, spec, large, geometry, slab = runs[i]
+                nearby = _neighbour_slabs(i, bool(walk.get('mapped')), runs, ends)
+                edge = _street_edge_candidates(frame, walk, fid, spec, geometry, slab, nearby,
+                                                arterials, medians, group, large)
+            if (fid in by_road and rings and len(walk.get('pts', ())) >= 2 and
+                    not any(walk.get(k) for k in ('median', 'detached', 'mapped', 'bay_shifted'))):
+                trees = _trees(walk, fid, *by_road[fid])
+            candidates = chain(edge, trees)
         for item in candidates:
             group = RAIL if item.group == YELLOW_RAIL else item.group
             q, pad = item.point, item.clearance
-            white = group in (WHITE_RAIL, WHITE_MEDIAN_POST)
-            if (totals[group] >= maximum[group] or not geotiles.box_owns(box, *q)
-                    or (not white and buildings.clear(q, 14.))
+            if ((group in totals and totals[group] >= maximum[group]) or not geotiles.box_owns(box, *q)
+                    or ((item.frontage or group == RAIL) and buildings.clear(q, 14.))
                     or not buildings.clear(q, 2.1 if group == TREE else pad)):
                 continue
             if obstacles is None:
@@ -349,11 +493,13 @@ def augment(frame, box, features, walks, rings, roads, drives, spots, barriers, 
                 continue
             if group == WHITE_RAIL and not crossings.visible(*item.ends, pad):
                 continue
-            if group == WHITE_MEDIAN_POST and not crossings.clear(q, pad):
+            if group in (BOLLARD, WHITE_MEDIAN_POST) and not crossings.clear(q, pad):
                 continue
             pending.append(item)
-            totals[group] += 1
-            used = np.vstack((used, (*q, .80 if item.ends is not None else pad)))
+            if group in totals:
+                totals[group] += 1
+            radius = .73 if group == WHITE_RAIL else (.8 if item.ends is not None else pad)
+            used = np.vstack((used, (*q, radius)))
     rows = _grounded(pending, z_at, clearance)
     trees = np.array([r[1:3] for r in rows if r[0] == TREE])
     if not len(trees):

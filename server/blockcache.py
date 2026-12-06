@@ -203,6 +203,8 @@ def settings(grading, md, widths, surface, sea, airports, lids, *, terrain_drawn
     return (bool(grading), md is not None, widths is not None, surface is not None, sea is not None,
             None if airports is None else str(getattr(db, "snapshot", "?")), lids is not None,
             repr(getattr(roadsmod, "ROADS_IN_GROUND", None)), float(gradingmod.ROAD_LIFT),
+            (gradingmod.BATTER_M_MAX, gradingmod.BATTER_HILL_GRADE, gradingmod.BATTER_HILL_M_MAX)
+            if grading and gradingmod.BATTER_ON else None,
             None if surface is None else (bool(getattr(surface, "gas_pads", False)),
                                           bool(getattr(surface, "bus_pads", False)),
                                           getattr(surface, "extra_pads", None) is not None), terrain_drawn)
@@ -211,12 +213,12 @@ def settings(grading, md, widths, surface, sea, airports, lids, *, terrain_drawn
 def ground_rules(grading, md, widths, surface, sea, airports, lids):
     """The GROUND RULES fingerprint: every server setting that changes the ground or the road geometry built on it
     (--grading, the map data, --road-widths, --surface, --sea, --airports and its snapshot, the tunnel lids, roads in
-    the ground, the road lift): settings() without the surface's pad switches, which come on with a session's first
+    the ground, the road lift, the active cut-and-fill slope mode): settings() without the surface's pad switches,
+    which come on with a session's first
     pads. ONE fingerprint for everything that stands on that ground: the terrain blocks' keys (settings), the road
     geotiles' content and skins, the trees, the sign tiles, the block photos (blockworker._ground_rules, earthd
-    Server.ground_rules). None of these is a BNE_* switch, so the revisit code key does not hold them: a skin kept
-    with --grading on was a hit with it off, on terrain that had changed (review of 2026-11-13)."""
-    return settings(grading, md, widths, surface, sea, airports, lids)[:9]
+    Server.ground_rules). The keys distinguish an effective default from a stale tile baked with older terrain rules."""
+    return settings(grading, md, widths, surface, sea, airports, lids)[:10]
 
 
 def _versions(md):

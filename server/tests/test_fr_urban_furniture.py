@@ -121,6 +121,46 @@ class FrenchUrbanFurnitureTest(TestCase):
         streetfront.tile(FRAME, BOX, [], [default], [], [], park_street, [], [], ground, 'FR', False, props=props)
         self.assertTrue(any(r[0] == urban.WHITE_RAIL for r in props))
 
+    def test_protection_rows_keep_the_same_stations_when_the_road_and_walk_are_split(self):
+        spec = SPEC._replace(cls='primary', width=8., kmh=50)
+        road = np.array([[-146., 0., 0.], [17.1, 0., 0.], [146., 0., 0.]])
+        box = (-145., -20., 145., 20.)
+        for group, width in ((urban.WHITE_RAIL, 2.1), (urban.BOLLARD, 1.8)):
+            with self.subTest(group=group):
+                slab = {**walk(), 'pts': road + (0., 4.+width/2., 0.), 'w': width}
+                whole = [('road', spec, road, None)]
+                fragments = [('z-west', spec, road[:2], None), ('a-east', spec, road[1:], None)]
+                west = dict(slab, fid='z-west', pts=slab['pts'][:2])
+                east = dict(slab, fid='a-east', pts=slab['pts'][1:])
+
+                def place(b, sidewalks, streets):
+                    return sorted(r for r in urban.augment(FRAME, b, [], sidewalks, [], streets, [], [], [], [],
+                                                           ground, []) if r[0] == group)
+
+                expected = place(box, [slab], whole)
+                self.assertGreater(len(expected), 60)
+                self.assertEqual(expected, place(box, [east, west], fragments))
+                self.assertEqual(expected, place((-145., -20., 17., 20.), [west, east], fragments) +
+                                 place((17., -20., 145., 20.), [east, west], fragments))
+                max_gap = urban.WHITE_RAIL_SPACING+.02 if group == urban.WHITE_RAIL else 3.22
+                self.assertLess(max(np.diff([r[1] for r in expected])), max_gap)
+
+    def test_narrow_mapped_sidewalk_on_divided_commercial_road_keeps_its_full_width(self):
+        spec = SPEC._replace(urban=False, cls='tertiary', width=4., kmh=30, oneway=True, dir=1, median=12.)
+        roads = [('east', spec, LINE, None), ('west', spec, LINE[::-1] + (0., 12., 0.), None)]
+        sidewalk = {**walk(), 'fid': 'mapped', 'mapped': True, 'detached': True, 'height': .035,
+                    'w': 1.4, 'pts': LINE - (0., 4., 0.)}
+        drive = {'n': [[20., -1.], [20., -7.]], 'w': 4.}
+        crossing = {'a': np.array([0., -4.65, 0.]), 'b': np.array([0., 2., 0.]), 'w': 3.}
+        rows = urban.augment(FRAME, BOX, [], [sidewalk], [], roads, [drive], [], [], [], ground, [],
+                             crossings=[crossing])
+        self.assertGreater(len(rows), 22)
+        self.assertEqual({r[0] for r in rows}, {urban.WHITE_RAIL})
+        self.assertTrue(all(r[2] - urban.WHITE_RAIL_DEPTH > -3.3 for r in rows))
+        self.assertTrue(all(abs(r[1]) > 3.5 and abs(r[1]-20.) > 2.75 for r in rows))
+        far = dict(sidewalk, pts=LINE - (0., 12., 0.))
+        self.assertEqual(urban.augment(FRAME, BOX, [], [far], [], roads, [], [], [], [], ground, []), [])
+
     def test_median_posts_need_one_raised_slab_between_opposing_roads(self):
         spec = SPEC._replace(cls='primary', width=8., kmh=50, oneway=True, dir=1, median=9.6)
         other = LINE + (0., 9.6, 0.)
@@ -144,6 +184,15 @@ class FrenchUrbanFurnitureTest(TestCase):
         self.assertEqual(place([{**first, 'median': False}, {**second, 'median': False}]), [])
         self.assertEqual(place([first, second], other), [])
         self.assertEqual(place([{**first, 'height': 0.}, second]), [])
+        renamed = [('z-east', spec, LINE, None), ('a-west', spec, other[::-1], None)]
+        self.assertEqual(rows, urban.augment(FRAME, BOX, [], [dict(first, fid='z-east'), dict(second, fid='a-west')],
+                                             [], renamed, [], [], [], [], ground, [], crossings=crossings))
+        a, b = other[::-1][[0, -1]]
+        joint = np.array([22., a[1], a[2]])
+        split = [renamed[0], ('a-west', spec, np.vstack((a, joint)), None),
+                 ('b-west', spec, np.vstack((joint, b)), None)]
+        self.assertEqual(rows, urban.augment(FRAME, BOX, [], [dict(first, fid='z-east')], [], split,
+                                             [], [], [], [], ground, [], crossings=crossings))
 
     def test_french_tiles_replace_mailbox_and_bench_assets_at_serialization(self):
         props = [['postbox_eu', 3., 2., .15, 280., 1., 1.6, 0.], ['bench', 5., 2., .15, 10., 1., .9, 0.]]

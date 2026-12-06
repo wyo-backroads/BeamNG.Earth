@@ -1816,6 +1816,14 @@ class WorldConventionTest(unittest.TestCase):
 
 
 class RetainingWallTest(unittest.TestCase):
+    def test_face_fitting_tracks_a_sloping_crest_between_probes(self):
+        stations = np.arange(5.0)
+        threshold_offsets = np.array([.87, .95, 1.01, 1.08, 1.16, 8.])
+        heights = stations[None, :] - threshold_offsets[:, None]
+        crossing = roads._wall_crossing(stations, heights)
+        np.testing.assert_allclose(crossing[:-1], threshold_offsets[:-1])
+        self.assertTrue(np.isinf(crossing[-1]))
+
     def _walls(self, ground_n):
         """retaining_walls beside a primary road along y = 0 (x 0..200) at 10 m, the ground ground_n(north m) + 10."""
         spec = roads.road_specs(features([[(0.0, 0.0), (200.0, 0.0)]], ["primary"]), None)[0]

@@ -181,10 +181,9 @@ GRADE_BIN_M = float(os.environ.get("BNE_GRADE_BIN_M", "8"))    # m, the fine bin
 # Vanilla-style cut and fill slopes (road revamp v2 P1a, the user 2026-11-19: "wide vanilla slopes, 1:2 rural and 1:3.5
 # urban, up to 40 m out, with walls where a slope would hit buildings"; native/earthfast batter.rs): outside the cores
 # the ground is the natural one clamped to each road side's corridor (a near-level strip, a rounded crest, then a
-# constant batter out to the daylight line), a pure function of position. Off by default (BNE_BATTER=vanilla, a switch
-# of its own: not in Revamped roads before the user has looked at it in game); on, it is a plans format tag
-# (plancache.plans_format: ".bv3"), so no cache mixes the two.
-BATTER_ON = os.environ.get("BNE_BATTER", "off") == "vanilla" or roadshape.SURFACE_PROFILE
+# constant batter out to the daylight line), a pure function of position. Standard grading uses these slopes;
+# BNE_BATTER=off keeps the older grading for comparison. The plans format tracks the active mode.
+BATTER_ON = os.environ.get("BNE_BATTER", "vanilla") == "vanilla" or roadshape.SURFACE_PROFILE
 BATTER_L0_M = 1.0           # m of near-level strip past a core's edge (the core: carriageway + shoulder, 1 m+) ...
 BATTER_STRIP_LO = 0.04      # ... the ground there at most this much per m under the road's height ...
 BATTER_STRIP_UP = 0.02      # ... and this much over it
@@ -192,7 +191,9 @@ BATTER_CREST_M = 6.0        # m over which the slope rounds from 0 to the batter
 BATTER_RURAL = 2.0          # the batter, 1 : this: rural (the stock rural maps: 1:1.9-1:2.2) ...
 BATTER_URBAN = 3.5          # ... a building within BATTER_URBAN_M of the core (west_coast_usa / east_coast_usa: 1:3.3-1:4)
 BATTER_STEEP = 1.5          # ... a mountain pass road (Plan.steep)
-BATTER_M_MAX = 1.0          # the steepest a batter is made to reach the natural ground; steeper: today's grading there
+BATTER_M_MAX = 1.0          # Maximum fitted cut or fill slope in ordinary terrain.
+BATTER_HILL_GRADE = .55     # Two probe intervals above this grade on three consecutive road segments indicate a steep hillside.
+BATTER_HILL_M_MAX = .60     # On that hillside retain sustained sharp cuts if no gentler corridor reaches natural ground.
 BATTER_FIT_K = 1.15         # where the class batter cannot reach the natural ground: this times the slope that just does,
 BATTER_FIT_ADD = 0.02       # plus this (a clean crossing, not a batter along a slope as steep as itself: its daylight wanders)
 BATTER_R_MAX = 40.0         # m past the core a corridor reaches at most (terraform.lua's DOI)
@@ -8864,7 +8865,9 @@ def batter_params(pack, elev_xy, walls_rays=None, memo=None, info=None):
     reach past its core at the segment's ends, (segments, 4): left, right at a, then at b; its flags, (segments, 2)):
     the natural ground elev_xy(x, y) at BATTER_OFFS past each side's
     core edge, and the distance from that edge to the first building along it (walls_rays(origins (k, 2), dirs (k, 2),
-    reach) -> (k,) distances, NaN or inf: none; None: no buildings known). A pure function of the segments, the ground
+    reach) -> (k,) distances, NaN or inf: none; None: no buildings known). A candidate must rejoin the natural
+    ground within 40 m and stop 1 m before a building wall. The kernel retains the sharper profile for sustained
+    unsuitable runs and keeps abutments and tunnel mouths on their existing grade. A pure function of the segments, the ground
     and the buildings: the same for a segment in every plan set. memo: a BatterMemo of segments read before (their
     natural ground and buildings taken from it); info (a dict): "hits", the segments taken from the memo, and "rows",
     the segments read here and their values, for the caller to add to the memo once it knows the reads were sound."""
@@ -8900,14 +8903,28 @@ def batter_params(pack, elev_xy, walls_rays=None, memo=None, info=None):
             bld[todo] = np.where(np.isfinite(got), got, np.inf).reshape(len(todo), 2)
         if info is not None and keys is not None and walls_rays is not None:
             info["rows"] = (keys[todo], np.concatenate([nat[todo], bld[todo]], axis=1))
-    nat = nat.ravel()
-    bld = bld.ravel()
-    prm = np.array([BATTER_L0_M, BATTER_CREST_M, BATTER_STRIP_LO, BATTER_STRIP_UP, BATTER_RURAL, BATTER_URBAN,
-                    BATTER_STEEP, BATTER_M_MAX, BATTER_R_MAX, BATTER_R_PAD, BATTER_URBAN_M, BATTER_BLD_GAP_M,
-                    BATTER_DM, BATTER_DR, BATTER_GAP_N, BATTER_RUN_N, BATTER_FIT_K, BATTER_FIT_ADD, BATTER_DIL_N], f64)
-    return fast._ef.batter_params(pack.za, pack.zb, pack.rk, pack.rid, pack.ab, pack.st, pack.cut,
-                                  np.ascontiguousarray(pack.of, np.int64), np.ascontiguousarray(nat, f64),
-                                  np.ascontiguousarray(bld, f64), offs, list(prm))
+    plans = np.ascontiguousarray(pack.of, np.int64)
+    ground = nat.reshape(ns, 2, len(offs))
+    side_grade = np.abs(np.diff(ground, axis=2)) / np.diff(offs)
+    steep = np.any((side_grade > BATTER_HILL_GRADE).sum(axis=2) >= 2, axis=1)
+    sustained = steep[:-2] & steep[1:-1] & steep[2:] & (plans[:-2] == plans[2:])
+    hillside = np.isin(plans, plans[1:-1][sustained])
+
+    def solve(max_grade):
+        prm = [BATTER_L0_M, BATTER_CREST_M, BATTER_STRIP_LO, BATTER_STRIP_UP, BATTER_RURAL, BATTER_URBAN,
+               BATTER_STEEP, max_grade, BATTER_R_MAX, BATTER_R_PAD, BATTER_URBAN_M, BATTER_BLD_GAP_M,
+               BATTER_DM, BATTER_DR, BATTER_GAP_N, BATTER_RUN_N, BATTER_FIT_K, BATTER_FIT_ADD, BATTER_DIL_N]
+        return fast._ef.batter_params(pack.za, pack.zb, pack.rk, pack.rid, pack.ab, pack.st, pack.cut,
+                                      plans, nat.ravel(), bld.ravel(), offs, prm)
+
+    if hillside.all() and len(hillside):
+        return solve(BATTER_HILL_M_MAX)
+    ordinary = solve(BATTER_M_MAX)
+    if not hillside.any():
+        return ordinary
+    # Use one fit per complete plan so its side flags and end caps do not change with tile boundaries.
+    strict = solve(BATTER_HILL_M_MAX)
+    return tuple(np.where(hillside[:, None], a, b) for a, b in zip(strict, ordinary))
 
 
 def _walls_rays(walls, p, d, reach):

@@ -135,9 +135,9 @@ class Rasters:
                 self._cogs.popitem(last=False)
         return c
 
-    def worldcover(self, cell, kind="demand"):
+    def worldcover(self, cell, kind="demand", *, bounds=None):
         """The cell's land-cover Raster (uint8 classes, EPSG:4326 native pixels)."""
-        col0, row0, col1, row1 = worldcover_window(cell.bounds())
+        col0, row0, col1, row1 = worldcover_window(cell.bounds() if bounds is None else bounds)
         p, f = WORLDCOVER_PPD, WORLDCOVER_FILE_DEG * WORLDCOVER_PPD
         out = np.zeros((row1 - row0, col1 - col0), np.uint8)
         files = []
@@ -158,9 +158,9 @@ class Rasters:
                 out[b0 - row0:b1 - row0, a0 - col0:a1 - col0] = win
         return Raster(out, "EPSG:4326", col0 / p - 180.0, 90.0 - row0 / p, 1.0 / p, 1.0 / p, 0, files)
 
-    def canopy(self, cell, kind="demand"):
+    def canopy(self, cell, kind="demand", *, window=None):
         """The cell's canopy-height Raster (uint8 m, EPSG:3857, 2048² for a z14 cell), or None
-        where no CHM file exists."""
+        where no CHM file exists. A window reads only the requested half-open cell pixel bounds."""
         if cell.z < CHM_FILE_Z:
             raise ValueError("canopy height is read per cell of zoom >= 10")
         parent = cell.parent(CHM_FILE_Z)
@@ -176,7 +176,12 @@ class Rasters:
         w = int(round(size / c.sx))
         if abs(fc - col0) > 1e-3 or abs(fr - row0) > 1e-3 or c.dtype != np.uint8:
             raise cogmod.CogError(f"CHM {qk}: cell not aligned to the file's pixels")
-        data = c.read_window(col0, row0, w, w)
+        if window is None:
+            data = c.read_window(col0, row0, w, w)
+        else:
+            x0, y0, x1, y1 = window
+            data = c.read_window(col0 + x0, row0 + y0, x1 - x0, y1 - y0)
+            mx0, my0 = mx0 + x0 * c.sx, my0 - y0 * c.sy
         return Raster(data, "EPSG:3857", mx0, my0, c.sx, c.sy, CHM_NODATA, [qk])
 
     def bc_canopy(self, cell, base):

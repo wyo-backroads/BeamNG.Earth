@@ -552,6 +552,76 @@ def plant_rows(fill, ground, owns):
     return out
 
 
+def ground_plant_rows(frame, rim, box, ground, pavement, obstacles=None):
+    """Low planting on exposed island ground, with no fill over a road or portal."""
+    import geodesy
+    import geotiles
+    import signplacement
+
+    rim = np.asarray(rim, np.float64)
+    polygon = signplacement.ring_of(rim)
+    if polygon is None or not np.isfinite(rim).all():
+        return []
+    lo, hi = np.maximum(polygon.min(0), box[:2]), np.minimum(polygon.max(0), box[2:])
+    if np.any(lo >= hi):
+        return []
+
+    # Neighbouring tiles have different ENU anchors. Use one geographic
+    # origin for the complete island's grid and keep only the owned rows.
+    centre = (polygon.min(0) + polygon.max(0)) / 2
+    lat, lon, _ = frame.enu_to_geodetic(*centre, 0.)
+    grid = geodesy.EnuFrame(round(float(lat), 3), round(float(lon), 3))
+    lat, lon, _ = frame.enu_to_geodetic([lo[0], hi[0], lo[0], hi[0]], [lo[1], lo[1], hi[1], hi[1]], 0.)
+    east, north, _ = grid.geodetic_to_enu(lat, lon, 0.)
+    corners = np.c_[east, north]
+    grid_lo, grid_hi = corners.min(0), corners.max(0)
+
+    plants = []
+    for group, spacing, (h0, h1), share in (
+        ('tuft', 2.6, (.09, .15), .68), ('shrub', 5.2, (.35, .72), .55), ('fern', 6.0, (.33, .63), .34),
+    ):
+        pts, keys = [], []
+        a = np.floor(grid_lo / spacing).astype(int) - 1
+        b = np.ceil(grid_hi / spacing).astype(int) + 1
+        for i in range(a[0], b[0] + 1):
+            for j in range(a[1], b[1] + 1):
+                key = i, j, group
+                if _h01('keep', *key) < share:
+                    pts.append(((i + .6 * (_h01('pi', *key) - .5)) * spacing,
+                                (j + .6 * (_h01('pj', *key) - .5)) * spacing))
+                    keys.append(key)
+        if not pts:
+            continue
+        lat, lon, _ = grid.enu_to_geodetic(*np.asarray(pts).T, 0.)
+        ex, ny, _ = frame.geodetic_to_enu(lat, lon, 0.)
+        for q, key in zip(np.c_[ex, ny], keys):
+            if (geotiles.box_owns(box, *q) and signplacement.inside(q, polygon)
+                    and signplacement.distance(q, polygon) >= 1.2 and pavement.clear(q, 1.25)
+                    and (obstacles is None or obstacles.clear(q, 1.1))):
+                plants.append((q, key, h0, h1))
+    if not plants:
+        return []
+
+    pts = np.asarray([q for q, *_ in plants])
+    probes = np.array(((0., 0.), (1.2, 0.), (-1.2, 0.), (0., 1.2), (0., -1.2)))
+    heights = np.asarray(ground((pts[:, None] + probes).reshape(-1, 2))).reshape(-1, len(probes))
+    start, step = rim, np.roll(rim, -1, axis=0) - rim
+    squared = np.maximum((step[:, :2] ** 2).sum(1), 1e-10)
+    out = []
+    for (q, key, h0, h1), z in zip(plants, heights):
+        if not np.isfinite(z).all() or np.max(np.abs(z[1:] - z[0])) > .6:
+            continue
+        along = np.clip(((q - start[:, :2]) * step[:, :2]).sum(1) / squared, 0., 1.)
+        nearest = start + along[:, None] * step
+        hit = np.argmin(np.sum((nearest[:, :2] - q) ** 2, axis=1))
+        if abs(z[0] - nearest[hit, 2]) > 2.2:
+            continue
+        out.append([key[2], round(float(q[0]), 2), round(float(q[1]), 2), round(float(z[0]), 2),
+                    round(360.0 * _h01('yaw', *key), 1), 1.0, round(h0 + (h1 - h0) * _h01('h', *key), 2),
+                    round(_h01('rank', *key), 3)])
+    return out
+
+
 # Splitter islands (plan 038): a raised teardrop in the middle of an approach where the map says the crossing there has a refuge
 # (crossing:island=yes on the node: Nachod's three, 2081183730 / 3499131216 / 3916664198).
 SPLIT_NODE_M = 4.0      # m a refuge node may lie off an approach's centreline

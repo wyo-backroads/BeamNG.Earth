@@ -7557,17 +7557,22 @@ def lane_layout(spec):
     """(driving width m, lanes) of a road as its lane lines are painted (extras) and the AI drives it (navgraph): the
     carriageway less a town street's parking lanes or a rural road's edge strips (counted as lanes, every rural
     Interstate had three, GitHub #43), its lanes OpenStreetMap's count or as many LANE_M as fit (at least 1). Pure."""
-    w, cls = spec.width, spec.cls
+    w = spec.width
     import franceroads
-    if franceroads.enabled(spec) and not spec.urban:
+    import markings
+    rural_france = franceroads.enabled(spec) and not spec.urban
+    if rural_france:
         drive = max(2.5, w - 2 * min(.15, edge_margin(spec)))
+    else:
+        drive = w - (parking_width(spec) or 2 * edge_margin(spec))
+    if spec.cls == "busway" and not spec.lanes:
+        # A wide two-way transit street has one lane in each direction.
+        # A bus-only link or a narrow shared section still has one lane.
+        return drive, 2 if not spec.oneway and drive >= 2 * markings.MIN_LANE_M else 1
+    if rural_france:
         lanes = int(spec.lanes) if spec.lanes else max(1 if spec.oneway else 2, int(drive // LANE_M))
         return drive, lanes
-    parking = parking_width(spec)
-    drive = w - (parking or 2 * edge_margin(spec))
-    # a busway with no mapped count is one lane: the class's 7 m is the carriageway, not two stripes
-    lanes = int(spec.lanes) if spec.lanes else (1 if spec.cls == "busway" else int(drive // LANE_M))
-    import markings
+    lanes = int(spec.lanes) if spec.lanes else int(drive // LANE_M)
     if lanes > 1 and w / lanes < markings.MIN_LANE_M:   # (a count the road has no room for: a tag, or a way of a stretch)
         lanes = int(w // markings.MIN_LANE_M)
     return drive, max(1, lanes)
@@ -11342,7 +11347,7 @@ ARCH_SIDE_M = 1.0           # m beside a low arch's tube its soil is raised too
 ARCH_SOIL_MIN = 0.6         # m of ground kept over a low arch's vault (arch_raise)
 
 
-def arch_raise(parts, heights, px, py, z, mouths=None):
+def arch_raise(parts, heights, px, py, z, mouths=None, *, protect_all=False):
     """z (ground heights at the anchor-frame points px, py) raised over the low arches among parts (TunnelProfiles
     parts; heights: their tubes, TunnelProfiles.heights) to ARCH_SOIL_MIN over the vault, beside it too, but for
     their mouths (LOW_HOLE_M, cut there by tunnel_hole_mask): the ground dipping into a low tube near its mouths
@@ -11355,8 +11360,8 @@ def arch_raise(parts, heights, px, py, z, mouths=None):
     px = np.ascontiguousarray(px, np.float64)
     py = np.ascontiguousarray(py, np.float64)
     for fid, spec, xy, zf, _lon in parts:
-        th = (heights or {}).get(fid)
-        if th is None or th >= roadmesh.TUNNEL_H - 0.05:
+        th = (heights or {}).get(fid, roadmesh.TUNNEL_H)
+        if not protect_all and th >= roadmesh.TUNNEL_H - 0.05:
             continue
         xy = np.asarray(xy, np.float64)
         zf = np.asarray(zf, np.float64)
@@ -11400,13 +11405,13 @@ def tunnel_floor_at(parts, x, y):
     return best
 
 
-def block_arch_raise(tunnels, cell_fn, frame, la, lo, z, box):
+def block_arch_raise(tunnels, cell_fn, frame, la, lo, z, box, *, bridges=None):
     """arch_raise for ground heights at the points (la, lo) of a block in the anchor-frame box (x0, y0, x1, y1),
     the tunnels from the map cells under it. z as it was when the cells are not at hand. BNE_ROADSYS=structures: then
     the ground under the decks' ground ends lowered (roadsys.handover_drop: every evaluator of the physics ground is
     one of this function's callers, so the blocks, the skins and the decks' hand-over agree node for node);
     BNE_ROADSYS=surface: and nowhere over a deck's soffit less 0.3 m (roadsys.ground_cut)."""
-    z = _block_arch_raise(tunnels, cell_fn, frame, la, lo, z, box)
+    z = _block_arch_raise(tunnels, cell_fn, frame, la, lo, z, box, bridges=bridges)
     if roadsys.STRUCTURES:
         try:
             z = roadsys.ground_cut(frame, cell_fn, la, lo, z, box)
@@ -11417,8 +11422,15 @@ def block_arch_raise(tunnels, cell_fn, frame, la, lo, z, box):
     return z
 
 
-def _block_arch_raise(tunnels, cell_fn, frame, la, lo, z, box):
+def _block_arch_raise(tunnels, cell_fn, frame, la, lo, z, box, *, bridges=None):
+    original = z
+    sample_box = box
     try:
+        if bridges is not None:
+            # Both the crossed part and its aligned neighbour can start outside this raster window.
+            from stackedroundabouts import TERRAIN_HALO_M as edge
+
+            box = (box[0] - edge, box[1] - edge, box[2] + edge, box[3] + edge)
         x0, y0, x1, y1 = box
         cla, clo, _ = frame.enu_to_geodetic(np.array([x0, x1]), np.array([y0, y1]), np.zeros(2))
         keys = mapcells.cells_for_bbox(float(cla.min()), float(clo.min()), float(cla.max()), float(clo.max()))
@@ -11429,16 +11441,42 @@ def _block_arch_raise(tunnels, cell_fn, frame, la, lo, z, box):
             except Exception:
                 cells.append(None)
         parts = tunnels.parts(cells, box)
-        if not parts or not tunnels.heights:
+        if not parts:
             return z
-        e, n, _ = frame.geodetic_to_enu(np.asarray(la, np.float64).ravel(), np.asarray(lo, np.float64).ravel(), 0.0)
-        return arch_raise(parts, tunnels.heights, np.asarray(e), np.asarray(n),
-                          np.asarray(z, np.float64).ravel(), getattr(tunnels, "mouths", None)).reshape(np.shape(z))
+        shape = np.shape(z)
+        lat, lon = np.asarray(la, np.float64).ravel(), np.asarray(lo, np.float64).ravel()
+        e, n, _ = frame.geodetic_to_enu(lat, lon, 0.0)
+        z = np.asarray(z, np.float64).ravel()
+        if tunnels.heights:
+            z = arch_raise(parts, tunnels.heights, np.asarray(e), np.asarray(n), z, getattr(tunnels, "mouths", None))
     except Exception as ex:         # no raise rather than no block (a network error quietly; a bug where it shows)
         (log.debug if isinstance(ex, OSError) else log.warning)("arch raise: %s: %s", type(ex).__name__, ex)
         import revisit
         revisit.fault()             # (ground built without its arches is not kept: blockcache.py)
-        return z
+        return original
+    if bridges is not None:
+        try:
+            import heightmap
+            import stackedroundabouts
+
+            upper = bridges()
+            deck_floor = list(stackedroundabouts.terrain_caps(upper, cells, sample_box, parts)) if upper else []
+            if deck_floor:
+                enu_z = np.asarray(frame.geodetic_to_enu(lat, lon, z)[2], np.float64)
+                capped = stackedroundabouts.cap_ground(e, n, enu_z, deck_floor, heightmap.SQUARE)
+                changed = capped < enu_z
+                if changed.any():
+                    # Keep the vault and its existing cover even when the roads above and below have tight clearance.
+                    cover = arch_raise(parts, tunnels.heights, e[changed], n[changed],
+                                       np.full(changed.sum(), -np.inf), getattr(tunnels, "mouths", None), protect_all=True)
+                    revised = z[changed] + (capped[changed] - enu_z[changed])
+                    z = z.copy()
+                    z[changed] = np.maximum(revised, np.minimum(z[changed], cover))
+        except Exception as ex:
+            (log.debug if isinstance(ex, OSError) else log.warning)("stacked deck ground: %s: %s", type(ex).__name__, ex)
+            import revisit
+            revisit.fault()
+    return z.reshape(shape)
 
 
 def block_tunnel_holes(tunnels, cell_fn, frame, keep, cx, cy, square, rail_parts=None):
@@ -11951,6 +11989,7 @@ def _hash01(*key):
 # tops' soil along its foot. The rocks come from stations every ROCK_STEP_M along each road part, picked by a hash of
 # the road's id, its side and the station alone (at most ROCK_PER_BLOCK of every ROCK_BLOCK_N stations a side: the
 # cap), so every tile and request order makes the same ones; a rock belongs to the tile its centre is in.
+# The Revamped roads option still adds decorative rock and soil models. Standard grading uses the slope itself.
 SLOPE_ROCKS_ON = os.environ.get("BNE_BATTER", "off") == "vanilla"
 ROCK_SLOPE = 1.0 / 1.2      # graded ground steeper than this (over 1 m across the road) gets rocks
 ROCK_STEP_M = 2.5           # m between a side's stations
@@ -12149,6 +12188,19 @@ def _cut_behind(base, out_n, z, ground):
     return bool(np.median(rise) >= WALL_STEEP)
 
 
+def _wall_crossing(stations, height):
+    """Interpolate the first terrain crossing of a height threshold per wall section."""
+    hit = height >= 0.0
+    after = np.argmax(hit, axis=1)
+    before = np.maximum(after - 1, 0)
+    row = np.arange(len(height))
+    a, b = height[row, before], height[row, after]
+    bracketed = (after > before) & np.isfinite(a) & np.isfinite(b)
+    share = np.divide(-a, b - a, out=np.ones_like(a), where=bracketed)
+    position = stations[before] + share * (stations[after] - stations[before])
+    return np.where(hit.any(axis=1), position, np.inf)
+
+
 def hairpin_extra(frame, spec, xy):
     """Per point of a road's line xy (k, 2) in the frame: how much wider than its width / 2 a pass road is there round
     its widened hairpins (hairpin_tapers on the line itself), or None (not a pass road, no hairpin)."""
@@ -12254,16 +12306,14 @@ def retaining_walls(frame, roads, elev, exact, decks=()):
         if need:                    # the wall where the graded ground starts to climb (a sharp cutting: before the core's edge)
             gs = gsteps[k:k + len(xy) * len(steps)].reshape(len(steps), len(xy)).T
             k += len(xy) * len(steps)
-            up = gs - z[:, None] > WALL_STEP_UP_M
-            first = np.argmax(up, axis=1)
+            first = _wall_crossing(steps, gs - (z + WALL_STEP_UP_M)[:, None])
             # (the grading's flat strip in front of the climb: the terrain's 2 m lattice draws a step at an angle to it
             # as teeth reaching up to a grid diagonal out, under the wall's top; its face in front of them)
-            face = np.where(up.any(axis=1), np.maximum(steps[first] - 1.0 - grading.WALL_FLAT_M, rh + 0.1), face)
+            face = np.where(np.isfinite(first), np.maximum(first - 1.0 - grading.WALL_FLAT_M, rh + 0.1), face)
             # its top back to where the graded ground is up again (no trough behind it: a street above drove into one)
-            full = gs >= (z + WALL_FULL * (gg - z))[:, None]
-            back = np.argmax(full, axis=1)
+            back = _wall_crossing(steps, gs - (z + WALL_FULL * (gg - z))[:, None])
             # (and a grid diagonal more: the terrain's lattice reaches the top that much later between its points)
-            thick = np.where(full.any(axis=1), np.clip(steps[back] - face + WALL_DIAG_M, WALL_THICK_MIN_M,
+            thick = np.where(np.isfinite(back), np.clip(back - face + WALL_DIAG_M, WALL_THICK_MIN_M,
                                                        WALL_THICK_MAX_M), thick)
             # (its top over the highest graded ground under it, not the one probe's: the bank poked through it in
             # patches where that probe sat in a dip)
@@ -12303,6 +12353,14 @@ def retaining_walls(frame, roads, elev, exact, decks=()):
         full &= ~_on_carriageways(xy + out_n * face[:, None], others, 0.0)
         # (its ends lowered over WALL_TAPER_M toward the road, the whole wall's ends, not a tile edge's)
         taper = _taper(xy, full)
+        # Match the same neighbouring wall sections before trimming them to each tile.
+        span = np.r_[0, np.cumsum(~full)]
+        original_thick = thick
+        thick = original_thick.copy()
+        for shift in range(1, WALL_EVEN_N + 1):
+            same = span[shift + 1:] == span[:-shift - 1]
+            thick[shift:] = np.maximum(thick[shift:], np.where(same, original_thick[:-shift], 0.))
+            thick[:-shift] = np.maximum(thick[:-shift], np.where(same, original_thick[shift:], 0.))
         cut = full & inside
         i = 0
         while i < len(cut):
@@ -12314,10 +12372,7 @@ def retaining_walls(frame, roads, elev, exact, decks=()):
                 j += 1
             if j > i:
                 sl = slice(i, j + 1)
-                # (its top's depth evened out along it: the 1 m probe steps drew a jagged back edge)
                 th = thick[sl]
-                th = np.maximum.reduce([np.r_[th[:1].repeat(m), th[:len(th) - m]] for m in range(WALL_EVEN_N + 1)]
-                                       + [np.r_[th[m:], th[-1:].repeat(m)] for m in range(1, WALL_EVEN_N + 1)])
                 base = xy[sl] + out_n[sl] * face[sl][:, None]
                 if not _cut_behind(base, out_n[sl], z[sl], ground):        # (a natural slope: no wall, WALL_STEEP)
                     i = j + 1
@@ -14546,12 +14601,31 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
     # centre lines are not painted through the circle. Short approaches that meet the ring lose sidewalks too:
     # their stubs against the circle were rectangular concrete blocks.
     ring_dir, large_sign_rings = {}, {}
+    layered_islands, layered_roads, layered_approaches, underpasses = [], [], [], []
+    depth_limits, elevated_parts = {}, []
+    if bseen and bridges is not None and tunnels is not None:
+        import stackedroundabouts
+
+        underpasses = tunnels.parts(cells, near)
+        if underpasses:
+            elevated_parts = bridges.parts(cells, near)
+            depth_limits = stackedroundabouts.deck_depth_limits(elevated_parts, underpasses, tunnels.heights)
     if roads:
         import islands
         from euguardrails import enabled as road_details, near_france
         large_rings = (large_sign_rings if signs is not None and not left_hand and road_details()
                        and (country == 'FR' or near_france(frame, own_box)) else None)
         ring_dir = islands.ring_directions(roads, left_hand, large_sign_rings=large_rings)
+        if elevated_parts and (walks is not None or signs is not None):
+            elevated = [(fid, sp, np.column_stack((xy, z)), lon)
+                        for fid, sp, xy, z, lon in elevated_parts if len(xy) >= 2 and np.isfinite(z).all()]
+            layered_islands, layered_dirs = stackedroundabouts.find(
+                roads, elevated, underpasses, left_hand=left_hand, structures=structures)
+            layered_roads = [(fid, sp._replace(oneway=True, dir=layered_dirs[fid]), pts, lon)
+                             for fid, sp, pts, lon in elevated if fid in layered_dirs]
+            if signs is not None:
+                layered_approaches = stackedroundabouts.bridge_approaches(roads, elevated, layered_dirs)
+            ring_dir.update(layered_dirs)
         if ring_dir:
             apps = islands.ring_approaches(roads, ring_dir)
             short_apps = {fid for fid, sp, pts, _ in roads if fid in apps
@@ -14670,6 +14744,9 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                              surface=v3 if v3_on and not millau_tile else None, millau=millau):
         bridge_out.append(ch)
         if ch.get("deck"):
+            limit = depth_limits.get(ch.get("fid"))
+            if limit is not None and float(ch.get("dd") or DECK_FULL_DEPTH) > limit:
+                ch["dd"] = round(limit, 3)
             if millau is not None and millau.replaces_chunk(ch.get("fid"), ch["n"]):
                 ch["millau_slab_only"] = True
             decks_near.append(ch)
@@ -14860,16 +14937,18 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
         roads, isl if walks is not None else None, wexact)
     if not french_paved_rings:
         french_roundabout_joins = None
-    inner = islands.inner_sides(isl)
+    inner = islands.inner_sides([*isl, *layered_islands])
     french_curb_rounds = []
     french_curb_half_widths = {}
     french_curb_checks = []
     if walks is not None:
         town_ring_arms = {fid for fid, (_, _, sp) in seen.items() if has_sidewalks(sp) or sp.urban} if french_paved_rings else ()
-        for f in isl:
+        for f in (*isl, *layered_islands):
             # the ring's outside curb between its entries (towns: roundabouts.outer_curbs)
             joins = french_roundabout_joins if f['inner'].keys() <= french_paved_rings else None
-            if joins is None:
+            if f.get("layered"):
+                curb_runs = ()  # exposed deck edges keep their structure's actual barrier
+            elif joins is None:
                 curb_runs = roundabouts.outer_curbs(f, roads, offset_polyline, densify)
             else:
                 french_curb_rounds.append(f)
@@ -14889,8 +14968,10 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
             # a roundabout's island in layers (roundabouts.island_layers: the paved apron, the planter's curb), else the
             # one band
             _la, _lo, _ = frame.enu_to_geodetic(*np.asarray(f["poly"], np.float64).mean(0), 0.0)
-            for d_in, w_in, h_in, mat_in in roundabouts.island_layers(
-                    f, (islands.ISLAND_BAND_M / 2, islands.ISLAND_BAND_M), (float(_la), float(_lo))):
+            plain_band = (islands.ISLAND_BAND_M / 2, islands.ISLAND_BAND_M)
+            island_layers = ([(plain_band[0], plain_band[1], .15, 0)] if f.get("layered") else
+                             roundabouts.island_layers(f, plain_band, (float(_la), float(_lo))))
+            for d_in, w_in, h_in, mat_in in island_layers:
                 band = offset_polyline(np.vstack([ring[-1:], ring, ring[:2]]), d_in)[1:-1]
                 # tight simplify + denser nodes: the default 0.25 m / 12 m spacing faceted the curb into a hexagon (PR
                 # #468). The whole ring simplified before it is clipped, so neighbouring tiles' pieces (each to its box and
@@ -14902,8 +14983,8 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                         walks.append({"pts": run, "side": 1, "caps": (False, False), "ramps": [],
                                       "w": w_in, "fid": "island", "h": h_in, "brick": bool(mat_in), "mat": mat_in})
             # the planting inside the curb band: a fan to the island's middle (roundabouts.planting_fill)
-            fill = roundabouts.planting_fill(f, (islands.ISLAND_BAND_M / 2, islands.ISLAND_BAND_M), (float(_la), float(_lo)),
-                                             offset_polyline)
+            fill = None if f.get("layered") else roundabouts.planting_fill(
+                f, plain_band, (float(_la), float(_lo)), offset_polyline)
             if fill is not None and _box_meets(fill[0], wexact):
                 walks.append({"disc": {"ring": fill[0], "apex": fill[1], "mat": fill[2], "h": fill[3], "dome": fill[4]},
                               "fid": "island"})
@@ -15520,7 +15601,7 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
             props.extend(placed)
             if wires is not None:
                 wires[:] = detail_wires
-    if props is not None and walks is not None and isl and roundabouts.enabled():     # what grows on an island's planting
+    if props is not None and walks is not None and (isl or layered_islands) and roundabouts.enabled():
         def _island_ground(xy):
             xy = np.asarray(xy, np.float64)
             if ground is not None:
@@ -15535,6 +15616,17 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                                              offset_polyline)
             if fill is not None:
                 props.extend(roundabouts.plant_rows(fill, _island_ground, lambda x, y: furniture._owns(own_box, x, y)))
+        if layered_islands:
+            import signplacement
+
+            forbidden = [(sp.width / 2, pts) for fid, sp, pts, lon in (*roads, *layered_roads)]
+            forbidden.extend((sp.width / 2 + roadmesh.TUNNEL_SHOULDER + 1., xy)
+                             for fid, sp, xy, z, lon in underpasses)
+            forbidden.extend((style.width / 2, run) for _, run, style in mapped_walks)
+            pavement = signplacement.pavement(forbidden)
+            for f in layered_islands:
+                props.extend(roundabouts.ground_plant_rows(
+                    frame, f["rim"], own_box, _island_ground, pavement, obstacles=sign_obstacles))
     sign_mesh, sign_records = None, []
     import poleprofiles
     # (signs is a list in France with PR #505's European street details on even without the regional kit, for the
@@ -15546,13 +15638,19 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
         for fid, (feats, i, _spec) in seen.items():
             sources = feats.attrs.get("src_record")
             way_ids[fid] = osmtags.way_id(str(sources[i])) if sources is not None else None
+        for fid, _, _, _ in (*layered_roads, *layered_approaches):
+            if fid in bseen:
+                feats, i, _ = bseen[fid]
+                sources = feats.attrs.get("src_record")
+                way_ids[fid] = osmtags.way_id(str(sources[i])) if sources is not None else None
         local_plans = []
         advance_context = []
         reviewed_bridges = []
         route_tags = {}
         sign_route_layers = ()
         town_entries = ()
-        direction_sources = seen
+        direction_sources = seen if not layered_approaches else {
+            **{fid: bseen[fid] for fid, *_ in layered_approaches if fid in bseen}, **seen}
         direction_margin = 0.0
         guide_rings = {**ring_dir, **large_sign_rings}
         ring_data = False
@@ -15571,7 +15669,8 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                 french_priority_warnings = frjunctioncontrols.supplement(
                     frame, own_box, french_priority_warnings, frprioritywarning.MARGIN_M)
             route_site = near_france and (
-                (local_plans and any(not sp.urban and sp.cls in frlocaldirections.RING_THROUGH for _, sp, _, _ in roads))
+                layered_roads
+                or (local_plans and any(not sp.urban and sp.cls in frlocaldirections.RING_THROUGH for _, sp, _, _ in roads))
                 or _french_roundabout_near(frame, own_box, seen, guide_rings,
                                           poleprofiles.kit_selector(pole_profile, frame), reach))
             destination_site = near_france and frlocaldirections.fallback_context(roads, own_box)
@@ -15598,7 +15697,7 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                 route_keys = cells_of_tile(frame, tx, ty, direction_margin)
                 extra_sources = route_roads(route_keys) if route_roads is not None else ()
                 if extra_sources:
-                    direction_sources = dict(seen)
+                    direction_sources = dict(direction_sources)
                     for feats in extra_sources:
                         if feats is None or not len(feats):
                             continue
@@ -15673,6 +15772,8 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                                 line, lon) for fid, sp, line, lon in extra]
         else:
             roundabouts = guide_rings
+        if layered_approaches:
+            advance_context.extend(layered_approaches)
         if route_site or (detailed_signs and roads and near_france and (local_plans or destination_site)):
             import frrouteinfo
 
@@ -15697,7 +15798,7 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                         line = np.column_stack(frame.geodetic_to_enu(lat, lon, elev(lat, lon)))
                         reviewed_bridges.append((fid, spec, line, float(lon.mean())))
         direction_roads = [(fid, sp._replace(oneway=True, dir=roundabouts[fid]) if fid in roundabouts and fid not in ring_dir else sp,
-                            line, lon) for fid, sp, line, lon in roads] if ring_data else roads
+                            line, lon) for fid, sp, line, lon in (*roads, *layered_roads)] if ring_data else roads
 
         def town_road_ref(fid):
             from frrouteinfo import _value
@@ -15817,7 +15918,9 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                     urban_fn=urban_fn, data=local_plans, context_roads=advance_context,
                     reviewed_bridges=reviewed_bridges, route_tags=route_tags,
                     pavement_rings=pavement_rings, town_entries=town_entries,
-                    city_service_sources=city_service_sources))
+                    city_service_sources=city_service_sources, layered_islands=layered_islands,
+                    covered_routes=tuple((xy, sp.width / 2 + roadmesh.TUNNEL_SHOULDER + 1.)
+                                         for _, sp, xy, _, _ in underpasses) if layered_islands else ()))
                 if french:
                     import frairportways
                     import frmillaugates

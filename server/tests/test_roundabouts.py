@@ -355,6 +355,50 @@ class PlantsTest(unittest.TestCase):
         half = roundabouts.plant_rows(self.fill(9), ground, lambda x, y: x < 0)
         self.assertTrue(0 < len(half) < len(a) and all(r[1] < 0 for r in half))
 
+    def test_split_level_ground_planting_keeps_paths_and_cuts_clear(self):
+        import geodesy
+        import signplacement
+
+        frame = geodesy.EnuFrame(43.497, -1.483)
+        rim = np.array([(-34., -21., 8.), (34., -21., 8.), (34., 21., 8.), (-34., 21., 8.)])
+        box = (-40., -30., 40., 30.)
+        pavement = signplacement.pavement([(4.5, np.array([[-50., 0.], [50., 0.]])),
+                                           (.8, np.array([[20., -25.], [20., 25.]]))])
+
+        def ground(xy):
+            x, y = xy.T
+            return np.where(x < -3., 2., np.where(y > 9., 8. + .8 * (y - 9.), 8.))
+
+        args = frame, rim, box, ground, pavement
+        rows = roundabouts.ground_plant_rows(*args)
+        self.assertGreater(len(rows), 12)
+        self.assertEqual(rows, roundabouts.ground_plant_rows(*args))
+        self.assertTrue(all(r[1] >= -1.8 and 5.75 <= abs(r[2]) and r[2] < 9. and abs(r[1] - 20.) > 2.05
+                            and r[3] == 8. and r[6] < .8 for r in rows))
+        pieces = [roundabouts.ground_plant_rows(frame, rim, (*box[:2], 11., box[3]), ground, pavement),
+                  roundabouts.ground_plant_rows(frame, rim, (11., box[1], *box[2:]), ground, pavement)]
+        self.assertTrue(all(pieces))
+        self.assertEqual(sorted(rows), sorted(pieces[0] + pieces[1]))
+
+    def test_split_level_ground_planting_has_one_owner_across_geotile_frames(self):
+        import geodesy
+        import geotiles
+        import signplacement
+
+        x, y = geotiles.tile_of(50.4, 16.16)
+        tiles = geotiles.geobox(x, y), geotiles.geobox(x+1, y)
+        lat, _, _, _, _, east = geotiles.info(x, y)
+        frame = geodesy.EnuFrame(lat, east)
+        rim = np.array([(-35., -25., 3.), (35., -25., 3.), (35., 25., 3.), (-35., 25., 3.)])
+        ground = lambda xy: np.full(len(xy), 3.)       # noqa: E731
+        pavement = signplacement.Context()
+        expected = roundabouts.ground_plant_rows(frame, rim, (-40., -40., 40., 40.), ground, pavement)
+        owned = [roundabouts.ground_plant_rows(tile.frame, geotiles.world_map(frame, tile.frame, rim), tile.box,
+                                             ground, pavement) for tile in tiles]
+        self.assertTrue(all(owned))
+        key = lambda row: (row[0], row[4], row[6], row[7])  # noqa: E731
+        self.assertEqual(sorted(map(key, expected)), sorted(map(key, owned[0] + owned[1])))
+
 
 class RingWidthTest(unittest.TestCase):
     class Stub:

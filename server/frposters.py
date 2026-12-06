@@ -9,7 +9,7 @@ import geotiles
 import signplacement
 
 
-VERSION = 'fr-posters-3'
+VERSION = 'fr-posters-4'
 POSTERS = ('fr_poster_bottes', 'fr_poster_football', 'fr_poster_marche',
            'fr_poster_maquillage', 'fr_poster_chamonix', 'fr_poster_vivace')
 ROAD_CLASSES = ('primary', 'secondary', 'tertiary', 'trunk')
@@ -19,7 +19,10 @@ BASE_HALF_WIDTH, BASE_HALF_DEPTH = .14, .11
 MAX_BACK_OVERHANG = .42
 WALKWAY = 1.65
 WALK_MIN = 2.10
-SPACING_M = 285.
+SPACING_M = 160.
+COLLECTOR_SPACING_M = 205.
+MIN_SEPARATION_M = 35.
+SITE_RETRIES_M = np.array([8., -8., 16., -16.])
 TILE_LIMIT = 2
 
 
@@ -135,8 +138,29 @@ def _sites(road, direction, width, slabs, *, half_width=HALF_WIDTH, half_depth=H
             yield point, axis, footprint, passage, lift
 
 
-def rows(frame, box, roads, walks, ground, pavement, obstacles=None, occupied=()):
+def _fit_site(road, direction, index, width, slabs, ground, pavement, obstacles, rails, occupied):
+    options = list(_sites(road, direction, width, slabs, face_traffic=True))
+    # Both sides use the same order before tile ownership is assigned.
+    right = np.array([direction[1], -direction[0]])
+    options.sort(key=lambda opt: (round(float((opt[0]-road) @ right), 1), *np.round(opt[0], 2)))
+    for point, axis, footprint, passage, lift in options[::1 if index % 2 else -1]:
+        if (np.any(np.linalg.norm(occupied-point, axis=1) < 1.9)
+                or not obstacles.clear_polygon(passage, .10)
+                or not rails.clear_polygon(passage, .10)
+                or not pavement.clear_polygon(footprint, .10)
+                or not pavement.clear_polygon(passage, 0.)):
+            continue
+        z = np.asarray(ground(np.vstack((point, footprint))), float)
+        if np.isfinite(z).all() and np.ptp(z) <= .23:
+            return point, axis, float(z.min()+lift)
+    return None
+
+
+def rows(frame, box, roads, walks, ground, pavement, obstacles=None, occupied=(), *, guardrails=()):
     """One panel per town road station, using the finished sidewalk and its available footway."""
+    import furniture
+    from frlocaldirections import barrier_context
+
     majors = [(str(ident), spec, np.asarray(line, float)[:, :2]) for ident, spec, line, _ in roads
               if spec.urban and spec.cls in ROAD_CLASSES and spec.kind in ('paved', 'cobble')
               and not spec.link and len(line) >= 2]
@@ -144,35 +168,42 @@ def rows(frame, box, roads, walks, ground, pavement, obstacles=None, occupied=()
     if not slabs:
         return []
     obstacles = obstacles or signplacement.Context()
+    rails = barrier_context(guardrails)
     occupied = np.asarray(occupied, float).reshape(-1, 2)
-    result = []
+    result, selected = [], []
     for ident, spec, xy in sorted(majors, key=lambda item: (ROAD_CLASSES.index(item[1].cls), item[0])):
-        for road, direction, index in _stations(frame, ident, xy, box):
-            options = list(_sites(road, direction, spec.width / 2., slabs, face_traffic=True))
-            if not options:
+        spacing = COLLECTOR_SPACING_M if spec.cls == 'tertiary' else SPACING_M
+        half = spec.width / 2.
+        reach = float(np.max(np.abs(SITE_RETRIES_M))) + half + 7.
+        window = np.array([[-reach, -reach], [-reach, reach], [reach, -reach], [reach, reach]])
+        for road, direction, index in _stations(frame, ident, xy, box, spacing):
+            fit = _fit_site(road, direction, index, half, slabs, ground, pavement, obstacles, rails, occupied)
+            # Retrying along a street needs the whole candidate window. Close to a
+            # streaming border the original station is shared with the next tile.
+            if fit is None and np.all(geotiles.box_owns(box, *(road+window).T)):
+                arc = furniture._arclen(xy)
+                station = furniture._project(xy, road[None])[0]
+                retry = station + SITE_RETRIES_M
+                points, directions = furniture._at(xy, retry[(retry > 2.5) & (retry < arc[-1]-2.5)])
+                for trial, tangent in zip(points, directions):
+                    fit = _fit_site(trial, tangent, index, half, slabs, ground, pavement, obstacles, rails, occupied)
+                    if fit is not None:
+                        break
+            if fit is None:
                 continue
-            # Both sides use the same order before tile ownership is assigned.
-            right = np.array([direction[1], -direction[0]])
-            options.sort(key=lambda opt: (round(float((opt[0]-road) @ right), 1), *np.round(opt[0], 2)))
-            for point, axis, footprint, passage, lift in options[::1 if index % 2 else -1]:
-                if (any(math.hypot(*(point-old[1:3])) < 35. for old in result)
-                        or np.any(np.linalg.norm(occupied-point, axis=1) < 1.9)
-                        or not obstacles.clear_polygon(passage, .10)
-                        or not pavement.clear_polygon(footprint, .10)
-                        or not pavement.clear_polygon(passage, 0.)):
-                    continue
-                z = np.asarray(ground(np.vstack((point, footprint))), float)
-                if not np.isfinite(z).all() or np.ptp(z) > .23:
-                    continue
-                if geotiles.box_owns(box, *point):
-                    # The artwork's choice is independent of which side of the street wins the station.
-                    station = f'{ident.split("~", 1)[0]}:{index}'.encode()
-                    choice = int.from_bytes(hashlib.blake2s(station, digest_size=4).digest(), 'little')
-                    group = POSTERS[choice % len(POSTERS)]
-                    yaw = math.degrees(math.atan2(axis[1], axis[0])) % 360.
-                    result.append([group, *np.round(point, 2).tolist(), round(float(z.min()+lift), 2),
-                                   round(yaw, 1) % 360., 1., PANEL_HEIGHT, .16])
-                    if len(result) >= TILE_LIMIT:
-                        return result
-                break
+            point, axis, z = fit
+            if any(math.hypot(*(point-other)) < MIN_SEPARATION_M for other in selected):
+                continue
+            selected.append(point)
+            if not geotiles.box_owns(box, *point):
+                continue
+            # The artwork's choice is independent of which side of the street wins the station.
+            station_key = f'{ident.split("~", 1)[0]}:{index}'.encode()
+            choice = int.from_bytes(hashlib.blake2s(station_key, digest_size=4).digest(), 'little')
+            group = POSTERS[choice % len(POSTERS)]
+            yaw = math.degrees(math.atan2(axis[1], axis[0])) % 360.
+            result.append([group, *np.round(point, 2).tolist(), round(z, 2),
+                           round(yaw, 1) % 360., 1., PANEL_HEIGHT, .16])
+            if len(result) >= TILE_LIMIT:
+                return result
     return result
