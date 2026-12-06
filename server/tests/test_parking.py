@@ -141,6 +141,10 @@ class LotTest(unittest.TestCase):
 
 
 class AisleTest(unittest.TestCase):
+    @staticmethod
+    def aisle(fid, a, b, width=6.0):
+        return fid, roads.Spec(width, 'paved', True, 'service', False), np.array([(*a, 0.), (*b, 0.)]), 0.
+
     def test_stalls_both_sides_nose_out(self):
         aisle = ("a", roads.Spec(6.0, "paved", True, "service", False), np.array([(0.0, 50.0, 0.0), (80.0, 50.0, 0.0)]), 0.0)
         spots = parking.aisle_spots([aisle], {"a"}, (0, 0, 256, 256))
@@ -154,6 +158,44 @@ class AisleTest(unittest.TestCase):
         crossed = parking.aisle_spots([aisle, street], {"a"}, (0, 0, 256, 256))
         self.assertTrue(all(abs(s[0] - 40.0) > 4.0 for s in crossed))
         self.assertEqual(parking.aisle_spots([street], {"a"}, (0, 0, 256, 256)), [])
+
+    def test_collector_keeps_cross_aisle_clear(self):
+        collector = self.aisle('access', (38., 5.), (38., 90.))
+        feeds = [self.aisle(f'bay-{y}', (38., y), (78., y)) for y in (18., 38., 58., 78.)]
+        roads_ = [collector, *feeds]
+        spots, marks = parking.aisle_layout(roads_, {r[0] for r in roads_}, (0., 0., 100., 100.))
+        self.assertGreater(len(spots), 40)
+        self.assertTrue(all(s[0] > 43. and s[3] % 180. == 90. for s in spots))
+        self.assertTrue(all(p[0] > 41. for mark in marks for p in mark['n']))
+
+    def test_nearby_parallel_aisles_cannot_both_claim_the_same_stalls(self):
+        a = self.aisle('a', (0., 40.), (80., 40.), width=4.)
+        b = self.aisle('b', (0., 52.), (80., 52.), width=4.)
+        spots, _ = parking.aisle_layout([b, a], {'a', 'b'}, (0., 0., 90., 90.))
+        self.assertEqual({s[1] for s in spots}, {35.25, 44.75, 56.75})
+        self.assertEqual(spots, parking.aisle_spots([a, b], {'a', 'b'}, (0., 0., 90., 90.)))
+
+    def test_row_crossing_tile_boundary_keeps_its_first_stall(self):
+        a = self.aisle('a', (0., 20.), (30., 20.))
+        left, left_marks = parking.aisle_layout([a], {'a'}, (0., 0., 8.61, 50.))
+        right = parking.aisle_spots([a], {'a'}, (8.61, 0., 50., 50.))
+        whole = parking.aisle_spots([a], {'a'}, (0., 0., 50., 50.))
+        self.assertEqual(len(left), 2)
+        self.assertTrue(left_marks)
+        self.assertEqual(sorted(left + right), sorted(whole))
+
+    def test_generated_bays_are_paved_and_keep_access_lanes(self):
+        from types import SimpleNamespace
+        from test_roads import FRAME
+
+        a = self.aisle('a', (5., 40.), (75., 40.))
+        md = SimpleNamespace(cell=lambda *_a, **_k: SimpleNamespace(layers={}))
+        spots, chunks = parking.finish_layout(FRAME, 0, 0, md, _z, None, [], [a], {'a'})
+        paving = [c for c in chunks if c.get('frontage')]
+        self.assertEqual(len(paving), 2)
+        self.assertTrue(all(min(p[1] for p in c['poly']) > 42. or max(p[1] for p in c['poly']) < 38. for c in paving))
+        for x, y, *_ in spots:
+            self.assertTrue(any(parking.Path(c['poly']).contains_points([[x, y]])[0] for c in paving))
 
 
 def _z(*_a, **_k):

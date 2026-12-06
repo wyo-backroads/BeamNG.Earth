@@ -1475,6 +1475,16 @@
    "format": "BC7",
    "role": "color"
   },
+  "levels/beamng_earth/art/shapes/beamngEarth/swimmingpools/pool_ripples.color.dds": {
+   "source": "levels/beamng_earth/art/shapes/beamngEarth/swimmingpools/pool_ripples.color.webp",
+   "format": "BC7_SRGB",
+   "role": "color"
+  },
+  "levels/beamng_earth/art/shapes/beamngEarth/swimmingpools/pool_ripples.normal.dds": {
+   "source": "levels/beamng_earth/art/shapes/beamngEarth/swimmingpools/pool_ripples.normal.webp",
+   "format": "BC5",
+   "role": "normal"
+  },
   "levels/beamng_earth/art/shapes/beamngEarth/wetsky/bne_wetsky_clear_city_0.dds": {
    "source": "levels/beamng_earth/art/shapes/beamngEarth/wetsky/bne_wetsky_clear_city_0.webp",
    "format": "BC7_SRGB",

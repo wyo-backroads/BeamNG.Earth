@@ -3543,7 +3543,7 @@ class Server:
                                              (box[0] - 8, box[1] - 8, box[2] + 8, box[3] + 8),
                                              bridges=lambda: anchor.bridges)
         cover = []                      # the ground carriageways for the decks' parapets (roadmesh.deck ground=)
-        marks = []                  # stall lines along parking aisles (parking.finish_markings adds the lot polygons')
+        parking_aisles = set()
         near_roads = []             # the ground carriageways near the tile (the median barriers': medians.tile_rows)
         bench_pavement = [] if props is not None and (country == 'FR' or frontage_country == 'FR') else None
         median_clearance = [] if country == "FR" else None
@@ -3597,7 +3597,8 @@ class Server:
                                      tunnels=anchor.tunnels, walls=rwalls,
                                      ground=lambda x, y: roadmeshmod.drawn_ground(anchor.frame, drawn, np.c_[x, y],
                                                                                   self.anchor_q(anchor)),
-                                     terrain_paint=self.surface is not None, cover_out=cover, marks=marks,
+                                     terrain_paint=self.surface is not None, cover_out=cover,
+                                     parking_aisles_out=parking_aisles,
                                      roads_out=near_roads, median_clearance_out=median_clearance,
                                      crosswalks_out=frontage_crossings,
                                      roadside_jobs=roadside_jobs, gore_planners=gore_planners,
@@ -3646,9 +3647,10 @@ class Server:
         if self.airports is not None:   # runway markings, drawn by the road mesh like the lane lines
             chunks += self.airports.tile_chunks(anchor.frame, tx, ty, elev, roadsmod.tile_bbox)
         x0, y0, _, _ = roadsmod.tile_bbox(tx, ty)
+        frontage_spots = []
         if items is not None:           # front doors and shopfronts, driveways into the road mesh
             # (no street tree in a house: its own or the next tile's)
-            margin = streetfront.BUILT_FRONT_M + 2. if frontage_country else 2.
+            margin = max(parkingmod.AISLE_LAYOUT_HALO_M, streetfront.BUILT_FRONT_M + 2. if frontage_country else 2.)
             rings = buildingsmod.near_rings(anchor.frame, tx, ty, self.mapdata, margin=margin, skip=skip)
             props[:] = furnituremod.off_buildings(props, rings)
             if naturalmod.TREES:        # (nor a made-up one by a mapped tree, natural.py)
@@ -3660,10 +3662,8 @@ class Server:
             drives.extend(buildingsmod.garage_drives(items, lines, x0, y0))
             chunks += drives
             park = parkingmod.clear_of(park, props, drives)
-            park = parkingmod.tile_lot_spots(anchor.frame, tx, ty, self.mapdata, elev, items, park,
-                                             separate_bays=bool(frontage_country))
             front_grass = [] if self.surface is not None else None
-            paving, spots = streetfront.finish(anchor.frame, tx, ty, self.mapdata, walks, rings, items, near_roads,
+            paving, frontage_spots = streetfront.finish(anchor.frame, tx, ty, self.mapdata, walks, rings, items, near_roads,
                                                mapped_drives, drives, lambda x, y: roadmeshmod.drawn_ground(
                                                    anchor.frame, drawn, np.c_[x, y], self.anchor_q(anchor)),
                                                frontage_country, self.left_hand(anchor), redrape=True, props=props,
@@ -3673,12 +3673,17 @@ class Server:
             if frontage_country and front_grass is not None:
                 key = f"{anchor.frame.lat0:.8f}:{anchor.frame.lon0:.8f}:{tx}:{ty}"
                 self.keep_fuel_pads(streetfront.pad_items(anchor.frame, box, key, paving, front_grass))
-            park += spots
-            park = gasstationsmod.clear_park(park, fuel)
-            if park is not None:
-                import busstationpark
-                park = park + busstationpark.rows(anchor.frame, self.mapdata, box, elev)
             buildingsmod.brick_walks(walks, items, anchor.lat, anchor.lon)
+        park, lot_marks = parkingmod.finish_layout(
+            anchor.frame, tx, ty, self.mapdata,
+            lambda x, y: roadmeshmod.drawn_ground(anchor.frame, drawn, np.c_[x, y], self.anchor_q(anchor)),
+            items, park, near_roads, parking_aisles, drives=drives, building_rings=rings if items is not None else (),
+            separate_bays=bool(frontage_country))
+        if items is not None and park is not None:
+            import busstationpark
+
+            park = gasstationsmod.clear_park(park + frontage_spots, fuel)
+            park += busstationpark.rows(anchor.frame, self.mapdata, box, elev)
         if deferred_ev:
             import evchargers
             import roadrecovery
@@ -3694,8 +3699,7 @@ class Server:
                 self.keep_fuel_pads(ev_pads)
         if self.gas_stations:
             Server.keep_fuel_tried(self, fuel_tried)
-        chunks += parkingmod.finish_markings(anchor.frame, tx, ty, self.mapdata, elev, items, marks,
-                                             separate_bays=bool(frontage_country))
+        chunks += lot_marks
         chunks += blockworker._bay_lines(anchor.frame, tx, ty, self.mapdata)
         if _bridge_fps:                 # (the model bridge is the road there: its deck slab)
             chunks = buildingsmod.bridge_stub_chunks(_bridge_fps, chunks)
@@ -3804,6 +3808,8 @@ class Server:
         sport_plan, sport_gear, sport_fences = blockworker._sports_tile(
             self.mapdata, anchor.frame, box, elev, drawn, q, near_roads, chunks, frontage_country, origin)
         mesh = blockworker._with_sports(mesh, sport_plan, anchor.frame, anchor.frame, box, drawn, origin, q)
+        pool_parts = blockworker._swimming_pool_parts(self.mapdata, anchor.frame, box, chunks, near_roads, drives)
+        mesh = blockworker._with_swimming_pools(mesh, pool_parts, anchor.frame, anchor.frame, box, drawn, origin, q)
         if sport_fences:
             props = (props or []) + sport_fences
         if self.near_visual != "detail":        # (detail mode: the drawn block paints the squares)

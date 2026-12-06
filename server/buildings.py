@@ -2918,15 +2918,25 @@ HF_MAX_VERTS = 48
 COURTYARD_MIN_M2 = 6.0      # m2: a smaller inner ring (a light well, a mapping slip) is left covered
 
 
-def _holed_lid(m, ring, holes, z, mat, uv_on=True):
-    """A flat lid over ring with its holes (courtyards) left open (fast.triangulate_holes)."""
+def _holed_lid(m, ring, holes, z, mat, uv_on=True, *, reverse=False):
+    """Triangulate a flat lid around courtyards. Reverse for a downward-facing base."""
     fast.require(177, "triangulate_holes")
     pts, tris = fast._ef.triangulate_holes(np.ascontiguousarray(np.asarray(ring, np.float64)[:, :2]),
                                            [np.ascontiguousarray(np.asarray(h, np.float64)[:, :2]) for h in holes])
+    if reverse:
+        tris = tris[:, ::-1]
     for a, b, c in tris.tolist():
         P = [(float(pts[i, 0]), float(pts[i, 1]), z) for i in (a, b, c)]
         uv = [(p[0] / ROOF_UV_M, p[1] / ROOF_UV_M) for p in P] if uv_on else [(0.0, 0.0)] * 3
         m.tri(P[0], P[1], P[2], uv[0], uv[1], uv[2], mat)
+
+
+def _underside(m, ring, holes, z, mat, *, repeat=None):
+    """Close the wall footing with downward-facing faces, leaving courtyards open."""
+    if holes:
+        _holed_lid(m, ring, holes, z, mat, uv_on=False, reverse=True)
+    else:
+        _bld.bld_lid(m, np.asarray(ring, np.float64), float(z), repeat, True, mat)
 
 
 # The straight skeleton's roofs (earthfast skeleton_roof, research 2026-11-10): gabled, hipped, half-hipped and pyramidal
@@ -3652,8 +3662,7 @@ def build(specs_and_ground, lite=False, *, variety=True):
                 _shop_upper_windows(m, spec, ring, z_eave, mat_idx)
         for hole in (spec.holes or ()):               # (a courtyard's walls, facing the yard: the hole clockwise)
             _walls(m, spec, hole, z0, z_eave, mat_idx, lite, hole=True)
-        if mh > 0.5:                                  # a part standing on another / over a street: its underside
-            _bld.bld_lid(m, np.asarray(ring, np.float64), float(z0), None, True, mat_idx[spec.facade])
+        _underside(m, ring, spec.holes, z0, mat_idx[spec.facade])
         _roof(m, spec, ring, z_eave, mat_idx, lite)
         if spec.roof == "flat" and not spec.plain and spec.floors <= 6 and not lite:
             _cornice(m, spec, ring, z_eave, mat_idx)
@@ -3789,8 +3798,7 @@ def collision_mesh(specs_and_ground):
             _holed_lid(m, ring, spec.holes, z1, tok, uv_on=False)
         else:
             m.poly([(p[0], p[1], z1) for p in ring], [zero] * len(ring), tok)
-        if mh > 0.5:                # over a street: its underside
-            m.poly([(p[0], p[1], z0) for p in ring[::-1]], [zero] * len(ring), tok)
+        _underside(m, ring, spec.holes, z0, tok)
     if m.n == 0:
         return None
     P, UV, T, M, C = m.arrays()
@@ -8444,12 +8452,13 @@ def _sky_colour(look, f, facade_mean=None):
     return tuple(int(max(0, min(255, round(255 * m * t * f)))) for m, t in zip(mean, tint)) + (255,)
 
 
-def _sky_mesh(items, day=False):
+def _sky_mesh(items, day=False, *, foundations=False):
     """The skyline meshes of [(Spec, gmin, gmax)]: per building a quad per wall and its flat roof, in MARBLE at one
     texel, coloured per vertex (~4 per corner + the roof's corners: a row house is 20 vertices, the lite mesh ~72).
     [(positions, uvs, tris, tri material indices, MATERIALS, colours)] as build_parts (whole buildings, each mesh
     under MAX_MESH_VERTS but a building past it alone: sky_items' budget only estimates), or None. day: the walls with
-    windows in SKY_WALL_DAY (the far packs' sky style), their colours raised by SKY_DAY_GAIN."""
+    windows in SKY_WALL_DAY (the far packs' sky style), their colours raised by SKY_DAY_GAIN. A pack uses capped
+    foundations during its transition to a detailed tile."""
     m = Mesh()
     mi = MATERIALS.index(MARBLE)
     ms = MATERIALS.index(SKY_WALL_DAY if day else SKY_WALL)
@@ -8511,6 +8520,8 @@ def _sky_mesh(items, day=False):
                                      (float(uv[0]), float(uv[1])))
         m.quads(P_, UV_, np.zeros(n, np.intp), [wall])
         m.poly([(p[0], p[1], float(z)) for p, z in zip(ring, zt)], [uv] * n, roof)
+        if foundations:
+            _underside(m, ring, (), z0, (mi, _sky_colour(spec.facade, f, facade_mean)))
         if spec.roof == "pyramidal":    # (a tower's crown or a spire: its apex over the middle, sky_items)
             c = ring.mean(0)
             top = (c[0], c[1], z1 + oriented_box(ring)[3] * dmath.tan(math.radians(roof_pitch(spec))))
@@ -8611,7 +8622,8 @@ def pack_meshes(items, style=None):
         # and the dome's / gable's / skillion's rise came off the walls' height in plan(), so every sloped form needed
         # its own height rule (nine review rounds, each a new form 2-350 m off: mapped skillions, skeleton pyramids,
         # greenhouses, steeples ...): sloped, domed and steepled buildings keep the lite mesh, flat ones lose nothing.
-        return (s.cls != landmarks.LANDMARK and not s.fr_house and not s.fr_church and s.cls not in BRIDGE_CLASSES and s.cls != "ship"
+        return (s.cls != landmarks.LANDMARK and not s.fr_house and not s.fr_church and not s.holes
+                and s.cls not in BRIDGE_CLASSES and s.cls != "ship"
                 and s.cls not in CANOPY_CLASSES and s.cls != "toll_booth" and s.roof in (None, "flat")
                 and not (s.steeple or s.fr_invalides_dome or s.windows is False and _shop_has_upper_storeys(s)))
     sky = [it for it in items if boxy(it[0]) and (style == "sky" or int(it[0].floors or 0) > PACK_SKY_FLOORS)]
@@ -8619,7 +8631,7 @@ def pack_meshes(items, style=None):
     rest = [it for it in items if id(it) not in ids]
     out = build_parts(rest, lite=True) if rest else []
     if sky:
-        out += _sky_mesh(_sky_simplify(sky, copy=True), day=True) or []
+        out += _sky_mesh(_sky_simplify(sky, copy=True), day=True, foundations=True) or []
     return out
 
 

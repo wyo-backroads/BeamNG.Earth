@@ -16,6 +16,8 @@ spots: either way in, no "street" tracking). Cars park along the curb facing the
 (right-hand traffic). Deterministic: the stations are arc lengths along the road, as furniture.py's.
 """
 import math
+from collections import defaultdict
+from dataclasses import dataclass
 
 import numpy as np
 import dmath
@@ -142,69 +144,70 @@ def _lot_rows(hw):
     return out
 
 
-LOT_ROAD_CLEAR_M = 5.0      # a lot stall whose centre is this close to a public road's centre line is on its lanes: left
-                            # out (a parking polygon drawn over a road: parked cars spawned across an Interstate's
-                            # lanes, Tann2019 on I-94 / I-90 in Montana, 2026-11-05)
+LOT_ROAD_CLEAR_M = 5.0      # fallback road half-width when a standalone caller has only a centreline
 
 
-def lot_spots(rings, box, z_at, blockers=(), roads_xy=()):
-    """Rows [x, y, z, heading, 1] of the stalls of parking lots (rings: (k, 2) arrays in the anchor frame)
-    whose centres are in the tile box: rows along each lot's long side, every stall wholly inside the lot and
-    its centre in none of the blockers (building footprints: a garage's ground floor) nor within LOT_ROAD_CLEAR_M of
-    a public road (roads_xy: buildings.road_lines in the anchor frame). z_at(x, y) -> the ground (arrays).
-    Deterministic."""
+@dataclass
+class _StallRow:
+    entry: np.ndarray            # n + 1 divider endpoints, in order along the driving aisle
+    head: np.ndarray
+    keep: np.ndarray
+    head_line: bool = True
+    paint: bool = True
+    pave: bool = False
+    lots: np.ndarray | None = None
+
+    def footprints(self):
+        return np.stack((self.entry[:-1], self.entry[1:], self.head[1:], self.head[:-1]), axis=1)
+
+
+def _within(box, footprints):
+    # Retain stalls that straddle a tile edge. The paint is clipped and the centre is owned once.
+    xy = footprints[:, :, :2]
+    return ((xy.max(axis=1) >= box[:2]) & (xy.min(axis=1) <= box[2:4])).all(axis=1)
+
+
+def _inside(ring, footprints):
+    """A stall fits a concave lot only when its whole rectangle is inside the boundary."""
+    from signplacement import cross
+
+    xy = footprints[:, :, :2]
+    ok = Path(ring).contains_points(xy.reshape(-1, 2)).reshape(-1, 4).all(axis=1)
+    if not ok.any():
+        return ok
+    a, b = xy[ok, :, None, :], np.roll(xy[ok], -1, axis=1)[:, :, None, :]
+    c, d = ring[None, None], np.roll(ring, -1, axis=0)[None, None]
+    # Strict segment crossings. Boundary contact is already caught by the point test where it matters.
+    crosses = ((cross(b - a, c - a) * cross(b - a, d - a) < 0.)
+               & (cross(d - c, a - c) * cross(d - c, b - c) < 0.))
+    ok[ok] = ~crosses.any(axis=(1, 2))
+    return ok
+
+
+def _lot_bands(ring, box):
+    """Regular bays where a mapped lot gives an outline but no internal aisle geometry."""
     import buildings
-    x0, y0, x1, y1 = box
-    cand = []
-    for ring in rings:
-        ring = np.asarray(ring, np.float64)
-        if len(ring) < 3:
-            continue
-        if ring[:, 0].max() < x0 or ring[:, 0].min() >= x1 or ring[:, 1].max() < y0 or ring[:, 1].min() >= y1:
-            continue
-        c, u, hl, hw = buildings.oriented_box(ring)
-        if hw < LOT_SPOT_D_M / 2 or hl < LOT_SPOT_W_M:
-            continue
-        v = np.array([-u[1], u[0]])
-        path = Path(ring)
-        n_along = int((2 * hl - 2 * LOT_MARGIN_M) // LOT_SPOT_W_M)
-        if n_along < 1:
-            continue
-        along = (np.arange(n_along) - (n_along - 1) / 2) * LOT_SPOT_W_M
-        for off, nose in _lot_rows(hw):
-            centres = c[None] + along[:, None] * u[None] + (off - hw) * v[None]
-            hx, hy = u * (LOT_SPOT_W_M / 2 - 0.1), v * (LOT_SPOT_D_M / 2 - 0.1)
-            ok = np.ones(len(centres), bool)
-            for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
-                ok &= path.contains_points(centres + sx * hx + sy * hy)
-            heading = math.degrees(dmath.atan2(nose * v[1], nose * v[0])) % 360.0
-            for q in centres[ok]:
-                if _owns(box, q[0], q[1]):
-                    cand.append((float(q[0]), float(q[1]), heading))
-    if not cand:
-        return []
-    pts = np.array([(x, y) for x, y, _ in cand])
-    keep = np.ones(len(cand), bool)
-    for b in blockers:
-        b = np.asarray(b, np.float64)
-        if len(b) >= 3:
-            keep &= ~Path(b).contains_points(pts)
-    lines = [np.asarray(ln, np.float64)[:, :2] for ln in roads_xy if len(ln) >= 2]
-    if lines and keep.any():        # (one Rust pass for every stall against every road segment: earthfast's grid)
-        import fast
-        fast.require(0, "points_near_segments")
-        a = np.concatenate([ln[:-1] for ln in lines])
-        b = np.concatenate([ln[1:] for ln in lines])
-        idx = np.flatnonzero(keep)
-        near = np.asarray(fast._ef.points_near_segments(np.ascontiguousarray(pts[idx], np.float64),
-                                                        np.ascontiguousarray(a), np.ascontiguousarray(b),
-                                                        np.full(len(a), LOT_ROAD_CLEAR_M)), bool)
-        keep[idx[near]] = False
-    cand = [cnd for cnd, k in zip(cand, keep) if k][:LOT_MAX_PER_TILE]
-    if not cand:
-        return []
-    z = np.asarray(z_at(np.array([x for x, _, _ in cand]), np.array([y for _, y, _ in cand])), np.float64)
-    return [[round(x, 2), round(y, 2), round(float(zz), 2), round(h, 1), 1] for (x, y, h), zz in zip(cand, z)]
+    ring = np.asarray(ring, np.float64)
+    if len(ring) < 3 or np.any(ring.max(0) < box[:2]) or np.any(ring.min(0) > box[2:4]):
+        return
+    c, u, hl, hw = buildings.oriented_box(ring)
+    n = int((2 * hl - 2 * LOT_MARGIN_M) // LOT_SPOT_W_M)
+    if n < 1 or hw < LOT_SPOT_D_M / 2:
+        return
+    v = np.array([-u[1], u[0]])
+    edges = c + (np.arange(n + 1) - n / 2)[:, None] * LOT_SPOT_W_M * u
+    rows = _lot_rows(hw)
+    paired = {round(off + LOT_SPOT_D_M, 3) for off, nose in rows if nose > 0}
+    for off, nose in rows:
+        centres = edges + (off - hw) * v
+        delta = (LOT_SPOT_D_M / 2) * nose * v
+        row = _StallRow(np.column_stack((centres - delta, np.zeros(n + 1))),
+                        np.column_stack((centres + delta, np.zeros(n + 1))), np.ones(n, bool), round(off, 3) not in paired)
+        footprints = row.footprints()
+        row.keep &= _within(box, footprints)
+        row.keep[row.keep] = _inside(ring, footprints[row.keep])
+        if row.keep.any():
+            yield row
 
 
 def lot_unpaved(feats, i):
@@ -216,7 +219,7 @@ def lot_unpaved(feats, i):
     return str(surf[i] or "").strip().lower() in LOT_UNPAVED
 
 
-def lot_rings(frame, feats_list, paved_only=False, bay_rings=None):
+def lot_rings(frame, feats_list, paved_only=False, bay_rings=None, *, unpaved=None, holes=None):
     """The parking lot polygons (outer rings) of Overture infrastructure Features, in the anchor frame.
     paved_only: grass and gravel lots left out (the stall lines)."""
     out, seen = [], set()
@@ -227,9 +230,10 @@ def lot_rings(frame, feats_list, paved_only=False, bay_rings=None):
         if cls is None:
             continue
         for i in np.flatnonzero(np.isin(cls.astype(str), list(LOT_CLASSES)) & (f.kind == 3)):
-            if paved_only and lot_unpaved(f, i):
+            soft = lot_unpaved(f, i)
+            if paved_only and soft:
                 continue
-            destination = out
+            destination = unpaved if soft and unpaved is not None else out
             if bay_rings is not None:
                 import streetfront
                 import streetparking
@@ -244,87 +248,73 @@ def lot_rings(frame, feats_list, paved_only=False, bay_rings=None):
                     ll = np.asarray(part[0], np.float64)
                     e, n, _ = frame.geodetic_to_enu(ll[:, 1], ll[:, 0], 0.0)
                     destination.append(np.stack([e, n], 1))
+                    if holes is not None:
+                        for ring in part[1:]:
+                            ll = np.asarray(ring, np.float64)
+                            e, n, _ = frame.geodetic_to_enu(ll[:, 1], ll[:, 0], 0.0)
+                            holes.append(np.stack([e, n], 1))
     return out
-
-
-def tile_lot_spots(frame, tx, ty, md, elev, items=None, existing=None, separate_bays=False):
-    """existing (the tile's other spots) with its lot stalls (aisle_spots' rows, kind 1) inside a building or a
-    mapped lot dropped, plus lot_spots of road tile (tx, ty): the lots of the map cells under it (md:
-    mapdata.MapData), the tile's buildings (items: buildings.road_tile_items' result, rings tile-local) as blockers,
-    elev(lat, lon) the ground."""
-    import roads
-    existing = list(existing or [])
-    box = roads.tile_bbox(tx, ty)
-    blockers = [spec.ring + np.array(box[:2]) for spec, *_ in (items or ())]
-    roads_xy = []
-    bays = [] if separate_bays else None
-    try:
-        cells = [md.cell(k, layers=("infrastructure", "roads"), kind="demand")
-                 for k in roads.cells_of_tile(frame, tx, ty, margin=0.0)]
-        rings = lot_rings(frame, [c.layers.get("infrastructure") for c in cells], bay_rings=bays)
-        if rings:
-            import buildings
-            roads_xy = [ln + np.array(box[:2]) for ln in
-                        buildings.road_lines(frame, [c.layers.get("roads") for c in cells], box[0], box[1],
-                                                size=max(box[2] - box[0], box[3] - box[1]))]
-    except Exception:
-        rings = []
-    blockers.extend(bays or [])
-    paths = [Path(np.asarray(b, np.float64)) for b in blockers + rings if len(b) >= 3]
-    if paths and existing:
-        pts = np.array([r[:2] for r in existing], np.float64)
-        drop = np.zeros(len(existing), bool)
-        for pa in paths:
-            drop |= pa.contains_points(pts)
-        existing = [r for r, d in zip(existing, drop)
-                    if not (d and (separate_bays or len(r) > 4 and r[4] == 1))]
-    if not rings:
-        return existing
-
-    def z_at(x, y):                 # the anchor frame's up, as the ground drawn (the Earth's curve: raw heights stood a
-        la, lo, _ = frame.enu_to_geodetic(x, y, 0.0)    # spot ~6 m up 10 km from the anchor, 18 m at 15 km)
-        return frame.geodetic_to_enu(la, lo, np.asarray(elev(la, lo), np.float64))[2]
-    return existing + lot_spots(rings, box, z_at, blockers, roads_xy)
 
 
 AISLE_END_M = 6.0           # stalls kept this far from an aisle's ends (its junctions)
+AISLE_STRAIGHT_M = .65     # approximate a shallow bend with a straight painted row
+AISLE_BRANCH_M = 4.5       # a perpendicular aisle end this close reaches the approach lane
+AISLE_BRANCH_END_M = 4.0   # omit crossings at the ends of a row when inferring a collector
+AISLE_MIN_BAND = 2         # isolated fragments near turns are unsuitable for an inferred row
+AISLE_LAYOUT_HALO_M = LOT_SPOT_D_M + 2 * LOT_SPOT_W_M  # evaluate consecutive stalls on both sides of tile boundaries
 
 
-def aisle_spots(roads, aisles, box, blockers=(), lots=()):
-    """Rows [x, y, z, heading, 1] of 90-degree stalls along both sides of the parking aisles (aisles: their
-    fids; Overture maps many lots by their aisles alone), LOT_SPOT_W_M apart at stations of the aisle, clear
-    of its ends, of other roads, of buildings (blockers) and of mapped lots (lots: lot_spots covers those);
-    nose in, away from the aisle."""
-    x0, y0, x1, y1 = box
-    import fast
-    others = fast.Others([(fid, spec.width / 2, pts) for fid, spec, pts, _ in roads if fid not in aisles])
-    paths = [Path(np.asarray(b, np.float64)) for b in list(blockers) + list(lots) if len(b) >= 3]
-    out = []
-    for fid, spec, line, _ in roads:
+def _aisle_runs(roads, aisles):
+    from roads import simplify
+
+    runs = []
+    for owner, (fid, spec, line, _) in enumerate(roads):
         if fid not in aisles or len(line) < 2:
             continue
-        L = furniture._arclen(line)[-1]
-        if L < 2 * AISLE_END_M + LOT_SPOT_W_M:
+        line = simplify(np.asarray(line, np.float64), tol=AISLE_STRAIGHT_M)
+        for a, b in zip(line[:-1], line[1:]):
+            # Canonical bank and slot phase independent of a way's direction or an anchor translation.
+            if tuple(a[:2]) > tuple(b[:2]):
+                a, b = b, a
+            length = math.hypot(*(b[:2] - a[:2]))
+            if length >= LOT_SPOT_W_M:
+                runs.append((owner, fid, spec.width / 2, a, b, (b[:2] - a[:2]) / length, length))
+    return runs
+
+
+def _is_collector(run, starts, ends, directions):
+    """Perpendicular branches ending along the middle identify a lane supplying several parking rows."""
+    _, _, _, a, _, u, length = run
+    crosswise = np.abs(directions @ u) < .40
+    tips = np.vstack((starts[crosswise], ends[crosswise])) - a[:2]
+    if len(tips) < 2:
+        return False
+    along = tips @ u
+    access = along[(np.abs(tips @ [-u[1], u[0]]) <= AISLE_BRANCH_M)
+                   & (along > AISLE_BRANCH_END_M) & (along < length - AISLE_BRANCH_END_M)]
+    return len(access) >= 2 and float(np.ptp(access)) >= AISLE_END_M
+
+
+def _aisle_bands(roads, aisles, box):
+    runs = _aisle_runs(roads, aisles)
+    if not runs:
+        return
+    halo = np.asarray(box) + AISLE_LAYOUT_HALO_M * np.array([-1., -1., 1., 1.])
+    starts, ends, directions = (np.array([r[i][:2] for r in runs]) for i in (3, 4, 5))
+    for run in sorted(runs, key=lambda r: (-r[-1], str(r[1]), tuple(r[3][:2]))):
+        owner, _, half, a, b, u, length = run
+        n = int((length - 2 * AISLE_END_M) // LOT_SPOT_W_M)
+        if n < AISLE_MIN_BAND or _is_collector(run, starts, ends, directions):
             continue
-        phase = furniture._h01(fid, "aisle") * LOT_SPOT_W_M
-        st = np.arange(AISLE_END_M + phase, L - AISLE_END_M, LOT_SPOT_W_M)
-        if not len(st):
-            continue
-        P, D = furniture._at(line, st)
+        # Place the row along the straight span with one continuous turning aisle at its open ends.
+        stations = AISLE_END_M + np.arange(n + 1) * LOT_SPOT_W_M
+        centre = a + ((b - a) / length) * stations[:, None]
         for side in (1.0, -1.0):
-            n = np.stack([-D[:, 1], D[:, 0]], 1) * side
-            Q = P[:, :2] + n * (spec.width / 2 + LOT_SPOT_D_M / 2)
-            hit = _hits(paths, Q)
-            for q, nn, p, h in zip(Q, n, P, hit):
-                if not (_owns(box, q[0], q[1])):
-                    continue
-                if not furniture._clear(np.array([q[0], q[1], p[2]]), others, fid):
-                    continue
-                if h:
-                    continue
-                out.append([round(float(q[0]), 2), round(float(q[1]), 2), round(float(p[2]), 2),
-                            round(math.degrees(dmath.atan2(nn[1], nn[0])) % 360.0, 1), 1])
-    return out
+            normal = np.array([-u[1], u[0], 0.]) * side
+            row = _StallRow(centre + half * normal, centre + (half + LOT_SPOT_D_M) * normal, np.ones(n, bool), pave=True)
+            row.keep = _within(halo, row.footprints())
+            if row.keep.any():
+                yield owner, row
 
 
 def _hits(paths, pts):
@@ -445,161 +435,6 @@ def _boxed_chunks(segs, box):
     return out
 
 
-def _row_segs(c, u, v, along, off, hw, nose, ok, back):
-    """Divider segments and (back) the line across the heads of one stall row. ok: which stalls stand."""
-    nose_vec = nose * v
-    depth, side = LOT_SPOT_D_M / 2, LOT_SPOT_W_M / 2
-    segs = []
-
-    def edge(i, which):
-        base = c + (along[i] + which * side) * u + (off - hw) * v
-        p0 = base - nose_vec * depth
-        p1 = base + nose_vec * depth
-        return (float(p0[0]), float(p0[1]), 0.0), (float(p1[0]), float(p1[1]), 0.0)
-
-    for a, b in _groups(ok):
-        ends = [edge(a, -1)[1]]
-        segs.append(edge(a, -1))
-        for i in range(a, b + 1):
-            e = edge(i, 1)
-            segs.append(e)
-            ends.append(e[1])
-        if back and len(ends) >= 2:
-            segs.append((ends[0], ends[-1]))
-    return segs
-
-
-def lot_markings(rings, box, z_at, blockers=()):
-    """line_white chunks of the stall lines of parking lots (the rows lot_spots parks cars in): a divider
-    between stalls and a line across their heads, each stall wholly inside its lot and its centre in none of
-    the blockers (a garage). A back-to-back pair shares one head line. Clipped to the tile box. z_at(x, y)
-    the ground. Deterministic."""
-    import buildings
-    x0, y0, x1, y1 = box
-    pad = LOT_SPOT_D_M
-    ex0, ey0, ex1, ey1 = x0 - pad, y0 - pad, x1 + pad, y1 + pad
-    segs, n_stalls = [], 0
-    blocks = [Path(np.asarray(b, np.float64)) for b in blockers if len(np.asarray(b)) >= 3]
-    for ring in rings:
-        if n_stalls >= LOT_MAX_PER_TILE:
-            break
-        ring = np.asarray(ring, np.float64)
-        if len(ring) < 3:
-            continue
-        if ring[:, 0].max() < x0 or ring[:, 0].min() >= x1 or ring[:, 1].max() < y0 or ring[:, 1].min() >= y1:
-            continue
-        c, u, hl, hw = buildings.oriented_box(ring)
-        if hw < LOT_SPOT_D_M / 2 or hl < LOT_SPOT_W_M:
-            continue
-        v = np.array([-u[1], u[0]])
-        path = Path(ring)
-        n_along = int((2 * hl - 2 * LOT_MARGIN_M) // LOT_SPOT_W_M)
-        if n_along < 1:
-            continue
-        along = (np.arange(n_along) - (n_along - 1) / 2) * LOT_SPOT_W_M
-        rows = _lot_rows(hw)
-        paired = {round(off + LOT_SPOT_D_M, 3) for off, nose in rows if nose > 0}
-        for off, nose in rows:
-            if n_stalls >= LOT_MAX_PER_TILE:
-                break
-            centres = c[None] + along[:, None] * u[None] + (off - hw) * v[None]
-            hx, hy = u * (LOT_SPOT_W_M / 2 - 0.1), v * (LOT_SPOT_D_M / 2 - 0.1)
-            ok = np.ones(len(centres), bool)
-            for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
-                ok &= path.contains_points(centres + sx * hx + sy * hy)
-            ok &= (centres[:, 0] >= ex0) & (centres[:, 0] < ex1) & (centres[:, 1] >= ey0) & (centres[:, 1] < ey1)
-            for pa in blocks:
-                ok &= ~pa.contains_points(centres)
-            room = LOT_MAX_PER_TILE - n_stalls
-            if int(ok.sum()) > room:
-                idx = np.flatnonzero(ok)
-                ok[:] = False
-                ok[idx[:room]] = True
-            n_stalls += int(ok.sum())
-            if not ok.any():
-                continue
-            segs.extend(_row_segs(c, u, v, along, off, hw, nose, ok, round(off, 3) not in paired))
-    chunks = _boxed_chunks(segs, box)
-    if not chunks:
-        return []
-    pts = np.array([(n[0], n[1]) for c in chunks for n in c["n"]], np.float64)
-    z = np.asarray(z_at(pts[:, 0], pts[:, 1]), np.float64)
-    for i, c in enumerate(chunks):
-        c["n"][0][2] = round(float(z[2 * i]), 3)
-        c["n"][1][2] = round(float(z[2 * i + 1]), 3)
-    return chunks
-
-
-def _aisle_side_segs(line, spec, st, keep, side):
-    """Divider and head-line segments along one side of an aisle, for the stations keep marks."""
-    reach0, reach1 = spec.width / 2, spec.width / 2 + LOT_SPOT_D_M
-    half = LOT_SPOT_W_M / 2
-    segs = []
-    for a, b in _groups(keep):
-        ends = np.array([st[a] - half] + [st[i] + half for i in range(a, b + 1)], np.float64)
-        ends = np.clip(ends, 0.0, furniture._arclen(line)[-1])
-        P, D = furniture._at(line, ends)
-        nrm = np.stack([-D[:, 1], D[:, 0]], 1) * side
-        inner = P[:, :2] + nrm * reach0
-        outer = P[:, :2] + nrm * reach1
-        for i in range(len(ends)):
-            z = float(P[i, 2])
-            segs.append(((float(inner[i, 0]), float(inner[i, 1]), z), (float(outer[i, 0]), float(outer[i, 1]), z)))
-        for i in range(len(ends) - 1):
-            segs.append(((float(outer[i, 0]), float(outer[i, 1]), float(P[i, 2])),
-                         (float(outer[i + 1, 0]), float(outer[i + 1, 1]), float(P[i + 1, 2]))))
-    return segs
-
-
-def aisle_markings(roads, aisles, box, blockers=(), lots=()):
-    """line_white chunks of the stall lines along both sides of the parking aisles (aisles: their fids),
-    the rows aisle_spots parks in: clear of the aisle's ends, of other roads, of buildings and of mapped
-    lots. Nose away from the aisle. Clipped to the tile box. Deterministic."""
-    x0, y0, x1, y1 = box
-    import fast
-    others = fast.Others([(fid, spec.width / 2, pts) for fid, spec, pts, _ in roads if fid not in aisles])
-    paths = [Path(np.asarray(b, np.float64)) for b in list(blockers) + list(lots) if len(np.asarray(b)) >= 3]
-    pad = LOT_SPOT_D_M
-    ex0, ey0, ex1, ey1 = x0 - pad, y0 - pad, x1 + pad, y1 + pad
-    segs, n_stalls = [], 0
-    for fid, spec, line, _ in roads:
-        if n_stalls >= LOT_MAX_PER_TILE or fid not in aisles or len(line) < 2:
-            continue
-        L = furniture._arclen(line)[-1]
-        if L < 2 * AISLE_END_M + LOT_SPOT_W_M:
-            continue
-        phase = furniture._h01(fid, "aisle") * LOT_SPOT_W_M
-        st = np.arange(AISLE_END_M + phase, L - AISLE_END_M, LOT_SPOT_W_M)
-        if not len(st):
-            continue
-        P, D = furniture._at(line, st)
-        for side in (1.0, -1.0):
-            if n_stalls >= LOT_MAX_PER_TILE:
-                break
-            n = np.stack([-D[:, 1], D[:, 0]], 1) * side
-            Q = P[:, :2] + n * (spec.width / 2 + LOT_SPOT_D_M / 2)
-            keep = np.ones(len(st), bool)
-            hit = _hits(paths, Q)
-            for i, (q, p) in enumerate(zip(Q, P)):
-                if not (ex0 <= q[0] < ex1 and ey0 <= q[1] < ey1):
-                    keep[i] = False
-                    continue
-                if not furniture._clear(np.array([q[0], q[1], p[2]]), others, fid):
-                    keep[i] = False
-                    continue
-                if hit[i]:
-                    keep[i] = False
-            room = LOT_MAX_PER_TILE - n_stalls
-            if int(keep.sum()) > room:
-                idx = np.flatnonzero(keep)
-                keep[:] = False
-                keep[idx[:room]] = True
-            n_stalls += int(keep.sum())
-            if keep.any():
-                segs.extend(_aisle_side_segs(line, spec, st, keep, side))
-    return _boxed_chunks(segs, box)
-
-
 def drop_covered(chunks, rings):
     """The line chunks whose midpoint lies in none of the rings (a mapped lot or a building: that ground
     is marked by lot_markings, or is indoors)."""
@@ -619,23 +454,212 @@ def drop_covered(chunks, rings):
     return [ch for ch, h in zip(cand, hit) if not h]
 
 
-def finish_markings(frame, tx, ty, md, elev, items=None, marks=(), separate_bays=False):
-    """A road tile's stall-line chunks: the aisle lines (marks, from build_tile) that are not inside a
-    building or a mapped lot, plus lot_markings of the paved lots under the tile. elev(lat, lon) the ground."""
+def _stall_overlap(a, b):
+    """Separating-axis test for two rectangular stalls. Their shared paint edges may touch."""
+    axes = np.stack((a[1] - a[0], a[3] - a[0], b[1] - b[0], b[3] - b[0]))
+    axes /= np.linalg.norm(axes, axis=1)[:, None]
+    p, q = a @ axes.T, b @ axes.T
+    return bool(np.all(np.minimum(p.max(0), q.max(0)) - np.maximum(p.min(0), q.min(0)) > .001))
+
+
+def _clear_rows(candidates, blockers, corridors, *, min_band=1, occupied=None):
+    """Accept coherent, nonintersecting rows in priority order with one use of each space."""
+    from signplacement import Context
+    from signroads import Outlines
+
+    occupied = defaultdict(list) if occupied is None else occupied
+    ground = Context(blockers)
+    road_contexts = {}
+    for owner, row in candidates:
+        if owner not in road_contexts:
+            road_contexts[owner] = Context(Outlines([ring for index, ring in corridors if index != owner]))
+        lanes = road_contexts[owner]
+        footprints = row.footprints()[:, :, :2]
+        keys = {}
+        for i in np.flatnonzero(row.keep):
+            r = footprints[i]
+            if not lanes.clear_polygon(r, .05) or not ground.clear_polygon(r, .07):
+                row.keep[i] = False
+                continue
+            x0, y0 = np.floor(r.min(0) / LOT_SPOT_D_M).astype(int)
+            x1, y1 = np.floor(r.max(0) / LOT_SPOT_D_M).astype(int)
+            key = [(x, y) for x in range(x0, x1 + 1) for y in range(y0, y1 + 1)]
+            if any(_stall_overlap(r, other) for k in key for other in occupied.get(k, ())):
+                row.keep[i] = False
+            else:
+                keys[i] = key
+        for a, b in _groups(row.keep):
+            if b - a + 1 < min_band:
+                row.keep[a:b+1] = False
+        if row.keep.any():
+            for i in np.flatnonzero(row.keep):
+                for k in keys[i]:
+                    occupied[k].append(footprints[i])
+            yield row
+
+
+def _road_corridors(roads, drives=()):
+    from signroads import polygon
+
+    corridors = [(i, polygon(np.asarray(points), spec.width)) for i, (_, spec, points, _) in enumerate(roads)
+                 if len(points) >= 2 and spec.width > 0.]
+    corridors.extend((-1, polygon(np.asarray(ch['n']), ch['w'])) for ch in drives if len(ch.get('n', ())) >= 2)
+    return corridors
+
+
+def _row_spots(rows, box, z_at=None):
+    result = []
+    for row in rows:
+        points = row.footprints()[row.keep].mean(1)
+        nose = (row.head - row.entry)[0, :2]
+        h = round(math.degrees(dmath.atan2(nose[1], nose[0])) % 360., 1)
+        result.extend([float(x), float(y), float(z), h, 1] for x, y, z in points if _owns(box, x, y))
+    result = result[:LOT_MAX_PER_TILE]
+    if z_at is not None and result:
+        points = np.asarray(result)[:, :2]
+        for spot, z in zip(result, z_at(*points.T)):
+            spot[2] = float(z)
+    return [[round(x, 2), round(y, 2), round(z, 2), h, kind] for x, y, z, h, kind in result]
+
+
+def _row_paint(rows, box, z_at=None):
+    segments = []
+    for row in rows:
+        if not row.paint:
+            continue
+        for a, b in _groups(row.keep):
+            segments.extend(zip(row.entry[a:b+2], row.head[a:b+2]))
+            if row.head_line:
+                segments.append((row.head[a], row.head[b+1]))
+    chunks = _boxed_chunks(segments, box)
+    if z_at is not None and chunks:
+        points = np.array([n[:2] for c in chunks for n in c['n']])
+        z = np.asarray(z_at(*points.T)).reshape(-1, 2)
+        for c, (za, zb) in zip(chunks, z):
+            c['n'][0][2], c['n'][1][2] = round(float(za), 3), round(float(zb), 3)
+    return chunks
+
+
+def _pave_rows(rows):
+    from streetfront import _paving
+
+    for row in rows:
+        if row.pave and row.paint:
+            for a, b in _groups(row.keep):
+                nose = row.head[a, :2] - row.entry[a, :2]
+                near = row.entry[[a, b+1], :2] - .15 * nose / LOT_SPOT_D_M
+                yield _paving(np.vstack((near, row.head[[b+1, a], :2])), 'road_asphalt')
+
+
+def _plain_lot_rows(rings, box, blockers, roads_xy):
+    from signroads import polygon
+
+    outlines = [(-1, polygon(np.asarray(line), LOT_ROAD_CLEAR_M * 2)) for line in roads_xy if len(line) >= 2]
+    bands = ((None, row) for ring in rings for row in _lot_bands(ring, box))
+    return list(_clear_rows(bands, blockers, outlines))
+
+
+def lot_spots(rings, box, z_at, blockers=(), roads_xy=()):
+    """Car centres for regular stalls inside mapped outlines with no aisle network supplied."""
+    return _row_spots(_plain_lot_rows(rings, box, blockers, roads_xy), box, z_at)
+
+
+def lot_markings(rings, box, z_at, blockers=(), roads_xy=()):
+    """Paint the same regular stall geometry used for lot_spots."""
+    return _row_paint(_plain_lot_rows(rings, box, blockers, roads_xy), box, z_at)
+
+
+def aisle_layout(roads, aisles, box, blockers=(), lots=()):
+    """Car centres and paint for bays served by mapped aisles, using a shared clearance pass."""
+    rows = list(_clear_rows(_aisle_bands(roads, aisles, box), [*blockers, *lots], _road_corridors(roads),
+                            min_band=AISLE_MIN_BAND))
+    return _row_spots(rows, box), _row_paint(rows, box)
+
+
+def aisle_spots(roads, aisles, box, blockers=(), lots=()):
+    return aisle_layout(roads, aisles, box, blockers, lots)[0]
+
+
+def aisle_markings(roads, aisles, box, blockers=(), lots=()):
+    return aisle_layout(roads, aisles, box, blockers, lots)[1]
+
+
+def _assign_lots(row, lots, lot_bounds):
+    """Return the mapped lot holding each stall, discarding stalls that cross a parcel boundary."""
+    from signplacement import Context
+
+    xy = row.footprints()[:, :, :2]
+    matched = np.full(len(xy), -1, int)
+    if not lots:
+        return matched
+    outlines = Context(lots)
+    for i in np.flatnonzero(row.keep):
+        r = xy[i]
+        lo, hi = r.min(0), r.max(0)
+        nearby = np.flatnonzero(((lot_bounds[:, 0] <= hi) & (lot_bounds[:, 1] >= lo)).all(axis=1))
+        for j in nearby:
+            if _inside(lots[j], r[None])[0]:
+                matched[i] = j
+                break
+        else:
+            if len(nearby) and not outlines.clear_polygon(r, .02):
+                row.keep[i] = False
+    return matched
+
+
+def finish_layout(frame, tx, ty, md, ground, items, existing, near_roads, aisles, *, drives=(), building_rings=(), separate_bays=False):
+    """One site plan for paint and gameplay parking, with mapped access geometry taking precedence."""
     import roads
+
     box = roads.tile_bbox(tx, ty)
-    blockers = [spec.ring + np.array(box[:2]) for spec, *_ in (items or ()) if getattr(spec, "ring", None) is not None]
+    blockers = [np.asarray(r)[:, :2] for r in building_rings]
+    blockers += [spec.ring + np.array(box[:2]) for spec, *_ in (items or ()) if getattr(spec, 'ring', None) is not None]
     bays = [] if separate_bays else None
+    unpaved, holes = [], []
     try:
-        feats = [md.cell(k, layers=("infrastructure",), kind="demand").layers.get("infrastructure")
-                 for k in roads.cells_of_tile(frame, tx, ty, margin=0.0)]
-        rings = lot_rings(frame, feats, paved_only=True, bay_rings=bays)
-    except Exception:
-        rings = []
-    blockers.extend(bays or [])
+        layers = [md.cell(k, layers=('infrastructure',), kind='demand').layers.get('infrastructure')
+                  for k in roads.cells_of_tile(frame, tx, ty, margin=AISLE_LAYOUT_HALO_M)]
+    except (OSError, RuntimeError):
+        layers = []
+    paved = lot_rings(frame, layers, bay_rings=bays, unpaved=unpaved, holes=holes)
+    lots = paved + unpaved
+    if not aisles and not lots:
+        return existing, []
+    blockers += [*(bays or ()), *holes]
+    corridors = _road_corridors(near_roads, drives)
+    occupied = defaultdict(list)
+    # Existing aisles supply the row orientation and entrances. A separate grid is used for lots described only by area.
+    lot_bounds = np.array([(r.min(0), r.max(0)) for r in lots])
+    served, rows = set(), []
+    candidates = _aisle_bands(near_roads, aisles, box)
+    def fitted():
+        for owner, row in candidates:
+            row.lots = _assign_lots(row, lots, lot_bounds)
+            yield owner, row
 
-    def z_at(x, y):
-        la, lo, _ = frame.enu_to_geodetic(np.asarray(x, np.float64), np.asarray(y, np.float64), 0.0)
-        return frame.geodetic_to_enu(la, lo, np.asarray(elev(la, lo), np.float64))[2]
+    for row in _clear_rows(fitted(), blockers, corridors, min_band=AISLE_MIN_BAND, occupied=occupied):
+        matched = row.lots[row.keep]
+        served.update(m for m in matched if m >= 0)
+        hard = np.ones(len(row.keep), bool)
+        hard[row.keep] = matched < len(paved)
+        if np.any(row.keep & ~hard):
+            rows.append(_StallRow(row.entry, row.head, row.keep & ~hard, paint=False))
+            row.keep &= hard
+        rows.append(row)
 
-    return drop_covered(marks, blockers + rings) + lot_markings(rings, box, z_at, blockers)
+    inferred = ((None, row) for idx, ring in enumerate(paved) if idx not in served
+                for row in _lot_bands(ring, box))
+    rows.extend(_clear_rows(inferred, blockers + unpaved, corridors, occupied=occupied))
+    # Keep the previous game-only parking on gravel and other soft surfaces.
+    for idx, ring in enumerate(unpaved, start=len(paved)):
+        if idx not in served:
+            for row in _clear_rows(((None, row) for row in _lot_bands(ring, box)), blockers, corridors, occupied=occupied):
+                row.paint = False
+                rows.append(row)
+    marks = [*_pave_rows(rows), *_row_paint(rows, box, ground)]
+    if existing is None:
+        return None, marks
+    pts = np.asarray([r[:2] for r in existing]).reshape(-1, 2)
+    hit = _hits([Path(r) for r in blockers + lots if len(r) >= 3], pts)
+    existing = [r for r, covered in zip(existing, hit) if not (covered and (separate_bays or len(r) > 4 and r[4] == 1))]
+    return existing + _row_spots(rows, box, ground), marks

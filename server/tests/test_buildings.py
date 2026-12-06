@@ -629,6 +629,30 @@ class MeshTest(unittest.TestCase):
         self.assertAlmostEqual(P[:, 2].min(), -bld.SKIRT_M)
         self.assertAlmostEqual(bld.build([(spec, 0.0, 0.0)], lite=True)[0][:, 2].min(), -bld.SKIRT_LITE_M)
 
+    @mock.patch("shells.ON", False)
+    def test_foundation_is_opaque_from_below_without_covering_the_courtyard(self):
+        ring = rect(0., 0., 24., 20.)
+        yard = rect(7., 6., 8., 6.)[::-1]
+        spec = bld.plan(ring, {"class": "apartments", "height": 12., "roof_shape": "flat"})
+        spec.holes = [yard]
+        items = [(spec, 82., 85.)]
+        for mesh in (bld.build(items), bld.build(items, lite=True), bld.collision_mesh(items),
+                     *bld.pack_meshes(items, "sky")):
+            points, _, tris, *_ = mesh
+            faces = points[tris]
+            base = faces[np.isclose(faces[:, :, 2], points[:, 2].min()).all(1)]
+            signed_area = np.cross(base[:, 1] - base[:, 0], base[:, 2] - base[:, 0])[:, 2] / 2.
+            self.assertTrue(np.all(signed_area < 0.))
+            self.assertAlmostEqual(float(-signed_area.sum()), 24. * 20. - 8. * 6.)
+
+        spec.holes = ()
+        (points, _, tris, *_), = bld.pack_meshes(items, "sky")
+        base = points[tris]
+        base = base[np.isclose(base[:, :, 2], 82. - bld.SKIRT_LITE_M).all(1)]
+        direction = np.cross(base[:, 1] - base[:, 0], base[:, 2] - base[:, 0])[:, 2]
+        self.assertTrue(np.all(direction < 0.))
+        self.assertAlmostEqual(float(-direction.sum()) / 2., 24. * 20.)
+
     def test_watertight_cornice_leaves_one_flat_roof_surface(self):
         import shells
 

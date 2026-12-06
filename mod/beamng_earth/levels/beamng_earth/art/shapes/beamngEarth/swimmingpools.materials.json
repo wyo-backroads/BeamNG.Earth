@@ -1,0 +1,55 @@
+{
+  "bne_pool_water": {
+    "name": "bne_pool_water",
+    "mapTo": "bne_pool_water",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "1a57818f-06e8-498e-8e7d-38af0aca3b31",
+    "Stages": [
+      {
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/swimmingpools/pool_ripples.color.dds",
+        "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/swimmingpools/pool_ripples.normal.dds",
+        "roughnessFactor": 0.24,
+        "metallicFactor": 0.0,
+        "animFlags": 1,
+        "scrollDir": [0.84, 0.54],
+        "scrollSpeed": 0.022
+      }
+    ],
+    "translucent": false,
+    "castShadows": false
+  },
+  "bne_pool_coping": {
+    "name": "bne_pool_coping",
+    "mapTo": "bne_pool_coping",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "92ede1e7-35f3-4212-b6cb-d6bf34ace8d6",
+    "Stages": [
+      {
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/eu_surfaces/concrete.color.dds",
+        "baseColorFactor": [0.94, 0.95, 0.91, 1.0],
+        "roughnessFactor": 0.87,
+        "metallicFactor": 0.0
+      }
+    ],
+    "translucent": false,
+    "castShadows": true
+  },
+  "bne_pool_liner": {
+    "name": "bne_pool_liner",
+    "mapTo": "bne_pool_liner",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "8bbf2db7-0f43-42ed-9ffc-3cc27f35e012",
+    "Stages": [
+      {
+        "baseColorFactor": [0.25, 0.57, 0.7, 1.0],
+        "roughnessFactor": 0.49,
+        "metallicFactor": 0.0
+      }
+    ],
+    "translucent": false,
+    "castShadows": false
+  }
+}

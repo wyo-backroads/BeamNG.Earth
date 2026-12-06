@@ -506,7 +506,7 @@ class Vegetation:
         return False
 
     def _path(self, x, y):
-        rel = f'{getattr(self.md, "release", "x")}{natural.veg_key()}'     # (a switch's cells their own folder)
+        rel = f'{getattr(self.md, "release", "x")}{natural.veg_key()}-poolmask1'
         if (key := french_bale_key(mapcells.CellKey(mapcells.ZOOM, x, y).bounds())) is not None:
             rel += frcrops.CACHE_KEY
             rel += frpasture.CACHE_KEY
@@ -787,8 +787,14 @@ class Vegetation:
                 lclass = lu.attrs["class"].astype(str)
                 _mask_polys(lu, orchard, chm, 0.0, select=lclass == "orchard")
                 _mask_polys(lu, vines, chm, 0.0, select=lclass == "vineyard")
-            _mask_sports(lu, sports, chm)
-            _mask_sports(inf, sports, chm)
+            import swimmingpoolsource
+
+            for feats in (lu, inf):
+                _mask_sports(feats, sports, chm)
+                if rows := swimmingpoolsource.indices(feats):
+                    basins = np.zeros(len(feats), bool)
+                    basins[list(rows)] = True
+                    _mask_polys(feats, sports, chm, 0., select=basins)
         except Exception as e:                  # not at hand: scattered as before
             log.debug("vegetation: land use of %s: %s", (x, y), e)
             self._tl.dem_failed = True         # rebuild once the land use is available

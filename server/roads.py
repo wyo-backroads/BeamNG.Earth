@@ -14543,7 +14543,7 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                french_crossings=None, french_parking_zones=(), french_priority_warnings=(), rural_services_sources=None,
                french_regulatory_signs=(), french_roundabout_refuges=None, construction=None,
                school_paint_out=None, school_sources=None, crosswalks_out=None, city_service_sources=None,
-               pavement_pads_out=None):
+               pavement_pads_out=None, parking_aisles_out=None):
     """The chunks of one tile. cells: the mapgeom.Features of the "roads" layer of every cell touching
     the tile; elev(lat, lon) -> metres (the DEM); urban_fn: as road_specs. Features in several cells are
     taken once (by id). The carriageways, then each road's sidewalks / gutters / markings (extras), cut
@@ -14557,6 +14557,7 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
     ((fid, spec, centreline (k, 3), lon): the median barriers', medians.tile_rows). median_clearance_out captures
     ground pavement where width tapers extend beyond its nominal width for French median clearance.
     pavement_pads_out collects junction fills that can be painted into the ground instead of meshed.
+    parking_aisles_out receives ground aisle IDs for a later layout with the finished lot and building outlines.
     skin_margin (m, a geotile's content:
     blockworker.roads_geo): the draped surfaces' pieces (sidewalk runs and corners, markings, crosswalks, corner fills)
     taken this far past the tile's box, its own, the skin clipping them exactly at the tile's quad in the anchor's
@@ -16370,6 +16371,8 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                 sign_mesh, sign_records = signs[0]
     aisles = {fid for fid, (f, i, sp) in seen.items()
               if sp.kind == "paved" and _rule_value(f.rules.get("subclass"), i) == "parking_aisle"}
+    if parking_aisles_out is not None:
+        parking_aisles_out.update(aisles)
     if (park is not None and walks is not None) or (marks is not None and aisles):
         import parking
         if park is not None and walks is not None:      # curbside parking spots (parking.py)
@@ -16379,10 +16382,12 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                     v = _rule_value(f.rules.get("oneway"), i)
                     dirs[fid] = (-1 if float(v) < 0 else 1) if v is not None else (sp.dir or 1)
             park.extend(parking.curb_spots(roads, walks, own_box, left_hand, dirs))
-            if aisles:
-                park.extend(parking.aisle_spots(roads, aisles, own_box))
-        if marks is not None and aisles:            # stall lines along the aisles (parking.aisle_markings)
-            marks.extend(parking.aisle_markings(roads, aisles, wexact))
+        if parking_aisles_out is None and aisles:
+            spots, stripes = parking.aisle_layout(roads, aisles, wexact)
+            if park is not None and walks is not None:
+                park.extend(s for s in spots if box_owns(own_box, s[0], s[1]))
+            if marks is not None:
+                marks.extend(stripes)
     chunks.extend(rampmerges.chunks(merge_layouts, box))
     if v3_on:                                   # (road surface v3, S2: the ground surface of motorways and trunks)
         import logging

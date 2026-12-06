@@ -568,6 +568,7 @@ def draw(mesh, spec, gmin, gmax, looks, ring, faces, *, lite=False, collision=Fa
              detail=windows if detail else None, breaks=joints)
         if detail and pointed and i == front:
             _rose(mesh, a, a+edge, ground, min(roof(a), roof(a+edge)), trim, glass)
+    b._underside(mesh, ring, (), base, stone, repeat=b.SIDING_UV_M)
     crossing_cover = looks[f'{b.ROOF_SLATE_DARK}|0'] if crossing and design.clay else None
     _towers(mesh, towers, axis, across, base, eave, crown, total_top, (stone, trim, shade, cover, metal), detail, bells,
             crossing_cover)

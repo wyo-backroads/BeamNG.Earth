@@ -338,8 +338,7 @@ def draw(m, spec, gmin, gmax, mats, lite=False, collision=False):
                     s = .10 if sign == 1 else length - .10
                     beam(m, a, d, out, s, lo + .1, s + sign * .65, lo + 1.0, timber, .10, coarse=lite)
     roof(m, spec, top, mats)
-    if raised:
-        m.poly([(*p, bottom) for p in ring[::-1]], [(p[0] / 2.4, p[1] / 2.4) for p in ring[::-1]], mats[st["wall"]])
+    b._underside(m, ring, spec.holes, bottom, mats[st["wall"]], repeat=2.4)
     if collision or lite or st.get("fitted_road_outline"):
         return
     if spec.roof in {"gabled", "half-hipped"}:

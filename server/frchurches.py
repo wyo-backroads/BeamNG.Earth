@@ -379,6 +379,7 @@ def draw(mesh, spec, gmin, gmax, looks, lite=False, collision=False):
             budget -= len(windows)
         wall(mesh, p, p+edge, base, roof, stone, trim, shade, ring, windows, ridge,
              detail=door if i == end else window)
+    b._underside(mesh, ring, (), base, stone, repeat=b.SIDING_UV_M)
     if tower is None:
         return True
     p, depth, width = tower

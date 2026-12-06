@@ -21,8 +21,8 @@ def scope(key):
         _current.reset(token)
 
 
-def detail(layer, build, *args, fallback=None, **kwargs):
-    """Run a replaceable detail batch. Its caller commits any shared output after success."""
+def detail(layer, build, *args, fallback=None, recovery_tile=None, **kwargs):
+    """Run a replaceable detail batch. A standalone batch may supply its tile for recovery."""
     import fast
     import pools
     import revisit
@@ -33,9 +33,9 @@ def detail(layer, build, *args, fallback=None, **kwargs):
         raise
     except Exception as exc:
         active = _current.get()
-        if active is None:
+        if active is None and recovery_tile is None:
             raise
-        key, omitted = active
+        key, omitted = active if active is not None else (recovery_tile, [])
         revisit.fault(here=True)
         if layer not in omitted:
             omitted.append(layer)

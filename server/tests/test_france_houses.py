@@ -279,8 +279,7 @@ class HouseTest(unittest.TestCase):
                 self.assertLess(high[3].max(), len(high[4]))
                 self.assertGreater(high[0][:, 2].max(), spec.height)
 
-    # (the faces as drawn: shells.close's bottom caps face down by design, the watertight PR)
-    @unittest.mock.patch("shells.close", lambda P, T, TM=None, per_vertex=(), **k: (P, T, TM, list(per_vertex)))
+    @unittest.mock.patch("shells.ON", False)
     def test_square_hipped_roof_and_collision_winding(self):
         for shape in ("gabled", "hipped", "half-hipped", "flat"):
             s = b.plan(rect(w=10, d=10), {"class": "house", "num_floors": 2, "roof_shape": shape}, lat=48.77, lon=7.85)
@@ -291,7 +290,22 @@ class HouseTest(unittest.TestCase):
             vertical = np.abs(normal[:, 2]) < 1e-9
             centre = p[t].mean(axis=1)[:, :2] - [5., 5.]
             self.assertTrue((np.sum(normal[vertical, :2] * centre[vertical], axis=1) >= -1e-8).all())
-            self.assertTrue((normal[~vertical, 2] > 0).all())
+            foundation = np.isclose(p[t, 2], -b.FOUNDATION_M).all(1)
+            self.assertTrue((normal[~(vertical | foundation), 2] > 0).all())
+            self.assertTrue((normal[foundation, 2] < 0).all())
+            self.assertAlmostEqual(float(normal[foundation, 2].sum()), -200.)
+
+    @unittest.mock.patch("shells.ON", False)
+    def test_opaque_foundation_at_near_and_lite_detail(self):
+        spec = self.plan(roof_shape="gabled")
+        self.assertIsNotNone(spec.fr_house)
+        for lite, skirt in ((False, b.SKIRT_M), (True, b.SKIRT_LITE_M)):
+            points, _, tris, *_ = b.build([(spec, 82., 85.)], lite=lite)
+            faces = points[tris]
+            base = faces[np.isclose(faces[:, :, 2], 82. - skirt).all(1)]
+            signed_area = np.cross(base[:, 1] - base[:, 0], base[:, 2] - base[:, 0])[:, 2] / 2.
+            self.assertTrue(np.all(signed_area < 0.))
+            self.assertAlmostEqual(float(-signed_area.sum()), 12. * 9.)
 
     def test_hip_roof_uvs_cover_both_directions(self):
         for width, depth in ((12., 9.), (10., 10.)):

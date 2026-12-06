@@ -2258,7 +2258,7 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
                                          (box[0] - 8, box[1] - 8, box[2] + 8, box[3] + 8), bridges=lambda: bridges)
     P.drawn = drawn
     cover = []                          # the ground carriageways for the decks' parapets (roadmesh.deck ground=)
-    marks = []                          # stall lines along parking aisles (parking.finish_markings adds the lot polygons')
+    parking_aisles = set()
     near_roads = []                     # the ground carriageways near the tile (the median barriers': medians.tile_rows)
     bench_pavement = [] if props is not None and (country == 'FR' or frontage_country == 'FR') else None
     median_clearance = [] if country == "FR" else None
@@ -2324,7 +2324,8 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
                                  structures=buildingsmod.centres(items, tx, ty) if items else (),
                                  tunnels=tunnels, walls=rwalls,
                                  ground=lambda x, y: roadmeshmod.drawn_ground(frame, drawn, np.c_[x, y], q),
-                                 terrain_paint=getattr(_s, "surface", None) is not None, cover_out=cover, marks=marks,
+                                 terrain_paint=getattr(_s, "surface", None) is not None, cover_out=cover,
+                                 parking_aisles_out=parking_aisles,
                                  roads_out=near_roads, median_clearance_out=median_clearance, skin_margin=skin_margin,
                                  walks_raw=walks_raw, crosswalks_out=frontage_crossings,
                                  pole_profile=pole_profile, signs=signs, roadside_jobs=roadside_jobs, gore_planners=gore_planners,
@@ -2381,10 +2382,12 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
         chunks += _s.airports.tile_chunks(frame, tx, ty, elev, roadsmod.tile_bbox)
     mark("airports")
     x0, y0, _, _ = box
+    frontage_spots = []
     if items is not None:               # front doors and shopfronts, driveways into the road mesh
         frontage_walks = walks if walks_raw is None else walks_raw
         city = frontage_country is None and streetfront.CITY_ON      # (city_frontage: a city's sidewalks to the walls)
-        margin = streetfront.BUILT_FRONT_M + 2. if frontage_country else streetfront.CITY_FRONT_M + 2. if city else 2.
+        margin = max(parkingmod.AISLE_LAYOUT_HALO_M,
+                     streetfront.BUILT_FRONT_M + 2. if frontage_country else streetfront.CITY_FRONT_M + 2. if city else 2.)
         rings = buildingsmod.near_rings(frame, tx, ty, _s.md, margin=margin, skip=skip)
         props[:] = furniture.off_buildings(props, rings)     # (no street tree in a house)
         if natural.TREES and frontage_country != "FR":   # French streets check both tree groups after frontage placement
@@ -2399,9 +2402,8 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
             if walks_raw is not None:
                 roadsmod.walk_drive_ranges(walks_raw, drives)
         park = parkingmod.clear_of(park, props, drives)
-        park = parkingmod.tile_lot_spots(frame, tx, ty, _s.md, elev, items, park, separate_bays=bool(frontage_country))
         front_grass = [] if _s.surface is not None else None
-        paving, spots = streetfront.finish(frame, tx, ty, _s.md, frontage_walks, rings, items, near_roads,
+        paving, frontage_spots = streetfront.finish(frame, tx, ty, _s.md, frontage_walks, rings, items, near_roads,
                                            mapped_drives, drives, lambda x, y: roadmeshmod.drawn_ground(
                                                frame, drawn, np.c_[x, y], q), frontage_country, left_hand,
                                            redrape=walks_raw is None, props=props, grass=front_grass,
@@ -2423,13 +2425,6 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
         if frontage_country and front_grass is not None:
             key = tx.key if hasattr(tx, "key") else f"{frame.lat0:.8f}:{frame.lon0:.8f}:{tx}:{ty}"
             fuel_pads.extend(streetfront.pad_items(frame, box, key, paving, front_grass))
-        park += spots
-        if fuel:
-            import gasstations
-            park = gasstations.clear_park(park, fuel)
-        if park is not None:
-            import busstationpark
-            park = park + busstationpark.rows(frame, _s.md, box, elev)
         buildingsmod.brick_walks(walks, items, centre[0], centre[1], side)
         if walks_raw is not None:
             buildingsmod.brick_walks(walks_raw, items, centre[0], centre[1], side)
@@ -2448,6 +2443,19 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
                 roadsmod.drape_walks(frame, elev, [area], ground=lambda x, y: roadmeshmod.drawn_ground(
                     frame, drawn, np.c_[x, y], q))
     mark("doors_park")
+    park, lot_marks = parkingmod.finish_layout(
+        frame, tx, ty, _s.md, lambda x, y: roadmeshmod.drawn_ground(frame, drawn, np.c_[x, y], q),
+        items, park, near_roads, parking_aisles, drives=drives, building_rings=rings if items is not None else (),
+        separate_bays=bool(frontage_country))
+    if items is not None and park is not None:
+        park += frontage_spots
+        if fuel:
+            import gasstations
+
+            park = gasstations.clear_park(park, fuel)
+        import busstationpark
+
+        park += busstationpark.rows(frame, _s.md, box, elev)
     if deferred_ev:
         import evchargers
 
@@ -2457,7 +2465,7 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
                                                   drawn=ev_pavement)
             fuel.extend(ev_rows)
             park = gasstations.clear_park(park, ev_rows)
-    chunks += parkingmod.finish_markings(frame, tx, ty, _s.md, elev, items, marks, separate_bays=bool(frontage_country))
+    chunks += lot_marks
     chunks += _bay_lines(frame, tx, ty, _s.md)
     mark("markings")
     if _bridge_fps:                 # (the model bridge is the road there: its deck slab, threedmr.write_bridge_deck)
@@ -2820,6 +2828,7 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
     P.chunks, P.ctx, P.walks, P.box, P.origin = chunks, ctx, walks, box, (x0, y0, 0.0)
     P.sports, sports_gear, sports_fences = _sports_tile(
         _s.md, frame, box, elev, drawn, q, near_roads, chunks, frontage_country, P.origin)
+    P.swimming_pools = _swimming_pool_parts(_s.md, frame, box, chunks, near_roads, drives)
     if sports_gear is not None:
         import plazas
 
@@ -2857,6 +2866,7 @@ def _roads_tile(aid, lat, lon, zoom, tx, ty, out_dir, vfs_dir, sidewalks, lift, 
                              context=P.ctx)
     mesh = plazas.merge(mesh, paint)
     mesh = _with_sports(mesh, P.sports, frame, frame, P.box, P.drawn, P.origin, q)
+    mesh = _with_swimming_pools(mesh, P.swimming_pools, frame, frame, P.box, P.drawn, P.origin, q)
     mark("mesh")
     if not lift:                    # (detail mode, the road lift over the drawn block: the block draws the squares)
         mesh = _with_plazas(mesh, frame, P.box, P.drawn, P.origin, getattr(_s, "surface", None), q=q)
@@ -3082,6 +3092,14 @@ def _write_geo_content(out_dir, vfs_dir, tile, P):
             for values in (*sports[:3], sports[4]):
                 revision.update(np.ascontiguousarray(values))
             data["sportsHash"] = revision.hexdigest()[:16]
+        swimming_pools = getattr(P, "swimming_pools", ())
+        if swimming_pools:
+            revision = hashlib.sha1()
+            for part in swimming_pools:
+                revision.update(np.asarray([len(ring) for ring in part], dtype=np.int64))
+                for ring in part:
+                    revision.update(np.ascontiguousarray(ring))
+            data["swimmingPoolHash"] = revision.hexdigest()[:16]
         text = json.dumps(data, separators=(",", ":"), sort_keys=True)
         h = _content_hash(text, vfs_dir)
         data["h"] = h
@@ -3090,6 +3108,8 @@ def _write_geo_content(out_dir, vfs_dir, tile, P):
         inputs = {"chunks": P.chunks, "ctx": P.ctx, "walks": P.walks_raw, "h": h}
         if sports is not None:
             inputs["sports"] = sports
+        if swimming_pools:
+            inputs["swimming_pools"] = swimming_pools
         if any(c.get("millau_mark") for c in P.chunks):
             import frmillau
 
@@ -3656,6 +3676,7 @@ def _geo_skin_build(aid, lat, lon, zoom, gx, gy, out_dir, vfs_dir, sidewalks, li
         paint = frmillau.place_paint(paint, tile.frame, frame, (*tile.box[:2], 0.), origin, part)
         mesh = plazas.merge(mesh, paint)
     mesh = _with_sports(mesh, inputs.get("sports"), tile.frame, frame, bbox, drawn, origin, q, quad)
+    mesh = _with_swimming_pools(mesh, inputs.get("swimming_pools"), tile.frame, frame, bbox, drawn, origin, q, quad)
     mark("mesh")
     if not lift:                    # (detail mode, the road lift over the drawn block: the block draws the squares)
         mesh = _with_plazas(mesh, frame, bbox, drawn, origin, getattr(_s, "surface", None), quad=quad, q=q)
@@ -4309,6 +4330,52 @@ def _with_sports(mesh, plan, source, frame, box, drawn, origin, q, quad=None):
     sport_mesh = roadrecovery.detail("court surfaces and paint", sportsfields.draw, plan, source, frame, origin, quad,
                                     lambda xy: roadmesh.drawn_ground(frame, drawn, xy, q), cover=mesh, fallback=None)
     return plazas.merge(mesh, sport_mesh)
+
+
+def _swimming_pool_parts(md, frame, box, chunks, roads, drives):
+    if md is None:
+        return ()
+    import mapcells
+    import roadrecovery
+    import signplacement
+    import swimmingpoolsource
+
+    def build():
+        pad = swimmingpoolsource.MAX_SPAN_M
+        x0, y0, x1, y1 = np.asarray(box) + (-pad, -pad, pad, pad)
+        lat, lon, _ = frame.enu_to_geodetic(np.array((x0, x1, x1, x0)), np.array((y0, y0, y1, y1)), 0.)
+        keys = mapcells.cells_for_points(lat, lon, max_cells=64)
+        layers = ('water', 'land_use', 'infrastructure')
+        cells = mapcells.load_cells(md, keys, layers)
+        parts = swimmingpoolsource.parts(frame, box, (cell.layers.get(layer) for layer in layers for cell in cells))
+        if not parts:
+            return ()
+        pavement = signplacement.road_pavement(chunks, roads, drives, ground_only=True)
+        return tuple(part for part in parts if pavement.clear_polygon(part[0], .05))
+
+    return roadrecovery.detail('mapped swimming pools', build, fallback=(),
+                               recovery_tile=(frame.lat0, frame.lon0, *box[:2]))
+
+
+def _with_swimming_pools(mesh, parts, source, frame, box, drawn, origin, q, quad=None):
+    if not parts:
+        return mesh
+    import plazas
+    import roadmesh
+    import roadrecovery
+    import swimmingpools
+
+    def projected(ring):
+        lat, lon, _ = source.enu_to_geodetic(*ring.T, 0.)
+        x, y, _ = frame.geodetic_to_enu(lat, lon, 0.)
+        return np.column_stack((x, y))
+
+    if source is not frame:
+        parts = tuple(tuple(projected(ring) for ring in part) for part in parts)
+    basins = roadrecovery.detail('swimming pool water and coping', swimmingpools.mesh, parts, box,
+                                lambda xy: roadmesh.drawn_ground(frame, drawn, xy, q), origin,
+                                quad=quad, fallback=None, recovery_tile=(frame.lat0, frame.lon0, *box[:2]))
+    return plazas.merge(mesh, basins)
 
 
 def _bay_lines(frame, tx, ty, md):

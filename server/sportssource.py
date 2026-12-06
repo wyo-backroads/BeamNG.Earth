@@ -169,15 +169,15 @@ def _chain_rings(rings):
     return closed
 
 
-def _source_parts(rows):
-    """Recover a complete footprint before laying out equipment or its outer fence."""
-    for row, feats in rows:
-        if not row.clipped:
-            return feats.parts(row.index)
+def source_parts(rows, expected):
+    """Recover a complete map footprint from (features, index) rows sharing a source ID."""
+    for feats, index in rows:
+        if feats.clipped is None or not feats.clipped[index]:
+            return feats.parts(index)
     # One clipped piece cannot supply the court's dimensions, even when its fragment looks rectangular.
     fragments, stamps = [], set()
-    for row, feats in rows:
-        for part in feats.parts(row.index):
+    for feats, index in rows:
+        for part in feats.parts(index):
             if not part:
                 continue
             stamp = tuple(ring.tobytes() for ring in part)
@@ -192,7 +192,6 @@ def _source_parts(rows):
 
     points = np.concatenate(outside)
     actual = (points.min(axis=0) + points.max(axis=0)) / 2.
-    expected = rows[0][0].center
     if not np.isfinite(expected).all():
         return []
     # The provider's bbox columns have float32 precision, unlike the original geometry's coordinates.
@@ -241,7 +240,7 @@ def sites(frame, box, land_use, infrastructure=()):
             middle = np.array([e, n])
             if np.any(middle < low - MAX_SPAN_M) or np.any(middle > high + MAX_SPAN_M):
                 continue
-        rings = _source_parts([item for item in group if item[0].geometry == row.geometry])
+        rings = source_parts([(feats, item.index) for item, feats in group if item.geometry == row.geometry], row.center)
         parts = []
         for part in rings:
             if not part or not all(len(ring) >= (4 if row.geometry == mapgeom.POLYGON else 2)
