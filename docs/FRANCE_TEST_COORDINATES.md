@@ -28,6 +28,8 @@ For the viaduct, take an eastbound pass out of Chamoise and then drive westbound
 | Sylans Exit 9, 500 m eastbound | `46.1504845, 5.6406471` | Rendered. Head northeast for **Saint-Germain-de-Joux / Aire du Lac**. |
 | Sylans Exit 9, 150 m westbound | `46.1598616, 5.6512318` | Rendered. Head southwest for **Nantua / Aire des Neyrolles**. |
 | Sylans Exit 9, westbound decision gantry | `46.1589203, 5.6506136` | Rendered. Continue southwest. Compare the through and exit stacks. |
+| Sylans Exit 9 underpass, east mouth | `46.1596357, 5.6516129` | From the lower D1084 ramps, head west through the concrete portal to the rest-area connector. |
+| Sylans Exit 9 underpass, west mouth | `46.1596608, 5.6507217` | Head east on the lower rest-area connector. Check the smooth grade into the tunnel and the split towards the D1084 at the far end. |
 | A40 PR 133 | `46.1114281, 5.4650249` | Rendered sample of a plain motorway PR plate. |
 
 [Chamoise and the viaduct on the map](https://www.openstreetmap.org/?mlat=46.14123&mlon=5.61330#map=16/46.14123/5.61330)

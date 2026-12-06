@@ -10371,6 +10371,8 @@ class TunnelProfiles(BridgeProfiles):
             self.frame, k[0], pool[k][1], deck=False)) is not None}
         chamoise_ground = {k: target for k in comp if (target := frportalprofiles.ground_station(
             self.frame, k[0], pool[k][1], self._ends_ground)) is not None}
+        sylans = {k: floor for k in comp if (floor := frportalprofiles.sylans_floor(
+            self.frame, k[0], pool[k][1])) is not None}
         # The west approaches meet daylight cuts. Their floor eases onto the grade at the road hand-over.
         portal_curves = [(stations, reach) for stations, reach in (
             (chamoise, frportalprofiles.TUNNEL_EASE_M), (chamoise_ground, frportalprofiles.GROUND_EASE_M)) if stations]
@@ -10380,7 +10382,7 @@ class TunnelProfiles(BridgeProfiles):
                 floor = frportalprofiles.ease(xy, floor, stations.get(k), reach)
             return floor
 
-        if roadsys.TUNNELS:
+        if roadsys.TUNNELS and not sylans:
             # (T1, BNE_ROADSYS_TUNNELS: the road system's record decides the floor, sections, portals and holes of a dry
             # network; one under water stays on this solve until T3)
             import tunnelrec
@@ -10430,6 +10432,14 @@ class TunnelProfiles(BridgeProfiles):
             xy = np.asarray(pool[k][1], np.float64)
             if len(xy) < 2:
                 out.append(np.full(len(xy), np.nan))
+                continue
+            if k in sylans:
+                # The surveyed cut-and-cover box has real mouths at the mapped ends.
+                # Its concrete roof is continuous, without the low arch's soil cap.
+                self._tls.staged[k] = ([(0, len(xy) - 1, 1)],
+                                       {0: (1, frportalprofiles.SYLANS_HEIGHT, (1., 1.),
+                                            (True, True), (0., 0.))}, False)
+                out.append(sylans[k])
                 continue
             s = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(xy, axis=0).T))]
             g = np.asarray(gfn(xy), np.float64)
@@ -12484,6 +12494,9 @@ def _tunnel_chunks(tunnels, cells, exact, terrain_paint=True):
                                     ch[flag] = True
                             if getattr(tunnels, "height", None) is not None:
                                 ch["tunnel_h"] = tunnels.height(fid)
+                                if (ch["tunnel_h"] == frportalprofiles.SYLANS_HEIGHT
+                                        and str(fid).split(".", 1)[0] == frportalprofiles.SYLANS_TUNNEL):
+                                    ch["cut_and_cover"] = True
                             if getattr(tunnels, "portal_ups", None) is not None:
                                 u0, u1 = tunnels.portal_ups(fid)
                                 at = lambda p: u0 if dnp.hypot(*(p - ends[0])) < 0.5 else u1    # noqa: E731

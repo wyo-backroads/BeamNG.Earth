@@ -3100,6 +3100,10 @@ class _Planner:
                 except Exception as e:      # the roads as graded rather than no grading
                     _caught(e)
                     log.debug("grading: traffic calming of %s: %s: %s", key, type(e).__name__, e)
+            if plans:
+                import frportalprofiles
+                if "sylans-underpass-v1" in frportalprofiles.plan_tags(key):
+                    frportalprofiles.sylans_approaches(self.frame, plans)
             if drivefeat.ENDS and plans:
                 # the mapped turning circles' bulbs and passing places held at their roads' heights (roadends.py)
                 try:

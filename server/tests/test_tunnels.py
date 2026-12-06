@@ -132,6 +132,39 @@ class ChamoiseViaductProfile(unittest.TestCase):
         self.assertIs(bridge._join_portal_deck(("different", 1), unrelated), unrelated)
 
 
+class SylansUnderpass(unittest.TestCase):
+    def test_surveyed_box_and_approaches_share_the_portal_floor(self):
+        import frportalprofiles as fr
+        from geodesy import EnuFrame
+
+        frame = EnuFrame(*fr.SYLANS_EAST[:2])
+        west = np.asarray(frame.geodetic_to_enu(*fr.SYLANS_WEST[:2], 0.)[:2])
+        slip_id, far = next(iter(fr.SYLANS_SLIPS.items()))
+        east = np.asarray(frame.geodetic_to_enu(*far[:2], 0.)[:2])
+        bore_xy = np.linspace([0., 0.], west, 22)
+        east_xy = np.linspace(east, [0., 0.], 16)
+        west_xy = np.linspace(west, west - [60., 0.], 31)
+        # The embankment DEM is many metres above each real tunnel mouth.
+        raw = lambda lat, lon: np.full(np.shape(lat), 620.)
+        tube = roads.TunnelProfiles(frame, None, raw)
+        tunnel_key = (fr.SYLANS_TUNNEL, 0)
+        motorway = Spec(13.1, "paved", False, "motorway", False)
+        pool = {tunnel_key: (motorway, bore_xy, fr.SYLANS_EAST[1], -1, len(bore_xy))}
+        east_plan = grading.Plan(east_xy, np.linspace(600.4, 613., len(east_xy)), 6.)
+        west_plan = grading.Plan(west_xy, np.linspace(613., 607.2, len(west_xy)), 6.)
+        with mock.patch.object(roads.roadsys, "TUNNELS", True):
+            floor, = tube._solve([tunnel_key], pool, {})
+        sections, subs, _wet, *_ = tube._tls.staged[tunnel_key]
+        self.assertEqual(sections, [(0, len(bore_xy) - 1, 1)])
+        self.assertEqual(subs[0][1:], (5.5, (1., 1.), (True, True), (0., 0.)))
+        fr.sylans_approaches(frame, [(slip_id, east_plan), (fr.SYLANS_TUNNEL, west_plan)])
+        self.assertAlmostEqual(floor[0], east_plan.z[-1], delta=.001)
+        self.assertAlmostEqual(floor[-1], west_plan.z[0], delta=.001)
+        self.assertLess(np.max(np.abs(np.diff(floor))) / np.linalg.norm(bore_xy[1] - bore_xy[0]), .05)
+        self.assertEqual(west_plan.z[-1], 607.2)
+        np.testing.assert_allclose(fr.sylans_floor(frame, fr.SYLANS_TUNNEL, bore_xy[::-1]), floor[::-1])
+
+
 class Holes(unittest.TestCase):
     def test_a_cut_into_a_cliff_opens(self):
         # GitHub #403 (Malibu Canyon Road): the road at the cliff's foot, the next sample far over the vault: no sample
