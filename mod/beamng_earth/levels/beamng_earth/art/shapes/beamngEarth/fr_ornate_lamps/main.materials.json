@@ -1,0 +1,65 @@
+{
+  "bne_fr_ornate_iron": {
+    "name": "bne_fr_ornate_iron",
+    "mapTo": "bne_fr_ornate_iron",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "1ada2c24-ed26-53fa-97e2-a97c0dec7e33",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.044,
+          0.082,
+          0.102,
+          1.0
+        ],
+        "metallicFactor": 0.57,
+        "roughnessFactor": 0.45
+      }
+    ]
+  },
+  "bne_fr_ornate_trim": {
+    "name": "bne_fr_ornate_trim",
+    "mapTo": "bne_fr_ornate_trim",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "214ad7ad-746f-5d9b-89cc-f1b72a32d49f",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.085,
+          0.125,
+          0.142,
+          1.0
+        ],
+        "metallicFactor": 0.58,
+        "roughnessFactor": 0.38
+      }
+    ]
+  },
+  "bne_fr_ornate_glass": {
+    "name": "bne_fr_ornate_glass",
+    "mapTo": "bne_fr_ornate_glass",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "a55a2bf2-65fc-5aa2-ae4c-b0cb99bc0201",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.74,
+          0.77,
+          0.72,
+          1.0
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.28,
+        "emissiveFactor": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "emissiveIntensityNits": -1
+      }
+    ]
+  }
+}

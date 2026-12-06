@@ -75,6 +75,11 @@ T.check(shape:find('rock') ~= nil and math.abs(sc - 0.6 / select(2, unpack({ sha
 shape, sc = trees.pick('pole_concrete_recessed', 8.5, 0)
 T.check(shape:find('/regional_poles/bne_pole_concrete_recessed', 1, true) ~= nil and sc == 1,
         'regional pole: its own model at the authored height, not a fallback tree')
+for _, rank in ipairs({0, .5, .999}) do
+  shape, sc = trees.pick('bin', 1.1, rank)
+  T.check(shape:find('/street_furniture/bne_garbage_bags', 1, true) ~= nil and sc == 1,
+          'streamed and retained general bin rows use the original garbage bag pile at full scale')
+end
 
 shape, sc = trees.pick('streetlight_high_mast', 18.03, 0)
 T.check(shape == '/levels/driver_training/art/shapes/buildings/s_light_pole_high_mast' and sc == 1,

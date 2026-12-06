@@ -20,7 +20,10 @@ import dnp
 
 import citylamps
 import designsigns
+import frindustrialyards
+import frornatelamps
 import frplaygrounds
+import frworksiteprops
 import poleprofiles
 
 # class: (spacing m along one side, both sides staggered: a lamp every half that along the road). Measured (the user,
@@ -861,6 +864,7 @@ G_LENS = "lamplens"
 # and a glow at each (tools/build_lamp_glow.py: a ball growing with distance, drawn at night only, so lamps show far off)
 G_GLOW = "lampglow"
 LAMP_HEADS = {G_LAMP: (2.71130, -0.00032, 7.95393), G_POLELAMP: (-2.67592, 0.00012, 0.43511), "fr_lantern": (0.0, 0.0, 4.67)}
+LAMP_HEADS[frornatelamps.GROUP] = frornatelamps.HEAD
 for _g in citylamps.GROUPS:         # the local lamp posts (citylamps.py): the lens under their luminaire
     LAMP_HEADS[_g] = citylamps.HEAD
 # The mapped OpenStreetMap lamps' own stock posts (worldprops._street_lamps, by lamp_mount; PR #981 by wyo-backroads):
@@ -902,7 +906,7 @@ PARTIAL_END_M = 15.0        # m from a rural ramp's ends its two lamps stand (pa
 HIGHWAY_LAMP_H = {"na": 13.5, None: 11.0}         # (ramps: the street post, NJDOT's 26 ft on ramps)
 LAMP_H = {G_LAMP: 9.0, "polelamp": 1.1, "fr_lantern": 5.4, **{g: citylamps.HEIGHT for g in citylamps.GROUPS},
          "streetlight_straight_mast": 12.25, "streetlight_double_arm": 13.76, "streetlight_high_mast": 18.03,
-         "streetlight_pedestrian": 3.48}    # the catalog's heights (trees.lua CATALOG): a row's height over it, its scale
+         "streetlight_pedestrian": 3.48, frornatelamps.GROUP: frornatelamps.HEIGHT}    # catalog heights for scaling
 POLE_LAMP_Z = 7.0           # m above the pole's base
 HYDRANT_SPACING = 120.0
 BENCH_SPACING = 140.0
@@ -933,7 +937,7 @@ COLLISION_BOXES = {
     G_YIELD: (3.0, ((-0.356, -0.042, -0.075, 0.357, 0.032, 3.336),)),
     G_HYDRANT: (1.5, ((-0.327, -0.377, -0.145, 0.327, 0.377, 1.324),)),
     G_BENCH: (0.9, ((-1.000, -0.329, 0.000, 1.000, 0.205, 0.850),)),
-    # Both catalog variants: each is scaled against its own catalog height (both 1.1 m).
+    # Conservative legacy envelope for existing bin rows: the replacement bag pile fits inside it.
     G_BIN: (1.1, ((-0.264, -0.264, -0.003, 0.264, 0.264, 1.111),)),
     # the pedestrian lamp (si_lampost's Colmesh, 3.48 m; worldprops.PED_LAMP)
     "streetlight_pedestrian": (3.48, ((-0.42, -0.42, -0.05, 0.42, 0.42, 3.48),)),
@@ -945,6 +949,7 @@ COLLISION_BOXES = {
     # the classic lantern on its post (bne_fr_lantern, 5.4 m): its lantern head's footprint over the post's height (the
     # Colmesh alone is the 0.12 m post to 4.65 m); the France kit's lamp (place: "fr_lantern")
     "fr_lantern": (5.4, ((-0.30, -0.30, -0.01, 0.30, 0.30, 5.41),)),
+    frornatelamps.GROUP: (frornatelamps.HEIGHT, frornatelamps.BOXES),
     # French sidewalk furniture; tree clearance tracks the trunk and full height.
     "fr_street_tree": (7.0, ((-.20, -.20, -.02, .20, .20, 7.0),)),
     "fr_urban_bollard": (.94, ((-.075, -.075, -.05, .075, .075, .94),)),
@@ -959,7 +964,9 @@ COLLISION_BOXES = {
 COLLISION_BOXES.update(citylamps.COLLISION_BOXES)
 COLLISION_BOXES.update(poleprofiles.COLLISION_BOXES)     # (the regional poles: every group a pole style names)
 COLLISION_BOXES.update(designsigns.BOXES)
+COLLISION_BOXES.update(frindustrialyards.COLLISION_BOXES)
 COLLISION_BOXES.update(frplaygrounds.COLLISION_BOXES)
+COLLISION_BOXES.update(frworksiteprops.COLLISION_BOXES)
 ROAD_PROP_GAP_M = 0.15
 
 
@@ -1136,9 +1143,9 @@ def lamp_lenses(rows):
         a = math.radians(r[4])
         c, s_ = dmath.cos(a), dmath.sin(a)
         k = r[6] / LAMP_H.get(r[0], r[6]) if r[6] else 1.0     # (a scaled lamp: its head scaled alike)
-        group = ("fr_lantern_light" if r[0] == "fr_lantern" else G_HIGH_MAST_LENS if r[0] == "streetlight_high_mast"
+        group = ("fr_lantern_light" if r[0] in ("fr_lantern", frornatelamps.GROUP) else G_HIGH_MAST_LENS if r[0] == "streetlight_high_mast"
                  else G_LENS)
-        if len(r) > 8 and group == G_LENS and r[8] in LENS_COLOURS:
+        if len(r) > 8 and (group == G_LENS or r[0] == frornatelamps.GROUP) and r[8] in LENS_COLOURS:
             group = LENS_COLOURS[r[8]]     # (a mapped lamp's light:colour, BNE_LAMP_TAGS: worldprops)
         for head in heads:
             hx, hy, hz = head[0] * k, head[1] * k, head[2] * k
@@ -1431,11 +1438,36 @@ def place(roads, walks, box, curb_h=0.15, wires=None, town=False, left_hand=Fals
         return _h01(fid, "buried") >= buried
     clearance = clearance if clearance is not None else RoadClearance(
         [(spec.width / 2, pts) for _, spec, pts, _ in roads], decks, bounds=box)
+    ornate_districts = frornatelamps.districts(pole_frame, box) if poleprofiles.kit_enabled(pole_profile) else ()
+    ornate_walks = []
+    mapped_xy = np.asarray([r[1:3] for r in mapped_lamps], np.float64).reshape(-1, 2) if ornate_districts else None
     import fast
     bed = fast.Others(list(obstacles)) if obstacles else None
 
     def on_bed(q):              # is q on (or by) an obstacle's ground?
         return bed is not None and not bed.clear(np.array([q[0], q[1]]), None, CLEAR_OTHER_M)
+
+    def ornate(row, height):
+        q = row[1:3]
+        if (not frornatelamps.in_centre(ornate_districts, *q) or not kit_at(*q, row[3]) or on_bed(q)
+                or (sign_obstacles is not None and not sign_obstacles.clear(q, .35))):
+            return row
+        lamp = [frornatelamps.GROUP, *row[1:6], height, *row[7:]]
+        return lamp if clearance.clear(lamp) else row
+
+    def beside_ornate_walk(row):
+        q = np.asarray(row[1:3], np.float64)
+        for run, low, high, half, gaps in ornate_walks:
+            if np.any(q < low) or np.any(q > high):
+                continue
+            station = _project(run, q[None, :])[0]
+            if any(lo-.8 <= station <= hi+.8 for lo, hi in gaps):
+                continue
+            p, _ = _at(run, np.array([station]))
+            if float(dnp.norm(q - p[0, :2])) <= half - .35:
+                return True
+        return False
+
     rows = []
     lit = set(french_ring_lit)
     if french_ring_lit:
@@ -1455,6 +1487,11 @@ def place(roads, walks, box, curb_h=0.15, wires=None, town=False, left_hand=Fals
             continue
         side = wk["side"]
         w = wk.get("w", 2.5)
+        ornate_walk = bool(ornate_districts) and frornatelamps.wide_walk(spec, wk)
+        if ornate_walk:
+            half = w / 2.
+            gaps = (*wk.get('ramps', ()), *wk.get('drives', ()))
+            ornate_walks.append((run, run[:, :2].min(0) - half, run[:, :2].max(0) + half, half, gaps))
 
         def decorated(group, p, out, k):
             if development is None:             # (no context given: the old rule, town streets only)
@@ -1485,8 +1522,15 @@ def place(roads, walks, box, curb_h=0.15, wires=None, town=False, left_hand=Fals
                     chosen, height_ = group, height
                     if group == G_LAMP and town and spec.cls in {"residential", "tertiary", "unclassified", "living_street"} and _h01(fid, "lantern") < .7 and kit_at(*q, p[2]):
                         chosen, height_ = "fr_lantern", 5.4
-                    rows.append([chosen, round(float(q[0]), 2), round(float(q[1]), 2), round(float(p[2] + curb_h), 2),
-                                 round(yaw_fn(out), 1), 1.0, height_, 0.0])
+                    row = [chosen, round(float(q[0]), 2), round(float(q[1]), 2), round(float(p[2] + curb_h), 2),
+                           round(yaw_fn(out), 1), 1.0, height_, 0.0]
+                    if group == G_LAMP and ornate_walk:
+                        station = _project(run, q[None, :])[0] if gaps else 0.
+                        if not any(lo-.8 <= station <= hi+.8 for lo, hi in gaps):
+                            row = ornate(row, frornatelamps.HEIGHT)
+                            if row[0] == frornatelamps.GROUP and np.any(((mapped_xy-q)**2).sum(1) < 3.0**2):
+                                continue
+                    rows.append(row)
         rule = spacing_of.get(spec.cls)
         # (none along a mountain pass road: no line follows the Stelvio's hairpins, Mapillary 2026-10-31; nor the
         # country roads' below)
@@ -1676,7 +1720,16 @@ def place(roads, walks, box, curb_h=0.15, wires=None, town=False, left_hand=Fals
         # signs too; the poles were kept off it above, before their wires; Codex's review)
         rows = [r for r in rows if not on_bed((float(r[1]), float(r[2])))]
     # (the tile's own, at their mapped points: not moved off the clearance like a guessed one)
-    rows += [list(r[:9]) for r in mapped_lamps if _owns(box, r[1], r[2])]
+    for r in mapped_lamps:
+        if not _owns(box, r[1], r[2]):
+            continue
+        row = list(r[:9])
+        if ornate_districts:
+            if row[0] == 'streetlight_pedestrian':
+                row = ornate(row, row[6])
+            elif row[0] == G_LAMP and beside_ornate_walk(row):
+                row = ornate(row, frornatelamps.HEIGHT)
+        rows.append(row)
     country_at = poleprofiles.lamp_country_selector(pole_profile, pole_frame)
     rows = citylamps.localize(rows, country_at)
     lenses = lamp_lenses(rows)

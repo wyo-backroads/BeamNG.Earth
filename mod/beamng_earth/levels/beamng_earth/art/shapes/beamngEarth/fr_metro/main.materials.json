@@ -1,0 +1,204 @@
+{
+  "bne_fr_metro_iron": {
+    "name": "bne_fr_metro_iron",
+    "mapTo": "bne_fr_metro_iron",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.038,
+          0.105,
+          0.082,
+          1.0
+        ],
+        "metallicFactor": 0.39,
+        "roughnessFactor": 0.5
+      }
+    ],
+    "persistentId": "d643f6fe-d986-53ce-a7b9-8d5a85457377"
+  },
+  "bne_fr_metro_trim": {
+    "name": "bne_fr_metro_trim",
+    "mapTo": "bne_fr_metro_trim",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.071,
+          0.159,
+          0.117,
+          1.0
+        ],
+        "metallicFactor": 0.37,
+        "roughnessFactor": 0.44
+      }
+    ],
+    "persistentId": "b8885b51-4935-5a67-b61f-018813fb74a5"
+  },
+  "bne_fr_metro_limestone": {
+    "name": "bne_fr_metro_limestone",
+    "mapTo": "bne_fr_metro_limestone",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.48,
+          0.42,
+          0.342,
+          1.0
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.83
+      }
+    ],
+    "persistentId": "0508ba78-2198-54f3-adba-71375372f3e7"
+  },
+  "bne_fr_metro_tread": {
+    "name": "bne_fr_metro_tread",
+    "mapTo": "bne_fr_metro_tread",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.239,
+          0.231,
+          0.221,
+          1.0
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.83
+      }
+    ],
+    "persistentId": "5cb71d26-4b34-5e14-9f7e-5ca3cd28a14f"
+  },
+  "bne_fr_metro_shadow": {
+    "name": "bne_fr_metro_shadow",
+    "mapTo": "bne_fr_metro_shadow",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.022,
+          0.028,
+          0.025,
+          1.0
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.96
+      }
+    ],
+    "persistentId": "fb775568-4710-524e-b631-157f986a10d8"
+  },
+  "bne_fr_metro_enamel": {
+    "name": "bne_fr_metro_enamel",
+    "mapTo": "bne_fr_metro_enamel",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.77,
+          0.609,
+          0.304,
+          1.0
+        ],
+        "metallicFactor": 0.19,
+        "roughnessFactor": 0.44
+      }
+    ],
+    "persistentId": "c112bdf8-b1c2-59f9-ad5f-04e7d73f2a73"
+  },
+  "bne_fr_metro_amber": {
+    "name": "bne_fr_metro_amber",
+    "mapTo": "bne_fr_metro_amber",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.82,
+          0.21,
+          0.043,
+          1.0
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.28,
+        "emissiveFactor": [
+          0.145,
+          0.032,
+          0.004
+        ]
+      }
+    ],
+    "persistentId": "0a32bf1f-0458-5f12-a848-4ffa20c22aa0"
+  },
+  "bne_fr_metro_glass": {
+    "name": "bne_fr_metro_glass",
+    "mapTo": "bne_fr_metro_glass",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.58,
+          0.76,
+          0.72,
+          1.0
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.22,
+        "opacityFactor": 0.48
+      }
+    ],
+    "persistentId": "b78ed08a-c8bc-55e7-99a5-f50d5886cab4",
+    "doubleSided": true,
+    "translucent": true,
+    "translucentBlendOp": "LerpAlpha",
+    "translucentZWrite": false,
+    "castShadows": false,
+    "alphaTest": false
+  },
+  "bne_fr_metro_blue": {
+    "name": "bne_fr_metro_blue",
+    "mapTo": "bne_fr_metro_blue",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.033,
+          0.117,
+          0.443,
+          1.0
+        ],
+        "metallicFactor": 0.08,
+        "roughnessFactor": 0.5
+      }
+    ],
+    "persistentId": "8c8ff3cb-5bf0-56f4-a5f2-d1504f54b4c7"
+  },
+  "bne_fr_metro_white": {
+    "name": "bne_fr_metro_white",
+    "mapTo": "bne_fr_metro_white",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.89,
+          0.9,
+          0.84,
+          1.0
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.73
+      }
+    ],
+    "persistentId": "790ca7ea-db08-5ec2-a9ef-97c7301bbe8f"
+  }
+}

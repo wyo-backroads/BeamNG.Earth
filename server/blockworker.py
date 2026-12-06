@@ -1537,12 +1537,20 @@ def _sncf_key(frame, box, country):
 def _settlement_details_key(frame, box, buildings):
     import euguardrails
 
-    if buildings and euguardrails.enabled() and euguardrails.near_france(frame, box):
-        from frposters import VERSION as poster_version
-        from frsettlementdetails import CACHE_VERSION
+    if not euguardrails.enabled() or not euguardrails.near_france(frame, box):
+        return ()
+    import frairportways
+    import frindustrialyards
+    import frmetro
+    import frworksiteprops
+    from frposters import VERSION as poster_version
+    from frsettlementdetails import CACHE_VERSION
 
-        return (CACHE_VERSION, poster_version)
-    return ()
+    airport = (frairportways.VERSION,) if frairportways.nearby(frame, box) else ()
+    if not buildings:
+        return airport
+    metro = (frmetro.VERSION,) if frmetro.relevant(frame, box) else ()
+    return (CACHE_VERSION, poster_version, frindustrialyards.VERSION, frworksiteprops.VERSION, *metro, *airport)
 
 
 def _roads_tile_cached(aid, lat, lon, zoom, tx, ty, out_dir, vfs_dir, sidewalks, lift, buildings, left_hand, mph, q,
@@ -2016,22 +2024,35 @@ def _add_parking_details(frame, box, sources, near_roads, chunks, ground, obstac
 
 def _add_town_details(frame, box, roads, walks, chunks, drives, ground, obstacles, props, signs, *,
                       development, mapped, crossings, guardrails, parking):
+    from functools import cache
+
     import evchargers
+    import frmetro
     import frposters
     import frsettlementdetails
+    import signplacement
 
     sign_points = [record['pos'][:2] for _, bundle in signs or () for record in bundle if 'pos' in record]
-    occupied = [row[1:3] for row in props] + sign_points
-    # Share the paved outline and build it only if there is a plausible site.
+    # Share the paved outline and mapped scenery between placements, without reading either until needed.
+    mapped = cache(mapped) if callable(mapped) else mapped
+
     class Pavement:
         context = None
+        metro = None
 
         def clear_polygon(self, ring, pad):
             if self.context is None:
                 self.context = evchargers.pavement(chunks, roads, drives)
-            return self.context.clear_polygon(ring, pad)
+            return self.context.clear_polygon(ring, pad) and (self.metro is None or self.metro.clear_polygon(ring, pad))
 
     pavement = Pavement()
+    metro, footprints = frmetro.rows(frame, box, roads, walks, ground, pavement, obstacles, props,
+                                     signs=sign_points, crossings=crossings, guardrails=guardrails,
+                                     parking=parking, mapped=mapped)
+    if metro:
+        props.extend(metro)
+        pavement.metro = signplacement.Context(footprints)
+    occupied = [row[1:3] for row in props] + sign_points
     props.extend(frposters.rows(frame, box, roads, walks, ground, pavement, obstacles, occupied))
     props.extend(frsettlementdetails.rows(frame, box, roads, walks, ground, pavement, obstacles, props,
                                          development=development, mapped=mapped, signs=sign_points, crossings=crossings,
@@ -2664,8 +2685,11 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
         except Exception as ex:
             log.warning("lights and fans: tile %s_%s: %s: %s", tx, ty, type(ex).__name__, ex)
         try:           # (solar farms, container terminals, marinas, trailer parks, construction sites)
+            yards = (places.yard_surfaces(chunks, drives, paved_drives, [*guardrail_decks, *rail_decks],
+                                         walks if walks_raw is None else walks_raw, park) if french_town else None)
             props.extend(places.tile_rows(frame, box, _s.md, elev, near_roads, country,
-                                          clearance=clearance[0] if clearance else None))
+                                          clearance=clearance[0] if clearance else None,
+                                          french_yards=yards, obstacles=sign_obstacles, occupied=props))
         except fast.NativeMissing:
             raise
         except Exception as ex:

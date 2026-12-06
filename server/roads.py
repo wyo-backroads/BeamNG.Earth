@@ -15799,6 +15799,7 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                     pavement_rings=pavement_rings, town_entries=town_entries,
                     city_service_sources=city_service_sources))
                 if french:
+                    import frairportways
                     import frregulatorysigns
                     import frstreetsigns
                     if tunnels is not None and getattr(tunnels, 'mouth', None) is not None:
@@ -15846,6 +15847,15 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                         cycle_roads=lambda: frstreetsigns.regulatory_cycle_roads(frame, cells, own_box, ground),
                         roundabout_arrows=[(r['pos'], r['into']) for r in (*sign_records, *added)
                                            if r.get('kind') == 'fr_roundabout_right']))
+                    airport_mesh = signmesh.Mesh((x0, y0, 0.))
+                    airport_signs = roadrecovery.detail(
+                        'French airport wayfinding', frairportways.add, frame, roads, own_box, airport_mesh,
+                        way_ids=way_ids, country_at=country_at, ground=ground, obstacles=sign_obstacles,
+                        decks=terrain_decks, guardrails=guardrail_rows, pavement_rings=pavement_rings,
+                        occupied=[r['pos'][:2] for r in (*sign_records, *added) if 'pos' in r]
+                        + [r[1:3] for r in (props or ())], sources=seen, fallback=[])
+                    if airport_signs and mesh.append_mesh(airport_mesh):
+                        added.extend(airport_signs)
                     if school_paint_out is not None and school_sources is not None:
                         import frschoolzones
 

@@ -31,6 +31,7 @@ M.MATERIALS = {
   -- the street lamps' lenses (furniture.py G_LENS; tools/build_lamp_lens.py): sodium-warm, bright
   bne_lamp_lens = { '1 0.66 0.33', 4000 },
   bne_fr_glass = { '1 0.68 0.12', 900 },
+  bne_fr_ornate_glass = { '1 0.76 0.43', 850 },
   -- The procedural Eiffel Tower's iron catches the warm floodlight wash at
   -- every LOD. Both the procedural and fitted 3dmr lights use the lamp material.
   bne_lm_iron = { '1 0.60 0.18', 17 },

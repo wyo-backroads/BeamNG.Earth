@@ -294,7 +294,8 @@ M.CATALOG = {
   -- reference that"): 22 m along its local y, 1.6 m wide
   tollbooth = { { WCA .. 'objects/s_toll_booth_center', 4.96 } },
   bench = { { ECA .. 'clutter/clutter_city_bench_wood', 0.9 } },
-  bin = { { '/art/shapes/garage_and_dealership/Clutter/clutter_city_bin_round', 1.1 }, { WCA .. 'objects/garbage_bin_a', 1.1 } },
+  -- Preserve the streamed bin rows' nominal height. The replacement pile itself is only half a metre high.
+  bin = { { '/levels/beamng_earth/art/shapes/beamngEarth/street_furniture/bne_garbage_bags', 1.1 } },
   polelamp = { { ECA .. 'buildings/electrical_pole_lamp', 1.1 } },
   -- the mapped OpenStreetMap lamps' posts by lamp_mount (server worldprops._street_lamps; PR #981 by wyo-backroads)
   streetlight_high_mast = { { '/levels/driver_training/art/shapes/buildings/s_light_pole_high_mast', 18.03 } },
@@ -314,6 +315,7 @@ M.CATALOG = {
   fr_wood_pole = { { '/levels/beamng_earth/art/shapes/beamngEarth/fr_furniture/bne_fr_wood_pole', 8.5 } },
   eu_wood_pole = { { '/levels/beamng_earth/art/shapes/beamngEarth/fr_furniture/bne_fr_wood_neutral', 8.5 } },
   fr_lantern = { { '/levels/beamng_earth/art/shapes/beamngEarth/fr_furniture/bne_fr_lantern', 5.4 } },
+  fr_ornate_lantern = { { '/levels/beamng_earth/art/shapes/beamngEarth/fr_ornate_lamps/bne_fr_ornate_lantern', 5.2 } },
   fr_j1 = { { '/levels/beamng_earth/art/shapes/beamngEarth/fr_furniture/bne_fr_j1', 1.3 } },
   fr_j3 = { { '/levels/beamng_earth/art/shapes/beamngEarth/fr_furniture/bne_fr_j3', 1.3 } },
   fr_j6 = { { '/levels/beamng_earth/art/shapes/beamngEarth/fr_furniture/bne_fr_j6', 1.05 } },
@@ -483,6 +485,7 @@ do
     M.NO_COLLIDE[g] = true
   end
 end
+M.GROUP_MAX_M.fr_ornate_lantern = 500
 M.CATALOG.jersey = { { '/art/shapes/objects/jerseybarrier_3m', 0.88 } }
 M.CATALOG.jersey_end = { { '/art/shapes/objects/jerseybarrier_end', 0.88 } }
 M.CATALOG.cable = { { '/levels/beamng_earth/art/shapes/beamngEarth/bne_cable_barrier', 1.0 } }
@@ -655,6 +658,7 @@ end
 local FR_TOWN_ASSETS = '/levels/beamng_earth/art/shapes/beamngEarth/fr_town_assets'
 local FR_SHOP_PROPS = '/levels/beamng_earth/art/shapes/beamngEarth/fr_shop_props'
 local FR_FARM_PROPS = '/levels/beamng_earth/art/shapes/beamngEarth/fr_farm_props'
+local FR_INDUSTRIAL_YARDS = '/levels/beamng_earth/art/shapes/beamngEarth/fr_industrial_yards'
 local FR_CIVIC_PROPS = '/levels/beamng_earth/art/shapes/beamngEarth/fr_civic_props'
 for folder, props in pairs({
   [FR_TOWN_ASSETS] = { fr_bottle_bank = {1.72, 175}, fr_cafe_set = {2.48, 130, true},
@@ -666,6 +670,8 @@ for folder, props in pairs({
   [FR_FARM_PROPS] = { fr_farm_tractor = {2.14, 325}, fr_farm_hay_trailer = {2.10, 300},
                      fr_farm_square_bales = {1.65, 225}, fr_farm_covered_firewood = {1.53, 175},
                      fr_farm_milk_churns = {.70, 105, true} },
+  [FR_INDUSTRIAL_YARDS] = { fr_yard_forklift = {2.375, 225}, fr_yard_freight = {1.25, 155},
+                           fr_yard_reels = {1.36, 165}, fr_yard_totes = {2.18, 190} },
   [FR_CIVIC_PROPS] = { fr_fountain_round = {2.38, 350}, fr_fountain_octagonal = {2.65, 350},
                       fr_fountain_mirror = {.20, 320, true} },
 }) do
@@ -680,6 +686,13 @@ local FR_PLAYGROUNDS = '/levels/beamng_earth/art/shapes/beamngEarth/fr_playgroun
 for group, height in pairs({ fr_play_slide = 2.60, fr_play_swings = 2.47, fr_play_seesaw = .91 }) do
   M.CATALOG[group] = { { FR_PLAYGROUNDS .. '/bne_' .. group, height } }
   M.GROUP_MAX_M[group] = 170
+  M.ONE_SPELLING[group] = true
+end
+local FR_WORKSITE_PROPS = '/levels/beamng_earth/art/shapes/beamngEarth/fr_worksite_props'
+for group, height in pairs({ fr_site_excavator = 2.39, fr_site_pipes = 1.04,
+                             fr_site_cabin = 2.48, fr_site_barriers = 1.03 }) do
+  M.CATALOG[group] = { { FR_WORKSITE_PROPS .. '/bne_' .. group, height } }
+  M.GROUP_MAX_M[group] = 250
   M.ONE_SPELLING[group] = true
 end
 M.GROUP_MAX_M.celltower = 2500
@@ -768,6 +781,13 @@ end
 M.GROUP_MAX_M.fr_parking_meter = 142
 M.GROUP_MAX_M.fr_street_tree = 600
 
+local FR_METRO = '/levels/beamng_earth/art/shapes/beamngEarth/fr_metro'
+for group, height in pairs({ fr_metro_stair = 2.481, fr_metro_guimard = 2.944, fr_metro_canopy = 3.18 }) do
+  M.CATALOG[group] = { { FR_METRO .. '/bne_' .. group, height } }
+  M.GROUP_MAX_M[group] = 240
+  M.ONE_SPELLING[group] = true
+end
+
 local FR_POSTERS = '/levels/beamng_earth/art/shapes/beamngEarth/fr_posters'
 for _, poster in ipairs({'bottes', 'football', 'marche', 'maquillage', 'chamonix', 'vivace'}) do
   local group = 'fr_poster_' .. poster
@@ -783,12 +803,16 @@ for group, variant in pairs(signalshape.FR_STYLES) do
 end
 
 local MATERIALS = {
+  '/levels/beamng_earth/art/shapes/beamngEarth/street_furniture',
   FR_URBAN_FURNITURE,
+  FR_METRO,
   FR_POSTERS,
   FR_TOWN_ASSETS,
   FR_SHOP_PROPS,
   FR_FARM_PROPS,
+  FR_INDUSTRIAL_YARDS,
   FR_CIVIC_PROPS,
+  FR_WORKSITE_PROPS,
   FR_STRAW_BALES,
   '/levels/beamng_earth/art/shapes/beamngEarth/fr_radars',
   '/levels/beamng_earth/art/shapes/beamngEarth/fr_fences',
@@ -802,6 +826,7 @@ local MATERIALS = {
   '/levels/beamng_earth/art/shapes/beamngEarth/regional_poles',
   '/levels/beamng_earth/art/shapes/beamngEarth/city_lamps',
   '/levels/beamng_earth/art/shapes/beamngEarth/fr_furniture',
+  '/levels/beamng_earth/art/shapes/beamngEarth/fr_ornate_lamps',
   '/levels/beamng_earth/art/shapes/beamngEarth/regional_signs',
   ECA .. 'trees/trees_oak', ECA .. 'trees/trees_beech', ECA .. 'trees/trees_aspen', ECA .. 'trees/trees_douglasfir',
   ECA .. 'trees/ECA_coast_bush', ECA .. 'trees/common', ECA .. 'trees', ECA .. 'rocks',
@@ -884,6 +909,7 @@ M.TOWN_FARM_CONSTRUCTION_GROUPS = {
   'fr_wheelie_dumpster_green', 'fr_wheelie_dumpster_blue', 'fr_wheelie_dumpster_yellow', 'fr_rolloff_skip',
   'fr_baguette_display', 'fr_produce_crates', 'fr_flower_buckets', 'fr_farm_tractor', 'fr_farm_hay_trailer',
   'fr_farm_square_bales', 'fr_farm_covered_firewood', 'fr_farm_milk_churns', 'towercrane', 'construction_chainlink',
+  'fr_site_excavator', 'fr_site_pipes', 'fr_site_cabin', 'fr_site_barriers',
 }
 -- The settings' tree density (settings.lua 'trees', the quality presets): scales of the rings' ranks (how many of a
 -- tile's items show at a distance) and of the tiles' item caps; and the tree draw distance (settings 'treeDistance',

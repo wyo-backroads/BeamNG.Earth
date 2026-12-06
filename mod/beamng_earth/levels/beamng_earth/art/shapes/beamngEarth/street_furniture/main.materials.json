@@ -1,0 +1,78 @@
+{
+  "bne_bag_black": {
+    "name": "bne_bag_black",
+    "mapTo": "bne_bag_black",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "780ce94b-a560-5fb8-8d44-bd0c1f596d99",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.018,
+          0.02,
+          0.023,
+          1.0
+        ],
+        "roughnessFactor": 0.33,
+        "metallicFactor": 0.0
+      }
+    ]
+  },
+  "bne_bag_charcoal": {
+    "name": "bne_bag_charcoal",
+    "mapTo": "bne_bag_charcoal",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "11d79057-65a0-507c-a8c2-e8c05d062965",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.042,
+          0.045,
+          0.051,
+          1.0
+        ],
+        "roughnessFactor": 0.37,
+        "metallicFactor": 0.0
+      }
+    ]
+  },
+  "bne_bag_green": {
+    "name": "bne_bag_green",
+    "mapTo": "bne_bag_green",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "4d566003-9973-5d7c-9ca0-ce7c15ae9a1e",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.026,
+          0.049,
+          0.04,
+          1.0
+        ],
+        "roughnessFactor": 0.41,
+        "metallicFactor": 0.0
+      }
+    ]
+  },
+  "bne_bag_tie": {
+    "name": "bne_bag_tie",
+    "mapTo": "bne_bag_tie",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "97fcdb43-852f-5ab1-a3c2-b0945d3d33d6",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.17,
+          0.175,
+          0.16,
+          1.0
+        ],
+        "roughnessFactor": 0.61,
+        "metallicFactor": 0.0
+      }
+    ]
+  }
+}

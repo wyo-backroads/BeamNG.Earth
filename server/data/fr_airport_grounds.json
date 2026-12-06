@@ -1,0 +1,551 @@
+{
+  "format": 1,
+  "source": "OurAirports airports.csv, public domain",
+  "airports": [
+    [
+      "AJA",
+      "Ajaccio Napoléon Bonaparte",
+      41.923599,
+      8.80292,
+      2100
+    ],
+    [
+      "AUR",
+      "Aurillac",
+      44.891399,
+      2.42194,
+      2100
+    ],
+    [
+      "AVN",
+      "Avignon Caumont",
+      43.907299,
+      4.90183,
+      2100
+    ],
+    [
+      "BES",
+      "Brest Bretagne",
+      48.447899,
+      -4.41854,
+      2100
+    ],
+    [
+      "BIA",
+      "Bastia-Poretta",
+      42.5527,
+      9.48373,
+      2100
+    ],
+    [
+      "BIQ",
+      "Biarritz–Pays Basque",
+      43.468372,
+      -1.523223,
+      2100
+    ],
+    [
+      "BOD",
+      "Bordeaux–Mérignac",
+      44.82865,
+      -0.715356,
+      3400
+    ],
+    [
+      "BSL",
+      "Bâle–Mulhouse",
+      47.60068,
+      7.521117,
+      3400
+    ],
+    [
+      "BVA",
+      "Beauvais-Tillé",
+      49.454399,
+      2.11278,
+      2100
+    ],
+    [
+      "BVE",
+      "Brive Souillac",
+      45.039722,
+      1.485556,
+      2100
+    ],
+    [
+      "BZR",
+      "Béziers Vias",
+      43.323502,
+      3.3539,
+      2100
+    ],
+    [
+      "CCF",
+      "Carcassonne Salvaza",
+      43.216,
+      2.30632,
+      2100
+    ],
+    [
+      "CDG",
+      "Paris–Charles de Gaulle",
+      49.00896,
+      2.554117,
+      4600
+    ],
+    [
+      "CFE",
+      "Clermont-Ferrand Auvergne",
+      45.786701,
+      3.16917,
+      2100
+    ],
+    [
+      "CFR",
+      "Caen Carpiquet",
+      49.17678,
+      -0.454883,
+      2100
+    ],
+    [
+      "CLY",
+      "Calvi Sainte Catherine",
+      42.530422,
+      8.792984,
+      2100
+    ],
+    [
+      "CMF",
+      "Chambéry Aix les Bains",
+      45.6381,
+      5.88023,
+      2100
+    ],
+    [
+      "DCM",
+      "Castres Mazamet",
+      43.556301,
+      2.28918,
+      2100
+    ],
+    [
+      "DLE",
+      "Dole Tavaux",
+      47.038955,
+      5.427589,
+      2100
+    ],
+    [
+      "DOL",
+      "Deauville Normandie",
+      49.365237,
+      0.154481,
+      2100
+    ],
+    [
+      "EGC",
+      "Bergerac Dordogne-Périgord",
+      44.825298,
+      0.518611,
+      2100
+    ],
+    [
+      "ETZ",
+      "Metz-Nancy-Lorraine",
+      48.982101,
+      6.25132,
+      2100
+    ],
+    [
+      "FNI",
+      "Nîmes-Arles-Camargue",
+      43.757401,
+      4.41635,
+      2100
+    ],
+    [
+      "FSC",
+      "Figari Sud-Corse",
+      41.50185,
+      9.097092,
+      2100
+    ],
+    [
+      "GNB",
+      "Grenoble Alpes Isère",
+      45.3629,
+      5.32937,
+      2100
+    ],
+    [
+      "LDE",
+      "Tarbes-Lourdes-Pyrénées",
+      43.178699,
+      -0.006439,
+      2100
+    ],
+    [
+      "LIG",
+      "Limoges",
+      45.862801,
+      1.17944,
+      2100
+    ],
+    [
+      "LIL",
+      "Lille",
+      50.566564,
+      3.102429,
+      2100
+    ],
+    [
+      "LPY",
+      "Le Puy-Loudes",
+      45.0807,
+      3.76289,
+      2100
+    ],
+    [
+      "LRH",
+      "La Rochelle Île de Ré",
+      46.179199,
+      -1.19528,
+      2100
+    ],
+    [
+      "LTT",
+      "La Môle",
+      43.205399,
+      6.482,
+      2100
+    ],
+    [
+      "LYS",
+      "Lyon Saint-Exupéry",
+      45.725996,
+      5.090139,
+      3400
+    ],
+    [
+      "MPL",
+      "Montpellier-Méditerranée",
+      43.576199,
+      3.96301,
+      2100
+    ],
+    [
+      "MRS",
+      "Marseille Provence",
+      43.438088,
+      5.2125,
+      3400
+    ],
+    [
+      "NCE",
+      "Nice–Côte d’Azur",
+      43.658401,
+      7.21587,
+      3400
+    ],
+    [
+      "NCY",
+      "Annecy Meythet",
+      45.928947,
+      6.0987,
+      2100
+    ],
+    [
+      "NTE",
+      "Nantes Atlantique",
+      47.153198,
+      -1.61073,
+      2100
+    ],
+    [
+      "ORY",
+      "Paris–Orly",
+      48.729499,
+      2.358963,
+      3400
+    ],
+    [
+      "OUI",
+      "Ouessant",
+      48.4632,
+      -5.06358,
+      2100
+    ],
+    [
+      "PGF",
+      "Perpignan-Rivesaltes (Llabanère)",
+      42.740398,
+      2.87067,
+      2100
+    ],
+    [
+      "PIS",
+      "Poitiers-Biard",
+      46.5877,
+      0.306666,
+      2100
+    ],
+    [
+      "PUF",
+      "Pau Pyrénées",
+      43.380001,
+      -0.418611,
+      2100
+    ],
+    [
+      "RDZ",
+      "Rodez–Aveyron",
+      44.407902,
+      2.48267,
+      2100
+    ],
+    [
+      "RNS",
+      "Rennes-Saint-Jacques",
+      48.0695,
+      -1.73479,
+      2100
+    ],
+    [
+      "SXB",
+      "Strasbourg",
+      48.5383,
+      7.62823,
+      2100
+    ],
+    [
+      "TLN",
+      "Toulon-Hyères",
+      43.097301,
+      6.14603,
+      2100
+    ],
+    [
+      "TLS",
+      "Toulouse–Blagnac",
+      43.629101,
+      1.36382,
+      3400
+    ],
+    [
+      "TUF",
+      "Tours Val de Loire",
+      47.432201,
+      0.727606,
+      2100
+    ],
+    [
+      "XCR",
+      "Paris–Vatry",
+      48.77333,
+      4.20611,
+      2100
+    ]
+  ],
+  "approaches": [
+    {
+      "airport": "BIQ",
+      "way": 708891371,
+      "at": [
+        43.4729052,
+        -1.5303718
+      ],
+      "toward": [
+        43.4729885,
+        -1.5306583
+      ],
+      "panels": [
+        [
+          "identity",
+          "BIARRITZ–PAYS BASQUE"
+        ]
+      ],
+      "arrow": false
+    },
+    {
+      "airport": "BOD",
+      "way": 171785735,
+      "at": [
+        44.8331913,
+        -0.6964534
+      ],
+      "toward": [
+        44.8331192,
+        -0.6967534
+      ],
+      "panels": [
+        [
+          "terminal",
+          "AÉROGARE"
+        ],
+        [
+          "parking",
+          "P0  P1  P2"
+        ]
+      ],
+      "arrow": true
+    },
+    {
+      "airport": "BOD",
+      "way": 258510795,
+      "at": [
+        44.8324556,
+        -0.7002106
+      ],
+      "toward": [
+        44.8322982,
+        -0.700437
+      ],
+      "panels": [
+        [
+          "departures",
+          "DÉPARTS"
+        ],
+        [
+          "dropoff",
+          "DÉPOSE-MINUTE"
+        ],
+        [
+          "parking",
+          "P0"
+        ]
+      ],
+      "arrow": true
+    },
+    {
+      "airport": "ORY",
+      "way": 1444856550,
+      "at": [
+        48.7328504,
+        2.3661994
+      ],
+      "toward": [
+        48.7326509,
+        2.3662178
+      ],
+      "panels": [
+        [
+          "terminal",
+          "ORLY 3"
+        ],
+        [
+          "rental",
+          "LOCATION DE VOITURES"
+        ]
+      ],
+      "arrow": true
+    },
+    {
+      "airport": "ORY",
+      "way": 424481029,
+      "at": [
+        48.7287618,
+        2.367127
+      ],
+      "toward": [
+        48.7287006,
+        2.366799
+      ],
+      "panels": [
+        [
+          "dropoff",
+          "DÉPOSE-MINUTE"
+        ]
+      ],
+      "arrow": true
+    },
+    {
+      "airport": "CDG",
+      "way": 19612246,
+      "at": [
+        49.0067755,
+        2.5562328
+      ],
+      "toward": [
+        49.0067852,
+        2.5565753
+      ],
+      "panels": [
+        [
+          "terminal",
+          "TERMINAUX 1 ET 3"
+        ],
+        [
+          "parking",
+          "LONGUE DURÉE PR–PX"
+        ]
+      ],
+      "arrow": true
+    },
+    {
+      "airport": "CDG",
+      "way": 263099422,
+      "at": [
+        49.0067153,
+        2.5563496
+      ],
+      "toward": [
+        49.0066967,
+        2.5566894
+      ],
+      "panels": [
+        [
+          "terminal",
+          "TERMINAL 2"
+        ],
+        [
+          "train",
+          "GARE CDG 2"
+        ]
+      ],
+      "arrow": true
+    },
+    {
+      "airport": "CDG",
+      "way": 23695918,
+      "at": [
+        49.0034484,
+        2.5628242
+      ],
+      "toward": [
+        49.0034592,
+        2.5631665
+      ],
+      "panels": [
+        [
+          "terminal",
+          "TERMINAUX 2C ET 2D"
+        ]
+      ],
+      "arrow": true
+    },
+    {
+      "airport": "CDG",
+      "way": 22635178,
+      "at": [
+        49.0118181,
+        2.5625824
+      ],
+      "toward": [
+        49.0117969,
+        2.5622416
+      ],
+      "panels": [
+        [
+          "terminal",
+          "TERMINAL 3"
+        ],
+        [
+          "parking",
+          "LONGUE DURÉE PR"
+        ]
+      ],
+      "arrow": true
+    }
+  ],
+  "approach_source": "OpenStreetMap contributors, airport approach ways (ODbL 1.0)"
+}

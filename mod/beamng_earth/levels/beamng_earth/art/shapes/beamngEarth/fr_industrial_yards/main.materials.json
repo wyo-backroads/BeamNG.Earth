@@ -1,0 +1,249 @@
+{
+  "bne_fr_yard_steel": {
+    "name": "bne_fr_yard_steel",
+    "mapTo": "bne_fr_yard_steel",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "fa1c29b3-23a1-5594-9425-15bcbaa095c9",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.32,
+          0.37,
+          0.4,
+          1.0
+        ],
+        "roughnessFactor": 0.58,
+        "metallicFactor": 0.48
+      }
+    ]
+  },
+  "bne_fr_yard_dark": {
+    "name": "bne_fr_yard_dark",
+    "mapTo": "bne_fr_yard_dark",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "94a92024-036c-50a5-884a-6b7bf96e7aee",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.049,
+          0.063,
+          0.068,
+          1.0
+        ],
+        "roughnessFactor": 0.58,
+        "metallicFactor": 0.15
+      }
+    ]
+  },
+  "bne_fr_yard_rubber": {
+    "name": "bne_fr_yard_rubber",
+    "mapTo": "bne_fr_yard_rubber",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "d4b08bf2-cade-5f13-93f1-c22476aac0a4",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.025,
+          0.028,
+          0.027,
+          1.0
+        ],
+        "roughnessFactor": 0.88,
+        "metallicFactor": 0.0
+      }
+    ]
+  },
+  "bne_fr_yard_orange": {
+    "name": "bne_fr_yard_orange",
+    "mapTo": "bne_fr_yard_orange",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "7a8add91-334a-5a92-8e87-628c4289eca3",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.78,
+          0.242,
+          0.035,
+          1.0
+        ],
+        "roughnessFactor": 0.58,
+        "metallicFactor": 0.16
+      }
+    ]
+  },
+  "bne_fr_yard_yellow": {
+    "name": "bne_fr_yard_yellow",
+    "mapTo": "bne_fr_yard_yellow",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "521a0ca5-1e3f-5c17-a2bc-6f4246aa4e43",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.82,
+          0.6,
+          0.095,
+          1.0
+        ],
+        "roughnessFactor": 0.58,
+        "metallicFactor": 0.12
+      }
+    ]
+  },
+  "bne_fr_yard_glass": {
+    "name": "bne_fr_yard_glass",
+    "mapTo": "bne_fr_yard_glass",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "958ad966-abd9-5c1f-bfda-16594eb411cc",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.23,
+          0.38,
+          0.43,
+          1.0
+        ],
+        "roughnessFactor": 0.58,
+        "metallicFactor": 0.3
+      }
+    ]
+  },
+  "bne_fr_yard_timber": {
+    "name": "bne_fr_yard_timber",
+    "mapTo": "bne_fr_yard_timber",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "1d6b8695-2156-5a26-8be1-15a4380d5670",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.34,
+          0.185,
+          0.084,
+          1.0
+        ],
+        "roughnessFactor": 0.88,
+        "metallicFactor": 0.0
+      }
+    ]
+  },
+  "bne_fr_yard_endgrain": {
+    "name": "bne_fr_yard_endgrain",
+    "mapTo": "bne_fr_yard_endgrain",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "6a043eb0-35c7-5363-a734-e9129146c1ea",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.52,
+          0.327,
+          0.158,
+          1.0
+        ],
+        "roughnessFactor": 0.88,
+        "metallicFactor": 0.0
+      }
+    ]
+  },
+  "bne_fr_yard_cardboard": {
+    "name": "bne_fr_yard_cardboard",
+    "mapTo": "bne_fr_yard_cardboard",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "e0f050e6-00d7-5b7b-b2bc-54763976f9a2",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.56,
+          0.35,
+          0.17,
+          1.0
+        ],
+        "roughnessFactor": 0.88,
+        "metallicFactor": 0.0
+      }
+    ]
+  },
+  "bne_fr_yard_cream": {
+    "name": "bne_fr_yard_cream",
+    "mapTo": "bne_fr_yard_cream",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "84af3faf-86b1-52c5-a9ed-d659b97b8f59",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.63,
+          0.58,
+          0.44,
+          1.0
+        ],
+        "roughnessFactor": 0.88,
+        "metallicFactor": 0.0
+      }
+    ]
+  },
+  "bne_fr_yard_ivory": {
+    "name": "bne_fr_yard_ivory",
+    "mapTo": "bne_fr_yard_ivory",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "c89dc5c4-95da-5e69-b9b8-81ca6a15a3c9",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.75,
+          0.77,
+          0.7,
+          1.0
+        ],
+        "roughnessFactor": 0.88,
+        "metallicFactor": 0.0
+      }
+    ]
+  },
+  "bne_fr_yard_blue": {
+    "name": "bne_fr_yard_blue",
+    "mapTo": "bne_fr_yard_blue",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "d89c42ec-93cd-5066-8c94-02b3bea3006f",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.11,
+          0.22,
+          0.32,
+          1.0
+        ],
+        "roughnessFactor": 0.58,
+        "metallicFactor": 0.08
+      }
+    ]
+  },
+  "bne_fr_yard_label": {
+    "name": "bne_fr_yard_label",
+    "mapTo": "bne_fr_yard_label",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "a06038eb-aabd-572b-bb7b-f671cad2ddb0",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.86,
+          0.82,
+          0.69,
+          1.0
+        ],
+        "roughnessFactor": 0.88,
+        "metallicFactor": 0.0
+      }
+    ]
+  }
+}

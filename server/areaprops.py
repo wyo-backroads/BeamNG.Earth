@@ -243,7 +243,19 @@ def _layers(md, keys, name):
     return out
 
 
-def _places(frame, md, keys):
+def _industrial(feats, i):
+    from frindustrialyards import LAND
+
+    raw = feats.attrs.get('tags')
+    if _cls(feats, i) not in LAND and (raw is None or 'industrial' not in str(raw[i]).lower()):
+        return False
+    tags = _tags(feats, i)
+    return (tags.get('landuse', _cls(feats, i)) in LAND
+            and tags.get('disused') != 'yes' and tags.get('abandoned') != 'yes'
+            and tags.get('military', '') in ('', 'no'))
+
+
+def _places(frame, md, keys, *, french_yards=False):
     """{kind: [(fid, pts, off, box (4,), tags)]} of the places in the cells (an unclipped layer's feature once; a clipped
     land use's pieces each; a map feature in two layers from the infrastructure, whole)."""
     import overture
@@ -254,16 +266,18 @@ def _places(frame, md, keys):
         seen = set()
         for feats in _layers(md, keys, layer):
             memo = feats.__dict__.setdefault("_pl_places", {})
-            fkey = (frame.lat0, frame.lon0, frame.h0)
+            fkey = (frame.lat0, frame.lon0, frame.h0, french_yards)
             mine = memo.get(fkey)
             if mine is None:
                 mine = []
                 ids = getattr(feats, "ids", None)
                 src = feats.attrs.get("src_record")
                 for i in range(len(feats.kind)):
-                    if int(feats.kind[i]) != mapgeom.POLYGON or not _maybe(feats, i):
+                    if int(feats.kind[i]) != mapgeom.POLYGON:
                         continue
-                    kind = kind_of(feats, i, layer)
+                    kind = kind_of(feats, i, layer) if _maybe(feats, i) else None
+                    if kind is None and french_yards and layer == 'land_use' and _industrial(feats, i):
+                        kind = 'industry'
                     if kind is None:
                         continue
                     r = _rings(feats, frame, i)
@@ -1156,7 +1170,56 @@ def _keys_of(frame, box):
         return []
 
 
-def tile_rows(frame, box, md, elev, roads=(), country=None, keys=None, clearance=None):
+def yard_surfaces(chunks, drives, paved_drives, decks, walks, stalls):
+    """Rendered surfaces to protect inside both industrial and construction yards."""
+    import rails
+
+    rail_materials = (rails.STREET_TRACK['m'], rails.BALLAST['m'])
+    access = [*paved_drives, *((ch['n'], ch['w'] / 2) for ch in decks)]
+    access.extend((ch['n'], ch['w'] / 2) for ch in chunks
+                  if ch.get('m') in rail_materials and len(ch.get('n', ())) >= 2)
+    return chunks, drives, access, walks or (), stalls or ()
+
+
+def _french_site_rows(frame, box, md, keys, elev, roads, sites, segment, buildings, surface_inputs, obstacles,
+                      occupied, clearance):
+    import evchargers
+    import frindustrialyards
+    import frworksiteprops
+    import parking
+    import sidewalks
+    import signplacement
+
+    chunks, drives, access, walks, stalls = surface_inputs
+    terrain = evchargers.pavement(chunks, roads, drives)
+    rings = [*terrain.rings]
+    for points, offsets in (_parking(frame, md, keys, box), _water(frame, md, keys, box, pad=20.)):
+        rings.extend(points[a:b] for a, b in zip(offsets, offsets[1:]))
+    for walk in walks:
+        if 'corner' in walk or len(walk.get('pts', ())) >= 2:
+            curb, back = sidewalks._slab_edges(walk)
+            rings.append(np.vstack((curb, back[::-1])))
+    for stall in stalls:
+        x, y, _, bearing = stall[:4]
+        angle = math.radians(bearing)
+        width, depth = (stall[5:7] if len(stall) >= 7 else (parking.LOT_SPOT_W_M, parking.LOT_SPOT_D_M)
+                        if len(stall) == 5 else (parking.SPOT_W_M, parking.SPOT_LEN_M))
+        u = np.array([math.cos(angle), math.sin(angle)]) * depth/2
+        v = np.array([-math.sin(angle), math.cos(angle)]) * width/2
+        rings.append(np.array([x, y]) + np.array([-u-v, u-v, u+v, -u+v]))
+    corridors = [(spec.width / 2., line) for _, spec, line, _ in roads if len(line) >= 2]
+    corridors.extend((half, line) for line, half in access)
+    surface = signplacement.pavement(corridors, rings)
+    rows = frworksiteprops.rows(frame, box, elev, sites.get('construction', ()), surface=surface,
+                               obstacles=obstacles, occupied=occupied, clearance=clearance)
+    rows.extend(frindustrialyards.rows(frame, box, elev, sites.get('industry', ()), segment=segment,
+                                       buildings=buildings, surface=surface, obstacles=obstacles,
+                                       occupied=[*occupied, *rows], clearance=clearance))
+    return rows
+
+
+def tile_rows(frame, box, md, elev, roads=(), country=None, keys=None, clearance=None, *, french_yards=None,
+              obstacles=None, occupied=()):
     """Forest rows of the places in a road tile's box (x0, y0, x1, y1) in frame. roads: build_tile's roads_out rows
     (the carriageways near the tile); country: ISO alpha-2 of the tile; clearance: its furniture.RoadClearance (the
     tower cranes kept off every drawn carriageway and deck). md None: none."""
@@ -1166,13 +1229,13 @@ def tile_rows(frame, box, md, elev, roads=(), country=None, keys=None, clearance
         keys = _keys_of(frame, box)
         if not keys:
             return []
-    places = _places(frame, md, keys)
+    places = _places(frame, md, keys, french_yards=french_yards is not None)
     if not places:
         return []
     lat = float(frame.lat0)
     seg = _segments(roads)
     rows = []
-    need_b = any(k in places for k in ("solar_gen", "solar_plant", "terminal", "trailer", "caravan_site"))
+    need_b = any(k in places for k in ("solar_gen", "solar_plant", "terminal", "trailer", "caravan_site", "industry"))
     blds = _buildings(frame, md, keys, box) if need_b else (np.zeros((0, 2)), np.zeros(1, np.int64))
     need_w = "terminal" in places or "marina" in places
     water = _water(frame, md, keys, box) if need_w else (np.zeros((0, 2)), np.zeros(1, np.int64))
@@ -1188,4 +1251,12 @@ def tile_rows(frame, box, md, elev, roads=(), country=None, keys=None, clearance
             raise
         except Exception as ex:
             log.warning("places: %s: %s: %s", name, type(ex).__name__, ex)
+    if french_yards is not None and obstacles is not None and ("construction" in places or "industry" in places):
+        try:
+            rows.extend(_french_site_rows(frame, box, md, keys, elev, roads, places, seg, blds, french_yards,
+                                          obstacles, [*occupied, *rows], clearance))
+        except fast.NativeMissing:
+            raise
+        except Exception as ex:
+            log.warning("French industrial and construction props: %s: %s", type(ex).__name__, ex)
     return rows
