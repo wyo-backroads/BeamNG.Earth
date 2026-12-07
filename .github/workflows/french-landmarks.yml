@@ -1,0 +1,27 @@
+name: French landmark regression
+
+on:
+  push:
+    branches: [french-road-sign-addon]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  BNE_TELEMETRY: "off"
+  BNGE_QUALITY_GATE: "1"
+
+jobs:
+  landmarks:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install server dependencies
+        run: python -m pip install -r server/requirements.txt
+      - name: Check cathedral and church generation
+        run: python tools/run_tests.py test_fr_landmark_buildings test_fr_landmark_families test_fr_church_runtime --par 3
