@@ -181,6 +181,8 @@ local block = nil       -- committed terrain block { cx, cy, x0, y0, x1, y1, flo
 local anchorId = nil    -- current (committed) anchor
 local session = nil     -- server session of the current anchor (switchAnchor; nil = not told)
 local doneReceived = false
+local rebaseFill = false -- replacing the old anchor, through far_done and the last required swap
+local slowWait = 0       -- frames left in this anchor's import cooldown
 local missingAsked = {} -- key -> clock when far_missing asked for it again (current anchor; groupReady)
 local missingOut = nil  -- keys to ask for (takeMissing: core.lua sends far_missing), nil when none
 local seqN = 0          -- arrival counter of far_tile messages
@@ -783,22 +785,30 @@ M.PREVIEW_LIFT_MIN_M = 5
 -- (0.03 drew the lifted tiles' skirts as dark lines on hillsides as the 3D map's detail steps came, Rapid City
 -- 2026-11-07; a coarse tile showing through in places is the lesser evil)
 M.PREVIEW_LIFT_EYE_SHARE = 0.008    -- at most this share of the eye's height (never seen from up there)
-local preview = {on = false, eye = 0}
+-- (on: the requested mode, the only thing the frame reads (previewPending / previewGroup); owed: a shutdown's tile
+-- cleanup not yet finished. Kept apart (tq263 r263d): a shutdown that throws part way turns the preview off at once,
+-- so the frames between attempts preview no new tile and show no hidden one again, and only the cleanup is retried)
+local preview = {on = false, eye = 0, owed = false}
 
 function M.setPreview(on, eye)
-  on = on and true or false
   preview.eye = tonumber(eye) or 0
-  if on == preview.on then return end
-  preview.on = on
-  if not on then          -- (back to the swap's own rule: previewed tiles hidden until their group starts)
-    for _, inst in pairs(pending) do
-      if inst.preview then
-        local o = getObj(inst)
-        if o then setHidden(o, true); writePos(o, inst, 0) end
-        inst.hidden, inst.off, inst.preview = true, 0, nil
-      end
+  if on then preview.on, preview.owed = true, false return end   -- (tiles still previewed are wanted again)
+  if not preview.on and not preview.owed then return end         -- (the closed map: nothing owed, no tile walk)
+  preview.on, preview.owed = false, true
+  -- (back to the swap's own rule: previewed tiles hidden until their group starts. Each field is recorded right
+  -- after the engine call that made it true and before the next one (tq263 r263e): a failing writePos leaves the tile
+  -- known hidden (a group start shows it again, refresh) and still flagged, so a retry redoes it and a reopened
+  -- preview takes it again (previewGroup / previewPending reconsider a flagged tile that is hidden))
+  for _, inst in pairs(pending) do
+    if inst.preview then
+      local o = getObj(inst)
+      if o then setHidden(o, true) end
+      inst.hidden = true
+      if o then writePos(o, inst, 0) end
+      inst.off, inst.preview = 0, nil
     end
   end
+  preview.owed = false
 end
 
 local function previewGroup(g)
@@ -814,12 +824,11 @@ local function previewGroup(g)
   end
   for _, key in ipairs(g.add) do
     local a = pending[key]
-    if a and a.loaded and not a.failed and not a.preview and visibleCover(coverOf(a)) then
+    if a and a.loaded and not a.failed and (not a.preview or a.hidden) and visibleCover(coverOf(a)) then
       local o = getObj(a)
-      if o then
-        writePos(o, a, lift)
-        setHidden(o, false)
-        a.off, a.hidden, a.preview = lift, false, true
+      if o then          -- (each field recorded after its own call: a failing setHidden leaves the lift known)
+        writePos(o, a, lift); a.off = lift
+        setHidden(o, false); a.hidden, a.preview = false, true
       end
     end
   end
@@ -830,12 +839,11 @@ end
 local function previewPending()
   local lift = max(M.PREVIEW_LIFT_MIN_M, min(200, preview.eye * M.PREVIEW_LIFT_EYE_SHARE * 0.5))
   for _, a in pairs(pending) do
-    if a.loaded and not a.failed and not a.preview and not a.prefetch and visibleCover(coverOf(a)) then
+    if a.loaded and not a.failed and (not a.preview or a.hidden) and not a.prefetch and visibleCover(coverOf(a)) then
       local o = getObj(a)
       if o then
-        writePos(o, a, lift)
-        setHidden(o, false)
-        a.off, a.hidden, a.preview = lift, false, true
+        writePos(o, a, lift); a.off = lift
+        setHidden(o, false); a.hidden, a.preview = false, true
       end
     end
   end
@@ -1459,6 +1467,7 @@ function M.switchAnchor(newAnchorId, keepOld, blk, newSession, newAnchor)
 end
 
 switchAnchor = function(newAnchorId, keepOld, blk, newSession, newAnchor)
+  slowWait, rebaseFill = 0, keepOld
   finishAll()
   dropAllSpares()
   ensureMaterial()
@@ -1651,10 +1660,24 @@ end
 
 -- The shown tile containing (x, y) in `set` (live, or old with anchor a: keys 'a/L_i_j'), finest
 -- level first, from the exact level up: at most MAX_LEVEL - exactLevel + 1 table lookups.
+-- (the live set's key of each level kept while the player stays in its cell: no number formatting a frame for the
+-- exactMiss metric, tq263. Cells 0 are not kept: floor can give -0, which formats as '-0' but compares equal to 0.)
+local liveKeys = {}            -- level -> { ix, iy, key }
 local function shownAt(set, sess, a, x, y)
   for l = exactLevel, M.MAX_LEVEL do
     local s = lattice.L0 * 2 ^ l
-    local k = l .. '_' .. floor(x / s) .. '_' .. floor(y / s)
+    local ix, iy = floor(x / s), floor(y / s)
+    local k
+    local c = a == nil and ix ~= 0 and iy ~= 0 and liveKeys[l]
+    if c and c[1] == ix and c[2] == iy then
+      k = c[3]
+    else
+      k = l .. '_' .. ix .. '_' .. iy
+      if a == nil and ix ~= 0 and iy ~= 0 then
+        local e = liveKeys[l]
+        if e then e[1], e[2], e[3] = ix, iy, k else liveKeys[l] = { ix, iy, k } end
+      end
+    end
     local inst = set[a ~= nil and oldKey(sess, a, k) or k]
     if inst and inst.shown and not inst.failed and not inst.doomed then return inst end
   end
@@ -1689,16 +1712,26 @@ end
 -- drive, 2026-11-05, with nothing saying which)
 M.SLOW_UNIT_MS = 30
 M.SLOW_UNIT_LOGS = 20
+M.SLOW_UNIT_ALWAYS_MS = 500   -- ... but one this slow is always logged (a 5.3 s createObject, 2026-11-28)
+-- createObject / material creation are synchronous and engine-side, sometimes 30-210 ms (once 5.3 s); the governor
+-- charges an import after it runs. Space out further imports unless a cover or rebase needs the tile.
+M.SLOW_WAIT_MS = 50
+M.SLOW_WAIT_FRAMES = 4   -- (3 frames skipped)
 local slowLogged = 0
+local slowLast = nil
 local function slowUnit(kind, ms, what)
+  if ms >= M.SLOW_WAIT_MS and (kind == 'spawn' or kind == 'material') then slowWait = M.SLOW_WAIT_FRAMES end
   if ms < M.SLOW_UNIT_MS then return end
   counters.slowUnits = (counters.slowUnits or 0) + 1
-  if slowLogged >= M.SLOW_UNIT_LOGS then return end
+  slowLast = string.format('far %s %.0f ms: %s', kind, ms, what)
+  if slowLogged >= M.SLOW_UNIT_LOGS and ms < M.SLOW_UNIT_ALWAYS_MS then return end
   slowLogged = slowLogged + 1
   log('W', 'beamngEarth', string.format('far field: one %s took %.1f ms (%s)', kind, ms, what))
 end
+-- The last slow unit since the previous call (nil: none), for the perf hitch line (core noteHitch).
+function M.takeSlowUnit() local s = slowLast; slowLast = nil; return s end
 
-function M.update(gov, dt, cam, player)
+function M.update(gov, dt, cam, player, urgentImports)
   clock = clock + min(max(dt or 0, 0), M.MAX_DT)
   local now = gov.clock
   local units = 0
@@ -1718,6 +1751,7 @@ function M.update(gov, dt, cam, player)
 
   -- 2. start swap groups whose adds are all loaded, in order; groups sharing a key wait for the
   --    earlier one to finish
+  -- (no swap group, the usual steady state: no busy / kept tables made a frame, tq263)
   local busy = #groups > 0 and {} or nil
   for _, g in ipairs(groups) do
     if g.state == 'run' then
@@ -1727,6 +1761,7 @@ function M.update(gov, dt, cam, player)
   end
   local stop = false
   if preview.on then previewPending() end
+  if #groups > 0 then busy = busy or {} end
   for _, g in ipairs(groups) do
     if g.state == 'wait' and preview.on then previewGroup(g) end
     if g.state == 'wait' then
@@ -1794,9 +1829,12 @@ function M.update(gov, dt, cam, player)
   --    own imagery material gets the Material first, as a separate unit (satmat.lua); a re-sent key
   --    or a sibling sharing the name re-uses it for free.
   local imported = false
-  -- Material setup changes only the selected tile's readiness. Keep its rank between the two units.
-  local inst = peekImport(cam)
-  while inst do
+  if slowWait > 0 then slowWait = slowWait - 1 end
+  local inst, main
+  while slowWait == 0 or urgentImports or rebaseFill do
+    -- Material setup changes readiness only. Keep this tile's rank until it is spawned.
+    if not inst then inst, main = peekImport(cam) end
+    if not inst or (slowWait > 0 and not main) then break end
     if inst.material and not inst.mat and not inst.matFailed then
       if not satmat.exists(inst.material) then
         if not gov:try('material', 'far') then break end
@@ -1840,7 +1878,7 @@ function M.update(gov, dt, cam, player)
       slowUnit('spawn', inst.importMs, string.format('%s %s, material %s', kind, tostring(inst.key), tostring(inst.mat or inst.material)))
       units = units + 1
       imported = true
-      inst = peekImport(cam)
+      inst = nil
     end
   end
 
@@ -1863,9 +1901,10 @@ function M.update(gov, dt, cam, player)
 
   -- 5. after a rebase: once far_done came and everything received is shown, the previous anchor's
   --    tiles go (progressively, through the delete queue)
-  if doneReceived and oldCount > 0 and #groups == 0 and pendingMainCount() == 0 then
+  if rebaseFill and doneReceived and #groups == 0 and pendingMainCount() == 0 then
     for _, inst in pairs(old) do doom(inst, false) end
     old, oldCount, oldFrames = {}, 0, {}
+    rebaseFill = false
   end
 
   -- 6. deletes; then the materials no object uses any more (never before their last object).
@@ -1941,6 +1980,7 @@ function M.forget()
   mainQ, mH, mT, preQ, pH, pT, nQueued = {}, 1, 0, {}, 1, 0, 0
   groups, activeGroups, removals, rH, rT = {}, 0, {}, 1, 0
   anchorId, doneReceived, block, session = nil, false, nil, nil
+  slowWait, rebaseFill = 0, false
   missingAsked, missingOut, standIns = {}, nil, {}
   matOf, doomedAnchor, doomedSession, doomedFolder = {}, {}, {}, {}
   spares, spareById, spareFirst, spareLast = {}, {}, nil, nil

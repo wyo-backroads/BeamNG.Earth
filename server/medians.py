@@ -154,7 +154,7 @@ def flags_of(spec, deck=False, country=None):
             (8 if spec.urban and not (sweden and kmh >= roadsmod.NO_WALK_KMH) else 0) | (16 if wide else 0) | (32 if spec.cls == "motorway" else 0) | (64 if deck else 0))
 
 
-def modules(roads_near, box, left_hand=False, country=None, mapped_rows=(), decks=()):
+def modules(roads_near, box, left_hand=False, country=None, mapped_rows=(), decks=(), bands=None):
     """medians.rs median_modules' (k, 11) for the ground carriageways roads_near ((fid, spec, centreline (k, >= 2),
     ...)) and the bridge decks ((fid, spec, xy (k, 2), z (k,), ...): BridgeProfiles.parts)."""
     import roads as roadsmod
@@ -168,6 +168,8 @@ def modules(roads_near, box, left_hand=False, country=None, mapped_rows=(), deck
         if len(xy) < 2 or spec is None:
             continue
         f = flags_of(spec, z is not None, country)
+        if bands and f & 1 and z is None and bands.intersects(xy, spec.width / 2 + MAX_GAP_M):
+            f &= ~1  # Keep this carriageway as an obstacle to other runs.
         pts.append(xy)
         zs.append(np.zeros(len(xy)) if z is None else z.reshape(-1))
         off.append(off[-1] + len(xy))
@@ -357,7 +359,7 @@ def tile_rows(frame, roads_near, box, elev, left_hand=False, country=None, mappe
         x0, y0, x1, y1 = box
         pad = MAX_GAP_M / 2. + MODULE_M
         search = x0 - pad, y0 - pad, x1 + pad, y1 + pad
-    mods = modules(roads_near, search, left_hand, country, mapped_rows, decks)
+    mods = modules(roads_near, search, left_hand, country, mapped_rows, decks, getattr(elev, "content_bands", None))
     split = []
     if french and len(mods):
         from geotiles import box_owns

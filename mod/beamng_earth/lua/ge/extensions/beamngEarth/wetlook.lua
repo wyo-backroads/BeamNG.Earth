@@ -15,7 +15,7 @@
 -- Grip (the user, 2026-11-26: "grip should follow the weather shown in game", "yes, plus deep-water aquaplaning"):
 -- the own model's wetness (the rain shown, not the snowstate, which winter.lua has itself) as a road condition, dry /
 -- damp / wet (M.gripCond), handed to winter.lua at its changes only (setShown: its ground-model retune, the wetter of it
--- and the real road, its AI margins); with the setting 'Wet roads' (weather.lua WET_GRIP) on, whether or not the wet
+-- and the real road, its AI margins); with the setting 'Wet road grip' (weather.lua WET_GRIP) on, whether or not the wet
 -- look is. The puddles shown (their alpha step) and the rain's water film go to aquaplane.lua (the player's car).
 --
 -- Not here: the city carriageways are terrain under the aerial photo (the layer bngEarthGroundAsphalt; winter
@@ -31,6 +31,7 @@ M.LEVELS = 4              -- wetness steps (0 dry .. LEVELS soaked)
 M.BATCH = 1
 M.LOOK_MAX = 64           -- ... and at most this many looked at a frame (those already on the step's values are skipped)
 M.LEVEL_HYST = 0.04       -- a step changes only this far past its boundary (no back and forth at a boundary in showers)
+M.instanceClasses = nil   -- classes whose colour is not written (roadstate.lua: their tiles' instance colour does it)
 M.CHECK_S = 2             -- the wetness looked at this often
 M.WET_TAU_S = 240         -- own model: wetting time constant in rain (to ~63 %)
 M.DRY_S = 2700            -- own model: drying from soaked to dry after the rain without the weather's figures (45 min)
@@ -317,6 +318,7 @@ local known = nil         -- name -> class of the materials seen (nil: not scann
 local classes = {}        -- name -> class or false: M.classOf of every material name met (a rescan classifies new ones only)
 local timer, rescan = 0, 0
 local puddle = 0          -- the puddles' step applied
+local gripPuddle = 0      -- the puddles' step of the water the grip may use (puddleRefGrip: aquaplane.lua)
 local grip = nil          -- the grip condition handed to winter.lua (nil dry)
 local road, roadPlace = nil, nil    -- W1's road wetness shown (M.roadStep) and winter.place's place it is for
 M.writes, M.source = 0, 'none'
@@ -477,6 +479,20 @@ local function queueSort(a, b)
   return a > b
 end
 
+function M.copyDryFields(name, source, copy)
+  -- Old tiles may survive reconnect. When local ownership ends, the clone
+  -- follows the same global wet-look class as its source.
+  M.NAMES['bne_rs_local_' .. name] = M.classOf(name)
+  local o = orig[name]
+  if not o then return end
+  if o.ours.color and source:getField('baseColorFactor', 0) == o.ours.color then
+    copy:setField('baseColorFactor', 0, table.concat(o.color, ' '))
+  end
+  if o.ours.rough and source:getField('roughnessFactor', 0) == o.ours.rough then
+    copy:setField('roughnessFactor', 0, tostring(o.rough or 1))
+  end
+end
+
 local function writeOne(name, k)
   local m = scenetree.findObject(name)
   if not m then orig[name] = nil return end
@@ -533,6 +549,39 @@ local function startLevel(k)
   end
   table.sort(queue, queueSort)
   if #queue == 0 then queue = nil end
+end
+
+local ordinaryClass, ordinaryWrite = M.classOf, writeOne
+
+function M.setInstanceClasses(owns)
+  if M.instanceClasses == owns then return end
+  M.instanceClasses = owns
+  M.classOf, writeOne = ordinaryClass, ordinaryWrite
+  if owns then
+    M.classOf = function(name)
+      if not owns(name) then return ordinaryClass(name) end
+      local base = name:match('^bne_rs_local_(.+)$') or name
+      local cls = ordinaryClass(base)
+      if not cls then
+        cls = name:match('^bne_rs_deck_') and 'asphalt' or name:match('^bne_rs_walk_') and 'concrete'
+          or name:match('^bne_rs_line_') and 'marking'
+      end
+      if cls then
+        local key = 'roadstate_' .. cls
+        M.CLASSES[key] = M.CLASSES[key] or { 0, M.CLASSES[cls][2] }
+        return key
+      end
+    end
+    writeOne = function(name, k)
+      -- A retained alias may already carry a global tint after reconnect.
+      -- Release it through the ordinary queued writer before its first local step.
+      if owns(name) and orig[name] and orig[name].ours.color then ordinaryWrite(name, 0) end
+      ordinaryWrite(name, k)
+    end
+  end
+  classes = {}
+  for name, o in pairs(orig) do o.class = M.classOf(name) or o.class end
+  if level > 0 then startLevel(level) end
 end
 
 -- W1's road condition under the car ('dry', 'wet', 'packed' ...), or nil without a road surface state: winter.lua's
@@ -640,6 +689,12 @@ function M.update(dt, rainMmH, on, gripOn, src, env)
   local w, wsrc = M.wetOf(on, road, own)
   M.source = wsrc
   setPuddles(step or M.puddleStep(w))
+  -- (aquaplaning's water: the old look's server road wetness only while the server's rain film may set the grip,
+  -- winter.serverWet / weather.serverWetGrip; else the own model's, the rain shown. The puddles drawn keep the raw rows.
+  -- The new look's step is the wet state of the weather shown already. Codex r279-round2 P2)
+  local wm = package.loaded['beamngEarth/winter']
+  if step or road == nil or not (wm and wm.serverWet) or wm.serverWet() then gripPuddle = step or M.puddleStep(w)
+  else gripPuddle = M.puddleStep((M.wetOf(on, nil, own))) end
   local k = M.levelStep(w, level)
   if k ~= level then
     startLevel(k)
@@ -652,8 +707,7 @@ function M.update(dt, rainMmH, on, gripOn, src, env)
     table.sort(queue, queueSort)
     if #queue == 0 then queue = nil end
   end
-  return level > 0 or own > 0 or queue ~= nil or grip ~= nil or puddle > 0 or (M.v2 and ws ~= nil and ws.active())
-    or (road or 0) > 0
+  return M.active()
 end
 
 -- The new puddle look on or off (weather.lua, the setting): off puts the material's own values back at once and the
@@ -698,15 +752,24 @@ function M.debugNames(class)
 end
 
 function M.level() return level end
+-- Is anything of the look, the grip or the road wetness still applied (update's answer, read from the state: weather.lua
+-- after an update that threw, tq265)?
+function M.active()
+  return level > 0 or own > 0 or queue ~= nil or grip ~= nil or puddle > 0 or (M.v2 and ws ~= nil and ws.active())
+    or (road or 0) > 0
+end
 function M.wetness() return own end
 function M.roadWetness() return road end      -- (W1's road wetness shown, nil: none)
 function M.grip() return grip end
 -- The puddles' alpha threshold shown now (255: none; aquaplane.lua's water depth in them).
 function M.puddleRefShown() return refOf(puddle) end
+-- The puddles' threshold of the water the grip may use (aquaplane.lua; 255: none): puddleRefShown's, but the old look's
+-- server road wetness left out while the server's rain film may not set the grip (a preset, a guest, Codex r279-round2).
+function M.puddleRefGrip() return refOf(math.min(gripPuddle, puddle)) end
 
 -- The level goes: nothing to restore (the materials load again with the next level); state cleared.
 function M.reset()
-  own, level, queue, orig, known, timer, rescan, puddle = 0, 0, nil, {}, nil, 0, 0, 0
+  own, level, queue, orig, known, timer, rescan, puddle, gripPuddle = 0, 0, nil, {}, nil, 0, 0, 0, 0
   classes = {}
   road, roadPlace = nil, nil
   look, horizon, env = nil, { timer = 0, city = nil, pending = nil }, nil   -- (the material and the level info load again)

@@ -386,6 +386,9 @@ def extend(frame,roads,box,elev,mapped,decks=(),*,context=None,gore_plans=(),fre
         identity=road_key(fid, line)
         if identity in seen:continue
         seen.add(identity)
+        bands = getattr(elev, "content_bands", None)
+        if bands and bands.intersects(line, spec.width / 2 + 3.0):
+            continue
         length=f._arclen(line)[-1]
         if length<4:continue
         count=max(1,int(math.ceil(length/g.MODULE_STEP_M)))

@@ -1809,6 +1809,8 @@ def _exit_boards(frame, graph, rings, places, urban_fn, mesh, clearance, route_t
             continue
         p, facing, turn = hit
         layout = frroadmesh.local_layout([dict(panel, turn=turn) for panel in candidate], max_base=max_base)
+        if mesh.excluded(p, layout[2]):
+            continue
         frroadmesh.local_direction(mesh, p, facing, layout)
         clearance.occupied.append((p[:2], max(3.8, layout[2] / 2 + 1.8), None))
         lat, lon, _ = frame.enu_to_geodetic(*leave.vertex)
@@ -2023,8 +2025,9 @@ def add(
                     across={p['turn'] for p in candidate} == {'left', 'right'},
                     owner_width=owner_width,
                 )
-                if hit is not None:
+                if hit is not None and not mesh.excluded(hit[0], layout[2]):
                     break
+                hit = None
         if hit is not None:
             p, into, surveyed_position, _, yield_top = hit
             frroadmesh.local_direction(mesh, p, into, layout, yield_top=yield_top)
@@ -2088,8 +2091,9 @@ def add(
                                 advance_hosts=None if roundabout else hosts, owner_width=owner_width,
                                 roundabout=roundabout, compact_roundabout=compact,
                                 close_diagram=compact and diagram[width_at] == COMPACT_DIAGRAM_WIDTH_M)
-                if hit is not None:
+                if hit is not None and not mesh.excluded(hit[0], diagram[width_at]):
                     break
+                hit = None
             if hit is None:
                 continue
             p, into, _, station, _ = hit

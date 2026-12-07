@@ -17,6 +17,7 @@ import numpy as np
 
 ROOT=Path(__file__).resolve().parents[2]
 sys.path[:0]=[str(ROOT/'server'),str(ROOT/'tools')]
+import droprails
 import euguardrails as eu
 import frroadmesh as faces
 import frstreets
@@ -242,16 +243,34 @@ class RailsTest(unittest.TestCase):
             sp = sp._replace(cls=cls, oneway=link, urban=urban, sides=sides)
             return [(fid, sp, points, lon)]
 
-        for cls, link in [('primary', False), ('secondary', False), ('motorway', True), ('trunk', True)]:
-            with self.subTest(cls=cls, link=link):
-                rr = road(cls, link=link)
+        box = (0., -20., 512., 40.)
+        halves = ((0., -20., 256., 40.), (256., -20., 512., 40.))
+        for cls in ('motorway', 'trunk'):
+            with self.subTest(cls=cls):
+                rr = road(cls, link=True)
                 rows = self.rows(rr=rr)
                 self.assertGreater(len(rows), 300)
                 self.assertEqual({r[2] for r in rows}, {-4.5, 4.5})
                 self.assertEqual({r[0] for r in rows}, {eu.group_index('FR')})
-                left = self.rows(box=(0., -20., 256., 40.), rr=rr)
-                right = self.rows(box=(256., -20., 512., 40.), rr=rr)
+                left, right = (self.rows(box=half, rr=rr) for half in halves)
                 self.assertEqual(sorted(rows), sorted(left + right))
+
+        def bank(lat, lon):
+            x, y, _ = self.frame.geodetic_to_enu(lat, lon, 0.)
+            return np.where((150. < x) & (x < 360.) & (y < -5.5), -10., 0.)
+
+        with mock.patch.dict(os.environ, {'BNE_DROP_RAILS': 'off'}):
+            for cls in ('primary', 'secondary'):
+                with self.subTest(cls=cls):
+                    rr = road(cls)
+                    self.assertEqual(self.rows(rr=rr), [])
+                    self.assertEqual(droprails.tile_rows(self.frame, rr, box, flat, french_verges=True), [])
+                    rows = droprails.tile_rows(self.frame, rr, box, bank, french_verges=True)
+                    self.assertEqual({r[0] for r in rows}, {droprails.G_RAIL, droprails.G_START, droprails.G_END})
+                    self.assertTrue(all(r[2] < 0. for r in rows))
+                    left, right = (droprails.tile_rows(self.frame, rr, half, bank, french_verges=True) for half in halves)
+                    self.assertEqual(sorted(rows), sorted(left + right))
+
         self.assertEqual(self.rows(rr=road('secondary', urban=True)), [])
         self.assertEqual(self.rows(rr=road('primary', sides=(1,))), [])
         self.assertEqual(self.rows(rr=road('residential')), [])
@@ -308,7 +327,7 @@ class SignsTest(unittest.TestCase):
         text=text[np.max(text[:,:,2],axis=1)<3.51]  # route cartouches are above
         self.assertLess(arrows[:,:,2].max(),text[:,:,2].min()-.1)
         self.assertEqual(faces.route_colour('N83'),signmesh.RED)
-        self.assertEqual(faces.route_colour('M884'),signmesh.BLUE)
+        self.assertEqual(faces.route_colour('M884'),signmesh.CYAN_ROUTE)
 
     def test_new_assets_have_lods_finite_normals_and_small_collision(self):
         for family in eu.FAMILIES:

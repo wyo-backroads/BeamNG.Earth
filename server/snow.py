@@ -14,6 +14,7 @@ Neither set: no service, no tracker work, no message (the server's output is the
 
 Never in plans, cell facts or the decision archives (revisit.NOT_SWITCHES has both): the state is live.
 """
+import asyncio
 import logging
 import math
 import os
@@ -50,6 +51,7 @@ RETRY_S = 300.0             # ... or after a failed fetch: at most this long, ..
 RETRY_FAST_S = 15.0         # ... from this, doubling (netfetch's background requests: one per 10 s, dropped while a
                             # teleport loads: Pikes Peak's first state waited the whole 300 s, 2026-11-27)
 TIMEOUT_S = weather.TIMEOUT_S
+PACK_ANCHOR_WAIT_S = 1.0
 # A teleport: the player this far from its last pose AND from the place of the shared table (its state's site): the
 # table is that other place's, dropped until this place's state is in (no snow rather than another place's snow: Valdez,
 # Alaska's deep snow drawn over Pikes Peak for 5 min, 2026-11-27). A rebase or a short hop keeps it.
@@ -111,14 +113,18 @@ def hour_index(times, now):
 
 def regime_at(lat, lon):
     """The plow regime 0..4 from the climate (the Koppen-Geiger class at the point: snow.rs regime_of_koppen)."""
+    return regime_lookup(lat, lon)[0]
+
+
+def regime_lookup(lat, lon):
     import climate
     fast.require(NATIVE, "snow regime")
     try:
         k = climate.koppen_at(lat, lon)
     except Exception as e:      # (the climate map missing: a source install without it)
         log.warning("snow: no climate class at %.3f, %.3f (%s): regime M2", lat, lon, e)
-        return 2
-    return int(fast._ef.snow_regime(int(k)))
+        return 2, False
+    return int(fast._ef.snow_regime(int(k))), True
 
 
 def _mm(v01):
@@ -133,10 +139,14 @@ def message(recs, upto, t, lat, lon, z_site, z_cell, regime, prev_bin=-1, src="r
     look (snowroad.rs look: zone shares, paint, decks, sidewalks, bank bins from prev_banks, dirt). winter False: the
     wet-road part only (conditions dry / damp / wet: snow.rs wet_only; no ground snow, bands or lake ice)."""
     fast.require(NATIVE, "snow state")
-    names = fast._ef.snow_conditions()
     lat_e2 = int(round(lat * 100))
     g, roads, bands, lake = fast._ef.snow_state(np.ascontiguousarray(recs, np.int32), int(upto), int(z_site),
                                                 int(z_cell), lat_e2, int(built), 0, False, int(regime), int(prev_bin))
+    return _message_parts(g, roads, bands, lake, t, lat, lon, z_site, z_cell, regime, src, raw, winter, prev_banks)
+
+
+def _message_parts(g, roads, bands, lake, t, lat, lon, z_site, z_cell, regime, src, raw, winter, prev_banks):
+    names = fast._ef.snow_conditions()
     if not winter:
         roads = [[fast._ef.snow_wet_only(r[0])] + list(r[1:3]) + [fast._ef.snow_wet_only(r[3]), 0, 0] + list(r[6:])
                  for r in roads]
@@ -268,6 +278,31 @@ def _drawn(t):
     return t if t is not None and (any(r[1] > 0 for r in t[0]) or t[2] > 0) else None
 
 
+def load_pack(net, cache_dir):
+    """Pin real winter's pack before the worker processes start."""
+    if WINTER and MODE == "real":
+        import snowpack
+        return snowpack.open_pack(net, cache_dir)
+    return None
+
+
+def make(dem, net, cache_dir, pack):
+    """The runtime snow source. Wet roads and explicit presets also work on their own."""
+    if not ON:
+        return None
+    import snowcover
+
+    field = None
+    if WINTER and snowcover.ON:
+        import snowfield
+        if pack is not None:
+            field = snowfield.PackField(pack)
+        elif snowfield.ON:
+            field = snowfield.make(dem, net, cache_dir)
+    return Service(fetch=lambda lat, lon, past, ahead: weather.fetch_hourly(lat, lon, past, ahead, net=net),
+                   relief=lambda lat, lon: cell_relief(dem, lat, lon), field=field, pack=pack)
+
+
 class Service:
     """The hourly forcing shared by every connection: fetch (injectable: tests pass a fake) + the (cell, UTC hour)
     cache, one fetch in flight per key. get() blocks: run it in an executor.
@@ -284,13 +319,15 @@ class Service:
     table cut to it (w2_table); None (or failing): the kernel's bands as they are."""
 
     def __init__(self, fetch=None, mode=None, clock=time.time, retry_s=RETRY_S, cover=None, winter=None, relief=None,
-                 retry_fast_s=RETRY_FAST_S, field=None):
+                 retry_fast_s=RETRY_FAST_S, field=None, pack=None):
         self.fetch = fetch if fetch is not None else weather.fetch_hourly
         self.mode = mode or MODE or "real"
         self.winter = (WINTER or self.mode in PRESETS) if winter is None else bool(winter)
         self.window = WINDOW_WINTER if self.winter else WINDOW_WET
-        self.clock, self.retry_s, self.retry_fast_s = clock, retry_s, retry_fast_s
+        self.clock = pack.clock if pack is not None else clock
+        self.retry_s, self.retry_fast_s = retry_s, retry_fast_s
         self.relief = relief
+        self.pack = pack
         self.reliefs = {}           # forcing cell -> its highest ground m (relief's, kept)
         self.cache, self.inflight = {}, {}
         self.lock = threading.Lock()
@@ -302,6 +339,17 @@ class Service:
         self.bank_bins = [-1] * 5    # W3's bank bins (hysteresis)
         self.road_snow = None        # W3: the road skins' winter part (snowroad.wear_snow; Server.wear_arg)
         self.ice = -1
+        # the local road state's dev-only synthetic field (roadstate.FIELD, BNE_RS_FIELD with BNE_ROAD_STATE=local):
+        # this place's forcing from it, at the ground of the forcing cell's centre
+        self.synth = None
+        self.synth_reference = None      # cell-centre DEM sampler installed by RoadState
+        if self.winter and self.mode not in PRESETS:
+            try:
+                import roadstate
+                if roadstate.enabled() and roadstate.FIELD:
+                    self.synth = roadstate.FIELD
+            except ImportError:
+                pass
         self.table_changes = 0
         self.places_left = 0
         self.cover = (cover if cover is not None else _snowcover()) if self.winter else None
@@ -311,6 +359,7 @@ class Service:
         self.field = field if (self.cover is not None and self.mode not in PRESETS) else None
         self.field_busy = False
         self.field_task = None      # (the running ring job: the server's task, field_tick)
+        self.pack_anchor_tasks = set()
         if self.cover is not None:
             # (a preset's provider draws the climatic permanent snow too, as BNE_SNOW's presets; the real state never:
             # snow only where its forcing put it)
@@ -320,6 +369,8 @@ class Service:
         """snowcover's provider: the last table as a uniform Field (None while there is none or no cover in it); with
         the snow field (local weather S1), its cells' tables."""
         if self.field is not None:
+            if self.pack is not None and self.pack.hour() is None:
+                return None
             return self.field.provider(south, west, north, east)
         return self.field_of(self.table)
 
@@ -353,6 +404,16 @@ class Service:
         server re-renders what is shown (Server.snow_changed) and every connection gets {"type": "snow"}."""
         if raw is not None and raw.get("look") is not None:
             Service._commit_roads(self, conn, raw["look"])
+        if self.pack is not None and self.cover is not None and raw is not None:
+            g = raw["ground"]
+            view = {"mode": "real", "cover": int(g[9]), "depth": int(g[8])}
+            with self.lock:
+                changed = self.view != view
+                self.view, self.site = view, raw["site"][:2]
+            if changed:
+                for c in list(getattr(conn.s, "connections", ()) or ()):
+                    c.send({"type": "snow", "snow": dict(view)})
+            return changed
         if self.cover is None or raw is None or not raw.get("bands"):
             return False
         with self.lock:
@@ -393,12 +454,12 @@ class Service:
             return False
         with self.lock:
             site = self.site
-            if self.table is None and self.road_snow is None:
+            if self.table is None and self.road_snow is None and self.view is None:
                 self.site = None
                 return False
             if site is not None and weather.distance_m(site[0], site[1], lat, lon) <= NEW_PLACE_M:
                 return False
-            had = _drawn(self.table) is not None
+            had = _drawn(self.table) is not None or (self.pack is not None and bool(self.view and self.view["cover"]))
             old = self.table
             roads = self.road_snow is not None
             self.table, self.view, self.site = None, None, None
@@ -412,9 +473,28 @@ class Service:
                 Service._changed(self, s, old, None)
             for c in list(getattr(s, "connections", ()) or ()):
                 c.send({"type": "snow", "snow": {"mode": "real", "cover": 0, "depth": 0}})
-        if roads and hasattr(s, "snow_roads_changed"):
+        if roads and hasattr(s, "snow_roads_changed") and self._global_road_clients(s):
             s.snow_roads_changed()
         return True
+
+    async def prepare_pack(self, conn, lat, lon):
+        field = self.field
+        if field is None:
+            return
+        field.pin_home(lat, lon)
+
+        async def load():
+            try:
+                staged = await conn.loop.run_in_executor(None, field.anchor, lat, lon)
+                Service._publish(conn.s, field, staged)
+            except Exception:
+                log.exception("snow pack anchor at %.3f, %.3f", lat, lon)
+
+        task = conn.loop.create_task(load())
+        self.pack_anchor_tasks.add(task)
+        task.add_done_callback(self.pack_anchor_tasks.discard)
+        await asyncio.wait({task}, timeout=PACK_ANCHOR_WAIT_S)
+        self.field_tick(conn, lat, lon)
 
     def field_tick(self, conn, lat, lon, arrived=False):
         """(event loop) The snow field's due work round the player at (lat, lon): the near ring (its own forcing a
@@ -424,6 +504,8 @@ class Service:
         f = self.field
         if f is None or self.field_busy or not (arrived or f.due(lat, lon)):
             return
+        if self.pack is not None:
+            f.pin_home(lat, lon)
         self.field_busy = True
         loop, server = conn.loop, conn.s
 
@@ -464,6 +546,12 @@ class Service:
                 log.error("snow field: no invalidation at all: %s: %s", type(e2).__name__, e2)
         return changed
 
+    @staticmethod
+    def _global_road_clients(server):
+        return getattr(server, "roadstate", None) is None or any(
+            getattr(c, "road_geo", False) and not getattr(c, "road_patch", False)
+            for c in getattr(server, "connections", ()))
+
     def _commit_roads(self, conn, look):
         """(event loop) W3's look of a new state: the bank bins kept for the hysteresis; when the road skins' winter
         part changes (snowroad.wear_snow: a first snowy state, a bank bin moving) the server sends the road tiles
@@ -474,6 +562,8 @@ class Service:
             part = snowroad.wear_snow(look)
             changed = part != self.road_snow
             self.road_snow = part
+        if not self._global_road_clients(conn.s):
+            return False                # (the local road state: each tile its own part, roadstate.RoadState)
         if changed and hasattr(conn.s, "snow_roads_changed"):
             conn.s.snow_roads_changed()
         return changed
@@ -503,27 +593,50 @@ class Service:
                 self.reliefs.pop(next(iter(self.reliefs)))
         return int(z)
 
-    def forcing(self, lat, lon):
+    def forcing(self, lat, lon, now=None, paired=False):
         """(records, times, z_cell, cell lat, cell lon) at (lat, lon) for this UTC hour."""
-        k = self.key(lat, lon, self.clock())
+        k = self.key(lat, lon, self.clock() if now is None else now)
+        local = getattr(self, "local_roads", False)
+        def window(hit):
+            if not local or paired:
+                return hit
+            recs, times, *rest = hit
+            return (recs[1:], times[1:], *rest)
+
         with self.lock:
             hit = self.cache.get(k)
             ev = None if hit is not None else self.inflight.get(k)
             if hit is None and ev is None:
                 self.inflight[k] = threading.Event()
         if hit is not None:
-            return hit
+            return window(hit)
         if ev is not None:
             ev.wait(2 * TIMEOUT_S)
             with self.lock:
                 hit = self.cache.get(k)
             if hit is not None:
-                return hit
+                return window(hit)
             raise IOError("snow: the shared fetch for this cell failed")
         try:
-            recs, times, z_cell, _off = records(self.fetch(k[0], k[1], *self.window))
+            past, ahead = self.window
+            # Pad the relative request by an hour at either end. Replay exactly
+            # the captured UTC hour's window even if the HTTP call crosses it.
+            response = self.fetch(k[0], k[1], past + 2 * int(local), ahead + int(local))
+            recs, times, z_cell, _off = records(response)
             if not times:
                 raise IOError("snow: no hourly data")
+            if local:
+                utc = k[2] * 3600
+                row = hour_index(times, utc)
+                start, end = row - past - 1, row + ahead
+                if not (times[row] <= utc < times[row] + 3600 and start >= 0 and end <= len(times)):
+                    raise IOError("snow: incomplete forcing window for requested UTC hour")
+                times, recs = times[start:end], recs[start:end]
+                if any(b - a != 3600 for a, b in zip(times, times[1:])) or np.any(
+                        recs[:, [F["F_T2M"], F["F_PRECIP"]]] == MISSING):
+                    raise IOError("snow: missing hourly temperature or precipitation")
+                if not isinstance(response.get("elevation"), (int, float)) or not math.isfinite(response["elevation"]):
+                    raise IOError("snow: missing forcing elevation")
             hit = (recs, times, z_cell, k[0], k[1])
             self.fetches += 1
             with self.lock:
@@ -533,13 +646,17 @@ class Service:
         finally:
             with self.lock:
                 self.inflight.pop(k).set()
-        return hit
+        return window(hit)
 
     def get(self, lat, lon, z_site, prev_bin=-1, raw=None):
         """The snowstate message at (lat, lon) with the ground z_site m above sea level (raw: see message; it gets the
         site too, and the cell's relief for the band table)."""
         if self.mode in PRESETS:
             return preset_message(self.mode, lat, lon, prev_bin, raw=raw, prev_banks=self.bank_bins)
+        if self.pack is not None:
+            return self._pack_message(lat, lon, z_site, raw)
+        if self.synth is not None:
+            return self._synth_message(lat, lon, z_site, prev_bin, raw)
         recs, times, z_cell, clat, clon = self.forcing(lat, lon)
         now = self.clock()
         i = hour_index(times, now)
@@ -549,6 +666,50 @@ class Service:
             raw["site"] = (float(lat), float(lon), int(z_site))
             if self.winter and self.cover is not None:
                 raw["relief"] = self.relief_at(clat, clon)
+        return msg
+
+
+    def _pack_message(self, lat, lon, z_site, raw):
+        import snowfield
+        from snowpack import NativePanic, native_call
+
+        pack = self.pack
+        hour = pack.hour()
+        cell = snowfield.pack_cell_of(lat, lon)
+        key = pack.shard_of(*cell)
+        shard = pack.shard(key, "urgent") if hour is not None else None
+        pending = hour is not None and key in pack.refs and shard is None and pack.retryable(key)
+        point = None
+        if shard is not None:
+            try:
+                info = native_call(shard.info, *cell)
+                if info is not None:
+                    point = native_call(shard.point, *cell, hour, int(z_site))
+            except NativePanic as e:
+                pack.fail_shard(key, e)
+        if point is None:
+            g, roads, t, z_cell, regime = [0] * 12, [[0] * 8] * 10, 0, 0, 0
+        else:
+            t, z_cell, regime = (pack.h0 + hour) * 3600, info[0], info[5]
+            g, roads = point
+        if raw is not None:
+            raw["site"] = (float(lat), float(lon), int(z_site))
+            raw["pack_pending"] = pending
+        return _message_parts(g, roads, [], [], t, lat, lon, z_site, z_cell, regime, "pack", raw, True, None)
+
+    def _synth_message(self, lat, lon, z_site, prev_bin, raw):
+        """The snowstate of the synthetic field (roadstate.synth_records) at a site: the field's forcing at the
+        forcing cell's reference ground, the site at its own height, so the
+        point state, W2's band table and the tiles' keys all see the same snowline."""
+        import roadstate
+        z_ref, complete = self.synth_reference(weather.cell(lat, lon))
+        if not complete:
+            raise IOError("snow: synthetic reference DEM is provisional")
+        recs, regime, z_cell = roadstate.synth_records(self.synth, z_ref)
+        msg = message(recs, recs.shape[0] - 1, 0, lat, lon, z_site, z_cell, regime, prev_bin, src=self.synth, raw=raw,
+                      winter=self.winter, prev_banks=self.bank_bins)
+        if raw is not None:
+            raw["site"] = (float(lat), float(lon), int(z_site))
         return msg
 
 
@@ -646,9 +807,11 @@ class Tracker:
                 current = epoch == self.epoch       # (else a teleport since: the old place's state, dropped)
                 if current:
                     self.inflight = False
-                    if msg is None:
+                    if msg is None or raw.get("pack_pending"):
                         self.fails += 1
                         self.retry_at = svc.clock() + max(svc.backoff(self.fails), wait)
+                        if msg is not None:
+                            self.last, self.msg, self.bin = None, msg, msg["ground"][1]
                     else:
                         self.fails = 0
                         self.last, self.msg, self.bin = (lat, lon, h, int(now // 3600)), msg, msg["ground"][1]

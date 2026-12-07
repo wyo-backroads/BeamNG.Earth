@@ -269,6 +269,20 @@ class TileTest(unittest.TestCase):
         self.assertEqual(gs.finish_chargers(FRAME, md, pending, flat, pads, tried, drawn=surface), [])
         self.assertEqual((tried[0][0], tried[0][-1], pads), ('ev', False, []))
 
+    def test_french_deferred_site_checks_deck_bands_before_publication(self):
+        md = ev_md([], [osm_row(5, 100., 100.)])
+        pending, tried, pads = [], [], []
+
+        def elev(la, lo):
+            return flat(la, lo)
+
+        gs.tile_sites(FRAME, 0, 0, md, elev, country='FR', deferred_ev=pending)
+        self.assertEqual(len(gs.finish_chargers(FRAME, md, pending, elev)), 1)
+
+        elev.content_bands = SimpleNamespace(intersects=lambda points, filled: filled)
+        self.assertEqual(gs.finish_chargers(FRAME, md, pending, elev, pads, tried), [])
+        self.assertEqual((tried[0][0], tried[0][-1], pads), ('ev', False, []))
+
     def test_tile_has_chargers(self):
         pads = []
         md = ev_md([("pla-ev", (100.0, 100.0), {"basic_category": "ev_charging_station", "name": "ChargePoint"})], [])

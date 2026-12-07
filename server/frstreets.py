@@ -82,10 +82,12 @@ def place(frame, roads, box, country_at, mesh, names=None, ground=None, obstacle
                 point, tangent = _post(line, spec, width, available, paved, obstacles)
             if wall is not None and (mix or point is None):
                 point, out = wall
+                if mesh.excluded(point, width):
+                    continue
                 frroadmesh.street(mesh, point, -out, name, centre_height=0.0)
                 mount = "wall"
             else:
-                if point is None:
+                if point is None or mesh.excluded(point, width):
                     continue
                 point[2] = obstacles.z(point, point[2])
                 frroadmesh.street(mesh, point, -tangent, name)

@@ -18,7 +18,7 @@
 //! | [`dsp`] | always | `rx.rs` | S5 |
 //! | [`sources`] | `db` | `db/{rb,fcc,wikidata,icecast,nwr,nws}.rs` + the unofficial directories | S7 |
 //! | [`db`] | `db` | `db/region.rs`, `db/build.rs` | S8 |
-//! | [`stream`] | `stream` | `stream/*.rs` | S2-S4 |
+//! | [`stream`] | `stream` | `stream/*.rs` | S2-S4, S6 (`station`, `fixture`, `slot::Tap`) |
 //!
 //! Rules every module keeps (R1_PLAN sections 4.2 and 5):
 //! - [`urlrule`] is the only code that turns a string into something connectable; `stream::http` connects only to
@@ -29,7 +29,7 @@
 //!   the same fades (R2).
 //! - No audio is ever recorded, cached, re-hosted or relayed.
 
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 #![deny(clippy::disallowed_methods)]
 
 pub mod dsp;
@@ -37,6 +37,8 @@ pub mod horizon;
 pub mod key;
 pub mod propagation;
 pub mod text;
+#[path = "db/region.rs"]
+pub mod region;
 pub mod tuner;
 pub mod urlrule;
 mod unicode;

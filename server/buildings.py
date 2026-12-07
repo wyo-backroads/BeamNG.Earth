@@ -783,6 +783,9 @@ MAST_SLENDER = 8.0
 MAST_TOP_SHARE = 0.9        # a building part is a mast only reaching this share of its building's top (or mapped metal)
 CROWN_MIN_M = 60.0          # m: a part of a building this tall with a sloped or curved top and no roof material: metal
 MAST_RGB = (0.62, 0.64, 0.66)
+# (a heightless part fills to the building's height, unless that height is just the parts' own top: within this many m
+# of the tallest known part's top, BNE_PART_FILL_TOL_M)
+PART_FILL_TOL_M = float(os.environ.get("BNE_PART_FILL_TOL_M", "1.0"))
 GREENHOUSE_CLASSES = {"greenhouse", "glasshouse"}
 GREENHOUSE_H = 6.0          # m to the gutter of a commercial block (no height mapped)
 GREENHOUSE_SMALL_M2 = 150.0     # m2: a garden greenhouse this small at most ...
@@ -1393,7 +1396,9 @@ def _plan(ring, attrs, neighbours, lat, lon, look, town, dense, west_town, alpin
                      and (not part or (float(attrs.get("_part_min") or 0.0) > 0.0
                                        and float(attrs.get("_part_min") or 0.0) + h
                                        >= MAST_TOP_SHARE * float(attrs["building_height"]))))):
-        look = custom_look(METALWALL, MAST_RGB)
+        # (a mast keeps the colour mapped on it: the Palace of Culture's spire, Warsaw, is mapped gold, #F2C200, and was
+        # grey steel, 2026-11-17)
+        look = custom_look(METALWALL, parse_color(attrs.get("facade_color")) or MAST_RGB)
         mroof = ROOF_ALIASES.get((attrs.get("roof_shape") or "").lower(), (attrs.get("roof_shape") or "").lower())
         rh_m = mapped_roof_h(mroof, attrs.get("roof_height")) if mroof == "pyramidal" else None
         walls = max(h - rh_m, 1.0) if rh_m else h
@@ -6187,8 +6192,13 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
                 # without a height takes the building's (else its lowest known part's)
                 look = _hash01(str(key), "look")
                 bh = at.get("height")
-                fill = float(bh) if bh is not None and np.isfinite(bh) and bh > 0 else \
-                    min(p[1][0] + p[1][1] for p in bparts if p[1] is not None)
+                known_tops = [p[1][0] + p[1][1] for p in bparts if p[1] is not None]
+                # (... but not where the building's height is just its parts' top: Overture's outline of the Palace of
+                # Culture, Warsaw, is 237 m, its spire's, and its 606 m2 roof part west of the tower, mapped with no
+                # height, was drawn a 0-237 m prism; it takes the lowest part's top, as with no building height, while
+                # a church's heightless tower under a taller outline still takes the outline's, 2026-11-17)
+                fill = float(bh) if bh is not None and np.isfinite(bh) and bh > 0 \
+                    and abs(float(bh) - max(known_tops)) > PART_FILL_TOL_M else min(known_tops)
                 top = max([fill] + [p[1][0] + p[1][1] for p in bparts if p[1] is not None])
                 building_use = _building_use(at, str(at["class"] or "").lower(), str(at.get("name") or "").lower())
                 # (a part with no material or colour of its own takes its siblings' most common: half of New York by
@@ -6862,7 +6872,7 @@ DRIVEWAY_W = 3.2            # m
 DRIVEWAY = {"m": "road_asphalt_2lane", "tl": 11.0, "p": 19}     # a road tile chunk's look (roads.LOOK)
 
 
-def doors(items, lines, x0, y0, drives=None, infer_fences=True, *, frame=None, show_shop_signs=True):
+def doors(items, lines, x0, y0, drives=None, infer_fences=True, bands=None, *, frame=None, show_shop_signs=True):
     """Prop rows (trees.lua rows, group "door") of a front door per house: on the wall whose middle is
     nearest a road and faces it, a row house's to one side, others' in the middle. lines: [(centreline
     (k, 2) in the anchor frame, half width[, class, urban])]. A building close to an urban main street gets
@@ -6993,8 +7003,10 @@ def doors(items, lines, x0, y0, drives=None, infer_fences=True, *, frame=None, s
                 drives.append({"m": DRIVEWAY["m"], "w": DRIVEWAY_W, "tl": DRIVEWAY["tl"], "p": DRIVEWAY["p"],
                                "n": [[round(float(pp[0]), 3), round(float(pp[1]), 3), 0.0] for pp in pts]})
         if infer_fences and spec.roof != "flat" and not narrow and _hash01(spec.seed, "fence") < FENCE_SHARE:
-            rows.extend(_front_fence(spec, a, d, Le, f, A[kseg], D[kseg], L2[kseg], SHALF[kseg], gmin,
-                                     drives is not None and spec.wall and Le >= 7.0, (A, B, SHALF)))
+            fence = _front_fence(spec, a, d, Le, f, A[kseg], D[kseg], L2[kseg], SHALF[kseg], gmin,
+                                     drives is not None and spec.wall and Le >= 7.0, (A, B, SHALF))
+            if not bands or not bands.intersects([r[1:3] for r in fence], FENCE_SEG_M / 2):
+                rows.extend(fence)
         if spec.fr_house or spec.fr_materials:
             continue                    # French doors are fitted into the mesh
         p = a + d * (Le * f) + out * DOOR_OUT_M

@@ -645,7 +645,7 @@ def _street_front(ring, streets, door, *, minimum_setback=1.7):
 
 
 def inferred_rows(frame, houses, rings, walks, carriageways, barriers, paved, green, drives, z_at, photo, *,
-                  residential=(), public=(), driveways=()):
+                  residential=(), public=(), driveways=(), bands=None):
     """Supplement mapped French boundaries at suitable residential setbacks."""
     import furniture
     import roads
@@ -748,6 +748,8 @@ def inferred_rows(frame, houses, rings, walks, carriageways, barriers, paved, gr
         else:
             entry = length * (.32 if furniture._h01("fr-yard-entry", seed) < .5 else -.32)
         # An open gate stays wide enough for a car, with clearance for the shrub's crown.
+        if bands and bands.intersects([centre - length / 2 * tangent, centre + length / 2 * tangent], 1.0):
+            continue
         gap_half = 2.2 if style == "hedge" else 1.6
         minimum = .9 if style == "hedge" else .72
         spans = ((-length / 2, min(entry - gap_half, length / 2)),
@@ -837,7 +839,10 @@ def french_rows(frame, infra_fn, box, elev, carriageways=(), *, decks=(), ground
                 if not part or len(part[0]) < 2:
                     continue
                 e, n = mapgeom.enu_xy(feats, frame, np.asarray(part[0], np.float64))
-                for centre, tangent, length_m in _french_panels(style, np.column_stack((e, n))):
+                line = np.column_stack((e, n))
+                if getattr(elev, "content_bands", None) and elev.content_bands.intersects(line, 2.0):
+                    continue
+                for centre, tangent, length_m in _french_panels(style, line):
                     if geotiles.box_owns(box, *centre):
                         fr_pending.append((style, centre, tangent, length_m, bridge))
     if not fr_pending:
@@ -963,7 +968,10 @@ def rows(frame, infra_fn, box, elev, decks=(), roads=(), french=False, carriagew
                 if not part or len(part[0]) < 2:
                     continue
                 e, n = mapgeom.enu_xy(feats, frame, np.asarray(part[0], np.float64))
-                for centre, tangent in _centres(np.column_stack((e, n)), length):
+                line = np.column_stack((e, n))
+                if getattr(elev, "content_bands", None) and elev.content_bands.intersects(line, WALL_FIT_REACH_M + length):
+                    continue
+                for centre, tangent in _centres(line, length):
                     px, py, yaw = _place(group, centre, tangent)
                     # (a panel is kept when its centre is in the tile; the part's panels outside it are still
                     # made, for the bridge-continuity test below, and only not drawn)
@@ -1521,7 +1529,11 @@ def stone_walls(frame, infra_fn, box, elev, roads=(), *, country=None, context_o
                 if not part or len(part[0]) < 2:
                     continue
                 e, n = mapgeom.enu_xy(feats, frame, np.asarray(part[0], np.float64))
-                xy, along = _resample(np.column_stack((e, n)), STONE_STEP_M)
+                line = np.column_stack((e, n))
+                bands = getattr(elev, "content_bands", None)
+                if bands and bands.intersects(line, STONE_STEP_M):
+                    continue
+                xy, along = _resample(line, STONE_STEP_M)
                 if len(xy) < 2:
                     continue
                 mid = (xy[:-1] + xy[1:]) / 2

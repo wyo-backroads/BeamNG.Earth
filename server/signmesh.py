@@ -141,9 +141,14 @@ def direction_width(labels):
 
 
 class Mesh:
-    def __init__(self,origin=(0,0,0)):
+    def __init__(self,origin=(0,0,0), bands=None):
+        self.bands = bands
         self.origin=np.asarray(origin,float);self.p=[];self.uv=[];self.t=[];self.tm=[]
         self.offset=np.zeros(3);self.axes=np.eye(3)
+    def excluded(self, position, width):
+        """Keep a board, its posts and its placement record together."""
+        return self.bands is not None and self.bands.intersects(position[:2], width / 2 + .01)
+
     def transform(self,position,into):
         d=np.asarray(into,float);d=d/max(dnp.norm(d),1e-9)
         self.offset=np.asarray(position,float)-self.origin

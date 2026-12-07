@@ -434,7 +434,10 @@ class SceneRecoveryTest(unittest.TestCase):
                 parts.bld = (mesh, [])
                 _, _, info = blockworker._write_geo_content(folder, '/v', tile, parts)
                 built.append(info)
-        self.assertEqual(built[0]['parts']['bld'], built[1]['parts']['bld'])
+        first, second = (result['parts']['bld'] for result in built)
+        self.assertEqual({k: v for k, v in first.items() if k != 'meshHash'},
+                         {k: v for k, v in second.items() if k != 'meshHash'})
+        self.assertNotEqual(first['meshHash'], second['meshHash'])
         self.assertNotEqual(built[0]['h'], built[1]['h'])
 
     def test_failed_sign_export_keeps_tile_and_marks_its_skin_incomplete(self):

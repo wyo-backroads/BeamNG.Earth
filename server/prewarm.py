@@ -79,10 +79,14 @@ def materials():
         for name, v in vars(mod).items():
             if name.isupper():
                 _marks(v, out)
-                _named(v, out)
+                if not name.startswith("V2_ORDER_"):    # (roadmesh's draw-order prefixes, "bne_wear_patch": no material)
+                    _named(v, out)
     import franceroads
+    import frsurfaces
+    # The Millau deck is serialized with its material alias even outside the French surface profile.
+    out.discard(frsurfaces.MILLAU_ASPHALT)
+    out.add(frsurfaces.road_material(frsurfaces.MILLAU_ASPHALT))
     if franceroads.ON:
-        import frsurfaces
         out.update(frsurfaces.road_material(m) for m in (*frsurfaces.ROAD, *frsurfaces.MARKINGS))
     return sorted(out)
 

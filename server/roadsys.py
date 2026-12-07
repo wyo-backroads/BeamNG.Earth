@@ -99,6 +99,7 @@ import threading
 import time
 
 import numpy as np
+import structures
 
 log = logging.getLogger("earthd.roadsys")
 
@@ -108,9 +109,9 @@ SURFACE = MODE == "surface"             # (M4 surface: structures, and the decks
 STRUCTURES = MODE in ("structures", "surface")      # (M3 structures: heights and the deck ends' hand-over, below)
 HEIGHTS = MODE in ("heights", "structures", "surface")
 FORMAT = 2                  # the shadow records' JSON (their folder name; 2: M2's profiles, whole components read)
-HEIGHTS_KERNEL = 626        # earthfast.roadsys_heights_reads / roadsys_heights
+HEIGHTS_KERNEL = 697        # (697, tq265 friday merge: roadgen's 694 + roadfix's 695 in one native) (695, tq259: SQ_FORMAT 7, run-end owners, no moved portal, legacy per range, the 16-arm cap) (694, tq257: SQ_FORMAT 6, resolve_joint, kcases / tq) (693, tq255: SQ_FORMAT 5, mlows, keep_by) (692, tq255: keep_ends joint pairs, tunnel_goes_on) earthfast.roadsys_heights_reads / roadsys_heights (687: the pins' hand 0 where a low digs; 688: but round a deck end at a tunnel's mouth (square.rs keep, SQ_FORMAT 3), chain_heights' end dig gone; 689: keep_ends after the solve, dig_w = max(kept base, mouth), SQ_FORMAT 4; 685: the crossing floor over the crossed face; 686: QP_FORMAT 9, at matching points; the faces' edges in roadsys_floor_points)  [roads-general-rule: earthfast.roadsys_heights_reads / roadsys_heights (694: QP_FORMAT 11, the landing's knot bounds whatever the centre's credit, tq255; 690: QP_FORMAT 10, no dig credited at a deck's landing, tq252 R1; 687: the pins' hand 0 where a low digs; 688: but round a deck end at a tunnel's mouth (square.rs keep, SQ_FORMAT 3), chain_heights' end dig gone; 689: keep_ends after the solve, dig_w = max(kept base, mouth), SQ_FORMAT 4; 685: the crossing floor over the crossed face; 686: QP_FORMAT 9, at matching points; roadsys_floor_points: the crossings' own stations only, the faces' edges are not holds (tq259 r15 cut of tq238 F2))]
 STRUCTURES_KERNEL = 603     # earthfast.RoadsysEnds / roadsys_handover_zone, road_exact's "ho" parts
-SURFACE_KERNEL = 626        # earthfast.roadsys_decks
+SURFACE_KERNEL = 697        # (697: = HEIGHTS_KERNEL, friday merge) earthfast.roadsys_decks (695, tq259 round 15, Codex r259o B2: = HEIGHTS_KERNEL, surface draws over the heights solve, which already needs 695; one floor, KernelFloorTest) (685: decks over the face floors; 686: QP_FORMAT 9)  [roads-general-rule: earthfast.roadsys_decks (685: decks over the face floors; 686: QP_FORMAT 9; 690: QP_FORMAT 10; 694: QP_FORMAT 11)]
 # (627, the deck-end skew audit 2026-11-25) BNE_ROADSYS=surface's deck ends cut along the line they cross where the rule
 # (native/roadsys skew.rs, roadshape's: a structure of 100 m or less, a crossing 5 degrees or more off square, the US
 # bridge inventory's skew first) says so: the hand-over's ends (RoadsysEnds' crossed / nbi) and the deck faces' end rows
@@ -120,7 +121,7 @@ SKEW_KERNEL = 627
 # under a deck at most at its soffit less 0.3 m (bridgerewrite/DESIGN.md G5; native/roadsys ceil.rs), every evaluator of
 # the physics ground (ground_cut through roads.block_arch_raise)
 CEIL = SURFACE
-CEIL_KERNEL = 632
+CEIL_KERNEL = 670          # (670: the abutment's seat as the hand-over decides it: roadsys_seat_plan, the zone's zpre and tops)
 DECKS_FN = None             # (frame) -> the road bridges' ChainView in frame (blockworker: its bridge chain store), or None
 WATER_FN = None             # water_fn(cell key) -> the water Features (set_water_fn: mapdata.MapData), None: none read
 
@@ -129,13 +130,12 @@ def set_water_fn(fn):
     """The process's water layer reader (mapdata.MapData, at its start): the waterways a deck end may cross."""
     global WATER_FN
     WATER_FN = fn
-# (629, T1) BNE_ROADSYS_TUNNELS=on with surface: the tunnels from the road system's record (native/roadsys tunnel.rs,
-# server/tunnelrec.py): the profile squares make it with their profiles; roads.TunnelProfiles hands it on to every
-# consumer (floors, sections, portals, holes), its own solve left to the networks under water (T3)
-TUNNELS = SURFACE and os.environ.get("BNE_ROADSYS_TUNNELS", "off").strip().lower() == "on"
-TUNNELS_KERNEL = 636
+# (tq259 round 14, THE CUT: the tunnels from the road system's record (629, T1: BNE_ROADSYS_TUNNELS, tunnelrec.py) are
+# removed from the server. No switch, setting or argument asks the kernel for a tunnel record or reads one: every
+# tunnel is roads.TunnelProfiles' own solve. tests/test_tunnels.py NoRecordTunnels pins it.)
 XSEC = os.environ.get("BNE_ROADSYS_XSEC", "off").strip().lower() == "on"
 XSEC_KERNEL = 617           # earthfast.RoadsysSegments(xsec=...), native/roadsys xsec.rs (617: with areas=, fit= in one binary; trunk 616 has no xsec)
+POOL_KERNEL = 697           # (697: the one roadsys floor after the friday merge, KernelFloorTest) (695, tq259, Codex r259-roadfix #1) earthfast.RoadsysSegments(ll=...) and pool_stations: a mapped range's fraction read where the pool (roads.sub_polyline) cuts it, subpoly::pool_station
 
 FRAME_Z = 8                 # the region frames' Web-Mercator zoom
 CUT = (4000.0, 2000.0)       # strokes cut at a joint past every line of this grid (m, offset): net.rs Opts
@@ -156,6 +156,24 @@ def region(lat, lon):
 
 # ------------------------------------------------------------------------------------------ the cells' segments
 
+def _road_layer(cell_fn, key, snapshot):
+    """Read once per job. Keep provenance when a later callback uses the same layer."""
+    import revisit
+    if key not in snapshot:
+        with revisit.scope() as reads:
+            feats = cell_fn(key)
+        if feats is not None and not reads.inputs_complete and "_bnge_fallback" not in getattr(feats, "__dict__", {}):
+            import copy
+            import mapgeom
+            feats = copy.copy(feats) if hasattr(feats, "__dict__") else mapgeom.empty("roads")
+            feats._bnge_fallback = time.monotonic()
+        snapshot[key] = feats
+    feats = snapshot[key]
+    if feats is None or "_bnge_fallback" in getattr(feats, "__dict__", {}):
+        revisit.fault()
+    return feats
+
+
 class _Cells:
     """Each map cell's lane rows as the v3 lane graph reads them (lanegraph._cell_lane_segments: lane counts, widths,
     turn lanes, placement, regions exactly as the server's), with their bridge / tunnel / level ranges and spec
@@ -175,14 +193,17 @@ class _Cells:
             return self._fn(key)
         return self.md.cell(key, layers=("roads",), kind="demand").layers.get("roads")
 
-    def table(self, key):
+    def table(self, key, snapshot=None):
         import lanegraph
         import revisit
-        feats = self.cell_fn(key)
-        stamp = (str(key), getattr(feats, "_road_revision", 0) if feats is not None else None)
+        with revisit.scope() as layer:
+            feats = _road_layer(self.cell_fn, key, {} if snapshot is None else snapshot)
+            if feats is None:
+                return None
+        stamp = (str(key), getattr(feats, "_road_revision", 0))
         with self.lock:
             got = self.rows.get(str(key))
-            if got is not None and got[0] == stamp:
+            if layer.complete and got is not None and got[0] == stamp:
                 t0 = self.short.get(str(key))
                 if t0 is None:
                     return got[1]
@@ -193,10 +214,14 @@ class _Cells:
                     return got[1]
         tab = None
         with revisit.scope() as b:
-            if feats is not None and len(feats):
-                rows, _idx = lanegraph._cell_lane_segments(key, self.cell_fn, self.memo)
+            if len(feats):
+                rows, _idx = lanegraph._cell_lane_segments(key, lambda _: feats, self.memo)
                 tab = _table(str(key), feats, rows)
+        if not layer.complete or (b.inputs_complete and not b.complete):
+            return tab  # A stand-in layer can have the same revision as the real one.
         with self.lock:
+            if not b.complete and str(key) not in self.short and self.rows.get(str(key), (None,))[0] == stamp:
+                return tab
             self.rows[str(key)] = (stamp, tab)
             if b.complete:
                 self.short.pop(str(key), None)
@@ -372,16 +397,13 @@ def _deck_depth(ll, a, b):
     if roads.bridge_profile_mode() != "curve" or len(ll) < 2:
         return 0.0
     fr = geotiles.WorldFrame(float(ll[0, 1]), float(ll[0, 0]))
-    e, n, _u = fr.geodetic_to_enu(ll[:, 1], ll[:, 0], 0.0)
-    xy = np.column_stack((e, n))
-    import dnp
-    d = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(xy, axis=0).T))]
-    if d[-1] <= 0:
+    # (695, tq259, Codex r259-roadfix #1: the part the pool cuts, roads.sub_polyline's metric, then projected; was the
+    # projected line's own fractions, metres off the deck builder's part on a bent way)
+    pl = np.asarray(roads.sub_polyline(np.ascontiguousarray(ll[:, :2], np.float64), a, b), np.float64)
+    if len(pl) < 2:
         return 0.0
-    s0, s1 = a * d[-1], b * d[-1]
-    keep = (d > s0) & (d < s1)
-    part = np.vstack([[dnp.interp(s0, d, xy[:, 0]), dnp.interp(s0, d, xy[:, 1])], xy[keep],
-                      [dnp.interp(s1, d, xy[:, 0]), dnp.interp(s1, d, xy[:, 1])]])
+    e, n, _u = fr.geodetic_to_enu(pl[:, 1], pl[:, 0], 0.0)
+    part = np.column_stack((e, n))
     span, kind = 0.0, None
     try:
         import bridgetypes
@@ -436,7 +458,7 @@ def _areas(md, cells, frame):
 AREAS_MD_FN = None          # () -> MapData for the decks' areas (blockworker: its process's own), or None
 
 
-def _segments(tables, frame, style, areas=None, fit=False):
+def _segments(tables, frame, style, areas=None, fit=False, row_ids=None):
     """earthfast.RoadsysSegments of the tables' segments in frame (every copy: the kernel keeps one); areas
     (RoadsysAreas) and fit: the mapped road areas round them (_areas)."""
     import fast
@@ -446,6 +468,8 @@ def _segments(tables, frame, style, areas=None, fit=False):
         if tab is None:
             continue
         for j, k in enumerate(tab["ids"]):
+            if row_ids is not None and k not in row_ids:
+                continue
             g = len(ids)
             ids.append(k)
             cells.append(tab["cell"])
@@ -485,6 +509,10 @@ def _segments(tables, frame, style, areas=None, fit=False):
     if XSEC:                # (the cross-section model on: every stroke's strips; the texts in the segments' digests)
         fast.require(XSEC_KERNEL, "RoadsysSegments xsec")
         kw["xsec"] = xs
+    # (695, tq259, Codex r259-roadfix #1: the ranges are the pool's fractions; the kernel reads each where the pool cuts
+    # it, subpoly::pool_station, never as a fraction of the projected line's own length)
+    fast.require(POOL_KERNEL, "RoadsysSegments ll")
+    kw["ll"] = np.ascontiguousarray(ll[:, :2], np.float64)
     return fast._ef.RoadsysSegments(
         ids, cells, texts, np.asarray(nums, np.float64).reshape(-1, 4), np.asarray(ints, np.int64).reshape(-1, 9), pts,
         np.asarray(off, np.int64), np.asarray(con_seg, np.int64), con_id, np.asarray(con_v, np.int64),
@@ -494,9 +522,8 @@ def _segments(tables, frame, style, areas=None, fit=False):
 def _cells_of_boxes(frame, boxes):
     import mapcells
     out = set()
-    for x0, y0, x1, y1 in boxes:
-        la, lo, _ = frame.enu_to_geodetic(np.array([x0, x1, x1, x0]), np.array([y0, y0, y1, y1]))
-        out.update(mapcells.cells_for_bbox(float(la.min()), float(lo.min()), float(la.max()), float(lo.max())))
+    for box in boxes:
+        out.update(mapcells.cells_for_frame_box(frame, box))
     return out
 
 
@@ -511,8 +538,7 @@ def _copy_cells(tables, fids):
             continue
         for k, ll in zip(tab["ids"], tab["ll"]):
             if k.split("|", 1)[0] in want:
-                out.update(mapcells.cells_for_bbox(float(ll[:, 1].min()), float(ll[:, 0].min()),
-                                                   float(ll[:, 1].max()), float(ll[:, 0].max())))
+                out.update(mapcells.cells_for_coords(ll[:, 1], ll[:, 0], ll[0, 0]))
     return out
 
 
@@ -679,22 +705,46 @@ _STYLE = ("white", "", 0.12, 0.15, 0.15, 0.2, (3.0, 9.0), (3.0, 9.0), (3.0, 9.0)
 SQUARE_M = 2000.0           # native/roadsys square.rs SQUARE_M
 FIELD_REACH_M = 300.0       # m round a shadow tile its knots take the squares' heights (product.rs FIELD_REACH_M)
 CLIP_PAD_M = 5.0            # m past a query's reach its targets' lines are kept (pins_near)
-LEGACY_REACH_M = 250.0      # (636, T1) m along its stroke a line's nearest tunnel decides its legacy weights (pins_near:
-                            # past HAND_MAX_M and TUNNEL_FADE_M, the reach of a mouth's dig and of the old fade)
+
+
+GROUND_STATE = ()           # (tq255, Codex r238a #4) the plan ground's optional inputs (blockworker._ground_state: tunnel
+                            # lids, embankments): in the keys of every memo that reads the ground or the decks (_squares,
+                            # _short_sq, _pins, _kept_memo, _views, _ceil_memo), as in the squares' disk key. (694, tq257,
+                            # Codex r238b #6) Set ONLY by set_ground_state, called by blockworker._ground_changed whenever
+                            # this process's effective state is made, attached or let go (init, attach_main, detach_main)
+
+
+def set_ground_state(state):
+    """(tq255, Codex r238a #4) A worker state made again (blockworker.init) hands its ground's optional inputs here: the
+    memos are let go and keyed by them. A state at the same place with tunnel lids on and grading toggled read the
+    same map stamps and the same plan_elev name, and _squares / _pins gave the last state's squares and weights before
+    the disk key (which carries the state) was read. (694, tq257, Codex r238b #6) Every memo is let go (clear_memory:
+    _kept_memo and _views were kept, so a state made again at the same place read the last one's ramps and bridge
+    chains), even for an equal tuple (a state made again over other map data); a result computed under the last state
+    and stored after this is stored under its key (each such memo's key carries GROUND_STATE as read when it began)."""
+    global GROUND_STATE
+    clear_memory()
+    with _memo_lock:
+        GROUND_STATE = tuple(state)
 
 
 def clear_memory():
     """This process's road system memos let go (budget.register_shed): the cells' tables, the ceilings, the deck ends,
     the profile squares (read again from DISK) and their pins. None was dropped by a shed before: a Baltimore road
-    process held ~230 MB of them after 80 geotiles (the ceilings 146 MB, the tables 47, the ends 25; 2026-11-26)."""
+    process held ~230 MB of them after 80 geotiles (the ceilings 146 MB, the tables 47, the ends 25; 2026-11-26).
+    (694, tq257, Codex r238b #6) EVERY memo of this module (tests.test_roadsys sweeps the module's dicts): the approach
+    runs, the kept ends' ramps and the bridge chains' views too (set_ground_state lets go through here)."""
     with _memo_lock:
         _cells_of.clear()
         _squares.clear()
         _short_sq.clear()
         _pins.clear()
+        _run_memo.clear()
+        _kept_memo.clear()
     with _ends_lock:
         _ceil_memo.clear()
         _ends_memo.clear()
+        _views.clear()
 
 
 def _reads_of(cell_fn):
@@ -774,7 +824,7 @@ def square(fid, frame, sq, cell_fn, ground_ll=None):
         revisit.fault(here=True)        # (the caller's scope too: what is made from this square is not kept)
     stamps = tuple(cc.rows.get(str(k), (None,))[0] for k in cells)
     gfn = ground_ll or GROUND
-    mk = (fid, sq, stamps, getattr(gfn, "tag", getattr(gfn, "__name__", ""))) + (("tun1",) if TUNNELS else ())
+    mk = (fid, sq, stamps, getattr(gfn, "tag", getattr(gfn, "__name__", "")), GROUND_STATE)
     with _memo_lock:
         got = _squares.get(mk)
         lk = _sq_locks.setdefault((fid, sq), threading.Lock())
@@ -803,7 +853,7 @@ def square(fid, frame, sq, cell_fn, ground_ll=None):
         if disk is not None and b.complete:
             import hashlib
             name = "sq%d.%d_%d_%d_%s" % (FORMAT, int(getattr(fast._ef, "VERSION", 0)), sq[0], sq[1],
-                                          hashlib.sha256(repr((fid, stamps, mk[3]) if not TUNNELS else (fid, stamps, mk[3:])).encode()).hexdigest()[:24])
+                                          hashlib.sha256(repr((fid, stamps, mk[3])).encode()).hexdigest()[:24])
             try:
                 data = disk[0](name)
                 if data is not None:
@@ -823,11 +873,7 @@ def square(fid, frame, sq, cell_fn, ground_ll=None):
                 dump = os.path.join(DUMP_DIR, "%d_%d.rssq" % sq)
             try:
                 with revisit.scope() as sb:     # (what it reads: its ground, the measured decks)
-                    if TUNNELS:     # (T1: with the tunnel record; its bytes and key apart, mk and the disk name too)
-                        fast.require(TUNNELS_KERNEL, "roadsys_tunnel_kinds")
-                        got = fast._ef.roadsys_square(segs, sq, _g(gfn, frame), CUT, dump, _obs(frame), True)
-                    else:
-                        got = fast._ef.roadsys_square(segs, sq, _g(gfn, frame), CUT, dump, _obs(frame))
+                    got = fast._ef.roadsys_square(segs, sq, _g(gfn, frame), CUT, dump, _obs(frame))
             except Exception as e:      # (its ground not at hand, a DEM tile missing: no square, the asker not kept)
                 revisit.fault(here=True)
                 with _memo_lock:
@@ -973,8 +1019,10 @@ def _run_lines(cell_fn, home, frame):
     round it (each feature once: home's copy first, then the cells as str() sorts them; single-part lines only).
     Memoised per frame and cell; None when a cell cannot be read."""
     import dnp
+    import fast
     import mapcells
     import roads
+    fast.require(POOL_KERNEL, "pool_stations")
     mk = (_frame_key(frame), str(home))
     with _memo_lock:
         got = _run_memo.get(mk)
@@ -1009,9 +1057,19 @@ def _run_lines(cell_fn, home, frame):
                 continue
             nodes = []
             if table is not None:
-                for r in table.rows(i):
-                    nodes.append((float(table.start[r]) * L, _node_id(table.value[r])))
-            stops = sorted({float(u) * L for u0, u1, _kind in roads.tag_level_ranges(feats, i) for u in (u0, u1)})
+                # (695, tq259, Codex r259c-roadfix #3: a connector at ITS vertex, the one the lane graph picks
+                # (earthfast connector_vertices, roadshape._segment_rows), at that vertex's arc on this line: the
+                # same station metric as the stops below; start * L lay 3.7 m before the vertex on a two-leg way at
+                # the equator, a connector and a remapped stop competing at different stations)
+                rows = table.rows(i)
+                if len(rows):
+                    arc = np.r_[0.0, np.cumsum(seg)]
+                    vs = fast._ef.connector_vertices(np.ascontiguousarray(ll[:, :2], np.float64), table.start[rows])
+                    for r, v in zip(rows.tolist(), vs):
+                        nodes.append((float(arc[v]), _node_id(table.value[r])))
+            # (695, tq259, Codex r259-roadfix #1: a range end where the pool cuts it, subpoly::pool_station; was u * L)
+            us = sorted({float(u) for u0, u1, _kind in roads.tag_level_ranges(feats, i) for u in (u0, u1)})
+            stops = sorted(set(fast._ef.pool_stations(np.ascontiguousarray(ll[:, :2], np.float64), xy, us))) if us else []
             index[fid] = len(lines)
             lines.append((xy, sorted(nodes), stops))
     got = (lines, index)
@@ -1234,10 +1292,17 @@ def chain_heights(store, comp, parts, ground_ll=None):
                   for k in keys]
         on_deck = _ends_on_decks(ep, [k for k in ks for _ in (0, 1)], others)
         gu = np.where(on_deck, np.nan, gu)
+        # (688, tq240: a free end's abutment ground is the plans', undug. 687 took off it the dig the profile gives a
+        # floor's lower road there (square.rs dig_at; the binding roadsys_end_digs, removed in 689); a partial dig brought whole decks 0.4-0.6 m
+        # down onto the lanes of other decks under them (seal: envelope 82 -> 227 m2). The end's dug ground waits for a
+        # level-aware on-deck test, APPROACH-GROUND-DESIGN.md S2)
         # (M5 round 8: the ends a short chain keeps at its profile's heights, their approaches ramped to them: KEEP_*)
         if KEEP_ON:
             gu, kept_ends = _keep_ends(store, sf, ks, parts_in, plist, ep, gu)
         # (the floors each part holds over other roads, its holds: a dropped end comes back to the profile by its nearest)
+        # ((695, tq259 own pass, Codex r259-roadfix #1) floor_points lie on the knots' chord, matched to the deck part's
+        # pool line within HOLD_M: a hold matches a deck part of its own feature, so its stroke is a structure stroke,
+        # knotted every deck.rs KNOT_M 1 m: the chord is at most 0.5 m off the line (square.rs chord_slack), under HOLD_M)
         fp = fast._ef.roadsys_floor_points(sqs, [box[0] - 5.0, box[1] - 5.0, box[2] + 5.0, box[3] + 5.0])
         holds = []
         for k in ks:
@@ -1309,7 +1374,7 @@ def _square_pins_in(fid, frame, sq, cell_fn, ground_ll):
     """_square_pins' work, in its own revisit scope: (lines or None, memo entry or None)."""
     import fast
     import revisit
-    mk = (fid, tuple(sq), getattr(ground_ll or GROUND, "tag", getattr(ground_ll or GROUND, "__name__", "")))
+    mk = (fid, tuple(sq), getattr(ground_ll or GROUND, "tag", getattr(ground_ll or GROUND, "__name__", "")), GROUND_STATE)
     with _memo_lock:
         got = _pins.get(mk)
     if got is not None:
@@ -1322,9 +1387,7 @@ def _square_pins_in(fid, frame, sq, cell_fn, ground_ll):
         return None, None
     out = []
     cache = {tuple(sq): me}
-    # (636, T1) each line as a tunnel left off the record has it (pins_near's legacy), only with the record
-    legacy = me.tunnel_pins() if TUNNELS else None
-    for li, (feat, pts, tans, w, share, half, hand, low) in enumerate(me.pins()):
+    for feat, pts, tans, w, share, half, hand, low in me.pins():
         box = [float(pts[:, 0].min()), float(pts[:, 1].min()), float(pts[:, 0].max()), float(pts[:, 1].max())]
         nb = []
         for q in fast._ef.roadsys_squares_of_box(box):
@@ -1341,20 +1404,12 @@ def _square_pins_in(fid, frame, sq, cell_fn, ground_ll):
         idx = np.flatnonzero(ok)
         if len(idx) < 2:
             continue
-        extra = ()
-        if legacy is not None:
-            w_leg, low_leg, tfeat, tdist, tp = legacy[li]
-            if tfeat and np.isfinite(tdist):
-                tla, tlo, _ = frame.enu_to_geodetic(np.array([tp[0]]), np.array([tp[1]]), 0.0)
-                extra = (np.round(np.asarray(w_leg, np.float64), 4), np.round(np.asarray(low_leg, np.float64), 4), tfeat,
-                         round(float(tdist), 2), round(float(np.asarray(tla)[0]), 9), round(float(np.asarray(tlo)[0]), 9))
         for run in np.split(idx, np.flatnonzero(np.diff(idx) > 1) + 1):
             if len(run) >= 2:
                 out.append((np.ascontiguousarray(pts[run]), np.round(la[run], 9), np.round(lo[run], 9),
                             np.asarray(z[run], np.float64), round(float(half), 3),
                             np.round(np.asarray(w, np.float64)[run], 4), np.round(np.asarray(share, np.float64)[run], 4),
-                            np.round(np.asarray(hand, np.float64)[run], 4), np.round(np.asarray(low, np.float64)[run], 4))
-                           + ((extra[0][run], extra[1][run]) + extra[2:] if extra else ()))
+                            np.round(np.asarray(hand, np.float64)[run], 4), np.round(np.asarray(low, np.float64)[run], 4)))
     entry = (tuple(sorted((q, v.info()[1]) for q, v in cache.items())), out)
     with _memo_lock:
         STATS["pins_squares"] += 1
@@ -1365,17 +1420,17 @@ def _square_pins_in(fid, frame, sq, cell_fn, ground_ll):
     return out, entry
 
 
-def pins_near(la0, lo0, la1, lo1, pad_m, cell_fn, today_ll, ground_ll=None, legacy=None):
+def pins_near(la0, lo0, la1, lo1, pad_m, cell_fn, today_ll, ground_ll=None):
     """grading.PROFILE_PINS under BNE_ROADSYS=heights: the terrain targets of the profile squares within pad_m of the box
     (degrees), as roadshape._built's pins [(lat, lon, dz against today_ll, height today, half width, fade, share)]:
     each line cut to the box grown by pad_m + CLIP_PAD_M (one point past each cut: every segment within pad_m of a
     point in the box is whole, so a point's change is the same whichever query asks), each point's from its own
     region's squares, sorted by content (roadshape.pins_near). today_ll is read only at those points.
-    legacy(feature, lat, lon) -> bool (636, T1, BNE_ROADSYS_TUNNELS): a line whose nearest tunnel (within LEGACY_REACH_M
-    along its stroke) is one the record does not build (under water: TunnelProfiles.feature_drowned) takes the weights and
-    lows it had without the record (the tunnel fade, no digs at the record's mouths): its floor is the old solve's."""
+    (tq259 round 14: the legacy question per tunnel end went with the record-built tunnels; every tunnel is the
+    legacy solve and the squares are solved without the record, so the targets are the squares' own.)"""
     import math
     import dmath
+    import fast
     import revisit
     import roadshape
     reach = pad_m + CLIP_PAD_M
@@ -1400,9 +1455,7 @@ def pins_near(la0, lo0, la1, lo1, pad_m, cell_fn, today_ll, ground_ll=None, lega
                 if got is None:
                     revisit.fault(here=True)
                     continue
-                for xy, pla, plo, z, half, w, share, hand, low, *extra in got:
-                    if extra and legacy is not None and extra[3] <= LEGACY_REACH_M and legacy(extra[2], extra[4], extra[5]):
-                        w, low = extra[0], extra[1]     # (a tunnel the record does not build: as without the record)
+                for xy, pla, plo, z, half, w, share, hand, low in got:
                     inn = (pla >= g0) & (pla <= g1) & (plo >= h0) & (plo <= h1)
                     if not inn.any():
                         continue
@@ -1428,6 +1481,11 @@ def pins_near(la0, lo0, la1, lo1, pad_m, cell_fn, today_ll, ground_ll=None, lega
         # round its own structures' ends (hand). M2 laid the whole section's profile over the plans' ground: the two
         # smoothings fought everywhere, the buried and the bumps; raising the approaches to the profile's deck ends
         # buried the roads beside them and steepened their ramps)
+        # (687, tq240 S1: hand is 0 wherever a low digs (square.rs pins: the dig is the low's own, dig_w), so a floor's
+        # lower road is dug also inside the reach of its own structure's end; 688/689: hand is 0 and low is the dig weight
+        # dig_w wherever a low digs: a kept deck end (at its own tunnel's mouth or a deck-tunnel joint, square.rs keep_ends)
+        # takes (1 - keep_w) of the base dig there, a record mouth its whole dig (dig_w = max(kept base, mouth)); tq259
+        # round 14: the squares are solved without the tunnel record, so no record mouth reaches this loop)
         d0 = z - t
         dz = (1.0 - hand) * low * np.minimum(d0, 0.0)
         if not np.isfinite(dz).all() or float(np.abs(dz * w).max()) < 0.001:
@@ -1478,15 +1536,16 @@ def _kept_near(g0, h0, g1, h1, cell_fn):
     import mapcells
     import math
     import revisit
+    gs = GROUND_STATE           # (read once: the view and the memo's key of one state)
     _fid, fr = region((g0 + g1) / 2, (h0 + h1) / 2)
-    view = _decks_view(fr)
+    view = _decks_view(fr, gs)
     if view is None:
         return []
     bx, by, _u = fr.geodetic_to_enu(np.array([g0, g0, g1, g1]), np.array([h0, h1, h0, h1]), np.zeros(4))
     sn = RAMP_SNAP_M
     box = (float(np.floor(np.min(bx) / sn) * sn), float(np.floor(np.min(by) / sn) * sn),
            float(np.ceil(np.max(bx) / sn) * sn), float(np.ceil(np.max(by) / sn) * sn))
-    mk = (_frame_key(fr), box)
+    mk = (_frame_key(fr), box, gs)     # (r238b #6: the decks' view and their ramps are of the state's ground)
     with _memo_lock:
         got = _kept_memo.get(mk)
     if got is not None:
@@ -1544,6 +1603,15 @@ def _end_rows(feats):
     got = feats.__dict__.get("_roadsys_end_rows")
     if got is not None:
         return got
+    import revisit
+    with revisit.scope() as reads:
+        out = _make_end_rows(feats)
+    if reads.complete and "_bnge_fallback" not in feats.__dict__:
+        feats._roadsys_end_rows = out
+    return out
+
+
+def _make_end_rows(feats):
     import roads
     import roadsurf3
     v3 = SKEW and roadsurf3.ON
@@ -1571,7 +1639,6 @@ def _end_rows(feats):
                 out.append((gk, fid, j, np.asarray(ring, np.float64)[:, :2], float(sp.width) / 2))
             for j, ring in enumerate(roads.tunnel_parts(feats, i)):
                 out.append(("t", fid, j, np.asarray(ring, np.float64)[:, :2], float(sp.width) / 2))
-    feats.__dict__["_roadsys_end_rows"] = out
     return out
 
 
@@ -1620,24 +1687,37 @@ def _to_frame_many(frame, lls):
     return out
 
 
-def _ends_from(frame, cell_fn, keys, reg):
+def _ends_from(frame, cell_fn, keys, reg, sources=None, snapshot=None):
     """earthfast.RoadsysEnds of the road parts of map cells keys (in frame) coming within the frame box reg; None when
     a cell cannot be read."""
     import fast
     import heightmap
     fast.require(STRUCTURES_KERNEL, "the deck ends' hand-over")
+    import pools
+    layers = {} if snapshot is None else snapshot
     rows = {}
     for k in keys:
         try:
-            feats = cell_fn(k)
+            feats = _road_layer(cell_fn, k, layers)
+        except pools.Abandoned:
+            raise
         except Exception as ex:             # (no ends rather than no ground: nothing built with it kept)
             log.debug("roadsys hand-over: cell %s: %s: %s", k, type(ex).__name__, ex)
             import revisit
             revisit.fault()
             return None
-        if feats is None or not len(feats):
+        if feats is None:
+            import revisit
+            revisit.fault()
+            return None
+        if not len(feats):
             continue
-        xs = _xsec_extents(cell_fn, k) if XSEC else {}
+        try:
+            xs = _xsec_extents(cell_fn, k, layers) if XSEC else {}
+        except OSError:
+            import revisit
+            revisit.fault()
+            return None
         for kind, fid, j, ll, hw in _end_rows(feats):
             if kind == "b" and feature(fid) in xs:      # (a deck drawn from its cross-section: its own half extent)
                 hw = max(hw, xs[feature(fid)])
@@ -1648,9 +1728,11 @@ def _ends_from(frame, cell_fn, keys, reg):
     if SKEW:
         for k in keys:
             try:
-                feats = cell_fn(k)
-                rails = _rails(feats) if feats is not None and len(feats) else []
+                feats = layers[k]
+                rails = _rails(feats) if len(feats) else []
                 waters = _waterways_ll(k)
+            except pools.Abandoned:
+                raise
             except Exception as ex:             # (no ends rather than ends skewed short: nothing built with it kept)
                 log.debug("roadsys hand-over: cell %s: %s: %s", k, type(ex).__name__, ex)
                 import revisit
@@ -1669,6 +1751,9 @@ def _ends_from(frame, cell_fn, keys, reg):
             continue
         if kind == "b":
             br.append((xy, hw))
+            if sources is not None:
+                for point in (xy[0], xy[-1]):
+                    sources.setdefault(tuple(point), set()).add(feature(fid))
         else:
             # (M5: a tunnel's part is a deck end's approach as a ground road is: the deck meets the terrain on its own
             # nodes before the portal, as at a ground end; deck ends onto tunnels had no hand-over, 65-145 mm lips at
@@ -1684,20 +1769,32 @@ def _ends_from(frame, cell_fn, keys, reg):
     return fast._ef.RoadsysEnds(br, gr, tu, float(heightmap.SQUARE))
 
 
-def tile_skews(frame, cell_fn, box):
-    """(627) [(x, y, dx, dy)] in frame of the skewed structure ends within the frame box (the hand-over's decisions,
-    ends_of_cell of the cells under it: one decision per end whoever asks), sorted; None when a cell cannot be read."""
+# skew::SPAN_MAX_M plus the possible join gaps along skew::HOPS. This also covers
+# the crossing search (80 m). Cells beyond it cannot turn a short span into a viaduct.
+END_CONTEXT_M = 166.0
+
+
+def tile_skews(frame, cell_fn, box, match_boxes=None, inputs=None, layers=None):
+    """Resolve the kernel's end matches directly from their bounded road and crossing data."""
     import mapcells
-    x0, y0, x1, y1 = box
-    la, lo, _ = frame.enu_to_geodetic(np.array([x0, x1, x1, x0]), np.array([y0, y0, y1, y1]), np.zeros(4))
-    keys = mapcells.cells_for_bbox(float(np.min(la)), float(np.min(lo)), float(np.max(la)), float(np.max(lo)))
     out = set()
-    for k in sorted(keys, key=str):
-        ends = ends_of_cell(frame, cell_fn, k)
-        if ends is None:
-            return None
-        for x, y, dx, dy in ends.skews():
-            if x0 <= x <= x1 and y0 <= y <= y1:
+    snapshots = {}
+    layers = {} if layers is None else layers
+    for match in sorted(set(map(tuple, [box] if match_boxes is None else match_boxes))):
+        keys = tuple(sorted(mapcells.cells_for_frame_box(frame, match, END_CONTEXT_M)))
+        if keys not in snapshots:
+            regions = np.asarray([end_region(frame, k) for k in keys])
+            if not len(regions):
+                continue
+            region = (*regions[:, :2].min(axis=0), *regions[:, 2:].max(axis=0))
+            ends = _ends_from(frame, cell_fn, keys, region, snapshot=layers)
+            if ends is None:
+                return None
+            if inputs is not None:
+                inputs.append((tuple(map(str, keys)), ends.input_digest()))
+            snapshots[keys] = ends.skews()
+        for x, y, dx, dy in snapshots[keys]:
+            if match[0] <= x <= match[2] and match[1] <= y <= match[3]:
                 out.add((round(float(x), 6), round(float(y), 6), float(dx), float(dy)))
     return sorted(out)
 
@@ -1731,13 +1828,13 @@ def _waterways_ll(key):
     return out
 
 
-def _xsec_extents(cell_fn, key):
+def _xsec_extents(cell_fn, key, snapshot=None):
     """(BNE_ROADSYS_XSEC) {map feature: half extent of its carriageway with its cross-section} of cell key's segments
     whose cross-section shapes them (earthfast.roadsys_xsec_half_extent: the deck faces' own width), the widest copy."""
     import fast
     fast.require(XSEC_KERNEL, "roadsys_xsec_half_extent")
     cc = _cells_for(cell_fn)
-    tab = cc.table(key)
+    tab = cc.table(key, snapshot)
     if tab is None:
         return {}
     stamp = cc.rows.get(str(key), (None,))[0]
@@ -1754,10 +1851,19 @@ def _xsec_extents(cell_fn, key):
             f = feature(k.split("|", 1)[0])
             out[f] = max(out.get(f, 0.0), float(e))
     with cc.lock:
+        if cc.rows.get(str(key), (None, None))[1] is not tab:
+            return out
         cc.xext[str(key)] = (stamp, tab, dict(out))
         while len(cc.xext) > 512:
             cc.xext.pop(next(iter(cc.xext)))
     return out
+
+
+def end_region(frame, key):
+    """The cell bounds padded by the 60 m deck-end discovery reach, in frame."""
+    la0, lo0, la1, lo1 = _cell_bounds(key)
+    bx, by, _ = frame.geodetic_to_enu(np.array([la0, la0, la1, la1]), np.array([lo0, lo1, lo0, lo1]), np.zeros(4))
+    return (float(np.min(bx)) - 60.0, float(np.min(by)) - 60.0, float(np.max(bx)) + 60.0, float(np.max(by)) + 60.0)
 
 
 def ends_of_cell(frame, cell_fn, key):
@@ -1775,13 +1881,12 @@ def ends_of_cell(frame, cell_fn, key):
     n = 1 << key.z
     keys = [mapcells.CellKey(key.z, (key.x + dx) % n, key.y + dy) for dy in (-1, 0, 1) for dx in (-1, 0, 1)
             if 0 <= key.y + dy < n]
-    # the region the centre cell's points can be reached from (its bounds + 60 m), in the frame
-    la0, lo0, la1, lo1 = _cell_bounds(key)
-    bx, by, _ = frame.geodetic_to_enu(np.array([la0, la0, la1, la1]), np.array([lo0, lo1, lo0, lo1]), np.zeros(4))
-    reg = (float(np.min(bx)) - 60.0, float(np.min(by)) - 60.0, float(np.max(bx)) + 60.0, float(np.max(by)) + 60.0)
-    got = _ends_from(frame, cell_fn, keys, reg)
-    if got is None:
-        return None
+    reg = end_region(frame, key)
+    import revisit
+    with revisit.scope() as reads:
+        got = _ends_from(frame, cell_fn, keys, reg)
+    if got is None or reads.n or reads.lidar:
+        return got  # A stand-in is usable by provisional callers only, and must be read again.
     with _ends_lock:
         HANDOVER_STATS["ends_built"] += 1
         _ends_memo[mk] = got
@@ -1793,16 +1898,19 @@ def ends_of_cell(frame, cell_fn, key):
 HANDOVER_BACK_M = 40.0          # m round a deck shape's box its hand-over's lattice may reach (handover.rs BACK_M + some)
 
 
-def ends_for_box(frame, cell_fn, box):
+def ends_for_box(frame, cell_fn, box, sources=None):
     """earthfast.RoadsysEnds of the deck ends round a frame box (a deck shape's hand-over: the zone's geometry; the
-    drops themselves always from handover_drop), from the cells within 60 m of it. None when a cell cannot be read."""
+    drops themselves always from handover_drop), from the cells within 60 m of it. If supplied, sources receives
+    the map feature IDs at each bridge endpoint in this frame. None for an oversized search or a short read
+    (the latter faults the caller)."""
     import mapcells
     x0, y0, x1, y1 = box
     reg = (x0 - 60.0, y0 - 60.0, x1 + 60.0, y1 + 60.0)
-    la, lo, _ = frame.enu_to_geodetic(np.array([reg[0], reg[2], reg[2], reg[0]]), np.array([reg[1], reg[1], reg[3], reg[3]]),
-                                      np.zeros(4))
-    keys = mapcells.cells_for_bbox(float(np.min(la)), float(np.min(lo)), float(np.max(la)), float(np.max(lo)))
-    return _ends_from(frame, cell_fn, keys, reg)
+    try:
+        keys = mapcells.cells_for_frame_box(frame, reg)
+    except mapcells.CellBudgetExceeded:
+        return None
+    return _ends_from(frame, cell_fn, keys, reg, sources)
 
 
 def _cell_bounds(key):
@@ -1859,6 +1967,14 @@ CEIL_CELLS_KEPT = 256           # RoadsysCeil kept per process (per frame, centr
 CEIL_SNAP_M = 64.0
 CEIL_EASE_M = 21.5          # handover.rs FULL_M + (8.3 - DROP_M) / RAMP, + COVER_M
 CEIL_XY_TOL_M = 10.0        # m a part's solved line may lie off its mapped ring (the deck builder's own ends)
+
+
+def _ceil_map_reach(half_width):
+    """Full centreline discovery distance, including the margin that ChainView adds to its query."""
+    return CEIL_EASE_M + 3.74 * half_width + CEIL_XY_TOL_M
+
+
+CEIL_DISCOVERY_PAD_M = _ceil_map_reach(structures.HALF_MAX_M)
 CEIL_SHORT_TTL_S = SHORT_TTL_S  # s a ceiling made from a short read answers again (each use faulted: never kept) before
                                 # it is read again (rebuilt on every query, the corpus' first visits took 18 s -> 35 min)
 _ceil_memo = {}
@@ -1867,11 +1983,12 @@ CEIL_STATS = {"built": 0, "hits": 0, "decks": 0, "short": 0, "cut": 0}
 CEIL_DUMP = os.environ.get("ROADSYS_CEIL_DUMP") or None     # (tools only: each ceiling's whole input, `roadsys ceil`)
 
 
-def _decks_view(frame):
-    """The road bridges' ChainView in frame (DECKS_FN's, one per frame), or None."""
+def _decks_view(frame, gs):
+    """The road bridges' ChainView in frame (DECKS_FN's, one per frame and ground state gs: the caller's GROUND_STATE,
+    read once with its own memo's key), or None."""
     if DECKS_FN is None:
         return None
-    fk = _frame_key(frame)
+    fk = (_frame_key(frame), gs)      # (r238b #6: DECKS_FN's chains are solved on the state's ground)
     with _ends_lock:
         v = _views.get(fk)
     if v is None:
@@ -1894,7 +2011,12 @@ def _ceil_inputs(frame, cell_fn, keys, reg, view):
     cells = []
     for k in keys:
         try:
-            cells.append(cell_fn(k))
+            cell = cell_fn(k)
+            if cell is None:
+                import revisit
+                revisit.fault()
+                return None
+            cells.append(cell)
         except Exception as ex:             # (no ceiling rather than no ground: nothing built with it kept)
             log.debug("roadsys ceiling: cell %s: %s: %s", k, type(ex).__name__, ex)
             import revisit
@@ -1911,7 +2033,7 @@ def _ceil_inputs(frame, cell_fn, keys, reg, view):
         if len(xy) < 2 or len(z) != len(xy) or not np.isfinite(z).all() or spec is None:
             continue
         _la, _lo, h = frame.enu_to_geodetic(xy[:, 0], xy[:, 1], z)
-        hw = max(float(spec.width) / 2, xs.get(feature(key[0]), 0.0))
+        hw = _ceil_half_width(spec, xs.get(feature(key[0]), 0.0))
         depth = view.depth_of_part(key)
         decks.append((np.ascontiguousarray(np.c_[xy[:, :2], np.asarray(h, np.float64)], np.float64), hw,
                       float(roads.DECK_FULL_DEPTH if depth is None else depth)))
@@ -1962,6 +2084,39 @@ def _rails_in(feats, frame):
     return got
 
 
+def _ceil_half_width(spec, cross_section):
+    """Use the structure width limit for both the ceiling footprint and its discovery bound."""
+    return min(structures.HALF_MAX_M, max(float(spec.width) / 2, cross_section))
+
+
+def _ceil_discovery(frame, cell_fn, box):
+    """Read widths out to the maximum reach. When that would open extra cells, first locate the ground that
+    mapped decks can cover. Each part whose solved deck can cover a point is within HALF_MAX_M + XY_TOL of it."""
+    import fast
+    import mapcells
+    import mapgeom
+    import roads
+    keys = mapcells.cells_for_frame_box(frame, box, CEIL_DISCOVERY_PAD_M)
+    pad = structures.HALF_MAX_M + CEIL_XY_TOL_M
+    direct = mapcells.cells_for_frame_box(frame, box, pad)
+    if keys == direct:
+        return keys, box
+    bounds = []
+    for k in direct:
+        feats = cell_fn(k)
+        if feats is None:
+            raise OSError(f"ceiling footprint inputs unavailable for {k}")
+        if len(feats):
+            rings = [ring for i, spec in enumerate(roads.bridge_specs(feats)) if spec is not None
+                     for ring in roads.bridge_parts(feats, i)]
+            if rings:
+                bounds.extend(mapgeom.enu_bounds(feats, frame, rings).tolist())
+    covered = fast._ef.roadsys_ceil_covered_box(box, bounds, pad)
+    if covered is None:
+        return keys, box
+    return mapcells.cells_for_frame_box(frame, covered, CEIL_DISCOVERY_PAD_M), covered
+
+
 def ceil_reach(cell_fn, keys):
     """m round a ceiling's box its decks are read (CEIL_EASE_M + 3.74 x the widest bridge's half width in cells keys
     as _ceil_inputs takes it: its spec's or its cross-section's; + CEIL_XY_TOL_M, less roads.NEAR_M), a function of the
@@ -1970,13 +2125,15 @@ def ceil_reach(cell_fn, keys):
     hw = 0.0
     for k in keys:
         feats = cell_fn(k)
-        if feats is None or not len(feats):
+        if feats is None:
+            raise OSError(f"ceiling width inputs unavailable for {k}")
+        if not len(feats):
             continue
         xs = _xsec_extents(cell_fn, k) if XSEC else {}
         for i, sp in enumerate(roads.bridge_specs(feats)):
             if sp is not None:
-                hw = max(hw, float(sp.width) / 2, float(xs.get(feature(str(feats.ids[i])), 0.0)))
-    return max(0.0, CEIL_EASE_M + 3.74 * hw + CEIL_XY_TOL_M - float(roads.NEAR_M))
+                hw = max(hw, _ceil_half_width(sp, xs.get(feature(str(feats.ids[i])), 0.0)))
+    return max(0.0, _ceil_map_reach(hw) - float(roads.NEAR_M))
 
 
 def _snap_box(e, n):
@@ -1988,8 +2145,8 @@ def _snap_box(e, n):
 
 def ceil_of_cell(frame, cell_fn, key, box=None):
     """earthfast.RoadsysCeil of map cell key (in frame) for its points in box (x0, y0, x1, y1; None: the whole cell):
-    its hand-over's ends (ends_of_cell) with the decks that may lie over them, read from the 3 x 3 cells round it as the
-    ends are (a deck over a point reaches it from those cells), within the cell + 60 m and box + CEIL_NEAR_M (a point's
+    its hand-over's ends and the decks that can reach the requested points. A bounded job reads cells around its
+    box, expanded by the local deck widths. A whole-cell request reads its 3 x 3 neighbourhood (a point's
     ceiling is the same whichever caller asks, whatever its box), each deck's heights its chain's published solve. None
     when a cell cannot be read; the ends alone (their drop) when no bridge chains are at hand (DECKS_FN unset) or their
     read failed. Kept for good only when every read was complete; one made from a short read (a short chain's stand-in
@@ -1997,11 +2154,9 @@ def ceil_of_cell(frame, cell_fn, key, box=None):
     import heightmap
     import mapcells
     import revisit
-    ends = ends_of_cell(frame, cell_fn, key)
-    if ends is None:
-        return None
     box = None if box is None else tuple(float(v) for v in box)
-    mk = (_frame_key(frame), str(key), float(heightmap.SQUARE), box)
+    gs = GROUND_STATE           # (read once: the view and the memo's key of one state; r238b #6: the decks' heights)
+    mk = (_frame_key(frame), str(key), float(heightmap.SQUARE), box, gs)
     with _ends_lock:
         got = _ceil_memo.get(mk)
         if got is not None and (got[1] or time.monotonic() - got[2] < CEIL_SHORT_TTL_S):
@@ -2009,25 +2164,39 @@ def ceil_of_cell(frame, cell_fn, key, box=None):
             if not got[1]:
                 revisit.fault()             # (made from a short read: whoever builds on it is short too)
             return got[0]
-    view = _decks_view(frame)
-    if view is None:
-        return ends.ceil([], [])
-    import fast
-    fast.require(CEIL_KERNEL, "the ground under the decks")
-    n = 1 << key.z
-    keys = [mapcells.CellKey(key.z, (key.x + dx) % n, key.y + dy) for dy in (-1, 0, 1) for dx in (-1, 0, 1)
-            if 0 <= key.y + dy < n]
-    la0, lo0, la1, lo1 = _cell_bounds(key)
-    bx, by, _ = frame.geodetic_to_enu(np.array([la0, la0, la1, la1]), np.array([lo0, lo1, lo0, lo1]), np.zeros(4))
-    reg = (float(np.min(bx)) - 60.0, float(np.min(by)) - 60.0, float(np.max(bx)) + 60.0, float(np.max(by)) + 60.0)
     with revisit.scope() as read:
+        if box is None:
+            ends = ends_of_cell(frame, cell_fn, key)
+            keys = [key, *key.neighbours()]
+        else:
+            # Only the job's ground and the ends that reach it. The rest of this cell's
+            # neighbours can be cold even when every road serving the job is resident.
+            ends = ends_for_box(frame, cell_fn, box)
+        if ends is None:
+            return None
+        view = _decks_view(frame, gs)
+        if view is None:
+            return ends.ceil([], [])
+        import fast
+        fast.require(CEIL_KERNEL, "roadsys_ceil_covered_box" if box is not None else "the ground under the decks")
+        la0, lo0, la1, lo1 = _cell_bounds(key)
+        bx, by, _ = frame.geodetic_to_enu(np.array([la0, la0, la1, la1]), np.array([lo0, lo1, lo0, lo1]), np.zeros(4))
+        bounds = (float(np.min(bx)), float(np.min(by)), float(np.max(bx)), float(np.max(by)))
         try:
-            if box is not None:         # (the decks near the points asked: their chains alone solved)
-                r = ceil_reach(cell_fn, keys)
+            if box is not None:
+                inside = (max(bounds[0], box[0]), max(bounds[1], box[1]), min(bounds[2], box[2]), min(bounds[3], box[3]))
+                keys, box = _ceil_discovery(frame, cell_fn, inside)
+            r = ceil_reach(cell_fn, keys)
+            pad = max(60., r)
+            reg = (bounds[0] - pad, bounds[1] - pad, bounds[2] + pad, bounds[3] + pad)
+            if box is not None:
                 reg = (max(reg[0], box[0] - r), max(reg[1], box[1] - r), min(reg[2], box[2] + r), min(reg[3], box[3] + r))
             if reg[0] > reg[2] or reg[1] > reg[3]:
                 got = ([], [])
             else:
+                if box is not None:
+                    import roads
+                    keys = mapcells.cells_for_frame_box(frame, reg, roads.NEAR_M)
                 got = _ceil_inputs(frame, cell_fn, keys, reg, view)
         except Exception as ex:             # (no ceiling rather than no ground: not kept)
             (log.debug if isinstance(ex, OSError) else log.warning)("roadsys ceiling: %s: %s", type(ex).__name__, ex)
@@ -2057,7 +2226,7 @@ def ceil_of_cell(frame, cell_fn, key, box=None):
     return c
 
 
-def ground_cut(frame, cell_fn, la, lo, z, box=None):
+def ground_cut(frame, cell_fn, la, lo, z, box=None, pre=None):
     """The physics ground at the points (la, lo) from its ground z there (geodetic m), in frame: lowered under the first
     metres of the decks' ground ends (BNE_ROADSYS=structures: handover_drop) and, under surface, nowhere over a deck's
     soffit less 0.3 m (ceil_of_cell); z itself in any other mode. Each point by its own map cell's neighbourhood.
@@ -2065,7 +2234,8 @@ def ground_cut(frame, cell_fn, la, lo, z, box=None):
     ceilings' read box with the points': one ceiling per cell for the whole job instead of one per query's points
     (a road geotile's ~25 ground queries built ~7 ceilings, each its own read of the bridge chains: 0.5 s apiece,
     Baltimore 2026-11-26). A ceiling's value at a point is the same whichever box read it (ceil_of_cell), so the
-    ground is too (shown byte for byte with whole-cell boxes, wg1126)."""
+    ground is too (shown byte for byte with whole-cell boxes, wg1126). pre(la, lo) (666): the ground before the cut, from
+    and whose .seat (deckseat.Seat) raises the ground the hand-over's plan seats; None: no seat."""
     z = np.asarray(z, np.float64)
     if not STRUCTURES or not z.size:
         return z
@@ -2100,18 +2270,23 @@ def ground_cut(frame, cell_fn, la, lo, z, box=None):
         after = c.ground(np.ascontiguousarray(e[idx]), np.ascontiguousarray(n[idx]), np.ascontiguousarray(before))
         zf[idx] = after
         cut += int((after < before).sum())
+    # (666: the abutment's seat, the hand-over's own plan, deckseat.Seat: pre.seat, the caller's; the terrain block's
+    # applies it over its whole lattice after its calls are in, so its gen's pre has none)
+    seat = getattr(pre, "seat", None) if pre is not None else None
+    if seat is not None:
+        zf = zf + np.where(ok, seat.raise_at(e, n), 0.0)
     HANDOVER_STATS["points"] += int(la.size)
     CEIL_STATS["cut"] += cut
     return zf.reshape(shape)
 
 
-def ground_lowering(frame, cell_fn, la, lo, z, box=None):
+def ground_lowering(frame, cell_fn, la, lo, z, box=None, pre=None):
     """m ground_cut lowers the ground z at the points (la, lo) by (the hand-over's lattice: a node lowered by the drop
     or the ceiling is the deck's there, roadsys handover.rs zone). box: ground_cut's."""
     z = np.asarray(z, np.float64)
     if not CEIL:
         return handover_drop(frame, cell_fn, la, lo).reshape(z.shape) if z.size else z * 0.0
-    return z - ground_cut(frame, cell_fn, la, lo, z, box)
+    return z - ground_cut(frame, cell_fn, la, lo, z, box, pre)
 
 
 # ------------------------------------------------------------------------- M4 surface: decks from the road faces
@@ -2148,51 +2323,89 @@ def _clip_boxes(boxes, w):
     return out
 
 
-def _deck_read(frame, cell_fn, box, style):
-    """(segs, boxes, cells) of a complete read for a tile's decks in frame (roadsys_reads with the profiles from the
-    deck heights: no vertical component read), within the tile's window (its box + DECK_WINDOW_M: the read list's boxes
-    cut to it, a stroke reaching out of it cut there; a fixed window per tile, so the read is the map's alone), or None
-    (a cell not at hand: revisit.fault; past MAX_CELLS)."""
+def _deck_read(frame, cell_fn, box, style, tile_box=None, features=None, layers=None):
+    """Return segments, topology boxes, cell keys and profile feature IDs for a complete deck read.
+    Seed it with the roads in box, optionally restricted to selected features. Its outer limit is
+    the drawing tile's normal window. Return None on a short read, raise CellBudgetExceeded at a fixed limit."""
     import fast
+    import mapcells
     import revisit
     cc = _cells_for(cell_fn)
-    w = [box[0] - DECK_WINDOW_M, box[1] - DECK_WINDOW_M, box[2] + DECK_WINDOW_M, box[3] + DECK_WINDOW_M]
+    layers = {} if layers is None else layers
+    tile = box if tile_box is None else tile_box
+    w = [tile[0] - DECK_WINDOW_M, tile[1] - DECK_WINDOW_M, tile[2] + DECK_WINDOW_M, tile[3] + DECK_WINDOW_M]
     wcells = _cells_of_boxes(frame, [w])
     cells = _cells_of_boxes(frame, [[box[0] - 60, box[1] - 60, box[2] + 60, box[3] + 60]])
     seen = set()
     for _r in range(MAX_ROUNDS):
         for k in sorted(cells - seen, key=str):
-            if cell_fn(k) is None:
+            if _road_layer(cell_fn, k, layers) is None:
                 revisit.fault()
                 with _memo_lock:
                     DECK_STATS["short_cell"] += 1
                 return None
         seen |= cells
-        tables = [cc.table(k) for k in sorted(cells, key=str)]
+        tables = [cc.table(k, layers) for k in sorted(cells, key=str)]
         areas, fit = _areas(AREAS_MD_FN() if AREAS_MD_FN is not None else None, cells, frame)
         segs = _segments(tables, frame, style, areas, fit)
-        boxes, fids, _counts, _cpu = fast._ef.roadsys_reads(segs, list(map(float, box)), CUT, True)
+        select = {} if features is None else {"features": features}
+        boxes, fids, _counts, _cpu = fast._ef.roadsys_reads(segs, list(map(float, box)), CUT, True, **select)
         boxes = _clip_boxes(boxes, w)
         need = (_cells_of_boxes(frame, boxes) | _copy_cells(tables, fids)) & wcells
         missing = need - cells
         if not missing:
-            return segs, boxes, len(cells)
+            if features is not None:
+                segs = _segments(tables, frame, style, areas, fit, set(fids))
+            return segs, boxes, sorted(cells, key=str), {feature(fid) for fid in fids}
         if len(cells | need) > MAX_CELLS:
             with _memo_lock:
                 DECK_STATS["short_max"] += 1
-            return None
+            raise mapcells.CellBudgetExceeded("deck topology exceeds its cell limit")
         cells |= need
-    return None
+    raise mapcells.CellBudgetExceeded("deck topology exceeds its read-round limit")
 
 
 def deck_faces(frame, exact, bridges, cells, country=None):
+    """The road system's deck faces of a tile (_deck_faces)."""
+    return _deck_faces(frame, exact, bridges, cells, country, None)
+
+
+def deck_tops(frame, exact, bridges, country, end_box, features):
+    """Clipped drawn tops and their bridge profile signature for the calling build."""
+    import fast
+    raw = {}
+    _deck_faces(frame, exact, bridges, None, country, raw, end_box, features)
+    r = raw.get("raw", "short")
+    if r is None:
+        out = ("none",)
+    elif isinstance(r, str):
+        out = (r,)
+    else:
+        V, T, K, bounds = r
+        quad = getattr(exact, "quad", bounds)
+        sel = ~np.isin(K, (K_STRIP, K_MEDIAN))
+        if not sel.any():
+            out = ("none",)
+        else:
+            uv = np.zeros((len(V), 2), np.float64)
+            xyz, _uv, clipped, _src = fast._ef.clip_tris_convex(np.ascontiguousarray(V), uv, np.ascontiguousarray(T[sel]),
+                                                                np.ascontiguousarray(quad), True)
+            out = ("ok", np.asarray(xyz, np.float64), np.asarray(clipped, np.int64))
+    return (*out, raw.get("chains", ""))
+
+
+def _deck_faces(frame, exact, bridges, cells, country, raw_out, end_box=None, features=None):
     """BNE_ROADSYS=surface: the decks of the tile box exact (x0, y0, x1, y1, in frame) from the road system's own
     faces (native/roadsys deck.rs) as roads.build_tile chunks: ([chunk], {map features drawn so}), or None (no deck
     here, or today's decks: a read short, the kernel failing). Chunks: per material the deck's top ("tri" chunks,
     "deck_z" today's heights flat across, "deck_depth" the structure's drawn depth: its slab's share, roadmesh.deck's
     faces; the first carries the parapet runs, "deck_runs"), the parapets' base strips ("rs_slab": the slab's top only) and the
     markings ("rs_mark")."""
+    if raw_out is not None:
+        raw_out["raw"] = "short"         # (666: deck_tops' until the kernel's faces are in)
     import fast
+    import mapcells
+    import pools
     import roadmesh
     import roads
     import dnp
@@ -2203,18 +2416,37 @@ def deck_faces(frame, exact, bridges, cells, country=None):
         return None
     x0, y0, x1, y1 = map(float, exact)
     m = DECK_LINES_M
-    got = [(fid, sp, np.asarray(xy, np.float64), np.asarray(z, np.float64)) for fid, sp, xy, z, _lon in
-           bridges.parts(cells, (x0 - m, y0 - m, x1 + m, y1 + m))]
-    got = [g for g in got if len(g[2]) >= 2 and np.isfinite(g[3]).all()]
-    if not got:
-        return None
+    profile_box = (x0 - m, y0 - m, x1 + m, y1 + m)
+
+    def profiles(cells, **selection):
+        return [(fid, sp, np.asarray(xy, np.float64), np.asarray(z, np.float64))
+                for fid, sp, xy, z, _lon in bridges.parts(cells, profile_box, **selection)
+                if len(xy) >= 2 and np.isfinite(z).all()]
+
+    # A regular road tile may return early without reading its topology.
+    if end_box is None:
+        got = profiles(cells)
+        if not got:
+            if raw_out is not None:
+                raw_out["raw"] = None
+            return None
     with _memo_lock:
         DECK_STATS["tiles"] += 1
     t0 = time.perf_counter()
+    layers = {}
+    if features is not None:
+        fast.require(670, "roadsys_reads(features=)")
     try:
         _la, _lo, _u = frame.enu_to_geodetic(np.array([(x0 + x1) / 2]), np.array([(y0 + y1) / 2]), 0.0)
-        read = _deck_read(frame, cell_fn, (x0, y0, x1, y1), _style_of(country, float(np.asarray(_lo).reshape(-1)[0])))
-    except Exception as ex:          # (today's decks rather than none)
+        read = _deck_read(frame, cell_fn, exact if end_box is None else end_box,
+                          _style_of(country, float(np.asarray(_lo).reshape(-1)[0])), exact, features, layers)
+    except mapcells.CellBudgetExceeded:
+        if raw_out is not None:
+            raw_out["raw"] = "budget"
+        read = None
+    except pools.Abandoned:
+        raise
+    except Exception as ex:
         log.warning("roadsys decks: read: %s: %s", type(ex).__name__, ex)
         read = None
     t1 = time.perf_counter()
@@ -2222,23 +2454,20 @@ def deck_faces(frame, exact, bridges, cells, country=None):
         with _memo_lock:
             DECK_STATS["short"] += 1
         return None
-    segs, boxes, ncells = read
-    skews = []
-    if SKEW:
-        # (627: the hand-over's skewed ends round the tile, its own frame: the faces' end rows along the same lines)
-        skews = tile_skews(frame, cell_fn, (x0 - DECK_KEEP_M, y0 - DECK_KEEP_M, x1 + DECK_KEEP_M, y1 + DECK_KEEP_M))
-        if skews is None:
-            with _memo_lock:
-                DECK_STATS["short"] += 1
+    segs, boxes, keys, dependencies = read
+    ncells = len(keys)
+    if end_box is not None:
+        cells = [layers[k] for k in keys]
+        if any(f is None for f in cells):
+            return None
+        got = profiles(cells, features=dependencies)
+        if not got:
+            raw_out["raw"] = None
             return None
     lines = [(feature(fid), np.ascontiguousarray(np.c_[xy[:, :2], z], np.float64)) for fid, _sp, xy, z in got]
-    spec_of, depth_of = {}, {}
-    dd = getattr(bridges, "depth_of", None)
-    for fid, sp, _xy, _z in sorted(got, key=lambda g: str(g[0])):
-        f = feature(fid)
-        spec_of.setdefault(f, sp)
-        if dd is not None:
-            depth_of[f] = max(depth_of.get(f, 0.0), float(dd(fid)))
+    skew_inputs = [] if raw_out is not None else None
+    skews = []         # (the skewed ends the build matched: the ground roads' ends are cut along them too)
+    region = (x0 - DECK_KEEP_M, y0 - DECK_KEEP_M, x1 + DECK_KEEP_M, y1 + DECK_KEEP_M)
     quad = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
 
     gb = (x0 - DECK_GROUND_M, y0 - DECK_GROUND_M, x1 + DECK_GROUND_M, y1 + DECK_GROUND_M)
@@ -2249,25 +2478,57 @@ def deck_faces(frame, exact, bridges, cells, country=None):
         e = np.clip(np.asarray(e, np.float64), gb[0], gb[2])
         n = np.clip(np.asarray(n, np.float64), gb[1], gb[3])
         return np.asarray(bridges._ground(np.column_stack((e, n))), np.float64)
+    if SKEW:
+        fast.require(670, "roadsys_decks(skew_query=)")
     try:
         kw = {"dump": os.path.join(DECK_INPUTS, f"decks_{float(frame.lat0):.6f}_{float(frame.lon0):.6f}.rsdk")} if DECK_INPUTS else {}
-        if skews:
-            fast.require(SKEW_KERNEL, "roadsys_decks(skews=)")
-            kw["skews"] = skews
+        if SKEW:
+            def skew_query(boxes):
+                got = tile_skews(frame, cell_fn, region, boxes, skew_inputs, layers)
+                skews[:] = got or []
+                return got
+            kw["skew_query"] = skew_query
         (V, T, K, F, D, feats, runs, MV, MT, MC, fallback, js) = fast._ef.roadsys_decks(
             segs, quad, ground, lines, CUT, [list(map(float, b)) for b in boxes], **kw)
+    except OSError as ex:
+        import revisit
+        revisit.fault()
+        log.debug("roadsys decks: %s", ex)
+        with _memo_lock:
+            DECK_STATS["short"] += 1
+        return None
+    except pools.Abandoned:
+        raise
     except Exception as ex:
         with _memo_lock:
             DECK_STATS["errors"] += 1
         log.warning("roadsys decks: %s: %s", type(ex).__name__, ex)
         return None
     t2 = time.perf_counter()
+    if raw_out is not None:
+        import hashlib
+        chains = hashlib.sha256(repr((tuple(map(str, keys)), sorted(dependencies), skew_inputs)).encode())
+        for fid, shape, digest in sorted((fid, line.shape, hashlib.sha256(line).digest()) for fid, line in lines):
+            chains.update(repr((fid, shape)).encode())
+            chains.update(digest)
+        raw_out["chains"] = chains.hexdigest()
+        raw_out["raw"] = (np.asarray(V, np.float64), np.asarray(T, np.int64), np.asarray(K, np.int64),
+                          np.asarray(quad, np.float64))
     with _memo_lock:
         DECK_STATS["built"] += 1
         DECK_STATS["cells"] += ncells
         DECK_STATS["read_s"] += t1 - t0
         DECK_STATS["kernel_s"] += t2 - t1
         DECK_STATS["fallback"] += len(fallback)
+    if raw_out is not None:
+        return None  # The seat consumes only the native top faces, without assembling the road mesh.
+    spec_of, depth_of = {}, {}
+    dd = getattr(bridges, "depth_of", None)
+    for fid, sp, _xy, _z in sorted(got, key=lambda g: str(g[0])):
+        f = feature(fid)
+        spec_of.setdefault(f, sp)
+        if dd is not None:
+            depth_of[f] = max(depth_of.get(f, 0.0), float(dd(fid)))
     if len(fallback):
         log.debug("roadsys decks: today's decks for %s (no deck heights near the tile)", fallback)
     covered = sorted({feats[i] for i in set(np.asarray(F, np.int64).tolist()) if i >= 0} - set(fallback))

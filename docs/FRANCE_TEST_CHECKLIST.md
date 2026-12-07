@@ -1,6 +1,6 @@
 # French Scenery test checklist
 
-This development build runs on BeamNG.Earth **1.10.1-beta**. It includes the changes made since the public French Scenery 1.0.2 release.
+This development build runs on BeamNG.Earth **1.11.2-beta**. It includes the changes made since the public French Scenery 1.0.2 release.
 
 Use the [test-drive coordinate guide](FRANCE_TEST_COORDINATES.md) for map pins and approach directions.
 

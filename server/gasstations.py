@@ -1859,6 +1859,10 @@ def tile_sites(frame, tx, ty, md, elev, cuts=None, pads=None, tried=None, *, cou
             sites.append(site)
     recs, skip = [], set()
     kept = list(_one_per_shop(sites))      # (twice: the stations, then the chargers beside them)
+    bands = getattr(elev, "content_bands", None)
+
+    if bands:
+        kept = [site for site in kept if not _band_excludes(site, bands)]
     if tried is not None:
         laid = {site.station.id for site in kept}
         for st in owned:
@@ -1888,10 +1892,18 @@ def tile_sites(frame, tx, ty, md, elev, cuts=None, pads=None, tried=None, *, cou
     return recs, frozenset(skip)
 
 
+def _band_excludes(site, bands):
+    if bands is None:
+        return False
+    xy = [(p["x"], p["y"]) for p in site.props + site.areas]
+    return bands.intersects(xy, filled=True) or any(bands.intersects(ring, filled=True) for ring in site.pad)
+
+
 def finish_chargers(frame, md, jobs, elev, pads=None, tried=None, *, strict=True, drawn=None):
     """Finish owned EV sites and publish only their safe charger and charging-area pairs."""
     import evchargers
 
+    bands = getattr(elev, "content_bands", None)
     result = []
     for ch, stations in jobs:
         try:
@@ -1899,6 +1911,8 @@ def finish_chargers(frame, md, jobs, elev, pads=None, tried=None, *, strict=True
         except Exception as e:
             log.debug("EV charger %s: %s", ch.id, e)
             continue
+        if site is not None and _band_excludes(site, bands):
+            site = None
         if tried is not None:
             tried.append(("ev",) + _ll_of(frame, ch.x, ch.y) + (site is not None,))
         if site is None:

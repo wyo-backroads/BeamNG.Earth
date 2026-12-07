@@ -167,3 +167,6 @@ class FrenchSosTest(TestCase):
             self.assertEqual(roadphones.forest_props(FRAME, rows, own, flat), [])
             self.assertEqual(roadphones.forest_props(FRAME, rows, other, flat, decks=deck), [])
             self.assertEqual(len(roadphones.forest_props(FRAME, rows, other, flat)), 1)
+            bands = SimpleNamespace(intersects=mock.Mock(return_value=True))
+            self.assertEqual(roadphones.forest_props(FRAME, rows, other, flat, bands=bands), [])
+            bands.intersects.assert_called_once()
