@@ -201,7 +201,8 @@ class Runner:
 def worker(module, timeout):
     import faulthandler
     import unittest
-    sys.path.insert(0, os.getcwd())  # parent starts each worker in the tests directory
+    # Workers start in the tests directory and import the adjacent server modules.
+    sys.path[:0] = [TESTS, os.path.dirname(TESTS)]
     faulthandler.dump_traceback_later(max(1, timeout - 10))
     argv = ["unittest", "-v", module]
     if sys.version_info >= (3, 12):
@@ -210,6 +211,7 @@ def worker(module, timeout):
     print(f"GATE unittest {result.testsRun} {len(result.skipped)}")
     if os.environ.get("BNGE_QUALITY_GATE") == "1":
         required = {"test_bake_formats", "test_determinism", "test_drivability", "test_fast",
+                    "test_fr_church_runtime", "test_fr_landmark_buildings", "test_fr_landmark_families",
                     "test_ground_rules", "test_plan_neutral", "test_seamprobe"}
         if module.split(".")[0] in required:
             for test, reason in result.skipped:
