@@ -582,13 +582,13 @@ def _clear_hedges(rows, carriageways):
     return adjusted
 
 
-def _street_segments(carriageways):
+def _street_segments(carriageways, kinds=("paved",)):
     import europewalks
     import roads
 
     starts, ends, widths, local = [], [], [], []
     for _, spec, line, _ in carriageways:
-        if spec.cls not in europewalks.STREETS or spec.kind != "paved" or spec.link or spec.median:
+        if spec.cls not in europewalks.STREETS or spec.kind not in kinds or spec.link or spec.median:
             continue
         line = roads.simplify(line, .12)[:, :2]
         if len(line) < 2:
@@ -604,7 +604,7 @@ def _street_segments(carriageways):
     return a[keep], delta[keep] / length[keep, None], length[keep], np.asarray(widths)[keep], np.asarray(local)[keep]
 
 
-def _street_front(ring, streets, door):
+def _street_front(ring, streets, door, *, minimum_setback=1.7):
     """The nearest plausible street-facing wall, even when its house has no modelled door."""
     from buildings import _area2
 
@@ -625,7 +625,7 @@ def _street_front(ring, streets, door):
     parallel = np.abs(dnp.matmul(along, direction.T)) >= .58
     # A parallel street ending well before the wall is not its frontage.
     abreast = (station >= -2.5) & (station <= length + 2.5)
-    eligible = faces & parallel & abreast & (setback >= 1.7) & (setback <= 22.) & (widths[:, None] >= 3.8)
+    eligible = faces & parallel & abreast & (setback >= minimum_setback) & (setback <= 22.) & (widths[:, None] >= 3.8)
     if not eligible.any():
         return None
     rank = np.where(eligible, setback - .45 * local, np.inf)

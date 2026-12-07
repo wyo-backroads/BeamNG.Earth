@@ -1,4 +1,4 @@
-name: French landmark regression
+name: French scenery regression
 
 on:
   push:
@@ -29,3 +29,5 @@ jobs:
           test_fr_cathedral_data test_fr_cathedral_measurements_build test_fr_cathedral_sources --par 3
       - name: Check offline survey inference
         run: python -m unittest tools.tests.test_fr_cathedral_lidar
+      - name: Check residential gardens and boundaries
+        run: python tools/run_tests.py test_fr_backyards test_fr_backyard_decor test_street_frontages --par 3

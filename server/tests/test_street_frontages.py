@@ -188,6 +188,40 @@ class PavementTest(unittest.TestCase):
 
 
 class FrenchBoundaryTest(unittest.TestCase):
+    def test_backyard_fences_and_lawn_use_the_same_frontage_tile(self):
+        home = rectangle(4., 6., 14., 15.)[:-1]
+        garden = SimpleNamespace(poly=rectangle(5., 16., 13., 24.)[:-1])
+        mapped_school = feature(rectangle(16., 16., 22., 24.), "school", mapgeom.POLYGON)
+        spec = SimpleNamespace(deck=None, min_h=0., cls="house", roof="gabled", floors=2, shop=False)
+        props, grass = [], []
+        fence = ["fr_fence_wood", 5., 20., 0., 0., 1., 1., 0.]
+        with (patch("buildings.drawn_ring", return_value=home - BOX[:2]),
+              patch("streetfront.chunks", return_value=[]),
+              patch("streetparking.tile_layout", return_value=([], [])),
+              patch("frsquares.rows", return_value=[]),
+              patch("frurbanfurniture.augment", return_value=[]),
+              patch("fences.inferred_rows", return_value=[]),
+              patch("frbackyards.plan", return_value=[garden]) as plan,
+              patch("frbackyarddecor.rows", return_value=[fence]) as render):
+            paving, _ = streetfront.tile(FRAME, BOX, [mapped_school], [], [home], [(spec, 0., 0.)],
+                                         STREETS, [], [], flat, "FR", False, props=props, grass=grass)
+        render.assert_called_once_with(FRAME, [garden], flat)
+        self.assertEqual(props, [fence])
+        self.assertIs(grass[0], garden.poly)
+        self.assertEqual(len(plan.call_args.kwargs["public"]), 1)
+
+        sf = surface.Surface(None)
+        self.addCleanup(sf.close)
+        sf.add_fuel_pads(streetfront.pad_items(FRAME, BOX, "yard-tile", paving, grass))
+        y, x = np.mgrid[14.:27., 3.:16.]
+        lat, lon, _ = FRAME.enu_to_geodetic(x, y, 0.)
+        ground = np.full(x.shape, surface.DIRT, np.uint8)
+        ground[6, 7] = surface.ASPHALT
+        painted = sf.paint_ground_pads(ground, lat, lon)
+        self.assertEqual(painted[6, 5], surface.GRASS)
+        self.assertEqual(painted[6, 7], surface.ASPHALT)
+        self.assertEqual(painted[0, 5], surface.DIRT)
+
     def test_hedge_crowns_clear_the_road_and_the_crossing(self):
         along = feature([[0., 3.2], [14., 3.2]], "hedge", mapgeom.LINE)
         across = feature([[0., -.2], [0., 9.]], "hedge", mapgeom.LINE)

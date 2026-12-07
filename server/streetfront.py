@@ -22,6 +22,9 @@ GREEN = {"garden", "grass", "flowerbed", "grassland", "meadow", "park", "village
          "playground", "recreation_ground", "water", "wetland"}
 COMMERCIAL = {"retail", "commercial", "shopping_centre", "supermarket", "office"}
 PAVED_AREAS = {"footway", "pedestrian", "cycleway", "living_street", "service"}
+YARD_EXCLUSIONS = {"industrial", "railway", "platform", "school", "kindergarten", "college",
+                   "hospital", "pitch", "sports_centre", "sports_center", "stadium", "swimming_pool",
+                   "athletic_track", "sports_track"}
 PHOTO_WIDTH_M = 5.5
 PAVER_SURFACES = {"pavers", "pavers_mixed", "slabs", "stone", "brick"}
 
@@ -148,15 +151,20 @@ def _areas(frame, cells, box, include_paving_holes=True):
             courtyard = cls in {"courtyard", "driveway"} and bool(mat)
             hard = (parking or square or area or courtyard) and mat not in plazas.UNPAVED
             green = feats.layer == "water" or cls in GREEN or mat in plazas.UNPAVED
-            if not (hard or green or cls in COMMERCIAL or cls == "residential"):
+            yard_exclusion = (feats.layer == "water" or cls in YARD_EXCLUSIONS
+                              or tags.get("leisure") in YARD_EXCLUSIONS or tags.get("amenity") in YARD_EXCLUSIONS)
+            if not (hard or green or yard_exclusion or cls in COMMERCIAL or cls == "residential"):
                 continue
             for part in feats.parts(i):
                 if not part or len(part[0]) < 3:
                     continue
                 rings = [np.column_stack(mapgeom.enu_xy(feats, frame, ring)) for ring in part]
+                if yard_exclusion:
+                    public_green.append(rings[0])
                 if green:
                     protected.append(rings[0])
-                    if cls in GREEN - {"grass", "flowerbed", "garden", "hedge"} or tags.get("access") == "public":
+                    if not yard_exclusion and (cls in GREEN - {"grass", "flowerbed", "garden", "hedge"}
+                                               or tags.get("access") == "public"):
                         public_green.append(rings[0])
                 elif hard:
                     paved.append(rings[0])
@@ -166,7 +174,7 @@ def _areas(frame, cells, box, include_paving_holes=True):
                         explicit.append((rings, mat))
                 elif cls in COMMERCIAL:
                     commercial.append(rings[0])
-                else:
+                elif cls == "residential":
                     residential.append(rings[0])
     return paved, protected, explicit, commercial, residential, public_green
 
@@ -280,7 +288,7 @@ def _paving(poly, surface):
 
 
 def pad_items(frame, box, tile_key, paving, grass=()):
-    """The paving and photographed grass footprints for the terrain's material layers."""
+    """The paving and planted ground footprints for the terrain's material layers."""
     import surface
 
     def rings_in_tile(polygons):
@@ -823,10 +831,21 @@ def tile(frame, box, features, walks, rings, items, carriageways, driveways, dri
                                       clearance=furniture_clearance, crossings=crossings, fallback=props)
     if yards:
         import fences
+        import frbackyarddecor
+        import frbackyards
         occupied = areas[0] + [parts[0] for _, _, parts, _ in bays]
         props.extend(fences.inferred_rows(frame, yards, rings, walks, carriageways, barriers, occupied,
                                          areas[1], drives, z_at, photo, residential=areas[4],
                                          public=areas[3] + areas[5], driveways=driveways))
+        gardens = roadrecovery.detail('French backyards', frbackyards.plan, yards, rings, walks, carriageways,
+                                      barriers, occupied, areas[1], drives, z_at, photo, box=box,
+                                      residential=areas[4], public=areas[3] + areas[5],
+                                      driveways=driveways, fallback=())
+        if gardens:
+            props.extend(roadrecovery.detail('French backyard boundaries', frbackyarddecor.rows,
+                                             frame, gardens, z_at, fallback=()))
+            if grass is not None:
+                grass.extend(garden.poly for garden in gardens)
     return paved + marks, spots
 
 
