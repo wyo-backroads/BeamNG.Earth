@@ -81,6 +81,54 @@ class FrenchLandmarkTest(unittest.TestCase):
         self.assertIsNone(self.plan('cathedral', 'a', religion='muslim').fr_landmark)
         self.assertIsNone(self.plan('cathedral', 'a', has_parts=True).fr_landmark)
 
+    def test_same_large_footprint_uses_different_church_and_cathedral_models(self):
+        ring = footprint(50., 20.)
+        where = dict(lat=self.site[0], lon=self.site[1])
+        for era, variant in (('gothic', 'parish_spire'), ('romanesque', 'parish_romanesque'),
+                             ('baroque', 'parish_classical')):
+            with self.subTest(era=era):
+                attrs = {'class': 'church', 'architecture': era, 'seed_id': 'same footprint'}
+                church = buildings.plan(ring, attrs, **where)
+                cathedral = buildings.plan(ring, {**attrs, 'building': 'cathedral'}, **where)
+                self.assertEqual(church.fr_landmark[0], variant)
+                self.assertEqual(landmarks.DESIGNS[variant].family, 'church')
+                self.assertEqual(len(landmarks.DESIGNS[variant].towers), 1)
+                self.assertEqual(landmarks.DESIGNS[cathedral.fr_landmark[0]].family, 'cathedral')
+                self.assertGreater(cathedral.fr_landmark[1], church.fr_landmark[1])
+                for spec in (church, cathedral):
+                    near, = buildings.build_parts([(spec, 0., 0.)], with_lod=True)
+                    for mesh in (near, near[6]):
+                        self.assertAlmostEqual(mesh[0][:, 2].max(), spec.fr_landmark[1], places=4)
+
+    def test_cathedral_height_grows_with_footprint_when_a_height_is_missing(self):
+        attrs = {'class': 'cathedral', 'seed_id': 'same region'}
+        where = dict(lat=self.site[0], lon=self.site[1])
+        totals = [buildings.plan(footprint(half_length, half_width), attrs, **where).fr_landmark[1]
+                  for half_length, half_width in ((12., 7.), (30., 12.5), (50., 20.), (60., 25.))]
+        self.assertEqual(totals, sorted(set(totals)))
+        self.assertGreater(totals[2], 62.)
+        self.assertEqual(totals[-1], 88.)
+        measured = buildings.plan(footprint(60., 25.), {**attrs, 'height': 36.}, **where)
+        self.assertEqual(measured.fr_landmark[1], 36.)
+
+    def test_specific_cathedral_identity_and_ordinary_basilica_names(self):
+        cases = (
+            ({'class': 'basilica'}, 'church'),
+            ({'class': 'religious', 'name': 'Basilique Notre-Dame'}, 'church'),
+            ({'class': 'basilica', 'name': 'Basilique cathédrale de Saint-Denis'}, 'cathedral'),
+            ({'class': 'religious', 'name': 'Co-cathédrale Notre-Dame'}, 'cathedral'),
+            ({'class': 'religious', 'wikidata': 'Q1736171'}, 'cathedral'),
+            ({'class': 'religious', '_src_way': 'w72680580'}, 'cathedral'),
+            ({'class': 'office', 'name': 'Cathédrale Bureau'}, None),
+        )
+        for attrs, category in cases:
+            with self.subTest(attrs=attrs):
+                self.assertEqual(landmarks.kind(attrs), category)
+        small = buildings.plan(footprint(12., 6.), {'class': 'religious', 'name': 'Église Saint-Martin'},
+                               lat=self.site[0], lon=self.site[1])
+        self.assertEqual(small.fr_church, 'paris_basin')
+        self.assertIsNone(small.fr_landmark)
+
     def test_gothic_cathedrals_keep_distinct_fitted_towers_at_mapped_height(self):
         variants = {}
         for seed in range(40):

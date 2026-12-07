@@ -40,8 +40,11 @@ DESIGNS = {
     'romanesque': Design('cathedral', 'gable', ('bell', 'bell'), .61, .78, 'rubble', (.81, .77, .69), pointed=False),
     'classical_cathedral': Design('cathedral', 'gable', ('bell',), .64, .81, 'stone', (.92, .86, .76), pointed=False),
     'southern': Design('cathedral', 'gable', ('bell',), .55, .70, 'brick', (.90, .76, .65), True),
-    'parish_spire': Design('cathedral', 'gable', ('spire',), .43, .64, 'stone', (.90, .85, .77)),
-    'parish_belfry': Design('cathedral', 'gable', ('bell',), .54, .72, 'rubble', (.83, .79, .71)),
+    'parish_spire': Design('church', 'gable', ('spire',), .43, .64, 'stone', (.90, .85, .77)),
+    'parish_belfry': Design('church', 'gable', ('bell',), .54, .72, 'rubble', (.83, .79, .71)),
+    'parish_southern': Design('church', 'gable', ('bell',), .55, .70, 'brick', (.90, .76, .65), True),
+    'parish_romanesque': Design('church', 'gable', ('bell',), .61, .78, 'rubble', (.81, .77, .69), pointed=False),
+    'parish_classical': Design('church', 'gable', ('bell',), .64, .81, 'stone', (.92, .86, .76), pointed=False),
     'round_keep': Design('fort', 'terrace', ('round', 'round'), .67, .72, 'rubble', (.76, .73, .64)),
     'square_keep': Design('fort', 'terrace', ('square_keep', 'short_keep'), .63, .71, 'rubble', (.68, .66, .57)),
     'loire': Design('estate', 'hip', ('pavilion', 'pavilion'), .49, .83, 'stone', (.99, .93, .81)),
@@ -61,20 +64,21 @@ CHURCH_SITES = {
     'w41495874': ('dijon_saint_benigne', 93., None),
     'w41514630': ('dijon_notre_dame', None, 18.5),
 }
-CHURCH_WIKIDATA = {'Q1736171': 'w72680580', 'Q1711691': 'w41495874'}
+CATHEDRAL_WIKIDATA = {'Q1736171': 'w72680580', 'Q1711691': 'w41495874'}
+CATHEDRAL_SITES = frozenset(CATHEDRAL_WIKIDATA.values())
 # Tower centres and approximate half widths from Bayonne's 2025 orthophoto.
 CHURCH_TOWER_SITES = {
     'bayonne_sainte_marie': ((43.49074, -1.47763, 3.9), (43.49056, -1.47771, 4.3)),
 }
-CATHEDRAL_NAMES = ('cathédrale ', 'cathedrale ', 'cathedral ', 'basilique ', 'basilica ')
-CHURCH_NAMES = ('église ', 'eglise ', 'collégiale ', 'collegiale ', 'abbatiale ')
+CATHEDRAL_NAMES = ('cathédrale ', 'cathedrale ', 'cathedral ', 'co-cathédrale ', 'co-cathedral ',
+                   'basilique cathédrale ', 'basilique-cathédrale ', 'basilique cathedrale ', 'basilique-cathedrale ')
+CHURCH_NAMES = ('église ', 'eglise ', 'collégiale ', 'collegiale ', 'abbatiale ', 'basilique ', 'basilica ')
 CASTLE_NAMES = ('château ', 'chateau ', 'castle ', 'forteresse ', 'fortress ')
 MANOR_NAMES = ('manoir ', 'manor ')
 NAME_CLASSES = {'', 'yes', 'religious', 'public', 'civic', 'church', 'house', 'residential', 'detached',
                 'place_of_worship', 'historic'}
 SOUTH = {'toulouse', 'southwest', 'basque', 'mediterranean', 'southern_alps', 'corsica'}
 CHURCHES = {'church', 'chapel', 'cathedral', 'basilica', 'collegiate_church'}
-CATHEDRAL_TYPES = {'cathedral', 'basilica'}
 FORTIFICATIONS = {'castle', 'fort', 'fortress', 'chateau', 'keep', 'citadel'}
 RUIN_LABELS = {'ruin', 'ruins'}
 NAMED_RUIN_CLASSES = NAME_CLASSES | RUIN_LABELS | FORTIFICATIONS
@@ -91,8 +95,9 @@ def _text(value):
 
 def cathedral_candidate(attrs):
     cls = _text(attrs.get('class'))
-    return (cls in CATHEDRAL_TYPES or _text(attrs.get('building')) in CATHEDRAL_TYPES
-            or (cls in NAME_CLASSES and _text(attrs.get('name')).startswith(CATHEDRAL_NAMES)))
+    return (cls == 'cathedral' or _text(attrs.get('building')) == 'cathedral'
+            or attrs.get('_src_way') in CATHEDRAL_SITES or attrs.get('wikidata') in CATHEDRAL_WIKIDATA
+            or ((cls in NAME_CLASSES or cls == 'basilica') and _text(attrs.get('name')).startswith(CATHEDRAL_NAMES)))
 
 
 def castle_catalogue_candidate(attrs):
@@ -143,7 +148,7 @@ def kind(attrs):
             or _text(attrs.get('ruins')) in ('yes', 'true', '1')
             or any(w in name for w in ('ruines', 'ruins', "château d'eau", "chateau d'eau", 'water tower'))):
         return None
-    if cls in CATHEDRAL_TYPES or tagged in CATHEDRAL_TYPES or (cls in NAME_CLASSES and name.startswith(CATHEDRAL_NAMES)):
+    if cathedral_candidate(attrs):
         return 'cathedral'
     if cls in CHURCHES or tagged in CHURCHES or (cls in NAME_CLASSES and name.startswith(CHURCH_NAMES)):
         return 'church'
@@ -179,7 +184,7 @@ def profile(spec, attrs, region, category, half, length, area):
             return None
         era = getattr(spec, 'fr_church_era', None) or era_from(attrs)
         source = attrs.get('height_src')
-        site = CHURCH_SITES.get(attrs.get('_src_way')) or CHURCH_SITES.get(CHURCH_WIKIDATA.get(attrs.get('wikidata')))
+        site = CHURCH_SITES.get(attrs.get('_src_way')) or CHURCH_SITES.get(CATHEDRAL_WIKIDATA.get(attrs.get('wikidata')))
         if site is None and category == 'cathedral' and _text(attrs.get('name')) in (
                 'cathédrale sainte-marie de bayonne', 'cathedrale sainte-marie de bayonne'):
             site = CHURCH_SITES['w72680580']
@@ -193,9 +198,13 @@ def profile(spec, attrs, region, category, half, length, area):
             total = known_top or (tip if tip is not None and tip > (eave or 0.) else eave/.41)
             eave = eave if eave is not None else total*DESIGNS[variant].eave
             return variant, eave, total
-        if parish and area < 1050. and era not in ('romanesque', 'renaissance', 'baroque', 'neoclassical'):
-            if region in SOUTH and era != 'gothic':
-                variant = 'southern'
+        if parish:
+            if era == 'romanesque':
+                variant = 'parish_romanesque'
+            elif era in ('renaissance', 'baroque', 'neoclassical'):
+                variant = 'parish_classical'
+            elif region in SOUTH and era != 'gothic':
+                variant = 'parish_southern'
             else:
                 variant = 'parish_spire' if era == 'gothic' or b._hash01(spec.seed, 'parish tower') < .62 else 'parish_belfry'
         elif era == 'gothic' and (measured is None or measured >= 18. or source in ('ign_bdtopo', 'ign_bdtopo_eave')
@@ -228,7 +237,7 @@ def profile(spec, attrs, region, category, half, length, area):
     design = DESIGNS[variant]
     expected = {
         'church': np.clip(half*1.4 + length*.43 + 6., 15., 49.),
-        'cathedral': np.clip(half*1.9 + length*.61 + 7., 19., 62.),
+        'cathedral': np.clip(half*1.9 + length*.61 + 7., 19., 88.),
         'fort': np.clip(half*1.1 + 4., 8., 29.),
         'estate': np.clip(half*.96 + 5., 8., 28.),
     }[category]
@@ -310,8 +319,8 @@ def _tower_sites(ring, centre, axis, across, length, half, forms, family, end):
 
     scale = min(5., max(1., half * (.31 if family == 'cathedral' else .26)))
     for k, form in enumerate(forms):
+        front = end if family in ('church', 'cathedral') else (-1. if k else 1.)
         for size in (scale, scale*.72, scale*.47):
-            front = end if family == 'cathedral' else (-1. if k else 1.)
             side = -1. if k else 1.
             goal = 0. if len(forms) == 1 else side * max(0., half-size-.24)
             for along, cross in ((.91, .91), (.76, .91), (.87, .61), (.63, .72), (.47, .65), (.24, .0)):
@@ -528,7 +537,8 @@ def draw(mesh, spec, gmin, gmax, looks, ring, faces, *, lite=False, collision=Fa
     eave = ground + spec.height
     total_top = ground + top
     cathedral = design.family == 'cathedral'
-    pointed = cathedral and design.pointed
+    worship = cathedral or design.family == 'church'
+    pointed = worship and design.pointed
     end = _west(axis, spec.seed)
     crossing = bool(design.towers and design.towers[0] == 'gothic_crossing')
     roof_rise = top*(design.ridge-design.eave)
@@ -567,15 +577,16 @@ def draw(mesh, spec, gmin, gmax, looks, ring, faces, *, lite=False, collision=Fa
     detail = not (lite or collision)
     glass = looks[b.custom_look('bne_fr_house_glass', (.33, .41, .50))]
     wood = looks[b.custom_look('bne_fr_house_wood', (.40, .31, .25))]
+    relief = 'nave' if design.family == 'church' else design.family
     windows = Detail('window', ground, glass, trim, stone, dressed=True, pointed=pointed,
-                     depth=.30, relief=design.family)
+                     depth=.30, relief=relief)
     door = Detail('door', ground, wood, metal, stone, dressed=True, pointed=pointed,
-                  depth=.30, relief=design.family)
+                  depth=.30, relief=relief)
     bells = Detail('belfry', None, shade, wood, pointed=pointed, depth=.26, relief='tower')
     edges = np.roll(ring, -1, axis=0)-ring
     normals = np.column_stack((edges[:, 1], -edges[:, 0]))
     # A west front is typical. North-south church footprints use their stable mapped seed.
-    forward = end*axis if cathedral else across
+    forward = end*axis if worship else across
     align = dnp.matmul(normals, forward)
     front = int(np.argmax(align))
     wall_height = spec.height
@@ -606,7 +617,7 @@ def draw(mesh, spec, gmin, gmax, looks, ring, faces, *, lite=False, collision=Fa
         joints = _hip_joints(planes, a-centre, edge, size) if planes else ()
         wall(mesh, a, a+edge, base, roof, stone, trim, shade, ring, cuts, ridge,
              detail=windows if detail else None, breaks=joints)
-        if detail and pointed and i == front:
+        if detail and cathedral and pointed and i == front:
             _rose(mesh, a, a+edge, ground, min(roof(a), roof(a+edge)), trim, glass)
     b._underside(mesh, ring, (), base, stone, repeat=b.SIDING_UV_M)
     spire_cover = None

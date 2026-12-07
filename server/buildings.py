@@ -1898,7 +1898,8 @@ def _plan(ring, attrs, neighbours, lat, lon, look, town, dense, west_town, alpin
                     spec.fr_landmark = (variant, total)
                     if variant == "bayonne_sainte_marie":
                         spec.fr_church_era = "gothic"
-            if spec.fr_landmark is None and (cls not in CHURCH_CLASSES or len(ring) > 96):
+            ordinary_worship = cls in CHURCH_CLASSES or landmark_kind in ("church", "cathedral")
+            if spec.fr_landmark is None and (not ordinary_worship or len(ring) > 96):
                 spec.fr_church = None
         else:
             spec.fr_church = None
@@ -6055,9 +6056,10 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
                         for field in FR_HISTORIC_FIELDS + BUILDING_USE_FIELDS:
                             if field in tags and field not in at:
                                 at[field] = tags[field]
-                if isinstance(src_record, str) and (at["class"] in CHURCH_CLASSES
-                                                    or frlandmarkbuildings.cathedral_candidate(at)):
-                    at["_src_way"] = src_record.partition("@")[0]
+                if isinstance(src_record, str):
+                    way = src_record.partition("@")[0]
+                    if way in frlandmarkbuildings.CHURCH_SITES or at["class"] in CHURCH_CLASSES:
+                        at["_src_way"] = way
             if row_cols is not None and row_cols[i] != (None, None):
                 at = osmcolours.fill_from(at, row_cols[i])
             if pp_records and a.get("src_record") is not None:
