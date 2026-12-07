@@ -153,6 +153,15 @@ Baden-Wurttemberg (`owsproxy.lgl-bw.de`), Lower Saxony (`opendata.lgln.niedersac
   The bundled extract keeps compact Sites patrimoniaux remarquables boundaries to infer stone setts on eligible
   local streets. The extract is available under the [Licence Ouverte](https://www.geoportail-urbanisme.gouv.fr/cgu/).
   [Géoplateforme WFS source](https://data.geopf.fr/wfs/ows) · `tools/gen_fr_historic_districts.py`.
+- **French cathedral measurements** use footprints and mapped tags from OpenStreetMap contributors (ODbL), fetched
+  through Overpass during the data build. The Ministry of Culture's Mérimée register (Licence Ouverte 2.0) helps
+  verify protected landmark identities. IGN's LiDAR HD heights above ground (MNH, Licence Ouverte 2.0) provide tower
+  locations and minimum heights inside the matched footprint. Published heights and eave measurements are recorded in
+  [`tools/fr_cathedral_survey_refs.json`](tools/fr_cathedral_survey_refs.json). The tester reads the bundled result locally.
+  [OpenStreetMap attribution](https://www.openstreetmap.org/copyright) ·
+  [Overpass](https://overpass.openstreetmap.fr/api/interpreter) ·
+  [Mérimée protected buildings register](https://www.data.gouv.fr/datasets/immeubles-proteges-au-titre-des-monuments-historiques-2) ·
+  [IGN LiDAR HD MNH](https://www.data.gouv.fr/datasets/mnh-lidar-hd) · [Géoplateforme raster service](https://data.geopf.fr/wms-r).
 - **The Overture Maps file index**: a copy for when its server does not answer.
 - **Interstate mile references** (`server/mile_markers_us.json`): the restored Michigan DOT and Kentucky
   Transportation Cabinet inventory from the 1.7.0 custom build, dated 2026-10-23. Source URLs and calibration
@@ -164,8 +173,8 @@ Baden-Wurttemberg (`owsproxy.lgl-bw.de`), Lower Saxony (`opendata.lgln.niedersac
 
 ## Never contacted
 
-The server never asks OSM's vector tiles or Protomaps at runtime. Overpass is used only for category searches,
-never for terrain streaming or bulk downloads.
+The server never asks OSM's vector tiles or Protomaps at runtime. At runtime, Overpass supplies category search
+results. Map generation uses the bundled cathedral measurements.
 
 ## Category search on Enter
 

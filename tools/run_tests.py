@@ -212,6 +212,7 @@ def worker(module, timeout):
     if os.environ.get("BNGE_QUALITY_GATE") == "1":
         required = {"test_bake_formats", "test_determinism", "test_drivability", "test_fast",
                     "test_fr_church_runtime", "test_fr_landmark_buildings", "test_fr_landmark_families",
+                    "test_fr_cathedral_data", "test_fr_cathedral_measurements_build", "test_fr_cathedral_sources",
                     "test_ground_rules", "test_plan_neutral", "test_seamprobe"}
         if module.split(".")[0] in required:
             for test, reason in result.skipped:

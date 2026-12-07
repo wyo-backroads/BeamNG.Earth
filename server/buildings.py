@@ -33,6 +33,7 @@ import osmyears
 import ships
 import staging
 import francehouses
+import frcathedraldata
 import frbuildingmaterials
 import frcommercial_apartments
 import frcommercial_industrial
@@ -1126,6 +1127,8 @@ def _french_church_profile(spec, attrs, lat, lon, category=None, large_church=Fa
         period = frchurchprofiles.construction_period(attrs)
         year = period[0] if period else None
         era = frchurchprofiles.era_from(attrs)
+        if era is None and (survey := attrs.get("_fr_cathedral")):
+            era = survey.style
     fm = str(attrs.get("facade_material") or "").lower()
     if (religion not in ("", "christian") or roof not in allowed_roofs or (fm and fm in STEEL_MATERIALS)
             or fm == "glass" or era == "modern" or (year is not None and year >= 1950)):
@@ -1253,6 +1256,12 @@ def _plan(ring, attrs, neighbours, lat, lon, look, town, dense, west_town, alpin
     terminal = any(w in name for w in ("terminal", "concourse"))
     landmark_kind = None
     if francehouses.ON and not attrs.get("_fr_part") and not attrs.get("_parts_drawn"):
+        if (not attrs.get("_fr_cathedral") and
+                (attrs.get("_src_way") or attrs.get("wikidata") or attrs.get("ref:mhs")
+                 or name.startswith(frlandmarkbuildings.CATHEDRAL_NAMES))):
+            survey = frcathedraldata.match(attrs, *attrs.get("_fr_location", (lat, lon)))
+            if survey:
+                attrs = dict(attrs, _fr_cathedral=survey)
         landmark_kind = frlandmarkbuildings.kind(attrs)
         if landmark_kind in ("estate", "fort") and frlandmarkbuildings.castle_catalogue_candidate(attrs):
             import frcastleruins
@@ -6056,10 +6065,15 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
                         for field in FR_HISTORIC_FIELDS + BUILDING_USE_FIELDS:
                             if field in tags and field not in at:
                                 at[field] = tags[field]
-                if isinstance(src_record, str):
-                    way = src_record.partition("@")[0]
-                    if way in frlandmarkbuildings.CHURCH_SITES or at["class"] in CHURCH_CLASSES:
-                        at["_src_way"] = way
+                if source_way and (source_way == frlandmarkbuildings.DIJON_NOTRE_DAME
+                                   or at["class"] in CHURCH_CLASSES):
+                    at["_src_way"] = source_way
+                survey = frcathedraldata.match(at, source=source_way)
+                if survey:
+                    lon, lat = outer[:-1].mean(0)
+                    if survey.near(lat, lon):
+                        at["_fr_cathedral"] = survey
+                        at["_src_way"] = source_way
             if row_cols is not None and row_cols[i] != (None, None):
                 at = osmcolours.fill_from(at, row_cols[i])
             if pp_records and a.get("src_record") is not None:
@@ -6120,6 +6134,8 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
                 # A parts flag without height-bearing geometry cannot provide a cathedral silhouette.
                 bparts = None
                 at.pop("has_parts", None)
+            elif cathedral and bparts and (survey := at.get("_fr_cathedral")):
+                bparts = frlandmarkbuildings.apply_documented_spire(bparts, survey, frame)
             nyc_group = None
             if not bparts and nyc_rows and i in nyc_rows and nycmassing.takes(a, i):
                 # (no parts of its own: New York's measured setbacks, a band per roof level, its bulkheads too; its
@@ -6520,14 +6536,16 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
             at = dict(at, _fr_location=(hlat, hlon), _fr_altitude=float(g_all[i0:i1].mean()),
                       _fr_part=look is not None or mh > .5, _fr_neighbours=int(sh),
                       _fr_residential=bool(house_res[k]) if house_res is not None else False)
+            if (survey := at.get("_fr_cathedral")) and not at["_fr_part"]:
+                at["_fr_cathedral_towers"] = tuple(
+                    (np.asarray(frame.geodetic_to_enu(tower.lat, tower.lon, 0.)[:2]) - (x0, y0), tower.half_width_m)
+                    for tower in survey.towers
+                )
         else:
             at = dict(at, _fr_location=(hlat, hlon))
         spec = plan(ring, at, int(sh) if look is None else 0, clat, clon, look, town, dense, west_town, alpine,
                     variety=variety)
         spec.min_h = mh
-        if spec.fr_landmark and (towers := frlandmarkbuildings.CHURCH_TOWER_SITES.get(spec.fr_landmark[0])):
-            spec.fr_landmark_towers = tuple((np.asarray(frame.geodetic_to_enu(lat, lon, 0.)[:2]) - (x0, y0), half)
-                                           for lat, lon, half in towers)
         # (a building drawn from its parts (the map's, New York's 3-D model's): its tank on its topmost part, the
         # building's storeys from its whole height; without, the setbacks took New York's tanks away)
         top_b = at.get("building_height")

@@ -326,7 +326,7 @@ _IMPORT = re.compile(r"^[ \t]*(?:from[ \t]+([A-Za-z_]\w*)[\w.]*[ \t]+import\b|im
 # Modules that change how items are kept, not what they hold: left out of the key (a change of the pack format keeps
 # the items; revisitpack reads its own files' versions)
 STORAGE_ONLY = ("revisitpack",)
-SCENERY_DATA_FILES = ("fr_historic_districts.json.gz",)
+SCENERY_DATA_FILES = ("fr_historic_districts.json.gz", "fr_cathedral_measurements.json.gz")
 
 
 def source_closure(here):

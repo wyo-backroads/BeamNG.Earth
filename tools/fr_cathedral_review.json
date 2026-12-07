@@ -1,0 +1,1562 @@
+{
+  "version": 1,
+  "survey_vintage": "2026-12-07",
+  "candidates": 176,
+  "documented_heights": 7,
+  "mapped_heights": 11,
+  "survey_roofs": 158,
+  "positions": 126,
+  "review": [
+    {
+      "id": "r1069937",
+      "name": "Cathédrale de la Major",
+      "issues": [
+        "survey_tip_below_reported_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "r1145479",
+      "name": "Cathédrale Saint-Gatien",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "r1181367",
+      "name": "Cathédrale Saint-Tugdual",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "r1270298",
+      "name": "Cathédrale Saint-Véran",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "r1310335",
+      "name": "Cathédrale Notre-Dame-de-Nazareth",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_supported_survey_towers",
+        "no_architecture_style"
+      ]
+    },
+    {
+      "id": "r1791179",
+      "name": "Cathédrale Saint-Nazaire",
+      "issues": [
+        "mapped_height_likely_body_only",
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "r2659577",
+      "name": "Cathédrale Saint-Front",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "r3541088",
+      "name": "Cathédrale Notre-Dame",
+      "issues": [
+        "survey_tip_below_reported_height"
+      ]
+    },
+    {
+      "id": "r4292124",
+      "name": "Cathédrale Saint-Étienne",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w102099277",
+      "name": "Cathédrale Saint-Trophime d'Arles",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w102809767",
+      "name": "Cathédrale Notre-Dame",
+      "issues": [
+        "no_supported_survey_towers",
+        "no_supported_survey_roof"
+      ]
+    },
+    {
+      "id": "w106241292",
+      "name": "Cathédrale Saint-Pierre de Beauvais",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w107717608",
+      "name": "Cathédrale abbatiale Notre-Dame et Saint-Edme",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_supported_survey_towers",
+        "no_architecture_style"
+      ]
+    },
+    {
+      "id": "w109186700",
+      "name": "Cathédrale de la Nativité-de-Marie",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w112060042",
+      "name": "Cathédrale Saint-Étienne",
+      "issues": [
+        "no_supported_survey_towers",
+        "no_supported_survey_roof"
+      ]
+    },
+    {
+      "id": "w112485950",
+      "name": "Cathédrale Saint-Jérôme",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w112491595",
+      "name": "Cathédrale Notre-Dame-du-Bourg",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_supported_survey_towers",
+        "no_architecture_style"
+      ]
+    },
+    {
+      "id": "w116991409",
+      "name": "Cathédrale Saint-Maurice",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w1189216995",
+      "name": "Cathédrale Notre-Dame de Grâce de Cambrai",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w119814738",
+      "name": "Cathédrale Saint-Louis",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_supported_survey_towers",
+        "no_architecture_style"
+      ]
+    },
+    {
+      "id": "w119896318",
+      "name": "Cathédrale Notre-Dame-de-l'Assomption",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_supported_survey_towers",
+        "no_supported_survey_roof",
+        "no_architecture_style"
+      ]
+    },
+    {
+      "id": "w120545484",
+      "name": "Cathédrale Saint-Théodorit",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w121570436",
+      "name": "Cathédrale Saint-Vincent",
+      "issues": [
+        "mapped_height_likely_body_only",
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w122321225",
+      "name": "Cathédrale Notre-Dame-de-la-Sède",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w124226786",
+      "name": "Cathédrale Saint-Lazare",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w126915366",
+      "name": "Cathédrale Saint-Maurice",
+      "issues": [
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w127518429",
+      "name": "Co-cathédrale Notre-Dame-de-l'Annonciation",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w127522925",
+      "name": "Cathédrale Saint-Cyr et Sainte-Julitte",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w127797375",
+      "name": "Cathédrale Notre-Dame-de-l'Assomption",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_supported_survey_towers",
+        "no_architecture_style"
+      ]
+    },
+    {
+      "id": "w129668500",
+      "name": "Cathédrale de la Nativité-de-Notre-Dame",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w130311744",
+      "name": "Cathédrale Saint-Pierre",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w130823172",
+      "name": "Cathédrale Saint-Jean-Baptiste",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w132032128",
+      "name": "Cathédrale Saint-Jean-Baptiste",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w132132649",
+      "name": "Cathédrale Notre-Dame-de-l'Assomption",
+      "issues": [
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w133307213",
+      "name": "Cathédrale Saint-Vincent",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_supported_survey_towers",
+        "no_architecture_style"
+      ]
+    },
+    {
+      "id": "w135071341",
+      "name": "Cathédrale Saint-Pierre, Saint-Paul et Saint-André",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w136200148",
+      "name": "Cathédrale Saint-Jean",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w136636672",
+      "name": "Cathédrale Saint-Pierre",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w137356605",
+      "name": "Cathédrale Sainte-Réparate",
+      "issues": [
+        "mapped_height_likely_body_only",
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w142251606",
+      "name": "Cathédrale Notre-Dame",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w142993184",
+      "name": "Cathédrale orthodoxe russe de Saint-Nicolas",
+      "issues": [
+        "survey_tip_above_reported_height",
+        "no_architecture_style"
+      ]
+    },
+    {
+      "id": "w144278109",
+      "name": "Cathédrale Notre-Dame et Saint-Vaast",
+      "issues": [
+        "mapped_height_likely_body_only",
+        "no_documented_or_mapped_tip_height",
+        "no_supported_survey_towers",
+        "no_architecture_style"
+      ]
+    },
+    {
+      "id": "w145372160",
+      "name": "Cathédrale Sainte-Marie-de-la-Seds",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w146670643",
+      "name": "Cathédrale Notre-Dame",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_supported_survey_towers",
+        "no_supported_survey_roof"
+      ]
+    },
+    {
+      "id": "w146763718",
+      "name": "Cathédrale Notre-Dame",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w146917154",
+      "name": "Cathédrale Saint-Denis",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_supported_survey_towers",
+        "no_supported_survey_roof",
+        "no_architecture_style"
+      ]
+    },
+    {
+      "id": "w150546984",
+      "name": "Cathédrale Notre-Dame de la Treille",
+      "issues": [
+        "no_supported_survey_towers",
+        "no_supported_survey_roof",
+        "no_architecture_style"
+      ]
+    },
+    {
+      "id": "w151930483",
+      "name": "Cathédrale Saint-Jean-Baptiste",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_supported_survey_towers",
+        "no_architecture_style"
+      ]
+    },
+    {
+      "id": "w152016706",
+      "name": "Cathédrale Sainte-Marie",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w153277409",
+      "name": "Cathédrale Notre-Dame de Sées",
+      "issues": [
+        "mapped_height_likely_body_only",
+        "no_documented_or_mapped_tip_height",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w154802361",
+      "name": "Cathédrale des Saints-Traducteurs de Marseille",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w157896793",
+      "name": "Cathédrale Notre Dame de Créteil",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_supported_survey_towers",
+        "no_architecture_style"
+      ]
+    },
+    {
+      "id": "w162656849",
+      "name": "Cathédrale Saint-Jean-Baptiste",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_supported_survey_towers",
+        "no_architecture_style"
+      ]
+    },
+    {
+      "id": "w166832406",
+      "name": "Cathédrale Notre-Dame",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w178387318",
+      "name": "Cathédrale Saint-Pons-de-Cimiez",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w192437791",
+      "name": "Notre-Dame de l'Assomption",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w195416069",
+      "name": "Cathédrale Notre-Dame-de-l'Assomption",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w196678260",
+      "name": "Cathédrale Notre-Dame-de-l'Assomption",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_supported_survey_towers",
+        "no_architecture_style"
+      ]
+    },
+    {
+      "id": "w201611261",
+      "name": "Cathédrale Notre-Dame de Paris",
+      "issues": [
+        "mapped_height_likely_body_only",
+        "no_documented_or_mapped_tip_height",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w220421609",
+      "name": "Cathédrale Saint-Pierre",
+      "issues": [
+        "no_supported_survey_towers",
+        "no_supported_survey_roof",
+        "no_architecture_style"
+      ]
+    },
+    {
+      "id": "w224011905",
+      "name": "Cathédrale Saint-Jean-Baptiste",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w229888883",
+      "name": "Cathédrale Notre-Dame-de-la-Sède",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_supported_survey_towers",
+        "no_architecture_style"
+      ]
+    },
+    {
+      "id": "w244735660",
+      "name": "Cathédrale Saint-Jean-Baptiste",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_supported_survey_towers",
+        "no_architecture_style"
+      ]
+    },
+    {
+      "id": "w25055228",
+      "name": "Cathédrale Saint-Julien",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w259503104",
+      "name": "Cathédrale Notre-Dame-de-l'Assomption",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_supported_survey_towers",
+        "no_supported_survey_roof",
+        "no_architecture_style"
+      ]
+    },
+    {
+      "id": "w260816263",
+      "name": "Cathédrale Sainte-Cécile d'Albi",
+      "issues": [
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w260907148",
+      "name": "Cathédrale Saint-Pierre-et-Saint-Paul",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_supported_survey_towers",
+        "no_architecture_style"
+      ]
+    },
+    {
+      "id": "w26543906",
+      "name": "Cathédrale Saint-François-de-Sales",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w27099694",
+      "name": "Cathédrale Saint-Dié",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w272804945",
+      "name": "Cathédrale Saint-Pierre",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w27758761",
+      "name": "Cathédrale Saint-Maclou",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w28379422",
+      "name": "Cathédrale Saint-Pierre-et-Saint-Paul",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w299039706",
+      "name": "Cathédrale de la Résurrection Saint-Corbinien",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_supported_survey_towers",
+        "no_architecture_style"
+      ]
+    },
+    {
+      "id": "w30447530",
+      "name": "Cathédrale Saint-Pierre",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w309089736",
+      "name": "Cathédrale Notre-Dame",
+      "issues": [
+        "mapped_height_conflicts_with_documentation",
+        "survey_tip_below_reported_height"
+      ]
+    },
+    {
+      "id": "w32460887",
+      "name": "Cathédrale Saint-Jean",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w32694789",
+      "name": "Cathédrale Saint-Étienne",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w32774088",
+      "name": "Cathédrale Notre-Dame de Papeete",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_supported_survey_towers",
+        "no_supported_survey_roof",
+        "no_architecture_style"
+      ]
+    },
+    {
+      "id": "w33695011",
+      "name": "Cathédrale Notre-Dame",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w351261994",
+      "name": "Cathédrale Saint-Vincent",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w35316357",
+      "name": "Cathédrale Saint-Étienne",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w36689922",
+      "name": "Cathédrale Saint-Louis",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w376197270",
+      "name": "Cathédrale Saint-Sacerdos",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w37794199",
+      "name": "Cathédrale Saint-Joseph",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_supported_survey_towers",
+        "no_supported_survey_roof",
+        "no_architecture_style"
+      ]
+    },
+    {
+      "id": "w38612480",
+      "name": "Cathédrale Saint-Etienne",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w397439447",
+      "name": "Cathédrale Sainte-Eulalie-et-Sainte-Julie",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w40630875",
+      "name": "Cathédrale Saint-Pierre et Saint-Paul",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_supported_survey_towers"
+      ]
+    },
+    {
+      "id": "w41126222",
+      "name": "Cathédrale Saint-Érasme",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w41495874",
+      "name": "Cathédrale Saint-Bénigne",
+      "issues": [
+        "survey_tip_below_reported_height"
+      ]
+    },
+    {
+      "id": "w421978944",
+      "name": "Cathédrale Saint-Michel",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_supported_survey_towers",
+        "no_supported_survey_roof",
+        "no_architecture_style"
+      ]
+    },
+    {
+      "id": "w428016960",
+      "name": "Cathédrale Saint-Pierre",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w43474168",
+      "name": "Cathédrale Notre-Dame-de-l'Annonciation",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w44773604",
+      "name": "Cathédrale Saint-Pierre",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w45393044",
+      "name": "Cathédrale Notre-Dame de Rodez",
+      "issues": [
+        "mapped_height_likely_body_only",
+        "no_documented_or_mapped_tip_height",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w454829581",
+      "name": "Cathédrale de la Nativité de Notre-Dame",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w47741724",
+      "name": "Cathédrale Sainte-Geneviève",
+      "issues": [
+        "no_supported_survey_towers",
+        "no_architecture_style"
+      ]
+    },
+    {
+      "id": "w50323125",
+      "name": "Cathédrale Sainte-Croix",
+      "issues": [
+        "mapped_height_likely_body_only",
+        "no_documented_or_mapped_tip_height",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w51845053",
+      "name": "Cathédrale Saint-Étienne",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_supported_survey_towers",
+        "no_supported_survey_roof"
+      ]
+    },
+    {
+      "id": "w52405010",
+      "name": "Cathédrale Saint-Vincent",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_supported_survey_towers",
+        "no_architecture_style"
+      ]
+    },
+    {
+      "id": "w52674879",
+      "name": "Cathédrale Vieux-Saint-Vincent",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w57403533",
+      "name": "Cathédrale Sainte-Croix de Paris des Arméniens",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_supported_survey_towers",
+        "no_architecture_style"
+      ]
+    },
+    {
+      "id": "w612210283",
+      "name": "Concathédrale Notre-Dame-du-Bourguet",
+      "issues": [
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w62296389",
+      "name": "Cathédrale Ukrainienne Saint-Vladimir-le-Grand",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_supported_survey_towers",
+        "no_architecture_style"
+      ]
+    },
+    {
+      "id": "w62630233",
+      "name": "Cathédrale Saint-Étienne",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w63322493",
+      "name": "Cathédrale Saint-Charles-Borromée",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w63536112",
+      "name": "Cathédrale Notre-Dame-de-l'Assomption de Lescar",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_supported_survey_towers",
+        "no_architecture_style"
+      ]
+    },
+    {
+      "id": "w63583766",
+      "name": "Cathédrale Saint-Spire",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w63719981",
+      "name": "Cathédrale Saint-Mammès",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w63850927",
+      "name": "Cathédrale Sainte-Marie d'Oloron",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w63986573",
+      "name": "Basilique Saint-Denis",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w64242494",
+      "name": "Cathédrale Notre-Dame",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w64599957",
+      "name": "Cathédrale Saint-Étienne",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w64955027",
+      "name": "Cathédrale Saint-Louis des Invalides",
+      "issues": [
+        "no_supported_survey_towers",
+        "no_architecture_style"
+      ]
+    },
+    {
+      "id": "w65309666",
+      "name": "Cathédrale Saint-Caprais",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w65470768",
+      "name": "Cathédrale Sainte-Marie",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w65831534",
+      "name": "Cathédrale Saint-Pierre-et-Saint-Paul",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_supported_survey_towers",
+        "no_supported_survey_roof",
+        "no_architecture_style"
+      ]
+    },
+    {
+      "id": "w66137447",
+      "name": "Cathédrale Saint-Louis-et-Saint-Nicolas",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_supported_survey_towers",
+        "no_architecture_style"
+      ]
+    },
+    {
+      "id": "w66276450",
+      "name": "Cathédrale Santa-Maria-Assunta",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w66439078",
+      "name": "Cathédrale Notre-Dame-de-Guadeloupe",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_supported_survey_towers",
+        "no_supported_survey_roof",
+        "no_architecture_style"
+      ]
+    },
+    {
+      "id": "w66499545",
+      "name": "Cathédrale Notre-Dame et Saint-Privat",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w66636479",
+      "name": "Cathédrale Saint-Pierre",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w67332918",
+      "name": "Cathédrale Notre-Dame-du-Puy",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w67517840",
+      "name": "Cathédrale Notre-Dame-de-l'Assomption",
+      "issues": [
+        "survey_tip_below_reported_height"
+      ]
+    },
+    {
+      "id": "w67770679",
+      "name": "Cathédrale de la Sainte-Trinité",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w68341804",
+      "name": "Cathédrale Saint-Michel",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w68634118",
+      "name": "Cathédrale Saint-Pierre",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w68663205",
+      "name": "Cathédrale Notre-Dame",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w69332080",
+      "name": "Église apostolique arménienne de Paris",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w69485169",
+      "name": "Cathédrale américaine de Paris",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w69839724",
+      "name": "Cathédrale Saint-Gervais et Saint-Protais",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_supported_survey_towers",
+        "no_supported_survey_roof"
+      ]
+    },
+    {
+      "id": "w69859261",
+      "name": "Cathédrale Saint-Léonce",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w69981367",
+      "name": "Cathédrale Notre-Dame",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w70192893",
+      "name": "Cathédrale Saint-Alexandre-Nevsky",
+      "issues": [
+        "mapped_height_likely_body_only",
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w70292508",
+      "name": "Cathédrale Saint-Sauveur",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w70413238",
+      "name": "Cathédrale Saint-Étienne",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w70979680",
+      "name": "Cathédrale Saint-Fulcran de Lodève",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w71491606",
+      "name": "Cathédrale Saint-Sauveur",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_supported_survey_towers",
+        "no_supported_survey_roof",
+        "no_architecture_style"
+      ]
+    },
+    {
+      "id": "w72092769",
+      "name": "Cathédrale Saint-Étienne",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w72096102",
+      "name": "Cathédrale Saint-Paul-Aurélien",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w72512861",
+      "name": "Cathédrale Notre-Dame-du-Réal",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w72738815",
+      "name": "Cathédrale Notre-Dame",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w73122051",
+      "name": "Cathédrale Saint-Pierre et Saint-Paul",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w74627467",
+      "name": "Cathédrale Saint-Louis",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w75334833",
+      "name": "Église Saint-Étienne de la Cité",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_supported_survey_towers",
+        "no_architecture_style"
+      ]
+    },
+    {
+      "id": "w75704966",
+      "name": "Cathédrale Notre-Dame",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_supported_survey_towers",
+        "no_architecture_style"
+      ]
+    },
+    {
+      "id": "w77183708",
+      "name": "Cathédrale Notre-Dame-de-l'Annonciation",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w77478869",
+      "name": "Cathédrale Sainte-Marie",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w78123714",
+      "name": "Cathédrale Saint-Étienne",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_supported_survey_towers",
+        "no_architecture_style"
+      ]
+    },
+    {
+      "id": "w79232285",
+      "name": "Cathédrale Saint-Étienne",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_supported_survey_towers",
+        "no_architecture_style"
+      ]
+    },
+    {
+      "id": "w79764878",
+      "name": "Cathédrale Saint-Christophe",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_supported_survey_towers",
+        "no_architecture_style"
+      ]
+    },
+    {
+      "id": "w79901345",
+      "name": "Cathédrale Saint-Pierre",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_supported_survey_towers",
+        "no_supported_survey_roof",
+        "no_architecture_style"
+      ]
+    },
+    {
+      "id": "w80181137",
+      "name": "Cathédrale Saint-André",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w81690355",
+      "name": "Cathédrale Saint-Jean-Baptiste",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_supported_survey_towers",
+        "no_architecture_style"
+      ]
+    },
+    {
+      "id": "w81826484",
+      "name": "Cathédrale Notre-Dame-de-l'Assomption",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w82048362",
+      "name": "Cathédrale Notre-Dame",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w82779787",
+      "name": "Cathédrale Saint-Alain",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w83440270",
+      "name": "Cathédrale Sainte-Anne",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w84387233",
+      "name": "Cathédrale Saint-Pierre",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w86359613",
+      "name": "Cathédrale Notre-Dame du Puy",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w88583013",
+      "name": "Cathédrale Sainte-Marie-de-l'Assomption",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_supported_survey_towers",
+        "no_architecture_style"
+      ]
+    },
+    {
+      "id": "w88613054",
+      "name": "Cathédrale Saint-Sauveur",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w90530352",
+      "name": "Cathédrale Saint-Samson",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w90885376",
+      "name": "Cathédrale Saint-Arnoux",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w90946957",
+      "name": "Cathédrale Notre-Dame et Saint-Thyrse",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w91118188",
+      "name": "Cathédrale Notre-Dame-de-la-Sède",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w91412460",
+      "name": "Cathédrale Saint-Antonin",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w92100896",
+      "name": "Cathédrale Saint-Just et Saint-Pasteur",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w92294792",
+      "name": "Cathédrale Notre-Dame",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w94305805",
+      "name": "Cathédrale Saint-Corentin",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w94434589",
+      "name": "Cathédrale Notre-Dame",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w94884319",
+      "name": "Cathédrale Saint-Louis",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_supported_survey_towers",
+        "no_supported_survey_roof",
+        "no_architecture_style"
+      ]
+    },
+    {
+      "id": "w95087683",
+      "name": "Cathédrale Saint-Maurice",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    },
+    {
+      "id": "w95869425",
+      "name": "Notre-Dame-du-Liban",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_supported_survey_towers",
+        "no_architecture_style"
+      ]
+    },
+    {
+      "id": "w97407668",
+      "name": "Cathédrale Saint-Apollinaire",
+      "issues": [
+        "no_documented_or_mapped_tip_height",
+        "no_architecture_style",
+        "tower_layout_needs_confirmation"
+      ]
+    }
+  ],
+  "unmatched_documentation": [],
+  "failed_surveys": [],
+  "blocking_issues": []
+}

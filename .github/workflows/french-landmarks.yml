@@ -22,6 +22,10 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install server dependencies
-        run: python -m pip install -r server/requirements.txt
+        run: python -m pip install -r server/requirements.txt scipy pyproj
       - name: Check cathedral and church generation
-        run: python tools/run_tests.py test_fr_landmark_buildings test_fr_landmark_families test_fr_church_runtime --par 3
+        run: >-
+          python tools/run_tests.py test_fr_landmark_buildings test_fr_landmark_families test_fr_church_runtime
+          test_fr_cathedral_data test_fr_cathedral_measurements_build test_fr_cathedral_sources --par 3
+      - name: Check offline survey inference
+        run: python -m unittest tools.tests.test_fr_cathedral_lidar

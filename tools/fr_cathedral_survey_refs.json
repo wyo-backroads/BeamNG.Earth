@@ -1,0 +1,116 @@
+[
+  {
+    "id": "r3541088",
+    "name": "Cathédrale Notre-Dame de Strasbourg",
+    "wikidata": "Q745460",
+    "heritage_ref": "PA00085015",
+    "center": [48.581888, 7.751034],
+    "height_m": 142.11,
+    "style": "gothic",
+    "layout": "single_spire",
+    "source_urls": [
+      "https://www.openstreetmap.org/relation/3541088",
+      "https://pop.culture.gouv.fr/notice/merimee/PA00085015",
+      "https://www.oeuvre-notre-dame.org/blog/cathedrale-strasbourg-en-quelques-chiffres/",
+      "https://www.oeuvre-notre-dame.org/page/la-cathedrale/"
+    ]
+  },
+  {
+    "id": "w102809767",
+    "name": "Cathédrale Notre-Dame de Chartres",
+    "wikidata": "Q180274",
+    "heritage_ref": "PA00096993",
+    "center": [48.447812, 1.487886],
+    "height_m": 112.0,
+    "style": "gothic",
+    "layout": "twin_spire",
+    "source_urls": [
+      "https://www.openstreetmap.org/way/102809767",
+      "https://pop.culture.gouv.fr/notice/merimee/PA00096993",
+      "https://www.chartres-tourisme.com/les-incontournables/la-cathedrale/histoire-de-la-cathedrale-de-chartres/ses-dimensions",
+      "https://whc.unesco.org/en/list/081/"
+    ]
+  },
+  {
+    "id": "w309089736",
+    "name": "Cathédrale Notre-Dame d’Amiens",
+    "wikidata": "Q106934",
+    "heritage_ref": "PA00116046",
+    "center": [49.894622, 2.302078],
+    "height_m": 112.7,
+    "style": "gothic",
+    "layout": "crossing_spire",
+    "source_urls": [
+      "https://www.openstreetmap.org/way/309089736",
+      "https://pop.culture.gouv.fr/notice/merimee/PA00116046",
+      "https://pop.culture.gouv.fr/notice/merimee/IA80002329"
+    ]
+  },
+  {
+    "id": "w41495874",
+    "name": "Cathédrale Saint-Bénigne de Dijon",
+    "wikidata": "Q1711691",
+    "heritage_ref": "PA00112249",
+    "center": [47.321492, 5.034418],
+    "height_m": 93.0,
+    "style": "gothic",
+    "layout": "crossing_spire",
+    "source_urls": [
+      "https://www.openstreetmap.org/way/41495874",
+      "https://pop.culture.gouv.fr/notice/merimee/PA00112249",
+      "https://www.culture.gouv.fr/Media/Regions/Drac-Bourgogne-Franche-Comte/Files/Communique-de-presse-Travaux-Fleche-Cathedrale-Saint-Benigne-Dijon#page=1"
+    ]
+  },
+  {
+    "id": "w63420359",
+    "name": "Cathédrale Notre-Dame de Rouen",
+    "wikidata": "Q476516",
+    "heritage_ref": "PA00100800",
+    "center": [49.440289, 1.095071],
+    "height_m": 151.0,
+    "style": "gothic",
+    "layout": "crossing_spire",
+    "source_urls": [
+      "https://www.openstreetmap.org/way/63420359",
+      "https://pop.culture.gouv.fr/notice/merimee/PA00100800",
+      "https://www.culture.gouv.fr/content/download/187375/file/Brochure%20de%20pr%C3%A9sentation%20de%20la%20DRAC%20de%20Normandie_compressed.pdf#page=34"
+    ]
+  },
+  {
+    "id": "w67517840",
+    "name": "Cathédrale Notre-Dame-de-l’Assomption de Clermont-Ferrand",
+    "wikidata": "Q1032205",
+    "heritage_ref": "PA00091979",
+    "center": [45.778733, 3.085820],
+    "height_m": 96.0,
+    "style": "gothic",
+    "layout": "twin_spire",
+    "source_urls": [
+      "https://www.openstreetmap.org/way/67517840",
+      "https://pop.culture.gouv.fr/notice/merimee/PA00091979",
+      "https://clermont-ferrand.fr/sites/default/files/mep_parcours_patrimoinev2_20182019.pdf#page=20"
+    ]
+  },
+  {
+    "id": "w72680580",
+    "name": "Cathédrale Sainte-Marie de Bayonne",
+    "wikidata": "Q1736171",
+    "heritage_ref": "PA00084329",
+    "center": [43.490528, -1.477307],
+    "height_m": 85.0,
+    "eave_m": 29.5,
+    "style": "gothic",
+    "layout": "twin_spire",
+    "towers": [
+      {"lat": 43.49074, "lon": -1.47763, "half_width_m": 3.9, "peak_m": 85.0},
+      {"lat": 43.49056, "lon": -1.47771, "half_width_m": 4.3, "peak_m": 85.0}
+    ],
+    "source_urls": [
+      "https://www.openstreetmap.org/way/72680580",
+      "https://pop.culture.gouv.fr/notice/merimee/PA00084329",
+      "https://www.culture.gouv.fr/content/download/253977/file/JNArchitecture%202019%20_Programme_Nouvelle-Aquitaine.pdf?inLanguage=fre-FR#page=83",
+      "https://data.geopf.fr/wfs/ows?service=WFS&version=2.0.0&request=GetFeature&typename=BDTOPO_V3%3Abatiment&outputFormat=application%2Fjson&propertyName=nature%2Chauteur%2Caltitude_minimale_toit%2Caltitude_maximale_toit&count=5&resourceid=batiment.4120311",
+      "https://www.data.gouv.fr/datasets/orthophotographie-bayonne-2025"
+    ]
+  }
+]

@@ -221,7 +221,7 @@ class FrenchLandmarkTest(unittest.TestCase):
         self.assertIn(spec.fr_landmark[0], landmarks.SPIRED_CATHEDRALS)
 
     def test_dijon_footprints_use_centred_spires_and_their_own_west_towers(self):
-        frame = geodesy.EnuFrame(47.322, 5.038)
+        frame = geodesy.EnuFrame(47.321414, 5.034913)
         ring = footprint(34., 11.)
         lat, lon, _ = frame.enu_to_geodetic(*np.vstack((ring, ring[0])).T, 0.)
         shape = (mapgeom.POLYGON, [[np.column_stack((lon, lat))]])
