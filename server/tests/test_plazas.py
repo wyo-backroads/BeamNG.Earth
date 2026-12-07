@@ -48,6 +48,38 @@ class PavingTest(unittest.TestCase):
 
 
 class PlazaMeshTest(unittest.TestCase):
+    def test_mapped_flowerbeds_stay_open_in_the_plaza_mesh_and_terrain(self):
+        import genground
+        import mapgeom
+        import surface
+
+        square = ring([(10, 10), (50, 10), (50, 50), (10, 50), (10, 10)])
+        bed = ring([(20, 20), (24, 20), (24, 40), (20, 40), (20, 20)])
+        hole = ring([(21, 25), (23, 25), (23, 28), (21, 28), (21, 25)])
+        edge_bed = ring([(48, 26), (54, 26), (54, 30), (48, 30), (48, 26)])
+        land = mapgeom.build('land_use', ['square', 'bed', 'edge'],
+                             [(mapgeom.POLYGON, [part]) for part in ([square], [bed, hole], [edge_bed])])
+        land.attrs['class'] = np.array(['plaza', 'flowerbed', 'flowerbed'])
+        land.attrs['subtype'] = np.array(['pedestrian', 'horticulture', 'horticulture'])
+        land.attrs['surface'] = np.array(['sett', '', ''])
+        ex, ny = np.meshgrid(np.arange(60.), np.arange(60.))
+        lat, lon, _ = FRAME.enu_to_geodetic(ex, ny, 0.)
+        ground = surface.paint_plazas(np.full(ex.shape, surface.DIRT, np.uint8), lat, lon, [land])
+        self.assertEqual(ground[32, 22], surface.LAWN)
+        self.assertEqual(ground[28, 49], surface.LAWN)
+        self.assertEqual(ground[27, 22], surface.COBBLE)
+        self.assertEqual(ground[28, 52], surface.DIRT)
+        self.assertEqual(genground.polygon_kind('land_use', land, 1), (genground.LAWN, 1))
+
+        def flat(lat, _lon):
+            return np.zeros_like(lat)
+
+        P, T, _, _, _ = plazas.mesh(FRAME, (0., 0., 60., 60.), plazas.polygons([land]), flat, (0., 0., 0.),
+                                     planting=plazas.flowerbeds([land]))
+        self.assertAlmostEqual(_area(P[T]), 1600. - 80. + 6. - 8., delta=.02)
+        probes = np.array([[22., 32.], [49., 28.], [22., 27.], [30., 30.]])
+        np.testing.assert_array_equal(plazas._covered(P[T, :2].reshape(-1, 6), probes), [False, False, True, True])
+
     def test_us_squares_by_the_photo(self):
         """A US square mapped paving_stones is red brick where the orthophoto shows brick red (Fells Point), stone where
         it shows grey or tan (the World Trade Center's granite, warm in the NYS photo); with no photo, grey pavers."""

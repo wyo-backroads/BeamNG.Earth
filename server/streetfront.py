@@ -776,6 +776,7 @@ def tile(frame, box, features, walks, rings, items, carriageways, driveways, dri
     import buildings
     import europewalks
     import streetparking
+    import townwalk
     from francehouses import HOUSE_CLASSES, UNTYPED
 
     x0, y0, x1, y1 = box
@@ -808,6 +809,7 @@ def tile(frame, box, features, walks, rings, items, carriageways, driveways, dri
                 yards.append((spec, ring))
     lat, lon, _ = frame.enu_to_geodetic((x0 + x1) / 2, (y0 + y1) / 2, 0.)
     open_verge = europewalks.grassy_verges(country, float(lon), float(lat))
+    townwalk.blend_paved_paths(frame, walks, features)
     areas = _areas(frame, features, near)
     barriers = barrier_lines(frame, features, near)
     bays = list(streetparking.areas(frame, box, features))

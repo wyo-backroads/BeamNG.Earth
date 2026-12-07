@@ -523,6 +523,8 @@ def polygon_kind(layer, f, i):
             or tags.get("amenity") == "grave_yard"):
         # Grave markers are physical scenery. Give them a ground surface without baked-in stones.
         return SURFACE_KIND.get(surf, LAWN), 0
+    if cls == 'flowerbed':
+        return LAWN, 1              # Planted islands are smaller than the plazas that contain them.
     if layer == "infrastructure":
         if cls in INFRA_KIND:
             return INFRA_KIND[cls], 3

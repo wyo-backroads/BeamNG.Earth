@@ -28,7 +28,7 @@ import weakref
 from runtimeprofiler import ThreadPoolExecutor
 
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image, ImageChops, ImageDraw
 
 import beaches
 import farmmask
@@ -1327,6 +1327,23 @@ def paint_plazas(idx, lat, lon, feats_list, us_looks=None):
     out = idx.copy()
     m = lay != 255
     out[m] = lay[m]
+    planted = None
+    for ring, *holes in plazas.flowerbeds(feats_list):
+        x, y = to_px(ring[:, 0], ring[:, 1])
+        if x.max() < 0 or x.min() > w or y.max() < 0 or y.min() > h:
+            continue
+        if planted is None:
+            planted = Image.new('L', (w, h))
+        target = Image.new('L', (w, h)) if holes else planted
+        bed = ImageDraw.Draw(target)
+        bed.polygon(list(zip(x.tolist(), y.tolist())), fill=255)
+        for hole in holes:
+            hx, hy = to_px(hole[:, 0], hole[:, 1])
+            bed.polygon(list(zip(hx.tolist(), hy.tolist())), fill=0)
+        if holes:
+            planted = ImageChops.lighter(planted, target)
+    if planted is not None:
+        out[m & (np.asarray(planted) != 0)] = LAWN
     return out
 
 

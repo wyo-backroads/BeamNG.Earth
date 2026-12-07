@@ -72,6 +72,19 @@ def polygons(feats_list):
     return out
 
 
+def flowerbeds(feats_list):
+    """Mapped planting polygons, including their inner rings, in lon/lat."""
+    import mapgeom
+
+    for f in feats_list:
+        if f is None or not len(f) or (classes := f.attrs.get('class')) is None:
+            continue
+        for i in np.flatnonzero((classes == 'flowerbed') & (f.kind == mapgeom.POLYGON)):
+            for part in f.parts(i):
+                if part and len(part[0]) >= 4:
+                    yield part
+
+
 def mapped_surface(feats, i):
     from streetfront import tags_of
 
@@ -216,15 +229,17 @@ def _covered(cover, pts):
                                                np.ascontiguousarray(pts, np.float64), 8.0))
 
 
-def mesh(frame, box, rings, elev, origin, cover=None, photo=None, *, q=None):
+def mesh(frame, box, rings, elev, origin, cover=None, photo=None, *, q=None, planting=()):
     """The paved mesh of the plaza rings (lon/lat) in the tile box (x0, y0, x1, y1) of the anchor frame:
     (positions relative to origin (k, 3), tris, uvs, [material], tri material index) or None. elev(lat, lon) -> m
     (the graded ground the physics block has). q: its height quantum. cover: the road mesh's triangles (n, 6: x0 y0 x1 y1 x2
     y2) or None: the ground they cover is left to them (a pedestrian street mapped over a square drew its cobbles
     1 cm over the paving, and the two flickered at a distance; GitHub #127). Triangles steeper than MAX_SLOPE are left
-    out. The mesh near-visual mode's paving: in detail mode the terrain block draws the squares (surface.paint_lots,
+    out. Separately mapped planting cuts precise openings in the pavement. The mesh near-visual mode's paving:
+    in detail mode the terrain block draws the squares (surface.paint_lots,
     the PAVERS / BRICK layers)."""
     import buildings
+    import fast
     import roadmesh
     x0, y0, x1, y1 = box
     Ps, Ts, Ms, n0 = [], [], [], 0
@@ -247,21 +262,42 @@ def mesh(frame, box, rings, elev, origin, cover=None, photo=None, *, q=None):
         if area2 < 0:
             xy = xy[::-1]
         areas.append((abs(area2) / 2, xy, holes, look))
+    if not areas:
+        return None
     amb = [k for k, a in enumerate(areas) if a[3] == US_AMBIGUOUS]
     if amb:                             # (US squares: red brick where the photo shows red, grey pavers otherwise)
         for k, look in zip(amb, us_looks([areas[k][1] for k in amb], photo)):
             areas[k] = areas[k][:3] + (look,)
     areas.sort(key=lambda a: a[0])
     done = []                           # (ring xy, its box) of the areas paved so far (smaller ones)
+    planted = None
+    for part in planting:
+        outer, *inner = (np.column_stack(frame.geodetic_to_enu(r[:, 1], r[:, 0], 0.)[:2]) for r in part)
+        if not _overlaps(box, (*outer.min(0), *outer.max(0))):
+            continue
+        if planted is None:
+            from frontage_geometry import Coverage
+            planted = Coverage(box)
+            fast.require(561, 'plaza planting exclusions')
+        if inner:
+            points, triangles = fast._ef.triangulate_holes(outer, inner)
+            for triangle in points[triangles]:
+                planted.reserve(triangle)
+        else:
+            planted.reserve(outer)
     for _, xy, holes, look in areas:
         xbox = (xy[:, 0].min(), xy[:, 1].min(), xy[:, 0].max(), xy[:, 1].max())
-        tris = np.asarray(buildings.triangulate(xy), np.int64).reshape(-1, 3)
+        if planted is not None:
+            holes_xy = [np.column_stack(frame.geodetic_to_enu(h[:, 1], h[:, 0], 0.)[:2]) for h in holes]
+            points, tris, _, _ = fast._ef.town_paving(tuple(box), [(xy, holes_xy, 0)], planted._c)
+        else:
+            points, tris = xy, np.asarray(buildings.triangulate(xy), np.int64).reshape(-1, 3)
         if not len(tris):
             continue
-        P, T = _subdivide(xy, tris, STEP_M)
+        P, T = _subdivide(points, tris, STEP_M)
         c = P[T].mean(1)
         keep = (c[:, 0] >= x0) & (c[:, 0] < x1) & (c[:, 1] >= y0) & (c[:, 1] < y1)
-        for h in holes:                 # (a fountain, a lawn, a building in it: its triangles out, to STEP_M)
+        for h in holes if planted is None else ():  # Native clipping already respected the holes.
             if keep.any() and len(h) >= 3:
                 he, hn, _ = frame.geodetic_to_enu(h[:, 1], h[:, 0], 0.0)
                 hxy = np.stack([np.asarray(he), np.asarray(hn)], 1)
@@ -273,11 +309,12 @@ def mesh(frame, box, rings, elev, origin, cover=None, photo=None, *, q=None):
         if cover is not None and len(cover) and keep.any():
             k = np.flatnonzero(keep)
             keep[k[_covered(cover, c[k])]] = False
-        for dxy, dbox in done:          # (a smaller area over this one: its ground paved once, by it)
-            if keep.any() and _overlaps(xbox, dbox):
-                k = np.flatnonzero(keep)
-                keep[k[_inside_many(dxy, c[k])]] = False
-        done.append((xy, xbox))
+        if planted is None:
+            for dxy, dbox in done:      # (a smaller area over this one: its ground paved once, by it)
+                if keep.any() and _overlaps(xbox, dbox):
+                    k = np.flatnonzero(keep)
+                    keep[k[_inside_many(dxy, c[k])]] = False
+            done.append((xy, xbox))
         if not keep.any():
             continue
         T = T[keep]

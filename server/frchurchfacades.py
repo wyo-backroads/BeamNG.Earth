@@ -211,6 +211,63 @@ def _ring_course(mesh, at, outer, inner, outside, inside, material, tile):
                   (0., 0.), (run, 0.), (run, v1), (0., v0), material)
 
 
+def _central_glazing(length, top, light, occupied, valid_inset):
+    """Fit a central rose or arch between the other openings and below the roof."""
+    ground = light.ground
+    height = min(top(0.), top(length)) - ground
+    centre = length * .5
+    rose = light.kind == 'rose'
+    aspect = 1. if rose else 1.45
+    cathedral = light.relief == 'cathedral'
+    width = min(length * (.56 if cathedral else .42), height * .44 / aspect, 11. if cathedral else 5.4)
+    desired = ground + height * .66
+    margin = min(.50, max(.23, height * .027))
+
+    for share in (1., .85, .72, .61, .52, .44, .37, .31):
+        half = width * share / 2.
+        if half < .39:
+            break
+        left, right = centre - half, centre + half
+        depth = light.depth if valid_inset(left, right, light.depth) else .062
+        if depth == .062 and not valid_inset(left, right, depth):
+            continue
+        rise = 2. * half * aspect
+        cursor = ground + max(1.6, height * .28)
+        upper = min(top(v) for v in np.linspace(left, right, 5)) - margin
+        spans = [(low - margin, high + margin) for a, b, low, high in occupied
+                 if right + margin > a and left - margin < b]
+        fits = []
+        for lo, hi in sorted([*spans, (upper, upper)]):
+            ceiling = min(lo, upper)
+            if ceiling - cursor >= rise:
+                fits.append(float(np.clip(desired, cursor + rise / 2., ceiling - rise / 2.)))
+            cursor = max(cursor, hi)
+        if fits:
+            z = min(fits, key=lambda value: abs(value - desired))
+            if rose:
+                angles = [k * math.tau / 12. + offset for k in range(12) for offset in (-.034, .034)]
+                outline = [(centre + half * dmath.cos(angle), z + half * dmath.sin(angle)) for angle in angles]
+            else:
+                outline = _arch(centre, half, z - rise * .5, z + rise * .19, rise * .31, light.pointed)
+            return outline, depth
+    return None
+
+
+def _rose_glazing(mesh, at, outline, depth, light, tile):
+    """Fill the recessed circle with a continuous stone ring and twelve panes."""
+    outer = np.asarray(outline)
+    centre = outer.mean(axis=0)
+    rim = centre + (outer - centre) * .84
+    hub = centre + (outer - centre) * .19
+    _ring_course(mesh, at, outer, rim, 0., depth, light.framing, tile)
+    uv = ((0., 0.), (.2, 0.), (.2, .2), (0., .2))
+    for i in range(len(rim)):
+        j = (i + 1) % len(rim)
+        material = light.panel if i % 2 else light.framing
+        mesh.quad(at(*hub[i], depth), at(*rim[i], depth), at(*rim[j], depth), at(*hub[j], depth), *uv, material)
+    _wall_surface(mesh, at, hub, (), light.framing, depth, centre[1], tile)
+
+
 def _buttresses(length, top, base, detail, openings, clear):
     """Choose up to two clear piers between dressed openings on a nave wall."""
     if (not detail or detail.relief not in ('nave', 'cathedral') or length < 9.
@@ -327,7 +384,8 @@ def _raised_buttress(mesh, at, outline, depth, stone, trim, z0, tile):
     _wall_surface(mesh, at, outline, (), stone, rear, z0, tile, reverse=True)
 
 
-def wall(mesh, p, q, base, roof, masonry, trim, shade, footprint, windows=(), ridge=None, *, detail=None, breaks=()):
+def wall(mesh, p, q, base, roof, masonry, trim, shade, footprint, windows=(), ridge=None, *, detail=None, breaks=(),
+         central_glass=None):
     """Build a footprint-fitted wall. Openings can override its detail or role as a sixth value."""
     from buildings import SIDING_UV_M
 
@@ -380,9 +438,19 @@ def wall(mesh, p, q, base, roof, masonry, trim, shade, footprint, windows=(), ri
         openings.append((outline, depth, joinery))
         bounds.append((left, right, sill, crown))
 
+    rose = None
+    if central_glass is not None:
+        fitted = _central_glazing(length, top, central_glass, bounds, valid_inset)
+        if fitted:
+            if central_glass.kind == 'rose':
+                rose = fitted
+            else:
+                openings.append((*fitted, central_glass))
     dressings = _mouldings(openings, length, top, base) if detail and detail.relief else [None]*len(openings)
     dressings = [d if d is not None and valid_inset(d[0][0], d[1][0], .08) else None for d in dressings]
     apertures = [d or h for d, (h, _, _) in zip(dressings, openings)]
+    if rose:
+        apertures.append(rose[0])
     piers = _buttresses(length, top, base, detail, apertures, clear_projection)
     inlays = _stone_inlays(length, top, ground, apertures, detail, trim)
     carved = _facade_inlays(length, top, detail, apertures, inlays, valid_inset)
@@ -401,6 +469,8 @@ def wall(mesh, p, q, base, roof, masonry, trim, shade, footprint, windows=(), ri
         _carved_course(mesh, at, outline, trim, detail.plinth or masonry, wall_z, tile)
     for outline, depth in piers:
         _raised_buttress(mesh, at, outline, depth, masonry, trim, wall_z, tile)
+    if rose:
+        _rose_glazing(mesh, at, *rose, central_glass, tile)
 
     for dressing, (outline, depth, joinery) in zip(dressings, openings):
         left, sill = outline[0]

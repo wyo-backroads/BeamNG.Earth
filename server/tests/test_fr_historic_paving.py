@@ -10,12 +10,14 @@ import franceroads
 import frhistoricpaving as historic
 import genground
 import geodesy
+import mapgeom
 import plazas
 import roadcorners
 import roads
 import sidewalks
 import streetfront
 import surface
+import townwalk
 from test_roads import features
 
 
@@ -89,3 +91,32 @@ class HistoricPavingTest(unittest.TestCase):
         la, lo, _ = BAYONNE.enu_to_geodetic(x, y, 0.)
         painted = sf.paint_ground_pads(np.full(x.shape, surface.DIRT, np.uint8), la, lo)
         self.assertEqual(painted[3, 3], surface.COBBLE)
+
+    def test_matching_plaza_paving_replaces_only_the_low_internal_walk_mesh(self):
+        def outline(x0, y0, x1, y1):
+            xy = np.array(((x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)))
+            lat, lon, _ = BAYONNE.enu_to_geodetic(*xy.T, 0.)
+            return np.column_stack((lon, lat))
+
+        square = mapgeom.build("land_use", ["square"], [(mapgeom.POLYGON, [[outline(0, 0, 20, 16),
+                                                                             outline(7, 7, 12, 13)]])])
+        square.attrs["class"] = np.array(["plaza"])
+        square.attrs["subtype"] = np.array(["pedestrian"])
+        bed = mapgeom.build("land_use", ["bed"], [(mapgeom.POLYGON, [[outline(7, 13.2, 12, 15.8)]])])
+        bed.attrs["class"] = np.array(["flowerbed"])
+
+        def path(fid, a, b, y, height=.02, style=historic.WALK_SURFACE):
+            return dict(pts=np.array([[a, y, 0.], [b, y, 0.]]), fid=fid, caps=(True, True), side=1,
+                        mapped=True, detached=True, height=height, surface=style, w=1.4)
+
+        kerb = path("kerb", 2., 18., 2., height=.13)
+        contrast = path("contrast", 2., 18., 2., style="brick")
+        walks = [path("inside", 2., 18., 2.), path("entry", -6., 18., 4.),
+                 path("hole", 2., 18., 10.), path("bed", 2., 18., 14.), kerb, contrast]
+        townwalk.blend_paved_paths(BAYONNE, walks, [square, bed])
+        self.assertEqual([w["fid"] for w in walks], ["entry", "hole", "bed", "kerb", "contrast"])
+        self.assertTrue(all(np.isclose(walks[i]["pts"][[0, -1], 0], expected, atol=.4).all()
+                            for i, expected in enumerate(((-6., 0.), (7., 12.), (7., 12.)))))
+        self.assertEqual([w["caps"] for w in walks[:3]], [(True, False), (False, False), (False, False)])
+        self.assertIs(walks[3], kerb)
+        self.assertIs(walks[4], contrast)

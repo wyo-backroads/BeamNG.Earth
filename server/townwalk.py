@@ -10,6 +10,82 @@ import streetfront
 import surface
 
 
+def blend_paved_paths(frame, walks, features):
+    """Use the plaza paving for the parts of a low mapped path which share its surface."""
+    import europewalks
+    import frhistoricpaving
+    import polygon
+
+    surfaces = {
+        frhistoricpaving.WALK_SURFACE: plazas.STONE,
+        "stone": plazas.STONE,
+        "pavers": plazas.PAVERS,
+        "brick": (plazas.BRICK, plazas.BRICK_REPEAT_M),
+        "asphalt": plazas.ASPHALT,
+        "light_asphalt": plazas.ASPHALT,
+    }
+    eligible = [i for i, walk in enumerate(walks)
+                if walk.get("mapped") and walk.get("detached") and "pts" in walk
+                and walk.get("height", sidewalks.CURB_H) <= europewalks.LOW_EDGE_HEIGHT
+                and walk.get("surface") in surfaces]
+    if not eligible:
+        return
+
+    def local(ring):
+        return np.column_stack(mapgeom.enu_xy(None, frame, ring))
+
+    def area(ring, holes):
+        outline = local(ring)
+        return outline, [local(hole) for hole in holes], outline.min(0), outline.max(0)
+
+    areas = {}
+    for ring, holes, raw in plazas.polygons(features):
+        lon, lat = ring.mean(0)
+        look = plazas.paving(raw, lat, lon)
+        if look in surfaces.values():
+            areas.setdefault(look, []).append(area(ring, holes))
+    if not areas:
+        return
+    beds = [area(ring, holes) for ring, *holes in plazas.flowerbeds(features)]
+
+    for i in reversed(eligible):
+        walk = walks[i]
+        line = np.asarray(walk["pts"], np.float64)
+        if len(line) < 2:
+            continue
+        low, high = line[:, :2].min(0), line[:, :2].max(0)
+        near = [a for a in areas.get(surfaces[walk["surface"]], ())
+                if np.all(low <= a[3]) and np.all(high >= a[2])]
+        if not near:
+            continue
+        points = roads.densify(line, spacing=.4)
+        mid = (points[:-1, :2] + points[1:, :2]) * .5
+        def contained(outlines):
+            covered = np.zeros(len(mid), bool)
+            for ring, holes, a, b in outlines:
+                if np.any(low > b) or np.any(high < a):
+                    continue
+                inside = polygon.contains_points(ring, mid)
+                for hole in holes:
+                    inside &= ~polygon.contains_points(hole, mid)
+                covered |= inside
+            return covered
+
+        covered = contained(near) & ~contained(beds)
+        if not covered.any():
+            continue
+        # A remnant shorter than the path is wide turns into a stray kerb next to the square.
+        stays = np.flatnonzero(~covered)
+        caps = walk.get("caps", (True, True))
+        pieces = []
+        for run in np.split(stays, np.flatnonzero(np.diff(stays) != 1) + 1) if len(stays) else ():
+            start, end = run[0], run[-1] + 1
+            piece = points[start:end + 1]
+            if roads._length(piece) >= walk["w"]:
+                pieces.append(dict(walk, pts=piece, caps=(caps[0] and start == 0, caps[1] and end == len(mid))))
+        walks[i:i + 1] = pieces
+
+
 def junction_sections(corners, runs):
     """Fit the return to the street's measured kerb before snapping adjacent pieces to it."""
     fast.require(561, "sidewalk junction tangent sections")

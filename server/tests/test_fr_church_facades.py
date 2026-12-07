@@ -6,6 +6,7 @@ import numpy as np
 import buildings as b
 import frchurchfacades as fc
 import frchurches
+import polygon
 import shells
 
 
@@ -72,6 +73,37 @@ class FrenchChurchFacadeTest(unittest.TestCase):
         self.assertLess(door[:, :, 2].max()+fc.MASONRY_GAP_M, lancet[:, :, 2].min())
         self.assertAlmostEqual(lancet[:, :, 1].max(), glass.depth)
         self.assertFalse((colors == self.shade[1]).all(axis=1).any())
+
+    def test_central_rose_and_arch_scale_with_the_available_facade(self):
+        for kind, relief in (('rose', 'cathedral'), ('window', 'nave')):
+            widths = []
+            for span, eave in ((8., 8.), (20., 20.)):
+                with self.subTest(kind=kind, span=span):
+                    self.mesh = b.Mesh()
+                    ring = np.array([(0., 0.), (span, 0.), (span, 6.), (0., 6.)])
+                    door = fc.Detail('door', 0., self.wood, self.metal, pointed=True, relief=relief)
+                    central = fc.Detail(kind, 0., self.glass, self.trim, pointed=True, relief=relief, depth=.28)
+                    side = fc.Detail('window', 0., self.shade, self.trim, pointed=True, relief=relief)
+                    fc.wall(self.mesh, ring[0], ring[1], -2., lambda _: eave, self.stone, self.trim, self.shade, ring,
+                            [(span*.5, 1.94, .04, 2., .65, door), (span*.17, 1., eave*.45, eave*.67, .5, side),
+                             (span*.83, 1., eave*.45, eave*.67, .5, side)],
+                            detail=central, central_glass=central)
+                    tris, mats, _ = self.geometry()
+                    glass = tris[mats == self.glass[0]]
+                    self.assertEqual(len(glass), 24 if kind == 'rose' else 5)
+                    self.assertTrue(np.allclose(glass[:, :, 1], central.depth))
+                    left, right = glass[:, :, 0].min(), glass[:, :, 0].max()
+                    widths.append(right-left)
+                    self.assertAlmostEqual((right+left)*.5, span*.5)
+                    self.assertGreater(left, span*.17+.50)
+                    self.assertLess(right, span*.83-.50)
+                    sill, top = glass[:, :, 2].min(), glass[:, :, 2].max()
+                    self.assertGreater(sill, 2.65+fc.MASONRY_GAP_M)
+                    self.assertLess(top, eave-fc.MASONRY_GAP_M)
+                    centre = np.array([(span*.5, (sill+top)*.5)])
+                    facade = tris[np.isclose(tris[:, :, 1], 0.).all(axis=1)]
+                    self.assertFalse(any(polygon.contains_points(t[:, (0, 2)], centre)[0] for t in facade))
+            self.assertGreater(widths[1], widths[0]*1.65)
 
     def test_matched_belfry_reveals_form_open_arch_without_back_panels(self):
         self.ring[2:, 1] = .46

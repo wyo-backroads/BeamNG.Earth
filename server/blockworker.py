@@ -4290,7 +4290,8 @@ def _with_plazas(mesh, frame, box, drawn, origin, surface, quad=None, *, q=None)
             m = PLAZA_GEO_MARGIN_M
             box = (box[0] - m, box[1] - m, box[2] + m, box[3] + m)
         la, lo, _ = frame.enu_to_geodetic(np.array([box[0], box[2]]), np.array([box[1], box[3]]), np.zeros(2))
-        rings = plazas.polygons(surface.lots(la, lo))
+        lots = surface.lots(la, lo)
+        rings = plazas.polygons(lots)
         if not rings:
             return mesh
         cover = None
@@ -4303,7 +4304,8 @@ def _with_plazas(mesh, frame, box, drawn, origin, surface, quad=None, *, q=None)
             photo = _bld.roof_photo(frame, box[0], box[1], box[2], box[3], getattr(_s, "cache_dir", None), online=False)
         except Exception:
             photo = None
-        pm = plazas.mesh(frame, tuple(box), rings, drawn, origin, cover, photo=photo, q=q)
+        pm = plazas.mesh(frame, tuple(box), rings, drawn, origin, cover, photo=photo, q=q,
+                         planting=plazas.flowerbeds(lots))
         if quad is not None:
             pm = _clip_mesh(pm, origin, quad)
         return plazas.merge(mesh, pm)

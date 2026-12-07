@@ -366,10 +366,6 @@ def draw(mesh, spec, gmin, gmax, looks, lite=False, collision=False):
         if details and budget and size >= 3.6:
             if i == end:
                 windows = [(size*.50, min(1.84, size*.41), ground+.04, ground+1.68, .68)]
-                if size >= 5.4 and wall_height >= 4.3:
-                    sill = ground+max(2.9, wall_height*.49)
-                    windows.append((size*.50, min(1.32, size*.27),
-                                    sill, sill+.11*wall_height, .054*wall_height, window))
             else:
                 count = min(3, budget, max(1, int(size/5.0)))
                 sill = ground+.31*wall_height
@@ -377,8 +373,9 @@ def draw(mesh, spec, gmin, gmax, looks, lite=False, collision=False):
                 windows = [(size*(j+1)/(count+1), min(1.32, size*.26), sill, spring, .09*wall_height)
                            for j in range(count)]
             budget -= len(windows)
+        central_glass = window if i == end and size >= 5.4 and wall_height >= 4.3 else None
         wall(mesh, p, p+edge, base, roof, stone, trim, shade, ring, windows, ridge,
-             detail=door if i == end else window)
+             detail=door if i == end else window, central_glass=central_glass)
     b._underside(mesh, ring, (), base, stone, repeat=b.SIDING_UV_M)
     if tower is None:
         return True

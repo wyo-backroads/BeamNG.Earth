@@ -1,5 +1,5 @@
 """Footprint-fitted churches, castles and country houses for French scenery."""
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 
 import numpy as np
@@ -509,30 +509,6 @@ def _ornamental_cap(mesh, centre, axis, across, size, top, mat, circular=False):
                              top-cap_height, top, mat)
 
 
-def _rose(mesh, a, q, minimum, top, stone, glass):
-    """Twelve wedge-shaped panes and stone tracery on a Gothic west front."""
-    length = math.hypot(*(q-a))
-    radius = min(2.0, length*.11, (top-minimum)*.14)
-    if radius < .43:
-        return
-    unit = (q-a)/length
-    outward = np.array((unit[1], -unit[0]))
-    centre = (a+q)*.5 + outward*.026
-    z = minimum+(top-minimum)*.70
-    uv = ((0., 0.), (.2, 0.), (.2, .2), (0., .2))
-
-    def at(angle, scale):
-        d = centre + radius*scale*dmath.cos(angle)*unit
-        return (*d, z + radius*scale*dmath.sin(angle))
-
-    for k in range(12):
-        start, stop = k*math.tau/12, (k+1)*math.tau/12
-        mesh.quad(at(start, .84), at(start, 1.), at(stop, 1.), at(stop, .84), *uv, stone)
-        mesh.quad(at(stop-.035, .84), at(stop-.035, .19), at(start+.035, .19), at(start+.035, .84), *uv, glass)
-        mesh.quad(at(start-.035, .19), at(start-.035, .84), at(start+.035, .84), at(start+.035, .19), *uv, stone)
-        mesh.tri((*centre, z), at(start, .20), at(stop, .20), *uv[:3], stone)
-
-
 def _towers(mesh, towers, axis, across, base, eave, roof_cap, total_top, looks, detail, windows, spire_cover=None):
     import buildings as b
     from frchurches import GOTHIC_CROWNS, _crown_roof, _cross, _gothic_crown, _hip_roof, _rect, _ring_section, _surface
@@ -659,6 +635,7 @@ def draw(mesh, spec, gmin, gmax, looks, ring, faces, *, lite=False, collision=Fa
     relief = 'nave' if design.family == 'church' else design.family
     windows = Detail('window', ground, glass, trim, stone, dressed=True, pointed=pointed,
                      depth=.30, relief=relief)
+    central_glass = replace(windows, kind='rose') if cathedral and pointed else windows
     door = Detail('door', ground, wood, metal, stone, dressed=True, pointed=pointed,
                   depth=.30, relief=relief)
     bells = Detail('belfry', None, shade, wood, pointed=pointed, depth=.26, relief='tower')
@@ -687,7 +664,7 @@ def draw(mesh, spec, gmin, gmax, looks, ring, faces, *, lite=False, collision=Fa
             count = min(5, budget-len(cuts), max(1, round(size/span)))
             for k in range(count):
                 x = size*(k+1)/(count+1)
-                if cathedral and i == front and abs(x-size*.5) < size*.14:
+                if worship and i == front and abs(x-size*.5) < size*.14:
                     continue
                 sill = ground + wall_height*(.33 if cathedral else .53)
                 cuts.append((x, min(2.3 if cathedral else 1.42, size*.20), sill,
@@ -695,9 +672,8 @@ def draw(mesh, spec, gmin, gmax, looks, ring, faces, *, lite=False, collision=Fa
             budget -= len(cuts)
         joints = _hip_joints(planes, a-centre, edge, size) if planes else ()
         wall(mesh, a, a+edge, base, roof, stone, trim, shade, ring, cuts, ridge,
-             detail=windows if detail else None, breaks=joints)
-        if detail and cathedral and pointed and i == front:
-            _rose(mesh, a, a+edge, ground, min(roof(a), roof(a+edge)), trim, glass)
+             detail=windows if detail else None, breaks=joints,
+             central_glass=central_glass if detail and worship and i == front else None)
     b._underside(mesh, ring, (), base, stone, repeat=b.SIDING_UV_M)
     spire_cover = None
     if variant == 'bayonne_sainte_marie':
@@ -721,6 +697,7 @@ def measured_walls(mesh, spec, ring, z0, eave, looks):
     masonry = looks[spec.wall]
     windows = Detail('window', ground, glass, trim, masonry, dressed=True, pointed=True, depth=.27,
                      relief='cathedral')
+    rose = replace(windows, kind='rose')
     door = Detail('door', ground, wood, trim, masonry, dressed=True, pointed=True, depth=.27,
                   relief='cathedral')
     edges = np.roll(ring, -1, axis=0)-ring
@@ -744,6 +721,5 @@ def measured_walls(mesh, spec, ring, z0, eave, looks):
                 cuts.append((x, min(size*.22, 2.0), sill, sill+spec.height*.33,
                              spec.height*.12, windows))
             budget -= len(cuts)
-        wall(mesh, a, q, z0, lambda _: eave, masonry, trim, shade, ring, cuts, detail=windows)
-        if i == front:
-            _rose(mesh, a, q, ground, eave, trim, glass)
+        wall(mesh, a, q, z0, lambda _: eave, masonry, trim, shade, ring, cuts, detail=windows,
+             central_glass=rose if i == front else None)
