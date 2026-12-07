@@ -3774,7 +3774,7 @@ class Server:
             deck_parts, barrier_chunks, widened=median_clearance, french_ground=rail_ground)
         stones, wall_context = blockworker._stone_walls(anchor.frame, infra_fn, box, elev, near_roads, country,
                                                         tx, ty, stone_drops, decks=guardrail_decks, bridges=anchor.bridges,
-                                                        sea=self.sea is not None)
+                                                        sea=self.sea is not None, ground=rail_ground)
         if stone_drops:
             rwalls = droprails.prefer_mapped_parapets(rwalls, wall_context)
         drop_walls = [] if stone_drops else None
@@ -3887,7 +3887,8 @@ class Server:
                 props.extend(fences.rows(anchor.frame, infra_fn, box, elev, decks=[
                     {"n": np.column_stack((xy, z)), "w": spec.width} for _f, spec, xy, z, _l in deck_parts] + rail_decks,
                     roads=near_roads, french=frontage_country == "FR",
-                    guardrail_rows=guardrail_rows + (mapped_halo or []) if frontage_country == "FR" else ()))
+                    guardrail_rows=guardrail_rows + (mapped_halo or []) if frontage_country == "FR" else (),
+                    ground=rail_ground))
             except Exception as ex:
                 log.warning("fences: tile %s_%s: %s: %s", tx, ty, type(ex).__name__, ex)
             import picnic
@@ -4024,7 +4025,7 @@ class Server:
                                    walk_ground=lambda x, y: roadmeshmod.drawn_ground(
                                        anchor.frame, drawn, np.c_[x, y], self.anchor_q(anchor)),
                                    speed_traps=speed_traps, construction=construction,
-                                   sports_gear=sport_gear, pool_mesh=pool_mesh,
+                                   sports_gear=sport_gear,
                                    french_surfaces=frsurfaces.frame_in_france(anchor.frame, box),
                                    surface_frame=anchor.frame)
 
@@ -5073,8 +5074,8 @@ class Server:
 
         l0_st = {}              # (a provisional block's L0 roads: its painted roads' corridors flattened, l0roads.py)
         def heights():
-            site_data, site_post = ({}, None) if provisional else blockworker._terrain_sports_and_pools(
-                self.mapdata, self.dem, anchor.frame, cx, cy, self.layout.block, gen, q)
+            site_data, site_post = ({}, None) if provisional else blockworker._terrain_sports(
+                self.mapdata, self.dem, anchor.frame, cx, cy, self.layout.block)
             info = heightmap.generate(anchor.frame, with_fields if field_heights is not None else gen,
                                       os.path.join(self.out_dir, name), cx, cy, q=q,
                                       size=self.layout.block, keep=keep, chunks=None if provisional else anchor.chunks,
@@ -10679,8 +10680,6 @@ class Connection:
     def terrain_msg(self, key, info):
         fast.require(578, "terrain message")
         out = fast._ef.terrain_message(self, key, info, heightmap.SQUARE, surfacemod.MATERIALS)
-        if info.get("poolWater"):
-            out["poolWater"] = info["poolWater"]
         if franceroads.ON and getattr(self.s, "near_visual", None) in BLOCK_DRAWN:
             import frsurfaces
             anchor = self.s.anchors.get(key[0])

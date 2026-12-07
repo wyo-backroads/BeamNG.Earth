@@ -335,11 +335,10 @@ def tile_layout(frame, box, features, carriageways, driveways, walks, buildings,
     ok = ~streetfront._road_overlap(rects, road_blocks)
     if blocked or barriers:
         ok &= ~streetfront._green_overlap(rects, blocked, walls, barriers)
-    probes = np.concatenate((rects, np.array([c[0] for c in candidates])[:, None, :]), axis=1)
-    ground = np.asarray(z_at(probes[..., 0].ravel(), probes[..., 1].ravel())).reshape(-1, 5)
-    ok &= np.isfinite(ground).all(axis=1) & (np.ptp(ground[:, :4], axis=1) < .65)
+    candidates = [candidate for candidate, clear in zip(candidates, ok) if clear]
+    usable, heights = parking.stall_ground(rects[ok], z_at)
     rows, segs, occupied = [], set(), []
-    for (q, h, rect, kind, tags), keep, zz in zip(candidates, ok, ground[:, -1]):
+    for (q, h, rect, kind, tags), keep, zz in zip(candidates, usable, heights):
         if not keep or any(dnp.norm(q - p) < 2. for p in occupied):
             continue
         occupied.append(q)

@@ -67,10 +67,12 @@ class BackyardPlanningTest(unittest.TestCase):
         owners = [home(1, rectangle(4., 4., 14., 14.))]
         diagonal = np.array([[1., 16., 0.], [16., 17.4, 0.]])
         row = ("path", roads.Spec(1.2, "paved", True, "footway"), diagonal, 0.)
-        self.assertFalse(gardens(owners, streets=[street(), row]))
-        self.assertFalse(gardens(owners, driveways=[("drive", roads.Spec(1.2, "paved", True, "service"), diagonal)]))
-        self.assertFalse(gardens(owners, barriers=[diagonal[:, :2]]))
-        self.assertFalse(gardens(owners, public=[rectangle(3., 15., 15., 36.)]))
+        box = (3., -12., 15., 40.)  # No side strip to use when the rear is inaccessible.
+        self.assertFalse(gardens(owners, streets=[street(), row], box=box))
+        self.assertFalse(gardens(owners, driveways=[("drive", roads.Spec(1.2, "paved", True, "service"), diagonal)],
+                                 box=box))
+        self.assertFalse(gardens(owners, barriers=[diagonal[:, :2]], box=box))
+        self.assertFalse(gardens(owners, public=[rectangle(3., 15., 15., 36.)], box=box))
 
     def test_only_plausible_residential_ground_gets_grass_and_fences(self):
         house = rectangle(4., 4., 14., 14.)
@@ -80,10 +82,33 @@ class BackyardPlanningTest(unittest.TestCase):
         owners = [home(1, house)]
         paved_photo = streetfront.PhotoPaving(np.full((80, 80, 3), 110, np.uint8), -15., -15., 85.)
         self.assertFalse(gardens(owners, photo=paved_photo))
-        self.assertFalse(gardens(owners, box=(-10., -12., 52., 17.)))
+        self.assertFalse(gardens(owners, box=(3., -12., 15., 17.)))
 
     def test_terrain_check_accepts_a_gentle_grade_and_rejects_steep_ground(self):
         owners = [home(1, rectangle(4., 4., 14., 14.))]
         self.assertTrue(gardens(owners, z_at=lambda x, y: x * .12 + y * .15))
         self.assertFalse(gardens(owners, z_at=lambda x, y: y * .70))
-        self.assertFalse(gardens(owners, z_at=lambda x, y: np.where(y >= 17., 4., 0.)))
+        self.assertFalse(gardens(owners, z_at=lambda x, y: np.where(y >= 17., 4., 0.),
+                                 box=(3., -12., 15., 68.)))
+
+    def test_garden_can_fit_one_end_of_the_rear_and_stop_at_a_tile_edge(self):
+        owner = home(1, rectangle(4., 4., 14., 14.))
+        public = [rectangle(9., 14., 24., 30.)]
+        yard, = gardens([owner], public=public, box=(3., -12., 15., 19.))
+        self.assertGreaterEqual(yard.poly[:, 1].min(), 14.)
+        self.assertLessEqual(yard.poly[:, 1].max(), 18.6)
+        self.assertLess(yard.poly[:, 0].max(), 9.)
+        self.assertGreaterEqual(abs(np.linalg.det(np.stack((yard.poly[1] - yard.poly[0], yard.poly[3] - yard.poly[0])))),
+                                frbackyards.MIN_COMPACT_AREA_M2)
+
+    def test_mapped_home_on_a_service_lane_gets_a_side_garden_if_its_rear_is_blocked(self):
+        owner = home(1, rectangle(4., 4., 14., 14.), "residential")
+        lane = street(spec=roads.Spec(4., "paved", True, "service"))
+        yard, = gardens([owner], streets=[lane], public=[rectangle(-2., 14.01, 22., 40.)])
+        self.assertLess(yard.poly[:, 1].max(), 14.)
+        self.assertTrue(yard.poly[:, 0].min() > 14. or yard.poly[:, 0].max() < 4.)
+
+    def test_mapped_residential_structure_with_apartment_model_stays_out(self):
+        spec, ring = home(1, rectangle(4., 4., 14., 14.), "residential")
+        spec.fr_apartment = {"panels": True}
+        self.assertFalse(gardens([(spec, ring)]))

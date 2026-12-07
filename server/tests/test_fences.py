@@ -76,6 +76,41 @@ class PlaceTest(unittest.TestCase):
         self.assertAlmostEqual(float(np.median(np.diff(xs))), fences.WALL_LEN, delta=0.05)
         self.assertTrue(all(abs(r[4] - 270.0) < 0.5 for r in got))
 
+    def test_noise_wall_checks_its_final_ground_between_posts(self):
+        wall = self.line("wall", {"wall": "noise_barrier"}, [[10., 20.], [22., 20.]])
+
+        def drawn(xy):
+            x, y = xy.T
+            return 3. - .65 * ((abs(x - 11.) < .02) & (abs(y - 18.75) < .02))
+
+        first, *_ = fences.rows(self.frame, lambda _: wall, (0., 0., 100., 100.),
+                                lambda la, lo: np.full(np.shape(la), 8.), ground=drawn)
+        self.assertAlmostEqual(first[3], 2.35, delta=.01)
+
+    def test_french_limestone_settles_on_the_sports_terrace(self):
+        import roadmesh
+        import sportsgrade
+
+        self.frame = geodesy.EnuFrame(43.47754, -1.47624)
+        wall = self.line("wall", {"material": "concrete"}, [[12., 20.], [60., 20.]])
+
+        def raw(la, lo):
+            return np.full(np.shape(la), 7.)
+
+        court = [[10., 20.], [64., 20.], [64., 50.], [10., 50.]]
+        terrace = sportsgrade.Grade(self.frame, [(1620., 5., 8., [court])]).wrap(raw)
+
+        def ground(xy):
+            return roadmesh.drawn_ground(self.frame, terrace, xy, q=1. / 128.)
+
+        box = (0., 0., 100., 100.)
+        former = fences.rows(self.frame, lambda _: wall, box, raw, french=True)
+        settled = fences.rows(self.frame, lambda _: wall, box, raw, french=True, ground=ground)
+        self.assertTrue(former and len(former) == len(settled))
+        self.assertTrue(all(row[0] == "fr_fence_limestone" for row in settled))
+        np.testing.assert_allclose([row[3] for row in former], 7., atol=.02)
+        np.testing.assert_allclose([row[3] for row in settled], 5., atol=.02)
+
     # GitHub #775: the B 29's noise wall on its bridge (layer=1) stood on the road under the bridge
     DECK = [{"n": np.array([[0.0, 22.0, 13.0], [100.0, 22.0, 13.0]]), "w": 8.0}]     # 8 m over the ground (5 m)
 
@@ -296,7 +331,8 @@ class PlaceTest(unittest.TestCase):
         wall = self.line("wall", {"wall": "noise_barrier", "layer": "1"}, [[10., 10.], [90., 10.]])
         deck = [{"n": np.array([[0., 0., 18.], [100., 0., 18.]]), "w": 14.}]
         got = fences.rows(self.frame, lambda _: wall, (0., 0., 100., 100.),
-                          lambda la, lo: np.full(np.shape(la), 5.), decks=deck, french=True, noise_only=True)
+                          lambda la, lo: np.full(np.shape(la), 5.), decks=deck, french=True, noise_only=True,
+                          ground=lambda xy: np.full(len(xy), 2.))
         self.assertEqual(len(got), 20)
         self.assertTrue(all(row[3] == 18. and row[2] < 9. and len(row) == 8 for row in got))
 

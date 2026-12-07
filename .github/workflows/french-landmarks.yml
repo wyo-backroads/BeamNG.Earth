@@ -31,3 +31,8 @@ jobs:
         run: python -m unittest tools.tests.test_fr_cathedral_lidar
       - name: Check residential gardens and boundaries
         run: python tools/run_tests.py test_fr_backyards test_fr_backyard_decor test_street_frontages --par 3
+      - name: Check sports facilities, pools, and parking
+        run: >-
+          python tools/run_tests.py test_sportsfields test_sports_ground test_sportsfences test_sportlayouts
+          test_sportequipment test_sportssource test_swimmingpools test_swimmingpoolsource test_parking test_fences
+          test_stonewalls test_blockcache --par 3

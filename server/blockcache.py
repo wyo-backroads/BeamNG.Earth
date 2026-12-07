@@ -475,6 +475,9 @@ class Build:
         meta = json.loads(bytes(meta).decode("utf-8"))
         if bool(meta.get("surface")) != bool(with_surface):
             return None
+        # A stale generation's recessed pool needs its old terrain and native water.
+        if "poolCuts" in meta or "poolWater" in meta:
+            return None
         u = heightmap.chunk_grid(self.cx, self.cy, self.size, chunks, disk)
         if u is None:
             return None
@@ -486,15 +489,10 @@ class Build:
         if meta.get("sportPads"):
             import sportsgrade
             u = sportsgrade.Grade(self.frame, meta["sportPads"]).grid(u, self.cx, self.cy)
-        if meta.get("poolCuts"):
-            import swimmingpools
-            u = swimmingpools.carve(u, meta["poolCuts"], self.cx, self.cy, heightmap.SQUARE)
         q, z_base, max_height, qgrid = heightmap.write_png(os.path.join(out_dir, name), u, self.q)
         gz = heightmap.height_at(qgrid, z_base, max_height, self.cx, self.cy, *ground_at) if ground_at else None
         info = {"heightmap": name, "cx": self.cx, "cy": self.cy, "zBase": z_base, "maxHeight": max_height, "q": q,
                 "groundZ": None if gz is None else round(gz, 3), "minU": float(u.min()), "maxU": float(u.max())}
-        if meta.get("poolWater"):
-            info["poolWater"] = meta["poolWater"]
         if idx is not None and meta.get("surface"):
             info["layers"] = surfacemod.write_masks(idx[::-1], out_dir, name[:-4])
             info["surfaceComplete"] = meta["surfaceComplete"]
@@ -534,9 +532,6 @@ class Build:
                 "roadsComplete": info.get("roadsComplete")}
         if info.get("sportPads"):
             meta["sportPads"] = info["sportPads"]
-        if info.get("poolCuts"):
-            meta["poolCuts"] = info["poolCuts"]
-            meta["poolWater"] = info["poolWater"]
         block = (self.block_key, int(self.size),
                  None if idx_pre is None else np.ascontiguousarray(idx_pre, np.uint8),
                  None if holes is None else np.ascontiguousarray(holes), json.dumps(meta, sort_keys=True).encode())

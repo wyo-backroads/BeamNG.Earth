@@ -47,7 +47,7 @@ class SwimmingPoolSourceTest(unittest.TestCase):
         np.testing.assert_array_equal(a[0], b[0])
         self.assertGreater(np.ptp(a[0][:, 0]), 8.8)
 
-    def test_runtime_excavates_water_layer_pool_and_places_its_liner_in_the_skin(self):
+    def test_runtime_places_a_mapped_pool_with_rippled_water_and_coping(self):
         frame = geodesy.EnuFrame(0., 0.)
         box = (-20., -20., 20., 20.)
         outline = [[rectangle(-.00004, -.00003, .00004, .00003)]]
@@ -57,11 +57,9 @@ class SwimmingPoolSourceTest(unittest.TestCase):
         self.assertEqual(len(parts), 1)
         skin = blockworker._swimming_pool_mesh(parts, frame, frame, box, lambda la, lo: np.zeros_like(la),
                                               (*box[:2], 0.), 1./32.)
-        self.assertIn('bne_pool_liner', skin[3])
-        level = lambda la, lo: np.zeros_like(la)
-        info, post = blockworker._pool_terrain(backend, frame, 0., 0., 40, level, 1./32.)
-        self.assertEqual(len(info['poolWater']), 1)
-        self.assertLess(post(np.zeros((40, 40)), {})[20, 20], -1.6)
+        self.assertIn('bne_pool_water', skin[3])
+        self.assertIn('bne_pool_coping', skin[3])
+        self.assertGreater(skin[0][:, 2].min(), -.1)
 
     def test_a_pool_draw_failure_preserves_the_road_skin(self):
         frame = geodesy.EnuFrame(0., 0.)

@@ -16393,9 +16393,9 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                 if sp.oneway:
                     v = _rule_value(f.rules.get("oneway"), i)
                     dirs[fid] = (-1 if float(v) < 0 else 1) if v is not None else (sp.dir or 1)
-            park.extend(parking.curb_spots(roads, walks, own_box, left_hand, dirs))
+            park.extend(parking.curb_spots(roads, walks, own_box, left_hand, dirs, ground=ground))
         if parking_aisles_out is None and aisles:
-            spots, stripes = parking.aisle_layout(roads, aisles, wexact)
+            spots, stripes = parking.aisle_layout(roads, aisles, wexact, ground=ground)
             if park is not None and walks is not None:
                 park.extend(s for s in spots if box_owns(own_box, s[0], s[1]))
             if marks is not None:
@@ -17148,7 +17148,7 @@ def write_tile(out_dir, vfs_dir, aid, tx, ty, chunks, walks=None, road_mesh=None
                rail_mesh=None, garage_sound=(), wells=(), guardrail_rows=None, custom_entries=None, decals=True,
                bld_none=False, barrier_mesh=None, barrier_chunks=(), turbines=(), signs=None, towns=None,
                walk_ground=None, speed_traps=(), bus_col=None, cliff_mesh=None, *, toll_plazas=None, construction=None,
-               reward_lights=(), french_surfaces=False, surface_frame=None, sports_gear=None, pool_mesh=None):
+               reward_lights=(), french_surfaces=False, surface_frame=None, sports_gear=None):
     """Write a tile's chunks (atomically), its sidewalk mesh (walks: build_tile's runs, if any:
     `walks_<a>_<tx>_<ty>.cdae`, announced in the tile as "walk": {shape, pos}) and its road mesh
     (road_mesh: roadmesh.build's result: `road_<a>_<tx>_<ty>.cdae`, "road": {shape, pos}; the mod then
@@ -17282,14 +17282,13 @@ def write_tile(out_dir, vfs_dir, aid, tx, ty, chunks, walks=None, road_mesh=None
                 data["walk"]["townBrick"] = True
             walk_collision = b.col.arrays()
     boxes = collider_boxes(walks if data.get("walk") else None, chunks if data.get("deck") else None)
-    if walk_collision is not None or pool_mesh is not None:
-        import swimmingpools
+    if walk_collision is not None:
         x0, y0, _, _ = tile_bbox(tx, ty)
         origin = [x0, y0, 0.0]
         shape = f"walkcol_{aid}_{tx}_{ty}.cdae"
-        sidewalks.write_collision(os.path.join(out_dir, shape), walk_collision, pool_mesh)
+        sidewalks.write_collision(os.path.join(out_dir, shape), walk_collision)
         data["walkcol"] = {"shape": f"{vfs_dir}/{shape}", "pos": origin}
-        boxes["walkcol"] = boxes.get("walk", []) + swimmingpools.collider_boxes(pool_mesh, origin)
+        boxes["walkcol"] = boxes.get("walk", [])
     if "sportscol" in data:
         boxes["sportscol"] = sports_gear[1]
     if barrier_mesh is not None:

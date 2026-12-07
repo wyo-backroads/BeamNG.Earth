@@ -175,5 +175,26 @@
     ],
     "translucent": false,
     "castShadows": false
+  },
+  "bne_sports_line_secondary": {
+    "name": "bne_sports_line_secondary",
+    "mapTo": "bne_sports_line_secondary",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "409868f5-d55a-4694-ac8d-7dd1730201ac",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.95,
+          0.72,
+          0.25,
+          1.0
+        ],
+        "roughnessFactor": 0.9,
+        "metallicFactor": 0
+      }
+    ],
+    "translucent": false,
+    "castShadows": false
   }
 }

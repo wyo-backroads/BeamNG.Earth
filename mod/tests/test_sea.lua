@@ -102,28 +102,6 @@ sea.update(2, player)
 sea.clear()
 T.check(count(blocks()) == 0 and sea.status().want == 0, 'clear: removed and forgotten')
 
-local poolRecord = { 60, -10, 5, 13, 6, math.pi / 3, 1.55 }
-sea.setPoolWater(2, { poolRecord })
-sea.update(2, player)
-local poolName, pool = next(blocks())
-T.check(pool and poolName:match('^bngEarthPool_') and pool.scale.x == 13 and pool.scale.y == 6
-  and pool.scale.z == 3.1 and pool.pos.z == 5, 'a committed basin creates native water with its real dimensions')
-T.check(pool.fields.rotation == '0 0 1 60.0000000' and pool.fields.clarity == '0.91',
-  'the still water runs along the mapped pool and uses the clear-water styling')
-sea.setPoolWater(2, { poolRecord })
-sea.update(2, player)
-T.check(blocks()[poolName] == pool, 'a following terrain block retains its shared pool')
-sea.update(2, { x = 1700, y = 900 })
-T.check(not next(blocks()), 'water volumes retire when they are far from the player and camera')
-sea.update(2, { x = 1700, y = 900 }, player)
-poolName, pool = next(blocks())
-T.check(pool and pool.pos.x == 60, 'the free camera also streams pool water nearby')
-local shift = { apply = function(_, x, y, z) return x + 100, y - 100, z - 4 end }
-sea.transform(shift, 3)
-T.check(pool.pos.x == 160 and pool.pos.y == -110 and pool.pos.z == 1, 'retained water follows the local frame rebase')
-sea.setPoolWater(3, {})
-T.check(not next(blocks()), 'replacing the block retires its unloaded pool water')
-
 -- rivers: River objects along the server's centrelines, made from a definition, changed keys only
 local defs = {}
 jsonEncode = function(t) return t end            -- the test's Sim reads the table itself

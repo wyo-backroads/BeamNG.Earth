@@ -221,6 +221,21 @@ class StoneWallTest(unittest.TestCase):
         center = left['base'] - left['toward'] * fences.STONE_THICK_M / 2
         self.assertLess(np.linalg.norm(center - (99.7, 51.), axis=1).min(), 1e-6)
 
+    def test_footing_follows_lower_terrain_between_vertices_at_tile_join(self):
+        wall = self.line({'wall': 'dry_stone'}, [[10., 50.], [90., 50.]])
+
+        def ground(xy):
+            x, y = xy.T
+            return 3. - .6 * ((abs(x - 30.5) < .04) & (y < 49.8))
+
+        left, = self.walls(wall, box=(0., 0., 30.2, 100.), ground=ground)
+        right, = self.walls(wall, box=(30.2, 0., 100., 100.), ground=ground)
+        np.testing.assert_allclose(left["base"][-1], right["base"][0])
+        self.assertAlmostEqual(float(left["foot"][-1]), float(right["foot"][0]), places=7)
+        midpoint = (right["base"][0] + right["base"][1]) / 2. - (0., fences.STONE_THICK_M)
+        self.assertLess(float(right["foot"][:2].mean()), ground(midpoint.reshape(1, 2))[0])
+        np.testing.assert_allclose(right["top"], 3. + fences.STONE_H_M)
+
     def test_the_mesh_is_a_closed_stone_solid(self):
         got = self.walls(self.line({"barrier": "wall", "wall": "dry_stone"}, [[10.0, 50.0], [40.0, 60.0], [90.0, 40.0]]))
         mesh = roadmesh.tunnel([], (0.0, 0.0, 0.0), walls=got)

@@ -80,13 +80,8 @@ class _Built:
             return elev(la, lo)
         keep = {}
         def finish_sites(u, _keep):
-            if site_data.get('sportPads'):
-                import sportsgrade
-                u = sportsgrade.Grade(frame, site_data['sportPads']).grid(u, cx, cy)
-            if site_data.get('poolCuts'):
-                import swimmingpools
-                u = swimmingpools.carve(u, site_data['poolCuts'], cx, cy, heightmap.SQUARE)
-            return u
+            import sportsgrade
+            return sportsgrade.Grade(frame, site_data['sportPads']).grid(u, cx, cy)
 
         info = heightmap.generate(frame, counted, os.path.join(out, name), cx, cy, q=test.q, size=SIZE, keep=keep,
                                   chunks=chunks, ground_at=(0.0, 0.0), disk=self.bc.disk if self.bc else None,
@@ -148,20 +143,13 @@ class BlockCacheTest(unittest.TestCase):
         os.makedirs(d, exist_ok=True)
         return d
 
-    def test_pool_terrain_and_native_water_survive_a_cache_hit(self):
-        import swimmingpools
-        rim = float(elev(self.frame.lat0, self.frame.lon0)) + .1
-        basin = list(swimmingpools.basins([(np.array(((-5, -3), (5, -3), (5, 3), (-5, 3))),)],
-                                         lambda xy: np.full(len(xy), rim - .08)))
-        pools = {'poolCuts': swimmingpools.excavation(basin), 'poolWater': swimmingpools.native_water(basin)}
-        self.assertEqual(len(pools['poolWater']), 1)
-        miss = _Built(self, self.cache, heightmap.ChunkCache(), 0., 0., self.out('pool-a'), site_data=pools)
-        hit = _Built(self, self.cache, heightmap.ChunkCache(), 0., 0., self.out('pool-b'))
-        self.assertTrue(miss.kept)
-        self.assertIsNotNone(hit.hit)
-        self.assertEqual(hit.info['poolWater'], pools['poolWater'])
-        self.assertLess(hit.info['groundZ'], pools['poolWater'][0][2] - swimmingpools.DEPTH_M)
-        self.assertEqual(_files(self.out('pool-a'), miss.info, 0, 0), _files(self.out('pool-b'), hit.info, 0, 0))
+    def test_legacy_pool_excavation_is_a_cache_miss(self):
+        with mock.patch.object(fast._ef, "blockstore_get_block", return_value=(
+                None, None, b'{"surface": true, "poolCuts": [[0, []]], "poolWater": []}')):
+            rebuilt = _Built(self, self.cache, heightmap.ChunkCache(), 0., 0., self.out("pool-rebuilt"))
+        self.assertIsNone(rebuilt.hit)
+        self.assertTrue(rebuilt.kept)
+        self.assertNotIn("poolWater", rebuilt.info)
 
     def test_sports_terrain_pad_survives_a_cache_hit(self):
         level = 14.25

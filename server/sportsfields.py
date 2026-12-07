@@ -1,5 +1,5 @@
 """Outdoor sports surfaces and equipment fitted to mapped playing areas."""
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 
@@ -15,8 +15,13 @@ CLAY = 'bne_sports_clay'
 TRACK = 'bne_sports_track'
 SAND = 'bne_sports_sand'
 PAINT = 'bne_sports_line'
+SHARED_PAINT = 'bne_sports_line_secondary'
 SURFACE_STEP = 4.
 MARK_STEP = 2.
+COURTS = {'basketball', 'futsal', 'handball', 'volleyball', 'pickleball', 'tennis', 'padel', 'netball'}
+SHARED_COURTS = COURTS - {'padel'}
+SAME_GROUND_FRACTION = .55
+SHARED_LAYOUT_FRACTION = .72
 
 
 @dataclass
@@ -53,7 +58,7 @@ def _surface(sport, surface):
         return TRACK
     if sport == 'beachvolleyball':
         return SAND
-    if sport in {'tennis', 'basketball', 'futsal', 'volleyball', 'handball', 'pickleball', 'padel'}:
+    if sport in COURTS:
         return COURT
     return TURF
 
@@ -106,6 +111,10 @@ def _field(sport, surface, tags, part, is_line):
         outline = source
         holes = tuple(np.asarray(r, np.float64) for r in part[1:] if len(r) >= 3)
     field = Field(sport, tags, outline, holes, centre, axis, None, _surface(sport, surface))
+    if sport == 'athletics' and len(holes) == 1:
+        field.circuit = _mapped_circuit(outline, holes[0], tags)
+        if field.circuit is not None:
+            return field
     for scale in (1., .92, .82, .72):
         inset = min(.45, width * .12) if sport == 'athletics' else .75
         layout = sportlayouts.layout(sport, (length - inset) * scale, (width - inset) * scale, straight=straight)
@@ -144,15 +153,199 @@ def _circuit_field(sport, surface, tags, source, centre, axis, width):
                  (lanes[-1], paint))
 
 
+def _open_ring(ring):
+    if np.linalg.norm(ring[0] - ring[-1]) < 1.e-6:
+        return ring[:-1]
+    return ring
+
+
+def _cross(a, b):
+    return a[..., 0] * b[..., 1] - a[..., 1] * b[..., 0]
+
+
+def _track_widths(inner, normal, outer):
+    """Usable track width from each point on the infield's kerb to the outside edge."""
+    edge = np.roll(outer, -1, axis=0) - outer
+    delta = outer - inner[:, None]
+    denominator = _cross(normal[:, None], edge)
+    with np.errstate(divide='ignore', invalid='ignore'):
+        width = _cross(delta, edge) / denominator
+        along = _cross(delta, normal[:, None]) / denominator
+    return np.min(np.where((width > 0.) & (along >= 0.) & (along <= 1.), width, np.inf), axis=1)
+
+
+def _lane_count(tags, key, default):
+    try:
+        count = int(tags.get(key, default))
+    except (TypeError, ValueError):
+        count = default
+    return min(10, max(1, count))
+
+
+def _sprint_marks(closed, kerb, normal, widths, lanes, sprint, lane_width, inset):
+    from sportlayouts import Marking
+
+    edges = np.diff(closed, axis=0)
+    lengths = np.linalg.norm(edges, axis=1)
+    for i in np.argsort(-lengths):
+        if lengths[i] < 15.:
+            break
+        # A source-cell seam may split a straight into collinear edges.
+        axis = edges[i] / lengths[i]
+        straight = np.abs(_cross(kerb - closed[i], axis)) < .15
+        available = np.flatnonzero(straight & (widths > .95 * sprint * lane_width))
+        groups = np.split(available, np.flatnonzero(np.diff(available) != 1) + 1)
+        run = max(groups, key=len)
+        if len(run) < 8:
+            continue
+        marks = []
+        for lane in range(lanes + 1, sprint + 1):
+            depth = np.minimum(widths[run] - inset, inset + lane * lane_width)
+            marks.append(Marking(kerb[run] + normal[run] * depth[:, None], .065))
+        return marks, int(run[-2])
+    return [], None
+
+
+def _mapped_circuit(outer, inner, tags):
+    """Paint an athletics ring from its mapped infield instead of fitting a new oval."""
+    from buildings import _area2
+    from roads import densify
+    from sportlayouts import Marking
+
+    outer, inner = _open_ring(outer), _open_ring(inner)
+    if len(inner) < 3 or not polygon.contains_points(outer, inner).all():
+        return None
+    if _area2(inner - inner[0]) < 0.:
+        inner = inner[::-1]
+    closed = np.vstack((inner, inner[:1]))
+    kerb = densify(closed, spacing=1.5)
+    outward = _offset(kerb, -1.) - kerb
+    normal = outward / np.maximum(np.linalg.norm(outward, axis=1)[:, None], 1.e-9)
+    widths = _track_widths(kerb, normal, outer)
+    if not np.isfinite(widths).all() or np.min(widths) < .5:
+        return inner, ()
+    try:
+        lane_width = float(tags.get('lanes:width', 1.22))
+    except (TypeError, ValueError):
+        lane_width = 1.22
+    if not .8 <= lane_width <= 2.:
+        lane_width = 1.22
+    lanes = _lane_count(tags, 'lanes', round(float(np.percentile(widths, 20)) / lane_width))
+    inset = .12
+    usable = np.minimum(widths - 2. * inset, lanes * lane_width)
+    lines = [kerb + normal * (inset + usable * (i / lanes))[:, None] for i in range(lanes + 1)]
+    paint = [Marking(p, .065) for p in lines]
+
+    # The start/finish belongs on a straight. Use the wider sprint straight
+    # when the map specifies extra lanes and there's room for them.
+    lengths = np.linalg.norm(np.diff(closed, axis=0), axis=1)
+    station = np.r_[0., np.cumsum(np.linalg.norm(np.diff(kerb, axis=0), axis=1))]
+    ends = np.r_[0., np.cumsum(lengths)]
+    i = int(lengths.argmax())
+    finish = int(np.argmin(np.abs(station - (ends[i] + .8 * lengths[i]))))
+    sprint = _lane_count(tags, 'lanes:sprint', lanes)
+    if sprint > lanes:
+        extra, finish_sprint = _sprint_marks(closed, kerb, normal, widths, lanes, sprint, lane_width, inset)
+        if extra:
+            paint.extend(extra)
+            paint.append(Marking(np.stack((lines[0][finish_sprint], extra[-1].points[-2])), .085))
+            return inner, paint
+    paint.append(Marking(np.stack((lines[0][finish], lines[-1][finish])), .085))
+    return inner, paint
+
+
+def _court_area(ring):
+    from buildings import _area2
+
+    return abs(_area2(ring - ring[0])) * .5
+
+
+def _court_overlap(left, right):
+    from frontage_geometry import Coverage
+
+    lo, hi = left.min(0), left.max(0)
+    if (np.minimum(hi, right.max(0)) - np.maximum(lo, right.min(0)) <= .01).any():
+        return 0.
+    ground = Coverage((*lo, *hi))
+    ground.reserve(left)
+    return sum(_court_area(piece) for piece in ground.overlaps(right))
+
+
+def _shared_court(parent, child, share):
+    """Fit compatible sport layouts onto their shared platform, including their fixtures."""
+    from sportlayouts import Marking
+
+    material_mismatch = parent.material != child.material and {parent.material, child.material} != {COURT, PAVED}
+    if (share < SHARED_LAYOUT_FRACTION or parent.layout is None or child.layout is None
+            or parent.sport not in SHARED_COURTS or child.sport not in SHARED_COURTS or material_mismatch):
+        return None
+    align = abs(float(parent.axis @ child.axis))
+    if .14 < align < .99:
+        return None
+
+    axes = np.array((parent.axis, (-parent.axis[1], parent.axis[0])))
+
+    def local(points):
+        return (points - parent.centre) @ axes.T
+
+    base = local(parent.outer)
+    low, high = base.min(0), base.max(0)
+    other = local(child.outer)
+    bottom, top = np.minimum(low, other.min(0)), np.maximum(high, other.max(0))
+    area = _court_area(parent.outer)
+    if (np.prod(high - low) > 1.03 * area or np.prod(top - bottom) > 1.4 * area
+            or np.max(np.r_[low - bottom, top - high]) > 4.):
+        return None
+
+    marks = parent.layout.lines + tuple(Marking(local(child.world(mark.points)), mark.width, SHARED_PAINT)
+                                        for mark in child.layout.lines)
+    gear = list(parent.layout.equipment)
+    yaw = np.arctan2(child.axis[1], child.axis[0]) - np.arctan2(parent.axis[1], parent.axis[0])
+    for item in child.layout.equipment:
+        if not item['kind'].endswith(('_goal', '_hoop')):
+            continue
+        x, y = local(child.world((item['x'], item['y'])))
+        if any((x - e['x']) ** 2 + (y - e['y']) ** 2 < 1.5 ** 2 for e in gear):
+            continue
+        gear.append(dict(item, x=float(x), y=float(y), yaw=float(item.get('yaw', 0.) + yaw)))
+    outer = parent.world(_box_quad((*bottom, *top)))
+    return replace(parent, outer=outer, layout=replace(parent.layout, lines=marks, equipment=tuple(gear)))
+
+
 def fields(sites):
-    """Fit each constituent pitch, without treating a whole sports complex as a court."""
-    out = []
+    """Select one playing surface and enclosure for each mapped hard court."""
+    out, courts = [], []
     for site in sites:
-        for part in site.parts:
-            field = _field(site.sport, site.surface, site.tags, part, site.geometry == mapgeom.LINE)
-            if field is not None:
-                out.append(field)
-    return out
+        sports = (site.sport,)
+        if site.sport in SHARED_COURTS:
+            sports += tuple(sport for sport in getattr(site, 'sports', ()) if sport in SHARED_COURTS
+                            and sport != site.sport)
+        for index, part in enumerate(site.parts):
+            for sport in sports:
+                field = _field(sport, site.surface, site.tags, part, site.geometry == mapgeom.LINE)
+                if field is None:
+                    continue
+                if field.sport in COURTS and not field.holes:
+                    courts.append((field, _court_area(field.outer), getattr(site, 'key', ''), index))
+                elif sport == site.sport:
+                    out.append(field)
+
+    # Large marked courts own a shared slab. The mapped key keeps equal candidates in the same order across anchors.
+    picked = []
+    for field, area, key, index in sorted(courts, key=lambda c: (c[0].layout is None, -round(c[1], 1), c[2], c[3])):
+        overlaps = [(_court_overlap(parent.outer, field.outer) / max(.01, min(area, _court_area(parent.outer))), i)
+                    for i, (parent, _) in enumerate(picked)]
+        share, match = max(overlaps, default=(0., -1), key=lambda item: item[0])
+        if share < SAME_GROUND_FRACTION:
+            picked.append((field, [field]))
+            continue
+        parent, layouts = picked[match]
+        duplicate = any(f.sport == field.sport and
+                        _court_overlap(f.outer, field.outer) >= SAME_GROUND_FRACTION * min(area, _court_area(f.outer))
+                        for f in layouts)
+        if not duplicate and (combined := _shared_court(parent, field, share)) is not None:
+            picked[match] = combined, [*layouts, field]
+    return out + [field for field, _ in picked]
 
 
 def _strip(left, right):
@@ -209,7 +402,7 @@ def _piece(field, points, tris, box, material, height, step, *, width_test=False
     if not len(tris):
         return None
     points, tris = plazas._subdivide(points, tris, step)
-    if width_test or field.holes:
+    if width_test:
         tris = tris[_inside(field, points[tris].mean(1))]
     if not len(tris):
         return None
@@ -242,9 +435,27 @@ def _mown(field, points, tris, box, lift):
         yield _piece(field, p, t, box, TURF_DARK if strip % 2 else TURF, lift, SURFACE_STEP)
 
 
+def _surface_polygon(field):
+    import buildings
+    import fast
+
+    if field.holes:
+        fast.require(177, 'triangulate_holes')
+        outer = np.ascontiguousarray(_open_ring(field.outer))
+        holes = [np.ascontiguousarray(_open_ring(hole)) for hole in field.holes]
+        points, tris = fast._ef.triangulate_holes(outer, holes)
+        edges = np.diff(points[tris], axis=1)
+        area = abs(buildings._area2(outer - outer[0]))
+        cutouts = sum(abs(buildings._area2(hole - outer[0])) for hole in holes)
+        if not np.isclose(abs(_cross(edges[:, 0], edges[:, 1]).sum()), area - cutouts, rtol=1.e-4):
+            return None, None
+        return points, tris
+    points = buildings.clean_ring(field.outer)
+    return (points, buildings.triangulate(points).reshape(-1, 3)) if points is not None else (None, None)
+
+
 def planar(fields_in_tile, box):
     """Make an anchor-independent surface, with z storing the lift over terrain."""
-    import buildings
     import plazas
     import sportlayouts
 
@@ -256,20 +467,19 @@ def planar(fields_in_tile, box):
         layout = field.layout
         inner = track_infield(field)
         track = inner is not None
-        if track:
-            outer = field.outer if field.circuit is not None else field.world(sportlayouts.stadium(layout.length,
-                                                                                                     layout.width))
+        inferred = track and field.circuit is None
+        if inferred:
+            outer = field.world(sportlayouts.stadium(layout.length, layout.width))
             points, tris = _strip(inner, outer)
         else:
-            points = buildings.clean_ring(field.outer)
+            points, tris = _surface_polygon(field)
             if points is None:
                 continue
-            tris = buildings.triangulate(points).reshape(-1, 3)
         lift = .052 if track else .035
         if field.material == TURF and field.sport in {'soccer', 'american_football', 'rugby'}:
             pieces.extend(_mown(field, points, tris, box, lift))
         else:
-            pieces.append(_piece(field, points, tris, box, field.material, lift, SURFACE_STEP, width_test=track))
+            pieces.append(_piece(field, points, tris, box, field.material, lift, SURFACE_STEP, width_test=inferred))
         marks = field.circuit[1] if field.circuit is not None else layout.lines if layout is not None else ()
         for mark in marks:
             shape = _mark(mark)
@@ -277,7 +487,8 @@ def planar(fields_in_tile, box):
                 points, tris = shape
                 if field.circuit is None:
                     points = field.world(points)
-                pieces.append(_piece(field, points, tris, box, PAINT, lift + .025,
+                pieces.append(_piece(field, points, tris, box, mark.material or PAINT,
+                                     lift + (.028 if mark.material else .025),
                                      MARK_STEP, width_test=True))
     return plazas.merge_many(pieces)
 

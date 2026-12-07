@@ -10,6 +10,7 @@ import numpy as np
 class Marking:
     points: np.ndarray
     width: float
+    material: str | None = None
 
 
 @dataclass(frozen=True)

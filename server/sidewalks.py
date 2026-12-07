@@ -587,15 +587,9 @@ class Builder:
         return write_collision(path, self.col.arrays())
 
 
-def write_collision(path, walks, pools=None):
-    """Physics-only concrete surfaces, with pool basins sharing the sidewalk shape slot."""
-    if walks is None:
-        p, t, uv = pools[:3]
-    else:
-        p, t, uv = walks[:3]
-        if pools is not None:
-            pp, pt, puv = pools[:3]
-            p, t, uv = np.vstack((p, pp)), np.vstack((t, pt + len(p))), np.vstack((uv, puv))
+def write_collision(path, walks):
+    """Serialize the physics-only sidewalk surface."""
+    p, t, uv = walks[:3]
     return cdae.write(path, p, t, uvs=uv, material=MATERIALS[0], collision_only=True)
 
 

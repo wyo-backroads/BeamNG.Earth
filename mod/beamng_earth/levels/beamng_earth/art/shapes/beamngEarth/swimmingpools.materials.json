@@ -1,4 +1,24 @@
 {
+  "bne_pool_water": {
+    "name": "bne_pool_water",
+    "mapTo": "bne_pool_water",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "1a57818f-06e8-498e-8e7d-38af0aca3b31",
+    "Stages": [
+      {
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/swimmingpools/pool_ripples.color.dds",
+        "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/swimmingpools/pool_ripples.normal.dds",
+        "roughnessFactor": 0.24,
+        "metallicFactor": 0.0,
+        "animFlags": 1,
+        "scrollDir": [0.84, 0.54],
+        "scrollSpeed": 0.022
+      }
+    ],
+    "translucent": false,
+    "castShadows": false
+  },
   "bne_pool_coping": {
     "name": "bne_pool_coping",
     "mapTo": "bne_pool_coping",

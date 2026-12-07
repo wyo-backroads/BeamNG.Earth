@@ -118,7 +118,7 @@ class SportsGroundTest(unittest.TestCase):
         size, q = 256, 1 / 32.
         extent = size * heightmap.SQUARE / 2.
         box = (-extent, -extent, extent, extent)
-        info, post = blockworker._terrain_sports_and_pools(md, dem, frame, 0., 0., size, slope, q)
+        info, post = blockworker._terrain_sports(md, dem, frame, 0., 0., size)
         self.assertEqual(len(info['sportPads']), len(specs))
         raw = heightmap.grid_u(frame, slope, size=size)
         flat = post(raw.copy(), {})

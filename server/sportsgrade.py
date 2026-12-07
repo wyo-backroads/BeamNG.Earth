@@ -49,7 +49,11 @@ def fields_for_box(md, frame, box):
     cells = mapcells.load_cells(md, keys, ('land_use', 'infrastructure'))
     land = [cell.layers.get('land_use') for cell in cells]
     infrastructure = [cell.layers.get('infrastructure') for cell in cells]
-    return sportsfields.fields(sportssource.sites(frame, box, land, infrastructure)), infrastructure
+    # A cross-court layout can enter this tile while the parent court is wholly
+    # across the edge. Resolve the entire shared platform before clipping.
+    sites = sportssource.sites(frame, _grow(box, 60.), land, infrastructure)
+    fields = sportsfields.fields(sites)
+    return [field for field in fields if _overlap(field.outer, box)], infrastructure
 
 
 def _pavement(md, frame, fields):

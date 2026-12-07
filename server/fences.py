@@ -63,6 +63,11 @@ CHAIN_OFF_ROAD_ON = os.environ.get("BNE_FENCE_OFF_ROAD", "on") != "off"
 OUTLINE_PAD_M = 1.0     # m past a bridge outline's edge a barrier along it still counts as on it (both mapped by hand)
 # PR #505 (exencendre): French boundary panels and hedges
 PANEL_M = 2.2
+# The two dressed-stone models have a continuous 2 cm buried base. The
+# composed models have a 5 cm plinth and slightly deeper posts.
+FR_PANEL_HALF_M = .16
+FR_PANEL_BASE_M = {"limestone": .02, "dark_stone": .02}
+FR_PANEL_BURY_M = .025
 HEDGE_STEP_M = 1.15
 # The Forest instance scales the stock shrub uniformly, including its crown.
 HEDGE_CROWN_PER_M = 1.0
@@ -236,7 +241,8 @@ def _slope_rows(rows, ground, decks=(), elevated=()):
     shapes = {G_CHAIN: (CHAIN_H, CHAIN_LEN, (-CHAIN_OX, 0., -CHAIN_LIFT), .04, 0.),
               G_WALL: (WALL_H, WALL_LEN, (WALL_ACROSS, WALL_ALONG, 0.), WALL_ACROSS, 0.),
               G_FR_WALL: (WALL_H, WALL_LEN, (0., 0., 0.), FR_WALL_HALF_M, FR_WALL_SINK_M-.04)}
-    shapes.update({f'fr_fence_{style}': (height, PANEL_M, (0., 0., 0.), .14, .035)
+    shapes.update({f'fr_fence_{style}': (height, PANEL_M, (0., 0., 0.), FR_PANEL_HALF_M,
+                                        FR_PANEL_BASE_M.get(style, .05)-FR_PANEL_BURY_M)
                    for style, height in FR_HEIGHTS.items()})
     panels = [(i, row, shapes[row[0]]) for i, row in enumerate(rows) if row[0] in shapes]
     if not panels:
@@ -266,18 +272,19 @@ def _slope_rows(rows, ground, decks=(), elevated=()):
         # Keep the deeper, scaled panel's near face at the original road setback.
         shift = flat[:, 0, :2]*((ratios-1.)*scale*depth*lifts)[:, None]
         centres[:, :2] -= shift
-        # Lower the plane over irregular or cross-sloped ground wherever the
-        # footprint's lowest point would otherwise expose the panel's base.
+        # Probe along both faces as well as the centreline. On a terrace, a
+        # terrain triangle between the posts can sit below the panel's chord.
         selected = np.flatnonzero(land & np.isfinite(grade))
         if len(selected):
             reach = across[selected]*(depth[selected]*scale[selected]*ratios[selected])[:, None]
-            tips = ends[selected]-shift[selected, None, :]
-            probes = np.stack((tips-reach[:, None], tips+reach[:, None]))
-            terrain = ground(np.concatenate((probes.reshape(-1, 2), centres[selected, :2])))
-            corners = terrain[:-len(selected)].reshape(2, len(selected), 2).min(0)
-            roots = np.minimum(samples[selected].mean(1), terrain[-len(selected):])
-            residual = corners-grade[selected, None]*half[selected, None]*np.array([-1., 1.])
-            centres[selected, 2] = np.fmin(roots, residual.min(1)+sink[selected])
+            stations = half[selected, None]*np.linspace(-1., 1., 5)
+            centreline = centres[selected, None, :2] + along[selected, None, :]*stations[:, :, None]
+            probes = centreline[:, :, None] + reach[:, None, None, :]*np.array([-1., 0., 1.])[None, None, :, None]
+            terrain = ground(probes.reshape(-1, 2)).reshape(probes.shape[:-1])
+            roots = np.minimum(samples[selected].mean(1), terrain[:, 2, 1])
+            residual = terrain.min(axis=2) - grade[selected, None]*stations
+            buried = sink[selected] * scale[selected] * ratios[selected]**2
+            centres[selected, 2] = np.fmin(roots, residual.min(1)+buried)
     except DemUnavailable:
         # A panel can extend into an unavailable DEM tile even when its pivot
         # is available. Keep the previously anchored rows and retry this tile.
@@ -761,7 +768,7 @@ def inferred_rows(frame, houses, rings, walks, carriageways, barriers, paved, gr
 
 
 
-def french_rows(frame, infra_fn, box, elev, carriageways=(), *, decks=()):
+def french_rows(frame, infra_fn, box, elev, carriageways=(), *, decks=(), ground=None):
     """(rows, fids) of PR #505's French mapped boundaries in box: fences (chain-link ones too), garden walls and hedges
     as regional panels / the stock shrub (french_panel), clear of the carriageways and of mapped gates; fids: the
     features handled here (rows() leaves them out). Regional fence styles on a mapped bridge use its deck height.
@@ -863,30 +870,29 @@ def french_rows(frame, infra_fn, box, elev, carriageways=(), *, decks=()):
         else:
             pending.append(row)
     result = []
-    def ground(xy):
-        return _ground_samples(frame, elev, xy)
+    support = ground or (lambda xy: _ground_samples(frame, elev, xy))
 
     if pending:
         xy = np.array([[p[1], p[2]] for p in pending], np.float64)
-        result.extend(_slope_rows(_forest_rows(pending, ground(xy)), ground))
+        result.extend(_slope_rows(_forest_rows(pending, support(xy)), support))
     if elevated:
         panels, centres, tangents, lengths = zip(*elevated)
         centres, tangents = np.asarray(centres), np.asarray(tangents)
-        z, ground, _ = _surface_info(frame, centres, elev, decks, [True] * len(elevated))
+        z, terrain, _ = _surface_info(frame, centres, elev, decks, [True] * len(elevated))
         distance, half, _ = _along_deck(centres, tangents, decks)
         # The same near-edge allowance as _surface_info, also valid when
         # the deck and terrain happen to have an identical height.
-        supported = (np.abs(z - ground) > 1e-6) | (distance <= half + 2.0)
+        supported = (np.abs(z - terrain) > 1e-6) | (distance <= half + 2.0)
         offsets = tangents * (np.asarray(lengths) / 2)[:, None]
         for points in (centres, centres - offsets, centres + offsets):
             supported &= ~_on_road(points, z, carriageways)
         placed = _forest_rows([p for p, keep in zip(panels, supported) if keep], z[supported])
-        result.extend(_slope_rows(placed, ground, decks, elevated=[True]*len(placed)))
+        result.extend(_slope_rows(placed, support, decks, elevated=[True]*len(placed)))
     return result, taken
 
 
 def rows(frame, infra_fn, box, elev, decks=(), roads=(), french=False, carriageways=None, *, noise_only=False,
-         guardrail_rows=()):
+         guardrail_rows=(), ground=None):
     """Forest rows [group, x, y, z, yaw, scale, height, rank] of the chain-link fences and noise walls whose
     centre is inside box (x0, y0, x1, y1). decks ([{"n": (k, 3) XYZ, "w": road width}], as guardrails.forest_rows
     takes them): a wall or fence on a bridge stands on its deck, not on the ground under it (GitHub #775: a noise
@@ -903,12 +909,14 @@ def rows(frame, infra_fn, box, elev, decks=(), roads=(), french=False, carriagew
     its mapped line; one drawn across the carriageway is left out). french (PR #505, a French tile with the European
     road details on): the fences, garden walls and hedges as french_rows draws them. French acoustic panels keep a
     clear mapped setback, including guardrail_rows, and rest on the terrain at that setback. carriageways is another
-    name for roads (PR #505). noise_only skips unrelated fences and hedges."""
+    name for roads (PR #505). noise_only skips unrelated fences and hedges. ground(xy) is the final terrain in ENU
+    for land panels. elev remains the elevation used to identify bridge decks."""
     if infra_fn is None:
         return []
     if carriageways is not None and not roads:      # (PR #505's name for the same roads_out rows)
         roads = carriageways
-    fr_rows, fr_taken = (french_rows(frame, infra_fn, box, elev, roads, decks=decks)
+    support = ground or (lambda xy: _ground_samples(frame, elev, xy))
+    fr_rows, fr_taken = (french_rows(frame, infra_fn, box, elev, roads, decks=decks, ground=support)
                          if french and not noise_only else ([], set()))
     x0, y0, x1, y1 = map(float, box)
     la, lo, _ = frame.enu_to_geodetic(np.array([x0, x0, x1, x1]), np.array([y0, y1, y0, y1]), np.zeros(4))
@@ -1293,7 +1301,7 @@ def rows(frame, infra_fn, box, elev, decks=(), roads=(), french=False, carriagew
         out.append([group, round(px, 2), round(py, 2), round(float(zz) + lift, 2), round(yaw, 1) % 360.0,
                     1.0, height, 0.0])
         deck.append(above)
-    return fr_rows + _slope_rows(out, lambda xy: _ground_samples(frame, elev, xy), decks, deck)
+    return fr_rows + _slope_rows(out, support, decks, deck)
 
 
 # Mapped stone walls (GitHub #938: the field walls along Ireland's and Britain's country roads). OSM's barrier=wall with
@@ -1397,18 +1405,21 @@ def _wall_runs(keep):
     return np.flatnonzero(np.diff(np.r_[False, keep, False])).reshape(-1, 2)
 
 
-def _wall_ground(frame, elev, runs, all_walls):
-    """Probe the wall footprint and the slope flanks in one terrain read."""
-    probes = []
+def _wall_ground(ground, runs):
+    """Probe wall faces, midspans and retaining slopes in one terrain read."""
+    points, sizes, columns = [], [], []
     for xy, _along, normal, _h, _masonry, retaining in runs:
-        offsets = [0.]
-        if retaining or all_walls:
-            offsets += [-STONE_RETAINING_PROBE_M, -STONE_THICK_M / 2, STONE_THICK_M / 2, STONE_RETAINING_PROBE_M]
-        probes.append(xy[:, None] + normal[:, None] * np.asarray(offsets)[None, :, None])
-    sizes = [len(line) * line.shape[1] for line in probes]
-    heights = _ground_samples(frame, elev, np.concatenate([line.reshape(-1, 2) for line in probes]))
-    cuts = np.cumsum(sizes)[:-1]
-    return (segment.reshape(line.shape[:2]) for segment, line in zip(np.split(heights, cuts), probes))
+        offsets = [0., -STONE_THICK_M / 2, STONE_THICK_M / 2]
+        if retaining:
+            offsets += [-STONE_RETAINING_PROBE_M, STONE_RETAINING_PROBE_M]
+        sections = xy[:, None] + normal[:, None] * np.asarray(offsets)[None, :, None]
+        middles = (sections[:-1, :3] + sections[1:, :3]) / 2.
+        points.extend((sections.reshape(-1, 2), middles.reshape(-1, 2)))
+        sizes.extend((sections.shape[0] * sections.shape[1], middles.shape[0] * middles.shape[1]))
+        columns.append(len(offsets))
+    heights = np.split(ground(np.concatenate(points)), np.cumsum(sizes)[:-1])
+    return ((profile.reshape(-1, n), mid.reshape(-1, 3).min(1))
+            for profile, mid, n in zip(heights[::2], heights[1::2], columns))
 
 
 def _wall_structure_clear(xy, normal, foot, top, decks, piers):
@@ -1437,20 +1448,21 @@ def _wall_structure_clear(xy, normal, foot, top, decks, piers):
     return ~(blocked[:n-1] | blocked[1:n] | blocked[n:])
 
 
-def stone_walls(frame, infra_fn, box, elev, roads=(), *, country=None, context_out=None, decks=(), piers=()):
+def stone_walls(frame, infra_fn, box, elev, roads=(), *, country=None, context_out=None, decks=(), piers=(), ground=None):
     """The mapped stone walls in box (x0, y0, x1, y1) as roads.retaining_walls' wall dicts (base, top, foot, toward,
     thick, back_top, parapet), for roadmesh.tunnel's stone: each mapped line's pieces whose segments' middles are in
     the box (a wall split across tiles meets at the edge, not drawn twice), cut where a ground road (roads: build_tile's
     roads_out, (fid, spec, pts, ...)) runs or a gate stands. If supplied, context_out includes a small halo for other
     barriers' clearance. French walls fit both feet to the bank and clear the bridge geometry.
-    elev(lat, lon) -> the ground's height."""
+    ground(xy) -> the final drawn height in ENU. Falls back to elev(lat, lon) -> altitude."""
     if infra_fn is None or not STONE_ON:
         return []
     import geotiles
 
     x0, y0, x1, y1 = map(float, box)
     french = country == 'FR'
-    pad = STONE_CONTEXT_M if context_out is not None or french else 0.0
+    # Include adjacent midspans when computing a foundation shared across two tile edges.
+    pad = STONE_CONTEXT_M if context_out is not None or french else STONE_STEP_M
     lo_xy, hi_xy = np.asarray([x0, y0]), np.asarray([x1, y1])
     la, lo, _ = frame.enu_to_geodetic(np.array([x0-pad, x0-pad, x1+pad, x1+pad]),
                                       np.array([y0-pad, y1+pad, y0-pad, y1+pad]), np.zeros(4))
@@ -1551,19 +1563,20 @@ def stone_walls(frame, infra_fn, box, elev, roads=(), *, country=None, context_o
     if not runs:
         return []
     out = []
-    for (xy, along, normal, h, masonry, retaining), profile in zip(runs, _wall_ground(frame, elev, runs, french)):
+    support = ground or (lambda xy: _ground_samples(frame, elev, xy))
+    for (xy, along, normal, h, masonry, retaining), (profile, mid_ground) in zip(runs, _wall_ground(support, runs)):
         zz = profile[:, 0]
-        terrain = profile[:, 1:]
-        low = np.minimum(zz, terrain[:, 1:3].min(1)) if terrain.shape[1] else zz
+        low = profile[:, :3].min(1)
         feet = low - STONE_FOOT_M
         bank = french and retaining and not np.isfinite(h)
         if retaining:
-            relief = np.abs(terrain[:, -1] - terrain[:, 0])
+            left, right = profile[:, -2:].T
+            relief = np.abs(right - left)
             height = h if np.isfinite(h) else np.clip(relief + .20, STONE_RETAINING_H_M, STONE_H_RANGE[1])
             # Keep the cap visible at the mapped line and the foundation buried on the lower face.
             tops = np.maximum(low + height, zz + .10)
             if bank:
-                bank_top = np.maximum.reduce((terrain[:, 0], terrain[:, -1], zz))
+                bank_top = np.maximum.reduce((left, right, zz))
                 tops = np.where(relief >= STONE_BANK_RELIEF_M, np.minimum(tops, bank_top + STONE_BANK_FREEBOARD_M), tops)
             finite = np.isfinite(tops) & np.isfinite(feet) & (tops - low <= STONE_H_RANGE[1] + .01)
         else:
@@ -1571,10 +1584,15 @@ def stone_walls(frame, infra_fn, box, elev, roads=(), *, country=None, context_o
             finite = np.isfinite(tops) & np.isfinite(feet)
         mid = (xy[:-1] + xy[1:]) / 2
         inside = geotiles.box_owns(box, *mid.T)
-        valid = finite[:-1] & finite[1:]
+        valid = finite[:-1] & finite[1:] & np.isfinite(mid_ground)
         if french:
             rise = np.maximum.reduce((abs(np.diff(tops)), abs(np.diff(feet)), abs(np.diff(zz))))
             valid &= rise <= np.diff(along) * STONE_CREST_GRADE + STONE_GRADE_SLACK_M
+        # Keep the crest at its design height while extending both feet below a dip between wall sections.
+        gap = (feet[:-1] + feet[1:]) / 2. - (mid_ground - STONE_FOOT_M)
+        lower = np.where(valid, np.maximum(gap, 0.), 0.)
+        feet -= np.maximum(np.r_[0., lower], np.r_[lower, 0.])
+        if french:
             if decks or piers:
                 valid &= _wall_structure_clear(xy, normal, feet, tops, decks, piers)
             if bank:

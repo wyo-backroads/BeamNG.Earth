@@ -37,8 +37,10 @@ STREET_SHARE = 0.85         # the share of eligible streets with curbside parkin
 CORNER_CLEAR_M = 9.0        # m kept clear of a run's ends (corners, crosswalks; US: 20 ft from a crosswalk)
 HYDRANT_CLEAR_M = 4.6       # m kept clear of a hydrant (US: 15 ft)
 DRIVE_CLEAR_M = 4.2         # m from a driveway's mouth to a spot's centre
-
-
+MAX_STALL_GRADE = .12        # allow ordinary grades, skip parking on steep ground or a terrace face
+HEIGHT_NOISE_M = .035        # allowance per sample interval for terrain height quantization
+_SAMPLE_STEPS = 4
+_STALL_SAMPLE_BATCH = 4096
 
 
 def _owns(box, x, y):
@@ -46,7 +48,7 @@ def _owns(box, x, y):
     import geotiles
     return geotiles.box_owns(box, x, y)
 
-def curb_spots(roads, walks, box, left_hand=False, directions=None):
+def curb_spots(roads, walks, box, left_hand=False, directions=None, *, ground=None):
     """Rows [x, y, z, heading] of the curbside spots of a tile box (x0, y0, x1, y1). roads: build_tile's
     (fid, spec, centreline (k, 3), lon); walks: its sidewalk runs (dicts with fid, pts, side, w). left_hand:
     traffic drives on the left (the car's left side to the curb). directions: fid -> +1 / -1, a one-way street's
@@ -54,6 +56,7 @@ def curb_spots(roads, walks, box, left_hand=False, directions=None):
     x0, y0, x1, y1 = box
     by_fid = {fid: (spec, pts) for fid, spec, pts, _ in roads}
     out = []
+    footprints = []
     for wk in walks:
         fid = wk.get("fid")
         if fid is None or "pts" not in wk or fid not in by_fid:
@@ -92,6 +95,13 @@ def curb_spots(roads, walks, box, left_hand=False, directions=None):
                 h = np.array([-away[1], away[0]])
             out.append([round(float(q[0]), 2), round(float(q[1]), 2), round(float(p[2]), 2),
                         round(math.degrees(dmath.atan2(h[1], h[0])) % 360.0, 1)])
+            if ground is not None:
+                tail, nose = q - h * (SPOT_LEN_M / 2), q + h * (SPOT_LEN_M / 2)
+                side_offset = np.array([-h[1], h[0]]) * (SPOT_W_M / 2)
+                footprints.append([tail - side_offset, nose - side_offset, nose + side_offset, tail + side_offset])
+    if footprints:
+        usable, _ = stall_ground(np.asarray(footprints), ground)
+        out = [spot for spot, ok in zip(out, usable) if ok]
     return out
 
 
@@ -160,6 +170,36 @@ class _StallRow:
 
     def footprints(self):
         return np.stack((self.entry[:-1], self.entry[1:], self.head[1:], self.head[:-1]), axis=1)
+
+
+def stall_ground(rectangles, ground):
+    """Usable grade and centre elevation for each cyclic parking rectangle on the drawn surface."""
+    rectangles = np.asarray(rectangles, np.float64)
+    usable = np.empty(len(rectangles), bool)
+    heights = np.empty(len(rectangles))
+    for start in range(0, len(rectangles), _STALL_SAMPLE_BATCH):
+        span = slice(start, start + _STALL_SAMPLE_BATCH)
+        usable[span], heights[span] = _sample_stalls(rectangles[span], ground)
+    return usable, heights
+
+
+def _sample_stalls(rectangles, ground):
+    along = rectangles[:, 1] - rectangles[:, 0]
+    across = rectangles[:, 3] - rectangles[:, 0]
+    t = np.linspace(0., 1., _SAMPLE_STEPS + 1)
+    xy = (rectangles[:, :1, None, :] + along[:, None, None, :] * t[None, None, :, None]
+          + across[:, None, None, :] * t[None, :, None, None])
+    h = np.broadcast_to(ground(*xy.reshape(-1, 2).T), (xy.size // 2,)).reshape(xy.shape[:-1])
+    # Compare adjacent interior samples as well as the corners. A stall can
+    # straddle a terrace step with similar corner heights on every side.
+    dx = dnp.hypot(*along.T)[:, None, None] / _SAMPLE_STEPS
+    dy = dnp.hypot(*across.T)[:, None, None] / _SAMPLE_STEPS
+    valid = (dx[:, 0, 0] > 1e-6) & (dy[:, 0, 0] > 1e-6)
+    grade_x = np.maximum(0., np.abs(np.diff(h, axis=2)) - HEIGHT_NOISE_M) / np.maximum(dx, 1e-6)
+    grade_y = np.maximum(0., np.abs(np.diff(h, axis=1)) - HEIGHT_NOISE_M) / np.maximum(dy, 1e-6)
+    grade = dnp.hypot(np.maximum(grade_x[:, :-1], grade_x[:, 1:]),
+                      np.maximum(grade_y[:, :, :-1], grade_y[:, :, 1:]))
+    return valid & np.isfinite(h).all(axis=(1, 2)) & (grade <= MAX_STALL_GRADE).all(axis=(1, 2)), h[:, 2, 2]
 
 
 def _within(box, footprints):
@@ -466,12 +506,20 @@ def _stall_overlap(a, b):
     return bool(np.all(np.minimum(p.max(0), q.max(0)) - np.maximum(p.min(0), q.min(0)) > .001))
 
 
-def _clear_rows(candidates, blockers, corridors, *, min_band=1, occupied=None):
+def _clear_rows(candidates, blockers, corridors, *, min_band=1, occupied=None, z_at=None):
     """Accept coherent, nonintersecting rows in priority order with one use of each space."""
     from itertools import chain
     from signplacement import Context
     from signroads import Outlines
 
+    if z_at is not None:
+        candidates = list(candidates)
+        if not candidates:
+            return
+        rectangles = [row.footprints()[row.keep, :, :2] for _, row in candidates]
+        usable, _ = stall_ground(np.concatenate(rectangles), z_at)
+        for (_, row), mask in zip(candidates, np.split(usable, np.cumsum([len(r) for r in rectangles[:-1]]))):
+            row.keep[row.keep] = mask
     candidates = iter(candidates)
     first = next(candidates, None)
     if first is None:
@@ -562,29 +610,29 @@ def _pave_rows(rows):
                 yield _paving(np.vstack((near, row.head[[b+1, a], :2])), 'road_asphalt')
 
 
-def _plain_lot_rows(rings, box, blockers, roads_xy):
+def _plain_lot_rows(rings, box, blockers, roads_xy, z_at):
     from signroads import polygon
 
     outlines = [(-1, polygon(np.asarray(line), LOT_ROAD_CLEAR_M * 2)) for line in roads_xy if len(line) >= 2]
     bands = ((None, row) for ring in rings for row in _lot_bands(ring, box))
-    return list(_clear_rows(bands, blockers, outlines))
+    return list(_clear_rows(bands, blockers, outlines, z_at=z_at))
 
 
 def lot_spots(rings, box, z_at, blockers=(), roads_xy=()):
     """Car centres for regular stalls inside mapped outlines with no aisle network supplied."""
-    return _row_spots(_plain_lot_rows(rings, box, blockers, roads_xy), box, z_at)
+    return _row_spots(_plain_lot_rows(rings, box, blockers, roads_xy, z_at), box, z_at)
 
 
 def lot_markings(rings, box, z_at, blockers=(), roads_xy=()):
     """Paint the same regular stall geometry used for lot_spots."""
-    return _row_paint(_plain_lot_rows(rings, box, blockers, roads_xy), box, z_at)
+    return _row_paint(_plain_lot_rows(rings, box, blockers, roads_xy, z_at), box, z_at)
 
 
-def aisle_layout(roads, aisles, box, blockers=(), lots=()):
+def aisle_layout(roads, aisles, box, blockers=(), lots=(), *, ground=None):
     """Car centres and paint for bays served by mapped aisles, using a shared clearance pass."""
     rows = list(_clear_rows(_aisle_bands(roads, aisles, box), [*blockers, *lots], _road_corridors(roads),
-                            min_band=AISLE_MIN_BAND))
-    return _row_spots(rows, box), _row_paint(rows, box)
+                            min_band=AISLE_MIN_BAND, z_at=ground))
+    return _row_spots(rows, box, ground), _row_paint(rows, box, ground)
 
 
 def aisle_spots(roads, aisles, box, blockers=(), lots=()):
@@ -648,7 +696,7 @@ def finish_layout(frame, tx, ty, md, ground, items, existing, near_roads, aisles
             row.lots = _assign_lots(row, lots, lot_bounds)
             yield owner, row
 
-    for row in _clear_rows(fitted(), blockers, corridors, min_band=AISLE_MIN_BAND, occupied=occupied):
+    for row in _clear_rows(fitted(), blockers, corridors, min_band=AISLE_MIN_BAND, occupied=occupied, z_at=ground):
         matched = row.lots[row.keep]
         served.update(m for m in matched if m >= 0)
         hard = np.ones(len(row.keep), bool)
@@ -660,11 +708,12 @@ def finish_layout(frame, tx, ty, md, ground, items, existing, near_roads, aisles
 
     inferred = ((None, row) for idx, ring in enumerate(paved) if idx not in served
                 for row in _lot_bands(ring, box))
-    rows.extend(_clear_rows(inferred, blockers + unpaved, corridors, occupied=occupied))
+    rows.extend(_clear_rows(inferred, blockers + unpaved, corridors, occupied=occupied, z_at=ground))
     # Keep the previous game-only parking on gravel and other soft surfaces.
     for idx, ring in enumerate(unpaved, start=len(paved)):
         if idx not in served:
-            for row in _clear_rows(((None, row) for row in _lot_bands(ring, box)), blockers, corridors, occupied=occupied):
+            for row in _clear_rows(((None, row) for row in _lot_bands(ring, box)), blockers, corridors,
+                                   occupied=occupied, z_at=ground):
                 row.paint = False
                 rows.append(row)
     marks = [*_pave_rows(rows), *_row_paint(rows, box, ground, with_paving=True)]

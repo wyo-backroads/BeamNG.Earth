@@ -12,7 +12,6 @@ M.CREATE_PER_FRAME = 4  -- tiles made per frame (a full set of ~50 in under a se
 M.NUDGE_SPEED = 1.0     -- m/s: a car slower than this inside a new tile is re-placed where it is, so its
                         -- physics sees the water (a parked car only notices water when it moves)
 M.PREFIX = 'bngEarthSea_'
-M.POOL_PREFIX = 'bngEarthPool_'
 -- A vehicle takes one water object at a time, the one made last that it is in (2026-10-13: on the edge
 -- between two tiles only the nodes over one of them were in water). So one more block, not drawn,
 -- PHYS_SIZE m square around the player at the level of the tile under it, is made again after any
@@ -52,16 +51,6 @@ local INLAND = {
   -- the ripples drift visibly (with 0.12 and the bay's slow speeds a lake looked frozen, 2026-10-13)
   { 'rippleSpeed', 0, '0.03' }, { 'rippleSpeed', 1, '0.09' }, { 'rippleSpeed', 2, '0.012' },
 }
-local POOL_LOOK = {
-  { 'baseColor', 0, '63 172 197 255' }, { 'underwaterColor', 0, '60 160 186 205' },
-  { 'clarity', 0, '0.91' }, { 'depthGradientMax', 0, '2' }, { 'distortFullDepth', 0, '1.4' },
-  { 'waterFogDensity', 0, '0.025' }, { 'overallWaveMagnitude', 0, '0' },
-  { 'overallFoamOpacity', 0, '0' }, { 'overallRippleMagnitude', 0, '0.13' },
-}
-local poolWant, poolMade, poolAnchor = {}, {}, nil
-local poolSerial = 0
-local poolCheck
-M.POOL_SHOW_M, M.POOL_HIDE_M, M.POOL_MOVE_M = 448, 512, 16
 -- Rivers along centrelines, styled like the stock maps' (Italy's main rivers, Utah, Jungle Rock Island;
 -- 2026-10-13 research): no foam (white fringes at shallow edges); waves small (they fade out at
 -- LowLODDistance and popped where a segment switched meshes); the near high-detail mesh to 120 m;
@@ -198,79 +187,6 @@ end
 local function setGridSize(o, size)
   -- (at most 100 m, that default scale; the surface mesh's density is gridElementSize)
   o:setField('gridSize', 0, tostring(math.max(1, math.floor(math.min(100, size)))))
-end
-
-local function placePool(o, p)
-  o:setField('rotation', 0, string.format('0 0 1 %.7f', math.deg(p[6])))
-  o:setPosition(vec3(p[1], p[2], p[3]))
-end
-
-local function createPool(p)
-  local o = createObject('WaterBlock')
-  if not o then return false end
-  setGridSize(o, math.min(p[4], p[5]))
-  for _, f in ipairs(FIELDS) do o:setField(f[1], f[2], f[3]) end
-  for _, f in ipairs(POOL_LOOK) do o:setField(f[1], f[2], f[3]) end
-  for _, f in ipairs(TEXTURES) do o:setField(f[1], 0, exists(f[2]) and f[2] or f[3]) end
-  o:setField('cubemap', 0, 'BNG_Sky_01_cubemap')
-  o:setScale(vec3(p[4], p[5], 2 * p[7]))
-  o:setField('gridElementSize', 0, tostring(math.min(.75, p[4] / 3, p[5] / 3)))
-  placePool(o, p)
-  poolSerial = poolSerial + 1
-  o.canSave = false
-  o:registerObject(M.POOL_PREFIX .. poolSerial)
-  if scenetree.MissionGroup then scenetree.MissionGroup:addObject(o) end
-  return o:getId()
-end
-
--- The installed TerrainBlock owns the pool water in its excavations. A follow or
--- rollback can keep identical pieces that lie in the overlap of the two blocks.
-function M.setPoolWater(anchorId, records)
-  local nextPools = {}
-  for _, p in ipairs(type(records) == 'table' and records or {}) do
-    if type(p) == 'table' and #p == 7 and type(p[7]) == 'number' and p[7] > 0 and p[4] > 0 and p[5] > 0 then
-      nextPools[table.concat(p, ',')] = p
-    end
-  end
-  for key, id in pairs(poolMade) do
-    if poolAnchor ~= anchorId or not nextPools[key] then
-      local o = id and scenetree.findObjectById(id)
-      if o then o:delete() end
-      poolMade[key] = nil
-    end
-  end
-  poolWant, poolAnchor = nextPools, anchorId
-  poolCheck = nil
-end
-
-local function poolDistance(a, b)
-  return a and b and (a.x - b.x) ^ 2 + (a.y - b.y) ^ 2 or math.huge
-end
-
-local function updatePools(anchorId, player, camera)
-  if poolAnchor ~= anchorId or not next(poolWant) then return end
-  if poolCheck and poolDistance(player, poolCheck.player) < M.POOL_MOVE_M ^ 2 and
-      (not camera or poolDistance(camera, poolCheck.camera) < M.POOL_MOVE_M ^ 2) then return end
-  local count, pending = 0, false
-  for key, p in pairs(poolWant) do
-    local r = { x = p[1], y = p[2] }
-    local d = math.min(poolDistance(player, r), poolDistance(camera, r))
-    if poolMade[key] == nil and d < M.POOL_SHOW_M ^ 2 then
-      if count < M.CREATE_PER_FRAME then
-        poolMade[key] = createPool(p)
-        count = count + 1
-      else
-        pending = true
-      end
-    elseif poolMade[key] and d > M.POOL_HIDE_M ^ 2 then
-      local o = scenetree.findObjectById(poolMade[key])
-      if o then o:delete() end
-      poolMade[key] = nil
-    end
-  end
-  if not pending then
-    poolCheck = { player = player and { x = player.x, y = player.y }, camera = camera and { x = camera.x, y = camera.y } }
-  end
 end
 
 local function makePhys(p, z, size, depth)
@@ -480,8 +396,7 @@ local function cullRivers(now)
   M.riversHidden = hidden
 end
 
-function M.update(anchorId, player, camera)
-  updatePools(anchorId, player, camera)
+function M.update(anchorId, player)
   if want == nil or want.anchorId ~= anchorId then
     if madeAnchor ~= nil then removeAll() end
     return
@@ -569,21 +484,6 @@ end
 -- are made again from the mapped nodes. The server's next 'sea' message replaces the set as usual.
 function M.transform(xf, newAnchorId, anchor)
   local ox, oy, oz = xf:apply(0, 0, 0)
-  if poolAnchor ~= nil and poolAnchor ~= newAnchorId then
-    local repositioned, kept = {}, {}
-    for key, p in pairs(poolWant) do
-      local x, y, z = xf:apply(p[1], p[2], p[3])
-      local dx, dy = xf:apply(math.cos(p[6]), math.sin(p[6]), 0)
-      local point = { x, y, z, p[4], p[5], math.atan2(dy - oy, dx - ox), p[7] }
-      local newKey = table.concat(point, ',')
-      repositioned[newKey], kept[newKey] = point, poolMade[key]
-      local id = poolMade[key]
-      local o = id and scenetree.findObjectById(id)
-      if o then placePool(o, point) end
-    end
-    poolWant, poolMade, poolAnchor = repositioned, kept, newAnchorId
-    poolCheck = nil
-  end
   local function turn(nx, ny)
     local nz = math.sqrt(math.max(0, 1 - nx * nx - ny * ny))
     local x, y = xf:apply(nx, ny, nz)
@@ -651,7 +551,6 @@ end
 
 -- Disconnect, a new server session, mod unload: no tiles until the server says so again.
 function M.clear()
-  M.setPoolWater(nil)
   want, rawWant = nil, nil
   M.riversVersion = M.riversVersion + 1
   removeAll()
@@ -659,8 +558,6 @@ end
 
 -- Level end: the level deletes its objects itself.
 function M.reset()
-  poolWant, poolMade, poolAnchor, poolSerial = {}, {}, nil, 0
-  poolCheck = nil
   want, rawWant, made, madeRivers, riverData, madeAnchor, phys, physStale = nil, nil, {}, {}, {}, nil, nil, false
   guardOwners, guardRecords, segments, fluidDirty = {}, {}, {}, false
   riverBox, riverHidden = {}, {}
@@ -688,7 +585,6 @@ do
     for _, cls in ipairs({ 'WaterBlock', 'WaterPlane', 'River' }) do
       for _, name in ipairs(scenetree.findClassObjects(cls) or {}) do
         if tostring(name):sub(1, #M.PREFIX) == M.PREFIX or name == 'bngEarthSea' or name == M.PHYS_NAME
-            or tostring(name):sub(1, #M.POOL_PREFIX) == M.POOL_PREFIX
             or tostring(name):sub(1, #M.RIVER_PREFIX) == M.RIVER_PREFIX then
           local o = scenetree.findObject(name)
           if o then o:delete() end

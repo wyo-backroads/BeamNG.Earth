@@ -782,7 +782,8 @@ def tile(frame, box, features, walks, rings, items, carriageways, driveways, dri
     margin = BUILT_FRONT_M + 2.
     near = (x0 - margin, y0 - margin, x1 + margin, y1 + margin)
     origin = np.array([x0, y0])
-    shops, homes, yards = [], [], []
+    shops, homes, yards, front_yards = [], [], [], []
+    french_gardens = country == "FR" and props is not None
     for spec, *_ in items:
         if getattr(spec, "deck", None) or (spec.min_h or 0.) > .5:
             continue
@@ -790,13 +791,20 @@ def tile(frame, box, features, walks, rings, items, carriageways, driveways, dri
         if spec.cls in COMMERCIAL:
             shops.append(ring)
         cls = spec.cls or ""
-        if cls in HOUSE_CLASSES | UNTYPED and (spec.floors or 0) <= 3:
+        floors = spec.floors or 0
+        low_house = cls in HOUSE_CLASSES | UNTYPED and floors <= 3
+        if low_house:
             homes.append(ring)
+        if french_gardens and cls in HOUSE_CLASSES | UNTYPED and not spec.shop:
+            area = abs(buildings._area2(ring)) / 2
             # An unclassified footprint is common even for an ordinary house.
             # Small single-storey flat-roofed outbuildings stay out of the candidate set.
-            minimum = 42. if cls in UNTYPED and spec.roof == "flat" and spec.floors == 1 else 28.
-            if (country == "FR" and props is not None and not spec.shop
-                    and minimum <= abs(buildings._area2(ring)) / 2 <= 410.):
+            minimum = 42. if cls in UNTYPED and spec.roof == "flat" and floors == 1 else 28.
+            usual = low_house and minimum <= area <= 410.
+            if usual:
+                front_yards.append((spec, ring))
+            known_home = cls in HOUSE_CLASSES or cls == "residential" or getattr(spec, "fr_house", None)
+            if (usual or (known_home and floors <= 4 and 22. <= area <= 650.)) and not getattr(spec, "fr_apartment", None):
                 yards.append((spec, ring))
     lat, lon, _ = frame.enu_to_geodetic((x0 + x1) / 2, (y0 + y1) / 2, 0.)
     open_verge = europewalks.grassy_verges(country, float(lon), float(lat))
@@ -829,14 +837,16 @@ def tile(frame, box, features, walks, rings, items, carriageways, driveways, dri
         props[:] = roadrecovery.detail('French sidewalk furniture', frurbanfurniture.augment, frame, box, features,
                                       walks, rings, carriageways, drives, spots, barriers, protected, z_at, props,
                                       clearance=furniture_clearance, crossings=crossings, fallback=props)
-    if yards:
+    occupied = areas[0] + [parts[0] for _, _, parts, _ in bays]
+    if front_yards:
         import fences
-        import frbackyarddecor
-        import frbackyards
-        occupied = areas[0] + [parts[0] for _, _, parts, _ in bays]
-        props.extend(fences.inferred_rows(frame, yards, rings, walks, carriageways, barriers, occupied,
+
+        props.extend(fences.inferred_rows(frame, front_yards, rings, walks, carriageways, barriers, occupied,
                                          areas[1], drives, z_at, photo, residential=areas[4],
                                          public=areas[3] + areas[5], driveways=driveways))
+    if yards:
+        import frbackyarddecor
+        import frbackyards
         gardens = roadrecovery.detail('French backyards', frbackyards.plan, yards, rings, walks, carriageways,
                                       barriers, occupied, areas[1], drives, z_at, photo, box=box,
                                       residential=areas[4], public=areas[3] + areas[5],

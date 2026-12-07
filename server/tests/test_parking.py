@@ -88,6 +88,13 @@ class CurbTest(unittest.TestCase):
         self.assertTrue(spots)
         self.assertEqual(len({s[1] > 50 for s in spots}), 1)
 
+    def test_steep_curbside_spots_are_skipped(self):
+        r = eligible()
+        box = (0, 0, 256, 256)
+        self.assertEqual(parking.curb_spots([r], walks(r), box, ground=lambda x, y: .3 * x), [])
+        spots = parking.curb_spots([r], walks(r), box, ground=lambda x, y: 2. + .04 * y)
+        self.assertEqual(spots, parking.curb_spots([r], walks(r), box))
+
     def test_clear_of_hydrants_and_driveways(self):
         r = eligible()
         spots = parking.curb_spots([r], walks(r), (0, 0, 256, 256))
@@ -138,6 +145,26 @@ class LotTest(unittest.TestCase):
         self.assertTrue(spots, "the stalls away from it stay")
         self.assertTrue(all(abs(s[1] - 20.0) >= parking.LOT_ROAD_CLEAR_M for s in spots))
         self.assertLess(len(spots), len(parking.lot_spots([self.LOT], (0, 0, 256, 256), z)))
+
+    def test_flat_plateaus_keep_stalls_and_paint_either_side_of_a_steep_break(self):
+        box = (0., 0., 70., 50.)
+
+        def terrain(x, y):
+            return .04 * y + np.clip(x - 22., 0., 14.) * .35
+
+        spots = parking.lot_spots([self.LOT], box, terrain)
+        paint = parking.lot_markings([self.LOT], box, terrain)
+        self.assertTrue(any(x < 22. for x, *_ in spots) and any(x > 36. for x, *_ in spots))
+        self.assertTrue(all(x < 22. or x > 36. for x, *_ in spots))
+        self.assertTrue(all(max(x for x, _, _ in ch["n"]) < 22.5 or min(x for x, _, _ in ch["n"]) > 35.5
+                            for ch in paint))
+
+    def test_a_hump_between_level_corners_is_still_too_steep(self):
+        rectangle = np.array([[[0., 0.], [5., 0.], [5., 2.5], [0., 2.5]]])
+        low_grade, _ = parking.stall_ground(rectangle, lambda x, y: .06 * x + .05 * y)
+        bumpy, _ = parking.stall_ground(rectangle, lambda x, y: np.maximum(0., 1. - abs(x - 2.5)))
+        self.assertTrue(low_grade[0])
+        self.assertFalse(bumpy[0])
 
 
 class AisleTest(unittest.TestCase):
@@ -196,6 +223,19 @@ class AisleTest(unittest.TestCase):
         self.assertTrue(all(min(p[1] for p in c['poly']) > 42. or max(p[1] for p in c['poly']) < 38. for c in paving))
         for x, y, *_ in spots:
             self.assertTrue(any(parking.Path(c['poly']).contains_points([[x, y]])[0] for c in paving))
+
+    def test_aisle_on_the_edge_of_a_terrace_keeps_only_its_usable_side(self):
+        from types import SimpleNamespace
+        from test_roads import FRAME
+
+        a = self.aisle('a', (5., 40.), (75., 40.))
+        md = SimpleNamespace(cell=lambda *_a, **_k: SimpleNamespace(layers={}))
+        terrain = lambda x, y: .4 * np.maximum(0., y - 43.)
+        spots, chunks = parking.finish_layout(FRAME, 0, 0, md, terrain, None, [], [a], {'a'})
+        self.assertTrue(spots and all(s[1] < 40. for s in spots))
+        self.assertTrue(any(c.get('frontage') for c in chunks))
+        self.assertTrue(any(c.get('parking_surface') == 'frontage' for c in chunks))
+        self.assertTrue(all(max(q[1] for q in c.get('poly', c['n'])) < 40. for c in chunks))
 
     def test_stall_paint_is_above_the_generated_asphalt(self):
         from types import SimpleNamespace

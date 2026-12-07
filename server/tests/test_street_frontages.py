@@ -79,6 +79,20 @@ class StreetParkingTest(unittest.TestCase):
         left, _ = streetparking.tile_layout(*args, left_hand=True)
         self.assertTrue(all(abs(r[3]) < .01 for r in left))
 
+    def test_mapped_bay_checks_for_ridges_between_corner_probes(self):
+        rect = rectangle(1., 3.5, 15.6, 5.66)
+        features = [feature(rect, "parking", mapgeom.POLYGON, {
+            "parking": "street_side", "orientation": "parallel", "capacity": "3"})]
+
+        def ground(x, y):
+            return np.maximum(0., .70 - np.abs(x - 8.3))
+
+        rows, marks = streetparking.tile_layout(FRAME, BOX, features, STREETS, [], [], [], [], [], [], ground)
+        self.assertEqual(len(rows), 2)
+        self.assertTrue(all(abs(row[0] - 8.3) > 4. for row in rows))
+        self.assertTrue(marks)
+        self.assertTrue(all(all(x < 6. for x, _, _ in m['n']) or all(x > 10. for x, _, _ in m['n']) for m in marks))
+
     def test_mapped_driveway_only_parks_clear_of_street_and_footway(self):
         drive = ("drive", roads.Spec(3.1, "paved", True, "service"), np.array([[8., 0., 0.], [8., 15., 0.]]))
         home = rectangle(4., 16., 13., 24.)

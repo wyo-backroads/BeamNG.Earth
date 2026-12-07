@@ -7,19 +7,22 @@ import dnp
 import numpy as np
 
 import fences
-import roads
 import streetfront
 from francehouses import HOUSE_CLASSES, UNTYPED
 
 
 MIN_WIDTH_M = 3.5
 MIN_DEPTH_M = 3.5
+MIN_COMPACT_M = 2.6
+MIN_COMPACT_AREA_M2 = 8.0
 MAX_DEPTH_M = 14.0
+APPROACH_M = 48.0
 FRONT_CLEARANCE_M = .65
 FENCE_CLEARANCE_M = .40
 NEIGHBOUR_GAP_M = .60
 BUILDING_BUCKET_M = 22.
 MAX_GRADE = .35
+_LAYOUT_BATCH = 128
 
 
 @dataclass(frozen=True)
@@ -30,28 +33,66 @@ class Yard:
     green: bool
 
 
-def _rear_wall(ring, front):
-    """Find an outward-facing rear edge roughly parallel to the street frontage."""
+def _wall_frames(ring, front, approach, *, compact):
+    """Prefer the rear façade and consider wider side yards when the rear is crowded."""
     from buildings import _area2
 
-    _, front_mid, front_along, _, _, away, _, _, _, _ = front
-    next_point = np.roll(ring, -1, axis=0)
-    edges = next_point - ring
+    edges = np.roll(ring, -1, axis=0) - ring
     widths = dnp.norm(edges, axis=1)
     tangent = edges / np.maximum(widths, .001)[:, None]
-    normals = np.c_[tangent[:, 1], -tangent[:, 0]] * (1 if _area2(ring) > 0 else -1)
-    mid = (ring + next_point) * .5
-    reach = (mid - front_mid) @ away
-    candidates = np.flatnonzero((normals @ away >= .75) & (np.abs(tangent @ front_along) >= .72)
-                                & (reach >= 4.) & (widths >= MIN_WIDTH_M + 1.))
-    if not len(candidates):
-        return None
-    # A long rear façade is a useful boundary. Do not take a tiny projecting
-    # stair or shed just because its wall sticks out farther.
-    place = candidates[np.argmax(reach[candidates] + .30 * np.minimum(widths[candidates], 15.))]
-    out = normals[place]
-    axis = np.array([out[1], -out[0]])
-    return mid[place] + out * FRONT_CLEARANCE_M, axis, out, widths[place], reach[place]
+    winding = 1 if _area2(ring) > 0 else -1
+    normals = np.c_[tangent[:, 1], -tangent[:, 0]] * winding
+    mid = ring + edges * .5
+    away = front[5] if front is not None else approach
+    if not compact:
+        if front is None:
+            return
+        depths = (mid - front[1]) @ away
+        rear = ((normals @ away >= .75) & (np.abs(tangent @ front[2]) >= .72)
+                & (depths >= 4.) & (widths >= MIN_WIDTH_M + 1.))
+        order = np.flatnonzero(rear)
+        if len(order):
+            score = depths + .30 * np.minimum(widths, 15.)
+            order = [order[np.argmax(score[order])]]
+    elif away is None:
+        order = np.argsort(-widths, kind="stable")
+        depths = np.full(len(ring), 4.)
+    else:
+        bearing = normals @ away
+        depths = mid @ away - np.min(ring @ away)
+        order = np.flatnonzero((bearing >= -.35) & (widths >= MIN_COMPACT_M + 1.))
+        lateral = depths + .30 * np.minimum(widths, 15.)
+        order = order[np.lexsort((-lateral[order], bearing[order] < .65))]
+    for i in order:
+        if widths[i] >= MIN_COMPACT_M + 1.:
+            yield (mid[i] + normals[i] * FRONT_CLEARANCE_M, -tangent[i] * winding,
+                   normals[i], widths[i], depths[i])
+
+
+def _approach(spec, ring, streets, accesses):
+    """Find a property approach even on a bend, a service lane, or a long driveway."""
+    middle = (ring.min(axis=0) + ring.max(axis=0)) * .5
+    chosen = None
+    for a, tangent, length, half, _ in (streets, accesses):
+        station = np.clip(np.sum((middle - a) * tangent, axis=1), 0., length)
+        delta = middle - (a + station[:, None] * tangent)
+        distance = dnp.norm(delta, axis=1)
+        clearance = distance - half
+        scores = np.where((clearance >= .10) & (clearance <= APPROACH_M), clearance, np.inf)
+        if len(scores) and np.isfinite(scores.min()):
+            best = int(scores.argmin())
+            if chosen is None or clearance[best] < chosen[0]:
+                chosen = clearance[best], delta[best] / distance[best]
+    if chosen is not None:
+        return chosen[1]
+    door = getattr(spec, "door", None)
+    if door is not None and 0 <= door[0] < len(ring):
+        from buildings import _area2
+        edge = ring[(door[0] + 1) % len(ring)] - ring[door[0]]
+        span = dnp.norm(edge)
+        if span > .01:
+            return np.array([-edge[1], edge[0]]) * (1 if _area2(ring) > 0 else -1) / span
+    return None
 
 
 class _NeighbourCentres:
@@ -79,33 +120,62 @@ class _NeighbourCentres:
         return delta[keep] / distance[keep, None], distance[keep] * .5 - NEIGHBOUR_GAP_M
 
 
-def _garden_shape(ring, front, neighbours, own):
-    back = _rear_wall(ring, front)
-    if back is None:
-        return None
-    middle, axis, out, width, house_depth = back
+def _garden_shapes(wall, neighbours, own, box, *, compact):
+    middle, axis, out, width, house_depth = wall
     half = min((width - 1.) * .5, 8.5)
     depth = min(5. + house_depth * .42, MAX_DEPTH_M)
-    # Anything farther away than twice the yard's maximum reach cannot
-    # own any point in the yard, even before the extra clearance is applied.
+    minimum = MIN_COMPACT_M if compact else MIN_DEPTH_M
+    # A farther house cannot own any point in this yard, regardless of the fence setback.
     reach = 2. * (dnp.norm(middle - own) + np.hypot(half, depth) + NEIGHBOUR_GAP_M)
     normals, limits = neighbours.partition(own, reach)
     side = normals @ axis
+    end = normals @ out
     room = limits - normals @ (middle - own)
+    if compact:
+        # Fit the garden to the owning tile instead of discarding an otherwise clear site at a seam.
+        clearance = FENCE_CLEARANCE_M * (np.abs(axis) + np.abs(out))
+        side = np.r_[side, -axis, axis]
+        end = np.r_[end, -out, out]
+        room = np.r_[room, middle - box[:2] - clearance, box[2:] - middle - clearance]
+        room -= minimum * np.maximum(end, 0.)
     left, right = side < -1e-8, side > 1e-8
     if np.any(room[~(left | right)] < 0.):
-        return None
+        return
     lo = max(-half, np.max(room[left] / side[left], initial=-np.inf))
     hi = min(half, np.min(room[right] / side[right], initial=np.inf))
-    if hi - lo < MIN_WIDTH_M:
-        return None
-    end = normals @ out
+    minimum_width = MIN_COMPACT_M if compact else MIN_WIDTH_M
+    if hi - lo < minimum_width:
+        return
+    if compact:
+        room += minimum * np.maximum(end, 0.)
     positive = end > 1e-8
-    front_room = room - np.maximum(side * lo, side * hi)
-    depth = min(depth, np.min(front_room[positive] / end[positive], initial=np.inf))
-    if depth < MIN_DEPTH_M:
-        return None
-    return middle + lo * axis, middle + hi * axis, out, depth
+    ranges = {(lo, hi)}
+    if compact:
+        widths_and_steps = ((max(minimum_width, (hi - lo) * .65), (0., .5, 1.)),
+                            (minimum_width, (0., .25, .5, .75, 1.)))
+        for span, offsets in widths_and_steps:
+            for share in offsets:
+                start = lo + (hi - lo - span) * share
+                ranges.add((start, start + span))
+    fits = []
+    for l, r in sorted(ranges):
+        front_room = room - np.maximum(side * l, side * r)
+        max_depth = min(depth, np.min(front_room[positive] / end[positive], initial=np.inf))
+        min_depth = max(minimum, (MIN_COMPACT_AREA_M2 if compact else 14.) / (r - l))
+        if max_depth + 1e-7 < min_depth:
+            continue
+        a, b = middle + l * axis, middle + r * axis
+        lengths = {max_depth, max(min_depth, max_depth * .76), max(min_depth, max_depth * .53)}
+        if compact:
+            lengths.add(min_depth)
+        for length in lengths:
+            protected = _protected_quad(a, b, out, length)
+            if np.any(protected < np.asarray(box[:2]) - 1e-7) or np.any(protected > np.asarray(box[2:]) + 1e-7):
+                continue
+            quad = np.array([a, b, b + length * out, a + length * out])
+            fits.append(((r - l) * length, abs(r + l), quad, protected))
+    for _, _, quad, protected in sorted(fits, key=lambda fit: (-fit[0], fit[1])):
+        yield quad, protected
 
 
 def _linear_obstructions(walks, carriageways, driveways, drives, box):
@@ -143,7 +213,7 @@ def _protected_quad(a, b, out, depth):
     return np.array([a, b, b + back, a + back])
 
 
-def _drivable_grade(yards, z_at):
+def _yard_grade(yards, z_at):
     """Fence stages and lawn share the same graded ground, including their interior."""
     q = np.asarray(yards)
     axis, rear = q[:, 1] - q[:, 0], q[:, 3] - q[:, 0]
@@ -157,17 +227,18 @@ def _drivable_grade(yards, z_at):
 
 def plan(houses, rings, walks, carriageways, barriers, paved, green, drives, z_at, photo=None, *,
          box, residential=(), public=(), driveways=()):
-    """Return clear, open-fronted back gardens for the houses owned by one tile."""
+    """Give each suitable house the largest clear rear garden it can fit, or a smaller side garden."""
     if not houses:
         return []
-    streets = fences._street_segments(carriageways, kinds=("paved", "cobble"))
-    if not len(streets[0]):
-        return []
+    streets = fences._street_segments(carriageways, kinds=("paved", "cobble", "dirt", "gravel"))
+    service_ways = [(key, spec._replace(cls="residential"), line, 0.)
+                    for key, spec, line, *_ in (*carriageways, *driveways) if spec.cls in {"service", "track"}]
+    accesses = fences._street_segments(service_ways, kinds=("paved", "cobble", "dirt", "gravel"))
     road_ends = streets[0] + streets[1] * streets[2][:, None]
     road_lo, road_hi = np.minimum(streets[0], road_ends), np.maximum(streets[0], road_ends)
     homes = streetfront._RingBounds(residential)
     neighbours = _NeighbourCentres(rings)
-    plans, clearance, owners = [], [], []
+    candidates = []
     for spec, ring in houses:
         ring = np.asarray(ring, float)
         if len(ring) > 3 and np.array_equal(ring[0], ring[-1]):
@@ -175,53 +246,61 @@ def plan(houses, rings, walks, carriageways, barriers, paved, green, drives, z_a
         if len(ring) < 3 or not np.isfinite(ring).all() or (np.ptp(ring, axis=0) > 60.).any():
             continue
         cls = str(getattr(spec, "cls", "") or "").lower()
-        if cls not in HOUSE_CLASSES:
+        if any(getattr(spec, attr, None) for attr in ("fr_apartment", "fr_hospital", "fr_commercial", "industrial")):
+            continue
+        if cls not in HOUSE_CLASSES and cls != "residential":
             if cls not in UNTYPED or not (getattr(spec, "fr_house", None)
                                          or streetfront._inside(ring.mean(0, keepdims=True), homes)[0]):
                 continue
         nearby = (np.all(road_hi >= ring.min(0) - 28., axis=1) &
                   np.all(road_lo <= ring.max(0) + 28., axis=1))
-        if not nearby.any():
-            continue
         front = fences._street_front(ring, tuple(column[nearby] for column in streets),
                                      getattr(spec, "door", None), minimum_setback=.15)
-        if front is None:
-            continue
         # Neighbour rings use the mapped footprint. The renderer can fit that
         # same house to a box shifted relative to its original bounds.
         mapped = getattr(spec, "ring", None)
         mapped = np.asarray(mapped, float) + box[:2] if mapped is not None and len(mapped) >= 3 else ring
         own = (mapped.min(axis=0) + mapped.max(axis=0)) * .5
-        shape = _garden_shape(ring, front, neighbours, own)
-        if shape is None:
-            continue
-        a, b, out, depth = shape
-        owner = len(owners)
-        owners.append(spec.seed)
-        for length in sorted({depth, max(MIN_DEPTH_M, depth * .76), max(MIN_DEPTH_M, depth * .53)}, reverse=True):
-            protected = _protected_quad(a, b, out, length)
-            # The tile owns both the fences and the terrain pad.
-            if (np.any(protected < box[:2]) or np.any(protected > box[2:])
-                    or length * dnp.norm(b - a) < 14.):
-                continue
-            plans.append((owner, np.array([a, b, b + length * out, a + length * out])))
-            clearance.append(protected)
-
-    if not plans:
+        candidates.append((spec, ring, front, own))
+    if not candidates:
         return []
-    blocked = [*rings, *paved, *public, *_linear_obstructions(walks, carriageways, driveways, drives, box)]
-    viable = ~streetfront._green_overlap(np.asarray(clearance), streetfront._RingBounds(blocked),
-                                         streetfront._walls(blocked, barriers), barriers)
-    polygons = np.array([quad for _, quad in plans])
-    known_green = streetfront._inside(polygons.mean(axis=1), streetfront._RingBounds(green))
-    if photo is not None:
-        known_green |= photo.strip_share(polygons, photo.green) >= .30
-        viable &= known_green | (photo.strip_share(polygons, photo.mask) < .50)
-    if viable.any():
-        viable[viable] = _drivable_grade(polygons[viable], z_at)
-    result, used = [], set()
-    for (owner, quad), accept, planted in zip(plans, viable, known_green):
-        if accept and owner not in used:
-            used.add(owner)
-            result.append(Yard(owners[owner], quad, (quad[[0, 3, 2, 1]],), bool(planted)))
-    return result
+
+    blocked = [*rings, *(ring for _, ring, _, _ in candidates), *paved, *public,
+               *_linear_obstructions(walks, carriageways, driveways, drives, box)]
+    blocked_bounds = streetfront._RingBounds(blocked)
+    walls = streetfront._walls(blocked, barriers)
+    planted_bounds = streetfront._RingBounds(green)
+    result = {}
+    for compact in (False, True):
+        choices = []
+        for i, (spec, ring, front, own) in enumerate(candidates):
+            if i in result:
+                continue
+            approach = _approach(spec, ring, streets, accesses) if compact and front is None else None
+            for wall in _wall_frames(ring, front, approach, compact=compact):
+                choices.extend((i, quad, protected) for quad, protected
+                               in _garden_shapes(wall, neighbours, own, box, compact=compact))
+        # Bound the ray and terrain sample arrays independently of house density.
+        for j in range(0, len(choices), _LAYOUT_BATCH):
+            batch = [(i, quad, protected) for i, quad, protected in choices[j:j + _LAYOUT_BATCH]
+                     if i not in result]
+            if not batch:
+                continue
+            polygons = np.array([quad for _, quad, _ in batch])
+            viable = ~streetfront._green_overlap(np.array([protected for _, _, protected in batch]),
+                                                 blocked_bounds, walls, barriers)
+            if not viable.any():
+                continue
+            checked = polygons[viable]
+            known_green = streetfront._inside(checked.mean(axis=1), planted_bounds)
+            supported = np.ones(len(checked), dtype=bool)
+            if photo is not None:
+                known_green |= photo.strip_share(checked, photo.green) >= .30
+                supported = known_green | (photo.strip_share(checked, photo.mask) < .50)
+            if supported.any():
+                supported[supported] = _yard_grade(checked[supported], z_at)
+            for k, planted in zip(np.flatnonzero(viable)[supported], known_green[supported]):
+                i, quad, _ = batch[k]
+                if i not in result:
+                    result[i] = Yard(candidates[i][0].seed, quad, (quad[[0, 3, 2, 1]],), bool(planted))
+    return [result[i] for i in sorted(result)]
