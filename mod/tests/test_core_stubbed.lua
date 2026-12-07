@@ -545,6 +545,76 @@ terrainmod.setSoftTerrainSwaps(false)
 frames(4)
 T.check(calls.importMaps == importsBeforeStale, 'stale terrain_ready ignored')
 
+do
+  -- The later photo and same-place regrade arrive in different frames on a moving drive.
+  core.setNearVisual('detail')
+  local function refresh(name, base)
+    local msg = terrainMsg(256, 0, '/refresh-' .. name .. '.png', 1110)
+    msg.type, msg.anchorId = 'terrain_refresh', 1
+    msg.ter, msg.base, msg.baseSize = '/refresh-' .. name .. '.ter', base, 2048
+    return msg
+  end
+  local first, latest = refresh('queued', '/graded.jpg'), refresh('latest', '/ground_base_g10.jpg')
+  local updates, photos = calls.updateMaterial, core._state().baseRefreshes
+  local function reportedJoins()
+    local dump = dumps
+    dumps = function(v) return v end
+    local status = core.status()
+    dumps = dump
+    return status.baseCoalesced
+  end
+  local joined = reportedJoins()
+  serverSend(first)
+  frames(2)
+  T.check(tb.applied == grade.ter and terrainmod.base() == '/graded.jpg',
+    'a same-place refinement leaves the existing ground/photo visible during the join window')
+  local deadline = core._state().refreshPhotoUntil
+  serverSend(latest)
+  frames(1)
+  T.check(core._state().refreshPhotoUntil == deadline, 'a newer revision does not extend the wait')
+  serverSend({ type = 'block_base', anchorId = 1, cx = 256, cy = 0, base = '/final.jpg', baseSize = 2048 })
+  T.check(pumpUntil(function() return tb.applied == latest.ter end, 20), 'late photo unblocks the newest refinement')
+  T.check(terrainmod.base() == '/final.jpg' and calls.updateMaterial == updates and core._state().baseRefreshes == photos,
+    'the regrade binds the final photo directly without a separate material update')
+  T.check(reportedJoins() == joined + 1, 'the profile counts the joined bind')
+  serverSend({ type = 'block_base', anchorId = 1, cx = 256, cy = 0, base = '/final.jpg', baseSize = 2048 })
+  frames(3)
+  T.check(calls.updateMaterial == updates and core._baseLater == nil, 'a repeated photo does not rebind material slots')
+
+  local noPhoto = refresh('timeout', '/final.jpg')
+  serverSend(noPhoto)
+  frames(2)
+  T.check(tb.applied == latest.ter, 'same-place refinement initially waits for a new photo')
+  T.check(pumpUntil(function() return tb.applied == noPhoto.ter end, 20) and terrainmod.base() == '/final.jpg',
+    'the refinement commits with the existing photo at the bounded timeout')
+  local ready = refresh('ready', '/already-ready.jpg')
+  local start = core._state().clock
+  serverSend(ready)
+  T.check(pumpUntil(function() return tb.applied == ready.ter end, 20)
+    and core._state().clock - start < core.REFRESH_PHOTO_WAIT_S and terrainmod.base() == '/already-ready.jpg',
+    'a refinement that already has a new final photo commits without waiting for another')
+  local urgent = refresh('urgent', '/already-ready.jpg')
+  local heldReason = core.heldReason
+  core.heldReason = function() return 'ground' end
+  start = core._state().clock
+  serverSend(urgent)
+  T.check(pumpUntil(function() return tb.applied == urgent.ter end, 20)
+    and core._state().clock - start < core.REFRESH_PHOTO_WAIT_S,
+    'a blocked car gets terrain as soon as the heavy slot opens')
+  core.heldReason = heldReason
+  local moving = refresh('moving', '/already-ready.jpg')
+  veh.vel = vec3(core.BASE_LATER_MS + 4, 0, 0)
+  start = core._state().clock
+  serverSend(moving)
+  T.check(pumpUntil(function() return tb.applied == moving.ter end, 20)
+    and core._state().clock - start < core.REFRESH_PHOTO_WAIT_S,
+    'a fast-moving car does not wait for a photo update that would be deferred at speed')
+  T.check(reportedJoins() == joined + 1,
+    'duplicates, timeout, already-ready photo and urgent commits do not count as joined binds')
+  veh.vel = vec3(0, 0, 0)
+  core.setNearVisual('terrain')
+end
+
 ------------------------------------------------------------------------------------------
 -- origin rebase at 10 km (its anchor at the player, unsnapped: the frame change's geometry; snapped below)
 local gpsRebaseStart = #gpsFrames
@@ -944,7 +1014,8 @@ T.check(tb.pos.x == rq.cx - 512 and tb.pos.y == rq.cy - 512, '512: block positio
 T.check(tb.lastImport.maps[1].path:match('beamngEarth_layer_512%.png$') ~= nil, '512: the 512 layer map with the 512 heightmap')
 do
   for _, variant in ipairs({ 'first', 'latest' }) do
-    serverSend({ type = 'terrain_refresh', anchorId = 7, cx = rq.cx, cy = rq.cy,
+    -- Both refreshes have been decoded in the same frame. The socket stub can split a burst across frames.
+    core._netHandle({ type = 'terrain_refresh', anchorId = 7, cx = rq.cx, cy = rq.cy,
       heightmap = '/temp/beamngEarth/' .. variant .. '.png', size = 512, squareSize = SQ,
       zBase = 1120, maxHeight = 1024, q = 1 / 64 })
   end

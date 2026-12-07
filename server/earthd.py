@@ -1358,9 +1358,9 @@ class Server:
         self.wet_version = 0                # (bumped at each change: a connection that missed one gets it at a pose)
         self.wet_lock = threading.Lock()
         self.ground_dirs = (user_dir, os.environ.get("BNGEARTH_GAME_DIR"))
-        # Pack custom paving and French soil details before the first block can load them in the game.
+        # Pack custom paving and French palette variants before the first block uses them in the game.
         terraintexmod.ensure(*self.ground_dirs, tileables_only=True)
-        terrainprefill.prefill(*self.ground_dirs, only_tileables=True, include_french_crop=franceroads.ON)
+        terrainprefill.prefill(*self.ground_dirs, only_tileables=True, include_french=franceroads.ON)
         self.base_px = BASE_PX
         threading.Thread(target=self._ground_textures, args=self.ground_dirs, name="terraintex", daemon=True).start()
         self.out_dir = os.path.join(root, self.sid)
@@ -14001,7 +14001,8 @@ async def main_async(args, restart=None):
                                 roadsmod.ROADS_IN_GROUND))
         # the processes beyond the driving ones (the 3D map, the loading boost: Server.far_limit) only while used
         # (pools.ElasticPool; BNGE_FAR_ELASTIC=off: all of them for the session, as from 1.9.0 to 1.9.1)
-        far_pool = (poolsmod.ElasticPool("far tile", far_base, far_n - far_base, **far_kw)
+        # Road, block and photo workers can grow during the same teleport. Leave them part of the current headroom.
+        far_pool = (poolsmod.ElasticPool("far tile", far_base, far_n - far_base, burst_room_fraction=0.5, **far_kw)
                     if FAR_ELASTIC and far_n > far_base else poolsmod.RespawningPool("far tile", far_n, **far_kw))
     airports_db = None
     if args.airports == "on":       # before any worker process starts: they read this copy

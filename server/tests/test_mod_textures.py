@@ -3,6 +3,7 @@ TextureCooker at run time, which has deadlocked the game under heavy loading and
 copy of the mod (a BeamMP server's). Since 2026-11-13 most of them are made at install time from lossless sources
 (mod/texture_sources, modtextures.py, native texdds.rs; tools/mod_textures_dds.py makes the sources)."""
 import hashlib
+import io
 import json
 import os
 import re
@@ -97,6 +98,33 @@ class ModTexturesTest(unittest.TestCase):
                     self.assertGreater((peak <= 5).sum(), lit.sum())
             self.assertGreater(pixels[0], pixels[1])
             self.assertGreater(pixels[1], pixels[2])
+
+    def test_ground_detail_keeps_neutral_grain_and_distance_fade_in_bc7(self):
+        import numpy as np
+        from PIL import Image
+
+        data = (MOD / "art/beamngEarth/detail_ground.dds").read_bytes()
+        self.assertEqual(data[84:88], b"DX10")
+        self.assertEqual(struct.unpack_from("<I", data, 128)[0], 98)  # BC7 UNORM
+        levels = dds_levels(data)
+        self.assertEqual([(w, h) for w, h, _ in levels], [(512 >> k, 512 >> k) for k in range(10)])
+        offset = 148
+        contrast = []
+        for w, h, size in levels:
+            # Read each authored mip as the only level of the texture.
+            header = bytearray(data[:148])
+            struct.pack_into("<5I", header, 12, h, w, size, 0, 1)
+            with Image.open(io.BytesIO(header + data[offset:offset + size])) as image:
+                r, g, b, a = np.asarray(image).transpose(2, 0, 1)
+            np.testing.assert_array_equal(r, g)
+            np.testing.assert_array_equal(r, b)
+            np.testing.assert_array_equal(a, 255)
+            contrast.append(float(r.std()))
+            if w <= 16:
+                np.testing.assert_array_equal(r, 128)
+            offset += size
+        self.assertGreater(contrast[0], 6)
+        self.assertEqual(sorted(contrast, reverse=True), contrast)
 
     def test_cliff_materials_not_loaded_by_the_engine(self):
         """The engine loads every *.materials.json under the level at each level load: the cliffs' materials (their DDS

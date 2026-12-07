@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+import struct
 import unittest
 from unittest.mock import patch
 from xml.etree import ElementTree
@@ -57,7 +58,11 @@ class FrenchSignalStylesTest(unittest.TestCase):
         self.assertTrue(lens['instanceDiffuse'] and lens['instanceEmissive'])
         for map_name in ('baseColorMap', 'colorPaletteMap', 'emissiveMap'):
             path = ASSETS / Path(lens[map_name]).name
-            self.assertEqual(path.read_bytes()[:4], b'DDS ')
+            data = path.read_bytes()
+            self.assertEqual(data[:4], b'DDS ')
+            self.assertEqual(data[84:88], b'DX10')
+            self.assertEqual(struct.unpack_from('<I', data, 128)[0], 98)  # BC7 UNORM
+            self.assertEqual(struct.unpack_from('<I', data, 28)[0], 1)    # no cross-lens mip blending
         with Image.open(ASSETS / Path(lens['colorPaletteMap']).name) as palette:
             self.assertEqual([palette.getpixel((x, 8)) for x in (8, 24, 40)],
                              [(255, 0, 0, 255), (0, 255, 0, 255), (0, 0, 255, 255)])

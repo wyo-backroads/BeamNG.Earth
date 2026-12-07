@@ -434,8 +434,29 @@ class PrefillTest(unittest.TestCase):
             detail["normalDetailTex" if is_normal else "baseColorDetailTex"] = vfs
         expected = {p.key for p in tp.slot_packs(detail, "Detail", self.PX)}
         self.assertEqual(self.run_prefill(only_tileables=True)["written"], [])
-        self.assertEqual(set(self.run_prefill(only_tileables=True, include_french_crop=True)["written"]), expected)
-        self.assertEqual(self.run_prefill(only_tileables=True, include_french_crop=True)["fresh"], 2)
+        self.assertEqual(set(self.run_prefill(only_tileables=True, include_french=True)["written"]), expected)
+        self.assertEqual(self.run_prefill(only_tileables=True, include_french=True)["fresh"], 2)
+
+    def test_startup_packs_the_french_palette_variants(self):
+        import frsurfaces
+
+        palette = frsurfaces.palette()
+        names = ("bngEarthGroundGolfFairway", "bngEarthGroundFrenchCrop")
+        expected = set()
+        for name in names:
+            fields = palette[name]
+            self.materials[name] = self.materials["mat"].copy()
+            for vfs in set(fields.values()):
+                path = self.mod / vfs.lstrip("/")
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(_png(self.src["_nm" if vfs.endswith("_nm.png") else "_b"]))
+            layer = {**self.materials[name], **fields}
+            expected.update(p.key for slot in ("Detail", "Macro") for p in tp.slot_packs(layer, slot, self.PX))
+        self.assertEqual(self.run_prefill(only_tileables=True)["written"], [])
+        first = self.run_prefill(only_tileables=True, include_french=True)
+        self.assertEqual(set(first["written"]), expected)
+        self.assertEqual(first["skipped"], [])
+        self.assertEqual(self.run_prefill(only_tileables=True, include_french=True)["fresh"], len(expected))
 
     def test_startup_paving_can_pack_cobbles_with_a_stock_secondary_map(self):
         d = Path(tp.terraintex.out_dir(self.user))

@@ -1,17 +1,24 @@
 """Build original French roadside and overhead signal models and their shared lens palette."""
 
+import io
 import json
 import math
 from pathlib import Path
+import struct
+import sys
 
 import numpy as np
 from PIL import Image
 
 from build_rail_crossing_props import Mesh, write_dae
 
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+import modtextures  # noqa: E402
+
 
 ASSET_DIR = 'levels/beamng_earth/art/shapes/beamngEarth/fr_signals'
-OUT = Path(__file__).resolve().parents[1] / 'mod/beamng_earth' / ASSET_DIR
+OUT = ROOT / 'mod/beamng_earth' / ASSET_DIR
 MAST = 'bne_fr_signal_mast'
 POST = 'bne_fr_signal_post_finish'
 HEAD = 'bne_fr_signal_head'
@@ -114,10 +121,21 @@ def write_materials():
             for x in range(16):
                 gain = max(.55, 1.12 - .065 * math.hypot(x - 7.5, y - 7.5))
                 colors.putpixel((16 * channel + x, y), tuple(min(255, round(c * gain)) for c in color) + (255,))
-    # Store both tiny RGBA atlases directly. Exact palette channels survive, and
-    # BeamNG can use the DDS without running its texture cooker on the live mod.
-    colors.save(OUT / 'lens.color.dds')
-    slots.save(OUT / 'lens_p.color.dds')
+    # Keep the original UNORM sampling and encode DDS in the engine's supported block format.
+    # The palette's one-hot channel colors survive this encoding exactly.
+    for name, image, role in (('lens.color.dds', colors, 'color'), ('lens_p.color.dds', slots, 'data')):
+        source = io.BytesIO()
+        image.save(source, format='PNG')
+        dds = modtextures.native().texture_dds(source.getvalue(), 'BC7', role)
+        # Keep one mip, as in the uncompressed atlas. Its coarsest generated mips would
+        # blend the one-hot channels across adjacent lamps and light the wrong lens at range.
+        level_size = ((image.width + 3) // 4) * ((image.height + 3) // 4) * 16
+        payload = bytearray(dds[:148 + level_size])
+        flags = struct.unpack_from('<I', payload, 8)[0] & ~0x20000  # DDSD_MIPMAPCOUNT
+        struct.pack_into('<I', payload, 8, flags)
+        struct.pack_into('<I', payload, 28, 1)
+        struct.pack_into('<I', payload, 108, 0x1000)  # DDSCAPS_TEXTURE
+        (OUT / name).write_bytes(payload)
 
 
 def main():

@@ -421,12 +421,8 @@ local function loadBlock(tr, aid, allowShadowSkip)
       if base and not FS:fileExists(base) then base = false end
     end
     -- A late photo for this exact block can ride on the regrade's material binding.
-    local photo = M._baseLater
-    if not hasPhoto and photo and photo.anchorId == aid and photo.cx == tr.cx and photo.cy == tr.cy
-        and (not photo.deferFast or st.player and (st.player.speed or 0) <= M.BASE_NOW_MS)
-        and FS:fileExists(photo.base) then
-      base, baseSize = photo.base, photo.size
-    end
+    local photo = not hasPhoto and M._photoForBlock(aid, tr.cx, tr.cy)
+    if photo then base, baseSize = photo.base, photo.size end
   end
   local ter = M.TER_SWAP and type(tr.ter) == 'string'
   if ter and terrain.swap(tr.ter, sq, maxH, x, y, tr.zBase, layers, base, baseSize, allowShadowSkip, tr.frenchGround) then
@@ -1004,18 +1000,46 @@ local function commitTerrain(msg, quiet, allowShadowSkip)
   return true
 end
 
--- The server can refine the same block more than once while the next one is preparing.
--- Keep the newest refinement and let terrain-follow and rebases have first claim on the heavy slot.
+-- Give an updated photo a short chance to join a same-place regrade. The already aligned photo and collision
+-- can stay under the car while it is well inside the block. On the Bayonne and Millau profiles the two updates
+-- arrived about 150 ms apart, each otherwise paying for its own material bind.
+M.REFRESH_PHOTO_WAIT_S = 0.25
+
+function M._queueTerrainRefresh(msg)
+  local last = st.deferredRefresh
+  local same = last and last.anchorId == msg.anchorId and last.cx == msg.cx and last.cy == msg.cy
+  if not same then st.refreshPhotoUntil = st.clock + M.REFRESH_PHOTO_WAIT_S end
+  st.deferredRefresh = msg
+end
+
 function M._applyTerrainRefresh()
   local msg = st.deferredRefresh
   if not msg then return end
   local b = st.block
   local alreadyInstalled = type(msg.ter) == 'string' and st.blockMsg and st.blockMsg.ter == msg.ter
   if msg.anchorId ~= st.anchorId or not b or msg.cx ~= b.cx or msg.cy ~= b.cy or alreadyInstalled then
-    st.deferredRefresh = nil
-  elseif not (st.viewFrame or st.rebasing or st.swap or gov.blocked or windowMinimized()) and gov:requestHeavy() then
-    st.deferredRefresh = nil
-    commitTerrain(msg, true, true)
+    st.deferredRefresh, st.refreshPhotoUntil = nil, nil
+    return
+  end
+  if st.viewFrame or st.rebasing or st.swap or gov.blocked or windowMinimized() then return end
+
+  local shown, pl = terrain.base(), st.player
+  local coalesce = nearVisual == 'detail' and M.TER_SWAP and type(msg.ter) == 'string'
+      and type(shown) == 'string' and not st.photoMissing and st.anchorSession == st.sessionId
+      and (type(msg.base) ~= 'string' or msg.base == shown or msg.base:match('_base_g%d+%.')
+        or msg.base:match('_base_q%.'))
+  local photo = coalesce and M._photoForBlock(msg.anchorId, msg.cx, msg.cy)
+  if photo and photo.base == shown then photo = nil end
+  local wait = coalesce and not photo and pl and (pl.speed or 0) <= M.BASE_LATER_MS
+      and st.clock < (st.refreshPhotoUntil or 0)
+      and follow.cheb(pl.x, pl.y, b.cx, b.cy) + (pl.speed or 0) * M.REFRESH_PHOTO_WAIT_S < follow.COMMIT_DIST
+      and not M.heldReason() and not M._deckguard.waiting(st.deck)
+      and FS:fileExists(shown) and FS:fileExists(msg.ter)
+  if wait or not gov:requestHeavy() then return end
+  if photo then msg.base, msg.baseSize = photo.base, photo.size end
+  st.deferredRefresh, st.refreshPhotoUntil = nil, nil
+  if commitTerrain(msg, true, true) and photo and terrain.base() == photo.base then
+    st.baseCoalesced = (st.baseCoalesced or 0) + 1
   end
 end
 
@@ -1288,11 +1312,20 @@ end
 -- photo for this block so that terrain moves and other streaming work do not stack with the photo's rebind.
 M.BASE_LATER_MS, M.BASE_NOW_MS = 35, 30         -- m/s (78 / 67 mph; the server skips a block's photo wait over 89 mph)
 M._baseLater = nil
+function M._photoForBlock(aid, cx, cy)
+  local photo, pl = M._baseLater, st.player
+  if photo and photo.anchorId == aid and photo.cx == cx and photo.cy == cy
+      and (not photo.deferFast or pl and (pl.speed or 0) <= M.BASE_NOW_MS)
+      and FS:fileExists(photo.base) then
+    return photo
+  end
+end
 function M.applyBaseLater(budget)
   local bl, pl = M._baseLater, st.player
   if not bl then return false end
   local b = st.block
-  if bl.anchorId ~= st.anchorId or not b or b.cx ~= bl.cx or b.cy ~= bl.cy or not FS:fileExists(bl.base) then
+  if bl.anchorId ~= st.anchorId or not b or b.cx ~= bl.cx or b.cy ~= bl.cy
+      or bl.base == terrain.base() or not FS:fileExists(bl.base) then
     M._baseLater = nil
     return false
   end
@@ -1477,7 +1510,7 @@ local function onMessage(msg)
       or nil
     pcall(mpsession.setRelease, M._relpin.pinned(M._relpinState))     -- (the level's: BeamMP poses carry it)
     M._trafficvisuals.session(msg.sessionId, msg.trafficVisuals == M._trafficvisuals.PROTO)
-    st.refreshLater, st.deferredRefresh, M._baseLater = nil, nil, nil  -- (a restarted server numbers its anchors from 1 again)
+    st.refreshLater, st.deferredRefresh, st.refreshPhotoUntil, M._baseLater = nil, nil, nil, nil  -- (a restarted server numbers its anchors from 1 again)
     roads.setSession(msg.sessionId)   -- the road / building tiles' pooled shape files belong to this server
     lastHello = {}           -- the server's version and options, for the reports' hardware.json
     for k, v in pairs(msg) do if k ~= 'attribution' and type(v) ~= 'table' then lastHello[k] = v end end
@@ -1733,7 +1766,7 @@ local function onMessage(msg)
     elseif st.block and msg.cx == st.block.cx and msg.cy == st.block.cy and msg.size == terrain.SIZE then
       -- A repeated refresh can still name the installed revision.
       if not (type(msg.ter) == 'string' and st.blockMsg and st.blockMsg.ter == msg.ter) then
-        st.deferredRefresh = msg
+        M._queueTerrainRefresh(msg)
       end
     elseif p and p.ready and p.msg and msg.cx == p.cx and msg.cy == p.cy and msg.size == terrain.SIZE then
       p.msg = msg
@@ -3456,7 +3489,7 @@ local function onUpdate(dtReal, dtSim)
     if st.block and rl.cx == st.block.cx and rl.cy == st.block.cy and rl.size == terrain.SIZE then
       local queued = st.deferredRefresh
       if not queued or queued.anchorId ~= rl.anchorId or queued.cx ~= rl.cx or queued.cy ~= rl.cy then
-        st.deferredRefresh = rl
+        M._queueTerrainRefresh(rl)
       end
     end
   end
@@ -4076,7 +4109,7 @@ function M.status()
     block = st.block, terrainPending = st.terrainPending and { st.terrainPending.cx, st.terrainPending.cy },
     followWait = st.followWait, commits = st.commits,
     followHeld = st.followHeld, followHolds = st.followHolds, groundAhead = st.groundAhead and st.groundAhead.z,
-    baseRefreshes = st.baseRefreshes,
+    baseRefreshes = st.baseRefreshes, baseCoalesced = st.baseCoalesced or 0,
     rebaseDistance = rebase.distance, lastFollowMs = st.lastFollowMs, lastRebaseMs = st.lastRebaseMs,
     lastRebaseWaitFrames = st.lastRebaseWait, rebaseLag = rebaseLag, lastMoveLag = st.lastMoveLag, player = st.player, far = farfield.stats(), governor = gov:snapshot(), status = st.status,
     serverBacklog = st.serverBacklog, followCount = st.followCount, rebaseCount = st.rebaseCount,
