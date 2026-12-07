@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import sys
 import unittest
+from unittest.mock import patch
 import xml.etree.ElementTree as ET
 
 import numpy as np
@@ -88,9 +89,12 @@ class PlaceTest(unittest.TestCase):
         self.assertAlmostEqual(first[3], 2.35, delta=.01)
 
     def test_french_limestone_settles_on_the_sports_terrace(self):
+        import countrybounds
         import roadmesh
         import sportsgrade
 
+        borders = Path(__file__).parent / 'fixtures' / 'regional' / countrybounds.FILE
+        self.enterContext(patch.object(countrybounds, 'bundled', return_value=countrybounds.BandIndex(borders)))
         self.frame = geodesy.EnuFrame(43.47754, -1.47624)
         wall = self.line("wall", {"material": "concrete"}, [[12., 20.], [60., 20.]])
 

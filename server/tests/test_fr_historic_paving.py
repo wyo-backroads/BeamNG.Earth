@@ -1,10 +1,12 @@
 """The same old-town paving reaches terrain roads, separate paths, sidewalks and frontages."""
 
+from pathlib import Path
 import unittest
 from unittest.mock import patch
 
 import numpy as np
 
+import countrybounds
 import europewalks
 import franceroads
 import frhistoricpaving as historic
@@ -38,6 +40,8 @@ def urban(lat, lon):
 
 class HistoricPavingTest(unittest.TestCase):
     def setUp(self):
+        borders = Path(__file__).parent / 'fixtures' / 'regional' / countrybounds.FILE
+        self.enterContext(patch.object(countrybounds, 'bundled', return_value=countrybounds.BandIndex(borders)))
         self.enterContext(patch.object(franceroads, "ON", True))
         self.enterContext(patch.object(europewalks, "enabled", return_value=True))
 
