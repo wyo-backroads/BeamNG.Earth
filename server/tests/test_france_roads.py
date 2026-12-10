@@ -254,6 +254,58 @@ class PaintTest(FrenchTest):
             self.assertEqual({lk["side"] for lk, w, p in edges}, {-1, 1})
             self.assertAlmostEqual(edges[0][2][-1, 0] - edges[0][2][0, 0], dash)
 
+    def test_unassociated_local_and_motorway_markings_keep_their_regular_geometry(self):
+        pts = np.array([[0., 0., 0.], [80., 0., 1.], [160., 0., 2.]])
+        for road in (spec(8., "primary"), spec(11., "motorway", oneway=True, dir=1, lanes=2)):
+            regular = fr.paint(road, pts)
+            with_taper = fr.paint(road, pts, ws=np.full(len(pts), road.width + 2.),
+                                  phase=4., lane_growth=(-1, 1, np.ones(len(pts))),
+                                  edge_axis=pts + [0., .5, 0.])
+            self.assertEqual(len(regular), len(with_taper))
+            for (lk0, w0, p0), (lk1, w1, p1) in zip(regular, with_taper):
+                self.assertEqual((lk0, w0), (lk1, w1))
+                np.testing.assert_array_equal(p0, p1)
+
+    def test_motorway_link_marks_a_solid_inner_edge_and_a_tprime3_shoulder(self):
+        for cls in ("motorway", "trunk"):
+            for direction in (1, -1):
+                ramp = spec(8.3, cls, oneway=True, dir=direction, link=True, lanes=1)
+                paint = fr.paint(ramp, self.line)
+                self.assertTrue(all(look["kind"] == "edge" for look, _, _ in paint))
+                inner = [line for look, _, line in paint if look["side"] == direction]
+                outer = [line for look, _, line in paint if look["side"] == -direction]
+                self.assertEqual(len(inner), 1)
+                self.assertAlmostEqual(fr.stations(inner[0])[-1], 300.)
+                self.assertEqual(len(outer), 12)
+                self.assertAlmostEqual(fr.stations(outer[0])[-1], 20.)
+                self.assertAlmostEqual(outer[1][0, 0] - outer[0][-1, 0], 6.)
+
+    def test_ramp_markings_follow_pavement_width_shift_and_dash_origin(self):
+        ramp = spec(12., "motorway", oneway=True, dir=1, link=True, lanes=2)
+        pts = np.array([[0., 0., 0.], [50., 0., 1.], [100., 0., 2.]])
+        widths = np.array([14., 12., 11.])
+        paint = roads.extras(ramp, pts, 3., country="FR", ws=widths,
+                             shift=np.ones(len(pts)), phase=8.)
+        inner = next(line for look, _, line in paint if look.get("kind") == "edge" and look["side"] == 1)
+        expected = widths / 2. - fr.edge_inset(ramp)
+        np.testing.assert_allclose(inner[:, 1], expected)
+        outer = next(line for look, _, line in paint if look.get("kind") == "edge" and look["side"] == -1)
+        self.assertAlmostEqual(fr.stations(outer)[-1], 12.)
+        first_lane = next(line for look, _, line in paint if look.get("kind") == "lane")
+        self.assertAlmostEqual(first_lane[0, 0], 5.)
+        np.testing.assert_allclose(first_lane[:, 1], 1.)
+
+    def test_only_paint_an_auxiliary_separator_where_the_lane_fits(self):
+        ramp = spec(13.1, "motorway", oneway=True, dir=1, link=True, lanes=2)
+        pts = np.array([[0., 0., 0.], [25., 0., .5], [50., 0., 1.]])
+        drive, _ = roads.lane_layout(ramp)
+        paint = fr.paint(ramp, pts, lane_growth=(-1, 1, np.array([drive, 0., 0.])))
+        aux = [(width, line) for look, width, line in paint if look["kind"] == "lane"]
+        self.assertTrue(aux)
+        self.assertGreaterEqual(aux[0][1][0, 0], 12.5)
+        self.assertTrue(all(abs(width - .375) < 1e-8 for width, _ in aux))
+        self.assertTrue(any(abs(fr.stations(line)[-1] - 3.) < 1e-8 for _, line in aux))
+
     def test_mixed_line_is_solid_nearest_forbidden_direction(self):
         for tag, sign in (("forward", -1), ("backward", 1)):
             out = fr.paint(spec(), self.line, {"overtaking:" + tag: "no"})
@@ -504,6 +556,28 @@ class AssetTest(unittest.TestCase):
 
 
 class RetainedTest(FrenchTest):
+    def test_replaced_interchange_paint_invalidates_stale_french_content_and_skin(self):
+        import blockworker as bw
+        import geotiles
+        import revisit
+
+        def cache_pair(lat, lon, country):
+            tile = geotiles.geobox(*geotiles.tile_of(lat, lon))
+            content = bw._geo_content_key(tile.key, 15, False, False, False, False, 0.,
+                                          None, country, md=(), rules=())
+            return content, bw._skin_key(content, lat, lon, 15, True, 0., None)
+
+        france = (44.096, 3.018, None)  # The region of a road matters even without a tile country.
+        foreign = (52.52, 13.405, "DE")
+        with patch.object(revisit, "code_key", return_value="same-code"), patch.object(bw, "_ground_rules", return_value=()):
+            with patch.object(bw, "_fr_road_paint_key", return_value=()):
+                legacy_france, legacy_foreign = map(lambda site: cache_pair(*site), (france, foreign))
+            for old, new in zip(legacy_france, cache_pair(*france)):
+                self.assertNotEqual(old, new)
+            self.assertEqual(legacy_foreign, cache_pair(*foreign))
+            with patch.object(fr, "ON", False):
+                self.assertFalse(bw._fr_road_paint_key(geodesy.EnuFrame(*france[:2]), (-10, -10, 10, 10), "FR"))
+
     def test_prebuild_reuse_and_skin_rebase_keep_small_paint_polygons(self):
         # Reuse the production worker fixture, with a rural tertiary rather than
         # the earlier kit's urban residential test road.

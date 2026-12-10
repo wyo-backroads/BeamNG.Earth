@@ -18,7 +18,7 @@ RURAL_WIDTH = {"primary": 7.0, "secondary": 6.0, "tertiary": 5.0,
                "unclassified": 4.5, "residential": 5.0, "service": 3.5}
 THROUGH_CLASSES = {"trunk", "primary", "secondary", "tertiary", "unclassified"}
 BASELINE_TWO_WAY = THROUGH_CLASSES | {"residential"}
-T1, TP1, T3, T2, T4 = (3., 10.), (1.5, 5.), (3., 1.33), (3., 3.5), (39., 13.)
+T1, TP1, T3, T2, TP3, T4 = (3., 10.), (1.5, 5.), (3., 1.33), (3., 3.5), (20., 6.), (39., 13.)
 MEDIAN_PAVEMENT_M_PER_LANE = 3.9
 MEDIAN_PAVEMENT_MAX_TRIM_M = 2.0
 
@@ -162,9 +162,25 @@ def narrow(spec):
             and (spec.cls in {"primary", "secondary", "tertiary", "unclassified"} or residential_through))
 
 
+def freeway_link(spec):
+    return spec.link and spec.oneway and spec.cls in {"motorway", "trunk"}
+
+
+def edge_inset(spec):
+    """French paint position shared by the running edge and the merge at its end."""
+    import roads
+    if roads.rural_motorway(spec) or freeway_link(spec):
+        return max(.25, roads.motorway_shoulder(spec))
+    return .25
+
+
 def edge_pattern(spec):
-    """None = no inferred edge paint, False = solid, tuple = dash/gap metres."""
-    if spec.kind != "paved" or spec.urban or narrow(spec):
+    """The outside line under IISR 114-4, or None where no edge is inferred."""
+    if spec.kind != "paved":
+        return None
+    if freeway_link(spec):
+        return TP3
+    if spec.urban or narrow(spec):
         return None
     if spec.cls == "motorway":
         return T4
@@ -186,7 +202,7 @@ def single_lane_edge_pattern(spec, drive, lanes):
 
 
 def unit(spec):
-    return .075 if spec.cls == "motorway" or spec.median or (spec.lanes or 0) >= 4 else \
+    return .075 if spec.cls == "motorway" or freeway_link(spec) or spec.median or (spec.lanes or 0) >= 4 else \
         .06 if spec.cls in {"trunk", "primary"} else .05
 
 
@@ -326,7 +342,7 @@ def recall_polygons(pts, s, direction):
     yield world([(-.76, 1.45), (-.5, 3.), (.12, 1.85)])
 
 
-def paint(spec, pts, osm=None):
+def paint(spec, pts, osm=None, *, ws=None, phase=0., lane_growth=None, edge_axis=None, interchange=False):
     """roads.extras tuples. Whole-road phases; geometry-inferred fallback is explicit.
 
     Where OSM describes overtaking, it wins for the entire mapped feature. Without
@@ -355,48 +371,81 @@ def paint(spec, pts, osm=None):
         return [({"m": PAINT_MATERIAL, "tl": 1., "p": 5, "kind": "mre", "polygon": True}, 0., q)
                 for q in mre_polygons(pts)]
     no_lanes = str(osm.get("lane_markings", "")).lower() == "no"
-    width = 2 * unit(spec)
-    length = stations(pts)[-1]
+    u = unit(spec)
+    width = 2 * u
+    ss = stations(pts)
+    length = ss[-1]
     if length < .01:
         return out
+    ramp_markings = freeway_link(spec) or interchange
+    if not ramp_markings:
+        ws, phase, lane_growth, edge_axis = None, 0., None, None
+    wv = spec.width if ws is None else np.asarray(ws, np.float64)
+    edge_axis = pts if edge_axis is None else edge_axis
+    drive, lanes = roads.lane_layout(spec)
+    scale = 1. if ws is None else np.maximum(drive + wv - spec.width, .5) / max(drive, .5)
 
-    def line(kind, offset, pattern=None, a=0., b=None, side=None, arrows=None):
-        run = segment(pts, a, length if b is None else b)
-        if abs(offset) > 1e-8:
+    def line(kind, offset, pattern=None, a=0., b=None, side=None, arrows=None, room=None, stripe=None):
+        axis = edge_axis if kind == "edge" else pts
+        if not ramp_markings:
+            run = segment(pts, a, length if b is None else b)
+        elif a > 0. or b is not None:
+            start, end = a, length if b is None else b
+            # Slice the unshifted and shifted runs at the same source stations.
+            cuts = np.r_[start, ss[(ss > start) & (ss < end)], end]
+            run = np.column_stack([dnp.interp(cuts, ss, axis[:, d]) for d in range(3)])
+            if np.ndim(offset):
+                offset = dnp.interp(cuts, ss, offset)
+        else:
+            run = axis
+        if np.ndim(offset) or abs(offset) > 1e-8:
             run = roads.offset_polyline(run, offset)
         look = {"m": PAINT_MATERIAL, "tl": 1., "p": 5, "kind": kind}
+        if ramp_markings and pattern is not None:
+            look["dash"] = True
         if side is not None:
             look["side"] = side
-        for p in [run] if pattern is None else markings.dashes(run, pattern, phase=a):
-            if arrows is not None and any(
-                not arrows.visible(start, end, width / 2 + .025)
-                for start, end in zip(p[:-1], p[1:])
-            ):
-                continue              # a recall arrow takes the place of the overlapping dash
-            out.append((look.copy(), 3 * unit(spec) if kind == "edge" else width, p))
+        stripe = stripe or (3 * u if kind == "edge" else width)
+        for piece, before in (roads._lane_runs(run, room) if room is not None else [(run, 0.)]):
+            for p in [piece] if pattern is None else markings.dashes(piece, pattern, phase=phase + a + before):
+                if arrows is not None and any(
+                    not arrows.visible(start, end, stripe / 2 + .025)
+                    for start, end in zip(p[:-1], p[1:])
+                ):
+                    continue              # a recall arrow takes the place of the overlapping dash
+                out.append((look.copy(), stripe, p))
 
-    drive, lanes = roads.lane_layout(spec)
-    plan = markings.lane_plan(osm, not spec.oneway, drive, lanes, False)
-    if plan is None:
-        plan = markings.lane_plan({"lanes:forward": str(lanes if spec.oneway else max(1, lanes // 2))},
-                                  not spec.oneway, drive, lanes, False)
-    if no_lanes:
-        plan = []                         # edge guidance is independent of lanes
+    plan = []
+    if not no_lanes:
+        plan = markings.lane_plan(osm, not spec.oneway, drive, lanes, False)
+        if plan is None:
+            plan = markings.lane_plan({"lanes:forward": str(lanes if spec.oneway else max(1, lanes // 2))},
+                                      not spec.oneway, drive, lanes, False)
     explicit = any(str(osm.get(k, "")).lower() in {"yes", "no", "both", "forward", "backward"}
                    for k in ("overtaking", "overtaking:forward", "overtaking:backward", "divider"))
     events = bends(pts) if not explicit and not spec.urban and not spec.oneway and spec.width >= 5.2 else []
     for off, role, how in plan or []:
         if role == "lane":
-            line("lane", off, None if how else (TP1 if spec.urban else T1))
+            pattern = None if how else (TP1 if spec.urban else T1)
+            stripe = width
+            room = None
+            if lane_growth is not None:
+                side, turning, missing = lane_growth
+                from_edge = drive / 2 - side * off
+                room = from_edge - missing
+                if from_edge <= turning * drive / lanes + 1e-5:
+                    pattern = None if how else T2
+                    stripe = 5 * u
+            line("lane", off * scale, pattern, room=room, stripe=stripe)
         elif role == "centre" and spec.width >= 5.2:
             gap = (width + .1) / 2
             pattern = TP1 if spec.urban else T1
             if how == "double":
-                line("centre", off)
+                line("centre", off * scale)
             elif how in {"solid_right", "solid_left"}:
                 sign = -1 if how == "solid_right" else 1
-                line("centre", off + sign * gap)
-                line("centre", off - sign * gap, pattern)
+                line("centre", off * scale + sign * gap)
+                line("centre", off * scale - sign * gap, pattern)
             elif events:
                 import signplacement
 
@@ -419,22 +468,22 @@ def paint(spec, pts, osm=None):
                     bwd = any(s - 35 <= mid <= s + 150 for s, _ in events)
                     warning = any(s - 225 <= mid <= s - 150 or s + 150 <= mid <= s + 225 for s, _ in events)
                     if fwd and bwd:
-                        line("centre", off, a=a, b=b)
+                        line("centre", off * scale, a=a, b=b)
                     elif fwd or bwd:
                         sign = -1 if fwd else 1
-                        line("centre", off + sign * gap, a=a, b=b)
-                        line("centre", off - sign * gap, T3, a, b, arrows=arrows)
+                        line("centre", off * scale + sign * gap, a=a, b=b)
+                        line("centre", off * scale - sign * gap, T3, a, b, arrows=arrows)
                     else:
-                        line("centre", off, T3 if warning else pattern, a, b, arrows=arrows)
+                        line("centre", off * scale, T3 if warning else pattern, a, b, arrows=arrows)
                 out.extend(({"m": PAINT_MATERIAL, "tl": 1., "p": 5, "kind": "recall", "polygon": True}, 0., q)
                            for q in recall)
             else:
-                line("centre", off, pattern)
+                line("centre", off * scale, pattern)
         elif role == "twltl":
             # Preserve upstream's mapped shared turn lane, in French white.
             gap = (width + .1) / 2
-            line("centre", off + how * gap)
-            line("centre", off - how * gap, TP1 if spec.urban else T1)
+            line("centre", off * scale + how * gap)
+            line("centre", off * scale - how * gap, TP1 if spec.urban else T1)
     ep = edge_pattern(spec)
     if ep is None and not no_lanes and spec.oneway:
         ep = single_lane_edge_pattern(spec, drive, lanes)
@@ -442,11 +491,10 @@ def paint(spec, pts, osm=None):
             ep = None
     if spec.cls == "busway" and not no_lanes and not roads.has_sidewalks(spec):
         for side in (1, -1):
-            line("edge", side * (spec.width / 2 - .22), side=side)
+            line("edge", side * (wv / 2 - .22), side=side)
     if ep is not None and not roads.has_sidewalks(spec) and osm.get("_fr_edge") != "no":
-        inset = roads.motorway_shoulder(spec) if roads.rural_motorway(spec) else .25
         for side in (1, -1):
-            # The central reservation's edge is continuous, the hard shoulder T4.
-            pat = None if spec.median and side == (1 if spec.dir >= 0 else -1) else ep
-            line("edge", side * (spec.width / 2 - inset), pat, side=side)
+            inner = spec.oneway and side == (1 if spec.dir >= 0 else -1)
+            pat = None if inner and (spec.median or freeway_link(spec)) else ep
+            line("edge", side * (wv / 2 - edge_inset(spec)), pat, side=side)
     return out

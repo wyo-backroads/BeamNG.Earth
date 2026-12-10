@@ -258,7 +258,7 @@ def _resample(pts, step):
     return np.stack([dnp.interp(t, s, pts[:, c]) for c in range(3)], 1), t
 
 
-def gores(roads_):
+def gores(roads_, *, ramp_filter=None):
     """The painted gores where a one-way ramp (spec.link) leaves or joins a motorway / trunk carriageway at a shared
     end: [(kind, width, line (2+, 3))] with kind "stripe" (an arm of a chevron across the wedge between the two edges,
     every GORE_STEP_M where the gap is GORE_MIN_M .. GORE_MAX_M), "channel" (the ramp's edge along it, wide) and "fill"
@@ -271,6 +271,8 @@ def gores(roads_):
         return out
     for fid, sp, p, _ in roads_:
         if not getattr(sp, "link", False) or not sp.oneway or len(p) < 2:
+            continue
+        if ramp_filter is not None and not ramp_filter(sp):
             continue
         p = np.asarray(p, np.float64)
         for end in (0, -1):
@@ -333,6 +335,125 @@ def gores(roads_):
                 apex[:2] += up * t * float(dnp.hypot(*(a - b)[:2])) / 2      # (45 degrees each arm)
                 out.append(("stripe", GORE_W, np.stack([a, apex])))
                 out.append(("stripe", GORE_W, np.stack([apex, b])))
+    return out
+
+
+# Sweden's give-way line M14: "ska utföras där märke B1, väjningsplikt, är uppsatt", triangles 0.70 m high on a base of
+# 0.50 m, 0.50 m apart (TSFS 2010:171 4 kap. 5, 7 §§), at least 1.0 m from the crossing road's edge (VGU 2024 12.2.1.4.2)
+M14_H, M14_BASE, M14_GAP, M14_KERB_M = 0.70, 0.50, 0.50, 1.0
+M14_LOOK_M = 40.0       # m along an arm a crosswalk moves the line
+M14_CROSSWALK_M = 1.0   # m it stands before a crosswalk (junctions.STOP_GAP, the stop line's)
+CAR_ROOM_M = 5.0        # m from the line to a crossing behind it, for a car between them: with less the line goes before
+                        # the crossing (VGU 2024 12.2.1.4.1, 12.2.1.4.2 råd, both lines)
+# M13: 0.40 m wide (TSFS 2010:171 4 kap. 4 §), at signals at least 2.0 m before a crossing (VGU 2024 K237740)
+M13_W, M13_SIGNAL_CROSSWALK_M = 0.40, 2.0
+# Germany (docs/research/2026-10-28-road-markings-standards.md 3.1): the Haltlinie Z 294 0.50 m wide (RMS 4.6), at a 206
+# (VwV-StVO zu Zeichen 206 Rn. 4); the Wartelinie Z 341 a Breitstrich 0.50 m wide, its dashes 0.50 m with 0.25 m gaps
+# (RMS 4.7.2), where a 205 stands (VwV-StVO zu Zeichen 341 Rn. 1)
+Z294_W = 0.50
+Z341_W, Z341_DASH, Z341_GAP = 0.50, 0.50, 0.25
+
+
+def french_gores(roads_):
+    """French channel lines and chevrons for directed same-level ramp gores.
+
+    Work on the source paths so the chevron stations are stable across tiles.
+    """
+    import franceroads
+    import rampmerges
+
+    majors = [(fid, sp, np.asarray(p, np.float64), min(p[:, 0]), min(p[:, 1]), max(p[:, 0]), max(p[:, 1]))
+              for fid, sp, p, _ in roads_
+              if (franceroads.enabled(sp) and sp.cls in GORE_MAJOR and sp.kind == "paved"
+                  and sp.oneway and not sp.link and len(p) >= 2)]
+    out = []
+    if not majors:
+        return out
+    for fid, sp, p, _ in roads_:
+        if not (franceroads.enabled(sp) and franceroads.freeway_link(sp) and sp.kind == "paved" and len(p) >= 2):
+            continue
+        p = np.asarray(p, np.float64)
+        for end in (0, -1):
+            e = p[end]
+            q, s = _resample(p if end == 0 else p[::-1], 1.0)
+            q = q[s <= GORE_REACH_M]
+            if len(q) < 3:
+                continue
+            look = q[min(12, len(q) - 1)]
+            delta = look[:2] - e[:2]
+            delta /= max(float(dnp.norm(delta)), 1e-9)
+            exit_ = (end == 0) == (sp.dir >= 0)
+            hit, best = None, np.inf
+            for mid, ms, mp, x0, y0, x1, y1 in majors:
+                reach = ms.width / 2 + 1.5
+                if not (x0 - reach <= e[0] <= x1 + reach and y0 - reach <= e[1] <= y1 + reach):
+                    continue
+                at, near, tangent, _, dist = rampmerges.project(mp, [e, look])
+                direction = (ms.dir or 1) * (1 if exit_ else -1)
+                forward = dnp.dot(tangent[0], delta) * direction
+                # A joining branch must agree with the travel direction and a through path must
+                # continue past the fork. Nearness alone also matches opposite decks and frontage.
+                if (dist[0] > reach or abs(near[0, 2] - e[2]) > rampmerges.HEIGHT or forward < .75
+                        or direction * (at[1] - at[0]) < 2.):
+                    continue
+                score = float(dist.sum())
+                if score < best:
+                    hit, best = (mid, ms, mp), score
+            if hit is None:
+                continue
+            mid, ms, mp = hit
+            at, near, tangent, offset, dist = rampmerges.project(mp, q)
+            sides = (q[:, :2] - near[:, :2]) / np.maximum(dist[:, None], 1e-9)
+            level = np.abs(q[:, 2] - near[:, 2]) <= rampmerges.HEIGHT
+            along = float(dnp.norm(np.diff(mp[:, :2], axis=0), axis=1).sum())
+            level &= (at >= -.1) & (at <= along + .1)
+            # The hatching meets the actual painted edges, including asymmetric hard shoulders.
+            side = 1 if offset[np.argmax(np.abs(offset))] >= 0. else -1
+            mw = ms.width / 2 - franceroads.edge_inset(ms)
+            rw = sp.width / 2 - franceroads.edge_inset(sp)
+            stripe_width, channel_width = .50, 3 * franceroads.unit(ms)
+            gap = 2 * franceroads.unit(ms) + channel_width / 2
+            step = 4  # (when projected onto the chevron axis, about 1.8 m between parallel hatches)
+            level &= side * offset > 0
+            gaps = dist - mw - rw
+            valid = level & (gaps >= GORE_MIN_M) & (gaps <= GORE_MAX_M)
+            inside = np.flatnonzero(valid)
+            if len(inside) < 3:
+                continue
+            k0 = k1 = int(inside[0])
+            while k1 + 1 < len(q) and valid[k1 + 1]:
+                k1 += 1
+            if k1 - k0 < 2:
+                continue
+            ramp = q.copy()
+            ramp[:, :2] -= sides * rw
+            main = near.copy()
+            main[:, :2] += sides * mw
+            strokes = [("channel", channel_width, ramp[k0:k1 + 1]),
+                       ("channel", channel_width, main[k0:k1 + 1])]
+            gore_stations, gore_distances = at[k0:k1 + 1], dist[k0:k1 + 1]
+            if at[k0] > at[k1]:
+                gore_stations, gore_distances = gore_stations[::-1], gore_distances[::-1]
+            for k in range(k0, k1 + 1, step):
+                if gaps[k] <= 2 * gap + .1:
+                    continue
+                a, b = ramp[k].copy(), main[k].copy()
+                a[:2] -= sides[k] * gap
+                b[:2] += sides[k] * gap
+                t = tangent[k] * (ms.dir or 1)
+                apex = (a + b) * .5
+                # On both exits and entrances the chevrons point toward approaching drivers.
+                # France sets the arm's slope at two along for one across the wedge.
+                apex[:2] -= t * float(dnp.norm(a[:2] - b[:2]))
+                aset, _, _, aside, _ = rampmerges.project(mp, apex)
+                if not gore_stations[0] <= aset[0] <= gore_stations[-1]:
+                    continue
+                far_edge = dnp.interp(aset[0], gore_stations, gore_distances) - rw
+                if not mw + gap <= side * aside[0] <= far_edge - gap:
+                    continue
+                strokes.append(("stripe", stripe_width, np.stack([a, apex])))
+                strokes.append(("stripe", stripe_width, np.stack([apex, b])))
+            out.append(((mid, fid), strokes))
     return out
 
 

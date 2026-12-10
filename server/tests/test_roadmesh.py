@@ -64,6 +64,21 @@ class RoadMeshTest(unittest.TestCase):
                     outside = dict(line, n=[[0., 4.25, 10.], [50., 4.25, 10.]])
                     _, _, _, mats, mi = roadmesh.build(FRAME, [road, ramp, outside], slope, (0., 0., 0.))
                     self.assertNotIn(line["m"], [mats[i] for i in mi])
+    @patch.object(roadmesh.shells, "ON", True)
+    def test_bridge_merge_does_not_project_onto_a_stacked_deck(self):
+        own = dict(chunk("road_asphalt_2lane", 8., [(0., 0., 10.), (40., 0., 10.)]),
+                   fixed=True, deck=True, fid="approach")
+        over = dict(chunk("road_asphalt_2lane", 8., [(0., 3., 15.), (40., 3., 15.)]),
+                    fixed=True, deck=True, fid="crossing")
+        line = dict(chunk("line_bne_fr_white", .225, [(2., 3., 10.), (38., 3., 10.)]),
+                    fixed=True, layer="mark", paint_fids=["approach"])
+        p, t, _, mats, mi = roadmesh.build(FRAME, [own, over, line], slope, (0., 0., 0.))
+        paint = p[t[mi == mats.index(line["m"])]]
+        self.assertGreater(len(paint), 0)
+        np.testing.assert_allclose(paint[..., 2], 10. + roadmesh.DECK_SKIN + roadmesh.LIFT["mark"])
+        _, _, _, mats, mi = roadmesh.build(FRAME, [over, line], slope, (0., 0., 0.))
+        self.assertNotIn(line["m"], [mats[i] for i in mi])
+
     def test_sharp_ground_ribbon_covers_both_arms_without_miter_pinching(self):
         """#740: every interior point of both mapped road rectangles remains covered at an isolated hairpin."""
         for degrees in (121, 130, 150, -130, -150):

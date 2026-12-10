@@ -414,6 +414,30 @@ class GoreTest(unittest.TestCase):
             self.assertTrue(np.all(l[:, 1] <= -roads.lane_layout(main)[0] / 2 + 1e-6), "in the wedge, off the driving lanes")
 
 
+    @mock.patch("franceroads.ON", True)
+    def test_french_gores_require_a_nearby_same_level_departure(self):
+        import franceroads
+
+        main = roads.Spec(11., "paved", False, "motorway", True, dir=1, lanes=2, france=True)
+        ramp = main._replace(width=6., lanes=1, link=True)
+        x = np.arange(100., 401., 10.)
+        m = ("main", main, np.array([[0., 0., 0.], [400., 0., 0.]]), 3.)
+        rpts = np.c_[x, -(x - 100.) / 10., np.zeros(len(x))]
+        [((main_id, ramp_id), g)] = markings.french_gores([m, ("ramp", ramp, rpts, 3.)])
+        self.assertEqual((main_id, ramp_id), ("main", "ramp"))
+        widths = [w for k, w, _ in g if k == "channel"]
+        np.testing.assert_allclose(widths, [.225, .225])
+        hatches = [(w, line) for k, w, line in g if k == "stripe"]
+        self.assertGreater(len(hatches), 4)
+        main_edge = main.width / 2 - franceroads.edge_inset(main)
+        for w, line in hatches:
+            self.assertAlmostEqual(w, .50)
+            self.assertTrue((line[:, 1] < -main_edge).all())
+            self.assertAlmostEqual(abs(np.diff(line[:, 0])[0]), 2 * abs(np.diff(line[:, 1])[0]))
+        for sp, p in ((ramp, rpts + [0., 0., 5.]), (ramp._replace(dir=-1), rpts)):
+            self.assertFalse(markings.french_gores([m, ("ramp", sp, p, 3.)]))
+
+
 class ArrowTest(unittest.TestCase):
     def test_turn_lanes_get_two_arrows_each_before_the_end(self):
         pts = np.array([[0.0, 0, 0], [100, 0, 0]])

@@ -421,6 +421,41 @@ class MergeTest(unittest.TestCase):
                 self.assertTrue(any(c.get('ramp_merge') for c in chunks))
                 self.assertTrue(all(c['fixed'] for c in chunks))
 
+    @patch("franceroads.ON", True)
+    def test_french_ramps_share_the_highway_paint_on_ground_and_decks(self):
+        import franceroads
+
+        for entry in (False, True):
+            source = [(fid, sp._replace(france=True, state=""), p, 3.02) for fid, sp, p, _ in rows(entry)]
+            plans = rampmerges.plans(source)
+            self.assertEqual(len(plans), 1)
+            common = rampmerges.chunks(plans, BOX)
+            dashes = [c for c in common if "dash" in c]
+            self.assertTrue(dashes)
+            for dash in dashes:
+                self.assertEqual(dash["dash"], franceroads.T2)
+                self.assertEqual(dash["w"], round(5 * franceroads.unit(source[0][1]), 2))
+            deck = [c for c in roads._deck_chunks(source, BOX) if c.get("ramp_merge")]
+            self.assertTrue(deck)
+            self.assertTrue(all(c["fixed"] and c["m"] == franceroads.PAINT_MATERIAL for c in deck))
+            self.assertTrue(all(set(c["paint_fids"]) == {"main", "ramp"} for c in deck))
+            fid, sp, path, lon = source[1]
+            self.assertFalse(rampmerges.plans([source[0], (fid, sp, path + [0., 0., 5.], lon)]))
+
+    @patch("franceroads.ON", True)
+    def test_french_parallel_auxiliary_lane_paints_to_its_end(self):
+        # Like the southbound entry at the Aire du Viaduc: the separately
+        # mapped lane ends at a bridge while still sharing the main pavement.
+        a, b = [(fid, sp._replace(france=True, state=""), p, 3.02) for fid, sp, p, _ in rows(True)]
+        fid, sp, _, lon = b
+        line = np.array([[0., 0., 10.], [-80., -5.8, 10.], [-200., -5.8, 10.]])
+        source = [a, (fid, sp, line, lon)]
+        got = rampmerges.plans(source)
+        self.assertEqual(len(got), 1)
+        self.assertAlmostEqual(got[0]["cut"], roadmarkings.arc(line)[-1])
+        self.assertTrue(any("dash" in c for c in rampmerges.chunks(got, BOX)))
+        self.assertTrue(rampmerges._supported(got[0]["outer"], source).all())
+
     def test_known_foreign_highways_keep_native_merges(self):
         source=[(fid,sp._replace(state=''),p,-100.) for fid,sp,p,lon in rows()]
         self.assertFalse(rampmerges.plans(source))

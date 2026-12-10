@@ -7,6 +7,7 @@ No extra pavement is invented outside the existing road/terrain footprint.
 import numpy as np
 import dnp
 
+import franceroads
 import roadmarkings
 import roadlayoutcache
 
@@ -17,6 +18,18 @@ PAINT_CLEARANCE = .10
 JOIN = 1.0
 HEIGHT = .75
 _cache = roadlayoutcache.LayoutCache(max_entries=12, max_bytes=24 * 1024 * 1024)
+
+
+def _profile(spec, lon, french):
+    if french:
+        u = franceroads.unit(spec)
+        return roadmarkings.Profile((*franceroads.T1, 2 * u), (*franceroads.T2, 5 * u), 3 * u)
+    return roadmarkings.for_road(spec, lon=lon)
+
+
+def _edge_inset(spec, side, french):
+    import roads
+    return franceroads.edge_inset(spec) if french else roads.edge_inset(spec, side)
 
 
 def sample(line, at):
@@ -38,13 +51,14 @@ def section(line, a, b):
     return sample(line, np.r_[a, s[(s > a) & (s < b)], b])
 
 
-def _chain(first, station, mains, entry, reach=REACH):
+def _chain(first, station, mains, entry, reach=REACH, *, french_paint=True):
     """Follow the carriageway away from the join, across source segment ends."""
     fid, spec, line, _ = first
     oriented = lambda row: row[2][::(-1 if (row[1].dir or 1) * (-1 if entry else 1) < 0 else 1)]
     line = oriented(first)
     path = section(line, station, roadmarkings.arc(line)[-1])
     ids = {fid}
+    french = french_paint and franceroads.enabled(spec)
     while roadmarkings.arc(path)[-1] < reach:
         tangent = path[-1, :2] - path[-2, :2]
         if dnp.norm(tangent) < 1e-9:
@@ -52,7 +66,8 @@ def _chain(first, station, mains, entry, reach=REACH):
         tangent /= max(dnp.norm(tangent), 1e-9)
         choices = []
         for row in mains:
-            if row[0] in ids or abs(row[1].width - spec.width) > .25:
+            if (row[0] in ids or abs(row[1].width - spec.width) > .25
+                    or (french_paint and franceroads.enabled(row[1]) != french)):
                 continue
             p = oriented(row)
             if dnp.norm(p[0, :2] - path[-1, :2]) > JOIN or abs(p[0, 2]-path[-1, 2]) > HEIGHT:
@@ -69,7 +84,7 @@ def _chain(first, station, mains, entry, reach=REACH):
     return section(path, 0., min(reach, roadmarkings.arc(path)[-1])), ids
 
 
-def _main_edge(path, ids, mains, entry, side, geometry=None):
+def _main_edge(path, ids, mains, entry, side, geometry=None, *, french=False):
     """The existing 1.8 paint edge, including its native width taper and shift."""
     import roads
     edges = []
@@ -79,7 +94,7 @@ def _main_edge(path, ids, mains, entry, side, geometry=None):
         pts, widths = geometry(fid, sp, line) if geometry else (line, sp.width)
         orientation = (sp.dir or 1) * (-1 if entry else 1)
         edge = roads.offset_polyline(pts, side * orientation *
-                                     (np.asarray(widths) / 2 - roads.edge_inset(sp, side * orientation)))
+                                     (np.asarray(widths) / 2 - _edge_inset(sp, side * orientation, french)))
         edges.append(edge)
     points = np.vstack(edges)
     at = project(path, points)[0]
@@ -130,7 +145,7 @@ def _lane_continuation(plan, main, mains, geometry, pavement=None):
             continue
         pts, widths = geometry(fid, sp, line) if geometry else (line, sp.width)
         side = plan['side'] * orientation
-        edge = roads.offset_polyline(pts, side * (np.asarray(widths)/2 - roads.edge_inset(sp, side)))[at_join]
+        edge = roads.offset_polyline(pts, side * (np.asarray(widths)/2 - _edge_inset(sp, side, plan["french"])))[at_join]
         guide = _at_edge(plan['main_edge'], [0.])[0]
         normal = np.array([-forward[1], forward[0]]) * plan['side']
         span = float(dnp.matmul(edge[:2] - guide[:2], normal))
@@ -181,7 +196,7 @@ def _extend(plan, main, station, mains, neighbours, geometry=None, pavement=None
     """
     import roads
     back, ids = _chain(main, roadmarkings.arc(main[2])[-1] - station, mains,
-                       not plan['entry'], reach=EXTEND)
+                       not plan['entry'], reach=EXTEND, french_paint=plan["french"])
     path = np.vstack([back[::-1][:-1], plan['path']])
     path = path[np.r_[True, dnp.norm(np.diff(path[:, :2], axis=0), axis=1) > 1e-6]]
     old_start, end = project(path, plan['guide'][[0, -1]])[0]
@@ -206,7 +221,7 @@ def _extend(plan, main, station, mains, neighbours, geometry=None, pavement=None
     centre = sample(path, at)
     _, _, tangent, _, _ = project(path, centre)
     normal = np.c_[-tangent[:, 1], tangent[:, 0]] * plan['side']
-    edge = _main_edge(path, ids, mains, plan['entry'], plan['side'], geometry)
+    edge = _main_edge(path, ids, mains, plan['entry'], plan['side'], geometry, french=plan["french"])
     guide = _at_edge(edge, at)
     # Keep the original curved guide in the mapped part of the merge.
     original_at = project(path, plan['guide'])[0]
@@ -221,7 +236,7 @@ def _extend(plan, main, station, mains, neighbours, geometry=None, pavement=None
     outer += dnp.power(t[:, None], 3) * (plan['outer'][-1] - outer[-1])
     # A little extra inset keeps the straight chords between samples inside the
     # pavement at the concave corner where the two road buffers join.
-    paint = roadmarkings.profile(plan['spec'].state).solid / 2 + .05
+    paint = plan['profile'].solid / 2 + .05
 
     def supported(points):
         return _supported(points, [r for r in mains if r[0] in ids] + [plan['row']], pavement, paint)
@@ -253,7 +268,7 @@ def _extend(plan, main, station, mains, neighbours, geometry=None, pavement=None
                 guide=guide, outer=outer, span=span, normal=normal, main_edge=edge)
 
 
-def _pavement_split(main, station, mains, entry, away, side, width):
+def _pavement_split(main, station, mains, entry, away, side, width, *, french_paint=True):
     """Ramp station where its inner asphalt edge leaves the mainline asphalt.
 
     This is later than the lane taper's end: both paved shoulders must clear.
@@ -261,7 +276,7 @@ def _pavement_split(main, station, mains, entry, away, side, width):
     """
     import roads
     length = roadmarkings.arc(away)[-1]
-    path, _ = _chain(main, station, mains, entry, reach=length + width)
+    path, _ = _chain(main, station, mains, entry, reach=length + width, french_paint=french_paint)
     inner = roads.offset_polyline(away, -side * width / 2)
     source_station = project(away, inner)[0]
     # Check in bounded batches, stopping at the first split; long ramps do not
@@ -286,7 +301,7 @@ def _pavement_split(main, station, mains, entry, away, side, width):
     return float(length)
 
 
-def plans(rows, terminals=None, geometry=None, pavement=None):
+def plans(rows, terminals=None, geometry=None, pavement=None, *, french_paint=True):
     """Plans for [(fid, Spec, xyz, longitude)], all at one road level.
 
     terminals optionally restricts links to their true source endpoints, avoiding
@@ -296,8 +311,12 @@ def plans(rows, terminals=None, geometry=None, pavement=None):
     rows = [(fid, sp, p[np.r_[True, dnp.norm(np.diff(p[:, :2], axis=0), axis=1) > 1e-6]], lon)
             for fid, sp, p, lon in rows if len(p) >= 2]
     rows = [r for r in rows if len(r[2]) >= 2]
-    mains = [r for r in rows if r[1].kind == 'paved' and r[1].oneway and not r[1].link and not getattr(r[1], 'roundabout', False)
-             and r[1].cls in ('motorway', 'trunk') and roadmarkings.for_road(r[1], lon=r[3]) is not None]
+    eligible = [r for r in rows if r[1].kind == 'paved' and r[1].oneway and not r[1].link
+                and not getattr(r[1], 'roundabout', False) and r[1].cls in ('motorway', 'trunk')]
+    legacy_mains = [r for r in eligible if roadmarkings.for_road(r[1], lon=r[3]) is not None]
+    french_mains = [r for r in eligible if french_paint and franceroads.enabled(r[1])]
+    legacy_ids = {r[0] for r in legacy_mains}
+    mains = legacy_mains + [r for r in french_mains if r[0] not in legacy_ids]
     # each main's xy box grown by JOIN: an end outside it is farther than JOIN from that main (the same choices,
     # without projecting every ramp end on every main: 6700 project() calls per 16 Midtown tiles)
     main_boxes = np.array([[r[2][:, 0].min() - JOIN, r[2][:, 1].min() - JOIN, r[2][:, 0].max() + JOIN,
@@ -306,6 +325,12 @@ def plans(rows, terminals=None, geometry=None, pavement=None):
     for fid, sp, source, lon in sorted(rows, key=lambda r: r[0]):
         if not sp.link or not sp.oneway or sp.kind != 'paved':
             continue
+        french = french_paint and franceroads.enabled(sp) and franceroads.freeway_link(sp)
+        main_scope = french_mains if french else legacy_mains
+        # On a French road, the edge follows the actual pavement shoulder.
+        # An independently shifted lane divider never moves the shoulder.
+        edge_geometry = pavement if french and pavement else geometry
+        profile = _profile(sp, lon, french) if french else roadmarkings.profile(sp.state)
         travel = source if sp.dir >= 0 else source[::-1]
         for entry, away in ((False, travel), (True, travel[::-1])):
             if terminals is not None and not any(dnp.norm(away[0, :2]-q[:2]) < .1 for q in terminals.get(fid, ())):
@@ -320,6 +345,8 @@ def plans(rows, terminals=None, geometry=None, pavement=None):
             near_mains = np.flatnonzero((main_boxes[:, 0] <= ex) & (ex <= main_boxes[:, 2]) &
                                         (main_boxes[:, 1] <= ey) & (ey <= main_boxes[:, 3]))
             for row in (mains[i] for i in near_mains):
+                if (not franceroads.enabled(row[1]) if french else row[0] not in legacy_ids):
+                    continue
                 p = row[2][::(-1 if (row[1].dir or 1) * (-1 if entry else 1) < 0 else 1)]
                 s, q, tangent, _, distance = project(p, away[:1])
                 if distance[0] > JOIN or abs(q[0, 2]-away[0, 2]) > HEIGHT or dnp.matmul(tangent[0], direction) < .75:
@@ -330,7 +357,7 @@ def plans(rows, terminals=None, geometry=None, pavement=None):
             if not choices:
                 continue
             _, _, main, station = min(choices, key=lambda v: v[:2])
-            path, ids = _chain(main, station, mains, entry)
+            path, ids = _chain(main, station, main_scope, entry, french_paint=french)
             at = np.linspace(0., min(length, REACH), int(min(length, REACH) / STEP) + 1)
             rp = sample(away, at)
             ms, near, tangent, signed, _ = project(path, rp)
@@ -340,19 +367,19 @@ def plans(rows, terminals=None, geometry=None, pavement=None):
             side = 1 if signed[moving[0]] > 0 else -1
             main_orientation = (main[1].dir or 1) * (-1 if entry else 1)
             ramp_orientation = (sp.dir or 1) * (-1 if entry else 1)
-            edge = main[1].width / 2 - roads.edge_inset(main[1], side * main_orientation)
-            main_edge = _main_edge(path, ids, mains, entry, side, geometry)
+            edge = main[1].width / 2 - _edge_inset(main[1], side * main_orientation, french)
+            main_edge = _main_edge(path, ids, main_scope, entry, side, edge_geometry, french=french)
             edge_distance = project(path, _at_edge(main_edge, ms))[3] * side
-            drive = sp.width - 2 * roads.edge_inset(sp)
+            drive = sp.width - 2 * _edge_inset(sp, None, french)
             if drive <= 0:
                 continue
             # Offset the complete ramp first: its surviving edge paint and the
             # taper must meet exactly, including on bends/asymmetric shoulders.
-            paint_pts, widths = geometry(fid, sp, source) if geometry else (source, sp.width)
+            paint_pts, widths = edge_geometry(fid, sp, source) if edge_geometry else (source, sp.width)
             outer_edge = roads.offset_polyline(paint_pts, side * ramp_orientation *
-                                               (np.asarray(widths) / 2 - roads.edge_inset(sp, side * ramp_orientation)))
+                                               (np.asarray(widths) / 2 - _edge_inset(sp, side * ramp_orientation, french)))
             inner_edge = roads.offset_polyline(paint_pts, -side * ramp_orientation *
-                                               (np.asarray(widths) / 2 - roads.edge_inset(sp, -side * ramp_orientation)))
+                                               (np.asarray(widths) / 2 - _edge_inset(sp, -side * ramp_orientation, french)))
             if ramp_orientation < 0:
                 outer_edge, inner_edge = outer_edge[::-1], inner_edge[::-1]
             def boundary(line, stations):
@@ -361,16 +388,21 @@ def plans(rows, terminals=None, geometry=None, pavement=None):
             inner_distance = project(path, boundary(inner_edge, at))[3] * side
             outer_distance = project(path, boundary(outer_edge, at))[3] * side
             separated = np.flatnonzero(inner_distance >= edge_distance)
-            if not len(separated):
+            shared = not len(separated)
+            if shared and (not french or (sp.lanes or 1) != 1 or length > REACH or length < 45.
+                           or inner_distance[-1] < min(edge_distance[-1], edge) - 1.):
                 continue
-            end = int(separated[0])
+            end = len(at) - 1 if shared else int(separated[0])
             distance = signed * side
             if end < 2 or np.any(np.diff(ms[:end+1]) <= 0.) or np.any(np.diff(distance[:end+1]) < -.15):
                 continue
-            if ms[end] > roadmarkings.arc(path)[-1] or np.max(np.abs(rp[:end+1, 2]-near[:end+1, 2])) > HEIGHT:
+            # A parallel auxiliary lane can reach a deck or another mapped way before its edges split.
+            # It still needs one T2 separator on the shared asphalt up to that handoff.
+            reach = roadmarkings.arc(path)[-1] + (2. if shared else 0.)
+            if ms[end] > reach or np.max(np.abs(rp[:end+1, 2]-near[:end+1, 2])) > HEIGHT:
                 continue
-            # Exact full-width boundary and zero-width taper tip, independent of sampling/tile edges.
-            far = float(dnp.interp(0., inner_distance[:end+1] - edge_distance[:end+1], at[:end+1]))
+            far = float(at[end] if shared else
+                        dnp.interp(0., inner_distance[:end+1] - edge_distance[:end+1], at[:end+1]))
             tip = float(dnp.interp(0., outer_distance[:end+1] - edge_distance[:end+1], at[:end+1]))
             if far - tip < 4.:
                 continue
@@ -383,34 +415,36 @@ def plans(rows, terminals=None, geometry=None, pavement=None):
             available = np.maximum(0., project(path, raw_outer)[3] * side - project(path, guide)[3] * side)
             t = np.clip((available - available[0]) / max(available[-1] - available[0], 1e-9), 0., 1.)
             # Zero slope at the merge tip, original ramp slope at the far end.
-            span = drive * t * t * (2 - t)
+            span = (available[-1] if shared else drive) * t * t * (2 - t)
             guide += dnp.power(t[:, None], 3) * (boundary(inner_edge, [far])[0] - guide[-1])
             outer = guide.copy()
             outer[:, :2] += normal * span[:, None]
             outer[:, 2] += t * (rp[:, 2] - near[:, 2])
             outer += dnp.power(t[:, None], 3) * (raw_outer[-1] - outer[-1])
             # Every stroke remains supported by existing asphalt, including on curves.
-            paint = roadmarkings.profile(sp.state).solid / 2
+            paint = profile.solid / 2
             ramp_row = (fid, sp, source, lon)
-            support = [r for r in mains if r[0] in ids] + [ramp_row]
+            support = [r for r in main_scope if r[0] in ids] + [ramp_row]
             if not _supported(outer, support, pavement, paint).all():
                 continue
             guide_station = project(path, guide)[0]
-            color_cut = max(far, _pavement_split(main, station, mains, entry, away, side, sp.width))
+            color_cut = far if french else max(far, _pavement_split(main, station, main_scope, entry, away, side, sp.width, french_paint=False))
             out.append(dict(ramp=fid, mains=ids, entry=entry, source=away, cut=far, path=path,
                             color_cut=color_cut,
                             start=float(guide_station[0]), end=float(guide_station[-1]), edge=edge, side=side,
                             guide=guide, outer=outer, span=span, normal=normal, spec=sp, row=ramp_row, main_edge=main_edge,
+                            profile=profile, french=french, drive=drive,
                             # Left/right relative to actual travel, not the OSM vertex order.
-                            color=roads.edge_colour(main[1], side * main_orientation)))
-            extensions.append((main, station))
-    for plan, (main, station) in zip(out, extensions):
-        if not _lane_continuation(plan, main, mains, geometry, pavement):
-            _extend(plan, main, station, mains, out, geometry, pavement)
+                            color=franceroads.PAINT_MATERIAL if french else
+                            roads.edge_colour(main[1], side * main_orientation)))
+            extensions.append((main, station, edge_geometry, main_scope))
+    for plan, (main, station, edge_geometry, main_scope) in zip(out, extensions):
+        if not _lane_continuation(plan, main, main_scope, edge_geometry, pavement):
+            _extend(plan, main, station, main_scope, out, edge_geometry, pavement)
     return out
 
 
-def ground(frame, cells, urban=None, widths=None, left_hand=False):
+def ground(frame, cells, urban=None, widths=None, left_hand=False, *, french_paint=True):
     """Cached full source neighbourhood; tile bounds never enter the layout."""
     import roads
     import mapgeom
@@ -481,9 +515,11 @@ def ground(frame, cells, urban=None, widths=None, left_hand=False):
             tp = roads.joint_desc(copies[fid], lambda f: roads.road_tapers(f, urban, widths, left_hand))
             w = roads.taper_widths(spec.width, tp, lon, lat) if tp else spec.width
             return placed(fid, spec, pts, lon, lat), spec.width if w is None else w
-        return plans(rows, terminals, remembered("g", geometry), remembered("p", pavement))
+        return plans(rows, terminals, remembered("g", geometry), remembered("p", pavement),
+                     french_paint=french_paint)
     owner = getattr(urban, '__self__', None)
-    return _cache.get(frame, cells, (urban, widths, bool(left_hand), getattr(owner, 'epoch', 0)), build)
+    regional = bool(french_paint and franceroads.ON)
+    return _cache.get(frame, cells, (urban, widths, bool(left_hand), getattr(owner, 'epoch', 0), regional), build)
 
 
 def _outside(line, metric):
@@ -520,7 +556,8 @@ def trim(fid, extras, layouts):
     for look, width, line in extras:
         pieces = [line]
         for plan in layouts:
-            if fid == plan['ramp'] and look['m'].startswith('line_'):
+            if (fid == plan['ramp'] and look['m'].startswith('line_')
+                    and not (plan['french'] and look.get('polygon'))):
                 metric = lambda p: project(plan['source'], p)[0] - plan['cut']
             elif fid in plan['mains'] and look.get('kind') == 'edge':
                 def metric(p):
@@ -613,7 +650,7 @@ def _paint_lines(p):
     got = p.get('_paint')
     if got is not None:
         return got
-    profile = roadmarkings.profile(p['spec'].state)
+    profile = p['profile']
     kind = 'entrance' if p['entry'] else 'exit'
     # Preserve the mainline's outside boundary colour through the taper.
     # A right-side ramp's inner edge stays white until the pavements split;
@@ -621,7 +658,8 @@ def _paint_lines(p):
     lines = [(dict(m=p['color'], p=2, tl=6.4, ramp_merge=kind), profile.solid, p['outer'])]
     if profile.ramp:
         length, gap, width = profile.ramp
-        look = dict(m='line_white', p=6, tl=length+gap, dash=(length, gap), ramp_merge=kind)
+        look = dict(m=franceroads.PAINT_MATERIAL if p['french'] else 'line_white',
+                    p=6, tl=length+gap, dash=(length, gap), ramp_merge=kind)
         # A separator cannot fit at a zero-width tip: start where the paint
         # clears the solid edge, rather than drawing white strokes on top of it.
         clearance = (profile.solid + width)/2 + PAINT_CLEARANCE
@@ -637,7 +675,7 @@ def _paint_lines(p):
         # A multi-lane ramp sheds its additional lanes in sequence as the available width narrows.
         count = p['spec'].lanes or 1
         for k in range(1, count):
-            offset = p['span'] - k * (p['spec'].width-2*roads.edge_inset(p['spec'])) / count
+            offset = p['span'] - k * p['drive'] / count
             fraction = np.maximum(0., offset) / np.maximum(p['span'], 1e-9)
             line = p['guide'] + (p['outer']-p['guide']) * fraction[:, None]
             keep = np.flatnonzero(offset > .05)
@@ -650,7 +688,7 @@ def _paint_lines(p):
     return got
 
 
-def chunks(layouts, box, fixed=False):
+def chunks(layouts, box, fixed=False, bridge=False):
     import roads
     out = []
     x0, y0, x1, y1 = box
@@ -664,5 +702,7 @@ def chunks(layouts, box, fixed=False):
                     ch = roads._chunk(look, width, part)
                     if fixed:
                         ch['fixed'] = True
+                        if bridge and p['french']:
+                            ch['paint_fids'] = sorted(p['mains'] | {p['ramp']})
                     out.append(ch)
     return out

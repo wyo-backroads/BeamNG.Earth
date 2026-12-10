@@ -1453,19 +1453,24 @@ def _overlays_on_decks(rbc):
                 entry = entry + (bk,)
             base.setdefault(c.get("fid"), []).append(entry)
     if not base:
-        return rbc
+        return [(r, c) for r, c in rbc if not c.get("paint_fids")]
     out = []
     for r, c in rbc:
         left, right, v, m, layer, z = r
-        # (its own road's deck; a line of another way painted over a deck: any deck under it)
-        lines = base.get(c.get("fid")) or [x for v_ in base.values() for x in v_]
+        # A shared merge or gore belongs only to its connected bridge members.
+        members = c.get("paint_fids")
+        if members:
+            lines = [path for fid in members for path in base.get(fid, ())]
+            if not lines:
+                continue
+        else:
+            lines = base.get(c.get("fid")) or [x for v_ in base.values() for x in v_]
         if z is None or layer == "base" or not lines or len(left) < 2:
             out.append((r, c))
             continue
         mid = (np.asarray(left) + np.asarray(right)) * 0.5
         bz = np.full(len(mid), np.nan)
         bd = np.full(len(mid), np.inf)
-        own = c.get("fid") in base
         for ln, hw, *bkl in lines:
             if len(ln) < 2:
                 continue
@@ -1488,6 +1493,9 @@ def _overlays_on_decks(rbc):
                 zz = zz + (bk[j] + tc[k, j] * (bk[j + 1] - bk[j])) * off
             wide = np.maximum(hw[j], hw[np.minimum(j + 1, len(hw) - 1)]) + OVERLAY_DECK_END_M
             better = (d[k, j] < bd) & ~past & (d[k, j] <= wide)      # (on the deck surface as drawn: within its half width)
+            if members:
+                from rampmerges import HEIGHT
+                better &= np.abs(zz - z) <= HEIGHT
             bz[better], bd[better] = zz[better], d[k, j][better]
         on = np.isfinite(bz)
         if on.all():

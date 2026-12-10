@@ -6673,7 +6673,7 @@ def _lane_runs(line, room):
     return [(pts[a:b], float(d)) for a, b, d in zip(starts[:-1], starts[1:], before)]
 
 
-def section_lines(ex, feats, i, spec, pts, frame, lon, left_hand, country, ws):
+def section_lines(ex, feats, i, spec, pts, frame, lon, left_hand, country, ws, *, interchange=False):
     """Keep through-lane spacing while the outside auxiliary lane opens/closes.
 
     Edge lines and pavement already follow the physical centre/width profile.
@@ -6689,14 +6689,14 @@ def section_lines(ex, feats, i, spec, pts, frame, lon, left_hand, country, ws):
     g = lanesections.growth(prof, lo, la)
     centre = offset_polyline(pts, prof["shift"] * (1. - g))
     lines = extras(spec, centre, lon, left_hand, country, lane_tags(feats, i) or {"lanes": spec.lanes},
-                   defer_dashes=True, phase=lanesections.phase(feats, i),
+                   defer_dashes=True, phase=lanesections.phase(feats, i), interchange=interchange,
                    lane_growth=(np.sign(prof["shift"]), prof["turning"], prof["extra"] * (1. - g)))
     return [e for e in ex if e[0].get("kind") != "lane"] + [
         e for e in lines if e[0].get("kind") == "lane"]
 
 
 def extras(spec, pts, lon, left_hand=False, country=None, osm=None, ws=None, shift=None, defer_dashes=False, phase=0.,
-           lane_growth=None):
+           lane_growth=None, *, interchange=False):
     """The sidewalk / gutter / marking polylines of one road: [(look dict with m / tl / p, width, pts)].
     pts: its centreline (k, 3) in the anchor frame (a whole ground part: its broken lines' dashes start their cycle at
     its start, so they meet across tiles); lon: its longitude; country: ISO code (markings.style: the country's line
@@ -6782,7 +6782,8 @@ def extras(spec, pts, lon, left_hand=False, country=None, osm=None, ws=None, shi
     if franceroads.enabled(spec):
         out = [({**look, "m": franceroads.PAINT_MATERIAL}, width, line)
                if look["m"] == "line_white" else (look, width, line) for look, width, line in out]
-        out.extend(franceroads.paint(spec, pts, osm))
+        out.extend(franceroads.paint(spec, pts, osm, ws=ws, phase=phase, lane_growth=lane_growth,
+                                     edge_axis=base, interchange=interchange))
         if kind == "paved" and not has_sidewalks(spec):
             dw = EDGE_DECAL["w"]
             for side in (1, -1):
@@ -13809,15 +13810,28 @@ def _bridge_chunks(frame, bseen, elev, exact, bridges=None, cells=None, walks=No
     chains found among the given cells (deck_heights; tests). context_m: surrounding decks to retain (default
     DECK_CONTEXT_M); furniture needs enough context to decide the next support of an owned wire span.
     sheet_marks: a list that gets deck_pads' skip (BNE_ROADSHAPE=sheet: _sheet_marks)."""
-    def marks_of(fid, spec, pts, lon, ws):
+    import franceroads
+
+    def paint_spec(fid, spec):
+        # A wholly elevated way may have no French ground spec. Regionalise
+        # only its marking input, leaving the solved deck spec and widths intact.
+        if (not franceroads.ON or spec.france or spec.kind != "paved"
+                or not spec.oneway or spec.cls not in ("motorway", "trunk")):
+            return spec
+        got = copies_of(cells).get(fid)
+        source = got[0] if got else bseen.get(fid)
+        return spec._replace(france=True) if source and franceroads.french_feature(*source[:2]) else spec
+
+    def marks_of(fid, spec, pts, lon, ws, *, interchange=False):
         got = copies_of(cells).get(fid)
         if not got and fid in bseen:
             got = [bseen[fid][:2]]
         import lanesections
         tags = lane_tags(*got[0]) if got else None
         ex = extras(spec, pts, lon, left_hand, country, tags, ws, defer_dashes=True,
-                    phase=lanesections.phase(*got[0]) if got else 0.)
-        return section_lines(ex, *got[0], spec, pts, frame, lon, left_hand, country, ws) if got else ex
+                    phase=lanesections.phase(*got[0]) if got else 0., interchange=interchange)
+        return (section_lines(ex, *got[0], spec, pts, frame, lon, left_hand, country, ws, interchange=interchange)
+                if got else ex)
 
     if bridges is not None:
         margin = DECK_CONTEXT_M if context_m is None else float(context_m)
@@ -13912,7 +13926,7 @@ def _bridge_chunks(frame, bseen, elev, exact, bridges=None, cells=None, walks=No
         if not covered:
             return _deck_chunks(got, exact, bridges._ground, depth, walks, shift_of, width_of, context_m,
                                 marks_of=marks_of, shapes=shapes, sheet_wide=wide, sheet_marks=sheet_marks,
-                                profiled=pf, millau=millau)
+                                profiled=pf, millau=millau, paint_spec_of=paint_spec)
         if wide is not None:
             wide = [d for d in wide if _sheet_key(d[0], d[2]) not in covered]
         ordinary, by_group = [], {}
@@ -13932,7 +13946,7 @@ def _bridge_chunks(frame, bseen, elev, exact, bridges=None, cells=None, walks=No
             return _deck_chunks([got[i] for i in indices], exact, bridges._ground, depth, walks, shift_of,
                                 width_of, context_m, marks_of=marks_of, shapes=[shapes[i] for i in indices]
                                 if shapes is not None else None, sheet_wide=wide, sheet_marks=sheet_marks,
-                                profiled=pf, surface_cuts=cuts, millau=millau)
+                                profiled=pf, surface_cuts=cuts, millau=millau, paint_spec_of=paint_spec)
         for indices, cuts in by_group.values():
             face_chunks.extend(chunks_for(indices, cuts))
         return chunks_for(ordinary) + face_chunks
@@ -13971,7 +13985,7 @@ def _bridge_chunks(frame, bseen, elev, exact, bridges=None, cells=None, walks=No
             z = np.maximum(_smooth_pinned(z, DECK_STEP, grading.SIGMA_M), g)
         decks.append((fid, spec, np.c_[xy, z], lon))
     return _deck_chunks(decks, exact, ground, walks=walks, shift_of=shift_of, width_of=width_of,
-                        context_m=context_m, marks_of=marks_of, sheet_marks=sheet_marks, millau=millau)
+                        context_m=context_m, marks_of=marks_of, sheet_marks=sheet_marks, millau=millau, paint_spec_of=paint_spec)
 
 
 DECK_CONTEXT_M = 24.0   # m around a tile its bridges' decks are passed as context (roadmesh.deck: whether an edge has
@@ -15035,9 +15049,57 @@ def _cut_ends(ch, line, box):
         ch[f"ct{e}"] = [round(float(nrm[0]), 6), round(float(nrm[1]), 6)]
 
 
+def _french_gore_chunks(rows, box, width_of, *, ground_fills=(), fixed=False):
+    """Paint a French gore only where the release already carries pavement."""
+    import franceroads
+    import markings
+    import rampmerges
+    import roadmarkings
+
+    groups = markings.french_gores(rows)
+    if not groups:
+        return
+
+    ids_used = {fid for ids, _ in groups for fid in ids}
+    by_id = {}
+    widths = {}
+    for fid, spec, pts, lon in rows:
+        if fid not in ids_used:
+            continue
+        by_id.setdefault(fid, []).append((fid, spec, pts, lon))
+        ws = width_of(fid, spec, pts)
+        widths[id(pts)] = spec.width if ws is None else ws
+
+    def pavement(fid, spec, pts):
+        return pts, widths[id(pts)]
+
+    fills = [(half, fill, roadmarkings.arc(fill)) for half, fill in ground_fills]
+    look = {"m": franceroads.PAINT_MATERIAL, "tl": EDGE_LINE["tl"], "p": CENTRE["p"]}
+    for ids, strokes in groups:
+        support = [row for fid in ids for row in by_id.get(fid, ())]
+        for _, width, line in strokes:
+            for piece in clip_polyline(line, *box):
+                probes = densify(piece, .5)
+                on_pavement = rampmerges._supported(probes, support, pavement, width / 2)
+                for half, fill, stations in fills:
+                    if on_pavement.all():
+                        break
+                    at, near, _, _, distance = rampmerges.project(fill, probes)
+                    on_pavement |= ((distance + width / 2 <= dnp.interp(at, stations, half))
+                                    & (np.abs(probes[:, 2] - near[:, 2]) <= rampmerges.HEIGHT))
+                if not on_pavement.all():
+                    continue
+                for run in split(densify(simplify(piece))):
+                    if len(run) >= 2:
+                        chunk = _chunk(look, width, run)
+                        if fixed:
+                            chunk.update(fixed=True, paint_fids=list(ids))
+                        yield chunk
+
+
 def _deck_chunks(decks, exact, ground_fn=None, depths=None, walks=None, shift_of=None, width_of=None, context_m=None,
                  marks_of=None, shapes=None, sheet_wide=None, sheet_marks=None, profiled=None, surface_cuts=None,
-                 millau=None):
+                 millau=None, paint_spec_of=None):
     """Deck + line chunks of bridge parts [(fid, spec, pts (k, 3), lon)] clipped to the box `exact`, and their decks
     within context_m (default DECK_CONTEXT_M) as "ctx" chunks (not drawn: build_tile's caller hands them to roadmesh.deck).
     ground_fn(xy) -> heights: a part's ends on the ground are its abutments (each deck chunk's "abut" points: the
@@ -15048,7 +15110,8 @@ def _deck_chunks(decks, exact, ground_fn=None, depths=None, walks=None, shift_of
     (_deck_shape_ends), no junction surface. sheet_marks (BNE_ROADSHAPE=sheet): a list that gets the forks' nodes round
     the tile, deck_pads' skip (_sheet_marks). profiled (BNE_ROADSHAPE=profile, P3b): the part ids at their chain's
     joint profile (its sheet couplings held there: no tile-time pins)."""
-    import rampmerges, roadmarkings, roadrecovery
+    import franceroads, rampmerges, roadmarkings, roadrecovery
+
     def geometry(fid, spec, pts):
         sh = shift_of(fid, pts) if shift_of else None
         pts = offset_polyline(pts, sh) if sh is not None else pts
@@ -15057,11 +15120,23 @@ def _deck_chunks(decks, exact, ground_fn=None, depths=None, walks=None, shift_of
     sheet_recs = []
     if roadshape.SHEET and surface_cuts is None:     # (road revamp v2 P2b: an exit off a bridge one deck with its road; its heights pinned first)
         sheet_recs, decks = _sheet_plan(decks, walks, shapes, sheet_wide, sheet_marks, profiled)
+    paint_specs = ({fid: paint_spec_of(fid, sp) for fid, sp, _, _ in decks}
+                   if paint_spec_of and franceroads.ON else {})
+    paint_decks = [(fid, paint_specs.get(fid, sp), pts, lon) for fid, sp, pts, lon in decks] if paint_specs else decks
     layouts = [] if surface_cuts is not None else roadrecovery.detail(
-        'bridge ramp paint layout', rampmerges.plans, decks, geometry=geometry, pavement=geometry, fallback=[])
+        'bridge ramp paint layout', rampmerges.plans, paint_decks, geometry=geometry, pavement=geometry, fallback=[])
+
+    merge_members = {fid for plan in layouts if plan["french"] for fid in plan["mains"] | {plan["ramp"]}}
 
     def deck_markings(fid, spec, pts, lon, ws):
-        ex = marks_of(fid, spec, pts, lon, ws) if marks_of else extras(spec, pts, lon, ws=ws, defer_dashes=True)
+        interchange = fid in merge_members
+        if interchange or franceroads.freeway_link(spec):
+            spec = paint_specs.get(fid, spec)
+        if marks_of:
+            ex = (marks_of(fid, spec, pts, lon, ws, interchange=True) if interchange
+                  else marks_of(fid, spec, pts, lon, ws))
+        else:
+            ex = extras(spec, pts, lon, ws=ws, defer_dashes=True, interchange=interchange)
         # No ground details beside a deck.
         return [(look, w, line) for look, w, line in rampmerges.trim(fid, ex, layouts)
                 if look["m"] not in (SIDEWALK["m"], GUTTER["m"], EDGE_DECAL["m"])]
@@ -15248,7 +15323,13 @@ def _deck_chunks(decks, exact, ground_fn=None, depths=None, walks=None, shift_of
         cuts, wide_cuts = surface_cuts
         out = [c for c in out if c.get("deck")] + [
             dict(c, fixed=True) for c in roadsurf3.cut_chunks(marks, cuts, wide_cuts, roadsurf3._is_edge)]
-    out.extend(roadrecovery.detail('bridge ramp markings', rampmerges.chunks, layouts, exact, fixed=True, fallback=[]))
+    out.extend(roadrecovery.detail('bridge ramp markings', rampmerges.chunks, layouts, exact, fixed=True,
+                                   bridge=True, fallback=[]))
+    if surface_cuts is None and franceroads.ON and any(franceroads.enabled(sp) and franceroads.freeway_link(sp) for _, sp, _, _ in paint_decks):
+        deck_rows = [(fid, spec, shifted[i], lon) for i, (fid, spec, _, lon) in enumerate(paint_decks)]
+        out.extend(roadrecovery.detail('bridge gore markings', lambda: list(
+            _french_gore_chunks(deck_rows, exact, lambda fid, sp, pts: width_of(fid, pts) if width_of else None,
+                                fixed=True)), fallback=[]))
     painted = roadrecovery.detail('bridge dashed markings', roadmarkings.paint, out)
     return painted if painted is not None else [ch for ch in out if 'dash' not in ch]
 
@@ -16320,7 +16401,13 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
         if skin_own(*quad.mean(0)[:2]):
             chunks.append(mark_poly(quad, franceroads.PAINT_MATERIAL))
     gore_look = {"m": "line_white", "tl": EDGE_LINE["tl"], "p": CENTRE["p"]}
-    for kind_, gw, gl in markings.gores(roads):     # ramp gores: channelizing lines and stripes (MUTCD 3B.08 / 3B.25)
+    def french_ramp(sp):
+        return franceroads.enabled(sp) and franceroads.freeway_link(sp)
+
+    french_ramps = franceroads.ON and any(french_ramp(sp) for _, sp, _, _ in roads)
+    ramp_filter = (lambda sp: not french_ramp(sp)) if french_ramps else None
+    for kind_, gw, gl in markings.gores(roads, ramp_filter=ramp_filter):
+        # The other regions keep their channelizing lines and stripes (MUTCD 3B.08 / 3B.25).
         if kind_ == "fill":
             continue                                # (painted into the ground: surface.photo_roads)
         if kind_ == "stripe":
@@ -16349,6 +16436,10 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
     chunks.extend(corner_chunks)
     import rampmerges, roadmarkings
     merge_layouts = rampmerges.ground(frame, cells, urban_fn, widths, left_hand)
+    merge_members = {fid for plan in merge_layouts if plan["french"] for fid in plan["mains"] | {plan["ramp"]}}
+    # Road wear and puddles retain their release coverage. The new taper only owns paint.
+    skin_merges = (rampmerges.ground(frame, cells, urban_fn, widths, left_hand, french_paint=False)
+                   if french_ramps else merge_layouts)
     ramp_connections = rampmerges.connections(roads)
     going_on = _going_on(roads)
     straight, stems, whole = line_through(roads)
@@ -16419,6 +16510,11 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                 return taper_widths(spec.width, tp, tlo, tla)
         return None
 
+    if french_ramps:
+        fills = ([(half, line) for kind_, half, line in markings.gores(roads, ramp_filter=french_ramp) if kind_ == "fill"]
+                 if terrain_paint and v3 is None else ())
+        chunks.extend(_french_gore_chunks(roads, box, widths_at, ground_fills=fills))
+
     # Check raised medians against widening at nearby turn lanes, including
     # pavement belonging to a road later in the loop.
     all_widths = None
@@ -16454,8 +16550,11 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
             # Do not split it lengthwise merely because two very narrow lanes fit.
             paint_spec = spec._replace(lanes=1)
         osm = lane_tags(*seen[fid][:2]) if fid in seen else None
-        ex = extras(paint_spec, pts, lon, left_hand, line_country, osm, ws,
-                    sh, defer_dashes=True, phase=phase) if fid not in jinternal or fid in whole else []    # inside a junction: none
+        interchange = fid in merge_members
+        ramp_paint = interchange or french_ramp(paint_spec)
+        ex = (extras(paint_spec, pts, lon, left_hand, line_country, osm, ws, sh,
+                     defer_dashes=True, phase=phase, interchange=interchange)
+              if fid not in jinternal or fid in whole else [])    # inside a junction: none
         if fid in jinternal:                    # (a through road's piece between two close junctions: its lines only)
             ex = [e for e in ex if e[0].get("kind")]
         if french_town_medians and in_france:
@@ -16487,7 +16586,8 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
         if not ex and not bus_parts:
             continue
         if fid in seen:
-            ex = section_lines(ex, *seen[fid][:2], spec, pts, frame, lon, left_hand, line_country, ws)
+            ex = section_lines(ex, *seen[fid][:2], spec, pts, frame, lon, left_hand, line_country, ws,
+                               interchange=interchange)
             if str(country or "").upper() == "SE":
                 ex = way_lines(ex, *seen[fid][:2], spec, pts, lon, left_hand, country, ws, sh)
         ex = rampmerges.trim(fid, ex, merge_layouts)
@@ -16551,7 +16651,8 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
             # If an unusually short ramp cannot fit a full taper, its opening
             # still cannot remove the highway's through lines or median edge.
             # (one list per look kind and side of this road: built per line, it was roads^2 x lines in a city tile)
-            lb_key = (look.get("kind"), side)
+            french_merge_paint = french_paint and ramp_paint
+            lb_key = (look.get("kind"), side, french_merge_paint)
             line_blockers = lb_memo.get(lb_key)
             if line_blockers is None:
                 protected = {other for (main, other), ramp_side in ramp_connections.items()
@@ -16559,6 +16660,8 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                                                  or (look.get('kind') == 'edge' and side != ramp_side))}
                 centre_kind = look.get("kind") in ("centre", "lane")
                 keep = tr.mask({fid: protected}, fid, line_ok)
+                if french_merge_paint:
+                    keep = tr.mask(paintc_of, fid, keep)
                 line_blockers = lb_memo[lb_key] = _RoadCuts(
                     tr, tr.mask(stems_of, fid, keep) if centre_kind else keep, hw_cut, zebras)
             wb = curb_blockers if look.get("median") else walk_blockers
@@ -16624,8 +16727,10 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                 # Swedish edge line went from every tile with a second road, and a dash from every tile border)
                 keep_m = None if walk or not look.get("kind") else \
                     DASH_MIN_M if look.get("dash") else min(MIN_PIECE_M, _length(piece) * 0.9)
-                if french_paint:              # (PR #505: French paint keeps its short blocks, cut at its own continuations)
-                    keep_m, lines_by = .02, paint_blockers
+                if french_paint:
+                    keep_m = .02
+                    if not french_merge_paint:
+                        lines_by = paint_blockers
                 if cut_centres and look.get('kind') == 'centre':
                     lines_by = lines_by + cut_centres
                 for run in cut_outside(piece, wb if walk else lines_by, 0.5 if walk or look.get("dash") else 2.0, keep_m):
@@ -16688,7 +16793,7 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
         chunks.extend(roadwear.tile_chunks(
             roads, seen, (min(box[0], wexact[0]), min(box[1], wexact[1]), max(box[2], wexact[2]), max(box[3], wexact[3])),
             roadwear.tier_of(wear), aisles=lot_aisles, skip=jinternal, leaves=leaves,
-            exclude=lambda a, b: ((a, b) in straight or rampmerges.related(a, b, merge_layouts)
+            exclude=lambda a, b: ((a, b) in straight or rampmerges.related(a, b, skin_merges)
                                   or rampmerges.continuation(a, spec_of[a], b, spec_of[b], paint_joins))))
     if roads:                                   # puddles (roadwear.puddle_chunks): a mesh of the skin's own, drawn wet
         import roadwear
@@ -16696,7 +16801,7 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
         chunks.extend(roadwear.puddle_chunks(
             roads, seen, (min(box[0], wexact[0]), min(box[1], wexact[1]), max(box[2], wexact[2]), max(box[3], wexact[3])),
             has_sidewalks, skip=jinternal,
-            exclude=lambda a, b: ((a, b) in straight or rampmerges.related(a, b, merge_layouts)
+            exclude=lambda a, b: ((a, b) in straight or rampmerges.related(a, b, skin_merges)
                                   or rampmerges.continuation(a, spec_of[a], b, spec_of[b], paint_joins))))
     if walks is not None:
         runs_near = join_walk_ends(runs_near, [(p2[:, :2], s2.width / 2) for _, s2, p2, _ in roads]

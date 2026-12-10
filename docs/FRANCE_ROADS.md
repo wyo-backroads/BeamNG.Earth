@@ -53,7 +53,7 @@ n'est nécessaire. La première génération dans ce mode peut prendre du temps.
 | Largeur rurale | Le profil français remplace certaines largeurs génériques estimées, sans remplacer les largeurs cartographiées ou mesurées. La même `Spec` alimente chaussée, terrain et largeur utilisée par l'IA. |
 | Lignes axiales | Blanc, unité française de 5/6/7,5 cm selon le type de route ; motifs T1/T'1, T3 sur les approches estimées de virage. Les données OSM de dépassement et de séparation des voies priment sur les estimations. |
 | Lignes mixtes | Continue du côté où le dépassement est interdit, discontinue de l'autre ; lecture des interdictions avant/arrière et de la direction de la géométrie. Sans tags, estimation autour des virages prononcés ; une référence photographique particulière s'applique au chemin OSM 15954261 dans la forêt de Haguenau, voir les limites ci-dessous. |
-| Rives | Suppression des lignes blanches systématiques sur les petites départementales. Estimation T2 3 m / 3,5 m sur les routes principales suffisamment larges, T4 39 m / 13 m sur autoroutes ; côté terre-plein continu. |
+| Rives | Suppression des lignes blanches systématiques sur les petites départementales. Estimation T2 (3 m / 3,5 m) sur les routes principales suffisamment larges, T4 (39 m / 13 m) sur autoroute et T’3 (20 m / 6 m) en rive extérieure des bretelles. Ligne continue côté terre-plein. |
 | Blocs décalés MRE | Deux parallélogrammes géométriques blancs, dimensions du schéma D9 : demi-largeur 10 cm, côtés longitudinaux 25 cm, décrochement 8 cm, angle 120°. Pas d'étirement d'une texture de tirets. Environ 15 m entre marques, sans autre ligne axiale ou de rive. |
 | Flèches de rabattement | Flèches courbes blanches d'environ 6 m aux approches estimées des zones de virage où le dépassement se termine, avec ligne d'annonce T3. Forme géométrique représentative. |
 | Poteaux ruraux | Suppression des rangées procédurales le long des routes rurales françaises ; ajout des poteaux individuels cartographiés dans la couche infrastructure Overture/OSM. La présence de la route ne déclenche aucun poteau. Le réseau haute tension et l'éclairage restent traités par leurs fonctions précédentes. |
@@ -156,6 +156,13 @@ le choix de classes sont une politique de décor : la réglementation autorise c
 marquage sans imposer sa présence. Les chemins de service restent exclus.
 `lane_markings=no` supprime les séparations de voies, mais conserve le MRE sur
 les routes étroites éligibles et les éventuelles marques de rive indépendantes.
+
+Dans les échangeurs, les traits suivent la largeur de la chaussée et les
+voies auxiliaires. Le modèle utilise le motif T2 de largeur 5u au droit du
+raccordement, d’après les articles 114-4 et 117-3 de l’IISR. Les pointes de
+divergence ou de convergence reconnues reçoivent des lignes continues et des
+chevrons sur la chaussée existante. Les chaussées qui se croisent à deux niveaux
+restent séparées.
 
 ## Limites précises
 

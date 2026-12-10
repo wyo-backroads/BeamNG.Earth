@@ -1603,6 +1603,19 @@ def _sncf_key(frame, box, country):
     return ()
 
 
+def _fr_road_paint_key(frame, box, country):
+    """Discard stale French marking meshes across the paint-only update."""
+    import franceroads
+
+    if not franceroads.ON:
+        return ()
+    import euguardrails
+
+    if str(country or "").upper() == "FR" or euguardrails.near_france(frame, box):
+        return ("fr-interchange-paint-v1",)
+    return ()
+
+
 def _settlement_details_key(frame, box, buildings):
     import euguardrails
 
@@ -1649,6 +1662,7 @@ def _roads_tile_cached(aid, lat, lon, zoom, tx, ty, out_dir, vfs_dir, sidewalks,
                     *(frgondolas.cache_parts(frame, box) if buildings else ()),
                     *frmillau.cache_parts(frame, box), *frsurfaces.asphalt_cache_parts(frame, box),
                     *_sncf_key(frame, box, country), *_ev_clearance_key(gas_stations, country),
+                    *_fr_road_paint_key(frame, box, country),
                     *_settlement_details_key(frame, box, buildings),
                     bool(de_junctions), *de)     # (the German junction parts last)
     wh = _where_enu(lat, lon, *roadsmod_tile_bbox(tx, ty),
@@ -3313,6 +3327,7 @@ def _geo_content_key(key, zoom, buildings, left_hand, mph, gas_stations, buried,
                        *(frgondolas.cache_parts(tile.frame, tile.box) if buildings else ()),
                        *frmillau.cache_parts(tile.frame, tile.box), *frsurfaces.asphalt_cache_parts(tile.frame),
                        *_sncf_key(tile.frame, tile.box, country), *_ev_clearance_key(gas_stations, country),
+                       *_fr_road_paint_key(tile.frame, tile.box, country),
                        *_settlement_details_key(tile.frame, tile.box, buildings),
                        ("sidewalks", bool(sidewalks)) if buildings else None,
                        bool(de_junctions), *de)     # (the German junction parts last)

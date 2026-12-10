@@ -2,6 +2,12 @@
 
 What changed in each release of BeamNG.Earth, newest first.
 
+## Unreleased
+
+### Fixed
+
+- Restored French motorway ramp edge lines, merge-lane markings, and chevrons on supported paved areas.
+
 ## 1.11.2 beta (2026-12-06)
 
 **TLDR: which file do I need?**
