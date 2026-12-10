@@ -1638,6 +1638,7 @@ def _settlement_details_key(frame, box, buildings):
 def _roads_tile_cached(aid, lat, lon, zoom, tx, ty, out_dir, vfs_dir, sidewalks, lift, buildings, left_hand, mph, q,
                        gas_stations, buried, lamp_region, country=None, pole_profile=None, de_junctions=False, towns_on=False, wear=None):
     import revisit
+    import cemeteries
     import roads as roadsmod      # (ROADS_IN_GROUND: a helper's per-client setting, init())
     import threedmr
     import frtollsites
@@ -1664,6 +1665,7 @@ def _roads_tile_cached(aid, lat, lon, zoom, tx, ty, out_dir, vfs_dir, sidewalks,
                     *_sncf_key(frame, box, country), *_ev_clearance_key(gas_stations, country),
                     *_fr_road_paint_key(frame, box, country),
                     *_settlement_details_key(frame, box, buildings),
+                    *(cemeteries.fence_cache_parts(frame, box) if buildings else ()),
                     bool(de_junctions), *de)     # (the German junction parts last)
     wh = _where_enu(lat, lon, *roadsmod_tile_bbox(tx, ty),
                     sidewalks=bool(sidewalks), lift=float(lift), buildings=bool(buildings),
@@ -3294,6 +3296,7 @@ def _geo_content_key(key, zoom, buildings, left_hand, mph, gas_stations, buried,
     built in: threedmr.local_signature; de_junctions: the German junction signs, near Germany with the border data
     in use, designs.cache_parts over the content's reach in its own frame)."""
     import revisit
+    import cemeteries
     import threedmr
     import geotiles
     import frtollsites
@@ -3329,6 +3332,7 @@ def _geo_content_key(key, zoom, buildings, left_hand, mph, gas_stations, buried,
                        *_sncf_key(tile.frame, tile.box, country), *_ev_clearance_key(gas_stations, country),
                        *_fr_road_paint_key(tile.frame, tile.box, country),
                        *_settlement_details_key(tile.frame, tile.box, buildings),
+                       *(cemeteries.fence_cache_parts(tile.frame, tile.box) if buildings else ()),
                        ("sidewalks", bool(sidewalks)) if buildings else None,
                        bool(de_junctions), *de)     # (the German junction parts last)
 

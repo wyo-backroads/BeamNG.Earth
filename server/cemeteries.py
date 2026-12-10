@@ -1,4 +1,4 @@
-"""Place reusable grave models in publicly mapped cemetery polygons."""
+"""Place graves and perimeter fences in publicly mapped cemetery polygons."""
 
 from collections import defaultdict
 from hashlib import blake2b
@@ -7,6 +7,7 @@ import math
 import numpy as np
 
 import areaprops
+import dnp
 import fast
 import geotiles
 import mapgeom
@@ -18,11 +19,21 @@ from sportssource import source_parts
 CLASSES = frozenset(('cemetery', 'grave_yard'))
 WALKWAYS = frozenset(('footway', 'path', 'pedestrian', 'cycleway', 'steps', 'bridleway'))
 SPAN_M = 720.
+BOUNDARY_SPAN_M = 1800.
+FENCE_VERSION = "cemetery-perimeter-3"
+FENCE_JOIN_M = .30
 PLOT_X, PLOT_Y = 1.48, 2.48
 PLOTS_PER_SITE = 4800
 CORNERS = np.array(((-1., -1.), (1., -1.), (1., 1.), (-1., 1.)))
 GRAVES = ('cemetery_grave_slab', 'cemetery_grave_upright', 'cemetery_grave_vault')
 MEMORIAL = 'cemetery_memorial'
+FENCE_STYLE = 'iron'
+FENCE = 'fr_fence_' + FENCE_STYLE
+ACCESS_M = 2.1
+BARRIERS = frozenset(('fence', 'chain_link', 'chainlink', 'chain-link', 'wall', 'city_wall', 'retaining_wall',
+                      'hedge', 'railing', 'noise_barrier', 'guard_rail', 'guardrail'))
+ENTRANCES = frozenset(('gate', 'lift_gate', 'swing_gate', 'kissing_gate', 'stile', 'entrance', 'cycle_barrier'))
+FENCE_CONTEXT = BARRIERS | ENTRANCES
 HEIGHT = dict(zip((*GRAVES, MEMORIAL), (.50, 1.18, .84, 2.62)))
 HALF_EXTENTS = dict(zip((*GRAVES, MEMORIAL), ((.545, 1.08), (.590, 1.085), (.660, 1.125), (.93, .93))))
 FOOTING_REACH = float(np.linalg.norm(HALF_EXTENTS[GRAVES[-1]]))
@@ -63,10 +74,10 @@ def _source_rows(feats):
     return rows
 
 
-def source_coverage(frame, box, layers):
-    """Whether this tile has cemetery data, and whether any matching rings are clipped."""
-    lo, hi = np.asarray(box[:2]), np.asarray(box[2:])
-    any_site = False
+def source_coverage(frame, box, layers, margin=0.):
+    """The bounds of sites touching this tile and whether one needs to be reassembled."""
+    lo, hi = np.asarray(box[:2]) - margin, np.asarray(box[2:]) + margin
+    hits, clipped = [], False
     for feats, _ in layers:
         rows = _source_rows(feats)
         if not rows:
@@ -74,21 +85,24 @@ def source_coverage(frame, box, layers):
         bounds = feats.boxes(frame)[rows]
         hit = ((bounds[:, :2] <= hi) & (bounds[:, 2:] >= lo)).all(axis=1)
         if hit.any():
-            any_site = True
-            if feats.clipped is not None and np.any(feats.clipped[rows][hit]):
-                return True, True
-    return any_site, False
+            hits.append(bounds[hit])
+            clipped |= feats.clipped is not None and bool(np.any(feats.clipped[rows][hit]))
+    if not hits:
+        return None, False
+    bounds = np.concatenate(hits)
+    return (*np.maximum(bounds[:, :2].min(0), lo - BOUNDARY_SPAN_M),
+            *np.minimum(bounds[:, 2:].max(0), hi + BOUNDARY_SPAN_M)), clipped
 
 
-def _parts(layers, frame, box):
+def _parts(layers, frame, box, margin=0.):
     groups = defaultdict(list)
-    lo, hi = np.asarray(box[:2]), np.asarray(box[2:])
+    lo, hi = np.asarray(box[:2]) - margin, np.asarray(box[2:]) + margin
     for feats, _ in layers:
         rows = _source_rows(feats)
         if not rows:
             continue
         for i, (a, b, c, d) in zip(rows, feats.boxes(frame)[rows]):
-            if np.all(np.array((a, b)) <= hi + SPAN_M) and np.all(np.array((c, d)) >= lo - SPAN_M):
+            if np.all(np.array((a, b)) <= hi + BOUNDARY_SPAN_M) and np.all(np.array((c, d)) >= lo - BOUNDARY_SPAN_M):
                 groups[_key(feats, i)].append((feats, i))
     for key, hits in sorted(groups.items()):
         sample, i = hits[0]
@@ -103,7 +117,7 @@ def _parts(layers, frame, box):
             lon, lat = (lo_ll + hi_ll) / 2.
             local = geotiles.WorldFrame(float(lat), float(lon))
             rings = [np.column_stack(mapgeom.enu_xy(None, local, r)) for r in part]
-            if np.ptp(rings[0], axis=0).max() > SPAN_M:
+            if np.ptp(rings[0], axis=0).max() > BOUNDARY_SPAN_M:
                 continue
             outer = np.column_stack(mapgeom.enu_xy(None, frame, ll))
             if np.any(outer.min(0) > hi) or np.any(outer.max(0) < lo):
@@ -234,16 +248,161 @@ def _memorials(layers, frame, groups):
     return np.column_stack((x, y)), marks
 
 
+def fences_enabled(frame, box):
+    import euguardrails
+    import franceroads
+
+    return franceroads.ON and euguardrails.near_france(frame, box)
+
+
+def fence_cache_parts(frame, box):
+    import countrybounds
+
+    return (FENCE_VERSION, countrybounds.signature()) if fences_enabled(frame, box) else ()
+
+
+def _fence_context(frame, layers):
+    """Mapped barriers and access points near the cemetery."""
+    barriers, entrances, outlines = [], [], []
+    for feats, rows in layers:
+        for i in range(len(feats)) if rows is None else rows:
+            cls = str(_value(feats, i, 'class', '')).strip().lower()
+            raw = str(_value(feats, i, 'tags', ''))
+            if cls not in FENCE_CONTEXT and 'barrier' not in raw and 'entrance' not in raw:
+                continue
+            tags = areaprops._tags(feats, i)
+            kind = tags.get('barrier') or cls
+            access = kind in ENTRANCES or tags.get('entrance') not in (None, '', 'no')
+            if kind not in BARRIERS and not access:
+                continue
+            for part in feats.parts(i):
+                if not part or not len(part[0]):
+                    continue
+                xy = np.column_stack(mapgeom.enu_xy(feats, frame, part[0]))
+                if access and feats.kind[i] == mapgeom.POINT:
+                    entrances.extend(xy)
+                elif feats.kind[i] == mapgeom.POLYGON and cls not in CLASSES and tags.get('landuse') not in CLASSES:
+                    outlines.append(xy)
+                elif len(xy) >= 2:
+                    barriers.append((.9, xy))
+    return signplacement.pavement(barriers, outlines), np.asarray(entrances, float).reshape(-1, 2)
+
+
+def _perimeter_rings(frame, local, rings):
+    projected = []
+    for ring in rings:
+        lat, lon, _ = local.enu_to_geodetic(*ring.T, 0.)
+        projected.append(np.column_stack(frame.geodetic_to_enu(lat, lon, 0.)[:2]))
+    return projected
+
+
+def _site_contains(rings, points):
+    inside = polygon.contains_points(rings[0], points)
+    for hole in rings[1:]:
+        inside &= ~polygon.contains_points(hole, points)
+    return inside.reshape(points.shape[:2])
+
+
+def _interior_panel(a, b, normal, area, neighbors):
+    if not neighbors:
+        return False
+    # A fence belongs on the outside boundary. Test both sides at three stations,
+    # avoiding the ends where adjacent panels meet at corners.
+    stations = a + np.array([[.15], [.5], [.85]]) * (b - a)
+    probes = stations[:, None, :] + np.array([-1., 1.])[None, :, None] * normal
+    lo, hi = probes.min(axis=(0, 1)), probes.max(axis=(0, 1))
+    owner = _site_contains(area, probes)
+    coverage = owner.copy()
+    for earlier, rings, lower, upper in neighbors:
+        if np.any(lower > hi) or np.any(upper < lo):
+            continue
+        inside = _site_contains(rings, probes)
+        coverage |= inside
+        # An earlier source owns coincident outside boundary on the same side.
+        if earlier and np.any((inside == owner).all(axis=1) & (owner[:, 0] != owner[:, 1])):
+            return True
+    return bool(coverage.all(axis=1).any())
+
+
+def _perimeter(frame, box, parts, layers, paths, occupied, ground):
+    import countrybounds
+    import fences
+
+    border = countrybounds.bundled()
+    # A land-use feature can itself be tagged barrier=wall in addition to landuse=cemetery.
+    barriers, entrances = _fence_context(frame, layers)
+    pending = []
+    areas = [_perimeter_rings(frame, local, rings) for _, local, rings in parts]
+    bounds = [(rings[0].min(0), rings[0].max(0)) for rings in areas]
+    for i, (_, local, rings) in enumerate(parts):
+        area = areas[i]
+        lo, hi = bounds[i]
+        neighbors = [(j < i, other, lower, upper) for j, (other, (lower, upper)) in enumerate(zip(areas, bounds))
+                     if i != j and np.all(lower <= hi + FENCE_JOIN_M) and np.all(upper >= lo - FENCE_JOIN_M)]
+        ring, outline = rings[0], area[0]
+        if not np.array_equal(ring[0], ring[-1]):
+            ring = np.vstack((ring, ring[0]))
+            outline = np.vstack((outline, outline[0]))
+        midpoints = (ring[:-1] + ring[1:]) * .5
+        lat, lon, _ = local.enu_to_geodetic(*np.vstack((ring, midpoints)).T, 0.)
+        if any(code != 'FR' for code in border.codes_at(np.column_stack((lat, lon)))):
+            continue
+        gates = [gate for gate in entrances if signplacement.distance(gate, outline) < 1.5]
+        if not gates:
+            # Anchor the inferred entrance to the site so both tiles agree on a split boundary.
+            i = int(np.argmax(dnp.norm(np.diff(ring, axis=0), axis=1)))
+            gates = [(outline[i] + outline[i+1]) * .5]
+        gates = np.asarray(gates)
+        panels = list(fences._french_panels(FENCE_STYLE, ring))
+        if not panels:
+            continue
+        ends = np.array([p + d*np.array([[-length/2.], [length/2.]]) for p, d, length in panels])
+        lat, lon, _ = local.enu_to_geodetic(*ends.reshape(-1, 2).T, 0.)
+        ends = np.column_stack(frame.geodetic_to_enu(lat, lon, 0.)[:2]).reshape(-1, 2, 2)
+        centres = (ends[:, 0] + ends[:, 1]) * .5
+        owns = geotiles.box_owns(box, *centres.T)
+        for (a, b), centre in zip(ends[owns], centres[owns]):
+            delta = b - a
+            length = float(dnp.norm(delta))
+            tangent = delta / length
+            normal = np.array([-tangent[1], tangent[0]])
+            if _interior_panel(a, b, normal * FENCE_JOIN_M, area, neighbors):
+                continue
+            normal *= fences.FR_PANEL_HALF_M
+            footprint = np.array([a-normal, b-normal, b+normal, a+normal])
+            if (np.any(dnp.norm(centre - gates, axis=1) < ACCESS_M + length/2.)
+                    or not paths.clear_polygon(footprint, .20)
+                    or not barriers.clear_polygon(footprint, .14)
+                    or not occupied.clear_polygon(footprint, .22)):
+                continue
+            pending.append((fences._french_panel_row(FENCE_STYLE, centre, tangent, length), a, b, length))
+    if not pending:
+        return []
+    rows, a, b, lengths = zip(*pending)
+    centres = np.round([r[1:3] for r in rows], 2)
+    probes = np.stack((centres, a, b), axis=1)
+    height, start, end = np.asarray(ground(*probes.reshape(-1, 2).T), float).reshape(-1, 3).T
+    supported = np.isfinite(height) & np.isfinite(start) & np.isfinite(end)
+    supported &= abs(end - start) <= fences.PANEL_MAX_GRADE * np.asarray(lengths)
+    rows = fences._forest_rows([r for r, ok in zip(rows, supported) if ok], height[supported])
+    return fences._slope_rows(rows, lambda xy: np.asarray(ground(*xy.T), float))
+
+
 def layout(frame, box, land, infrastructure, roads, buildings, ground):
     """Rows in the normal terrain-sampled Forest prop format."""
-    parts = list(_parts(land, frame, box))
+    french = fences_enabled(frame, box)
+    parts = list(_parts(land, frame, box, margin=FENCE_JOIN_M if french else 0.))
     if not parts:
         return []
     near_path, paths = _paths(roads, frame, box)
     occupied = signplacement.Context(buildings)
+    perimeter = (_perimeter(frame, box, parts, [*land, *infrastructure], paths, occupied, ground)
+                 if french else [])
     landmark_xy, landmark_ll = _memorials(infrastructure, frame, {key for key, _, _ in parts})
     rows, mapped = [], set()
     for key, local, rings in parts:
+        if np.ptp(rings[0], axis=0).max() > SPAN_M:
+            continue
         xy, hashes, yaw = _grid(key, local, rings, frame, box)
         u = math.radians(yaw)
         cos, sin = math.cos(u), math.sin(u)
@@ -279,7 +438,7 @@ def layout(frame, box, land, infrastructure, roads, buildings, ground):
             rank = ((n >> 29) & 4095) / 4095.
             rows.append((group, float(p[0]), float(p[1]), yaw, scale, rank, support))
     if not rows:
-        return []
+        return perimeter
     xy = np.array([[round(row[1], 2), round(row[2], 2)] for row in rows])
     corners = xy[:, None, :] + np.asarray([row[6] for row in rows])
     probes = np.concatenate((xy[:, None, :], corners), axis=1)
@@ -292,4 +451,4 @@ def layout(frame, box, land, infrastructure, roads, buildings, ground):
         z = min(float(heights[0]), float(heights.min()) + .15)
         result.append([group, float(x), float(y), round(z, 2), round(yaw % 360., 1), 1.,
                        round(HEIGHT[group] * scale, 3), round(rank, 4)])
-    return result
+    return result + perimeter

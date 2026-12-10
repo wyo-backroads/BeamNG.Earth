@@ -157,18 +157,30 @@ def tile_props(frame, tx, ty, md, elev, lamps=None, *, ground=None):
 
 def _cemetery_rows(frame, tx, ty, md, elev, ground, box, land, infrastructure, building_rings):
     import cemeteries
+    import mapcells
     import roadrecovery
     import roads
 
     def build():
         areas = [*land, *infrastructure]
-        present, clipped = cemeteries.source_coverage(frame, box, areas)
-        if not present:
+        french = cemeteries.fences_enabled(frame, box)
+        margin = cemeteries.FENCE_JOIN_M if french else 0.
+        extent, clipped = cemeteries.source_coverage(frame, box, areas, margin=margin)
+        if extent is None:
             return []
+        site_infra = infrastructure
         if clipped:
-            keys = roads.cells_of_tile(frame, tx, ty, margin=cemeteries.SPAN_M)
-            areas = [*_layer(md, keys, 'land_use', strict=True, dedup=False),
-                     *_layer(md, keys, 'infrastructure', strict=True, dedup=False)]
+            margin = cemeteries.BOUNDARY_SPAN_M + 8. if french else cemeteries.SPAN_M
+            site_keys = roads.cells_of_tile(frame, tx, ty, margin=margin)
+            full_infra = _layer(md, site_keys, 'infrastructure', strict=True, dedup=False)
+            areas = [*_layer(md, site_keys, 'land_use', strict=True, dedup=False), *full_infra]
+            if french:
+                site_infra = full_infra
+        elif french:
+            # The complete boundary tells us which cells contain its mapped walls and entrances.
+            site_keys = mapcells.cells_for_frame_box(frame, extent, pad=8.)
+            site_infra = _layer(md, site_keys, 'infrastructure', strict=True, dedup=False)
+            areas = [*_layer(md, site_keys, 'land_use', strict=True, dedup=False), *site_infra]
         keys = roads.cells_of_tile(frame, tx, ty, margin=32.)
         paths = _layer(md, keys, 'roads', strict=True, dedup=False)
         xys, own, first, last, bounds = building_rings()
@@ -180,7 +192,7 @@ def _cemetery_rows(frame, tx, ty, md, elev, ground, box, land, infrastructure, b
             lat, lon, _ = frame.enu_to_geodetic(x, y, 0.)
             return frame.geodetic_to_enu(lat, lon, np.asarray(elev(lat, lon), float))[2]
 
-        return cemeteries.layout(frame, box, areas, infrastructure, paths, outlines, ground or source_ground)
+        return cemeteries.layout(frame, box, areas, site_infra, paths, outlines, ground or source_ground)
 
     return roadrecovery.detail('mapped cemetery props', build, fallback=[], recovery_tile=(tx, ty))
 

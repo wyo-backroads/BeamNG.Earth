@@ -4,6 +4,10 @@ What changed in each release of BeamNG.Earth, newest first.
 
 ## Unreleased
 
+### Added
+
+- Mapped outdoor cemeteries in France can get terrain-fitted iron fencing along their outer boundaries where the map has no wall or fence. Mapped gates, paths, and driveways stay open. In-game verification is pending.
+
 ### Fixed
 
 - Restored French motorway ramp edge lines, merge-lane markings, and chevrons on supported paved areas.
