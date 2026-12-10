@@ -1,0 +1,3716 @@
+{
+  "format": 1,
+  "snapshot": "2026-11-28T21:20:38Z",
+  "license": "OpenStreetMap contributors, ODbL 1.0",
+  "source": "https://download.geofabrik.de/europe/france.html",
+  "review": "A75 exit 45 route boards and toll badge from the supplied street-level photograph.",
+  "entries": [
+    {
+      "way": 4295686,
+      "approach": [
+        [
+          4.8876871,
+          44.9701868
+        ],
+        [
+          4.8877641,
+          44.9705237
+        ],
+        [
+          4.8878462,
+          44.9710389
+        ],
+        [
+          4.8878866,
+          44.9713989
+        ],
+        [
+          4.8879004,
+          44.9715217
+        ],
+        [
+          4.8878821,
+          44.9717017
+        ],
+        [
+          4.8878309,
+          44.9718383
+        ],
+        [
+          4.8877606,
+          44.9719684
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A7",
+          "names": [
+            "Marseille",
+            "Avignon",
+            "Montélimar"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A7",
+          "names": [
+            "St Etienne",
+            "Lyon"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 1
+    },
+    {
+      "way": 4298910,
+      "approach": [
+        [
+          2.8173388,
+          42.5224649
+        ],
+        [
+          2.8173618,
+          42.5225472
+        ],
+        [
+          2.8173946,
+          42.5226498
+        ],
+        [
+          2.8174773,
+          42.5228457
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A9",
+          "names": [
+            "Toulouse",
+            "Montpellier",
+            "Perpignan"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A9",
+          "names": [
+            "Barcelone",
+            "Gérone"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 1
+    },
+    {
+      "way": 4573508,
+      "approach": [
+        [
+          2.3417166,
+          48.7561979
+        ],
+        [
+          2.3416016,
+          48.7562755
+        ],
+        [
+          2.3412729,
+          48.7565517
+        ],
+        [
+          2.3407553,
+          48.7569681
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A6B",
+          "names": [
+            "Bordeaux - Nantes",
+            "Lyon",
+            "Évry",
+            "Palaiseau"
+          ],
+          "lanes": 2,
+          "toll": false
+        },
+        {
+          "route": "A6B",
+          "names": [
+            "Paris"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 0
+    },
+    {
+      "way": 22749132,
+      "approach": [
+        [
+          4.7947421,
+          45.5884721
+        ],
+        [
+          4.7949148,
+          45.588448
+        ],
+        [
+          4.7950474,
+          45.588429
+        ],
+        [
+          4.7952317,
+          45.5883952
+        ],
+        [
+          4.7954209,
+          45.5883528
+        ],
+        [
+          4.7957527,
+          45.5882516
+        ],
+        [
+          4.7961558,
+          45.5881032
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A7",
+          "names": [
+            "Lyon-Centre"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A46",
+          "names": [
+            "Paris",
+            "Strasbourg",
+            "Grenoble",
+            "Lyon-Est"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 0
+    },
+    {
+      "way": 23209786,
+      "approach": [
+        [
+          3.0279607,
+          50.6228705
+        ],
+        [
+          3.0280841,
+          50.6224924
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A25",
+          "names": [
+            "Paris",
+            "Bruxelles",
+            "Valenciennes"
+          ],
+          "lanes": 2,
+          "toll": false
+        },
+        {
+          "route": "A25",
+          "names": [
+            "Dunkerque",
+            "Armentières",
+            "Gand",
+            "Béthune"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 0
+    },
+    {
+      "way": 28293000,
+      "approach": [
+        [
+          7.4161837,
+          47.7425084
+        ],
+        [
+          7.4187639,
+          47.7422907
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A35",
+          "names": [
+            "Mulhouse",
+            "Strasbourg",
+            "Freiburg"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A35",
+          "names": [
+            "Bâle-Mulhouse",
+            "Basel (Bâle)",
+            "Saint Louis"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 0
+    },
+    {
+      "way": 35325489,
+      "approach": [
+        [
+          1.3820438,
+          43.7654406
+        ],
+        [
+          1.3822947,
+          43.765536
+        ],
+        [
+          1.3829058,
+          43.7657668
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A62",
+          "names": [
+            "Paris",
+            "Bordeaux"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A62",
+          "names": [
+            "Toulouse"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 0
+    },
+    {
+      "way": 37342932,
+      "approach": [
+        [
+          2.3546937,
+          49.8556725
+        ],
+        [
+          2.3547348,
+          49.8556248
+        ],
+        [
+          2.3547566,
+          49.8555488
+        ],
+        [
+          2.3547654,
+          49.8554206
+        ],
+        [
+          2.35472,
+          49.8552205
+        ],
+        [
+          2.3546562,
+          49.8549354
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A29",
+          "names": [
+            "Saint-Quentin,A1 Paris-Est Péage,Amiens-Nord"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A29",
+          "names": [
+            "A16 Paris-Ouest Péage,Rouen Calais Péage,Amiens-Sud"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 1
+    },
+    {
+      "way": 41766441,
+      "approach": [
+        [
+          3.1349203,
+          46.09662
+        ],
+        [
+          3.1349208,
+          46.0965422
+        ],
+        [
+          3.134927,
+          46.096474
+        ],
+        [
+          3.1349384,
+          46.0964026
+        ],
+        [
+          3.1349578,
+          46.0963289
+        ],
+        [
+          3.134982,
+          46.0962712
+        ],
+        [
+          3.1350397,
+          46.0961624
+        ],
+        [
+          3.1351857,
+          46.095979
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A71",
+          "names": [
+            "Clermont-Ferrand",
+            "Riom"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A71",
+          "names": [
+            "Paris",
+            "Bourges",
+            "Montluçon",
+            "Moulins"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 1
+    },
+    {
+      "way": 49047225,
+      "approach": [
+        [
+          5.6595978,
+          45.5727713
+        ],
+        [
+          5.6601111,
+          45.5728384
+        ],
+        [
+          5.6606003,
+          45.572914
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A43",
+          "names": [
+            "Chambéry",
+            "Annecy"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A43",
+          "names": [
+            "Valence",
+            "Lyon"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 0
+    },
+    {
+      "way": 74953571,
+      "approach": [
+        [
+          2.3066412,
+          43.198076
+        ],
+        [
+          2.3062429,
+          43.1978698
+        ],
+        [
+          2.305684,
+          43.1975611
+        ],
+        [
+          2.3054628,
+          43.1974222
+        ],
+        [
+          2.3052353,
+          43.1972721
+        ],
+        [
+          2.3049058,
+          43.1970142
+        ],
+        [
+          2.3045837,
+          43.1967261
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A61",
+          "names": [
+            "Barcelone",
+            "Narbonne",
+            "Montpellier"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A61",
+          "names": [
+            "Toulouse"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 1
+    },
+    {
+      "way": 120569635,
+      "approach": [
+        [
+          2.1046842,
+          49.0308034
+        ],
+        [
+          2.1050084,
+          49.0310673
+        ],
+        [
+          2.1053665,
+          49.0313094
+        ],
+        [
+          2.1059475,
+          49.031624
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A15",
+          "names": [
+            "Rouen",
+            "Pontoise"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A15",
+          "names": [
+            "Paris",
+            "Pierrelaye"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 0
+    },
+    {
+      "way": 124602071,
+      "approach": [
+        [
+          2.2049259,
+          48.9031964
+        ],
+        [
+          2.2045377,
+          48.9031032
+        ],
+        [
+          2.2038608,
+          48.9028651
+        ],
+        [
+          2.203462,
+          48.9026376
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A14",
+          "names": [
+            "Nanterre",
+            "Versailles",
+            "Poissy par St Germain"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A14",
+          "names": [
+            "Poissy",
+            "Rouen",
+            "La Défense",
+            "Paris-Pte Maillot"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 0
+    },
+    {
+      "way": 126894874,
+      "approach": [
+        [
+          2.9817493,
+          50.4295785
+        ],
+        [
+          2.9813241,
+          50.4301481
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A1",
+          "names": [
+            "Lille",
+            "Carvin"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A21",
+          "names": [
+            "Paris",
+            "Arras",
+            "Hénin-Beaumont - zone industrielle"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 0
+    },
+    {
+      "way": 224107167,
+      "approach": [
+        [
+          3.6847898,
+          43.4783917
+        ],
+        [
+          3.6844033,
+          43.4792379
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A9",
+          "names": [
+            "Barcelone",
+            "Toulouse",
+            "Béziers"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A9",
+          "names": [
+            "Lyon",
+            "Montpellier"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 0
+    },
+    {
+      "way": 233894193,
+      "approach": [
+        [
+          2.4678544,
+          48.960278
+        ],
+        [
+          2.468736,
+          48.9608036
+        ],
+        [
+          2.4687831,
+          48.9608619
+        ],
+        [
+          2.4700935,
+          48.9617196
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A3",
+          "names": [
+            "Charles de Gaulle",
+            "Lille",
+            "Zone industrielle Paris - Nord II",
+            "Parc des expositions"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A3",
+          "names": [
+            "Bobigny",
+            "Aulnay",
+            "Paris - Est - Porte de Bagnolet",
+            "Centre commercial régional"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 0
+    },
+    {
+      "way": 240051888,
+      "approach": [
+        [
+          -1.2075275,
+          46.8079593
+        ],
+        [
+          -1.2083692,
+          46.8089861
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A83",
+          "names": [
+            "Nantes"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A87",
+          "names": [
+            "La Roche-sur-Yon"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 0
+    },
+    {
+      "way": 250585558,
+      "approach": [
+        [
+          5.3905451,
+          47.1217973
+        ],
+        [
+          5.3902602,
+          47.1221271
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A39",
+          "names": [
+            "Dijon"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A36",
+          "names": [
+            "Beaune"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 0
+    },
+    {
+      "way": 251776845,
+      "approach": [
+        [
+          3.2796078,
+          43.3451871
+        ],
+        [
+          3.2797441,
+          43.3455218
+        ],
+        [
+          3.2798913,
+          43.3458472
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A75",
+          "names": [
+            "Clermont-Ferrand",
+            "Millau",
+            "Montpellier",
+            "Pézenas"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A75",
+          "names": [
+            "Barcelone",
+            "Narbonne",
+            "Montpellier",
+            "Sète",
+            "Béziers-Ouest"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 0
+    },
+    {
+      "way": 255863503,
+      "approach": [
+        [
+          -0.820444,
+          46.4352904
+        ],
+        [
+          -0.8201215,
+          46.4351008
+        ],
+        [
+          -0.819854,
+          46.4349422
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A83",
+          "names": [
+            "Poitiers",
+            "Niort",
+            "Bordeaux"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A83",
+          "names": [
+            "Angers",
+            "La Roche-sur-Yon",
+            "Nantes"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 1
+    },
+    {
+      "way": 293742453,
+      "approach": [
+        [
+          -1.0801364,
+          46.5348133
+        ],
+        [
+          -1.0802023,
+          46.5348928
+        ],
+        [
+          -1.0802903,
+          46.5349997
+        ],
+        [
+          -1.0803415,
+          46.5350724
+        ],
+        [
+          -1.0803896,
+          46.5351469
+        ],
+        [
+          -1.0804389,
+          46.5352423
+        ],
+        [
+          -1.0804556,
+          46.5352816
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A83",
+          "names": [
+            "Angers",
+            "Nantes",
+            "Cholet",
+            "La Roche-sur-Yon"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A83",
+          "names": [
+            "Bordeaux",
+            "Poitiers",
+            "Niort"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 0
+    },
+    {
+      "way": 364818030,
+      "approach": [
+        [
+          1.4887943,
+          45.1892697
+        ],
+        [
+          1.4899867,
+          45.1882629
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A20",
+          "names": [
+            "Paris",
+            "Limoges",
+            "Lyon",
+            "Clermont Fd",
+            "Tulle",
+            "Brive-Est"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A20",
+          "names": [
+            "Toulouse"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 1
+    },
+    {
+      "way": 366574957,
+      "approach": [
+        [
+          0.0538681,
+          47.9781355
+        ],
+        [
+          0.0533384,
+          47.9784551
+        ],
+        [
+          0.0531445,
+          47.9785769
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A11",
+          "names": [
+            "Angers",
+            "Saumur",
+            "Nantes"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A11",
+          "names": [
+            "Le Mans",
+            "Rennes",
+            "Alençon",
+            "Paris"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 0
+    },
+    {
+      "way": 368719996,
+      "approach": [
+        [
+          6.1821146,
+          48.6325346
+        ],
+        [
+          6.1822541,
+          48.6311729
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A33",
+          "names": [
+            "Strasbourg",
+            "Colmar",
+            "Z.I. Fléville"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A33",
+          "names": [
+            "Lyon",
+            "Paris",
+            "Metz",
+            "Nancy-Brabois"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 0
+    },
+    {
+      "way": 396766889,
+      "approach": [
+        [
+          5.2851205,
+          47.932404
+        ],
+        [
+          5.2851728,
+          47.9323421
+        ],
+        [
+          5.2852577,
+          47.9322486
+        ],
+        [
+          5.2853503,
+          47.9321586
+        ],
+        [
+          5.285483,
+          47.9320468
+        ],
+        [
+          5.2856109,
+          47.9319506
+        ],
+        [
+          5.2857213,
+          47.9318729
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A31",
+          "names": [
+            "Nancy"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A31",
+          "names": [
+            "Dijon",
+            "Troyes",
+            "Chaumont"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 1
+    },
+    {
+      "way": 421976374,
+      "approach": [
+        [
+          -0.3329923,
+          46.3564243
+        ],
+        [
+          -0.3331733,
+          46.3565277
+        ],
+        [
+          -0.3332973,
+          46.3565967
+        ],
+        [
+          -0.3333919,
+          46.3566457
+        ],
+        [
+          -0.3334978,
+          46.356698
+        ],
+        [
+          -0.3335951,
+          46.3567443
+        ],
+        [
+          -0.3336795,
+          46.3567749
+        ],
+        [
+          -0.3337841,
+          46.356811
+        ],
+        [
+          -0.3338901,
+          46.3568438
+        ],
+        [
+          -0.3340209,
+          46.3568771
+        ],
+        [
+          -0.3341409,
+          46.3569017
+        ],
+        [
+          -0.3342602,
+          46.3569197
+        ],
+        [
+          -0.3344312,
+          46.3569373
+        ],
+        [
+          -0.3345513,
+          46.3569429
+        ],
+        [
+          -0.334731,
+          46.3569438
+        ],
+        [
+          -0.3349134,
+          46.3569336
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A83",
+          "names": [
+            "Poitiers",
+            "Bordeaux",
+            "Limoges",
+            "Angoulême"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A83",
+          "names": [
+            "Angers",
+            "Nantes",
+            "La Roche-sur-Yon"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 1
+    },
+    {
+      "way": 475846122,
+      "approach": [
+        [
+          0.8249274,
+          49.3642044
+        ],
+        [
+          0.8281787,
+          49.364013
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A13",
+          "names": [
+            "Paris",
+            "Rouen",
+            "Elbeuf"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A28",
+          "names": [
+            "Bordeaux",
+            "Le Mans",
+            "Alençon"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 0
+    },
+    {
+      "way": 476392354,
+      "approach": [
+        [
+          3.0248396,
+          44.1361984
+        ],
+        [
+          3.0244767,
+          44.1365061
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A75",
+          "names": [
+            "Montpellier"
+          ],
+          "lanes": 1,
+          "toll": true
+        },
+        {
+          "route": "A75",
+          "names": [
+            "Clermont-Fᵈ",
+            "Cahors",
+            "Mende",
+            "Rodez"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 0,
+      "cantilever": true,
+      "upstream": {
+        "way": 754390777,
+        "lanes": 1
+      }
+    },
+    {
+      "way": 512376568,
+      "approach": [
+        [
+          1.6317747,
+          50.7056021
+        ],
+        [
+          1.6323109,
+          50.7060308
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A16",
+          "names": [
+            "Calais",
+            "Saint-Omer",
+            "Boulogne-Est"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A16",
+          "names": [
+            "Calais",
+            "Saint-Omer",
+            "Boulogne-Est",
+            "Amiens",
+            "Rouen",
+            "Paris"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 0
+    },
+    {
+      "way": 512588929,
+      "approach": [
+        [
+          -0.0832194,
+          49.230019
+        ],
+        [
+          -0.0824775,
+          49.2299274
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A13",
+          "names": [
+            "Paris",
+            "Rouen",
+            "Le Havre"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A13",
+          "names": [
+            "Nantes",
+            "Caen"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 0
+    },
+    {
+      "way": 517747046,
+      "approach": [
+        [
+          0.2587149,
+          49.494074
+        ],
+        [
+          0.2590746,
+          49.493976
+        ],
+        [
+          0.2593393,
+          49.4938958
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A29",
+          "names": [
+            "Rouen",
+            "Dieppe",
+            "Amiens",
+            "Calais"
+          ],
+          "lanes": 2,
+          "toll": false
+        },
+        {
+          "route": "A29",
+          "names": [
+            "Caen",
+            "Le Mans",
+            "Port du Havre",
+            "Pont de Normandie",
+            "Honfleur"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 0
+    },
+    {
+      "way": 535042706,
+      "approach": [
+        [
+          5.9864788,
+          47.2760752
+        ],
+        [
+          5.9860251,
+          47.2760566
+        ],
+        [
+          5.985496,
+          47.2760371
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A36",
+          "names": [
+            "Paris",
+            "Lyon"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A36",
+          "names": [
+            "Strasbourg",
+            "Mulhouse",
+            "Montbéliard"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 0
+    },
+    {
+      "way": 577782396,
+      "approach": [
+        [
+          2.826421,
+          49.8526754
+        ],
+        [
+          2.8274516,
+          49.8526752
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A1",
+          "names": [
+            "Lille",
+            "Calais",
+            "Bruxelles",
+            "Péronne"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A1",
+          "names": [
+            "Paris"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 0
+    },
+    {
+      "way": 627521397,
+      "approach": [
+        [
+          1.0741411,
+          49.3413809
+        ],
+        [
+          1.0739901,
+          49.3412472
+        ],
+        [
+          1.0737315,
+          49.3410426
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A13",
+          "names": [
+            "Paris",
+            "Évreux",
+            "Vernon",
+            "Elbeuf - est"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A13",
+          "names": [
+            "Caen",
+            "Le Havre"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 0
+    },
+    {
+      "way": 628920749,
+      "approach": [
+        [
+          6.9381912,
+          43.5447549
+        ],
+        [
+          6.9385298,
+          43.5446905
+        ],
+        [
+          6.9387264,
+          43.5446531
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A8",
+          "names": [
+            "Nice",
+            "Cannes"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A8",
+          "names": [
+            "Aix-en-Provence",
+            "Fréjus",
+            "Saint-Raphaël"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 0
+    },
+    {
+      "way": 680281567,
+      "approach": [
+        [
+          2.8681165,
+          50.1036502
+        ],
+        [
+          2.8686387,
+          50.1028949
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A1",
+          "names": [
+            "Lille",
+            "Calais"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A1",
+          "names": [
+            "Paris"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 0
+    },
+    {
+      "way": 680281577,
+      "approach": [
+        [
+          2.9002255,
+          50.3152111
+        ],
+        [
+          2.8991127,
+          50.3142355
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A1",
+          "names": [
+            "Arras-est",
+            "Amiens",
+            "Paris"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A26",
+          "names": [
+            "Cambrai",
+            "Reims",
+            "Metz",
+            "Nancy",
+            "Lyon"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 0
+    },
+    {
+      "way": 680281625,
+      "approach": [
+        [
+          2.2552867,
+          50.6692169
+        ],
+        [
+          2.2549558,
+          50.6695702
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A26",
+          "names": [
+            "Béthune",
+            "Reims",
+            "Paris"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A26",
+          "names": [
+            "Calais"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 1
+    },
+    {
+      "way": 680281640,
+      "approach": [
+        [
+          1.8092878,
+          50.1367436
+        ],
+        [
+          1.8086594,
+          50.1372348
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A16",
+          "names": [
+            "Berck",
+            "Boulogne",
+            "Calais"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A16",
+          "names": [
+            "Amiens",
+            "Paris"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 0
+    },
+    {
+      "way": 682384838,
+      "approach": [
+        [
+          0.2622383,
+          49.4795206
+        ],
+        [
+          0.262217,
+          49.4796926
+        ],
+        [
+          0.2622483,
+          49.4798016
+        ],
+        [
+          0.2624131,
+          49.4801425
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A29",
+          "names": [
+            "Pont de Tancarville",
+            "Le Havre",
+            "Rouen",
+            "Amiens",
+            "Calais"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A29",
+          "names": [
+            "Pont de Normandie",
+            "Caen",
+            "Le Mans"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 0
+    },
+    {
+      "way": 682710194,
+      "approach": [
+        [
+          2.1509666,
+          49.2101208
+        ],
+        [
+          2.151133,
+          49.2100787
+        ],
+        [
+          2.151361,
+          49.2100209
+        ],
+        [
+          2.15166,
+          49.2099421
+        ],
+        [
+          2.1520396,
+          49.2098221
+        ],
+        [
+          2.1522863,
+          49.2097476
+        ],
+        [
+          2.1525277,
+          49.2096608
+        ],
+        [
+          2.1527088,
+          49.2095899
+        ],
+        [
+          2.1538524,
+          49.2090783
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A16",
+          "names": [
+            "Beauvais",
+            "Amiens"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A16",
+          "names": [
+            "Paris"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 1
+    },
+    {
+      "way": 687500086,
+      "approach": [
+        [
+          3.8795848,
+          47.6590618
+        ],
+        [
+          3.8799518,
+          47.6590701
+        ],
+        [
+          3.8802981,
+          47.6590835
+        ],
+        [
+          3.880651,
+          47.6591006
+        ],
+        [
+          3.8808245,
+          47.6591121
+        ],
+        [
+          3.8810037,
+          47.6591216
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A6",
+          "names": [
+            "Paris"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A6",
+          "names": [
+            "Lyon"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 0
+    },
+    {
+      "way": 687601336,
+      "approach": [
+        [
+          5.6476043,
+          46.1580166
+        ],
+        [
+          5.6470634,
+          46.1575372
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A40",
+          "names": [
+            "Milan",
+            "Annecy",
+            "Genève"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A40",
+          "names": [
+            "Paris",
+            "Lyon"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 1
+    },
+    {
+      "way": 687601348,
+      "approach": [
+        [
+          5.8649911,
+          46.0657492
+        ],
+        [
+          5.8651451,
+          46.0658463
+        ],
+        [
+          5.8652104,
+          46.0658859
+        ],
+        [
+          5.8654274,
+          46.0660003
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A40",
+          "names": [
+            "Paris",
+            "Lyon",
+            "Oyonnax",
+            "Bellegarde"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A40",
+          "names": [
+            "Genève",
+            "Sᵗ Julien en G."
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 1
+    },
+    {
+      "way": 696344095,
+      "approach": [
+        [
+          2.2673007,
+          48.7171618
+        ],
+        [
+          2.2687135,
+          48.7167152
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A10",
+          "names": [
+            "Paris",
+            "Evry"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A10",
+          "names": [
+            "Versailles",
+            "Chartres",
+            "Orléans",
+            "Orsay"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 0
+    },
+    {
+      "way": 720137596,
+      "approach": [
+        [
+          -1.2055125,
+          46.8101041
+        ],
+        [
+          -1.2056974,
+          46.8101285
+        ],
+        [
+          -1.2058805,
+          46.8101605
+        ],
+        [
+          -1.2061727,
+          46.8102174
+        ],
+        [
+          -1.2065816,
+          46.8103094
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A83",
+          "names": [
+            "Bordeaux",
+            "La Rochelle",
+            "Niort"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A83",
+          "names": [
+            "Nantes"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 0
+    },
+    {
+      "way": 721927531,
+      "approach": [
+        [
+          3.9921492,
+          47.5093311
+        ],
+        [
+          3.9921184,
+          47.509548
+        ],
+        [
+          3.9920648,
+          47.5098487
+        ],
+        [
+          3.9920453,
+          47.5100112
+        ],
+        [
+          3.9920011,
+          47.5103567
+        ],
+        [
+          3.9919833,
+          47.5105481
+        ],
+        [
+          3.9919777,
+          47.5106085
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A6",
+          "names": [
+            "Paris"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A6",
+          "names": [
+            "Lyon"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 1
+    },
+    {
+      "way": 729700700,
+      "approach": [
+        [
+          7.2545417,
+          43.729628
+        ],
+        [
+          7.2551215,
+          43.729721
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A8",
+          "names": [
+            "Cannes"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A8",
+          "names": [
+            "Monaco",
+            "Menton",
+            "Gênes"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 0
+    },
+    {
+      "way": 730322861,
+      "approach": [
+        [
+          7.5811206,
+          48.51745
+        ],
+        [
+          7.5816399,
+          48.5175414
+        ],
+        [
+          7.5820826,
+          48.5176293
+        ],
+        [
+          7.5826789,
+          48.5177634
+        ],
+        [
+          7.5830074,
+          48.5178442
+        ],
+        [
+          7.5833309,
+          48.5179277
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A352",
+          "names": [
+            "Offenbourg",
+            "Illkirch-Graffenstaden",
+            "Entzheim",
+            "Port de Strasbourg"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A355",
+          "names": [
+            "Strasbourg"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 1
+    },
+    {
+      "way": 768084813,
+      "approach": [
+        [
+          -0.3281884,
+          47.5656856
+        ],
+        [
+          -0.3282387,
+          47.5654237
+        ],
+        [
+          -0.3282906,
+          47.5652098
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A11",
+          "names": [
+            "Angers",
+            "Nantes",
+            "Saumur",
+            "Tours"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A11",
+          "names": [
+            "Le Mans",
+            "Paris"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 0
+    },
+    {
+      "way": 768475054,
+      "approach": [
+        [
+          -0.2612539,
+          47.6671594
+        ],
+        [
+          -0.2615133,
+          47.6670309
+        ],
+        [
+          -0.2623133,
+          47.6666495
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A11",
+          "names": [
+            "Angers",
+            "Saumur",
+            "Nantes"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A11",
+          "names": [
+            "Le Mans",
+            "Paris"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 0
+    },
+    {
+      "way": 768782371,
+      "approach": [
+        [
+          -0.2073774,
+          47.7761904
+        ],
+        [
+          -0.2070457,
+          47.7764017
+        ],
+        [
+          -0.2067896,
+          47.7765769
+        ],
+        [
+          -0.206463,
+          47.7768265
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A11",
+          "names": [
+            "Angers",
+            "Saumur",
+            "Nantes"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A11",
+          "names": [
+            "Le Mans",
+            "Paris"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 1
+    },
+    {
+      "way": 769264531,
+      "approach": [
+        [
+          5.9220365,
+          45.7153255
+        ],
+        [
+          5.9220086,
+          45.7150078
+        ],
+        [
+          5.9220117,
+          45.7149128
+        ],
+        [
+          5.9220263,
+          45.7148285
+        ],
+        [
+          5.9220453,
+          45.7147658
+        ],
+        [
+          5.9220807,
+          45.7146928
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A41",
+          "names": [
+            "Genève",
+            "Annecy"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A41",
+          "names": [
+            "Lyon",
+            "Grenoble",
+            "Chambéry"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 1
+    },
+    {
+      "way": 769610248,
+      "approach": [
+        [
+          0.1280299,
+          48.0221552
+        ],
+        [
+          0.1283025,
+          48.0223809
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A11",
+          "names": [
+            "Paris",
+            "Rennes",
+            "Laval"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A11",
+          "names": [
+            "Nantes",
+            "Angers"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 0
+    },
+    {
+      "way": 769997158,
+      "approach": [
+        [
+          6.0565863,
+          45.4947567
+        ],
+        [
+          6.0555731,
+          45.4944572
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A43",
+          "names": [
+            "Sᵗ Jean de Mⁿᵉ",
+            "Albertville"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A43",
+          "names": [
+            "Genève",
+            "Lyon",
+            "Chambéry",
+            "Grenoble"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 1
+    },
+    {
+      "way": 770812840,
+      "approach": [
+        [
+          0.1892593,
+          48.0558234
+        ],
+        [
+          0.1881261,
+          48.0556145
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A28",
+          "names": [
+            "Le Havre",
+            "Rouen",
+            "Caen",
+            "Alençon"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A11",
+          "names": [
+            "Sillé-le-Guillaume",
+            "Coulaines",
+            "Le Mans - Z.I. Nord"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 0
+    },
+    {
+      "way": 771284524,
+      "approach": [
+        [
+          6.2464967,
+          45.5562219
+        ],
+        [
+          6.2463938,
+          45.5562354
+        ],
+        [
+          6.2462569,
+          45.5562601
+        ],
+        [
+          6.2461109,
+          45.5562927
+        ],
+        [
+          6.2459568,
+          45.5563386
+        ],
+        [
+          6.2458236,
+          45.5563886
+        ],
+        [
+          6.2457024,
+          45.556446
+        ],
+        [
+          6.2456177,
+          45.5564941
+        ],
+        [
+          6.245527,
+          45.5565568
+        ],
+        [
+          6.2454539,
+          45.5566125
+        ],
+        [
+          6.2453616,
+          45.5566976
+        ],
+        [
+          6.2452732,
+          45.5567987
+        ],
+        [
+          6.2451989,
+          45.5569003
+        ],
+        [
+          6.2451443,
+          45.5569879
+        ],
+        [
+          6.2450758,
+          45.5571082
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A43",
+          "names": [
+            "Milan",
+            "Turin",
+            "Tunnel du Fréjus",
+            "Sᵗ Jean de Mⁿᵉ"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A43",
+          "names": [
+            "Lyon",
+            "Grenoble",
+            "Chambéry",
+            "Albertville"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 1
+    },
+    {
+      "way": 771284533,
+      "approach": [
+        [
+          6.3057232,
+          45.3456532
+        ],
+        [
+          6.3059676,
+          45.3453836
+        ],
+        [
+          6.3061347,
+          45.3451992
+        ],
+        [
+          6.3063394,
+          45.3449733
+        ],
+        [
+          6.3065159,
+          45.344775
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A43",
+          "names": [
+            "Milan",
+            "Turin",
+            "Tunnel du Fréjus",
+            "Sᵗ Jean de Mⁿᵉ"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A43",
+          "names": [
+            "Lyon",
+            "Grenoble",
+            "Chambéry",
+            "Albertville"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 0
+    },
+    {
+      "way": 771372618,
+      "approach": [
+        [
+          5.6048781,
+          45.5721024
+        ],
+        [
+          5.6052158,
+          45.572428
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A43",
+          "names": [
+            "Lyon",
+            "La Tour du Pin"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A43",
+          "names": [
+            "Genève",
+            "Chambéry"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 1
+    },
+    {
+      "way": 771858562,
+      "approach": [
+        [
+          5.963193,
+          45.346132
+        ],
+        [
+          5.963186,
+          45.3460658
+        ],
+        [
+          5.9631819,
+          45.3459914
+        ],
+        [
+          5.9631826,
+          45.3458725
+        ],
+        [
+          5.9631891,
+          45.345791
+        ],
+        [
+          5.9632065,
+          45.3457028
+        ],
+        [
+          5.9632378,
+          45.3456012
+        ],
+        [
+          5.96328,
+          45.3454986
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A41",
+          "names": [
+            "Genève",
+            "Albertville",
+            "Chambéry"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A41",
+          "names": [
+            "Grenoble"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 1
+    },
+    {
+      "way": 772121311,
+      "approach": [
+        [
+          5.4198861,
+          46.6660986
+        ],
+        [
+          5.4208711,
+          46.6658114
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A39",
+          "names": [
+            "Strasbourg",
+            "Dole"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A39",
+          "names": [
+            "Lyon",
+            "Bourg en B."
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 0
+    },
+    {
+      "way": 775694748,
+      "approach": [
+        [
+          -0.6558593,
+          46.3882701
+        ],
+        [
+          -0.6559417,
+          46.388308
+        ],
+        [
+          -0.6560436,
+          46.3883668
+        ],
+        [
+          -0.6561548,
+          46.3884443
+        ],
+        [
+          -0.6562409,
+          46.3885187
+        ],
+        [
+          -0.6563141,
+          46.3886
+        ],
+        [
+          -0.6563814,
+          46.3886864
+        ],
+        [
+          -0.6564439,
+          46.3887896
+        ],
+        [
+          -0.6564796,
+          46.3888663
+        ],
+        [
+          -0.6565169,
+          46.3889733
+        ],
+        [
+          -0.6565375,
+          46.3890608
+        ],
+        [
+          -0.6565637,
+          46.3892255
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A83",
+          "names": [
+            "Angers",
+            "Nantes",
+            "Cholet",
+            "La Roche-sur-Yon",
+            "Les Sables-d'Olonne"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A83",
+          "names": [
+            "Bordeaux",
+            "Limoges",
+            "Poitiers",
+            "Niort - Nord"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 0
+    },
+    {
+      "way": 793484358,
+      "approach": [
+        [
+          6.8519952,
+          47.5903503
+        ],
+        [
+          6.8525706,
+          47.5906229
+        ],
+        [
+          6.8529595,
+          47.5907957
+        ],
+        [
+          6.853264,
+          47.5909069
+        ],
+        [
+          6.8536891,
+          47.5910272
+        ],
+        [
+          6.8539868,
+          47.5910914
+        ],
+        [
+          6.8543985,
+          47.5911538
+        ],
+        [
+          6.8547311,
+          47.5911954
+        ],
+        [
+          6.8550932,
+          47.5912388
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A36",
+          "names": [
+            "Mulhouse",
+            "Belfort",
+            "S 10"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A36",
+          "names": [
+            "Paris",
+            "Lyon",
+            "Montbéliard",
+            "S 5 S 7"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 1
+    },
+    {
+      "way": 826110305,
+      "approach": [
+        [
+          2.9773373,
+          50.4342309
+        ],
+        [
+          2.9778754,
+          50.4335051
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A21",
+          "names": [
+            "Douai"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A21",
+          "names": [
+            "Lens",
+            "Hénin-Beaumont – centre"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 0
+    },
+    {
+      "way": 849593523,
+      "approach": [
+        [
+          -0.737737,
+          48.1071969
+        ],
+        [
+          -0.7376878,
+          48.1071719
+        ],
+        [
+          -0.7375516,
+          48.107099
+        ],
+        [
+          -0.7371424,
+          48.1068605
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A81",
+          "names": [
+            "Le Mans"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A81",
+          "names": [
+            "Fougères",
+            "Rennes"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 0
+    },
+    {
+      "way": 975271599,
+      "approach": [
+        [
+          0.6799844,
+          47.3031264
+        ],
+        [
+          0.6804513,
+          47.3030253
+        ],
+        [
+          0.6809184,
+          47.3029261
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A10",
+          "names": [
+            "Bordeaux"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A10",
+          "names": [
+            "Paris"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 0
+    },
+    {
+      "way": 989694461,
+      "approach": [
+        [
+          0.7364757,
+          47.4532518
+        ],
+        [
+          0.7367195,
+          47.4531734
+        ],
+        [
+          0.7370965,
+          47.4530526
+        ],
+        [
+          0.7373466,
+          47.4529626
+        ],
+        [
+          0.7376596,
+          47.4528397
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A10",
+          "names": [
+            "Le Mans",
+            "Paris",
+            "Blois"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A10",
+          "names": [
+            "Angers",
+            "Vierzon",
+            "Bordeaux",
+            "Tours"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 1
+    },
+    {
+      "way": 990705429,
+      "approach": [
+        [
+          1.3464774,
+          47.6219698
+        ],
+        [
+          1.3463732,
+          47.6224313
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A10",
+          "names": [
+            "Bordeaux",
+            "Tours",
+            "Amboise"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A10",
+          "names": [
+            "Paris",
+            "Orléans"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 0
+    },
+    {
+      "way": 1093660635,
+      "approach": [
+        [
+          3.6522767,
+          47.7971886
+        ],
+        [
+          3.6517248,
+          47.7974669
+        ],
+        [
+          3.6514427,
+          47.7976093
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A6",
+          "names": [
+            "Paris"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A6",
+          "names": [
+            "Lyon",
+            "Chalon sur Saone",
+            "Dijon"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 0
+    },
+    {
+      "way": 1215193639,
+      "approach": [
+        [
+          0.4463866,
+          47.3302262
+        ],
+        [
+          0.4463306,
+          47.3304221
+        ],
+        [
+          0.4462871,
+          47.3305911
+        ],
+        [
+          0.4462467,
+          47.3307577
+        ],
+        [
+          0.4462157,
+          47.3309255
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A85",
+          "names": [
+            "Nantes",
+            "Angers",
+            "Saumur"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A85",
+          "names": [
+            "Lyon",
+            "Tours",
+            "Azay le Rideau",
+            "Villandry"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 0
+    },
+    {
+      "way": 1215965660,
+      "approach": [
+        [
+          3.0218553,
+          48.0366138
+        ],
+        [
+          3.0210487,
+          48.036254
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A19",
+          "names": [
+            "Orléans",
+            "Montargis"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A19",
+          "names": [
+            "Sens"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 0
+    },
+    {
+      "way": 1234491630,
+      "approach": [
+        [
+          -0.8273398,
+          47.084469
+        ],
+        [
+          -0.8272422,
+          47.0846349
+        ],
+        [
+          -0.8271407,
+          47.0848052
+        ],
+        [
+          -0.8270253,
+          47.0849998
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A87",
+          "names": [
+            "Angers"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A87",
+          "names": [
+            "La Rochelle",
+            "Niort",
+            "La Roche-sur-Yon"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 0
+    },
+    {
+      "way": 1239498997,
+      "approach": [
+        [
+          -1.05074,
+          46.9021909
+        ],
+        [
+          -1.0516769,
+          46.9021723
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A87",
+          "names": [
+            "La Rochelle",
+            "Niort",
+            "La Roche-sur-Yon"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A87",
+          "names": [
+            "Angers",
+            "Cholet"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 0
+    },
+    {
+      "way": 1270960130,
+      "approach": [
+        [
+          2.0713264,
+          50.0299713
+        ],
+        [
+          2.071993,
+          50.0301838
+        ],
+        [
+          2.0722128,
+          50.0302881
+        ],
+        [
+          2.0724017,
+          50.0304131
+        ],
+        [
+          2.0726813,
+          50.0306905
+        ],
+        [
+          2.0728522,
+          50.0308302
+        ],
+        [
+          2.0731233,
+          50.030947
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A16",
+          "names": [
+            "Abbeville",
+            "Boulogne",
+            "Rouen"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A16",
+          "names": [
+            "Amiens",
+            "Paris"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 0
+    },
+    {
+      "way": 1302653573,
+      "approach": [
+        [
+          2.2436158,
+          49.9333184
+        ],
+        [
+          2.2437322,
+          49.9326507
+        ],
+        [
+          2.2437796,
+          49.9323989
+        ],
+        [
+          2.2438033,
+          49.9323139
+        ],
+        [
+          2.2438404,
+          49.9322236
+        ],
+        [
+          2.2438999,
+          49.9321331
+        ],
+        [
+          2.2439434,
+          49.9320826
+        ],
+        [
+          2.2439899,
+          49.932038
+        ],
+        [
+          2.2440534,
+          49.9319902
+        ],
+        [
+          2.2441205,
+          49.9319496
+        ],
+        [
+          2.2441801,
+          49.9319177
+        ],
+        [
+          2.2442512,
+          49.9318909
+        ],
+        [
+          2.2443484,
+          49.9318593
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A16",
+          "names": [
+            "Calais Abbeville"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A16",
+          "names": [
+            "Paris Reims Rouen Amiens-Ouest"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 1
+    },
+    {
+      "way": 1305532716,
+      "approach": [
+        [
+          2.3844981,
+          49.8611388
+        ],
+        [
+          2.3849465,
+          49.8611943
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A29",
+          "names": [
+            "Saint-Quentin",
+            "Reims",
+            "A1 Paris-Est",
+            "Lille"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A29",
+          "names": [
+            "Amiens",
+            "Rouen Calais",
+            "A16 Paris-Ouest"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 0
+    },
+    {
+      "way": 1307985249,
+      "approach": [
+        [
+          3.2964214,
+          49.8114354
+        ],
+        [
+          3.2969079,
+          49.8111693
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A26",
+          "names": [
+            "Laon",
+            "Reims"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A26",
+          "names": [
+            "Cambrai",
+            "Calais",
+            "Lille",
+            "Amiens",
+            "A1 Paris"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 0
+    },
+    {
+      "way": 1347591789,
+      "approach": [
+        [
+          4.8446349,
+          44.1109663
+        ],
+        [
+          4.8442808,
+          44.110887
+        ],
+        [
+          4.8442181,
+          44.1108682
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A7",
+          "names": [
+            "Marseille",
+            "Avignon"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A7",
+          "names": [
+            "Lyon",
+            "Orange-centre",
+            "A 9 (Nîmes)"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 1
+    },
+    {
+      "way": 1356141764,
+      "approach": [
+        [
+          4.7500218,
+          46.1027006
+        ],
+        [
+          4.7499725,
+          46.1024722
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A6",
+          "names": [
+            "Paris",
+            "Mâcon"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A6",
+          "names": [
+            "Lyon",
+            "Villefranche-sur-Saône"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 0
+    },
+    {
+      "way": 1369732537,
+      "approach": [
+        [
+          2.4837534,
+          48.9751942
+        ],
+        [
+          2.4843168,
+          48.9748466
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A3",
+          "names": [
+            "Charles de Gaulle",
+            "Senlis",
+            "Lille"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A104",
+          "names": [
+            "Bobigny",
+            "Saint-Denis",
+            "Paris",
+            "Garonor"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 0
+    },
+    {
+      "way": 1391903335,
+      "approach": [
+        [
+          1.6906444,
+          50.4104114
+        ],
+        [
+          1.6909009,
+          50.4099444
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A16",
+          "names": [
+            "Le Touquet",
+            "Boulogne",
+            "Calais"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A16",
+          "names": [
+            "Abbeville",
+            "Rouen",
+            "Paris"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 1
+    },
+    {
+      "way": 1396466798,
+      "approach": [
+        [
+          5.0352764,
+          45.8250341
+        ],
+        [
+          5.0350146,
+          45.8252612
+        ],
+        [
+          5.034869,
+          45.8253939
+        ],
+        [
+          5.0347509,
+          45.8255062
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A42",
+          "names": [
+            "Lyon"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A42",
+          "names": [
+            "Strasbourg",
+            "Genève",
+            "Bourg-en-Bresse"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 0
+    },
+    {
+      "way": 1451914673,
+      "approach": [
+        [
+          4.628037,
+          49.6411536
+        ],
+        [
+          4.6279138,
+          49.6412513
+        ],
+        [
+          4.6274669,
+          49.6416605
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A34",
+          "names": [
+            "Reims",
+            "Rethel"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A34",
+          "names": [
+            "Liège",
+            "Charleroi",
+            "Charleville-Mézières"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 0
+    },
+    {
+      "way": 1454536501,
+      "approach": [
+        [
+          3.6240441,
+          45.8794887
+        ],
+        [
+          3.6233884,
+          45.8800206
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A89",
+          "names": [
+            "Bordeaux",
+            "Clermont-Ferrand"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A89",
+          "names": [
+            "Lyon",
+            "Saint-Étienne",
+            "Roanne"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 0
+    },
+    {
+      "way": 1496015827,
+      "approach": [
+        [
+          3.8738183,
+          43.5753394
+        ],
+        [
+          3.8739445,
+          43.5749226
+        ]
+      ],
+      "branches": [
+        {
+          "route": "A709",
+          "names": [
+            "Aéroport Méditérannée",
+            "Palavas les Flots",
+            "La Grande Motte",
+            "Carnon",
+            "Nîmes",
+            "Lyon"
+          ],
+          "lanes": 1,
+          "toll": false
+        },
+        {
+          "route": "A709",
+          "names": [
+            "Sète",
+            "Béziers",
+            "Toulouse",
+            "Barcelone"
+          ],
+          "lanes": 1,
+          "toll": false
+        }
+      ],
+      "straight": 1
+    }
+  ]
+}

@@ -100,7 +100,17 @@ def feature_id(feats, i):
 
 def way_ids(feats, i):
     """OSM ways joined into this generated road; their directed geometry is matched separately."""
-    return frozenset(int(wid) for _, _, wid, _ in roads.lane_tag_parts(feats, i) if wid is not None)
+    parts = roads.lane_tag_parts(feats, i)
+    ids = {str(wid) for _, _, wid, _ in parts if str(wid).isdecimal()}
+    import lanesections
+
+    # Native lane sections keep the clipped source intervals and clear the
+    # old whole-road lane tags. Preserve the identity of that actual section.
+    table = feats.rules.get('src_ways')
+    if table is not None and lanesections.profile(feats, i):
+        ids.update(wid for rec, a, b in table.for_feature(i) if b-a > 1e-5
+                   and (wid := railtags.way_id(str(rec))))
+    return frozenset(map(int, ids))
 
 
 def outline(value, line, frame=None, left_hand=False, link=False):
@@ -137,7 +147,7 @@ class Context(signcontext.Context):
                 continue
             fid = feature_id(feats, i)
             link = is_link(feats, i)
-            aliases = way_ids(feats, i) if value.oneway and value.cls in ('motorway', 'trunk') and not link else frozenset()
+            aliases = way_ids(feats, i) if value.oneway and value.cls in ('motorway', 'trunk') else frozenset()
             for ring in roads.ground_parts(feats, i):
                 if len(ring) < 2:
                     continue

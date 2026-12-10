@@ -7,6 +7,7 @@ What changed in each release of BeamNG.Earth, newest first.
 ### Fixed
 
 - Restored French motorway ramp edge lines, merge-lane markings, and chevrons on supported paved areas.
+- Restored French overhead destination boards at mapped motorway entry forks where the rendered lanes support the sign.
 
 ## 1.11.2 beta (2026-12-06)
 

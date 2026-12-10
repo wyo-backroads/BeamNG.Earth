@@ -243,12 +243,12 @@ def source_pavements(frame, obj, context, left_hand=False):
     return context.pavements(frame, np.asarray(extra['approach']), left_hand)
 
 
-def _candidate(pavements, q, direction, ids, *, exact=False, classes=signs.MAIN_CLASSES):
+def _candidate(pavements, q, direction, ids, *, exact=False, classes=signs.MAIN_CLASSES, link=False):
     choices = []
     for i in signs._near_rows(pavements, q, 30.):
         row = pavements[i]
         fid, sp, line, width = row
-        if sp.link or not sp.oneway or sp.cls not in classes:
+        if bool(sp.link) != link or not sp.oneway or sp.cls not in classes:
             continue
         wid = signs._way_id(fid)
         is_deck = getattr(sp, 'deck', False)

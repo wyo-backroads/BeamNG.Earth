@@ -480,7 +480,8 @@ def compose(content, exit=False, distance='', lanes=2, roadside=False, confirmat
                 b['badge_scale'] = max(.08, (available-MARK_GUTTER)/(b['badge_column']-MARK_GUTTER))
                 b['badge_column'] = MARK_GUTTER+b['badge_scale']*(b['badge_column']-MARK_GUTTER)
     pitch = cap*1.55
-    arrow_band = .90 if arrow_lanes else 0.
+    entry_arrow = content.get('fr_entry_arrow') if branch_lanes else None
+    arrow_band = .90 if arrow_lanes and not entry_arrow else 0.
     panels = []
     # Exit arrows normally belong in the header. Lane arrows stay with the
     # normal destinations when an additional brown register is present.
@@ -492,7 +493,7 @@ def compose(content, exit=False, distance='', lanes=2, roadside=False, confirmat
         if i == arrow_panel:
             height += arrow_band
         panels.append(dict(b, height=height, cap=cap, margin=margin,
-                           arrow_lanes=arrow_lanes if i == arrow_panel else 0))
+                           arrow_lanes=arrow_lanes if i == arrow_panel and not entry_arrow else 0))
     panels.extend(dict(colour='yellow', names=[], height=.55, itineraries=row) for row in itinerary_rows)
     if header:
         panels.insert(0, dict(colour='white', names=[], height=.58, header=True,
@@ -500,6 +501,8 @@ def compose(content, exit=False, distance='', lanes=2, roadside=False, confirmat
                              numbered_badge=full_size_advance,
                              itinerary=chip, itinerary_width=chip_width,
                              exit_arrow=not bool(distance), side=side))
+    if entry_arrow:
+        panels.insert(0, dict(colour='blue', names=[], height=.90, entry_arrow=entry_arrow))
     route_height = .44*len(route_rows)
     height = sum(p['height'] for p in panels)+GAP*max(0, len(panels)-1)
     cursor = height
@@ -860,6 +863,9 @@ def draw(mesh, plan, x=0., bottom=0.):
         z = bottom+(p['top']+p['bottom'])/2
         fr.board(mesh, width, p['height'], z, colour_index(p['colour']),
                  edge=CREAM if p['colour'] == 'brown' else sm.WHITE if p['colour'] in LIGHT_LETTERS else sm.BLACK, r=.035)
+        if entry_arrow := p.get('entry_arrow'):
+            arrow(mesh, entry_arrow*(width/2-.60), z-.34, .68, entry_arrow, 'blue')
+            continue
         if p.get('header'):
             if p['ref']:
                 number = ('N°' if p.get('numbered_badge') else '')+p['ref']

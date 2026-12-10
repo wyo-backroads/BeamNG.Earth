@@ -28,7 +28,7 @@ import throughsigns
 import travelboards
 
 log = logging.getLogger('earthd.highwaysigns')
-FRANCE_LAYOUT_VERSION = 26
+FRANCE_LAYOUT_VERSION = 27
 FRANCE_OVERLAY_DIR = Path(__file__).with_name('data') / 'fr_signs'
 FRANCE_MATCH_M = 150.
 FRANCE_MAIN_TAGS = ('highway', 'ref', 'lanes', 'int_ref', 'oneway', 'motorroad', 'expressway')
@@ -301,6 +301,7 @@ class Source:
         if euguardrails.enabled():
             import frdestinationfallbacks
             import frdistanceboards
+            import frentrygantries
             import frhighwaysigns
             import frinterchange
             import frmillauapproachsigns
@@ -317,7 +318,7 @@ class Source:
                       frdistanceboards.version(), frtollsource.version(), frsos.version(),
                       frscenery.version(), frnextservice.version(), frinterchange.version(), frrappel.version(),
                       frhighwaysigns.tourism_version(), frdestinationfallbacks.version(), frspeedsurvey.version(),
-                      frsubstitution.version(), frmillauapproachsigns.VERSION)
+                      frsubstitution.version(), frmillauapproachsigns.VERSION, frentrygantries.version())
         return (result,travelboards.version()) if self.boards is not None else result
 
     def french_overlay_version(self, frame, box):
@@ -614,6 +615,7 @@ def build_tile(md, frame, tx, ty, elev, chunks=(), left_hand=False, mph=True, ur
         if french:
             import euguardrails
             import frdistanceboards
+            import frentrygantries
             import frhighway_refs
             import frhighwaysigns
             import frinterchange
@@ -657,8 +659,14 @@ def build_tile(md, frame, tx, ty, elev, chunks=(), left_hand=False, mph=True, ur
             def guides(margin=0.):
                 nonlocal planned
                 if planned is None:
-                    planned = guide_layout(frame, objects, context, box, elev, chunks, left_hand, mph, french=True,
-                                           neighbour_margin=max(margin, decor_margin), include_neighbours=True)
+                    reach = max(margin, decor_margin)
+                    roadside, overheads = guide_layout(frame, objects, context, box, elev, chunks, left_hand, mph,
+                                                       french=True, neighbour_margin=reach, include_neighbours=True)
+                    x0, y0, x1, y1 = box
+                    area = (x0-reach, y0-reach, x1+reach, y1+reach)
+                    entries = _optional_french('motorway entry gantries', frentrygantries.placements, [],
+                                               frame, context, area, elev, chunks, left_hand, roadside + overheads)
+                    planned = roadside, overheads + entries
                 return planned
 
             def nearby_guides():
