@@ -1,6 +1,6 @@
 """French local direction signs tied to the roads and shoulders drawn in a tile."""
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import math
 import re
 import unicodedata
@@ -17,7 +17,7 @@ import geotiles
 import signplacement
 import townsigns
 
-SIGNATURE = 'fr-local-directions-26'
+SIGNATURE = 'fr-local-directions-28'
 CHECKED_ROUTING = 6     # the priority catalogue's routing version whose route faces compare competing turns
 SOURCE_ORDER = {'reviewed': -1, 'relation': 0, 'road': 1, 'route': 2, 'legacy_route': 3, 'network': 4}
 LOCAL = frozenset(
@@ -32,6 +32,7 @@ MATCH_M = 6.0
 LOCAL_STATIONS = (8.0, 12.0, 5.0, 16.0, 21.0, 27.0, 34.0)
 ADVANCE_STATIONS = (100.0, 90.0, 110.0, 80.0, 120.0, 70.0, 65.0)
 ROUNDABOUT_ADVANCE_M = 100.0
+ROUNDABOUT_OWNER_WIDTH_M = 2.78
 ADVANCE_REACH_M = 128.0
 REVIEWED_REACH_M = 246.0
 CONTINUATION_M = 170.0
@@ -263,6 +264,7 @@ class RoadGraph:
             and (sp.cls != 'motorway' or sp.link or fid in roundabouts or fid in (route_tags or {}))
         ]
         self.ids = [fid for fid, _, _ in eligible]
+        self.route_tags = route_tags or {}
         self.parts = [
             (sp, np.asarray(line, dtype=float), way_ids.get(fid), fid in roundabouts)
             for fid, sp, line in eligible
@@ -510,6 +512,7 @@ class Site:
     unlabelled: tuple = ()
     diagram_turns: dict | None = None
     paired_exits: tuple = ()
+    ring_key: frozenset | None = None
 
 
 def _near_box(box, p, margin):
@@ -1115,6 +1118,100 @@ def _same_outgoing_road(graph, first, second):
     return False
 
 
+def _same_roundabout_incoming(graph, first, second, traces):
+    """Compare two same-grade directed approaches along their incoming alignment."""
+    a, b = first.approach, second.approach
+    if first.ring_key != second.ring_key or abs(a.vertex[2] - b.vertex[2]) > 1.15:
+        return False
+    separation = _length(a.vertex[:2] - b.vertex[:2])
+    if separation > 6. or not a.allows(False) or not b.allows(False):
+        return False
+    if a.part == b.part:
+        return a.sense == b.sense
+    same_way = (a.way is not None and a.way == b.way) or graph.ids[a.part] == graph.ids[b.part]
+    lane_pair = (first.ring_key is not None and a.spec.oneway and b.spec.oneway
+                 and a.spec.cls == b.spec.cls and a.spec.link == b.spec.link)
+    # Two physical lanes may share a mouth, but don't conflate neighbouring full roads or a separate slip.
+    tracks = (traces[a.key], traces[b.key])
+    if lane_pair and not same_way:
+        narrow = max(a.spec.width, b.spec.width) <= 5.
+        tail_a, tail_b = a.line[-1], b.line[-1]
+        common_tail = _length(tail_a[:2] - tail_b[:2]) < .6 and abs(tail_a[2] - tail_b[2]) < .65
+        route_a, route_b = (graph.route_tags.get(graph.ids[arm.part], {}) for arm in (a, b))
+        name_a, name_b = (_name(r.get('name') or '') for r in (route_a, route_b))
+        refs_a, refs_b = (_route_refs(r.get('ref')) for r in (route_a, route_b))
+        same_route = bool(set(refs_a).intersection(refs_b)) or bool(name_a and name_a == name_b)
+        conflict = bool(refs_a and refs_b and not set(refs_a).intersection(refs_b))
+        lane_pair = not conflict and (narrow or common_tail or same_route)
+    if not lane_pair and separation > 2.75:
+        return False
+    limit = 4.65 if lane_pair else .75 if same_way else .45
+    stations = np.array([5., 14., 20.]) if lane_pair else np.array([5., 14.])
+    for line, other in (tracks, tracks[::-1]):
+        if furniture._arclen(line)[-1] < stations[-1]:
+            return False
+        probes, travel = furniture._at(line, stations)
+        along = furniture._project(other, probes[:, :2])
+        feet, tangent = furniture._at(other, along)
+        if (np.any(dnp.norm(probes[:, :2] - feet[:, :2], axis=1) > limit)
+                or np.any(np.abs(probes[:, 2] - feet[:, 2]) > .65)
+                or np.any((travel * tangent).sum(axis=1) < .95)):
+            return False
+    return True
+
+
+def _one_diagram_per_approach(graph, sites):
+    """Keep one face per physical approach and select its incoming track before tile ownership."""
+    ordinary, diagrams = [], []
+    for site in sites:
+        (diagrams if site.ring or site.plan.get('junction') in ('roundabout', 'mini') else ordinary).append(site)
+    ordered = sorted(diagrams, key=lambda site: (
+        not site.plan.get('reviewed', False),
+        min((_source_priority(panel) for _, panel in site.outlets), default=SOURCE_ORDER['network']),
+        'at' not in site.plan, site.plan['id'],
+    ))
+    traces = {s.approach.key: _approach_line(graph, s.approach, 26.) for s in ordered}
+    families = []
+    for site in ordered:
+        neighbours = [group for group in families if any(
+            _same_roundabout_incoming(graph, site, other, traces) for other in group)]
+        if not neighbours:
+            families.append([site])
+            continue
+        target = neighbours[0]
+        target.append(site)
+        for other in neighbours[1:]:
+            target.extend(other)
+        families = [group for group in families if all(group is not other for other in neighbours[1:])]
+    chosen = []
+    priority = {id(site): i for i, site in enumerate(ordered)}
+    for family in families:
+        family.sort(key=lambda site: priority[id(site)])
+        primary = family[0]
+        if len(family) == 1 or primary.plan.get('reviewed'):
+            chosen.append(primary)
+            continue
+        right = _right(_incoming_direction(primary.approach))
+
+        def track_order(site):
+            arm = site.approach
+            path = _approach_line(graph, arm, 146., stop_at_junction=True,
+                                  pass_minor_branches=True, paired_exits=site.paired_exits)
+            length = furniture._arclen(path)[-1]
+            point, _ = furniture._at(path, np.array([20.]))
+            offset = float(dnp.dot(point[0, :2] - primary.approach.vertex[:2], right))
+            full = length >= ROUNDABOUT_ADVANCE_M + 9.
+            return not full, 0. if full else -length, -offset, graph.ids[arm.part], priority[id(site)]
+
+        arm = min(family, key=track_order).approach
+        chosen.append(replace(primary, approach=arm,
+                              outlets=[outlet for site in family for outlet in site.outlets],
+                              network=tuple(outlet for site in family for outlet in site.network),
+                              unlabelled=tuple(sorted({turn for site in family for turn in site.unlabelled})),
+                              paired_exits=tuple(dict.fromkeys(outlet for site in family for outlet in site.paired_exits))))
+    return [*ordinary, *chosen]
+
+
 def _roundabout_outlet_names(graph, path, outgoing, known, outlet_routes, route_tags):
     """A local fingerpost can identify the street at an otherwise unsigned exit."""
     if (len({(arm.part, arm.sense) for arm in outgoing}) < 3
@@ -1141,6 +1238,7 @@ def _roundabout_outlet_names(graph, path, outgoing, known, outlet_routes, route_
 def _roundabout_approaches(frame, graph, rings, sites, box, french, route_tags, outlet_routes):
     """One advance board per live entry, using signed names before topology."""
     for path, known in rings:
+        ring_key = frozenset(arm.part for arm in path)
         polygon = np.concatenate([part.line[:-1, :2] for part in path])
         centred = polygon - polygon.mean(axis=0)
         x, y = centred.T
@@ -1159,6 +1257,7 @@ def _roundabout_approaches(frame, graph, rings, sites, box, french, route_tags, 
                 continue
             site = sites.get(arm.key)
             if site is not None and site.plan.get('reviewed'):
+                site.ring_key = ring_key
                 continue
             travel = _incoming_direction(arm)
             turns = {leave.key: turn for leave in outgoing if leave.key != arm.key
@@ -1189,6 +1288,7 @@ def _roundabout_approaches(frame, graph, rings, sites, box, french, route_tags, 
                 ident = f'junction/{graph.ids[arm.part]}/{lon:.7f},{lat:.7f}/{arm.sense}'
                 site = sites[arm.key] = Site({'id': ident, 'advance_only': True}, arm, [], True)
             if site is not None:
+                site.ring_key = ring_key
                 verified = {leave.key for leave, panel in names if panel.get('verified_outlet')}
                 if verified:
                     site.outlets[:] = [(leave, panel) for leave, panel in site.outlets
@@ -1464,8 +1564,6 @@ def _position(
     advance_hosts=None,
     owner_width=None,
     roundabout=False,
-    compact_roundabout=False,
-    close_diagram=False,
 ):
     length = furniture._arclen(line)[-1]
     if across and (mount_distance := plan.get('across_mount_m')):
@@ -1481,18 +1579,16 @@ def _position(
         site = _xy(frame, plan[fixed_key])
         station = furniture._project(line, site[None])[0]
         maximum = REVIEWED_REACH_M if advance else 38.0
-        fits_station = not roundabout or abs(station - ROUNDABOUT_ADVANCE_M) < .5
-        if fits_station and 2.0 <= station <= min(maximum, length - 9.0):
-            points, outward = furniture._at(line, np.array([station]))
+        target = ROUNDABOUT_ADVANCE_M if roundabout else station
+        if abs(station - target) < .5 and 2.0 <= target <= min(maximum, length - 9.0):
+            points, outward = furniture._at(line, np.array([station, target]))
             offset = float(dnp.matmul(site - points[0, :2], _right(-outward[0])))
             if half <= offset <= half + 9.0:
-                candidates.append((station, site, None))
+                if roundabout:
+                    site = points[1, :2] + _right(-outward[1]) * offset
+                candidates.append((target, site, None))
     if roundabout:
         stations = (ROUNDABOUT_ADVANCE_M,)
-        if compact_roundabout:
-            stations += (90., 110., 80., 120., 70., 130., 60., 50., 42., 35.)
-            if close_diagram and 0 < (approach.spec.kmh or 0) <= 50:
-                stations += (30., 25.)
     else:
         stations = ADVANCE_STATIONS if advance else LOCAL_STATIONS
     if advance and not roundabout and 'advance_anchor' in plan:
@@ -1955,7 +2051,7 @@ def add(
     result.extend(_sign_island_arrows(graph, sign_islands, ground_roads, mesh, clearance, decks,
                                      pavement_rings, covered_routes))
     candidates = []
-    for site in sites.values():
+    for site in _one_diagram_per_approach(graph, sites.values()):
         at = site.approach.vertex
         urban = _urban(frame, at, site.approach.spec, urban_fn)
         locality = _settlement(at[:2], urban, places)
@@ -2085,12 +2181,12 @@ def add(
             line = _approach_line(approach_graph, approach, reach=reach, stop_at_junction=True,
                                   pass_minor_branches=roundabout and urban,
                                   paired_exits=site.paired_exits if roundabout and urban and approach_graph is graph else ())
-            owner_width = (fallback or choices[0])[width_at]
+            owner_width = ROUNDABOUT_OWNER_WIDTH_M if roundabout and not plan.get('reviewed') else (
+                fallback or choices[0])[width_at]
             for diagram in choices:
                 hit = _position(frame, plan, approach, line, diagram[width_at], clearance, advance=True,
                                 advance_hosts=None if roundabout else hosts, owner_width=owner_width,
-                                roundabout=roundabout, compact_roundabout=compact,
-                                close_diagram=compact and diagram[width_at] == COMPACT_DIAGRAM_WIDTH_M)
+                                roundabout=roundabout)
                 if hit is not None and not mesh.excluded(hit[0], diagram[width_at]):
                     break
                 hit = None

@@ -9,6 +9,7 @@ import numpy as np
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parents[2] / "tools")]
 import frgore  # noqa: E402
+import furniture
 import frlocaldirections as directions
 import frroadmesh
 import frroundabouts
@@ -622,30 +623,14 @@ class LocalDirectionsTest(unittest.TestCase):
         self.assertIn('ÉLOYES', north['name'].upper())
         self.assertFalse(any(r['id'].startswith('junction/s/') for r in records))
 
-    def test_short_urban_roundabout_uses_a_clear_measured_geometry_board(self):
+    def test_short_urban_roundabout_omits_the_advance_board(self):
         _, rows = self.roundabout_case(exit_direction=1)
-        rows[0] = road('in', [(112., 128.), (175., 128.)], direction=1)
-        options = dict(data=[], roundabouts={'ring'}, urban_fn=lambda lat, lon: np.ones_like(lat, bool))
-        diagram, = directions.add(FRAME, rows, BOX, fr, signmesh.Mesh(), **options)
-        self.assertEqual(diagram['kind'], 'roundabout-advance')
-        self.assertEqual(diagram['distance_to_entry_m'], 50)
-        self.assertEqual(set(diagram['branches']), {'left', 'right', 'straight'})
-        self.assertEqual(diagram['panels'], [])
-
-        rows[0] = road('in', [(112., 128.), (175., 128.)], cls='service', direction=1)
-        self.assertEqual(directions.add(FRAME, rows, BOX, fr, signmesh.Mesh(), **options), [])
-
-    def test_compact_diagram_covers_a_short_low_speed_urban_entry(self):
-        _, rows = self.roundabout_case(exit_direction=1)
-        fid, spec, line, lon = road('in', [(137., 128.), (175., 128.)], direction=1)
         options = dict(data=[], town_entries=[], roundabouts={'ring'}, urban_fn=lambda lat, lon: np.ones_like(lat, bool))
-        rows[0] = fid, spec._replace(kmh=50), line, lon
-        board, = directions.add(FRAME, rows, BOX, fr, signmesh.Mesh(), **options)
-        self.assertEqual(board['kind'], 'roundabout-advance')
-        self.assertEqual(board['distance_to_entry_m'], 25)
-        self.assertEqual(set(board['branches']), {'left', 'straight', 'right'})
-        rows[0] = fid, spec._replace(kmh=70), line, lon
-        self.assertEqual(directions.add(FRAME, rows, BOX, fr, signmesh.Mesh(), **options), [])
+        for length, speed in ((99., 80), (99., 50), (63., 80), (38., 50)):
+            with self.subTest(length=length, speed=speed):
+                fid, spec, line, lon = road('in', [(175. - length, 128.), (175., 128.)], direction=1)
+                rows[0] = fid, spec._replace(kmh=speed), line, lon
+                self.assertEqual(directions.add(FRAME, rows, BOX, fr, signmesh.Mesh(), **options), [])
 
     def test_compact_diagram_uses_geometry_only_after_mapped_board_cannot_fit(self):
         plan, rows = self.roundabout_case(exit_direction=1)
@@ -817,6 +802,87 @@ class LocalDirectionsTest(unittest.TestCase):
         self.assertEqual(approach['distance_to_entry_m'], 100)
         self.assertTrue(all(panel['source'] == 'relation' for panel in approach['panels']))
         self.assertTrue(any(r['kind'] == 'direction-exit' for r in records))
+
+    def test_roundabout_short_alias_keeps_the_mapped_board_on_the_complete_approach(self):
+        plan, rows = self.roundabout_case(exit_direction=1)
+        rows.append(road('clipped-in', [(104., 128.30), (174.2, 128.30)], direction=1))
+        self.ways['clipped-in'] = 10
+        mapped = dict(plan, id='mapped', panels=[dict(panel, source='relation') for panel in plan['panels']])
+        options = dict(way_ids=self.ways, data=[mapped], roundabouts={'ring'},
+                       urban_fn=lambda lat, lon: np.ones_like(lat, bool))
+        for geometry in (rows, rows[::-1]):
+            with self.subTest(reverse=geometry is not rows):
+                records = directions.add(FRAME, geometry, BOX, fr, signmesh.Mesh(), **options)
+                approach, = [r for r in records if r['kind'] == 'roundabout-advance']
+                self.assertEqual(approach['id'], 'mapped/roundabout')
+                self.assertEqual(approach['source'], 'relation')
+                self.assertEqual(approach['distance_to_entry_m'], 100)
+                self.assertTrue(any(r['kind'] == 'direction-exit' for r in records))
+
+    def test_roundabout_groups_three_same_direction_lanes_but_keeps_slip_and_opposing_entries(self):
+        roads_at_mouth = [road(f'lane{i}', [(25., y), (175., y)], direction=1, width=3.2)
+                          for i, y in enumerate((128., 131.15, 134.3))]
+        roads_at_mouth.extend((road('slip', [(25., 126.), (175., 126.)], direction=1, width=3.2, link=True),
+                               road('opposing', [(175., 128.), (305., 128.)], direction=-1, width=3.2),
+                               road('upper', [(25., 128.), (175., 128.)], direction=1, width=3.2, z=6.)))
+        graph = directions.RoadGraph(roads_at_mouth, {}, ())
+        arms = [a for a in graph.arms(np.array([175., 130.]), 8.) if a.allows(False)]
+        sites = [directions.Site({'id': graph.ids[a.part]}, a, [], True, ring_key=frozenset({99})) for a in arms]
+        for ordered in (sites, sites[::-1]):
+            records = directions._one_diagram_per_approach(graph, ordered)
+            self.assertEqual({site.plan['id'] for site in records}, {'lane0', 'slip', 'opposing', 'upper'})
+            chosen = next(site for site in records if site.plan['id'] == 'lane0')
+            self.assertEqual(graph.ids[chosen.approach.part], 'lane0')
+
+    def test_roundabout_board_measures_the_connected_bend_at_100_m(self):
+        plan, rows = self.roundabout_case(exit_direction=1)
+        rows[0] = road('in', [(120., 128.), (175., 128.)])
+        rows.append(road('upstream', [(15., 151.), (65., 151.), (120., 128.)]))
+        _, records = self.place(rows, plan=plan, roundabouts={'ring'},
+                                urban_fn=lambda lat, lon: np.ones_like(lat, bool))
+        board, = [r for r in records if r['kind'] == 'roundabout-advance']
+        line = np.array([(175., 128.), (120., 128.), (65., 151.), (15., 151.)])
+        self.assertEqual(board['distance_to_entry_m'], 100)
+        self.assertAlmostEqual(furniture._project(line, np.array([board['pos'][:2]]))[0], 100., places=2)
+
+    def test_reviewed_roundabout_site_keeps_its_lateral_offset_at_exactly_100_m(self):
+        plan, rows = self.roundabout_case(exit_direction=1)
+        plan.update(junction='roundabout', reviewed=True, advance_site=coordinate(75.3, 121.), advance_only=True)
+        self.ways.update(n=4, e=5, s=6)
+        for panel, way in zip(plan['panels'], (4, 5, 6)):
+            panel.update(source='reviewed', way=way)
+        _, records = self.place(rows, plan=plan, roundabouts={'ring'})
+        board, = [r for r in records if r['kind'] == 'roundabout-advance']
+        self.assertEqual(board['id'], 'ring/1/roundabout')
+        self.assertAlmostEqual(board['pos'][0], 75., places=5)
+        self.assertAlmostEqual(board['pos'][1], 121., places=1)
+        self.assertEqual(board['distance_to_entry_m'], 100)
+
+    def test_urban_roundabout_omits_a_board_when_no_shoulder_fits_at_100_m(self):
+        plan, rows = self.roundabout_case(exit_direction=1)
+        original = directions.Clearance.face
+
+        def clear(self, point, *args, **kwargs):
+            return abs(point[0] - 75.) > .5 and original(self, point, *args, **kwargs)
+
+        with patch.object(directions.Clearance, 'face', clear):
+            _, records = self.place(rows, plan=plan, roundabouts={'ring'},
+                                    urban_fn=lambda lat, lon: np.ones_like(lat, bool))
+        self.assertTrue(records)
+        self.assertTrue(all(record['kind'] == 'direction-exit' for record in records))
+
+    def test_roundabout_owner_is_stable_across_a_tile_seam_with_different_legend_widths(self):
+        plan, rows = self.roundabout_case(exit_direction=1)
+        panels = [dict(panel, source='relation') for panel in plan['panels']]
+        panels[0]['names'] = ['Saint-Michel-Chef-Chef Centre et Parc Municipal']
+        mapped = dict(plan, id='mapped', panels=panels)
+        signs = []
+        for box, data in (((0., 0., 256., 122.1), [mapped]), ((0., 122.1, 256., 256.), [])):
+            records = directions.add(FRAME, rows, box, fr, signmesh.Mesh(), way_ids=self.ways, data=data,
+                                     roundabouts={'ring'}, urban_fn=lambda lat, lon: np.ones_like(lat, bool))
+            signs.extend(r for r in records if r['kind'] == 'roundabout-advance')
+        advance, = signs
+        self.assertEqual(advance['distance_to_entry_m'], 100)
 
     def test_roundabout_with_no_clear_100_m_site_does_not_add_a_closer_board(self):
         plan, rows = self.roundabout_case(exit_direction=1)

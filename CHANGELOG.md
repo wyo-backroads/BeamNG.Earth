@@ -12,6 +12,7 @@ What changed in each release of BeamNG.Earth, newest first.
 
 - Restored French motorway ramp edge lines, merge-lane markings, and chevrons on supported paved areas.
 - Restored French overhead destination boards at mapped motorway entry forks where the rendered lanes support the sign.
+- French roundabouts share one advance diagram across the lanes of each approach. The board stands 100 metres along the incoming road when there is a safe shoulder at that distance.
 
 ## 1.11.2 beta (2026-12-06)
 
