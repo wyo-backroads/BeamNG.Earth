@@ -19,7 +19,7 @@ import signplacement
 import signroads
 
 
-VERSION = 'fr-urban-furniture-3'
+VERSION = 'fr-urban-furniture-4'
 TREE = 'fr_street_tree'
 BOLLARD = 'fr_urban_bollard'
 RAIL = 'fr_corner_rail'
@@ -56,6 +56,7 @@ class Placement:
     ends: np.ndarray | None = None
     passage: np.ndarray | None = None
     frontage: bool = False
+    other_frontage: np.ndarray | None = None
 
     @property
     def clearance(self):
@@ -244,7 +245,7 @@ def _mapped_side(points, tangents, roads, width):
     return left*side[:, None]
 
 
-def _street_edge_candidates(frame, walk, fid, spec, geometry, slab, neighbours, roads, medians, group, large):
+def _street_edge_candidates(frame, walk, fid, spec, geometry, slab, neighbours, roads, medians, group, large, paired=False):
     """Use the available curb and keep the full prop clear of the passage behind it."""
     median, mapped = group == WHITE_MEDIAN_POST, bool(walk.get('mapped'))
     width = walk['w']
@@ -280,7 +281,8 @@ def _street_edge_candidates(frame, walk, fid, spec, geometry, slab, neighbours, 
             q = p+offset*out
             front = q+BOLLARD_RADIUS_M*np.array([out, -out, tangent, -tangent])
             if _covers(front, slab, neighbours):
-                yield Placement(group, q, .94, depth, frontage=not large)
+                opposite = q - (spec.width + 2. * offset) * out if paired else None
+                yield Placement(group, q, .94, depth, frontage=not large, other_frontage=opposite)
         else:
             q = p + (-.13 if mapped else WHITE_RAIL_OFFSET) * out
             ends = q + np.array([-WHITE_RAIL_HALF, WHITE_RAIL_HALF])[:, None] * tangent
@@ -439,6 +441,10 @@ def augment(frame, box, features, walks, rings, roads, drives, spots, barriers, 
                  for fid, (sp, line) in sorted(larger.items(), key=lambda pair: str(pair[0]))]
     medians = [r for r in arterials if _median_road(r[1])]
     runs, ends = _edge_runs(walks, by_road, larger, bool(rings))
+    post_sides = defaultdict(set)
+    for i, (group, *_) in runs.items():
+        if group == BOLLARD:
+            post_sides[walks[i]['fid']].add(walks[i]['side'])
     buildings = signplacement.Context(get_footprints=lambda: _building_outlines(rings))
     obstacles, used = None, None
     crossings = signplacement.Context(list(_crossing_rings(crossings)))
@@ -456,7 +462,7 @@ def augment(frame, box, features, walks, rings, roads, drives, spots, barriers, 
                 group, spec, large, geometry, slab = runs[i]
                 nearby = _neighbour_slabs(i, bool(walk.get('mapped')), runs, ends)
                 edge = _street_edge_candidates(frame, walk, fid, spec, geometry, slab, nearby,
-                                                arterials, medians, group, large)
+                                                arterials, medians, group, large, len(post_sides[fid]) == 2)
             if (fid in by_road and rings and len(walk.get('pts', ())) >= 2 and
                     not any(walk.get(k) for k in ('median', 'detached', 'mapped', 'bay_shifted'))):
                 trees = _trees(walk, fid, *by_road[fid])
@@ -465,7 +471,8 @@ def augment(frame, box, features, walks, rings, roads, drives, spots, barriers, 
             group = RAIL if item.group == YELLOW_RAIL else item.group
             q, pad = item.point, item.clearance
             if ((group in totals and totals[group] >= maximum[group]) or not geotiles.box_owns(box, *q)
-                    or ((item.frontage or group == RAIL) and buildings.clear(q, 14.))
+                    or ((item.frontage or group == RAIL) and buildings.clear(q, 14.)
+                        and (item.other_frontage is None or buildings.clear(item.other_frontage, 14.)))
                     or not buildings.clear(q, 2.1 if group == TREE else pad)):
                 continue
             if obstacles is None:

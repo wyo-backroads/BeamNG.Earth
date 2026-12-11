@@ -82,6 +82,14 @@ class FrenchUrbanFurnitureTest(TestCase):
         narrow = {**walk(), 'w': 1.60, 'pts': LINE + (0., 4.60, 0.)}
         self.assertEqual(street_rows(footway=narrow), [])
 
+    def test_paired_raised_walks_share_street_frontage_without_inventing_a_side(self):
+        north = {**walk(), 'w': 1.8, 'pts': LINE + (0., 4.7, 0.)}
+        south = {**north, 'side': -1, 'pts': LINE - (0., 4.7, 0.)}
+        buildings = [np.array([[-53., 12.], [53., 12.], [53., 16.], [-53., 16.]])]
+        for walks, expected in (([north, south], {-1, 1}), ([north], {1})):
+            rows = urban.augment(FRAME, BOX, [], walks, buildings, STREETS, [], [], [], [], ground, [])
+            self.assertEqual({int(np.sign(r[2])) for r in rows if r[0] == urban.BOLLARD}, expected)
+
     def test_large_urban_white_rails_leave_room_and_respect_gaps(self):
         spec = SPEC._replace(cls='primary', width=8., kmh=50)
         streets = [('road', spec, LINE, None)]
