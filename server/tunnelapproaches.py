@@ -31,7 +31,7 @@ def _continued(p, into, rows):
             yield line
 
 
-def approach_profiles(frame, cells, tunnels, parts, box, elevate, *, upper=False):
+def approach_profiles(frame, cells, tunnels, parts, box, elevate, *, upper=False, motorway_portals=False):
     """Use a covered bore's own continuation to hold only its exposed approach at the paved profile."""
     from mapgeom import enu_xy
     from roadmesh import TUNNEL_H
@@ -41,8 +41,10 @@ def approach_profiles(frame, cells, tunnels, parts, box, elevate, *, upper=False
     lo, hi = np.asarray(box[:2]) - reach - 8., np.asarray(box[2:]) + reach + 8.
     mouths = []
     for fid, spec, xy, z, _ in parts:
+        full_portal = motorway_portals and spec.cls == "motorway"
         if (spec.cls not in VEHICLE_ROADS or len(xy) < 2 or not np.isfinite(z).all()
-                or tunnels.heights.get(fid, TUNNEL_H) >= TUNNEL_H - .05 or _arc(xy)[-1] > MAX_COVER_M):
+                or (not full_portal and (tunnels.heights.get(fid, TUNNEL_H) >= TUNNEL_H - .05
+                                         or _arc(xy)[-1] > MAX_COVER_M))):
             continue
         for i, is_mouth in zip((0, -1), tunnels.mouths.get(fid, (True, True))):
             if is_mouth and np.all(lo <= xy[i]) and np.all(xy[i] <= hi):

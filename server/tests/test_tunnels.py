@@ -57,6 +57,19 @@ class Profile(unittest.TestCase):
         self.assertAlmostEqual(za[-1], zb[0], places=6)        # the joint is not a portal at the ridge's height
         self.assertLess(abs(za[-1] - 105.0), 0.5)
 
+    def test_lane_section_seeds_the_tunnel_from_its_source_cell(self):
+        import mapcells
+        from test_roads import FRAME
+
+        f = features([[(0., 0.), (60., 0.)]], ["motorway"], flags=[(0, "is_tunnel")])
+        f.ids = np.array(["bore~lanes100-900"])
+        source = mapcells.CellKey(14, 8500, 5900)
+        f.__dict__["_bnge_cell"] = (str(source), "roads", "{}")
+        tun = roads.TunnelProfiles(FRAME, lambda _: None, lambda la, lo: np.zeros(np.shape(la)))
+        with mock.patch.object(tun, "_chain_of", return_value=None) as solve:
+            tun.parts_todo([((f.ids[0], 0), f, 0)])
+        self.assertEqual(solve.call_args.kwargs["source"], source)
+
     def test_under_a_hollow_it_dips_no_steeper_than_the_grade(self):
         def bay(xy):            # flat land at 5 m, a 1.5 km bay at -10 m in the middle
             x = np.asarray(xy, np.float64)[:, 0]

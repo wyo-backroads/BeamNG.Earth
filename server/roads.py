@@ -9196,7 +9196,15 @@ class BridgeProfiles:
                     ring = dict(_keyed(self.keys_of, self.parts_of, feats, i))[key[1]]
                 # (CANON_LOAD: from every cell the piece lies in, not its ends' alone)
                 pts = ring if self.CANON_LOAD else (ring[0], ring[-1])
-                got = self._chain_of(key, [(float(p[1]), float(p[0])) for p in pts])
+                ends = [(float(p[1]), float(p[0])) for p in pts]
+                cell = feats.__dict__.get("_bnge_cell") if not self.STRUCTURES and "~lanes" in key[0] else None
+                if cell:
+                    # The shifted/split lane section may exist only in the cell that
+                    # decoded it, even when both physical portal coordinates lie outside that cell.
+                    source = mapcells.CellKey(*(int(value) for value in cell[0].split("/")))
+                    got = self._chain_of(key, ends, source=source)
+                else:
+                    got = self._chain_of(key, ends)
             if got is not None:
                 spec, xy, z, lon = got
                 ck = self._canon_key(key)       # (TunnelProfiles' merged copies: one piece once, by its network's key)
@@ -9256,7 +9264,7 @@ class BridgeProfiles:
                 return True
         return False
 
-    def _chain_of(self, key, ends, adopt=True, needed=()):
+    def _chain_of(self, key, ends, adopt=True, needed=(), source=None):
         """Solve the chain of part key (its ring's ends (lat, lon) say where to start loading): its parts into done.
         Returns done[key] or None. A chain another store owns (owner_of) is solved there and its result taken in, its
         geometry mapped into this frame (one deck profile per chain, whichever store a tile asks)."""
@@ -9275,7 +9283,7 @@ class BridgeProfiles:
         import revisit
         comp = []
         with revisit.scope() as short:
-            return self._chain_solve(key, ends, adopt, comp, short, needed)
+            return self._chain_solve(key, ends, adopt, comp, short, needed, source=source)
 
     def _retry_due(self, key):
         """BNE_ROADSHAPE=profile (P3c, Codex review of P3b): a chain published while its joint profile read short (a
@@ -9386,7 +9394,7 @@ class BridgeProfiles:
             xy = _shaped_line(xy, dict(shape, z=joined), xy.raw_n)
         return spec, xy, joined, lon
 
-    def _chain_solve(self, key, ends, adopt, comp_out, short, needed=()):
+    def _chain_solve(self, key, ends, adopt, comp_out, short, needed=(), source=None):
         """_chain_of's work (comp_out: the chain's parts, for its caller; short: the solve's revisit scope, whose
         faults so far are noted with the parts in the same hold of the lock that publishes them)."""
         pool, ground, loaded = {}, {}, set()
@@ -9395,6 +9403,9 @@ class BridgeProfiles:
             if str(ck) not in loaded:
                 loaded.add(str(ck))
                 self._load(ck, pool, ground)
+        if key not in pool and source is not None and str(source) not in loaded:
+            loaded.add(str(source))
+            self._load(source, pool, ground)
         if key not in pool:
             return None
         block = None
@@ -11916,9 +11927,10 @@ def tunnel_hole_mask(parts, u, cx, cy, square, heights=None, mouths=None, subsea
     # covering what is above)
     parts = list(parts)
     trim = portals.ON and french
+    parts = [p for p in parts if np.isfinite(np.asarray(p[3])).all()]
     n_own = len(parts)
     parts += [(parts[i][0], parts[i][1]._replace(width=w), mid[:, :2], mid[:, 2], parts[i][4])
-              for i, j, mid, w in twin_tunnels([p for p in parts if np.isfinite(np.asarray(p[3])).all()]) if len(mid) >= 2]
+              for i, j, mid, w in twin_tunnels(parts) if len(mid) >= 2]
     fast.require(88, "tunnel_holes")
     u = np.ascontiguousarray(u, np.float64)
     for k_, (_fid, spec, xy, z, _lon) in enumerate(parts):
@@ -12321,8 +12333,13 @@ def _block_arch_raise(tunnels, cell_fn, frame, la, lo, z, box, *, bridges=None):
             import heightmap
             import tunnelapproaches
 
-            approaches, higher = tunnelapproaches.approach_profiles(frame, cells, tunnels, parts, sample_box,
-                                                                    approach_elev, upper=True)
+            import frsurfaces
+
+            motorway_portals = (any(spec.cls == "motorway" for _, spec, *_ in parts)
+                                and frsurfaces.frame_in_france(frame, sample_box))
+            approaches, higher = tunnelapproaches.approach_profiles(
+                frame, cells, tunnels, parts, sample_box, approach_elev, upper=True,
+                motorway_portals=motorway_portals)
             if approaches:
                 enu_z = np.asarray(frame.geodetic_to_enu(lat, lon, z)[2], np.float64)
                 guarded = tunnelapproaches.crossing_roads(approaches, higher)

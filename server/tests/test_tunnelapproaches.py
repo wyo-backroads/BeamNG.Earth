@@ -66,3 +66,52 @@ class TunnelApproachTest(unittest.TestCase):
         height = tunnelapproaches.clear_ground(np.array([12., 20.]), np.zeros(2), np.full(2, 5.),
                                                [(4., lower)], 2., guarded)
         np.testing.assert_allclose(height, [5., 1.015])
+
+    def test_long_parallel_motorway_bores_clear_each_of_four_approaches(self):
+        from unittest.mock import patch
+
+        frame = geodesy.EnuFrame(46., 2.)
+        spec = roads.Spec(9., 'paved', True, 'motorway', True)
+        parts = []
+        approaches = []
+        for fid, y, start, end in (('one', 0., 0., 300.), ('two', 20., 306., 6.)):
+            axis = np.array([[start, y], [end, y]])
+            z = axis[:, 0] * .01
+            parts.append((fid, spec, axis, z, 2.))
+            for p, q in ((axis[0], axis[1]), (axis[1], axis[0])):
+                exit_xy = np.vstack((p, p + [np.sign(p[0] - q[0]) * 70., 0.]))
+                lat, lon, _ = frame.enu_to_geodetic(*exit_xy.T, 0.)
+                approaches.append(np.column_stack((lon, lat)))
+        feats = SimpleNamespace(ids=['a', 'b', 'c', 'd'],
+                                boxes=lambda _: np.tile([-70., 0., 380., 20.], (4, 1)))
+        class Approaches:
+            def __len__(self):
+                return 4
+
+            def __getattr__(self, key):
+                return getattr(feats, key)
+        profiles = SimpleNamespace(heights={}, mouths={}, open_parts=lambda *_: [])
+        box = (-80., -20., 400., 40.)
+
+        def elevate(lat, lon):
+            x, y, _ = frame.geodetic_to_enu(lat, lon, 0.)
+            return frame.enu_to_geodetic(x, y, x * .01)[2]
+
+        with (patch('roads.road_specs', return_value=[spec] * 4),
+              patch('roads.ground_parts', side_effect=lambda f, i: [approaches[i]]),
+              patch('mapgeom.enu_xy', side_effect=lambda f, fr, line: fr.geodetic_to_enu(
+                  line[:, 1], line[:, 0], 0.)[:2])):
+            self.assertEqual(tunnelapproaches.approach_profiles(frame, [Approaches()], profiles,
+                                                               parts, box, elevate), ([], []))
+            cut, upper = tunnelapproaches.approach_profiles(frame, [Approaches()], profiles, parts,
+                                                             box, elevate, upper=True,
+                                                             motorway_portals=True)
+        self.assertEqual(len(cut), 4)
+        self.assertFalse(upper)
+        for half, line in cut:
+            self.assertEqual(half, spec.width / 2.)
+            points = np.array([line[0], line[3], line[-1]])
+            np.testing.assert_allclose(points[:, 2], points[:, 0] * .01, atol=.002)
+            result = tunnelapproaches.clear_ground(*points[:, :2].T, points[:, 2] + 4.,
+                                                  cut, 2.)
+            np.testing.assert_allclose(result - points[:, 2], [.015, .015, 4.], atol=.002)
