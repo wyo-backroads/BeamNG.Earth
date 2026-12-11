@@ -144,7 +144,7 @@ pub struct Pt {
     // over its shoulder: a lower road's ground blends in from the painted edge out): see pass 1. hrank2: the
     // second-highest rank there (equal to hrank when another road of its rank is at the point, so its carriageway
     // is not held over that one's)
-    hdeep: f64, hrank: i64, hrank2: i64, hid: i64, hz: f64, hyield: f64, hcar: bool, hdx: f64, hdy: f64,
+    hdeep: f64, hrank: i64, hrank2: i64, hid: i64, hz: f64, hyield: f64, hcar: bool, hdx: f64, hdy: f64, hoff: f64,
     // (rank) that road is a tunnel's open section (OPEN_TUNNEL)
     hopen: bool,
     // the highest rank of a plan leading onto a bridge (abut) whose carriageway holds the point within ARANK_NEAR_M of
@@ -161,7 +161,7 @@ impl Pt {
             num: 0.0, den: 0.0, wmax: 0.0, top: f64::NEG_INFINITY, cmax: 0.0, csum: 0.0, cz: 0.0,
             raised: f64::NEG_INFINITY, bs: base, beff: base, cdeep: 0.0, carz: f64::NAN, carid: -1, bdeep: 0.0,
             bz: f64::NAN, bid: -1, hdeep: f64::INFINITY, hrank: i64::MIN, hrank2: i64::MIN, hid: -1, hz: f64::NAN,
-            hyield: 0.0, hcar: false, hdx: 0.0, hdy: 0.0, hopen: false, arank: i64::MIN, az: f64::NAN,
+            hyield: 0.0, hcar: false, hdx: 0.0, hdy: 0.0, hoff: 0.0, hopen: false, arank: i64::MIN, az: f64::NAN,
         }
     }
 
@@ -416,6 +416,12 @@ fn pair0(st: &mut Pt, g: &Seg, q: &Pre, p: &Prm) {
         st.hopen = g.open;
         st.hdx = g.abx / g.len.max(1e-9);       // (its direction there: the side ease below)
         st.hdy = g.aby / g.len.max(1e-9);
+        if !st.hcar && !g.open && g.rk <= RANK_HOLD_MAX {
+            let side = qy * st.hdx - qx * st.hdy;
+            st.hoff = (side.abs() - q.rh).max(0.0).copysign(side);
+        } else {
+            st.hoff = 0.0;
+        }
     }
     // (past the other effects' reach only the rank's own: the rest of pass 0 changes nothing there, and running it
     // for the rank's wider reach cost ~10 % of a city block's grading)
@@ -518,7 +524,7 @@ fn pair1(st: &mut Pt, g: &Seg, q: &Pre, p: &Prm, far1: f64) {
     // (an abutment or bridge is not on the point's ground), and a road's own other stretches never give way: hairpins
     // as before)
     let mut tgt = target;
-    let ranked = g.rk < RANK_BUILT || st.hrank - g.rk <= RANK_SIDE_MAX_DIFF;
+    let ranked = g.rk < RANK_BUILT || st.hrank.saturating_sub(g.rk) <= RANK_SIDE_MAX_DIFF;
     let side_ease = ranked || st.hopen;
     if g.rk >= 0 && st.hrank > g.rk && side_ease && !g.abut && st.hid != g.rid {
         // (on the higher road's own carriageway its ground is held whole, whatever the height difference: a dirt path
@@ -526,7 +532,22 @@ fn pair1(st: &mut Pt, g: &Seg, q: &Pre, p: &Prm, far1: f64) {
         // far above or below is not on its ground)
         let rf = if st.hcar { 1.0 } else {
             let dz = (target - st.hz).abs();
-            1.0 - smooth((dz - p.wall_cut).max(0.0) / p.rank_height_fade)
+            let mut fade = 1.0 - smooth((dz - p.wall_cut).max(0.0) / p.rank_height_fade);
+            if g.rk < RANK_BUILT && st.hoff != 0.0 && st.carid == g.rid && dz > p.wall_cut {
+                // Keep an unpaved road's profile on a separate shelf. Project both
+                // carriageways onto the paved road's normal so their blend stays intact
+                // where the source corridors overlap. Use one depth for all owning segments.
+                let len = g.len.max(1e-9);
+                let align = (g.abx * st.hdx + g.aby * st.hdy) / len;
+                let own_off = (g.abx * q.qy - g.aby * q.qx) / len;
+                let gap = st.hoff.abs() - st.hoff.signum() * own_off * align - q.rh;
+                let beside = smooth((align.abs() - 0.707) / (0.94 - 0.707));
+                let separate = smooth((dz - p.wall_cut) / p.wall_cut);
+                let clear = smooth(gap / ramp);
+                let own = smooth(-st.cdeep / ramp);
+                fade *= 1.0 - beside * separate * clear * own;
+            }
+            fade
         };
         // (past the painted edge only a lower road running beside the higher one eases onto its ground: one leaving it,
         // a side road's mouth, keeps its own plan, which trim_side_mouths already landed on the edge. Eased onto the

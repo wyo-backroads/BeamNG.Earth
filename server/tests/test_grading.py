@@ -278,6 +278,29 @@ class GradePointsTest(unittest.TestCase):
         sel = (s_y >= main.road_half) & (s_y <= 10.55 + grading.RANK_SIDE_FADE_M)
         self.assertTrue((np.diff(s_z[sel]) <= 1e-6).all(), "the built side road eases down, no step")
 
+    def test_separate_hillside_carriageway_keeps_its_profile_under_a_ranked_verge(self):
+        road_x = np.arange(-20.0, 21.0, 4.0)
+        main = grading.Plan(np.column_stack((road_x, np.zeros(len(road_x)))),
+                            106.0 + road_x * .04, 5.5, road_half=2.5)
+        main.rank = grading.grade_rank(roads.Spec(5.0, "paved", False, "tertiary"))
+        main.rid = 1
+        side = grading.Plan(np.column_stack((road_x, 8.0 + .002 * road_x * road_x)),
+                            100.0 + road_x * .04, 3.25, road_half=2.0)
+        side.rank = grading.grade_rank(roads.Spec(4.0, "gravel", False, "residential"))
+        side.rid = 2
+        px = np.repeat(road_x[2:-2], 3)
+        py = np.repeat(side.xy[2:-2, 1], 3) + np.tile([-1.25, 0.0, 1.25], len(px) // 3)
+        base = 100.0 + px * .04
+
+        alone = grading.grade_points(px, py, base, [side])
+        both = grading.grade_points(px, py, base, [main, side])
+        np.testing.assert_allclose(both, alone, atol=.04, rtol=0.0)
+        blocks = np.array_split(np.arange(len(px)), 2)
+        batched = np.concatenate([grading.grade_points(px[ix], py[ix], base[ix], [main, side]) for ix in blocks])
+        np.testing.assert_array_equal(both, batched)
+        np.testing.assert_allclose(grading.grade_points(px, np.zeros(len(px)), base, [main, side]),
+                                   106.0 + px * .04, atol=1e-9, rtol=0.0)
+
     def open_tunnel_case(self, open_tunnel, angle_deg=90.0):
         """grade_points along a bus lane (rank: no class) crossing a primary's tunnel part open all along (its core,
         sidewalks too, held as its carriageway, as _make_cell plans it) 1.6 m under it: (s, heights) every metre."""
