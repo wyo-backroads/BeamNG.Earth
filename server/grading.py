@@ -1530,6 +1530,26 @@ def dirt_bumps(xy, spec, n, ext=(0, 0), step=PROFILE_STEP, gain=None):
     return np.pad(out, ext)
 
 
+def grade_widths(spec):
+    """The support width and painted width that the terrain grader uses."""
+    built = spec.kind in roadsmod.BUILT
+    # Where a street-edge profile is known, grade its actual carriageway.
+    # Legacy streets still allow enough flat ground for their urban width.
+    width = max(spec.width, roadsmod.carriageway(spec.cls, spec.kind, True, None, spec.oneway)) \
+        if built and not getattr(spec, "mountain", False) and getattr(spec, "street", None) is None else spec.width
+    # the painted carriageway (the road's own urban / rural width), not the wider city-street grading core: the rank
+    # hold and the ground blend start at the asphalt's edge, not a parking lane or an edge strip out (a rural tertiary
+    # held 2.3 m of shoulder as carriageway, so a side road blended that far from the asphalt)
+    paint = max(spec.width, roadsmod.carriageway(spec.cls, spec.kind, bool(getattr(spec, "urban", False)), None,
+                                                  spec.oneway)) \
+        if built and not getattr(spec, "mountain", False) and spec.cls not in ("motorway", "trunk") \
+        and getattr(spec, "street", None) is None else width
+    if spec.median:             # a divided road's carriageway: never over the other one
+        width = max(spec.width, roadsmod.dual_cap(spec.median, width))
+        paint = max(spec.width, roadsmod.dual_cap(spec.median, paint))
+    return width, paint
+
+
 def _plan(xy, z, spec, abut=(False, False), ext=(0, 0), step=PROFILE_STEP, bank_xy=None, bank_ext=None, banked=True,
           coarse=False, bank_abut=None, rough=None):
     """ext: (before, after), samples of z past the part's ends (plan_roads): smoothed with it, then dropped. step: m
@@ -1573,20 +1593,7 @@ def _plan(xy, z, spec, abut=(False, False), ext=(0, 0), step=PROFILE_STEP, bank_
         every4 = max(1, int(round(VERTEX_STEP / PROFILE_STEP)))
         keep = np.union1d(np.r_[np.arange(0, len(xy) - 1, every4), len(xy) - 1],
                           np.flatnonzero(np.abs(damage) > 1e-3))
-    # Where a street-edge profile is known, grade its actual carriageway.
-    # Legacy streets still allow enough flat ground for their urban width.
-    width = max(spec.width, roadsmod.carriageway(spec.cls, spec.kind, True, None, spec.oneway)) \
-        if built and not getattr(spec, "mountain", False) and getattr(spec, "street", None) is None else spec.width
-    # the painted carriageway (the road's own urban / rural width), not the wider city-street grading core: the rank
-    # hold and the ground blend start at the asphalt's edge, not a parking lane or an edge strip out (a rural tertiary
-    # held 2.3 m of shoulder as carriageway, so a side road blended that far from the asphalt)
-    paint = max(spec.width, roadsmod.carriageway(spec.cls, spec.kind, bool(getattr(spec, "urban", False)), None,
-                                                  spec.oneway)) \
-        if built and not getattr(spec, "mountain", False) and spec.cls not in ("motorway", "trunk") \
-        and getattr(spec, "street", None) is None else width
-    if spec.median:             # a divided road's carriageway: never over the other one
-        width = max(spec.width, roadsmod.dual_cap(spec.median, width))
-        paint = max(spec.width, roadsmod.dual_cap(spec.median, paint))
+    width, paint = grade_widths(spec)
     plan = Plan(xy[keep], zs[keep], width / 2 + shoulder(spec), abut, road_half=paint / 2)
     plan.rank = grade_rank(spec)
     plan.max_wall = wall_max_h(spec)

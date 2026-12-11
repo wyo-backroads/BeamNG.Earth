@@ -17,6 +17,23 @@ import terrainpatch
 
 
 class SmoothRoadCollisionTest(unittest.TestCase):
+    def test_wall_probes_use_the_same_width_as_graded_street(self):
+        from europewalks import Street
+
+        spec = roads.Spec(3.2, "paved", True, "residential", False,
+                          street=Street(None, None, 0., True))
+        line = np.array([[-10., 0., 0.], [10., 0., 0.]])
+        seen = []
+        def elevate(lat, lon):
+            x, y, _ = FRAME.geodetic_to_enu(lat, lon, 0.)
+            seen.extend(abs(y))
+            return np.zeros_like(x)
+
+        roads.retaining_walls(FRAME, [('street', spec, line, 0.)], elevate, (-20., -20., 20., 20.))
+        expected = (spec.width / 2. + grading.shoulder(spec) + grading.WALL_FLAT_M +
+                    grading.WALL_T_M + roads.WALL_PROBE_M)
+        self.assertAlmostEqual(float(max(seen)), expected, places=3)
+
     def plan(self, angle=0.0, hill=False):
         s = np.arange(-400., 402., grading.PROFILE_STEP)
         direction = np.array([np.cos(angle), np.sin(angle)])
