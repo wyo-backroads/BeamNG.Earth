@@ -33,6 +33,16 @@ class FrenchChurchFacadeTest(unittest.TestCase):
         self.assertTrue((np.linalg.norm(area, axis=1) > 1e-7).all())
         return vertices[faces], materials, colours[faces[:, 0]]
 
+    def test_failed_aperture_triangulation_keeps_wall_closed(self):
+        from unittest.mock import patch
+
+        detail = fc.Detail('window', 0., self.glass, self.trim, pointed=True)
+        with patch.object(fc.fast._ef, 'triangulate_holes', return_value=(np.empty((0, 2)), np.empty((0, 3), int))):
+            self.wall(detail, (4., 1.25, 1.4, 3.2, .5))
+        tris, mats, _ = self.geometry()
+        self.assertTrue((mats == self.stone[0]).all())
+        self.assertEqual(len(tris), 2)
+
     def test_door_has_dressed_stone_and_inset_timber_leaves(self):
         detail = fc.Detail('door', 0., self.wood, self.metal, self.shade, dressed=True, pointed=True)
         self.wall(detail, (4., 1.94, .04, 1.62, .65))

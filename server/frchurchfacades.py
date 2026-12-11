@@ -44,12 +44,23 @@ def _wall_surface(mesh, at, boundary, holes, material, depth, z0, tile, *, rever
         points, triangles = fast._ef.triangulate_holes(ring, [np.asarray(h, np.float64) for h in holes])
     else:
         points, triangles = ring, b.triangulate(ring)
+    if not len(triangles):
+        return False
+    if holes:
+        face = points[triangles]
+        dx = face[:, 1, :] - face[:, 0, :]
+        dy = face[:, 2, :] - face[:, 0, :]
+        covered = np.abs(dx[:, 0] * dy[:, 1] - dx[:, 1] * dy[:, 0]).sum()
+        expected = abs(b._area2(ring)) - sum(abs(b._area2(np.asarray(h))) for h in holes)
+        if expected <= 0. or not math.isclose(covered, expected, rel_tol=1e-7, abs_tol=1e-6):
+            return False
     if reverse:
         triangles = triangles[:, ::-1]
     vertices = [at(x, z, depth) for x, z in points]
     uv = [(x/tile, (z-z0)/tile) for x, z in points]
     for a, c, d in triangles.tolist():
         mesh.tri(vertices[a], vertices[c], vertices[d], uv[a], uv[c], uv[d], material)
+    return True
 
 
 def _raised_member(mesh, at, x0, x1, low, high, depth, forward, slope, material, tile):
@@ -455,14 +466,17 @@ def wall(mesh, p, q, base, roof, masonry, trim, shade, footprint, windows=(), ri
     inlays = _stone_inlays(length, top, ground, apertures, detail, trim)
     carved = _facade_inlays(length, top, detail, apertures, inlays, valid_inset)
     boundary = [(0., base), (length, base), (length, top(length))]
-    if ridge is not None and 1e-5 < ridge < length-1e-5:
-        boundary.append((ridge, top(ridge)))
-    boundary.extend((x, top(x)) for x in reversed(breaks))
+    stations = set(breaks)
+    if ridge is not None:
+        stations.add(ridge)
+    boundary.extend((x, top(x)) for x in sorted(stations, reverse=True) if 1e-5 < x < length-1e-5)
     boundary.append((0., top(0.)))
     tile = SIDING_UV_M
     wall_z = ground if ground is not None else base
     holes = apertures + [h for h, _ in inlays] + list(carved)
-    _wall_surface(mesh, at, boundary, holes, masonry, 0., wall_z, tile)
+    if not _wall_surface(mesh, at, boundary, holes, masonry, 0., wall_z, tile):
+        _wall_surface(mesh, at, boundary, (), masonry, 0., wall_z, tile)
+        return
     for outline, material in inlays:
         _wall_surface(mesh, at, outline, (), material, 0., wall_z, tile)
     for outline in carved:
