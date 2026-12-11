@@ -1508,6 +1508,24 @@ class GeoFilesTest(unittest.TestCase):
         asyncio.run(run())
         self.assertTrue(os.path.exists(os.path.join(s.out_dir, "rg_g17_5_7.json")))
 
+    def test_far_vegetation_files_expire_only_when_unheld(self):
+        s = self.make()
+        far, held, near = "veg_g15_5_7.json", "veg_g15_6_7.json", "veg_g17_5_7.json"
+        self.touch(s, far, held, near)
+        conn = _GeoConn(None)
+        conn.vegfar = types.SimpleNamespace(geo=True, sent={(6, 7)}, building=set())
+        s.connections.add(conn)
+
+        async def run():
+            s.geo_dropped("vegfar", (5, 7), "g15_5_7", grace=0.02)
+            s.geo_dropped("vegfar", (6, 7), "g15_6_7", grace=0.02)
+            await asyncio.sleep(1.0)
+
+        asyncio.run(run())
+        self.assertFalse(os.path.exists(os.path.join(s.out_dir, far)))
+        for name in (held, near):
+            self.assertTrue(os.path.exists(os.path.join(s.out_dir, name)), name)
+
     def test_prune_takes_the_anchors_skins_and_rails(self):
         for stem in ("rs", "rx", "rail", "railcol", "tunnel"):
             self.assertIn(stem, earthd.ANCHOR_TILE_FILES)

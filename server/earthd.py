@@ -994,7 +994,8 @@ SESSION_ORPHAN_S = 600.0
 # geotiles are anchor-free, so prune never took them, and two days' driving left 9 GB in the session folder.
 GEO_FILES_GRACE_S = 120.0
 GEO_LIST_BATCH_S = 1.0          # geo_dropped: tiles whose grace ends within this share one listing of the folder
-GEO_TRACKERS = {"roads": "roads", "bldfar": "bldfar", "bldsky": "bldsky", "brfar": "brfar", "bldpack": "bldpack", "bldhz": "bldhz"}  # kind -> Connection attr
+# Kind -> Connection attribute used when checking whether another client still needs the file.
+GEO_TRACKERS = {kind: kind for kind in ("roads", "bldfar", "bldsky", "brfar", "bldpack", "bldhz", "vegfar")}
 SESSION_HEARTBEAT_S = 60.0
 SESSION_SWEEP_S = 30.0      # main_async: how often sweep_sessions runs
 LEASE_GRACE_S = 900.0       # a disconnected game's stream lease (PR #817) kept this long for it to reconnect
@@ -1560,6 +1561,8 @@ class Server:
         if vegoverhaul.ON:
             import staticmaps
             staticmaps.CACHE_DIR = cache_dir
+            self._vegfar_geo_done = OrderedDict()
+            self._vegfar_geo_lock = threading.Lock()
         self.refetched = 0              # far textures whose missing photo tiles were fetched here (make_tile)
         try:                            # (BeamMP sharing v2: a session's mark left by an earlier run; share_hub sets it)
             os.remove(os.path.join(cache_dir, "share", "active"))
@@ -2422,7 +2425,7 @@ class Server:
             pat = re.compile(rf"(rg_{re.escape(key)}([._].*)?|r[sx]_\d+_{re.escape(key)}([._].*)?)")
             stems = ("rg_", "rs_", "rx_")
         else:
-            pre = blockworker.FAR_GEO.get(kind)
+            pre = "veg" if kind == "vegfar" else blockworker.FAR_GEO.get(kind)
             if pre is None:
                 return []
             pat = re.compile(rf"{pre}_{re.escape(key)}([._].*)?")
@@ -2657,24 +2660,44 @@ class Server:
                     reader=md.overture if md is not None else None)
             return pn
 
+    VEGFAR_GEO_KEPT = 1024       # a session's recent forests, bounded after their files age out
+
     def build_vegfar_geo(self, gx, gy):
-        """vegfar.far_rows: geotile (gx, gy)'s far forest clumps (zoom vegfar.Z) in its own frame, written to the session
-        folder as a vegetation geotile: (vfs path, n, frame (lat, lon), pivot), or None without the map data. Their
-        ground the DEM's at ~30 m pixels (the far field's own coarseness there)."""
+        """Reuse a far forest's session file during its grace period, or place its clumps on the coarse DEM."""
         if not vegoverhaul.ON or self.veg is None or getattr(self, "mapdata", None) is None:
             return None
         import geotiles
         import vegfar
+
+        key = (gx, gy)
+        memo = self._vegfar_geo_done
+        with self._vegfar_geo_lock:
+            got = memo.get(key)
+            if got is not None:
+                if os.path.isfile(os.path.join(self.out_dir, os.path.basename(got[0]))):
+                    memo.move_to_end(key)
+                    return got
+                del memo[key]
+
         clat, clon = geotiles.centre(gx, gy, vegfar.Z)
         zoom = demmod.zoom_for(clat, 30.0)
 
         def elev(la, lo):
             return self.ground(None, la, lo, self.dem.sample(la, lo, zoom))
+
         rows, pivot = vegfar.far_rows(gx, gy, self.mapdata.rasters, elev)
         frame = (clat, clon)
         path, n = vegetationmod.write_tile(self.out_dir, self.vfs_dir, None, gx, gy, rows,
                                            geo={"key": geotiles.key(gx, gy, vegfar.Z), "frame": frame, "pivot": pivot})
-        return path, n, frame, pivot
+        result = path, n, frame, pivot
+        if n:
+            # An empty result may mean the canopy source was temporarily unavailable.
+            with self._vegfar_geo_lock:
+                memo[key] = result
+                memo.move_to_end(key)
+                if len(memo) > self.VEGFAR_GEO_KEPT:
+                    memo.popitem(last=False)
+        return result
 
     def build_turbines_geo(self, gx, gy):
         """Mapped wind turbines through the existing geotile tracker, without building distant roads.

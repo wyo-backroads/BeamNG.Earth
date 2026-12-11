@@ -17,6 +17,41 @@ import vegoverhaul
 
 
 class VegetationOverhaulTest(unittest.TestCase):
+    def test_distant_tiles_reuse_session_files_after_leaving_range(self):
+        import threading
+        from collections import OrderedDict
+
+        import earthd
+
+        rows = [[veg.G_DECIDUOUS_CLUMP, 0., 0., 33., 180., 1., 18., .03]]
+        with (tempfile.TemporaryDirectory() as folder,
+              patch.object(vegoverhaul, "ON", True),
+              patch.object(vegfar, "far_rows", return_value=(rows, 33.)) as build):
+            server = SimpleNamespace(veg=object(), mapdata=SimpleNamespace(rasters=object()), dem=object(),
+                                     _vegfar_geo_done=OrderedDict(), _vegfar_geo_lock=threading.Lock(),
+                                     out_dir=folder, vfs_dir=folder, VEGFAR_GEO_KEPT=2)
+            make = lambda gx: earthd.Server.build_vegfar_geo(server, gx, 11)
+            first = make(5)
+            contents = Path(first[0]).read_bytes()
+            self.assertEqual(make(5), first)
+            build.assert_called_once()
+            Path(first[0]).unlink()
+            self.assertEqual(make(5), first)
+            self.assertEqual(Path(first[0]).read_bytes(), contents)
+            self.assertEqual(build.call_count, 2)
+            make(6)
+            make(5)
+            make(7)
+            self.assertEqual(list(server._vegfar_geo_done), [(5, 11), (7, 11)])
+            self.assertEqual(build.call_count, 4)
+            build.return_value = ([], 0.)
+            make(8)
+            make(8)
+            self.assertEqual(build.call_count, 6, "missing canopy can be fetched again")
+            with patch.object(vegoverhaul, "ON", False):
+                self.assertIsNone(make(5))
+            self.assertEqual(build.call_count, 6)
+
     def test_group_prefix_retains_farms_mapped_trees_and_clumps(self):
         with patch.object(vegoverhaul, "ON", True):
             groups = veg.groups_list()
