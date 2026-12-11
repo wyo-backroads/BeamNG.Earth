@@ -8241,7 +8241,7 @@ def far_toll_roof_stamp(frame, box):
         return ()
     import frtollsource
 
-    return ('fr-toll-far-roofs-v3', frtollsource.version())
+    return ('fr-toll-far-roofs-v4', frtollsource.version())
 
 
 def stock_toll_roof_ids(frame, box, layers, *, compact=None):
@@ -8253,9 +8253,10 @@ def stock_toll_roof_ids(frame, box, layers, *, compact=None):
     import re
     import unicodedata
     import railtags
-    from frtollsites import open_roof
+    from frtollsites import open_roof, untyped_roof
 
     skips = set()
+    verified = tuple(p for p, road_member in points if road_member)
     for layer in layers:
         if layer is None or not len(layer.kind):
             continue
@@ -8265,7 +8266,7 @@ def stock_toll_roof_ids(frame, box, layers, *, compact=None):
             continue
         cls = np.asarray(classes) if classes is not None else np.full(len(layer.kind), '')
         candidates = cls == 'roof'
-        if tags is not None:
+        if tags is not None or verified:
             candidates |= np.isin(cls, ('', 'yes', 'building', 'unknown'))
         outline = layer.boxes(frame)
         locations = [p for p, _ in points] + ([known] if known is not None else [])
@@ -8285,7 +8286,8 @@ def stock_toll_roof_ids(frame, box, layers, *, compact=None):
                     pass
             if not isinstance(raw, dict):
                 raw = {}
-            if not open_roof(str(cls[i]), raw):
+            explicit = open_roof(str(cls[i]), raw)
+            if not explicit and (raw or not verified):
                 continue
             tagged = raw.get('barrier') == 'toll_booth' or raw.get('amenity') in ('toll_booth', 'toll_plaza')
             name = str(raw.get('name') or (names[i] if names is not None else ''))
@@ -8304,7 +8306,9 @@ def stock_toll_roof_ids(frame, box, layers, *, compact=None):
                 continue
             outer = np.asarray(parts[0][0], np.float64)
             ring = np.column_stack(mapgeom.enu_xy(layer, frame, outer))
-            if any(_inside(ring, p) for p in candidates):
+            owns = (any(_inside(ring, p) for p in candidates) if explicit
+                    else untyped_roof(layer, i, str(cls[i]), raw, ring, verified))
+            if owns:
                 skips.add(ident)
                 if (compact is not None and not reviewed and
                         dnp.hypot(*np.ptp(ring, axis=0)) <= STOCK_TOLL_FALLBACK_SPAN_M):

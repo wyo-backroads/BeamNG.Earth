@@ -572,9 +572,8 @@ def _ll(frame, x, y):
     return float(la[0]), float(lo[0])
 
 
-def water_scale(feats, i, model_h=WATER_H):
-    """The water tower model's scale for feature i: its mapped height (Overture's height attribute, else the height=
-    tag, metres) within the stock height bounds, divided by the model's height. 1 without a mapped height."""
+def _water_height(feats, i):
+    """The mapped height above ground, in metres."""
     h = float("nan")
     hs = feats.attrs.get("height")
     if hs is not None and i < len(hs):
@@ -587,6 +586,12 @@ def water_scale(feats, i, model_h=WATER_H):
             h = float(str(_tags_of(feats, i).get("height", "")).replace("m", "").strip())
         except ValueError:
             pass
+    return h
+
+
+def water_scale(feats, i, model_h=WATER_H):
+    """Scale the stock tower to the mapped height, within the stock height bounds."""
+    h = _water_height(feats, i)
     if not (h == h and h > 0):
         return 1.0
     return float(min(max(h / WATER_H, WATER_SCALE[0]), WATER_SCALE[1]) * WATER_H / model_h)
@@ -648,7 +653,7 @@ def water_building_ids(frame, box, layers, infrastructure=()):
     towers = []
     calais = _calais_water(frame, box)
     if calais is not None:
-        towers.append((CAL_WATER_IDS, calais, None))
+        towers.append((CAL_WATER_IDS, calais, None, np.nan))
     for feats in infrastructure:
         cls = _cls(feats) if feats is not None else None
         if cls is None:
@@ -662,7 +667,7 @@ def water_building_ids(frame, box, layers, infrastructure=()):
             point = _centre(xy)
             ident = _water_ids(feats, i)
             if ident and _french_water(*_ll(frame, *point)):
-                towers.append((ident, point, _tags_of(feats, i).get("ref:FR:ANFR")))
+                towers.append((ident, point, _tags_of(feats, i).get("ref:FR:ANFR"), _water_height(feats, i)))
     skip = set()
     if not towers:
         return frozenset()
@@ -670,18 +675,33 @@ def water_building_ids(frame, box, layers, infrastructure=()):
         if feats is None or not len(feats.kind):
             continue
         bounds = feats.boxes(frame)
-        for ident, point, reference in towers:
+        for ident, point, reference, height in towers:
             x, y = point
             candidates = np.flatnonzero((feats.kind == mapgeom.POLYGON) & (bounds[:, 0] <= x) & (bounds[:, 2] >= x)
                                         & (bounds[:, 1] <= y) & (bounds[:, 3] >= y))
             for i in candidates:
-                same_source = bool(_water_ids(feats, i) & ident)
-                if not same_source and not (reference and _tags_of(feats, i).get("ref:FR:ANFR") == reference):
-                    continue
+                tags = _tags_of(feats, i)
+                exact = bool(_water_ids(feats, i) & ident) or bool(reference and tags.get("ref:FR:ANFR") == reference)
+                if not exact:
+                    # The building tiles can omit the registry tags on the tower footprint.
+                    # Require the same mapped height on a compact, otherwise untyped shell.
+                    attrs = feats.attrs
+                    heights, sources = attrs.get("height"), attrs.get("height_src")
+                    classes, floors = attrs.get("class"), attrs.get("num_floors")
+                    if (tags or not height >= 15. or sources is None or str(sources[i]) != "OpenStreetMap"
+                            or heights is None or not abs(heights[i] - height) <= .1
+                            or classes is not None and str(classes[i]) not in ("", "building", "yes", "unknown")
+                            or floors is not None and np.isfinite(floors[i])):
+                        continue
                 for part in feats.parts(i):
                     if not part or len(part[0]) < 4:
                         continue
                     ring = np.column_stack(mapgeom.enu_xy(feats, frame, np.asarray(part[0])))
+                    if not exact:
+                        centre, _, half_length, half_width = buildings.oriented_box(ring)
+                        if (not 1. <= half_width <= half_length <= 14.
+                                or np.linalg.norm(centre - point) > min(2., .40 * half_width)):
+                            continue
                     if buildings._inside(ring, point) and not any(
                             buildings._inside(np.column_stack(mapgeom.enu_xy(feats, frame, np.asarray(hole))), point)
                             for hole in part[1:]):

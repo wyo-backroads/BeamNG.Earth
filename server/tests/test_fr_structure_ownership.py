@@ -41,3 +41,32 @@ class SpecializedOwnershipTest(TestCase):
         ], mg.POLYGON, self.frame)
         with patch('franceroads.ON', True):
             self.assertEqual(worldprops.water_building_ids(self.frame, self.tile, [outlines], [tower]), {'part-id'})
+
+    def test_converted_toll_canopy_keeps_the_verified_lane_as_evidence(self):
+        layer = feats('buildings', [
+            ('canopy', box(100., 100., 30., 12.), {'class': '', 'src_record': 'w701@2', 'height': 4.4}),
+            ('office', box(100., 100., 30., 12.), {'class': '', 'src_record': 'w702@2', 'height': 6., 'num_floors': 2.}),
+            ('nearby', box(100., 125., 30., 12.), {'class': '', 'src_record': 'w703@2'}),
+        ], mg.POLYGON, self.frame)
+        p = (100., 100.)
+        points = ((p, True), ((100., 125.), False))
+        with patch.object(buildings, '_stock_toll_points', return_value=(points, None)):
+            self.assertEqual(buildings.stock_toll_roof_ids(self.frame, self.tile, [layer]), {'canopy'})
+        roofs = frtollsites._source_roofs(FakeMD({'buildings': layer}), [None], self.frame,
+                                        np.array([p, (100., 125.)]), [p])
+        self.assertEqual([r.id for r in roofs if r.replaceable], ['canopy'])
+
+    def test_converted_water_tower_needs_matching_height_and_compact_centered_shell(self):
+        tower = feats('infrastructure', [
+            ('tower-point', (100., 100.), {'class': 'water_tower', 'height': 42.}),
+        ], mg.POINT, self.frame)
+        typed = {'class': '', 'height': 42., 'height_src': 'OpenStreetMap'}
+        layer = feats('buildings', [
+            ('tower-shell', box(100., 100., 10., 10.), typed),
+            ('offset', box(104., 100., 10., 10.), typed),
+            ('large', box(100., 100., 39., 42.), typed),
+            ('office', box(100., 100., 10., 10.), dict(typed, num_floors=12.)),
+            ('different', box(100., 100., 10., 10.), dict(typed, height=35.)),
+        ], mg.POLYGON, self.frame)
+        with patch('franceroads.ON', True):
+            self.assertEqual(worldprops.water_building_ids(self.frame, self.tile, [layer], [tower]), {'tower-shell'})

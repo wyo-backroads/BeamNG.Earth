@@ -154,7 +154,31 @@ def open_roof(cls, tags):
             or cls in ('', 'yes', 'building', 'unknown') and tags.get('wall') == 'no')
 
 
-def _source_roofs(md, keys, frame, points):
+def untyped_roof(layer, i, cls, tags, ring, verified):
+    """Recognize an anonymous canopy whose mapped public toll lane crosses its outline."""
+    if cls not in ('', 'yes', 'building', 'unknown') or tags or not verified:
+        return False
+    attrs = layer.attrs
+    records = attrs.get('src_record')
+    if records is None or railtags.way_id(str(records[i])) is None:
+        return False
+    for field in ('name', 'roof_shape'):
+        values = attrs.get(field)
+        if values is not None and str(values[i] or '').lower() not in ('', 'nan', 'none', 'flat'):
+            return False
+    floors, heights = attrs.get('num_floors'), attrs.get('height')
+    if floors is not None and np.isfinite(floors[i]):
+        return False
+    if heights is not None and np.isfinite(heights[i]) and heights[i] > 10.:
+        return False
+    import buildings
+    centre, axis, half_span, half_depth = buildings.oriented_box(ring)
+    return (8. <= half_span <= 45. and 2.5 <= half_depth <= 12.
+            and any(signplacement.inside(p, ring) and abs(dnp.dot(np.subtract(p, centre), axis)) < .8 * half_span
+                    for p in verified))
+
+
+def _source_roofs(md, keys, frame, points, verified=()):
     seen = set()
     for key in keys:
         try:
@@ -179,7 +203,7 @@ def _source_roofs(md, keys, frame, points):
                 continue
             cls = str(classes[i] or '') if classes is not None else ''
             encoded = str(tags[i]) if tags is not None else ''
-            if cls != 'roof' and '"roof"' not in encoded and '"wall"' not in encoded:
+            if not verified and cls != 'roof' and '"roof"' not in encoded and '"wall"' not in encoded:
                 continue
             raw = {}
             if encoded:
@@ -189,10 +213,11 @@ def _source_roofs(md, keys, frame, points):
                     pass
             if not isinstance(raw, dict):
                 raw = {}
-            if not open_roof(cls, raw):
+            explicit = open_roof(cls, raw)
+            if not explicit and (raw or not verified or cls not in ('', 'yes', 'building', 'unknown')):
                 continue
-            seen.add(ident)
             parts = layer.parts(i)
+            single = len(parts) == 1 and len(parts[0]) == 1
             tagged = raw.get('barrier') == 'toll_booth' or raw.get('amenity') in ('toll_booth', 'toll_plaza')
             minimums = layer.attrs.get('min_height')
             elevated = minimums is not None and np.isfinite(minimums[i]) and minimums[i] > .50
@@ -205,6 +230,9 @@ def _source_roofs(md, keys, frame, points):
             for part in parts:
                 ring = signplacement.ring_of(_xy(frame, part[0])) if part else None
                 if ring is not None and any(signplacement.inside(p, ring) for p in points):
+                    if not explicit and not (single and not functional and untyped_roof(layer, i, cls, raw, ring, verified)):
+                        continue
+                    seen.add(ident)
                     way = railtags.way_id(str(raw_ways[i])) if raw_ways is not None else None
                     yield Roof(ring, way, str(ident), name,
                                not functional and len(parts) == 1 and len(part) == 1, tagged)
@@ -249,7 +277,8 @@ def _source(md, frame, box, context=None, margin=HALO_M, *, physical=False):
         points = np.array([row[:2] for row in nodes])
         lat, lon, _ = frame.enu_to_geodetic(*points.T, 0.)
         roof_keys = mapcells.cells_for_points(lat, lon)
-        mapped = list(_source_roofs(md, roof_keys, frame, points))
+        verified = tuple(row[:2] for row in nodes if row[3].get('osm_toll_ways') and frtollsource.public(row[3]))
+        mapped = list(_source_roofs(md, roof_keys, frame, points, verified))
         roofs = [Roof(r.ring, r.way, next((v.id for v in mapped if v.way == r.way), None), tagged=True) for r in roofs]
         reviewed = {r.way for r in roofs}
         roofs.extend(r for r in mapped if r.way not in reviewed)
@@ -1102,7 +1131,7 @@ def cache_parts(frame, box):
     reach = 2. * ROOF_REACH_M
     halo = (box[0] - reach, box[1] - reach, box[2] + reach, box[3] + reach)
     if frtollsource.nodes(frame, halo) or any(_overlaps(_xy(frame, ref['roof']), halo) for ref in _references()):
-        return ('fr-toll-structures-v10', frtollsource.version())
+        return ('fr-toll-structures-v11', frtollsource.version())
     return ()
 
 
