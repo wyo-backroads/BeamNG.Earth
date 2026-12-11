@@ -5414,8 +5414,9 @@ class _PartsOf:
     (converting every part for every tile was half of tile_buildings' time in Manhattan, 2026-10-24). A part in two
     cells' layers is taken once (the first)."""
 
-    def __init__(self, frame, part_layers, colours=None):
+    def __init__(self, frame, part_layers, colours=None, skip=frozenset()):
         self.frame = frame
+        self.skip = skip
         self.layers = [f for f in part_layers if f is not None and len(f.kind)]
         self.memo = {}
         self.colours = colours      # (osmcolours.Index: OSM's colours where the part's Overture ones are empty)
@@ -5446,7 +5447,7 @@ class _PartsOf:
             for f in self.layers:
                 for i in _parts_index(f).get(bid, ()):
                     pid = f.ids[i]
-                    if pid in seen:
+                    if pid in seen or pid in self.skip:
                         continue
                     seen.add(pid)
                     p = self._part(f, i, invalides)
@@ -5469,7 +5470,7 @@ class _PartsOf:
                 rows = np.flatnonzero((tops >= lo - 1e-6) & (tops <= hi + 1e-6))
             for i in rows.tolist():
                 pid = f.ids[i]
-                if pid in seen or not str(col[i]):
+                if pid in seen or pid in self.skip or not str(col[i]):
                     continue
                 seen.add(pid)
                 p = self._part(f, i)
@@ -5920,7 +5921,7 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
     year_idx = years.years() if years is not None else None
     col_idx = osmcolours.Index(colours.colours()) if colours is not None else None
     # building id -> [(ring in the anchor frame, (own height, bottom), own attrs)]
-    parts_of = _PartsOf(frame, part_layers, col_idx if col_idx is not None and col_idx.c is not None else None)
+    parts_of = _PartsOf(frame, part_layers, col_idx if col_idx is not None and col_idx.c is not None else None, skip)
     nyc_idx = nyc.index() if nyc is not None else None
     seen = set()
     turbines = None                             # (turbine_points, looked up at the first building)
@@ -7602,6 +7603,16 @@ def _road_tile_model_ids(lat, lon, cache_dir):
             yield mid
 
 
+def _specialized_building_ids(frame, box, cells, *, compact=None):
+    """Resolve specialized structure ownership before selecting generic building LODs."""
+    import worldprops
+
+    layers = [cell.layers.get(name) for cell in cells for name in ("buildings", "building_parts")]
+    infra = [cell.layers.get("infrastructure") for cell in cells]
+    return stock_toll_roof_ids(frame, box, layers, compact=compact), worldprops.water_building_ids(
+        frame, box, layers, infra)
+
+
 def road_tile_items(
     frame, tx, ty, md, ground, decks=None, skip=frozenset(), cache_dir=None, urban_fn=None, widths=None,
     left_hand=False, clear_stats=None, toll_plazas=None,
@@ -7647,19 +7658,19 @@ def road_tile_items(
     building_layers = [c.layers.get("buildings") for c in cds]
     use_land = any(f is not None and "_bdtopo_business" in f.attrs for f in building_layers) \
         or francehouses.needs_residential_land(frame, box)
-    import worldprops
-    skip = frozenset(skip) | worldprops.water_building_ids(
-        frame, box, building_layers, [c.layers.get("infrastructure") for c in cds])
     fallback_roofs = {}
+    stock_roofs, water_ids = _specialized_building_ids(frame, box, cds, compact=fallback_roofs)
+    skip = frozenset(skip) | water_ids
     if toll_plazas is not None:
         import frtollsites
 
-        stock_roofs = stock_toll_roof_ids(frame, box, building_layers, compact=fallback_roofs)
         toll_ids = frtollsites.building_plazas(md, frame, box, ground, cds, toll_plazas, urban_fn, widths, left_hand,
                                                stock_roofs=stock_roofs)
         for ident in skip | toll_ids:
             fallback_roofs.pop(ident, None)
-        skip = frozenset(skip) | toll_ids | stock_roofs
+        skip |= toll_ids | stock_roofs
+    else:
+        fallback_roofs.clear()
     road_layers = [c.layers.get("roads") for c in cds]
     carriageways = carriageway_segments(frame, road_layers, x0, y0, x1 - x0, urban_fn=urban_fn, widths=widths,
                                         left_hand=left_hand, force=bool(fallback_roofs))
@@ -8214,7 +8225,7 @@ def far_toll_roof_stamp(frame, box):
         return ()
     import frtollsource
 
-    return ('fr-toll-far-roofs-v2', frtollsource.version())
+    return ('fr-toll-far-roofs-v3', frtollsource.version())
 
 
 def stock_toll_roof_ids(frame, box, layers, *, compact=None):
@@ -8226,6 +8237,7 @@ def stock_toll_roof_ids(frame, box, layers, *, compact=None):
     import re
     import unicodedata
     import railtags
+    from frtollsites import open_roof
 
     skips = set()
     for layer in layers:
@@ -8233,9 +8245,17 @@ def stock_toll_roof_ids(frame, box, layers, *, compact=None):
             continue
         classes, names, tags, ways, minima = (layer.attrs.get(k) for k in
                                               ('class', 'name', 'tags', 'src_record', 'min_height'))
-        if classes is None:
+        if classes is None and tags is None:
             continue
-        for i in np.flatnonzero((layer.kind == mapgeom.POLYGON) & (np.asarray(classes) == 'roof')):
+        cls = np.asarray(classes) if classes is not None else np.full(len(layer.kind), '')
+        candidates = cls == 'roof'
+        if tags is not None:
+            candidates |= np.isin(cls, ('', 'yes', 'building', 'unknown'))
+        outline = layer.boxes(frame)
+        locations = [p for p, _ in points] + ([known] if known is not None else [])
+        lo, hi = np.min(locations, axis=0), np.max(locations, axis=0)
+        near = ((outline[:, :2] <= hi) & (outline[:, 2:] >= lo)).all(axis=1)
+        for i in np.flatnonzero((layer.kind == mapgeom.POLYGON) & candidates & near):
             ident = str(layer.ids[i])
             if ident in skips:
                 continue
@@ -8249,6 +8269,8 @@ def stock_toll_roof_ids(frame, box, layers, *, compact=None):
                     pass
             if not isinstance(raw, dict):
                 raw = {}
+            if not open_roof(str(cls[i]), raw):
+                continue
             tagged = raw.get('barrier') == 'toll_booth' or raw.get('amenity') in ('toll_booth', 'toll_plaza')
             name = str(raw.get('name') or (names[i] if names is not None else ''))
             named = bool(re.search(r'\bp[ée]age\b', unicodedata.normalize('NFC', name).casefold()))
@@ -8366,9 +8388,7 @@ def far_items(frame, tile, ty, md, ground, lamp_region=None, urban_fn=None, widt
     import mapcells
     cds = mapcells.load_cells(md, keys, layers)
     roofs = [c.layers.get("buildings") for c in cds]
-    import worldprops
-    skip = stock_toll_roof_ids(frame, box, roofs) | worldprops.water_building_ids(
-        frame, box, roofs, [c.layers.get("infrastructure") for c in cds])
+    skip = frozenset.union(*_specialized_building_ids(frame, box, cds))
     size = max(x1 - x0, y1 - y0)
     bores = tunnel_lines(frame, [c.layers.get("roads") for c in cds], x0, y0, size=size, portal_only=True).main_bores
     items = tile_buildings(frame, x0, y0, x1, y1, roofs, ground, own=own,
@@ -8794,8 +8814,7 @@ def sky_items(frame, box, keys, md, ground, lamp_region=None, own=None):
     measured_wait(md, keys, wait=False)
     cds = [md.cell(k, layers=sky_layers, kind="background") for k in keys]
     layers = [c.layers.get("buildings") for c in cds]
-    skip = stock_toll_roof_ids(frame, box, layers) | worldprops.water_building_ids(
-        frame, box, layers, [c.layers.get("infrastructure") for c in cds])
+    skip = frozenset.union(*_specialized_building_ids(frame, box, cds))
     size = max(x1 - x0, y1 - y0)
     bores = tunnel_lines(frame, [c.layers.get("roads") for c in cds], x0, y0, size=size, portal_only=True).main_bores
     items = tile_buildings(frame, x0, y0, x1, y1, layers, ground, min_size=(SKY_SLENDER_H, SKY_MIN_AREA_M2), own=own,

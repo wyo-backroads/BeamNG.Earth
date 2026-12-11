@@ -640,7 +640,7 @@ def french_water_scene(frame, box):
 
 
 def water_building_ids(frame, box, layers, infrastructure=()):
-    """Procedural shells with the same source identity as a placed French ground tower."""
+    """Procedural shells that contain and identify a placed French ground tower."""
     if not french_water_scene(frame, box):
         return frozenset()
     import buildings
@@ -648,7 +648,7 @@ def water_building_ids(frame, box, layers, infrastructure=()):
     towers = []
     calais = _calais_water(frame, box)
     if calais is not None:
-        towers.append((CAL_WATER_IDS, calais))
+        towers.append((CAL_WATER_IDS, calais, None))
     for feats in infrastructure:
         cls = _cls(feats) if feats is not None else None
         if cls is None:
@@ -662,7 +662,7 @@ def water_building_ids(frame, box, layers, infrastructure=()):
             point = _centre(xy)
             ident = _water_ids(feats, i)
             if ident and _french_water(*_ll(frame, *point)):
-                towers.append((ident, point))
+                towers.append((ident, point, _tags_of(feats, i).get("ref:FR:ANFR")))
     skip = set()
     if not towers:
         return frozenset()
@@ -670,19 +670,23 @@ def water_building_ids(frame, box, layers, infrastructure=()):
         if feats is None or not len(feats.kind):
             continue
         bounds = feats.boxes(frame)
-        for ident, point in towers:
+        for ident, point, reference in towers:
             x, y = point
             candidates = np.flatnonzero((feats.kind == mapgeom.POLYGON) & (bounds[:, 0] <= x) & (bounds[:, 2] >= x)
                                         & (bounds[:, 1] <= y) & (bounds[:, 3] >= y))
             for i in candidates:
-                if not _water_ids(feats, i) & ident:
+                same_source = bool(_water_ids(feats, i) & ident)
+                if not same_source and not (reference and _tags_of(feats, i).get("ref:FR:ANFR") == reference):
                     continue
-                parts = feats.parts(i)
-                if len(parts) != 1 or len(parts[0]) != 1:
-                    continue
-                ring = _ring_xy(feats, i, frame)
-                if ring is not None and len(ring) >= 3 and buildings._inside(ring, point):
-                    skip.add(str(feats.ids[i]))
+                for part in feats.parts(i):
+                    if not part or len(part[0]) < 4:
+                        continue
+                    ring = np.column_stack(mapgeom.enu_xy(feats, frame, np.asarray(part[0])))
+                    if buildings._inside(ring, point) and not any(
+                            buildings._inside(np.column_stack(mapgeom.enu_xy(feats, frame, np.asarray(hole))), point)
+                            for hole in part[1:]):
+                        skip.add(str(feats.ids[i]))
+                        break
     return frozenset(skip)
 
 

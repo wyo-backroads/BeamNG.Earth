@@ -148,6 +148,12 @@ def _overlaps(ring, box):
     return bool(np.all(ring.max(0) >= box[:2]) and np.all(ring.min(0) <= box[2:]))
 
 
+def open_roof(cls, tags):
+    """A mapped canopy can also be stored as building=yes with no walls."""
+    return (cls == 'roof' or tags.get('building') == 'roof'
+            or cls in ('', 'yes', 'building', 'unknown') and tags.get('wall') == 'no')
+
+
 def _source_roofs(md, keys, frame, points):
     seen = set()
     for key in keys:
@@ -171,11 +177,10 @@ def _source_roofs(md, keys, frame, points):
             ident = layer.ids[i]
             if ident in seen:
                 continue
-            is_roof = classes is not None and str(classes[i]) == 'roof'
+            cls = str(classes[i] or '') if classes is not None else ''
             encoded = str(tags[i]) if tags is not None else ''
-            if not is_roof and ('"building"' not in encoded or '"roof"' not in encoded):
+            if cls != 'roof' and '"roof"' not in encoded and '"wall"' not in encoded:
                 continue
-            seen.add(ident)
             raw = {}
             if encoded:
                 try:
@@ -184,8 +189,9 @@ def _source_roofs(md, keys, frame, points):
                     pass
             if not isinstance(raw, dict):
                 raw = {}
-            if not is_roof and raw.get('building') != 'roof':
+            if not open_roof(cls, raw):
                 continue
+            seen.add(ident)
             parts = layer.parts(i)
             tagged = raw.get('barrier') == 'toll_booth' or raw.get('amenity') in ('toll_booth', 'toll_plaza')
             minimums = layer.attrs.get('min_height')
@@ -1096,7 +1102,7 @@ def cache_parts(frame, box):
     reach = 2. * ROOF_REACH_M
     halo = (box[0] - reach, box[1] - reach, box[2] + reach, box[3] + reach)
     if frtollsource.nodes(frame, halo) or any(_overlaps(_xy(frame, ref['roof']), halo) for ref in _references()):
-        return ('fr-toll-structures-v9', frtollsource.version())
+        return ('fr-toll-structures-v10', frtollsource.version())
     return ()
 
 
