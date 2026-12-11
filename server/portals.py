@@ -77,12 +77,50 @@ HOOD_FACE = 0.6             # the hill's face: the ground over the floor this sh
 LOOK_SIDE = {0: 2.2, 1: FACE_SIDE, 2: 2.0, 3: FACE_SIDE}    # m of headwall beside the opening at most, per look
 
 
-def trim_vault_holes(mask, ground, x0, y0, square, xy, z, hw, th, *, box=False):
+MOUTH_LEVEL_M = .15
+MOUTH_GROUND_CLEAR_M = .025
+
+
+def level_motorway_mouths(x, y, ground, parts, mouths, square):
+    """Seat the last near-level terrain samples just below the portal floor."""
+    result = ground
+    diagonal = dnp.hypot(square, square)
+    for fid, spec, xy, z, _ in parts:
+        if spec.cls != "motorway" or len(xy) < 2 or not np.isfinite(z).all():
+            continue
+        hw = spec.width / 2. + diagonal
+        reach = hw + diagonal
+        for at, nb, mouth in zip((0, -1), (1, -2), mouths.get(fid, (True, True))):
+            if not mouth:
+                continue
+            p = xy[at, :2]
+            t = xy[nb, :2] - p
+            length = float(dnp.hypot(*t))
+            if length < 1e-6:
+                continue
+            ids = np.flatnonzero((np.abs(x - p[0]) <= reach) & (np.abs(y - p[1]) <= reach))
+            dx, dy = x[ids] - p[0], y[ids] - p[1]
+            station = (dx * t[0] + dy * t[1]) / length
+            offset = (dy * t[0] - dx * t[1]) / length
+            floor = z[at] + station * ((z[nb] - z[at]) / length)
+            diff = ground[ids] - floor
+            low = ((np.abs(station) <= diagonal) & (np.abs(offset) <= hw)
+                   & (diff <= MOUTH_LEVEL_M) & (diff > -MOUTH_GROUND_CLEAR_M))
+            if not low.any():
+                continue
+            if result is ground:
+                result = ground.copy()
+            ids = ids[low]
+            result[ids] = np.minimum(result[ids], floor[low] - MOUTH_GROUND_CLEAR_M)
+    return result
+
+
+def trim_vault_holes(mask, ground, x0, y0, square, xy, z, hw, th, *, box=False, paved_mouths=(False, False)):
     """Keep only candidate terrain squares that can intersect the swept opening of a bore or underpass.
 
     BeamNG removes an entire square per bit. Testing the four corners against the vault's planes keeps a square
     whenever a terrain triangle might still cross the opening, even with every corner outside a different plane.
-    It discards squares wholly beside the opening or above its curved shoulders. The caller owns mouth reach.
+    It keeps near-level terrain across a paved mouth so the slab meets supported ground at the portal.
     """
     import roadmesh
 
@@ -100,6 +138,7 @@ def trim_vault_holes(mask, ground, x0, y0, square, xy, z, hw, th, *, box=False):
     intercepts = vault[:-1, 1] - slopes * vault[:-1, 0] + CUT_RIM_M * (1.0 + np.abs(slopes))
     reach = hw + CUT_RIM_M + square
     keep = np.zeros(len(ix), bool)
+    ground_seam = np.zeros_like(keep)
     bounds = centers.min(axis=0) - reach, centers.max(axis=0) + reach
     axy, bxy = xy[:-1, :2], xy[1:, :2]
     low_xy, high_xy = np.minimum(axy, bxy), np.maximum(axy, bxy)
@@ -110,7 +149,9 @@ def trim_vault_holes(mask, ground, x0, y0, square, xy, z, hw, th, *, box=False):
         length = float(dnp.hypot(dx, dy))
         if length < 1e-6:
             continue
-        near = np.flatnonzero(~keep & (centers >= low_xy[j] - reach).all(axis=1)
+        start = j == 0 and paved_mouths[0]
+        end = j == len(axy) - 1 and paved_mouths[1]
+        near = np.flatnonzero((~keep | start | end) & (centers >= low_xy[j] - reach).all(axis=1)
                               & (centers <= high_xy[j] + reach).all(axis=1))
         if not len(near):
             continue
@@ -122,8 +163,14 @@ def trim_vault_holes(mask, ground, x0, y0, square, xy, z, hw, th, *, box=False):
                    | (lateral > hw + CUT_RIM_M).all(axis=1) | (lateral < -hw - CUT_RIM_M).all(axis=1)
                    | (height < -CUT_RIM_M).all(axis=1))
         above = height[:, :, None] > lateral[:, :, None] * slopes + intercepts
-        keep[near] = ~(outside | above.all(axis=1).any(axis=1))
-    mask[iy[~keep], ix[~keep]] = False
+        keep[near] |= ~(outside | above.all(axis=1).any(axis=1))
+        if start or end:
+            lo, hi = station.min(axis=1), station.max(axis=1)
+            crosses = ((start & (lo < 0.) & (hi >= 0.))
+                       | (end & (lo <= length) & (hi > length)))
+            ground_seam[near] |= crosses & (np.abs(height) <= MOUTH_LEVEL_M).all(axis=1)
+    drop = ~keep | ground_seam
+    mask[iy[drop], ix[drop]] = False
     return mask
 
 

@@ -183,6 +183,52 @@ class SylansUnderpass(unittest.TestCase):
 
 
 class Holes(unittest.TestCase):
+    def test_lane_split_approach_cannot_fill_its_own_mouth(self):
+        from test_roads import FRAME
+
+        split = "motorway~lanes100-900"
+        # An open cut separates the mapped and modeled mouths by more than HOLE_JOIN_M.
+        approach = [(-40., 0.), (5., 0.)]
+        other = [(10., -20.), (10., 20.)]
+        f = features([approach, approach, other], ["motorway", "motorway", "secondary"])
+        f.ids = np.array([split, "motorway", "crossing"])
+        spec = Spec(9., "paved", False, "motorway")
+        part = (split + ".100#1", spec, line(0., 40.), np.zeros(11), 0.)
+        mask = np.zeros((64, 64), bool)
+        mask[32, [32, 42]] = True
+
+        got = roads.spare_carriageways(mask, [part], [f], FRAME, 0., 0., 1.)
+        self.assertTrue(got[32, 32], "the bore's own approach leaves its opening")
+        self.assertFalse(got[32, 42], "a separate road crossing keeps its terrain")
+
+    def test_near_level_square_at_motorway_portal_keeps_its_ground(self):
+        n, square = 64, 2.
+        x = np.arange(n) * square - n * square / 2
+        u = np.broadcast_to(np.where(x < 8., 1.10, 1.25), (n, n)).copy()
+        spec = Spec(10., "paved", False, "motorway")
+        part = ("bore", spec, line(1., 41.), np.ones(11), 0.)
+        mouth = u.shape[0] // 2
+
+        cut = roads.tunnel_hole_mask([part], u, 0., 0., square, french=True)
+        self.assertFalse(cut[mouth, mouth], "the square across the portal supports the approach")
+        self.assertTrue(cut[mouth, mouth + 1], "terrain inside the bore is still removed")
+        u[mouth, mouth + 1] = 5.
+        slope = roads.tunnel_hole_mask([part], u, 0., 0., square, french=True)
+        self.assertTrue(slope[mouth, mouth], "raised ground that crosses the opening is still removed")
+
+    def test_motorway_mouth_seats_ground_on_both_sides_of_sloping_floor(self):
+        import portals
+
+        spec = Spec(10., "paved", False, "motorway")
+        part = ("bore", spec, line(0., 40.), np.linspace(1., 1.4, 11), 0.)
+        x = np.array([-1., 1., 1., 1., 4., 40.])
+        y = np.array([0., 0., 1., 12., 0., 0.])
+        ground = np.array([1.09, 1.12, 5., 1.1, 1.14, 1.5])
+
+        kept = portals.level_motorway_mouths(x, y, ground, [part], {"bore": (True, False)}, 2.)
+        np.testing.assert_allclose(kept, [.965, .985, 5., 1.1, 1.14, 1.5])
+        np.testing.assert_allclose(ground, [1.09, 1.12, 5., 1.1, 1.14, 1.5])
+
     def test_a_cut_into_a_cliff_opens(self):
         # GitHub #403 (Malibu Canyon Road): the road at the cliff's foot, the next sample far over the vault: no sample
         # between floor and vault, yet the square from the road up the cliff stood across the opening. The squares

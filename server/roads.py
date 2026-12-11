@@ -11967,8 +11967,9 @@ def tunnel_hole_mask(parts, u, cx, cy, square, heights=None, mouths=None, subsea
                               float(TUNNEL_HOLE_MARGIN), float(LOW_HOLE_M if low else LOW_HOLE_M + LOW_HOLE_STEP),
                               float(ARCH_SIDE_M + 1.0), not low, *((True,) if band else ()))
         if trim:
+            paved_mouths = (m0, m1) if spec.cls == "motorway" and k_ < n_own else (False, False)
             mask |= portals.trim_vault_holes(candidate, u, x0, y0, square, xy, z, hw - TUNNEL_HOLE_MARGIN, th,
-                                             box=spec.cls in CONCRETE_WALL_CLASSES)
+                                             box=spec.cls in CONCRETE_WALL_CLASSES, paved_mouths=paved_mouths)
     if MOUTH_HANDOVER and subsea:
         _spare_mouth_ground(mask, parts, n_own, x0, y0, square, heights, mouths, subsea)
     return mask
@@ -12344,6 +12345,11 @@ def _block_arch_raise(tunnels, cell_fn, frame, la, lo, z, box, *, bridges=None):
                 enu_z = np.asarray(frame.geodetic_to_enu(lat, lon, z)[2], np.float64)
                 guarded = tunnelapproaches.crossing_roads(approaches, higher)
                 approach_z = tunnelapproaches.clear_ground(e, n, enu_z, approaches, heightmap.SQUARE, guarded)
+                if motorway_portals:
+                    import portals
+
+                    if portals.ON:
+                        approach_z = portals.level_motorway_mouths(e, n, approach_z, parts, tunnels.mouths, heightmap.SQUARE)
                 z = z + approach_z - enu_z
         except Exception as ex:
             (log.debug if isinstance(ex, OSError) else log.warning)("tunnel approach ground: %s: %s", type(ex).__name__, ex)
@@ -12444,7 +12450,9 @@ def spare_carriageways(mask, parts, cells, frame, cx, cy, square, *, tunnels=Non
     an approach joined at a mouth) filled again: a portal's opening reaching into a road beside or over it left a hole in
     its lanes (GitHub #450, the A-7 near Málaga, a 2 m drop at the edge of a carriageway beside an underpass's mouth)."""
     import fast
-    own = {str(p[0]).split("#")[0] for p in parts}
+    own = {_tunnel_road(p[0]) for p in parts}
+    # The same carriageway can arrive as lane sections and an unsplit copy from a nearby cell.
+    own |= {fid.split("~lanes", 1)[0] for fid in own}
     ends = np.array([np.asarray(p[2], np.float64)[k, :2] for p in parts for k in (0, -1) if len(p[2])], np.float64)
     others = []
     for feats in cells:
