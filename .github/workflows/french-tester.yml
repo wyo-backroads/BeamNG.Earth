@@ -1,0 +1,74 @@
+name: French tester ZIP
+
+on:
+  push:
+    branches: [french-road-sign-addon]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    name: Native module on ${{ matrix.os }}
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            artifact: native-linux
+            module: server/earthfast.abi3.so
+          - os: windows-latest
+            artifact: native-windows
+            module: server/earthfast.pyd
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Build the release module
+        run: python tools/build_native.py
+      - name: Check that the rebuilt module loads
+        run: >-
+          python -c "import sys; sys.path.insert(0, 'server');
+          from earthfast import conifer_share, species_groups, conifer_odds, veteran_oaks, open_groups, coast_palms, shrub_groups"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.artifact }}
+          path: ${{ matrix.module }}
+          if-no-files-found: error
+          retention-days: 1
+
+  package:
+    name: Package the French tester
+    needs: native
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: native-*
+          merge-multiple: true
+          path: server
+      - name: Build and check the tester ZIP
+        id: zip
+        shell: bash
+        run: |
+          python tools/package.py --out dist
+          zip="dist/BeamNG.Earth-French-Tester-${GITHUB_SHA::8}.zip"
+          mv dist/BeamNG.Earth-*.zip "$zip"
+          python -m zipfile -t "$zip"
+          sha256sum "$zip"
+          echo "path=$zip" >> "$GITHUB_OUTPUT"
+      - name: Upload the tester ZIP
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ steps.zip.outputs.path }}
+          archive: false
+          if-no-files-found: error
+          retention-days: 30
