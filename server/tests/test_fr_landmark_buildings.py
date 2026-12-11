@@ -175,6 +175,20 @@ class FrenchLandmarkTest(unittest.TestCase):
         mesh = buildings.build([(spec, 0., 0.)], lite=True)
         self.assertAlmostEqual(float(mesh[0][:, 2].max()), total, places=5)
 
+    def test_parish_roof_is_independent_of_measured_or_fallback_tower_tip(self):
+        for attrs, total in (({}, 24.), ({'tower:height': '31 m'}, 31.),
+                             ({'steeple:height': '9', 'steeple:height:reference': 'roof'}, 21.),
+                             ({'steeple': 'no'}, 12.)):
+            with self.subTest(attrs=attrs):
+                spec = self.plan('church', 'parish', height=12., height_src='ign_bdtopo',
+                                 roof_rise=3., **attrs)
+                self.assertEqual((spec.height, spec.fr_nave_rise), (9., 3.))
+                self.assertAlmostEqual(spec.fr_landmark[1], total)
+                for mesh in (buildings.build([(spec, -2., 0.)]),
+                             buildings.build([(spec, -2., 0.)], lite=True),
+                             buildings.collision_mesh([(spec, -2., 0.)])):
+                    self.assertAlmostEqual(float(mesh[0][:, 2].max()), total, places=4)
+
     def test_bayonne_uses_the_nave_eave_and_two_documented_spires(self):
         site = (43.49055, -1.47731)
         ring = footprint(44., 12.)

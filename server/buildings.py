@@ -923,7 +923,7 @@ class Spec:
     __slots__ = ("ring", "floors", "floor_h", "height", "roof", "roof_mat", "facade", "band", "shop", "plain", "min_h", "wall", "door", "windows", "front", "steeple", "stoop",
                  "sign", "porch", "cls", "seed", "deck", "pitch", "portal", "gring", "ship", "fr_house", "across", "hi",
                  "roof_h", "hf", "holes", "skel", "skel_cap", "tank", "street", "slope_dir", "ml", "pp", "fr_church",
-                 "fr_church_finish", "fr_church_era", "fr_church_top", "fr_landmark", "fr_landmark_part", "fr_historic",
+                 "fr_church_finish", "fr_church_era", "fr_church_top", "fr_nave_rise", "fr_no_tower", "fr_landmark", "fr_landmark_part", "fr_historic",
                  "fr_fourviere", "fr_arques", "fr_ruin", "fr_landmark_towers",
                  "toll_posts", "fr_awning", "fr_detail", "fr_invalides_dome",
                  "fr_office", "fr_apartment", "fr_apartment_front", "fr_commercial", "fr_hospital", "industrial",
@@ -1900,6 +1900,8 @@ def _plan(ring, attrs, neighbours, lat, lon, look, town, dense, west_town, alpin
     if spec.fr_church:
         import frchurches
 
+        spec.fr_no_tower = (cls in CHURCH_CLASSES or landmark_kind in ('church', 'cathedral')) and any(
+            str(attrs.get(key)).lower() in ('no', 'false', '0') for key in ('steeple', 'tower', 'bell_tower'))
         top = attrs.get("height")
         if (spec.fr_church_era == "gothic" and top is not None and np.isfinite(top) and top > 0
                 and h_src not in ML_HEIGHT_SOURCES and h_src != "ign_bdtopo_eave"):
@@ -5813,6 +5815,8 @@ def _tank_items(frame, x0, y0, x1, y1, elev, tanks, used, own=None):
 
 SMALL_MARGIN = 0.5         # _small_rows' slack: under half the threshold's height and area (its sums are not the loop's)
 FR_HISTORIC_FIELDS = ("religion", "historic", "castle_type", "ruins", "ruins:building", "building", "wikidata",
+                      "steeple", "tower", "bell_tower", "steeple:height", "tower:height",
+                      "steeple:height:reference", "tower:height:reference",
                       "ref:mhs", "start_date", "construction_date", "construction:date", "building:architecture",
                       "architecture", "architectural_style", "building:style", "_bdtopo_year")
 FR_HISTORIC_SITE_TOLERANCE_M = 40.

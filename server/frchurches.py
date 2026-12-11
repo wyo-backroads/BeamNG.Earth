@@ -319,7 +319,7 @@ def draw(mesh, spec, gmin, gmax, looks, lite=False, collision=False):
     crown = style.crown
     if spec.cls == 'chapel' and half < 3.5 and crown != 'stepped_wall':
         crown = 'bell_wall'
-    tower = _tower_fit(ring, centre, axis, across, length, half, seed, crown)
+    tower = None if spec.fr_no_tower else _tower_fit(ring, centre, axis, across, length, half, seed, crown)
     rise = min(7.4, max(.2, float(spec.roof_h or half*style.pitch)))
     mapped_top = getattr(spec, 'fr_church_top', None)
     if crown in GOTHIC_CROWNS:

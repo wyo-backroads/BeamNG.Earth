@@ -301,6 +301,38 @@ def profile(spec, attrs, region, category, half, length, area):
             total = survey.height_m
             eave = eave if eave is not None and eave <= total - 2.5 else total * design.eave
             return variant, eave, total
+    if parish:
+        # A LiDAR/BD TOPO roof report describes the nave. A mapped total height
+        # or tower tip is a separate datum above the church's ground.
+        measured_nave = source in ('ign_bdtopo', 'ign_bdtopo_eave')
+        reliable_total = measured is not None and not measured_nave and source not in b.ML_HEIGHT_SOURCES
+        explicit_tip = None
+        for key in ('steeple:height', 'tower:height'):
+            try:
+                value = float(str(attrs.get(key)).strip().removesuffix('m').strip())
+            except ValueError:
+                continue
+            if math.isfinite(value) and value > 0.:
+                explicit_tip = (value, attrs.get(key + ':reference'))
+                break
+        if not reliable_total or explicit_tip is not None or spec.fr_no_tower:
+            rise = spec.roof_h or attrs.get('roof_rise')
+            if rise is None or not np.isfinite(rise) or rise <= 0.:
+                rise = min(6., float(expected) * (design.ridge - design.eave))
+            if measured_nave and measured is not None:
+                eave = max(2.5, measured - rise) if source == 'ign_bdtopo' else measured
+            else:
+                eave = max(spec.height, float(expected) / 2. - rise) if not reliable_total else spec.height
+            ridge = eave + rise
+            total = measured if reliable_total and measured >= ridge else 2. * ridge
+            if explicit_tip is not None:
+                tip, reference = explicit_tip
+                if reference in ('roof', 'ridge'):
+                    tip += ridge
+                if tip > ridge:
+                    total = tip
+            spec.fr_nave_rise = rise
+            return variant, eave, ridge if spec.fr_no_tower else total
     if measured is None:
         levels = attrs.get('num_floors')
         leveled = levels is not None and np.isfinite(levels) and levels >= 1.
@@ -596,7 +628,7 @@ def draw(mesh, spec, gmin, gmax, looks, ring, faces, *, lite=False, collision=Fa
     pointed = worship and design.pointed
     end = _west(axis, spec.seed)
     crossing = bool(design.towers and design.towers[0] == 'gothic_crossing')
-    roof_rise = top*(design.ridge-design.eave)
+    roof_rise = spec.fr_nave_rise or top*(design.ridge-design.eave)
     if crossing:
         roof_rise = min(roof_rise, (top-spec.height)*.40)
     crown = ground + min(top, spec.height+roof_rise)
@@ -609,8 +641,10 @@ def draw(mesh, spec, gmin, gmax, looks, ring, faces, *, lite=False, collision=Fa
         # A narrow wing can force both towers towards the same centre.
         if len(towers) == 2 and not _separate_towers(towers):
             towers.pop()
+    if spec.fr_no_tower:
+        towers = []
     if not towers:
-        crown = total_top
+        crown = total_top if spec.fr_nave_rise is None else eave + spec.fr_nave_rise
     stone_name = {'stone': b.STONE, 'rubble': b.STONE_RUBBLE, 'brick': b.BRICK_WALL, 'plaster': b.STUCCO}[design.masonry]
     stone_override, roof_override, tint = spec.fr_church_finish or (None, None, None)
     stone = looks[stone_override or b.custom_look(stone_name, tint or design.tint)]
