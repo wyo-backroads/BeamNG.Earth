@@ -68,6 +68,9 @@ export const settingsSchema = [
   {
     name: "World",
     items: [
+      { id: "seasonDate", type: "select", default: "clock", name: "Vegetation season date", desc: "Choose which date controls seasonal vegetation and ground cover.",
+        showIf: c => c.expVegOverhaul === true || status.value.vegOverhaul === true,
+        options: [{ label: "Real date", value: "clock" }, { label: "Game date", value: "game" }] },
       { id: "skyMode", type: "select", default: "real", name: "Sun and stars", desc: "Real time: the sun, moon and stars follow the real clock and date where you are. Manual: use the game's own Time & Weather controls. Changing the time in the pause menu switches this to Manual by itself; choose Real time to go back.",
         note: "Changing the time in the pause menu switches this to Manual.",
         options: [ { label: "Real time", value: "real" }, { label: "Manual", value: "manual" } ] },
@@ -184,6 +187,7 @@ export const settingsSchema = [
         note: RESTART_NOTE },
       { id: "expEuScenery", type: "bool", default: false, name: "French and European road scenery", desc: "Experimental. Across Europe: each country's own steel guardrails (also along motorway edges where none is mapped), sign faces, bus stops and street edges (kerbs and pavements). In France also: French road markings and edge paint on country roads, bend and traffic signs, speed cameras, utility poles and regional house styles (untyped small buildings in housing areas become houses). Partly estimated where the map has no data.",
         note: RESTART_NOTE },
+      { id: "expVegOverhaul", type: "bool", default: false, name: "Vegetation overhaul", desc: "Adds regional trees, seasonal ground cover and distant forests. Requires the matching world server build.", note: RESTART_NOTE },
       { id: "expDropRails", type: "bool", default: true, name: "Guard rails at drops", desc: "On by default and still being tested: turn it off here if it looks wrong. Should add steel guard rails where the ground falls away beside paved country roads (high embankments, cliffs, the valley side of mountain roads) and none is mapped. Some drops may be missed.",
         note: RESTART_NOTE },
       { id: "expEntranceFlares", type: "bool", default: false, name: "Widened entrances", desc: "Experimental. Driveways and service roads widen where they meet the street, as real entrances and parking lot mouths do.",

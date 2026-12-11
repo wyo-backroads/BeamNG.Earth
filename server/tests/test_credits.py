@@ -662,6 +662,36 @@ class FeatureSourcesTest(unittest.TestCase):
         self.assertFalse({i for i in ids if i.startswith(("map:", "canopy:", "bridge:"))}, ids)
         self.assertIn("land:esa-worldcover", ids)
 
+    def test_vegetation_map_credits_follow_mode_and_shown_trees(self):
+        from unittest.mock import patch
+        import ecoregion
+        import fast
+        import geodesy
+        import leaftype
+        import treegenus
+        import vegoverhaul
+
+        maps = {ecoregion.PATH, leaftype.PATH, treegenus.PATH}
+        expected = {"eco:resolve", "leaf:lc100", "genus:forestpaths"}
+        with patch.object(vegoverhaul, "ON", False):
+            self.assertEqual(credits.vegetation_source_ids(), ())
+        with patch.object(vegoverhaul, "ON", True), patch.object(os.path, "isfile", side_effect=maps.__contains__):
+            self.assertEqual(set(credits.vegetation_source_ids()), expected)
+        if not hasattr(fast._ef, "shrub_groups"):
+            return  # the checked-in legacy module never emits the new ids
+
+        frame = geodesy.EnuFrame(46.13, 5.56)
+        s = types.SimpleNamespace(anchors={1: types.SimpleNamespace(frame=frame)}, mapdata=None, surface=None,
+                                  veg=object(), airports=None)
+        conn = types.SimpleNamespace(s=s, active=1, focus=(0.0, 0.0), roads=None,
+                                     veg=types.SimpleNamespace(aid=1, sent={1}), sea_sent=None, gravity=None)
+        with patch.object(vegoverhaul, "ON", False):
+            self.assertEqual(credits.feature_ids(conn), {"climate:beck-kg"})
+        with patch.object(vegoverhaul, "ON", True), patch.object(os.path, "isfile", side_effect=maps.__contains__):
+            self.assertEqual(credits.feature_ids(conn), expected | {"climate:beck-kg"})
+            conn.veg.sent = set()
+            self.assertEqual(credits.feature_ids(conn), set())
+
     def test_3dmr_model_near(self):
         # a 3dmr.eu model the cache knows within FEATURE_NEAR_M of the player, with road tiles shown: the library is
         # named ("3D models: 3D Model Repository (3dmr.eu)", the attribution its CC BY 4.0 models ask for); not with

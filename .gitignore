@@ -51,3 +51,6 @@ native/weathersynth/assets/tex_bank.bin
 server/earthfast.FAST-BUILD-do-not-commit
 *.prof
 native/dempack/target/
+
+# Optional locally generated ESA CCI supplement for the vegetation overhaul
+/server/leaftype_cci_2020.png

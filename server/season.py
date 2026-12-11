@@ -61,34 +61,53 @@ def slot_date(today=None):
     return d - datetime.timedelta(days=(d - _SLOT_EPOCH).days % SEASON_SLOT_DAYS)
 
 
+def capture(mode, today=None):
+    """Freeze the automatic grade's week so a job can pass it to another process."""
+    return f"auto:{slot_date(today).isoformat()}" if mode == "auto" else mode
+
+
+def _grade_date(mode, today):
+    if mode == "auto":
+        return slot_date(today)
+    if isinstance(mode, str) and mode.startswith("auto:"):
+        return datetime.date.fromisoformat(mode[5:])
+    if isinstance(mode, str) and mode.startswith("doy:"):
+        try:
+            doy = int(mode[4:])
+        except ValueError:
+            return slot_date(today)
+        # The curve takes an ordinal day. Use a fixed leap year so day 366 cannot become January 1.
+        return datetime.date(2000, 1, 1) + datetime.timedelta(days=max(1, min(366, doy)) - 1)
+    return None
+
+
 def amounts_for(mode, lat, today=None):
-    """season_amounts for --season: "auto" (the date of this week's slot, slot_date), "off" (none), "fall" / "winter" /
-    "spring" (full)."""
+    """Season amounts for the configured grade or a job's captured calendar date."""
     if mode in ("fall", "winter", "spring"):
         return {"fall": 0.0, "winter": 0.0, "spring": 0.0, mode: 1.0}
-    if mode == "auto":
-        return season_amounts(slot_date(today), lat)
+    date = _grade_date(mode, today)
+    if date is not None:
+        return season_amounts(date, lat)
     return {"fall": 0.0, "winter": 0.0, "spring": 0.0}
 
 
 def season_key(mode, lat, today=None):
-    """The seasonal part of a texture's cache key, versioned when a winter grade can affect the result.
-
-    Auto keys use the slot's date when any grade is active within SEASON_KEY_LAT_PAD of lat (the spread of far
-    tiles from their anchor). In the tropics and full summer, auto textures stay cached across slots.
-    """
+    """Texture cache grade, versioned when the winter grade can affect the result."""
     if mode == "winter":
         return (mode, WINTER_GRADE_REV)
-    if mode != "auto":
+    d = _grade_date(mode, today)
+    if d is None:
         return mode
-    d = slot_date(today)
+    by_day = isinstance(mode, str) and mode.startswith("doy:")
+    kind = "doy" if by_day else "auto"
+    stamp = d.timetuple().tm_yday if by_day else d.isoformat()
     lats = (float(lat) - SEASON_KEY_LAT_PAD, float(lat), float(lat) + SEASON_KEY_LAT_PAD)
     amounts = [season_amounts(d, max(-90.0, min(90.0, la))) for la in lats]
     if any(a["winter"] > 0.0 for a in amounts):
-        return ("auto", d.isoformat(), WINTER_GRADE_REV)
+        return (kind, stamp, WINTER_GRADE_REV)
     if any(any(value > 0.0 for value in a.values()) for a in amounts):
-        return ("auto", d.isoformat())
-    return ("auto", "none")
+        return (kind, stamp)
+    return (kind, "none")
 
 
 def leaf_on(rgb, ref):

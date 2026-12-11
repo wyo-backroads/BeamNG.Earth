@@ -469,4 +469,29 @@ do
   T.check(amb.status().tiles == 1, 'partial rebase: the ghost stamped before the error still expires')
 end
 
+do
+  local climate = amb.voteClimate({ tile(0, 0, { 0, 0, 15 }, 90), tile(256, 0, { 1, 0, 8 }, 0),
+    tile(0, 256, { 1, 1, 8 }, 0) }, 0, 0, nil)
+  T.check(climate[3] == 8 and climate[2] == 0, 'each nearby tile votes by area, with a stable variant in the winning climate')
+  local kept = amb.voteClimate({ tile(0, 0, { 0, 0, 15 }, 0), tile(256, 0, { 1, 0, 8 }, 0) }, 0, 0, { 1, 0, 8 })
+  T.check(kept[3] == 8, 'the currently selected climate is kept below the switch threshold')
+  local calls = {}
+  package.loaded['beamngEarth/groundcover'] = { setClimate = function(k) calls[#calls + 1] = k end }
+  amb.clear()
+  amb.onTile(8, '0_0', { biome = { 0, 0, 15 } })
+  lx, ly, clock = 128, 128, clock + 2
+  amb.update(8)
+  T.check(#calls == 0 and not amb.climate, 'legacy vegetation does not select a new grass climate')
+  amb.setOverhaul(true)
+  clock = clock + 2
+  amb.update(8)
+  T.check(#calls == 1 and calls[1] == 15, 'the opted-in vegetation announces the groundcover climate')
+  amb.onTile(8, '0_0', { biome = { 0, 0, 15 } })
+  clock = clock + 2
+  amb.update(8)
+  T.check(#calls == 1, 'another packet for the same biome does not refresh the grass')
+  amb.setOverhaul(false)
+  amb.clear()
+end
+
 T.done('test_ambience')

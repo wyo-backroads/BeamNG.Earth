@@ -603,11 +603,55 @@ end
 server.failErr, server.down = 'closed', true
 frames(2)
 veh.pos, veh.vel = vec3(b.cx + 900, b.cy, 0.5), vec3(10, 0, 0)
+local ray = castRayStatic
 castRayStatic = function() error('ray broke') end
 errors = {}
 local ok = pcall(frames, 20)
 T.check(ok and st().guard.mode == 'off' and #errors == 1 and errors[1]:find('edge guard turned off', 1, true),
   'a guard error: turned off once, logged once, nothing raised')
+castRayStatic = ray
+
+-- 8. A server HELLO controls whether the new renderer and date sender run.
+do
+  local trees = require('beamngEarth/trees')
+  local calendar = require('beamngEarth/seasondate')
+  local oldOnTile, oldOnDrop = trees.onTile, trees.onDrop
+  local farTiles, farDrops = 0, 0
+  trees.onTile = function(_, _, _, far) if far then farTiles = farTiles + 1 end end
+  trees.onDrop = function() farDrops = farDrops + 1 end
+  local nH, nS = #received('hello'), #received('season_date')
+  server.down = false
+  T.check(pumpUntil(function() return #received('hello') > nH end, 80), '8: compatible client sends HELLO')
+  T.check(last('hello').vegOverhaul == 1 and not core.isVegetationOverhaul(), '8: client advertises support; awaits authority')
+  local h = { type = 'hello', overtureRelease = core._relpin.pinned(core._relpinState), sessionId = 'veg',
+    protocol = 4, format = 4, blockSize = 1024, squareSize = 2, serverVersion = '0.4.0', season = 'auto' }
+  serverSend(h)
+  serverSend({ type = 'vegfar_tile' })
+  serverSend({ type = 'vegfar_drop' })
+  frames(4)
+  T.check(not core.isVegetationOverhaul() and farTiles == 0 and farDrops == 0 and #received('season_date') == nS,
+    '8: an older server enables neither the date nor the far stream')
+  local old = core_environment
+  core_environment = { getTimeOfDay = function() return { year = 2024, month = 3, day = 1 } end }
+  calendar.setSource('game')
+  h.vegOverhaul, h.vegFar = true, trees.VEG_FAR
+  serverSend(h)
+  serverSend({ type = 'vegfar_tile' })
+  serverSend({ type = 'vegfar_drop' })
+  frames(4)
+  T.check(core.isVegetationOverhaul() and farTiles == 1 and farDrops == 1, '8: negotiated far messages are dispatched')
+  T.check(#received('season_date') == nS + 1 and last('season_date').doy == 57, '8: handshake sends the game week')
+  core.onClientEndMission()
+  T.check(not trees.overhaul, '8: mission teardown clears the tree catalogue')
+  core.onClientStartMission()
+  T.check(core.isVegetationOverhaul() and trees.overhaul, '8: the next Earth mission restores the live server catalogue')
+  server.failErr, server.down = 'closed', true
+  frames(2)
+  T.check(not core.isVegetationOverhaul(), '8: authority is cleared on disconnect')
+  core_environment = old
+  calendar.setSource('clock')
+  trees.onTile, trees.onDrop = oldOnTile, oldOnDrop
+end
 
 core.onExtensionUnloaded()
 T.done('test_core_robustness')

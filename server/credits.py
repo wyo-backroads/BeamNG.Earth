@@ -31,6 +31,7 @@ unchanged).
 """
 import logging
 import math
+import os
 import time
 
 import numpy as np
@@ -125,6 +126,10 @@ FEATURES = {
     "bld:nyc-3d": "NYC 3-D Building Model (OTI)",
     "roadz:hk": "HK Gov TD and CEDD (DATA.GOV.HK, CSDI)",
     "air:ourairports": "OurAirports", "grav:egm2008": "NGA EGM2008", "climate:beck-kg": "Beck et al. (Koppen-Geiger)",
+    "eco:resolve": "RESOLVE (Dinerstein et al. 2017)",
+    "genus:forestpaths": "ForestPaths European Tree Genus Map",
+    "leaf:cci": "ESA CCI Land Cover (UCLouvain)",
+    "leaf:lc100": "Copernicus Land Cover 100 m",
     # (winterpacks.py: the winter looks' packs; the consumer names them where it used them)
     "land:esa-cci-lc": "ESA Land Cover CCI", "land:jrc-gsw": "EC JRC/Google (Global Surface Water)",
 }
@@ -170,7 +175,9 @@ GROUPS = [("img", "Imagery", "Far imagery"), ("dem", "Elevation", "Far elevation
           ("roof", "Roofs", "Far roofs"), ("bld", "Buildings", "Far buildings"),
           ("roadz", "Road heights", "Far road heights"),
           ("air", "Airports", "Far airports"), ("wx", "Weather", "Far weather"),
-          ("grav", "Gravity", "Far gravity"), ("climate", "Climate", "Far climate")]
+          ("grav", "Gravity", "Far gravity"), ("climate", "Climate", "Far climate"),
+          ("eco", "Ecoregions", "Far ecoregions"), ("leaf", "Forest type", "Far forest type"),
+          ("genus", "Tree genera", "Far tree genera")]
 # Display order of the ids (unknown ones follow, by name)
 ORDER = ([f"img:{n}" for n in IMAGERY] + [f"dem:{n}" for n in ELEVATION] + list(FEATURES) + [WEATHER_ID, IMS_ID])
 
@@ -184,6 +191,21 @@ _native = fast.native(557, "data credits")
 ordered = _native.credit_ordered
 line = _native.credit_line
 feature_ids = _native.credit_features
+
+
+def vegetation_source_ids():
+    """Source credits for the optional vegetation maps that are present on this server."""
+    import vegoverhaul
+
+    if not vegoverhaul.ON:
+        return ()
+    import ecoregion
+    import leaftype
+    import treegenus
+
+    maps = (("eco:resolve", ecoregion.PATH), ("leaf:lc100", leaftype.PATH),
+            ("leaf:cci", leaftype.PATHS[1]), ("genus:forestpaths", treegenus.PATH))
+    return tuple(key for key, path in maps if os.path.isfile(path))
 
 
 def full_label(i):

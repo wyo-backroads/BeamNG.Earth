@@ -15,6 +15,7 @@ says false; an entry point without a settings file applies default_env()). Every
 variable set is in the cache keys (revisit.code_key / switches_key: the road plans, cell facts, road tiles, blocks;
 decisions.vkey_doc: the shared decision archives, built with the default switches), so an "off" written out would make
 other keys for the same world and lose the archives. A variable already in the environment (set by hand) is kept.
+Vegetation overhaul keys its own output layers (vegoverhaul, revisit.NOT_SWITCHES).
 The switches proven to change no plan and no fact (revisit.PLAN_NEUTRAL, tests/test_plan_neutral.py) are left out of
 the plans' and facts' keys and the archives' (revisit.plans_switches_key): with only those on, the archives still hold.
 """
@@ -64,6 +65,7 @@ FEATURES = (
     ("expSurfaceOverlay", {"BNE_SURFACE_V2": "on"}, None),                # roadsurf: the second surface layer (P1c)
     ("expNewSidewalks", {"BNE_SIDEWALK_V2": "on"}, None),                 # sidewalks_v2: town sidewalks (P1d, S5)
     ("expEuScenery", {"BNE_EU_ROAD_DETAILS": "on", "BNE_FR_ROADS": "on", "BNE_FR_HOUSES": "on"}, None),
+    ("expVegOverhaul", {"BNE_VEG_OVERHAUL": "on"}, None),              # vegoverhaul.ON
     ("expDropRails", {"BNE_DROP_RAILS": "on"}, None),                     # droprails.enabled
     ("expEntranceFlares", {"BNE_ENTRANCE_FLARES": "on"}, None),           # roads.flares_enabled
     ("expPriorityStops", {"BNE_PRIORITY_STOPS": "on"}, None),             # furniture.PRIORITY_STOPS
@@ -287,6 +289,7 @@ def env_rules():
         "BNE_ROADSYS_XSEC": _is("on", how="strip"),
         "BNE_SURFACE_V2": _YES4S, "BNE_SIDEWALK_V2": _YES4S,                    # roadmesh/roads/roadwear, sidewalks.V2
         "BNE_EU_ROAD_DETAILS": _YES3L, "BNE_FR_ROADS": _YES3L, "BNE_FR_HOUSES": _YES3L,
+        "BNE_VEG_OVERHAUL": _YES4S,
         "BNE_DROP_RAILS": _YES3L, "BNE_ENTRANCE_FLARES": _YES3L,                # droprails.enabled, roads.flares_enabled
         "BNE_PRIORITY_STOPS": _ON,
         "BNE_BUMPS": _number, "BNE_DIRT_BUMP": _number, "BNE_DIRT_BANK": _number,

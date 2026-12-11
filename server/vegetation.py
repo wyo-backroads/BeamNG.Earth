@@ -42,6 +42,7 @@ import dnp
 import mapcells
 import pacer
 import staging
+import vegoverhaul
 
 log = logging.getLogger("earthd.vegetation")
 
@@ -58,6 +59,47 @@ VERSION = 31          #(the cached cells hold their groups: 14 for the regional 
                       # down the slope, _row_axis, carried on to the field's edge and roads by single rows,
                       # _row_fill, a group's outer rows inside the field and off the roads too, the groups end to
                       # end on a slope, _row_cos; 31: keep inferred vegetation off mapped playing surfaces)
+OVERHAUL_VERSION = 1
+DATA_FILES = ("koppen_1991_2020_0p1.png", "ecoregions_2017_0p05.png", "ecoregions_2017.json",
+              "leaftype_2019.png", "leaftype_cci_2020.png", "treegenus_2020.npz")
+
+
+def data_key(here=None):
+    """Digest of the active species maps, including absent optional inputs."""
+    return _bundled_digest(os.path.dirname(__file__)) if here is None else _map_digest(os.fspath(here))
+
+
+def _map_digest(folder):
+    import hashlib
+
+    digest = hashlib.sha256()
+    for name in DATA_FILES:
+        digest.update(name.encode() + b"\0")
+        try:
+            with open(os.path.join(folder, name), "rb") as stream:
+                asset = hashlib.sha256()
+                for chunk in iter(lambda: stream.read(256 * 1024), b""):
+                    asset.update(chunk)
+                digest.update(asset.digest())
+        except FileNotFoundError:
+            digest.update(b"missing")
+    return digest.hexdigest()[:12]
+
+
+@functools.lru_cache(maxsize=1)
+def _bundled_digest(folder):
+    return _map_digest(folder)
+
+
+def cache_ident():
+    """Identity of the enabled vegetation mode for vegetation-dependent caches."""
+    if not vegoverhaul.ON:
+        return ()
+    import revisit
+
+    return ("veg-overhaul", OVERHAUL_VERSION, data_key(), revisit.code_key())
+
+
 TREE_MIN_M = 3.0
 # The canopy raster, the scatter grids and the crown radii are in Web Mercator units (EPSG:3857: a metre there is
 # cos(lat) metres on the ground) and were tuned by eye at mid latitudes. Past them the same pixel counts covered less
@@ -86,6 +128,21 @@ CROP_GROUPS = tuple(range(G_FR_COW-len(frcrops.GROUPS), G_FR_COW))
  G_OAK_WEST, G_TROPICAL, G_MEDITERRANEAN, G_CONIFER_CLUMP, G_DECIDUOUS_CLUMP, G_OAK_WEST_CLUMP,
  G_MEDITERRANEAN_CLUMP, G_VINE, G_STRAW_N, G_STRAW_S, G_SILAGE_N, G_SILAGE_S, G_EUCALYPTUS, G_EUCALYPTUS_CLUMP,
  G_POPLAR, G_CREOSOTE, G_VINE_ROW) = range(26)
+# The native species kernel uses PR #1545's original group order. Tile IDs continue to use
+# the existing French catalog order, including mapped species, crops, pasture and bales.
+_SPECIES_GROUPS = BASE_GROUPS + (
+    "birch", "oak", "beech", "pine_eu", "spruce", "snag_broad", "snag_conifer", "palm_dry",
+    "birch_clump", "oak_clump", "beech_clump", "maquis", "shrub_north", "shrub_tropical",
+    "fern", "deadwood", "tro_thicket", "deciduous_open", "oak_open", "birch_open", "beech_open",
+    "pine_west_open", "mediterranean_open", "tropical_open", "conifer_open", "spruce_open",
+    "pine_eu_open", "redwood", "tro_understory", "desert_shrub_hot", "savanna", "laurel",
+    "pine_maritime", "deadwood_tropical", "oak_veteran", "tro_giant",
+)
+OVERHAUL_GROUPS = GROUPS + tuple(name for name in _SPECIES_GROUPS if name not in GROUPS)
+_OVERHAUL_INDEX = {name: index for index, name in enumerate(OVERHAUL_GROUPS)}
+_SPECIES_GROUP_ID = np.array([_OVERHAUL_INDEX[name] for name in _SPECIES_GROUPS], np.uint8)
+
+
 # Far clumps (GitHub #1074, "trees cost too much"; the asset survey 2026-11-10): a forest's canopy trees gathered on a
 # world-fixed grid of about CLUMP_CELL_M squares (a whole number of them a geotile: none straddles two); a square with
 # CLUMP_MIN of them gets one item of a stock clump shape (trees.lua's *_clump groups: East Coast USA's
@@ -96,6 +153,19 @@ CROP_GROUPS = tuple(range(G_FR_COW-len(frcrops.GROUPS), G_FR_COW))
 CLUMP_OF = {G_CONIFER: G_CONIFER_CLUMP, G_PINE_WEST: G_CONIFER_CLUMP, G_DECIDUOUS: G_DECIDUOUS_CLUMP,
             G_OAK_WEST: G_OAK_WEST_CLUMP, G_MEDITERRANEAN: G_MEDITERRANEAN_CLUMP, G_EUCALYPTUS: G_EUCALYPTUS_CLUMP}
 CLUMP_GROUPS = tuple(sorted(set(CLUMP_OF.values())))
+_CLUMP_NAMES = {
+    "conifer_clump": ("redwood", "pine", "fir", "pine_eu", "spruce", "pine_maritime",
+                     "conifer_open", "spruce_open", "pine_eu_open", "pine_west_open"),
+    "deciduous_clump": ("deciduous_open", "tropical", "tropical_open", "oak_veteran"),
+    "birch_clump": ("birch", "birch_open"),
+    "oak_clump": ("oak", "oak_open"),
+    "beech_clump": ("beech", "beech_open"),
+    "mediterranean_clump": ("laurel", "mediterranean_open", "holm_oak"),
+}
+OVERHAUL_CLUMP_OF = dict(CLUMP_OF)
+for _clump, _singles in _CLUMP_NAMES.items():
+    OVERHAUL_CLUMP_OF.update((_OVERHAUL_INDEX[name], _OVERHAUL_INDEX[_clump]) for name in _singles)
+OVERHAUL_CLUMP_GROUPS = tuple(sorted(set(OVERHAUL_CLUMP_OF.values())))
 CLUMP_CELL_M = 18.0
 CLUMP_MIN = 3
 CLUMP_ROWS_MAX = 2000       # clump rows a tile sends at most (beside TILE_ROWS_MAX's single items)
@@ -386,6 +456,219 @@ def _conifer_share(lat, lon):
     return np.where(_north_america(lat, lon), share, other)
 
 
+_SPECIES_ECOREGIONS = (
+    ("Scandinavian and Russian taiga", "Scandinavian coastal conifer forests",
+     "Scandinavian Montane Birch forest and grasslands", "Sarmatic mixed forests", "Kola Peninsula tundra"),
+    ("Taiheiyo evergreen forests", "Taiheiyo montane deciduous forests", "Nihonkai evergreen forests",
+     "Nihonkai montane deciduous forests", "Hokkaido deciduous forests", "Hokkaido montane conifer forests",
+     "Honshu alpine conifer forests"),
+    ("Western Great Lakes forests", "Upper Midwest US forest-savanna transition",
+     "Southern Great Lakes forests", "Eastern Great Lakes lowland forests"),
+    ("Cantabrian mixed forests", "Northwest Iberian montane forests",
+     "Iberian sclerophyllous and semi-deciduous forests",
+     "Southwest Iberian Mediterranean sclerophyllous and mixed forests"),
+)
+_RING = ((0., 1.), (.7071, .7071), (1., 0.), (.7071, -.7071), (0., -1.),
+         (-.7071, -.7071), (-1., 0.), (-.7071, .7071))
+# Adjacent mountain polygons can reach the shore at the ecoregion map's resolution.
+# Use the lowland ecoregion for summer-dry coastal points at those polygon edges.
+_MED_ECO = (785, 787, 789, 790, 791, 792, 793, 794, 795, 796, 797, 798, 799, 803, 804, 805, 806, 596, 89, 90)
+_MED_FRINGE_ECO = (660, 786, 701, 800, 801, 802, 644, 788, 646, 665, 678, 689, 686, 676, 648, 563)
+MAP_Q = 0.0025      # (42) the 0.05 degree maps read at this grid's points (~250 m): a tile's trees share a few hundred
+
+
+def _on_grid(fn, lat, lon):
+    """fn(lat, lon) (a smooth map's per point values, (n,) or (n, k)) read once per MAP_Q grid point the points round to,
+    not once per tree (a tile's 50-120 thousand trees, the maps read several times each: 13 ms a read). Pure."""
+    lat, lon = np.atleast_1d(np.asarray(lat, np.float64)), np.atleast_1d(np.asarray(lon, np.float64))
+    if len(lat) < 64:
+        return fn(lat, lon)
+    qi = np.round(lat / MAP_Q).astype(np.int64)
+    qj = np.round(lon / MAP_Q).astype(np.int64)
+    u, inv = np.unique(qi * 1000003 + qj, return_inverse=True)
+    first = np.zeros(len(u), np.int64)
+    first[inv[::-1]] = np.arange(len(inv))[::-1]
+    v = fn(qi[first] * MAP_Q, qj[first] * MAP_Q)
+    return np.asarray(v)[inv.reshape(-1)]
+
+
+def _sea_within(lat, lon, deg):
+    """Per point: the sea (Koppen class 0) at the point or on the 8-direction rings of deg / 2 and deg. Pure."""
+    import climate
+    lat, lon = np.asarray(lat, np.float64), np.asarray(lon, np.float64)
+    sea = np.asarray(climate.koppen_many(lat, lon)) == 0
+    for r in (0.5 * deg, deg):
+        for dy, dx in _RING:
+            rest = np.flatnonzero(~sea)
+            if not len(rest):
+                return sea
+            sea[rest] = np.asarray(climate.koppen_many(lat[rest] + dy * r, lon[rest] + dx * r)) == 0
+    return sea
+
+
+def _mediterranean_fringe(lat, lon):
+    import climate
+    import ecoregion
+
+    koppen = climate.koppen_many(lat, lon)
+    dry_summer = koppen == 8
+    coastal = np.flatnonzero(np.isin(koppen, (0, 14, 15)))
+    sea = koppen[coastal] == 0
+    for dy, dx in _RING:
+        check = np.flatnonzero(~sea)
+        if not len(check):
+            break
+        i = coastal[check]
+        sea[check] = climate.koppen_many(lat[i] + dy * .05, lon[i] + dx * .05) == 0
+    coastal = coastal[sea]
+    for dy, dx in _RING:
+        if not len(coastal):
+            break
+        hit = climate.koppen_many(lat[coastal] + dy * .1, lon[coastal] + dx * .1) == 8
+        dry_summer[coastal[hit]] = True
+        coastal = coastal[~hit]
+    result = np.zeros(len(lat), np.int64)
+    check = np.flatnonzero(dry_summer)
+    for degrees in (.075, .15):
+        for dy, dx in _RING:
+            if not len(check):
+                return result
+            nearby = ecoregion.eco_many(lat[check] + dy * degrees, lon[check] + dx * degrees)
+            hit = np.isin(nearby, _MED_ECO)
+            result[check[hit]] = nearby[hit]
+            check = check[~hit]
+    return result
+
+
+def _species_ecoregion(raw, lat, lon):
+    edge = np.flatnonzero(np.isin(raw, _MED_FRINGE_ECO))
+    if not len(edge):
+        return raw
+    candidate = _on_grid(_mediterranean_fringe, lat[edge], lon[edge])
+    lands = candidate > 0
+    if not lands.any():
+        return raw
+    eco = raw.copy()
+    eco[edge[lands]] = candidate[lands]
+    return eco
+
+
+def _cover_at(m, r, jj, ii):
+    """The share of m's pixels in the (2r+1)^2 window around the pixels (jj, ii), the window clipped at the grid's
+    edges. Pure, exact (integer sums)."""
+    m = np.asarray(m)
+    n_r, n_c = m.shape
+    c = np.zeros((n_r + 1, n_c + 1), np.uint32)
+    prefix = c[1:, 1:]
+    np.cumsum(m, 0, dtype=np.uint32, out=prefix)
+    np.cumsum(prefix, 1, dtype=np.uint32, out=prefix)
+    jj, ii = np.asarray(jj, np.int64), np.asarray(ii, np.int64)
+    r0, r1 = np.clip(jj - r, 0, n_r), np.clip(jj + r + 1, 0, n_r)
+    c0, c1 = np.clip(ii - r, 0, n_c), np.clip(ii + r + 1, 0, n_c)
+    s = (c[r1, c1] - c[r0, c1]) - (c[r1, c0] - c[r0, c0])
+    return s / np.maximum(1, (r1 - r0) * (c1 - c0))
+
+
+@functools.lru_cache(maxsize=1)
+def _species_ecoregion_ids():
+    import ecoregion
+
+    return tuple(tuple(map(int, ecoregion.ids(*names))) for names in _SPECIES_ECOREGIONS)
+
+
+def _species_draws(reference_lat, mx, my, gx, gy, draw):
+    """Hash each tree and its native species selection's stand independently."""
+    size = 80.0 * _merc_k(reference_lat)
+    jitter = .35 * size
+    sx = np.floor((mx + (_hash01(gx, gy, 51) - .5) * jitter) / size).astype(np.int64)
+    sy = np.floor((my + (_hash01(gx, gy, 52) - .5) * jitter) / size).astype(np.int64)
+    mix = _hash01(gx, gy, 31)
+    leaf = _hash01(gx, gy, 32)
+    broad = np.where(mix < .55, leaf, _hash01(sx, sy, 51))
+    conifer = np.where(mix < .30, leaf, _hash01(sx, sy, 61))
+    return np.where(mix < .30, draw, _hash01(sx, sy, 41)), broad, conifer, _hash01(sx, sy, 91)
+
+
+def canopy_groups(height, lat, lon, lcls, gx, gy, is_tree, *, xy=None, leaf=None, riparian=None,
+                  elev=None, open_mask=None, cover=None, reference_lat=None):
+    """Marshal inferred canopy choices to the native kernel. Both vegetation rings use this."""
+    vegoverhaul.require_native()
+    if not len(height):
+        return np.empty(0, np.uint8)
+    import climate
+    import ecoregion
+    import leaftype
+    import treegenus
+
+    f64 = np.float64
+    la, lo = (np.ascontiguousarray(value, f64) for value in (lat, lon))
+    h = np.ascontiguousarray(height, f64)
+    code = np.ascontiguousarray(lcls, np.uint8)
+    trees = np.ascontiguousarray(is_tree, bool)
+    raw = np.ascontiguousarray(ecoregion.eco_many(la, lo), np.int64)
+    eco = _species_ecoregion(raw, la, lo)
+    eco_sets = _species_ecoregion_ids()
+    leaf_share = np.ascontiguousarray(_on_grid(leaftype.conifer_share, la, lo), f64)
+    ef = fast._ef
+    share = ef.conifer_share(leaf_share, la, lo, raw, eco_sets[0])
+    if leaf is not None:
+        share = _leaf_share(leaf, share)
+    mx, my = _to3857(lo, la) if xy is None else xy
+    draw = _hash01(gx, gy, 1)
+    centre_lat = float((la.min() + la.max()) / 2.) if reference_lat is None else reference_lat
+    stand, broad, conifer, uniform_stand = _species_draws(centre_lat, mx, my, gx, gy, draw)
+    eurasia = _in_box(la, lo, (23.5, -25., 75., 180.))
+    odds = ef.conifer_odds(np.ascontiguousarray(share, f64), h, trees)
+    pre = np.where(trees, np.where(np.where(eurasia, stand, draw) < odds, G_CONIFER, G_DECIDUOUS), G_SHRUB)
+    if riparian is not None:
+        riparian = riparian & (code != WC["tree"])
+    group = regional(pre, h, la, lo, code, _hash01(gx, gy, 7), riparian=riparian)
+    # A forest conifer remains eligible for a pine in the species kernel, including
+    # low Mediterranean sites where the legacy regional pass assigned a broadleaf mix.
+    group[(group == G_MEDITERRANEAN) & (pre == G_CONIFER) & (code == WC["tree"])] = G_CONIFER
+    genus = _on_grid(treegenus.shares, la, lo) if eurasia.any() else np.full((len(h), 7), np.nan)
+    evergreen = np.nan_to_num(_on_grid(leaftype.evergreen_broad_share, la, lo), nan=0.0)
+    group = ef.species_groups(
+        group, h, la, lo, code, np.ascontiguousarray(climate.koppen_many(la, lo), np.int64),
+        np.zeros(len(h)) if elev is None else np.ascontiguousarray(elev, f64), elev is not None,
+        broad, conifer, _hash01(gx, gy, 33), _hash01(gx, gy, 34), _hash01(gx, gy, 35), uniform_stand,
+        raw, eco, np.ascontiguousarray(ecoregion.biome_of(eco), np.int64),
+        np.ascontiguousarray(ecoregion.realm_of(eco), np.int64), leaf_share,
+        np.ascontiguousarray(genus, f64), np.ascontiguousarray(evergreen, f64), eco_sets, _sea_within)
+    if open_mask is not None:
+        group = ef.open_groups(group, np.ascontiguousarray(open_mask, bool))
+    if cover is not None:
+        group = ef.veteran_oaks(group, h, la, code, np.ascontiguousarray(cover, f64), _hash01(gx, gy, 39))
+    mapped = _SPECIES_GROUP_ID[group]
+    return _leaf_groups(mapped, leaf, la) if leaf is not None else mapped
+
+
+
+def _regional_shrubs(items, landcover, understory=False):
+    """Choose regional shapes for existing shrub placements while preserving ownership and geometry."""
+    if not vegoverhaul.ON:
+        return items
+    choose = (items.group == G_SHRUB) | (items.group == G_DESERT_SHRUB)
+    if not choose.any():
+        return items
+    import climate
+    import ecoregion
+
+    lat, lon = items.lat[choose], items.lon[choose]
+    eco = _species_ecoregion(ecoregion.eco_many(lat, lon), lat, lon)
+    med = ecoregion.biome_of(eco) == ecoregion.B_MEDITERRANEAN
+    qx = np.rint(lon * 1e6).astype(np.int64)
+    qy = np.rint(lat * 1e6).astype(np.int64)
+    floor = np.broadcast_to(np.asarray(understory, bool), choose.shape)[choose]
+    group = fast._ef.shrub_groups(items.group[choose], items.height[choose], lat, lon,
+                                  np.asarray(landcover, np.uint8)[choose],
+                                  np.ascontiguousarray(climate.koppen_many(lat, lon), np.int64),
+                                  med, _hash01(qx, qy, 71), _hash01(qx, qy, 72), floor)
+    items.group[choose] = _SPECIES_GROUP_ID[group]
+    return items
+
+
+
 class Vegetation:
     def __init__(self, md, cache_dir=None):
         self.md = md
@@ -511,6 +794,8 @@ class Vegetation:
             rel += frcrops.CACHE_KEY
             rel += frpasture.CACHE_KEY
             rel += key
+        if vegoverhaul.ON:
+            rel += "-" + "-".join(map(str, cache_ident()))
         return os.path.join(self.dir, str(rel), str(x), f"{y}.npz") if self.dir else None
 
     def _load(self, x, y):
@@ -714,6 +999,11 @@ class Vegetation:
         gy0 = np.floor((20037508.342789244 - my[jj]) / chm.dy).astype(np.int64)
         tie = (_hash01(gx0, gy0, 29) * 1e-3).astype(np.float32)
         jj, ii = _thin(jj, ii, hs[jj, ii] + tie, chm.dx, k)
+        if vegoverhaul.ON:
+            valid = (hs >= TRUNK_TALL_M) & ~blocked
+            valid[~rj, :] = False
+            valid[:, ~ci] = False
+            jj, ii = _thin_trunks(jj, ii, hs, valid, chm.dx, (lat0 + lat1) / 2.0, mx, my)
         th = hs[jj, ii]
         tlon, tlat = _to4326(mx[ii], my[jj])
         is_tree = th >= TREE_MIN_M
@@ -751,22 +1041,33 @@ class Vegetation:
         gx = np.floor((mx[ii] + 20037508.342789244) / chm.dx).astype(np.int64)
         gy = np.floor((20037508.342789244 - my[jj]) / chm.dy).astype(np.int64)
         u1, u2, u3, u4 = (_hash01(gx, gy, s) for s in (1, 2, 3, 4))
-        share = _conifer_share(tlat, tlon) * np.clip(th / 12.0, 0.5, 1.2)
         code = leaf[jj, ii] if leaf is not None else None
-        if code is not None:
-            share = _leaf_share(code, share)
-        conifer = u1 < share
-        group = np.where(is_tree, np.where(conifer, G_CONIFER, G_DECIDUOUS), G_SHRUB).astype(np.uint8)
-        group = regional(group, th, tlat, tlon, lcls, _hash01(gx, gy, 7),
-                         riparian=None if near_water is None else near_water[jj, ii])
-        if code is not None:
-            group = _leaf_groups(group, code, tlat)
+        riparian = None if near_water is None else near_water[jj, ii]
+        if vegoverhaul.ON:
+            sec = 1.0 / max(.05, dmath.cos(dmath.radians((lat0 + lat1) / 2.0)))
+            road_open = _dilate(curb, max(1, int(round(16.0 * sec / chm.dx))))[jj, ii] if curb.any() else False
+            cover = _cover_at(hs >= TREE_MIN_M, max(1, int(round(15.0 * sec / chm.dx))), jj, ii)
+            elev = self._heights(tlat, tlon, zoom=10) if self.dem is not None and len(th) else None
+            group = canopy_groups(th, tlat, tlon, lcls, gx, gy, is_tree, xy=(mx[ii], my[jj]),
+                                  leaf=code, riparian=riparian, elev=elev,
+                                  open_mask=(lcls == WC["built"]) | road_open, cover=cover,
+                                  reference_lat=(lat0 + lat1) / 2.)
+        else:
+            share = _conifer_share(tlat, tlon) * np.clip(th / 12.0, 0.5, 1.2)
+            if code is not None:
+                share = _leaf_share(code, share)
+            conifer = u1 < share
+            group = np.where(is_tree, np.where(conifer, G_CONIFER, G_DECIDUOUS), G_SHRUB).astype(np.uint8)
+            group = regional(group, th, tlat, tlon, lcls, _hash01(gx, gy, 7), riparian=riparian)
+            if code is not None:
+                group = _leaf_groups(group, code, tlat)
         kind = np.where(is_tree, KIND_TREE, KIND_BUSH).astype(np.uint8)
         jitter = chm.dx * 0.5
         tlon2, tlat2 = _to4326(mx[ii] + (u3 - 0.5) * jitter, my[jj] + (u4 - 0.5) * jitter)
         tree = Items(tlon2, tlat2, th.astype(np.float32), (0.12 * th + 1.0).astype(np.float32), kind, group,
                      _hash01(gx, gy, 5).astype(np.float32), (u2 * 360.0).astype(np.float32),
                      (0.85 + 0.3 * _hash01(gx, gy, 6)).astype(np.float32))
+        tree = _regional_shrubs(tree, lcls)
         # squares, pedestrian areas and parking lots: no scattered bushes or rocks (a real tree there stays).
         # An orchard keeps its planted rows and loses the canopy's trees inside it.
         # Sports areas also keep their explicitly mapped trees, while clearing the inferred scatter.
@@ -1036,11 +1337,12 @@ class Vegetation:
         GI, GJ, lon, lat, cls = GI[forest], GJ[forest], lon[forest], lat[forest], cls[forest]
         size = 1.2 + 1.8 * _hash01(GI, GJ, 24)
         n = len(lon)
-        return Items(lon, lat, size.astype(np.float32), (size * 0.6).astype(np.float32),
-                     np.full(n, KIND_BUSH, np.uint8),
-                     regional(np.full(n, G_SHRUB, np.uint8), size, lat, lon, cls, _hash01(GI, GJ, 25)),
-                     _hash01(GI, GJ, 26).astype(np.float32), (_hash01(GI, GJ, 27) * 360.0).astype(np.float32),
-                     (0.8 + 0.4 * _hash01(GI, GJ, 28)).astype(np.float32))
+        items = Items(lon, lat, size.astype(np.float32), (size * 0.6).astype(np.float32),
+                      np.full(n, KIND_BUSH, np.uint8),
+                      regional(np.full(n, G_SHRUB, np.uint8), size, lat, lon, cls, _hash01(GI, GJ, 25)),
+                      _hash01(GI, GJ, 26).astype(np.float32), (_hash01(GI, GJ, 27) * 360.0).astype(np.float32),
+                      (0.8 + 0.4 * _hash01(GI, GJ, 28)).astype(np.float32))
+        return _regional_shrubs(items, cls, understory=True)
 
     def _slope(self, px, py):
         """The ground's slope (rise over run) at Web Mercator points (px, py), from the DEM ROCK_SLOPE_D m either side
@@ -1058,11 +1360,11 @@ class Vegetation:
             return None
         return dnp.hypot(z[0] - z[1], z[2] - z[3]) / (2 * ROCK_SLOPE_D)
 
-    def _heights(self, lat, lon):
+    def _heights(self, lat, lon, zoom=ROCK_SLOPE_ZOOM):
         """The DEM's heights at lat / lon (ROCK_SLOPE_ZOOM), or None when it cannot say (the cell is then not kept,
         as _slope's)."""
         try:
-            return np.asarray(self.dem.sample(lat, lon, ROCK_SLOPE_ZOOM), np.float64)
+            return np.asarray(self.dem.sample(lat, lon, zoom), np.float64)
         except Exception as e:          # (offline, no tile): the rows along the field's edge
             log.debug("vegetation: no heights: %s", e)
             self._tl.dem_failed = True
@@ -1143,13 +1445,17 @@ class Vegetation:
         sel = rock | bush
         n = int(sel.sum())
         size = 0.4 + 1.6 * dnp.sq(_hash01(GI[sel], GJ[sel], 14))
-        return Items(lon[sel], lat[sel], size.astype(np.float32), (size * 0.6).astype(np.float32),
+        items = Items(lon[sel], lat[sel], size.astype(np.float32), (size * 0.6).astype(np.float32),
                      np.where(rock[sel], KIND_ROCK, KIND_BUSH).astype(np.uint8),
                      regional(np.where(rock[sel], G_ROCK, G_SHRUB), size, lat[sel], lon[sel], cls[sel],
                               _hash01(GI[sel], GJ[sel], 18)),
                      _hash01(GI[sel], GJ[sel], 15).astype(np.float32),
                      (_hash01(GI[sel], GJ[sel], 16) * 360.0).astype(np.float32),
                      (0.8 + 0.4 * _hash01(GI[sel], GJ[sel], 17)).astype(np.float32)) if n else _empty()
+        if vegoverhaul.ON:
+            floor = (cls[sel] == UNDERSTORY) & (hs[r_[sel], c_[sel]] >= TREE_MIN_M)
+            return _regional_shrubs(items, cls[sel], understory=floor)
+        return items
 
 
 def _thin(jj, ii, h, px, k=1.0):
@@ -1165,6 +1471,77 @@ def _thin(jj, ii, h, px, k=1.0):
     keep = fast._ef.thin_tops(np.ascontiguousarray(sj, np.int64), np.ascontiguousarray(si, np.int64),
                               np.ascontiguousarray(h, np.float32), float(CROWN_SPACING), float(px))
     return jj[keep], ii[keep]
+
+
+
+TRUNK_MIN_M = 3.0       # (50) two trees of TRUNK_TALL_M or more at least this far apart (ground m): a flat canopy
+TRUNK_PER_H = 0.14      # ... and taller ones TRUNK_PER_H of their height (a 25 m oak: 3.5 m; its stock shape, a 16 m one
+#                         scaled up 1.6-1.8 times, has a trunk 2-2.6 m wide at the ground)
+TRUNK_TALL_M = 8.0      # plateau's tops are a lattice of the thinning radius, 2 m apart (Rogowska, the user's 2026-11-20)
+TRUNK_BLOCK_M = 40.0    # the original count of tall trees kept in every square this big (ground m)
+TRUNK_CAND_M = 2.5      # a removed tree's replacement: one canopy pixel at a hashed spot of every square this big
+
+
+def _trunk_v(h, u):
+    """Fit trunk distance into the native thinning kernel's crown-radius formula."""
+    h = np.asarray(h, np.float64)
+    return (np.maximum(TRUNK_MIN_M, TRUNK_PER_H * h) - 1.0) / 0.12 + h * 1e-3 + np.asarray(u, np.float64) * 1e-4
+
+
+def _thin_trunks(jj, ii, hs, valid, dx, lat, mx, my):
+    """Thin tall trunks, then refill each block from valid canopy pixels up to its original count."""
+    h = hs[jj, ii]
+    tall = h >= TRUNK_TALL_M
+    if tall.sum() < 2:
+        return jj, ii
+    fast.require(64, "thin_tops")
+    px_m = dx * max(0.05, dmath.cos(dmath.radians(min(abs(float(lat)), 85.0))))    # (a pixel on the ground)
+    blk = max(1, int(round(TRUNK_BLOCK_M / px_m)))
+    dj, di = jj[tall], ii[tall]
+    # thin_tops' radius spacing x (0.12 v + 1) / px set to the trunk distance by the height: v from it, the height and
+    # a hash added so the taller go first and equal heights by the hash (not by position: a lattice)
+    tx = np.floor((mx[di] + 20037508.342789244) / dx).astype(np.int64)
+    ty = np.floor((20037508.342789244 - my[dj]) / dx).astype(np.int64)
+    v_d = _trunk_v(h[tall], _hash01(tx, ty, 29))
+    first = fast._ef.thin_tops(np.ascontiguousarray(dj, np.int64), np.ascontiguousarray(di, np.int64),
+                               np.ascontiguousarray(v_d, np.float32), float(1.0 / px_m), 1.0)
+    # the blocks short of the original count after it: there, one canopy pixel (valid) at a hashed spot of every
+    # TRUNK_CAND_M square is a candidate
+    kj, ki = dj[first], di[first]
+    n_r, n_c = valid.shape
+    bw = n_c // blk + 2
+    nb = (n_r // blk + 2) * bw
+    quota = np.bincount((dj // blk) * bw + di // blk, minlength=nb)
+    short = quota > np.bincount((kj // blk) * bw + ki // blk, minlength=nb)
+    if not short.any():
+        return np.concatenate([jj[~tall], kj]), np.concatenate([ii[~tall], ki])
+    c = max(1, int(round(TRUNK_CAND_M / px_m)))
+    sy, sx = np.meshgrid(np.arange(0, n_r, c), np.arange(0, n_c, c), indexing="ij")
+    sy, sx = sy.ravel(), sx.ravel()
+    gx = np.floor((mx[sx] + 20037508.342789244) / dx).astype(np.int64) // c
+    gy = np.floor((20037508.342789244 - my[sy]) / dx).astype(np.int64) // c
+    cj = np.minimum(sy + (_hash01(gx, gy, 37) * c).astype(np.int64), n_r - 1)
+    ci_ = np.minimum(sx + (_hash01(gx, gy, 38) * c).astype(np.int64), n_c - 1)
+    ok = valid[cj, ci_] & short[(cj // blk) * bw + ci_ // blk]
+    cj, ci_ = cj[ok], ci_[ok]
+    u = _hash01(gx[ok], gy[ok], 39)
+    dj, di, v_d = kj, ki, v_d[first]          # (the kept ones: no conflict among them)
+    nd, nc = len(dj), len(cj)
+    pri = np.concatenate([v_d, _trunk_v(hs[cj, ci_].astype(np.float64), u)])
+    aj, ai = np.concatenate([dj, cj]), np.concatenate([di, ci_])
+    keep = fast._ef.thin_tops(np.ascontiguousarray(aj, np.int64), np.ascontiguousarray(ai, np.int64),
+                              np.ascontiguousarray(pri, np.float32), float(1.0 / px_m), 1.0)
+    # each block keeps as many as it originally had, the highest priorities first
+    bkey = (aj // blk) * bw + ai // blk
+    k_idx = np.flatnonzero(keep)
+    o = k_idx[np.lexsort((-pri[k_idx], bkey[k_idx]))]
+    kb = bkey[o]
+    grp = np.r_[0, np.flatnonzero(kb[1:] != kb[:-1]) + 1]
+    start = np.repeat(grp, np.diff(np.r_[grp, len(o)]))
+    sel = o[(np.arange(len(o)) - start) < quota[kb]]
+    sel.sort()
+    return np.concatenate([jj[~tall], aj[sel]]), np.concatenate([ii[~tall], ai[sel]])
+
 
 
 SOURCE_FIELDS = ("source", "gsource", "hsource")
@@ -1287,8 +1664,9 @@ def clumps(tree, lcls, lat, roads=None):
         return tree
     fast.require(321, "veg_clumps")
     x, y = _to3857(tree.lon, tree.lat)
-    table = [255] * len(GROUPS)
-    for g, c in CLUMP_OF.items():
+    clump_groups = OVERHAUL_CLUMP_OF if vegoverhaul.ON else CLUMP_OF
+    table = [255] * len(OVERHAUL_GROUPS if vegoverhaul.ON else GROUPS)
+    for g, c in clump_groups.items():
         table[g] = c
     if roads is None:
         roads = ClumpRoads([], None)
@@ -1769,6 +2147,11 @@ def french_bale_key(bounds):
     return f'{FR_BALE_CACHE_KEY}-{_fid_key(countrybounds.signature()):016x}'
 
 
+def french_straw_selected(key):
+    """Whether the field's stable seed reserves it for the French harvest treatment."""
+    return _hash01(np.array([key], np.uint64), [0], 710)[0] < FR_BALE_SHARE
+
+
 def _straw_crops(feats):
     """Source-defined grains and open fields eligible for the same cereal inference as frcrops."""
     result = {}
@@ -1883,7 +2266,7 @@ def bale_items(feats, chm, blocked, bounds=None, *, french=False, harvested=None
                     fid_name = str(fid)
                     if fid_name in straw_crops and (straw_crops[fid_name] or choice[0] == 0):
                         _, _, key, seeds = choice
-                        if _hash01(np.array([key]), [0], 710)[0] < FR_BALE_SHARE:
+                        if french_straw_selected(key):
                             items, cut = _fr_straw_field(xy, holes, sec, key, seeds, bounds, chm,
                                                          blocked if crop_blocked is None else crop_blocked, country)
                             french_bales.append(items)
@@ -2285,6 +2668,12 @@ AUDIO_H_MID = 15.0
 AUDIO_H_LARGE = 19.0
 AUDIO_SOUND = [g for g in range(len(GROUPS)) if g not in (G_ROCK, G_DESERT_ROCK, G_VINE, G_CLIFF, G_VINE_ROW) + CLUMP_GROUPS
                + BALE_GROUPS + CROP_GROUPS]
+OVERHAUL_AUDIO_SOUND = AUDIO_SOUND + [
+    g for g in range(len(GROUPS), len(OVERHAUL_GROUPS))
+    if g not in OVERHAUL_CLUMP_GROUPS and OVERHAUL_GROUPS[g] not in (
+        "snag_broad", "snag_conifer", "deadwood", "deadwood_tropical",
+    )
+]
 
 
 def _ambience(group, e, n, z, height, lat, lon):
@@ -2293,7 +2682,8 @@ def _ambience(group, e, n, z, height, lat, lon):
     fast.require(80, "audio_nodes")
     f64 = lambda a: np.ascontiguousarray(a, np.float64)     # noqa: E731
     g = np.ascontiguousarray(group, np.uint8)
-    nodes = fast._ef.audio_nodes(g, f64(e), f64(n), f64(z), f64(height), AUDIO_SOUND, AUDIO_CELL_M, AUDIO_H_MID,
+    voices = OVERHAUL_AUDIO_SOUND if vegoverhaul.ON else AUDIO_SOUND
+    nodes = fast._ef.audio_nodes(g, f64(e), f64(n), f64(z), f64(height), voices, AUDIO_CELL_M, AUDIO_H_MID,
                                  AUDIO_H_LARGE)
     nodes[:, :4] = np.round(nodes[:, :4], 1)
     nodes[:, 4] = np.round(nodes[:, 4], 2)
@@ -2333,7 +2723,7 @@ def _off_graded(it, e, n, zg, raw):
 def _capped(it):
     """The rows a tile sends (sorted indices): the TILE_ROWS_MAX lowest ranks of its single items, and the
     CLUMP_ROWS_MAX lowest of its far clumps beside them (they never show where the single ones do)."""
-    clump = np.isin(it.group, CLUMP_GROUPS)
+    clump = np.isin(it.group, OVERHAUL_CLUMP_GROUPS if vegoverhaul.ON else CLUMP_GROUPS)
     out = []
     for sel, cap in ((np.flatnonzero(~clump), TILE_ROWS_MAX), (np.flatnonzero(clump), CLUMP_ROWS_MAX)):
         if len(sel) > cap:
@@ -2576,6 +2966,8 @@ def flat_json(rows):
 def groups_list():
     """The tiles' group names: the natural ones only while a BNE_NATURAL_* switch the cells see is on (the files as
     before while off)."""
+    if vegoverhaul.ON:
+        return list(OVERHAUL_GROUPS)
     if frcrops.enabled():
         return list(GROUPS)
     return list(BASE_GROUPS + NATURAL_GROUPS if natural.VEG_ON else BASE_GROUPS)

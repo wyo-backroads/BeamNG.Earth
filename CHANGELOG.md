@@ -6,6 +6,7 @@ What changed in each release of BeamNG.Earth, newest first.
 
 ### Added
 
+- Vegetation overhaul adds regional tree species, additional stock vegetation, seasonal ground cover, and distant forests. The Experimental setting starts off and takes effect after restarting the world server. French custom crops remain active in both modes.
 - Mapped outdoor cemeteries in France can get terrain-fitted iron fencing along their outer boundaries where the map has no wall or fence. Mapped gates, paths, and driveways stay open. In-game verification is pending.
 
 ### Fixed

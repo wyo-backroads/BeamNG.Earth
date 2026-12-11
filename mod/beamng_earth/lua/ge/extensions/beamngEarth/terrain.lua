@@ -175,6 +175,8 @@ M.LOOKS = {
   bngEarthGroundCrop = look('soil/dirt_crumbly/t_dirt_crumbly', 2, 'soil/macro_holes/t_macro_holes', 16),
   bngEarthGroundSand = look('sand/t_sand/t_sand', 2, 'sand/t_macro_sand/t_macro_sand', 32),
   bngEarthGroundFrenchCrop = plowedLook(),
+  bngEarthGroundWet = look('grass/t_grass_01/t_grass_01', 2, 'soil/macro_holes/t_macro_holes', 16),
+  bngEarthGroundLavender = look('soil/dirt_crumbly/t_dirt_crumbly', 2, 'soil/macro_holes/t_macro_holes', 16),
 }
 -- The tile layers' stand-ins when the server could not write their PNGs (terraintex.py: no game folder, a failed
 -- decode): the stock asphalt grain they had before, not a missing texture (a cobbled street plainer than before)
@@ -201,6 +203,11 @@ local baseNow = nil
 local function toSamples(metres) return math.max(1, math.floor(metres / M.square + 0.5)) end
 
 local FRENCH_CROP = 'bngEarthGroundFrenchCrop'
+local OPTIONAL_PLANTS = { bngEarthGroundWet = true, bngEarthGroundLavender = true }
+local function vegetationOverhaul()
+  local core = extensions and extensions.beamngEarth_core
+  return core and core.isVegetationOverhaul and core.isVegetationOverhaul()
+end
 local function missingFrenchSoil()
   local look = M.LOOKS[FRENCH_CROP]
   return not FS:fileExists(look.baseColorDetailTex) or not FS:fileExists(look.normalDetailTex)
@@ -270,6 +277,7 @@ local function applyFrench(slots, enabled)
 end
 
 local function applyLook(m, name)
+  if OPTIONAL_PLANTS[name] and not vegetationOverhaul() then return end
   local l = M.LOOKS[name]
   if not l then return end
   if name == FRENCH_CROP and missingFrenchSoil() then l = M.LOOKS.bngEarthGroundCrop end
@@ -517,7 +525,10 @@ end
 -- Every ground material name this module may list (the level's and LOOKS'), as a set.
 function M.groundMaterialNames()
   local s = { [M.MATERIAL] = true }
-  for name in pairs(M.LOOKS) do s[name] = true end
+  local optional = vegetationOverhaul()
+  for name in pairs(M.LOOKS) do
+    if optional or not OPTIONAL_PLANTS[name] then s[name] = true end
+  end
   return s
 end
 

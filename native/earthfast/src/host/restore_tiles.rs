@@ -134,7 +134,7 @@ impl<'py> Restore<'_, 'py> {
                 tex.set_item("chain", chain)?;
                 tex.set_item("tone", s.getattr("tone")?)?;
                 tex.set_item("leaf_on", im.getattr("leaf_on")?)?;
-                tex.set_item("season_mode", im.getattr("season_mode")?)?;
+                tex.set_item("season_mode", s.call_method0("season_spec")?)?;
                 tex.set_item("snow", &snow)?;
                 tex.set_item("keep_fin", self.name_len)?;
                 tex.call_method1("update", (s.call_method0("gen_far_tex")?,))?;

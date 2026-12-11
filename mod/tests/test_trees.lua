@@ -47,6 +47,8 @@ jsonDecode = function(s)
   return d
 end
 local trees = require('beamngEarth/trees')
+T.check(not trees.overhaul and package.loaded['beamngEarth/vegetationcatalog'] == nil,
+  'the stock species catalogue is loaded only after the server opts in')
 -- The detail keep-up defaults (2026-11-13: PROP_LEAD_S 4, NEAR_URGENT_MS 8, POOL_SPARE_DRIVE 2, NEW_SHAPES_PER_FRAME 2)
 -- checked once here; the tests below exercise the base behaviour with them off and turn each on where they test it.
 T.check(trees.PROP_LEAD_S == 4 and trees.NEAR_URGENT_MS == 8 and trees.POOL_SPARE_DRIVE == 2
@@ -1454,6 +1456,75 @@ do -- A sign arrives after the Forest, then its road tile is dropped.
   T.check(count() == 3, 'dropping the sign restores the suppressed tree through the ordinary Forest pass')
   roads.clear()
   trees.clear()
+end
+
+do
+  local townsigns = require('beamngEarth/townsigns')
+  local before = { oak = trees.CATALOG.oak, shrub = trees.CATALOG.shrub, fern = trees.CATALOG.fern,
+    fr_crop_cereal = trees.CATALOG.fr_crop_cereal, fr_hedge = trees.CATALOG.fr_hedge, bin = trees.CATALOG.bin,
+    cemetery_grave_slab = trees.CATALOG.cemetery_grave_slab }
+  local oldShape, oldScale = trees.pick('oak', 15, .71)
+  local originalRings = trees.RINGS
+  local nearTerrain = { rocks = trees.GROUP_MAX_M.rock, tuft = trees.GROUP_MAX_M.tuft }
+  local gt, geo = require('beamngEarth/geotile'), require('beamngEarth/geodesy')
+  local anchor = geo.newAnchor(46.2, 2.6)
+  local x, y = gt.tileOf(46.2, 2.6, 15)
+  local key = gt.key(x, y, 15)
+  local far = { anchorId = 21, key = key, path = '/t/far', frame = { 46.2, 2.6 },
+    data = { audio = { 0, 0, 0, 0, 0, 0 }, biome = { 0, 0, 15 }, groups = { 'oak_clump' },
+    items = { { 0, 20, 30, 0, 0, 1, 18, .03 } } } }
+  trees.onTile(far, 21, anchor, true)
+  T.check(not trees.debugTiles()['g:' .. key], 'a far vegetation packet is ignored with the legacy catalogue')
+  T.check(trees.setOverhaul(true) and not trees.setOverhaul(true), 'catalogue mode switches once')
+  T.check(trees.CATALOG.oak ~= before.oak and trees.CATALOG.shrub ~= before.shrub, 'shared species gain shrub and oak variants')
+  for _, group in ipairs({ 'fern', 'fr_crop_cereal', 'fr_hedge', 'bin', 'cemetery_grave_slab' }) do
+    T.check(trees.CATALOG[group] == before[group], group .. ': authored model table survives the new palette')
+  end
+  T.check(trees.RINGS == originalRings and trees.GROUP_MAX_M.rock == nearTerrain.rocks
+    and trees.GROUP_MAX_M.tuft == nearTerrain.tuft, 'local tree and prop draw settings stay in force')
+  for group in ('pine_eu spruce snag_broad snag_conifer palm_dry birch_clump oak_clump beech_clump maquis '
+    .. 'shrub_north shrub_tropical fern deadwood tro_thicket deciduous_open oak_open birch_open beech_open '
+    .. 'pine_west_open mediterranean_open tropical_open conifer_open spruce_open pine_eu_open tro_understory '
+    .. 'desert_shrub_hot savanna laurel pine_maritime deadwood_tropical oak_veteran tro_giant'):gmatch('%S+') do
+    local models = trees.CATALOG[group]
+    T.check(models and #models > 0, group .. ': wire species group has a client model')
+  end
+  local palette = require('beamngEarth/vegetationcatalog')
+  for _, group in ipairs({ 'oak_open', 'tropical_open', 'pine_eu_open', 'conifer_open' }) do
+    for _, e in ipairs(trees.CATALOG[group]) do T.check(not palette.forestOnly(e[1]), group .. ': open-tree shape') end
+  end
+  T.check(townsigns.TREE_GROUPS.oak_open and trees.NO_COLLIDE.tro_understory and trees.FAR_ONLY.oak_clump,
+    'new vegetation keeps signs clear and respects undergrowth and far-clump rules')
+  local sh, sc = trees.pick('oak', 15, .71)
+  local given = 0
+  for _, e in ipairs(trees.CATALOG.oak) do if e[1] == sh then given = e[2] * sc; break end end
+  T.check(math.abs(given - palette.variedHeight(15, .71)) < 1e-6, 'measured tree height varies deterministically')
+  local _, cropScale = trees.pick('fr_crop_cereal', .9, 0, 2.5)
+  T.check(cropScale == 1 and not trees.varies('fr_crop_cereal'), 'the forest variation preserves exact crop footprint scale')
+  local rename = palette.copyDae('<material name="oak_leaves_01"/><material name="oak_leaves_01_other"/>',
+    { oak_leaves_01 = 'bne_holm_oak_leaves_01' })
+  T.check(rename and rename:find('"bne_holm_oak_leaves_01"', 1, true) and rename:find('"oak_leaves_01_other"', 1, true),
+    'evergreen copies rename exact material tokens')
+  local stock = { olive = { name = 'olive', persistentId = 'stock', Stages = { { baseColorFactor = { 1, .8, 1, 1 } } } } }
+  local mat = palette.copyMaterials(stock, { olive = 'green' }, { green = { .8, .75, .85 } }).green
+  T.check(mat.mapTo == 'green' and mat.persistentId == nil and math.abs(mat.Stages[1].baseColorFactor[2] - .6) < 1e-6
+    and stock.olive.Stages[1].baseColorFactor[2] == .8, 'model tint uses a copy of the original material')
+  local data = trees.onTile(far, 21, anchor, true)
+  local farTile = trees.debugTiles()['g:' .. key]
+  T.check(farTile and farTile.vegFar and not data, 'a far geotile has no ambience payload')
+  T.check(trees.tileThreshold(100, farTile) == 0, 'far clumps disappear inside the normal tree stream')
+  local rankFar, rankNear = trees.tileThreshold(3300, farTile), trees.tileThreshold(3300, { n = 1 })
+  T.check(rankFar < rankNear and trees.tileThreshold(5500, farTile) < rankFar, 'two sparse far ring bands')
+  local oldDistance = trees.distance
+  trees.setDistance('farther')
+  T.check(trees.tileThreshold(1500, farTile) == 0, 'far overlap follows the chosen tree draw distance')
+  trees.setDistance(oldDistance)
+  trees.clear()
+  T.check(trees.setOverhaul(false) and not townsigns.TREE_GROUPS.oak_open and not trees.CATALOG.oak_open
+    and not trees.FAR_ONLY.oak_clump and not trees.GROUP_MAX_M.maquis, 'disconnect restores the legacy tables')
+  local restoredShape, restoredScale = trees.pick('oak', 15, .71)
+  T.check(trees.CATALOG.oak == before.oak and restoredShape == oldShape and restoredScale == oldScale,
+    'legacy shape choice, order and scale are restored exactly')
 end
 
 T.done('test_trees')

@@ -752,6 +752,37 @@ class OvertureTest(Sources, SmallBlocks, unittest.TestCase):
         self.assertFalse(os.path.exists(md.path(mf.CELL, "buildings")))      # nothing cached
 
 
+class CoarseCanopyTest(unittest.TestCase):
+    def test_mosaic_only_reads_intersecting_quads(self):
+        half = maprasters.MERC_HALF
+        size = (2 * half) / (1 << maprasters.CHM_FILE_Z)
+        px = size / 2048
+
+        def overview(key, min_px_m, kind):
+            if key == "3" + "0" * 9:
+                return None
+            value = {"0" + "3" * 9: 17, "1" + "2" * 9: 23, "2" + "1" * 9: 31}[key]
+            return type("Overview", (), {
+                "sx": px, "sy": px, "width": 2048, "height": 2048,
+                "read_window": lambda self, c, r, w, h: np.full((h, w), value, np.uint8),
+            })()
+
+        rasters = maprasters.Rasters("", None)
+        with mock.patch.object(rasters, "_overview", side_effect=overview) as read:
+            r = rasters.canopy_coarse(-px / 2, -px / 2, px / 2, px / 2)
+            self.assertEqual(read.call_count, 4)
+            np.testing.assert_array_equal(r.data, [[17, 23], [31, maprasters.CHM_NODATA]])
+            self.assertEqual(len(r.files), 3)
+            read.reset_mock()
+            r = rasters.canopy_coarse(-px / 2, px / 2, 0., px)
+            self.assertEqual(r.data[0, 0], 17)
+            read.assert_called_once_with("0" + "3" * 9, maprasters.CHM_COARSE_PX_M, "prefetch")
+            read.reset_mock()
+            self.assertIsNone(rasters.canopy_coarse(half, -px, half + px, px))
+            self.assertIsNone(rasters.canopy_coarse(0., 0., np.inf, px))
+            read.assert_not_called()
+
+
 @needs_duckdb
 class RasterLayerTest(Sources, SmallBlocks, unittest.TestCase):
     def test_landcover_and_canopy(self):

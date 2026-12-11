@@ -16,6 +16,7 @@ pure function of the cached land cover and the heights, so a block rebuilt from 
 the same every time.
 """
 import hashlib
+import json
 from runtimeprofiler import step as profile_step
 import logging
 import math
@@ -41,6 +42,7 @@ import mapcells
 import revisit
 import roads as roadsmod
 import staging
+import vegoverhaul
 
 log = logging.getLogger("earthd.surface")
 
@@ -82,10 +84,12 @@ MATERIALS = (
     ("bngEarthGroundCrop", "DIRT"),
     ("bngEarthGroundSand", "SAND"),
     ("bngEarthGroundFrenchCrop", "DIRT"),
+    ("bngEarthGroundWet", "MUD"),       # WorldCover 90, where the optional cover puts reeds and cattails
+    ("bngEarthGroundLavender", "DIRT"), # separately mapped lavender fields
 )
 ASPHALT, GRASS, DUSTY, LOOSE, ROCK, SNOW, MUD, COBBLE, LAWN, \
     GOLF_ROUGH, GOLF_FAIRWAY, GOLF_GREEN, GOLF_BUNKER, PAVERS, BRICK, DIRT, \
-    FOREST, DRYGRASS, CROP, SAND, FRENCH_CROP = range(len(MATERIALS))
+    FOREST, DRYGRASS, CROP, SAND, FRENCH_CROP, WET, LAVENDER = range(len(MATERIALS))
 # WorldCover class -> material (§5.4 of the world-data research). Built-up land is the plain dirt layer
 # (2026-10-14): its yards, lawns and lots took the asphalt layer's grey detail and macro textures, which
 # washed whole towns pale grey in the street photos (Moab, Frederick); the roads are painted asphalt anyway
@@ -117,6 +121,13 @@ PREFETCH_MOVE_M = 500.0     # ... again after the player moved this far
 _LUT = np.full(256, DIRT, np.uint8)
 for _c, _m in CLASS_MATERIAL.items():
     _LUT[_c] = _m
+_OVERHAUL_LUT = _LUT.copy()
+_OVERHAUL_LUT[90] = WET
+
+
+def material_count():
+    """Mask count in this session. Keep the original files and indices in legacy mode."""
+    return len(MATERIALS) if vegoverhaul.ON else WET
 
 
 def dry_west(lat, lon):
@@ -147,7 +158,8 @@ def classify(classes, u, square, lat=None, lon=None):
             grid = climate._load()
     else:
         lat = lon = None
-    return fast._ef.landcover_classify(classes, np.asarray(u, np.float64), square, lat, lon, grid, climate.RES, _LUT,
+    lut = _OVERHAUL_LUT if vegoverhaul.ON else _LUT
+    return fast._ef.landcover_classify(classes, np.asarray(u, np.float64), square, lat, lon, grid, climate.RES, lut,
                                        (LAWN, DRYGRASS, SAND, ROCK, SNOW), DRY_KOPPEN,
                                        dmath.tan(math.radians(ROCK_SLOPE_DEG)),
                                        (LAWN_PATCH_M, LAWN_SHARE_DRY, LAWN_SHARE_HUMID), beaches.grid_distances())
@@ -427,12 +439,13 @@ def paint_roads(idx, lat, lon, feats_list, square, urban_fn=None, widths=None, e
         for grow in (ROAD_EDGE_M, ROAD_EDGE_M + VERGE_M))
     if corner_verge is not None:
         v |= corner_verge
-    out[v & np.isin(out, VERGE_FROM)] = VERGE
+    verge_from = VERGE_FROM + (CROP, WET, LAVENDER) if vegoverhaul.ON else VERGE_FROM
+    out[v & np.isin(out, verge_from)] = VERGE
     if grass_verge[0]:
         # Material layers drive BeamNG's stock GroundCover. Keep the strip green
         # even on WorldCover's built-up village pixels, while roads and footways
         # still win below.
-        out[mask(grass_verge) & np.isin(out, (GRASS, LAWN, DIRT, FOREST, DRYGRASS, CROP, FRENCH_CROP))] = GRASS
+        out[mask(grass_verge) & np.isin(out, (GRASS, LAWN, DIRT, FOREST, DRYGRASS, CROP, FRENCH_CROP, WET))] = GRASS
     if footpaths[0]:
         out[mask(footpaths)] = ROAD_MATERIAL["paved"]
     if stone_paths[0]:
@@ -445,7 +458,7 @@ def paint_roads(idx, lat, lon, feats_list, square, urban_fn=None, widths=None, e
         if stone_corner is not None:
             out[stone_corner] = COBBLE
     for k in ROAD_ORDER:
-        out[mask(segs[k])] = ROAD_MATERIAL[k]
+        out[mask(segs[k])] = LAWN if k == "grass" and vegoverhaul.ON else ROAD_MATERIAL[k]
     if pavement is not None:
         out[pavement] = ROAD_MATERIAL["paved"]
     if corner is not None:
@@ -1180,24 +1193,74 @@ def french_field_style(lat, lon):
         return False
 
 
+LAVENDER_CLASSES = farmmask.CROP_CLASSES | {"farmyard", "meadow"}
+LAVENDER_NAMES = frozenset(("lavender", "lavandin", "lavande", "lavandula",
+                            "lavandula angustifolia", "lavandula x intermedia", "lavandula × intermedia"))
+
+
+def _lavender(feats, i):
+    """Explicit lavender cultivation, with ordinary orchard and vineyard rows left alone."""
+    tags = feats.attrs.get("tags")
+    if tags is None or not tags[i]:
+        return False
+    try:
+        row = tags[i] if isinstance(tags[i], dict) else json.loads(tags[i])
+    except (TypeError, ValueError, UnicodeError):
+        return False
+    if not isinstance(row, dict):
+        return False
+    return any(token.strip().lower() in LAVENDER_NAMES
+               for key in ("crop", "produce") for token in str(row.get(key, "")).split(";"))
+
+
+def _french_cereals():
+    """Choose known cereal parcels outside custom crop and possible harvest ownership."""
+    import vegetation
+
+    eligible = {}
+
+    def selected(feats, i):
+        key = id(feats)
+        if key not in eligible:
+            eligible[key] = {fid for fid, mapped in vegetation._straw_crops(feats).items()
+                             if mapped is True and not vegetation.french_straw_selected(vegetation._fid_key(fid))}
+        return str(feats.ids[i]) in eligible[key] and not farmmask.coarse(feats, i)
+
+    return selected
+
+
 def paint_fields(idx, lat, lon, feats_list):
     """Draw crop soil inside mapped fields while preserving holes, settlements and water. Pure."""
     centre = (lat.shape[0] // 2, lat.shape[1] // 2)
     french = french_field_style(float(lat[centre]), float(lon[centre]))
     crop = (idx == CROP) | (idx == FRENCH_CROP)
-    mask = farmmask.raster(feats_list, grid_affine(lat, lon), idx.shape) if feats_list else None
+    extra_crops = ()
+    if vegoverhaul.ON:
+        extra_crops = ((LAVENDER_CLASSES, 3, _lavender),)
+        if french:
+            extra_crops += ((FARM_CLASSES, 4, _french_cereals()),)
+    mask = farmmask.raster(feats_list, grid_affine(lat, lon), idx.shape, extra_crops=extra_crops) if feats_list else None
     out = idx
+    cereal = None
     if mask is not None:
         developed = (mask == 2) & crop
-        mapped = (mask == 1) & ~np.isin(idx, (MUD, FOREST, ROCK, SNOW))
-        if developed.any() or mapped.any():
+        plantable = ~np.isin(idx, (MUD, FOREST, ROCK, SNOW, WET))
+        mapped = (mask == 1) & plantable
+        lavender = (mask == 3) & plantable if extra_crops else None
+        cereal = (mask == 4) & plantable if len(extra_crops) == 2 else None
+        if (developed.any() or mapped.any()
+                or (lavender is not None and lavender.any()) or (cereal is not None and cereal.any())):
             out = idx.copy()
             out[developed] = DIRT
             out[mapped] = FRENCH_CROP if french else CROP
+            if lavender is not None:
+                out[lavender] = LAVENDER
     if french and (crop := out == CROP).any():
         if out is idx:
             out = idx.copy()
         out[crop] = FRENCH_CROP
+    if cereal is not None and cereal.any():
+        out[cereal] = CROP
     return out
 
 
@@ -1217,7 +1280,7 @@ def paint_grass(idx, lat, lon, feats_list):
 
     grass = _paint(idx, lat, lon, feats_list, select, GRASS)
     if grass is not idx:
-        keep = np.isin(idx, (MUD, ROCK, SNOW))
+        keep = np.isin(idx, (MUD, ROCK, SNOW, WET, LAVENDER))
         grass[keep] = idx[keep]
     return grass
 
@@ -1461,7 +1524,7 @@ def paint_frontage_pads(idx, lat, lon, pads, material=ASPHALT):
         hit = polygon.contains_points(xy, np.c_[x.ravel(), y.ravel()])
         y, x = y.ravel()[hit], x.ravel()[hit]
         if material == GRASS:
-            keep = np.isin(out[y, x], (DIRT, LAWN, DUSTY, FOREST, DRYGRASS, CROP, FRENCH_CROP))
+            keep = np.isin(out[y, x], (DIRT, LAWN, DUSTY, FOREST, DRYGRASS, CROP, FRENCH_CROP, WET))
             y, x = y[keep], x[keep]
         out[y, x] = material
     return out
@@ -1695,7 +1758,7 @@ def _paint(idx, lat, lon, feats_list, select, material):
 
 
 def mask_names(stem):
-    return [f"{stem}_m{i}.png" for i in range(len(MATERIALS))]
+    return [f"{stem}_m{i}.png" for i in range(material_count())]
 
 
 def write_masks(idx, out_dir, stem, south_first=False):
@@ -1786,7 +1849,7 @@ def photo_lawns(out_dir, ter_name, mask_names_, rgb):
 # the snow layer (the plan's 3.1 "better" half): its detail texture and ground model, no 3D grass. Land layers only:
 # roads, paving and squares stay theirs (plowed or not is W3's), as do the wetlands' mud and the snow itself.
 SNOW_FROM = (GRASS, DUSTY, LOOSE, ROCK, LAWN, GOLF_ROUGH, GOLF_FAIRWAY, GOLF_GREEN, GOLF_BUNKER, DIRT, FOREST, DRYGRASS,
-             CROP, SAND, FRENCH_CROP)
+             CROP, SAND, FRENCH_CROP, LAVENDER)
 SNOW_DEPTH_BIN = 3
 SNOW_COVER = 230            # of 255
 SNOW_STEP = 4               # samples between the cover's evaluations (nearest in between: 4 m at 1 m squares)
@@ -1919,7 +1982,9 @@ def fold_policy(counts, painted, core, n, square, cap=LAYER_CAP):
 
 
 def _fold_rules(cap):
-    return len(MATERIALS), FOLD_FROM, LOOKALIKE, FOLD_SHARE, FOLD_CORE_M2, cap
+    fold_from = FOLD_FROM + (WET,) if vegoverhaul.ON else FOLD_FROM
+    lookalike = LOOKALIKE + ((WET, MUD), (LAVENDER, DIRT)) if vegoverhaul.ON else LOOKALIKE
+    return material_count(), fold_from, lookalike, FOLD_SHARE, FOLD_CORE_M2, cap
 
 
 def fold_layers(idx, land, square, stages=None):

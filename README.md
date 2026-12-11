@@ -473,6 +473,12 @@ Before sending code, read [CONTRIBUTING.md](https://github.com/TecnaGamer/BeamNG
   only the game itself can ask (with a key the server writes in the game's own folder), at most five restarts in ten
   minutes (then the button is refused for a while and the server keeps running); a setting forced in the server's
   environment by hand is not offered.
+- **Vegetation overhaul** (Settings > Experimental) adds regional vegetation, seasonal ground cover, and distant forest
+  rings. It starts off. Toggle it and choose **Restart world server**, or reopen BeamNG.Earth. For a source install,
+  build the matching native module with `python tools/build_native.py` before turning it on. For local-only Linux
+  testing, `python tools/build_native.py --fast` can build without Zig. To override the saved setting when starting
+  the launcher or server, set `BNE_VEG_OVERHAUL=on` or `BNE_VEG_OVERHAUL=off` in its environment. Both modes use French
+  custom crops. You can switch modes with your existing cache. The vegetation and terrain layers keep separate entries.
 - **Experimental** settings page: features still being tested, most off by default, each from the next world server
   restart (the app's launcher, or `start.py` for a source install, starts the world server with the `BNE_*`
   switch each stands for: server/experimental.py). **Road signs**, **Guard rails at drops** and **Rock faces in deep

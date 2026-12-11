@@ -404,7 +404,9 @@ local function loadBlock(tr, aid, allowShadowSkip)
   if warn then warnOnce('height', 'terrain height scale: ' .. warn) end
   local layers = (type(tr.layers) == 'table' and type(tr.materials) == 'table')
     and { masks = tr.layers, materials = tr.materials } or nil -- server --surface on (surface.py)
-  if layers then groundcover.ensure() end
+  if layers then
+    groundcover.ensure(st.vegOverhaul and layers.materials or nil)
+  end
   -- Detail mode: the block's photo (server write_base; or its stand-in, write_quick_base: the far tiles' textures of
   -- its ground), else the level's flat base (false). nil (left as it was) kept the block before's photo on the
   -- materials, drawn on this block where it had moved: the ground of 128 m or more away, its painted roads beside the
@@ -1436,6 +1438,8 @@ local function onMessage(msg)
       farPack = roads.FAR_PACK,        -- (and the far buildings past the road geotiles' as a pack a square: roads.lua)
       farHz = roads.FAR_HZ,            -- (and the horizon ring's tall buildings past the skyline: roads.lua 'H')
       turbineGeo = require('beamngEarth/turbinestream').PROTOCOL,
+      vegOverhaul = 1,                  -- this client understands the overhaul's tree and material IDs
+      vegFar = trees.VEG_FAR,
       -- (the power plants' geotiles: plantstream.lua / plumes.lua, only with the "Power plants" setting on)
       plantGeo = M.powerPlantsOn() and require('beamngEarth/plantstream').PROTOCOL or nil,
       globalFar = farfield.GLOBAL_FAR,    -- (and the far field from level 3 up as global tiles: farfield.lua)
@@ -1470,6 +1474,10 @@ local function onMessage(msg)
     sea.clear()
     trees.clear()
     ambience.clear()
+    st.vegOverhaul, st.vegFar = nil, nil
+    trees.setOverhaul(false)
+    ambience.setOverhaul(false)
+    seasonlook.setOverhaul(false)
     require('beamngEarth/liveaudio').reset()    -- (the pre-recorded weather sounds back at once)
     M._trafficvisuals.session(nil, false)
     setStatus('Disconnected from companion server: ' .. tostring(msg.error))
@@ -1546,7 +1554,23 @@ local function onMessage(msg)
     if M._winter then M._winter.onHello() end   -- (a server without winter: stock grip again after a while)
     st.deshadow = msg.deshadow -- server-side imagery de-shadowing ('lambert' / 'full'; nil = off), shown on the settings page
     st.colormatch = msg.colormatch -- server-side imagery colour-seam removal ('s2'; nil = off), likewise
-    seasonlook.setMode(msg.season) -- the imagery's season (server --season): the leaves follow it
+    do
+      local enabled = msg.vegOverhaul == true
+      if enabled ~= (st.vegOverhaul == true) then
+        trees.clear()
+        ambience.clear()
+      end
+      st.vegOverhaul, st.vegFar = enabled, enabled and msg.vegFar ~= nil and msg.vegFar == trees.VEG_FAR
+      trees.setOverhaul(enabled)
+      ambience.setOverhaul(enabled)
+      seasonlook.setOverhaul(enabled)
+      seasonlook.setMode(msg.season)
+      if enabled then
+        local calendar = require('beamngEarth/seasondate')
+        calendar.resetSent()
+        if msg.season == 'auto' then calendar.sync(net) end
+      end
+    end
     seasonlook.setSnow(msg.snow) -- winter's snow (server BNE_WINTER; nil: off): the snow layer's look, the grass
     st.mapPort = msg.mapPort -- the world map's tile endpoint on 127.0.0.1 (server/maptiles.py; nil = an older server)
     -- the download cache: the new server's usage follows its hello; it gets the page's size cap (the
@@ -1882,6 +1906,10 @@ local function onMessage(msg)
   elseif t == 'veg_drop' then
     trees.onDrop(msg)
     ambience.onDrop(msg.anchorId, msg.key)
+  elseif t == 'vegfar_tile' then
+    if st.vegFar then trees.onTile(msg, st.anchorId, st.anchor, true) end
+  elseif t == 'vegfar_drop' then
+    if st.vegFar then trees.onDrop(msg) end
   elseif t == 'turbines_tile' then
     require('beamngEarth/turbinestream').onTile(msg, st.anchor, st.sessionId)
   elseif t == 'turbines_drop' then
@@ -3364,6 +3392,9 @@ local function onUpdate(dtReal, dtSim)
   local stg = rawget(_G, 'beamngEarth_settings')
   if stg and stg.redirectBigMap then stg.redirectBigMap(st.inOurLevel) end
   seasonlook.update(st.inOurLevel, st.anchor and st.anchor.lat, st.koppen, st.leaf)
+  if st.vegOverhaul and st.inOurLevel then
+    require('beamngEarth/seasondate').frame(seasonlook.getMode() == 'auto' and net or nil, st.anchor, st.clock)
+  end
   if terrain.wetDirty then pcall(M._rewetBlock) end        -- (the wet streets' step: a flag test otherwise)
   t = mark('ui', t)
   local frameMs = frameMs0
@@ -3706,7 +3737,7 @@ end
 -- (userDirMismatch: the server's profile mismatch is the connection's, as its restart capability: a level start on the
 -- same socket keeps it; a disconnect clears it, core's onDisconnect. Codex r279-round2 P2)
 M._CONN_KEYS = { 'sessionId', 'nextRequestId', 'mapPort', 'startSettings', 'startFixed', 'restartable',
-  'userDirMismatch' }
+  'userDirMismatch', 'vegOverhaul', 'vegFar' }
 function M._resetKeepingConnection()
   local keep = {}
   for _, k in ipairs(M._CONN_KEYS) do keep[k] = st[k] end
@@ -3735,6 +3766,11 @@ local function onLevelStart()
   M._gcpace.reset()               -- (the level's load ran full collections of its own: estimate afresh)
   if M._roadstate then M._roadstate.reset(); M._stopRoadState() end
   if not st.inOurLevel then return end
+  if st.vegOverhaul then
+    trees.setOverhaul(true)
+    ambience.setOverhaul(true)
+    require('beamngEarth/seasondate').resetSent()
+  end
   -- the player's traffic / parked cars choice, before freeroam spawns them on a map without our roads yet
   navgraph.takeChoice(rawget(_G, 'freeroam_freeroam') and freeroam_freeroam.spawningOptionsHelper)
 
@@ -4082,6 +4118,9 @@ function M.setFarBudget(ms)
   return gov:setTarget(ms)
 end
 
+-- The active server chooses the vegetation catalogue and streaming mode.
+function M.isVegetationOverhaul() return st.vegOverhaul == true end
+
 -- The connected server's hello (its version and options; nil before one arrived), for the reports.
 function M.serverHello()
   if not lastHello then return nil end
@@ -4104,6 +4143,7 @@ end
 
 function M.status()
   return dumps({ net = net.state(), lastError = net.lastError, session = st.sessionId, active = st.active,
+    vegOverhaul = M.isVegetationOverhaul(),
     inOurLevel = st.inOurLevel, nearVisual = nearVisual, rawView = rawView, terrainRendered = terrain.isRenderEnabled(),
     anchorId = st.anchorId, anchorKey = st.anchorKey, pending = st.pending and st.pending.purpose,
     block = st.block, terrainPending = st.terrainPending and { st.terrainPending.cx, st.terrainPending.cy },

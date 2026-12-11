@@ -202,6 +202,11 @@ impl<'py> Sources<'py> {
         }
         if veg {
             ids.insert("climate:beck-kg".into());
+            let vegetation: Vec<String> = py
+                .import("credits")?
+                .call_method0("vegetation_source_ids")?
+                .extract()?;
+            ids.extend(vegetation);
         }
         Ok(ids)
     }

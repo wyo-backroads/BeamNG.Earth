@@ -265,6 +265,17 @@ class BlockCacheTest(unittest.TestCase):
         for k in shared:
             self.assertEqual(base_chunks[k], c2[k])
 
+    def test_vegetation_materials_key_only_the_surface_block(self):
+        surface = _Pads()
+        with mock.patch.object(blockcache.vegoverhaul, "ON", False):
+            old_block, old_heights = self.keys(surface=surface)
+            no_surface = self.keys()
+        with mock.patch.object(blockcache.vegoverhaul, "ON", True):
+            new_block, new_heights = self.keys(surface=surface)
+            self.assertNotEqual(old_block, new_block)
+            self.assertEqual(old_heights, new_heights)
+            self.assertEqual(self.keys(), no_surface)
+
     def test_pads_in_keys(self):
         """A bus yard near a chunk changes that chunk's key (it levels the ground) and the block's; one far off changes
         nothing; a fuel pad near the block changes the block's key alone."""

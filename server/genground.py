@@ -1104,7 +1104,8 @@ def _imagery_key(imagery):
     caller = getattr(imagery, "_caller", None)
     quick = bool(getattr(imagery, "quick_all", False) or getattr(caller, "quick", False))
     sigs = tuple(sorted((str(k), str(v)) for k, v in (getattr(imagery, "_fin_sigs", None) or {}).items()))
-    mode = getattr(imagery, "season_mode", None)
+    now = getattr(imagery, "season_now", None)
+    mode = now() if now is not None else getattr(imagery, "season_mode", None)
     # ("auto" grades with its week's date, season.slot_date: a server running into the next week makes its far
     # squares again, as the revisit keys hold the week, season.season_key)
     season = (str(mode), seasonmod.slot_date().isoformat()) if mode == "auto" else str(mode)

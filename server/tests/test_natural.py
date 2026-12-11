@@ -54,16 +54,26 @@ class TagsTest(unittest.TestCase):
 
 class SwitchesOffTest(unittest.TestCase):
     def test_off_keys_and_groups_as_before(self):
-        with mock.patch.multiple(natural, TREES=False, LEAF=False, SEASON=False, GROUND=False, CLIFFS=False,
-                                 BATHY=False, VEG_ON=False):
-            self.assertEqual(natural.veg_key(), "")
-            self.assertEqual(natural.sea_key(), "")
-            self.assertEqual(veg.groups_list(), list(veg.BASE_GROUPS))
-        self.assertEqual(len(veg.BASE_GROUPS), 26, "the base groups' numbers never move (vine_row, PR #1501, the 26th)")
-        self.assertEqual(veg.GROUPS[:26], veg.BASE_GROUPS)
-        with mock.patch.multiple(natural, TREES=True, VEG_ON=True):
-            self.assertTrue(natural.veg_key().startswith("-nat"))
-            self.assertEqual(veg.groups_list(), list(veg.GROUPS))
+        with mock.patch.object(veg.vegoverhaul, "ON", False):
+            with mock.patch.multiple(natural, TREES=False, LEAF=False, SEASON=False, GROUND=False, CLIFFS=False,
+                                     BATHY=False, VEG_ON=False):
+                self.assertEqual(natural.veg_key(), "")
+                self.assertEqual(natural.sea_key(), "")
+            self.assertEqual(len(veg.BASE_GROUPS), 26)
+            self.assertEqual(veg.GROUPS[:26], veg.BASE_GROUPS)
+            for natural_enabled in (False, True):
+                for french_enabled in (False, True):
+                    with (self.subTest(natural=natural_enabled, french=french_enabled),
+                          mock.patch.multiple(natural, TREES=natural_enabled, VEG_ON=natural_enabled),
+                          mock.patch.object(veg.frcrops, "enabled", return_value=french_enabled)):
+                        if natural_enabled:
+                            self.assertTrue(natural.veg_key().startswith("-nat"))
+                        expected = veg.BASE_GROUPS
+                        if french_enabled:
+                            expected = veg.GROUPS
+                        elif natural_enabled:
+                            expected += veg.NATURAL_GROUPS
+                        self.assertEqual(veg.groups_list(), list(expected))
 
     def test_off_cell_unchanged(self):
         """With the switches off the cell is the same items as with a land layer present (it is never read)."""

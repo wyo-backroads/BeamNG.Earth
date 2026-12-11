@@ -9,7 +9,7 @@ CROP_CLASSES = frozenset(("farmland", "plant_nursery", "farm"))
 SETTLEMENT_CLASSES = frozenset(("residential", "commercial", "industrial", "retail"))
 
 
-def parts(features, classes):
+def parts(features, classes, select=None):
     """Yield polygon rows and their individual parts, with the exterior first and then any holes."""
     for f in features:
         if f is None or not len(f):
@@ -17,7 +17,10 @@ def parts(features, classes):
         cls = f.attrs.get("class")
         if cls is None:
             continue
-        for i in np.flatnonzero(np.isin(cls, tuple(classes)) & (np.asarray(f.kind) == 3)):
+        candidates = np.isin(cls, tuple(classes)) & (np.asarray(f.kind) == 3)
+        for i in np.flatnonzero(candidates):
+            if select is not None and not select(f, i):
+                continue
             for part in f.parts(i):
                 if part and len(part[0]) >= 3:
                     yield f, i, part
@@ -42,12 +45,13 @@ def coarse(f, i):
             or bool(data.get("CLC:id") and data.get("CLC:code")))
 
 
-def raster(features, to_px, shape):
-    """0 outside, 1 crop, 2 developed. The existing native rasterizer fills each part with its holes."""
+def raster(features, to_px, shape, *, extra_crops=()):
+    """Rasterize crop (1), additional crop labels, and developed land (2) in priority order."""
     h, w = shape
     rings, ring_ends, poly_ends, labels = [], [0], [0], []
-    for classes, label in ((CROP_CLASSES, 1), (SETTLEMENT_CLASSES, 2)):
-        for _, _, part in parts(features, classes):
+    layers = ((CROP_CLASSES, 1, None), *extra_crops, (SETTLEMENT_CLASSES, 2, None))
+    for classes, label, select in layers:
+        for _, _, part in parts(features, classes, select):
             p = np.asarray(part[0], np.float64)
             c, r = to_px(p[:, 0], p[:, 1])
             if c.max() < 0 or c.min() >= w or r.max() < 0 or r.min() >= h:

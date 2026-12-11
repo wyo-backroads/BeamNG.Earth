@@ -52,6 +52,7 @@ import numpy as np
 import fast
 import heightmap
 import revisit
+import vegoverhaul
 
 log = logging.getLogger("earthd.blockcache")
 
@@ -346,11 +347,15 @@ class Build:
                  "settings": self.setting, "env": env_key(),
                  "frame": (repr(float(f.lat0)), repr(float(f.lon0)), repr(float(getattr(f, "h0", 0.0)))),
                  "dem": int(self.hm_zoom), "lattice": (float(heightmap.SQUARE), int(heightmap.CHUNK))}
+        height_base = _h("bnge-block", *sorted(parts.items()))
+        material_key = vegoverhaul.terrain_key() if self.surface is not None else ()
+        if material_key:
+            parts["materials"] = material_key
         if hasattr(self, "parts"):      # (the end of a build: what changed, for the log)
             self.why = [n if n != "env" else f"env {sorted(set(self.parts[n]) ^ set(v))}"
                         for n, v in parts.items() if self.parts.get(n) != v]
         self.parts = parts
-        base = _h("bnge-block", *sorted(parts.items()))
+        base = _h("bnge-block", *sorted(parts.items())) if material_key else height_base
         s = heightmap.SQUARE
         ks = [k for _, _, k in self.cells]
         x0 = np.array([kx * heightmap.CHUNK * s for kx, _ in ks], np.float64)
@@ -365,7 +370,7 @@ class Build:
         cpads = [(surf.pad_digest(*b, bus_only=True) if surf is not None else b"", tags[i])
                  for i, b in enumerate(boxes[:-1])]
         bpad = (surf.pad_digest(*boxes[-1]) if surf is not None else b"", tags[-1])
-        self.chunk_keys = {k: _h(base, "heights", int(k[0]), int(k[1]), cpads[i]) for i, k in enumerate(ks)}
+        self.chunk_keys = {k: _h(height_base, "heights", int(k[0]), int(k[1]), cpads[i]) for i, k in enumerate(ks)}
         seat_key = () if self.seat is None else (self.seat.key,)
         self.block_key = _h(base, *seat_key, "block", repr(float(self.cx)), repr(float(self.cy)), int(self.size), repr(float(self.q)),
                             bpad, tuple(self.chunk_keys[k] for k in ks))

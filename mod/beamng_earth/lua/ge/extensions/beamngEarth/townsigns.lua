@@ -24,6 +24,16 @@ M.FALLBACK_COLOR = '0.97 0.97 0.97 1'   -- texture file missing: a blank white p
 M.CLEAR_M = 6.0
 M.TREE_GROUPS = { deciduous = true, conifer = true, shrub = true, pine_west = true, oak_west = true, palm = true,
   juniper = true, tropical = true, desert_shrub = true, mediterranean = true }
+
+-- Additional vegetation groups get the same sign clearances when the server enables their catalog.
+local OVERHAUL_TREE_GROUPS = { 'eucalyptus', 'poplar', 'creosote', 'birch', 'oak', 'beech', 'pine_eu', 'spruce',
+  'snag_broad', 'snag_conifer', 'palm_dry', 'maquis', 'shrub_north', 'shrub_tropical', 'fern', 'deadwood', 'tro_thicket',
+  'deciduous_open', 'oak_open', 'birch_open', 'beech_open', 'pine_west_open', 'mediterranean_open', 'tropical_open',
+  'conifer_open', 'spruce_open', 'pine_eu_open', 'redwood', 'tro_understory', 'desert_shrub_hot', 'savanna', 'laurel',
+  'pine_maritime', 'deadwood_tropical', 'oak_veteran', 'tro_giant' }
+function M.setVegetationOverhaul(enabled)
+  for _, group in ipairs(OVERHAUL_TREE_GROUPS) do M.TREE_GROUPS[group] = enabled or nil end
+end
 M.ANCHORS_KEPT = 3     -- the signs of this many latest anchors are kept (an older anchor's tiles are gone)
 
 local faces = {}       -- group -> true: the face groups registered

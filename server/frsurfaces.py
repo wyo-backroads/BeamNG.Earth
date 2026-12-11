@@ -48,6 +48,8 @@ GROUND = {
     "bngEarthGroundCrop": ("loam", "soil_macro"),
     "bngEarthGroundSand": ("sand", "snow_macro"),
     "bngEarthGroundFrenchCrop": (None, "soil_macro"),
+    "bngEarthGroundWet": ("mud", "soil_macro"),
+    "bngEarthGroundLavender": ("loam", "soil_macro"),
 }
 
 # Mesh surfaces are aliased only as they are serialized, after deciding their render and collision geometry.

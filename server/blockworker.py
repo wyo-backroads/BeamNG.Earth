@@ -144,6 +144,10 @@ class _State:
         self.cache_dir = cache_dir
         import revisit
         revisit.CACHE_DIR = cache_dir
+        import vegoverhaul
+        if vegoverhaul.ON:
+            import staticmaps
+            staticmaps.CACHE_DIR = cache_dir
         self.image_sources = {}     # imagery settings -> worker's photo cache, usually from disk alone
         net = netfetch.Fetcher(offline=offline)
         self.dem = demmod.Dem(os.path.join(cache_dir, "dem"), fetcher=net)
@@ -868,7 +872,7 @@ def veg_geo(aid, lat, lon, zoom, gx, gy, out_dir, vfs_dir, flat=False):
     _, _, south, west, north, east = geotiles.info(gx, gy)
     straw = vegetation.french_bale_key((west, south, east, north))
     k = revisit.key("vegg", str(tkey), int(zoom), bool(flat), _md_versions(), ("rules", _ground_rules()),
-                    *((straw,) if straw is not None else ()))
+                    *((straw,) if straw is not None else ()), *vegetation.cache_ident())
     got = revisit.load(_s.cache_dir, "vegg", k)
     if got is not None:
         blobs, extra = got

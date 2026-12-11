@@ -16,7 +16,8 @@ CRASH_DAMAGE between polls), a stop (slower than STALL_MS for STOP_S while the d
 leaving the route by OFF_ROUTE_M are events: events.jsonl, a screenshot each (event_<n>.jpg), listed in the
 summary. A crash or a stop ends the run (--keep-going drives on: after a crash the car is reset in place first).
 Writes <out>/samples.jsonl (one poll per line) and <out>/summary.json; prints the summary. The game's MCP server
-must be on (Options > Advanced) and the companion server running.
+must be on (Options > Advanced) and the companion server running. Samples include resident vegetation and
+Forest allocation timing for comparing vegetation settings on the same drive. CPU and RSS come from /proc on Linux.
 """
 import argparse
 import json
@@ -61,6 +62,11 @@ local s = loadstring('return ' .. beamngEarth_core.status())() or {}
 local pl = s.player or {}
 local ob = map and map.objects and map.objects[v:getId()]
 local rs = require('beamngEarth/roads').status() or {}
+local trees = require('beamngEarth/trees')
+trees.measureForest = true
+local veg = trees.status()
+veg.forests = trees.forests
+veg.overhaul = trees.overhaul == true
 -- how far ahead along the car's heading the road tiles are ready (roads.ahead): the first tile not arrived, the first
 -- without its road mesh, the share of arrived tiles with buildings (the world keeping up at speed; --ai-mph)
 local lead = nil
@@ -87,7 +93,7 @@ return jsonEncode({ roadsQ = rs.walksQueued, roadMeshes = rs.roadMeshes, t = os.
   backlog = (beamngEarth_core._state() or {}).serverBacklog,
   gps = { remaining = g.remaining, off = g.off, arrows = g.arrows, autodrive = g.autodrive, planning = g.planning },
   pending = s.pending, anchor = s.anchorId, guard = s.guard, banner = s.banner, terrainLatency = s.terrainLatency,
-  lead = lead, hitches = beamngEarth_core.hitches and beamngEarth_core.hitches() or {} })
+  lead = lead, vegetation = veg, hitches = beamngEarth_core.hitches and beamngEarth_core.hitches() or {} })
 '''
 
 
@@ -163,6 +169,8 @@ class ProcSampler:
     def sample(self):
         now = time.time()
         out = {}
+        if not os.path.isdir("/proc"):
+            return out
         for name, pids in self.groups().items():
             cpu, rss = _cpu_rss(pids)
             prev = self.last.get(name)
@@ -325,7 +333,28 @@ def summarize(rows):
         "hitch_causes": _causes(rows),
         "edge": {m: sum(1 for r in rows if r.get("guard") == m) for m in ("warn", "hold")},
         "cpu_cores": _cpu(rows),
+        "vegetation": _vegetation(rows),
     }
+
+
+def _vegetation(rows):
+    """Resident peaks and cumulative Tree/Forest work observed between recorded polls."""
+    stats = [row["vegetation"] for row in rows if row.get("vegetation")]
+    if not stats:
+        return {}
+    peaks = {name: max(poll.get(name, 0) for poll in stats)
+             for name in ("tiles", "items", "pending", "forests")}
+    # Item and Forest counters are cumulative. Count positive steps across the drive, including after a reset.
+    work = {name: sum(max(0, b.get(name, 0) - a.get(name, 0)) for a, b in zip(stats, stats[1:]))
+            for name in ("made", "removed", "forests", "errors")}
+    modes = sorted({"enabled" if poll.get("overhaul") else "disabled" for poll in stats})
+    out = {"overhaul_modes": modes, "peak": peaks, "observed_work": work}
+    if any("forestCreateMs" in poll for poll in stats):
+        elapsed = sum(max(0, b.get("forestCreateMs", 0) - a.get("forestCreateMs", 0))
+                      for a, b in zip(stats, stats[1:]))
+        out["forest_create_ms"] = {"observed": round(elapsed, 3),
+                                   "max_one": round(max(poll.get("forestCreateMaxMs", 0) for poll in stats), 3)}
+    return out
 
 
 def _cpu(rows):
@@ -554,6 +583,7 @@ def main():
             video = grec.stop(os.path.join(a.out, "drive.mp4"))
         # (the speed override first: it stays reset if the autodrive or route call fails)
         lua("local g = require('beamngEarth/gps') g.speedOverride = nil "
+            "require('beamngEarth/trees').measureForest = false "
             "pcall(beamngEarth_settings.uiGpsAutodrive, false) "
             "pcall(beamngEarth_settings.uiMapRoute, {}, g.stopsRev()) return 'ok'")
     evf.close()

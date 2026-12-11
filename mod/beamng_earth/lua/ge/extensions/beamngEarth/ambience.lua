@@ -157,6 +157,43 @@ local function setRoomtone(ev)
   roomtone = e
 end
 
+-- Pure: the climate the tiles near (x, y) choose (the ground cover's: groundcover.lua), every tile one vote (its
+-- area, trees or not): { k = Koppen class (biome[3]; nil on a tile from before it), biome = { set, variant } }, kept
+-- unless another has M.SWITCH times its votes.
+function M.voteClimate(list, x, y, keep)
+  local by = {}
+  local function key(b) return b[3] and ('k' .. tostring(b[3])) or (tostring(b[1]) .. ':' .. tostring(b[2] or 0)) end
+  for _, t in ipairs(list) do
+    if (t.cx - x) ^ 2 + (t.cy - y) ^ 2 <= M.VOTE_M ^ 2 then
+      local k = key(t.biome)
+      local e = by[k] or { biome = t.biome, w = 0 }
+      local set, oldSet = tonumber(t.biome[1]) or -1, tonumber(e.biome[1]) or -1
+      local variant, oldVariant = tonumber(t.biome[2]) or 0, tonumber(e.biome[2]) or 0
+      if set < oldSet or (set == oldSet and variant < oldVariant) then e.biome = t.biome end
+      e.w = e.w + 1
+      by[k] = e
+    end
+  end
+  local best = nil
+  for _, e in pairs(by) do
+    if not best or e.w > best.w or (e.w == best.w and key(e.biome) < key(best.biome)) then best = e end
+  end
+  if not best then return keep end
+  if keep then
+    local k = by[key(keep)]
+    if k and best.w < k.w * M.SWITCH then return keep end
+  end
+  return best.biome
+end
+M.climate = nil
+
+local overhaul = false
+function M.setOverhaul(enabled)
+  enabled = enabled == true
+  if overhaul == enabled then return end
+  overhaul, M.climate, dirty = enabled, nil, true
+end
+
 local biome = nil
 local function build(x, y)
   local t0 = os.clockhp()
@@ -182,6 +219,17 @@ local function build(x, y)
     end
   end
   biome = M.vote(list, x, y, biome)
+  if overhaul then
+    local climate = M.voteClimate(list, x, y, M.climate)
+    if climate and (not M.climate or climate[3] ~= M.climate[3] or climate[1] ~= M.climate[1]
+        or climate[2] ~= M.climate[2]) then
+      M.climate = climate
+      local ok, groundcover = pcall(require, 'beamngEarth/groundcover')
+      if ok and type(groundcover) == 'table' and groundcover.setClimate then
+        pcall(groundcover.setClimate, climate[3], climate)
+      end
+    end
+  end
   local ev = M.events(biome)
   local af = forest()
   if af then
@@ -1100,6 +1148,7 @@ function M.clear()
   wet, dryAt = 0, nil
   rainEm, rainVol, rainAt = nil, 0, nil
   tiles, dirty, builtAt, biome, current = {}, false, nil, nil, nil
+  M.climate = nil
   setRoomtone(nil)
   local af = forest()
   if af then af.setEnabled(false) end
@@ -1112,6 +1161,7 @@ end
 -- The level goes.
 function M.reset()
   M.clear()
+  overhaul = false
 end
 
 M._setLayersOk = function(v) layersOk = v end   -- (tests: nil = look again, false = the stock loop)

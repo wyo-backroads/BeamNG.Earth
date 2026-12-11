@@ -36,6 +36,7 @@ TREES = ["mod/beamng_earth", "mod/texture_sources", "server"]     # (the DDS mad
 TOOLS = ["tools/reports.py", "tools/sketchfab_assets.py"]  # no stored credentials
 SKIP_DIRS = {"__pycache__", "tests", ".git", "backups", "probes", "research", ".venv", "dist"}
 SKIP_EXT = {".pyc", ".pyo", ".log", ".swp"}
+LOCAL_DATA = {"server/leaftype_cci_2020.png"}
 EXECUTABLE = {"run_server.sh", "tester_france.sh", "install.py", "start.py"}
 
 
@@ -58,7 +59,7 @@ def collect():
                 if os.path.splitext(name)[1] in SKIP_EXT or name == ".DS_Store":
                     continue
                 rel = os.path.relpath(os.path.join(dirpath, name), ROOT).replace(os.sep, "/")
-                if rel not in made:
+                if rel not in made and rel not in LOCAL_DATA:
                     out.append(rel)
     return out
 

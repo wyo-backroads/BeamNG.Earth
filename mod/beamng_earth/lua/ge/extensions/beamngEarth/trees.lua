@@ -37,6 +37,8 @@ M.TILE_CAP = { { 300, 6000 }, { 700, 2400 }, { 1500, 900 }, { 1e9, 400 } }
 -- anyway; within SOLID_M (the colliding trees round the car) every tree is its own. Scaled with the tree distance and
 -- density settings (rescale: QUALITY_LEVELS' clump).
 M.CLUMP_M = 200
+M.VEG_FAR = 1  -- Separate render-only forest tiles, negotiated in hello.
+M.overhaul = false
 M.FAR_ONLY = { conifer_clump = true, deciduous_clump = true, oak_west_clump = true, mediterranean_clump = true,
   eucalyptus_clump = true }
 -- small props only near the player (2026-10-14, Fells Point at street level: ~10 ms a frame for the Forest
@@ -911,6 +913,8 @@ local pool = {}          -- ids of empty Forests to reuse
 local forestCount = 0
 local newForests = 0     -- Forests made this tree frame (FORESTS_PER_FRAME)
 M.forests = 0
+M.measureForest = false       -- enabled by the performance harness
+local forestCreateMs, forestCreateMaxMs = 0, 0
 
 -- Groups the player turned off (settings: Rocks off, GitHub #5): not shown, removed where made. (After
 -- MihneaTeodorStoica's PR #321.)
@@ -975,6 +979,9 @@ local function rescale()
     BASE_CLUMP = M.CLUMP_M
   end
   M.RINGS, M.TILE_CAP = M.scaledRings(M.quality, BASE_RINGS, BASE_CAP, M.distance)
+  if M.overhaul then
+    M.farRings = M.scaledRings(M.quality, M.vegetationCatalog.FAR_RINGS, {}, M.distance)
+  end
   M.CLUMP_M = M.clumpDistance(M.quality, M.distance, BASE_CLUMP)
   M.GHOST_FAR_M = math.floor(M.TILE_SEND_M * M.distanceScale() + 0.5) + (M.TILE_DROP_M - M.TILE_SEND_M)
   M.refresh()
@@ -1026,9 +1033,15 @@ end
 local function newForest()
   forestCount = forestCount + 1
   newForests = newForests + 1
+  local elapsed = M.measureForest and stopwatch.new()
   local f = createObject('Forest')
   f:registerObject(M.forestName(forestCount))
   if scenetree.MissionGroup then scenetree.MissionGroup:addObject(f) end
+  if elapsed then
+    local ms = elapsed()
+    forestCreateMs = forestCreateMs + ms
+    forestCreateMaxMs = math.max(forestCreateMaxMs, ms)
+  end
   M.forests = forestCount
   return f
 end
@@ -1111,21 +1124,26 @@ function M.applySeason(month)
 end
 
 local function setup()
-  if ready then return true end
-  M.applySeason()
-  signalshape.loadFrenchMaterials()
-  for _, m in ipairs(MATERIALS) do
-    local p = m .. '/main.materials.json'
-    if not FS or FS:fileExists(p) then pcall(loadJsonMaterialsFile, p) end
+  if not ready then
+    M.applySeason()
+    signalshape.loadFrenchMaterials()
+    for _, m in ipairs(MATERIALS) do
+      local p = m .. '/main.materials.json'
+      if not FS or FS:fileExists(p) then pcall(loadJsonMaterialsFile, p) end
+    end
+    pcall(loadJsonMaterialsFile, FR_URBAN_FURNITURE .. '/parking_meter.materials.json')
+    pcall(loadJsonMaterialsFile, '/levels/beamng_earth/art/shapes/beamngEarth/golf_flag.materials.json')
+    if FS and readFile and writeFile then
+      local ok, made = pcall(staticSignal)
+      if ok and made then M.CATALOG.signal[1][1] = M.STATIC_SIGNAL
+      else log('W', 'beamngEarth.trees', 'static signal shape: ' .. tostring(made)) end
+    end
+    ready = true
   end
-  pcall(loadJsonMaterialsFile, FR_URBAN_FURNITURE .. '/parking_meter.materials.json')
-  pcall(loadJsonMaterialsFile, '/levels/beamng_earth/art/shapes/beamngEarth/golf_flag.materials.json')
-  if FS and readFile and writeFile then
-    local ok, made = pcall(staticSignal)
-    if ok and made then M.CATALOG.signal[1][1] = M.STATIC_SIGNAL
-    else log('W', 'beamngEarth.trees', 'static signal shape: ' .. tostring(made)) end
+  if M.overhaul and not M.vegetationPrepared then
+    M.vegetationCatalog.prepare(M.overhaulShapes)
+    M.vegetationPrepared = true
   end
-  ready = true
   return true
 end
 
@@ -1174,6 +1192,10 @@ local function candidateCount(list, low, high)
   return n
 end
 
+function M.varies(group)
+  return M.overhaul and (townsigns.TREE_GROUPS[group] == true or M.FAR_ONLY[group] == true)
+end
+
 function M.pick(group, h, rank, scale)
   local list = M.CATALOG[group] or M.CATALOG.deciduous
   if (clifftalus.enabled and clifftalus.isGroup(group)) then return clifftalus.pick(group, list, h, rank) end
@@ -1189,9 +1211,19 @@ function M.pick(group, h, rank, scale)
     end
     return v[1], math.max(0.3, math.min(2.5, h / v[2]))
   end
+  local vary = M.varies(group)
+  if vary then h = M.vegetationCatalog.variedHeight(h, rank) end
   if list[2] then
-    local n = candidateCount(list, h * 0.8, h * 1.25)
-    if n == 0 then n = candidateCount(list, h * 0.6, h * 1.6) end
+    local n
+    if vary then
+      for _, window in ipairs(M.vegetationCatalog.VARIANT_WINDOWS) do
+        n = candidateCount(list, h * window[1], h * window[2])
+        if n >= M.vegetationCatalog.MIN_VARIANTS then break end
+      end
+    else
+      n = candidateCount(list, h * 0.8, h * 1.25)
+      if n == 0 then n = candidateCount(list, h * 0.6, h * 1.6) end
+    end
     if n > 0 then
       v = list[pickIndices[math.floor(rank * 7919) % n + 1]]
     else
@@ -1390,8 +1422,10 @@ local function makeItem(fd, t, i, shape, sc, solid, group, variant)
     setBasis(m, t.geo and t.madePl and t.madePl.r, basis9)
     m:setPosition(itemPos)
   else
-    -- Existing props use a flat yaw (counter-clockwise in server coordinates).
-    itemVec:set(0, 0, -math.rad(f[b + F_YAW] + yawAdd))
+    -- Authored props keep their yaw. Biome vegetation also has a small, deterministic lean.
+    local lx, ly = 0, 0
+    if M.varies(group) then lx, ly = M.vegetationCatalog.lean(group, f[b + F_RANK]) end
+    itemVec:set(lx, ly, -math.rad(f[b + F_YAW] + yawAdd))
     m:setFromEuler(itemVec)
     m:setPosition(itemPos)
   end
@@ -1505,8 +1539,9 @@ end
 M.geoPlacement = geoPlacement
 
 -- A 'veg_tile' message: { anchorId, key, path, n }. Returns the tile's data (its ambience: ambience.lua).
-function M.onTile(msg, currentAnchor, anchorObj)
+function M.onTile(msg, currentAnchor, anchorObj, far)
   local isGeo = geotile.isKey(msg.key)
+  if far and (not M.overhaul or not isGeo) then return end
   if isGeo then
     if not anchorObj or type(msg.path) ~= 'string' then return end
   elseif msg.anchorId ~= currentAnchor or type(msg.path) ~= 'string' then return end
@@ -1535,8 +1570,9 @@ function M.onTile(msg, currentAnchor, anchorObj)
   end
   if geo then
     local t = tiles['g:' .. tostring(msg.key)]
-    t.key, t.anchorObj = msg.key, anchorObj
+    t.key, t.anchorObj, t.vegFar = msg.key, anchorObj, far or nil
     M.placeGeo(t)
+    if far then return end
     -- the ambience's nodes (x, y, z, depth, size, count rows) placed into this anchor's world (ambience.lua)
     if type(data.audio) == 'table' then
       local a, out = data.audio, {}
@@ -1585,8 +1621,8 @@ function M.onDrop(msg)
   M.dropKey((geotile.isKey(msg.key) and 'g' or msg.anchorId) .. ':' .. tostring(msg.key))
 end
 
-local function threshold(d)
-  for _, r in ipairs(M.RINGS) do
+local function threshold(d, rings)
+  for _, r in ipairs(rings) do
     if d <= r[1] then return r[2] end
   end
   return 0
@@ -1604,7 +1640,8 @@ end
 -- The ranks are those of the rows shown at that side of CLUMP_M: within it every row but the far clumps (FAR_ONLY),
 -- beyond it every row but the trees they stand for (a negative scale).
 local function tileThreshold(d, t)
-  local want = threshold(d)
+  if t.vegFar and (not M.overhaul or d < M.TILE_SEND_M * M.distanceScale()) then return 0 end
+  local want = threshold(d, t.vegFar and M.farRings or M.RINGS)
   local n = t.n or 0
   for _, r in ipairs(M.TILE_CAP) do
     if d <= r[1] then
@@ -1973,6 +2010,43 @@ function M.saveShapes(force)
   return (pcall(writeFile, M.SHAPES_FILE, jsonEncode({ v = 1, shapes = list })))
 end
 local catalogued = nil      -- shape (any spelling, unspelled) -> true for the CATALOG's
+
+-- The server selects the palette before its first vegetation tile. Restore the same original entries on disconnect.
+function M.setOverhaul(enabled)
+  enabled = enabled == true
+  if M.overhaul == enabled then return false end
+  M.overhaul = enabled
+  local deciduous = M.CATALOG.deciduous
+  if enabled then
+    local palette = require('beamngEarth/vegetationcatalog')
+    M.vegetationCatalog = palette
+    M.overhaulShapes = palette.build(M.CATALOG)
+    M.legacyShapes = {}
+    for group, list in pairs(M.overhaulShapes) do
+      M.legacyShapes[group] = M.CATALOG[group] or false
+      M.CATALOG[group] = list
+    end
+    for group in pairs(palette.FAR_ONLY) do M.FAR_ONLY[group] = true end
+    for group, cap in pairs(palette.NEAR_CAPS) do
+      M.GROUP_MAX_M[group], M.NO_COLLIDE[group] = cap, true
+    end
+    M.farRings = M.scaledRings(M.quality, palette.FAR_RINGS, {}, M.distance)
+  else
+    for group, list in pairs(M.legacyShapes) do M.CATALOG[group] = list or nil end
+    for group in pairs(M.vegetationCatalog.FAR_ONLY) do M.FAR_ONLY[group] = nil end
+    for group in pairs(M.vegetationCatalog.NEAR_CAPS) do
+      M.GROUP_MAX_M[group], M.NO_COLLIDE[group] = nil, nil
+    end
+    M.overhaulShapes, M.legacyShapes, M.vegetationCatalog, M.farRings = nil, nil, nil, nil
+  end
+  townsigns.setVegetationOverhaul(enabled)
+  for _, group in ipairs({ 'leafoff_n', 'leafoff_s' }) do
+    if M.CATALOG[group] == deciduous then M.CATALOG[group] = M.CATALOG.deciduous end
+  end
+  catalogued, M.vegetationPrepared = nil, false
+  M.refresh()
+  return true
+end
 local function inCatalog(sh)
   if not catalogued then
     catalogued = {}
@@ -2378,7 +2452,7 @@ function M.update(anchorId, player, view, frameMs, fill, cover)
             stop(t, i, skipped, want, band, near); return
           end
         end
-        local solid = near and not M.NO_COLLIDE[g or '']
+        local solid = near and not t.vegFar and not M.NO_COLLIDE[g or '']
         if solid and rOn2 and r < want then
           local x, y = f[b + F_X], f[b + F_Y]
           if rpl then x, y = geotile.apply(rpl, x, y, f[b + F_Z]) end
@@ -2484,6 +2558,7 @@ end
 
 -- Level end: the level deletes its objects itself.
 function M.reset()
+  M.setOverhaul(false)
   tiles, tileList, tileAt, types, ready, pool, forestCount, pop = {}, {}, {}, {}, false, {}, 0, {}
   basePop, warmForestId = {}, nil
   everMade, everN, savedN = {}, 0, 0
@@ -2607,6 +2682,7 @@ function M.status()
     if t.pending or t.shown == 0 then pending = pending + 1 end
   end
   return { tiles = n, items = M.itemCount(), pending = pending, made = M.made, removed = M.removed, errors = M.errors,
+    forestCreateMs = forestCreateMs, forestCreateMaxMs = forestCreateMaxMs,
     geoMoved = M.geoMoved, geoFlushed = M.geoFlushed }   -- (geotiles: placed again at a rebase, made again)
 end
 

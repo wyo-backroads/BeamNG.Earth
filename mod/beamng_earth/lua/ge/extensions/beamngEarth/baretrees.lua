@@ -416,6 +416,7 @@ local tintRoot = nil    -- the tinted copies' folder, every tint's (its material
 local tcopies = {}      -- stock shape | kind step -> its tinted copy's path, or false
 local leaf = nil        -- the leaf cycle's calendar taken (anchor_ready.leaf), nil: the season's amount
 local leafD = nil       -- the (northern-equivalent) day its trees are drawn for
+local calendarDay = nil -- a game/clock day latched by the optional vegetation overhaul
 M.stats = { copied = 0, bare = 0, kept = 0, failed = 0, stock = {}, tinted = 0 }  -- (stock: shapes with no copy possible)
 
 M.SHAPES = '/temp/beamngEarth/shapes/'
@@ -480,7 +481,7 @@ function M.map(shape, rank)
   if leaf then
     if leafD == nil then
       if not inputs.lat then return shape end
-      leafD = M.leafDay(tonumber(os.date('*t').yday), inputs.lat)
+      leafD = M.leafDay(require('beamngEarth/seasonlook').doy(), inputs.lat)
       local cal = leaf.cal[2] or {}
       log('I', 'beamngEarth.baretrees', string.format('leaf cycle: day %d at lat %.2f, share %s, beech %s',
         leafD, inputs.lat, tostring(leaf.share), table.concat(cal, ' ')))
@@ -500,7 +501,7 @@ function M.map(shape, rank)
   end
   if latched == nil then
     if inputs.mode == 'auto' and not inputs.lat then return shape end      -- (no anchor yet: none placed anyway)
-    local doy, f = tonumber(os.date('*t').yday), M.climateFactor(inputs.koppen)
+    local doy, f = require('beamngEarth/seasonlook').doy(), M.climateFactor(inputs.koppen)
     latched = M.amountFor(inputs.mode, doy, inputs.lat, inputs.snow, inputs.state, f)
     tints = M.tintsFor(inputs.mode, doy, inputs.lat, f)    -- (their copies in the one tint folder: kept, see tintFolder)
     local tl = {}
@@ -694,6 +695,12 @@ function M.resume(mode)
   end
   if active and clean ~= false then M.cleanStep() end
 end
+-- Only new placements take the changed date. Existing Forest items keep their shapes.
+function M.setCalendarDay(day)
+  if day == calendarDay then return end
+  calendarDay, leafD, latched, latchedAt, reported = day, nil, nil, nil, false
+end
+
 -- The anchor's latitude (seasonlook.lua, as it changes): a place this much farther north or south (a teleport; the
 -- level starts at one place and the player is sent to another) takes its own amount from its next tree on.
 M.RELATCH_DEG = 0.25

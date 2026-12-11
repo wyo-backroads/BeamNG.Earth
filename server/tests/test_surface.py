@@ -29,6 +29,19 @@ class ClassifyTest(unittest.TestCase):
         self.assertEqual(idx.tolist(), [[sf.DIRT, sf.FOREST, sf.DUSTY, sf.GRASS], [sf.CROP, sf.DIRT, sf.LOOSE, sf.SNOW],
                                         [sf.MUD, sf.MUD, sf.MUD, sf.GRASS]])
 
+    def test_optional_wetland_preserves_existing_material_ids(self):
+        classes = np.array([[40, 80], [90, 95]], np.uint8)
+        heights = np.zeros(classes.shape)
+        self.assertEqual((sf.FRENCH_CROP, sf.WET, sf.LAVENDER), (20, 21, 22))
+        with patch.object(sf.vegoverhaul, "ON", False):
+            legacy = sf.classify(classes, heights, 2.)
+            self.assertEqual(legacy.tolist(), [[sf.CROP, sf.MUD], [sf.MUD, sf.MUD]])
+            self.assertEqual(len(sf.mask_names("terrain")), 21)
+        with patch.object(sf.vegoverhaul, "ON", True):
+            enabled = sf.classify(classes, heights, 2.)
+            self.assertEqual(enabled.tolist(), [[sf.CROP, sf.MUD], [sf.WET, sf.MUD]])
+            self.assertEqual(len(sf.mask_names("terrain")), 23)
+
     def test_arid_grassland_is_dry_grass(self):
         """Grassland in Koppen B (arid) is dry grass, elsewhere grass (2026-11-16); without positions, grass."""
         classes = np.full((2, 2), 30, np.uint8)
@@ -329,7 +342,7 @@ class WarpTest(unittest.TestCase):
 class MaskTest(unittest.TestCase):
     def test_one_mask_per_material_every_sample_in_one(self):
         rng = np.random.default_rng(1)
-        idx = rng.integers(0, len(sf.MATERIALS), (16, 16)).astype(np.uint8)
+        idx = rng.integers(0, sf.material_count(), (16, 16)).astype(np.uint8)
         with tempfile.TemporaryDirectory() as tmp:
             names = sf.write_masks(idx, tmp, "hm_1_0_0")
             self.assertEqual(names, sf.mask_names("hm_1_0_0"))
@@ -1106,6 +1119,76 @@ class FieldTest(unittest.TestCase):
         self.assertEqual(out[15, 15], sf.CROP)
         self.assertEqual(out[40, 40], sf.GRASS)
         self.assertTrue(np.array_equal(idx, np.full((50, 50), sf.GRASS, np.uint8)))
+
+    def test_lavender_yields_to_water_and_settlements_and_keeps_french_crop(self):
+        row, col = np.indices((12, 16))
+        lat, lon = 44. + row * .00001, 5. + col * .00001
+
+        def parcel(x0, y0, x1, y1):
+            return np.array([(5. + x * .00001, 44. + y * .00001)
+                             for x, y in ((x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0))])
+
+        class Fields:
+            kind = np.array([3] * 4, np.uint8)
+            ids = np.array(["lavender", "open", "housing", "orchard"])
+            attrs = {"class": np.array(["farmland", "farmland", "residential", "orchard"]),
+                     "tags": np.array(['{"crop":"lavandin"}', "", "", '{"trees":"apple"}'])}
+            rings = [[parcel(1, 1, 8, 10), parcel(4, 5, 6, 8)], [parcel(10, 2, 14, 7)],
+                     [parcel(3, 1, 6, 3)], [parcel(10, 8, 14, 11)]]
+
+            def __len__(self):
+                return len(self.kind)
+
+            def parts(self, i):
+                return [self.rings[i]]
+
+        idx = np.full(row.shape, sf.GRASS, np.uint8)
+        idx[3, 4] = sf.CROP
+        idx[7, 2] = sf.MUD
+        with patch.object(sf, "french_field_style", return_value=True):
+            with patch.object(sf.vegoverhaul, "ON", False):
+                legacy = sf.paint_fields(idx, lat, lon, [Fields()])
+                self.assertEqual(legacy[4, 2], sf.FRENCH_CROP)
+                self.assertFalse((legacy == sf.LAVENDER).any())
+            with patch.object(sf.vegoverhaul, "ON", True):
+                revised = sf.paint_fields(idx, lat, lon, [Fields()])
+            self.assertEqual(revised[4, 2], sf.LAVENDER)
+            self.assertEqual(revised[6, 5], sf.GRASS)
+            self.assertEqual(revised[3, 4], sf.DIRT)
+            self.assertEqual(revised[7, 2], sf.MUD)
+            self.assertEqual(revised[4, 12], sf.FRENCH_CROP)
+            self.assertEqual(revised[9, 12], sf.GRASS)
+            np.testing.assert_array_equal(np.where(revised == sf.LAVENDER, sf.FRENCH_CROP, revised), legacy)
+
+    def test_french_cover_uses_mapped_cereal_when_the_harvest_cannot_claim_it(self):
+        import vegetation
+
+        row, col = np.indices((5, 20))
+        lat, lon = 44. + row * .00001, 5. + col * .00001
+
+        class Fields:
+            kind = np.array([3] * 5, np.uint8)
+            ids = np.array(["grain", "harvest", "open", "vine", "meadow"])
+            attrs = {"class": np.array(["farmland"] * 4 + ["meadow"]),
+                     "subtype": np.array(["", "", "", "vineyard", ""]),
+                     "tags": np.array(['{"crop":"wheat"}', '{"crop":"barley"}', '', '{"crop":"cereal"}',
+                                       '{"crop":"cereal"}'])}
+
+            def __len__(self):
+                return len(self.kind)
+
+            def parts(self, i):
+                x0 = i * 4
+                return [[np.array([(5. + x * .00001, 44. + y * .00001)
+                                   for x, y in ((x0, 0), (x0 + 3, 0), (x0 + 3, 4), (x0, 4), (x0, 0))])]]
+
+        idx = np.full(row.shape, sf.GRASS, np.uint8)
+        with (patch.object(sf, "french_field_style", return_value=True), patch.object(sf.vegoverhaul, "ON", True),
+              patch.object(vegetation, "french_straw_selected",
+                           side_effect=lambda key: key == vegetation._fid_key("harvest"))):
+            revised = sf.paint_fields(idx, lat, lon, [Fields()])
+        self.assertEqual(revised[2, [1, 5, 9, 13, 17]].tolist(),
+                         [sf.CROP, sf.FRENCH_CROP, sf.FRENCH_CROP, sf.FRENCH_CROP, sf.GRASS])
 
     def test_field_holes_and_developed_land_are_kept_clear(self):
         import geodesy

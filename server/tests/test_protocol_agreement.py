@@ -157,6 +157,7 @@ EXERCISED_ELSEWHERE = {"debug_map_result",  # test_cliff_debuglayers exercises s
                        "sea",                                        # --sea on: needs map data (test_seacarve)
                        "deck_spans",                                 # the bridges round the car: map data (test_deckspans)
                        "veg_tile", "veg_drop",                       # --trees on: needs map data
+                       "vegfar_tile", "vegfar_drop",                 # optional vegetated map and negotiated stream
                        "turbines_tile", "turbines_drop",             # turbineGeo: test_windturbine_farstream
                        "plants_tile", "plants_drop", "plants_result",  # plantGeo, the map layer: test_powerplants and mod/tests test_plantstream
                        "user_dir_mismatch",                          # another user folder than the game's (test_user_dir)
@@ -239,11 +240,12 @@ RADIO_REQUESTS = {"radio_setup", "radio_ctl", "radio_cmd", "radio_list"}
 
 def mod_sends():
     """{type: (keys, nested)} of every net.send({...}) in core.lua, places.lua (the level select's pictures) and
-    mpsession.lua (require('beamngEarth/net').send), and every send({...}) in terrainpatch.lua and spaceclouds.lua
-    (core hands them net.send)."""
+    mpsession.lua (require('beamngEarth/net').send), seasondate.lua (core hands it net), and every send({...}) in
+    terrainpatch.lua and spaceclouds.lua (core hands them net.send)."""
     out = {}
     for names, pattern in ((("core.lua", "places.lua", "mpsession.lua", "serverlist.lua", "trafficvisuals.lua", "map3d.lua",
                               "addons.lua", "api.lua", "terrainfiles.lua", "winterlook.lua", "airtraffic.lua"), r"net(?:'\))?\.send\(\{"),
+                           (("seasondate.lua",), r"\bnet\.send\(\{"),     # (this branch's: an entry of its own)
                            (("terrainpatch.lua", "spaceclouds.lua", "globe.lua", "liveaudio.lua", "ground.lua", *RADIO_LUA), r"\bsend\(\{"),
                            (("profiler.lua",), r"\b(?:send|lastSend)\(\{"),
                            (("reportsend.lua",), r"\bnet\(\)\.send\(\{")):
@@ -322,6 +324,101 @@ class AgreementTableTest(unittest.TestCase):
                 self.assertLessEqual(set(message), {"doc", "fields", "include"}, (side, kind))
                 self.assertLessEqual(set(message.get("include", ())), set(SHAPES), (side, kind))
         self.assertTrue({"pose.cam", "weather.cover", "weather.wind", "weather.aloft"} <= set(NESTED))
+
+
+class VegetationAgreementTest(test_server.ServerHarness):
+    with_imagery = True
+
+    def _negotiate(self, enabled):
+        from unittest import mock
+        import vegoverhaul
+        mode = mock.patch.object(vegoverhaul, "ON", enabled)
+        mode.start()
+        self.addCleanup(mode.stop)
+        self.server.imagery.season_mode = "auto"
+
+        # Requests on a transport that skipped HELLO leave the default grade untouched.
+        self.c.send({"type": "season_date", "doy": 225})
+        capability = {"vegOverhaul": 1} if enabled else {}
+        self.c.send({"type": "hello", "protocol": 4, "format": self.MOD_FORMAT,
+                     "geoTiles": 17, "vegFar": 1, **capability})
+        hello, _ = self.c.until(lambda msg: msg["type"] == "hello", 10)
+        self.assertIs(hello["vegOverhaul"], enabled)
+        self.assertNotIn("vegFar", hello, "no map or vegetation service in the harness")
+        self.assertEqual(self.server.imagery.season_mode, "auto")
+
+        self.c.send({"type": "season_date", "doy": 225})
+        self.c.send({"type": "hello", "protocol": 4, "format": self.MOD_FORMAT, **capability})
+        hello, _ = self.c.until(lambda msg: msg["type"] == "hello", 10)
+        self.assertEqual(hello["season"], "auto")
+        self.assertEqual(self.server.imagery.season_mode, "doy:225" if enabled else "auto")
+
+    def test_disabled(self):
+        self._negotiate(False)
+
+    def test_enabled(self):
+        self._negotiate(True)
+
+    def test_old_client_gets_actionable_status_without_loading_world(self):
+        from unittest import mock
+        import vegoverhaul
+        mode = mock.patch.object(vegoverhaul, "ON", True)
+        mode.start()
+        self.addCleanup(mode.stop)
+        self.server.imagery.season_mode = "auto"
+        for capability in ({}, {"vegOverhaul": True}, {"vegOverhaul": 2}):
+            self.c.send({"type": "hello", "protocol": 4, "format": self.MOD_FORMAT, **capability})
+            status, seen = self.c.until(lambda msg: msg["type"] == "status", 10)
+            self.assertIn("matching BeamNG.Earth mod", status["text"])
+            self.assertFalse(any(msg["type"] == "hello" for msg in seen))
+        self.c.send({"type": "prepare_anchor", "lat": test_server.LAT, "lon": test_server.LON})
+        self.c.send({"type": "season_date", "doy": 225})
+        self.c.send({"type": "hello", "protocol": 4, "format": self.MOD_FORMAT})
+        status, seen = self.c.until(lambda msg: msg["type"] == "status", 10)
+        self.assertIn("Vegetation overhaul", status["text"])
+        self.assertFalse(self.server.anchors)
+        self.assertIsNone(self.conn().lease)
+        self.assertEqual(self.server.imagery.season_mode, "auto")
+        self.assertFalse(any(msg["type"] in ("veg_tile", "terrain", "anchor_ready") for msg in seen))
+
+    def test_disabled_terrain_message_keeps_legacy_material_count(self):
+        from unittest import mock
+        import surface
+        import vegoverhaul
+        with mock.patch.object(vegoverhaul, "ON", False):
+            self.hello()
+            # An older layered block may omit the optional mats index and name every mask in order.
+            layers = [f"block_m{i}.png" for i in range(surface.WET)]
+            payload = self.conn().terrain_msg((1, 0, 0), dict(heightmap="block.png", layers=layers,
+                                                           zBase=0., maxHeight=100., q=.001))
+        self.assertEqual(len(payload["materials"]), surface.WET)
+        self.assertEqual(payload["materials"], [list(m) for m in surface.MATERIALS[:surface.WET]])
+        self.assertEqual(len(payload["layers"]), surface.WET)
+
+    def test_far_tracker_requires_mode_map_and_capable_client(self):
+        from unittest import mock
+        from types import SimpleNamespace
+        import sys
+        fake = SimpleNamespace(PROTO=1, Z=13, FAR_SEND_M=1000, FAR_DROP_M=1200, PER_POSE=3,
+                               ring_inner_m=lambda scale: 50*scale, send_m=lambda dist: 500+dist)
+        conn = SimpleNamespace(veg_overhaul=False, s=SimpleNamespace(veg=object(), mapdata=object()), vegfar=None,
+                               tree_scale=2., building_scale=1.5)
+        conn.vegfar_reach = lambda: earthd.Connection.vegfar_reach(conn)
+        negotiate = lambda geo, protocol: earthd.Connection.negotiate_vegfar(conn, geo, protocol)
+        with mock.patch.dict(sys.modules, {"vegfar": fake}):
+            self.assertIsNone(negotiate(True, 1))
+            self.assertIsNone(conn.vegfar)
+            conn.veg_overhaul = True
+            self.assertIsNone(negotiate(False, 1))
+            self.assertIsNone(negotiate(True, True))
+            self.assertEqual(negotiate(True, 1), 1)
+            tracker = conn.vegfar
+            self.assertEqual(tracker.inner, (100, 1))
+            self.assertEqual(tracker.drop_m - tracker.send_m, 200)
+            self.assertEqual(negotiate(True, 1), 1)
+            self.assertIs(conn.vegfar, tracker, "a repeated HELLO keeps ownership")
+            self.assertIsNone(negotiate(True, None))
+            self.assertIsNone(conn.vegfar)
 
 
 class SessionsAgreementTest(test_server.ServerHarness):
