@@ -9,6 +9,7 @@ import dmath
 import dnp
 import farmmask
 import franceroads
+import vegoverhaul
 
 
 GROUPS = ('fr_crop_cereal', 'fr_crop_maize', 'fr_crop_sunflower')
@@ -64,8 +65,12 @@ def open_fields(feats):
     tagged, subtype = attrs.get('tags'), attrs.get('subtype')
     known = (feats.kind == 3) & np.isin(cls, ('pasture', 'meadow'))
     for i in np.flatnonzero(farm):
-        known[i] = ((tagged is not None and _tagged(tagged[i])) or
-                    (subtype is not None and subtype[i] in ('orchard', 'vineyard', 'plant_nursery', 'market_garden')))
+        if vegoverhaul.ON:
+            tags = farmmask.crop_tags(feats, i)
+            known[i] = bool(tags.get("crop") or tags.get("produce") or farmmask.other_cultivation(feats, i, tags))
+        else:
+            known[i] = ((tagged is not None and _tagged(tagged[i])) or
+                        (subtype is not None and subtype[i] in ('orchard', 'vineyard', 'plant_nursery', 'market_garden')))
     return farm & ~known, known
 
 

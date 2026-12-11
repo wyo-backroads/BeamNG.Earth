@@ -1104,6 +1104,8 @@ def _build(aid, lat, lon, hm_zoom, q, cx, cy, size, out_dir, name, ter_name=None
                   "newShare": float(keep.get("new_share", 1.0)), **l0_st}
         return info, stages
 
+    harvest_wait = set()
+
     def paint(idx, road_feats):
         if (natural.GROUND or natural.CLIFFS) and hasattr(_s.surface, "natural_land"):
             land = _s.surface.natural_land(keep["lat"], keep["lon"])   # (mapped rock, sand, ice ...: natural.py)
@@ -1111,7 +1113,8 @@ def _build(aid, lat, lon, hm_zoom, q, cx, cy, size, out_dir, name, ter_name=None
                 idx = surfacemod.paint_natural(idx, keep["lat"], keep["lon"], land)
         lots = _s.surface.lots(keep["lat"], keep["lon"]) if hasattr(_s.surface, "lots") else None
         if lots:                        # farmland under the carriageways (a field does not cover the asphalt)
-            idx = surfacemod.paint_fields(idx, keep["lat"], keep["lon"], lots)
+            idx = surfacemod.paint_fields(idx, keep["lat"], keep["lon"], lots, surveys=_s.surface,
+                                          widths=_s.widths, waiting=harvest_wait)
             idx = surfacemod.paint_grass(idx, keep["lat"], keep["lon"], lots)  # (PR #505's mapped lawns, Europe on)
             idx = surfacemod.paint_golf(idx, keep["lat"], keep["lon"], lots)   # (golf over it: courses win)
             idx = surfacemod.paint_sports(idx, keep["lat"], keep["lon"], lots)
@@ -1152,8 +1155,10 @@ def _build(aid, lat, lon, hm_zoom, q, cx, cy, size, out_dir, name, ter_name=None
     info = fast._ef.build_block(heights, paint, None if provisional else holes, frame, (cx, cy), _s.surface,
                                 None if provisional else getattr(_s, "sea", None), bc, g, keep, out_dir,
                                 name, ter_name, heightmap.SQUARE, WATER_BED_M, True)
-    if field_heights is not None and field_heights.waiting:
-        info['farmWait'] = tuple(sorted(field_heights.waiting))
+    if field_heights is not None:
+        harvest_wait.update(field_heights.waiting)
+    if harvest_wait:
+        info['farmWait'] = tuple(sorted(harvest_wait))
     if seat is not None and seat.key is None:
         info["seatComplete"] = False
     info["started"], info["finished"] = started, time.time()

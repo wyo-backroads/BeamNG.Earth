@@ -32,6 +32,7 @@ from dataclasses import dataclass
 import numpy as np
 
 import beaches
+import farmmask
 import fast
 import frcrops
 import frpasture
@@ -59,7 +60,7 @@ VERSION = 31          #(the cached cells hold their groups: 14 for the regional 
                       # down the slope, _row_axis, carried on to the field's edge and roads by single rows,
                       # _row_fill, a group's outer rows inside the field and off the roads too, the groups end to
                       # end on a slope, _row_cos; 31: keep inferred vegetation off mapped playing surfaces)
-OVERHAUL_VERSION = 1
+OVERHAUL_VERSION = 2
 DATA_FILES = ("koppen_1991_2020_0p1.png", "ecoregions_2017_0p05.png", "ecoregions_2017.json",
               "leaftype_2019.png", "leaftype_cci_2020.png", "treegenus_2020.npz")
 
@@ -963,8 +964,7 @@ class Vegetation:
         # the rounded corners of curbless junctions (roadcorners.py): no tree, bush or rock on their asphalt
         _mask_corners(road_cells, (road, curb), chm, cd.bounds, getattr(self.surface, "urban", None), self.widths)
         # smoothed heights (3 x 3 mean), then the local maxima by height band
-        p = np.pad(h, 1, mode="edge")
-        hs = sum(p[a:a + n_r, b:b + n_c] for a in range(3) for b in range(3)) / 9.0
+        hs = _smooth_canopy(h)
         k = _merc_k((lat0 + lat1) / 2)     # (the radii below in pixels at MERC_REF_LAT: scaled to the ground's)
         tops = _canopy_tops(hs, k)
         tops &= ~blocked
@@ -1079,23 +1079,7 @@ class Vegetation:
         try:
             cl = self.md.cell((mapcells.ZOOM, x, y), layers=("land_use", "infrastructure"))
             lu, inf = cl.layers.get("land_use"), cl.layers.get("infrastructure")
-            if lu is not None and len(lu) and lu.attrs.get("subtype") is not None:
-                _mask_polys(lu, paved, chm, 0.0, select=lu.attrs["subtype"].astype(str) == "pedestrian")
-            if inf is not None and len(inf) and inf.attrs.get("class") is not None:
-                _mask_polys(inf, paved, chm, 0.0,
-                            select=np.isin(inf.attrs["class"].astype(str), ("parking", "bus_station")))   # (a bus station's yard: no bushes)
-            if lu is not None and len(lu) and lu.attrs.get("class") is not None:
-                lclass = lu.attrs["class"].astype(str)
-                _mask_polys(lu, orchard, chm, 0.0, select=lclass == "orchard")
-                _mask_polys(lu, vines, chm, 0.0, select=lclass == "vineyard")
-            import swimmingpoolsource
-
-            for feats in (lu, inf):
-                _mask_sports(feats, sports, chm)
-                if rows := swimmingpoolsource.indices(feats):
-                    basins = np.zeros(len(feats), bool)
-                    basins[list(rows)] = True
-                    _mask_polys(feats, sports, chm, 0., select=basins)
+            _farm_land_masks(lu, inf, chm, paved, orchard, vines, sports)
         except Exception as e:                  # not at hand: scattered as before
             log.debug("vegetation: land use of %s: %s", (x, y), e)
             self._tl.dem_failed = True         # rebuild once the land use is available
@@ -1125,8 +1109,9 @@ class Vegetation:
         rows = vineyard_items(lu, chm, blocked, bounds, self._heights if self.dem is not None else None)
         french_fields = frcrops.relevant(bounds)
         harvested = set()
+        lavender, owned_farms = _mapped_crop_owners(lu, french_fields)
         bales = bale_items(lu, chm, blocked, bounds, french=french_fields, harvested=harvested,
-                           crop_blocked=field_exclusions | (hs >= 1.2) if french_fields else None)
+                           crop_blocked=field_exclusions | (hs >= 1.2) if french_fields else None, lavender=lavender)
         crops, crop_fields = _empty(), frozenset()
         if french_fields:
             crop_chm, crop_blocked, crop_canopy, crop_cover, crop_land = chm, field_exclusions, hs, lc, ()
@@ -1138,8 +1123,8 @@ class Vegetation:
                                                 neighbours=crop_land)
         cows = _empty()
         if frpasture.relevant(bounds):
-            cows = frpasture.items(lu, chm, field_exclusions, hs, lc, bounds, bales, group=G_FR_COW)
-        hedges = farm_foliage(lu, chm, blocked, bounds, skip=crop_fields | harvested)
+            cows = frpasture.items(lu, chm, field_exclusions, hs, lc, bounds, bales, group=G_FR_COW, skip=lavender)
+        hedges = farm_foliage(lu, chm, blocked, bounds, skip=crop_fields | harvested | lavender | owned_farms)
         extra = []
         if mapped is not None:
             extra.append(self._mapped_items(mapped, lc, leaf, chm, near_water, (lat0 + lat1) / 2))
@@ -2136,7 +2121,7 @@ FR_BALE_SHARE = .70
 FR_BALE_FIELD_MAX = 24
 FR_BALE_CELL_MAX = 64
 FR_BALE_HALF_M = 1.2  # circumscribes the scaled cylinder, plus mounting clearance
-FR_STRAW_CROPS = frozenset({'barley', 'cereal', 'cereals', 'grain', 'oats', 'rye', 'spelt', 'triticale', 'wheat'})
+FR_STRAW_CROPS = farmmask.CEREAL_NAMES
 
 
 def french_bale_key(bounds):
@@ -2163,6 +2148,9 @@ def _straw_crops(feats):
     if raw is None:
         return result
     farm = (feats.kind == 3) & (feats.attrs['class'] == 'farmland')
+    if vegoverhaul.ON:
+        result.update((str(feats.ids[i]), True) for i in np.flatnonzero(farm & ~generic) if farmmask.cereal(feats, i))
+        return result
     subtype = feats.attrs.get('subtype')
     for i in np.flatnonzero(farm & ~generic):
         if subtype is not None and subtype[i] in ('orchard', 'vineyard', 'plant_nursery', 'market_garden'):
@@ -2236,17 +2224,142 @@ def _fr_straw_field(xy, holes, sec, key, seeds, bounds, chm, blocked, countries)
                  rank.astype(np.float32), yaw.astype(np.float32), np.ones(n, np.float32)), True
 
 
-def bale_items(feats, chm, blocked, bounds=None, *, french=False, harvested=None, crop_blocked=None):
+def _smooth_canopy(h):
+    nr, nc = h.shape
+    padded = np.pad(h, 1, mode="edge")
+    return sum(padded[a:a + nr, b:b + nc] for a in range(3) for b in range(3)) / 9.0
+
+
+def _farm_land_masks(lu, inf, chm, paved, orchard, vines, sports):
+    if lu is not None and len(lu) and lu.attrs.get("subtype") is not None:
+        _mask_polys(lu, paved, chm, 0.0, select=lu.attrs["subtype"].astype(str) == "pedestrian")
+    if inf is not None and len(inf) and inf.attrs.get("class") is not None:
+        _mask_polys(inf, paved, chm, 0.0,
+                    select=np.isin(inf.attrs["class"].astype(str), ("parking", "bus_station")))   # (a bus station's yard: no bushes)
+    if lu is not None and len(lu) and lu.attrs.get("class") is not None:
+        lclass = lu.attrs["class"].astype(str)
+        _mask_polys(lu, orchard, chm, 0.0, select=lclass == "orchard")
+        _mask_polys(lu, vines, chm, 0.0, select=lclass == "vineyard")
+    import swimmingpoolsource
+
+    for feats in (lu, inf):
+        _mask_sports(feats, sports, chm)
+        if rows := swimmingpoolsource.indices(feats):
+            basins = np.zeros(len(feats), bool)
+            basins[list(rows)] = True
+            _mask_polys(feats, sports, chm, 0., select=basins)
+
+
+def surveyed_harvests(surface, key, land, candidates, countries, widths, read):
+    """The same placed-bale decision used by vegetation tiles, without building tree items."""
+    cell = read(key, ("canopy", "infrastructure"))
+    if cell is None:
+        return None
+    chm = cell.layers.get("canopy")
+    if chm is None:
+        return frozenset()
+    blocked = np.zeros(chm.data.shape, bool)
+    road_layers = []
+    specs = Vegetation(surface.md)
+    specs.surface, specs.widths = surface, widths
+    ready = True
+    for dy in (-1, 0, 1):
+        for dx in (-1, 0, 1):
+            features = read(mapcells.CellKey(key.z, key.x + dx, key.y + dy), ("buildings", "roads", "water"))
+            if features is None:
+                ready = False
+                continue
+            layers = features.layers
+            _mask_polys(layers.get("buildings"), blocked, chm, 1.0)
+            _mask_polys(layers.get("water"), blocked, chm, 0.0)
+            roads = layers.get("roads")
+            _mask_roads(roads, blocked, chm, specs=specs._specs, walks=True)
+            _mask_decks(roads, blocked, chm, specs._specs)
+            road_layers.append(roads)
+    if not ready:
+        return None
+    _mask_corners(road_layers, (blocked,), chm, cell.bounds, surface.urban, widths)
+    _farm_land_masks(land, cell.layers.get("infrastructure"), chm, blocked, blocked, blocked, blocked)
+    # Smooth only the canopy windows that the windrows can touch. Keeping the original
+    # canopy grid for the obstacles retains the projection and its border decisions.
+    def cover_slice(first, last, length):
+        return slice(max(0, min(length, math.floor(first) - 1)),
+                     max(0, min(length, math.ceil(last) + 1)))
+
+    nodata = chm.nodata if chm.nodata is not None else 255
+    for _, ring, *_ in candidates:
+        lo, hi = ring.min(axis=0), ring.max(axis=0)
+        col = cover_slice((lo[0] - chm.x0) / chm.dx, (hi[0] - chm.x0) / chm.dx, chm.data.shape[1])
+        row = cover_slice((chm.y0 - hi[1]) / chm.dy, (chm.y0 - lo[1]) / chm.dy, chm.data.shape[0])
+        if col.start >= col.stop or row.start >= row.stop:
+            continue
+        r0, c0 = max(0, row.start - 1), max(0, col.start - 1)
+        canopy = chm.data[r0:row.stop + 1, c0:col.stop + 1]
+        height = np.where(canopy == nodata, 0, canopy).astype(np.float32)
+        smooth = _smooth_canopy(height)[row.start-r0:row.stop-r0, col.start-c0:col.stop-c0]
+        blocked[row, col] |= smooth >= 1.2
+    accepted = set()
+    _french_bales(candidates, chm, blocked, cell.bounds, countries, accepted)
+    return frozenset(accepted)
+
+
+def _fr_bale_candidates(feats, countries):
+    """The selected, whole French parcels whose crop and footprint allow a harvest."""
+    straw_crops = _straw_crops(feats)
+    for fid, xy, holes, area in _field_rings(feats, "farmland", BALE_MIN_M2):
+        row = feats.index(fid)
+        if feats.clipped is not None and feats.clipped[row]:
+            continue
+        choice = frcrops._field_choice(fid, xy, countries, frcrops._source_centre(feats, row))
+        if choice is None:
+            continue
+        crop, _, key, seeds = choice
+        fid = str(fid)
+        if fid not in straw_crops or (not straw_crops[fid] and crop != 0) or not french_straw_selected(key):
+            continue
+        if vegoverhaul.ON and (farmmask.lavender(feats, row) or farmmask.other_cultivation(
+                feats, row, farmmask.crop_tags(feats, row)) or farmmask.coarse(feats, row)):
+            continue
+        lat = float(_to4326(xy[:1, 0], xy[:1, 1])[1][0])
+        sec = 1. / max(dmath.cos(math.radians(lat)), .05)
+        if area <= BALE_FIELD_MAX_M2 * sec * sec:
+            yield fid, xy, holes, sec, key, seeds, straw_crops[fid] is True
+
+
+def _french_bales(candidates, chm, blocked, bounds, countries, harvested):
+    batches, owners = [], []
+    for fid, xy, holes, sec, key, seeds, _explicit in candidates:
+        items, cut = _fr_straw_field(xy, holes, sec, key, seeds, bounds, chm, blocked, countries)
+        if not vegoverhaul.ON and cut and harvested is not None:
+            harvested.add(fid)       # Legacy reserves the same field in each cell its shape reaches.
+        if len(items):
+            batches.append(items)
+            if harvested is not None and vegoverhaul.ON:
+                owners.append(np.full(len(items), fid))
+    french_items = _concat_all(batches) if batches else _empty()
+    keep = None
+    if len(french_items) > FR_BALE_CELL_MAX:
+        keep = np.sort(np.argsort(french_items.rank, kind='stable')[:FR_BALE_CELL_MAX])
+        french_items = french_items.take(keep)
+    if owners:
+        ids = np.concatenate(owners)
+        harvested.update(ids if keep is None else ids[keep])
+    return french_items
+
+
+def bale_items(feats, chm, blocked, bounds=None, *, french=False, harvested=None, crop_blocked=None,
+               lavender=frozenset()):
     """Round bales on a share of the fields (BALE_*): items of the BALE_GROUPS by the field's class and hemisphere.
     blocked: the canopy grid's buildings, roads and water; bounds (lon0, lat0, lon1, lat1) keeps a bale in this cell."""
     xs, ys, yaws, gs, us = [], [], [], [], []
-    french_bales = []
+    french_items = _empty()
     country = None
     if french and feats is not None and len(feats):
         import countrybounds
 
         country = countrybounds.bundled()
-        straw_crops = _straw_crops(feats)
+        french_items = _french_bales(_fr_bale_candidates(feats, country), chm,
+                                     blocked if crop_blocked is None else crop_blocked, bounds, country, harvested)
     for cls_name, (g_north, g_south) in BALE_CLASSES.items():
         for fid, xy, holes, area in _field_rings(feats, cls_name, BALE_MIN_M2):
             lat = float(_to4326(xy[:1, 0], xy[:1, 1])[1][0])
@@ -2255,23 +2368,11 @@ def bale_items(feats, chm, blocked, bounds=None, *, french=False, harvested=None
             sec = 1.0 / max(dmath.cos(math.radians(lat)), 0.05)
             if area > BALE_FIELD_MAX_M2 * sec * sec:
                 continue                    # (many fields in one polygon: no field's edges to follow)
+            if str(fid) in lavender:
+                continue
             if country is not None and cls_name == 'farmland':
                 row = feats.index(fid)
-                choice = frcrops._field_choice(fid, xy, country, frcrops._source_centre(feats, row))
-                if choice is not None:
-                    # Only whole parcels can be declared harvested. A clipped piece's area and windrows
-                    # can describe a fraction of the field and otherwise cut its crop at the cell edge.
-                    if feats.clipped is not None and feats.clipped[row]:
-                        continue
-                    fid_name = str(fid)
-                    if fid_name in straw_crops and (straw_crops[fid_name] or choice[0] == 0):
-                        _, _, key, seeds = choice
-                        if french_straw_selected(key):
-                            items, cut = _fr_straw_field(xy, holes, sec, key, seeds, bounds, chm,
-                                                         blocked if crop_blocked is None else crop_blocked, country)
-                            french_bales.append(items)
-                            if cut and harvested is not None:
-                                harvested.add(fid_name)
+                if frcrops._field_choice(fid, xy, country, frcrops._source_centre(feats, row)) is not None:
                     continue
             key = np.uint64(_fid_key(fid))
             if float(_hash01(np.array([key]), np.array([0], np.uint64), 42)[0]) >= BALE_SHARE:
@@ -2307,9 +2408,6 @@ def bale_items(feats, chm, blocked, bounds=None, *, french=False, harvested=None
             yaws.append(yaw0 + 90.0 + (uh - 0.5) * 50.0)
             gs.append(np.full(len(pts), g_north if lat >= 0 else g_south, np.uint8))
             us.append(uh)
-    french_items = _concat_all(french_bales) if french_bales else _empty()
-    if len(french_items) > FR_BALE_CELL_MAX:
-        french_items = french_items.take(np.sort(np.argsort(french_items.rank, kind='stable')[:FR_BALE_CELL_MAX]))
     if not xs:
         return french_items
     x, y, yaw, g, u = (np.concatenate(a) for a in (xs, ys, yaws, gs, us))
@@ -2323,6 +2421,24 @@ def bale_items(feats, chm, blocked, bounds=None, *, french=False, harvested=None
     stock = Items(lon, lat, h, np.full(n, 0.8, np.float32), np.full(n, KIND_BUSH, np.uint8), g, rank,
                   yaw.astype(np.float32), np.ones(n, np.float32))
     return _concat(stock, french_items) if len(french_items) else stock
+
+
+def _mapped_crop_owners(feats, french):
+    """Mapped seasonal cover and farmland already allocated to another agricultural treatment."""
+    lavender, other = set(), set()
+    if not vegoverhaul.ON or feats is None or not len(feats):
+        return lavender, other
+    classes = feats.attrs.get("class")
+    if classes is None or feats.attrs.get("tags") is None and feats.attrs.get("subtype") is None:
+        return lavender, other
+    for i in np.flatnonzero((feats.kind == 3) & np.isin(classes, tuple(farmmask.LAVENDER_CLASSES))):
+        fid = str(feats.ids[i])
+        if farmmask.lavender(feats, i):
+            lavender.add(fid)
+        elif french and classes[i] == "farmland" and (
+                farmmask.cereal(feats, i) or farmmask.other_cultivation(feats, i, farmmask.crop_tags(feats, i))):
+            other.add(fid)
+    return lavender, other
 
 
 def farm_foliage(feats, chm, blocked, bounds=None, *, skip=frozenset()):

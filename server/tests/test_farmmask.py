@@ -16,5 +16,14 @@ class FarmMaskTest(unittest.TestCase):
         self.assertEqual([farmmask.coarse(feats, i) for i in range(len(rows))], [True, True, False])
 
 
+    def test_explicit_lavender_overrides_general_farm_labels(self):
+        feats = SimpleNamespace(attrs={
+            "tags": [{"crop": "lavandin"}, {"produce": "lavender", "trees": "no"},
+                     {"crop": "lavender"}, {"crop": "lavender", "trees": "apple"}],
+            "subtype": ["plant_nursery", "meadow", "vineyard", ""],
+        })
+        self.assertEqual([farmmask.lavender(feats, i) for i in range(4)], [True, True, False, False])
+
+
 if __name__ == "__main__":
     unittest.main()

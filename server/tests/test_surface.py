@@ -1160,9 +1160,7 @@ class FieldTest(unittest.TestCase):
             self.assertEqual(revised[9, 12], sf.GRASS)
             np.testing.assert_array_equal(np.where(revised == sf.LAVENDER, sf.FRENCH_CROP, revised), legacy)
 
-    def test_french_cover_uses_mapped_cereal_when_the_harvest_cannot_claim_it(self):
-        import vegetation
-
+    def test_french_cover_uses_mapped_cereal_without_a_confirmed_harvest(self):
         row, col = np.indices((5, 20))
         lat, lon = 44. + row * .00001, 5. + col * .00001
 
@@ -1183,12 +1181,10 @@ class FieldTest(unittest.TestCase):
                                    for x, y in ((x0, 0), (x0 + 3, 0), (x0 + 3, 4), (x0, 4), (x0, 0))])]]
 
         idx = np.full(row.shape, sf.GRASS, np.uint8)
-        with (patch.object(sf, "french_field_style", return_value=True), patch.object(sf.vegoverhaul, "ON", True),
-              patch.object(vegetation, "french_straw_selected",
-                           side_effect=lambda key: key == vegetation._fid_key("harvest"))):
+        with (patch.object(sf, "french_field_style", return_value=True), patch.object(sf.vegoverhaul, "ON", True)):
             revised = sf.paint_fields(idx, lat, lon, [Fields()])
         self.assertEqual(revised[2, [1, 5, 9, 13, 17]].tolist(),
-                         [sf.CROP, sf.FRENCH_CROP, sf.FRENCH_CROP, sf.FRENCH_CROP, sf.GRASS])
+                         [sf.CROP, sf.CROP, sf.FRENCH_CROP, sf.FRENCH_CROP, sf.GRASS])
 
     def test_field_holes_and_developed_land_are_kept_clear(self):
         import geodesy

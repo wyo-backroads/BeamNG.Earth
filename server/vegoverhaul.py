@@ -9,7 +9,7 @@ _SPECIES_KERNELS = ("conifer_share", "species_groups", "conifer_odds", "veteran_
 
 def terrain_key():
     # Only the experimental material map uses wetland and lavender indices.
-    return (("veg-overhaul-materials", 1),) if ON else ()
+    return (("veg-overhaul-materials", 2),) if ON else ()
 
 
 def require_native():

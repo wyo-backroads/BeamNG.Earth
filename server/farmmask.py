@@ -7,6 +7,54 @@ import fast
 
 CROP_CLASSES = frozenset(("farmland", "plant_nursery", "farm"))
 SETTLEMENT_CLASSES = frozenset(("residential", "commercial", "industrial", "retail"))
+LAVENDER_CLASSES = CROP_CLASSES | {"farmyard", "meadow"}
+LAVENDER_NAMES = frozenset(("lavender", "lavandin", "lavande", "lavandula",
+                            "lavandula angustifolia", "lavandula x intermedia", "lavandula × intermedia"))
+CEREAL_NAMES = frozenset(("barley", "cereal", "cereals", "grain", "oats", "rye", "spelt", "triticale", "wheat"))
+SPECIALIZED_SUBTYPES = frozenset(("orchard", "vineyard", "plant_nursery", "market_garden", "pasture", "meadow"))
+
+
+def crop_tags(feats, i):
+    """Decode the mapped attributes the terrain and vegetation crop rules share."""
+    data = feats.attrs.get("tags")
+    if data is None:
+        return {}
+    raw = data[i]
+    try:
+        tags = raw if isinstance(raw, dict) else json.loads(raw)
+    except (TypeError, ValueError, UnicodeError):
+        return {}
+    return tags if isinstance(tags, dict) else {}
+
+
+def other_cultivation(feats, i, tags):
+    subtype = feats.attrs.get("subtype")
+    return ((subtype is not None and subtype[i] in SPECIALIZED_SUBTYPES)
+            or bool(tags.get("trees") or tags.get("orchard")))
+
+
+def _crop_tokens(names):
+    return {token.strip().lower() for token in str(names).replace(",", ";").split(";") if token.strip()}
+
+
+def lavender(feats, i):
+    tags = crop_tags(feats, i)
+    subtype = feats.attrs.get("subtype")
+    if subtype is not None and subtype[i] in ("orchard", "vineyard"):
+        return False
+    if any(str(tags.get(key, "")).strip().lower() not in ("", "no", "none", "false", "0")
+           for key in ("trees", "orchard")):
+        return False
+    return any(_crop_tokens(tags.get(key, "")) & LAVENDER_NAMES for key in ("crop", "produce"))
+
+
+def cereal(feats, i):
+    tags = crop_tags(feats, i)
+    if other_cultivation(feats, i, tags) or _coarse_tags(tags):
+        return False
+    choices = _crop_tokens(tags.get("crop") or tags.get("produce") or "")
+    return bool(choices and choices <= CEREAL_NAMES and
+                not (_crop_tokens(tags.get("produce", "")) & LAVENDER_NAMES))
 
 
 def parts(features, classes, select=None):
@@ -39,8 +87,10 @@ def coarse(f, i):
         data = json.loads(tags[i])
     except (TypeError, ValueError):
         return False
-    if not isinstance(data, dict):
-        return False
+    return isinstance(data, dict) and _coarse_tags(data)
+
+
+def _coarse_tags(data):
     return ("corine land cover" in str(data.get("source", "")).lower()
             or bool(data.get("CLC:id") and data.get("CLC:code")))
 

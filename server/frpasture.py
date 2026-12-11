@@ -61,7 +61,7 @@ def _herd(frame_ring, holes, key, sec):
     return centre, cattle[clear], indexes[:count][clear]
 
 
-def items(fields, chm, blocked, canopy, cover, bounds, existing, *, group):
+def items(fields, chm, blocked, canopy, cover, bounds, existing, *, group, skip=frozenset()):
     import countrybounds
     import vegetation as v
 
@@ -79,6 +79,8 @@ def items(fields, chm, blocked, canopy, cover, bounds, existing, *, group):
     total = 0
     for kind in ('pasture', 'meadow'):
         for fid, ring, holes, area in v._field_rings(fields, kind, MIN_AREA_M2):
+            if str(fid) in skip:
+                continue
             mean = ring.mean(axis=0)
             lon, lat = map(float, v._to4326(*mean))
             sec = 1./max(.25, dmath.cos(math.radians(lat)))

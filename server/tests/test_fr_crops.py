@@ -416,3 +416,106 @@ class FrenchStrawTests(unittest.TestCase):
               patch.object(frcrops, '_kind', return_value=0)):
             result = veg.bale_items(self.fields, None, None, self.bounds, french=True)
         self.assertEqual(len(result), 0)
+
+    def test_seasonal_crop_owners_replace_only_their_filler(self):
+        import vegoverhaul
+
+        self.fields.attrs['tags'] = np.array(
+            [{'produce': 'wheat, barley'}, {'crop': 'Lavandin'}, 'invalid JSON'], dtype=object)
+        self.fields.attrs['subtype'] = np.array(['', 'plant_nursery', ''])
+        with patch.object(vegoverhaul, 'ON', True):
+            lavender, seasonal = veg._mapped_crop_owners(self.fields, True)
+            planted, _ = frcrops.open_fields(self.fields)
+        self.assertEqual(lavender, {'maize'})
+        self.assertEqual(seasonal, {'wheat'})
+        np.testing.assert_array_equal(planted, [False, False, True])
+        fill = veg.farm_foliage(self.fields, self.raster, self.cover.astype(bool), self.bounds,
+                                skip=lavender | seasonal)
+        self.assertGreater(len(fill), 0)
+        east, _, _ = self.frame.geodetic_to_enu(fill.lat, fill.lon, 0.)
+        self.assertTrue((east > 99.).all())
+        with patch.object(vegoverhaul, 'ON', False):
+            self.assertEqual(veg._mapped_crop_owners(self.fields, True), (set(), set()))
+            legacy = veg.farm_foliage(self.fields, self.raster, self.cover.astype(bool), self.bounds)
+        self.assertGreater(len(legacy), len(fill))
+
+    def test_actual_harvest_is_shared_across_adjacent_material_blocks(self):
+        import mapcells
+        import surface
+        import vegoverhaul
+
+        data = np.zeros(self.cover.shape, np.uint8)
+        canopy = SimpleNamespace(**vars(self.raster), data=data, nodata=255)
+        key = mapcells.cell_of(self.frame.lat0, self.frame.lon0)
+        back = {'canopy': canopy, 'land_use': self.fields}
+        calls = []
+
+        def cell(cell_key, layers, kind):
+            calls.append((cell_key, layers, kind))
+            return SimpleNamespace(bounds=self.bounds, layers={layer: back.get(layer) for layer in layers})
+
+        available = set()
+        md = SimpleNamespace(has=lambda _key, layer: layer != 'canopy' or layer in available, cell=cell)
+        stamp = np.arange(5, dtype=np.float64) * 2. - 4.
+
+        def paint(east, surveys, waiting):
+            x, y = np.meshgrid(east + stamp, stamp)
+            lat, lon, _ = self.frame.enu_to_geodetic(x, y, 0.)
+            idx = np.full(x.shape, surface.GRASS, np.uint8)
+            with patch('mapcells.cells_for_points', return_value=[key]):
+                return surface.paint_fields(idx, lat, lon, [self.fields], surveys=surveys, waiting=waiting)
+
+        with (patch.object(vegoverhaul, 'ON', True), patch.object(surface, 'french_field_style', return_value=True),
+              patch('countrybounds.bundled', return_value=self.countries), patch.object(veg, 'FR_BALE_SHARE', 1.),
+              patch.object(frcrops, '_kind', return_value=0)):
+            surveys = surface.Surface(md)
+            try:
+                wait = set()
+                with patch.object(surveys, '_queue') as queue:
+                    self.assertTrue((paint(-310., surveys, wait) == surface.FRENCH_CROP).all())
+                queue.assert_called_once_with(key, ('canopy',))
+                self.assertEqual(wait, {(key, 'canopy')})
+                self.assertFalse(surveys._harvests, 'transient data is never kept as a complete survey')
+
+                available.add('canopy')
+                data[:, :data.shape[1]//2] = 10
+                actual = set()
+                bales = veg.bale_items(self.fields, self.raster, data >= 2, self.bounds, french=True, harvested=actual)
+                self.assertGreater(len(bales), 0)
+                self.assertEqual(actual, {'unknown'})
+                self.assertTrue((paint(-310., surveys, set()) == surface.CROP).all())
+                count = len(calls)
+                self.assertTrue((paint(-200., surveys, set()) == surface.CROP).all())
+                self.assertEqual(len(calls), count, 'the adjacent block reuses the cell survey')
+
+                # A clean restart with a clear field confirms the same seed as a harvest.
+                data[:] = 0
+                rebuilt = surface.Surface(md)
+                try:
+                    self.assertTrue((paint(-310., rebuilt, set()) == surface.FRENCH_CROP).all())
+                    self.assertIn('wheat', rebuilt._harvests[key])
+                finally:
+                    rebuilt.close()
+            finally:
+                surveys.close()
+
+    def test_bale_cap_and_clipped_polygons_cannot_reserve_ground_cover(self):
+        import vegoverhaul
+
+        # Decoded Overture features are sorted by id for Features.index().
+        rows = np.argsort(self.fields.ids)
+        fields = mapgeom.build("land_use", self.fields.ids[rows],
+                               [(mapgeom.POLYGON, self.fields.parts(i)) for i in rows])
+        fields.attrs = {key: values[rows] for key, values in self.fields.attrs.items()}
+        fields.clipped = fields.ids == "wheat"
+        with (patch.object(vegoverhaul, 'ON', True), patch('countrybounds.bundled', return_value=self.countries),
+              patch.object(veg, 'FR_BALE_SHARE', 1.), patch.object(frcrops, '_kind', return_value=0)):
+            accepted = set()
+            items = veg.bale_items(fields, self.raster, None, self.bounds, french=True, harvested=accepted)
+            self.assertGreater(len(items), 0)
+            self.assertEqual(accepted, {'unknown'})
+            with patch.object(veg, 'FR_BALE_CELL_MAX', 0):
+                accepted = set()
+                items = veg.bale_items(fields, self.raster, None, self.bounds, french=True, harvested=accepted)
+            self.assertEqual(len(items), 0)
+            self.assertEqual(accepted, set())

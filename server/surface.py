@@ -47,6 +47,7 @@ import vegoverhaul
 log = logging.getLogger("earthd.surface")
 
 VERSION = 1
+FARM_HARVEST_CELLS = 16
 # (TerrainMaterial name, BeamNG ground model). Index 15 is the level's own dirt material: the default, and the one every
 # block had before. An all-zero sample of an imported mask set falls to the later layer on ties
 # (docs/research/2026-10-10-world-data-sources.md §4.4), so a block's listing ends with DIRT (used_materials).
@@ -1193,52 +1194,17 @@ def french_field_style(lat, lon):
         return False
 
 
-LAVENDER_CLASSES = farmmask.CROP_CLASSES | {"farmyard", "meadow"}
-LAVENDER_NAMES = frozenset(("lavender", "lavandin", "lavande", "lavandula",
-                            "lavandula angustifolia", "lavandula x intermedia", "lavandula × intermedia"))
-
-
-def _lavender(feats, i):
-    """Explicit lavender cultivation, with ordinary orchard and vineyard rows left alone."""
-    tags = feats.attrs.get("tags")
-    if tags is None or not tags[i]:
-        return False
-    try:
-        row = tags[i] if isinstance(tags[i], dict) else json.loads(tags[i])
-    except (TypeError, ValueError, UnicodeError):
-        return False
-    if not isinstance(row, dict):
-        return False
-    return any(token.strip().lower() in LAVENDER_NAMES
-               for key in ("crop", "produce") for token in str(row.get(key, "")).split(";"))
-
-
-def _french_cereals():
-    """Choose known cereal parcels outside custom crop and possible harvest ownership."""
-    import vegetation
-
-    eligible = {}
-
-    def selected(feats, i):
-        key = id(feats)
-        if key not in eligible:
-            eligible[key] = {fid for fid, mapped in vegetation._straw_crops(feats).items()
-                             if mapped is True and not vegetation.french_straw_selected(vegetation._fid_key(fid))}
-        return str(feats.ids[i]) in eligible[key] and not farmmask.coarse(feats, i)
-
-    return selected
-
-
-def paint_fields(idx, lat, lon, feats_list):
-    """Draw crop soil inside mapped fields while preserving holes, settlements and water. Pure."""
+def paint_fields(idx, lat, lon, feats_list, *, surveys=None, widths=None, waiting=None):
+    """Draw crop soil inside mapped fields while preserving holes, settlements and water."""
     centre = (lat.shape[0] // 2, lat.shape[1] // 2)
     french = french_field_style(float(lat[centre]), float(lon[centre]))
     crop = (idx == CROP) | (idx == FRENCH_CROP)
     extra_crops = ()
     if vegoverhaul.ON:
-        extra_crops = ((LAVENDER_CLASSES, 3, _lavender),)
+        extra_crops = ((farmmask.LAVENDER_CLASSES, 3, farmmask.lavender),)
         if french:
-            extra_crops += ((FARM_CLASSES, 4, _french_cereals()),)
+            harvests = surveys.farm_harvests(lat, lon, feats_list, widths, waiting) if isinstance(surveys, Surface) else ()
+            extra_crops += ((FARM_CLASSES, 4, lambda f, i: farmmask.cereal(f, i) and str(f.ids[i]) not in harvests),)
     mask = farmmask.raster(feats_list, grid_affine(lat, lon), idx.shape, extra_crops=extra_crops) if feats_list else None
     out = idx
     cereal = None
@@ -2030,6 +1996,7 @@ class Surface:
         self._lock = threading.Lock()
         self._pending = set()
         self._pending_layers = set()    # (key, layers) queued
+        self._harvests = OrderedDict()
         self._last = None           # (lat, lon) of the last prefetch
         self.bus_pads = False       # bus station yards painted (busyard.tile_pads: the road tiles' pads, kept as the gas stations')
         self.gas_pads = False       # gas station forecourts painted asphalt (earthd --gas-stations on: fuel_pads)
@@ -2289,6 +2256,61 @@ class Surface:
                 except Exception as e:      # an unreadable cache file: like a missing one
                     log.debug("surface: %s of %s: %s: %s", layer, key, type(e).__name__, e)
         return out
+
+    def farm_harvests(self, lat, lon, lots, widths=None, waiting=None):
+        """Read only cached field inputs. Missing inputs temporarily reserve the selected harvest parcels."""
+        if next(farmmask.parts(lots, FARM_CLASSES, farmmask.cereal), None) is None:
+            return frozenset()
+        import countrybounds
+        import vegetation
+
+        def read(key, layers):
+            missing = tuple(layer for layer in layers if not self.md.has(key, layer))
+            if not missing:
+                try:
+                    return self.md.cell(key, layers=layers, kind="background")
+                except fast.NativeMissing:
+                    raise
+                except Exception as e:
+                    log.debug("surface: farm harvest inputs %s: %s", key, e)
+                    revisit.fault(here=True)
+                    return None
+            if waiting is not None:
+                waiting.update((key, layer) for layer in missing)
+            self._queue(key, missing)
+            revisit.fault(here=True)
+            return None
+
+        accepted = set()
+        countries = countrybounds.bundled()
+        for key in mapcells.cells_for_points(lat, lon):
+            with self._lock:
+                cached = self._harvests.get(key)
+                if cached is not None:
+                    self._harvests.move_to_end(key)
+            if cached is not None:
+                accepted.update(cached)
+                continue
+            with revisit.scope() as reads:
+                cell = read(key, ("land_use",))
+                if cell is None:
+                    continue
+                land = cell.layers.get("land_use")
+                candidates = tuple(vegetation._fr_bale_candidates(land, countries))
+                cereals = {fid for fid, *_, explicit in candidates if explicit}
+                result = (vegetation.surveyed_harvests(self, key, land, candidates, countries, widths, read)
+                          if cereals else frozenset())
+            if not reads.complete:
+                result = None
+            if result is None:
+                accepted.update(cereals)
+            else:
+                with self._lock:
+                    self._harvests[key] = result
+                    while len(self._harvests) > FARM_HARVEST_CELLS:
+                        self._harvests.popitem(last=False)
+                accepted.update(result)
+        return accepted
 
     def natural_land(self, lat, lon):
         """The "land" Features (natural.py) of the cells around the points that are cached; never waits (a missing

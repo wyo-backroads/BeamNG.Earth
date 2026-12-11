@@ -5479,6 +5479,8 @@ class Server:
                       "heightsCpu": time.thread_time() - c0, **part_s, **l0_st}
             return info, stages
 
+        harvest_wait = set()
+
         def paint(idx, road_feats):
             if (naturalmod.GROUND or naturalmod.CLIFFS) and hasattr(self.surface, "natural_land"):
                 land = self.surface.natural_land(keep["lat"], keep["lon"])     # (mapped rock, sand ...: natural.py)
@@ -5486,7 +5488,8 @@ class Server:
                     idx = surfacemod.paint_natural(idx, keep["lat"], keep["lon"], land)
             lots = (self.surface.lots(keep["lat"], keep["lon"]) if hasattr(self.surface, "lots") else None)
             if lots:                    # farmland under the carriageways (a field does not cover the asphalt)
-                idx = surfacemod.paint_fields(idx, keep["lat"], keep["lon"], lots)
+                idx = surfacemod.paint_fields(idx, keep["lat"], keep["lon"], lots, surveys=self.surface,
+                                              widths=self.road_widths, waiting=harvest_wait)
                 idx = surfacemod.paint_grass(idx, keep["lat"], keep["lon"], lots)  # (PR #505's mapped lawns)
                 idx = surfacemod.paint_golf(idx, keep["lat"], keep["lon"], lots)   # (golf over it: courses win)
                 idx = surfacemod.paint_sports(idx, keep["lat"], keep["lon"], lots)
@@ -5509,8 +5512,10 @@ class Server:
                                     self.surface, None if provisional else self.sea, bc, g, keep, self.out_dir,
                                     name, ter_name, heightmap.SQUARE, blockworker.WATER_BED_M,
                                     False)
-        if field_heights is not None and field_heights.waiting:
-            info['farmWait'] = tuple(sorted(field_heights.waiting))
+        if field_heights is not None:
+            harvest_wait.update(field_heights.waiting)
+        if harvest_wait:
+            info['farmWait'] = tuple(sorted(harvest_wait))
         if seat is not None and seat.key is None:
             info["seatComplete"] = False
         return self._finish_heightmap(anchor, cx, cy, info, t0, base, urgent=True,       # (a teleport's, a first block:
