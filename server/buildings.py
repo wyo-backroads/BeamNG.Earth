@@ -1522,8 +1522,11 @@ def _plan(ring, attrs, neighbours, lat, lon, look, town, dense, west_town, alpin
     # Center's four corner triangles are skillions 362 m tall, two of them drawn as flat 417 m prisms; of Manhattan's
     # 1,431 pitched parts 447 came out flat, 210 skillions by the half-span rule alone): a mapped skillion, or a mapped
     # pitched roof with its mapped height, is drawn over its own outline (heightfield_roof) whatever its box
-    mapped_hf = (roof == roof_given and roof in HF_FORMS and len(ring) <= HF_MAX_VERTS and hw >= 0.5
-                 and (roof == "skillion" or mapped_roof_h(roof, attrs.get("roof_height")) is not None))
+    observed_pitch = (not roof_given and not church and measured_rise is not None
+                      and measured_rise >= RISE_FLAT_M)
+    mapped_hf = (roof in HF_FORMS and len(ring) <= HF_MAX_VERTS and hw >= 0.5
+                 and (observed_pitch or (roof == roof_given and
+                      (roof == "skillion" or mapped_roof_h(roof, attrs.get("roof_height")) is not None))))
     if roof in DOME_ROOFS:
         if hw < DOME_MIN_HW or hw > DOME_MAX_HW:
             roof = "flat"
@@ -1569,6 +1572,8 @@ def _plan(ring, attrs, neighbours, lat, lon, look, town, dense, west_town, alpin
             h = max(2.5, h - dome_rise(roof, hw, attrs.get("roof_height")))
         elif attrs.get("roof_height") and np.isfinite(attrs["roof_height"]) and roof != "flat":
             h = max(2.5, h - float(attrs["roof_height"]))
+        elif roof != "flat" and observed_pitch and h_src == "ign_bdtopo":
+            h = max(2.5, h - measured_rise)
         elif roof != "flat" and h_src != "ign_bdtopo_eave":     # (BD TOPO's height without a rise: the eaves')
             h = max(2.5, h - roof_rise(roof, shw, style.pitch or PITCH.get(roof, PITCH["gabled"])))
         elif roof == "flat" and h_src == "ign_bdtopo" and measured_rise is not None \
@@ -1875,6 +1880,9 @@ def _plan(ring, attrs, neighbours, lat, lon, look, town, dense, west_town, alpin
                 skel_cap=skel_cap, slope_dir=_slope_dir(roof, attrs.get("roof_direction")))
     if skel:
         spec.pitch = skel_pitch
+    elif observed_pitch and not spec.roof_h and roof in HF_FORMS:
+        spec.roof_h = float(measured_rise)
+        spec.pitch = mapped_pitch(roof, shw, spec.roof_h) or spec.pitch
     # Ground-floor shop fittings are independent of the surrounding city's façade palette.
     built = _year_of(attrs.get("_year") or attrs.get("_osm_year") or attrs.get("start_date"))
     if francehouses.ON and cls in HOSPITAL_CLASSES and not (shed or barn or garage or terminal or church):
@@ -3125,6 +3133,8 @@ def _hf_roof(m, spec, ring, z_eave, rm, fac):
         k = dmath.tan(math.radians(roof_pitch(spec)))
     tri, grad, walls = fast._ef.heightfield_roof(r, HF_FORMS[spec.roof], float(c[0]), float(c[1]), float(u[0]),
                                                  float(u[1]), float(k), float(z_eave), HALF_HIP, float(hi))
+    if not len(grad):
+        return False
     for j in range(len(grad)):
         gx, gy = float(grad[j, 0]), float(grad[j, 1])
         gm = math.hypot(gx, gy)
@@ -3141,6 +3151,7 @@ def _hf_roof(m, spec, ring, z_eave, rm, fac):
         if (za - z_eave > 0.02 or zb - z_eave > 0.02) and not (tall and max(za, zb) - z_eave >= SLOPE_WALL_RISE_M):
             m.quad((ax, ay, z_eave), (bx, by, z_eave), (bx, by, zb), (ax, ay, za),
                    (0, 0.995), (0.02, 0.995), (0.02, 0.999), (0, 0.999), fac)
+    return True
 
 
 # The walls above a tall building's sloped roof in floors of its window sheet (streets.gl study 2026-11-11, proposal 3:
@@ -3258,7 +3269,8 @@ def _roof(m, spec, ring, z_eave, mat_idx, lite=False):
         _holed_lid(m, ring, spec.holes, z_eave, rm)
         return
     if getattr(spec, "hf", False) and spec.roof in HF_FORMS:
-        _hf_roof(m, spec, ring, z_eave, rm, wm)
+        if not _hf_roof(m, spec, ring, z_eave, rm, wm):
+            _bld.bld_lid(m, np.asarray(ring, np.float64), float(z_eave), float(ROOF_UV_M), False, rm)
         return
     # the box-frame forms on the drawn ring's oriented box (the ridge along its long axis, or across it): skillion,
     # round (barrel), gambrel, mansard, pyramidal, half-hipped, gabled (its gable walls), anything else hipped; a

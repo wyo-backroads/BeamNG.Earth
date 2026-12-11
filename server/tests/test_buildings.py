@@ -3056,6 +3056,18 @@ class OutlineRoofTest(unittest.TestCase):
         xy = P[:, :2]                                                   # (inside the outline's box, no overhang)
         self.assertTrue((xy.min(0) >= -1e-6).all() and (xy.max(0) <= [12 + 1e-6, 14 + 1e-6]).all())
 
+    def test_empty_heightfield_falls_back_to_a_closed_footprint_roof(self):
+        spec = bld.plan(self.L, {"class": "house", "roof_shape": "gabled"}, 0, 48.1, 11.5)
+        self.assertTrue(spec.hf)
+        spec.skel = False
+        items = [(spec, 0., 6.)]
+        with (mock.patch.object(bld.fast._ef, 'heightfield_roof', return_value=(
+                np.empty((0, 3)), np.empty((0, 2)), np.empty((0, 6)))),
+              mock.patch.object(bld, '_clutter')):
+            for mesh in (bld.build(items), bld.build(items, lite=True), bld.collision_mesh(items)):
+                hit = front_face_hit(mesh, np.array([2., 11., 100.]), np.array([0., 0., -1.]))
+                self.assertAlmostEqual(100. - hit, bld.base_z(spec, 0., 6.) + spec.height)
+
     def test_a_rectangle_keeps_the_box_roof(self):
         s = bld.plan(np.array([[0, 0], [12, 0], [12, 8], [0, 8]], float), {"class": "house", "roof_shape": "gabled"},
                      0, 48.1, 11.5)
