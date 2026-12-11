@@ -397,6 +397,7 @@ struct Profile {
     ending: bool,
     facing: bool,
     bench: bool,
+    toe_supported: bool,
 }
 
 fn select(
@@ -411,6 +412,7 @@ fn select(
     vh: usize,
     dx: f64,
     dy: f64,
+    continuity: bool,
 ) -> (Vec<bool>, Vec<bool>) {
     let (w, h) = (vw - 1, vh - 1);
     let n = w * h;
@@ -529,6 +531,7 @@ fn select(
             ending: false,
             facing,
             bench,
+            toe_supported: approach && previous_z - toe >= 5.0,
         };
         for step in 1..=(REACH / END_PROFILE_STEP_M) as usize {
             let reach = step as f64 * END_PROFILE_STEP_M;
@@ -656,7 +659,29 @@ fn select(
     for i in 0..n {
         end_profiles[i] &= eligible[i];
     }
-    (ends(&result, &end_profiles, w, h, dx, dy), land)
+    let result = ends(&result, &end_profiles, w, h, dx, dy);
+    if !continuity || !result.iter().any(|&v| v) {
+        return (result, land);
+    }
+    let mut normals = vec![[0.0; 2]; n];
+    let mut levels = vec![0.0; n];
+    let mut fold = vec![false; n];
+    let floor = slope(35.0);
+    for p in &profiles {
+        let i = p.i;
+        if magnitude[i] < floor || !eligible[i] || !p.facing || !p.bench {
+            continue;
+        }
+        let v = (i / w) * vw + i % w;
+        let (gx, gy) = cell_gradient(z, v, vw, dx, dy);
+        normals[i] = [gx / magnitude[i], gy / magnitude[i]];
+        levels[i] = corners(i).iter().map(|&j| z[j]).sum::<f64>() * 0.25;
+        fold[i] = p.toe_supported;
+    }
+    // Only a gap bounded by confirmed cuts can use the local road-to-wall
+    // profile without a resolved crest. Open ends still need the old proof.
+    (crate::cliffselect::follow_faces(&result, &fold, &vec![false; n], &normals,
+        &magnitude, &levels, w, h, dx, dy), land)
 }
 
 #[cfg(test)]
@@ -765,6 +790,7 @@ pub fn cliff_cut_sustained<'py>(
 /// blocked cells are (H-1, W-1), centres are ((H-1)*(W-1), 2), and road segments
 /// are (M, 5): ax, ay, bx, by, half-width. Returns selected and eligible cell masks.
 #[pyfunction]
+#[pyo3(signature = (heights, classes, blocked, labels, corridor, centers, roads, dx, dy, has_corridor, continuity=false))]
 pub fn cliff_cut_select<'py>(
     py: Python<'py>,
     heights: PyReadonlyArray2<'py, f64>,
@@ -777,6 +803,7 @@ pub fn cliff_cut_select<'py>(
     dx: f64,
     dy: f64,
     has_corridor: bool,
+    continuity: bool,
 ) -> PyResult<(Bound<'py, PyArray2<bool>>, Bound<'py, PyArray2<bool>>)> {
     let (h, w) = (heights.shape()[0], heights.shape()[1]);
     if w < 2
@@ -821,6 +848,7 @@ pub fn cliff_cut_select<'py>(
             h,
             dx,
             dy,
+            continuity,
         )
     });
     Ok((

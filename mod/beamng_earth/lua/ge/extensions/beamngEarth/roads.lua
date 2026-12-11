@@ -1029,6 +1029,32 @@ function M.cliffPiecesReady(key, aid)
   return true
 end
 
+-- Run only when the debug map is queried. Object IDs distinguish instantiated
+-- faces from metadata that is still queued, retired or failed to create.
+function M.cliffDebugCounts(s, w, n, e)
+  local expected, loaded = 0, 0
+  for _, t in pairs(tiles) do
+    local parts = t.parts or t.cliffParts
+    if parts and parts.cliff then
+      local lat, lon
+      if t.geo then
+        lat, lon = t.frame.lat, t.frame.lon
+      elseif anchorObj and t.cx and t.cy then
+        lat, lon = anchorObj:enuToGeodetic(t.cx, t.cy, 0)
+      end
+      if lat and lat >= s - .01 and lat <= n + .01 and (lon - w + .01) % 360 <= e - w + .02 then
+        for _, what in ipairs(M.CLIFF_WHATS) do
+          if parts[what] then
+            expected = expected + 1
+            if t[what] and scenetree.findObjectById(t[what]) then loaded = loaded + 1 end
+          end
+        end
+      end
+    end
+  end
+  return loaded, expected
+end
+
 -- A geotile's placement of a part (its pivot) into anchor a: { pl = geotile.placement, xf = rigid transform, q }.
 local function partPlacement(t, a, pivot)
   local pl = geotile.placement(t.frame, a, 0, 0, pivot or 0)
@@ -2032,7 +2058,7 @@ function M.onTile(msg, currentAnchor, a)
   tiles[key] = { anchor = msg.anchorId, objs = {}, queued = road and 0 or #data.chunks,
     colliders = type(data.colliders) == 'table' and data.colliders or {},
     slots = slots, at = now(), colWant = {} }
-  if clifftalus.enabled then
+  if clifftalus.enabled or type(data.debugCliffMesh) == 'table' then
     local parts = {}
     for _, what in ipairs(M.CLIFF_WHATS) do
       if data[what] then parts[what] = true end

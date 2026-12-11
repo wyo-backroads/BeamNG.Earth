@@ -465,7 +465,13 @@ do
   local msg={anchorId=1,key=key,data=data,frame={clat,clon},h='cliffs'}
   T.check(roads.onTile(msg,1,A), 'cliff geotile accepted')
   T.check(not roads.cliffPiecesReady(key,1), 'geographic rock rows wait for both faces')
+  local loaded, known = roads.cliffDebugCounts(clat-.001,clon-.001,clat+.001,clon+.001)
+  T.check(loaded==0 and known==2, 'debug count separates queued parts from loaded objects')
   run(1,A)
+  loaded, known = roads.cliffDebugCounts(clat-.001,clon-.001,clat+.001,clon+.001)
+  T.check(loaded==2 and known==2, 'debug count reads both instantiated shapes')
+  loaded, known = roads.cliffDebugCounts(clat+1,clon+1,clat+2,clon+2)
+  T.check(loaded==0 and known==0, 'debug count respects the map view')
   local faces=objsWith('dynamic_cliff')
   T.check(#faces==2 and roads.cliffPiecesReady(key,1), 'geographic cliff faces imported')
   T.check(faces[1].fields.collisionType=='None' and faces[2].fields.collisionType=='None', 'cliff skins use the existing terrain collision')

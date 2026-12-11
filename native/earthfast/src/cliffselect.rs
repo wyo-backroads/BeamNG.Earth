@@ -388,6 +388,199 @@ pub fn cliff_select<'py>(
     Ok(Array2::from_shape_vec((h - 1, w - 1), out).unwrap().into_pyarray(py))
 }
 
+// A single walk stays near confirmed terrain. A gentler interruption needs
+// support in both directions, while a one-sided extension has a shorter reach
+// and a steeper floor. Calls use the same geographic halo as the base detector.
+pub(crate) fn follow_faces(
+    keep: &[bool],
+    support: &[bool],
+    ends: &[bool],
+    normals: &[[f64; 2]],
+    grades: &[f64],
+    levels: &[f64],
+    w: usize,
+    h: usize,
+    dx: f64,
+    dy: f64,
+) -> Vec<bool> {
+    const GAP_M: f64 = 44.0;
+    const END_M: f64 = 14.0;
+    if !keep.iter().any(|&cell| cell) {
+        return keep.to_vec();
+    }
+    let floor = slope(35.0);
+    let walk = |direction: f64| {
+        let mut dist = vec![f64::INFINITY; keep.len()];
+        let mut queue = BinaryHeap::new();
+        for (i, &seed) in keep.iter().enumerate() {
+            if seed && grades[i] >= floor && neighbours(i, w, h).any(|j| support[j] && !keep[j]) {
+                dist[i] = 0.0;
+                queue.push(Step(0.0, i));
+            }
+        }
+        while let Some(Step(distance, i)) = queue.pop() {
+            if distance != dist[i] {
+                continue;
+            }
+            let [ux, uy] = normals[i];
+            for j in neighbours(i, w, h) {
+                if keep[j] || !support[j] {
+                    continue;
+                }
+                let x = ((j % w) as f64 - (i % w) as f64) * dx;
+                let y = ((j / w) as f64 - (i / w) as f64) * dy;
+                let step = x.abs() + y.abs();
+                let next = distance + step;
+                if next > GAP_M || next >= dist[j] {
+                    continue;
+                }
+                let [vx, vy] = normals[j];
+                if ux * vx + uy * vy < 0.80
+                    || direction * (-uy * x + ux * y) < 0.54 * step
+                    || direction * (-vy * x + vx * y) < 0.54 * step
+                {
+                    continue;
+                }
+                // Reject ledges at a different elevation even where neighboring
+                // coarse samples report similar aspects.
+                let expected = 0.5 * ((ux * grades[i] + vx * grades[j]) * x
+                    + (uy * grades[i] + vy * grades[j]) * y);
+                if (levels[j] - levels[i] - expected).abs() > 1.6 + 0.18 * step {
+                    continue;
+                }
+                dist[j] = next;
+                queue.push(Step(next, j));
+            }
+        }
+        dist
+    };
+    let positive = walk(1.0);
+    let negative = walk(-1.0);
+    (0..keep.len())
+        .map(|i| keep[i] || positive[i] + negative[i] <= GAP_M
+            || (ends[i] && positive[i].min(negative[i]) <= END_M))
+        .collect()
+}
+
+fn coastal_drop(
+    z: &[f64], water: &[f64], vw: usize, vh: usize, x: f64, y: f64, ux: f64, uy: f64,
+    dx: f64, dy: f64, middle: f64,
+) -> bool {
+    let mut wet = false;
+    let mut previous = middle;
+    for step in 1..=20 {
+        let r = step as f64 * 4.0;
+        let (sx, sy) = (x - ux * r / dx, y - uy * r / dy);
+        let level = sample(z, vw, vh, sx, sy);
+        if !level.is_finite() || level > previous + 2.0 {
+            return false;
+        }
+        let at_sea = level <= 3.0 && middle - level >= 4.0 && sample(water, vw, vh, sx, sy) >= 0.60;
+        if wet && at_sea {
+            return true;
+        }
+        wet = at_sea;
+        previous = level;
+    }
+    false
+}
+
+/// Reconnect folds of a confirmed escarpment. At a coast, classify the steep
+/// face separately from the land cover above the crest and below the toe.
+#[pyfunction]
+pub fn cliff_continuity<'py>(
+    py: Python<'py>,
+    keep: PyReadonlyArray2<'py, bool>,
+    heights: PyReadonlyArray2<'py, f64>,
+    classes: PyReadonlyArray2<'py, u8>,
+    blocked: PyReadonlyArray2<'py, bool>,
+    dx: f64,
+    dy: f64,
+    city_buffer: f64,
+) -> PyResult<Bound<'py, PyArray2<bool>>> {
+    let (h, w) = (keep.shape()[0], keep.shape()[1]);
+    if w == 0 || h == 0 || heights.shape() != [h + 1, w + 1] || classes.shape() != heights.shape()
+        || blocked.shape() != [h, w] || ![dx, dy].iter().all(|v| v.is_finite() && *v > 0.0)
+        || !city_buffer.is_finite() || city_buffer < 0.0
+    {
+        return Err(PyValueError::new_err("invalid cliff continuation grid"));
+    }
+    let (vw, vh) = (w + 1, h + 1);
+    let z: Vec<_> = heights.as_array().iter().copied().collect();
+    let c: Vec<_> = classes.as_array().iter().copied().collect();
+    let b: Vec<_> = blocked.as_array().iter().copied().collect();
+    let mut seed: Vec<_> = keep.as_array().iter().copied().collect();
+    let out = py.detach(|| {
+        let wet: Vec<_> = c.iter().zip(&z).map(|(&tag, &height)| tag == 80 && height <= 3.0).collect();
+        let has_sea = wet.iter().any(|&cell| cell);
+        if !has_sea && !seed.iter().any(|&cell| cell) {
+            return seed;
+        }
+        let near = if has_sea { grow(&wet, vw, vh, (80.0 / dx.min(dy)).ceil() as usize) } else { Vec::new() };
+        let water: Vec<_> = if has_sea { wet.iter().map(|&value| f64::from(u8::from(value))).collect() } else { Vec::new() };
+        let city = grow(&c.iter().map(|&tag| tag == 50).collect::<Vec<_>>(),
+                        vw, vh, (city_buffer / dx.min(dy)).ceil() as usize);
+        let mut normals = vec![[0.0; 2]; seed.len()];
+        let mut grades = vec![0.0; seed.len()];
+        let mut levels = vec![0.0; seed.len()];
+        let mut support = vec![false; seed.len()];
+        let mut ends = vec![false; seed.len()];
+        let mut coast_core = vec![false; seed.len()];
+        let mut shore_support = vec![false; seed.len()];
+        let fold_min = slope(35.0);
+        let end_min = slope(42.0);
+        let shore_min = slope(44.0);
+        let core_min = slope(58.0);
+        for i in 0..seed.len() {
+            let (x, y) = (i % w, i / w);
+            let v = y * vw + x;
+            let corners = [v, v + 1, v + vw, v + vw + 1];
+            if b[i] || !corners.iter().all(|&j| z[j].is_finite()) {
+                continue;
+            }
+            let gx = ((z[v + 1] - z[v]) + (z[v + vw + 1] - z[v + vw])) / (2.0 * dx);
+            let gy = ((z[v + vw] - z[v]) + (z[v + vw + 1] - z[v + 1])) / (2.0 * dy);
+            let grade = gx.dhypot(gy);
+            if grade < fold_min {
+                continue;
+            }
+            let middle = corners.iter().map(|&j| z[j]).sum::<f64>() * 0.25;
+            let (ux, uy) = (gx / grade, gy / grade);
+            normals[i] = [ux, uy];
+            grades[i] = grade;
+            levels[i] = middle;
+            let natural = corners.iter().all(|&j| !city[j] && matches!(c[j], 10 | 20 | 30 | 60 | 100));
+            let shore = has_sea && near[v] && grade >= shore_min && middle >= 4.0
+                && corners.iter().all(|&j| matches!(c[j], 10 | 20 | 30 | 40 | 50 | 60 | 80 | 100))
+                && coastal_drop(&z, &water, vw, vh, x as f64 + 0.5, y as f64 + 0.5, ux, uy, dx, dy, middle);
+            support[i] = natural || shore;
+            ends[i] = (natural && grade >= end_min) || shore;
+            shore_support[i] = shore;
+            coast_core[i] = shore && grade >= core_min && middle >= 15.0;
+        }
+        let mut confirmed_coast = vec![false; seed.len()];
+        for cells in components(&coast_core, w, h) {
+            // Tall, narrow sea cliffs need less horizontal footprint. Retain
+            // strong steepness, sustained extent and an independent wet toe.
+            if cells.len() as f64 * dx * dy >= 96.0
+                && cells.iter().map(|&i| dx * dy * (1.0 + grades[i] * grades[i]).sqrt()).sum::<f64>() >= 320.0
+            {
+                for i in cells {
+                    confirmed_coast[i] = true;
+                }
+            }
+        }
+        if confirmed_coast.iter().any(|&cell| cell) {
+            let rims = extend_with_reach(&confirmed_coast, &shore_support, w, h, dx, dy, 8.0);
+            for (kept, rim) in seed.iter_mut().zip(rims) {
+                *kept |= rim;
+            }
+        }
+        follow_faces(&seed, &support, &ends, &normals, &grades, &levels, w, h, dx, dy)
+    });
+    Ok(Array2::from_shape_vec((h, w), out).unwrap().into_pyarray(py))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -7476,6 +7476,7 @@ fn earthfast(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(clifftransition::cliff_transition_fill_gaps, m)?)?;
     m.add_function(wrap_pyfunction!(clifftransition::cliff_transition_clip, m)?)?;
     m.add_function(wrap_pyfunction!(cliffselect::cliff_select, m)?)?;
+    m.add_function(wrap_pyfunction!(cliffselect::cliff_continuity, m)?)?;
     m.add_function(wrap_pyfunction!(cliffappearance::cliff_families, m)?)?;
     m.add_function(wrap_pyfunction!(cliffappearance::cliff_rock_tints, m)?)?;
     m.add_function(wrap_pyfunction!(cliffappearance::cliff_color_transfer, m)?)?;

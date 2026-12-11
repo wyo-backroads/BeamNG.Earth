@@ -118,6 +118,14 @@ def qualifying_cells(heights, classes, blocked=None, step=GRID_M,
                                  float(city_buffer), float(support_slope), float(min_core_area), float(min_footprint))
 
 
+@profile_step('Cliff continuity')
+def extend_continuous(keep, heights, classes, blocked, step):
+    import fast
+    return fast._ef.cliff_continuity(np.ascontiguousarray(keep, bool),
+        np.ascontiguousarray(heights, float), np.ascontiguousarray(classes, np.uint8),
+        np.ascontiguousarray(blocked, bool), float(step[0]), float(step[1]), CITY_BUFFER_M)
+
+
 def biome_at(koppen, classes):
     """Visual biome per point from the bundled climate map and land cover."""
     c = np.asarray(classes)
@@ -169,6 +177,7 @@ class Mesh:
     debug_rocks: list = field(default_factory=list)  # Recorded rock footprints for the map
     debug_cuts: list = field(default_factory=list)  # Confirmed road-cut detector runs
     debug_coverage: list = field(default_factory=list)  # Geographic detector runs, independent of render detail
+    debug_rejected: list = field(default_factory=list)  # Steep cells left out by both detectors
 
 
 def _terrain_envelope(h, dx, dy):
@@ -316,6 +325,26 @@ def _fit_cut_toes(h, seed, allowed, dx, dy, *, fit_crest=False):
         np.ascontiguousarray(seed, bool), np.ascontiguousarray(allowed, bool), float(dx), float(dy), fit_crest)
 
 
+def _french_cliff_tile(frame, box, coastal):
+    """Include tiles whose centre falls just seaward of their French cliff."""
+    import franceroads
+    from frsurfaces import _country, frame_in_france, in_france
+
+    if not franceroads.ON or not (41.2 < frame.lat0 < 51.2 and -5.6 < frame.lon0 < 10.0):
+        return False
+    if frame_in_france(frame, box):
+        return True
+    if not coastal:
+        return False
+    x0, y0, x1, y1 = box
+    lat, lon, _ = frame.enu_to_geodetic((x0 + x1) / 2, (y0 + y1) / 2, 0.)
+    if _country(float(lat), float(lon)) is not None:
+        return False
+    x, y = np.meshgrid(np.linspace(x0, x1, 5), np.linspace(y0, y1, 5))
+    lat, lon, _ = frame.enu_to_geodetic(x, y, np.zeros_like(x))
+    return any(in_france(float(a), float(b)) for a, b in zip(lat.flat, lon.flat))
+
+
 @profile_step('Cliff terrain sampling')
 def _refine(xs, ys, keep, biomes, box, elev, color_at, shore=None, horizontal_scale=1.0, subdivisions=RENDER_SUBDIVISIONS):
     """Resample only the tile and a normal-calculation apron on a fine world grid.
@@ -342,7 +371,7 @@ def build(frame, box, elev, surface, road_cells=(), widths=None, color_at=None, 
     color_at(lat, lon) can override the cached regional imagery sampler. No
     imagery download is added to the critical road build.
     """
-    from cliffsettings import SETTINGS
+    from cliffsettings import DEBUG, SETTINGS, continuity_available
     settings = SETTINGS if settings is None else settings
     if not settings.enabled:
         return None
@@ -380,7 +409,8 @@ def build(frame, box, elev, surface, road_cells=(), widths=None, color_at=None, 
     # Reject flat tiles before fetching further geometry or colour.
     gx = (np.diff(h, axis=1)[:-1]+np.diff(h, axis=1)[1:])/(2*step[0])
     gy = (np.diff(h, axis=0)[:, :-1]+np.diff(h, axis=0)[:, 1:])/(2*step[1])
-    if not (dnp.hypot(gx, gy) >= dmath.tan(math.radians(cliffcuts.MIN_SLOPE_DEG))).any():
+    steep = dnp.hypot(gx, gy) >= dmath.tan(math.radians(cliffcuts.MIN_SLOPE_DEG))
+    if not steep.any():
         return None
     cx, cy = np.meshgrid((xs[:-1]+xs[1:])/2, (ys[:-1]+ys[1:])/2)
     lat, lon = cy/WORLD_M_PER_DEG, (cx/WORLD_M_PER_DEG+180) % 360 - 180
@@ -396,6 +426,9 @@ def build(frame, box, elev, surface, road_cells=(), widths=None, color_at=None, 
     blocked |= ~np.isfinite(centers)
     keep = (qualifying_cells(h, classes, blocked, step=step) if settings.natural
             else np.zeros(blocked.shape, bool))
+    continuity = continuity_available() and _french_cliff_tile(frame, box, (classes == 80).any())
+    if settings.natural and continuity:
+        keep = extend_continuous(keep, h, classes, blocked, step)
     if faces and keep.any():
         import clifftransition
         keep = clifftransition.fill_gaps(keep, h, classes, blocked, step, CITY_BUFFER_M)
@@ -428,9 +461,18 @@ def build(frame, box, elev, surface, road_cells=(), widths=None, color_at=None, 
             cut_blocked &= pavement | ~backed
             cut_blocked |= ~np.isfinite(centers)
         cuts, cut_domain, urban_domain = cliffcuts.select_roads(h, classes, xs, ys, scale, center_points,
-            vertices, groups, cut_blocked, backed, refine_source=True)
+            vertices, groups, cut_blocked, backed, refine_source=True, continuity=continuity)
         keep |= cuts
+    debug_rejected = []
+    if DEBUG and faces:
+        import debuglayers
+        owned = ((center_points[...,0] >= box[0]) & (center_points[...,0] < box[2]) &
+                 (center_points[...,1] >= box[1]) & (center_points[...,1] < box[3]))
+        debug_rejected = debuglayers.footprint_grid(steep & owned & ~keep, 0, xs, ys)
     if not keep.any():
+        if debug_rejected:
+            return Mesh(np.empty((0, 3)), np.empty((0, 3), np.int32),
+                        np.empty((0, 2)), np.empty((0, 4)), debug_rejected=debug_rejected)
         return None
     # Sample each climate cell once. Both sides of a tile boundary use the same
     # biome for a straddling rock, even at a climate boundary.
@@ -461,14 +503,10 @@ def build(frame, box, elev, surface, road_cells=(), widths=None, color_at=None, 
         if rocks:
             result.talus = clifftalus.rows(frame, box, *coarse, elev, rubble_color_at, road_segments=rubble_roads)
         return result
-    from cliffsettings import DEBUG
     debug_coverage, debug_cuts = [], []
     detector_family = np.where(cuts, cliffmaterial.cut_family(b),
                                cliffmaterial.natural_family(cy/WORLD_M_PER_DEG, (cx/WORLD_M_PER_DEG+180)%360-180))
     if DEBUG:
-        import debuglayers
-        owned = ((center_points[...,0] >= box[0]) & (center_points[...,0] < box[2]) &
-                 (center_points[...,1] >= box[1]) & (center_points[...,1] < box[3]))
         debug_coverage = debuglayers.footprint_grid(keep & owned, detector_family, xs, ys)
         debug_cuts = debuglayers.footprint_grid(cuts & owned, detector_family, xs, ys)
     shore = (classes[:-1, :-1] == 80) | (classes[:-1, 1:] == 80) | (classes[1:, :-1] == 80) | (classes[1:, 1:] == 80)
@@ -551,8 +589,6 @@ def build(frame, box, elev, surface, road_cells=(), widths=None, color_at=None, 
         if np.any(natural_family == cliffmaterial.CANYON):
             import cliffdetail
             result = cliffdetail.refine_canyon(result, full_relief=True)
-        result.debug_coverage = debug_coverage
-        result.debug_cuts = debug_cuts
         result.talus = rubble
         result.debug_rocks = clifftalus.debug_footprints(frame, rubble) if DEBUG else []
         if decals:
@@ -571,6 +607,14 @@ def build(frame, box, elev, surface, road_cells=(), widths=None, color_at=None, 
                 log.exception("cliff contact strips omitted; keeping parent cliff")
                 import revisit
                 revisit.fault()
+    if DEBUG:
+        if result is None and (debug_coverage or debug_rejected):
+            result = Mesh(np.empty((0, 3)), np.empty((0, 3), np.int32),
+                          np.empty((0, 2)), np.empty((0, 4)))
+        if result is not None:
+            result.debug_coverage = debug_coverage
+            result.debug_cuts = debug_cuts
+            result.debug_rejected = debug_rejected
     return result
 
 

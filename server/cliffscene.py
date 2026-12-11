@@ -74,9 +74,13 @@ def write(data, out_dir, vfs_dir, aid, tx, ty, origin, rock):
     import fast
 
     from cliffsettings import DEBUG
+    counts = None
     if DEBUG:
+        counts = {"builtTriangles": len(rock.tris), "meshParts": 0, "meshTriangles": 0, "meshBytes": 0,
+                  "collisionParts": 0, "collisionTriangles": 0, "collisionBytes": 0}
         data.update(debugCliffs=rock.debug_coverage, debugCliffCuts=rock.debug_cuts,
-                    debugCliffRocks=rock.debug_rocks)
+                    debugCliffRocks=rock.debug_rocks, debugCliffRejected=rock.debug_rejected,
+                    debugCliffMesh=counts)
     files = shape_files(aid, tx, ty)
 
     def entry(what, positions):
@@ -86,20 +90,28 @@ def write(data, out_dir, vfs_dir, aid, tx, ty, origin, rock):
     # Drawn detail stays independent of the nearby collision island.
     for k, part in enumerate(cliffrocks.stream_parts(rock), 1):
         what = "cliff" if k == 1 else f"cliff{k}"
-        cliffrocks.write(os.path.join(out_dir, files[what]), part)
+        size = cliffrocks.write(os.path.join(out_dir, files[what]), part)
         data[what] = entry(what, part.positions)
+        if counts is not None:
+            counts["meshParts"] += 1
+            counts["meshTriangles"] += len(part.tris)
+            counts["meshBytes"] += size
     # Exact face geometry, partitioned before the engine builds collision acceleration.
     # Large single meshes make first-use collision cooking disproportionately expensive.
     groups = fast._ef.cliff_stream_parts(np.ascontiguousarray(rock.positions, float),
-        np.ascontiguousarray(rock.tris, np.int64), COLLISION_TRIANGLES, COLLISION_PARTS)
+        np.ascontiguousarray(rock.tris, np.int64), COLLISION_TRIANGLES, COLLISION_PARTS) if len(rock.tris) else ()
     for k, faces in enumerate(groups, 1):
         vertices, triangles = np.unique(rock.tris[np.asarray(faces, np.int64)], return_inverse=True)
         positions = rock.positions[vertices]
         what = f"cliffCol{k}"
-        cdae.write(os.path.join(out_dir, files[what]), positions, triangles.reshape(-1, 3),
-                   material="bne_cliff_strata", collision_only=True)
+        size = cdae.write(os.path.join(out_dir, files[what]), positions, triangles.reshape(-1, 3),
+                          material="bne_cliff_strata", collision_only=True)
         data[what] = entry(what, positions)
         data.setdefault("colliders", {})[what] = [data[what]["bounds"]]
+        if counts is not None:
+            counts["collisionParts"] += 1
+            counts["collisionTriangles"] += len(faces)
+            counts["collisionBytes"] += size
     for k, part in enumerate(rock.strips, 1):
         what = f"cliffStrip{k}"
         cliffstrips.write(os.path.join(out_dir, files[what]), part)

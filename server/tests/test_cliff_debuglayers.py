@@ -87,6 +87,65 @@ class CliffDebugLayersTest(unittest.TestCase):
                     self.assertEqual(result['features'], [])
                     self.assertIn('limited', result['note'])
 
+    def test_coverage_uses_rejected_and_accepted_cells_and_serialized_counts(self):
+        import json
+        import tempfile
+
+        import blockworker
+        import geotiles
+        import roads
+
+        gx, gy = geotiles.tile_of(36., -114.)
+        lat, lon = geotiles.centre(gx, gy)
+        bounds = dict(s=lat-.01, w=lon-.01, n=lat+.01, e=lon+.01, layer='cliff_coverage')
+        with tempfile.TemporaryDirectory() as directory:
+            tracker = roads.GeoTracker()
+            tracker.sent.add((gx, gy))
+            conn = SimpleNamespace(roads=tracker, s=SimpleNamespace(out_dir=directory))
+            data = dict(debugCliffRejected=[[0, lon-.002, lat-.001, lon-.001, lat+.001]],
+                        debugCliffs=[[3, lon, lat-.001, lon+.001, lat+.001]],
+                        debugCliffMesh=dict(builtTriangles=160, meshParts=1, meshTriangles=120,
+                                            collisionParts=2, collisionTriangles=80))
+            name = blockworker.geo_names(geotiles.key(gx, gy))['json']
+            (Path(directory)/name).write_text(json.dumps(data))
+            with patch.object(cliffsettings, 'SETTINGS', cliffsettings.CliffSettings(True, True)):
+                with patch.object(cliffsettings, 'DEBUG', False):
+                    self.assertNotIn('cliff_coverage', [row['id'] for row in debuglayers.query(conn, bounds)['layers']])
+                with patch.object(cliffsettings, 'DEBUG', True):
+                    result = debuglayers.query(conn, bounds)
+                    self.assertEqual([row['type'] for row in result['features']], [0, 1])
+                    for text in ('160 generated', '120 serialized', '80 collision triangles'):
+                        self.assertIn(text, result['note'])
+
+    def test_rejected_only_tile_keeps_diagnostics_without_shapes(self):
+        import tempfile
+
+        import cliffrocks
+        import cliffscene
+        import geodesy
+
+        frame = geodesy.EnuFrame(46., 7.)
+
+        def heights(lat, lon):
+            return 100. + (np.asarray(lon) - 7.) * 150000.
+
+        surface = SimpleNamespace(classes=lambda lat, lon: (np.zeros(np.shape(lat), dtype=np.uint8), True),
+                                  urban=lambda lat, lon: np.zeros(np.shape(lat), bool))
+        args = (frame, (0., 0., 80., 80.), heights, surface)
+        settings = cliffsettings.CliffSettings(True, False)
+        with patch.object(cliffsettings, 'DEBUG', False):
+            self.assertIsNone(cliffrocks.build(*args, settings=settings))
+        with patch.object(cliffsettings, 'DEBUG', True), tempfile.TemporaryDirectory() as directory:
+            result = cliffrocks.build(*args, settings=settings)
+            self.assertTrue(result.debug_rejected)
+            self.assertFalse(result.debug_coverage)
+            data = {}
+            cliffscene.write(data, directory, '/test', 1, 2, 3, (0., 0., 0.), result)
+            self.assertTrue(data['debugCliffRejected'])
+            self.assertEqual(data['debugCliffMesh']['builtTriangles'], 0)
+            self.assertEqual(data['debugCliffMesh']['meshTriangles'], 0)
+            self.assertEqual(list(Path(directory).iterdir()), [])
+
     def test_invalid_bounds_rejected_before_selectors(self):
         with patch.object(debuglayers, '_sampled', side_effect=AssertionError('selector called')):
             for bounds in (dict(self.BOX, s=np.nan), dict(self.BOX, n=34.), dict(self.BOX, e=-116.)):

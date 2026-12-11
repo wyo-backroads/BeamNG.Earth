@@ -4333,6 +4333,7 @@ end
 function M.requestDebugMap(id, layer, s, w, n, e)
   if not net.isConnected() then return false end
   M._debugMapResults = {}
+  M._debugCliffView = M._cliffsDebug and layer == 'cliff_coverage' and { id, s, w, n, e } or nil
   net.send({ type = 'debug_map', id = id, layer = layer, s = s, w = w, n = n, e = e })
   return true
 end
@@ -4340,6 +4341,14 @@ function M.takeDebugMap(id)
   local results = M._debugMapResults or {}
   local result = results[id]
   results[id] = nil
+  local view = M._debugCliffView
+  if result and view and view[1] == id then
+    M._debugCliffView = nil
+    if not result.error and result.enabled and (result.enabled.natural or result.enabled.road_cuts) then
+      local loaded, expected = roads.cliffDebugCounts(view[2], view[3], view[4], view[5])
+      result.note = (result.note or '') .. string.format(' Client has %d of %d received render parts instantiated nearby.', loaded, expected)
+    end
+  end
   return result
 end
 

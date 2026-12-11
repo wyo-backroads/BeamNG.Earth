@@ -54,7 +54,7 @@ def road_groups(ground_roads, has_source):
 
 
 def select_roads(h, classes, xs, ys, scale, centers, vertices, groups, blocked, backed=None,
-                 *, refine_source=False):
+                 *, refine_source=False, continuity=False):
     """Select each road group without letting rural evidence authorize urban fill.
 
     Urban cuts retain every profile/land-cover test and additionally require
@@ -73,7 +73,7 @@ def select_roads(h, classes, xs, ys, scale, centers, vertices, groups, blocked, 
         corridor = highways.near(vertices, REACH_M).reshape(h.shape)
         excluded = blocked | ~backed if urban else blocked
         selected, land = select(h, classes, xs, ys, scale, centers, segments,
-                                excluded, labels, corridor, with_domain=True)
+                                excluded, labels, corridor, with_domain=True, continuity=continuity)
         cuts |= selected
         # An empty pass must not lend a permissive domain to another group.
         if selected.any():
@@ -179,7 +179,7 @@ def sustained(evidence, extent, slope, dx, dy, *, profiles=None):
 
 
 def select(h, classes, xs, ys, scale, centers, segments, blocked, road_labels, highway_corridor=None,
-           *, with_domain=False):
+           *, with_domain=False, continuity=False):
     """Confirm road-to-crest profiles in the native detector on the shared lattice."""
     import fast
     fast.require(CLIFF_KERNEL, "cliff_cut_select")
@@ -189,7 +189,8 @@ def select(h, classes, xs, ys, scale, centers, segments, blocked, road_labels, h
         np.ascontiguousarray(classes, np.uint8), np.ascontiguousarray(blocked, bool),
         np.ascontiguousarray(road_labels, bool), np.ascontiguousarray(corridor, bool),
         np.ascontiguousarray(centers.reshape(-1,2), float), np.ascontiguousarray(roads, float),
-        float(xs[1]-xs[0])*float(scale), float(ys[1]-ys[0]), highway_corridor is not None)
+        float(xs[1]-xs[0])*float(scale), float(ys[1]-ys[0]), highway_corridor is not None,
+        *([True] if continuity else []))
     return (result, domain) if with_domain else result
 
 

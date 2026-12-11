@@ -35,6 +35,12 @@ def _geometry_identity():
     return geometry_identity()
 
 
+@lru_cache(maxsize=1)
+def continuity_available():
+    import fast
+    return hasattr(fast._ef, "cliff_continuity")
+
+
 def choices(settings):
     """Normalize saved controls, including presets from before these controls existed."""
     # (the one grammar of saved values, experimental.saved_bool / saved_enum, as the mod's settings.lua reads the file:
@@ -122,7 +128,9 @@ class CliffSettings:
 
     @property
     def cache_key(self):
-        return ("dynamic-cliffs-v27", self.natural, self.road_cuts, self.detail, DEBUG, _geometry_identity() if self.enabled else None)
+        return ("dynamic-cliffs-v28", self.natural, self.road_cuts, self.detail, DEBUG,
+                _geometry_identity() if self.enabled else None,
+                continuity_available() if self.enabled else False)
 
     @property
     def cache_parts(self):
