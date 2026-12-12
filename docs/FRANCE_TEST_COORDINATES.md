@@ -4,6 +4,19 @@ Use **latitude, longitude** in the BeamNG.Earth map search. Spawn on a driving l
 
 **Rendered** means the position came from a server tile replay. **Mapped** and **reviewed** identify a source feature or a photo-based placement. **Approach** and **sample** are practical starting points. Inferred positions depend on the generated pavement, terrain and available clearance and can move slightly with map data updates.
 
+## A75 ramp markings, entry gantry and crop lighting
+
+Install the extracted tester with BeamNG closed, then restart the game and server. Keep the existing cache. The French tester enables both French and European road details.
+
+| Stop | Latitude, longitude | What to check |
+| --- | --- | --- |
+| Saint-Germain, A75 exit 45 | `44.13675, 3.02418` | Look southeast for the fork. Drive northwest on the entrance ramp and inspect the divider, chevrons and both ramp edges. Continue across the A75 and back along the loop, then repeat with the tiles warm. |
+| Rendered entrance gantry | `44.13632, 3.02470` | Check for a single blue board assembly about 27 m before the split. Look for **Montpellier / péage** on the left and **Clermont-Ferrand, Cahors, Mende, Rodez** on the right. |
+| Soulobres, A75 | `44.09745, 3.02087` | Drive both ways over the crossing. Inspect the shoulder stripes, lane divisions and merge paint from road level. Check the road below separately for misplaced paint. There is no verified entrance gantry here. |
+| Soulobres fields | `44.09745, 3.02087` | Save a low-sun camera angle across the rows. Compare **Vegetation overhaul** off, on and off again after server restarts. Keep date, sun, weather, shadows and camera identical. Check both sides of the rows and watch for brightness jumps as the models change detail. |
+
+For a missing entry board set `BNE_FR_ENTRY_DEBUG=1` and `BNE_REVISIT_SKIP=signs` before starting the tester. Search the server log for `French entry gantry` and `476392354` to see the placement decision. Remove both overrides after the diagnostic run.
+
 ## French terrain and service-area checks
 
 Use the same camera, time of year, weather, traffic, resolution and shadow quality for each comparison. Wait for loading to finish. Drive once from a fresh start, then repeat on a warm cache and record the two runs separately. Keep existing caches when switching profiles.
