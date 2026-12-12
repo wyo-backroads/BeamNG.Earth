@@ -927,7 +927,7 @@ class Spec:
                  "fr_fourviere", "fr_arques", "fr_ruin", "fr_landmark_towers",
                  "toll_posts", "fr_awning", "fr_detail", "fr_invalides_dome",
                  "fr_office", "fr_apartment", "fr_apartment_front", "fr_commercial", "fr_hospital", "industrial",
-                 "fr_materials")
+                 "fr_materials", "fr_service")
 
     def __init__(self, **kw):
         for k in self.__slots__:
@@ -3734,6 +3734,10 @@ def build(specs_and_ground, lite=False, *, variety=True):
             _draw_landmark(m, spec, gmin, gmax, lite)
             continue
         mat_idx = _Looks(spec.seed)
+        if spec.fr_service:
+            import frservicebuildings
+            frservicebuildings.draw(m, spec, gmin, gmax, mat_idx, lite)
+            continue
         if spec.fr_church:
             import frchurches
             if frchurches.draw(m, spec, gmin, gmax, mat_idx, lite=lite):
@@ -5960,7 +5964,10 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
     rings, attrs, looks, mins = [], [], [], []
     landmark_replaced = None
     theatre_exclusions = ()
+    service_areas = ()
     if historic is not None:
+        import frservicebuildings
+        service_areas = frservicebuildings.sites(frame, (x0, y0, x1, y1))
         import frarques
         import frfourviere
 
@@ -6604,6 +6611,8 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
                 g = np.full(len(g), got[1])     # its floor on the deck (a pier's bait shop stood on the seabed)
         spec.gring = g              # the ground at each corner (door_ground: the door's, not the footprint's highest)
         gmin, gmax = float(g.min()), float(g.max())
+        if service_areas:
+            frservicebuildings.fit(spec, at, service_areas, np.array([x0, y0]))
         if spec.fr_arques is not None and spec.fr_arques.walls:
             spec.fr_arques = frarques.with_wall_grade(spec.fr_arques, frame, x0, y0, elev, float(np.median(g)))
         if spec.fr_ruin is not None:
@@ -8765,7 +8774,7 @@ def _sky_simplify(items, copy=False):
     for spec, gmin, gmax in items:
         if copy:
             spec = copymod.copy(spec)
-        if (spec.fr_church or spec.fr_historic is not None or spec.fr_fourviere is not None
+        if (spec.fr_service or spec.fr_church or spec.fr_historic is not None or spec.fr_fourviere is not None
                 or spec.fr_arques is not None or spec.fr_invalides_dome):
             out.append((spec, gmin, gmax))
             continue
