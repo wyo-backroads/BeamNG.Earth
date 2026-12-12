@@ -354,7 +354,33 @@ Z294_W = 0.50
 Z341_W, Z341_DASH, Z341_GAP = 0.50, 0.50, 0.25
 
 
-def french_gores(roads_):
+def link_forks(rows):
+    """A directed Y of three links has no non-link main road to own its gore."""
+    import furniture
+    import rampmerges
+
+    forks = {}
+    for arms in furniture._arms(rows).values():
+        if len(arms) != 3 or len({a[0] for a in arms}) != 3 or not all(a[1].dir for a in arms):
+            continue
+        if (np.ptp([a[3][2] for a in arms]) > rampmerges.HEIGHT
+                or any(dnp.norm(a[3][:2] - arms[0][3][:2]) > rampmerges.JOIN for a in arms)):
+            continue
+        incoming = [a for a in arms if not furniture._outbound(a)]
+        outgoing = [a for a in arms if furniture._outbound(a)]
+        if not incoming or not outgoing:
+            continue
+        (stem,), branches = sorted((incoming, outgoing), key=len)
+        if any(float(dnp.dot(stem[2], a[2])) > -.75 for a in branches):
+            continue
+        # The straighter branch is the reference. Only the other branch
+        # emits the chevrons, independent of the ordering of the map rows.
+        main, branch = sorted(branches, key=lambda a: (float(dnp.dot(stem[2], a[2])), a[0]))
+        forks[branch[0], branch[4]] = main[0], main[4]
+    return forks
+
+
+def french_gores(roads_, *, forks=None):
     """French channel lines and chevrons for directed same-level ramp gores.
 
     Work on the source paths so the chevron stations are stable across tiles.
@@ -367,12 +393,13 @@ def french_gores(roads_):
               if (franceroads.enabled(sp) and sp.cls in GORE_MAJOR and sp.kind == "paved"
                   and sp.oneway and not sp.link and len(p) >= 2)]
     out = []
-    if not majors:
+    links = [(fid, sp, np.asarray(p, np.float64), lon) for fid, sp, p, lon in roads_
+             if franceroads.enabled(sp) and franceroads.freeway_link(sp) and sp.kind == "paved" and len(p) >= 2]
+    if forks is None:
+        forks = link_forks(links) if len(links) >= 3 else {}
+    if not majors and not forks:
         return out
-    for fid, sp, p, _ in roads_:
-        if not (franceroads.enabled(sp) and franceroads.freeway_link(sp) and sp.kind == "paved" and len(p) >= 2):
-            continue
-        p = np.asarray(p, np.float64)
+    for fid, sp, p, _ in links:
         for end in (0, -1):
             e = p[end]
             q, s = _resample(p if end == 0 else p[::-1], 1.0)
@@ -384,7 +411,16 @@ def french_gores(roads_):
             delta /= max(float(dnp.norm(delta)), 1e-9)
             exit_ = (end == 0) == (sp.dir >= 0)
             hit, best = None, np.inf
-            for mid, ms, mp, x0, y0, x1, y1 in majors:
+            fork = forks.get((fid, end == 0))
+            candidates = majors
+            if fork is not None:
+                # Resolve the source pair against the actual pavement pieces.
+                # A split ground/bridge feature can have several rows per ID.
+                main, start = fork
+                candidates = [(mid, ms, mp, *mp[:, :2].min(0), *mp[:, :2].max(0))
+                              for mid, ms, mp, _ in links
+                              if mid == main and dnp.norm(mp[0 if start else -1, :2] - e[:2]) <= rampmerges.JOIN]
+            for mid, ms, mp, x0, y0, x1, y1 in candidates:
                 reach = ms.width / 2 + 1.5
                 if not (x0 - reach <= e[0] <= x1 + reach and y0 - reach <= e[1] <= y1 + reach):
                     continue
@@ -451,8 +487,8 @@ def french_gores(roads_):
                 far_edge = dnp.interp(aset[0], gore_stations, gore_distances) - rw
                 if not mw + gap <= side * aside[0] <= far_edge - gap:
                     continue
-                strokes.append(("stripe", stripe_width, np.stack([a, apex])))
-                strokes.append(("stripe", stripe_width, np.stack([apex, b])))
+                # One acceptance decision for both arms, even across a tile edge.
+                strokes.append(("stripe", stripe_width, np.stack([a, apex, b])))
             out.append(((mid, fid), strokes))
     return out
 

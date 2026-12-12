@@ -444,7 +444,7 @@ def plans(rows, terminals=None, geometry=None, pavement=None, *, french_paint=Tr
     return out
 
 
-def ground(frame, cells, urban=None, widths=None, left_hand=False, *, french_paint=True):
+def ground(frame, cells, urban=None, widths=None, left_hand=False, *, french_paint=True, with_forks=False):
     """Cached full source neighbourhood; tile bounds never enter the layout."""
     import roads
     import mapgeom
@@ -515,11 +515,22 @@ def ground(frame, cells, urban=None, widths=None, left_hand=False, *, french_pai
             tp = roads.joint_desc(copies[fid], lambda f: roads.road_tapers(f, urban, widths, left_hand))
             w = roads.taper_widths(spec.width, tp, lon, lat) if tp else spec.width
             return placed(fid, spec, pts, lon, lat), spec.width if w is None else w
+        # A long Y can put the chevrons a tile beyond the third arm.
+        # Retain only the directed pairs, leaving actual geometry to the
+        # local pavement, height and clearance checks.
+        forks = {}
+        if regional:
+            import markings
+            links = [row for row in rows if franceroads.enabled(row[1]) and franceroads.freeway_link(row[1])
+                     and row[1].kind == "paved"]
+            if len(links) >= 3:
+                forks = markings.link_forks(links)
         return plans(rows, terminals, remembered("g", geometry), remembered("p", pavement),
-                     french_paint=french_paint)
+                     french_paint=french_paint), forks
     owner = getattr(urban, '__self__', None)
     regional = bool(french_paint and franceroads.ON)
-    return _cache.get(frame, cells, (urban, widths, bool(left_hand), getattr(owner, 'epoch', 0), regional), build)
+    result = _cache.get(frame, cells, (urban, widths, bool(left_hand), getattr(owner, 'epoch', 0), regional), build)
+    return result if with_forks else result[0]
 
 
 def _outside(line, metric):

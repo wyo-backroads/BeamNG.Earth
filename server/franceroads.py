@@ -181,7 +181,7 @@ def edge_inset(spec):
 def paint_layout(spec):
     """Lanes between the edge stripes, shared with gantry and toll placement."""
     import roads
-    if not motorway_mainline(spec):
+    if not (motorway_mainline(spec) or freeway_link(spec)):
         return roads.lane_layout(spec)
     # The generic French rural width includes the shoulder. Counting it
     # would invent lanes and put the dividers too close to the edges.
@@ -393,7 +393,29 @@ def recall_polygons(pts, s, direction):
     yield world([(-.76, 1.45), (-.5, 3.), (.12, 1.85)])
 
 
-def paint(spec, pts, osm=None, *, ws=None, phase=0., lane_growth=None, edge_axis=None, interchange=False):
+def source_phase(frame, feats, i, spec, pts, phase):
+    """Keep motorway dash stations on the source alignment across deck cuts."""
+    import mapgeom
+    import rampmerges
+    import roads
+
+    if not (enabled(spec) and (motorway_mainline(spec) or freeway_link(spec))):
+        return phase
+    if not any(kind == "bridge" and (a > 0 or b < 1) for a, b, kind in roads.level_ranges(feats, i)):
+        return phase
+    rings = [ring for part in feats.parts(i) for ring in part if len(ring) >= 2]
+    if len(rings) != 1:
+        return phase
+    east, north = mapgeom.enu_xy(feats, frame, rings[0])
+    axis = np.c_[east, north, np.zeros(len(east))]
+    station, _, _, _, distance = rampmerges.project(axis, pts[:1])
+    if distance[0] > spec.width / 2:
+        return phase
+    return phase + max(0., float(station[0]))
+
+
+def paint(spec, pts, osm=None, *, ws=None, phase=0., lane_growth=None, edge_axis=None, interchange=False,
+          signed_approach=None):
     """roads.extras tuples. Whole-road phases; geometry-inferred fallback is explicit.
 
     Where OSM describes overtaking, it wins for the entire mapped feature. Without
@@ -434,6 +456,28 @@ def paint(spec, pts, osm=None, *, ws=None, phase=0., lane_growth=None, edge_axis
         ws, phase, lane_growth, edge_axis = None, 0., None, None
     wv = spec.width if ws is None else np.asarray(ws, np.float64)
     edge_axis = pts if edge_axis is None else edge_axis
+    start_lane = 0.
+    if signed_approach is not None:
+        import lanesections
+        cut, tags = signed_approach
+        start_lane = length * cut
+        # Ease the edge lines out before the signed stretch, on the same
+        # asphalt. The original feature remains intact for grading and AI.
+        prior = edge_inset(spec._replace(lanes=1))
+        spec = spec._replace(lanes=2)
+        reach = min(start_lane, 2 * (prior - edge_inset(spec)) * roads.TAPER_M_PER_M)
+        # A sparse, straight source way can have no vertex at the taper.
+        # Insert paint samples here only, so its edges do not widen for
+        # hundreds of metres before the second lane actually starts.
+        if ws is None and reach > 0. and not np.any((ss > start_lane - reach) & (ss < start_lane)):
+            samples = np.unique(np.r_[ss, np.linspace(start_lane - reach, start_lane, 7)])
+            edge_axis = np.column_stack([dnp.interp(samples, ss, edge_axis[:, d]) for d in range(3)])
+        else:
+            samples = ss
+        taper = lanesections._ease(samples, start_lane, (0., reach), (0., 0.))
+        wv = wv - 2 * (prior - edge_inset(spec)) * taper
+        osm = {**osm, **tags}
+        no_lanes = str(tags.get("lane_markings", "")).lower() == "no"
     drive, lanes = paint_layout(spec)
     scale = 1. if ws is None else np.maximum(drive + wv - spec.width, .5) / max(drive, .5)
 
@@ -488,7 +532,9 @@ def paint(spec, pts, osm=None, *, ws=None, phase=0., lane_growth=None, edge_axis
                 if from_edge <= turning * drive / lanes + 1e-5:
                     pattern = None if how else T2
                     stripe = 5 * u
-            line("lane", off * scale, pattern, room=room, stripe=stripe)
+            if start_lane and not how:
+                pattern, stripe = T2, 5 * u
+            line("lane", off * scale, pattern, a=start_lane, room=room, stripe=stripe)
         elif role == "centre" and spec.width >= 5.2:
             gap = (width + .1) / 2
             pattern = TP1 if spec.urban else T1
