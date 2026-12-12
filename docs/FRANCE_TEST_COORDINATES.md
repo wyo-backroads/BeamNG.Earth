@@ -4,6 +4,24 @@ Use **latitude, longitude** in the BeamNG.Earth map search. Spawn on a driving l
 
 **Rendered** means the position came from a server tile replay. **Mapped** and **reviewed** identify a source feature or a photo-based placement. **Approach** and **sample** are practical starting points. Inferred positions depend on the generated pavement, terrain and available clearance and can move slightly with map data updates.
 
+## French terrain and service-area checks
+
+Use the same camera, time of year, weather, traffic, resolution and shadow quality for each comparison. Wait for loading to finish. Drive once from a fresh start, then repeat on a warm cache and record the two runs separately. Keep existing caches when switching profiles.
+
+Dynamic cliffs are available by default. Respect any saved detail selections. For the coastal comparison select Extreme and bundled textures. Use `BNE_CLIFFS=off` for a control run. Toggle **Vegetation overhaul** under experimental graphics and restart the server. The startup override `BNE_VEG_OVERHAUL=on` takes priority over saved preferences. Remove it before testing the saved switch.
+
+| Stop | Latitude, longitude | What to check |
+| --- | --- | --- |
+| Saint-Chély-du-Tarn, Route de Meyrueis | `44.34120, 3.39880` (approximate) | Inspect the downhill fill from the opposite side. Check the shoulder, uphill wall and neighboring road levels. |
+| Sotteville-sur-Mer | `49.88766, 0.83012` | Move parallel to the coast and back. Check the rock crest and toe after loading, then at the change to distant terrain. |
+| Saint-Aubin-sur-Mer | `49.88401, 0.84812` | Compare verges and woodland with the vegetation overhaul off and on. Check nearby fields for furrows, relief and stray shrubs in both modes. |
+| D68 and Rue Jean Antheaume | `49.88158, 0.82959` | Drive both approaches. Check shared signposts, destinations, opposing arrows and sightlines. |
+| A89, Lintillac | `45.18055, 1.47484` | Head northeast through the lane drop at `45.18130, 1.47536`. Check both median stripes, edges, lane widths and ramp paint. |
+| Aire du Pays de Brive | `45.16088, 1.44215` | Drive through the Shell forecourt and test refueling on either side. Check the shop at `45.16075, 1.44032` and picnic area. |
+| A10, Orléans Saran and Gidy | `47.98005, 1.85896` | Follow the A10 south to `47.97692, 1.85912`. Drive a truck under the gallery on both carriageways. Check the building as it changes detail, then enter each forecourt via the corresponding exit. |
+
+For performance comparisons record average and 1% low FPS, frame-time spikes, GPU memory, server CPU and RAM, and the duration of visible tile loading. Keep the car speed and route fixed. The cliff debug overlay is for coverage diagnosis only. Turn it off for timing runs.
+
 ## A40 from the A404 fork to Sylans
 
 For the viaduct, drive east out of Chamoise and then back west toward the tunnel. Speed heads show a fixed value from the local limit or the reviewed reference. Digital message boards show their recorded text or a fixed French safety advisory.
