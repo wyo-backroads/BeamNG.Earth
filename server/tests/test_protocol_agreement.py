@@ -642,6 +642,8 @@ class ConstantsTest(unittest.TestCase):
         self.assertLessEqual(earthd.ANCHOR_CENTRE_MAX, modsim.REBASE["MAX_DISTANCE"] + 5000)
         # (the server skips a prefetch the mod would replace with a built block: Connection.ready_will_do)
         self.assertEqual(earthd.READY_STEPS, F["READY_STEPS"])
+        for key in ("CRUISE_READY_STEPS", "CRUISE_MIN_MPS", "CRUISE_MAX_MPS"):
+            self.assertEqual(getattr(earthd, key), F[key])
 
     def test_follow_tables_per_block_size(self):
         """M4 (docs/V1_4_SPEC.md §3.5): the server's predicted follow rule per block width is the mod's

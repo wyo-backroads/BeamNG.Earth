@@ -271,7 +271,7 @@ function M.decide(px, py, vx, vy, cx, cy, pending, now, retryAt, gate, latency)
   if M.centreAhead(px, py, vx, vy, cx, cy) then return nil end
   local tx, ty = M.target(px, py, vx, vy)
   if tx == cx and ty == cy then return nil end -- heading back towards the centre: nothing to gain
-  local r = M.preferReady(px, py, vx, vy, tx, ty, cx, cy, reach)
+  local r = M.preferReady(px, py, vx, vy, tx, ty, cx, cy, reach, latency)
   if r then return 'prepare', r[1], r[2], true end      -- (preferred: see retargets)
   return 'prepare', tx, ty
 end
@@ -282,6 +282,12 @@ end
 -- held the car for its ground, Indianapolis 2026-10-30).
 M.ready = {}
 M.READY_STEPS = 2       -- grid steps a ready block may be from the target (Chebyshev)
+-- At road speeds the next centre is usually three steps from the last.
+-- A two-step miss can then leave only a single grid step before another
+-- costly TerrainBlock swap. Match the server's normal prefetch radius.
+M.CRUISE_READY_STEPS = 1
+M.CRUISE_MIN_MPS = 25
+M.CRUISE_MAX_MPS = 70
 function M.setReady(list)
   local r = {}
   for _, c in ipairs(list or {}) do
@@ -292,11 +298,22 @@ end
 -- Pure (but for M.ready): the ready centre to ask for instead of the target (tx, ty), or nil: within READY_STEPS grid
 -- steps of it, keeping the player within reach, not the current centre; the nearest to the target, then the one
 -- furthest along the way the player goes.
-function M.preferReady(px, py, vx, vy, tx, ty, cx, cy, reach)
+function M.preferReady(px, py, vx, vy, tx, ty, cx, cy, reach, latency)
+  vx, vy = vx or 0, vy or 0
+  local steps = M.READY_STEPS
+  local v2 = vx * vx + vy * vy
+  -- Only narrow the search with ample collision runway. If the server
+  -- is slow or the request is late, keep the wider ready-block fallback.
+  if M.GRID == M.GRID_512 and v2 >= M.CRUISE_MIN_MPS ^ 2 and v2 <= M.CRUISE_MAX_MPS ^ 2
+    and M.cheb(px, py, cx, cy) < M.COMMIT_DIST
+    and M.timeTo(px, py, vx, vy, cx, cy, M.RECHECK_SAFE)
+      > max(latency or M.LATENCY_S, M.LATENCY_S) + M.RECHECK_SLACK_S then
+    steps = M.CRUISE_READY_STEPS
+  end
   local best, bd, ba = nil, math.huge, -math.huge
   for _, c in pairs(M.ready) do
     local d = M.cheb(c[1], c[2], tx, ty)
-    if d <= M.READY_STEPS * M.GRID and M.cheb(px, py, c[1], c[2]) <= reach and not (c[1] == cx and c[2] == cy) then
+    if d <= steps * M.GRID and M.cheb(px, py, c[1], c[2]) <= reach and not (c[1] == cx and c[2] == cy) then
       local along = (c[1] - px) * (vx or 0) + (c[2] - py) * (vy or 0)
       if d < bd or (d == bd and along > ba) then best, bd, ba = c, d, along end
     end

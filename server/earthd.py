@@ -785,6 +785,9 @@ PREFETCH_START = 200.0      # m (Chebyshev) from the block centre before prefetc
 # ground half the time (Indianapolis 2026-10-30); one predicted block was not enough
 PREFETCH_CHAIN = 4
 READY_STEPS = 2             # grid steps a built block may be from the mod's target and still be taken (follow.lua)
+CRUISE_READY_STEPS = 1      # follow.lua: avoid a cached substitute two steps short of the next 1 km block
+CRUISE_MIN_MPS = 25
+CRUISE_MAX_MPS = 70
 PREFETCH_PARALLEL = 2
 # The prefetch lane's block processes: two on a machine with the cores and memory for them (PREFETCH_PARALLEL's two
 # blocks then build at once; with one process they took turns and a third of the blocks asked at 140-165 mph were not
@@ -861,6 +864,8 @@ def prefetch_procs():
     import budget
     gb = budget.total_gb() or 0.0
     return 2 if (os.cpu_count() or 0) >= PREFETCH_PROCS_CPUS and gb >= PREFETCH_PROCS_GB and not budget.small() else 1
+
+
 READY_SET_M = 3000.0        # m: the built blocks round the player the mod is told of (terrain_ready_set)
 # The mod's terrain-follow rule (mod follow.lua): it asks once the player is more than
 # FOLLOW_PREPARE (Chebyshev) from the block centre, for snap256(player + v * FOLLOW_LEAD),
@@ -13665,7 +13670,14 @@ class Connection:
         is not built: each pose's prediction a grid step off the last built another block, 55 built for 24 asked for
         at 150 mph down Midtown (nyc_speed.py 2026-11-02)."""
         fast.require(578, "terrain ready block selection")
-        return fast._ef.terrain_ready_near(self, anchor, b, where, busy, READY_STEPS)
+        if where is None:
+            return False
+        # Prebuild the longer stride even if the client may have to take
+        # an older, shorter step in an emergency. Keep the native search.
+        vx, vy = self.vel
+        cruise = (self.s.follow.grid == heightmap.GRID_BY_M[1024.0] and
+                  CRUISE_MIN_MPS ** 2 <= vx * vx + vy * vy <= CRUISE_MAX_MPS ** 2)
+        return fast._ef.terrain_ready_near(self, anchor, b, where, busy, CRUISE_READY_STEPS if cruise else READY_STEPS)
 
     # --- far field ----------------------------------------------------------
 

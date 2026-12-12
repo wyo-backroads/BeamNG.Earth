@@ -9,6 +9,23 @@ import earthd  # noqa: E402
 
 
 class PrefetchChainTest(unittest.TestCase):
+    def test_short_ready_hop_does_not_cancel_highway_prefetch(self):
+        from types import SimpleNamespace as Obj
+        server = Obj(follow=earthd.FOLLOW_RULES[1024.0], hm={}, hm_inflight={})
+        conn = Obj(s=server, block=Obj(cx=0., cy=0.), vel=(45., 0.))
+
+        def covered(x):
+            return earthd.Connection.ready_will_do(conn, Obj(id=1), Obj(cx=384., cy=0.),
+                                                   (130., 0.), {(1, x, 0.)})
+
+        self.assertFalse(covered(128.))
+        self.assertTrue(covered(256.))
+        for conn.vel in [(9., 0.), (95., 0.)]:
+            self.assertTrue(covered(128.))
+        conn.vel = (45., 0.)
+        server.follow = earthd.FOLLOW_RULES[2048.0]
+        self.assertTrue(covered(128.))
+
     def test_chain(self):
         rule = earthd.FOLLOW_RULES[1024.0]                 # the 1 km block (by its width in metres)
         v = 223.0                                   # 500 mph, west

@@ -344,4 +344,29 @@ do
     .. tostring(a) .. ' ' .. tostring(tx) .. ' ' .. tostring(preferred))
   f.setReady({})
 end
+-- On a moving motorway approach a cached centre behind the target by two
+-- cells was making us install a terrain block that was immediately obsolete.
+lattice.configure(1024, 1.0)
+f.configure()
+do
+  local function request(x, v, latency)
+    return f.decide(x, 0, v, 0, 0, 0, nil, 0, 0, nil, latency)
+  end
+  f.setReady({{128, 0}})
+  local a, tx, _, chosen = request(130, 45, 0.1)
+  T.check(a == 'prepare' and tx == 384 and not chosen, 'prefer a full stride over a 128 m hop')
+  T.check(select(2, request(130, 45, 6)) == 128, 'slow server still takes a built block')
+  T.check(select(2, request(130, 95, .05)) == 128, 'very fast travel keeps the wide net')
+  T.check(f.preferReady(130, 0, nil, nil, 384, 0, 0, 0, 260)[1] == 128, 'unknown velocity keeps the wide search')
+  T.check(select(2, request(130, 9, .05)) == 128, 'town speed still reuses the cached block')
+  f.setReady({{128, 0}, {256, 0}})
+  local _, target, _, cached = request(130, 45, .05)
+  T.check(target == 256 and cached, 'reuse an adjacent ready centre')
+  f.setReady({{256, 0}})
+  T.check(select(2, request(269, 45, .05)) == 256, 'late request keeps the emergency fallback')
+  f.setReady({{0, -128}})
+  local _, x, y = f.decide(0, -130, 0, -62, 0, 0, nil, 0, 0, nil, .05)
+  T.check(x == 0 and y == -384, 'same policy when driving south')
+  f.setReady({})
+end
 T.done('test_follow')
