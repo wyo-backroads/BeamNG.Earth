@@ -542,6 +542,38 @@ do
 end
 trees.clear()
 
+do -- The movement shortcut must re-evaluate at each boundary and on independent camera/focus changes.
+  local saved = trees.RECHECK_M
+  trees.RECHECK_M = 0
+  local function at(d, view)
+    trees.update(4, {x = 128, y = 256 + d}, view)
+  end
+  trees.onRows(4, '0_0', {{0, 10, 10, 0, 0, 1, 12, .55}}, {'deciduous'})
+  at(750)
+  local t = trees.debugTiles()['4:0_0']
+  local untilM = t.stableUntil
+  at(710)
+  T.check(untilM and untilM == t.stableUntil and count() == 0, 'a settled distant tile can wait inside the same ring')
+  at(700)
+  T.check(count() == 1 and solidCount() == 0, 'enter the denser ring at its inclusive boundary')
+  at(750)
+  at(750, { x = 128, y = 128 })
+  T.check(count() == 1 and solidCount() == 0, 'the free camera wakes a settled tile without adding collision')
+  at(750)
+  T.check(count() == 0, 'leaving the free camera restores distance thinning')
+  at(470)
+  trees.setFoci({ { x = 128, y = 128, r = 320, trees = true } })
+  at(470)
+  T.check(solidCount() == 1, 'a remote vehicle can still add collision in the same frame')
+  trees.setFoci({})
+  at(470)
+  T.check(solidCount() == 0, 'remote collision leaves with the vehicle')
+  at(trees.SOLID_M)
+  T.check(solidCount() == 1, 'the local vehicle gains collision at the original radius')
+  trees.clear()
+  trees.RECHECK_M = saved
+end
+
 do -- a cap change at an unrelated distance does not rescan a settled tile
   trees.GROUP_MAX_M.unrelated_prop = 430
   trees.onRows(4, '0_0', {{0, 10, 10, 0, 0, 1, 12, 0}}, {'deciduous'})
@@ -1513,6 +1545,17 @@ do
   local farTile = trees.debugTiles()['g:' .. key]
   T.check(farTile and farTile.vegFar and not data, 'a far geotile has no ambience payload')
   T.check(trees.tileThreshold(100, farTile) == 0, 'far clumps disappear inside the normal tree stream')
+  T.check(trees.status().pending == 1, 'new far tile awaits its first pass')
+  trees.update(21, {x = 0, y = 0})
+  T.check(trees.status().pending == 0 and count() == 0, 'a correctly hidden far tile is not a backlog')
+  local function ring(d)
+    trees.update(21, {x = farTile.cx + farTile.half + d, y = farTile.cy})
+  end
+  ring(1000)
+  ring(1400)
+  T.check(count() == 1 and solidCount() == 0, 'distant clumps wake beyond the normal stream and stay non-colliding')
+  ring(1200)
+  T.check(count() == 0 and trees.status().pending == 0, 'return inside the stream hides the clump again')
   local rankFar, rankNear = trees.tileThreshold(3300, farTile), trees.tileThreshold(3300, { n = 1 })
   T.check(rankFar < rankNear and trees.tileThreshold(5500, farTile) < rankFar, 'two sparse far ring bands')
   local oldDistance = trees.distance

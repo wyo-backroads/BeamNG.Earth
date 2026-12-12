@@ -1804,6 +1804,21 @@ local function groupBand(t, d, physicalDistance)
   return bandSums[low - 1] + clump
 end
 
+-- An upper bound on how far boxDist can change between two passes is the distance
+-- the car travelled. Revisit a settled, non-colliding tile only once the car can
+-- have reached a rank, cap, clump or collision boundary. Take the whole range of
+-- possible forward leads for furniture, so turning or stopping cannot hide a change.
+local travel = { total = 0 }
+local function settledUntil(t, d)
+  local lower = t.capLower + (t.furn and M.PROP_LEAD_MAX_M or 0)
+  local slack = math.min(d - M.SOLID_M, d - lower, t.capUpper - d, math.abs(d - M.CLUMP_M))
+  if t.vegFar then slack = math.min(slack, math.abs(d - M.TILE_SEND_M * M.distanceScale())) end
+  local rings = t.vegFar and M.farRings or M.RINGS
+  for i = 1, #rings do slack = math.min(slack, math.abs(d - rings[i][1])) end
+  for i = 1, #M.TILE_CAP do slack = math.min(slack, math.abs(d - M.TILE_CAP[i][1])) end
+  if slack > .001 then return travel.total + slack - .001 end   -- (recheck ties even after long drives)
+end
+
 -- Origin rebase (core.lua finishRebase): each shown tile's Forest takes the rebase's transform (p_new = R*p + t), so
 -- its items show where they belong in the new frame at once, and the tile stays as a "ghost" until the new anchor's
 -- tiles over it are filled (or it is GHOST_FAR_M behind, or GHOST_MAX_S). Before, every tree went at the
@@ -2239,11 +2254,20 @@ function M.update(anchorId, player, view, frameMs, fill, cover)
     leadM = math.min(M.PROP_LEAD_MAX_M, psp * M.PROP_LEAD_S)
     lhx, lhy = (player.vx or 0) / psp, (player.vy or 0) / psp
   end
+  local single = not view and not M.REACH
+  for _, f in ipairs(foci) do if f.trees then single = false; break end end
+  if travel.x then
+    travel.total = travel.total + math.abs(player.x - travel.x) + math.abs(player.y - travel.y)
+  end
+  travel.x, travel.y = player.x, player.y
   local nOrder = 0
   for li = 1, #tileList do
     local key = tileList[li]
     local t = tiles[key]
     if (not t.geo and t.anchor ~= anchorId) or t.drop or t.flush then goto continue end     -- still being emptied
+    if single and t.stableUntil and travel.total < t.stableUntil and t.capRevision == capRevision
+        and not t.pending and not t.moved then goto continue end
+    t.stableUntil = nil
     do
       local dCar = boxDist(player, t)
       local dist = view and math.min(boxDist(view, t), dCar) or dCar
@@ -2293,6 +2317,8 @@ function M.update(anchorId, player, view, frameMs, fill, cover)
           end
         end
         oSort[nOrder] = M.orderKey(priority, nOrder)
+      elseif single and not near and not t.restore then
+        t.stableUntil = settledUntil(t, dist)
       end
     end
     ::continue::
@@ -2538,6 +2564,7 @@ function M.update(anchorId, player, view, frameMs, fill, cover)
       end
       t.band = band
       t.near = near
+      if single and not near and not t.restore and not skipped then t.stableUntil = settledUntil(t, dist) end
       if skipped then t.pending = true; t.scan = { from = skipped, want = want, band = band, near = near }; dirty = true end
     end
     ::nexttile::
@@ -2564,6 +2591,7 @@ function M.clear()
   end
   tiles, tileList, tileAt, frameN, dirty, lastPass = {}, {}, {}, 0, true, nil
   retirePending, retireAnchor = false, nil
+  travel = { total = 0 }
   liveItems = 0
 end
 
@@ -2575,6 +2603,7 @@ function M.reset()
   everMade, everN, savedN = {}, 0, 0
   dirty, lastPass = true, nil
   retirePending, retireAnchor = false, nil
+  travel = { total = 0 }
   liveItems = 0
 end
 
@@ -2690,7 +2719,8 @@ function M.status()
   local n, pending = #tileList, 0
   for li = 1, n do                       -- (a numeric loop: compiled; pairs runs in the interpreter)
     local t = tiles[tileList[li]]
-    if t.pending or t.shown == 0 then pending = pending + 1 end
+    -- A settled far tile in the detailed ring intentionally shows zero rows.
+    if t.pending or (t.shown == 0 and not (t.vegFar and t.groupsComplete)) then pending = pending + 1 end
   end
   return { tiles = n, items = M.itemCount(), pending = pending, made = M.made, removed = M.removed, errors = M.errors,
     forestCreateMs = forestCreateMs, forestCreateMaxMs = forestCreateMaxMs,
