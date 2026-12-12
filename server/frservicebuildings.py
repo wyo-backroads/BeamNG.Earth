@@ -36,7 +36,7 @@ def cache_parts(frame, box):
         return ()
     import frservices
 
-    return ('fr-aire-buildings-v1', frservices.facility_version())
+    return ('fr-aire-buildings-v2', frservices.facility_version())
 
 
 def _facility(ring, kind, areas, origin):
@@ -152,12 +152,48 @@ def draw(mesh, spec, gmin, gmax, looks, lite):
                 hi = top - .85 - level * spec.floor_h
                 facade._glazing(mesh, edge, .32, width - .32, hi - 2., hi, colors,
                                 0 if lite else min(16, int(width / 2.6)))
-        if entry and not lite:
+        if entry:
+            # Keep the fascia under the letters when a busy tile selects lite walls.
             mid = width * .5
+            centre = p + axis * mid + np.array([axis[1], -axis[0]]) * .42
+            b._box(mesh, centre, axis, min(width * .45, 3.6), .48, lintel, lintel + .38, trim)
+        if entry and not lite:
             facade._face(mesh, edge, mid - .98, mid + .98, z - .09, lintel, colors['charcoal'], .09)
             for d in (-.46, .46):
                 facade._face(mesh, edge, mid + d - .42, mid + d + .42, z + .08, lintel - .12,
                              colors['glass'], .10)
-            # Cantilevered rain hood, no legs on a footway or in a parking bay.
-            centre = p + axis * mid + np.array([axis[1], -axis[0]]) * .42
-            b._box(mesh, centre, axis, min(width * .45, 3.6), .48, lintel, lintel + .18, trim)
+
+
+LEGEND = {'food': 'Restaurant', 'coffee': 'Café', 'shop': 'Boutique', 'toilets': 'WC', 'information': 'Information',
+          'lodging': 'Hôtel', 'lobby': 'Galerie'}
+
+
+def add_labels(signs, items, origin):
+    """Print only the facilities of this entrance on its hood, with the shared sign atlas."""
+    import frroadmesh
+    import signmesh
+
+    mesh = None
+    for spec, _, grade in items:
+        if not spec.fr_service or spec.min_h > .5:
+            continue
+        ring = spec.ring
+        delta = np.roll(ring, -1, axis=0) - ring
+        lengths = np.linalg.norm(delta, axis=1)
+        door = _entrance(ring, lengths, spec.fr_service.forecourt)
+        if door is None:
+            continue
+        if mesh is None:
+            mesh, records = signs[0] if signs else (signmesh.Mesh(origin), [])
+        width = lengths[door]
+        ux, uy = delta[door] / width
+        xy = ring[door] + delta[door] * .5 + origin[:2]
+        lintel = grade + min(spec.height - .56, 3.1)
+        label = signmesh.Mesh(origin)
+        label.transform((*xy, lintel), (-uy, ux))
+        words = '  -  '.join(LEGEND[role] for role in spec.fr_service.uses)
+        frroadmesh.lettering(label, words, .19, .20, min(width * .90, 7.2) - .25, white=True, mixed=True,
+                             face_y=-.91)
+        if not mesh.append_mesh(label):
+            break
+    return [(mesh, records)] if mesh and mesh.t else signs

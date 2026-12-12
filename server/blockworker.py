@@ -2952,6 +2952,9 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
     if toll_plazas:
         import frtollsites
         signs = frtollsites.add_plazas(signs, toll_plazas, (x0, y0, 0.))
+    if frontage_country == "FR" and items:
+        import frservicebuildings
+        signs = frservicebuildings.add_labels(signs, items, (x0, y0, 0.))
     if buildings:
         signs = roadrecovery.detail('French gondola scenery', _add_gondolas, signs, frame, tx, ty, box, elev,
                                     _s.md, items, skip, near_roads, sign_obstacles, fallback=signs)

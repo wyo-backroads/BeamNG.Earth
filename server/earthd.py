@@ -4263,6 +4263,9 @@ class Server:
         if toll_plazas:
             import frtollsites
             signs = frtollsites.add_plazas(signs, toll_plazas, (x0, y0, 0.))
+        if frontage_country == "FR" and items:
+            import frservicebuildings
+            signs = frservicebuildings.add_labels(signs, items, (x0, y0, 0.))
         if bench_pavement is not None:
             import frbenches
             import roadrecovery

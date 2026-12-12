@@ -39,6 +39,12 @@ class Facilities(unittest.TestCase):
         s = shops[0][0]
         self.assertEqual(s.fr_service.uses, ('food', 'toilets'))
         self.assertEqual(s.roof, 'flat')
+        labels, = kit.add_labels([], shops, (8, -80, 0.))
+        letters, road_sign_records = labels
+        self.assertTrue(letters.t)
+        self.assertFalse(road_sign_records)
+        # The parking POI is north, so the letters sit on the north hood.
+        np.testing.assert_allclose(np.array(letters.p)[:, 1] - 80., 5.5 + .915, atol=.01)
         self.assertEqual(s.height, 5.2)
         full, lite, collision = b.build(shops), b.build(shops, lite=True), b.collision_mesh(shops)
         self.assertGreater(len(full[2]), len(lite[2]))
@@ -90,6 +96,7 @@ class AirePont(unittest.TestCase):
         self.assertEqual((len(west), len(east)), (1, 2))
         self.assertEqual(sorted(s.fr_service.uses[0] for s, *_ in west + east), ['gallery', 'lobby', 'lobby'])
         span = [item for item in east if item[0].fr_service.uses[0] == 'gallery']
+        self.assertEqual(kit.add_labels([], span, (-3, -80, 0.)), [])
         for mesh in (b.build(span), b.build(span, lite=True), b.collision_mesh(span),
                      b._sky_mesh(b._sky_simplify(span, copy=True))[0]):
             self.assertAlmostEqual(mesh[0][:, 2].min(), 13.5, places=3)
