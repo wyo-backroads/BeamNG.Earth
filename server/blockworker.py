@@ -1653,6 +1653,7 @@ def _roads_tile_cached(aid, lat, lon, zoom, tx, ty, out_dir, vfs_dir, sidewalks,
     import frtollsites
     import frgondolas
     import frmillau
+    import frservicebuildings
     import frsurfaces
     from cliffsettings import SETTINGS as cliff_settings
     frame = geodesy.EnuFrame(lat, lon)
@@ -1669,6 +1670,7 @@ def _roads_tile_cached(aid, lat, lon, zoom, tx, ty, out_dir, vfs_dir, sidewalks,
                     *_radar_key(country), bool(towns_on), roadwear.wear_key(wear, lat), bool(roadsmod.ROADS_IN_GROUND),
                     *_surf_tags(frame, *box), _nyc_key(frame, box) if buildings else None,
                     *(frtollsites.cache_parts(frame, box) if buildings else ()),
+                    *(frservicebuildings.cache_parts(frame, box) if buildings else ()),
                     *(frgondolas.cache_parts(frame, box) if buildings else ()),
                     *frmillau.cache_parts(frame, box), *frsurfaces.asphalt_cache_parts(frame, box),
                     *_sncf_key(frame, box, country), *_ev_clearance_key(gas_stations, country),
@@ -2797,7 +2799,9 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
         osm = getattr(_s.md, "picnic_osm", None)
         try:
             props.extend(picnic.rows(frame, infra_fn, land_fn, box, elev,
-                                     (lambda keys: osm.cells(keys, wait=False)) if osm is not None else None, bld_fn))
+                                     (lambda keys: osm.cells(keys, wait=False)) if osm is not None else None, bld_fn,
+                                     french_services=frontage_country == "FR" and euguardrails.enabled(),
+                                     roads=near_roads))
         except Exception as ex:
             log.warning("picnic: tile %s_%s: %s: %s", tx, ty, type(ex).__name__, ex)
         import busfurniture
@@ -3311,6 +3315,7 @@ def _geo_content_key(key, zoom, buildings, left_hand, mph, gas_stations, buried,
     import frtollsites
     import frgondolas
     import frmillau
+    import frservicebuildings
     import frsurfaces
     from cliffsettings import SETTINGS as cliff_settings
     z, gx, gy = geotiles.parse(key)
@@ -3336,6 +3341,7 @@ def _geo_content_key(key, zoom, buildings, left_hand, mph, gas_stations, buried,
                        ("rules", _ground_rules() if rules is None else rules),
                        _nyc_key(tile.frame, tile.box, cache_dir) if buildings else None,
                        *deck_key, *(frtollsites.cache_parts(tile.frame, tile.box) if buildings else ()),
+                       *(frservicebuildings.cache_parts(tile.frame, tile.box) if buildings else ()),
                        *(frgondolas.cache_parts(tile.frame, tile.box) if buildings else ()),
                        *frmillau.cache_parts(tile.frame, tile.box), *frsurfaces.asphalt_cache_parts(tile.frame),
                        *_sncf_key(tile.frame, tile.box, country), *_ev_clearance_key(gas_stations, country),
@@ -5159,12 +5165,14 @@ def far_buildings_tile(aid, lat, lon, zoom, tx, ty, out_dir, vfs_dir, lamp_regio
     this anchor's place before)."""
     import buildings as buildingsmod
     import frmillau
+    import frservicebuildings
     import revisit
     frame = geodesy.EnuFrame(lat, lon)
     box = roadsmod_tile_bbox(tx, ty)
     k = revisit.key("bldfar", *revisit.frame_parts(lat, lon), zoom, tx, ty,
                     _md_versions(True), lamp_region, bool(left_hand), _nyc_key(frame, box),
-                    *buildingsmod.far_toll_roof_stamp(frame, box), *frmillau.cache_parts(frame, box))
+                    *buildingsmod.far_toll_roof_stamp(frame, box), *frservicebuildings.cache_parts(frame, box),
+                    *frmillau.cache_parts(frame, box))
     return _revisit_tile("bldfar", k, aid, tx, ty, out_dir, vfs_dir, f"bldfar_{aid}_{tx}_{ty}.json",
                          lambda: buildingsmod.far_tile(frame, tx, ty, _s.md,
                                                        lambda la, lo: ground(frame, la, lo, _s.dem.sample(la, lo, zoom)),
@@ -5180,6 +5188,7 @@ def skyline_tile(aid, lat, lon, zoom, ux, uy, out_dir, vfs_dir, lamp_region=None
     built in this anchor's place before)."""
     import buildings as buildingsmod
     import frmillau
+    import frservicebuildings
     import revisit
     frame = geodesy.EnuFrame(lat, lon)
     u = buildingsmod.SKY_UNIT
@@ -5187,7 +5196,8 @@ def skyline_tile(aid, lat, lon, zoom, ux, uy, out_dir, vfs_dir, lamp_region=None
     _, _, sx1, sy1 = roadsmod_tile_bbox(ux * u + u - 1, uy * u + u - 1)
     box = (sx0, sy0, sx1, sy1)
     k = revisit.key("bldsky", *revisit.frame_parts(lat, lon), zoom, ux, uy, _md_versions(True), lamp_region,
-                    *buildingsmod.far_toll_roof_stamp(frame, box), *frmillau.cache_parts(frame, box))
+                    *buildingsmod.far_toll_roof_stamp(frame, box), *frservicebuildings.cache_parts(frame, box),
+                    *frmillau.cache_parts(frame, box))
     return _revisit_tile("bldsky", k, aid, ux, uy, out_dir, vfs_dir, f"bldsky_{aid}_{ux}_{uy}.json",
                          lambda: buildingsmod.skyline_tile(frame, ux, uy, _s.md,
                                                            lambda la, lo: ground(frame, la, lo, _s.dem.sample(la, lo, zoom)),
@@ -5456,17 +5466,21 @@ def far_geo(kind, gx, gy, gzoom, out_dir, vfs_dir, lamp_region=None):
     import json
     import buildings as buildingsmod
     import frmillau
+    import frservicebuildings
     import geotiles
     import revisit
     z = far_geo_zoom(kind)
     tile = geotiles.geobox(gx, gy, z)
     names = far_geo_names(kind, tile.key)
     style = buildingsmod.PACK_STYLE if kind == "bldpack" else "lite"
-    toll_stamp = buildingsmod.far_toll_roof_stamp(tile.frame, tile.box) if kind in ("bldfar", "bldpack", "bldsky") else ()
+    building_stamp = ()
+    if kind in ("bldfar", "bldpack", "bldsky"):
+        building_stamp = (buildingsmod.far_toll_roof_stamp(tile.frame, tile.box)
+                          + frservicebuildings.cache_parts(tile.frame, tile.box))
     k = revisit.key(kind, "g", tile.key, int(gzoom), _md_versions(kind != "brfar"), lamp_region,
                     _nyc_key(tile.frame, tile.box) if kind in ("bldfar", "bldpack") else None,
                     *((f"style={style}",) if style != "lite" else ()),     # (the lite packs' keys as before)
-                    *toll_stamp, *(_bldhz_key(gx, gy) if kind == "bldhz" else ()),
+                    *building_stamp, *(_bldhz_key(gx, gy) if kind == "bldhz" else ()),
                     *frmillau.cache_parts(tile.frame, tile.box))
     frame_ll = (float(tile.frame.lat0), float(tile.frame.lon0))
     got = revisit.load(_s.cache_dir, kind, k)

@@ -4157,7 +4157,8 @@ class Server:
             try:
                 props.extend(picnic.rows(anchor.frame, infra_fn, land_fn, box, elev,
                                          (lambda keys: osm.cells(keys, wait=False)) if osm is not None else None,
-                                         bld_fn))
+                                         bld_fn, french_services=frontage_country == "FR" and euguardrails.enabled(),
+                                         roads=near_roads))
             except Exception as ex:
                 log.warning("picnic: tile %s_%s: %s: %s", tx, ty, type(ex).__name__, ex)
             import busfurniture
