@@ -80,6 +80,35 @@ T.check(trees.GHOST_FAR_M == math.floor(1280 * 2.2 + 0.5) + 256, 'tree ghosts ke
 T.check(groundcover.distance == 1.5 and groundcover.density == 2.0, 'grass: far and dense')
 T.check(enginepref.level == 'extreme' and vr['$pref::TS::detailAdjust'] == 3.0, 'object detail: 3 in our level')
 T.check(g.viewM == 0, 'Extreme: the real horizon (no far field cap)')
+-- A smooth swap can use the normal base size without lowering the terrain
+-- grid, vegetation quality or the user's saved photo preference.
+settings.set('softTerrainSwaps', true)
+T.check(settings.get('groundPhoto') == '4096' and settings.serverGraphics().photoPx == 2048
+  and sent[#sent].photoPx == 2048, 'smooth swaps limit the negotiated base only')
+T.check(settings.get('quality') == 'extreme' and settings.serverGraphics().treeScale == g.treeScale,
+  'upload limit leaves the rest of Extreme intact')
+settings.set('limitGroundUploads', false)
+T.check(settings.serverGraphics().photoPx == 4096, 'allow full photo with the shadow skip')
+do
+  local before, get, base = beamngEarth_settings, terrain.get, terrain.BASE_TEX_SIZE
+  beamngEarth_settings = settings
+  terrain.get, terrain.BASE_TEX_SIZE = function() return {} end, 4096
+  settings.set('limitGroundUploads', true)
+  local report = require('beamngEarth/reportsend')
+  T.check(sent[#sent].photoPx == 4096 and report.config().groundPhotoPx == 4096,
+    'the running level and report still use the installed size')
+  terrain.get, terrain.BASE_TEX_SIZE = get, base
+  T.check(report.config().groundPhotoPx == 2048 and settings.get('groundPhoto') == '4096',
+    'next level reports the smaller negotiated size, keeping the saved preference')
+  beamngEarth_settings = before
+end
+settings.set('limitGroundUploads', true)
+T.check(settings.serverGraphics().photoPx == 2048, 'limit can be restored')
+settings.set('groundPhoto', '1024')
+T.check(settings.serverGraphics().photoPx == 1024, 'no upsampling of lighter settings')
+settings.setQuality('extreme')
+settings.set('softTerrainSwaps', false)
+T.check(settings.serverGraphics().photoPx == 4096, 'original resolution outside smooth mode')
 settings.setQuality('low')
 T.check(settings.serverGraphics().viewM == 40000 and sent[#sent].viewM == 40000,
   'Low: the fixed 40 km view caps the server\'s far field too')

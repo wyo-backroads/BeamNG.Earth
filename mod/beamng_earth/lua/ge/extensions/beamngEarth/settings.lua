@@ -122,6 +122,7 @@ M.SCHEMA = {
   -- block move redraws the sun's cached shadow map (~6-14 ms once): off on the Low and Medium presets
   terrainShadows = { kind = 'bool', default = true, label = 'Ground shadows' },
   softTerrainSwaps = { kind = 'bool', default = false, label = 'Smooth ground swaps' },
+  limitGroundUploads = { kind = 'bool', default = true, label = 'Limit 4K ground uploads' },
   -- the grass's reach (groundcover.lua DISTANCE)
   grassDistance = { kind = 'enum', default = 'normal', values = { 'near', 'normal', 'far' }, label = 'Grass draw distance' },
   -- the engine's shape detail in our level (enginepref.lua: $pref::TS::detailAdjust; 'game': the game's Mesh Quality)
@@ -344,7 +345,7 @@ M.SCHEMA = {
   updateDismissed = { kind = 'string', default = '', maxLen = 40, label = 'Update notice dismissed (version)' },
   devNoticeSeen = { kind = 'string', default = '', maxLen = 40, label = 'Development build notice seen (version)' },
 }
-M.ORDER = { 'quality', 'naturalCliffs', 'cliffRoadCuts', 'cliffDetail', 'cliffTextures', 'terrainDetail', 'lodPx', 'groundPhoto', 'groundSource', 'groundGrid', 'terrainShadows', 'softTerrainSwaps', 'trees', 'treeDistance', 'buildingDistance', 'objectDetail',
+M.ORDER = { 'quality', 'naturalCliffs', 'cliffRoadCuts', 'cliffDetail', 'cliffTextures', 'terrainDetail', 'lodPx', 'groundPhoto', 'groundSource', 'groundGrid', 'terrainShadows', 'softTerrainSwaps', 'limitGroundUploads', 'trees', 'treeDistance', 'buildingDistance', 'objectDetail',
   'grassDistance', 'nightLights', 'roadDetail', 'distantTraffic', 'distantTrafficWithoutTraffic', 'distantTrafficQuality', 'rebaseDistance',
   'viewDistanceMode', 'viewDistanceKm', 'hazeStrength', 'skyMode', 'seasonDate', 'clouds',
   'weatherMode', 'weatherPreset', 'weatherIntensity', 'weatherChange', 'weatherPrecip', 'rainVisibility', 'weatherStormLight',
@@ -775,6 +776,15 @@ function M.reapplyView()
   applyViewDistance(M.fixedViewM() ~= nil)
 end
 
+-- The engine binds one base slice per material on every terrain move. Keep the
+-- saved preset (including Extreme) intact. setPhotoSize queues a changed size
+-- for the next level, so the server never sends a size the live block cannot use.
+local function requestedPhotoSize()
+  local n = tonumber(values.groundPhoto)
+  if values.softTerrainSwaps and values.limitGroundUploads then return math.min(n, 2048) end
+  return n
+end
+
 -- The server's graphics knobs now ({ lodScale, lodPx, treeScale, buildingScale, photoPx, viewM }: core.sendGraphics). photoPx: the
 -- ground photo size of the block in the level now, or of the next one (terrain.photoSize).
 function M.serverGraphics()
@@ -785,7 +795,7 @@ function M.serverGraphics()
     lodPx = tonumber(values.lodPx) or 0,
     treeScale = okT and trees.distanceScale and trees.distanceScale(values.treeDistance) or 1.0,
     buildingScale = M.BUILDING_DISTANCE[values.buildingDistance] or 1.0,
-    photoPx = okR and terrain.photoSize and terrain.photoSize() or tonumber(values.groundPhoto),
+    photoPx = okR and terrain.photoSize and terrain.photoSize() or requestedPhotoSize(),
     -- a fixed view distance: the far field's radius at most (nothing past it is drawn); 0 = the real horizon
     viewM = values.viewDistanceMode == 'fixed' and values.viewDistanceKm * 1000 or 0,
   }
@@ -794,6 +804,12 @@ end
 local function sendGraphics()
   local core = ext('beamngEarth_core')
   if core and core.sendGraphics then core.sendGraphics() end
+end
+
+local function applyPhotoSize()
+  local terrain = require('beamngEarth/terrain')
+  terrain.setPhotoSize(requestedPhotoSize())
+  sendGraphics()
 end
 
 local function inOurLevel()
@@ -895,13 +911,16 @@ M.APPLY = {
   terrainDetail = sendGraphics,
   lodPx = sendGraphics,
   buildingDistance = sendGraphics,
-  groundPhoto = function(v)
-    require('beamngEarth/terrain').setPhotoSize(tonumber(v))
-    sendGraphics()
-  end,
+  groundPhoto = applyPhotoSize,
   grassDistance = function(v) require('beamngEarth/groundcover').setDistance(v) end,
   terrainShadows = function(v) require('beamngEarth/terrain').setCastShadows(v) end,
-  softTerrainSwaps = function(v) require('beamngEarth/terrain').setSoftTerrainSwaps(v) end,
+  softTerrainSwaps = function(v)
+    require('beamngEarth/terrain').setSoftTerrainSwaps(v)
+    if values.limitGroundUploads and values.groundPhoto == '4096' then applyPhotoSize() end
+  end,
+  limitGroundUploads = function()
+    if values.softTerrainSwaps and values.groundPhoto == '4096' then applyPhotoSize() end
+  end,
   objectDetail = function(v) require('beamngEarth/enginepref').setLevel(v, inOurLevel()) end,
   nightLights = function(v) require('beamngEarth/nightlights').setLightCount(v) end,
   distantTraffic = function(v) require('beamngEarth/trafficvisuals').setEnabled(v) end,

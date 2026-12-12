@@ -163,6 +163,9 @@ function M.config()
   local S = rawget(_G, 'beamngEarth_settings')
   local read = rawget(_G, 'jsonReadFile')
   if S and S.FILE and read then c.modSettings = plain(try(read, S.FILE), 3) end
+  -- The active block can still use the previous size until the next level load.
+  local graphics = S and S.serverGraphics and try(S.serverGraphics)
+  if type(graphics) == 'table' then c.groundPhotoPx = tonumber(graphics.photoPx) end
   local mm = rawget(_G, 'core_modmanager')
   local mods = mm and try(mm.getMods)
   if type(mods) == 'table' then
