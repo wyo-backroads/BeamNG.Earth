@@ -66,7 +66,9 @@ class RevisitTest(unittest.TestCase):
                         mock.patch.object(roads, "_level_ranges_many", side_effect=AssertionError("made again")):
                     self.assertEqual(roads.road_specs(b_feats), a)
                     self.assertEqual([roads.level_ranges(b_feats, i) for i in range(2)], ra)
-                self.assertEqual(b_feats.__dict__["_road_specs"][(None, None, False)], a)
+                # French roads and European streets add their versions to the shared facts key.
+                key = roads._street_spec_key(None, None, False)
+                self.assertEqual(b_feats.__dict__["_road_specs"][key], a)
                 self.assertEqual([roads.level_ranges(b_feats, i) for i in range(2)], ra)
                 self.assertEqual(b_feats.__dict__.get("_ranges_state"), "done")
             finally:
