@@ -184,6 +184,16 @@ pub fn block_carve<'py>(
                 let bed = (lv[i] - d[i]) as f64;
                 out.get_or_insert_with(|| z.to_vec())[i] = if z[i].is_nan() || z[i] < bed {
                     z[i]
+                } else if lv[i] == 0. && d[i] > 0. && d[i] < 0.30 && z[i] > 0.25 {
+                    // A bilinear fraction of the first wet pixel used to carve
+                    // the whole dry bank, printing the raster staircase into the
+                    // coast. Ease only elevated land at the ocean edge, over
+                    // 1–2 m at the bathymetric / generic shore slopes. Leave
+                    // low tidal flats, lakes, river banks and deep water alone.
+                    let u = f64::from(d[i]) / 0.30;
+                    let dry = (1.0 - u) * (1.0 - u) * (1.0 + 2.0 * u);
+                    let high = ((z[i] - 0.25) / 0.75).min(1.0);
+                    bed + (z[i] - bed) * dry * high
                 } else {
                     bed
                 };

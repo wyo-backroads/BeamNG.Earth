@@ -71,6 +71,29 @@ class Batter(unittest.TestCase):
         self.assertIs(grading._Planner._batter_window(planner, full, x, y), local)
         self.assertEqual(len(reads), 1)
 
+    def test_unwalled_downhill_fill_fades_across_the_slope(self):
+        # A finite offset without a wall top is the downhill sharp_cuts probe.
+        # Its binary stop left a >5 m step on a 0.82 grade at the D986-like bank.
+        upper = road()
+        upper.cut = np.full((len(upper.xy) - 1, 6), np.nan)
+        upper.cut[:, 0] = 7.
+        ground = lambda x, y: -.82 * y
+        pack = packed([upper], ground)
+        ys = np.arange(0., 24., .25)
+        z = self.profile(pack, ground, ys)
+        self.assertLess(np.max(np.abs(np.diff(z))), .55)
+        self.assertTrue(np.all(np.diff(z) <= 1e-9))
+        np.testing.assert_array_equal(z[ys <= upper.half], 0.)
+        far = ys >= upper.half + grading.T_MAX
+        np.testing.assert_array_equal(z[far], ground(0., ys[far]))
+        for chunk in np.array_split(np.arange(len(ys)), 3):
+            np.testing.assert_array_equal(self.profile(pack, ground, ys[chunk]), z[chunk])
+
+        lower = road(y0=13., z=-10., rid=2)
+        pair = packed([upper, lower], ground)
+        levels = self.profile(pair, ground, np.array([0., 3., 10., 13., 16.]))
+        np.testing.assert_allclose(levels, [0., 0., -10., -10., -10.], atol=1e-8)
+
     def test_side_slope_profile(self):
         # a road across a 0.3 side slope: a cut on +y, a fill on -y; the stock maps' strip, crest and 1:2 batter
         def ground(x, y):

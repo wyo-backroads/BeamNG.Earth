@@ -111,6 +111,22 @@ class SeaCarveTest(unittest.TestCase):
         d = self.sc.depth(np.full(61, south(12)), lons)
         self.assertLess(float(np.abs(np.diff(d)).max()), 0.05, d)
 
+    def test_shallow_ocean_edge_has_no_full_height_step(self):
+        import fast
+        # A raised DEM pixel at a fractional shoreline. Deep samples and
+        # underwater terrain, lakes, and river banks retain their own rules.
+        d = np.linspace(0., .36, 37, dtype=np.float32)
+        z = np.full(d.shape, 5.)
+        out = fast._ef.block_carve(z, d, np.zeros_like(d))
+        self.assertEqual(out[0], z[0])
+        self.assertLess(np.max(np.abs(np.diff(out))), .35)
+        self.assertTrue(np.all(np.diff(out) < 0.))
+        np.testing.assert_array_equal(out[-3:], -d[-3:])
+        other = fast._ef.block_carve(np.array([-.5, 11., 3., .01]),
+            np.array([.1, .125, -.125, .125], np.float32),
+            np.array([0., 10., 2., 0.], np.float32))
+        np.testing.assert_array_equal(other, [-.5, 9.875, 2.125, -.125])
+
     def test_carve(self):
         lat = np.array([south(-50), south(50)])
         lon = np.full(2, LON0)

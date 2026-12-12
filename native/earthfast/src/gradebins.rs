@@ -471,7 +471,12 @@ fn pair1(st: &mut Pt, g: &Seg, q: &Pre, p: &Prm, far1: f64) {
     // pit beside the arch, 2026-10-17)
     // (on a cutting's side the core ends at its wall; where the ground falls away there the road ends)
     let hs = if cwall.is_finite() { q.h.min(cwall) } else { q.h };
-    let drop = cwall.is_finite() && !ctop.is_finite() && d > cwall;
+    // A downhill probe (offset with no wall top) does not by itself establish
+    // a retaining wall. On the unwalled batter remainder, let the existing
+    // slope weight reach zero instead of cutting several metres of fill off at
+    // the probe. Keep the hard bands at other roads, walls and structures.
+    let drop = cwall.is_finite() && !ctop.is_finite() && d > cwall
+        && (p.wall_ahead > 0.0 || g.open || g.abut || st.beff >= target);
     let wall = st.beff - target > p.wall_cut && ahead < side && ahead < p.wall_ahead;
     let tt = if wall { p.wall_t }
              else if g.steep { (p.steep_run * (target - st.beff).abs()).clamp(p.steep_t_min, p.t_max) }
