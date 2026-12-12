@@ -82,16 +82,22 @@ def _inventory():
     """One facility record per closed OSM site, independent of approach count."""
     try:
         doc = json.loads(gzip.decompress(FACILITIES.read_bytes()))
-        if doc['format'] != 1:
+        if doc['format'] != 1 or not doc['areas']:
             return {}, {}, {}
-        index = defaultdict(list)
-        for ident, site in doc['areas'].items():
+        # Batch projection once per process. Per-site cell queries would call
+        # the native lat/lon kernels thousands of times on the first tile.
+        bounds = []
+        for site in doc['areas'].values():
             site['icons'] = tuple(site['icons'])
             ring = site['ring'] = np.asarray(site['ring'], float)
-            west, south = ring.min(axis=0)
-            east, north = ring.max(axis=0)
-            for cell in mapcells.cells_for_bbox(south, west, north, east):
-                index[cell].append(ident)
+            bounds.append((*ring.min(axis=0), *ring.max(axis=0)))
+        west, south, east, north = np.asarray(bounds).T
+        ranges = mapcells.bbox_ranges(south, west, north, east)
+        index = defaultdict(list)
+        for ident, x0, x1, y0, y1 in zip(doc['areas'], *ranges):
+            for y in range(y0, y1+1):
+                for x in range(x0, x1+1):
+                    index[mapcells.CellKey(mapcells.ZOOM, x, y)].append(ident)
         # Name matches are tied to a specific snapshot of directed ramps.
         extra = doc['extra_ramps'] if doc['service_sha256'] == version()[1] else {}
         return doc['areas'], dict(index), extra

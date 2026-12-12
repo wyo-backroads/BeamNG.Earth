@@ -8,6 +8,9 @@ table or picnic area gets a grill beside it, and a point tagged amenity=bbq gets
 park with neither is left empty. A picnic area bigger than a clearing is left to its mapped tables, so a
 city park is not filled with furniture. A table or grill that lands inside a drawn building is left
 out; a courtyard (a hole in the footprint) is not inside.
+
+Mapped French motorway picnic spots need no park. Only their point locations
+are used, with no inferred grills or scatter on service area polygons.
 """
 import hashlib
 import json
@@ -370,7 +373,34 @@ def _layer_marks(feats):
     return out
 
 
-def rows(frame, infra_fn, land_fn, box, elev, osm_fn=None, bld_fn=None):
+def _service_spots(frame, box):
+    """Deduplicate overlapping site inventories before assigning table ownership."""
+    import frservices
+
+    x0, y0, x1, y1 = box
+    h = NEAR_TABLE_M
+    areas = frservices.areas(frame, (x0-h, y0-h, x1+h, y1+h))
+    spots = sorted((f"{area['osm_site']}/{i}", x, y) for area in areas
+                   for i, (kind, x, y) in enumerate(area['pois']) if kind == 'picnic')
+    # The shipped table has a 2.44 m diagonal. Resolve every conflict with
+    # earlier source IDs, even when the other spot belongs to a neighbour.
+    return [(key, x, y) for i, (key, x, y) in enumerate(spots)
+            if not any((x-a)**2 + (y-b)**2 < 2.6**2 for _, a, b in spots[:i])]
+
+
+def _service_tables(frame, box, service, roads, loaded, covers):
+    import parking
+    import signplacement
+
+    candidates = [(key, x, y) for key, x, y in service if _in_box(x, y, box)]
+    if not candidates:
+        return []
+    lanes = [(spec.width / 2., line) for _, spec, line, _ in roads]
+    occupied = signplacement.pavement(lanes, [*parking.lot_rings(frame, loaded), *(c[4] for c in covers)])
+    return [(G_TABLE, x, y, _yaw_of(key, "table")) for key, x, y in candidates if occupied.clear((x, y), 1.45)]
+
+
+def rows(frame, infra_fn, land_fn, box, elev, osm_fn=None, bld_fn=None, *, french_services=False, roads=()):
     """Forest rows [group, x, y, z, yaw, scale, height, rank] of picnic tables and grills whose
     mapped spot is inside box and inside a park. osm_fn(keys) is the OpenStreetMap picnic features
     of those map cells (picnicsource.Source.cells), or None. bld_fn(key) is the buildings of a map
@@ -448,9 +478,14 @@ def rows(frame, infra_fn, land_fn, box, elev, osm_fn=None, bld_fn=None):
                 if not _in_box(x, y, box) or not _in_park(parks, x, y):
                     continue
                 (tables if mark == "table" else grills).append((fid, x, y))
-    taken = [(x, y) for _, x, y in tables]
-    covers = _covers(frame, bld_fn, keys) if bld_fn is not None and (tables or sites or grills) else []
-    pending = []
+    service = _service_spots(frame, box) if french_services else []
+    if service:
+        # A mapped picnic point can also be reported by park infrastructure.
+        tables = [(fid, x, y) for fid, x, y in tables
+                  if not any((x-a)**2 + (y-b)**2 < 2.6**2 for _, a, b in service)]
+    taken = [(x, y) for _, x, y in tables + service]
+    covers = _covers(frame, bld_fn, keys) if bld_fn is not None and (tables or sites or grills or service) else []
+    pending = _service_tables(frame, box, service, roads, loaded, covers) if service else []
     for fid, x, y in tables:
         pending.extend(_emit(fid, x, y, True, True, covers))
     for fid, ring in sites:

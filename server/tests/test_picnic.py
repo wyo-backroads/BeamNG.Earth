@@ -5,6 +5,7 @@ import os
 import struct
 import sys
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
@@ -104,6 +105,38 @@ class PlaceTest(unittest.TestCase):
     def _wkb(self, x, y):
         lat, lon, _ = self.frame.enu_to_geodetic(np.array([x]), np.array([y]), np.array([0.0]))
         return struct.pack("<BIdd", 1, 1, float(lon[0]), float(lat[0]))
+
+    def service_rows(self, points, box=(0., 0., 100., 100.), land=None, infra=None, bld=None, roads=()):
+        area = dict(osm_site="w10", pois=points)
+        with patch("frservices.areas", return_value=[area]):
+            return picnic.rows(self.frame, lambda k: infra, lambda k: land, box,
+                               lambda la, lo: np.full(np.shape(la), 5.), bld_fn=lambda k: bld,
+                               french_services=True, roads=roads)
+
+    def test_service_picnic_uses_only_inventory_spots_and_no_inferred_grill(self):
+        park = self.feats([("park", mapgeom.POLYGON, [_square(0., 0., 100., 100.)], "park", {})])
+        infra = self.feats([("table", mapgeom.POINT, [[[50., 40.]]], "picnic_table", {})])
+        points = [("picnic", 50., 40.), ("picnic", 49.9, 40.), ("shop", 80., 70.)]
+        rows = self.service_rows(points, land=park, infra=infra)
+        self.assertEqual([r[0] for r in rows], ["picnictable"])
+        split = sum((self.service_rows(points, box, land=park, infra=infra)
+                     for box in [(0., 0., 50., 100.), (50., 0., 100., 100.)]), [])
+        self.assertEqual(rows, split)
+        self.assertEqual(self.service_rows([("shop", 80., 70.)]), [])
+
+    def test_service_picnic_skips_carriageways_parking_and_buildings(self):
+        lot = self.feats([("lot", mapgeom.POLYGON, [_square(20., 20., 40., 40.)], "parking", {})])
+        road = ("road", type("Spec", (), {"width": 8.})(), np.array([[50., 0.], [50., 100.]]), None)
+        bld = self.footprint("shop", [_square(70., 70., 80., 80.)])
+        points = [("picnic", x, y) for x, y in [(30., 21.), (55., 30.), (75., 71.), (70., 20.)]]
+        row, = self.service_rows(points, infra=lot, bld=bld, roads=[road])
+        self.assertEqual(row[:3], ["picnictable", 70., 20.])
+
+    def test_brive_service_area_has_two_picnic_spots_without_a_park(self):
+        frame = geodesy.EnuFrame(45.16088, 1.44215)
+        rows = picnic.rows(frame, lambda k: None, lambda k: None, (-120., -90., 120., 90.),
+                           lambda la, lo: np.full(np.shape(la), 5.), french_services=True)
+        self.assertEqual([r[0] for r in rows], ["picnictable", "picnictable"])
 
     def test_a_picnic_table_in_a_park_gets_a_table_and_a_grill(self):
         park = self.feats([("park-1", mapgeom.POLYGON, [_square(0, 0, 80, 80)], "park", {"leisure": "park"})])
