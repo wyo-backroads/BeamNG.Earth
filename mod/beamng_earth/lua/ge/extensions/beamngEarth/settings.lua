@@ -102,7 +102,7 @@ M.SCHEMA = {
   -- the drawn terrain block's aerial photo (px over the 1 km block; terrain.setPhotoSize, the server's photoPx):
   -- from the next level load
   groundPhoto = { kind = 'enum', default = '2048', values = { '1024', '2048', '4096' }, label = 'Ground photo resolution' },
-  -- Cliff-only startup controls; available only after the server opts in with BNE_CLIFFS.
+  -- Cliff startup controls are available when the server enables dynamic cliffs.
   naturalCliffs = { kind = 'bool', default = true, label = 'Natural cliffs' },
   cliffRoadCuts = { kind = 'bool', default = true, label = 'Road-cut cliffs' },
   cliffTextures = { kind = 'enum', default = 'bundled', values = { 'bundled', '4k' }, label = 'Cliff textures' },

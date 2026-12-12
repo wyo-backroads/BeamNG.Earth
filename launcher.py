@@ -1035,7 +1035,7 @@ def start_server(user_dir, extra, log_path, game_running=None, restart_times=(),
     # Prepare with the actual child environment, including server-only flags,
     # before its workers can stream. Cached maps also cover --keep-mod/restarts.
     import cliffstock
-    if env.get("BNE_CLIFFS", "off").strip().lower() in {"1", "on", "true"}:
+    if env.get("BNE_CLIFFS", "on").strip().lower() in {"1", "on", "true"}:
         given = parsed.args.cache_dir       # (earthd's parse of the final argv: "--cache-d X" too, round 7 F5; one
         # token: a value that starts with "-" ("--cache-dir=--maps") stays the value, round 9, Codex r259n P2 #1)
         childenv.put(env, "BNGE_CACHE_DIR", pick_cache_dir(None, [] if given is None else [f"--cache-dir={given}"]))

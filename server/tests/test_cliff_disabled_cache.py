@@ -1,4 +1,4 @@
-"""Cliffs off (BNE_CLIFFS unset, the default) leaves every cache key as it is without cliffs (PR #1412 review R14: a
+"""Cliffs off (BNE_CLIFFS=off) leaves every cache key as it is without cliffs (PR #1412 review R14: a
 behaviour test, not the key expressions' text pinned to one upstream commit).
 
 The road tile ("roads"), road geotile content ("roadsg") and finished far shape ("farfin") keys are captured as built
@@ -69,7 +69,7 @@ class DisabledKeysTest(unittest.TestCase):
             self.assertFalse(settings.enabled)
             self.assertEqual(settings.cache_parts, ())
             self.assertEqual(settings.cache_options, {})
-        self.assertEqual(cliffsettings.CliffSettings.from_env({}), cliffsettings.CliffSettings())
+        self.assertEqual(cliffsettings.CliffSettings.from_env({"BNE_CLIFFS": "off"}), cliffsettings.CliffSettings())
         self.assertEqual(cliffsettings.CliffSettings.from_env({"BNE_CLIFFS": "off"}).cache_parts, ())
 
     def test_road_tile_key(self):

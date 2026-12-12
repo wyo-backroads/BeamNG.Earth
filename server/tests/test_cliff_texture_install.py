@@ -1,4 +1,4 @@
-"""Cliff opt-ins affect installation before source reads or native conversion."""
+"""Cliff startup choices affect installation before source reads or native conversion."""
 import json
 from pathlib import Path
 import sys
@@ -18,14 +18,14 @@ class CliffTextureInstallTest(unittest.TestCase):
                  "requires_any": ["BNE_CLIFFS", "BNE_TEST_OTHER"]}
         with patch.object(modtextures, "native", side_effect=AssertionError("native called")), \
                 patch.object(modtextures, "_sha256_file", side_effect=AssertionError("source read")):
-            self.assertEqual(modtextures.plan(entries={"cliff.dds": entry}, env={}), {})
+            self.assertEqual(modtextures.plan(entries={"cliff.dds": entry}, env={"BNE_CLIFFS": "off"}), {})
 
-    def test_single_opt_in_prepares_all_category_maps(self):
+    def test_default_prepares_all_category_maps(self):
         cliffs = {path: e for path, e in modtextures.manifest().items() if "/cliff/" in path}
         self.assertEqual(len(cliffs), 27)
         with patch.object(modtextures, "_sha256_file", return_value="test-source"):
-            self.assertFalse(modtextures.plan(entries=cliffs, env={}))
-            self.assertFalse(modtextures.plan(entries=cliffs, env={"BNE_CLIFF_ROAD_CUTS": "1"}))
+            self.assertEqual(set(modtextures.plan(entries=cliffs, env={})), set(cliffs))
+            self.assertFalse(modtextures.plan(entries=cliffs, env={"BNE_CLIFFS": "off", "BNE_CLIFF_ROAD_CUTS": "1"}))
             self.assertEqual(set(modtextures.plan(entries=cliffs, env={"BNE_CLIFFS": "1"})), set(cliffs))
 
     def test_manifest_requirements_follow_actual_material_references(self):
@@ -45,7 +45,7 @@ class CliffTextureInstallTest(unittest.TestCase):
                 for name, flags in (("natural", ["BNE_CLIFFS"]), ("cuts", ["BNE_TEST_OTHER"]),
                                     ("shared", ["BNE_CLIFFS", "BNE_TEST_OTHER"]))}
             natural = modtextures.plan(root, entries, env={"BNE_CLIFFS": "1"})
-            cuts = modtextures.plan(root, entries, env={"BNE_TEST_OTHER": "1"})
+            cuts = modtextures.plan(root, entries, env={"BNE_CLIFFS": "off", "BNE_TEST_OTHER": "1"})
             encoded, reused, _ = modtextures.build(root, natural, threads=1)
             self.assertEqual((encoded, reused), (2, 0))
             self.assertTrue(modtextures.current(root, natural))

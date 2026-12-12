@@ -52,7 +52,7 @@ class StockCacheTest(unittest.TestCase):
         self.native.cliff_contact_maps.assert_not_called()
         self.assertFalse(self.user.exists())
 
-    def test_only_master_opt_in_prepares_stock_assets(self):
+    def test_default_and_master_switch_control_stock_assets(self):
         for natural, cuts in ((False, False), (True, False), (False, True), (True, True)):
             with self.subTest(natural=natural, cuts=cuts), patch.object(cliffstock, "prepare") as prepare, \
                     patch.object(cliffstock, "prepare_ground") as ground, \
@@ -64,9 +64,10 @@ class StockCacheTest(unittest.TestCase):
                 self.assertEqual(resolve.call_count, int(natural))
                 self.assertEqual(ground.call_count, int(natural))
                 self.assertEqual(models.call_count, int(natural))
-        with patch.object(cliffstock, "prepare") as prepare:
-            cliffstock.prepare_enabled(None, self.user, env={})
-            prepare.assert_not_called()
+        with patch.object(cliffstock, "prepare") as prepare, patch.object(cliffstock, "prepare_ground"), \
+                patch.object(cliffstock, "prepare_models"):
+            cliffstock.prepare_enabled(self.game, self.user, env={})
+            prepare.assert_called_once()
 
     def test_ground_cache_is_independent_and_repairs_missing_maps(self):
         self.archive()
@@ -147,7 +148,7 @@ class InstallerContactTest(unittest.TestCase):
                     patch.object(cliffstock,'prepare_ground') as ground, \
                     patch.object(start,'server_log_path',return_value=None), patch.object(install,'say'):
                 self.assertEqual(start.run_restarting(['server'],user,env,run=run),0)
-            self.assertEqual(locate.call_count,2 if enabled else 0)
+            self.assertEqual(locate.call_count, 1)  # Reuse the located installation on restart.
             self.assertEqual(contact.call_count,2 if enabled else 0)
             self.assertEqual(ground.call_count,2 if enabled else 0)
             self.assertEqual(events, ['prepared','started','prepared','started'] if enabled else ['started','started'])

@@ -207,7 +207,7 @@ def run_restarting(cmd, user_dir, base_env, run=None, limiter=None, pick=None, m
             env, ids = server_env(user_dir, base_env, limiter.times, pick.release() if pick is not None else None)
         if first and pick is not None:
             install.say(f"  Map data: Overture {pick.release()} ({pick.why})")
-        if env.get("BNE_CLIFFS", "off").strip().lower() in {"1", "on", "true"}:
+        if env.get("BNE_CLIFFS", "on").strip().lower() in {"1", "on", "true"}:
             from launcher import pick_cache_dir
             childenv.put(env, "BNGE_CACHE_DIR", pick_cache_dir(None, cmd[4:]))
             _prep_offline(env, cmd[4:])

@@ -1,4 +1,4 @@
-"""Cliffs off (BNE_CLIFFS unset, the default) adds no per-tile work (PR #1412 review R1): no cliff names in a road
+"""Cliffs off (BNE_CLIFFS=off) adds no per-tile work (PR #1412 review R1): no cliff names in a road
 tile's or geotile's shape files (the native staging stats every name it is given), none in an anchor's skin names, no
 cliff mesh revisions in a far tile's files. With cliffs on, they are there."""
 import os

@@ -12,18 +12,16 @@ the car too.
 
 ## Run
 
-### Optional dynamic cliffs
+### Dynamic cliffs
 
 Dynamic cliffs add rock faces to steep terrain and roadside cuts, with embedded
 outcrops and smaller rocks. Rock colors adapt to the local satellite imagery.
-The entire feature is off by default. Set **`BNE_CLIFFS=1`** before installation
-and launcher/server startup to opt in. This is the only Dynamic cliffs switch;
-the former `BNE_CLIFF_ROAD_CUTS` variable is no longer used.
+Both categories start enabled with bundled textures. Set **`BNE_CLIFFS=off`**
+before launcher or server startup to disable both categories.
 
-With the opt-in enabled, Graphics settings offers **Natural cliffs**,
-**Road-cut cliffs**, and **Cliff detail**. Both categories start enabled and can
-be switched independently. These controls are hidden without the server opt-in;
-saved choices and graphics presets cannot enable the feature themselves.
+Graphics settings offers **Natural cliffs**, **Road-cut cliffs**, and
+**Cliff detail**. You can switch each category independently. The server hides
+these controls when the startup environment disables dynamic cliffs.
 Use **Restart world server** to apply changes (or restart manually when running
 without the launcher). Road cuts take priority wherever both categories overlap.
 
@@ -236,7 +234,7 @@ build.
 
 ### Dynamic cliffs protocol additions
 
-`BNE_CLIFFS=1` permits the saved Natural cliffs and Road-cut cliffs settings.
+The world server applies the saved Natural cliffs and Road-cut cliffs settings by default.
 The server's `hello` includes `cliffs: {available: boolean, natural: boolean,
 roadCuts: boolean}`. Availability gates the UI; the category values gate client
 materials and stock-rock decorations. Cliff settings join the existing startup

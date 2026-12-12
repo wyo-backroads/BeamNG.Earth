@@ -163,7 +163,10 @@ class ViewTest(unittest.TestCase):
             self.assertEqual(env[srvrestart.ENV], "1")
             self.assertEqual(env[srvrestart.TIMES_ENV], "100.000,200.500")
             part = json.loads(env[srvrestart.START_ENV])
-            self.assertEqual(set(part["values"]), set(experimental.IDS), "only what the supervisor applies")
+            import cliffsettings
+            self.assertEqual(set(part["values"]), set(experimental.IDS) | set(cliffsettings.KEYS))
+            self.assertTrue(part["values"]["naturalCliffs"])
+            self.assertTrue(part["values"]["cliffRoadCuts"])
             self.assertTrue(part["values"]["expAiTunnels"])
             self.assertEqual(part["fixed"], [], "nothing set by hand")
             self.assertTrue(srvrestart.restartable(env))
@@ -1649,7 +1652,7 @@ class Round8EnvTest(unittest.TestCase):
     def test_offline_server_prep_fetches_nothing(self):
         import clifftextures
         with mock.patch.dict(os.environ, self.clean_env(), clear=True):
-            child, prep, installer = self.launch(["--offline"], osenv={"BNE_CLIFFS": "on"})
+            child, prep, installer = self.launch(["--offline"])
             self.assertEqual(prep[clifftextures.OFFLINE_ENV], "1")
             self.assertEqual(installer[clifftextures.OFFLINE_ENV], "1")
             self.assertNotIn(clifftextures.OFFLINE_ENV, child, "the preparation's alone")
@@ -1699,7 +1702,7 @@ class Round8EnvTest(unittest.TestCase):
                 mock.patch.object(launcher, "app_settings", return_value={"cacheDir": "/saved-now"}), \
                 mock.patch.object(start.install, "say"):
             pick = types.SimpleNamespace(release=lambda: None, cache_dir="/session", why="t")
-            base = {"PATH": "x", "BNE_CLIFFS": "on"}
+            base = {"PATH": "x"}
             for opts in (["--cache-dir", "/given", "--offline"], []):
                 cmd = ["py", "earthd", "--user-dir", folder] + opts
                 first = start.server_env(folder, base, ())
@@ -1830,8 +1833,10 @@ class Round16CliffPublicationTest(unittest.TestCase):
         self.assertEqual((own.textures, own.natural), ("4k", True))
         self.assertEqual(workers, own)
         self.assertEqual(page.get("cliffTextures"), "4k")
-        own, _, _ = self.capture({}, dict(self.CHOICE))
-        self.assertEqual(own.textures, "bundled", "cliffs off: the defaults")
+        default_gate, _, _ = self.capture({}, dict(self.CHOICE))
+        self.assertEqual(default_gate, own, "an unset gate honours the saved choice")
+        disabled, _, _ = self.capture({"BNE_CLIFFS": "off"}, dict(self.CHOICE))
+        self.assertFalse(disabled.enabled)
 
     def launch_first(self, freeze_fails):
         """launcher.first_start then the first start_server with its read; freeze_fails: the calls of

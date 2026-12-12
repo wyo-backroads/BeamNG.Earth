@@ -10,7 +10,7 @@ that physical scale.
 
 ## Optional original detail
 
-With `BNE_CLIFFS=1`, the cliff settings offer bundled textures or optional 4K.
+Dynamic cliffs default to bundled textures. The cliff settings offer optional 4K textures.
 Bundled is the default, and graphics presets do not opt into a download.
 The choice takes effect on a world-server restart. Sources are fetched through
 `netfetch`, checked against a versioned manifest (path, byte size, SHA-256),

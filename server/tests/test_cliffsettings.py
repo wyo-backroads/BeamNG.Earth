@@ -9,22 +9,22 @@ from cliffsettings import CliffSettings
 
 
 class CliffSettingsTests(unittest.TestCase):
-    def test_default_is_off(self):
-        self.assertFalse(CliffSettings.from_env({}).enabled)
+    def test_default_enables_both_categories_with_bundled_textures(self):
+        self.assertEqual(CliffSettings.from_env({}), CliffSettings(True, True))
 
-    def test_independent_controls_share_one_opt_in(self):
+    def test_master_switch_overrides_independent_controls(self):
         keys = set()
         for natural in (False, True):
             for cuts in (False, True):
                 saved = dict(naturalCliffs=natural, cliffRoadCuts=cuts)
-                settings = CliffSettings.from_env({"BNE_CLIFFS": "1"}, saved)
+                settings = CliffSettings.from_env({}, saved)
                 self.assertEqual((settings.natural, settings.road_cuts), (natural, cuts))
-                self.assertFalse(CliffSettings.from_env({}, saved).enabled)
+                self.assertFalse(CliffSettings.from_env({"BNE_CLIFFS": "off"}, saved).enabled)
                 keys.add(settings.cache_key)
         self.assertEqual(len(keys), 4)
 
     def test_legacy_flag_cannot_enable_cliffs(self):
-        self.assertFalse(CliffSettings.from_env({"BNE_CLIFF_ROAD_CUTS": "1"}).enabled)
+        self.assertFalse(CliffSettings.from_env({"BNE_CLIFFS": "off", "BNE_CLIFF_ROAD_CUTS": "1"}).enabled)
 
     def test_detail_and_startup_snapshot(self):
         import json
@@ -55,8 +55,10 @@ class CliffSettingsTests(unittest.TestCase):
         env = {"BNE_CLIFFS": "1"}
         srvrestart.supervisor_env(env, saved)
         self.assertEqual(CliffSettings.from_env(env), CliffSettings(False, True, "medium", "4k"))
-        self.assertNotIn("cliffDetail", srvrestart.view(saved, {}))
-        self.assertNotIn("cliffTextures", srvrestart.view(saved, {}))
+        self.assertNotIn("cliffDetail", srvrestart.view(saved, {"BNE_CLIFFS": "off"}))
+        self.assertNotIn("cliffTextures", srvrestart.view(saved, {"BNE_CLIFFS": "off"}))
+        self.assertEqual(srvrestart.view(saved, {})["cliffDetail"], "medium")
+        self.assertEqual(srvrestart.view(saved, {})["cliffTextures"], "4k")
         self.assertEqual(srvrestart.view(saved, env)["cliffDetail"], "medium")
         self.assertEqual(srvrestart.view(saved, env)["cliffTextures"], "4k")
         with patch.dict(os.environ, env, clear=True), patch.object(cliffsettings, "SETTINGS"):
@@ -186,7 +188,7 @@ class Round7NoImportReadTest(unittest.TestCase):
         cs.frozen_env(env, {"naturalCliffs": False})
         cs.frozen_env(dict(env, BNGEARTH_START_SETTINGS=json.dumps({"values": {}})))
         cs.frozen_env(dict(env, BNGEARTH_CLIFF_CHOICES="not json"))
-        off = {"BNGE_USER_DIR": "/u"}
+        off = {"BNGE_USER_DIR": "/u", "BNE_CLIFFS": "off"}
         self.assertIs(cs.frozen_env(off), off, "cliffs off: unchanged")
         self.assertEqual(self.reads, ["/u"])
 

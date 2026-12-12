@@ -1,4 +1,4 @@
-"""Cliff-only startup choices; the environment opt-in always wins over saved settings."""
+"""Cliff-only startup choices; the environment can disable both categories."""
 from dataclasses import dataclass
 import json
 import os
@@ -57,7 +57,7 @@ def choices(settings):
 
 def available(env=None):
     env = os.environ if env is None else env
-    return env.get("BNE_CLIFFS", "off").strip().lower() in {"1", "on", "true"}
+    return env.get("BNE_CLIFFS", "on").strip().lower() in {"1", "on", "true"}
 
 
 CHOICES_ENV = "BNGEARTH_CLIFF_CHOICES"     # a start's frozen cliff choice (JSON of choices()), for its other processes

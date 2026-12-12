@@ -29,7 +29,7 @@ OUTPUTS = {*COPIES.values(), "coverage.data.dds", "threshold.data.dds", "contact
 def prepare_enabled(game_dir, user_dir, *, env=None, diagnostic=print):
     """Startup entry point; resolve the game lazily, only for enabled categories."""
     env = os.environ if env is None else env
-    enabled = env.get("BNE_CLIFFS", "off").strip().lower() in {"1", "on", "true"}
+    enabled = env.get("BNE_CLIFFS", "on").strip().lower() in {"1", "on", "true"}
     if not enabled:
         return None
     modtextures.native()  # Also makes server modules available to standalone installers.
