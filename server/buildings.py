@@ -5917,7 +5917,7 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
                    ml_roads_xy=None, ways_xy=None, skip=frozenset(), min_size=None, own=None, house_land_layers=(),
                    passage_xy=None, rails_xy=None, roofs=None, photo=None, bag3d=None, tanks=None,
                    industrial=None, parts_min_top=None, nyc=None, carriageways=None, clear_stats=None, years=None,
-                   colours=None, structures=None, *, variety=True, portal_bores=()):
+                   colours=None, structures=None, *, variety=True, portal_bores=(), service_roads=()):
     """[(Spec, gmin, gmax)] of the buildings whose footprint centroid is in the tile [x0, x1) x [y0, y1) (own: the
     tile's box when it says which points are its own, roads.box_owns: a geotile's)
     (anchor frame), rings relative to (x0, y0). layers: mapgeom.Features of buildings (one per map cell; a
@@ -5965,9 +5965,14 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
     landmark_replaced = None
     theatre_exclusions = ()
     service_areas = ()
+    crossings = {}
     if historic is not None:
         import frservicebuildings
         service_areas = frservicebuildings.sites(frame, (x0, y0, x1, y1))
+        if service_areas:
+            import frairepont
+            origin = np.array([x0, y0])
+            crossings = frairepont.plans(frame, (x0, y0, x1, y1), layers, service_roads, service_areas, skip)
         import frarques
         import frfourviere
 
@@ -6072,6 +6077,12 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
                   ("class", "subtype", "height", "num_floors", "min_height", "roof_shape", "roof_height", "name",
                    "facade_material", "facade_color", "roof_material", "roof_color", "roof_orientation",
                    "roof_direction", "height_src", "roof_rise")}
+            if key in crossings and not parts_of.get(str(key)):
+                at["_fr_aire"] = crossings[key]
+                if crossings[key] == "gallery":
+                    at["_fr_aire_height"] = float(at["height"])
+                    mh = at["min_height"]
+                    at["min_height"] = max(frairepont.CLEARANCE, float(mh or 0.))
             if "_bdtopo_floors" in a and a["_bdtopo_floors"][i]:
                 at["_bdtopo_floors"] = True
             if house_land_layers and "_bdtopo_business" in a and a["_bdtopo_business"][i]:
@@ -6611,8 +6622,10 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
                 g = np.full(len(g), got[1])     # its floor on the deck (a pier's bait shop stood on the seabed)
         spec.gring = g              # the ground at each corner (door_ground: the door's, not the footprint's highest)
         gmin, gmax = float(g.min()), float(g.max())
-        if service_areas:
-            frservicebuildings.fit(spec, at, service_areas, np.array([x0, y0]))
+        if at.get("_fr_aire") and not spec.holes and not spec.portal:
+            frairepont.fit(spec, at, frame, origin, elev, gmax, service_areas)
+        elif service_areas:
+            frservicebuildings.fit(spec, at, service_areas, origin)
         if spec.fr_arques is not None and spec.fr_arques.walls:
             spec.fr_arques = frarques.with_wall_grade(spec.fr_arques, frame, x0, y0, elev, float(np.median(g)))
         if spec.fr_ruin is not None:
@@ -7707,6 +7720,7 @@ def road_tile_items(
         y1,
         building_layers,
         ground,
+        service_roads=road_layers,
         own=box if hasattr(box, "owns") else None,
         part_layers=[c.layers.get("building_parts") for c in cds],
         roofs=measured_roofs(md, frame, x0, y0, x1, y1),
@@ -8423,6 +8437,7 @@ def far_items(frame, tile, ty, md, ground, lamp_region=None, urban_fn=None, widt
     items = tile_buildings(frame, x0, y0, x1, y1, roofs, ground, own=own,
                            part_layers=[c.layers.get("building_parts") for c in cds], nyc=nyc, years=years,
                            colours=colours, variety=False,
+                           service_roads=[c.layers.get("roads") for c in cds],
                            skip=skip, portal_bores=bores,
                            house_land_layers=[c.layers.get("land_use") for c in cds],
                            industrial=industrial_rings(frame, [c.layers.get("land_use") for c in cds],
@@ -8677,7 +8692,8 @@ def _sky_mesh(items, day=False, *, foundations=False):
         facade_mean = FR_FACADE_MEAN[spec.band[0]] if spec.fr_materials and spec.band else None
         wall = (ms if windows else mi, _sky_colour(spec.facade, f * gain if day and windows else f, facade_mean))
         roof = (mi, _sky_colour(spec.roof_mat or ROOF_FLAT, f))
-        z0 = gmin - SKIRT_LITE_M
+        elevated = spec.fr_service and spec.min_h > .5
+        z0 = gmax + spec.min_h if elevated else gmin - SKIRT_LITE_M
         z1 = base_z(spec, gmin, gmax) + float(spec.min_h or 0.0) + float(spec.height or 0.0)
         if z1 <= z0 + 0.5:
             continue
@@ -8701,7 +8717,7 @@ def _sky_mesh(items, day=False, *, foundations=False):
                                      (float(uv[0]), float(uv[1])))
         m.quads(P_, UV_, np.zeros(n, np.intp), [wall])
         m.poly([(p[0], p[1], float(z)) for p, z in zip(ring, zt)], [uv] * n, roof)
-        if foundations:
+        if foundations or elevated:
             _underside(m, ring, (), z0, (mi, _sky_colour(spec.facade, f, facade_mean)))
             _ceiling(m, ring, (), z1, roof)
         if spec.roof == "pyramidal":    # (a tower's crown or a spire: its apex over the middle, sky_items)
@@ -8850,6 +8866,7 @@ def sky_items(frame, box, keys, md, ground, lamp_region=None, own=None):
                            part_layers=[c.layers.get("building_parts") for c in cds] if SKY_PARTS else (),
                            house_land_layers=[c.layers.get("land_use") for c in cds],
                            parts_min_top=SKY_PARTS_MIN_M, years=years, colours=colours, variety=False,
+                           service_roads=[c.layers.get("roads") for c in cds],
                            skip=skip, portal_bores=bores)
     lamps = far_lamps(frame, [c.layers.get("roads") for c in cds], x0, y0, size,
                       built_squares(items, 0.0, 0.0, size), ground, lamp_region, own=own)

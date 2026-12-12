@@ -66,3 +66,41 @@ class Facilities(unittest.TestCase):
         self.assertIn('food', profile.uses)
         self.assertIn('toilets', profile.uses)
         self.assertNotIn('fuel', profile.uses)
+
+
+class AirePont(unittest.TestCase):
+    sites = [dict(SITE, ring=np.array(box(x, 0, 70, 120)), osm_site=str(x)) for x in (-50., 50.)]
+    rows = [('west', box(-27, 0, 18, 14), {'class': 'retail', 'height': 10.5}),
+            ('span', box(0, 0, 36, 9), {'class': '', 'height': 12.1}),
+            ('east', box(27, 0, 18, 14), {'class': '', 'height': 10.5})]
+
+    def layout(self, rows=None, axes=(-7., 7.), **kwargs):
+        roads = feats('roads', [(str(x), [(x, -70), (x, 70)], {'class': 'motorway'})
+                               for x in axes], mg.LINE, FRAME)
+        kwargs.setdefault('sites', self.sites)
+        return tile(rows or self.rows, service_roads=[roads, roads], **kwargs)
+
+    def test_crowned_motorway_clearance_survives_mesh_lod_and_ownership(self):
+        def crown(lat, lon):
+            x = FRAME.geodetic_to_enu(lat, lon, np.zeros_like(lat))[0]
+            return np.where(abs(x) < 3., 7., 5.)
+
+        west = self.layout(bounds=(-80, -80, -3, 80), ground=crown)
+        east = self.layout(bounds=(-3, -80, 80, 80), ground=crown)
+        self.assertEqual((len(west), len(east)), (1, 2))
+        self.assertEqual(sorted(s.fr_service.uses[0] for s, *_ in west + east), ['gallery', 'lobby', 'lobby'])
+        span = [item for item in east if item[0].fr_service.uses[0] == 'gallery']
+        for mesh in (b.build(span), b.build(span, lite=True), b.collision_mesh(span),
+                     b._sky_mesh(b._sky_simplify(span, copy=True))[0]):
+            self.assertAlmostEqual(mesh[0][:, 2].min(), 13.5, places=3)
+            self.assertAlmostEqual(mesh[0][:, 2].max(), 17.1, places=3)
+        self.assertEqual(sum(s.min_h > .5 for s, *_ in west + east), 1)
+
+    def test_mapped_height_and_no_false_positives(self):
+        spans = [s for s, *_ in self.layout() if s.min_h > .5]
+        self.assertEqual(len(spans), 1)
+        self.assertAlmostEqual(spans[0].height + spans[0].min_h, 12.1)
+        roof = [('toll', self.rows[1][1], {'class': 'roof', 'height': 12.1})]
+        for items in (self.layout(axes=(-7.,)), self.layout(sites=self.sites[:1]),
+                      self.layout(rows=roof), self.layout(sites=[dict(a, kind='rest_area') for a in self.sites])):
+            self.assertFalse(any(s.fr_service and s.fr_service.uses[0] == 'gallery' for s, *_ in items))

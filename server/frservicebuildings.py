@@ -12,7 +12,7 @@ USES = ('food', 'coffee', 'shop', 'lodging', 'toilets', 'information')
 TYPES = {'restaurant': 'food', 'fast_food': 'food', 'cafe': 'coffee', 'hotel': 'lodging',
          'retail': 'shop', 'shop': 'shop', 'supermarket': 'shop', 'toilets': 'toilets'}
 ACCEPT = {'', 'yes', 'building', 'commercial', 'public', 'service', 'kiosk', *TYPES}
-TRIM = {'food': 'terracotta', 'coffee': 'ochre', 'shop': 'blue', 'lodging': 'olive',
+TRIM = {'gallery': 'charcoal', 'lobby': 'charcoal', 'food': 'terracotta', 'coffee': 'ochre', 'shop': 'blue', 'lodging': 'olive',
         'toilets': 'blue', 'information': 'ochre'}
 
 
@@ -121,8 +121,8 @@ def draw(mesh, spec, gmin, gmax, looks, lite):
     mesh.poly([(x, y, top) for x, y in ring], [(x / 4, y / 4) for x, y in ring], looks[b.ROOF_FLAT])
     delta = np.roll(ring, -1, axis=0) - ring
     lengths = np.linalg.norm(delta, axis=1)
-    door = _entrance(ring, lengths, profile.forecourt)
     role = profile.uses[0]
+    door = None if role == 'gallery' else _entrance(ring, lengths, profile.forecourt)
     skin = colors['timber' if role in ('coffee', 'food') else 'sand']
     trim = colors[TRIM[role]]
     for i, (p, vec, width) in enumerate(zip(ring, delta, lengths)):
@@ -134,6 +134,11 @@ def draw(mesh, spec, gmin, gmax, looks, lite):
         if width < 1.5:
             continue
         facade._face(mesh, edge, 0., width, top - .48, top, trim, .04)
+        if role == 'gallery':
+            facade._face(mesh, edge, 0., width, bottom, bottom + .65, trim, .04)
+            facade._glazing(mesh, edge, .15, width - .15, bottom + .7, top - .55, colors,
+                            0 if lite else min(44, int(width / 1.7)))
+            continue
         entry = i == door
         z = b.door_ground(spec, i, width / 2, grade) if entry else grade
         sill = z - .08 if entry else grade + (1.85 if role == 'toilets' else .66)
