@@ -6636,7 +6636,11 @@ class Server:
                         tq.append(("enlarge", time.perf_counter()))
                         if far_n:           # (the far textures' texels over the imagery pass where they have them)
                             fill, _ = fast._ef.far_standin(tiles, x0, y0, size, n, np.ascontiguousarray(fill, np.uint8))
-            rgb, canopy = overlap.paste(fill)
+                del far
+            # Without overlap, paste would only clone the complete fill. Release
+            # stand-in sources before allocating the packed texture and its mips.
+            rgb, canopy = overlap.paste(fill) if overlap.share else (fill, None)
+            del recent, overlap, fill
             tq.append(("paste", time.perf_counter()))
             name = self.quick_base_name(key)
             path = os.path.join(self.out_dir, name)

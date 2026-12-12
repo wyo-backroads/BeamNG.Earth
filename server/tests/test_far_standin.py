@@ -7,6 +7,7 @@ import tempfile
 import threading
 import types
 import unittest
+from unittest import mock
 from collections import OrderedDict, deque
 
 import numpy as np
@@ -129,6 +130,17 @@ class WriteQuickBaseTest(unittest.TestCase):
         self.assertTrue(os.path.exists(os.path.join(self.out, name)))
         self.assertTrue(os.listdir(terraincache.cache_dir(self.out)), "packed for the game (no runtime cook)")
         self.assertIsNotNone(earthd.Server._far_quick(s, self.anchor, 0.0, 0.0))
+
+    def test_no_copy_for_a_stand_in_without_overlap(self):
+        s = server(self.out, self.far_tiles(-1, [(0, 0)]))
+        fill = world_picture(s.base_px, 0., 0., 1024., 90)
+        # A previous photo, but well outside this block. There is no RGB or canopy to paste.
+        s.recent_full.append((1, 8000., 0., fill.copy(), fill.copy()))
+        with mock.patch.object(fast._ef, 'far_standin', return_value=(fill, s.base_px**2)), \
+                mock.patch.object(terraincache, 'base_entry', wraps=terraincache.base_entry) as pack:
+            self.assertIsNotNone(s.write_quick_base(self.anchor, 0., 0., far_only=True))
+            self.assertEqual(len(pack.call_args.args), 5)
+            self.assertIs(pack.call_args.args[3], fill)
 
     def test_far_only_declines_a_bare_block(self):
         s = server(self.out, self.far_tiles(-1, [(0, 0)]))
