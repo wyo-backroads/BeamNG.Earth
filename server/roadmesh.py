@@ -1385,6 +1385,118 @@ def _refine_frontage(P, T, UV, M, RI, material, mask, repeat):
     added = np.concatenate(tris)
     return (np.concatenate(xyz), np.concatenate((T[keep], added)), np.concatenate(uvs),
             np.r_[M[keep], np.full(len(added), material)], np.r_[RI[keep], np.full(len(added), -1)])
+
+
+def _deck_paint_receivers(faces, other, scale):
+    """Keep at-grade overlaps only within the stripe's owning pavement.
+
+    Where independent skins meet, the upper asphalt can mask the stripe
+    even if the two differ by just a few mm. Clip adjoining decks to this
+    footprint before deciding which face is visible.
+    """
+    import fast
+    faces[:, :, 2] *= scale
+    if not len(other):
+        return faces
+    other[:, :, 2] *= scale
+    tol = np.array([0., 0., 12.])
+    near = other[((other.max(1) + tol > faces.min((0, 1))) &
+                  (other.min(1) - tol < faces.max((0, 1)))).all(1)]
+    if not len(near):
+        return faces
+    support = np.zeros((len(faces), 3, 4))
+    support[:, :, :2] = faces[:, :, :2]
+    support[:, :, 3] = faces[:, :, 2]
+    try:
+        overlap = fast._ef.cliff_strip_project(near.reshape(-1, 9), support.reshape(-1, 12),
+                                               max(256, 24 * len(faces)))
+    except ValueError:  # Unsupported receiver or budget exhausted. Still fit to the owner's skin.
+        return faces
+    if not len(overlap):
+        return faces
+    return np.concatenate((faces, np.asarray(overlap)[:, :3].reshape(-1, 3, 3)))
+
+
+def _french_deck_paint(P, T, UV, M, RI, fixed, decks, groups):
+    """Project fixed French stripes onto their own final asphalt facets.
+
+    Independent simplification of a deck and its paint permits centimetres of
+    error. Fitting just the corners still buries the middle across a crest.
+    The native orthographic strip clipper cuts at each facet edge and keeps
+    only the upper visible surface where connected pavements overlap.
+    """
+    import fast
+    from cliffsettings import CLIFF_KERNEL
+    from rampmerges import HEIGHT
+
+    fast.require(CLIFF_KERNEL, "cliff_strip_project")
+
+    # Only the fixed ribbons are relevant. Group by connected deck IDs, so
+    # crossing roads and even a second level of the interchange cannot lend
+    # their surface to an unrelated stripe.
+    ids = np.flatnonzero(fixed & (RI >= 0))
+    ri = RI[ids]
+    pavement = np.isin(ri, [i for group in decks.values() for i in group])
+    remove = np.zeros(len(T), bool)
+    points, tex, src = [], [], []
+    for owners, ribbons in groups.items():
+        ink = ids[np.isin(ri, ribbons)]
+        if not len(ink):
+            continue
+        receivers = [i for fid in owners for i in decks.get(fid, ())]
+        own = np.isin(ri, receivers)
+        base = ids[own]
+        remove[ink] = True
+        if not len(base):
+            continue
+        # The native kernel clips within +/-12 local depth units. Scale only
+        # Z to the same physical tolerance used to pair a ramp and mainline.
+        scale = 12. / HEIGHT
+        other = ids[pavement & ~own]
+        faces = _deck_paint_receivers(P[T[base]], P[T[other]], scale)
+        domain = np.empty((len(ink), 3, 4))
+        domain[:, :, :2] = P[T[ink], :2]
+        domain[:, :, 3] = (P[T[ink], 2] - LIFT["mark"]) * scale
+        # Its interpolated [0,1] channel identifies the source triangle so
+        # the UV chart and ribbon identity survive clipping.
+        domain[:, :, 2] = np.arange(len(ink))[:, None] / len(ink)
+        try:
+            rows = fast._ef.cliff_strip_project(faces.reshape(-1, 9), domain.reshape(-1, 12),
+                                                 max(256, 24 * len(ink)))
+        except ValueError:
+            # Keep the existing paint if a pathological mesh exceeds the
+            # projector's limits. Never abort the road tile for a decal.
+            remove[ink] = False
+            continue
+        if not len(rows):
+            continue
+        rows = np.asarray(rows)
+        tri = ink[np.rint(rows[::3, 3] * len(ink)).astype(np.int64)]
+        xyz = rows[:, :3].reshape(-1, 3, 3)
+        xyz[:, :, 2] = xyz[:, :, 2] / scale + LIFT["mark"]
+        a, b, c = P[T[tri], :2].transpose(1, 0, 2)
+        ab, ac = b - a, c - a
+        det = ab[:, 0]*ac[:, 1] - ab[:, 1]*ac[:, 0]
+        q = xyz[:, :, :2] - a[:, None]
+        u = (q[:, :, 0]*ac[:, None, 1] - q[:, :, 1]*ac[:, None, 0]) / det[:, None]
+        v = (q[:, :, 1]*ab[:, None, 0] - q[:, :, 0]*ab[:, None, 1]) / det[:, None]
+        uv, ub, uc = UV[T[tri]].transpose(1, 0, 2)
+        tex.append(uv[:, None] + u[:, :, None]*(ub-uv)[:, None] + v[:, :, None]*(uc-uv)[:, None])
+        points.append(xyz)
+        src.append(tri)
+    keep = ~remove
+    if not src:
+        return P, T[keep], UV, M[keep], RI[keep], fixed[keep]
+    source = np.concatenate(src)
+    fitted = np.arange(len(P), len(P) + 3*len(source)).reshape(-1, 3)
+    # Already seated. Do not snap these a second time to unrelated faces
+    # in the optional closed-shell pass.
+    return (np.vstack((P, np.concatenate(points).reshape(-1, 3))),
+            np.vstack((T[keep], fitted)), np.vstack((UV, np.concatenate(tex).reshape(-1, 2))),
+            np.r_[M[keep], M[source]], np.r_[RI[keep], RI[source]],
+            np.r_[fixed[keep], np.zeros(len(source), bool)])
+
+
 def _marks_on_decks(P, T, M, mats, fixed, cell=2.0):
     """The markings on decks (triangles on fixed heights in a material only ever drawn in the "mark" layer) put on the
     deck surface drawn under them (fixed base triangles: the deck asphalt, retriangulated over a junction by
@@ -1459,6 +1571,11 @@ def _overlays_on_decks(rbc):
         left, right, v, m, layer, z = r
         # A shared merge or gore belongs only to its connected bridge members.
         members = c.get("paint_fids")
+        if m == "line_bne_fr_white" and (members or c.get("fid") in base) and not c.get("millau_mark"):
+            # The facet pass handles all supported runs, including where the
+            # centreline briefly leaves the deck or crosses a trimmed seam.
+            out.append((r, c))
+            continue
         if members:
             lines = [path for fid in members for path in base.get(fid, ())]
             if not lines:
@@ -1722,6 +1839,7 @@ def build(frame, chunks, elev, origin, lift=0.0, clip=None, follow=False, q=None
     RI = []                                     # per triangle: its ribbon (-1: a filled polygon), for the fade uv
     RW = []                                     # per triangle: a raceway's (no step cap: follow_ground, below)
     rpar = []                                   # per ribbon: _fade_uv's (feather share, tl, tu, slen, open ends, end fade)
+    deck_ids, paint_groups = {}, {}
     k0 = nverts = 0
     # (the ground ribbons' lengths along and end distances to the deck ends, one call each as above)
     runs = _ground_runs([r for r, _c in rbc if r[5] is None and len(r[0]) >= 2], ab_pts) if len(deck_abuts) else None
@@ -1800,6 +1918,13 @@ def build(frame, chunks, elev, origin, lift=0.0, clip=None, follow=False, q=None
             if getattr(field, 'cluster', False) and c.get('deck'):
                 uu = pp[:, :2] / CLUSTER_SKIN_TILE_M
             P[-1], UV[-1], tri = pp, uu, tt + nverts
+        if fz is not None and not c.get("tunnel"):
+            if c.get("deck") and layer == "base" and c.get("fid") is not None:
+                deck_ids.setdefault(c["fid"], []).append(len(rpar))
+            elif m == "line_bne_fr_white" and not c.get("millau_mark"):
+                owners = c.get("paint_fids") or ((c["fid"],) if c.get("fid") is not None else ())
+                if owners:
+                    paint_groups.setdefault(tuple(owners), []).append(len(rpar))
         T.append(tri)
         M.append(np.full(len(tri), mi))
         TL.append(np.full(len(tri), np.nan if fz is not None else ground_lift + lift))
@@ -1935,6 +2060,10 @@ def build(frame, chunks, elev, origin, lift=0.0, clip=None, follow=False, q=None
             FX = np.r_[FX[~dr], np.zeros(len(T) - int((~dr).sum()), bool)]     # (the draped ones follow the fixed)
             if not len(T):
                 return None
+    if paint_groups and deck_ids:
+        P, T, UV, M, RI, FX = _french_deck_paint(P, T, UV, M, RI, FX, deck_ids, paint_groups)
+        if not len(T):
+            return None
     if shells.ON:           # the markings on decks put on the deck surface and stopped at its end (PR #987)
         P, T, M, keep = _marks_on_decks(P, T, M, mats, FX)
         RI = RI[keep] if keep is not None else RI

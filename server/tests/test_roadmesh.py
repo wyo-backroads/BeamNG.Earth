@@ -79,6 +79,73 @@ class RoadMeshTest(unittest.TestCase):
         _, _, _, mats, mi = roadmesh.build(FRAME, [over, line], slope, (0., 0., 0.))
         self.assertNotIn(line["m"], [mats[i] for i in mi])
 
+    @patch("franceroads.ON", True)
+    def test_french_bridge_paint_fits_the_asphalt_between_ribbon_rows(self):
+        import roads
+        from test_ramp_merges import rows
+
+        fid, spec, _, _ = rows()[0]
+        x = np.arange(-30., 30.1, 2.)
+        for closed in (False, True):
+            for k in (-.0008, .0008):
+                # Separate dash ends and asphalt rows approximate this gentle
+                # grade differently. Vertex-only snaps still bury the centres.
+                with self.subTest(closed=closed, k=k), patch.object(roadmesh.shells, "ON", closed):
+                    line = np.c_[x, .001*x*x, 10.+.04*x+k*x*x]
+                    chunks = roads._deck_chunks([(fid, spec._replace(france=True, state=""), line, 3.)],
+                                                (-40., -20., 40., 20.))
+                    chunks = [c for c in chunks if not c.get("ctx")]
+                    p, t, _, mats, mi = roadmesh.build(FRAME, chunks, slope, (0., 0., 0.))
+                    mark = mats.index("line_bne_fr_white")
+                    ink = t[mi == mark]
+                    self.assertGreater(len(ink), 50)
+                    centres = p[ink].mean(axis=1)
+                    probes = np.arange(len(p), len(p) + len(ink))
+                    pt = np.vstack((p, centres))
+                    triangles = np.vstack((t, np.column_stack((probes, probes, probes))))
+                    ids = np.r_[mi, np.full(len(probes), mark)]
+                    snapped, _, _, keep = roadmesh._marks_on_decks(
+                        pt, triangles, ids, mats, np.ones(len(triangles), bool))
+                    self.assertTrue(keep[-len(probes):].all())
+                    np.testing.assert_allclose(snapped[probes, 2], centres[:, 2], atol=1e-6, rtol=0.)
+
+    def test_french_deck_paint_keeps_both_runs_and_excludes_stacked_pavement(self):
+        def deck(fid, a, b, height):
+            return dict(chunk("road_asphalt_2lane", 6., [(a, 0., height), (b, 0., height)]),
+                        fixed=True, deck=True, fid=fid)
+
+        line = dict(chunk("line_bne_fr_white", .2, [(0., 0., 10.), (50., 0., 10.)]),
+                    fixed=True, layer="mark", paint_fids=["left", "right", "extra"])
+        parts = [deck("left", 0., 18., 10.), deck("right", 26., 50., 10.),
+                 deck("extra", 0., 50., 15.), deck("unrelated", 18., 26., 10.), line]
+        for closed in (False, True):
+            with self.subTest(closed=closed), patch.object(roadmesh.shells, "ON", closed):
+                p, t, _, mats, mi = roadmesh.build(FRAME, parts, slope, (0., 0., 0.))
+                paint = p[t[mi == mats.index(line["m"])]]
+                self.assertAlmostEqual(paint[:, :, 0].min(), 0.)
+                self.assertAlmostEqual(paint[:, :, 0].max(), 50.)
+                self.assertTrue(((paint[..., 0].max(1) <= 18.) | (paint[..., 0].min(1) >= 26.)).all())
+                np.testing.assert_allclose(paint[..., 2], 10. + roadmesh.DECK_SKIN + roadmesh.LIFT["mark"])
+
+    def test_french_deck_paint_follows_overlapping_skin_only_inside_own_surface(self):
+        own = dict(chunk("road_asphalt_2lane", 8., [(0., 0., 10.), (30., 0., 10.)]),
+                   fixed=True, deck=True, fid="road")
+        extra = dict(own, fid="branch", n=[[15., 3., 10.017], [40., 3., 10.017]])
+        line = dict(chunk("line_bne_fr_white", .2, [(0., 3., 10.), (40., 3., 10.)]),
+                    fixed=True, layer="mark", fid="road")
+        p, t, uv, mats, mi = roadmesh.build(FRAME, [own, extra, line], slope, (0., 0., 0.))
+        mark = t[mi == mats.index(line["m"])]
+        ink = p[mark]
+        self.assertTrue(np.isfinite(uv[mark]).all())
+        self.assertAlmostEqual(ink[..., 0].max(), 30.)
+        centres = ink.mean(axis=1)
+        heights = np.where(centres[:, 0] < 15., 10., 10.017) + roadmesh.DECK_SKIN + roadmesh.LIFT["mark"]
+        np.testing.assert_allclose(centres[:, 2], heights, atol=1e-6, rtol=0.)
+        # One stripe in total, including over the two overlapping skins.
+        ab, ac = ink[:, 1] - ink[:, 0], ink[:, 2] - ink[:, 0]
+        area = (ab[:, 0] * ac[:, 1] - ab[:, 1] * ac[:, 0]).sum() / 2
+        self.assertAlmostEqual(area, 30. * .2)
+
     def test_sharp_ground_ribbon_covers_both_arms_without_miter_pinching(self):
         """#740: every interior point of both mapped road rectangles remains covered at an isolated hairpin."""
         for degrees in (121, 130, 150, -130, -150):
