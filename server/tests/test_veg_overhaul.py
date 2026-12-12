@@ -170,10 +170,101 @@ class VegetationOverhaulTest(unittest.TestCase):
         self.assertTrue(np.all((lengths == 0.) | (lengths >= veg.TRUNK_MIN_M)))
 
 
+class FrenchCoverTest(unittest.TestCase):
+    def test_verges_are_near_only_and_exclude_farms_roads_and_bare_rock(self):
+        from test_vegetation import Raster, Feats
+        import natural
+        import mapcells
+
+        v = veg.Vegetation(None)
+        bounds = mapcells.cell_of(49.87, .84812).bounds()
+        left, bottom, right, top = bounds
+        x0, y1 = veg._to3857(left, top)
+        x1, y0 = veg._to3857(right, bottom)
+        hs = np.zeros((512, 512))
+        chm = Raster(hs, x0, y1, (x1 - x0) / 512.)
+        blocked = np.zeros(hs.shape, bool)
+        blocked[252:260] = True
+        nat = np.zeros(hs.shape, np.uint8)
+        nat[:, :8] = natural.GROUND_ROCKY
+        grass = Raster(None, 0, 0, 1)
+        cd = SimpleNamespace(bounds=bounds)
+        lon = (left + right) / 2
+        field = Feats(3, [[(lon, bottom), (right, bottom), (right, top), (lon, top), (lon, bottom)]], ["farmland"])
+        with patch.object(veg, "_regional_shrubs", side_effect=lambda items, *_a, **_k: items):
+            base = v._scatter(cd, grass, blocked, chm, hs, nat)
+            exclusion = veg._wild_exclusions(blocked, field, chm)
+            self.assertFalse(blocked[0, -1], "farm exclusion must not block the crop generator")
+            self.assertTrue(exclusion[0, -1] and exclusion[255, 60])
+            after = v._scatter(cd, grass, exclusion, chm, hs, nat, verges=veg._dilate(blocked, 5))
+            repeat = v._scatter(cd, grass, exclusion, chm, hs, nat, verges=veg._dilate(blocked, 5))
+        np.testing.assert_array_equal(after.rank, repeat.rank)
+        self.assertTrue((after.lon < lon).all())
+        self.assertTrue(veg._keep_off_mask(after, exclusion, chm).all())
+        bushes = after.take(after.kind == veg.KIND_BUSH)
+        self.assertTrue(veg._keep_off_mask(bushes, nat != 0, chm).all())
+        before = set(zip(base.lon, base.lat))
+        added = [(x, y, rank) for x, y, rank in zip(after.lon, after.lat, after.rank) if (x, y) not in before]
+        self.assertTrue(added)
+        self.assertTrue(all(rank > .6 for _, _, rank in added))
+
+    def test_saplings_reuse_open_woodland_positions_and_avoid_the_verge(self):
+        from test_vegetation import Raster
+        import mapcells
+
+        bounds = mapcells.cell_of(44.34, 3.39).bounds()
+        x0, y1 = veg._to3857(bounds[0], bounds[3])
+        x1, _ = veg._to3857(bounds[2], bounds[1])
+        hs = np.zeros((256, 256))
+        chm = Raster(hs, x0, y1, (x1 - x0) / 256.)
+        forest = SimpleNamespace(sample=lambda lon, lat: np.full(len(lon), veg.WC["tree"], np.uint8))
+        cd = SimpleNamespace(bounds=bounds)
+        free = np.zeros(hs.shape, bool)
+        verge = free.copy()
+        verge[:, :128] = True
+        hs[128:] = 14.
+        v = veg.Vegetation(None)
+        with (patch.object(veg, "_regional_shrubs", side_effect=lambda items, *_a, **_k: items),
+              patch.object(veg, "canopy_groups", side_effect=lambda h, *_a, **_kw: np.full(len(h), veg.G_BIRCH))):
+            out = v._scatter(cd, forest, free, chm, hs, verges=verge)
+        young = out.take(out.kind == veg.KIND_TREE)
+        self.assertGreater(len(young), 0)
+        self.assertTrue((young.group == veg.G_BIRCH).all())
+        self.assertTrue(veg._keep_off_mask(young, verge | (hs > 0), chm).all())
+        self.assertEqual(len(set(zip(out.lon, out.lat))), len(out))
+
+    def test_regional_gate_requires_overhaul_and_french_pack(self):
+        import franceroads
+        with patch.object(vegoverhaul, "ON", True), patch.object(franceroads, "ON", True):
+            self.assertTrue(veg.french_cover(49.87, .84812))
+            self.assertFalse(veg.french_cover(50.85, 4.35))
+            with patch.object(franceroads, "ON", False):
+                self.assertFalse(veg.french_cover(49.87, .84812))
+        with patch.object(vegoverhaul, "ON", False):
+            self.assertFalse(veg.french_cover(49.87, .84812))
+
+
 class FarVegetationTest(unittest.TestCase):
     def test_disabled_ring_never_reads_overviews(self):
         with patch.object(vegoverhaul, "ON", False):
             self.assertEqual(vegfar.far_rows(0, 0, object(), None), ([], 0.))
+
+    def test_dense_french_woodland_reuses_proxies_in_outer_rings(self):
+        tile = geotiles.tile_of(44.14, 3.04, vegfar.Z)
+
+        def coarse(x0, y0, x1, y1):
+            pixel = (x1 - x0) / 64.
+            return SimpleNamespace(data=np.full((64, 64), 21, np.uint8),
+                                   dx=pixel, dy=pixel, x0=x0, y0=y1)
+
+        def rows(active):
+            with patch.object(veg, "french_cover", return_value=active):
+                return vegfar.far_rows(*tile, SimpleNamespace(canopy_coarse=coarse), lambda *_: 600.)[0]
+        with (patch.object(vegoverhaul, "ON", True),
+              patch.object(veg, "canopy_groups", side_effect=lambda h, *_a, **_kw: np.full(len(h), veg.G_BIRCH))):
+            before, after = rows(False), rows(True)
+        self.assertEqual([row[:-1] for row in before], [row[:-1] for row in after])
+        self.assertGreater(sum(row[-1] < .07 for row in after), sum(row[-1] < .07 for row in before))
 
     def test_far_rows_emit_shared_clump_ids_and_remain_tile_local(self):
         tile = geotiles.tile_of(44.14, 3.04, vegfar.Z)

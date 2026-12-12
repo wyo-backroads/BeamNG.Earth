@@ -206,6 +206,23 @@ T.check(has('mediterranean_oceanic', 8, 'smallSummer') and has('mediterranean_oc
   and has('mediterranean_oceanic', 6, 'small') and not has('mediterranean_oceanic', 6, 'dry')
   and not has('mediterranean_oceanic', 8, 'small'), 'Atlantic Csb: green to June, some green in the dry summer')
 
+-- The French near pass spends the same number of tries over a smaller disc. Leave the far carpet
+-- untouched, and never densify seasonal crop or lavender rows, wetlands, beaches and lawns.
+for _, name in ipairs({ 'temperate', 'mediterranean', 'continental', 'boreal' }) do
+  for m = 1, 12 do
+    local base, fr = gc.plan(name, gc.dayOfMonth(m)), gc.plan(name, gc.dayOfMonth(m), true)
+    T.check(#fr == #base and gc.budget(fr, STOCK) == gc.budget(base, STOCK), 'same French object and element budgets')
+    for i, e in ipairs(fr) do
+      if base[i].radiusScale and (e.layer == gc.LAYERS.grass or e.layer == gc.LAYERS.dry) then
+        T.check(e.radiusScale < base[i].radiusScale, 'French natural ground has closer blades near the car')
+      elseif e.layer == gc.LAYERS.crop or e.layer == gc.LAYERS.lavender or gc.RARE[e.layer]
+          or e.layer == gc.LAYERS.lawn or gc.SPLIT[e.src] then
+        T.check(e.radiusScale == base[i].radiusScale, 'fields and far grass keep their radii')
+      end
+    end
+  end
+end
+
 -- objects: only for the layers the block lists, more once a block lists more
 local st
 local function named(id)
@@ -256,6 +273,23 @@ for name, p in pairs(gc.PROFILES) do
     if name == 'continental' or name == 'boreal' then T.check(e.src ~= 'bngEarth_vines', name .. ': no ivy') end
   end
 end
+
+-- The most recently loaded block determines the regional override, including on a rebuild.
+local terrain = require('beamngEarth/terrain')
+local wasFrench = terrain.isFrench
+terrain.isFrench = function() return true end
+local grass = { { 'bngEarthGroundGrass', 'GRASS' } }
+gc.setClimate(15)
+gc.ensure(grass)
+local nearName = gc.PREFIX .. 'smallNear'
+local function smallRadius() return tonumber(scenetree.findObject(nearName).fields.radius) end
+T.check(gc.status().french and near(smallRadius(), 24), 'French block activates the near vegetation profile')
+gc.rebuild()
+T.check(near(smallRadius(), 24), 'a rebase retains French vegetation')
+terrain.isFrench = wasFrench
+gc.ensure(grass)
+T.check(not gc.status().french and near(smallRadius(), 30), 'leaving France restores the ordinary profile')
+gc.reset()
 
 -- At a new block without a climate vote, only a surveyed lavender layer gets lavender plants.
 gc.setMonth(7)

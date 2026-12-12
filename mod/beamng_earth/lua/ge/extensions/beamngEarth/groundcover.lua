@@ -510,15 +510,28 @@ end
 
 -- Pure: the entries of profile `name` on day d, each with its share times its weight that day (copies; those under
 -- MIN_WEIGHT left out)
-function M.plan(name, d)
+-- A denser roadside carpet without more placement attempts. The wide grass pass keeps
+-- its full reach. Concentrate woodland accents and meadow flowers in the near field too.
+local frenchAccents = { flowers = true, buttercups = true, woodflowers = true, nettles = true,
+  weeds = true, vines = true, shrubs = true, garrigue = true, herb = true, heads = true }
+function M.plan(name, d, french)
   local out = {}
   for _, e in ipairs(join(M.PROFILES[name] or M.DEFS, LAVENDER_COVER)) do
     local w = M.weight(e.months, d)
     if w >= M.MIN_WEIGHT then
-      if w < 1 then
+      local scale
+      if french then
+        if e.radiusScale and (e.layer == G or e.layer == DRY) then
+          scale = e.radiusScale * 0.8
+        elseif frenchAccents[e.id] then
+          scale = 0.85
+        end
+      end
+      if w < 1 or scale then
         local c = {}
         for k, v in pairs(e) do c[k] = v end
-        c.share, c.weight = e.share * w, w
+        if w < 1 then c.share, c.weight = e.share * w, w end
+        if scale then c.radiusScale = scale end
         e = c
       end
       out[#out + 1] = e
@@ -570,7 +583,7 @@ local layered = false     -- a block with surface layers was loaded this level (
 local defsCache = {}      -- source -> stock definitions by name (read once per level)
 local loadedMaterials = {} -- materials file -> true
 local lastError = nil
-local overhaulActive = false
+local overhaulActive, frenchActive = false, false
 local seen = nil          -- layer names listed by the blocks since the last rebuild (nil: every layer)
 local lastBlock = nil     -- the latest block's layer names
 local climate = { k = nil, biome = nil }
@@ -749,11 +762,12 @@ end
 function M.ensure(materials)
   layered = true
   local mode = overhaulEnabled()
-  if mode ~= overhaulActive then
+  local french = mode and require('beamngEarth/terrain').isFrench()
+  if mode ~= overhaulActive or french ~= frenchActive then
     removeAll()
     defsCache, lastError = {}, nil
     seen, lastBlock, month = nil, nil, nil
-    overhaulActive = mode
+    overhaulActive, frenchActive = mode, french
   end
   if not overhaulActive then return ensureLegacy() end
   if type(materials) == 'table' then
@@ -771,7 +785,7 @@ function M.ensure(materials)
     end
   end
   -- (each entry on its own: a stock file missing in some game version costs that plant only)
-  for _, e in ipairs(M.plan(profile, month)) do
+  for _, e in ipairs(M.plan(profile, month, frenchActive)) do
     local id = e.name or e.id or e.src
     if not made[id] and wanted(e) then
       made[id] = true
@@ -898,7 +912,7 @@ function M.reset()
   layered = false
   seen, lastBlock, month = nil, nil, nil
   lat, lon, monthCheck = nil, nil, -math.huge
-  overhaulActive = false
+  overhaulActive, frenchActive = false, false
   profile = 'generic'
   climate = { k = nil, biome = nil }
 end
@@ -929,6 +943,7 @@ function M.status()
   if overhaulEnabled() then
     local names = {}
     for i, n in ipairs(created) do names[i] = n:sub(#M.PREFIX + 1) end
+    status.french = frenchActive
     status.names, status.profile, status.koppen, status.day = names, profile, climate.k, month
   end
   return status

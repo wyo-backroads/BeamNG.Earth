@@ -215,6 +215,7 @@ end
 
 local frenchPalette, frenchOriginal = nil, {}
 local frenchActive = false
+function M.isFrench() return frenchActive end
 
 local function surfaceField(m, name, field, value, weather)
   local original = frenchOriginal[name]

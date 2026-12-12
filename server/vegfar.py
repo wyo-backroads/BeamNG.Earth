@@ -113,6 +113,10 @@ def far_rows(gx, gy, rasters, elev, z=Z):
     e, n, zz = frame.geodetic_to_enu(lat, lon, zg)
     yaw = veg._hash01(gi, gj, 94) * 360.0
     rank = veg._hash01(gi, gj, 95) * RANK_MAX
+    # Retain a few more existing lightweight clumps beyond 2.5 km in closed French woodland.
+    # No new positions, models, tiles, or collisions. Leave patchy woodland and clearings alone.
+    if veg.french_cover(clat, clon):
+        rank[sq[own, 2][ground] >= .90] *= .9
     rows = [[int(g), round(float(x), 2), round(float(y), 2), round(float(h0), 2), round(float(w), 1), 1.0,
              round(float(hh), 2), round(float(k), 4)]
             for g, x, y, h0, w, hh, k in zip(group, e, n, zz, yaw, height, rank)]

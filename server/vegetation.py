@@ -60,7 +60,7 @@ VERSION = 31          #(the cached cells hold their groups: 14 for the regional 
                       # down the slope, _row_axis, carried on to the field's edge and roads by single rows,
                       # _row_fill, a group's outer rows inside the field and off the roads too, the groups end to
                       # end on a slope, _row_cos; 31: keep inferred vegetation off mapped playing surfaces)
-OVERHAUL_VERSION = 2
+OVERHAUL_VERSION = 3
 DATA_FILES = ("koppen_1991_2020_0p1.png", "ecoregions_2017_0p05.png", "ecoregions_2017.json",
               "leaftype_2019.png", "leaftype_cci_2020.png", "treegenus_2020.npz")
 
@@ -228,6 +228,11 @@ ROCK_SLOPE_ZOOM = 12
 EDGE_M = 7.0
 EDGE_CELL_M = 3.0
 EDGE_P = 0.4
+# Additional low vegetation shares on the same hashed scatter grid. Only the close ring
+# admits these ranks, so they never crowd out distant tree clumps or the priority rows.
+FR_UNDERSTORY = {10: 0.33, 20: 0.12, 30: 0.012}
+FR_VERGE = {10: 0.42, 20: 0.24, 30: 0.09}
+FR_NEAR_RANK = 0.62
 MEM_CELLS = 16
 BUILD_SOON_MAX = 64          # cells build_soon keeps queued (the generated ground's blocks outside the warm-up)
 WARM_M = 1200.0              # cells within this of the player are built ahead (warm_around)
@@ -670,6 +675,27 @@ def _regional_shrubs(items, landcover, understory=False):
 
 
 
+def french_cover(lat, lon):
+    """Use the terrain palette's country and pack gate, only in the optional overhaul."""
+    if not vegoverhaul.ON:
+        return False
+    import frsurfaces
+    return frsurfaces.in_france(lat, lon)
+
+
+def _wild_exclusions(blocked, land, chm):
+    """Additional protection on the synthetic scatter only. Never pass it to planted rows or cows."""
+    mask = blocked.copy()
+    if land is not None and land.attrs.get("class") is not None:
+        classes = land.attrs["class"]
+        cultivated = np.isin(classes, tuple(farmmask.CROP_CLASSES | {"farmyard", "market_garden"}))
+        for i in np.flatnonzero(classes == "meadow"):
+            if farmmask.lavender(land, i):
+                cultivated[i] = True
+        _mask_polys(land, mask, chm, 0., select=cultivated)
+    return mask
+
+
 class Vegetation:
     def __init__(self, md, cache_dir=None):
         self.md = md
@@ -1102,8 +1128,18 @@ class Vegetation:
             if got:
                 nat_ground = natural.code_raster(got, h.shape, (chm.x0, chm.y0, chm.dx, chm.dy))
         field_exclusions = blocked | paved | orchard | vines
-        scatter = self._scatter(cd, lc, field_exclusions, chm, hs, nat_ground)
-        edge = self._edge(cd, lc, blocked | orchard | vines, road, chm, hs)
+        if french_cover((lat0 + lat1) * 0.5, (lon0 + lon1) * 0.5):
+            wild = _wild_exclusions(field_exclusions, lu, chm)
+            # Share the roadside band with the existing canopy-edge pass, including its corner,
+            # sidewalk and bridge masks. Only the low scatter expands onto open grassy verges.
+            band = _dilate(road, max(1, int(round(EDGE_M / chm.dx)))) if road.any() else road
+            if nat_ground is not None:
+                band = band & (nat_ground == 0)
+            scatter = self._scatter(cd, lc, wild, chm, hs, nat_ground, verges=band)
+            edge = self._edge(cd, lc, wild, road, chm, hs, verges=band)
+        else:
+            scatter = self._scatter(cd, lc, field_exclusions, chm, hs, nat_ground)
+            edge = self._edge(cd, lc, blocked | orchard | vines, road, chm, hs)
         bounds = (lon0, lat0, lon1, lat1)
         planted = orchard_items(lu, chm, blocked, bounds)
         rows = vineyard_items(lu, chm, blocked, bounds, self._heights if self.dem is not None else None)
@@ -1287,14 +1323,16 @@ class Vegetation:
                               (0.3 * jit).astype(np.float32), yaw.astype(np.float32), np.ones(n, np.float32)),
                         natural.S_MAPPED, natural.S_MAPPED, natural.S_MEASURED)     # (its height: the elevation's)
 
-    def _edge(self, cd, lc, blocked, road, chm, hs):
+    def _edge(self, cd, lc, blocked, road, chm, hs, *, verges=None):
         """The thicket along forest edges beside roads (EDGE_*), outside the dry West."""
         if lc is None or not road.any():
             return _empty()
         lon0, lat0, lon1, lat1 = cd.bounds
         if _dry_west(np.array([(lat0 + lat1) / 2]), np.array([(lon0 + lon1) / 2]))[0]:
             return _empty()
-        band = _dilate(road, max(1, int(round(EDGE_M / chm.dx)))) & ~blocked
+        if verges is None:
+            verges = _dilate(road, max(1, int(round(EDGE_M / chm.dx))))
+        band = verges & ~blocked
         if not band.any():
             return _empty()
         ex0, ey0 = _to3857(lon0, lat0)
@@ -1355,7 +1393,7 @@ class Vegetation:
             self._tl.dem_failed = True
             return None
 
-    def _scatter(self, cd, lc, blocked, chm, hs, nat=None):
+    def _scatter(self, cd, lc, blocked, chm, hs, nat=None, *, verges=None):
         """Bushes and rocks on a hashed SCATTER_CELL_M grid over shrubland, grass and bare ground. nat: the mapped
         ground's codes on the CHM grid (natural.GROUND_*; None: none): no bush or rock on mapped sand or ice, mapped
         bare rock and scree as bare ground where the land cover is sparse (bare, shrubs, moss)."""
@@ -1398,6 +1436,15 @@ class Vegetation:
             ok &= ~np.isin(code, (natural.GROUND_SANDY, natural.GROUND_ICE))
         free = np.zeros(len(px), bool)
         free[ok] = ~blocked[r_[ok], c_[ok]] & ((hs[r_[ok], c_[ok]] < BUSH_MIN_M) | (cls[ok] == UNDERSTORY))
+        if verges is not None:
+            # One candidate per grid square, even at the boundary of two treatments.
+            prior = pr + pb
+            roadside = np.zeros(len(px), bool)
+            roadside[free] = verges[r_[free], c_[free]]
+            for land, chance in FR_UNDERSTORY.items():
+                eligible = cls == land
+                pb[eligible] = chance
+                pb[eligible & roadside] = FR_VERGE[land]
         # bare land in a town is a square, a lot or a building site, not a rock field (desert rocks stood on
         # Mexico City's Zocalo, 2026-10-15): none where built-up land is around (2 of 4 points BUILT_NEAR_M away)
         bare = np.flatnonzero(free & (cls == WC["bare"]))
@@ -1427,6 +1474,8 @@ class Vegetation:
                 rock[bare_rock[~keep]] = False
                 free[bare_rock[~keep]] = False     # (nor a bush there: bare ground stays bare)
         bush = free & ~rock & (u < pr + pb)
+        if verges is not None and nat is not None:
+            bush &= code == 0  # No shrubs on mapped bare rock. Keep the original rock scatter itself.
         sel = rock | bush
         n = int(sel.sum())
         size = 0.4 + 1.6 * dnp.sq(_hash01(GI[sel], GJ[sel], 14))
@@ -1437,6 +1486,21 @@ class Vegetation:
                      _hash01(GI[sel], GJ[sel], 15).astype(np.float32),
                      (_hash01(GI[sel], GJ[sel], 16) * 360.0).astype(np.float32),
                      (0.8 + 0.4 * _hash01(GI[sel], GJ[sel], 17)).astype(np.float32)) if n else _empty()
+        if verges is not None and n:
+            added = u[sel] >= prior[sel]
+            # Young trees in open woodland gaps only. Use some of the extra shrub positions,
+            # never a second plant at the same spot or a new trunk in the roadside band.
+            young = added & (cls[sel] == WC["tree"]) & ~roadside[sel] & (items.rank < .1)
+            young &= hs[r_[sel], c_[sel]] < BUSH_MIN_M
+            if young.any():
+                items.kind[young] = KIND_TREE
+                items.height[young] += 2.
+                items.radius[young] = .12 * items.height[young] + 1.
+                items.group[young] = canopy_groups(
+                    items.height[young], items.lat[young], items.lon[young], cls[sel][young],
+                    GI[sel][young], GJ[sel][young], np.ones(young.sum(), bool),
+                    reference_lat=(lat0 + lat1) / 2.)
+            items.rank[added] = FR_NEAR_RANK + (1.0 - FR_NEAR_RANK) * items.rank[added]
         if vegoverhaul.ON:
             floor = (cls[sel] == UNDERSTORY) & (hs[r_[sel], c_[sel]] >= TREE_MIN_M)
             return _regional_shrubs(items, cls[sel], understory=floor)
