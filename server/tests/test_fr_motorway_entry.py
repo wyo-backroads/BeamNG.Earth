@@ -74,6 +74,24 @@ class MotorwayEntryTest(unittest.TestCase):
         self.assertTrue(np.isfinite(vertices[triangles]).all())
         self.assertLess(vertices[:, 2].min(), sign['centre'][2]-.25)
 
+    def test_primary_to_motorway_transition_gets_one_c207_across_three_segments_and_tiles(self):
+        approach = [row('local', 'primary', [(-1180., 0.), (-720., 0.)], 'west', 'join', 0),
+                    row('middle', 'primary', [(-720., 0.), (-295., 0.)], 'join', 'east', 0),
+                    row('final', 'trunk', [(-295., 0.), (0., 0.)], 'east', 'boundary')]
+        crossing = [*approach, base()[1]]
+        west = place(crossing, (-1280., -110., -760., 110.))
+        east = place(crossing, (-760., -110., 130., 110.))
+        self.assertEqual(len(west), 1)
+        self.assertFalse(east)
+        self.assertEqual(west[0]['distance'], '900 m')
+        self.assertGreater(west[0]['travel'][0], .99)
+        vertices, triangles, _, _, _ = entry.mesh(west, (0., 0., 0.))
+        self.assertGreater(len(triangles), 0)
+        self.assertTrue(np.isfinite(vertices[triangles]).all())
+        # A short classification interruption within a motorway is not a second entry.
+        prior = row('prior', 'motorway', [(-1100., 0.), (-295., 0.)], 'previous', 'east')
+        self.assertFalse(place([prior, approach[-1], base()[1]]))
+
     def test_bridge_at_nominal_station_moves_board_and_updates_its_plaque(self):
         bridge = {'deck': True, 'n': [[-920., 0., 8.], [-880., 0., 8.]], 'w': 18.}
         shifted, = place(base(), chunks=[bridge])

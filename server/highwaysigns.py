@@ -665,7 +665,8 @@ def build_tile(md, frame, tx, ty, elev, chunks=(), left_hand=False, mph=True, ur
                     x0, y0, x1, y1 = box
                     area = (x0-reach, y0-reach, x1+reach, y1+reach)
                     entries = _optional_french('motorway entry gantries', frentrygantries.placements, [],
-                                               frame, context, area, elev, chunks, left_hand, roadside + overheads)
+                                               frame, context, area, elev, chunks, left_hand, roadside + overheads,
+                                               owner_box=box)
                     planned = roadside, overheads + entries
                 return planned
 

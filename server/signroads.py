@@ -21,7 +21,8 @@ import roads
 import signcontext
 
 Spec = namedtuple('SignRoad', 'width cls oneway dir link kmh walk sides drive_width lanes drive_offset kind paint_offset '
-                  'deck way_ids', defaults=(False, None, 0., (), None, None, 0., 'paved', None, False, frozenset()))
+                  'deck way_ids entry_lanes',
+                  defaults=(False, None, 0., (), None, None, 0., 'paved', None, False, frozenset(), None))
 NEIGHBOURHOODS = 64             # combined rows kept (Context._hoods)
 CELL_FRAMES = 4                 # anchors a cell keeps rows for
 
@@ -163,6 +164,14 @@ class Context(signcontext.Context):
                 sp, line, width = outline(value, line, frame, left_hand, link)
                 if aliases:
                     sp = sp._replace(way_ids=aliases)
+                if link and sp.cls == 'motorway' and sp.oneway and sp.dir == 1 and getattr(value, 'france', False):
+                    import frentrygantries
+
+                    # Carry the paint generator's verified interval separately.
+                    # Every other consumer retains the ordinary road specification.
+                    if frentrygantries.signed_approach(feats, i, value, None):
+                        a, b, way, tags = frentrygantries.entry_lane_parts(feats)[i][-1]
+                        sp = sp._replace(way_ids=aliases | {int(way)}, entry_lanes=(int(way), a, b, int(tags['lanes'])))
                 rows.append((fid, sp, line, width))
                 polys.append(polygon(line, width))
         got = (rows, polys)

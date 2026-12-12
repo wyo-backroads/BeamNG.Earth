@@ -2,6 +2,8 @@
 from functools import lru_cache
 import hashlib
 import json
+import logging
+import os
 from pathlib import Path
 
 import numpy as np
@@ -9,8 +11,11 @@ import numpy as np
 import dnp
 import exitsigns
 import frhighwaysigns
-import frsigndecks
 import frmotorway_layout
+import frsigndecks
+import geodesy
+import railtags
+import roads
 import signlayout
 import throughsigns
 
@@ -20,6 +25,9 @@ DATA = Path(__file__).with_name('data') / 'fr_entry_gantries.json'
 # cannot safely show drivers their lanes yet.
 STATIONS = (27., 20., 34., 42., 15.)
 MATCH_M = 4.
+MIN_LEAD_M = 3.
+LOG = logging.getLogger('earthd.frentrygantries')
+LAYOUT_VERSION = 'entry-intervals-1'
 
 
 @lru_cache(maxsize=1)
@@ -38,7 +46,110 @@ def catalogue():
 
 
 def version():
-    return catalogue()[0]
+    digest = catalogue()[0]
+    return f'{LAYOUT_VERSION}:{digest}' if digest else None
+
+
+@lru_cache(maxsize=1)
+def _by_way():
+    return {str(item['entry']['way']): item['entry']
+            for cell in catalogue()[1].cells.values() for item in cell}
+
+
+def lanes_fit(width, lanes):
+    """Room for the painted lanes and both edge strips on the existing ribbon."""
+    return width is not None and width >= lanes * 3. + .50
+
+
+def _merged_link(feats, i, table):
+    """Recognize an exact, directed widening inside a merged approach.
+
+    Overture may use the upstream count for both source ways. Require the two
+    contiguous ranges, a known upstream count and the signed source's endpoints.
+    Never infer a widening from available width or nearby sign coordinates.
+    """
+    parts = sorted((a, b, railtags.way_id(str(w)) or '') for w, a, b in table.for_feature(i))
+    if len(parts) != 2:
+        return
+    (a, cut, before), (other_cut, b, wid) = parts
+    row = _by_way().get(wid)
+    if not row or not before or before == wid or not 0. < cut < 1.:
+        return
+    if not np.isfinite((a, other_cut, b)).all() or max(abs(a), abs(cut-other_cut), abs(1.-b)) > 1e-6:
+        return
+    mapped = {str(w): tags or {} for _, _, w, tags in roads.lane_tag_parts(feats, i)}
+    previous = row.get('upstream')
+    prior = str(mapped.get(before, {}).get('lanes') or '')
+    if previous:
+        if str(previous['way']) != before or (prior and prior != str(previous['lanes'])):
+            return
+        prior = str(previous['lanes'])
+    count = sum(branch['lanes'] for branch in row['branches'])
+    signed = mapped.get(wid, {}).get('lanes')
+    if prior not in tuple(map(str, range(1, count))) or (signed and str(signed) != str(count)):
+        return
+    rings = feats.parts(i)
+    if len(rings) != 1 or len(rings[0]) != 1 or len(rings[0][0]) < 2:
+        return
+    path = row['approach']
+    frame = geodesy.EnuFrame(path[-1][1], path[-1][0])
+    start, fork = exitsigns._xy(frame, [path[0], path[-1]])
+    line = exitsigns._xy(frame, rings[0][0])
+    arc = exitsigns._station_data(line)
+    station = exitsigns._station(line, cut*arc[2][-1], arc)
+    if station is None or max(dnp.norm(station[0]-start), dnp.norm(line[-1]-fork)) > MATCH_M:
+        return
+    return [(a, b, way, dict(mapped.get(way, {}), lanes=n))
+            for (a, b, way), n in zip(parts, (prior, str(count)))]
+
+
+def entry_lane_parts(feats):
+    """Cached source evidence shared by paint and signs, without altering road geometry."""
+    if (memo := feats.__dict__.get('_fr_entry_lanes')) is not None:
+        return memo
+    result = {}
+    table = feats.rules.get('src_ways')
+    classes = feats.attrs.get('class')
+    subclass = feats.rules.get('subclass')
+    if table is not None and classes is not None and subclass is not None:
+        for i in np.flatnonzero(classes == 'motorway'):
+            if (roads._rule_value(subclass, i) == 'link'
+                    and roads._rule_value(feats.rules.get('oneway'), i) == 1
+                    and (rows := _merged_link(feats, int(i), table))):
+                result[int(i)] = rows
+    return feats.__dict__.setdefault('_fr_entry_lanes', result)
+
+
+def signed_approach(feats, i, spec, ws):
+    """A verified one-to-two-lane entry fork on an unchanged road ribbon."""
+    import euguardrails
+    import franceroads
+
+    if not (franceroads.enabled(spec) and franceroads.freeway_link(spec) and spec.dir == 1
+            and roads.lane_layout(spec)[1] == 1 and euguardrails.enabled()):
+        return None
+    parts = entry_lane_parts(feats).get(i)
+    if not parts or roads.level_ranges(feats, i):
+        return None
+    before, after = parts
+    if (before[3].get('lanes'), after[3].get('lanes')) != ('1', '2'):
+        return None
+    if not lanes_fit(spec.width if ws is None else float(np.min(ws)), 2):
+        return None
+    return after[0], after[3]
+
+
+def _lane_count(near, way):
+    """Use the local count only for a station inside that verified source range."""
+    _, _, spec, line, k, t, _, _ = near
+    interval = getattr(spec, 'entry_lanes', None)
+    if interval and interval[0] == way:
+        _, start, end, count = interval
+        arc = exitsigns._station_data(line)[2]
+        at = arc[k] + t*(arc[k+1]-arc[k])
+        if start*arc[-1] <= at <= end*arc[-1]:
+            return count
+    return spec.lanes
 
 
 def _boards(row):
@@ -59,19 +170,45 @@ def _boards(row):
 
 
 def _represented(assembly, existing, fid, point, travel):
-    if not frmotorway_layout._support_clear(assembly, existing):
-        return True
     # A mapped assembly on this same approach already gives the driver a
     # choice. Nearby signs on a parallel or crossing road stay independent.
-    return any(other.get('fr_pavement') == fid and 'panels' in other
-               and dnp.dot(travel, other['travel']) > .94
-               and dnp.norm(point - np.asarray(other['centre'][:2])) <= 65.
-               for other in existing)
+    if any(other.get('fr_pavement') == fid and 'panels' in other
+           and dnp.dot(travel, other['travel']) > .94
+           and dnp.norm(point - np.asarray(other['centre'][:2])) <= 65.
+           for other in existing):
+        return 'duplicate'
+    if not frmotorway_layout._support_clear(assembly, existing):
+        return 'support_overlap'
 
 
-def placements(frame, context, box, elev, chunks=(), left_hand=False, existing=()):
-    """Fit against rendered pavements and give every assembly one tile owner."""
-    if left_hand:
+def _debug(pavements, q, travel, way):
+    """Explain the station filter on demand. Never used to relax placement."""
+    candidates = [r for r in pavements if exitsigns._way_matches(r[0], r[1], (way,))]
+    near = exitsigns._nearest(q, candidates)
+    if near is None:
+        return 'source', {}
+    offset, fid, spec, *_, tangent = near
+    details = dict(road=fid, offset_m=offset, road_lanes=spec.lanes, road_class=spec.cls,
+                   link=bool(spec.link), oneway=bool(spec.oneway))
+    if not spec.link or not spec.oneway or spec.cls != 'motorway':
+        return 'classification', details
+    if offset > MATCH_M:
+        return 'tolerance', details
+    if dnp.dot(tangent * (spec.dir or 1), travel) < .8:
+        return 'direction', details
+    return 'source', details
+
+
+def placements(frame, context, box, elev, chunks=(), left_hand=False, existing=(), *,
+               diagnostics=None, owner_box=None):
+    """Fit against rendered pavements and give every assembly one tile owner.
+
+    The planner may include its neighbours' assemblies for obstacle checks.
+    owner_box distinguishes that planning halo from a tile that draws the sign.
+    """
+    trace = os.getenv('BNE_FR_ENTRY_DEBUG', '').lower() in ('on', 'true', '1')
+    observe = trace or diagnostics is not None
+    if left_hand and not observe:
         return []
     x0, y0, x1, y1 = box
     pad = max(STATIONS) + MATCH_M
@@ -84,21 +221,48 @@ def placements(frame, context, box, elev, chunks=(), left_hand=False, existing=(
         path = exitsigns._xy(frame, row['approach'])
         geometry = exitsigns._station_data(path)
         length = geometry[2][-1]
-        if length < min(STATIONS):
-            continue
         boards, lanes, side = _boards(row)
-        if len(boards) != 2:
-            continue
         wid = row['way']
+
+        def record(reason, station=None, **details):
+            if not observe:
+                return
+            event = dict(way=wid, reason=reason, station_m=station, approach_m=float(length),
+                         required_lanes=lanes, tolerance_m=MATCH_M,
+                         minimum_m=(station or min(STATIONS))+MIN_LEAD_M, **details)
+            if diagnostics is not None:
+                diagnostics.append(event)
+            if trace:
+                LOG.info('French entry gantry %s', json.dumps(event, default=str))
+
+        if left_hand:
+            record('left_hand')
+            continue
+        if length < min(STATIONS)+MIN_LEAD_M:
+            record('short_approach')
+            continue
+        if len(boards) != 2:
+            record('panels')
+            continue
         obj = dict(id=-wid, through={'main_ids': [wid]})
         pavements = frsigndecks.pavements(context.pavements(frame, row['approach']), chunks)
         for distance in STATIONS:
-            if length < distance + 3.:
+            if length < distance + MIN_LEAD_M:
+                record('short_approach', distance)
                 continue
             q, travel, _ = exitsigns._station(path, length-distance, geometry)
             match = throughsigns._candidate(pavements, q, travel, (wid,), exact=True,
                                             classes=('motorway',), link=True)
-            if match is None or match[0] > MATCH_M or match[2][2].lanes != lanes:
+            if match is None:
+                if observe:
+                    failure, evidence = _debug(pavements, q, travel, wid)
+                    record(failure, distance, **evidence)
+                continue
+            offset, fid, near, _, _ = match
+            count = _lane_count(near, wid)
+            evidence = dict(road=fid, offset_m=offset, road_lanes=near[2].lanes, lanes=count) if observe else {}
+            if offset > MATCH_M or count != lanes:
+                record('tolerance' if offset > MATCH_M else 'lanes', distance, **evidence)
                 continue
             attempts = ('cantilever', 'gantry') if row.get('cantilever') else ('gantry',)
             assembly = None
@@ -108,8 +272,19 @@ def placements(frame, context, box, elev, chunks=(), left_hand=False, existing=(
                     side=side, allow_outside=True, branch_panels=panels, check_span=True, match=match)
                 if assembly is not None:
                     break
-            if assembly is not None:
-                if signlayout.owns(box, assembly) and not _represented(assembly, [*existing, *placed], match[1], q, travel):
-                    placed.append(assembly)
-                break
+                record('clearance', distance, support=support, **evidence)
+            if assembly is None:
+                continue
+            # All tiles stop at the same first feasible station, including a
+            # rejection on ownership or an assembly already covering this fork.
+            if not signlayout.owns(box, assembly):
+                record('tile_owner', distance, **evidence)
+            elif conflict := _represented(assembly, [*existing, *placed], fid, q, travel):
+                record(conflict, distance, **evidence)
+            else:
+                placed.append(assembly)
+                owns = owner_box is None or signlayout.owns(owner_box, assembly)
+                record('placed' if owns else 'tile_owner', distance,
+                       support=assembly.get('fr_support', 'gantry'), centre=assembly['centre'], **evidence)
+            break
     return placed
