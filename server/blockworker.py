@@ -1597,7 +1597,7 @@ def _ev_clearance_key(gas_stations, country):
         return ()
     from evchargers import FR_CLEARANCE_VERSION
 
-    return (FR_CLEARANCE_VERSION,)
+    return (FR_CLEARANCE_VERSION, "fr-lane-pumps-v1")
 
 
 def _sncf_key(frame, box, country):
