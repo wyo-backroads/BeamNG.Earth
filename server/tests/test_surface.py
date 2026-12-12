@@ -42,6 +42,26 @@ class ClassifyTest(unittest.TestCase):
             self.assertEqual(enabled.tolist(), [[sf.CROP, sf.MUD], [sf.WET, sf.MUD]])
             self.assertEqual(len(sf.mask_names("terrain")), 23)
 
+    def test_unsurveyed_french_cropland_does_not_claim_seasonal_cereals(self):
+        land = np.full((8, 8), 40, np.uint8)
+        for enabled in (False, True):
+            with patch.object(sf.vegoverhaul, "ON", enabled), patch.object(sf, "french_field_style", return_value=True):
+                idx = sf.classify(land, np.zeros_like(land), 2., np.full(land.shape, 46.), np.full(land.shape, 1.))
+                self.assertTrue((idx == sf.FRENCH_CROP).all())
+            self.assertTrue((sf.classify(land, np.zeros_like(land), 2.) == sf.CROP).all())
+
+    def test_crowded_french_block_keeps_plowed_and_seasonal_fields_separate(self):
+        layers = [sf.ASPHALT, sf.LAWN, sf.MUD, sf.ROCK, sf.DUSTY, sf.FOREST, sf.GRASS, sf.DIRT,
+                  sf.FRENCH_CROP, sf.CROP, sf.LAVENDER]
+        idx = np.repeat(np.tile(np.array(layers, np.uint8), (220, 1)), 20, axis=1)
+        land = idx.copy()
+        land[idx == sf.LAVENDER] = land[idx == sf.CROP] = sf.FRENCH_CROP
+        with patch.object(sf.vegoverhaul, "ON", True):
+            out = sf.fold_layers(idx, land, 1.)
+        self.assertLessEqual(len(sf.used_materials(out)), sf.LAYER_CAP)
+        for field in (sf.FRENCH_CROP, sf.CROP, sf.LAVENDER):
+            self.assertTrue((out[idx == field] == field).all())
+
     def test_arid_grassland_is_dry_grass(self):
         """Grassland in Koppen B (arid) is dry grass, elsewhere grass (2026-11-16); without positions, grass."""
         classes = np.full((2, 2), 30, np.uint8)

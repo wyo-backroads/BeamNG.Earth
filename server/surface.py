@@ -160,6 +160,13 @@ def classify(classes, u, square, lat=None, lon=None):
     else:
         lat = lon = None
     lut = _OVERHAUL_LUT if vegoverhaul.ON else _LUT
+    # paint_fields is skipped in blocks without vector lots. Keep unclaimed cropland on plowed soil
+    # there too. Only the survey/harvest pass may opt a French field into seasonal cereal cover.
+    if lat is not None and lat.ndim == 2 and lat.size and lat.shape == lon.shape:
+        centre = (lat.shape[0] // 2, lat.shape[1] // 2)
+        if french_field_style(float(lat[centre]), float(lon[centre])):
+            lut = lut.copy()
+            lut[40] = FRENCH_CROP
     return fast._ef.landcover_classify(classes, np.asarray(u, np.float64), square, lat, lon, grid, climate.RES, lut,
                                        (LAWN, DRYGRASS, SAND, ROCK, SNOW), DRY_KOPPEN,
                                        dmath.tan(math.radians(ROCK_SLOPE_DEG)),
@@ -1943,13 +1950,19 @@ def fold_policy(counts, painted, core, n, square, cap=LAYER_CAP):
     samples take their neighbours' materials, merged: [(dropped, kept)] whose samples become `kept`)."""
     fast.require(564, "terrain layer policy")
     folded, merged = fast._ef.block_fold_policy(np.asarray(counts, np.uint64), np.asarray(painted, np.uint64),
-                                                np.asarray(core, np.uint64), n, square, _fold_rules(cap))
+                                                np.asarray(core, np.uint64), n, square, _fold_rules(cap, bool(counts[FRENCH_CROP])))
     return list(folded), merged
 
 
-def _fold_rules(cap):
+def _fold_rules(cap, french=False):
     fold_from = FOLD_FROM + (WET,) if vegoverhaul.ON else FOLD_FROM
     lookalike = LOOKALIKE + ((WET, MUD), (LAVENDER, DIRT)) if vegoverhaul.ON else LOOKALIKE
+    if french:
+        # A merge into generic dirt loses the furrows and the independent GroundCover bindings.
+        # Let the same native budget choose a different expendable background layer instead.
+        fields = (FRENCH_CROP, CROP, LAVENDER)
+        fold_from = tuple(m for m in fold_from if m not in fields)
+        lookalike = tuple(pair for pair in lookalike if pair[0] not in fields)
     return material_count(), fold_from, lookalike, FOLD_SHARE, FOLD_CORE_M2, cap
 
 
@@ -1960,7 +1973,9 @@ def fold_layers(idx, land, square, stages=None):
     fast.require(564, "terrain layer fold")
     t0 = time.perf_counter()
     idx = np.ascontiguousarray(idx, np.uint8)
-    result = fast._ef.block_fold(idx, np.asarray(land, np.uint8), square, core_radius(square), _fold_rules(LAYER_CAP))
+    land = np.asarray(land, np.uint8)
+    french = (idx == FRENCH_CROP).any() or (land == FRENCH_CROP).any()
+    result = fast._ef.block_fold(idx, land, square, core_radius(square), _fold_rules(LAYER_CAP, french))
     if result is None:
         return idx
     out, gone = result

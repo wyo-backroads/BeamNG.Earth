@@ -45,11 +45,11 @@ GROUND = {
     "beamngEarthDirt": ("loam", "soil_macro"),
     "bngEarthGroundForest": ("litter", "meadow_macro"),
     "bngEarthGroundDryGrass": ("dry_grass", "meadow_macro"),
-    "bngEarthGroundCrop": ("loam", "soil_macro"),
+    "bngEarthGroundCrop": (None, "soil_macro"),
     "bngEarthGroundSand": ("sand", "snow_macro"),
     "bngEarthGroundFrenchCrop": (None, "soil_macro"),
     "bngEarthGroundWet": ("mud", "soil_macro"),
-    "bngEarthGroundLavender": ("loam", "soil_macro"),
+    "bngEarthGroundLavender": (None, "soil_macro"),
 }
 
 # Mesh surfaces are aliased only as they are serialized, after deciding their render and collision geometry.
@@ -287,6 +287,11 @@ def palette():
                 fields[f"normal{slot}Tex"] = f"{DIR}{kind}_nm.png"
             fields[f"roughness{slot}Tex"] = f"{DIR}neutral.png"
             fields[f"ao{slot}Tex"] = f"{DIR}neutral.png"
+    # These slots own seasonal plant placement, not the soil underneath. The terrain prefill and
+    # the client's French palette must agree on both maps or the first block repacks the textures.
+    for name in ("bngEarthGroundCrop", "bngEarthGroundLavender"):
+        for channel, suffix in (("baseColor", "b"), ("normal", "nm")):
+            layers[name][channel + "DetailTex"] = f"/levels/beamng_earth/art/terrains/bngEarth_fr_plowed_{suffix}.png"
     return layers
 
 

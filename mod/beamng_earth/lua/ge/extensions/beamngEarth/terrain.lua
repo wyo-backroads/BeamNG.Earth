@@ -241,6 +241,19 @@ local function frenchLook()
       if not FS:fileExists(path) then fields[field] = nil end
     end
   end
+  -- Seasonal field materials retain their layer names for GroundCover, and borrow the French
+  -- furrow size, fades and strength. Never combine a missing relief map with the stock colour.
+  for _, name in ipairs({ 'bngEarthGroundCrop', 'bngEarthGroundLavender' }) do
+    local fields = frenchPalette[name]
+    if fields and fields.baseColorDetailTex and fields.normalDetailTex then
+      for k, value in pairs(M.LOOKS[FRENCH_CROP]) do
+        if k:sub(-7) == 'TexSize' then fields[k] = tostring(toSamples(value))
+        elseif k:sub(-3) ~= 'Tex' then fields[k] = tostring(value) end
+      end
+    elseif fields then
+      fields.baseColorDetailTex, fields.normalDetailTex = nil, nil
+    end
+  end
   return frenchPalette
 end
 
@@ -339,14 +352,14 @@ local function rescaleLevel(m, name)
   if not orig then
     orig = {}
     for _, f in ipairs(SIZE_FIELDS) do
-      local ok, v = pcall(function() return m:getField(f, 0) end)
+      local ok, v = pcall(surfaceValue, m, name, f)
       if ok and tonumber(v) then orig[f] = tonumber(v) end
     end
     M.levelSizes[name] = orig
   end
   for f, v in pairs(orig) do
     local nv = M.levelSizeAt(v, M.square)
-    if nv then pcall(function() m:setField(f, 0, tostring(nv)) end) end
+    if nv then pcall(surfaceField, m, name, f, tostring(nv)) end
   end
 end
 
@@ -685,6 +698,10 @@ end
 function M.load(path, squareSize, maxHeight, x, y, z, layers, base, baseSize, french)
   require('beamngEarth/texdbg').log('load', path, base)
   if not FS:fileExists(path) then return false, 'heightmap not found: ' .. tostring(path) end
+  if frenchPalette and tonumber(squareSize) and tonumber(squareSize) ~= M.square then
+    applyFrench({}, false)
+    frenchPalette = nil   -- sizes of the plowed detail are expressed in samples of this block
+  end
   M.square = tonumber(squareSize) or M.square
   local tb = getOrCreate()
   M.checkBaseSize()

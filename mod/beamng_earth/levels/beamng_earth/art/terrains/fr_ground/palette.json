@@ -180,14 +180,14 @@
     "aoMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png"
   },
   "bngEarthGroundCrop": {
-    "baseColorDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/loam_b.png",
-    "normalDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/loam_nm.png",
     "roughnessDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png",
     "aoDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png",
     "baseColorMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/soil_macro_b.png",
     "normalMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/soil_macro_nm.png",
     "roughnessMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png",
-    "aoMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png"
+    "aoMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png",
+    "baseColorDetailTex": "/levels/beamng_earth/art/terrains/bngEarth_fr_plowed_b.png",
+    "normalDetailTex": "/levels/beamng_earth/art/terrains/bngEarth_fr_plowed_nm.png"
   },
   "bngEarthGroundSand": {
     "baseColorDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/sand_b.png",
@@ -218,13 +218,13 @@
     "aoMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png"
   },
   "bngEarthGroundLavender": {
-    "baseColorDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/loam_b.png",
-    "normalDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/loam_nm.png",
     "roughnessDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png",
     "aoDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png",
     "baseColorMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/soil_macro_b.png",
     "normalMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/soil_macro_nm.png",
     "roughnessMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png",
-    "aoMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png"
+    "aoMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png",
+    "baseColorDetailTex": "/levels/beamng_earth/art/terrains/bngEarth_fr_plowed_b.png",
+    "normalDetailTex": "/levels/beamng_earth/art/terrains/bngEarth_fr_plowed_nm.png"
   }
 }

@@ -48,6 +48,13 @@ class FrenchSurfaces(unittest.TestCase):
             with Image.open(MOD / texture.lstrip('/')) as source:
                 self.assertEqual(source.size, (1024, 1024), texture)
 
+    def test_seasonal_crops_use_plowed_soil_in_french_packs(self):
+        palette = frsurfaces.palette()
+        for layer in ("bngEarthGroundCrop", "bngEarthGroundLavender"):
+            for slot, suffix in (("baseColor", "b"), ("normal", "nm")):
+                self.assertEqual(palette[layer][slot + "DetailTex"],
+                                 f"/levels/beamng_earth/art/terrains/bngEarth_fr_plowed_{suffix}.png")
+
     def test_road_surface_materials_have_artwork_and_keep_fade_uv(self):
         mats = json.loads(MATERIALS.read_text())
         packed = json.loads((TEXTURE_SOURCES / 'textures.json').read_text())['textures']
