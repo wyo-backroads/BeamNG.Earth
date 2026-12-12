@@ -1621,7 +1621,7 @@ def _fr_road_paint_key(frame, box, country):
     import euguardrails
 
     if str(country or "").upper() == "FR" or euguardrails.near_france(frame, box):
-        return ("fr-interchange-paint-v1",)
+        return ("fr-interchange-paint-v2",)
     return ()
 
 

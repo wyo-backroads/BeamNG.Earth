@@ -166,12 +166,28 @@ def freeway_link(spec):
     return spec.link and spec.oneway and spec.cls in {"motorway", "trunk"}
 
 
+def motorway_mainline(spec):
+    return spec.cls == "motorway" and spec.oneway and not spec.link and spec.kind == "paved"
+
+
 def edge_inset(spec):
     """French paint position shared by the running edge and the merge at its end."""
     import roads
-    if roads.rural_motorway(spec) or freeway_link(spec):
+    if motorway_mainline(spec) or freeway_link(spec):
         return max(.25, roads.motorway_shoulder(spec))
     return .25
+
+
+def paint_layout(spec):
+    """Lanes between the edge stripes, shared with gantry and toll placement."""
+    import roads
+    if not motorway_mainline(spec):
+        return roads.lane_layout(spec)
+    # The generic French rural width includes the shoulder. Counting it
+    # would invent lanes and put the dividers too close to the edges.
+    drive = max(.5, spec.width - 2 * edge_inset(spec))
+    lanes = int(spec.lanes) if spec.lanes else max(1, int(drive // roads.LANE_M))
+    return drive, lanes
 
 
 def edge_pattern(spec):
@@ -180,6 +196,8 @@ def edge_pattern(spec):
         return None
     if freeway_link(spec):
         return TP3
+    if motorway_mainline(spec):
+        return T4
     if spec.urban or narrow(spec):
         return None
     if spec.cls == "motorway":
@@ -206,7 +224,7 @@ def unit(spec):
         .06 if spec.cls in {"trunk", "primary"} else .05
 
 
-def continuations(rows):
+def continuations(rows, lane_joins=None, merges=()):
     """Mutual straightest road ends; keep paint across an ordinary map split.
 
     Unlike the gravel-edge rule, crossing/T arms are not all continuations.
@@ -227,7 +245,40 @@ def continuations(rows):
         for a, b in best.items():
             if best.get(b) == a:
                 result.add((a, b))
+        if (lane_joins is not None and len(arms) == 2 and len(best) == 2
+                and all(enabled(sp) and motorway_mainline(sp) and fid not in merges
+                        for fid, sp, *_ in arms)):
+            # A lane can end without any change to the asphalt width. In that
+            # case the pavement taper alone cannot join the painted edges.
+            widths = [sp.width - 2 * edge_inset(sp) for _, sp, *_ in arms]
+            if abs(widths[0] - widths[1]) > .1:
+                target = min(sum(widths) / 2., min(a[1].width for a in arms) - .5)
+                for fid, sp, _, point, start, _ in arms:
+                    lane_joins[fid, start, tuple(point[:2])] = target
     return result
+
+
+def paint_widths(fid, spec, pts, ws, joins):
+    """Ease the painted width only. Leave the road, AI and collision alone."""
+    if not joins or not motorway_mainline(spec):
+        return ws
+    import lanesections
+    import roads
+
+    width = spec.width if ws is None else np.asarray(ws)
+    result = width
+    for end in (0, -1):
+        target = joins.get((fid, end == 0, tuple(pts[end, :2])))
+        if target is None:
+            continue
+        correction = target + 2 * edge_inset(spec) - (spec.width if ws is None else ws[end])
+        if abs(correction) < .01:
+            continue
+        ss = stations(pts)
+        span = min(roads.TAPER_SHARE * ss[-1], max(roads.TAPER_M[0], 2 * abs(correction) * roads.TAPER_M_PER_M))
+        reach = (span, 0.) if end == 0 else (0., span)
+        result = result + correction * (1. - lanesections._ease(ss, ss[-1], reach, (0., 0.)))
+    return ws if result is width else np.minimum(result, width + 2 * edge_inset(spec) - .5)
 
 
 def stations(pts):
@@ -377,17 +428,18 @@ def paint(spec, pts, osm=None, *, ws=None, phase=0., lane_growth=None, edge_axis
     length = ss[-1]
     if length < .01:
         return out
-    ramp_markings = freeway_link(spec) or interchange
-    if not ramp_markings:
+    mainline = motorway_mainline(spec)
+    tapered = mainline or freeway_link(spec) or interchange
+    if not tapered:
         ws, phase, lane_growth, edge_axis = None, 0., None, None
     wv = spec.width if ws is None else np.asarray(ws, np.float64)
     edge_axis = pts if edge_axis is None else edge_axis
-    drive, lanes = roads.lane_layout(spec)
+    drive, lanes = paint_layout(spec)
     scale = 1. if ws is None else np.maximum(drive + wv - spec.width, .5) / max(drive, .5)
 
     def line(kind, offset, pattern=None, a=0., b=None, side=None, arrows=None, room=None, stripe=None):
         axis = edge_axis if kind == "edge" else pts
-        if not ramp_markings:
+        if not tapered:
             run = segment(pts, a, length if b is None else b)
         elif a > 0. or b is not None:
             start, end = a, length if b is None else b
@@ -401,7 +453,7 @@ def paint(spec, pts, osm=None, *, ws=None, phase=0., lane_growth=None, edge_axis
         if np.ndim(offset) or abs(offset) > 1e-8:
             run = roads.offset_polyline(run, offset)
         look = {"m": PAINT_MATERIAL, "tl": 1., "p": 5, "kind": kind}
-        if ramp_markings and pattern is not None:
+        if tapered and pattern is not None:
             look["dash"] = True
         if side is not None:
             look["side"] = side
@@ -426,7 +478,7 @@ def paint(spec, pts, osm=None, *, ws=None, phase=0., lane_growth=None, edge_axis
     events = bends(pts) if not explicit and not spec.urban and not spec.oneway and spec.width >= 5.2 else []
     for off, role, how in plan or []:
         if role == "lane":
-            pattern = None if how else (TP1 if spec.urban else T1)
+            pattern = None if how else (TP1 if spec.urban and not mainline else T1)
             stripe = width
             room = None
             if lane_growth is not None:
@@ -495,6 +547,11 @@ def paint(spec, pts, osm=None, *, ws=None, phase=0., lane_growth=None, edge_axis
     if ep is not None and not roads.has_sidewalks(spec) and osm.get("_fr_edge") != "no":
         for side in (1, -1):
             inner = spec.oneway and side == (1 if spec.dir >= 0 else -1)
-            pat = None if inner and (spec.median or freeway_link(spec)) else ep
+            # IISR 7e partie, arts. 114-2 and 114-4. A one-way motorway
+            # has a solid median edge even when pairing fails at a map split.
+            # In the absence of shoulder tags, require room for 3.5 m lanes,
+            # a narrow left margin and at least 2 m of emergency shoulder.
+            no_bau = mainline and spec.width < lanes * 3.5 + .5 + 2.
+            pat = None if no_bau or (inner and (mainline or spec.median or freeway_link(spec))) else ep
             line("edge", side * (wv / 2 - edge_inset(spec)), pat, side=side)
     return out

@@ -70,6 +70,12 @@ def spec(value, link=False, left_hand=False):
 
     sides = roads.walk_sides(value, left_hand) if roads.has_sidewalks(value) else ()
     drive, lanes = roads.lane_layout(value) if value.oneway and (link or value.cls in ('motorway', 'trunk')) else (None, None)
+    if franceroads.enabled(value) and franceroads.motorway_mainline(value):
+        painted, lanes = franceroads.paint_layout(value)
+        # One or two lanes have no off-centre separators. Keep the available
+        # pavement for toll openings there. Wider grids must follow the ink.
+        if lanes > 2:
+            drive = painted
     offset = roads.driving_offset(value) if lanes is not None else 0.
     # The French paint uses the pavement centre. Keep the road's driving offset separately.
     paint_offset = 0. if lanes is not None and franceroads.enabled(value) else None

@@ -42,6 +42,7 @@ class RegionalGeoTest(unittest.TestCase):
         f.lonlat[:] = np.c_[lo, la]
         md = FakeMapData(f, roads.cells_of_tile(self.tile.frame, self.tile, None, 200)[0])
         surface = SimpleNamespace(urban=lambda lat, lon: np.ones(np.shape(lat), dtype=bool),
+                                  classes=lambda lat, lon: (np.zeros(np.shape(lat), np.uint8), True),
                                   lots=lambda lat, lon: [])
         state = SimpleNamespace(md=md, dem=FakeDem(), widths=None, surface=surface, airports=None,
                                 sea=None, lock=threading.Lock(), bridges={}, grading=False,

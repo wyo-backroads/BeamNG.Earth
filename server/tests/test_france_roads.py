@@ -252,19 +252,83 @@ class PaintTest(FrenchTest):
             edges = [(lk, w, p) for lk, w, p in out if lk["kind"] == "edge"]
             self.assertTrue(edges)
             self.assertEqual({lk["side"] for lk, w, p in edges}, {-1, 1})
-            self.assertAlmostEqual(edges[0][2][-1, 0] - edges[0][2][0, 0], dash)
+            outer = next(p for lk, w, p in edges if lk["side"] == -1)
+            self.assertAlmostEqual(outer[-1, 0] - outer[0, 0], dash)
 
-    def test_unassociated_local_and_motorway_markings_keep_their_regular_geometry(self):
+    def test_unassociated_local_markings_keep_their_regular_geometry(self):
         pts = np.array([[0., 0., 0.], [80., 0., 1.], [160., 0., 2.]])
-        for road in (spec(8., "primary"), spec(11., "motorway", oneway=True, dir=1, lanes=2)):
-            regular = fr.paint(road, pts)
-            with_taper = fr.paint(road, pts, ws=np.full(len(pts), road.width + 2.),
-                                  phase=4., lane_growth=(-1, 1, np.ones(len(pts))),
-                                  edge_axis=pts + [0., .5, 0.])
-            self.assertEqual(len(regular), len(with_taper))
-            for (lk0, w0, p0), (lk1, w1, p1) in zip(regular, with_taper):
-                self.assertEqual((lk0, w0), (lk1, w1))
-                np.testing.assert_array_equal(p0, p1)
+        road = spec(8., "primary")
+        regular = fr.paint(road, pts)
+        with_taper = fr.paint(road, pts, ws=np.full(len(pts), road.width + 2.),
+                              phase=4., lane_growth=(-1, 1, np.ones(len(pts))),
+                              edge_axis=pts + [0., .5, 0.])
+        self.assertEqual(len(regular), len(with_taper))
+        for (lk0, w0, p0), (lk1, w1, p1) in zip(regular, with_taper):
+            self.assertEqual((lk0, w0), (lk1, w1))
+            np.testing.assert_array_equal(p0, p1)
+
+    def test_motorway_uses_traffic_width_and_not_unmapped_shoulders_as_lanes(self):
+        for direction in (1, -1):
+            sp = spec(14., "motorway", oneway=True, dir=direction)
+            paint = fr.paint(sp, self.line)
+            median, = [p for lk, w, p in paint if lk.get("side") == direction]
+            self.assertAlmostEqual(fr.stations(median)[-1], 300.)
+            lanes = [p for lk, w, p in paint if lk["kind"] == "lane"]
+            self.assertEqual({p[0, 1] for p in lanes}, {0.})
+            no_shoulder = sp._replace(width=8., lanes=2)
+            solid = fr.paint(no_shoulder, self.line)
+            self.assertEqual(len([p for lk, _, p in solid if lk["kind"] == "edge"]), 2)
+        sp = spec(18., "motorway", oneway=True, dir=1, lanes=3)
+        lanes = [(w, p) for lk, w, p in fr.paint(sp, self.line) if lk["kind"] == "lane"]
+        import signroads
+        drive = sp.width - 2 * fr.edge_inset(sp)
+        self.assertAlmostEqual(signroads.spec(sp).drive_width, drive)
+        np.testing.assert_allclose([abs(p[0, 1]) for w, p in lanes], drive / 6)
+        self.assertTrue(all(abs(w - .15) < 1e-8 for w, _ in lanes))
+
+    def test_mainline_follows_actual_taper_and_uses_lane_section_phase(self):
+        pts = np.array([[0., 0., 0.], [80., 0., 1.], [160., 0., 2.]])
+        sp = spec(14., "motorway", oneway=True, dir=1, lanes=2, median=15.)
+        paint = roads.extras(sp, pts, 1., country="FR", ws=[14., 14., 12.], phase=4.)
+        median, = [p for lk, _, p in paint if lk.get("kind") == "edge" and lk.get("side") == 1]
+        np.testing.assert_allclose(median[:, 1], [4., 4., 3.])
+        lane = next(p for lk, _, p in paint if lk.get("kind") == "lane")
+        self.assertAlmostEqual(lane[0, 0], 9.)
+
+    def test_opposite_shoulders_do_not_erase_median_and_lane_drop_joins(self):
+        # Like Lintillac, one direction stays two lanes. The other loses
+        # a lane at nearly constant pavement width on a separate mapping.
+        frame = geodesy.EnuFrame(49.02127, 7.80967)
+        sections = [[(235., 110.6), (10., 110.6)], [(10., 100.), (120., 100.)],
+                    [(120., 100.), (235., 100.)]]
+        f = french_features(sections, ["motorway"]*3, widths=[(0, 14.), (1, 10.), (2, 10.)])
+        f.attrs["osm_lanes"] = np.array([2, 2, 1])
+        f.rules["oneway"] = rules([(i, 1) for i in range(3)], "float")
+        out = roads.build_tile(frame, 0, 0, [f], lambda lat, lon: np.full(np.shape(lat), 10.), country="FR")
+        lines = [np.asarray(c["n"]) for c in out if c["m"] == fr.PAINT_MATERIAL and c["w"] > .2]
+        inner = [p for p in lines if p[0, 0] < p[-1, 0] and np.min(p[:, 1]) > 100.]
+        self.assertEqual(len(inner), 2)
+        self.assertAlmostEqual(inner[0][0, 1], 104., delta=.02)
+        self.assertAlmostEqual(inner[1][-1, 1], 102., delta=.02)
+        np.testing.assert_allclose(inner[0][-1], inner[1][0], atol=.01)
+        self.assertTrue(all(np.max(abs(np.diff(p[:, 1]))) < .7 for p in inner))
+
+    def test_standalone_motorway_deck_uses_local_paint_only_across_tile_cut(self):
+        sp = roads.Spec(14., "paved", False, "motorway", True, dir=1, lanes=2)
+        deck = [("span", sp, np.array([[0., 0., 10.], [110., 0., 16.]]), 1.)]
+        def build(box):
+            return roads._deck_chunks(deck, box, paint_spec_of=lambda fid, s: s._replace(france=True))
+        box = (-1., -20., 111., 20.)
+        baseline = roads._deck_chunks(deck, box)
+        marked = build(box)
+        self.assertEqual([c for c in baseline if c.get("deck")], [c for c in marked if c.get("deck")])
+        self.assertTrue(all(c["m"] == fr.PAINT_MATERIAL and c["fixed"] for c in marked if not c.get("deck")))
+        for bounds, x in (((-1., -20., 40., 20.), (39., 40.)), ((40., -20., 111., 20.), (40., 42.))):
+            lanes = [np.asarray(c["n"]) for c in build(bounds) if c["m"] == fr.PAINT_MATERIAL and c["w"] == .15]
+            seam, = [p for p in lanes if np.any(p[:, 0] == 40.)]
+            np.testing.assert_allclose(seam[[0, -1], 0], x)
+            np.testing.assert_allclose(seam[:, 1], 0.)
+            np.testing.assert_allclose(seam[:, 2], 10. + 6. * seam[:, 0]/110., atol=.001)
 
     def test_motorway_link_marks_a_solid_inner_edge_and_a_tprime3_shoulder(self):
         for cls in ("motorway", "trunk"):

@@ -15155,7 +15155,7 @@ def _deck_chunks(decks, exact, ground_fn=None, depths=None, walks=None, shift_of
 
     def deck_markings(fid, spec, pts, lon, ws):
         interchange = fid in merge_members
-        if interchange or franceroads.freeway_link(spec):
+        if interchange or franceroads.freeway_link(spec) or franceroads.motorway_mainline(spec):
             spec = paint_specs.get(fid, spec)
         if marks_of:
             ex = (marks_of(fid, spec, pts, lon, ws, interchange=True) if interchange
@@ -16474,7 +16474,16 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
     whole |= sec_whole
     going_on |= sec_straight
     traffic_lines = []
-    paint_continuations = franceroads.continuations(roads) if franceroads.ON else set()
+    lane_joins = {}
+    paint_continuations = set()
+    if franceroads.ON:
+        import lanesections
+        # A mapped placement may shift the lane grid off the road centre.
+        # Respect those explicit tapers and their connector-based joins.
+        placed = {fid for fid, sp, _, _ in roads if franceroads.motorway_mainline(sp) and fid in seen
+                  and (lanesections.profile(*seen[fid][:2]) or {}).get("extra")}
+        paint_continuations = franceroads.continuations(roads, lane_joins, merge_members | placed)
+        paint_continuations.update((a, b) for a, b in sec_straight if a in placed or b in placed)
     paint_joins = rampmerges.through_joins(roads, going_on)
     french_town_medians = False
     if european_walks and not left_hand:
@@ -16507,6 +16516,14 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
         straight_of, stems_of, going_of = _pairs_of(straight), _pairs_of(stems), _pairs_of(going_on)
         paintc_of, cornered_of = _pairs_of(paint_continuations), _pairs_of(cornered)
         hw_cut = tr.half + CUT_MARGIN
+        # Inferred shoulders can overlap on a divided motorway. Clip French
+        # mainline paint against the other carriageway's travel lanes only.
+        # Keep full-width cuts for slip roads and crossing streets.
+        motorway_cut = hw_cut
+        if franceroads.ON:
+            motorway_cut = hw_cut - np.array([
+                franceroads.edge_inset(sp) if franceroads.enabled(sp) and franceroads.motorway_mainline(sp)
+                else 0. for _, sp, _, _ in roads])
         built_m = np.array([s2.kind in BUILT for _f2, s2, _p2, _l2 in roads], bool)
         ring_m = np.array([f2 in ring_dir for f2 in fids_l], bool)
         width_a = np.array([s2.width for _f2, s2, _p2, _l2 in roads], np.float64)
@@ -16577,7 +16594,8 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
         osm = lane_tags(*seen[fid][:2]) if fid in seen else None
         interchange = fid in merge_members
         ramp_paint = interchange or french_ramp(paint_spec)
-        ex = (extras(paint_spec, pts, lon, left_hand, line_country, osm, ws, sh,
+        paint_ws = franceroads.paint_widths(fid, paint_spec, pts, ws, lane_joins)
+        ex = (extras(paint_spec, pts, lon, left_hand, line_country, osm, paint_ws, sh,
                      defer_dashes=True, phase=phase, interchange=interchange)
               if fid not in jinternal or fid in whole else [])    # inside a junction: none
         if fid in jinternal:                    # (a through road's piece between two close junctions: its lines only)
@@ -16623,7 +16641,8 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
         blockers = _RoadCuts(tr, ne, hw_cut)
         edge_blockers = _RoadCuts(tr, nst, hw_cut, zebras)
         centre_blockers = _RoadCuts(tr, tr.mask(stems_of, fid, nst), hw_cut, zebras)
-        paint_blockers = _RoadCuts(tr, tr.mask(paintc_of, fid, ne), hw_cut)
+        paint_cut = motorway_cut if franceroads.enabled(spec) and franceroads.motorway_mainline(spec) else hw_cut
+        paint_blockers = _RoadCuts(tr, tr.mask(paintc_of, fid, ne), paint_cut)
         # (the gravel edge decal: built carriageways, CUT_MARGIN from one it goes on in, else the decal's width + gap)
         decal_blockers = _RoadCuts(tr, ne & built_m,
                                    np.where(~tr.mask(going_of, fid, all_m), hw_cut, decal_far))
@@ -16688,7 +16707,7 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                 if french_merge_paint:
                     keep = tr.mask(paintc_of, fid, keep)
                 line_blockers = lb_memo[lb_key] = _RoadCuts(
-                    tr, tr.mask(stems_of, fid, keep) if centre_kind else keep, hw_cut, zebras)
+                    tr, tr.mask(stems_of, fid, keep) if centre_kind else keep, paint_cut, zebras)
             wb = curb_blockers if look.get("median") else walk_blockers
             if look.get('fr_median'):
                 width_pad = w/2.+.22
