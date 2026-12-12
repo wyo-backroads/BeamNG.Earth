@@ -10,12 +10,13 @@ import numpy as np
 import dnp
 import exitsigns
 import frdistanceboards
+import frservices
 import signlayout
 
 
 DATA = Path(__file__).with_name('data') / 'fr_next_service.json.gz'
 HALO_M = 46.
-VERSION = 1
+VERSION = 2
 
 
 @lru_cache(maxsize=1)
@@ -24,7 +25,10 @@ def _load():
         raw = DATA.read_bytes()
         payload = json.loads(gzip.decompress(raw))
         if payload['format'] == 1:
-            return (VERSION, hashlib.sha256(raw).hexdigest()[:16]), frdistanceboards.Index(payload['stations'])
+            for row in payload['stations']:
+                row['kind'] = frservices.facility_kind(row['osm_site'], row['kind'])
+            version = (VERSION, hashlib.sha256(raw).hexdigest()[:16], frservices.facility_version())
+            return version, frdistanceboards.Index(payload['stations'])
     except (OSError, ValueError, TypeError, KeyError, EOFError):
         pass
     return (VERSION, None), frdistanceboards.Index(())

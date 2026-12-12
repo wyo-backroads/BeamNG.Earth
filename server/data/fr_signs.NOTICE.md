@@ -48,6 +48,17 @@ The compressed data includes source metadata. The companion build tools are
 `build_fr_exit_fallbacks.py`, `build_fr_through_fallbacks.py` and
 `build_fr_service_approaches.py` in `tools/`.
 
+`fr_service_facilities.json.gz` contains closed French OSM service and rest
+area polygons, mapped amenities inside them and additional directed ramp links
+where a unique posted site name matches ahead. The national Geofabrik France
+service polygons and amenity nodes near signed approaches are supplemented
+with OSM map extracts for the A10 Orléans and A89 Brive service areas.
+Coverage is incomplete, particularly for amenities mapped only as buildings.
+The builder is `tools/build_fr_service_facilities.py`. Pass the national
+polygon geometry and amenity nodes before newer XML extracts so updated
+observations take precedence. Rebuild after refreshing `fr_service_areas.json`
+to renew the ramp association fingerprint.
+
 `fr_distance_boards.json.gz` uses the same Geofabrik France extract for directed
 road routing and the bundled OSM place centres for destination access. The
 builder samples eligible corridors every 20 km and estimates distances from

@@ -54,7 +54,7 @@ class FrenchMotorwayDecorTest(unittest.TestCase):
                 frservices.build(FRAME, [obj], context, box, flat, (), False, [], (0., 0., 0.))
         signs = [call.args[1] for call in draw.call_args_list]
         self.assertEqual([sign['distance'] for sign in signs], ['1000 m', '750 m', '500 m', '250 m'])
-        self.assertTrue(all(sign['icons'] == ('food', 'coffee', 'fuel') for sign in signs))
+        self.assertTrue(all(sign['icons'] == ('food',) for sign in signs))
 
     def test_traffic_equipment_uses_only_matching_road_and_avoids_guide(self):
         road = signroads.Spec(14., 'motorway', True, 1)

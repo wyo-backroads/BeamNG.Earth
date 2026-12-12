@@ -24,10 +24,11 @@ import signshards
 
 AREA_CLASSES = {'rest_area', 'services'}
 AMENITY = {'parking': 'parking', 'fuel': 'fuel', 'charging_station': 'charging',
-           'toilets': 'toilets', 'restaurant': 'food', 'cafe': 'food', 'fast_food': 'food',
+           'toilets': 'toilets', 'restaurant': 'food', 'cafe': 'coffee', 'fast_food': 'food',
            'food_court': 'food', 'car_wash': 'wash'}
 TOURISM = {'picnic_site': 'picnic', 'information': 'information', 'hotel': 'lodging', 'motel': 'lodging'}
-ORDER = ('accessible', 'parking', 'toilets', 'fuel', 'charging', 'food', 'picnic', 'information', 'wash', 'lodging')
+ORDER = ('accessible', 'parking', 'truck_parking', 'toilets', 'fuel', 'charging', 'food', 'coffee',
+         'shop', 'picnic', 'information', 'wash', 'lodging')
 DEGREES = .015
 MAX_CONNECTORS = 4
 MAX_CONNECTOR_DISTANCE = 450.
@@ -42,7 +43,7 @@ def ll(item):
 
 
 def elements(path):
-    if path.suffix == '.xml':
+    if path.suffix in {'.xml', '.osm'}:
         document = ET.parse(path).getroot()
         nodes = {n.get('id'): ll(n.attrib) for n in document.findall('node')}
         for kind in ('node', 'way'):
@@ -73,7 +74,7 @@ def elements(path):
 
 
 def park_icons(tags):
-    if tags.get('access') in {'private', 'no'}:
+    if tags.get('access') in {'private', 'no', 'permit'}:
         return set()
     icons = {AMENITY.get(tags.get('amenity')), TOURISM.get(tags.get('tourism'))}
     if tags.get('leisure') == 'picnic_table' or tags.get('picnic_table') == 'yes':
@@ -83,7 +84,24 @@ def park_icons(tags):
     for key in ('parking', 'toilets', 'fuel', 'car_wash'):
         if tags.get(key) in {'yes', 'surface', 'multi-storey', 'underground'}:
             icons.add(AMENITY[key])
+    if tags.get('shop') in {'convenience', 'supermarket', 'general'}:
+        icons.add('shop')
+    if (tags.get('hgv') == 'designated' and 'parking' in icons
+            or re.fullmatch(r'0*[1-9][0-9]*', tags.get('capacity:hgv', ''))):
+        icons.add('truck_parking')
+    if tags.get('motorcar') == 'no' or tags.get('hgv') == 'designated':
+        icons.discard('parking')
     return icons - {None}
+
+
+def primary(tags, icons):
+    # The shop or toilets at a fuel station aren't a second building at its pump.
+    key = AMENITY.get(tags.get('amenity')) or TOURISM.get(tags.get('tourism'))
+    if key == 'parking' and 'truck_parking' in icons:
+        return 'truck_parking'
+    if key in icons:
+        return key
+    return next((k for k in ('shop', 'picnic') if k in icons), None)
 
 
 def key(name):
@@ -120,24 +138,27 @@ def metres(a, b):
     return 111195. * math.hypot((b[0]-a[0]) * math.cos(math.radians(a[1])), b[1]-a[1])
 
 
-def features(paths, countries):
+def features(paths, countries, facilities=None):
     areas, amenities = {}, {}
     for filename in paths:
         for osm_type, osm_id, tags, path in elements(filename):
+            ident = f'{osm_type[0]}{osm_id}'
+            # Later extracts can supersede or withdraw a previous amenity.
+            areas.pop(ident, None)
+            amenities.pop(ident, None)
             area = tags.get('highway') in AREA_CLASSES
             icons = park_icons(tags)
             if not icons and not area:
                 continue
-            if tags.get('access') in {'private', 'no'}:
+            if tags.get('access') in {'private', 'no', 'permit'}:
                 continue
             ring = path if len(path) >= 4 and path[0] == path[-1] else ()
             point = tuple(np.asarray(path[:-1] if ring else path).mean(axis=0))
-            ident = f'{osm_type[0]}{osm_id}'
             if area:
                 title = tags.get('name')
                 areas[ident] = (ident, point, ring, title, tags['highway'], icons)
             elif icons:
-                amenities[ident] = (point, icons)
+                amenities[ident] = (point, icons, primary(tags, icons))
     area_index = defaultdict(list)
     amenity_index = defaultdict(list)
     for area in areas.values():
@@ -145,17 +166,22 @@ def features(paths, countries):
         if countries.at(point[1], point[0]) != 'FR':
             continue
         area_index[block(point)].append(area)
-    for point, icons in amenities.values():
-        amenity_index[block(point)].append((point, icons))
+    for point, icons, role in amenities.values():
+        amenity_index[block(point)].append((point, icons, role))
     for group in area_index.values():
-        for ident, point, ring, _, _, icons in group:
-            if ring:
-                for amenity, more in neighbouring(amenity_index, point):
-                    if inside(amenity, ring):
-                        icons.update(more)
-            if not icons:
-                icons.add('parking')
-    return area_index, amenity_index
+        for ident, point, ring, title, kind, icons in group:
+            if not ring:
+                continue
+            pois = set()
+            for amenity, more, role in neighbouring(amenity_index, point):
+                if inside(amenity, ring):
+                    icons.update(more)
+                    if role:
+                        pois.add((role, *amenity))
+            if facilities is not None:
+                facilities[ident] = dict(ring=ring, name=title or '', kind=kind, pois=sorted(pois),
+                                         icons=[k for k in ORDER if k in icons])
+    return area_index, {k: [(p, icons) for p, icons, _ in rows] for k, rows in amenity_index.items()}
 
 
 def match(index, ramp, names=()):
@@ -371,7 +397,7 @@ def main():
         if hit:
             _, _, ident, (title, kind, icons) = hit
         elif names:
-            ident, icons = None, {'parking'}
+            ident, icons = None, set()
         else:
             continue
         name = names[0] if names else title or ('Aire de services' if kind == 'services' else 'Aire de repos')

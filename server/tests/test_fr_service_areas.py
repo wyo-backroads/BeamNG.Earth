@@ -46,7 +46,7 @@ class FrenchServiceAreasTest(unittest.TestCase):
         self.assertEqual(applied['exit']['approach'], extra['approach'])
         self.assertEqual(applied['exit']['label']['names'], ['Test town'])
         self.assertEqual(frservices.names(applied['exit']['label']), ['Aire de Test'])
-        self.assertEqual(frservices.icons_for(applied['exit']['label']), ('fuel', 'toilets', 'coffee'))
+        self.assertEqual(frservices.icons_for(applied['exit']['label']), ('fuel', 'toilets'))
 
     def test_service_metadata_survives_a_mainline_id_split_only_on_the_same_approach(self):
         extra = self.exit['exit']
@@ -82,7 +82,7 @@ class FrenchServiceAreasTest(unittest.TestCase):
             self.assertEqual(list(frservices._fallbacks([self.exit], FRAME, box)), [])
         self.assertEqual([s['distance'] for s in full], list(COUNTDOWN))
         self.assertEqual(tiled, full)
-        self.assertTrue(all(s['icons'] == ('fuel', 'toilets', 'coffee') for s in full))
+        self.assertTrue(all(s['icons'] == ('fuel', 'toilets') for s in full))
         for sign, at in zip(full, (1000., 750., 500., 250.)):
             self.assertAlmostEqual(sign['advance_m'], at)
             self.assertAlmostEqual(sign['road_point'][0], -at, delta=.1)
@@ -104,11 +104,64 @@ class FrenchServiceAreasTest(unittest.TestCase):
         self.assertEqual(rows['Sortie 15'].args[1], rows['1000 m'].args[1])
         self.assertLess(rows['Sortie 15'].kwargs['x_offset'], rows['1000 m'].kwargs['x_offset'])
 
-    def test_coffee_and_fuel_are_present_alongside_mapped_amenities(self):
-        defaults = ('parking', 'coffee', 'fuel')
-        self.assertEqual(frservices.icons_for({}), defaults)
-        self.assertEqual(frservices.icons_for({'fr_service_icons': ['made up']}), defaults)
-        self.assertEqual(frservices.icons_for({'fr_service_icons': ['toilets']}), ('toilets', 'coffee', 'fuel'))
+    def test_only_supported_mapped_amenities_are_posted(self):
+        self.assertEqual(frservices.icons_for({}), ())
+        self.assertEqual(frservices.icons_for({'fr_service_icons': ['made up']}), ())
+        self.assertEqual(frservices.icons_for({'fr_service_icons': ['toilets', 'toilets']}), ('toilets',))
+        self.assertEqual(frservices.icons_for({'fr_service_icons': ['coffee']}), ('coffee',))
+
+    def test_rest_areas_do_not_acquire_facilities_from_their_class(self):
+        self.assertEqual(_builder.park_icons({'highway': 'rest_area'}), set())
+        self.assertEqual(_builder.park_icons({'highway': 'services'}), set())
+        self.assertEqual(_builder.park_icons({'amenity': 'cafe'}), {'coffee'})
+        self.assertEqual(_builder.park_icons({'amenity': 'parking', 'hgv': 'designated'}), {'truck_parking'})
+        self.assertEqual(_builder.park_icons({'amenity': 'parking', 'access': 'private'}), set())
+        tags = {'amenity': 'fuel', 'shop': 'convenience', 'toilets': 'yes'}
+        self.assertEqual(_builder.park_icons(tags), {'fuel', 'shop', 'toilets'})
+        self.assertEqual(_builder.primary(tags, _builder.park_icons(tags)), 'fuel')
+
+    def test_next_area_class_tracks_the_inventory_and_node_fallback(self):
+        sites, _, _ = frservices._inventory()
+        ident = next(k for k, v in sites.items() if v['kind'] == 'rest_area')
+        self.assertEqual(frservices.facility_kind(ident, 'services'), 'rest_area')
+        self.assertEqual(frservices.facility_kind('missing', 'services'), 'services')
+        self.assertTrue(all(set(site['icons']) <= frservices.ICONS.keys() for site in sites.values()))
+        self.assertTrue(all(k in site['icons'] for site in sites.values() for k, x, y in site['pois']))
+
+    def test_site_inventory_is_shared_by_approaches_and_buildings(self):
+        from geodesy import EnuFrame
+
+        frame = EnuFrame(45.16088, 1.44215)
+        area, = frservices.areas(frame, (-500., -350., 500., 350.))
+        self.assertEqual(area['kind'], 'services')
+        self.assertTrue({'food', 'fuel', 'shop', 'truck_parking', 'toilets'}.issubset(area['icons']))
+        self.assertIn('food', [poi[0] for poi in area['pois']])
+        _, ramps = frservices._catalogue()
+        for rid in (498333313, 772614098):
+            row = ramps[rid]
+            self.assertEqual(row['osm_site'], area['osm_site'])
+            self.assertEqual(tuple(row['icons']), area['icons'])
+            label = frservices._label({'fr_service_icons': ['coffee']}, row)
+            self.assertEqual(frservices.icons_for(label), area['icons'])
+
+    def test_opposite_service_areas_keep_distinct_pois_across_tiles(self):
+        from geodesy import EnuFrame
+
+        frame = EnuFrame(47.977, 1.859)
+        areas = frservices.areas(frame, (-450., -600., 450., 600.))
+        self.assertEqual(len(areas), 2)
+        _, ramps = frservices._catalogue()
+        for rid in (628028539, 1227215342):
+            row = ramps[rid]
+            area, = [a for a in areas if a['osm_site'] == row['osm_site']]
+            self.assertEqual(tuple(row['icons']), area['icons'])
+            self.assertTrue({'fuel', 'food', 'shop', 'truck_parking'}.issubset(area['icons']))
+            self.assertEqual('charging' in area['icons'], rid == 1227215342)
+            for y0, y1 in ((-600., 0.), (0., 600.)):
+                part = frservices.areas(frame, (-450., y0, 450., y1))
+                same, = [a for a in part if a['osm_site'] == row['osm_site']]
+                np.testing.assert_array_equal(same['ring'], area['ring'])
+                self.assertEqual(same['pois'], area['pois'])
 
     def test_blocked_advance_moves_to_one_neighbouring_tile_with_nominal_label(self):
         self.exit['exit']['label']['fr_services'] = ['Aire de Test']

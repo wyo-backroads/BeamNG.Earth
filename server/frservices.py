@@ -13,6 +13,7 @@ import dmath
 import dnp
 import exitsigns
 import frroadmesh
+import mapcells
 import signlayout
 import signmesh as sm
 import signshards
@@ -21,7 +22,8 @@ SERVICE_NAME = re.compile(r"^aire\s+(?:d(?:e|u|es)\s+|d[’']|pays\b)", re.I)
 DISTANCES = (1000, 750, 500, 250)
 DATA = Path(__file__).with_name('data') / 'fr_service_areas.json'
 APPROACH_DATA = DATA.with_name('fr_service_approaches.json.gz')
-VERSION = 7
+FACILITIES = DATA.with_name('fr_service_facilities.json.gz')
+VERSION = 8
 APPROACH_SAMPLE_M = (0., 12., 24., 36.)
 APPROACH_MATCH_M = 4.
 ALTERNATES_M = (0, -25, 25, -50, 50)
@@ -34,7 +36,7 @@ SITE_HALO_M = max(DISTANCES) + STATION_MARGIN_M
 EXIT_REF = re.compile(r'\d{1,3}(?:\s*(?:[a-z]|bis|ter))?', re.I)
 ICONS = {'parking': 'P', 'toilets': 'WC', 'fuel': 'fuel', 'food': 'food', 'information': 'i',
          'charging': 'charging', 'accessible': 'accessible', 'picnic': 'picnic', 'wash': 'wash',
-         'lodging': 'lodging', 'coffee': 'coffee'}
+         'lodging': 'lodging', 'coffee': 'coffee', 'truck_parking': 'PL', 'shop': 'shop'}
 PANEL_BACK_Y = .025
 RAIL_Y = .055
 RAIL_HALF_DEPTH = .033
@@ -61,7 +63,60 @@ def version():
         except OSError:
             return None
 
-    return VERSION, fingerprint(DATA), fingerprint(APPROACH_DATA)
+    return VERSION, fingerprint(DATA), fingerprint(APPROACH_DATA), fingerprint(FACILITIES)
+
+
+def facility_version():
+    """Physical scenery depends on polygon and POI data, not sign positions."""
+    return 1, version()[3]
+
+
+def facility_kind(osm_site, fallback):
+    """Keep next-service boards aligned with the same rest/service classification."""
+    site = _inventory()[0].get(osm_site)
+    return site['kind'] if site else fallback
+
+
+@lru_cache(maxsize=1)
+def _inventory():
+    """One facility record per closed OSM site, independent of approach count."""
+    try:
+        doc = json.loads(gzip.decompress(FACILITIES.read_bytes()))
+        if doc['format'] != 1:
+            return {}, {}, {}
+        index = defaultdict(list)
+        for ident, site in doc['areas'].items():
+            site['icons'] = tuple(site['icons'])
+            ring = site['ring'] = np.asarray(site['ring'], float)
+            west, south = ring.min(axis=0)
+            east, north = ring.max(axis=0)
+            for cell in mapcells.cells_for_bbox(south, west, north, east):
+                index[cell].append(ident)
+        # Name matches are tied to a specific snapshot of directed ramps.
+        extra = doc['extra_ramps'] if doc['service_sha256'] == version()[1] else {}
+        return doc['areas'], dict(index), extra
+    except (OSError, ValueError, KeyError, TypeError, EOFError):
+        return {}, {}, {}
+
+
+def areas(frame, box):
+    """Whole site footprints and primary POIs in local metres, including across tile seams."""
+    sites, index, _ = _inventory()
+    ids = {ident for cell in mapcells.cells_for_frame_box(frame, box, pad=1.) for ident in index.get(cell, ())}
+    west, south, east, north = box
+    result = []
+    for ident in sorted(ids):
+        site = sites[ident]
+        ring = exitsigns._xy(frame, site['ring'])
+        x0, y0 = ring.min(axis=0)
+        x1, y1 = ring.max(axis=0)
+        if x1 < west or x0 > east or y1 < south or y0 > north:
+            continue
+        pois = site['pois']
+        xy = exitsigns._xy(frame, [p[1:] for p in pois]) if pois else ()
+        result.append(dict(osm_site=ident, name=site['name'], kind=site['kind'], icons=site['icons'], ring=ring,
+                           pois=tuple((p[0], x, y) for p, (x, y) in zip(pois, xy))))
+    return result
 
 
 @lru_cache(maxsize=1)
@@ -71,7 +126,16 @@ def _catalogue():
         if data['format'] != 1:
             return {}, {}
         by_tile, by_ramp = defaultdict(list), {}
+        sites, _, extra = _inventory()
         for row in data['sites']:
+            ident = row.get('osm_site') or extra.get(str(row['ramp_id']))
+            if ident in sites:
+                site = sites[ident]
+                row.update(osm_site=ident, kind=site['kind'], icons=site['icons'])
+            elif 'parking' in row['icons']:
+                # Legacy unknown-site rows gained parking before terminal POIs
+                # were gathered. Retain the POIs without that synthetic claim.
+                row['icons'] = tuple(icon for icon in row['icons'] if icon != 'parking')
             by_ramp[row['ramp_id']] = row
             if 'fallback' in row:
                 lon, lat = row['junction']
@@ -131,8 +195,7 @@ def _label(original, row):
     label = dict(original)
     if not names(original):
         label['fr_services'] = [row['name']]
-    if not original.get('fr_service_icons'):
-        label['fr_service_icons'] = row['icons']
+    label['fr_service_icons'] = row['icons']
     return label
 
 
@@ -175,8 +238,7 @@ def _fallbacks(objects, frame, box):
 
 
 def icons_for(label):
-    mapped = tuple(dict.fromkeys(key for key in label.get('fr_service_icons', ()) if key in ICONS))
-    return tuple(dict.fromkeys((*(mapped or ('parking',)), 'coffee', 'fuel')))
+    return tuple(dict.fromkeys(key for key in label.get('fr_service_icons', ()) if key in ICONS))
 
 
 def _columns(count):
@@ -293,6 +355,11 @@ def _plate_icon(mesh, key, x, z, width):
         bar(-.071, -.023, .004, .127)
         bar(-.041, .117, -.005, .039)
         shape(((.082, .031), (.132, .041), (.179, -.102), (.126, -.101)))
+    elif key == 'shop':
+        shape(((-.18, -.18), (.18, -.18), (.15, .07), (-.15, .07)))
+        bar(-.09, -.055, .07, .17)
+        bar(.055, .09, .07, .17)
+        bar(-.09, .09, .17, .20)
     elif key == 'wash':
         for a in (-.123, -.041, .041, .123):
             shape(((a-.025, .11), (a+.025, .11), (a, .025)))
