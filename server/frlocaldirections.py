@@ -17,7 +17,7 @@ import geotiles
 import signplacement
 import townsigns
 
-SIGNATURE = 'fr-local-directions-28'
+SIGNATURE = 'fr-local-directions-29'
 CHECKED_ROUTING = 6     # the priority catalogue's routing version whose route faces compare competing turns
 SOURCE_ORDER = {'reviewed': -1, 'relation': 0, 'road': 1, 'route': 2, 'legacy_route': 3, 'network': 4}
 LOCAL = frozenset(
@@ -635,11 +635,11 @@ def fallback_context(roads, box, french=None):
     return False
 
 
-def _decision_legs(graph, box):
+def _decision_legs(graph, box, *, branches=THROUGH, approaches=MAJOR_JUNCTION_ROADS):
     """Discover true T-junctions and crossroads on the local through network."""
     seen = set()
     for part, (spec, line, way, ring) in enumerate(graph.parts):
-        if ring or spec.link or spec.cls not in THROUGH:
+        if ring or spec.link or spec.cls not in branches:
             continue
         for sense, away in ((1, line), (-1, line[::-1])):
             if not _near_box(box, away[0], ADVANCE_REACH_M):
@@ -650,12 +650,12 @@ def _decision_legs(graph, box):
             key = frozenset(options)
             if key in seen or not 3 <= len(key) <= 4 or len({arm.part for arm in options.values()}) < 2:
                 continue
-            inbound = [arm for arm in options.values() if arm.spec.cls in MAJOR_JUNCTION_ROADS and arm.allows(False)]
+            inbound = [arm for arm in options.values() if arm.spec.cls in approaches and arm.allows(False)]
             if not inbound:
                 continue
             # Built-up roads get position arrows, so only search neighbouring
             # tiles as far as those arrows can actually be mounted.
-            if all(arm.spec.urban for arm in inbound) and not _near_box(box, away[0], max(LOCAL_STATIONS) + 8.):
+            if all(getattr(arm.spec, 'urban', False) for arm in inbound) and not _near_box(box, away[0], max(LOCAL_STATIONS) + 8.):
                 continue
             seen.add(key)
             yield key, options.values()

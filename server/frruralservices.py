@@ -1,6 +1,8 @@
 """French campsite and local service signs on confirmed road approaches."""
 from dataclasses import dataclass
+import json
 import math
+import re
 
 import numpy as np
 
@@ -17,7 +19,7 @@ import signmesh as sm
 import signplacement
 
 
-SIGNATURE = 'fr-rural-services-1'
+SIGNATURE = 'fr-rural-services-2'
 SOURCE_MARGIN_M = 340.
 BRANCH_REACH_M = 285.
 JUNCTION_MARGIN_M = 70.
@@ -35,6 +37,23 @@ FAMILIES = {**dict.fromkeys(CAMPS, 'camping'),
 DISABLED = {'no', 'private', 'closed', 'permanently_closed', 'temporarily_closed', 'abandoned', 'disused'}
 APPROACHES = local.LOCAL | {'trunk'}
 ACCESS_ROADS = {'service', 'residential', 'unclassified', 'living_street', 'tertiary'}
+
+# Ordinary village crossroads share the compact place inventory with rural SIL.
+# Only named destinations on a verified outbound branch can become a blade.
+TOWN_APPROACHES = {'primary', 'secondary', 'tertiary'}
+TOWN_SERVICES = {
+    **dict.fromkeys(('church', 'cathedral', 'chapel'), 'church'),
+    **dict.fromkeys(('city_hall', 'town_hall', 'townhall'), 'mairie'),
+    **dict.fromkeys(('community_centre', 'community_center', 'community_hall', 'village_hall'), 'hall'),
+    **dict.fromkeys(('school', 'primary_school', 'elementary_school', 'secondary_school'), 'school'),
+    **dict.fromkeys(('grave_yard', 'cemetery'), 'cemetery'),
+    **dict.fromkeys(('resort', 'holiday_village', 'holiday_park'), 'lodging'),
+    **dict.fromkeys(('parking', 'parking_lot', 'parking_garage'), 'parking'),
+    **dict.fromkeys(('shopping_center', 'shopping_centre', 'mall', 'supermarket', 'shop', 'bakery'), 'shopping'),
+    'beach': 'beach', 'tourist_attraction': 'attraction', 'museum': 'attraction', 'castle': 'attraction',
+}
+TOWN_TAGS = re.compile('|'.join((*TOWN_SERVICES, 'place_of_worship')), re.IGNORECASE)
+TOWN_MAX_PANELS = 6
 
 # The explicit CE4c capabilities are on the named campsite outline. Its
 # public access connects via w24745685, w1148005311, w208630299 and
@@ -57,15 +76,31 @@ def _classified(feats, i, tags):
     if status & DISABLED or any(tags.get(key) == 'yes' for key in ('disused', 'abandoned')):
         return None
     values = tuple(_tag(v) for v in (tags.get('tourism'), tags.get('leisure'), tags.get('shop'),
-                                    tags.get('craft'), _value(feats, 'basic_category', i),
+                                    tags.get('craft'), tags.get('amenity'), tags.get('building'),
+                                    tags.get('natural'), tags.get('landuse'), _value(feats, 'basic_category', i),
                                     _value(feats, 'taxonomy', i), _value(feats, 'class', i)))
     kind = next((v for v in values if v in FAMILIES), None)
     if kind is None and 'farm' in values and tags.get('shop') == 'farm':
         kind = 'farm_shop'
     if kind is None:
-        return None
-    family = FAMILIES[kind]
+        kind = next((v for v in values if v in TOWN_SERVICES), None)
     name = sm.clean(_value(feats, 'name', i), False)
+    if tags and ('name:fr' in tags or not name and 'name' in tags):
+        # shelters._tags folds values to lower case. Keep the original lettering.
+        source = json.loads(str(feats.attrs['tags'][i]))
+        name = sm.clean(source.get('name:fr') or name or source.get('name'), False)
+    if kind is None and 'place_of_worship' in values and frdestinations.key(name).startswith('EGLISE '):
+        kind = 'church'
+    if kind is None:
+        return None
+    if kind in TOWN_SERVICES:
+        if status & {'customers', 'employees', 'permit'}:
+            return None
+        if TOWN_SERVICES[kind] == 'parking':
+            capacity = str(tags.get('capacity', ''))
+            if capacity.isdigit() and int(capacity) < 12:
+                return None
+    family = FAMILIES.get(kind)
     if name.casefold() in ('none', 'nan', 'null'):
         name = ''
     if not name and family == 'camping':
@@ -85,10 +120,11 @@ def _classified_rows(feats):
     possible = np.zeros(len(feats), bool)
     for col in ('basic_category', 'taxonomy', 'class'):
         if (values := feats.attrs.get(col)) is not None:
-            possible |= np.isin(values, tuple(FAMILIES))
+            possible |= np.isin(values, (*FAMILIES, *TOWN_SERVICES, 'place_of_worship'))
     if (tags := feats.attrs.get('tags')) is not None:
         candidates = ('camp_site', 'caravan_site', 'adventure_park', 'tourist_attraction', 'winery', '"farm"', 'museum')
-        possible |= np.fromiter((any(v in str(raw) for v in candidates) for raw in tags), bool, count=len(feats))
+        possible |= np.fromiter((any(v in str(raw) for v in candidates) or TOWN_TAGS.search(str(raw)) is not None
+                                 for raw in tags), bool, count=len(feats))
     return [item for i in np.flatnonzero(possible) if (item := _classified(feats, int(i), _tags(feats, int(i))))]
 
 
@@ -311,18 +347,105 @@ def _stack(mesh, position, facing, rows, width, camp):
     mesh.box(sm.METAL, (0., .062, (top-.20)/2.), (.044, .045, (top+.20)/2.))
 
 
+def _town_routes(graph, legs, sites, centre, country_at):
+    """Compare competing outgoing streets using the same access search as city exit signs."""
+    import frroundaboutservices as city
+
+    points = []
+    for site in sites:
+        if site.category not in TOWN_SERVICES:
+            continue
+        # A church or a public square can front the street while its centre sits well back.
+        samples = [ring[::max(1, len(ring)//12)] for ring, _ in site.geometry]
+        if not samples:
+            samples = [[(site.low + site.high) / 2.]]
+        for part in samples:
+            for q in part:
+                if 25. <= local._length(q-centre) <= BRANCH_REACH_M and country_at(*q, 0.) == 'FR':
+                    points.append((site, q))
+    if len({s.id for s, _ in points}) < 2:
+        return
+    votes = {}
+    for leave in legs:
+        if not leave.allows(True):
+            continue
+        for i, cost in city._route_matches(graph, leave, points).items():
+            site = points[i][0]
+            if cost > BRANCH_REACH_M:
+                continue
+            key = frdestinations.key(site.name)
+            exits = votes.setdefault(key, {})
+            if leave.key not in exits or cost < exits[leave.key][0]:
+                exits[leave.key] = cost, leave, site
+    for name, exits in votes.items():
+        ranked = sorted(exits.values(), key=lambda row: (row[0], row[1].key))
+        cost, leave, site = ranked[0]
+        if len(ranked) == 1 or ranked[1][0] - cost >= max(24., .14 * cost):
+            yield cost, name, leave, site
+
+
+def _town_stacks(frame, graph, drawn, sites, clearance, mesh, country_at, records):
+    if not any(getattr(sp, 'urban', False) and sp.cls in TOWN_APPROACHES for sp, *_ in graph.parts):
+        return
+    for _, legs in local._decision_legs(graph, clearance.box, branches=local.LOCAL, approaches=TOWN_APPROACHES):
+        approaches = [a for a in legs if a.spec.cls in TOWN_APPROACHES and getattr(a.spec, 'urban', False)
+                      and a.allows(False) and graph.ids[a.part] in drawn]
+        if not approaches:
+            continue
+        centre = approaches[0].vertex[:2]
+        if any(a.ring or a.spec.link for a in graph.arms(centre, 3.)):
+            continue
+        existing = {frdestinations.key(name) for record in records if 'pos' in record
+                    and local._length(centre - record['pos'][:2]) <= 40.
+                    for panel in record.get('panels', ()) for name in panel.get('names', ())}
+        routes = sorted(_town_routes(graph, legs, sites, centre, country_at), key=lambda row: row[:2])
+        for approach in approaches:
+            rows = []
+            families = set()
+            travel = local._incoming_direction(approach)
+            for _, name, leave, site in routes:
+                family = TOWN_SERVICES[site.category]
+                if name in existing or family in families:
+                    continue
+                turn, _ = local._turn(centre, travel, leave, False)
+                if turn not in ('left', 'right'):
+                    continue
+                rows.append(dict(turn=turn, names=[site.name], source='route', local=True, compact=True))
+                families.add(family)
+                if len(rows) == TOWN_MAX_PANELS:
+                    break
+            if len(rows) < 2 or families <= {'shopping', 'parking'}:
+                continue
+            rows.sort(key=lambda panel: panel['turn'])
+            layout = frroadmesh.local_layout(rows, max_base=TOWN_MAX_PANELS)
+            line = local._approach_line(graph, approach, stop_at_junction=True)
+            mounted = local._position(frame, {}, approach, line, layout[2], clearance, owner_width=2.1)
+            if mounted is None:
+                continue
+            pos, facing, _, distance, _ = mounted
+            station, _ = furniture._at(line, np.array([distance]))
+            if not np.isfinite(pos).all() or abs(pos[2]-station[0, 2]) > 1.5 or mesh.excluded(pos, layout[2]):
+                continue
+            frroadmesh.local_direction(mesh, pos, facing, layout)
+            clearance.occupied.append((pos[:2], 6., None))
+            lat, lon, _ = frame.enu_to_geodetic(*approach.vertex)
+            ident = f'town-service/{graph.ids[approach.part]}/{lon:.7f},{lat:.7f}/{approach.sense}'
+            yield local._direction_record(ident, 'fr-town-service', layout, pos)
+
+
 def needs_sources(roads, box):
-    """Avoid optional source reads without a public rural approach and a possible access leg."""
+    """Read services only near a public approach and a possible side street."""
     box = np.asarray(box, float)
     approach = any(spec.kind == 'paved' and spec.cls in APPROACHES and not spec.link
-                   and not getattr(spec, 'urban', False) for _, spec, _, _ in roads)
+                   and (not getattr(spec, 'urban', False) or spec.cls in TOWN_APPROACHES)
+                   for _, spec, _, _ in roads)
     return approach and any(spec.kind == 'paved' and spec.cls in ACCESS_ROADS and not spec.link and len(line) >= 2
                             and (_within(line[0], box, JUNCTION_MARGIN_M) or _within(line[-1], box, JUNCTION_MARGIN_M))
                             for _, spec, line, _ in roads)
 
 
 def add(frame, roads, box, mesh, *, country_at, way_ids=None, land_use=(), places=(), ground=None,
-        obstacles=None, decks=(), guardrails=(), occupied=(), pavement_rings=(), roundabouts=(), context_roads=()):
+        obstacles=None, decks=(), guardrails=(), occupied=(), pavement_rings=(), roundabouts=(), context_roads=(), records=()):
     """Draw one small stack per directed turn with already available evidence."""
     box = np.asarray(box, float)
     if not roads or not any(spec.cls in APPROACHES and not spec.link for _, spec, _, _ in roads):
@@ -334,15 +457,17 @@ def add(frame, roads, box, mesh, *, country_at, way_ids=None, land_use=(), place
     drawn = {fid for fid, *_ in roads}
     network = [*roads, *(r for r in context_roads if r[0] not in drawn)]
     graph = local.RoadGraph(network, way_ids or {}, roundabouts)
-    groups = list(_main_approaches(graph, _outlets(frame, network, graph, sites, box, country_at), drawn))
-    if not groups:
+    rural = [s for s in sites if s.category in FAMILIES]
+    groups = list(_main_approaches(graph, _outlets(frame, network, graph, rural, box, country_at), drawn))
+    town = [s for s in sites if s.category in TOWN_SERVICES]
+    if not groups and len(town) < 2:
         return []
     pavement = signplacement.pavement([(sp.width/2., line) for _, sp, line, _ in roads]
                                       + [(half, line) for line, half in decks], pavement_rings)
     clear = local.Clearance(box, lambda *p: country_at(*p) == 'FR', pavement,
                             obstacles or signplacement.Context(ground=ground), local.barrier_context(guardrails),
                             [(np.asarray(p)[:2], 6., None) for p in occupied])
-    records = []
+    records = list(_town_stacks(frame, graph, drawn, town, clear, mesh, country_at, records)) if len(town) >= 2 else []
     for arm, choices in groups:
         ordered = sorted(choices.values(), key=lambda item: (FAMILIES[item[1][2]] != 'camping', item[1][1], item[1][0]))
         rows = ordered[:MAX_PANELS]

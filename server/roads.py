@@ -17451,7 +17451,8 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                         added.extend(frruralservices.add(
                             frame, roads, own_box, mesh, country_at=country_at, way_ids=way_ids,
                             land_use=land_use, places=places, context_roads=advance_context,
-                            roundabouts=roundabouts, ground=ground, obstacles=sign_obstacles, decks=terrain_decks,
+                            records=(*sign_records, *added), roundabouts=roundabouts,
+                            ground=ground, obstacles=sign_obstacles, decks=terrain_decks,
                             guardrails=guardrail_rows, pavement_rings=pavement_rings,
                             occupied=[r['pos'][:2] for r in (*sign_records, *added) if 'pos' in r]))
                 if french and bridge_roads:
