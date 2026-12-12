@@ -70,6 +70,89 @@ class CliffContinuityTest(unittest.TestCase):
         self.heights += 100.
         self.assertFalse(self.extend().any())
 
+    def test_sea_label_gap_needs_two_aligned_dry_shoulders(self):
+        # Cropland above a continuous 40 m coastal face. Behind a little
+        # intertidal projection the local descent ray misses the sea label.
+        self.heights[:] = 2. + np.clip(np.arange(33) - 10, 0., 4.) * 10.
+        self.classes.fill(40)
+        self.classes[:, :8] = 80
+        self.classes[14:18, :8] = 60
+        full = self.extend()
+        self.assertTrue(full[12:20, 11:14].all())
+        self.assertFalse(full[:, :10].any())
+        self.assertFalse(full[:, 14:].any())
+        self.blocked[16, :] = True
+        self.assertFalse(self.extend()[15:17, 11:14].any())
+        self.blocked.fill(False)
+        self.classes[14:18, 11:14] = 0
+        self.assertFalse(self.extend()[15:17, 11:14].any())
+        self.classes[14:, :] = 40
+        self.assertFalse(self.extend()[18:, 11:14].any())
+
+    def test_coastal_rims_fit_oblique_toe_and_crest_but_leave_access_clear(self):
+        x, y = np.arange(113)*.5, np.arange(65)*.5
+        xx, yy = np.meshgrid(x, y)
+        h = 2. + 2. * np.clip(xx - .35*yy - 8., 0., 12.)
+        cx, cy = np.meshgrid(x[:-1]+.25, y[:-1]+.25)
+        coarse = (np.floor(cx/4)*4+2) - .35*(np.floor(cy/4)*4+2) - 8.
+        seed = (coarse >= 1.) & (coarse <= 11.)
+        domain = np.ones_like(seed)
+        fitted = cliffs._fit_coastal_rims(h, seed, domain, .5, .5)
+        row = np.arange(8, 56)
+        for keep, limit in ((seed, None), (fitted, .6)):
+            lo = cx[row, keep[row].argmax(axis=1)] - .35*cy[row, 0]
+            hi = cx[row, -1-keep[row, ::-1].argmax(axis=1)] - .35*cy[row, 0]
+            if limit is None:
+                self.assertGreater(min(np.ptp(lo), np.ptp(hi)), 3.)
+            else:
+                self.assertLess(max(np.ptp(lo), np.ptp(hi)), limit)
+                self.assertLess(max(abs(lo-8.).max(), abs(hi-20.).max()), limit)
+        sub = cliffs._fit_coastal_rims(h[4:61], seed[4:60], domain[4:60], .5, .5)
+        np.testing.assert_array_equal(fitted[18:46], sub[14:42])
+        domain[:, 36:40] = False
+        seed &= domain
+        h[:, :28] = .1
+        protected = cliffs._fit_coastal_rims(h, seed, domain, .5, .5)
+        self.assertFalse(protected[~domain].any())
+        self.assertFalse(protected[:, :28].any())
+
+    def test_oblique_coastal_mesh_has_continuous_dry_foot_and_crest(self):
+        # Synthetic 40 m cliff under farmland at a Normandy grid phase. Probe
+        # the exported triangles, including displacement and contact trimming.
+        import geodesy
+
+        frame = geodesy.EnuFrame(49.88766, .83012)
+        def across(lat, lon):
+            return ((lon - frame.lon0) * .644 - .35 * (lat - frame.lat0)) * cliffs.WORLD_M_PER_DEG
+
+        def elev(lat, lon):
+            return 2. + 2.5 * np.clip(across(lat, lon), 0., 16.)
+
+        class Surface:
+            def classes(self, lat, lon):
+                return np.where(across(lat, lon) < -10., 80, 40).astype(np.uint8), True
+
+            def urban(self, lat, lon):
+                return np.zeros_like(lat, bool)
+
+        box = (-16., -24., 32., 24.)
+        with patch.object(cliffs, '_french_cliff_tile', return_value=True), \
+             patch('surface._roads_list_enu', return_value=[]):
+            mesh = cliffs.build(frame, box, elev, Surface(), features=(True, False, False),
+                                settings=cliffsettings.CliffSettings(True, False, 'extreme'))
+        xyz = mesh.positions + [box[0], box[1], 0.]
+        lat, lon, z = frame.enu_to_geodetic(*xyz.T)
+        q = across(lat, lon)
+        interior = (q > 2.) & (q < 14.)
+        self.assertTrue(np.all(z[interior] > elev(lat, lon)[interior]))
+        tri = np.column_stack((q, xyz[:, 1]))[mesh.tris]
+        a = tri.reshape(-1, 2)
+        b = np.roll(tri, 1, axis=1).reshape(-1, 2)
+        for y in np.arange(-20., 21.):
+            m = (a[:, 1] < y) & (b[:, 1] >= y)
+            x = a[m, 0] + (y - a[m, 1]) * (b[m, 0] - a[m, 0]) / (b[m, 1] - a[m, 1])
+            self.assertTrue(0. <= x.min() < .8 and 15.2 < x.max() <= 16., (y, x.min(), x.max()))
+
     def test_road_cut_can_cross_a_supported_fold_without_borrowing_a_crest(self):
         import cliffcuts
         from test_cliffcuts import RoadCutTests

@@ -325,6 +325,31 @@ def _fit_cut_toes(h, seed, allowed, dx, dy, *, fit_crest=False):
         np.ascontiguousarray(seed, bool), np.ascontiguousarray(allowed, bool), float(dx), float(dy), fit_crest)
 
 
+@profile_step('Cliff coastal rims')
+def _fit_coastal_rims(h, keep, domain, dx, dy):
+    """Fit the coarse shoreline selection to the dry, fine terrain.
+
+    Reuse the native bounded cut-edge walk, on the same geographic apron as
+    the final mesh. A protected cell is neither seed nor path. Keep the
+    original mask beyond the coastal domain and avoid processing empty tiles.
+    """
+    seeds = domain & keep
+    if not seeds.any():
+        return keep
+    def extent(axis, step):
+        occupied = np.flatnonzero(seeds.any(axis=axis))
+        pad = math.ceil(TOE_REACH_M / step) + 1
+        return slice(max(0, occupied[0] - pad), occupied[-1] + pad + 1)
+    y, x = extent(1, dy), extent(0, dx)
+    heights = h[y.start:y.stop+1, x.start:x.stop+1]
+    dry = heights > SHORE_DRY_MIN_M
+    allowed = domain[y, x] & dry[:-1, :-1] & dry[1:, :-1] & dry[:-1, 1:] & dry[1:, 1:]
+    fitted = _fit_cut_toes(heights, seeds[y, x], allowed, dx, dy, fit_crest=True)
+    result = keep.copy()
+    result[y, x] = (keep[y, x] & ~domain[y, x]) | fitted
+    return result
+
+
 def _french_cliff_tile(frame, box, coastal):
     """Include tiles whose centre falls just seaward of their French cliff."""
     import franceroads
@@ -510,6 +535,15 @@ def build(frame, box, elev, surface, road_cells=(), widths=None, color_at=None, 
         debug_coverage = debuglayers.footprint_grid(keep & owned, detector_family, xs, ys)
         debug_cuts = debuglayers.footprint_grid(cuts & owned, detector_family, xs, ys)
     shore = (classes[:-1, :-1] == 80) | (classes[:-1, 1:] == 80) | (classes[1:, :-1] == 80) | (classes[1:, 1:] == 80)
+    coastal_domain = None
+    if continuity and settings.natural and shore.any():
+        # Restrict fine fitting to exposed land near a low, mapped sea toe.
+        # Full-cell road protection includes the shoulder and the grid diagonal.
+        wet = (classes == 80) & (h <= 3.)
+        if wet.any():
+            exposed = _grow(wet, math.ceil(80. / min(step))) & np.isin(classes, (20, 30, 40, 60, 80, 100))
+            coastal_domain = (exposed[:-1, :-1] & exposed[1:, :-1] & exposed[:-1, 1:] & exposed[1:, 1:]
+                              & ~blocked & ~cuts)
     natural_family = clifftypes.compact(cliffmaterial.natural_family(la, lo))
     coarse_canyon_grid = np.all(natural_family == cliffmaterial.CANYON) and not cuts.any()
     near_subdivisions, canyon_subdivisions, lod_threshold_scale = settings.profile
@@ -558,6 +592,9 @@ def build(frame, box, elev, surface, road_cells=(), widths=None, color_at=None, 
         # only to coarse seeds introduces artificial steps
         # at the seed boundary and excludes the very toe cells being recovered.
         h = _cut_chart(h, envelope, fitted, (xs[1]-xs[0])*scale, ys[1]-ys[0])
+    if coastal_domain is not None:
+        keep = _fit_coastal_rims(h, keep, coastal_domain[np.ix_(cj, ci)] & ~fine_cuts,
+                                 (xs[1]-xs[0])*scale, ys[1]-ys[0])
     # Keep missing elevations invalid through toe fitting, then prevent them
     # from poisoning finite-difference normals of neighbouring valid cells.
     h = np.nan_to_num(h, nan=0, posinf=0, neginf=0)

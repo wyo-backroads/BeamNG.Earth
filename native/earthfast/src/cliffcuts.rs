@@ -223,14 +223,15 @@ pub fn cliff_cut_toes<'py>(
                 }
             })
             .collect();
+        // Interior seeds already have their optimal distance of zero. Only
+        // candidate rim cells can change, usually a thin band across a tile.
+        let candidates: Vec<_> = (0..n).filter(|&i| allowed[i] && steep[i] && !seed[i]).collect();
+        let mut old = distance.clone();
         for _ in 0..(TOE_REACH_M / dx.min(dy)).ceil() as usize {
-            let old = distance.clone();
+            let mut changed = false;
             for (oy, ox) in TOE_NEIGHBOURS {
                 let step = (ox as f64 * dx).dhypot(oy as f64 * dy);
-                for i in 0..n {
-                    if !allowed[i] || !steep[i] {
-                        continue;
-                    }
+                for &i in &candidates {
                     let (y, x) = ((i / w) as isize + oy, (i % w) as isize + ox);
                     if y < 0 || x < 0 || y >= h as isize || x >= w as isize {
                         continue;
@@ -243,10 +244,17 @@ pub fn cliff_cut_toes<'py>(
                             && dot <= -threshold
                             && magnitude[i] >= slope(EDGE_SLOPE_DEG)
                             && magnitude[j] >= slope(EDGE_SLOPE_DEG));
-                    if along {
-                        distance[i] = distance[i].min(old[j] + step);
+                    if along && old[j] + step < distance[i] && old[j] + step <= TOE_REACH_M {
+                        distance[i] = old[j] + step;
+                        changed = true;
                     }
                 }
+            }
+            if !changed {
+                break;
+            }
+            for &i in &candidates {
+                old[i] = distance[i];
             }
         }
         Array2::from_shape_fn((h, w), |(y, x)| distance[y * w + x] <= TOE_REACH_M)

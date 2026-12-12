@@ -527,6 +527,7 @@ pub fn cliff_continuity<'py>(
         let mut ends = vec![false; seed.len()];
         let mut coast_core = vec![false; seed.len()];
         let mut shore_support = vec![false; seed.len()];
+        let mut dry_fold = vec![false; seed.len()];
         let fold_min = slope(35.0);
         let end_min = slope(42.0);
         let shore_min = slope(44.0);
@@ -557,6 +558,13 @@ pub fn cliff_continuity<'py>(
             ends[i] = (natural && grade >= end_min) || shore;
             shore_support[i] = shore;
             coast_core[i] = shore && grade >= core_min && middle >= 15.0;
+            // Coastal projections and water-mask seams can interrupt the
+            // downhill sea probe on an otherwise intact escarpment. A dry,
+            // steep fold can connect two faces but never seed one, extend an
+            // open end, or cross a road, building or unknown land cover.
+            dry_fold[i] = !shore && !natural && has_sea && near[v]
+                && grade >= shore_min && middle >= 6.0
+                && corners.iter().all(|&j| z[j] > 0.5 && matches!(c[j], 20 | 30 | 40 | 60 | 100));
         }
         let mut confirmed_coast = vec![false; seed.len()];
         for cells in components(&coast_core, w, h) {
@@ -572,6 +580,14 @@ pub fn cliff_continuity<'py>(
         }
         if confirmed_coast.iter().any(|&cell| cell) {
             let rims = extend_with_reach(&confirmed_coast, &shore_support, w, h, dx, dy, 8.0);
+            if dry_fold.iter().any(|&cell| cell) {
+                // Bounded on the same grid as the wet-toe test. follow_faces
+                // still enforces aspect, elevation and two-sided continuity.
+                let near_rim = extend_with_reach(&rims, &dry_fold, w, h, dx, dy, 12.0);
+                for i in 0..support.len() {
+                    support[i] |= dry_fold[i] && near_rim[i];
+                }
+            }
             for (kept, rim) in seed.iter_mut().zip(rims) {
                 *kept |= rim;
             }

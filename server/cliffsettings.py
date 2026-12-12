@@ -128,7 +128,7 @@ class CliffSettings:
 
     @property
     def cache_key(self):
-        return ("dynamic-cliffs-v28", self.natural, self.road_cuts, self.detail, DEBUG,
+        return ("dynamic-cliffs-v29", self.natural, self.road_cuts, self.detail, DEBUG,
                 _geometry_identity() if self.enabled else None,
                 continuity_available() if self.enabled else False)
 
