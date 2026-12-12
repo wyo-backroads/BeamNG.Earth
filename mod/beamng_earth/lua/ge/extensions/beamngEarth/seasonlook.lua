@@ -156,6 +156,7 @@ function M.speciesTint(sp, mode_, doy, lat)
 end
 
 local function tintOne(name, field, tint, t)
+  if name:sub(1, 12) == 'bne_fr_crop_' then return end  -- authored French stands keep their own colours
   local m = scenetree.findObject(name)
   if not m then return end
   local k = name .. '|' .. field

@@ -109,4 +109,25 @@ end
 
 S.setOverhaul(false)
 T.check(#S.SPECIES == 3, 'disconnect restores the original material list')
+-- Even an inadvertent overlap with a future stock tint list must not recolour authored crop foliage.
+do
+  local saved, interval = scenetree, S.CHECK_S
+  local calls, cropCalls = 0, 0
+  S.CHECK_S = 0
+  scenetree = { findObject = function(name)
+    calls = calls + 1
+    if name:find('bne_fr_crop_', 1, true) == 1 then cropCalls = cropCalls + 1 end
+  end }
+  for _, enabled in ipairs({ true, false }) do
+    S.setOverhaul(enabled)
+    local list = S.SPECIES
+    list[#list + 1] = { mats = { 'bne_fr_crop_cereal', 'bne_fr_crop_maize' },
+                        merged = { 'bne_fr_crop_sunflower' }, always = { .4, .6, .4 } }
+    S.update(true, 44)
+    list[#list] = nil
+  end
+  S.CHECK_S, scenetree = interval, saved
+  T.check(calls > 0 and cropCalls == 0, 'only natural foliage may receive generic seasonal tints')
+end
+
 T.done('test_seasonlook')

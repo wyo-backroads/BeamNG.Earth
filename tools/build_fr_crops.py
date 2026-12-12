@@ -76,7 +76,6 @@ def _ribbon(mesh, material, points, phase):
         u0, u1 = phase + x*.233, phase + xx*.233
         pts = ((x, y, -.75), (xx, yy, -.75), (xx, yy, tt), (x, y, top))
         uvs = ((u0, 0.), (u1, 0.), (u1, 1.), (u0, 1.))
-        # BeamNG's thin-foliage shading uses the opposite face normal for transmitted light.
         mesh.face(material, pts, uvs)
 
 
@@ -112,29 +111,35 @@ def module(material, height, near, footprint=1.):
         else:
             # Simplify the bends at a distance, keeping the rows and their light consistent.
             _ribbon(m, material, (points[0], points[-1]), phase)
+    # Each ribbon depicts many stalks. One canopy normal keeps their sunlight
+    # consistent across row bends, both sides of the cards and both detail levels.
+    # Forest tilts this local up vector with the field grade.
+    m.n[:] = [(0., 0., 1.)] * len(m.p)
     return m
 
 
-def main():
-    OUT.mkdir(parents=True, exist_ok=True)
+def main(*, textures=True):
+    shapes = OUT / 'v2'  # distinct from compiled shapes with horizontal normals
+    shapes.mkdir(parents=True, exist_ok=True)
     SOURCES.mkdir(parents=True, exist_ok=True)
     materials = {}
     for kind, height in HEIGHTS.items():
         name = f'bne_fr_crop_{kind}'
-        image = texture(kind)
-        opacity = image.getchannel('A')
-        colour = Image.new('RGB', image.size, UNDERTONE[kind])
-        colour.paste(image, mask=opacity)
-        colour = ImageEnhance.Brightness(colour).enhance(1.16 if kind == 'cereal' else 1.13)
-        colour.save(SOURCES / f'{name}_b.color.webp', lossless=True)
-        opacity.save(SOURCES / f'{name}_o.data.webp', lossless=True)
+        if textures:
+            image = texture(kind)
+            opacity = image.getchannel('A')
+            colour = Image.new('RGB', image.size, UNDERTONE[kind])
+            colour.paste(image, mask=opacity)
+            colour = ImageEnhance.Brightness(colour).enhance(1.16 if kind == 'cereal' else 1.13)
+            colour.save(SOURCES / f'{name}_b.color.webp', lossless=True)
+            opacity.save(SOURCES / f'{name}_o.data.webp', lossless=True)
         for suffix, footprint in FOOTPRINTS:
             shape = name + suffix
             lods = [(round(125 * footprint), module(name, height, True, footprint)),
                     (2, module(name, height, False, footprint))]
-            write_dae(OUT / f'{shape}.dae', shape, lods, Mesh())
+            write_dae(shapes / f'{shape}.dae', shape, lods, Mesh())
         materials[name] = {'name': name, 'mapTo': name, 'class': 'Material', 'doubleSided': True,
-                           'invertBackFaceNormals': True, 'subSurface': True, 'subSurfaceIntensity': 1,
+                           'invertBackFaceNormals': False, 'subSurface': True, 'subSurfaceIntensity': 1,
                            'alphaTest': True, 'alphaRef': 66, 'translucent': False, 'castShadows': False,
                            'version': 1.5, 'Stages': [{'baseColorMap': f'{VFS}/{name}_b.color.dds',
                                                       'opacityMap': f'{VFS}/{name}_o.data.dds',

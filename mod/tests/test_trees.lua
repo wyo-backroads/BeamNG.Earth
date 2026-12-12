@@ -78,7 +78,7 @@ shape, sc = trees.pick('pole_concrete_recessed', 8.5, 0)
 T.check(shape:find('/regional_poles/bne_pole_concrete_recessed', 1, true) ~= nil and sc == 1,
         'regional pole: its own model at the authored height, not a fallback tree')
 shape, sc = trees.pick('fr_crop_cereal', .9, 0, 3.063)
-T.check(shape:find('/fr_crops/bne_fr_crop_cereal', 1, true) and math.abs(sc - 1.063) < .0001,
+T.check(shape:find('/fr_crops/v2/bne_fr_crop_cereal', 1, true) and math.abs(sc - 1.063) < .0001,
         'crop patches meet at the precise transmitted scale')
 shape, sc = trees.pick('fr_crop_cereal', .9, 0, 2.5)
 T.check(shape:match('bne_fr_crop_cereal_half$') and math.abs(sc - 1) < .0001,
@@ -1525,6 +1525,47 @@ do
   local restoredShape, restoredScale = trees.pick('oak', 15, .71)
   T.check(trees.CATALOG.oak == before.oak and restoredShape == oldShape and restoredScale == oldScale,
     'legacy shape choice, order and scale are restored exactly')
+end
+
+-- Run real Forest item selection before, during and after an overhaul session, with winter mapping enabled.
+do
+  trees.reset()
+  local savedLoader, savedMap = loadJsonMaterialsFile, trees.bareMap
+  local loads, mapped = 0, 0
+  local root = '/levels/beamng_earth/art/shapes/beamngEarth/fr_crops/'
+  loadJsonMaterialsFile = function(file)
+    if file == root .. 'fr_crops.materials.json' then loads = loads + 1 end
+  end
+  trees.bareMap = function(s)
+    if s:find(root, 1, true) then mapped = mapped + 1 end
+    return s
+  end
+  local savedShapes = files[trees.SHAPES_FILE]
+  files[trees.SHAPES_FILE] = '{ v = 1, shapes = { "' .. root .. 'bne_fr_crop_cereal" } }'
+  T.check(trees.prewarmSaved() == 0 and loads == 1, 'load crop materials first and skip obsolete cached stand shapes')
+  files[trees.SHAPES_FILE] = savedShapes
+  local groups = { 'fr_crop_cereal', 'fr_crop_maize', 'fr_crop_sunflower' }
+  local rows, expected = {}, {}
+  for g, height in ipairs({ .9, 1.7, 1.3 }) do
+    for i, scale in ipairs({ 3, 2.5, 2.25 }) do
+      rows[#rows + 1] = { g-1, 12*i, 22*g, 0, i*45, scale, height, .01 }
+      expected[#rows] = root .. 'v2/bne_' .. groups[g] .. ({ '', '_half', '_quarter' })[i]
+    end
+  end
+  for _, enabled in ipairs({ false, true, false }) do
+    trees.setOverhaul(enabled)
+    trees.onRows(91, '0_0', rows, groups)
+    for _ = 1, 20 do trees.update(91, { x = 0, y = 0 }) end
+    local tile = trees.debugTiles()['91:0_0']
+    for i, name in ipairs(expected) do
+      local item = tile.made[i]
+      T.check(item and item.d:getField('shapeFile') == name .. '.dae' and item.sc == 1
+        and item.d:getField('collidable') == '0', 'authored crop shape, scale and collision: ' .. name)
+    end
+    trees.clear()
+  end
+  T.check(loads == 1 and mapped == 0, 'crop library loaded once, crop stands excluded from winter tree swaps')
+  loadJsonMaterialsFile, trees.bareMap = savedLoader, savedMap
 end
 
 T.done('test_trees')

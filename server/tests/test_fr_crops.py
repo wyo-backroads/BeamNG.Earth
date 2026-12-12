@@ -45,8 +45,17 @@ class FrenchCropTests(unittest.TestCase):
         with (patch.object(frcrops.franceroads, 'ON', True), patch('countrybounds.bundled') as bounds,
               patch('countrybounds.cached', bounds)):
             bounds.return_value.at.return_value = 'FR'
-            crops, replaced = frcrops.items(f, chm, blocked, cover, (w, s, e, n), veg._empty(),
-                                            groups=veg.CROP_GROUPS)
+
+            def stands(enabled):
+                with patch.object(veg.vegoverhaul, 'ON', enabled):
+                    return frcrops.items(f, chm, blocked, cover, (w, s, e, n), veg._empty(),
+                                         groups=veg.CROP_GROUPS)
+
+            crops, replaced = stands(False)
+            other, fields = stands(True)
+            self.assertEqual(replaced, fields)
+            for key in ('lat', 'lon', 'scale', 'height', 'group', 'yaw', 'rank'):
+                np.testing.assert_array_equal(getattr(crops, key), getattr(other, key))
             vines = veg.vineyard_items(f, chm, blocked, (w, s, e, n))
             styles = []
             poly, kinds, _, _ = genground.polygons(frame, -260., -210., 520., 104,
@@ -183,19 +192,31 @@ class FrenchCropTests(unittest.TestCase):
         assets = (Path(__file__).resolve().parents[2] / 'mod/beamng_earth/levels/beamng_earth/art/shapes/'
                   'beamngEarth/fr_crops')
         materials = json.loads((assets / 'fr_crops.materials.json').read_text(encoding='utf-8'))
+        textures = Path(__file__).resolve().parents[2] / 'mod/texture_sources'
+        packaged = json.loads((textures / 'textures.json').read_text(encoding='utf-8'))['textures']
         ns = {'c': 'http://www.collada.org/2005/11/COLLADASchema'}
         for crop, height in zip(('cereal', 'maize', 'sunflower'), frcrops.HEIGHTS):
-            material = materials[f'bne_fr_crop_{crop}']
+            name = f'bne_fr_crop_{crop}'
+            material = materials[name]
+            self.assertEqual((material['name'], material['mapTo']), (name, name))
+            stage = material['Stages'][0]
+            self.assertEqual(set(stage), {'baseColorMap', 'opacityMap', 'roughnessFactor'})
+            for key, ending in (('baseColorMap', 'b.color'), ('opacityMap', 'o.data')):
+                dds = stage[key].lstrip('/')
+                self.assertTrue(dds.endswith(f'/fr_crops/{name}_{ending}.dds'))
+                self.assertEqual(packaged[dds]['source'], dds[:-3] + 'webp')
+                self.assertTrue((textures / packaged[dds]['source']).is_file())
             self.assertTrue(material['subSurface'])
             self.assertGreater(material['subSurfaceIntensity'], 0)
             self.assertTrue(material['doubleSided'])
-            self.assertTrue(material['invertBackFaceNormals'])
+            self.assertFalse(material['invertBackFaceNormals'])
+            self.assertEqual(material['alphaRef'], 66)
             self.assertTrue(material['alphaTest'])
             self.assertFalse(material['translucent'])
             self.assertFalse(material['castShadows'])
             for suffix, footprint in (('', 1.), ('_half', .5), ('_quarter', .25)):
                 with self.subTest(crop=crop, footprint=footprint):
-                    shape = ElementTree.parse(assets / f'bne_fr_crop_{crop}{suffix}.dae')
+                    shape = ElementTree.parse(assets / 'v2' / f'{name}{suffix}.dae')
                     near, far = shape.findall('.//c:geometry/c:mesh', ns)
                     rows = round((21 if crop == 'cereal' else 19) * footprint)
                     for mesh, quads_per_row in ((near, 4), (far, 1)):
@@ -210,7 +231,17 @@ class FrenchCropTests(unittest.TestCase):
                         quads = vertices.reshape(-1, 4, 3)
                         front = np.cross(quads[:, 1] - quads[:, 0], quads[:, 2] - quads[:, 0])
                         front /= np.linalg.norm(front, axis=1, keepdims=True)
-                        np.testing.assert_allclose(light, np.repeat(front, 4, axis=0), atol=.001)
+                        # Upright alpha cards, lit as a canopy from either face. A change of
+                        # view, row bearing or detail must not turn individual cards black.
+                        np.testing.assert_allclose(front[:, 2], 0, atol=.001)
+                        inputs = {a.get('semantic'): a for a in mesh.findall('c:triangles/c:input', ns)}
+                        self.assertEqual(set(inputs), {'VERTEX', 'NORMAL', 'TEXCOORD'})
+                        self.assertEqual(inputs['NORMAL'].get('offset'), inputs['VERTEX'].get('offset'))
+                        self.assertEqual(inputs['NORMAL'].get('source'), '#' + mesh.findall('c:source', ns)[1].get('id'))
+                        self.assertEqual(mesh.find('c:triangles', ns).get('material'), name + '-mat')
+                        self.assertEqual(vertices.shape, light.shape)
+                        sun = np.array([[.8, 0, .6], [0, -.8, .6], [-.8, 0, .6], [0, .8, .6]])
+                        np.testing.assert_allclose(light @ sun.T, .6, atol=.001)
 
     def test_broad_field_budget_keeps_smaller_stands_in_each_area(self):
         grass = np.array([(a*18., b*20.) for a in range(8) for b in range(5)])

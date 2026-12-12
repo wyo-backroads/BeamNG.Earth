@@ -717,7 +717,8 @@ local FR_CROPS_ROOT = '/levels/beamng_earth/art/shapes/beamngEarth/fr_crops'
 local FR_CROP_GROUPS = {}
 for suffix, height in pairs({ cereal = .9, maize = 1.7, sunflower = 1.3 }) do
   local group = 'fr_crop_' .. suffix
-  local shape = FR_CROPS_ROOT .. '/bne_fr_crop_' .. suffix
+  -- New shape keys keep previously compiled horizontal normals out of the Forest cache.
+  local shape = FR_CROPS_ROOT .. '/v2/bne_fr_crop_' .. suffix
   FR_CROP_GROUPS[group] = true
   M.CATALOG[group] = { { shape, height }, { shape .. '_half', height }, { shape .. '_quarter', height } }
   M.GROUP_MAX_M[group] = 370
@@ -833,7 +834,6 @@ local MATERIALS = {
   '/levels/beamng_earth/art/shapes/beamngEarth/europe_road_details',
   '/levels/beamng_earth/art/shapes/beamngEarth/fr_traffic',
   FR_SAFETY_ROOT,
-  FR_CROPS_ROOT,
   FR_LANDMARKS,
   '/levels/beamng_earth/art/shapes/beamngEarth/europe_infrastructure',
   '/levels/beamng_earth/art/shapes/beamngEarth/regional_poles',
@@ -1131,6 +1131,14 @@ local function setup()
       local p = m .. '/main.materials.json'
       if not FS or FS:fileExists(p) then pcall(loadJsonMaterialsFile, p) end
     end
+    -- The crop library has its own filename. Load it before creating any Forest
+    -- items if the level has not already registered all three materials.
+    for group in pairs(FR_CROP_GROUPS) do
+      if not scenetree.findObject('bne_' .. group) then
+        pcall(loadJsonMaterialsFile, FR_CROPS_ROOT .. '/fr_crops.materials.json')
+        break
+      end
+    end
     pcall(loadJsonMaterialsFile, FR_URBAN_FURNITURE .. '/parking_meter.materials.json')
     pcall(loadJsonMaterialsFile, '/levels/beamng_earth/art/shapes/beamngEarth/golf_flag.materials.json')
     if FS and readFile and writeFile then
@@ -1193,7 +1201,8 @@ local function candidateCount(list, low, high)
 end
 
 function M.varies(group)
-  return M.overhaul and (townsigns.TREE_GROUPS[group] == true or M.FAR_ONLY[group] == true)
+  return M.overhaul and not FR_CROP_GROUPS[group]
+    and (townsigns.TREE_GROUPS[group] == true or M.FAR_ONLY[group] == true)
 end
 
 function M.pick(group, h, rank, scale)
@@ -1343,7 +1352,7 @@ local function shapeOf(t, i)
     if not leftSignalReady then log('W', 'beamngEarth.trees', 'left signal shape: ' .. tostring(made)) end
   end
   s, sc = M.pick(g, f[b + F_HEIGHT], f[b + F_RANK], f[b + F_SCALE])
-  if M.bareMap then s = M.bareMap(s, f[b + F_RANK]) end     -- (winter: baretrees.lua, nil otherwise)
+  if M.bareMap and not FR_CROP_GROUPS[g] then s = M.bareMap(s, f[b + F_RANK]) end
   s = spelled(s, (M.ONE_SPELLING[g] or (g:sub(1, 5) == 'speed')) and 0 or spellingFor(s, t.variant))
   t.shapes[i], t.scales[i] = s, sc
   return s, sc
@@ -2021,6 +2030,8 @@ function M.setOverhaul(enabled)
     local palette = require('beamngEarth/vegetationcatalog')
     M.vegetationCatalog = palette
     M.overhaulShapes = palette.build(M.CATALOG)
+    -- Authored stands have fixed shapes and materials in every season.
+    for group in pairs(FR_CROP_GROUPS) do M.overhaulShapes[group] = nil end
     M.legacyShapes = {}
     for group, list in pairs(M.overhaulShapes) do
       M.legacyShapes[group] = M.CATALOG[group] or false
