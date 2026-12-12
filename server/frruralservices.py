@@ -19,7 +19,7 @@ import signmesh as sm
 import signplacement
 
 
-SIGNATURE = 'fr-rural-services-2'
+SIGNATURE = 'fr-rural-services-3'
 SOURCE_MARGIN_M = 340.
 BRANCH_REACH_M = 285.
 JUNCTION_MARGIN_M = 70.
@@ -52,8 +52,14 @@ TOWN_SERVICES = {
     **dict.fromkeys(('shopping_center', 'shopping_centre', 'mall', 'supermarket', 'shop', 'bakery'), 'shopping'),
     'beach': 'beach', 'tourist_attraction': 'attraction', 'museum': 'attraction', 'castle': 'attraction',
 }
-TOWN_TAGS = re.compile('|'.join((*TOWN_SERVICES, 'place_of_worship')), re.IGNORECASE)
+# Anchor the candidate scan on JSON values, so an address mentioning a shop
+# or a street named after a school does not trigger a full tags decode.
+SERVICE_TAGS = re.compile(r':\s*"(?:' + '|'.join((*sorted(FAMILIES), *TOWN_SERVICES, 'place_of_worship', 'farm'))
+                          + ')"', re.IGNORECASE)
 TOWN_MAX_PANELS = 6
+# Dense street grids contain many more crossroads than roundabouts. Limit the
+# search for each side street to the nearest few connected blocks.
+TOWN_MAX_ARMS = 10
 
 # The explicit CE4c capabilities are on the named campsite outline. Its
 # public access connects via w24745685, w1148005311, w208630299 and
@@ -89,8 +95,9 @@ def _classified(feats, i, tags):
         # shelters._tags folds values to lower case. Keep the original lettering.
         source = json.loads(str(feats.attrs['tags'][i]))
         name = sm.clean(source.get('name:fr') or name or source.get('name'), False)
-    if kind is None and 'place_of_worship' in values and frdestinations.key(name).startswith('EGLISE '):
-        kind = 'church'
+    if kind is None and 'place_of_worship' in values:
+        first = frdestinations.key(name).partition(' ')[0]
+        kind = {'EGLISE': 'church', 'CHAPELLE': 'chapel', 'CATHEDRALE': 'cathedral'}.get(first)
     if kind is None:
         return None
     if kind in TOWN_SERVICES:
@@ -98,7 +105,7 @@ def _classified(feats, i, tags):
             return None
         if TOWN_SERVICES[kind] == 'parking':
             capacity = str(tags.get('capacity', ''))
-            if capacity.isdigit() and int(capacity) < 12:
+            if capacity.isdecimal() and len(capacity) < 10 and int(capacity) < 12:
                 return None
     family = FAMILIES.get(kind)
     if name.casefold() in ('none', 'nan', 'null'):
@@ -122,9 +129,7 @@ def _classified_rows(feats):
         if (values := feats.attrs.get(col)) is not None:
             possible |= np.isin(values, (*FAMILIES, *TOWN_SERVICES, 'place_of_worship'))
     if (tags := feats.attrs.get('tags')) is not None:
-        candidates = ('camp_site', 'caravan_site', 'adventure_park', 'tourist_attraction', 'winery', '"farm"', 'museum')
-        possible |= np.fromiter((any(v in str(raw) for v in candidates) or TOWN_TAGS.search(str(raw)) is not None
-                                 for raw in tags), bool, count=len(feats))
+        possible |= np.fromiter((SERVICE_TAGS.search(str(raw)) is not None for raw in tags), bool, count=len(feats))
     return [item for i in np.flatnonzero(possible) if (item := _classified(feats, int(i), _tags(feats, int(i))))]
 
 
@@ -353,8 +358,6 @@ def _town_routes(graph, legs, sites, centre, country_at):
 
     points = []
     for site in sites:
-        if site.category not in TOWN_SERVICES:
-            continue
         # A church or a public square can front the street while its centre sits well back.
         samples = [ring[::max(1, len(ring)//12)] for ring, _ in site.geometry]
         if not samples:
@@ -369,10 +372,10 @@ def _town_routes(graph, legs, sites, centre, country_at):
     for leave in legs:
         if not leave.allows(True):
             continue
-        for i, cost in city._route_matches(graph, leave, points).items():
+        matches = city._route_matches(graph, leave, points, local_only=True, reach=BRANCH_REACH_M,
+                                      max_arms=TOWN_MAX_ARMS)
+        for i, cost in matches.items():
             site = points[i][0]
-            if cost > BRANCH_REACH_M:
-                continue
             key = frdestinations.key(site.name)
             exits = votes.setdefault(key, {})
             if leave.key not in exits or cost < exits[leave.key][0]:
@@ -385,8 +388,6 @@ def _town_routes(graph, legs, sites, centre, country_at):
 
 
 def _town_stacks(frame, graph, drawn, sites, clearance, mesh, country_at, records):
-    if not any(getattr(sp, 'urban', False) and sp.cls in TOWN_APPROACHES for sp, *_ in graph.parts):
-        return
     for _, legs in local._decision_legs(graph, clearance.box, branches=local.LOCAL, approaches=TOWN_APPROACHES):
         approaches = [a for a in legs if a.spec.cls in TOWN_APPROACHES and getattr(a.spec, 'urban', False)
                       and a.allows(False) and graph.ids[a.part] in drawn]
@@ -397,7 +398,8 @@ def _town_stacks(frame, graph, drawn, sites, clearance, mesh, country_at, record
             continue
         existing = {frdestinations.key(name) for record in records if 'pos' in record
                     and local._length(centre - record['pos'][:2]) <= 40.
-                    for panel in record.get('panels', ()) for name in panel.get('names', ())}
+                    for panel in record.get('panels') or () if isinstance(panel, dict)
+                    for name in panel.get('names') or ()}
         routes = sorted(_town_routes(graph, legs, sites, centre, country_at), key=lambda row: row[:2])
         for approach in approaches:
             rows = []
@@ -436,12 +438,17 @@ def _town_stacks(frame, graph, drawn, sites, clearance, mesh, country_at, record
 def needs_sources(roads, box):
     """Read services only near a public approach and a possible side street."""
     box = np.asarray(box, float)
-    approach = any(spec.kind == 'paved' and spec.cls in APPROACHES and not spec.link
-                   and (not getattr(spec, 'urban', False) or spec.cls in TOWN_APPROACHES)
-                   for _, spec, _, _ in roads)
-    return approach and any(spec.kind == 'paved' and spec.cls in ACCESS_ROADS and not spec.link and len(line) >= 2
-                            and (_within(line[0], box, JUNCTION_MARGIN_M) or _within(line[-1], box, JUNCTION_MARGIN_M))
-                            for _, spec, line, _ in roads)
+    rural = any(spec.kind == 'paved' and spec.cls in APPROACHES and not spec.link
+                and not getattr(spec, 'urban', False) for _, spec, _, _ in roads)
+    public = [(sp, line) for _, sp, line, _ in roads
+              if sp.kind == 'paved' and not sp.link and sp.cls in local.LOCAL and len(line) >= 2]
+    town = len(public) >= 2 and any(sp.cls in TOWN_APPROACHES and getattr(sp, 'urban', False) for sp, _ in public)
+    if not rural and not town:
+        return False
+    return any(spec.kind == 'paved' and not spec.link and len(line) >= 2
+               and (rural and spec.cls in ACCESS_ROADS or town and spec.cls in local.LOCAL)
+               and (_within(line[0], box, JUNCTION_MARGIN_M) or _within(line[-1], box, JUNCTION_MARGIN_M))
+               for _, spec, line, _ in roads)
 
 
 def add(frame, roads, box, mesh, *, country_at, way_ids=None, land_use=(), places=(), ground=None,
@@ -452,22 +459,25 @@ def add(frame, roads, box, mesh, *, country_at, way_ids=None, land_use=(), place
         return []
     area = box+SOURCE_MARGIN_M*np.array([-1., -1., 1., 1.])
     sites = _sites(frame, (*land_use, *places), area)
-    if not sites and not any(_within(_xy(frame, item[3]), box, JUNCTION_MARGIN_M) for item in REVIEWED):
+    rural = [s for s in sites if s.category in FAMILIES]
+    town = [s for s in sites if s.category in TOWN_SERVICES]
+    if (len({TOWN_SERVICES[s.category] for s in town}) < 2
+            or not any(getattr(sp, 'urban', False) and sp.cls in TOWN_APPROACHES for _, sp, *_ in roads)):
+        town = []
+    if not town and not rural and not any(_within(_xy(frame, item[3]), box, JUNCTION_MARGIN_M) for item in REVIEWED):
         return []
     drawn = {fid for fid, *_ in roads}
     network = [*roads, *(r for r in context_roads if r[0] not in drawn)]
     graph = local.RoadGraph(network, way_ids or {}, roundabouts)
-    rural = [s for s in sites if s.category in FAMILIES]
     groups = list(_main_approaches(graph, _outlets(frame, network, graph, rural, box, country_at), drawn))
-    town = [s for s in sites if s.category in TOWN_SERVICES]
-    if not groups and len(town) < 2:
+    if not groups and not town:
         return []
     pavement = signplacement.pavement([(sp.width/2., line) for _, sp, line, _ in roads]
                                       + [(half, line) for line, half in decks], pavement_rings)
     clear = local.Clearance(box, lambda *p: country_at(*p) == 'FR', pavement,
                             obstacles or signplacement.Context(ground=ground), local.barrier_context(guardrails),
                             [(np.asarray(p)[:2], 6., None) for p in occupied])
-    records = list(_town_stacks(frame, graph, drawn, town, clear, mesh, country_at, records)) if len(town) >= 2 else []
+    records = list(_town_stacks(frame, graph, drawn, town, clear, mesh, country_at, records)) if town else []
     for arm, choices in groups:
         ordered = sorted(choices.values(), key=lambda item: (FAMILIES[item[1][2]] != 'camping', item[1][1], item[1][0]))
         rows = ordered[:MAX_PANELS]

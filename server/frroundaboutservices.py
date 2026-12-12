@@ -180,7 +180,7 @@ def _sites(frame, layers, centre):
     return tuple(places.values())
 
 
-def _route_matches(graph, leave, sites):
+def _route_matches(graph, leave, sites, *, local_only=False, reach=ROUTE_REACH_M, max_arms=MAX_ARMS_PER_EXIT):
     """Follow outbound traffic through nearby, same-level roads from one exit."""
     import frlocaldirections as directions
 
@@ -189,9 +189,11 @@ def _route_matches(graph, leave, sites):
     visited = set()
     found = {}
     coords = np.asarray([site[1] for site in sites])
-    while queue and len(visited) < MAX_ARMS_PER_EXIT:
+    while queue and len(visited) < max_arms:
         travelled, _, arm = heapq.heappop(queue)
-        if arm.key in visited or travelled >= ROUTE_REACH_M:
+        if travelled >= reach:
+            break
+        if arm.key in visited or local_only and (arm.spec.link or arm.spec.cls not in directions.LOCAL):
             continue
         visited.add(arm.key)
         nearby = np.all((coords >= arm.line[:, :2].min(0) - ACCESS_M)
@@ -203,10 +205,10 @@ def _route_matches(graph, leave, sites):
             gap = dnp.hypot(*(point[:, :2] - coords[idx]).T)
             for i, length, offset in zip(idx, station, gap):
                 cost = travelled + length + 2.5 * offset
-                if offset <= ACCESS_M and 24. <= cost <= ROUTE_REACH_M and cost < found.get(i, math.inf):
+                if offset <= ACCESS_M and 24. <= cost <= reach and cost < found.get(i, math.inf):
                     found[i] = cost
         arc = furniture._arclen(arm.line)
-        for j in np.flatnonzero((arc > 1.) & (travelled + arc <= ROUTE_REACH_M)):
+        for j in np.flatnonzero((arc > 1.) & (travelled + arc <= reach)):
             point = arm.line[j]
             incoming = point[:2] - arm.line[j-1, :2]
             for onward in graph.arms(point[:2], 1.8):

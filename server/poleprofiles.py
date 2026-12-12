@@ -128,13 +128,14 @@ def geographic_profile(mode):
             import frplaygrounds
             import frregulatorysigns
             import frrouteinfo
+            import frruralservices
             import frsafetyboards
             import frstreetsigns
             import frtownprops
             import frwrongway
             import roadphones
             fingerprint += ':'.join(('', euguardrails.VERSION, roadphones.signature(), directionsigns.ROAD_DATA_SHA256,
-                                     frjunctioncontrols.SIGNATURE, frlocaldirections.SIGNATURE,
+                                     frjunctioncontrols.SIGNATURE, frlocaldirections.SIGNATURE, frruralservices.SIGNATURE,
                                      frmedians.VERSION,
                                      frmotorwaymarkers.signature(), frkilometermarkers.signature(), frbridgedecor.VERSION,
                                      frbridgedecor.bridge_id_version(),

@@ -72,7 +72,9 @@ class TownServicesTest(unittest.TestCase):
         self.assertEqual(len(whole), 2)
         self.assertCountEqual(whole, split)
         existing = [{'kind': 'direction', 'pos': [-9., -4., 0.], 'panels': [{'names': ['Mairie']}]}]
-        for sign in self.add(records=existing):
+        filtered = self.add(records=existing)
+        self.assertEqual(len(filtered), 2)
+        for sign in filtered:
             self.assertNotIn('Mairie', sign['name'])
 
     def test_no_unreachable_amenities_or_roundabout_stacks(self):
@@ -82,6 +84,32 @@ class TownServicesTest(unittest.TestCase):
         self.assertFalse(self.add())
         self.roads[1] = road('turn', [(0., 0.), (0., 60.)], z=6.)
         self.assertFalse(self.add())
+
+    def test_service_driveways_and_solo_tertiary_do_not_request_town_context(self):
+        drive = road('drive', [(0., 0.), (0., 78.)], 'service')
+        self.assertFalse(services.needs_sources([self.main, drive], BOX))
+        self.assertFalse(services.needs_sources([road('D12', [(0., 0.), (90., 40.)], 'tertiary')], BOX))
+
+    def test_no_turn_via_trunk_or_motorway_ramp(self):
+        self.places = destinations(((0., 140.), 'École des Arts', 'school', '{}', ''),
+                                   ((0., 162.), 'Cimetière du Sud', 'cemetery', '{}', ''))
+        fid, spec, line, lon = road('expressway', [(0., 60.), (0., 182.)], 'trunk')
+        for connection in (spec, spec._replace(cls='secondary', link=True)):
+            self.roads = [self.main, self.north, (fid, connection, line, lon)]
+            self.assertFalse(self.add())
+
+    def test_polygon_frontage_and_named_destinations_only(self):
+        ring = np.array([(9., 33.), (155., 33.), (155., 95.), (9., 95.), (9., 33.)])
+        lat, lon, _ = FRAME.enu_to_geodetic(*ring.T, 0.)
+        land = mapgeom.build('land_use', np.array(['plage']), [(mapgeom.POLYGON, [[np.c_[lon, lat]]])])
+        land.attrs.update(tags=np.array(['{"natural": "beach", "name": "Plage du Port"}']))
+        self.places = destinations(((0., -79.), 'Église', 'place_of_worship', '{}', ''),
+                                   ((0., 82.), '', 'beach', '{}', ''),
+                                   ((0., 65.), 'Stationnement', 'parking', '{"capacity":"4"}', ''))
+        signs = self.add(land_use=(land,))
+        self.assertEqual(len(signs), 2)
+        for sign in signs:
+            self.assertEqual({row['names'][0] for row in sign['panels']}, {'Église', 'Plage du Port'})
 
     def test_route_follows_curve_instead_of_destination_bearing(self):
         self.roads = [self.main, self.north, road('curve', [(0., 60.), (76., 60.), (76., -75.)])]
