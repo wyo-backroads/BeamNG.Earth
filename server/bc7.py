@@ -139,17 +139,19 @@ def dds(rgb, fade=None):
         can = np.asarray(fade[0], np.uint8)
         if can.shape[:2] != img.shape[:2]:
             raise ValueError(f"bc7.dds: a {can.shape} canopy version for a {img.shape} image")
-        if img.shape[2] == 4 and can.shape[2] == 3:
-            can = np.concatenate([can, img[:, :, 3:]], 2)
-        cchain = mips(can)
-        out = []
-        for a, c, s in zip(chain, cchain, genground.fade_weights(float(fade[1]), len(chain))):
-            m = genground.fade_mix(a, c, s)
-            if m is not a and a.shape[2] == 4:      # (the alpha as rgb's own chain)
-                m = np.array(m, np.uint8, copy=True)
-                m[:, :, 3] = a[:, :, 3]
-            out.append(m)
-        chain = out
+        # Native RGB and RGBA mip filters use identical independent colour channels.
+        # Avoid expanding a 4096² canopy to a temporary 64 MiB RGBA image: only the
+        # coarser mips usually need canopy colour, and AO always comes from the floor.
+        weights = genground.fade_weights(float(fade[1]), len(chain))
+        for i, (a, c, s) in enumerate(zip(chain, mips(can), weights)):
+            if s >= 1.:
+                continue
+            if a.shape[2] == 4:
+                m = a.copy()
+                m[:, :, :3] = genground.fade_mix(a[:, :, :3], c[:, :, :3], s)
+                chain[i] = m
+            else:
+                chain[i] = genground.fade_mix(a, c, s)
     body = _encode_gpu(chain)
     if body is None:
         body = b"".join(encode(m) for m in chain)

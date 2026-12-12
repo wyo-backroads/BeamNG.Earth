@@ -78,6 +78,23 @@ class Bc7FadeTest(unittest.TestCase):
         self.assertEqual(bc7.dds(img, (img[:, :, :3], 0.5)), plain, "byte for byte the plain file")
         self.assertEqual(bc7.dds(img, (img, 0.25)), plain)
 
+    def test_rgb_canopy_mips_keep_the_floors_variable_ao(self):
+        # Compare the actual DDS, including fractional weights, against the
+        # original full-size RGBA path. RGB channels filter independently.
+        rng = np.random.default_rng(9)
+        floor = rng.integers(0, 256, (128, 128, 4), np.uint8)
+        canopy = rng.integers(0, 256, (128, 128, 3), np.uint8)
+        padded = np.concatenate([canopy, floor[:, :, 3:]], axis=2)
+        floor_mips, canopy_mips = bc7.mips(floor), bc7.mips(padded)
+        for t in (0.25, 0.5, 0.7, 1.4, 2.):
+            with self.subTest(texel=t):
+                weights = gg.fade_weights(t, len(floor_mips))
+                expected = bc7.header(128, 128, len(weights)) + b"".join(
+                    bc7.encode(gg.fade_mix(a, c, w)) for a, c, w in zip(floor_mips, canopy_mips, weights))
+                with mock.patch.object(bc7, 'mips', wraps=bc7.mips) as levels:
+                    self.assertEqual(bc7.dds(floor, (canopy, t)), expected)
+                self.assertEqual([call.args[0].shape[2] for call in levels.call_args_list], [4, 3])
+
     def test_mips_floor_then_canopy_alpha_kept(self):
         n = 64
         floor = rgba(np.full((n, n, 3), FLOOR, np.uint8))
