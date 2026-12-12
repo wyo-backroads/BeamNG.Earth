@@ -1185,9 +1185,102 @@ def _under(p, canopy):
     return abs(float(dnp.matmul(d, ul))) <= hl + LANES_UNDER_M and abs(float(d[0] * ul[1] - d[1] * ul[0])) <= hw + LANES_UNDER_M
 
 
-def layout(st, blds, roads, service=(), style="default"):
+def _forecourt_lanes(canopy, starts, ends):
+    """Find the lanes that actually cross this canopy, including long or segmented service ways.
+
+    In canopy coordinates a crossing intersects one of the two midlines. Take the dominant axis,
+    preferring the usual short way through the canopy in a tie. The mapped drives anchor the gaps
+    between islands. Fill missing drives in a wide gap without narrowing mapped truck bays.
+    """
+    c, long, hl, hw = _obox(canopy.ring)
+    short = np.array([-long[1], long[0]])
+    basis = np.stack((long, short), axis=1)
+    start = dnp.matmul(starts - c, basis)
+    delta = dnp.matmul(ends - starts, basis)
+    crossings = []
+    for axis, width in enumerate((hw, hl)):
+        along, across = start[:, axis], start[:, 1 - axis]
+        da, db = delta[:, axis], delta[:, 1 - axis]
+        # Within about 22 degrees of the roof axis. Ignore a lane turning beside the canopy.
+        hit = (along * (along + da) <= 0) & (abs(da) > 0.5) & (abs(db) < 0.4 * abs(da))
+        offsets = across[hit] - along[hit] * db[hit] / da[hit]
+        crossings.append({round(float(x), 2) for x in offsets if abs(x) <= width})
+    if len(crossings[0]) > len(crossings[1]):
+        u, n, half, width, mapped = long, short, hl, hw, crossings[0]
+    else:
+        u, n, half, width, mapped = short, long, hw, hl, crossings[1]
+    bounds = [-width, *sorted(mapped), width]
+    offsets = [-width]
+    for left, right in zip(bounds, bounds[1:]):
+        count = max(1, int(round((right - left) / ISLAND_GAP_M)))
+        offsets.extend(left + (right - left) * k / count for k in range(1, count + 1))
+    return Lanes(c, u, n, tuple(offsets), -half, half)
+
+
+def _french_italy_site(st, canopies, others, roads, service, lanes=None):
+    """Fit Italy's individual awning halves to successive drive gaps, one island under each.
+
+    The stock mounting line runs along local X, at Y=-3.2 in a 6.53 m half (gas station probe).
+    Keep each section's integral pillars, both pump variants and the gameplay boxes in that frame.
+    """
+    lines = [np.asarray(line, np.float64)[:, :2] for line in service if len(line) > 1]
+    starts = np.vstack([line[:-1] for line in lines]) if lines else np.empty((0, 2))
+    ends = np.vstack([line[1:] for line in lines]) if lines else np.empty((0, 2))
+    groups = [(c.id, _forecourt_lanes(c, starts, ends)) for c in canopies] or [(None, lanes)]
+    props, areas, signs, drop = [], [], [], []
+    for canopy_id, lanes in groups:
+        existing = len(areas)
+        depth = lanes.a1 - lanes.a0
+        rows = max(1, int(round(depth / (2 * ITA_HALF[0]))))
+        length = depth / rows
+        sx = length / (2 * ITA_HALF[0])
+        yaw = _yaw(lanes.u) % 360.0
+        across = np.array([-lanes.u[1], lanes.u[0]])
+        xs = (0.,) if length <= SHORT_ISLAND_M else (-ITA_PUMP_XY[0] * sx, ITA_PUMP_XY[0] * sx)
+        for i, (a, b) in enumerate(zip(lanes.offsets, lanes.offsets[1:])):
+            if b - a < LANE_GAP_M[0]:
+                continue
+            sy = (b - a) / ITA_HALF[1]
+            for j in range(rows):
+                centre = lanes.centre + lanes.n * ((a + b) / 2) + lanes.u * (lanes.a0 + (j + .5) * length)
+                origin = centre + across * ((b - a) / 2)
+                mount = origin - across * (ITA_PUMP_XY[1] * sy)
+                # The supports collide too. Keep the whole island clear of drive centre lines.
+                extent = lanes.u * (.4 * length)
+                strip = _dense([mount - extent, mount + extent])
+                if not _clear(strip, others, roads) or (lines and _seg_dist(strip, starts, ends).min() < 2.1):
+                    continue
+                before = len(areas)
+                for k, x in enumerate(xs):
+                    p = mount + lanes.u * x
+                    if _clear(_area_pts(*p, yaw), others, roads):
+                        _pump(props, areas, ITA_KIT, float(p[0]), float(p[1]), yaw, 0.,
+                              shapes=(ITA_PUMPS[(i + k) % len(ITA_PUMPS)],))
+                if len(areas) > before:
+                    props.append(dict(shape=ITA_AWNING, x=float(origin[0]), y=float(origin[1]), dz=0.,
+                                      yaw=yaw, scale=[sx, sy, 1.], collide=True))
+        if len(areas) == existing:
+            continue
+        if canopy_id is not None:
+            drop.append(canopy_id)
+        for offset in (lanes.offsets[0] - 2.5, lanes.offsets[-1] + 2.5):
+            pos = lanes.centre + lanes.n * offset
+            if _clear(pos[None], others, roads) and (not lines or _seg_dist(pos[None], starts, ends)[0] >= 2.5):
+                _, distance, _ = _nearest_on(roads, pos)
+                signs.append((distance, pos, _yaw(lanes.n)))
+    if not areas:
+        return None
+    for _, pos, angle in sorted(signs, key=lambda s: s[0]):
+        if all(dnp.hypot(p["x"] - pos[0], p["y"] - pos[1]) >= 5. for p in areas):
+            props.append(dict(shape=ITA_SIGN, x=float(pos[0]), y=float(pos[1]), dz=0., yaw=angle % 360.,
+                              scale=[1., 1., 1.], collide=True))
+            break
+    return Site(st, props, areas, tuple(drop))
+
+
+def layout(st, blds, roads, service=(), style="default", *, country=None):
     """The station's forecourt (_layout) with its asphalt (forecourt_pad), or None."""
-    site = _layout(st, blds, roads, service, style)
+    site = _layout(st, blds, roads, service, style, country=country)
     if site is not None:
         site.pad, site.drives = forecourt_pad(site, blds, roads, service)
     return site
@@ -1513,7 +1606,7 @@ def _off_the_sidewalk(ring, roads):
     return np.array(corners + corners[:1], np.float64)
 
 
-def _one_building_site(st, blds, roads, service=(), style="default"):
+def _one_building_site(st, blds, roads, service=(), style="default", *, country=None):
     """The forecourt of a station mapped as one building around its pin (_pin_building), or None: a gas station (not a
     convenience brand alone) whose name or brand says fuel (_fuel_named: not an office in the gas station category)
     and whose records are current (Station.trusted: with no mapped canopy, an old listing would put it in an office);
@@ -1535,7 +1628,9 @@ def _one_building_site(st, blds, roads, service=(), style="default"):
              and float(dnp.hypot(*(_centre(o.ring) - c))) <= SHOP_SEARCH_M]
     shops = [s for s in shops if s[0] <= PAD_SHOP_LINK_M and not _across(c, _centre(s[2].ring), roads)]
     shop = min(shops, key=lambda s: s[:2])[2] if shops else None
-    if style == "europe":
+    if style == "europe" and country == "FR":
+        site = _french_italy_site(st, [canopy], others, roads, service)
+    elif style == "europe":
         site = _italy_site(st, [_obox(canopy.ring)], others, roads)
     elif style == "us_east":
         site = (_eca_site(st, _outline_lanes(canopy, 3, ECA_ROOF_STEP, ECA_MIN_GAP_M), others, roads)
@@ -1558,13 +1653,13 @@ def _station_shop(st, blds, roads):
     return shop
 
 
-def _layout(st, blds, roads, service=(), style="default"):
+def _layout(st, blds, roads, service=(), style="default", *, country=None):
     """The station's forecourt (_layout_core); failing that, a station mapped as one building around its pin
     (_one_building_site); failing that, a pump pair anywhere open near the pin (_wide_pair_site): each only where
     nothing before it is laid out, so no station that has a forecourt today changes."""
-    site = _layout_core(st, blds, roads, service, style)
+    site = _layout_core(st, blds, roads, service, style, country=country)
     if site is None:
-        site = _one_building_site(st, blds, roads, service, style)
+        site = _one_building_site(st, blds, roads, service, style, country=country)
     if site is None:
         shop = _station_shop(st, blds, roads) or _home_shop(st, blds, roads)
         site = _wide_pair_site(st, shop, blds, roads, ITA_KIT if style == "europe" else PUMP_KIT)
@@ -1573,7 +1668,7 @@ def _layout(st, blds, roads, service=(), style="default"):
     return site
 
 
-def _layout_core(st, blds, roads, service=(), style="default"):
+def _layout_core(st, blds, roads, service=(), style="default", *, country=None):
     """The station's forecourt (a Site), or None. The shop (find_shop); then, most exact first: the forecourt's mapped
     drive lanes among the service roads (find_lanes), else lanes made up under its canopy (find_canopy,
     _outline_lanes): islands between them under a roof slab (_lane_site); else a pump pair clear of roads and
@@ -1604,8 +1699,12 @@ def _layout_core(st, blds, roads, service=(), style="default"):
     if lanes is not None and canopies and not any(_under(lanes.centre, c) for c in canopies):
         lanes = None                            # (another lot's lanes: final review I2)
     if style == "europe":
-        boxes = [_lanes_box(lanes)] if lanes is not None else [_obox(c.ring) for c in canopies]
-        if boxes:
+        if country == "FR" and (canopies or lanes is not None):
+            site = _french_italy_site(st, canopies, others, roads, service, lanes)
+            if site is not None:
+                drop = site.drop_ids
+        elif canopies or lanes is not None:
+            boxes = [_lanes_box(lanes)] if lanes is not None else [_obox(c.ring) for c in canopies]
             site = _italy_site(st, boxes, others, roads)
         elif st.confirmed:
             site = _pair_site(st, shop, blds, roads, ITA_KIT) or _pair_site(st, shop, blds, roads, ITA_KIT, at_pin=True)
@@ -1847,9 +1946,14 @@ def tile_sites(frame, tx, ty, md, elev, cuts=None, pads=None, tried=None, *, cou
                    for k in _cells_near(frame, st.x, st.y, r)]
             rls = [c.layers.get("roads") for c in cds]
             la, lo, _ = frame.enu_to_geodetic(st.x, st.y, 0.0)
+            style = style_of(float(la), float(lo))
+            station_country = country
+            if style == "europe" and country is None:
+                import countrybounds
+                station_country = countrybounds.bundled().at(float(la), float(lo))
             site = layout(st, buildings_near(frame, [c.layers.get("buildings") for c in cds], st.x, st.y, r),
                           drive_lines(frame, rls, st.x, st.y, r + 50.0),
-                          service_lines(frame, rls, st.x, st.y, r), style_of(float(la), float(lo)))
+                          service_lines(frame, rls, st.x, st.y, r), style, country=station_country)
         except Exception as e:
             log.debug("gas station %s: %s", st.id, e)
             continue            # (an error is no report: the listing stays on the finder's map)

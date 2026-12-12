@@ -1034,6 +1034,92 @@ LADDER = [lane(-14.0, 12.0, -14.0, 30.0), lane(-7.0, 12.0, -7.0, 30.0), lane(0.0
           lane(7.0, 12.0, 7.0, 30.0)]
 
 
+class FrenchForecourtTest(unittest.TestCase):
+    def pumps(self, site):
+        pumps = [p for p in site.props if p["shape"] in gs.ITA_PUMPS]
+        self.assertTrue(pumps)
+        self.assertEqual(len(site.areas), len(pumps))
+        self.assertEqual(len({(p["x"], p["y"]) for p in pumps}), len(pumps))
+        for pump, area in zip(pumps, site.areas):
+            for key in ("x", "y", "yaw"):
+                self.assertEqual(pump[key], area[key])
+            self.assertGreater(area["half"][1], area["half"][0])
+            self.assertEqual(area["dz"], pump["dz"] + gs.AREA_DZ)
+        return pumps
+
+    def test_short_canopy_crossed_by_long_service_ways(self):
+        # Shell and Saran have 37 m transverse roofs, only 6.5–8.3 m deep.
+        # A service way continues through the roof well beyond both ends.
+        for depth in (6.5, 8.3):
+            roof = rect("roof", 0., 22., 37., depth, cls="roof")
+            service = [lane(x, -10., x, 48.) for x in (-10.5, 4.)]
+            site = gs.layout(STATION, [SHOP, roof], ROAD, service, "europe", country="FR")
+            pumps = self.pumps(site)
+            awnings = [p for p in site.props if p["shape"] == gs.ITA_AWNING]
+            self.assertEqual(len(awnings), len(pumps))  # one dispenser per short island
+            self.assertGreaterEqual(len(pumps), 4)
+            for pump, awning in zip(pumps, awnings):
+                self.assertAlmostEqual(pump["yaw"] % 180., 90., places=3)
+                self.assertEqual(awning["yaw"], pump["yaw"])
+                self.assertTrue(inside_box(roof, pump["x"], pump["y"]))
+                self.assertGreater(min(abs(pump["x"] - x) for x in (-10.5, 4.)), 2.3)
+                self.assertAlmostEqual(pump["y"], 22., places=3)
+
+    def test_mapped_lanes_choose_axis_even_along_the_long_side(self):
+        roof = rect("roof", 0., 22., 30., 13., cls="roof")
+        service = [lane(-22., y, 22., y) for y in (15.5, 22., 28.5)]
+        site = gs.layout(STATION, [SHOP, roof], ROAD, service, "europe", country="FR")
+        pumps = self.pumps(site)
+        for pump in pumps:
+            self.assertAlmostEqual(pump["yaw"] % 180., 0., places=3)
+            self.assertAlmostEqual(abs(pump["y"] - 22.), 3.25, delta=.1)
+
+    def test_lane_only_truck_bays_preserve_direction_and_spacing(self):
+        service = [lane(x, 11., x, 31.) for x in (-9., 0., 9.)]
+        site = gs.layout(STATION, [SHOP], ROAD, service, "europe", country="FR")
+        for pump in self.pumps(site):
+            self.assertAlmostEqual(pump["yaw"] % 180., 90., places=3)
+            self.assertAlmostEqual(abs(pump["x"]), 4.5, delta=.1)
+
+    def test_adjacent_roofs_keep_their_own_islands(self):
+        roofs = [rect("a", 0., 22., 30., 12., cls="roof"),
+                 rect("b", 28., 22., 9., 20., cls="roof")]
+        site = gs.layout(STATION, [SHOP] + roofs, ROAD, LADDER, "europe", country="FR")
+        self.assertEqual(site.drop_ids, ("a", "b"))
+        pumps = self.pumps(site)
+        for roof, yaw in zip(roofs, (90., 0.)):
+            under = [p for p in pumps if inside_box(roof, p["x"], p["y"])]
+            self.assertTrue(under)
+            for p in under:
+                self.assertAlmostEqual(p["yaw"] % 180., yaw, places=3)
+
+    def test_french_islands_cross_tiles_once_with_matching_refuel_records(self):
+        from unittest.mock import patch
+        md = station_md()
+        with patch.object(gs, "style_of", return_value="europe"):
+            records, skip = gs.tile_sites(FRAME, 0, 0, md, flat, country="FR")
+            neighbour, other_skip = gs.tile_sites(FRAME, 1, 0, md, flat, country="FR")
+            with patch("countrybounds.bundled") as borders:
+                borders.return_value.at.return_value = "FR"
+                self.assertEqual(gs.tile_sites(FRAME, 0, 0, md, flat), (records, skip))
+        self.assertIn("b-roof", skip & other_skip)
+        self.assertEqual(neighbour, [])
+        self.assertEqual(len(records), 1)
+        pumps = [p for p in records[0]["props"] if p["shape"] in gs.ITA_PUMPS]
+        self.assertTrue(pumps)
+        self.assertEqual(len(pumps), len(records[0]["areas"]))
+        for pump, area in zip(pumps, records[0]["areas"]):
+            self.assertEqual(pump["yaw"] % 180., 0.)
+            self.assertEqual(area["yaw"], pump["yaw"])
+            self.assertEqual(area["pos"][:2], pump["pos"][:2])
+
+    def test_free_standing_pairs_keep_their_original_yaw(self):
+        pair = gs.layout(STATION, [SHOP], ROAD, style="europe")
+        french = gs.layout(STATION, [SHOP], ROAD, style="europe", country="FR")
+        self.assertEqual(french.props, pair.props)
+        self.assertEqual(french.areas, pair.areas)
+
+
 class LanesTest(unittest.TestCase):
     def test_ladder_found(self):
         ln = gs.find_lanes(SHOP, LADDER + [lane(-60.0, 5.0, 60.0, 8.0)])     # (and a long service road: not a lane)
