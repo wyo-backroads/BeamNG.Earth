@@ -30,10 +30,11 @@ FILES = ["install.py", "modtextures.py", "cliffstock.py", "clifftextures.py", "s
          "docs/research/2026-11-02-range-cache.md", "docs/research/2026-11-02-world-bundle.md",
          "docs/research/2026-11-02-world-bundle.json", "docs/research/2026-11-02-release-1.8.1-world-bundle.json",
          "BeamNG.Earth-French-Tester.exe", "tester_france.bat", "tester_france.sh", "docs/FRANCE_TEST_CHECKLIST.md",
-         "docs/FRANCE_TEST_COORDINATES.md", "docs/FRANCE_EUROPE_ROAD_DETAILS.md", "addons/french-road-signs/README.md",
+         "docs/FRANCE_MOTORWAY_AUDIT.md", "docs/FRANCE_TEST_COORDINATES.md", "docs/FRANCE_EUROPE_ROAD_DETAILS.md", "addons/french-road-signs/README.md",
          "beammp/MODERNIZATION.md"]
 TREES = ["mod/beamng_earth", "mod/texture_sources", "server"]     # (the DDS made from texture_sources at install)
-TOOLS = ["tools/audit_fr_decisions.py", "tools/reports.py", "tools/sketchfab_assets.py"]  # no stored credentials
+TOOLS = ["tools/audit_fr_decisions.py", "tools/audit_fr_infrastructure.py", "tools/fr_corridor_checks.py",
+         "tools/reports.py", "tools/sketchfab_assets.py"]  # no stored credentials
 SKIP_DIRS = {"__pycache__", "tests", ".git", "backups", "probes", "research", ".venv", "dist"}
 SKIP_EXT = {".pyc", ".pyo", ".log", ".swp"}
 LOCAL_DATA = {"server/leaftype_cci_2020.png"}

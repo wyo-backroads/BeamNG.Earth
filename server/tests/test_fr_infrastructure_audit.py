@@ -74,3 +74,72 @@ class InfrastructureAuditTest(unittest.TestCase):
         self.assertEqual(report['failures'][0]['message'], 'no DEM')
         self.assertEqual(report['requested_tiles'], 1)
         self.assertIsNone(report['summary']['A']['protected_pct'])
+
+
+class InfrastructureReplayTest(unittest.TestCase):
+    def test_tester_packages_the_replay_and_inspector_together(self):
+        from test_package_stamps import load
+        contents = load().collect()
+        for path in ('tools/audit_fr_decisions.py', 'tools/audit_fr_infrastructure.py',
+                     'tools/fr_corridor_checks.py', 'docs/FRANCE_MOTORWAY_AUDIT.md'):
+            self.assertEqual(contents.count(path), 1, path)
+
+    def test_cli_checks_final_barriers_and_paint_on_two_generated_carriageways(self):
+        from contextlib import redirect_stdout
+        import os
+        from types import SimpleNamespace
+
+        import numpy as np
+
+        import franceroads
+        import geotiles
+        import mapgeom
+        import roads
+        from test_roads import flat
+
+        tile = geotiles.GeoBox(*geotiles.tile_of(45.09877, 1.51877))
+        frame = tile.frame
+        layers = []
+        for side in (1, -1):
+            lat, lon, _ = frame.enu_to_geodetic(np.array([7., 7.])*side, np.array([-150., 150.])*side, 0.)
+            layers.append((mapgeom.LINE, [[np.c_[lon, lat]]]))
+        data = mapgeom.build('roads', np.array(['north', 'south']), layers)
+        data.attrs.update({k: np.array([v, v]) for k, v in {
+            'class': 'motorway', 'subtype': 'road', 'osm_width': 12., 'osm_lanes': 2,
+            'osm_sidewalk': 'no', 'osm_maxspeed': 130., 'osm_ref': 'A20'}.items()})
+        data.rules['oneway'] = mapgeom.rule_table([(i, 1., (0., 1.)) for i in (0, 1)], 'float')
+        key = next(iter(roads.cells_of_tile(frame, tile, None)))
+
+        def site(*args):
+            def cell(k):
+                return data if k == key else None
+            return (cell, lambda k: None, flat, .01, roads.ChainStore(roads.BridgeProfiles, cell, flat),
+                    roads.ChainStore(roads.TunnelProfiles, cell, flat))
+
+        md = SimpleNamespace(release='test', fetcher=None, close=lambda: None,
+                             cell=lambda *a, **kw: SimpleNamespace(layers={}))
+        self.enterContext(patch.dict(os.environ))
+        border = SimpleNamespace(codes=[None, 'FR'], codes_at=lambda pts: ['FR']*len(pts), at=lambda *args: 'FR')
+        self.enterContext(patch('countrybounds.bundled', return_value=border))
+        self.enterContext(patch('mapdata.MapData', return_value=md))
+        self.enterContext(patch.object(audit, 'build_site', side_effect=site))
+        self.enterContext(patch.object(franceroads, 'ON', True))
+        self.enterContext(patch('euguardrails.enabled', return_value=True))
+        with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
+            report, geo = Path(tmp)/'roads.json', Path(tmp)/'roads.geojson'
+            args = ['--at', '45.09877', '1.51877', '--radius', '1', '--cache', tmp,
+                    '--out', str(report), '--geojson', str(geo)]
+            audit.main(args)
+            doc = json.loads(report.read_text(encoding='utf8'))
+            self.assertFalse(doc['failures'])
+            self.assertGreater(doc['counts']['inferred_median'], 30)
+            self.assertGreater(doc['counts']['marking_chunks'], 0)
+            self.assertGreater(doc['summary']['A']['protected_m'], 300)
+            self.assertTrue(any(r['marking'] == 'present' and r['mesh'] for r in doc['intervals']))
+            self.assertEqual(len(json.loads(geo.read_text(encoding='utf8'))['features']), len(doc['intervals']))
+            # Simulate lost delivery after planning. The audit must report the actual gap.
+            with patch('frmedians.localize', return_value=[]):
+                audit.main(args)
+            missing = json.loads(report.read_text(encoding='utf8'))
+            self.assertEqual(missing['summary']['A']['protected_m'], 0.)
+            self.assertGreater(missing['summary']['A']['unresolved_m'], 300)
