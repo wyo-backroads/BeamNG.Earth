@@ -39,6 +39,17 @@ For the OpenStreetMap keys read by the server and weekly data builders, see the
 | Overture Maps file index | `stac.overturemaps.org` | The list of which file holds which part of the world. | The app carries its own copy of the list, which is used instead. | named |
 | OpenStreetMap road details (OSM US Layercake) | `data.openstreetmap.us` | OpenStreetMap's own road tags matched to the roads: lanes, widths, sidewalks, surfaces, speed limits, roads under construction. | Roads keep their width, lane and sidewalk estimates from their class and the land around them. | optional |
 
+### French electronic tolling
+
+The optional French road details use a bundled OpenStreetMap index of active `highway=toll_gantry`
+points. A shared `man_made=gantry` way identifies one structure across both carriageways. The 2026-12-12
+[Geofabrik](https://download.geofabrik.de/europe/france.html) extracts cover Auvergne, Basse-Normandie,
+Bourgogne, Haute-Normandie and Île-de-France. Coverage elsewhere is incomplete. Rebuild from those
+regional PBF files or a France PBF with `python tools/build_fr_toll_gantries.py *.osm.pbf --source
+"Geofabrik France YYYY-MM-DD" --country-bands path/to/country_bands.bin`. The game makes no requests
+for this index. [Sanef's Beuzeville information](https://www.autoroutes.sanef.com/index.php/fr/mon-voyage/peage-de-beuzeville)
+confirms electronic tolling and the 72-hour payment window on this network. Markers show no price.
+
 ## Terrain heights (elevation)
 
 | Source | Address | What it builds | If it does not answer | Status line |

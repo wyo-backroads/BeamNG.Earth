@@ -154,13 +154,28 @@ def open_roof(cls, tags):
             or cls in ('', 'yes', 'building', 'unknown') and tags.get('wall') == 'no')
 
 
+def canopy_class(layer, i, cls):
+    """Ignore only generic business uses inferred from a survey of an anonymous shell."""
+    estimated = layer.attrs.get('_bdtopo_business')
+    if cls in ('commercial', 'industrial') and estimated is not None and estimated[i]:
+        return ''
+    return cls
+
+
 def untyped_roof(layer, i, cls, tags, ring, verified):
     """Recognize an anonymous canopy whose mapped public toll lane crosses its outline."""
-    if cls not in ('', 'yes', 'building', 'unknown') or tags or not verified:
+    if canopy_class(layer, i, cls) not in ('', 'yes', 'building', 'unknown') or not verified:
+        return False
+    # Survey attribution and a generic building designation say nothing about use.
+    # A named shop, office, gallery or enclosed station must retain its own walls.
+    if (tags.get('building', 'yes') not in ('yes', 'building')
+            or set(tags) - {'building', 'source', 'source:geometry', 'operator', 'height', 'roof:shape'}
+            or tags.get('roof:shape', 'flat') != 'flat'):
         return False
     attrs = layer.attrs
     records = attrs.get('src_record')
-    if records is None or railtags.way_id(str(records[i])) is None:
+    levels = attrs.get('level')
+    if levels is not None and np.isfinite(levels[i]) and levels[i] > 1.:
         return False
     for field in ('name', 'roof_shape'):
         values = attrs.get(field)
@@ -168,14 +183,24 @@ def untyped_roof(layer, i, cls, tags, ring, verified):
             return False
     floors, heights = attrs.get('num_floors'), attrs.get('height')
     if floors is not None and np.isfinite(floors[i]):
-        return False
+        measured = attrs.get('_bdtopo_floors')
+        if floors[i] != 1. or measured is None or not measured[i]:
+            return False
     if heights is not None and np.isfinite(heights[i]) and heights[i] > 10.:
         return False
     import buildings
     centre, axis, half_span, half_depth = buildings.oriented_box(ring)
-    return (8. <= half_span <= 45. and 2.5 <= half_depth <= 12.
-            and any(signplacement.inside(p, ring) and abs(dnp.dot(np.subtract(p, centre), axis)) < .8 * half_span
-                    for p in verified))
+    if not (8. <= half_span <= MAX_ROOF_SPAN_M / 2. and 2.5 <= half_depth <= 12.):
+        return False
+    offsets = [float(dnp.dot(np.subtract(p, centre), axis)) for p in verified if signplacement.inside(p, ring)]
+    if not offsets:
+        return False
+    if (records is not None and railtags.way_id(str(records[i])) is not None and half_span <= 45.
+            and min(map(abs, offsets)) < .8 * half_span):
+        return True
+    # A survey shell can lack any OSM identity. Require a long, narrow outline
+    # spanning distinct toll lanes rather than a point somewhere inside a building.
+    return half_span >= 1.8 * half_depth and max(offsets) - min(offsets) >= 4.
 
 
 def _source_roofs(md, keys, frame, points, verified=()):
@@ -201,7 +226,7 @@ def _source_roofs(md, keys, frame, points, verified=()):
             ident = layer.ids[i]
             if ident in seen:
                 continue
-            cls = str(classes[i] or '') if classes is not None else ''
+            cls = canopy_class(layer, i, str(classes[i] or '') if classes is not None else '')
             encoded = str(tags[i]) if tags is not None else ''
             if not verified and cls != 'roof' and '"roof"' not in encoded and '"wall"' not in encoded:
                 continue
@@ -214,7 +239,7 @@ def _source_roofs(md, keys, frame, points, verified=()):
             if not isinstance(raw, dict):
                 raw = {}
             explicit = open_roof(cls, raw)
-            if not explicit and (raw or not verified or cls not in ('', 'yes', 'building', 'unknown')):
+            if not explicit and (not verified or cls not in ('', 'yes', 'building', 'unknown')):
                 continue
             parts = layer.parts(i)
             single = len(parts) == 1 and len(parts[0]) == 1
@@ -411,11 +436,11 @@ def _mapped_barriers(md, frame, nodes, *, search_box=None):
     return signplacement.pavement(lines)
 
 
-def _crossings(nodes, pavements, roofs=(), *, physical=False, two_way=False):
+def _crossings(nodes, pavements, roofs=(), *, physical=False, two_way=False, required_kind='toll_booth'):
     outlines = exitsigns._outlines(pavements)
     result = []
     for x, y, kind, tags, ident in sorted(nodes, key=lambda row: (not str(row[4]).isdecimal(), str(row[4]))):
-        if kind != 'toll_booth' or not frtollsource.public(tags):
+        if kind != required_kind or not frtollsource.public(tags):
             continue
         p = np.array([x, y], np.float64)
         close = np.flatnonzero(np.all(p + 4. >= outlines.lo, axis=1) & np.all(p - 4. <= outlines.hi, axis=1))
@@ -467,7 +492,8 @@ def _groups(crossings, roofs):
     while left:
         first = left.pop(0)
         side = np.array([first.travel[1], -first.travel[0]])
-        group = [c for c in left if c.tags.get('name') == first.tags.get('name')
+        group = [c for c in left if c.tags.get('gantry') == first.tags.get('gantry')
+                 and (first.tags.get('gantry') or c.tags.get('name') == first.tags.get('name'))
                  and abs(dnp.matmul(c.travel, first.travel)) >= AXIS_DOT
                  and abs(dnp.matmul(c.point - first.point, first.travel)) < 8.
                  and abs(dnp.matmul(c.point - first.point, side)) < 50.]
@@ -1110,6 +1136,42 @@ def plans(frame, box, elev, pavements, nodes, roofs=(), chunks=(), barriers=None
     return sites
 
 
+def free_flow_plans(frame, box, elev, pavements, nodes, chunks=(), barriers=None):
+    """Fit one electronic span to its mapped road crossings, never to an old booth roof."""
+    if not nodes or not pavements:
+        return []
+    crossings = _crossings(nodes, pavements, required_kind='toll_gantry')
+    pavement = signplacement.Context(exitsigns._outlines(pavements))
+    if barriers is None:
+        barriers = signplacement.Context()
+    sites = []
+    for group, _ in _groups(crossings, ()):
+        major, axes, centre, extent = _site_axes(group, None)
+        if not geotiles.box_owns(box, *centre) or extent[1] > 4.:
+            continue
+        bands = [_band(c, centre, axes, 1., chunks, pavements) for c in group]
+        if any(b is None for b in bands):
+            continue
+        lanes = tuple(sorted((lane for band in bands for lane in band.lanes), key=lambda lane: lane.x))
+        if any(b.x - a.x < LANE_MIN_M for a, b in zip(lanes, lanes[1:])):
+            continue
+        half = max(abs(dnp.dot(b.crossing.point - centre, axes[:, 0])) + b.paved_width / 2. for b in bands)
+        if half > 25.:
+            continue
+        ident = 'gantry:' + major.tags.get('gantry', 'node:' + major.id)
+        span = _advance_span(frame, elev, ident, centre, major.travel, major.spec._replace(width=2. * half),
+                             lanes, pavements, pavement, barriers, chunks, reaches=(1.85, 2.6, 3.5, 4.5))
+        if span is None:
+            continue
+        # The operator publishes the 72-hour window on its free-flow network.
+        known = all(str(c.tags.get('operator', '')).upper() in ('SAPN', 'SANEF') for c in group)
+        corners = np.array([(f.x, y) for f, y in zip((*span.supports, *reversed(span.supports)), (-.5, -.5, .5, .5))])
+        sites.append(Site(ident, span.centre, span.travel, lanes, (), span.supports, span.width, 1.,
+                          'free-flow', 'PAIEMENT SOUS 72 H' if known else '', None, None,
+                          centre + dnp.matmul(corners, axes.T)))
+    return sites
+
+
 def local_decks(frame, context, lon_lat):
     """Read the same nearby mapped road decks for both canopy and stock-roof planning."""
     if not hasattr(context, 'around'):
@@ -1131,8 +1193,12 @@ def cache_parts(frame, box):
     reach = 2. * ROOF_REACH_M
     halo = (box[0] - reach, box[1] - reach, box[2] + reach, box[3] + reach)
     if frtollsource.nodes(frame, halo) or any(_overlaps(_xy(frame, ref['roof']), halo) for ref in _references()):
-        return ('fr-toll-structures-v11', frtollsource.version())
-    return ()
+        parts = ('fr-toll-structures-v12', frtollsource.version())
+    else:
+        parts = ()
+    if frtollsource.gantries(frame, halo):
+        parts += ('fr-free-flow-v1', frtollsource.gantry_version())
+    return parts
 
 
 def tile_plans(md, frame, box, elev, context, chunks=(), left_hand=False, *, stock_roofs=()):
@@ -1140,17 +1206,21 @@ def tile_plans(md, frame, box, elev, context, chunks=(), left_hand=False, *, sto
     import euguardrails
 
     nodes, roofs = _source(md, frame, box, context, margin=ROOF_REACH_M, physical=True)
-    if not nodes:
+    margin = ROOF_REACH_M
+    gantries = frtollsource.gantries(frame, (box[0]-margin, box[1]-margin, box[2]+margin, box[3]+margin))
+    if not nodes and not gantries:
         return []
     if stock_roofs:
         roofs = [replace(roof, stock_slab=True) if roof.id in stock_roofs else roof for roof in roofs]
-    x, y = np.array([v[:2] for v in nodes]).T
+    x, y = np.array([v[:2] for v in (*nodes, *gantries)]).T
     lat, lon, _ = frame.enu_to_geodetic(x, y, 0.)
     lon_lat = np.column_stack((lon, lat))
     roads = _toll_pavements(context, frame, lon_lat, left_hand)
-    barriers = _mapped_barriers(md, frame, nodes)
-    return [s for s in plans(frame, box, elev, roads, nodes, roofs, (*chunks, *local_decks(frame, context, lon_lat)), barriers)
-            if euguardrails.country_at(frame, s.centre) == 'FR']
+    barriers = _mapped_barriers(md, frame, [*nodes, *gantries])
+    decks = (*chunks, *local_decks(frame, context, lon_lat))
+    sites = plans(frame, box, elev, roads, nodes, roofs, decks, barriers)
+    sites.extend(free_flow_plans(frame, box, elev, roads, gantries, decks, barriers))
+    return [s for s in sites if euguardrails.country_at(frame, s.centre) == 'FR']
 
 
 def building_plazas(md, frame, box, elev, cells, out, urban=None, widths=None, left_hand=False, *, stock_roofs=()):
@@ -1181,7 +1251,7 @@ def _building_plazas(md, frame, box, elev, cells, urban, widths, left_hand, stoc
     if not (railtags.SIGNS_ON and euguardrails.enabled()):
         return (), frozenset()
     halo = tuple(v + d * ROOF_REACH_M for v, d in zip(box, (-1., -1., 1., 1.)))
-    if not frtollsource.nodes(frame, halo):
+    if not frtollsource.nodes(frame, halo) and not frtollsource.gantries(frame, halo):
         nearby = False
         for cell in cells:
             layer = cell.layers.get('infrastructure')
@@ -1212,6 +1282,8 @@ def add_plazas(signs, plazas, origin):
     mesh, records = signs[0] if signs else (signmesh.Mesh(origin), [])
 
     def draw_module(mesh, module):
+        if module.style == 'free-flow':
+            return frtolls.draw_free_flow(mesh, module.centre, module.travel, module.lanes, module.supports, module.name)
         return frtolls.draw(mesh, module.centre, module.travel, module.lanes, module.pads,
                             width=module.width, depth=module.depth, style=module.style, name=module.name,
                             supports=module.supports, existing_roof=module.roof_id is not None and not module.replaces_roof)
@@ -1325,14 +1397,15 @@ def _guide_conflict(sign, guides):
     return False
 
 
-def _advance_span(frame, elev, ident, q, travel, spec, lanes, pavements, pavement, barriers, chunks):
+def _advance_span(frame, elev, ident, q, travel, spec, lanes, pavements, pavement, barriers, chunks,
+                  *, reaches=(.85, 1.5, 2.5, 4.0)):
     from frtolls import Foot, SUPPORT_HALF_M, _across_clear
     from throughsigns import _span_road_z
 
     right = np.array([travel[1], -travel[0]])
     feet = []
     for side in (-1., 1.):
-        for reach in (.85, 1.5, 2.5, 4.0):
+        for reach in reaches:
             x = side * (spec.width / 2. + reach)
             p = q + x * right
             if (_across_clear(x, SUPPORT_HALF_M, lanes) and pavement.clear(p, .52)

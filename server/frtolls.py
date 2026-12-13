@@ -670,6 +670,39 @@ def draw(mesh, centre, travel, lanes, pads=(), *, width=None, depth=9., style='w
     return True
 
 
+def draw_free_flow(mesh, centre, travel, lanes, supports, payment):
+    """Electronic reader beam. Each direction has its own payment face and per-lane readers."""
+    position, axis, right, forward = _pose(centre, travel)
+    feet = _feet(lanes, supports, position[2], .55)
+    if len(feet) != 2:
+        return False
+    colors = _palette(mesh)
+    left, end = sorted(f.x for f in feet)
+    mesh.transform(position, axis)
+    z = ROOF_CLEARANCE + .72
+    mesh.box(sm.METAL, ((left + end) / 2., 0., z), ((end - left) / 2. + .25, .32, .26))
+    for foot in feet:
+        _column(mesh, colors, foot.x, 0., foot.z - position[2], z + .03)
+    for lane in lanes:
+        mesh.transform(position + right * lane.x, axis * lane.direction)
+        mesh.box(colors['roof'], (0., -.11, z - .37), (.26, .28, .13))
+        mesh.box(colors['glass'], (0., -.40, z - .37), (.17, .015, .08))
+        mesh.box(sm.METAL, (.46, -.09, z - .33), (.10, .17, .10))
+    for direction in (1, -1):
+        facing = [lane for lane in lanes if lane.direction == direction]
+        if not facing:
+            continue
+        x = (facing[0].x + facing[-1].x) / 2.
+        width = min(5.7, 2. * min(x - left, end - x) - .35)
+        mesh.transform(position + right * x - forward * (.37 * direction), axis * direction)
+        _plate(mesh, width, 1.05 if payment else .61, z, sm.BLUE)
+        frroadmesh.lettering(mesh, 'PÉAGE FLUX LIBRE', z + (.21 if payment else 0.), .29,
+                             width - .28, white=True, face_y=PLATE_FACE)
+        if payment:
+            frroadmesh.lettering(mesh, payment, z - .22, .235, width - .28, white=True, face_y=PLATE_FACE)
+    return True
+
+
 def draw_advance(mesh, centre, travel, lanes, *, width=None, supports=(), name='', roadside=False, distance_m=None,
                  profile=None):
     """Blue payment and vehicle-class boards on an independently placed advance gantry."""
