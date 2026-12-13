@@ -615,6 +615,12 @@ def add_overheads(frame, roadside, objects, contexts, area, elev, chunks, replac
     """
     import exitsigns
     import frhighwaysigns
+    if len(objects) == 2:
+        import frdecisions
+        shared = frdecisions.paired_fork(frame, objects, contexts, area, elev, chunks)
+        if shared is not None:
+            replaced.update((oid, 'decision', '') for oid in objects)
+            return [shared]
     assemblies = []
     for oid, obj in sorted(objects.items()):
         extra = obj['exit']

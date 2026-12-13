@@ -893,9 +893,16 @@ def draw(mesh, plan, x=0., bottom=0.):
             elif p.get('route_ref'):
                 departmental_inset(mesh, p['route_ref'], width, z, 1 if p['distance'] else p['side'])
             if p['distance']:
-                text(mesh, p['distance'], width/2-.65, z, .24, 1.05)
-            elif p['exit_arrow']:
-                arrow(mesh, p['side']*(width/2-.45), z-.23, .48, p['side'], 'white')
+                if p['exit_arrow']:
+                    # Keep the number badge and mapped detour code on the
+                    # left, with the distance and turn in the free column.
+                    label_width = min(1.05, width-p['badge_end']-.88)
+                    text(mesh, p['distance'], width/2-.82-label_width/2, z, .24, label_width)
+                else:
+                    text(mesh, p['distance'], width/2-.65, z, .24, 1.05)
+            if p['exit_arrow']:
+                arrow(mesh, p['side']*(width/2-.45) if not p['distance'] else width/2-.40,
+                      z-.23, .48, p['side'], 'white')
             continue
         if codes := p.get('itineraries'):
             widths = [_itinerary_width(code) for code in codes]
@@ -1019,6 +1026,24 @@ def roadside_stacks(sign):
             return ()
         stacks.append((upper, height+.10))
         height += .10+upper['height']
+    if (sign['kind'] == 'advance' and
+            (sign.get('french_shoulder') or 'fr_advance_arm' in sign or len(stacks) > 1)):
+        # The shoulder is always on the right. A diverging arm may be
+        # on the left, including on a second panel sharing the same post.
+        for plan, _ in stacks:
+            for p in plan['panels']:
+                if not p.get('header') or not p.get('distance') or p['side'] not in (-1, 1):
+                    continue
+                edge = .16
+                if p['ref']:
+                    edge += _exit_badge_width(p['ref'])
+                    if p['itinerary']:
+                        edge += .04+_itinerary_width(p['itinerary'], .21)
+                elif p['route_ref']:
+                    ref = p['route_ref']
+                    edge += max(.88, sm.measure(ref[0]+' '+ref[1:], 'l1')[0]*.23+.22)
+                if plan['width']-edge >= 1.45:
+                    p.update(exit_arrow=True, badge_end=edge)
     return stacks
 
 

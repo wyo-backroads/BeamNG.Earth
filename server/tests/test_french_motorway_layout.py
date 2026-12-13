@@ -285,21 +285,23 @@ class FrenchMotorwayTest(unittest.TestCase):
             label={'names': ['Paris'], 'routes': ['A4']})))
 
     def test_divided_trunks_and_mapped_secondary_expressways_pair_the_stacks(self):
-        for cls, flags, kmh, qualifies in (
-            ('trunk', {}, 90., True),
-            ('trunk', {}, 50., False),
-            ('secondary', {'motorroad': 'yes'}, 90., True),
-            ('primary', {'expressway': 'yes'}, 50., True),
-            ('secondary', {}, 90., False),
+        for cls, flags, kmh, qualifies, separation in (
+            ('trunk', {}, 90., True, 21.),
+            ('trunk', {}, 50., False, 16.),
+            ('secondary', {'motorroad': 'yes'}, 90., True, 21.),
+            ('primary', {'expressway': 'yes'}, 50., True, 21.),
+            ('secondary', {}, 90., False, 16.),
+            ('trunk', {}, 90., True, 16.),
+            ('primary', {'expressway': 'yes'}, 50., True, 16.),
         ):
-            with self.subTest(cls=cls, flags=flags, kmh=kmh):
+            with self.subTest(cls=cls, flags=flags, kmh=kmh, separation=separation):
                 objects, rows, _ = french_fixture()
                 extra = objects[0]['exit']
                 extra['main_tags'] = dict(highway=cls, oneway='yes', ref='D 700', lanes='2', **flags)
                 extra['through_label'] = dict(names=['Amiens', 'Les Hameaux'], routes=['D 700'])
                 rows = [(fid, spec._replace(cls=cls, kmh=kmh), line, width) for fid, spec, line, width in rows]
                 _, spec, line, width = rows[0]
-                rows.append(('osm:w101:0', spec._replace(dir=-1), line+np.array([0., 16., 0.]), width))
+                rows.append(('osm:w101:0', spec._replace(dir=-1), line+np.array([0., separation, 0.]), width))
                 context = SimpleNamespace(pavements=lambda *_: rows)
                 sides, gantries = self.layout(objects, context)
                 if not qualifies:
@@ -307,7 +309,14 @@ class FrenchMotorwayTest(unittest.TestCase):
                     continue
                 sign, = gantries
                 main, exit_panel = sign['panels']
-                self.assertNotIn('fr_support', sign, 'a full frame has two uprights')
+                # Two 12 m carriageways on 16 m centres leave only 4 m
+                # for the median restraints, with no room for a column.
+                if separation == 16.:
+                    self.assertEqual(sign.get('fr_support'), 'cantilever')
+                    self.assertEqual(len(frhighwaysigns.support_plan(sign)['posts']), 1)
+                else:
+                    self.assertNotIn('fr_support', sign, 'a full frame has two uprights')
+                    self.assertEqual(len(frhighwaysigns.support_plan(sign)['posts']), 2)
                 self.assertEqual(main['fr_plan']['routes'], ['D700'])
                 self.assertEqual([p['colour'] for p in main['fr_plan']['panels']], ['green', 'white'])
                 self.assertEqual(main['fr_plan']['panels'][-1]['arrow_lanes'], 2)
@@ -315,7 +324,7 @@ class FrenchMotorwayTest(unittest.TestCase):
                 self.assertGreater(exit_panel['offset'], main['offset'])
                 self.assertFalse(any(s['kind'] == 'decision' for s in sides))
                 right = np.array([sign['travel'][1], -sign['travel'][0]])
-                for pole in sign['poles']:
+                for pole, _ in frhighwaysigns.support_plan(sign)['posts']:
                     self.assertTrue(exitsigns._clear(np.asarray(sign['centre'][:2])+right*pole,
                                                     .65, exitsigns._outlines(rows)))
                 self.assertIsNotNone(frroadmesh.build_highways([], [sign], (0., 0., 0.)))

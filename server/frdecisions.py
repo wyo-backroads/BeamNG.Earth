@@ -67,6 +67,15 @@ def _stations(row, arc):
         advance = min(50*int((length-20)/50), MAX_LEAD)
         if advance < length-arc[blocked['start']] + 30:
             advance = 0
+    # A merge can leave less than five seconds before the next fork.
+    # Keep a single directional diagram on that common stem when both
+    # destinations are mapped. Never move it onto a different feeder,
+    # shorten the lead for assigned lanes, or move back inside a tunnel.
+    # The audit still flags the actual short reading time.
+    if (not blocked and not assigned and last['link'] and row.get('kind') == 'connector'
+            and all(b.get('source') == 'mapped' and b['names'] for b in row['branches'])
+            and not row.get('verified') and 0 < advance < minimum):
+        minimum = max(65., speed/3.6*4)
     if advance >= minimum:
         # Close to a bridge abutment a few more metres can clear the deck.
         # Never move the warning closer than five seconds or widen the
@@ -135,6 +144,69 @@ def _overhead(frame, row, way, match, paved, box, elev, chunks, ident):
     return None, 'clearance'
 
 
+def paired_fork(frame, objects, contexts, area, elev, chunks):
+    """Use the directed lane inventory before separate exit boards reserve the shoulder."""
+    if len(objects) != 2:
+        return None
+    pair = sorted(objects.values(), key=lambda obj: obj['exit']['side'])
+    arms = [obj['exit'] for obj in pair]
+    if ([a['side'] for a in arms] != [-1, 1] or
+            any(a.get('fr_reference') or 'fr_advance_only_m' in a or not a.get('ramp_id')
+                or not a.get('approach') or a['label'].get('ref') for a in arms)):
+        return None
+    lon, lat = arms[0]['approach'][-1]
+    ids = [a['ramp_id'] for a in arms]
+    for row in query((lon-.0005, lat-.0005, lon+.0005, lat+.0005)):
+        if (not row['eligible'] or row.get('verified') or [b['way'] for b in row['branches']] != ids
+                or any(row['way'] not in a['main_ids'] for a in arms)):
+            continue
+        # A refreshed live label beats an old offline inventory. Only
+        # expand a truncated label from the same directed lane group.
+        if any(not _compatible(a['label'], b) for a, b in zip(arms, row['branches'])):
+            continue
+        path = exitsigns._xy(frame, row['approach'])
+        geom = exitsigns._station_data(path)
+        arc = geom[2]
+        ident = pair[0]['id']
+        paved = contexts[ident]
+        for stage, distances, overhead in _stations(row, arc):
+            if stage != 'final' or not overhead:
+                continue
+            for distance in distances:
+                at = arc[-1]-distance
+                if at < 12.:
+                    continue
+                span = next(s for s in row['spans'] if arc[s['start']] <= at < arc[s['end']])
+                if span['tunnel'] or span['lanes'] != sum(b['lanes'] for b in row['branches']):
+                    continue
+                q, travel, _ = exitsigns._station(path, at, geom)
+                if not _visible(path, geom, at, q, travel):
+                    continue
+                match = throughsigns._candidate(paved, q, travel, [span['way']], exact=True,
+                                                classes=('motorway', 'trunk'), link=span['link'])
+                if match is None or match[0] > frentrygantries.MATCH_M:
+                    continue
+                sign, _ = _overhead(frame, row, span['way'], match, paved, area, elev, chunks, ident)
+                if sign is not None:
+                    sign.update(fr_decision=row['id'], fr_stage=stage, fr_station_m=distance,
+                                fr_way=span['way'], fr_lanes=span['lanes'])
+                    return frhighwaysigns.finalize(sign)
+    return None
+
+
+def _compatible(label, branch):
+    names = [signmesh.clean(n) for n in label.get('names', ())]
+    routes = frhighwaysigns.refs(label)
+    return (names and names == [signmesh.clean(n) for n in branch['names'][:len(names)]]
+            and (not routes or routes == frhighwaysigns.refs(dict(routes=[branch['route']])))
+            and not label.get('fr_blocks'))
+
+
+def _visible(path, geom, at, q, travel):
+    lookback = exitsigns._station(path, max(0., at-50.), geom)[0]
+    return dnp.dot(q-lookback, travel) >= .92*dnp.norm(q-lookback)
+
+
 def _diagram(frame, row, distance, match, paved, elev, chunks, ident, noise):
     _, fid, near, travel, width = match
     if near[2].deck or exitsigns._on_deck(near[6], chunks, 3.):
@@ -172,7 +244,12 @@ def _represented(existing, row, match):
     _, fid, near, travel, _ = match
     branch_ids = {-b['way'] for b in row['branches']}
     for sign in existing:
-        if sign.get('fr_unplaced') or not ('panels' in sign or 'label' in sign or 'interchange' in sign):
+        # A service notice can inherit the same ramp id and destination
+        # payload without drawing either branch. It reserves reading space
+        # and support space only, never navigation coverage.
+        if (sign.get('service') or sign.get('kind') in ('confirmation', 'ramp')
+                or sign.get('interchange') == 'D51' or sign.get('fr_unplaced')
+                or not ('panels' in sign or 'label' in sign or 'interchange' in sign)):
             continue
         if dnp.dot(travel, sign['travel']) < .85:
             continue
@@ -209,7 +286,10 @@ def placements(frame, context, box, elev, chunks=(), left_hand=False, existing=(
         geom = exitsigns._station_data(path)
         arc = geom[2]
         length = float(arc[-1])
-        for stage, distances, overhead in _stations(row, arc):
+        stations = tuple(_stations(row, arc))
+        if not stations:
+            record('tunnel' if any(s['tunnel'] for s in row['spans']) else 'short_approach')
+        for stage, distances, overhead in stations:
             ident = -10**12-row['id']*2-int(stage == 'final')
             for distance in distances:
                 at = length-distance
@@ -226,8 +306,7 @@ def placements(frame, context, box, elev, chunks=(), left_hand=False, existing=(
                 if overhead and span['lanes'] != sum(b['lanes'] for b in row['branches']):
                     record('unassigned', stage, distance)
                     continue
-                lookback = exitsigns._station(path, at-50., geom)[0]
-                if dnp.dot(q-lookback, travel) < .92*dnp.norm(q-lookback):
+                if not _visible(path, geom, at, q, travel):
                     record('sightline', stage, distance)
                     continue
                 paved = frsigndecks.pavements(context.pavements(frame, frinterchange._lonlat(frame, [q])),
@@ -253,6 +332,9 @@ def placements(frame, context, box, elev, chunks=(), left_hand=False, existing=(
                 if not signlayout.owns(box, sign):
                     record('tile_owner', stage, distance)
                     break
+                if any(signlayout.reading_conflict(sign, other) for other in (*existing, *placed)):
+                    record('reading_distance', stage, distance)
+                    continue
                 if not frmotorway_layout._support_clear(sign, [*existing, *placed]):
                     record('support_overlap', stage, distance)
                     continue

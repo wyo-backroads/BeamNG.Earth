@@ -102,3 +102,34 @@ use the [IISR consolidated texts](https://equipementsdelaroute.cerema.fr/version
 parts 1, 5 and 7. Check the [amendment register](https://equipementsdelaroute.cerema.fr/iisr-historique-des-arretes-a632.html)
 for later changes. Interpret OSM classes with the [French mapping guidance](https://wiki.openstreetmap.org/wiki/FR:Cartographie_des_routes_en_France).
 These are visual approximations in a game.
+
+## Reproduce the navigation and structure sprint
+
+Use one audit process at a time. To limit peak memory, select fewer incoming
+ways with each invocation. The camera coordinates can be several hundred
+metres from the actual split. These selectors identify incoming OSM ways.
+
+```sh
+python tools/audit_fr_decisions.py --generated --cache MAP_CACHE --release 2026-11-18.0 --fetch \
+    --way 22958924 --way 1547245589 --way 254822465 --way 1547245587 \
+    --way 198593912 --way 1310598961 --way 194923855 --way 463231168 --way 114770159 \
+    --out normandy.json --geojson normandy.geojson
+```
+
+* At La Mertaverne, follow D2701 toward the A10. Compare the two arrows on
+  the final shared assembly with the painted lanes. Toulouse and Bordeaux
+  belong on the left, Montargis and Paris on the right. Inspect both sides
+  of the sign tile boundary. The earlier diagram is a separate warning.
+* At La Gohaigne, check the A13 approaches and the short common connector.
+  Its two incoming links merge just 103 m before a new choice. A single
+  diagram can fit on this stretch, without assigning both exits to separate
+  lanes that do not exist. Keep the audit's five second reading threshold.
+  A short lead still needs review even when both destinations render.
+* At Beuzeville, check both directions of exit 28. Distinguish navigation
+  from a service-area reminder sharing an exit ID. If two branches lead to
+  the same motorway with no distinguishing legends, inspect the source gap
+  before adding a board. Confirm an actual destination on each approach.
+
+Use `delivered`, `covers`, `faces`, the actual support checks and `lead_m`
+together. A sign on one branch can coexist with missing guidance on the other.
+Verify visibility and readability at driving speed in the simulator.
