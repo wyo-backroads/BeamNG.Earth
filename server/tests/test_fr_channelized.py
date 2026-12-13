@@ -134,3 +134,20 @@ class TestChannelizedDirections(unittest.TestCase):
                             road('merge', [(-50., -8.), (0., -8.)], direction=0)):
             also_turns = run([rows[0], replacement, *rows[2:]], tags)[0]
             self.assertFalse([r for r in also_turns if r['kind'] == 'direction-advance'])
+
+    def test_batched_wear_decals_never_form_a_phantom_pavement(self):
+        # The renderer draws two isolated quads. Closing the packed vertex
+        # buffer instead would join opposite sides of the entire approach.
+        spots = np.array([[-155., -15.], [-150., -15.], [-150., -14.], [-155., -14.],
+                          [14., 4.], [15., 4.], [15., 5.], [14., 5.]])
+        real = np.array([[-30., -10.], [-4., -10.], [-4., 1.], [-30., 1.]])
+        wear = dict(poly=spots, wear=1, puddle=1, quads=1)
+        self.assertEqual(list(roads._sign_pavement_rings([wear])), [])
+        self.assertEqual([p.tolist() for p in roads._sign_pavement_rings([dict(poly=spots, quads=1)])],
+                         [spots[:4].tolist(), spots[4:].tolist()])
+        def signs(chunks):
+            return local.add(FRAME, self.rows, BOX, lambda *_: True, signmesh.Mesh(), data=[],
+                             route_tags=self.tags, town_entries=[], pavement_rings=roads._sign_pavement_rings(chunks))
+        self.assertEqual(signs([wear]), signs([]))
+        self.assertTrue(signs([wear]))
+        self.assertNotEqual(signs([wear, dict(poly=real)]), signs([wear]))

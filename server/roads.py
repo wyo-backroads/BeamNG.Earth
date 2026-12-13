@@ -15842,6 +15842,23 @@ def _french_roundabout_near(frame, box, seen, rings, selector, reach):
     return False
 
 
+def _sign_pavement_rings(chunks):
+    """Yield real pavement outlines, never edges connecting unrelated decals.
+
+    roadwear packs a whole tile of independent puddles/spots in one poly
+    buffer. Closing that buffer as one polygon can forbid every shoulder.
+    Keep the actual carriageway, intersection fills and individual quads.
+    """
+    for ch in chunks:
+        if ch.get('wear') or ch.get('puddle') or len(ch.get('poly', ())) < 3:
+            continue
+        xy = np.asarray(ch['poly'])[:, :2]
+        if ch.get('quads') and len(xy) % 4 == 0:
+            yield from xy.reshape(-1, 4, 2)
+        else:
+            yield xy
+
+
 def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=None, widths=None, props=None,
                lines=None, wires=None, town=None, park=None, left_hand=False, structures=(), mph=True, tunnels=None,
                buried=0.0, lamp_region=None, country=None,
@@ -17409,7 +17426,7 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                     arrows = frroundabouts.placements(
                         entries, isl, roads, own_box, occupied=[r['xy'] for r in sign_records if 'xy' in r],
                         obstacles=sign_obstacles, decks=sign_decks,
-                        pavement_rings=(np.asarray(ch['poly'])[:, :2] for ch in chunks if len(ch.get('poly', ())) >= 3),
+                        pavement_rings=_sign_pavement_rings(chunks),
                     )
                     for point, into in arrows:
                         la, lo, _ = frame.enu_to_geodetic(*point, 0.)
@@ -17455,7 +17472,7 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
             if signs is not None:
                 mesh = sign_mesh if sign_mesh is not None else signmesh.Mesh((x0, y0, 0.), bands)
                 terrain_decks = [*sign_decks, *extra_pavement]
-                pavement_rings = [np.asarray(ch['poly'])[:, :2] for ch in chunks if len(ch.get('poly', ())) >= 3]
+                pavement_rings = list(_sign_pavement_rings(chunks))
                 if wrongway_input and gore_planners is None:
                     plan_wrongway(guardrail_rows, extra_pavement)
                 added = frwrongway.draw(mesh, wrongway_plans, own_box) if wrongway_input else []
@@ -17663,7 +17680,7 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                 frame, roads, own_box, country_at, ground=ground,
                 decks=[*sign_decks, *extra_pavement], guardrails=guardrail_rows,
                 obstacles=sign_obstacles, occupied=props, speed_130=explicit_130,
-                pavement_rings=(np.asarray(ch['poly'])[:, :2] for ch in chunks if len(ch.get('poly', ())) >= 3),
+                pavement_rings=_sign_pavement_rings(chunks),
             ), rail_beds))
             return True
 
