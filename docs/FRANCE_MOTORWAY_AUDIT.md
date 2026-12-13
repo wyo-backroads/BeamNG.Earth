@@ -12,14 +12,20 @@ python tools/audit_fr_decisions.py --generated --way 476392354 --way 364818030 \
     --cache MAP_CACHE --release 2026-11-18.0 --fetch --out signs.json
 python tools/audit_fr_infrastructure.py --cache MAP_CACHE --release 2026-11-18.0 --fetch \
     --at 44.13778 3.01953 --at 44.13632 3.02470 --at 44.13675 3.02418 \
-    --at 45.18713 1.49132 --radius 200 --signs signs.json \
+    --at 45.18713 1.49132 --radius 200 --routes --signs signs.json \
     --out roads.json --geojson roads.geojson
 ```
 
 For a regional report, replace the way selectors and the point selectors with the
 same `--bbox WEST SOUTH EAST NORTH` on both commands. For example, use
 `--bbox 1.512 45.094 1.525 45.106` around Noailles. Include a margin for advance signs
-and portals. Keep selections local as the tools replay real road tiles.
+and portals. Keep selections local as the tools replay real road tiles. The replay checks barriers
+on all selected neighbouring tiles, including diagonals, and counts a module only on its owner
+tile. At the outer edge of the selection, widen the radius before diagnosing a gap.
+
+The optional `--routes` looks up missing route labels in Overture `road_routes` where membership
+covers the entire road or lane section. Imported refs have `ref_source` set to `road_routes`.
+Unknown refs stay empty. A `route_warning` records failures to read this optional layer.
 
 Repeat `--signs` for separate generated decision reports from the same release and catalogue.
 Choose the same source revision for both commands. A decision inventory alone cannot verify

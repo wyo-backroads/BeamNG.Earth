@@ -12,6 +12,7 @@ generation measurements, excluding the client renderer and physics engine.
 """
 import argparse
 from collections import Counter, defaultdict
+from dataclasses import dataclass
 from functools import lru_cache
 import json
 import math
@@ -130,7 +131,85 @@ def barrier_payload(rows):
     return json.dumps(data, separators=(',', ':'), allow_nan=False).encode('utf-8')
 
 
-def tile_rows(md, site, tile, signs):
+@dataclass
+class Delivery:
+    tile: object
+    roads: list
+    decks: list
+    barriers: tuple
+    chunks: list
+    tunnels: list
+    custom: list
+    parapets: list
+    marks: object = ()
+
+    def contribute(self, target, barriers, custom, parapets):
+        """Rebase neighbouring barrier centres and rotations into the inspected tile's ENU frame."""
+        source = self.tile.frame
+        rotation = source.rot @ target.frame.rot.T
+        origin = (source.origin - target.frame.origin) @ target.frame.rot.T
+        x0, y0, x1, y1 = target.box
+
+        # Include medians beside the road centre and both edges of unusually wide carriageways.
+        def inside(p):
+            return (p[:,0] >= x0-40) & (p[:,0] <= x1+40) & (p[:,1] >= y0-40) & (p[:,1] <= y1+40)
+
+        for src, dst in zip(self.barriers, barriers):
+            if not src:
+                continue
+            rows = np.asarray(src, dtype=float).copy()
+            rows[:,1:4] = rows[:,1:4] @ rotation + origin
+            rows = rows[inside(rows[:,1:4])]
+            rows[:,8:17] = (rows[:,8:17].reshape(-1,3) @ rotation).reshape(-1,9)
+            dst.extend(rows.tolist())
+        for r in self.custom:
+            line = np.asarray(r['n']) @ rotation + origin
+            if inside(line).any():
+                custom.append(dict(r, n=line))
+        for r in self.parapets:
+            line = np.c_[r['line'], r['z']] @ rotation + origin
+            if inside(line).any():
+                parapets.append(dict(r, line=line[:,:2], z=line[:,2]))
+
+    def check(self, neighbours, signs):
+        from fr_corridor_checks import inspect_tile
+        barriers = [list(rows) for rows in self.barriers]
+        custom, parapets = list(self.custom), list(self.parapets)
+        for other in neighbours:
+            other.contribute(self.tile, barriers, custom, parapets)
+        rows = inspect_tile(self.tile.frame, self.tile.box, self.roads, self.decks, *barriers,
+                            self.chunks, self.marks, signs, tunnel_parts=self.tunnels, custom=custom, parapets=parapets)
+        for row in rows:
+            row['tile'] = self.tile.key
+        return rows
+
+
+def enrich_refs(md, tile, rows):
+    """Optional Overture enrichment scoped to the source way or its actual lane section."""
+    import frrouteinfo
+    import roads
+    needed = {}
+    for row in rows:
+        if row.get('ref'):
+            continue
+        fid = row['fid']
+        section = frrouteinfo.SECTION.fullmatch(fid)
+        if section:
+            parent, a, b = section.groups()
+            needed[fid] = parent, int(a)/1e9, int(b)/1e9
+        else:
+            needed[fid] = fid, 0., 1.
+    if needed:
+        layers = (md.cell(key, layers=('road_routes',), kind='demand').layers.get('road_routes')
+                  for key in roads.cells_of_tile(tile.frame, tile, None))
+        memberships = frrouteinfo._memberships(layers, {parent for parent, _, _ in needed.values()})
+        refs = {fid: frrouteinfo._refs(memberships[parent], a, b) for fid, (parent, a, b) in needed.items()}
+        for row in rows:
+            if not row.get('ref') and refs.get(row['fid']):
+                row.update(ref=refs[row['fid']], ref_source='road_routes')
+
+
+def tile_rows(md, site, tile):
     """Use the road worker's generated lanes, tunnel lining, parapet cuts and localized Forest rows."""
     import blockworker
     import countrybounds
@@ -145,7 +224,6 @@ def tile_rows(md, site, tile, signs):
     import roadmesh
     import roads
     import roadsurf3
-    from fr_corridor_checks import inspect_tile
 
     started, cpu = time.perf_counter(), time.process_time()
     frame, box = tile.frame, tile.box
@@ -220,10 +298,9 @@ def tile_rows(md, site, tile, signs):
     barrier_end = time.perf_counter()
     payload = barrier_payload(rails + median + drops)
     packed = time.perf_counter()
-    intervals = inspect_tile(frame, box, near, deck_parts, mapped, outer, median, chunks, marks, signs,
-                             tunnel_parts=tunnel_parts, custom=custom, parapets=parapets)
-    for row in intervals:
-        row['tile'] = tile.key
+    delivery = Delivery(tile, near, deck_parts, (mapped, outer, median),
+                        [c for c in chunks if c.get('tunnel') or c['m'].startswith('line_')],
+                        tunnel_parts, custom, parapets, marks)
     end = time.perf_counter()
     counts = dict(forest_json_bytes=len(payload), mapped=len(mapped), inferred_median=len(median), outer=len(outer), drop=len(drops),
                   custom_runs=len(custom), deck_parapet_runs=len(parapets), tunnel_floor_chunks=len(floors),
@@ -231,11 +308,11 @@ def tile_rows(md, site, tile, signs):
     seconds = dict(roads=road_end-started, guardrails=rail_end-road_end, medians=median_end-rail_end,
                    drops=barrier_end-median_end, pack=packed-barrier_end, audit=end-packed,
                    total=end-started, cpu=time.process_time()-cpu)
-    return intervals, dict(tile=tile.key, counts=counts, quantum_m=q,
+    return delivery, dict(tile=tile.key, counts=counts, quantum_m=q,
                            milliseconds={k: round(v*1000., 2) for k, v in seconds.items()})
 
 
-def replay(md, terrain, sites, radius, bbox, signs):
+def replay(md, terrain, sites, radius, bbox, signs, routes=False):
     import geotiles
     owners = selection(sites, radius, bbox)
     starts = list(sites)
@@ -243,25 +320,60 @@ def replay(md, terrain, sites, radius, bbox, signs):
         w, s, e, n = bbox
         starts.append(((s+n)/2., (w+e)/2.))
     rows, tiles, failures = [], [], []
-    for i, position in enumerate(starts):
-        # A tile common to two selections belongs to the first input for
-        # generation only. All its selectors remain available for analysis.
-        site = None
-        for xy in sorted(k for k in owners if owners[k][0] == i):
-            tile = geotiles.GeoBox(*xy)
-            try:
-                if site is None:
-                    site = build_site(md, terrain, *position)
-                intervals, metrics = tile_rows(md, site, tile, signs)
-            except Exception as error:
-                failures.append(dict(tile=tile.key, sites=owners[xy], error=type(error).__name__,
-                                     message=str(error)[:400]))
-                print(f'{tile.key} failed: {error}', file=sys.stderr, flush=True)
+
+    @lru_cache(maxsize=2)
+    def site(index):
+        return build_site(md, terrain, *starts[index])
+
+    def fail(xy, error):
+        key = geotiles.GeoBox(*xy).key
+        failures.append(dict(tile=key, sites=owners[xy], error=type(error).__name__, message=str(error)[:400]))
+        print(f'{key} failed: {error}', file=sys.stderr, flush=True)
+
+    # Column sweep. Wait for selected neighbours before measuring an interval.
+    # Retire the geometry once the last neighbour has been checked.
+    order = sorted(owners)
+    ordinal = {xy: i for i, xy in enumerate(order)}
+    adjacent = {k: [(x, y) for x in range(k[0]-1, k[0]+2) for y in range(k[1]-1, k[1]+2)
+                   if (x, y) in owners and (x, y) != k] for k in order}
+    ready = {k: max(ordinal[p] for p in [k, *adjacent[k]]) for k in order}
+    inspect, retire, active = defaultdict(list), defaultdict(list), {}
+    for k in order:
+        inspect[ready[k]].append(k)
+        retire[max(ready[p] for p in [k, *adjacent[k]])].append(k)
+    for i, xy in enumerate(order):
+        try:
+            active[xy] = tile_rows(md, site(owners[xy][0]), geotiles.GeoBox(*xy))
+        except Exception as error:
+            fail(xy, error)
+        for k in inspect[i]:
+            if k not in active:
                 continue
+            delivery, metrics = active[k]
+            start, cpu = time.perf_counter(), time.process_time()
+            neighbours = [active[p][0] for p in adjacent[k] if p in active]
+            try:
+                intervals = delivery.check(neighbours, signs)
+            except Exception as error:
+                fail(k, error)
+                continue
+            if routes:
+                try:
+                    enrich_refs(md, delivery.tile, intervals)
+                except Exception as error:
+                    # The optional road_routes layer can be absent from an offline cache.
+                    metrics['route_warning'] = f'{type(error).__name__} {error}'[:400]
+            timings = metrics['milliseconds']
+            elapsed = (time.perf_counter() - start)*1000.
+            for name in ('total', 'audit'):
+                timings[name] = round(timings[name]+elapsed, 2)
+            timings['cpu'] = round(timings['cpu']+(time.process_time()-cpu)*1000., 2)
             rows.extend(intervals)
-            tiles.append(dict(metrics, sites=owners[xy]))
-            print(f'{tile.key} {len(intervals)} intervals, {metrics["counts"]["inferred_median"]} median items',
+            tiles.append(dict(metrics, sites=owners[k], neighbours=len(neighbours)))
+            print(f'{metrics["tile"]} {len(intervals)} intervals, {metrics["counts"]["inferred_median"]} median items',
                   file=sys.stderr, flush=True)
+        for k in retire[i]:
+            active.pop(k, None)
     counts = Counter()
     for tile in tiles:
         counts.update(tile['counts'])
@@ -277,6 +389,7 @@ def main(argv=None):
     ap.add_argument('--cache', required=True, type=Path, help='map store, including its dem directory')
     ap.add_argument('--release', help='Overture release matching the cache')
     ap.add_argument('--fetch', action='store_true', help='allow downloading missing map or elevation inputs')
+    ap.add_argument('--routes', action='store_true', help='fill missing refs using Overture road_routes')
     ap.add_argument('--signs', action='append', type=Path, default=[], help='generated sign report')
     ap.add_argument('--out', required=True, type=Path)
     ap.add_argument('--geojson', type=Path, help='optional line and decision overlay')
@@ -301,9 +414,9 @@ def main(argv=None):
     try:
         signs = read_signs(args.signs, md.release)
         terrain = dem.Dem(str(args.cache / 'dem'), fetcher=md.fetcher)
-        report = replay(md, terrain, args.at, args.radius, args.bbox, signs)
+        report = replay(md, terrain, args.at, args.radius, args.bbox, signs, args.routes)
         report.update(release=md.release, sites=args.at, radius_m=args.radius, bbox=args.bbox,
-                      dem_stats=terrain.stats_snapshot(),
+                      dem_stats=terrain.stats_snapshot(), routes=args.routes,
                       road_surface_v3=roadsurf3.ON, decisions=signs, license='© OpenStreetMap contributors, ODbL 1.0',
                       scope='Offline geometry and pre-streaming Forest rows on full selected geotiles')
     finally:
