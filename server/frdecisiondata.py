@@ -8,7 +8,7 @@ from pathlib import Path
 import zipfile
 
 DATA = Path(__file__).with_name('data') / 'fr_decisions.zip'
-FORMAT = 1
+FORMAT = 2
 CELL_DEG = .5
 MAX_ARCHIVE = 16 << 20
 MAX_CELL = 4 << 20
