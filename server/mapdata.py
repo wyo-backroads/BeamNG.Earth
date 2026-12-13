@@ -754,8 +754,11 @@ class MapData:
                 vers[name] = t.version()        # (raises as in _rails / _lanes: the decode's own error)
         # (the OSM road tags' build the decode joins: every roads layer, an empty file's too, gets the join's columns)
         vers["osm_tags"] = self.osm_tags_build()
+        import frmotorwaylanes
         switches = [levelways.ON, lanesections.ON, roadsmooth.ON, roadsmooth.G2_ON, roadsmooth.RAIL_ON,
                     roadsmooth.SWITCH_PIN_ON, railtags.LANES_ON]
+        if lanesections.ON and frmotorwaylanes.identity():
+            switches.append(frmotorwaylanes.identity())
         try:
             return roadlayercache.key(revisit.code_key(), stamp, vers.get("rail_tags", "-"), vers.get("lane_tags", "-"),
                                       switches, vers["osm_tags"]), vers
@@ -898,6 +901,8 @@ class MapData:
         import railtags
         if not lanesections.ON or railtags.LANE_PARTS not in f.attrs:
             return f
+        import frmotorwaylanes
+        frmotorwaylanes.supplement(f)
         context = {}
         lt = getattr(self, "lane_tags", None)
         built = lt.version() if lt is not None else None
@@ -924,6 +929,7 @@ class MapData:
                         # (its OSM road tags, as its own decode joins them: the file is Overture's alone)
                         other, ok, _moved = self._osm_join(owner, other, kind, osm)
                         self._lanes(owner, layer, other)
+                        frmotorwaylanes.supplement(other)
                         if not ok and stand_in is not None:
                             stand_in.append(str(owner))
                         if ok:              # (tags of another build: used this once, not kept, not stored on)
@@ -1012,6 +1018,9 @@ class MapData:
         import lanesections
         if lanesections.ON:                     # (likewise the merged highways' lane sections, PR #880)
             v["lanesections"] = lanesections.VERSION
+            import frmotorwaylanes
+            if frmotorwaylanes.identity():
+                v["fr_primary_lanes"] = frmotorwaylanes.identity()
         import roads
         if not roads.WIDTH_MODEL_ON or not roads.WINDING_ON:    # (the measured default widths' switches: off keyed)
             v["widths"] = (roads.WIDTH_MODEL_ON, roads.WINDING_ON)

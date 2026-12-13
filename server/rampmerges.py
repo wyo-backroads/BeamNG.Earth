@@ -66,8 +66,15 @@ def _chain(first, station, mains, entry, reach=REACH, *, french_paint=True):
         tangent /= max(dnp.norm(tangent), 1e-9)
         choices = []
         for row in mains:
-            if (row[0] in ids or abs(row[1].width - spec.width) > .25
-                    or (french_paint and franceroads.enabled(row[1]) != french)):
+            if row[0] in ids or (french_paint and franceroads.enabled(row[1]) != french):
+                continue
+            # A shoulder-width change is not a lane ending. Follow the
+            # same directed lane grid when both edges stay within the
+            # half-metre trim tolerance. Stop at an actual lane change.
+            if french and spec.lanes and row[1].lanes:
+                if spec.lanes != row[1].lanes or abs(row[1].width - spec.width) > 1.:
+                    continue
+            elif abs(row[1].width - spec.width) > .25:
                 continue
             p = oriented(row)
             if dnp.norm(p[0, :2] - path[-1, :2]) > JOIN or abs(p[0, 2]-path[-1, 2]) > HEIGHT:
@@ -121,7 +128,7 @@ def _supported(points, rows, pavement=None, clearance=.2):
     return fits
 
 
-def _lane_continuation(plan, main, mains, geometry, pavement=None):
+def _lane_continuation(plan, main, mains, geometry, pavement=None, lane_geometry=None):
     """Connect a lane added/dropped at the join to 1.8's shifted wider mainline.
 
     A ramp whose lane continues onto the highway needs a full-width connection,
@@ -151,10 +158,28 @@ def _lane_continuation(plan, main, mains, geometry, pavement=None):
         span = float(dnp.matmul(edge[:2] - guide[:2], normal))
         drive = roads.lane_layout(sp)[0] / sp.lanes
         if abs(span - drive * (sp.lanes-main[1].lanes)) < .5:
-            choices.append((fid, edge, span))
+            choices.append((fid, edge, span, None))
+        elif (plan['french'] and sp.lanes == main[1].lanes + 1 and plan['spec'].lanes == 1
+              and franceroads.motorway_mainline(sp) and franceroads.motorway_mainline(main[1])):
+            # A count can change on constrained pavement without a mapped
+            # placement or a full lane of extra asphalt. Match the through
+            # dividers and the T2 guide to the real wider grid at the joint.
+            # Never move the opposite edge or override a native lane shift.
+            if lane_geometry is not None:
+                shifted, _ = lane_geometry(fid, sp, line)
+                if dnp.norm(shifted[at_join, :2] - pts[at_join, :2]) > .05:
+                    continue
+            half = float(np.atleast_1d(widths)[at_join]) / 2 - franceroads.edge_inset(sp)
+            lane = 2 * half / sp.lanes
+            delta = span - lane
+            narrow = plan['edge']
+            inner = span - 2 * half + 2 * narrow
+            if (lane >= 2.85 and abs(inner) <= .5 and -.5 <= span <= lane and
+                    plan['end'] >= max(18., 15. * abs(delta))):
+                choices.append((fid, edge, lane, (inner, delta)))
     if len(choices) != 1:
         return False
-    fid, edge, span0 = choices[0]
+    fid, edge, span0, grid = choices[0]
     end = plan['end']
     at = np.linspace(0., end, max(3, int(np.ceil(end)) + 1))
     guide = _at_edge(plan['main_edge'], at)
@@ -162,6 +187,13 @@ def _lane_continuation(plan, main, mains, geometry, pavement=None):
     guide += dnp.power(t[:, None], 3) * (plan['guide'][-1] - guide[-1])
     tangent = project(plan['path'], guide)[2]
     normal = np.c_[-tangent[:, 1], tangent[:, 0]] * plan['side']
+    if grid is not None:
+        # Hold the continuing lane until the ramp actually supplies more
+        # asphalt, then ease into the ordinary grid along the taper.
+        start = min(plan['start'], .6 * end)
+        t = np.clip((at - start) / (end - start), 0., 1.)
+        adjust = (1. - t*t*(3.-2.*t)) * grid[1]
+        guide[:, :2] += adjust[:, None] * normal
     span = span0 + (plan['span'][-1] - span0) * t*t*(3.-2.*t)
     outer = guide.copy()
     outer[:, :2] += normal * span[:, None]
@@ -183,6 +215,17 @@ def _lane_continuation(plan, main, mains, geometry, pavement=None):
             low, high = np.where(fits, mid, low), np.where(fits, high, mid)
         outer[limited] = guide[limited] + low[:, None]*delta
         span[limited] *= low
+    if grid is not None:
+        # Where an inferred shoulder narrows, keep a usable auxiliary
+        # lane only if both it and every remaining through lane still fit.
+        recover = np.maximum(0., min(3., span0) - span)
+        guide[:, :2] -= recover[:, None] * normal
+        adjust -= recover
+        span += recover
+        if ((2 * plan['edge'] + adjust).min() < 2.85 * main[1].lanes or not supported(guide).all()):
+            return False
+        plan['through_grid'] = at, grid[0] * (1. - t*t*(3.-2.*t)), adjust
+        plan['wide'] = fid
     plan.update(start=0., guide=guide, outer=outer, span=span, normal=normal,
                 mains=plan['mains'] | {fid}, lane_continuation=True)
     return True
@@ -439,7 +482,7 @@ def plans(rows, terminals=None, geometry=None, pavement=None, *, french_paint=Tr
                             roads.edge_colour(main[1], side * main_orientation)))
             extensions.append((main, station, edge_geometry, main_scope))
     for plan, (main, station, edge_geometry, main_scope) in zip(out, extensions):
-        if not _lane_continuation(plan, main, main_scope, edge_geometry, pavement):
+        if not _lane_continuation(plan, main, main_scope, edge_geometry, pavement, geometry):
             _extend(plan, main, station, main_scope, out, edge_geometry, pavement)
     return out
 
@@ -561,6 +604,20 @@ def _outside(line, metric):
     return out
 
 
+def _through_line(plan, line):
+    """Carry each through divider to its slot on a constrained adjacent grid."""
+    at, _, tangent, lateral, _ = project(plan['path'], line)
+    if np.min(at) >= plan['end'] or np.max(at) < -JOIN:
+        return line
+    side = plan['side']
+    fraction = np.clip(.5 + .5 * side * lateral / plan['edge'], 0., 1.)
+    stations, inner, outer = plan['through_grid']
+    shift = dnp.interp(at, stations, inner) + fraction * dnp.interp(at, stations, outer - inner)
+    moved = line.copy()
+    moved[:, :2] += side * shift[:, None] * np.c_[-tangent[:, 1], tangent[:, 0]]
+    return moved
+
+
 def trim(fid, extras, layouts):
     """Remove obsolete ramp paint and only the mainline edge being replaced."""
     out = []
@@ -570,6 +627,10 @@ def trim(fid, extras, layouts):
             if (fid == plan['ramp'] and look['m'].startswith('line_')
                     and not (plan['french'] and look.get('polygon'))):
                 metric = lambda p: project(plan['source'], p)[0] - plan['cut']
+            elif ('through_grid' in plan and fid in plan['mains'] and fid != plan['wide']
+                  and look.get('kind') == 'lane'):
+                pieces = [_through_line(plan, p) for p in pieces]
+                continue
             elif fid in plan['mains'] and look.get('kind') == 'edge':
                 def metric(p):
                     s, _, _, lateral, _ = project(plan['path'], p)

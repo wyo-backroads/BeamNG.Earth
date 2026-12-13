@@ -406,6 +406,21 @@ class MergeTest(unittest.TestCase):
         white=[np.array(c['n']) for c in chunks if c['m']=='line_white']
         self.assertTrue(any(195.<q[:,0].min()<212. and q[:,1].min()>100. for q in white))
 
+    @patch("franceroads.ON", True)
+    @patch.object(rampmerges, "EXTEND", 0.)
+    def test_french_ramp_does_not_clip_first_through_dash_beyond_joint(self):
+        from test_roads import flat
+        import franceroads
+        f = interchange(entrance=True)
+        f.attrs['lane_count'] = np.array([4, 4, 4, 1], np.int32)
+        frame = relocate(f, 45., 3.)
+        chunks = [ch for tx in range(2) for ch in roads.build_tile(frame, tx, 0, [f], flat,
+                                                                   country='FR', terrain_paint=False)]
+        dashes = [np.asarray(c['n']) for c in chunks if c['m'] == franceroads.PAINT_MATERIAL
+                  and abs(c['w'] - .15) < .001 and c['n'] and 299.9 <= c['n'][0][0] < 304.]
+        self.assertEqual(len({round(np.mean(p[:, 1])) for p in dashes}), 3)
+        self.assertTrue(all(abs(roads._length(p) - 3.) < .01 for p in dashes))
+
     def test_shifted_deck_merges_stay_on_actual_asphalt(self):
         for side in (-1,1):
             for entry in (False,True):
@@ -455,6 +470,52 @@ class MergeTest(unittest.TestCase):
         self.assertAlmostEqual(got[0]["cut"], roadmarkings.arc(line)[-1])
         self.assertTrue(any("dash" in c for c in rampmerges.chunks(got, BOX)))
         self.assertTrue(rampmerges._supported(got[0]["outer"], source).all())
+
+    @patch("franceroads.ON", True)
+    def test_constrained_source_join_uses_actual_auxiliary_lane(self):
+        # One through stream gains or sheds a lane where the pavement is
+        # almost the same width. Its inner edge stays on the median side.
+        for entry in (False, True):
+            for reverse in (False, True):
+                a, b = rows(entry, reverse)
+                main = a[1]._replace(france=True, state="", lanes=4, width=15.1)
+                extra = main._replace(lanes=5, width=15.9)
+                sign = -1 if entry else 1
+                line = np.array([[0., 0., 10.], [sign * 220., 0., 10.]])
+                source = [('main', main, line[::sign], 1.),
+                          ('wide', extra, (-line * [1., 1., -1.])[::-sign], 1.),
+                          ('ramp', b[1]._replace(france=True, state="", width=8.3),
+                           np.array([[0., 0., 10.], [sign * 180., -16., 10.]])[::-1 if reverse else 1], 1.)]
+                for order in (source, source[::-1]):
+                    p, = rampmerges.plans(order)
+                    self.assertTrue(p.get('lane_continuation'))
+                    self.assertAlmostEqual(p['outer'][0, 1], -7.7)
+                    self.assertAlmostEqual(p['guide'][0, 1], -7.7 + 15.4/5)
+                    self.assertTrue(rampmerges._supported(p['outer'], source).all())
+                    self.assertTrue(rampmerges._supported(p['guide'], source).all())
+                    lanes = [({'m':'line_bne_fr_white', 'kind':'lane'}, .15,
+                              np.array([[0., y, 10.], [sign * 160., y, 10.]])) for y in (3.65, 0., -3.65)]
+                    moved = rampmerges.trim('main', lanes, [p])
+                    np.testing.assert_allclose([line[0, 1] for look, w, line in moved],
+                                               [7.7 - n*15.4/5 for n in (1, 2, 3)], atol=.01)
+                    np.testing.assert_allclose([line[-1, 1] for look, w, line in moved],
+                                               [3.65, 0., -3.65])
+                    ends, = rampmerges.plans([source[0], source[2]])
+                    self.assertFalse(ends.get('lane_continuation'))
+
+    @patch("franceroads.ON", True)
+    def test_directed_same_count_width_change_extends_compatible_paint(self):
+        main, ramp = rows()
+        spec = main[1]._replace(france=True, state="", lanes=4, width=15.2)
+        first = ("one", spec, np.array([[0., 0., 10.], [30., 0., 10.]]), 1.)
+        second = ("two", spec._replace(width=15.6, dir=-1),
+                  np.array([[260., 0., 10.], [30., 0., 10.]]), 1.)
+        source = [first, second, ("link", ramp[1]._replace(france=True, state="", width=8.3),
+                                  np.array([[0., 0., 10.], [200., -28., 10.]]), 1.)]
+        p, = rampmerges.plans(source)
+        self.assertEqual(p["mains"], {"one", "two"})
+        self.assertFalse(rampmerges.plans([first, ("two", spec, second[2], 1.), source[2]]))
+        self.assertFalse(rampmerges.plans([first, ("two", second[1], second[2]+[0.,0.,5.], 1.), source[2]]))
 
     def test_known_foreign_highways_keep_native_merges(self):
         source=[(fid,sp._replace(state=''),p,-100.) for fid,sp,p,lon in rows()]

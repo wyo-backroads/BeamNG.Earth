@@ -52,6 +52,14 @@ steps makes a runtime request. Where evidence runs out the plan retains the unre
 reason. [Replay instructions](docs/FRENCH_NAVIGATION_REPLAY.md) distinguish source coverage
 from generated boards.
 
+### French mainline lane counts
+
+The same Geofabrik France extract dated 2026-11-28 supplies one-way motorway and trunk
+lane counts when a merged Overture road lacks the primary way in its local tag cell.
+Local counts take priority. Rebuild from the trusted sign builder output with
+`python tools/build_fr_motorway_lanes.py --ways ways.pickle --snapshot 2026-11-28`.
+The data is © OpenStreetMap contributors under ODbL 1.0.
+
 ### French electronic tolling
 
 The optional French road details use a bundled OpenStreetMap index of active `highway=toll_gantry`
