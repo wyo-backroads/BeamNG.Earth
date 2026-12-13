@@ -79,6 +79,42 @@ def overlap(a, b, clearance=.5):
     return True
 
 
+def reading_conflict(a, b):
+    """Two directional faces in the same view corridor, including across a tile edge.
+
+    The anchor is the station on the approach, not the post. A road id may
+    change at a lane split. Do not reserve the opposing carriageway, another
+    level or a second road alongside it. Physical overlap is tested separately.
+    """
+    for s in (a, b):
+        if (s.get('kind') not in ('decision', 'through', 'advance') or
+                not ('panels' in s or 'interchange' in s or 'label' in s)
+                or 'travel' not in s or 'centre' not in s):
+            return False
+    if dnp.dot(a['travel'], b['travel']) < .94:
+        return False
+    if abs(a['centre'][2] - b['centre'][2]) > 4.5:
+        return False
+    delta = np.asarray(a['centre'][:2]) - b['centre'][:2]
+    road = (np.asarray(a.get('road_point', a['centre'])[:2]) -
+            b.get('road_point', b['centre'])[:2])
+    # Two seconds at 65 km/h. The full approach lead is handled by
+    # the station planner. This is the minimum for separate assemblies.
+    for s in (a, b):
+        x, y = s['travel']
+        if (abs(dnp.dot(road, (x, y))) >= 36. or abs(dnp.dot(road, (y, -x))) > 3.5
+                or abs(dnp.dot(delta, (y, -x))) > 12.):
+            return False
+    return True
+
+
+def _blocked(sign, others):
+    # Advance boards can still be paired by advance_cantilevers. A pair
+    # of separate unassigned final panels has no subsequent layout pass.
+    final = sign.get('kind') == 'decision' and sign.get('french_shoulder')
+    return any(overlap(sign, other) or (final and reading_conflict(sign, other)) for other in others)
+
+
 def _compatible_branch_lanes(a, b):
     branches = {(label_key(panel['label']), panel.get('side', sign.get('side', 1)), panel['fr_plan']['branch_lanes'])
                 for sign in (a, b) for panel in sign['panels'] if panel['exit']}
@@ -182,7 +218,7 @@ def arrange(frame, roadside, overheads, contexts, objects, elev, chunks, *, fork
                and dnp.norm(np.asarray(sign['centre'])-other['centre']) < 25. for k, other in out):
             continue
         trial = sign
-        if any(overlap(trial, other) for other in fixed):
+        if _blocked(trial, fixed):
             pavements = contexts[sign['id']]
             for shift in np.arange(8., 65., 8.):
                 centre = np.asarray(sign['centre'][:2])-np.asarray(sign['travel'])*shift
@@ -213,7 +249,7 @@ def arrange(frame, roadside, overheads, contexts, objects, elev, chunks, *, fork
                     continue
                 if 'mount_side' in sign:
                     trial['mount_side'] = sign['mount_side']
-                if not any(overlap(trial, other) for other in fixed):
+                if not _blocked(trial, fixed):
                     break
             else:
                 continue

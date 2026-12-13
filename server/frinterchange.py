@@ -362,7 +362,8 @@ def _place_style(frame, obj, approach, style, distances, dimensions, classes, co
 
     def clear(sign):
         return (euguardrails.country_at(frame, sign['centre']) == 'FR'
-                and not any(signlayout.overlap(sign, other) for other in occupied)
+                and not any(signlayout.overlap(sign, other) or signlayout.reading_conflict(sign, other)
+                            for other in occupied)
                 and not any(signlayout.overlap(sign, other) or _sightline(sign, other) for other in accepted))
 
     for distance in distances:
