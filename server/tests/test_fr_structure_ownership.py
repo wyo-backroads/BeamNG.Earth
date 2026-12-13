@@ -14,6 +14,9 @@ from test_worldprops import FakeMD, box, feats
 
 class SpecializedOwnershipTest(TestCase):
     def setUp(self):
+        lookup = patch('countrybounds.bundled')
+        lookup.start().return_value.at.return_value = 'FR'
+        self.addCleanup(lookup.stop)
         self.frame = geodesy.EnuFrame(48.6, 7.7)
         self.tile = (0., 0., 256., 256.)
 
@@ -70,3 +73,110 @@ class SpecializedOwnershipTest(TestCase):
         ], mg.POLYGON, self.frame)
         with patch('franceroads.ON', True):
             self.assertEqual(worldprops.water_building_ids(self.frame, self.tile, [layer], [tower]), {'tower-shell'})
+
+    def test_round_tower_geometry_survives_missing_height_and_new_survey(self):
+        tower = feats('infrastructure', [
+            ('node', (102., 100.), {'class': 'water_tower'}),
+            ('node2', (150., 100.), {'class': 'water_tower', 'height': 40.}),
+        ], mg.POINT, self.frame)
+        def circular(x):
+            return [(x + u, 100. + v) for u, v in
+                    [(5, 0), (3.5, 3.5), (0, 5), (-3.5, 3.5), (-5, 0), (-3.5, -3.5), (0, -5), (3.5, -3.5), (5, 0)]]
+        outlines = feats('buildings', [
+            ('no-height', circular(102.), {}),
+            ('survey', circular(150.), {'height_src': 'ign_bdtopo', 'height': 33., 'num_floors': 8.}),
+            ('pump', circular(102.), {'class': 'pumping_station'}),
+            ('office', box(150., 100., 12., 12.), {'height': 33., 'num_floors': 8.}),
+        ], mg.POLYGON, self.frame)
+        with patch('franceroads.ON', True):
+            self.assertEqual(worldprops.water_building_ids(self.frame, self.tile, [outlines], [tower]),
+                             {'no-height', 'survey'})
+
+    def test_elevated_shell_over_two_booths_and_its_parts_do_not_escape(self):
+        roof = feats('buildings', [
+            ('canopy', box(100., 100., 54., 16.), {'class': 'roof'}),
+            ('gallery', box(95., 100., 95., 6.), {'level': 2., 'class': ''}),
+            ('offices', box(95., 100., 95., 6.), {'level': 2., 'class': 'office'}),
+            ('annex', box(130., 106., 20., 20.), {'level': 2.}),
+        ], mg.POLYGON, self.frame)
+        parts = feats('building_parts', [
+            ('high', box(100., 100., 54., 16.), {'min_height': 6.}),
+            ('linked', box(135., 100., 4., 4.), {'building_id': 'gallery'}),
+        ], mg.POLYGON, self.frame)
+        points = (((91., 100.), True), ((109., 100.), True))
+        with patch.object(buildings, '_stock_toll_points', return_value=(points, None)):
+            self.assertEqual(buildings.stock_toll_roof_ids(self.frame, self.tile, [roof, parts]),
+                             {'canopy', 'high', 'gallery', 'linked'})
+
+    def test_only_twin_tall_legs_at_mapped_pylon_station_are_owned(self):
+        from types import SimpleNamespace
+        support = feats('infrastructure', [
+            ('station', (100., 100.), {'class': 'bridge_support', 'tags': '{"bridge:support":"pylon"}'}),
+        ], mg.POINT, self.frame)
+        cable = feats('infrastructure', [
+            ('stayed', [(100., 0.), (100., 100.), (100., 240.)],
+             {'class': 'bridge', 'tags': '{"bridge:structure":"cable-stayed"}'}),
+        ], mg.LINE, self.frame)
+        shells = feats('buildings', [
+            ('west', box(78., 100., 12., 11.), {'class': 'service', 'height': 145.}),
+            ('east', box(122., 100., 12., 11.), {'height': 144.}),
+            ('low', box(104., 100., 5., 8.), {'height': 12.}),
+            ('unrelated', box(110., 120., 9., 9.), {'height': 144.}),
+        ], mg.POLYGON, self.frame)
+        cells = [SimpleNamespace(layers=dict(buildings=shells, infrastructure=support)),
+                 SimpleNamespace(layers=dict(infrastructure=cable))]
+        with patch('franceroads.ON', True):
+            decisions = buildings._specialized_building_ids(self.frame, self.tile, cells)
+            self.assertEqual(frozenset.union(*decisions), {'east', 'west'})
+            self.assertFalse(frozenset.union(*buildings._specialized_building_ids(self.frame, self.tile, cells[:1])))
+
+    def test_foundation_samples_the_actual_support_and_preserves_height(self):
+        layer = feats('infrastructure', [('t', (100., 100.), {'height': 36., 'class': 'water_tower'})],
+                      mg.POINT, self.frame)
+        terrain = lambda x, y: 5. + (x - 100.) * .25
+        with patch('franceroads.ON', True):
+            rows, _ = worldprops.tile_props(self.frame, 0, 0, FakeMD({'infrastructure': layer}),
+                                            lambda x, y: x * 0., ground=terrain)
+        self.assertLessEqual(rows[0][3] - 2., 5. - .25 * 2.73)
+        self.assertGreaterEqual(rows[0][3] + .18, 5. + .25 * 2.73)
+        self.assertEqual(rows[0][6], 36.)
+
+    def test_survey_inferred_business_does_not_override_positive_toll_evidence(self):
+        survey = {'class': 'commercial', 'num_floors': 1., 'height': 7., 'level': 1.,
+                  '_bdtopo_floors': True, '_bdtopo_business': True, 'src_record': 'w600@2'}
+        roof = feats('buildings', [
+            ('toll', box(50., 40., 30., 12.), survey),
+            ('office', box(50., 40., 30., 12.), dict(survey, _bdtopo_business=False)),
+            ('elsewhere', box(80., 40., 30., 12.), survey),
+        ], mg.POLYGON, self.frame)
+        with patch.object(buildings, '_stock_toll_points', return_value=((((50., 40.), True),), None)):
+            self.assertEqual(buildings.stock_toll_roof_ids(self.frame, self.tile, [roof]), {'toll'})
+
+    def test_attached_mast_does_not_get_a_second_ground_structure(self):
+        tower = feats('infrastructure', [
+            ('tower', (102., 100.), {'class': 'water_tower', 'height': 42.}),
+            ('antenna', (102., 100.), {'class': 'communication_tower', 'height': 59.,
+                                       'tags': '{"min_height":"49","man_made":"mast"}'}),
+        ], mg.POINT, self.frame)
+        with patch('franceroads.ON', True):
+            props, _ = worldprops.tile_props(self.frame, 0, 0, FakeMD({'infrastructure': tower}),
+                                             lambda x, y: x * 0., ground=lambda x, y: x * 0. + 10.)
+        mast, water = props
+        self.assertEqual(mast[6], 17.)
+        self.assertAlmostEqual(mast[3], water[3] + water[6], delta=.02)
+        self.assertEqual(water[6], 42.)
+
+    def test_matched_shell_does_not_reach_visual_or_physics_mesh(self):
+        tower = feats('infrastructure', [
+            ('infra', (52., 52.), {'class': 'water_tower', 'src_record': 'w999@1'}),
+        ], mg.POINT, self.frame)
+        layer = feats('buildings', [
+            ('shell', box(52., 52., 10., 10.), {'src_record': 'w999@2', 'height': 30.}),
+            ('shed', box(85., 85., 8., 8.), {'class': 'shed', 'height': 4.}),
+        ], mg.POLYGON, self.frame)
+        with patch('franceroads.ON', True):
+            skip = worldprops.water_building_ids(self.frame, self.tile, [layer], [tower])
+            items = buildings.tile_buildings(self.frame, *self.tile, [layer], lambda x, y: x * 0., skip=skip)
+        self.assertEqual(len(items), 1)
+        for mesh in (buildings.build(items), buildings.build(items, lite=True), buildings.collision_mesh(items)):
+            self.assertGreater(np.asarray(mesh[0])[:, 0].min(), 70.)

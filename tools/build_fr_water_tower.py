@@ -15,7 +15,7 @@ RIM = NAME + '_rim'
 STEEL = NAME + '_steel'
 JOINT = NAME + '_joint'
 GRAIN = VFS + '/regional_poles/concrete_grain.dds'
-SHAFT = [(2.73, -.40), (2.73, .18), (2.56, .28), (2.50, 24.82), (2.46, 25.42)]
+SHAFT = [(2.73, -2.), (2.73, .18), (2.56, .28), (2.50, 24.82), (2.46, 25.42)]
 TANK = [(2.44, 25.40), (2.60, 25.86), (4.85, 32.08), (5.44, 34.15),
         (5.63, 35.06), (5.63, 35.43), (5.46, 35.63), (2.25, 35.94), (.32, 36.)]
 
@@ -87,7 +87,7 @@ def tower(segments, near):
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     collision = Mesh(10)
-    collision.cylinder(CONCRETE, 0., 0., -.40, 25.75, 2.53)
+    body(collision, [(2.73, -2.), (2.73, .18), (2.53, .28), (2.53, 25.75)], CONCRETE)
     body(collision, [(2.53, 25.75), (4.85, 32.08), (5.59, 35.36), (.35, 36.)], CONCRETE)
     write_dae(OUT / f'{NAME}.dae', NAME, [(185, tower(36, True)), (42, tower(20, False)),
                                           (2, tower(12, False))], collision)

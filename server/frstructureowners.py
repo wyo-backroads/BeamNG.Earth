@@ -1,0 +1,212 @@
+"""French specialized structures. Resolve ownership before the building mesh and collision split.
+
+Use the same footprint tests on all building streams. A claim identifies what replaces a
+shell, not authority to remove anything else nearby. Keep a compact audit record only on
+request. Geometry tests use buildings' native oriented boxes and point-in-ring predicates.
+"""
+from dataclasses import dataclass
+import numpy as np
+
+import dnp
+import mapgeom
+
+
+@dataclass(frozen=True)
+class Claim:
+    kind: str
+    generator: str
+    xy: tuple
+    aliases: tuple
+    replaced: tuple
+    support: tuple
+    seat: str
+    collision: str
+    lods: tuple = ('near', 'far', 'skyline')
+
+
+def linked_parts(layers, ids):
+    """The same index used by _PartsOf. Do not suppress siblings of a matched *part*."""
+    import buildings
+    if not ids:
+        return frozenset()
+    related = set(ids)
+    for layer in layers:
+        if layer is None or 'building_id' not in layer.attrs:
+            continue
+        index = buildings._parts_index(layer)
+        for ident in ids:
+            related.update(str(layer.ids[i]) for i in index.get(ident, ()))
+    return frozenset(related)
+
+
+def _attr(f, i, name, default=''):
+    col = f.attrs.get(name)
+    if col is None or col[i] is None:
+        return default
+    return col[i]
+
+
+def number(f, i, name):
+    try:
+        return float(_attr(f, i, name, np.nan))
+    except (ValueError, TypeError):
+        return np.nan
+
+
+def _box(ring):
+    import buildings
+    if len(ring) < 3 or not np.isfinite(ring).all() or abs(buildings._area2(ring)) < 1.:
+        return None
+    return buildings.oriented_box(ring)
+
+
+GENERIC = ('', 'building', 'yes', 'unknown')
+
+
+def water_match(layer, i, tags, point, height, ring, outline):
+    """Tower centre already inside. A round cadastral shell can have *no* height,
+    or storeys inferred from a survey. An ordinary box still needs stronger evidence."""
+    import buildings
+    cls = str(_attr(layer, i, 'class'))
+    if _attr(layer, i, '_bdtopo_business', False):
+        cls = ''
+    if (cls == 'water_tower' or tags.get('man_made') == 'water_tower'
+            or tags.get('building') == 'water_tower'):
+        return True
+    if cls not in GENERIC + ('tower', 'service') or any(
+            tags.get(k) for k in ('amenity', 'shop', 'office', 'pump', 'pumping_station', 'power')):
+        return False
+    if tags.get('man_made') not in ('', None, 'tower'):
+        return False
+    bounds = _box(ring)
+    if bounds is None:
+        return False
+    centre, _, a, b = bounds
+    if not 1. <= b <= a <= 14. or dnp.hypot(*(centre - point)) > min(2., .40 * b):
+        return False
+    if outline is not None:
+        # A second polygon trace of the same tank, even with a different source height.
+        twin = _box(outline)
+        if twin is not None and .8 <= a/twin[2] <= 1.25 and .8 <= b/twin[3] <= 1.25:
+            return True
+    if len(ring) >= 8 and b >= .78 * a and .65 <= abs(buildings._area2(ring))/(8*a*b) <= .89:
+        radii = dnp.hypot(*(ring - centre).T)
+        return float(np.ptp(radii)) <= .30 * a
+    return (not tags and cls in GENERIC and height >= 15.
+            and abs(number(layer, i, 'height') - height) <= .1
+            and not np.isfinite(number(layer, i, 'num_floors')))
+
+
+def toll_aliases(layers, roofs, candidates, verified, claims):
+    """Check aligned copies and elevated cross-lane shells against a confirmed canopy.
+    Offices, customer facilities, genuine bridges and unrelated adjoining wings remain."""
+    import buildings
+    ids = set()
+    for ident, roof in roofs:
+        bounds = _box(roof)
+        if bounds is None:
+            continue
+        c, axis, a, b = bounds
+        pts = [p for p in verified if buildings._inside(roof, p)]
+        aliases = {ident}
+        for key, ring, elevated in candidates:
+            if key == ident:
+                continue
+            box = _box(ring)
+            if box is None:
+                continue
+            q, along, length, width = box
+            if abs(dnp.dot(axis, along)) < .92 and a > 1.3*b:
+                continue
+            delta = q - c
+            same = (abs(dnp.dot(delta, axis)) < .22*a and abs(dnp.dot(delta, [-axis[1], axis[0]])) < .25*b
+                    and .8*a <= length <= 1.2*a and .7*b <= width <= 1.3*b)
+            cross = [dnp.dot(np.subtract(p, c), axis) for p in pts if buildings._inside(ring, p)]
+            if same or (elevated and length >= .75*a and len(cross) > 1 and max(cross) - min(cross) > 4.):
+                aliases.add(key)
+        ids.update(aliases)
+        if claims is not None:
+            claims.append(Claim('toll_canopy', 'frtollsites', tuple(c), (ident,),
+                                tuple(sorted(linked_parts(layers, aliases))), tuple(map(tuple, roof)),
+                                'toll lane surface', 'specialized site or supported open canopy'))
+    return linked_parts(layers, ids)
+
+
+def _pylon_axes(frame, infrastructure):
+    """A *point* support on the mapped centreline of a suspension or stayed span.
+    Polygon supports can be the actual cable saddles (bridgetypes.mapped_towers)
+    and are deliberately not inferred duplicates."""
+    import worldprops as wp
+    points, routes = {}, {}
+    for f in infrastructure:
+        if f is None or 'class' not in f.attrs or 'tags' not in f.attrs:
+            continue
+        cls = wp._cls(f)
+        for i in np.flatnonzero((cls == 'bridge_support') & (f.kind == mapgeom.POINT)):
+            if wp._tags_of(f, i).get('bridge:support') != 'pylon':
+                continue
+            xy = wp._ring_xy(f, i, frame)
+            if xy is not None and wp._french_water(*wp._ll(frame, *xy[0])):
+                points[str(f.ids[i])] = xy[0]
+    if not points:
+        return
+    for f in infrastructure:
+        if f is None or 'class' not in f.attrs or 'tags' not in f.attrs:
+            continue
+        for i in np.flatnonzero((wp._cls(f) == 'bridge') & (f.kind == mapgeom.LINE)):
+            if wp._tags_of(f, i).get('bridge:structure') not in ('cable-stayed', 'suspension'):
+                continue
+            xy = wp._ring_xy(f, i, frame)
+            if xy is not None and len(xy) > 1:
+                routes[str(f.ids[i])] = xy
+    for ident, point in sorted(points.items()):
+        for route, xy in sorted(routes.items()):
+            d = dnp.hypot(*(xy - point).T)
+            j = int(np.argmin(d))
+            if d[j] > 1.:
+                continue
+            vec = xy[min(j + 1, len(xy) - 1)] - xy[max(j - 1, 0)]
+            length = dnp.hypot(*vec)
+            if length > 1.:
+                yield ident, route, point, vec / length
+                break
+
+
+def pylons(frame, layers, infrastructure, claims):
+    """Only matching tall twin footings flanking the same mapped pylon station."""
+    import worldprops as wp
+    ids = set()
+    for station, route, point, axis in _pylon_axes(frame, infrastructure):
+        x, y = point
+        legs = {}
+        for f in layers:
+            if f is None or 'height' not in f.attrs:
+                continue
+            bounds = f.boxes(frame)
+            for i in np.flatnonzero((f.kind == mapgeom.POLYGON) & (bounds[:, 0] <= x+38.) & (bounds[:, 2] >= x-38.)
+                                    & (bounds[:, 1] <= y+38.) & (bounds[:, 3] >= y-38.)):
+                h = number(f, i, 'height')
+                if (not h >= 35. or np.isfinite(number(f, i, 'num_floors'))
+                        or str(_attr(f, i, 'class')) not in GENERIC + ('service', 'tower', 'bridge_support')):
+                    continue
+                ring = wp._ring_xy(f, i, frame)
+                box = _box(ring) if ring is not None else None
+                if box is None:
+                    continue
+                c, _, a, b = box
+                if not 1. <= b <= a <= min(18., h / 6.) or abs(dnp.dot(c - point, axis)) > max(3., .65*a):
+                    continue
+                side = dnp.dot(c - point, [-axis[1], axis[0]])
+                if 3. <= abs(side) <= 38.:
+                    legs[str(f.ids[i])] = (side, h, a, b, ring)
+        for left, (l, h, a, b, ring) in sorted(legs.items()):
+            for right, (r, h2, a2, b2, other) in sorted(legs.items()):
+                if (l < 0. < r and abs(l+r) <= 12. and abs(h-h2) < h*.10
+                        and abs(a-a2) < a*.30 and abs(b-b2) < b*.30):
+                    if claims is not None and not {left, right} <= ids:
+                        claims.append(Claim('bridge_pylon', 'bridgetypes', tuple(point), (station, route),
+                                            tuple(sorted(linked_parts(layers, {left, right}))),
+                                            tuple(map(tuple, np.vstack((ring, other)))),
+                                            'bridge support', 'bridge structure'))
+                    ids.update((left, right))
+    return linked_parts(layers, ids)

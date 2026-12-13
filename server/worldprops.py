@@ -144,7 +144,21 @@ def tile_props(frame, tx, ty, md, elev, lamps=None, *, ground=None):
         lon = np.array([p["lon"] for p, use in zip(placed, missing) if use], np.float64)
         z[missing] = frame.geodetic_to_enu(lat, lon, np.asarray(elev(lat, lon), np.float64))[2]
     rows = []
+    towers = [(i, p) for i, p in enumerate(placed) if p['group'] == FR_WATER_GROUP]
+    for i, tower in towers:
+        if ground is not None:
+            z[i] = _water_base(tower, ground, z[i])
     for p, zz in zip(placed, z):
+        if p.get('mast_top'):
+            # A communications mast on the tank is a rooftop attachment. Its mapped
+            # top is above ground, not an extra full-sized tower at ground level.
+            for i, tower in towers:
+                if (tower['h'] < p['mast_top'] <= tower['h'] + 45.
+                        and dnp.hypot(p['x'] - tower['x'], p['y'] - tower['y']) < 2.):
+                    p['h'] = p['mast_top'] - tower['h']
+                    p['lift'] = CELL_LIFT * p['h'] / CELL_H
+                    zz = z[i] + tower['h']
+                    break
         row = [p["group"], round(p["x"], 2), round(p["y"], 2), round(float(zz) + p["lift"], 2),
                round(p["yaw"], 1), 1.0, round(p["h"], 2), round(p["rank"], 4)]
         if p.get("light") or p.get("mount_level") is not None:
@@ -644,16 +658,17 @@ def french_water_scene(frame, box):
     return lat.max() > 41.3 and lat.min() < 51.2 and lon.max() > -5.3 and lon.min() < 9.8
 
 
-def water_building_ids(frame, box, layers, infrastructure=()):
+def water_building_ids(frame, box, layers, infrastructure=(), *, claims=None):
     """Procedural shells that contain and identify a placed French ground tower."""
     if not french_water_scene(frame, box):
         return frozenset()
     import buildings
 
+    import frstructureowners as owners
     towers = []
     calais = _calais_water(frame, box)
     if calais is not None:
-        towers.append((CAL_WATER_IDS, calais, None, np.nan))
+        towers.append((CAL_WATER_IDS, calais, None, CAL_WATER[2], None))
     for feats in infrastructure:
         cls = _cls(feats) if feats is not None else None
         if cls is None:
@@ -666,48 +681,66 @@ def water_building_ids(frame, box, layers, infrastructure=()):
                 continue
             point = _centre(xy)
             ident = _water_ids(feats, i)
-            if ident and _french_water(*_ll(frame, *point)):
-                towers.append((ident, point, _tags_of(feats, i).get("ref:FR:ANFR"), _water_height(feats, i)))
+            if ident & CAL_WATER_IDS or not _french_water(*_ll(frame, *point)):
+                continue
+            towers.append((ident, point, _tags_of(feats, i).get("ref:FR:ANFR"), _water_height(feats, i),
+                           xy if len(xy) > 2 else None))
     skip = set()
-    if not towers:
-        return frozenset()
-    for feats in layers:
-        if feats is None or not len(feats.kind):
-            continue
-        bounds = feats.boxes(frame)
-        for ident, point, reference, height in towers:
+    for ident, point, reference, height, outline in towers:
+        matched = set()
+        for feats in layers:
+            if feats is None or not len(feats.kind):
+                continue
+            bounds = feats.boxes(frame)
             x, y = point
             candidates = np.flatnonzero((feats.kind == mapgeom.POLYGON) & (bounds[:, 0] <= x) & (bounds[:, 2] >= x)
                                         & (bounds[:, 1] <= y) & (bounds[:, 3] >= y))
             for i in candidates:
                 tags = _tags_of(feats, i)
                 exact = bool(_water_ids(feats, i) & ident) or bool(reference and tags.get("ref:FR:ANFR") == reference)
-                if not exact:
-                    # The building tiles can omit the registry tags on the tower footprint.
-                    # Require the same mapped height on a compact, otherwise untyped shell.
-                    attrs = feats.attrs
-                    heights, sources = attrs.get("height"), attrs.get("height_src")
-                    classes, floors = attrs.get("class"), attrs.get("num_floors")
-                    if (tags or not height >= 15. or sources is None or str(sources[i]) != "OpenStreetMap"
-                            or heights is None or not abs(heights[i] - height) <= .1
-                            or classes is not None and str(classes[i]) not in ("", "building", "yes", "unknown")
-                            or floors is not None and np.isfinite(floors[i])):
-                        continue
                 for part in feats.parts(i):
                     if not part or len(part[0]) < 4:
                         continue
                     ring = np.column_stack(mapgeom.enu_xy(feats, frame, np.asarray(part[0])))
-                    if not exact:
-                        centre, _, half_length, half_width = buildings.oriented_box(ring)
-                        if (not 1. <= half_width <= half_length <= 14.
-                                or np.linalg.norm(centre - point) > min(2., .40 * half_width)):
-                            continue
-                    if buildings._inside(ring, point) and not any(
+                    if not buildings._inside(ring, point) or any(
                             buildings._inside(np.column_stack(mapgeom.enu_xy(feats, frame, np.asarray(hole))), point)
                             for hole in part[1:]):
-                        skip.add(str(feats.ids[i]))
+                        continue
+                    if exact or owners.water_match(feats, i, tags, point, height, ring, outline):
+                        matched.add(str(feats.ids[i]))
                         break
+        matched = owners.linked_parts(layers, matched)
+        skip.update(matched)
+        if claims is not None:
+            claims.append(owners.Claim('water_tower', 'worldprops', tuple(point), tuple(sorted(ident)),
+                                       tuple(sorted(matched)), tuple(map(tuple, outline)) if outline is not None else (),
+                                       'rendered terrain at concrete shaft', FR_WATER_GROUP))
     return frozenset(skip)
+
+
+# tools/build_fr_water_tower.py. Z=0 is the finished pad, not the foot of
+# the buried skirt. Sample the shaft perimeter and interior, not the wider bowl.
+FR_PAD_RADIUS, FR_SKIRT = 2.73, 2.
+
+
+def water_support(x, y, height):
+    circle = np.array([(dmath.cos(k*dmath.pi/8.), dmath.sin(k*dmath.pi/8.)) for k in range(16)])
+    radius = FR_PAD_RADIUS * height / FR_WATER_H
+    return np.vstack((np.zeros((1, 2)), circle[::2]*.5, circle))*radius + [round(x, 2), round(y, 2)]
+
+
+def _water_base(p, ground, centre):
+    xy = water_support(p['x'], p['y'], p['h'])
+    heights = np.asarray(ground(*xy.T), np.float64)
+    if not np.isfinite(heights).all():
+        import revisit
+        revisit.fault(here=True)
+        return centre
+    scale = p['h'] / FR_WATER_H
+    # The door sill sits 20 cm above the apron. Keep the door above the high side,
+    # within the foundation's reach on the low side. Leave flat sites untouched.
+    return min(max(float(centre), float(heights.max()) - .14*scale),
+               float(heights.min()) + (FR_SKIRT - .05)*scale)
 
 
 def _towers(frame, feats, rows, box, placed):
@@ -743,9 +776,14 @@ def _towers(frame, feats, rows, box, placed):
             if ground and _french_water(la, lo):
                 if not geotiles.box_owns(box, x, y):
                     continue
-                group, h, lift = FR_WATER_GROUP, FR_WATER_H * water_scale(feats, i, FR_WATER_H), 0.
+                height = _water_height(feats, i)
+                group, h, lift = FR_WATER_GROUP, height if 10. <= height <= 120. else FR_WATER_H, 0.
         placed.append({"group": group, "x": x, "y": y, "lat": la, "lon": lo, "lift": lift, "h": h, "ground": ground,
                        "yaw": _hash(fid, "yaw") * 360.0, "rank": 0.0})
+        if group == 'celltower' and not ground and _french_water(la, lo):
+            tags = _tags_of(feats, i)
+            if tags.get('min_height') and tags.get('man_made') == 'mast':
+                placed[-1]['mast_top'] = _water_height(feats, i)
 
 
 def _billboards(frame, feats, rows, box, roads_xy, placed):

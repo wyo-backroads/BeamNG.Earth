@@ -7649,14 +7649,18 @@ def _road_tile_model_ids(lat, lon, cache_dir):
             yield mid
 
 
-def _specialized_building_ids(frame, box, cells, *, compact=None):
+def _specialized_building_ids(frame, box, cells, *, compact=None, claims=None):
     """Resolve specialized structure ownership before selecting generic building LODs."""
     import worldprops
+    import frstructureowners as owners
 
     layers = [cell.layers.get(name) for cell in cells for name in ("buildings", "building_parts")]
     infra = [cell.layers.get("infrastructure") for cell in cells]
-    return stock_toll_roof_ids(frame, box, layers, compact=compact), worldprops.water_building_ids(
-        frame, box, layers, infra)
+    tolls = stock_toll_roof_ids(frame, box, layers, compact=compact, claims=claims)
+    dedicated = worldprops.water_building_ids(frame, box, layers, infra, claims=claims)
+    if worldprops.french_water_scene(frame, box):
+        dedicated |= owners.pylons(frame, layers, infra, claims)
+    return tolls, dedicated
 
 
 def road_tile_items(
@@ -7705,8 +7709,8 @@ def road_tile_items(
     use_land = any(f is not None and "_bdtopo_business" in f.attrs for f in building_layers) \
         or francehouses.needs_residential_land(frame, box)
     fallback_roofs = {}
-    stock_roofs, water_ids = _specialized_building_ids(frame, box, cds, compact=fallback_roofs)
-    skip = frozenset(skip) | water_ids
+    stock_roofs, dedicated_ids = _specialized_building_ids(frame, box, cds, compact=fallback_roofs)
+    skip = frozenset(skip) | dedicated_ids
     if toll_plazas is not None:
         import frtollsites
 
@@ -8272,10 +8276,10 @@ def far_toll_roof_stamp(frame, box):
         return ()
     import frtollsource
 
-    return ('fr-toll-far-roofs-v4', frtollsource.version())
+    return ('fr-toll-far-roofs-v5', frtollsource.version())
 
 
-def stock_toll_roof_ids(frame, box, layers, *, compact=None):
+def stock_toll_roof_ids(frame, box, layers, *, compact=None, claims=None):
     """Exact stock toll roofs excluded from template meshes, and optionally their compact near footprints."""
     points, known = _stock_toll_points(frame, box)
     if not points and known is None:
@@ -8285,20 +8289,24 @@ def stock_toll_roof_ids(frame, box, layers, *, compact=None):
     import unicodedata
     import railtags
     from frtollsites import open_roof, untyped_roof
+    import frstructureowners as owners
 
     skips = set()
+    roofs, copies = [], []
     verified = tuple(p for p, road_member in points if road_member)
     for layer in layers:
         if layer is None or not len(layer.kind):
             continue
         classes, names, tags, ways, minima = (layer.attrs.get(k) for k in
                                               ('class', 'name', 'tags', 'src_record', 'min_height'))
-        if classes is None and tags is None:
+        if classes is None and tags is None and not verified:
             continue
         cls = np.asarray(classes) if classes is not None else np.full(len(layer.kind), '')
         candidates = cls == 'roof'
         if tags is not None or verified:
             candidates |= np.isin(cls, ('', 'yes', 'building', 'unknown'))
+            if verified and '_bdtopo_business' in layer.attrs:
+                candidates |= layer.attrs['_bdtopo_business'] == 1
         outline = layer.boxes(frame)
         locations = [p for p, _ in points] + ([known] if known is not None else [])
         lo, hi = np.min(locations, axis=0), np.max(locations, axis=0)
@@ -8318,7 +8326,7 @@ def stock_toll_roof_ids(frame, box, layers, *, compact=None):
             if not isinstance(raw, dict):
                 raw = {}
             explicit = open_roof(str(cls[i]), raw)
-            if not explicit and (raw or not verified):
+            if not explicit and not verified:
                 continue
             tagged = raw.get('barrier') == 'toll_booth' or raw.get('amenity') in ('toll_booth', 'toll_plaza')
             name = str(raw.get('name') or (names[i] if names is not None else ''))
@@ -8327,7 +8335,7 @@ def stock_toll_roof_ids(frame, box, layers, *, compact=None):
             if not candidates:
                 continue
             elevated = minima is not None and minima[i] > .50
-            functional = (elevated or raw.get('bridge') not in (None, '', 'no', '0', 'false')
+            functional = (raw.get('bridge') not in (None, '', 'no', '0', 'false')
                           or raw.get('man_made') == 'bridge' or raw.get('wall') == 'yes'
                           or (not tagged and bool(raw.get('amenity') or raw.get('public_transport') or raw.get('shop'))))
             if functional:
@@ -8337,15 +8345,22 @@ def stock_toll_roof_ids(frame, box, layers, *, compact=None):
                 continue
             outer = np.asarray(parts[0][0], np.float64)
             ring = np.column_stack(mapgeom.enu_xy(layer, frame, outer))
+            level = owners.number(layer, i, 'level')
+            if (verified and not name and not np.isfinite(owners.number(layer, i, 'num_floors'))
+                    and not raw.get('office') and not raw.get('tourism')):
+                copies.append((ident, ring, elevated or level > 0))
+            if elevated:
+                continue
             owns = (any(_inside(ring, p) for p in candidates) if explicit
                     else untyped_roof(layer, i, str(cls[i]), raw, ring, verified))
             if owns:
                 skips.add(ident)
+                roofs.append((ident, ring))
                 if (compact is not None and not reviewed and
                         dnp.hypot(*np.ptp(ring, axis=0)) <= STOCK_TOLL_FALLBACK_SPAN_M):
                     height = layer.attrs.get('height')
                     compact[ident] = (ring, None if height is None else height[i])
-    return frozenset(skips)
+    return owners.toll_aliases(layers, roofs, copies, verified, claims) | frozenset(skips)
 
 
 def _compact_toll_fallbacks(frame, box, ground, roofs, carriageways, decks):
