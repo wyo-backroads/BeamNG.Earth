@@ -106,6 +106,15 @@ class ShouldersTest(unittest.TestCase):
         self.assertEqual({round(r[2], 1) for r in rows}, {-3.4, 9.8})
         self.assertEqual({round(r[2], 1) for r in render(sp=link)}, {-3.4, 3.4})
 
+    def test_ground_probes_batched_across_independent_sections(self):
+        calls = []
+        def ground(xy):
+            calls.append(len(xy))
+            return np.zeros(len(xy))
+        self.assertEqual(render(other=[('second', TWO, LINE+[0., 48., 0.], 1.5)], ground=ground), [])
+        self.assertEqual(len(calls), 1)
+        self.assertGreater(calls[0], 900)  # both ~100 station runs, five probes per station
+
     def test_neighbouring_lower_road_triggers_protection(self):
         rural = TWO._replace(cls='residential', lanes=1, width=4., kmh=30)
         other = [('rural', rural, LINE+[0., -14., -4.], 1.5)]

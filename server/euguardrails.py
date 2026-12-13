@@ -315,7 +315,10 @@ def _verge_forest_rows(frame, sites, elev, module_length, module_step, clearance
     valid = np.ones(len(sites), bool)
     french = np.array([normal is not None for normal in french_normals], bool)
     try:
-        heights = ground(samples.reshape(-1, 3)).reshape(-1, 3)
+        if french_ground is not None and len(french) and french.all():
+            heights = np.empty((len(sites), 3))
+        else:
+            heights = ground(samples.reshape(-1, 3)).reshape(-1, 3)
         if french.any():
             normals = np.stack([normal for normal in french_normals if normal is not None])
             sample = ground
@@ -375,6 +378,7 @@ def extend(frame,roads,box,elev,mapped,decks=(),*,context=None,gore_plans=(),fre
     all_french_normals = []
     french = near_france(frame, box)
     shoulders = None
+    conditional = []
     holds = {}
     for plan in gore_plans:
         for rail in plan.rails:
@@ -405,7 +409,8 @@ def extend(frame,roads,box,elev,mapped,decks=(),*,context=None,gore_plans=(),fre
                 after = f._at(line, stations+g.MODULE_LENGTH_M/2)[0]
                 chord = after[:, :2] - before[:, :2]
                 tans = chord / np.maximum(dnp.norm(chord, axis=1)[:, None], 1e-9)
-        left_hand = not french_only and country_at(frame,pts[len(pts)//2]) in LEFT_HAND
+        country_mid = 'FR' if french_only else country_at(frame, pts[len(pts)//2])
+        left_hand = country_mid in LEFT_HAND
         side = (1 if left_hand else -1) * (spec.dir or 1)
         # On a main one-way carriageway the median is handled by medians.py.
         sides = (side, -side) if french_only and (spec.link or not spec.oneway) else (side,)
@@ -424,18 +429,20 @@ def extend(frame,roads,box,elev,mapped,decks=(),*,context=None,gore_plans=(),fre
                     terminals[index] = 'start' if (side > 0) == rail.forward else 'end'
             if french_only and len(owned):
                 owned = owned[_french_stations(frame, verge[owned])]
-            keep = None
+            keep, deferred = None, False
             if french and len(owned) and getattr(spec, 'france', False):
                 import franceroads
                 import frshoulders
                 if franceroads.enabled(spec):
                     if shoulders is None:
                         shoulders = frshoulders.Context(roads, decks, **(roadside or {}))
-                    keep = shoulders.keep(frame, elev, french_ground, fid, spec, line, stations, side, verge, normals, owned)
+                    keep, deferred = shoulders.keep(fid, spec, line, stations, side, verge, normals, owned)
+            french_mask = (_french_stations(frame, verge[owned]) if keep is not None and not french_only
+                           and country_mid == 'FR' else None)
             accepted, profile, parts, french_normals = [], [], [], []
             for pos, i in enumerate(owned):
                 q, t, n = verge[i], tans[i], normals[i]
-                country = 'FR' if french_only else country_at(frame,q)
+                country = 'FR' if french_only or (french_mask is not None and french_mask[pos]) else country_at(frame,q)
                 if country not in PROFILES:continue
                 if country == "FR" and keep is not None and not keep[pos]:continue
                 yaw = dmath.atan2(t[1], t[0])
@@ -450,6 +457,8 @@ def extend(frame,roads,box,elev,mapped,decks=(),*,context=None,gore_plans=(),fre
                 group_key = country, terminals.get(i, 'run') if country == 'FR' else 'run'
                 if group_key not in groups:
                     groups[group_key] = group_index(country, str(fid), group_key[1])
+                if deferred and country == 'FR':
+                    conditional.append((len(sites)+len(accepted), keep, pos))
                 accepted.append(i)
                 profile.append(groups[group_key])
                 parts.append(group_key[1])
@@ -463,6 +472,11 @@ def extend(frame,roads,box,elev,mapped,decks=(),*,context=None,gore_plans=(),fre
             road_grade = side * (after[:, 2] - before[:, 2]) / g.MODULE_LENGTH_M
             sites.extend(zip(profile, verge[accepted], tans[accepted]*side, road_grade, parts))
             all_french_normals.extend(french_normals)
+    if conditional:
+        shoulders.resolve(frame, elev, french_ground)
+        rejected = {i for i, mask, pos in conditional if not mask[pos]}
+        sites = [site for i, site in enumerate(sites) if i not in rejected]
+        all_french_normals = [n for i, n in enumerate(all_french_normals) if i not in rejected]
     result = _verge_forest_rows(frame, sites, elev, g.MODULE_LENGTH_M, g.MODULE_STEP_M, clearance, all_french_normals,
                                 french_ground)
     return sos_access(localize(frame, list(mapped) + result), phones, rsegs, french_ground)

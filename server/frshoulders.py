@@ -29,6 +29,7 @@ class Context:
     """One local set of access corridors and obstacles for the whole road tile."""
     def __init__(self, nearby, decks, *, walks=(), walls=(), tunnels=(), drives=(), widened=()):
         self.nearby = nearby
+        self.pending = []
         access = list(drives)
         self.widened = furniture.RoadClearance(widened)._fast if widened else None
         access.extend((wk['pts'], float(wk.get('w') or 1.5)) for wk in walks if 'pts' in wk)
@@ -85,16 +86,16 @@ class Context:
                              & (np.abs(rel[:, :, 2] - along * direction[:, 2]) < 1.4)).any(1)
         return reserved
 
-    def keep(self, frame, elev, ground, fid, spec, line, stations, side, verge, normals, owned):
-        """A filtered station index, preserving mapped rows and the opposite traffic stream."""
+    def keep(self, fid, spec, line, stations, side, verge, normals, owned):
+        """A station mask and whether its final values depend on the batched terrain query."""
         # A full 3 m module plus the 45 cm inward support adjustment must stay clear.
         safe = ~self.clear.near(verge[owned, :2], 2.05)
         if spec.link and spec.oneway and side == spec.dir and franceroads.freeway_link(spec):
             points = verge[owned].copy()
             points[:, :2] -= normals[owned] * (spec.width / 2 + 1.)
-            return safe & ~self._paired(fid, spec, points, normals[owned])
+            return safe & ~self._paired(fid, spec, points, normals[owned]), False
         if not spec.oneway or spec.link or spec.cls != 'motorway' or franceroads.paint_layout(spec)[1] != 2:
-            return safe
+            return safe, False
         # Four or more consecutive 2.8 m modules with lead-in and run-out.
         # Read a halo across ownership boundaries for the runs and short gaps.
         fast = (spec.kmh or 130) > 110
@@ -117,10 +118,31 @@ class Context:
         if len(need):
             offsets = np.array([-1., 1., 4., reach-1., 13.])
             probes = q[need, None] + normal[need, None] * offsets[None, :, None]
-            xy = probes.reshape(-1, 2)
-            z = (ground(xy) if ground is not None else droprails._ground(frame, elev, xy)).reshape(probes.shape[:2])
+            # The terrain callback grades the complete DEM neighbourhood. Sample
+            # every pending carriageway in a single batch before emitting modules.
+            self.pending.append((probes, safe, danger, need, approach, owned - i0))
+            return safe, True
+        return safe & (approach | droprails.runs(danger, lead=6))[owned-i0], False
+
+    def resolve(self, frame, elev, ground):
+        """Finish deferred terrain checks in place on the station masks."""
+        from dem import DemUnavailable
+        import revisit
+
+        probes = np.concatenate([p[0] for p in self.pending])
+        xy = probes.reshape(-1, 2)
+        try:
+            heights = (ground(xy) if ground is not None else droprails._ground(frame, elev, xy)).reshape(probes.shape[:2])
+        except DemUnavailable:
+            # Keep the conservative pre-existing shoulder coverage until the retry.
+            revisit.fault(here=True)
+            return
+        start = 0
+        for probes, safe, danger, need, approach, indices in self.pending:
+            z = heights[start:start+len(need)]
+            start += len(need)
             drops = z[:, :1] - z[:, 1:]
             # Abrupt steps, substantial fills over 25%, or a cut face in the safety zone.
             danger[need] = ((drops[:, 0] > 1.) | (drops.max(axis=1) > 4.)
                             | (drops[:, :3].min(axis=1) < -3.) | ~np.isfinite(z).all(axis=1))
-        return safe & (approach | droprails.runs(danger, lead=6))[owned-i0]
+            safe &= (approach | droprails.runs(danger, lead=6))[indices]
