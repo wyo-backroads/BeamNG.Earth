@@ -66,6 +66,28 @@
       {}
     ]
   },
+  "bne_fr_j11_white": {
+    "name": "bne_fr_j11_white",
+    "mapTo": "bne_fr_j11_white",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "92a68977-8dee-5fcc-94fe-bb3e069b5d4b",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.75,
+          0.76,
+          0.72,
+          1.0
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.45
+      },
+      {},
+      {},
+      {}
+    ]
+  },
   "bne_eur_white": {
     "name": "bne_eur_white",
     "mapTo": "bne_eur_white",

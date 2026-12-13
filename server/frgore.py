@@ -10,7 +10,10 @@ import dnp
 import geotiles
 
 MODELS = (("fr_j14a", 1.0, 1.70), ("fr_j14a_small", 0.5, 1.20))  # group, radius and height (m)
-COMPANION = ("fr_j14_post", .065, .65)
+# IISR 1, art. 9-2 I/J. One low-detail prop per station, no rigid collision.
+J11 = ("fr_j11", .08, .75)
+J12 = ("fr_j12", .08, .75)
+COMPANION = J12
 SEARCH_M = 150.0
 EDGE_PAD_M = 1.35
 RAIL_SETBACK_M = 3.0
@@ -322,3 +325,76 @@ def owned_rows(plans, box):
 
 def place(frame, roads, box, country_at, ground=None, decks=(), guardrails=(), obstacles=None):
     return owned_rows(plan(frame, roads, box, country_at, ground, decks, guardrails, obstacles), box)
+
+
+def flexible_sites(ids, support, widths, hatch, outward, out):
+    '''Use only complete ground chevrons accepted by the pavement sampler.
+    The two painted edges meet at the narrow end. A link travelling away
+    from that end is a divergence. A merge gets white guides only.
+    '''
+    import franceroads as fr
+    import rampmerges
+
+    # Do not guess a source section on either side of a partial deck.
+    if len(support) != 2:
+        return
+    (_, main, axis, _), (_, ramp, arm, _) = support
+    if not (main.oneway and main.dir and fr.freeway_link(ramp) and ramp.dir):
+        return
+    # French chevrons stop 2u before a 3u solid channel. Stand 50 cm
+    # beyond that channel, inside the painted hatched zone.
+    a, _, b = hatch
+    width = dnp.norm(a[:2]-b[:2])
+    if width < .90:
+        return
+    point = b + (a-b) * ((.50 - 3.5*fr.unit(main)) / width)
+    tangents = []
+    for line, sp in ((axis, main), (arm, ramp)):
+        at, near, tangent, _, dist = rampmerges.project(line, point)
+        w = widths[id(line)]
+        if np.ndim(w):
+            w = dnp.interp(at, fr.stations(line), w)[0]
+        if dist[0] < w/2. - fr.edge_inset(sp) + .35 or abs(near[0, 2]-point[2]) > .45:
+            return
+        tangents.append(tangent[0] * sp.dir)
+    if dnp.dot(*tangents) < .76:
+        return
+    diverges = dnp.dot(tangents[1], outward) > 0.
+    out.append((ids, J12 if diverges else J11, point))
+
+
+def flexible_rows(sites, roads, box, country_at, ground, decks=(), guardrails=(), obstacles=None,
+                  candidate_clear=None, plans=()):
+    '''Per-tile ownership at the actual post. Reuse the J14 clearance pass
+    and final terrain. Flexible visual guides never displace restraints.
+    '''
+    if not sites:
+        return []
+    import euguardrails
+    import furniture
+
+    barriers = euguardrails._rail_segments(guardrails)
+    rows, used = [], [np.asarray(p.row[1:3]) for p in plans]
+    nearby = [(fid, sp.width/2., line[:, :2]) for fid, sp, line, _ in roads if sp and len(line) >= 2]
+    for ids, (group, radius, height), point in sites:
+        x, y, h = point
+        q = point[:2]
+        if not geotiles.box_owns(box, x, y) or country_at(x, y, h) != 'FR':
+            continue
+        if any(dnp.norm(q-p) < 2. for p in used):
+            continue
+        if any(fid not in ids and furniture._seg_dist_min(q, line) < edge+.5 for fid, edge, line in nearby):
+            continue
+        if any(furniture._seg_dist_min(q, np.asarray(line)[:, :2]) < np.max(half)+.5 for line, half in decks):
+            continue
+        if (euguardrails._near_barrier(q, barriers, radius+.65) or
+                (obstacles is not None and not obstacles.clear(q, radius+.30)) or
+                (candidate_clear is not None and not candidate_clear(q))):
+            continue
+        used.append(q)
+        rows.append([group, float(x), float(y), float(h), 0., 1., height, 0.])
+    if rows and ground is not None:
+        xy = np.asarray([r[1:3] for r in rows])
+        for r, z in zip(rows, np.asarray(ground(*xy.T)).ravel()):
+            r[3] = float(z)
+    return [r for r in rows if math.isfinite(r[3])]

@@ -15081,7 +15081,7 @@ def _cut_ends(ch, line, box):
         ch[f"ct{e}"] = [round(float(nrm[0]), 6), round(float(nrm[1]), 6)]
 
 
-def _french_gore_chunks(rows, box, width_of, *, ground_fills=(), fixed=False, channels=None, forks=None):
+def _french_gore_chunks(rows, box, width_of, *, ground_fills=(), fixed=False, channels=None, forks=None, post_sites=None):
     """Paint a French gore only where the release already carries pavement."""
     import franceroads
     import markings
@@ -15125,6 +15125,10 @@ def _french_gore_chunks(rows, box, width_of, *, ground_fills=(), fixed=False, ch
             if kind == "stripe":
                 if not on_pavement.all():
                     continue
+                if post_sites is not None and not fixed:
+                    import frgore
+                    channel = strokes[0][2]
+                    frgore.flexible_sites(ids, support, widths, line, channel[-1, :2]-channel[0, :2], post_sites)
                 parts = [line[:2], line[1:]]
             else:
                 # Keep supported channel runs. A single off-pavement point
@@ -16593,12 +16597,12 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                 return taper_widths(spec.width, tp, tlo, tla)
         return None
 
-    gore_channels = {}
+    gore_channels, flex_posts = {}, []
     if french_ramps:
         fills = ([(half, line) for kind_, half, line in markings.gores(roads, ramp_filter=french_ramp) if kind_ == "fill"]
                  if terrain_paint and v3 is None else ())
         chunks.extend(_french_gore_chunks(roads, box, widths_at, ground_fills=fills,
-                                         channels=gore_channels, forks=forks))
+                                         channels=gore_channels, forks=forks, post_sites=flex_posts if props is not None and walks is not None else None))
 
     # Check raised medians against widening at nearby turn lanes, including
     # pavement belonging to a road later in the loop.
@@ -17403,7 +17407,7 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                 import delineators
 
                 # (deferred: off the tracks' beds as furniture.place's own rows; Codex's review)
-                if gore_input is not None and gore_planners is None:
+                if (gore_input is not None or flex_posts) and gore_planners is None:
                     plan_gores(guardrail_rows, extra_pavement)
                 props.extend(furniture.off_rail_beds(delineators.motorway_verges(
                     roads, own_box, country_at, guardrail_rows, [*sign_decks, *extra_pavement], ground=ground, bands=bands), rail_beds))
@@ -17673,13 +17677,18 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
 
             bed = fast.Others(list(rail_beds)) if rail_beds else None
             clear = (lambda point: bed.clear(point, None, furniture.CLEAR_OTHER_M)) if bed is not None else None
-            plans = frgore.plan(frame, roads, own_box, country_at, ground, [*sign_decks, *extra_pavement],
-                                mapped_rows, sign_obstacles, prepared=gore_input, candidate_clear=clear,
-                                widened=median_clearance_out or (), cover_fn=cover_fn)
-            props.extend(frgore.owned_rows(plans, own_box))
+            plans = []
+            excluded = [*sign_decks, *extra_pavement]
+            if gore_input is not None:
+                plans = frgore.plan(frame, roads, own_box, country_at, ground, excluded,
+                                    mapped_rows, sign_obstacles, prepared=gore_input, candidate_clear=clear,
+                                    widened=median_clearance_out or (), cover_fn=cover_fn)
+                props.extend(frgore.owned_rows(plans, own_box))
+            props.extend(frgore.flexible_rows(flex_posts, roads, own_box, country_at, ground, excluded,
+                                              mapped_rows, sign_obstacles, clear, plans))
             return plans
 
-        if gore_input is not None and gore_planners is not None:
+        if (gore_input is not None or (french and flex_posts)) and gore_planners is not None:
             gore_planners.append(plan_gores)
 
         def plan_wrongway(mapped_rows, extra_pavement):

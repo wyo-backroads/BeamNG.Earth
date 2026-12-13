@@ -68,4 +68,6 @@ return {
   fr_j14a = { '/levels/beamng_earth/art/shapes/beamngEarth/europe_road_details/bne_fr_j14a', 1.7, 1000, true },
   fr_j14a_small = { '/levels/beamng_earth/art/shapes/beamngEarth/europe_road_details/bne_fr_j14a_small', 1.2, 1000, true },
   fr_j14_post = { '/levels/beamng_earth/art/shapes/beamngEarth/europe_road_details/bne_fr_j14_post', 0.65, 500, true },
+  fr_j11 = { '/levels/beamng_earth/art/shapes/beamngEarth/europe_road_details/bne_fr_j11', 0.75, 500, true },
+  fr_j12 = { '/levels/beamng_earth/art/shapes/beamngEarth/europe_road_details/bne_fr_j12', 0.75, 500, true },
 }
