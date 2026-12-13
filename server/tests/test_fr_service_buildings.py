@@ -1,10 +1,14 @@
 """Facility ownership in the production building planner, including French tile edges."""
+from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import patch
 
 import numpy as np
 
 import buildings as b
+import cdae
+import revisit
 import francehouses
 import frservicebuildings as kit
 import frservices
@@ -51,6 +55,58 @@ class Facilities(unittest.TestCase):
         for mesh in (full, lite, collision):
             self.assertTrue(np.isfinite(mesh[0]).all())
             self.assertAlmostEqual(max(mesh[0][:, 2]), 10.2, places=3)
+
+    def test_issis_inventory_roofs_in_exported_shapes(self):
+        # Synthetic footprints over the two actual inventory POIs. Include both
+        # LODs in one shape so the material remap in buildings.write is tested.
+        frame = geodesy.EnuFrame(44.09569, 3.02093)
+        rows = [('toilets', box(103., 19., 12., 10.), {'class': ''}),
+                ('food', box(145., -43., 23., 10.), {'class': ''})]
+        layer = feats('buildings', rows, mg.POLYGON, frame)
+        with patch.object(francehouses, 'ON', True):
+            items = b.tile_buildings(frame, 60., -70., 175., 45., [layer, layer], elev)
+        self.assertCountEqual([spec.fr_service.uses for spec, *_ in items], [('food',), ('toilets',)])
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'shops.cdae'
+            for sky in (None, False, True):
+                models = (b.build_parts(items, with_lod=True) if sky is None else
+                          b._sky_mesh(b._sky_simplify(items, copy=True), day=sky))
+                b.write(str(path), models)
+                data = cdae.decode(cdae.plain(path.read_bytes()))
+                self.assertEqual(len(data['meshes']), 2 if sky is None else 1)
+                for mesh in data['meshes']:
+                    p, uv, tri, mi = cdae.drawn_triangles([mesh])
+                    for spec, _, ground in items:
+                        top = np.all(np.isclose(p[tri, 2], ground + spec.height), axis=1)
+                        self.assertEqual(top.sum(), 2)
+                        names = {data['materials'][i]['name'] for i in mi[top]}
+                        if sky is None:
+                            self.assertEqual(names, {'bne_fr_bld_roof_flat'})
+                            np.testing.assert_allclose(uv[tri[top]], p[tri[top], :2] / 4., atol=1e-5)
+                        else:
+                            self.assertEqual(names, {'bne_fr_bld_marble'})
+                            np.testing.assert_allclose(uv[tri[top]], .5)
+
+    def test_mapped_glazing_and_solar_survive_the_facility_fit(self):
+        for tag, material in [('glass', 'bne_fr_bld_glasshouse'), ('solar_panels', 'bne_fr_bld_roof_metal')]:
+            rows = [('a', box(10, 0, 17, 11), {'class': 'retail', 'roof_shape': 'flat', 'roof_material': tag})]
+            for sites in ([], [SITE]):
+                items = tile(rows, sites=sites)
+                (spec, _, ground), = items
+                self.assertEqual(bool(spec.fr_service), bool(sites))
+                for lite in (False, True):
+                    p, _, tri, mi, mats, _ = b.build(items, lite=lite)
+                    top = np.all(np.isclose(p[tri, 2], ground + spec.height), axis=1)
+                    self.assertIn(material, {mats[i] for i in mi[top]})
+
+    def test_legacy_service_mesh_cache_misses(self):
+        with patch.object(kit, 'sites', return_value=[SITE]):
+            parts = kit.cache_parts(FRAME, (-80, -80, 80, 80))
+        with tempfile.TemporaryDirectory() as directory, patch.object(revisit, 'ON', True):
+            old = revisit.key('roads', 'fr-aire-buildings-v2', frservices.facility_version())
+            self.assertTrue(revisit.store(directory, 'roads', old, {'roof': b'old'}))
+            self.assertIsNotNone(revisit.load(directory, 'roads', old))
+            self.assertIsNone(revisit.load(directory, 'roads', revisit.key('roads', *parts)))
 
     def test_rest_areas_do_not_get_invented_shops(self):
         rows = [('a', box(10, 0, 10, 6), {'class': 'toilets'}),

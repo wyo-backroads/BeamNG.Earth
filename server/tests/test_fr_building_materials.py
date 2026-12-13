@@ -23,6 +23,13 @@ def names(mesh):
 
 
 class FrenchBuildingMaterialsTest(unittest.TestCase):
+    def test_unqualified_roof_materials_do_not_resolve_to_windows(self):
+        looks = buildings._Looks(.5)
+        for name in buildings.ROOF_TINTS:
+            with self.subTest(material=name):
+                self.assertEqual(looks[name], looks[f'{name}|0'])
+                self.assertEqual(buildings.MATERIALS[looks[name][0]], name)
+
     def test_mixed_tile_preserves_french_materials_and_source_uvs(self):
         attrs = {"class": "apartments", "height": 15., "num_floors": 5,
                  "roof_shape": "gabled", "roof_material": "roof_tiles", "facade_material": "brick"}

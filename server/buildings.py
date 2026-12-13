@@ -215,6 +215,11 @@ WALL_TINTS = {               # houses with plain walls and laid-over windows: th
 for _m, _cs in list(ROOF_TINTS.items()) + list(WALL_TINTS.items()):
     for _k, _c in enumerate(_cs):
         LOOKS[f"{_m}|{_k}"] = (_m, _c)
+# Kits can request a roofing material without a tint. Register its default
+# in the shared table used for detailed surfaces and skyline colours. A bare
+# roof name otherwise falls through to the plaster-and-windows atlas.
+for _m in ROOF_TINTS:
+    LOOKS[_m] = LOOKS[f"{_m}|0"]
 # stained wood boards (Alpine chalets; kept apart from the siding tints' indices): larch brown, dark brown, grey-brown
 WOOD_TINTS = ((0.62, 0.44, 0.30), (0.46, 0.33, 0.24), (0.58, 0.52, 0.46))
 for _k, _c in enumerate(WOOD_TINTS):
@@ -1791,7 +1796,10 @@ def _plan(ring, attrs, neighbours, lat, lon, look, town, dense, west_town, alpin
     elif rmat in ("concrete", "cement", "tar_paper", "bitumen", "asphalt", "felt", "gravel"):
         roof_mat = f"{ROOF_FLAT}|{int(_hash01(seed, 'roof') * len(ROOF_TINTS[ROOF_FLAT]))}"
     elif rmat == "glass":
-        roof_mat = f"{OFFICE}|0"
+        # The French office texture is an atlas of storeys and shopfronts.
+        # Use continuous glazed panels for roof lights and glazed roofs.
+        roof_mat = (custom_look(GLASSHOUSE, (1., 1., 1.))
+                    if frbuildingmaterials.at(*attrs.get("_fr_location", (lat, lon))) else f"{OFFICE}|0")
     elif rmat in ("eternit", "asbestos", "fibre_cement"):        # (corrugated fibre cement: pale grey)
         roof_mat = custom_look(ROOF_METAL, (0.62, 0.62, 0.60))
     elif rmat == "plastic":

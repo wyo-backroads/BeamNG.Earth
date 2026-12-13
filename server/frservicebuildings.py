@@ -36,7 +36,7 @@ def cache_parts(frame, box):
         return ()
     import frservices
 
-    return ('fr-aire-buildings-v2', frservices.facility_version())
+    return ('fr-aire-buildings-v3', frservices.facility_version())
 
 
 def _facility(ring, kind, areas, origin):
@@ -72,16 +72,20 @@ def fit(spec, attrs, areas, origin):
     if not h or not np.isfinite(h):
         h = spec.height if profile.uses[0] == 'lodging' else 3.4 if profile.uses[0] == 'toilets' else 4.8
     if h >= 2.6:
-        _apply(spec, profile, float(h))
+        _apply(spec, profile, float(h), attrs)
 
 
-def _apply(spec, profile, height):
+def _apply(spec, profile, height, attrs):
     import buildings as b
 
     spec.fr_service = profile
     spec.fr_office = spec.fr_commercial = spec.fr_apartment = spec.skel = spec.hf = None
     spec.fr_detail = spec.plain = True
-    spec.cls, spec.roof, spec.roof_mat = 'commercial', 'flat', b.ROOF_FLAT
+    spec.cls, spec.roof = 'commercial', 'flat'
+    # Keep explicitly mapped roof glazing and photovoltaic finishes from
+    # the standard planner, including on elevated galleries.
+    if str(attrs.get('roof_material') or '').lower() not in ('glass', 'solar', 'solar_panels'):
+        spec.roof_mat = b.ROOF_FLAT
     spec.roof_h = spec.pitch = 0.
     spec.height = height
     spec.floors = max(1, int(height / 3.4))
@@ -118,7 +122,7 @@ def draw(mesh, spec, gmin, gmax, looks, lite):
         material, rgb = facade.TONES[name]
         colors[name] = looks[b.custom_look(getattr(b, material, material), rgb)]
     b._underside(mesh, ring, None, bottom, colors['concrete'])
-    mesh.poly([(x, y, top) for x, y in ring], [(x / 4, y / 4) for x, y in ring], looks[b.ROOF_FLAT])
+    mesh.poly([(x, y, top) for x, y in ring], [(x / 4, y / 4) for x, y in ring], looks[spec.roof_mat])
     delta = np.roll(ring, -1, axis=0) - ring
     lengths = np.linalg.norm(delta, axis=1)
     role = profile.uses[0]

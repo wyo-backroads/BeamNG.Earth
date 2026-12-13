@@ -116,8 +116,8 @@ def fit(spec, attrs, frame, origin, elev, gmax, areas):
         ground, = b._ground_up(frame, *origin, elev, [probes])
         high = max(gmax, float(np.max(ground[np.isfinite(ground)], initial=gmax)))
         spec.min_h = max(spec.min_h, CLEARANCE + high - gmax)
-        kit._apply(spec, kit.Fit((role,), None), max(3.2, attrs['_fr_aire_height'] - spec.min_h))
+        kit._apply(spec, kit.Fit((role,), None), max(3.2, attrs['_fr_aire_height'] - spec.min_h), attrs)
     elif spec.min_h <= .5:
         old = kit._facility(spec.ring, str(attrs.get('class') or ''), areas, origin)
         profile = kit.Fit((role,) + (old.uses if old else ()), old.forecourt if old else None)
-        kit._apply(spec, profile, float(attrs['height']))
+        kit._apply(spec, profile, float(attrs['height']), attrs)
