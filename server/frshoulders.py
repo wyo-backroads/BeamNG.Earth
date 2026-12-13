@@ -49,8 +49,8 @@ class Context:
         """
         import frmedians
         reserved = np.zeros(len(points), bool)
-        drive, lanes = franceroads.paint_layout(spec)
-        if lanes > 2 or drive < 3.2 * lanes or frmedians.category(spec) != 'B':
+        drive = frmedians.link_width(spec)
+        if not drive:
             return reserved
         lo, hi = points[:, :2].min(0), points[:, :2].max(0)
         for oid, other, path, *_ in self.nearby:
@@ -58,10 +58,10 @@ class Context:
                     or not franceroads.enabled(other) or frmedians.category(other) != 'B'
                     or not frmedians.compatible(spec, other) or len(path) < 2):
                 continue
-            width, n = franceroads.paint_layout(other)
-            if n > 2 or width < 3.2*n:
+            width = frmedians.link_width(other)
+            if not width:
                 continue
-            limit = (drive+width)/2 + 2*frmedians.LINK_EDGE_KEEP_M + frmedians.LINK_MAX_GAP_M
+            limit = (drive+width)/2 + frmedians.LINK_MAX_GAP_M
             path = np.asarray(path)
             if path.shape[1] < 3:
                 continue

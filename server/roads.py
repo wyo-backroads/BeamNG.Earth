@@ -13878,7 +13878,8 @@ def _bridge_chunks(frame, bseen, elev, exact, bridges=None, cells=None, walks=No
     import franceroads
 
     def paint_spec(fid, spec):
-        if reserved and fid in reserved and not spec.oneway and spec.lanes == reserved[fid].lanes:
+        if (reserved and fid in reserved and spec.oneway == reserved[fid].oneway
+                and spec.lanes == reserved[fid].lanes):
             return type(reserved[fid])(*spec._replace(france=True))
         # A wholly elevated way may have no French ground spec. Regionalise
         # only its marking input, leaving the solved deck spec and widths intact.
@@ -13958,6 +13959,9 @@ def _bridge_chunks(frame, bseen, elev, exact, bridges=None, cells=None, walks=No
                 got = [(fid, spec, np.c_[xy, z], lon) for fid, spec, xy, z, lon in
                        bridges.parts(cells, (x0 - margin, y0 - margin, x1 + margin, y1 + margin))
                        if _usable_deck_heights(z)]
+        if country == "FR" and franceroads.ON and not left_hand:
+            import frmedians
+            reserved = {**frmedians.deck_auxiliary(got), **(reserved or {})}
         dd = getattr(bridges, "depth_of", None)
         # (BNE_ROADSHAPE=sheet: the forks from their own wider input, never drawn: _sheet_window_parts)
         # (no cost where no fork can touch the tile: every tile a fork reaches draws its one-way branch)
@@ -16617,7 +16621,8 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
         motorway_cut = hw_cut
         if franceroads.ON:
             motorway_cut = hw_cut - np.array([
-                franceroads.edge_inset(sp) if franceroads.enabled(sp) and franceroads.motorway_mainline(sp)
+                franceroads.edge_inset(sp) + franceroads.expressway_shift(sp)
+                if franceroads.enabled(sp) and franceroads.motorway_mainline(sp)
                 else 0. for _, sp, _, _ in roads])
         # Opposing one-lane ramps often have overlapping inferred shoulders.
         # Clip against the lane plus stripe clearance, preserving the normal
@@ -16681,7 +16686,16 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
         if french_curb_rounds:
             french_curb_half_widths[id(pts)] = half if ws is None else ws / 2.
         if median_clearance_out is not None and ws is not None and np.any(ws > spec.width + .01):
-            median_clearance_out.append((np.maximum(ws[:-1], ws[1:]) / 2., pts[:, :2]))
+            import medians
+            if str(country or '').upper() != 'FR':
+                median_clearance_out.append((np.maximum(ws[:-1], ws[1:]) / 2., pts[:, :2]))
+            elif getattr(spec, 'outside_lane', False):
+                # All widening is on the outside. Preserve the full outer
+                # pavement and the fixed inner stripe with its clearance.
+                axis = offset_polyline(pts, -spec.dir * (ws / 2. - 4.2) / 2.)
+                median_clearance_out.extend(medians.widened_segments(axis, ws / 2. + 4.2, spec.width / 2. + 4.2))
+            else:
+                median_clearance_out.extend(medians.widened_segments(pts, ws, spec.width))
         traffic_lines.append((half, pts))
         sh = None                               # (its lines shifted at a merge / split: lane_shifts)
         if fid in seen and fid not in jinternal:

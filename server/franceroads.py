@@ -170,18 +170,48 @@ def motorway_mainline(spec):
     return spec.cls == "motorway" and spec.oneway and not spec.link and spec.kind == "paved"
 
 
+def narrow_expressway(spec):
+    """A close, paired trunk with a two-lane section on each carriageway."""
+    return (enabled(spec) and spec.cls == "trunk" and spec.oneway and not spec.link and spec.kind == "paved"
+            and spec.lanes == 2 and not spec.urban and not spec.mountain
+            and spec.median is not None and 0. < spec.median <= spec.width + 1.
+            and (spec.kmh is None or spec.kmh >= 70.) and 7.5 <= spec.width <= 9.)
+
+
+def outside_width(width):
+    """A 3.5 m outside lane across the four-metre inferred asphalt taper."""
+    return np.clip((np.asarray(width) - 14.) * .875, 0., 3.5)
+
+
+def expressway_shift(spec):
+    """Outward lane-grid shift on a constrained pair, retaining >=35 cm of outer shoulder."""
+    if getattr(spec, "outside_lane", False):
+        return 1.75 if spec.lanes == 3 else 0.
+    return .15 if narrow_expressway(spec) else 0.
+
+
 def edge_inset(spec):
     """French paint position shared by the running edge and the merge at its end."""
     import roads
+    if freeway_link(spec) and getattr(spec, "running_width", None) and spec.lanes in (None, 1):
+        # The adjacent opposite-flow ramp shares our inferred shoulder.
+        # Paint and the clipping mask both use the checked running width.
+        return max(.25, (spec.width - spec.running_width) * .5)
+    if getattr(spec, "outside_lane", False) and spec.lanes == 3:
+        return 3.25
     if motorway_mainline(spec) or freeway_link(spec):
         return max(.25, roads.motorway_shoulder(spec))
+    if narrow_expressway(spec):
+        # Reserve the inner edge and the DBA's base while leaving at
+        # least 3.25 m per through lane on a constrained carriageway.
+        return min(.9, (spec.width - 2 * 3.25) * .5)
     return .25
 
 
 def paint_layout(spec):
     """Lanes between the edge stripes, shared with gantry and toll placement."""
     import roads
-    if not (motorway_mainline(spec) or freeway_link(spec)):
+    if not (motorway_mainline(spec) or freeway_link(spec) or narrow_expressway(spec)):
         return roads.lane_layout(spec)
     # The generic French rural width includes the shoulder. Counting it
     # would invent lanes and put the dividers too close to the edges.
@@ -260,7 +290,7 @@ def continuations(rows, lane_joins=None, merges=()):
 
 def paint_widths(fid, spec, pts, ws, joins):
     """Ease the painted width only. Leave the road, AI and collision alone."""
-    if not joins or not motorway_mainline(spec):
+    if not joins or not motorway_mainline(spec) or getattr(spec, "outside_lane", False):
         return ws
     import lanesections
     import roads
@@ -414,6 +444,19 @@ def source_phase(frame, feats, i, spec, pts, phase):
     return phase + max(0., float(station[0]))
 
 
+def signed_taper(spec, ss, start_lane, sparse=True):
+    """One widening profile for the signed lane split and the median clearance test."""
+    import lanesections
+    import roads
+    extra = edge_inset(spec._replace(lanes=1)) - edge_inset(spec._replace(lanes=2))
+    reach = min(start_lane, 2 * extra * roads.TAPER_M_PER_M)
+    samples = ss
+    if sparse and reach > 0. and not np.any((ss > start_lane - reach) & (ss < start_lane)):
+        samples = np.unique(np.r_[ss, np.linspace(start_lane - reach, start_lane, 7)])
+    taper = lanesections._ease(samples, start_lane, (0., reach), (0., 0.))
+    return samples, extra * taper
+
+
 def paint(spec, pts, osm=None, *, ws=None, phase=0., lane_growth=None, edge_axis=None, interchange=False,
           signed_approach=None):
     """roads.extras tuples. Whole-road phases; geometry-inferred fallback is explicit.
@@ -460,30 +503,24 @@ def paint(spec, pts, osm=None, *, ws=None, phase=0., lane_growth=None, edge_axis
     edge_axis = pts if edge_axis is None else edge_axis
     start_lane = 0.
     if signed_approach is not None:
-        import lanesections
         cut, tags = signed_approach
         start_lane = length * cut
-        # Ease the edge lines out before the signed stretch, on the same
-        # asphalt. The original feature remains intact for grading and AI.
-        prior = edge_inset(spec._replace(lanes=1))
-        spec = spec._replace(lanes=2)
-        reach = min(start_lane, 2 * (prior - edge_inset(spec)) * roads.TAPER_M_PER_M)
-        # A sparse, straight source way can have no vertex at the taper.
-        # Insert paint samples here only, so its edges do not widen for
-        # hundreds of metres before the second lane actually starts.
-        if ws is None and reach > 0. and not np.any((ss > start_lane - reach) & (ss < start_lane)):
-            samples = np.unique(np.r_[ss, np.linspace(start_lane - reach, start_lane, 7)])
+        samples, inset = signed_taper(spec, ss, start_lane, sparse=ws is None)
+        if samples is not ss:
             edge_axis = np.column_stack([dnp.interp(samples, ss, edge_axis[:, d]) for d in range(3)])
-        else:
-            samples = ss
-        taper = lanesections._ease(samples, start_lane, (0., reach), (0., 0.))
-        wv = wv - 2 * (prior - edge_inset(spec)) * taper
+        spec = spec._replace(lanes=2)
+        wv = wv - 2 * inset
         osm = {**osm, **tags}
         no_lanes = str(tags.get("lane_markings", "")).lower() == "no"
     drive, lanes = paint_layout(spec)
     scale = 1. if ws is None else np.maximum(drive + wv - spec.width, .5) / max(drive, .5)
 
+    outside_lane = getattr(spec, "outside_lane", False)
+    shift_out = 0. if outside_lane else expressway_shift(spec) * (spec.dir or 1)
+
     def line(kind, offset, pattern=None, a=0., b=None, side=None, arrows=None, room=None, stripe=None):
+        if shift_out:
+            offset = offset - shift_out
         axis = edge_axis if kind == "edge" else pts
         if not tapered:
             run = segment(pts, a, length if b is None else b)
@@ -538,6 +575,11 @@ def paint(spec, pts, osm=None, *, ws=None, phase=0., lane_growth=None, edge_axis
     events = bends(pts) if not explicit and not spec.urban and not spec.oneway and spec.width >= 5.2 else []
     for off, role, how in plan or []:
         if role == "lane":
+            if outside_lane:
+                outer = lanes == 3 and spec.dir * off < 0.
+                line("lane", -spec.dir * 4. if outer else 0., None if how else T2 if outer else T1,
+                     stripe=5*u if outer else width)
+                continue
             pattern = None if how else (TP1 if spec.urban and not mainline else T1)
             stripe = width
             room = None
@@ -610,6 +652,8 @@ def paint(spec, pts, osm=None, *, ws=None, phase=0., lane_growth=None, edge_axis
             gap = (width + .1) / 2
             line("centre", off * scale + how * gap)
             line("centre", off * scale - how * gap, TP1 if spec.urban else T1)
+    if outside_lane and lanes == 2 and not no_lanes and ws is not None:
+        line("lane", -spec.dir * 4., T2, room=outside_width(wv)-.5, stripe=5*u)
     ep = edge_pattern(spec)
     if ep is None and not no_lanes and spec.oneway:
         ep = single_lane_edge_pattern(spec, drive, lanes)
@@ -627,5 +671,11 @@ def paint(spec, pts, osm=None, *, ws=None, phase=0., lane_growth=None, edge_axis
             # a narrow left margin and at least 2 m of emergency shoulder.
             no_bau = (mainline or freeway_link(spec)) and spec.width < lanes * 3.5 + .5 + 2.
             pat = None if no_bau or (inner and (mainline or spec.median or freeway_link(spec))) else ep
-            line("edge", side * (wv / 2 - edge_inset(spec)), pat, side=side)
+            # Very close links may use more of the free outer shoulder.
+            # Move the two stripes together, preserving the full lane width.
+            if outside_lane:
+                line("edge", side * (4. if inner else 4. + outside_width(wv)), pat, side=side)
+                continue
+            shift = spec.dir * getattr(spec, "outward", 0.) if freeway_link(spec) and spec.lanes == 1 else 0.
+            line("edge", side * (wv / 2 - edge_inset(spec)) - shift, pat, side=side)
     return out

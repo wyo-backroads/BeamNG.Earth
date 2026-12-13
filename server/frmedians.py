@@ -13,7 +13,7 @@ import roads
 
 # Restart override for comparing the same road tiles. Mapped objects use their own path.
 INFER = os.environ.get('BNE_FR_FORCE_MOTORWAY_MEDIANS', 'on').lower() not in {'off','false','0'}
-VERSION = 'fr-medians-4-corridors-' + ('on' if INFER else 'off')
+VERSION = 'fr-medians-5-supported-corridors-' + ('on' if INFER else 'off')
 CLASSES = {'trunk', 'primary', 'secondary', 'tertiary'}
 PAIR_MIN_M = 18.
 PAIR_GAP_M = (1.0, 16.)
@@ -143,7 +143,7 @@ def french_sections(frame, run, width, index):
 # Synthetic shoulders can overlap on tightly paired connectors. Keep the complete
 # running width, the 11 cm half-stripe and a margin on each side of the stock wall.
 LINK_EDGE_KEEP_M = .15
-LINK_MAX_GAP_M = 2.7
+LINK_MAX_GAP_M = 4.0   # concrete range in the French median style table
 
 
 # Rendering-only subclasses keep the exact Spec tuple layout. Never feed them
@@ -167,10 +167,11 @@ def protected_link(spec):
     return isinstance(spec, ProtectedSpec)
 
 
-def divider_offset(spec):
-    """Signed distance left of geometry. Two forward lanes occupy the right side."""
-    if protected_link(spec) and spec.lanes == 3:
-        return (spec.forward - 1.5) * (spec.width - 1.6) / 3.
+def divider_offset(spec, left_hand=False):
+    """Keep a DBA, centre stripes and both directions on the same lane grid."""
+    import roadpairs
+    if protected_link(spec):
+        return roadpairs.reserve_offset(spec.width, spec.lanes, spec.forward, 1.6, left_hand)
     return 0.
 
 
@@ -198,6 +199,7 @@ def _field(f, i, key):
 
 
 def _reserve(sp, f, i, arms):
+    import roadlanes
     if sp.lanes not in (2, 3) or roads.has_sidewalks(sp) or abs(roads.driving_offset(sp)) > .04:
         return None
     parts = roads.lane_tag_parts(f, i)
@@ -208,8 +210,10 @@ def _reserve(sp, f, i, arms):
                                       'turn:lanes:both_ways', 'bus:lanes', 'busway')) for t in tags):
         return None
     nodes = list(_nodes(f, i))
-    if any(.001 < a < .999 for n, a, b in nodes):
-        return None  # no inferred wall through an internal access
+    # A mid-link access is a local opening. A partial connector list, on the
+    # other hand, cannot establish the extent of a bidirectional section.
+    if any(.001 < a < .999 for n, a, b in nodes) and not {0., 1.} <= {a for n, a, b in nodes}:
+        return None
     measured = roads._osm(f, 'width', i)
     width = min(sp.width, measured) if measured else sp.width
     if width < (8.2 if sp.lanes == 2 else 11.6):
@@ -218,21 +222,69 @@ def _reserve(sp, f, i, arms):
     if physically_split and parts and (parts[0][0] > .001 or parts[-1][1] < .999):
         return None
     if not physically_split:
-        # A single wide link can carry both directions over a structure.
-        # Require exactly one arriving and one departing arm at the same fork.
-        # A painted centre stripe or a route number alone establishes nothing.
-        if (not sp.link or sp.cls != 'motorway' or sp.lanes != 2 or width < 10.
-                or any(t.get('divider') for t in tags)
-                or not any(sorted(arms.get(n, ())) == [-1,1] for n, a, b in nodes)):
+        # The caller follows unbranched link continuations to a confirmed
+        # split into an incoming and an outgoing one-way carriageway.
+        if (not sp.link or sp.cls not in ('motorway','trunk') or sp.lanes != 2 or width < 10.
+                or any(t.get('divider') for t in tags)):
             return None
     elif measured is None and not sp.link:
         return None
-    orientations = {(str(t.get('lanes:forward', '1')), str(t.get('lanes:backward', '1'))) for t in tags}
-    if sp.lanes == 2 and orientations == {('1', '1')}:
-        return ProtectedSpec(*sp)
-    if sp.lanes == 3 and orientations in ({('1','2')}, {('2','1')}):
-        return (ForwardPair if ('2','1') in orientations else ProtectedSpec)(*sp)
-    return None
+    # Count the complement of a partially tagged 2+1, but never adopt the
+    # lane-count helper's default direction on contradictory or absent data.
+    counts = set()
+    for t in tags:
+        fwd, bwd, _ = roadlanes.directions(sp.lanes, t)
+        if (sp.lanes == 3 and not ('lanes:forward' in t or 'lanes:backward' in t)
+                or any(key in t and roadlanes.count(t[key]) != n
+                       for key, n in [('lanes:forward', fwd), ('lanes:backward', bwd)])):
+            return None
+        counts.add(fwd)
+    if len(counts) != 1:
+        return None
+    spec = (ForwardPair if 2 in counts else ProtectedSpec)(*sp)
+    spec.end_nodes = {n for n, a, _ in nodes if a in (0., 1.)}
+    spec.confirmed = physically_split or (sp.cls == 'motorway' and
+                                         any(sorted(arms.get(n, ())) == [-1, 1] for n in spec.end_nodes))
+    return spec
+
+
+def _restricted(f, i):
+    return (_field(f, i, 'osm_barrier') in ('toll_booth','gate')
+            or _field(f, i, 'osm_highway') == 'toll_gantry'
+            or _field(f, i, 'subclass') in ('toll_plaza', 'toll_booth'))
+
+
+def _shared_specs(seen, candidates):
+    """Only a degree-two connector may carry split evidence into the next source section."""
+    if not INFER or not candidates:
+        return {}
+    arms = _arms(seen, candidates)
+    specs, ends = {}, defaultdict(list)
+    for fid in sorted(candidates):
+        f, i, sp = seen[fid]
+        if _restricted(f, i):
+            continue
+        spec = _reserve(sp, f, i, arms)
+        if spec is None:
+            continue
+        specs[fid] = spec
+        for n in sorted(spec.end_nodes):
+            ends[n].append(fid)
+    known = {fid for fid, spec in specs.items() if spec.confirmed}
+    pending = sorted(known)
+    while pending:
+        fid = pending.pop()
+        sp = specs[fid]
+        if not sp.link or sp.lanes != 2:
+            continue
+        for n in sorted(sp.end_nodes):
+            if len(ends[n]) != 2 or arms.get(n):
+                continue
+            for peer in ends[n]:
+                if peer not in known:
+                    known.add(peer)
+                    pending.append(peer)
+    return {fid: specs[fid] for fid in sorted(known)}
 
 
 def category(sp):
@@ -271,7 +323,13 @@ def context(paths, seen):
     import railtags
     candidates = {fid for fid, sp, *_ in paths if not sp.oneway and sp.cls in ('motorway','trunk','primary','secondary')
                   and sp.kind == 'paved' and sp.france and fid in seen and sp.lanes in (2,3) and sp.width >= 8.2}
-    arms = _arms(seen, candidates)
+    # Include the sources already in the tile halo, even if a continuation
+    # starts just beyond the clipped drawing area.
+    if candidates:
+        candidates.update(fid for fid, (_, _, sp) in seen.items()
+                          if sp and not sp.oneway and sp.link and sp.cls in ('motorway','trunk')
+                          and sp.kind == 'paved' and sp.france and sp.lanes == 2 and sp.width >= 10.)
+    reserves = _shared_specs(seen, candidates)
     out, shared = [], {}
     for original in paths:
         fid, sp, p, lon = original
@@ -280,12 +338,8 @@ def context(paths, seen):
             out.append(original)
             continue
         f, i = seen[fid][:2]
-        restricted = (_field(f, i, 'osm_barrier') in ('toll_booth','gate')
-                      or _field(f, i, 'osm_highway') == 'toll_gantry'
-                      or _field(f, i, 'subclass') in ('toll_plaza', 'toll_booth'))
-        choice = None
-        if INFER and not restricted and fid in candidates:
-            choice = _reserve(sp, f, i, arms)
+        restricted = _restricted(f, i)
+        choice = reserves.get(fid)
         spec = choice or CorridorSpec(*sp)
         way = railtags.way_id(_field(f, i, 'src_record'))
         evidence = frrouteinfo.expressways().get(int(way)) if way and sp.cls in ('primary','secondary','trunk') else None
@@ -300,47 +354,249 @@ def context(paths, seen):
         if choice is not None:
             shared[fid] = spec
         out.append((fid, spec, p, lon))
-    return out, shared
+    _outside_lane(out, seen, shared)
+    return _paired_layout(out, seen, shared), shared
 
 
-def _link_lines(paths):
+class OutsideLane(CorridorSpec):
+    # No change to the centreline, width, lane count or direction.
+    outside_lane = True
+
+
+def deck_auxiliary(parts):
+    """A tile may contain only the deck end of a 2/3-lane change.
+
+    Use the complete profiled spans for the same joint and spacing checks
+    when the ground part carrying this split lane record is outside the tile.
+    """
+    if not any(sp.cls == 'motorway' and sp.lanes == 3 and '~lanes' in fid
+               for fid, sp, *_ in parts):
+        return {}
+    paths = [(fid, CorridorSpec(*sp._replace(france=True)), xyz, lon)
+             for fid, sp, xyz, lon in parts if len(xyz) >= 2]
+    selected = {}
+    _outside_lane(paths, None, selected)
+    return selected
+
+
+def _outside_lane(paths, seen, reserved):
+    """On a close pair, put an unplaced auxiliary lane on the free side.
+
+    Require a real two-to-three-lane continuity joint, inferred shoulders,
+    and a sustained opposing two-lane motorway alongside the wider part.
+    A ramp mouth or explicit placement has its own merge plan instead.
+    """
+    import lanesections
+    import roadpairs
+    options = [row for row in paths if isinstance(row[1], CorridorSpec) and row[1].cls == 'motorway'
+               and row[1].lanes in (2, 3) and category(row[1]) == 'A' and row[1].oneway and not row[1].link
+               and abs(row[1].width - row[1].lanes * roads.LANE_W['motorway'] - 2.*roads.SHOULDER_M) < .01]
+    if not options:
+        return
+    # A measured three-lane carriageway can sit beside an overestimated
+    # two-lane shoulder. Use the same protected margins for both sides.
+    tight = [r for r in paths if isinstance(r[1], CorridorSpec) and r[1].cls == 'motorway'
+             and category(r[1]) == 'A' and r[1].lanes == 3 and not r[1].link and r[1].width <= 12.]
+    for other in tight:
+        for row in options:
+            if row[1].lanes == 2 and compatible(row[1], other[1]) and roadpairs.opposing_spacing(
+                    (row, other), max_spacing=12., min_run=25.):
+                row[1].balance_inner = True
+    if len(options) < 3 or not any(sp.lanes == 3 for _, sp, *_ in options):
+        return
+    eligible = set()
+    for fid, sp, *_ in options:
+        if seen is None:
+            # Only a generated lane section with the exact default deck
+            # width can inherit the asymmetric layout without ground tags.
+            if sp.lanes == 2 or '~lanes' in fid:
+                eligible.add(fid)
+            continue
+        f, i = seen[fid][:2]
+        if (roads._osm(f, 'width', i) is None and roads.mapped_rule_width(f, i) is None
+                and not (lanesections.profile(f, i) or {}).get('extra')
+                and not any((tags or {}).get(key) for *_, tags in roads.lane_tag_parts(f, i)
+                            for key in ('placement', 'placement:forward', 'placement:backward'))):
+            eligible.add(fid)
+    selected = set()
+    for arms in furniture._arms(paths).values():
+        if seen is None and len(arms) == 3:
+            # The other end of a lane section on a deck may be the
+            # actual outside lane gain (or drop). Require 2 + 1 = 3,
+            # compatible traffic flow and the single lane on the right.
+            branch, main, wide = sorted(arms, key=lambda a: a[1].lanes or 0)
+            u, v = main[2], branch[2]
+            side = (u[0]*v[1] - u[1]*v[0]) * (-1 if furniture._outbound(main) else 1)
+            if (branch[1].lanes != 1 or not branch[1].oneway or not branch[1].dir
+                    or furniture._outbound(branch) != furniture._outbound(main)
+                    or side <= .01 or dnp.vecdot(u, v) < .90):
+                continue
+            arms = [main, wide]
+        if len(arms) != 2 or not all(a[0] in eligible for a in arms):
+            continue
+        small, large = sorted(arms, key=lambda a: a[1].lanes)
+        if (small[1].lanes != 2 or large[1].lanes != 3 or furniture._outbound(small) == furniture._outbound(large)
+                or dnp.vecdot(small[2], large[2]) > -.96 or dnp.norm(small[3]-large[3]) > .5):
+            continue
+        peers = [r for r in options if r[0] == large[0] or
+                 (r[0] != small[0] and r[1].lanes == 2 and compatible(r[1], large[1]))]
+        spacing = roadpairs.opposing_spacing(peers, max_spacing=11., min_run=25.)
+        if 9. <= spacing.get(large[0], 0.) < 11.:
+            selected.update((small[0], large[0]))
+    for k, (fid, spec, path, lon) in enumerate(paths):
+        if fid in selected:
+            paired = OutsideLane(*spec)
+            paired.__dict__.update(spec.__dict__)
+            paths[k] = (fid, paired, path, lon)
+            reserved[fid] = paired
+
+
+class PairedLink(CorridorSpec):
+    running_width = 3.50
+
+
+class ConstrainedLink(PairedLink):
+    running_width = 3.00
+
+
+class OffsetLink(ConstrainedLink):
+    # Move the 3 m travel strip slightly towards the empty outer shoulder.
+    # Keep the pavement footprint, lane width and centreline unchanged.
+    outward = .20
+
+
+def _paired_layout(paths, seen, reserved):
+    """Do not count two synthetic 4.8 m lanes on a single overlapping strip of pavement.
+    Measured widths, road surfaces, navigation and elevation inputs are never changed.
+    """
+    import frentrygantries
+    import roadpairs
+    candidates = [row for row in paths if row[0] in seen and row[1].link and row[1].oneway
+                  and row[1].lanes == 1 and category(row[1]) == 'B' and isinstance(row[1], CorridorSpec)
+                  and abs(row[1].width - (roads.LINK_LANE_M + 2. * roads.LINK_SHOULDER_M)) < .01
+                  and roads._osm(seen[row[0]][0], 'width', seen[row[0]][1]) is None]
+    if len(candidates) < 2:
+        return paths
+    # Half the DBA plus the edge line and margin on each side.
+    keep = 2. * (.30 + LINK_EDGE_KEEP_M)
+    spacing = roadpairs.opposing_spacing(candidates, max_spacing=roads.LINK_LANE_M + keep + .05)
+    handoffs = {}
+    for k, (fid, spec, path, lon) in enumerate(paths):
+        if fid not in spacing:
+            continue
+        cls = ConstrainedLink if spacing[fid] < PairedLink.running_width + keep + .1 else PairedLink
+        if spacing[fid] < ConstrainedLink.running_width + keep + .05:
+            cls = OffsetLink
+        paired = cls(*spec)
+        paired.__dict__.update(spec.__dict__)
+        signed = frentrygantries.signed_approach(*seen[fid][:2], paired, None)
+        paired.signed_cut = signed[0] if signed else None
+        paths[k] = (fid, paired, path, lon)
+        reserved[fid] = paired
+        if signed:
+            import franceroads
+            for node, a, _ in _nodes(*seen[fid][:2]):
+                if a == 1.:
+                    handoffs[node] = spec.width / 2. - franceroads.edge_inset(paired._replace(lanes=2))
+    # At the fork the source can change from an unsplit two-lane envelope to two
+    # one-lane ways at the very same point. Carry the inside face into the paired
+    # outgoing link, not its same-direction sibling on the other side of the gore.
+    if handoffs:
+        for fid, spec, p, _ in paths:
+            if not isinstance(spec, PairedLink) or getattr(spec, 'signed_cut', None):
+                continue
+            for node, a, _ in _nodes(*seen[fid][:2]):
+                if node in handoffs and a == (0. if spec.dir > 0 else 1.):
+                    spec.handoff = max(0., handoffs[node] - spec.running_width / 2.)
+    return paths
+
+
+def link_width(spec):
+    """The same protected envelope is reserved by the outer shoulder generator."""
+    import franceroads
+    if not (franceroads.freeway_link(spec) and category(spec) == 'B' and franceroads.enabled(spec)):
+        return 0.
+    drive, lanes = franceroads.paint_layout(spec)
+    if not (1 <= lanes <= 2 and drive >= 3. * lanes):
+        return 0.
+    # Symmetric native half-width is measured to the median-facing stripe.
+    return drive + 2. * (LINK_EDGE_KEEP_M - getattr(spec, 'outward', 0.))
+
+
+def _link_lines(paths, decks=()):
     import franceroads
 
+    owners = {}
     for fid, spec, path, *_ in paths:
         if spec is None or len(path) < 2:
             continue
-        protected = 0.
-        if (spec.link and category(spec) == 'B' and spec.oneway
-                and franceroads.freeway_link(spec) and franceroads.enabled(spec)):
-            drive, lanes = franceroads.paint_layout(spec)
-            if 1 <= lanes <= 2 and drive >= 3.2 * lanes:
-                protected = drive + 2. * LINK_EDGE_KEEP_M
+        protected = link_width(spec)
+        if protected:
+            owners[fid] = spec
+        if protected and getattr(spec, 'signed_cut', None):
+            # Native clearance accepts one width per line. Move only its inner
+            # test edge to follow the outside of the verified two-lane section.
+            ss = furniture._arclen(path)
+            samples, inset = franceroads.signed_taper(spec, ss, ss[-1]*spec.signed_cut)
+            if samples is not ss:
+                path = furniture._at(path, samples)[0]
+            shift = franceroads.edge_inset(spec) - franceroads.edge_inset(spec._replace(lanes=2)) - inset
+            path = roads.offset_polyline(path, shift*spec.dir)
+        elif protected and getattr(spec, 'handoff', None):
+            oriented = path[::spec.dir]
+            ss = furniture._arclen(oriented)
+            reach = min(ss[-1], spec.handoff * roads.TAPER_M_PER_M)
+            if reach > 0.:
+                stations = np.unique(np.r_[ss, np.linspace(0., reach, 9)])
+                axis = furniture._at(oriented, stations)[0]
+                path = roads.offset_polyline(axis, spec.handoff*np.maximum(0., 1.-stations/reach))[::spec.dir]
         yield fid, spec, np.asarray(path, np.float64)[:, :2], None, protected
+    for fid, sp, xy, z, _ in decks:
+        if len(xy) < 2 or not np.isfinite(z).all():
+            continue
+        owner = owners.get(fid)
+        if owner is not None and owner.lanes == sp.lanes and sp.oneway and sp.link:
+            sp = type(owner)(*sp._replace(france=True))
+        elif sp.link and sp.oneway:
+            sp = sp._replace(france=True)
+        yield fid, sp, xy[:, :2], z, link_width(sp)
 
 
-def connector_rows(frame, roads_near, box, elev, mapped, widened, french_ground):
-    """Pair links separately so a ramp cannot partner with a through road. Use the stock
-    3 m concrete sections with the verge rail stride for a continuous inside bend."""
+def connector_rows(frame, roads_near, box, elev, mapped, widened, french_ground, *, decks=()):
+    """A dedicated native pass for links, on both graded pavement and joined decks."""
     import euguardrails
     import guardrails
     import medians
+    from droprails import _ground
     from geotiles import box_owns
 
-    if not euguardrails.enabled() or not any(sp and sp.link and sp.france for _, sp, *_ in roads_near):
+    if not euguardrails.enabled() or not (any(sp and sp.link and sp.france for _, sp, *_ in roads_near)
+                                          or any(sp.link for _, sp, *_ in decks)):
         return []
-    lines = list(_link_lines(roads_near))
+    lines = list(_link_lines(roads_near, decks))
     if sum(row[4] > 0 for row in lines) < 2:
         return []
-    modules = medians._modules(lines, box, False, 'FR', mapped, getattr(elev, 'content_bands', None),
+    modules = medians._modules(lines, box, False, 'FR', (), getattr(elev, 'content_bands', None),
                                LINK_MAX_GAP_M, guardrails.MODULE_STEP_M)
     if len(modules):
         mid = (modules[:, 2:4]+modules[:, 4:6])/2.
         modules = modules[box_owns(box, *mid.T)]
     if widened and len(modules):
         modules = medians._clear_widened(modules, widened)
+    if len(modules) and mapped:
+        ground = french_ground if french_ground is not None else lambda xy: _ground(frame, elev, xy)
+        modules = modules[~medians._mapped_mask(modules, mapped, ground)]
     if not len(modules):
         return []
-    return _banked(frame, elev, french_ground, modules)
+    deck = np.isfinite(modules[:, 9])
+    rows = _banked(frame, elev, french_ground, modules[~deck]) if not deck.all() else []
+    if deck.any():
+        selected = modules[deck]
+        centres = (selected[:, 2:4]+selected[:, 4:6])/2.
+        selected = selected[euguardrails._french_stations(frame, np.c_[centres, selected[:, 9]])]
+        if len(selected):
+            rows.extend(medians.fast._ef.median_rows(selected, selected[:, 9].copy(), selected[:, 10].copy()).tolist())
+    return rows
 
 
 def _banked(frame, elev, french_ground, modules):
@@ -357,9 +613,37 @@ def _banked(frame, elev, french_ground, modules):
     probes = np.concatenate((a, b, mid, mid+normal*.5, mid-normal*.5, mid+normal*2., mid-normal*2.))
     z = french_ground(probes) if french_ground is not None else _ground(frame, elev, probes)
     start, end, base, right, left, lane_a, lane_b = np.split(z, 7)
-    usable = ((np.abs(lane_a-lane_b) < medians.FR_SPLIT_DROP_M)
+    common = ((np.abs(lane_a-lane_b) < medians.FR_SPLIT_DROP_M)
               & (np.abs(base-(lane_a+lane_b)/2.) < medians.FR_CENTRE_STEP_M)
-              & (np.abs(base-(start+end)/2.) < .1) & (np.abs(right-left) <= .15))
+              & (np.abs(base-(start+end)/2.) < .1))
+    roll = right-left
+    usable = common & (np.abs(roll) <= .15)
+    # Where both carriageways share a bank, the 1 m probe can exceed the
+    # model's roll limit even though the entire 60 cm foot is supported.
+    # Test both corners at both ends, plus both edges at the centre. Keep
+    # roll capped and seat the low side, rejecting steps or deep burial.
+    steep = np.flatnonzero(common & ~usable & (np.abs(roll) <= .25))
+    if len(steep):
+        half = .30
+        axis = b[steep] - a[steep]
+        span = dnp.norm(axis, axis=1)
+        along = np.array([-1.5, 0., 1.5])
+        spine = mid[steep, None, :] + axis[:, None, :] * (along[None, :] / span[:, None])[:, :, None]
+        across = np.array([-half, half])
+        corners = spine[:, :, None, :] + normal[steep, None, None, :] * across[None, None, :, None]
+        xy = corners.reshape(-1, 2)
+        soil = french_ground(xy) if french_ground is not None else _ground(frame, elev, xy)
+        floor = ((start[steep] + end[steep])[:, None] / 2.
+                 + ((end[steep] - start[steep]) / span)[:, None] * along)
+        roll[steep] = np.clip(roll[steep], -.15, .15)
+        delta = soil.reshape(-1, 3, 2) - floor[:, :, None] - roll[steep, None, None] * across
+        # The native overlapping end filler is lifted and moved sideways
+        # by 1 cm. Include both offsets in its footprint clearance.
+        seat = np.minimum(delta.min((1, 2)), 0.) - .013 * modules[steep, 7]
+        supported = (seat >= -.05) & (delta.max((1, 2)) - seat <= .09)
+        usable[steep] = supported
+        start[steep] += seat
+        end[steep] += seat
     usable &= euguardrails._french_stations(frame, np.c_[mid, base])
     if not usable.any():
         return []
@@ -369,7 +653,7 @@ def _banked(frame, elev, french_ground, modules):
     # axis to crossfall too, preserving the reversed basis of the start cap.
     across = rows[:, 8:11]
     along = rows[:, 11:14]
-    across[:, 2] = (right-left)[usable] * np.where(selected[:, 1] == 1., -1., 1.)
+    across[:, 2] = roll[usable] * np.where(selected[:, 1] == 1., -1., 1.)
     up = np.cross(across, along)
     up /= dnp.norm(up, axis=1)[:, None]
     rows[:, 14:17] = up
@@ -384,8 +668,10 @@ def shared_rows(frame, paths, decks, box, elev, mapped, widened, french_ground):
     it drops runs under 30 m and treats a two-way deck as one obstacle. Keep the same
     3 m Forest row converter but follow a continuous protected spine across its joints.
     """
+    import droprails
     import euguardrails
     import medians
+    import roadpairs
     from geotiles import box_owns
 
     owners = {fid: sp for fid, sp, *_ in paths if protected_link(sp)}
@@ -395,20 +681,16 @@ def shared_rows(frame, paths, decks, box, elev, mapped, widened, french_ground):
     runs.extend((fid, owners[fid], np.c_[xy, z], True) for fid, sp, xy, z, _ in decks
                 if fid in owners and len(xy) >= 2 and np.isfinite(z).all() and not sp.oneway
                 and sp.lanes == owners[fid].lanes and sp.width >= owners[fid].width-.2)
+    support = french_ground if french_ground is not None else lambda xy: droprails._ground(frame, elev, xy)
+    runs = [(fid, sp, roads.offset_polyline(p, divider_offset(sp)) if divider_offset(sp) else p, deck)
+            for fid, sp, p, deck in runs if len(p) >= 2]
+    endpoints = roadpairs.spine_ends(runs)
     result = []
-    mapped_segments = medians._mapped_segments(mapped)
-    for fid, sp, line, deck in runs:
-        if len(line) < 2:
-            continue
-        joins = [any(fid == other and p is not line and len(p) >= 2 and
-                     dnp.norm(p[[0,-1], :2]-end[:2], axis=1).min() < .5
-                     for other, _, p, _ in runs) for end in line[[0,-1]]]
-        shift = divider_offset(sp)
-        if shift:
-            line = roads.offset_polyline(line, shift)
+    for index, (fid, sp, line, deck) in enumerate(runs):
+        joins = [endpoints[index, e] for e in (0, -1)]
         lo = 0. if joins[0] else 6.
         hi = furniture._arclen(line)[-1] - (0. if joins[1] else 6.)
-        if hi - lo < 5.:
+        if hi - lo < (2.3 if any(joins) else 5.):
             continue
         locations = np.linspace(lo, hi, int(np.ceil((hi-lo)/2.98))+1)
         ends, _ = furniture._at(line, locations)
@@ -419,27 +701,15 @@ def shared_rows(frame, paths, decks, box, elev, mapped, widened, french_ground):
             continue
         # Crossovers, independent turn arms and access roads remain open. A road on a
         # different level must never punch holes through an overpass median.
+        continuation = joins[0] | joins[1] | {fid}
         if deck:
-            obstacles = {i:(xy, other.width/2.) for i,(key, other, xy, z, _) in enumerate(decks)
-                         if key != fid and len(z) and np.min(z) < line[:,2].max()+2.
-                         and np.max(z) > line[:,2].min()-2.}
+            obstacles = ((np.c_[xy, z], other.width/2.) for key, other, xy, z, _ in decks
+                         if key not in continuation and len(z))
         else:
-            obstacles = {i:(p, other.width/2.) for i,(key,other,p,_) in enumerate(paths)
-                         if key != fid and other.kind in roads.BUILT}
-        probe = np.stack([a[:, :2], mid[:, :2], b[:, :2]], axis=1).reshape(-1,2)
-        if obstacles:
-            valid &= ~roads._Segs(obstacles).near(probe, 1.4).reshape(-1,3).any(1)
-        if mapped:
-            # The road passing below a shared connector often has guardrails
-            # exactly under its divider. Only same-level protection owns it.
-            import rampmerges
-            positions = np.asarray(mapped)[:, 1:4]
-            along, _, _, _, separation = rampmerges.project(line[:, :2], positions[:, :2])
-            height = dnp.interp(along, furniture._arclen(line), line[:,2])
-            level = (np.abs(height - positions[:, 2]) < 1.6) & (separation < 3.)
-            mapped_index = roads._Segs({i: (s.reshape(2, 2), .7)
-                                        for i, s in enumerate(mapped_segments[level])})
-            valid &= ~mapped_index.near(probe, .1).reshape(-1,3).any(1)
+            obstacles = ((p, other.width/2.) for key, other, p, _ in paths
+                         if key not in continuation and other.kind in roads.BUILT)
+        probe = np.stack([a[valid], mid[valid], b[valid]], axis=1).reshape(-1,3)
+        valid[valid] = ~roadpairs.access_hits(probe, obstacles, 1.4)
         valid &= euguardrails._french_stations(frame, mid)
         modules = np.zeros((len(mid), 11))
         modules[:,0] = medians.JERSEY
@@ -448,6 +718,8 @@ def shared_rows(frame, paths, decks, box, elev, mapped, widened, french_ground):
         modules[:,6] = (np.arange(len(mid))*.61803398875)%1.
         modules[:,9:] = np.c_[a[:,2], b[:,2]] if deck else np.nan
         selected = modules[valid]
+        if mapped:
+            selected = selected[~medians._mapped_mask(selected, mapped, support, reach=.9)]
         if widened and not deck and len(selected):
             selected = medians._clear_widened(selected, widened)
         if not len(selected):
