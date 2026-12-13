@@ -1,0 +1,100 @@
+"""Passenger-car movement restrictions used by the offline direction index."""
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools'))
+import extract_fr_movement_rules as rules
+
+
+def traffic(restriction, via, **tags):
+    members = [('w', 10, 'from'), *via, ('w', 30, 'to')]
+    return ('r', 121, dict(type='restriction', restriction=restriction, **tags), members)
+
+
+WAYS = [(10, (9, 1)), (20, (1, 2)), (30, (2, 3)), (40, (2, 4)), (50, (5, 1))]
+
+
+def build(*events, overrides=None):
+    road = dict(highway='motorway', oneway='yes')
+    old = [(i, path, road) for i, path in WAYS]
+    rows = [('w', i, dict(road, **(overrides or {}).get(i, {})), path) for i, path in WAYS]
+    return rules.MovementRules(rules.collect(old, [*rows, *events], 'fixture'))
+
+
+class MovementTest(unittest.TestCase):
+    def test_restriction_direction_and_exceptions(self):
+        via = [('n', 2, 'via')]
+        r = ('r', 123, dict(type='restriction', restriction='no_left_turn'),
+             [('w', 20, 'from'), *via, ('w', 30, 'to')])
+        self.assertFalse(build(r).allows(20, 2, 30))
+        self.assertTrue(build(r).allows(20, 2, 40))
+        self.assertTrue(build(r).allows(30, 2, 20))
+        exempt = (*r[:2], dict(r[2], **{'except': 'bus;motorcar'}), r[3])
+        self.assertTrue(build(exempt).allows(20, 2, 30))
+        specific = (*r[:2], dict(r[2], **{'restriction:motorcar': 'only_right_turn'}), r[3])
+        self.assertTrue(build(specific).allows(20, 2, 30))
+        self.assertFalse(build(specific).allows(20, 2, 40))
+
+    def test_via_way_restriction_has_origin(self):
+        r = build(traffic('no_left_turn', [('w', 20, 'via')]))
+        self.assertTrue(r.allows(10, 1, 20))
+        self.assertFalse(r.allows(20, 2, 30, (10, 20)))
+        self.assertFalse(r.allows(20, 2, 30, (10,)))
+        self.assertTrue(r.allows(20, 2, 30, (50, 20)))
+        self.assertTrue(r.allows(20, 2, 40, (10, 20)))
+        only = build(traffic('only_straight_on', [('w', 20, 'via')]))
+        self.assertTrue(only.allows(10, 1, 20))
+        self.assertFalse(only.allows(10, 1, 50))
+        self.assertFalse(only.allows(20, 2, 40, (10, 20)))
+
+    def test_motorcar_access_and_revisions(self):
+        data = build(('n', 1, {'barrier': 'gate', 'motorcar': 'yes'}),
+                     ('n', 2, {'barrier': 'bollard'}),
+                     overrides={10: {'access': 'private', 'motorcar': 'yes'},
+                                30: {'motor_vehicle': 'destination'},
+                                40: {'motorcar:conditional': 'no @ (Fr)'},
+                                50: {'oneway': '-1'}})
+        self.assertTrue(data.allows(10, 1, 20))
+        self.assertFalse(data.allows(20, 2, 30))
+        self.assertEqual({30, 40, 50}, data.blocked)
+        self.assertEqual({2}, data.barriers)
+
+    def test_sign_roles_and_directional_tags_retained(self):
+        relation = ['r', 57, {'type': 'destination_sign', 'destination': 'Cité',
+                             'destination:symbol': 'airport'},
+                    [('w', 20, 'from'), ('n', 2, 'intersection'), ('w', 30, 'to')]]
+        data = build(relation, overrides={30: {'destination:lanes:forward': 'A|B'}})
+        self.assertEqual(data.signs[0][1:], relation[2:])
+        self.assertEqual(data.ways[30]['destination:lanes:forward'], 'A|B')
+
+    def test_changed_or_removed_tags_and_unmatched_ways(self):
+        tags = dict(highway='motorway')
+        old = [(10, [1, 2], dict(tags, destination='Ancien', **{'destination:ref': 'A 1'})),
+               (20, [2, 3], tags), (30, [3, 4], tags)]
+        events = [('w', 10, dict(tags, destination='Nouveau', maxspeed='90'), [1, 2]),
+                  ('w', 20, dict(tags, destination='Wrong road'), [2, 5])]
+        data = rules.collect(old, events, 'release')
+        with TemporaryDirectory() as tmp:
+            first, second = Path(tmp) / 'a.gz', Path(tmp) / 'b.gz'
+            rules.write(data, first)
+            rules.write(rules.collect(old[::-1], events[::-1], 'release'), second)
+            self.assertEqual(first.read_bytes(), second.read_bytes())
+            loaded = rules.MovementRules(second)
+        self.assertEqual(loaded.source, 'release')
+        self.assertEqual(loaded.changes[10], {'destination': ['Ancien', 'Nouveau'],
+                                              'destination:ref': ['A 1', None]})
+        self.assertEqual(loaded.block_reasons, {20: 'geometry_changed', 30: 'missing_in_snapshot'})
+        self.assertNotIn(20, loaded.ways)
+        self.assertEqual(loaded.supplement(10, old[0][2]), dict(tags, destination='Nouveau', maxspeed='90'))
+        self.assertEqual(old[0][2]['destination:ref'], 'A 1')
+
+    def test_motorway_direction_and_multi_step_access(self):
+        data = build(overrides={10: {'motor_vehicle:forward': 'private'},
+                                20: {'motorcar:backward': 'no'},
+                                30: {'oneway:motorcar': '-1'}})
+        self.assertEqual(data.blocked, {10, 30})
+        data = build(traffic('no_left_turn', [('w', 20, 'via')]))
+        self.assertFalse(data.allows(20, 2, 30, traversed=(10, 20, 20)))
+        self.assertTrue(data.allows(20, 2, 30, traversed=(10, 50, 20)))
