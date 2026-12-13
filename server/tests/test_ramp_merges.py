@@ -408,6 +408,7 @@ class MergeTest(unittest.TestCase):
 
     @patch("franceroads.ON", True)
     @patch.object(rampmerges, "EXTEND", 0.)
+    @patch("franceroads.french_feature", lambda feats, i: True)
     def test_french_ramp_does_not_clip_first_through_dash_beyond_joint(self):
         from test_roads import flat
         import franceroads
