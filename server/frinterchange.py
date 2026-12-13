@@ -580,10 +580,58 @@ def _diagram(mesh, sign, bottom):
         row += height
 
 
+def direction_stack(through, through_toll, arm):
+    """Non-assigned D30 family, IISR 5 arts. 83-2, 84. Separate route and turn bands.
+    Unlike a Da30, neither arrow points down at a lane. Use the existing rail model.
+    """
+    records = []
+    width = 3.25
+    z = 0.
+    for (routes, names), side, toll in (((arm['routes'], arm['names'][:3]), arm['side'], arm['toll']),
+                                        ((through[0], through[1][:2]), 0, through_toll)):
+        # Route shield, white lettering, direction arrow. Reserve a whole line
+        # for a péage marker only when the underlying movement specifies it.
+        ink = max((sm.measure(name, 'fr_motorway')[0]*.27 for name in names), default=0.)
+        width = min(6.4, max(width, ink+1.25+(1.10 if routes else 0.)))
+        height = max(1.08, .45+.34*max(1, len(names))+(.58 if toll else 0.))
+        records.append(dict(bottom=z, top=z+height, routes=routes, names=names, side=side, toll=toll))
+        z += height+.09
+    return dict(panels=records, width=width, height=records[-1]['top'], body_height=records[-1]['top'])
+
+
+def _direction_board(mesh, sign, bottom):
+    stack = sign['fr_direction_stack']
+    width = stack['width']
+    frhighwaysigns.draw_advance_support(mesh, sign, [(stack, 0.)], bottom)
+    # Put the diagonal arrow at the diverging edge, the upright on the other side.
+    diverge = stack['panels'][0]['side']
+    for panel in stack['panels']:
+        z = bottom+(panel['bottom']+panel['top'])/2
+        frroadmesh.board(mesh, width, panel['top']-panel['bottom'], z, frhighwaysigns.BLUE, r=.09)
+        side = panel['side']
+        edge = side or -diverge
+        x = edge*(width/2-.54)
+        _direction_arrow(mesh, [(x-side*.26, z-.31), (x+side*.26, z+.31)], .16)
+        routes, names = panel['routes'], panel['names']
+        if routes:
+            chip = -edge*(width/2-.70) if names else -edge*.45
+            _routes(mesh, routes, chip, z+(.29 if panel['toll'] and not names else 0.), 1.02)
+        text_x = edge*.10 if routes else -edge*.48
+        ink = width-1.25-(1.10 if routes else 0.)
+        first = z+.17*(len(names)-1)+(.29 if panel['toll'] else 0.)
+        for i, name in enumerate(names):
+            _text(mesh, name, text_x, first-i*.34, ink, .27)
+        if panel['toll']:
+            _toll(mesh, text_x, bottom+panel['bottom']+.32)
+
+
 def draw(mesh, sign):
     width, height = sign['width'], sign['height']
     bottom = sign['bottom']-sign['centre'][2]
     mesh.transform(sign['centre'], sign['travel'])
+    if sign['interchange'] == 'D31':
+        _direction_board(mesh, sign, bottom)
+        return
     frroadmesh.board(mesh, width, height, bottom+height/2, frhighwaysigns.BLUE, r=.09)
     for z in (bottom+.23, bottom+height-.25):
         mesh.box(sm.METAL, (0., .058, z), (width/2-.11, .034, .045))

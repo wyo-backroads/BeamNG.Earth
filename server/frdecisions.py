@@ -27,12 +27,16 @@ MAX_LEAD = 700
 MARGIN = 135.   # includes the 100 m search window and the roadside board offset
 
 
-def _stations(row, arc):
+def _stations(row, arc, *, feeder=0.):
+    """The direction-only final needs no division of the approach into lane groups.
+    feeder is the shared stem length in metres when tracing one particular feeder.
+    """
     length = float(arc[-1])
     last = row['spans'][-1]
     speed = last.get('kmh') or (70 if last['link'] else 130 if row['ref'].startswith('A') else 110)
     lanes = [b['lanes'] for b in row['branches']]
-    assigned = all(lanes) and sum(lanes) == last['lanes'] and max(lanes) <= 5
+    assigned = (not feeder and not last.get('bidirectional') and row.get('lane_confidence') != 'unknown'
+                and all(lanes) and sum(lanes) == last['lanes'] and max(lanes) <= 5)
     final = 35 if speed <= 80 else 60
     if assigned and all(b['names'] for b in row['branches']):
         # Ground entry gantries with verified legends retain the original
@@ -51,6 +55,17 @@ def _stations(row, arc):
         if assigned_stations:
             yield 'advance', assigned_stations, True
             return
+    elif (not row.get('verified') and not feeder and row.get('kind') in ('connector', 'fork', 'lane_drop')):
+        # D31 non-assigned guidance, including reference-only arms. On a
+        # one-way neck following a two-way approach, prefer the neck. Never
+        # extrapolate a station beyond the actual stem.
+        positions = [final, final-10, final+10, 20, 55, 60]
+        if last['link'] and (length-arc[last['start']] < final or length < final+12):
+            positions = [10, 8, 12, *positions]
+        stations = tuple(d for d in dict.fromkeys(positions)
+                         if length-d >= (4. if row.get('feeders') and d <= 12 else 12.))
+        if stations:
+            yield 'final', stations, False
     # Unassigned branches use a D42-style diagram at about six seconds
     # (IISR 5 art 83-4). Retain the early 30 s station at reviewed entry
     # forks, where the final gantry needs its longer approach warning.
@@ -58,6 +73,16 @@ def _stations(row, arc):
     step = 50 if row.get('verified') else 10
     advance = min(step*int((length-20)/step), step*round(speed/3.6*seconds/step), MAX_LEAD)
     minimum = max(final+50, speed/3.6*5)
+    if feeder:
+        # Both approaches must see their own sign *before* joining the stem.
+        # Use the actual feeder speed if higher than the ramp speed.
+        speed = max(speed, next((s['kmh'] or (70 if s['link'] else 130) for s in reversed(row['spans'])
+                                 if length-arc[s['end']] >= feeder-.5), speed))
+        minimum = max(minimum, feeder+36., speed/3.6*5)
+        # Allow three station retries, ten metres apart, before hitting the
+        # minimum. If the link is shorter, keep a margin at the previous fork.
+        spare = step*(int(np.ceil(minimum/step))+3)
+        advance = min(step*int((length-20)/step), max(step*round(speed/3.6*6/step), spare), MAX_LEAD)
     # A near diagram inside a tunnel would be invisible. Move it before the
     # entrance. Select the station range once from the approach, across tiles.
     blocked = next((s for s in row['spans'] if s['tunnel']
@@ -72,7 +97,7 @@ def _stations(row, arc):
     # destinations are mapped. Never move it onto a different feeder,
     # shorten the lead for assigned lanes, or move back inside a tunnel.
     # The audit still flags the actual short reading time.
-    if (not blocked and not assigned and last['link'] and row.get('kind') == 'connector'
+    if (not blocked and not assigned and not feeder and last['link'] and row.get('kind') == 'connector'
             and all(b.get('source') == 'mapped' and b['names'] for b in row['branches'])
             and not row.get('verified') and 0 < advance < minimum):
         minimum = max(65., speed/3.6*4)
@@ -82,6 +107,50 @@ def _stations(row, arc):
         # 100 m seam search in the longer-distance case.
         tries = 4 if step == 10 else 3
         yield 'advance', tuple(advance-i*step for i in range(tries) if advance-i*step >= minimum), False
+
+
+def _plans(frame, row):
+    """Resolve a single shared final and, if needed, one advance per legal feeder."""
+    path = exitsigns._xy(frame, row['approach'])
+    geom = exitsigns._station_data(path)
+    length = float(geom[2][-1])
+    stations = list(_stations(row, geom[2]))
+    speed = row['spans'][-1].get('kmh') or 70
+    shared = any(stage == 'advance' and ds[0] >= speed/3.6*5 for stage, ds, _ in stations)
+    feeders = ()
+    if row['kind'] == 'connector' and not row.get('verified') and not shared:
+        feeders = row.get('feeders', ())
+    for stage, distances, overhead in stations:
+        if not feeders or stage != 'advance':
+            yield row, path, geom, 0, stage, distances, overhead
+    for index, feeder in enumerate(feeders, 1):
+        guide = dict(row, approach=feeder['approach'], spans=feeder['spans'])
+        if guide['approach'][-len(row['approach']):] != row['approach'] or guide['spans'][-1]['way'] != row['way']:
+            continue
+        path = exitsigns._xy(frame, guide['approach'])
+        geom = exitsigns._station_data(path)
+        for stage, distances, overhead in _stations(guide, geom[2], feeder=length):
+            yield guide, path, geom, index, stage, distances, overhead
+
+
+def pavement_match(paved, q, travel, span):
+    """Match the exact source on the correct level and side of travel.
+    Two-way links can supply directional guidance, never assigned lane arrows.
+    """
+    ids = [span['way']]
+    if not span.get('bidirectional'):
+        return throughsigns._candidate(paved, q, travel, ids, exact=True,
+                                       classes=('motorway', 'trunk'), link=span['link'])
+    choices = []
+    for i in exitsigns._near_rows(paved, q, 30.):
+        fid, spec, line, width = paved[i]
+        if (spec.oneway or spec.cls not in ('motorway', 'trunk', 'primary', 'secondary')
+                or bool(spec.link) != span['link'] or not exitsigns._way_matches(fid, spec, ids)):
+            continue
+        near = exitsigns._nearest(q, [paved[i]])
+        if near is not None and abs(dnp.dot(near[7], travel)) >= .8:
+            choices.append((near[0], fid, near, exitsigns._travel(near, travel), width))
+    return min(choices, default=None, key=lambda x: (x[0], x[1]))
 
 
 def _label(b):
@@ -207,9 +276,18 @@ def _visible(path, geom, at, q, travel):
     return dnp.dot(q-lookback, travel) >= .92*dnp.norm(q-lookback)
 
 
-def _diagram(frame, row, distance, match, paved, elev, chunks, ident, noise):
+def _feeders_visible(frame, feeders, distance, q, travel):
+    for before in feeders:
+        incoming = exitsigns._xy(frame, before['approach'])
+        data = exitsigns._station_data(incoming)
+        if not _visible(incoming, data, data[2][-1]-distance, q, travel):
+            return False
+    return True
+
+
+def _diagram(frame, row, distance, match, paved, elev, chunks, ident, noise, *, final=False):
     _, fid, near, travel, width = match
-    if near[2].deck or exitsigns._on_deck(near[6], chunks, 3.):
+    if not final and (near[2].deck or exitsigns._on_deck(near[6], chunks, 3.)):
         return None, 'deck'
     a = row['straight']
     main, turn = row['branches'][a], row['branches'][1-a]
@@ -218,9 +296,23 @@ def _diagram(frame, row, distance, match, paved, elev, chunks, ident, noise):
         return ([b['route']] if b['route'] else [], [signmesh.clean(n) for n in b['names'][:3]])
     through = legend(main)
     refs, names = legend(turn)
+    # Truncation or letter normalization can erase the only distinction.
+    if through[0] == refs and set(through[1][:2]) == set(names):
+        return None, 'ambiguous_printed_destination'
     branches = [dict(side=side, routes=refs, names=names, number='', ramp_id=turn['way'],
                      toll=turn.get('toll') is True)]
     through_toll = main.get('toll') is True
+    if final:
+        stack = frinterchange.direction_stack(through, through_toll, branches[0])
+        sign = dict(id=ident, kind='decision', label=_label(turn), interchange='D31', side=side,
+                    road_point=near[6][:2].tolist(), travel=travel.tolist(), fr_direction_stack=stack,
+                    fr_pavement=fid, branches=branches, through=through, through_toll=through_toll)
+        for full_span in (False, True):
+            mount = frmotorway_layout.mount_guide(frame, sign, match, paved, elev, chunks, [(stack, 0.)],
+                                                   full_span=full_span)
+            if mount is not None and (noise is None or noise.clear(mount, paved)):
+                return mount, 'placed'
+        return None, 'direction_support'
     w, h = frinterchange._size('D42', branches, through, through_toll=through_toll)
     obj = dict(id=ident, exit={'label': _label(turn)})
     across = np.array([travel[1], -travel[0]])
@@ -238,7 +330,7 @@ def _diagram(frame, row, distance, match, paved, elev, chunks, ident, noise):
     return None, 'roadside_clearance'
 
 
-def _represented(existing, row, match):
+def _represented(existing, row, match, stage, feeder):
     # A support on a parallel road or the opposite carriageway cannot
     # stand in for a guide on this pavement.
     _, fid, near, travel, _ = match
@@ -250,6 +342,11 @@ def _represented(existing, row, match):
         if (sign.get('service') or sign.get('kind') in ('confirmation', 'ramp')
                 or sign.get('interchange') == 'D51' or sign.get('fr_unplaced')
                 or not ('panels' in sign or 'label' in sign or 'interchange' in sign)):
+            continue
+        other_stage = sign.get('fr_stage') or ('advance' if sign.get('distance') or
+                                               sign.get('interchange') == 'D42' else 'final')
+        if (sign.get('fr_decision') not in (None, row['id'])
+                or other_stage != stage or sign.get('fr_feeder', feeder) != feeder):
             continue
         if dnp.dot(travel, sign['travel']) < .85:
             continue
@@ -273,75 +370,107 @@ def placements(frame, context, box, elev, chunks=(), left_hand=False, existing=(
                                       np.array([y0-pad, y1+pad, y0-pad, y1+pad]), 0.)
     found = query((lo.min(), la.min(), lo.max(), la.max()))
     placed = []
+    occupied = list(existing)
     for row in sorted(found, key=lambda r: (not r.get('verified'), r['id'])):
+        feeder = 0
+
         def record(reason, stage=None, distance=None, **extra):
             if diagnostics is not None:
                 diagnostics.append(dict(id=row['id'], way=row['way'], reason=reason, stage=stage,
-                                        station_m=distance, **extra))
+                                        station_m=distance, feeder=feeder, **extra))
 
         if not row['eligible']:
             record(row['reason'] or 'missing_source')
             continue
-        path = exitsigns._xy(frame, row['approach'])
-        geom = exitsigns._station_data(path)
-        arc = geom[2]
-        length = float(arc[-1])
-        stations = tuple(_stations(row, arc))
-        if not stations:
+        a, b = row['branches']
+        if (a['route'] == b['route']
+                and (not a['names'] or not b['names'] or set(a['names']) == set(b['names']))):
+            record('ambiguous_destination')
+            continue
+        plans = tuple(_plans(frame, row))
+        if not plans:
             record('tunnel' if any(s['tunnel'] for s in row['spans']) else 'short_approach')
-        for stage, distances, overhead in stations:
-            ident = -10**12-row['id']*2-int(stage == 'final')
+        for guide, path, geom, feeder, stage, distances, overhead in plans:
+            arc = geom[2]
+            length = float(arc[-1])
+            ident = (-3*10**12-row['id']*32-feeder if feeder else
+                     -10**12-row['id']*2-int(stage == 'final'))
             for distance in distances:
                 at = length-distance
-                if at < 12.:
+                if at < 12. and (overhead or stage != 'final'):
                     record('short_approach', stage, distance)
                     continue
                 q, travel, _ = exitsigns._station(path, at, geom)
                 if not (x0-MARGIN < q[0] < x1+MARGIN and y0-MARGIN < q[1] < y1+MARGIN):
                     continue
-                span = next((s for s in row['spans'] if arc[s['start']] <= at < arc[s['end']]), None)
+                span = next((s for s in guide['spans'] if arc[s['start']] <= at < arc[s['end']]), None)
                 if not span or span['tunnel']:
                     record('tunnel' if span else 'source', stage, distance)
                     continue
-                if overhead and span['lanes'] != sum(b['lanes'] for b in row['branches']):
+                lane_board = overhead
+                fallback = not row.get('verified') and row['kind'] in ('connector', 'fork', 'lane_drop')
+                if stage == 'advance':
+                    speed = span.get('kmh') or (70 if span['link'] else 130)
+                    fallback = fallback and distance >= speed/3.6*5
+                if lane_board and (span.get('bidirectional') or
+                                   span['lanes'] != sum(b['lanes'] for b in row['branches'])):
                     record('unassigned', stage, distance)
-                    continue
+                    if not fallback:
+                        continue
+                    lane_board = False
                 if not _visible(path, geom, at, q, travel):
                     record('sightline', stage, distance)
                     continue
+                # A very short shared neck alone cannot prove visibility.
+                # Check the 50 m approach on each actual feeder as well.
+                if (stage == 'final' and at < 50. and
+                        not _feeders_visible(frame, row.get('feeders', ()), distance, q, travel)):
+                    record('feeder_sightline', stage, distance)
+                    continue
                 paved = frsigndecks.pavements(context.pavements(frame, frinterchange._lonlat(frame, [q])),
                                                chunks, links=True)
-                match = throughsigns._candidate(paved, q, travel, [span['way']], exact=True,
-                                                classes=('motorway', 'trunk'), link=span['link'])
+                match = pavement_match(paved, q, travel, span)
                 if match is None or match[0] > frentrygantries.MATCH_M:
                     record('pavement', stage, distance)
                     continue
-                if _represented(existing, row, match):
+                if span['bridge'] and not match[2][2].deck:
+                    record('unsolved_deck', stage, distance)
+                    continue
+                if _represented(existing, row, match, stage, feeder):
                     record('represented', stage, distance)
                     break
-                if overhead:
+                if lane_board:
                     sign, reason = _overhead(frame, row, span['way'], match, paved, box, elev, chunks, ident)
-                else:
-                    sign, reason = _diagram(frame, row, distance, match, paved, elev, chunks, ident, noise)
+                    # The live ribbon can have fewer lanes than the inventory.
+                    # Keep both directed legends without assigning any lane.
+                    if sign is None and fallback:
+                        record(reason, stage, distance, fallback='D31' if stage == 'final' else 'D42')
+                        lane_board = False
+                if not lane_board:
+                    sign, reason = _diagram(frame, row, distance, match, paved, elev, chunks, ident, noise,
+                                            final=stage == 'final')
                 if sign is None:
                     record(reason, stage, distance)
                     continue
                 if euguardrails.country_at(frame, sign['centre']) != 'FR':
                     record('outside_france', stage, distance)
                     continue
-                if not signlayout.owns(box, sign):
-                    record('tile_owner', stage, distance)
-                    break
-                if any(signlayout.reading_conflict(sign, other) for other in (*existing, *placed)):
+                if any(signlayout.reading_conflict(sign, other) for other in occupied):
                     record('reading_distance', stage, distance)
                     continue
-                if not frmotorway_layout._support_clear(sign, [*existing, *placed]):
+                if not frmotorway_layout._support_clear(sign, occupied):
                     record('support_overlap', stage, distance)
                     continue
                 sign.update(fr_decision=row['id'], fr_stage=stage, fr_station_m=distance, fr_way=span['way'],
-                            fr_lanes=frentrygantries._lane_count(match[2], span['way']))
-                if overhead:
+                            fr_feeder=feeder, fr_lanes=frentrygantries._lane_count(match[2], span['way']))
+                if lane_board:
                     sign = frhighwaysigns.finalize(sign)
+                # Reserve neighboring assemblies before clipping, so an
+                # alternative station across a seam cannot win twice.
+                occupied.append(sign)
+                if not signlayout.owns(box, sign):
+                    record('tile_owner', stage, distance)
+                    break
                 placed.append(sign)
                 owns = owner_box is None or signlayout.owns(owner_box, sign)
                 record('placed' if owns else 'tile_owner', stage, distance, centre=sign['centre'])

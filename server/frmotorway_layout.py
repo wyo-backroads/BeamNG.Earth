@@ -243,7 +243,6 @@ def _roadside_size(encoded_label, advance):
 
 def _advance_cantilever(frame, sign, obj, pavements, elev, chunks, *, source=None, full_span=False):
     """Keep the existing advance station and fit one right shoulder column."""
-    import exitsigns
     import frhighwaysigns
 
     extra = obj['exit']
@@ -254,11 +253,18 @@ def _advance_cantilever(frame, sign, obj, pavements, elev, chunks, *, source=Non
     stacks = frhighwaysigns.roadside_stacks(sign)
     if not stacks:
         return None
+    return mount_guide(frame, sign, match, pavements, elev, chunks, stacks, full_span=full_span)
+
+
+def mount_guide(frame, sign, match, pavements, elev, chunks, stacks, *, full_span=False):
+    """Use a validated station for either a D31 or a conventional advance assembly."""
+    import exitsigns
+
     _, _, near, travel, paved_width = match
     at = near[6]
     right = np.array([travel[1], -travel[0]])
     edge = lane_edge(near, paved_width, right)
-    # The face covers the right side of the approach, while the post stays out
+    # The face covers the selected side of the approach, while the post stays out
     # of the whole rendered ribbon including its paved shoulder.
     board = edge - min(3.2, edge*.65)
     width = max(plan['width'] for plan, _ in stacks)
@@ -286,19 +292,26 @@ def _advance_cantilever(frame, sign, obj, pavements, elev, chunks, *, source=Non
     if full_span:
         from frgantries import fit_ground
 
+        # A parallel slip lane may occupy the entire shoulder. Use the
+        # gantry fitter's long-arm option for a one-way D31: its offset
+        # limit, deck checks, under-beam clearance and four-corner footing
+        # tests still apply over the full adjacent ribbon.
+        single = sign.get('interchange') == 'D31' and near[2].oneway
         mount = fit_ground(frame, pavements, match, elev, chunks, (board-width/2, board+width/2),
-                           fallback=False, depth=.39)
+                           fallback=single, depth=.39)
         if mount is None:
             return None
-        offsets, bases, road_z, bottom, _ = mount
+        offsets, bases, road_z, bottom, arm_only = mount
         if bottom-min(bases) > 9.:
             return None
         left, post = (offset-board for offset in offsets)
         beam = bottom+max(offset+plan['body_height'] for plan, offset in stacks)*.48
         centre = at+right*board
+        arm = dict(post=post, base=bases[1], left=left, beam=beam)
+        if not arm_only:
+            arm.update(left_post=left, left_base=bases[0])
         return dict(sign, centre=[*map(float, centre), road_z], travel=travel.tolist(), bottom=bottom,
-                    width=width, height=height, fr_advance_arm=dict(post=post, base=bases[1], left=left,
-                        left_post=left, left_base=bases[0], beam=beam))
+                    width=width, height=height, fr_advance_arm=arm)
     for offset in (0., .75, 1.5, 2.25, 3.):
         post = start+offset
         span = post-board-arm_left

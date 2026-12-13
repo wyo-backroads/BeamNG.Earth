@@ -72,19 +72,23 @@ class ForkTest(unittest.TestCase):
         self.assertFalse(any(s.get('fr_decision') for s in other))
 
     @patch('euguardrails.country_at', return_value='FR')
-    def test_short_merged_connector_gets_one_diagram_and_no_invented_lanes(self, _):
+    def test_shared_stem_without_feeder_evidence_keeps_one_diagram_plus_a_final(self, _):
         row, frame, paved = fixture(1547245587, (.314, 49.319, .315, 49.320), 'motorway', 1, 8.3)
+        # Isolate the common stem when no feeder approach is available.
         ctx = SimpleNamespace(pavements=lambda *args: paved)
-        with patch.object(frdecisions, 'query', return_value=[row]):
+        with patch.object(frdecisions, 'query', return_value=[dict(row, feeders=[])]):
             signs = [s for box in ((-200., -200., -65., 200.), (-65., -200., 200., 200.))
                      for s in frdecisions.placements(frame, ctx, box, flat)]
-        self.assertEqual(len(signs), 1)
-        d42, = signs
+        self.assertEqual(len(signs), 2)
+        d42, = [s for s in signs if s['fr_stage'] == 'advance']
+        final, = [s for s in signs if s['fr_stage'] == 'final']
+        self.assertEqual(final['interchange'], 'D31')
+        self.assertGreaterEqual(d42['fr_station_m'] - final['fr_station_m'], 36.)
         self.assertEqual(d42['interchange'], 'D42')
         self.assertGreaterEqual(d42['fr_station_m'], 75.)
         self.assertLessEqual(d42['fr_station_m'], 91.)
         with patch.object(frinterchange, '_direction_arrow', wraps=frinterchange._direction_arrow) as draw:
-            mesh = frinterchange.mesh(signs, (0., 0., 0.))
+            mesh = frinterchange.mesh([d42], (0., 0., 0.))
         self.assertTrue(np.isfinite(mesh[0]).all())
         self.assertEqual(draw.call_count, 2)
         straight, turn = audit.panels(d42)
@@ -128,7 +132,7 @@ class ForkTest(unittest.TestCase):
     def test_no_safe_station_has_an_audit_reason(self):
         row, frame, paved = fixture(1547245587, (.314, 49.319, .315, 49.320), 'motorway', 1, 8.3)
         a, b = np.array(row['approach'])
-        short = dict(row, approach=[(.9*b+.1*a).tolist(), b.tolist()])
+        short = dict(row, feeders=[], approach=[(.9*b+.1*a).tolist(), b.tolist()])
         trace = []
         ctx = SimpleNamespace(pavements=lambda *args: paved)
         with patch.object(frdecisions, 'query', return_value=[short]):
