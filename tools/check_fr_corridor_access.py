@@ -289,6 +289,13 @@ def main():
         if not args.out:
             parser.error('Supply an output path for --decision or --route')
         if args.catalogue:
+            # Explicit offline comparison only. The first format has the same cell
+            # keys and directed branch fields used here. Never relax the game reader.
+            if args.catalogue.stat().st_size > frdecisiondata.MAX_ARCHIVE:
+                parser.error('Oversized motorway catalogue')
+            with ZipFile(args.catalogue) as archive:
+                if json.loads(archive.comment)['format'] == 1:
+                    frdecisiondata.FORMAT = 1
             frdecisiondata.DATA = args.catalogue
         if not frdecisiondata.version():
             parser.error('Missing or incompatible motorway catalogue')

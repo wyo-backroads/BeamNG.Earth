@@ -45,7 +45,7 @@ The report preserves ordered way and junction IDs, path length in metres and the
 
 ## Normandy results
 
-The 14 comparisons yielded 26 bounded routes and two inconclusive searches among 28 immediate choices. The separately constrained Honfleur route also reached its target. Every checked sequence of way and node IDs stayed unchanged between the previous motorway catalogue (`6dab339e72740f51c1b2`) and the updated catalogue. A path demonstrates reachability. It cannot establish official wording or justify replacing a mapped destination.
+The 14 comparisons yielded 26 bounded routes and two inconclusive searches among 28 immediate choices. The separately constrained Honfleur route also reached its target. Every checked sequence of way and node IDs stayed unchanged between the previous motorway catalogue (`6dab339e72740f51c1b2`) and the updated catalogue (`69064847785e8efb82df`). A path demonstrates reachability. It cannot establish official wording or justify replacing a mapped destination.
 
 | Incoming way | Goal | First outgoing way | Path length | Competing movement |
 |---|---|---|---:|---:|
