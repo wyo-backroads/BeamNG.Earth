@@ -1,4 +1,6 @@
 """Electronic collection stays separate from traditional French booth sites."""
+import importlib.util
+from pathlib import Path
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -43,13 +45,16 @@ class TollOwnershipTest(unittest.TestCase):
 
 class FreeFlowSourceTest(unittest.TestCase):
     def test_active_public_gantries_with_or_without_a_shared_span(self):
-        from tools.build_fr_toll_gantries import crossings
+        spec = importlib.util.spec_from_file_location(
+            'build_fr_toll_gantries', Path(__file__).resolve().parents[2] / 'tools/build_fr_toll_gantries.py')
+        builder = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(builder)
         tags = {'highway': 'toll_gantry'}
         inputs = [[1, 1., 48., tags], [2, 1., 47., dict(tags, disused='yes')],
                   [3, 1., 46., dict(tags, access='private')], [4, 1., 45., tags],
                   [5, 1., 44., {'barrier': 'toll_booth'}], [6, 1., 49., tags], ['way', 100, [1, 2, 6]]]
         bounds = SimpleNamespace(at=lambda lat, lon: 'FR' if lat > 45 else 'ES')
-        result = list(crossings(inputs, bounds))
+        result = list(builder.crossings(inputs, bounds))
         self.assertEqual(result, [[1, 1., 48., {'gantry': '100'}], [6, 1., 49., {'gantry': '100'}]])
 
     def test_gantry_digest_changes_only_toll_tile_keys(self):
