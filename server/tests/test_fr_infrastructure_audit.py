@@ -21,7 +21,9 @@ class InfrastructureAuditTest(unittest.TestCase):
     def test_accounted_unresolved_lengths_are_not_protected(self):
         rows = [interval('mapped', 15), interval('inferred', 10), interval('structure', 5),
                 interval('exception', 30), interval('unresolved', 20, 'inferred')]
+        rows[3].update(review_exception=True, reason='access_or_gore_clearance')
         totals = audit.totals(rows)
+        self.assertEqual(totals['review_exception_m'], {'access_or_gore_clearance': 30})
         self.assertEqual(totals['protected_m'], 30)
         self.assertEqual(totals['required_m'], 50)
         self.assertEqual(totals['unresolved_m'], 20)
@@ -69,6 +71,86 @@ class InfrastructureAuditTest(unittest.TestCase):
         self.assertEqual(report['summary']['A']['protected_m'], 37)
         self.assertEqual(report['summary']['B']['unresolved_m'], 5)
         self.assertEqual(report['summary']['C']['intervals'], 0)
+
+    def test_corridor_selection_follows_sparse_lines_and_deduplicates_overlapping_cells(self):
+        import geotiles
+        import numpy as np
+
+        frame = geotiles.WorldFrame(45., 3.)
+        def point(east, north):
+            lat, lon, _ = frame.enu_to_geodetic(east, north, 0.)
+            return lon, lat
+
+        src = Mock(ids=['through', 'ramp', 'side'])
+        src.attrs = {'class': ['motorway', 'trunk', 'residential'], 'lane_osm_way': [4, 5, 6],
+                     'subclass': ['', 'link', '']}
+        src.parts.side_effect = lambda i: [[np.array([point(x, i*500.) for x in (-1500., 1500.)])]]
+        md = Mock()
+        md.cell.return_value.layers = {'roads': src}
+        owners, records = audit.motorway_corridor(md, (*point(-900., -900.), *point(900., 900.)))
+        self.assertEqual(owners, sorted(set(owners)))
+        self.assertEqual(set(records), {'through', 'ramp'})
+        self.assertEqual(records['ramp']['lane_osm_way'], '5')
+        for x in (-800., 0., 800.):
+            for y in (0., 500.):
+                self.assertIn(geotiles.tile_of(*point(x, y)[::-1]), owners)
+        self.assertNotIn(geotiles.tile_of(*point(0., -700.)[::-1]), owners)
+
+    def test_partner_measurements_distinguish_paving_overlap_from_travel_space(self):
+        import franceroads
+        from fr_corridor_checks import inspect_tile
+        from test_fr_urban_medians import FRAME
+        from test_medians import BOX, pair
+
+        with patch.object(franceroads, 'ON', True):
+            paths = [(fid, sp._replace(france=True), p, lon) for fid, sp, p, lon in pair(-3.6, width=14., lanes=2)]
+            paths[1][2][:, 2] += .25
+            rows = inspect_tile(FRAME, BOX, paths, [], [], [], [], [], (), ())
+        self.assertEqual(len(rows), 2)
+        for row in rows:
+            self.assertEqual(row['status'], 'unresolved')
+            self.assertEqual(row['profile_m']['paving_gap'], [-3.6, -3.6])
+            self.assertEqual(row['profile_m']['running_gap'], [2.4, 2.4])
+            self.assertEqual(row['profile_m']['height_difference'], [.25, .25])
+
+    def test_shared_pavement_reserves_space_on_both_one_lane_approaches(self):
+        import franceroads
+        import frmedians
+        from fr_corridor_checks import inspect_tile
+        from test_fr_urban_medians import FRAME
+        from test_medians import BOX, pair
+
+        with patch.object(franceroads, 'ON', True):
+            paths = [(fid, frmedians.OffsetLink(*sp._replace(france=True, link=True)), p, lon)
+                     for fid, sp, p, lon in pair(-4.6, width=8.3, lanes=1)]
+            rows = inspect_tile(FRAME, BOX, paths, [], [], [], [], [], (), ())
+        self.assertEqual(len(rows), 2)
+        for row in rows:
+            self.assertEqual(row['outward_m'], .2)
+            self.assertEqual(row['profile_m']['running_gap'], [1.1, 1.1])
+            self.assertEqual(row['reason'], 'no_emitted_protection')
+
+    def test_deck_only_approach_keeps_its_outside_lane_in_the_inspector(self):
+        import franceroads
+        import frmedians
+        from fr_corridor_checks import inspect_tile
+        from test_fr_urban_medians import FRAME
+        from test_medians import BOX, line, spec
+
+        # No ground copy in this tile. The two through lanes keep their edge 4 m inside.
+        extra = frmedians.OutsideLane(*spec(width=18., lanes=3))
+        opposite = spec(width=14., lanes=2, d=-1)
+        decks = [(fid, sp, p[:, :2], p[:, 2], 0.) for fid, sp, p in
+                 [('extra', extra, line(5.)), ('other', opposite, line(-5.))]]
+        with patch.object(franceroads, 'ON', True):
+            rows = inspect_tile(FRAME, BOX, [], decks, [], [], [], [], (), ())
+        self.assertEqual(len(rows), 2)
+        by_id = {row['fid']: row for row in rows}
+        self.assertEqual(by_id['extra']['outward_m'], 1.75)
+        self.assertEqual(by_id['other']['outward_m'], 0.)
+        for row in rows:
+            self.assertEqual(row['profile_m']['running_gap'], [2., 2.])
+            self.assertEqual(row['reason'], 'no_emitted_protection')
 
     def test_failed_tile_is_reported_and_cannot_claim_coverage(self):
         with patch.object(audit, 'build_site', side_effect=OSError('no DEM')), redirect_stderr(io.StringIO()):

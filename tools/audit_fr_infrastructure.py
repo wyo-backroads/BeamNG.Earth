@@ -5,6 +5,8 @@
     python tools/audit_fr_infrastructure.py --bbox 3.016 44.13 3.032 44.14 \
         --cache MAP_CACHE --signs signs.json --out roads.json
 
+Use --motorway-corridor with --bbox to follow mapped motorway and trunk
+segments, including ramps, instead of processing an entire rectangular grid.
 The selection covers whole intersecting road tiles, each built once. --at and
 --signs are repeatable. Supply --generated JSON from audit_fr_decisions.py
 for sign validation. No downloads unless --fetch is set. Timings are offline
@@ -39,13 +41,16 @@ def totals(rows):
                for status in COLOURS}
     protected = round(sum(lengths[s] for s in ('mapped', 'inferred', 'structure')), 2)
     required = round(protected + lengths['unresolved'], 2)
-    roadside = Counter()
+    roadside, review = Counter(), Counter()
     for r in rows:
         roadside[r['roadside']] += r['length_m']
+        if r.get('review_exception'):
+            review[r['reason']] += r['length_m']
     return dict(intervals=len(rows), counts=counts, median_m=lengths, protected_m=protected,
                 required_m=required, unresolved_m=lengths['unresolved'],
                 protected_pct=round(100 * protected / required, 2) if required else None,
                 roadside_m={k: round(d, 2) for k, d in sorted(roadside.items())},
+                review_exception_m={k: round(d, 2) for k, d in sorted(review.items())},
                 issues=Counter(issue for r in rows for issue in r['issues']))
 
 
@@ -71,6 +76,52 @@ def selection(sites, radius, bbox):
             for y in range(min(y0, y1), max(y0, y1)+1):
                 owners[x, y].append(len(sites))
     return owners
+
+
+def motorway_corridor(md, bbox):
+    """Select tiles along both carriageways plus a halo for laterally owned barriers.
+
+    Filter source roads *only* for choosing owners. Build each selected tile with
+    all its roads, infrastructure and neighbours, including non-motorway accesses.
+    The report measures the whole selected tiles, including their end overhang.
+    """
+    import geotiles
+    import mapcells
+
+    w, s, e, n = bbox
+    fields = ('class', 'subclass', 'name', 'src_dataset', 'src_record', 'lane_osm_way', 'lane_count',
+              'lane_source', 'osm_highway', 'osm_lanes', 'osm_lanes_forward', 'osm_lanes_backward',
+              'osm_width', 'osm_oneway', 'osm_divider', 'osm_placement', 'osm_layer', 'osm_maxspeed')
+    records, tiles = {}, set()
+    # Sample the entire segment, even with source vertices outside the box.
+    # The 30 m halo includes the centre of a 38 m reservation and sampling error.
+    scale = np.array([111320. * math.cos(math.radians((s+n)/2.)), 111320.])
+    for key in mapcells.cells_for_bbox(s, w, n, e):
+        f = md.cell(key, layers=('roads',), kind='demand').layers['roads']
+        for i, fid in enumerate(f.ids):
+            if f.attrs['class'][i] not in ('motorway', 'trunk'):
+                continue
+            for part in f.parts(i):
+                for line in part:
+                    for p, q in zip(line, line[1:]):
+                        if min(p[0], q[0]) > e or max(p[0], q[0]) < w or min(p[1], q[1]) > n or max(p[1], q[1]) < s:
+                            continue
+                        k = 2 + int(np.linalg.norm((p[:2]-q[:2])*scale)/8.)
+                        lon, lat = np.linspace(p[:2], q[:2], k).T
+                        # Keep both ends of a tiny crossing even if it falls between samples.
+                        keep = ((w-8/scale[0] <= lon) & (lon <= e+8/scale[0]) &
+                                (s-8/scale[1] <= lat) & (lat <= n+8/scale[1]))
+                        if not keep.any():
+                            continue
+                        if str(fid) not in records:
+                            records[str(fid)] = {k: str(f.attrs[k][i]) for k in fields if k in f.attrs
+                                                 and str(f.attrs[k][i]) not in ('None', 'nan', '')}
+                        off = np.array([-30., 0., 30.])
+                        x, y = np.broadcast_arrays(lon[keep, None, None]+off/scale[0],
+                                                   lat[keep, None, None]+off[:, None]/scale[1])
+                        tx, ty = geotiles.tile_of(y, x)
+                        tiles.update(zip(tx.ravel().tolist(), ty.ravel().tolist()))
+    return sorted(tiles), records
 
 
 def read_signs(paths, release):
@@ -302,8 +353,10 @@ def tile_rows(md, site, tile):
         (mapped if tuple(r[1:4]) in source else outer).append(r)
     rail_end = time.perf_counter()
     # Same functions as blockworker._median_rows, without its swallowed exception path.
+    replacement_checks = []
     median = frmedians.localize(frame, medians.tile_rows(frame, near, box, elev, False, 'FR', rails+halo,
-                                                       deck_parts, custom, widened, french_ground=ground))
+                                                       deck_parts, custom, widened, french_ground=ground,
+                                                       diagnostics=replacement_checks))
     median_end = time.perf_counter()
     stone = droprails.stone_enabled('FR')
     _, wall_context = blockworker._stone_walls(frame, infra, box, elev, near, 'FR', tile, None, stone,
@@ -326,13 +379,18 @@ def tile_rows(md, site, tile):
     seconds = dict(roads=road_end-started, guardrails=rail_end-road_end, medians=median_end-rail_end,
                    drops=barrier_end-median_end, pack=packed-barrier_end, audit=end-packed,
                    total=end-started, cpu=time.process_time()-cpu)
-    return delivery, dict(tile=tile.key, counts=counts, quantum_m=q,
+    return delivery, dict(tile=tile.key, counts=counts, quantum_m=q, replacement_checks=replacement_checks,
                            milliseconds={k: round(v*1000., 2) for k, v in seconds.items()})
 
 
-def replay(md, terrain, sites, radius, bbox, signs, routes=False):
+def replay(md, terrain, sites, radius, bbox, signs, routes=False, corridor=False):
     import geotiles
-    owners = selection(sites, radius, bbox)
+    sources = {}
+    if corridor:
+        tiles, sources = motorway_corridor(md, bbox)
+        owners = {k: [0] for k in tiles}
+    else:
+        owners = selection(sites, radius, bbox)
     starts = list(sites)
     if bbox:
         w, s, e, n = bbox
@@ -396,6 +454,7 @@ def replay(md, terrain, sites, radius, bbox, signs, routes=False):
     for tile in tiles:
         counts.update(tile['counts'])
     return dict(tiles=tiles, intervals=rows, failures=failures, requested_tiles=len(owners), counts=counts,
+                corridor_sources=sources,
                 summary={k: totals([r for r in rows if r['category'] == k]) for k in 'ABC'})
 
 
@@ -407,11 +466,14 @@ def main(argv=None):
     ap.add_argument('--cache', required=True, type=Path, help='map store, including its dem directory')
     ap.add_argument('--release', help='Overture release matching the cache')
     ap.add_argument('--fetch', action='store_true', help='allow downloading missing map or elevation inputs')
+    ap.add_argument('--motorway-corridor', action='store_true', help='select tiles along trunk/motorway roads in --bbox')
     ap.add_argument('--routes', action='store_true', help='fill missing refs using Overture road_routes')
     ap.add_argument('--signs', action='append', type=Path, default=[], help='generated sign report')
     ap.add_argument('--out', required=True, type=Path)
     ap.add_argument('--geojson', type=Path, help='optional line and decision overlay')
     args = ap.parse_args(argv)
+    if args.motorway_corridor and (args.at or not args.bbox):
+        ap.error('--motorway-corridor requires --bbox alone')
     if not (args.at or args.bbox):
         ap.error('specify --at or --bbox')
     if not math.isfinite(args.radius) or args.radius < 0:
@@ -432,7 +494,7 @@ def main(argv=None):
     try:
         signs = read_signs(args.signs, md.release)
         terrain = dem.Dem(str(args.cache / 'dem'), fetcher=md.fetcher)
-        report = replay(md, terrain, args.at, args.radius, args.bbox, signs, args.routes)
+        report = replay(md, terrain, args.at, args.radius, args.bbox, signs, args.routes, args.motorway_corridor)
         report.update(release=md.release, sites=args.at, radius_m=args.radius, bbox=args.bbox,
                       dem_stats=terrain.stats_snapshot(), routes=args.routes,
                       road_surface_v3=roadsurf3.ON, decisions=signs, license='© OpenStreetMap contributors, ODbL 1.0',

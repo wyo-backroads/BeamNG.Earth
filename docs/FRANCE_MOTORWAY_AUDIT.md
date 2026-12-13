@@ -33,6 +33,27 @@ placement. Without sign reports the infrastructure replay can still check barrie
 Inspect the decision entries for evidence and placement failures. Absence from the decision
 catalogue leaves signage unverified.
 
+## Audit a connected corridor
+
+This example follows the N1029 and A29 from Pont de Normandie past Gonneville.
+Use the same map release, cache, switch values and selection for both runs.
+
+~~~sh
+python tools/audit_fr_infrastructure.py --cache MAP_CACHE --release 2026-11-18.0 --fetch \
+    --bbox 0.242 49.3795 0.281 49.445 --motorway-corridor \
+    --out corridor.json --geojson corridor.geojson
+~~~
+
+The corridor option selects road tiles along all Overture motorway and trunk roads
+and their links in the box. It follows the lines between vertices, includes a 30 m
+margin for adjacent owners and deduplicates tile keys. The replay uses all the roads
+in each selected tile. Results include end overhangs and nearby roads. Filter by
+road class and source feature for a specific ramp. The `corridor_sources` table
+records available Overture attributes and joined OSM lane evidence by feature ID.
+Missing columns indicate absent data. Each `profile_m` field holds sampled minimum
+and maximum distances within the emitted audit interval. A negative `paving_gap`
+can coexist with a positive `running_gap` when inferred shoulders overlap.
+
 ## Read the results
 
 - Each `--at LAT LON` requests a circle in metres (default radius 200). The audit covers
@@ -41,10 +62,16 @@ catalogue leaves signage unverified.
 - In `summary`, compare categories A, B and C separately. The lengths describe sampled
   carriageways. Two directions can share one restraint. `protected_m` sums mapped,
   inferred and equivalent structure intervals. `required_m` adds unresolved intervals.
-  Documented exceptions are separate. A null percentage means no measured requirement.
+  Exceptions are separate.
+  Inspect rows marked `review_exception` and totals by reason in `review_exception_m`.
+  These are heuristic screens, including possible accesses, junction setbacks and unpaired ramps.
+  The replay cannot establish legal access from proximity. These metres are excluded
+  from the calculated requirement and do not contribute to protected length. A null percentage means no measured requirement.
   `roadside_m` tracks the outer side independently.
 - Open the optional GeoJSON in a GIS. Mapped protection is blue, inferred green,
   equivalent structures purple, exceptions amber and unresolved intervals red.
+  In `tiles[].replacement_checks`, review any failed verge replacements. The centre
+  coordinates are tile-local metres. A centre candidate is still subject to later checks.
   Inspect the line properties and JSON `intervals` for reasons, road details, markings,
   sign status and mesh or collision evidence.
 - Inspect `failures`, `requested_tiles` and `dem_stats` before comparing coverage. A missing tile
