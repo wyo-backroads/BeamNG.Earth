@@ -69,6 +69,19 @@ numbers from directed destination tags at matching sign stations. The runtime
 keeps those numbers with their mapped approach. The file records the source
 metadata and ODbL attribution. The builder is `tools/build_fr_substitution_refs.py`.
 
+`fr_decisions.zip` indexes directed, two-branch motorway and expressway
+choices in the [Geofabrik France extract](https://download.geofabrik.de/europe/france/france-261128.osm.pbf)
+of 28 November 2026. © OpenStreetMap contributors under ODbL 1.0.
+The archive stores the approach split into source ways, surveyed lane
+destinations where tagged, connected route references, and reasons for
+withholding suggestions without adequate evidence. A matching row in
+`fr_entry_gantries.json` preserves the reviewed board text. No runtime
+network download is needed. Each JSON member covers half a degree in
+longitude and latitude and owns each fork by its node. The ZIP comment
+records the input hashes and format. Regenerate with
+`tools/build_fr_decisions.py`, passing the same trusted local first and
+second passes, country bands and snapshot URL as the exit fallback builder.
+
 Corsican territorial route cartouches are styled after the
 [photographed T301 directional sign](https://commons.wikimedia.org/wiki/File:Route_territoriale_301_-_Corse.jpg).
 
