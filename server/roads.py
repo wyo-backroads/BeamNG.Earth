@@ -17196,7 +17196,11 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                 direction_margin = max(direction_margin, frprioritywarning.MARGIN_M)
             if rural_context:
                 direction_margin = max(direction_margin, frruralservices.SOURCE_MARGIN_M)
-            if route_site or priority_context or rural_context:
+            if destination_site:
+                # Follow the same rendered roads to a signed continuation across
+                # a source-cell seam, even when no town-entry record exists.
+                direction_margin = max(direction_margin, FR_ROUNDABOUT_ROUTE_MARGIN_M)
+            if route_site or destination_site or priority_context or rural_context:
                 route_classes = frlocaldirections.RING_ROADS | ({'service'} if rural_context else set())
                 route_keys = cells_of_tile(frame, tx, ty, direction_margin)
                 extra_sources = route_roads(route_keys) if route_roads is not None else ()
@@ -17227,7 +17231,7 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                 # existing route provider's read above keeps its old margin.
                 direction_margin = max(direction_margin, reach + frlocaldirections.DESTINATION_REACH_M)
         else:
-            route_site = False
+            route_site = destination_site = False
         # Short features need their neighbours to test a sustained town approach.
         # Context only: these lines never add carriageways, poles or junctions.
         sign_context = list(roads)
@@ -17235,7 +17239,7 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
         for fid, (f, i, sp) in sorted(direction_sources.items()):
             town_approach = fid in seen and sp.cls in townsigns.CLASSES and not sp.link
             advance_road = direction_margin > 0 and sp.kind == 'paved' and (
-                sp.cls in (frlocaldirections.RING_ROADS if ring_data or priority_context or rural_context
+                sp.cls in (frlocaldirections.RING_ROADS if ring_data or destination_site or priority_context or rural_context
                            else frlocaldirections.LOCAL) or rural_context and sp.cls == 'service')
             mapped_ring = bool(advance_road and ring_data and (is_ring(f, i) or way_ids.get(fid) in reviewed_ring_ways))
             if (fid in own_fids and not mapped_ring) or not (town_approach or advance_road):
@@ -17256,7 +17260,7 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                 if town_approach:
                     sign_context.append((fid, sp, np.c_[ex, ny, np.zeros(len(ex))], lon))
                 if advance_road:
-                    if route_site:
+                    if route_site or destination_site:
                         if (ex.max() < x0-m or ex.min() > x1+m or ny.max() < y0-m or ny.min() > y1+m):
                             continue
                         ring = placement.ring(frame, f, i, ring, sp, fid)
@@ -17288,7 +17292,7 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                 ref_keys = cells_of_tile(frame, tx, ty, direction_margin)
                 sign_route_layers = route_layers(ref_keys) if route_layers is not None else ()
                 route_tags = frrouteinfo.collect(direction_sources, route_ids, way_ids, sign_route_layers,
-                                                    roundabout_names=bool(route_site))
+                                                    roundabout_names=bool(route_site or destination_site))
         bridge_ways = {way for plan in local_plans for way in plan.get('bridge_ways', ())}
         if bridge_ways:
             for fid, (feats, i, spec) in sorted(bseen.items()):
