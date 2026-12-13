@@ -1618,6 +1618,12 @@ def _sncf_key(frame, box, country):
     return ()
 
 
+def _fr_structure_key(frame, box):
+    """Keep pre-ownership bridge and shell aliases out of French stale-generation lookups."""
+    import frsurfaces
+    return ('fr-canonical-structure-v1',) if frsurfaces.frame_in_france(frame, box) else ()
+
+
 def _fr_road_paint_key(frame, box, country):
     """Discard stale French marking meshes across the paint-only update."""
     import franceroads
@@ -1689,7 +1695,7 @@ def _roads_tile_cached(aid, lat, lon, zoom, tx, ty, out_dir, vfs_dir, sidewalks,
                     *frmillau.cache_parts(frame, box), *frsurfaces.asphalt_cache_parts(frame, box),
                     *frfoundations.cache_parts(frame, box),
                     *_sncf_key(frame, box, country), *_ev_clearance_key(gas_stations, country),
-                    *_fr_road_paint_key(frame, box, country),
+                    *_fr_structure_key(frame, box), *_fr_road_paint_key(frame, box, country),
                     *_settlement_details_key(frame, box, buildings),
                     *(cemeteries.fence_cache_parts(frame, box) if buildings else ()),
                     bool(de_junctions), *de)     # (the German junction parts last)
@@ -3373,7 +3379,7 @@ def _geo_content_key(key, zoom, buildings, left_hand, mph, gas_stations, buried,
                        *frmillau.cache_parts(tile.frame, tile.box), *frsurfaces.asphalt_cache_parts(tile.frame),
                        *frfoundations.cache_parts(tile.frame, tile.box),
                        *_sncf_key(tile.frame, tile.box, country), *_ev_clearance_key(gas_stations, country),
-                       *_fr_road_paint_key(tile.frame, tile.box, country),
+                       *_fr_structure_key(tile.frame, tile.box), *_fr_road_paint_key(tile.frame, tile.box, country),
                        *_settlement_details_key(tile.frame, tile.box, buildings),
                        *(cemeteries.fence_cache_parts(tile.frame, tile.box) if buildings else ()),
                        ("sidewalks", bool(sidewalks)) if buildings else None,
@@ -5206,7 +5212,8 @@ def far_buildings_tile(aid, lat, lon, zoom, tx, ty, out_dir, vfs_dir, lamp_regio
     k = revisit.key("bldfar", *revisit.frame_parts(lat, lon), zoom, tx, ty,
                     *frfoundations.cache_parts(frame, box),
                     _md_versions(True), lamp_region, bool(left_hand), _nyc_key(frame, box),
-                    *buildingsmod.far_toll_roof_stamp(frame, box), *frservicebuildings.cache_parts(frame, box),
+                    *_fr_structure_key(frame, box), *buildingsmod.far_toll_roof_stamp(frame, box),
+                    *frservicebuildings.cache_parts(frame, box),
                     *frmillau.cache_parts(frame, box))
     def raw(la, lo):
         return ground(frame, la, lo, _s.dem.sample(la, lo, zoom))
@@ -5234,7 +5241,8 @@ def skyline_tile(aid, lat, lon, zoom, ux, uy, out_dir, vfs_dir, lamp_region=None
     _, _, sx1, sy1 = roadsmod_tile_bbox(ux * u + u - 1, uy * u + u - 1)
     box = (sx0, sy0, sx1, sy1)
     k = revisit.key("bldsky", *revisit.frame_parts(lat, lon), zoom, ux, uy, _md_versions(True), lamp_region,
-                    *buildingsmod.far_toll_roof_stamp(frame, box), *frservicebuildings.cache_parts(frame, box),
+                    *_fr_structure_key(frame, box), *buildingsmod.far_toll_roof_stamp(frame, box),
+                    *frservicebuildings.cache_parts(frame, box),
                     *frmillau.cache_parts(frame, box))
     return _revisit_tile("bldsky", k, aid, ux, uy, out_dir, vfs_dir, f"bldsky_{aid}_{ux}_{uy}.json",
                          lambda: buildingsmod.skyline_tile(frame, ux, uy, _s.md,
@@ -5265,6 +5273,7 @@ def far_bridge_tile(aid, lat, lon, zoom, tx, ty, out_dir, vfs_dir):
                      lambda la, lo: ground(None, la, lo, _s.dem.sample(la, lo, zoom)), far_setup), frame,
         prefer=_chain_store("bridges", roadsmod.BridgeProfiles, None, _bridge_setup))
     k = revisit.key("brfar", *revisit.frame_parts(lat, lon), zoom, tx, ty,
+                    *_fr_structure_key(frame, roadsmod.tile_bbox(tx, ty)),
                     _s.md.versions() if _s.md is not None else None, *frmillau.cache_parts(frame, roadsmod.tile_bbox(tx, ty)))
     return _revisit_tile("brfar", k, aid, tx, ty, out_dir, vfs_dir, f"brfar_{aid}_{tx}_{ty}.json",
                          lambda: buildingsmod.far_bridge_tile(frame, tx, ty, _s.md, bridges, out_dir, vfs_dir, aid),
@@ -5523,6 +5532,7 @@ def far_geo(kind, gx, gy, gzoom, out_dir, vfs_dir, lamp_region=None):
     k = revisit.key(kind, "g", tile.key, int(gzoom), _md_versions(kind != "brfar"), lamp_region,
                     _nyc_key(tile.frame, tile.box) if kind in ("bldfar", "bldpack") else None,
                     *((f"style={style}",) if style != "lite" else ()),     # (the lite packs' keys as before)
+                    *(_fr_structure_key(tile.frame, tile.box) if kind != "bldhz" else ()),
                     *building_stamp, *(_bldhz_key(gx, gy) if kind == "bldhz" else ()),
                     *frmillau.cache_parts(tile.frame, tile.box))
     frame_ll = (float(tile.frame.lat0), float(tile.frame.lon0))
