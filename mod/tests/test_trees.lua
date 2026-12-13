@@ -47,6 +47,10 @@ jsonDecode = function(s)
   return d
 end
 local trees = require('beamngEarth/trees')
+-- Shape limits and rebase checks count rows per pass. Host CPU contention
+-- must not exhaust a simulated frame. The deadline tests install their
+-- own clock below and advance it on item creation.
+trees.clock = function() return function() return 0 end end
 T.check(not trees.overhaul and package.loaded['beamngEarth/vegetationcatalog'] == nil,
   'the stock species catalogue is loaded only after the server opts in')
 -- The detail keep-up defaults (2026-11-13: PROP_LEAD_S 4, NEAR_URGENT_MS 8, POOL_SPARE_DRIVE 2, NEW_SHAPES_PER_FRAME 2)
