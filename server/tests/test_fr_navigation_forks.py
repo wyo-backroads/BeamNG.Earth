@@ -101,16 +101,19 @@ class ForkTest(unittest.TestCase):
         row, frame, paved = fixture(254822465, (.307, 49.315, .309, 49.316), 'motorway', 3, 13.)
         ctx = SimpleNamespace(pavements=lambda *args: paved)
         with patch.object(frdecisions, 'query', return_value=[row]):
-            board, = frdecisions.placements(frame, ctx, BOX, flat)
+            planned = frdecisions.placements(frame, ctx, BOX, flat)
+            self.assertCountEqual([s['fr_stage'] for s in planned], ['advance', 'final'])
+            board, = [s for s in planned if s['fr_stage'] == 'advance']
             service = dict(board, id=-row['branches'][1]['way'], service='Aire',
                            fr_decision=None, interchange=None)
             for key in ('centre', 'road_point'):
                 service[key] = np.array(board[key])
                 service[key][:2] -= 30.*np.array(board['travel'])
             result = frdecisions.placements(frame, ctx, BOX, flat, existing=[service])
-        self.assertEqual(len(result), 1)
-        self.assertLess(result[0]['fr_station_m'], board['fr_station_m'])
-        self.assertEqual(result[0]['through'][0], ['A13'])
+        self.assertCountEqual([s['fr_stage'] for s in result], ['advance', 'final'])
+        moved, = [s for s in result if s['fr_stage'] == 'advance']
+        self.assertLess(moved['fr_station_m'], board['fr_station_m'])
+        self.assertEqual(moved['through'][0], ['A13'])
 
     def test_individually_signed_stacked_advance_shows_both_turns(self):
         for side in (-1, 1):
