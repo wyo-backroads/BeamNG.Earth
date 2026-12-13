@@ -39,6 +39,19 @@ For the OpenStreetMap keys read by the server and weekly data builders, see the
 | Overture Maps file index | `stac.overturemaps.org` | The list of which file holds which part of the world. | The app carries its own copy of the list, which is used instead. | named |
 | OpenStreetMap road details (OSM US Layercake) | `data.openstreetmap.us` | OpenStreetMap's own road tags matched to the roads: lanes, widths, sidewalks, surfaces, speed limits, roads under construction. | Roads keep their width, lane and sidewalk estimates from their class and the land around them. | optional |
 
+### French directional signs
+
+The French sign add-on reads a bundled [directed decision index](docs/DIRECTION_RESOLVER.md).
+Its motorway network uses Geofabrik France from 28 November 2026. A second pass dated
+12 December 2026 checks passenger access, turns and destination revisions. The joined
+Normandy road graph checks public routes into towns. [Overture movement evidence](docs/OVERTURE_DESTINATIONS.md)
+covers four sampled areas in release 2026-11-18.0. [Ministère chargé des transports,
+SDNSD 2025, Annexe 2 and local amendments](docs/FR_LIAISONS.md) help rank confirmed paths.
+The ministry data is normalized under Licence Ouverte 2.0. None of these preparation
+steps makes a runtime request. Where evidence runs out the plan retains the unresolved
+reason. [Replay instructions](docs/FRENCH_NAVIGATION_REPLAY.md) distinguish source coverage
+from generated boards.
+
 ### French electronic tolling
 
 The optional French road details use a bundled OpenStreetMap index of active `highway=toll_gantry`

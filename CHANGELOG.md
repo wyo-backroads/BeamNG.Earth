@@ -11,6 +11,8 @@ What changed in each release of BeamNG.Earth, newest first.
 
 ### Changed
 
+- French motorway forks can carry a destination through successive signed choices. Short connectors can use separate feeder diagrams and a common final direction board when the map does not assign individual lanes.
+
 - Dynamic cliffs start enabled with bundled textures. Set `BNE_CLIFFS=off` before startup to disable them.
 
 ### Fixed

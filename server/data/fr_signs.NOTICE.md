@@ -72,6 +72,14 @@ metadata and ODbL attribution. The builder is `tools/build_fr_substitution_refs.
 `fr_decisions.zip` indexes directed, two-branch motorway and expressway
 choices in the [Geofabrik France extract](https://download.geofabrik.de/europe/france/france-261128.osm.pbf)
 of 28 November 2026. © OpenStreetMap contributors under ODbL 1.0.
+Format 2 also uses the 12 December 2026 Geofabrik France and Normandy extracts
+and a sample of Overture Maps Foundation transportation release 2026-11-18.0
+(ODbL 1.0). Attribution and build steps are in
+[the replay guide](../../docs/FRENCH_NAVIGATION_REPLAY.md).
+The extracted and normalized `fr_liaisons_2025.json.gz` comes from the
+Ministère chargé des transports, SDNSD Annexe 2 (2025) and SDSDI amendments,
+[Licence Ouverte 2.0](https://www.sdnsd.developpement-durable.gouv.fr/mentions-legales-a1489.html).
+See [itinerary sources and dates](../../docs/FR_LIAISONS.md).
 The archive stores the approach split into source ways, surveyed lane
 destinations where tagged, connected route references, and reasons for
 withholding suggestions without adequate evidence. A matching row in

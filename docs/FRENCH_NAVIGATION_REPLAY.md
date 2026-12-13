@@ -24,6 +24,71 @@ A motorway record identifies an incoming road and a decision. Local observations
 
 Open the GeoJSON overlay in a GIS. Green means the offline checks passed, amber needs review, purple lacks evidence, red is unsigned and grey needs verification. Review tile errors first. An unchecked record is source evidence only. A clear support and verified mesh still require a drive to assess occlusion, sightlines and readability. Local lane assignments can be unverified.
 
+## Rebuild and verify the directed motorway plans
+
+Start with a clean output directory. Keep a copy of the previous archive for comparison.
+Use matching **trusted** first and second pass files from the ordinary sign-tag builder.
+These are Python pickles. Never load untrusted downloads as builder passes.
+The shipped road graph uses Geofabrik France 2026-11-28 and country bands
+from regional build `c02f3d4300959998`. The later Geofabrik France 2026-12-12
+extract provides passenger-car access, turn restrictions, movement relations,
+speed limits and corrections to destination tags. The national graph stays
+on the original coordinates. Insertions of unshared shape points can be
+reconciled when old vertices and endpoints remain ordered. Missing source
+roads, changed connectivity and unsupported mandatory turns are withheld.
+A fresh production extract should supply both passes and the access supplement.
+
+Prepare the [national itinerary table](FR_LIAISONS.md), the optional
+[Overture evidence sample](OVERTURE_DESTINATIONS.md) and the
+[joined regional priority network](FR_CORRIDOR_ACCESS.md). The last two
+cover the four documented areas and the Normandy corridor respectively.
+Run the following from the repository root with the server modules on
+`PYTHONPATH`. Set the input variables to those files and directories.
+
+```sh
+cp server/data/fr_decisions.zip previous.zip
+python tools/extract_fr_movement_rules.py --ways "$WAYS" --pbf "$FRANCE_PBF" \
+  --source https://download.geofabrik.de/europe/france/france-261212.osm.pbf --out rules.json.gz
+python tools/build_fr_decisions.py --ways "$WAYS" --nodes "$NODES" --country-bands "$COUNTRIES" \
+  --snapshot https://download.geofabrik.de/europe/france/france-261128.osm.pbf \
+  --schemes --rules rules.json.gz --network "$D/net" --overture control.json --report inventory.json
+python tools/compare_fr_decisions.py previous.zip server/data/fr_decisions.zip \
+  --report inventory.json --out counts.json --csv movements.csv
+python tools/audit_fr_decisions.py --way 198593912 --way 114770159 --way 1310598961 --way 1547245587 \
+  --generated --cache "$CACHE" --release "$RELEASE" --fetch --out replay.json --geojson replay.geojson
+python tools/run_tests.py test_direction_resolver test_fr_decision_approaches test_fr_decision_audit \
+  test_fr_decision_index test_fr_movement_rules test_fr_movement_boards test_fr_corridor_access \
+  test_fr_liaisons test_overture_destinations --par 2
+```
+
+The [resolver](DIRECTION_RESOLVER.md) runs entirely offline. Format 2 stores
+a short approach, an optional pair of feeders, the branches, source paths and
+restrictions by half-degree cell. The archive comment identifies every input
+by SHA-256. Runtime retains the compressed archive and at most four decoded
+cells per process. The French sign-stream cache uses the archive digest and
+layout revision 31. Restart the server after replacing a catalogue.
+
+The inventory includes uncertain geometry, possible rejoins, multi-arm
+and multiple-incoming decisions under `omitted`. Check these separately
+from the two-arm runtime records. `withheld` distinguishes an actual
+restriction from insufficiently matched topology. A new eligible record
+can still fail to acquire a safe support. The audit verifies each stage
+and both branches independently, counting only matched oriented triangles
+in the packed mesh. A through movement missing from an otherwise valid
+exit panel remains visible as `partial_final`. The 36 m spacing screen
+in the navigation wrapper compares stations encountered on the same path.
+
+The board family follows French [IISR Part 5](https://equipementsdelaroute.cerema.fr/versions-consolidees-de-2025-des-9-parties-de-l-a528.html)
+articles 83 and 84 as game guidance. Lane-directed assemblies retain
+the lane and pavement checks. The D31-style alternative uses upward and
+diagonal direction arrows, with no per-lane assignment. D42-style diagrams
+aim for about six seconds of lead on ordinary connectors. If a short stem
+cannot supply five seconds, test each legal feeder separately. The common
+final must face the arriving traffic. Retain deck, tunnel, reading-space
+and footing checks. A board on a separate feeder never earns credit for
+another feeder. Existing reviewed gantries and roundabout sequencing retain
+their own rules.
+
 ## Structures and road continuity
 
 ```sh
