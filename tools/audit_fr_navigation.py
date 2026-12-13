@@ -86,8 +86,12 @@ def selection(args):
 
 def spacing(signs):
     """Unlike duplicate detection, this also catches two *different* unreadable destinations."""
-    visible = sorted(s['lead_m'] for s in signs if s['delivered'] and s.get('lead_m') is not None)
-    return ['sign_spacing'] if any(b-a < 36. for a, b in zip(visible, visible[1:])) else []
+    for number in {s.get('feeder', 0) for s in signs}:
+        visible = sorted(s['lead_m'] for s in signs if s['delivered'] and s.get('lead_m') is not None
+                         and s.get('feeder', 0) in (0, number))
+        if any(b-a < 36. for a, b in zip(visible, visible[1:])):
+            return ['sign_spacing']
+    return []
 
 
 def check_local(row):
@@ -262,10 +266,8 @@ def annotate_motor(row):
                visibility='requires game check')
     if 'signs' in row:
         issues = set(row['issues']) | set(spacing(row['signs']))
-        if not any(s['delivered'] and s['stage'] == 'final' for s in row['signs']):
-            issues.add('missing_final')
-        if not any(s['delivered'] and s['stage'] == 'advance' for s in row['signs']):
-            issues.add('missing_advance')
+        if row['eligible']:
+            issues.update(motor.stage_issues(row['signs']))
         row['issues'] = sorted(issues)
         if issues and row['status'] == 'signed':
             row['status'] = 'review'

@@ -13,6 +13,7 @@ A lead shorter than --lead-seconds is a review flag, not a legal determination.
 import argparse
 from collections import Counter
 from contextlib import ExitStack
+import hashlib
 import json
 import math
 import os
@@ -54,6 +55,9 @@ def approach_tiles(path, size):
 def panels(sign):
     """Read the compositor output, including its actual arrow counts and direction."""
     import frhighwaysigns as fr
+    if sign.get('interchange') == 'D31':
+        return [dict(routes=list(p['routes']), names=list(p['names']), turn=p['side'], down=[],
+                     toll=bool(p['toll'])) for p in sign['fr_direction_stack']['panels']]
     if sign.get('interchange') == 'D42':
         refs, names = sign['through']
         return [dict(routes=list(refs), names=list(names[:2]), turn=0, down=[], toll=bool(sign.get('through_toll'))),
@@ -199,7 +203,15 @@ def inspect(frame, row, path, sign, pavements, chunks):
     import exitsigns
     import frentrygantries
     import throughsigns
+    import frdecisions
     node, way = row['id'], row['way']
+    feeder = sign.get('fr_feeder', 0)
+    if feeder:
+        if sign.get('fr_decision') != node or not 1 <= feeder <= len(row.get('feeders', ())):
+            return None
+        stem_length = exitsigns._station_data(path)[2][-1]
+        row = dict(row, **row['feeders'][feeder-1])
+        path = exitsigns._xy(frame, row['approach'])
     if sign.get('fr_decision', node) != node or sign['kind'] in ('confirmation', 'ramp'):
         return None
     q = np.asarray(sign.get('road_point', sign['centre'])[:2], float)
@@ -215,8 +227,9 @@ def inspect(frame, row, path, sign, pavements, chunks):
         return None
     arc = exitsigns._station_data(path)[2]
     lead = float(arc[-1] - arc[i] - t*(arc[i+1]-arc[i]))
-    match = throughsigns._candidate(pavements, foot, travel, (span['way'],), exact=True,
-                                    classes=('motorway', 'trunk', 'primary'), link=span['link'])
+    match = (frdecisions.pavement_match(pavements, foot, travel, span) if span.get('bidirectional')
+             else throughsigns._candidate(pavements, foot, travel, (span['way'],), exact=True,
+                                          classes=('motorway', 'trunk', 'primary'), link=span['link']))
     if not explicit and (not match or match[0] > 4. or sign.get('fr_pavement', match[1]) != match[1]):
         return None
     stage = sign.get('fr_stage', 'advance' if sign.get('distance') or 'interchange' in sign else 'final')
@@ -226,7 +239,7 @@ def inspect(frame, row, path, sign, pavements, chunks):
     issues, support, lanes, width = [], {}, None, None
     if not facing:
         issues.append('wrong_facing')
-    if gap > 8. or (match and sign.get('fr_pavement', match[1]) != match[1]):
+    if gap > 8. or (match and match[0] > 4.) or (match and sign.get('fr_pavement', match[1]) != match[1]):
         issues.append('wrong_pavement')
     if match:
         spec = match[2][2]
@@ -253,8 +266,14 @@ def inspect(frame, row, path, sign, pavements, chunks):
     if abs(sign.get('fr_station_m', lead) - lead) > 5.:
         issues.append('station_mismatch')
     assigned = any(f['down'] for f in faces)
-    problems, covered = check_faces(row, faces, lanes, width, stage == 'final' or assigned)
-    return dict(id=sign['id'], stage=stage, point=point(frame, sign['centre']), lead_m=round(lead, 1),
+    directional = sign.get('interchange') == 'D31'
+    problems, covered = check_faces(row, faces, lanes, width, assigned or (stage == 'final' and not directional))
+    if directional and (assigned or len(faces) != 2 or any(f.get('turn') is None for f in faces)):
+        problems.append('invalid_directional_final')
+    if feeder and lead <= stem_length:
+        problems.append('feeder_on_shared_stem')
+    return dict(id=sign['id'], stage=stage, feeder=feeder, family=sign.get('interchange', 'lane' if assigned else 'panel'),
+                bearing_deg=round(math.degrees(math.atan2(*sign['travel'][:2])) % 360., 2), point=point(frame, sign['centre']), lead_m=round(lead, 1),
                 source_way=span['way'], lanes=lanes, drive_width_m=width, deck=bool(sign.get('fr_deck')),
                 support=support,
                 faces=faces, covers=covered, issues=sorted(set(issues+problems)))
@@ -292,7 +311,7 @@ def tile(md, frame, row, path, tx, ty, elev, bridges, folder):
     def schematic(signs, origin):
         result = diagrams(signs, origin)
         if result:
-            records.extend((s, diagrams, origin) for s in signs if s.get('interchange') == 'D42')
+            records.extend((s, diagrams, origin) for s in signs if s.get('interchange') in ('D42', 'D31'))
         return result
 
     with ExitStack() as stack:
@@ -309,12 +328,18 @@ def tile(md, frame, row, path, tx, ty, elev, bridges, folder):
     if not records:
         return [], attempts
     context = md.highway_signs.context(None, None)
-    pavements = frsigndecks.pavements(context.pavements(frame, row['approach']), decks, links=True)
-    vertices = set()
+    points = [p for part in [row, *row.get('feeders', ())] for p in part['approach']]
+    pavements = frsigndecks.pavements(context.pavements(frame, points), decks, links=True)
+    def triangles(vertices, indices):
+        return Counter(tri.tobytes() for tri in vertices[indices].astype('f4'))
+
+    packed, digest = Counter(), None
     if shape.exists():
-        mesh = cdae.drawn_triangles(cdae.decode(cdae.plain(shape.read_bytes()))['meshes'])
+        payload = shape.read_bytes()
+        digest = hashlib.sha256(payload).hexdigest()
+        mesh = cdae.drawn_triangles(cdae.decode(cdae.plain(payload))['meshes'])
         if mesh is not None:
-            vertices = {v.tobytes() for v in mesh[0][np.unique(mesh[2])].astype('f4')}
+            packed = triangles(mesh[0], mesh[2])
     signs = []
     for sign, render, origin in records:
         result = inspect(frame, row, path, sign, pavements, decks)
@@ -324,18 +349,20 @@ def tile(md, frame, row, path, tx, ty, elev, bridges, folder):
             isolated = render([sign], origin)
         else:
             isolated = render([], [sign], origin) if 'panels' in sign else render([sign], [], origin)
-        # Require every drawn vertex of the isolated assembly (including the
-        # posts and text) in the packed tile. A dropped part must fail audit.
-        delivered = bool(isolated and len(isolated[1]) and all(
-            v.tobytes() in vertices for v in isolated[0][np.unique(isolated[1])].astype('f4')))
-        result.update(tile=[tx, ty], delivered=delivered, triangles=len(isolated[1]) if isolated else 0)
+        # The same vertices may survive a lost face. Check ordered triangles
+        # including multiplicity, then consume them once for this approach.
+        requested = triangles(*isolated[:2]) if isolated else Counter()
+        delivered = bool(requested and requested <= packed)
+        if delivered:
+            packed.subtract(requested)
+        result.update(tile=[tx, ty], packed_sha256=digest, delivered=delivered, triangles=requested.total())
         if not delivered:
             result['issues'].append('missing_mesh')
         signs.append(result)
     return signs, attempts
 
 
-def classify(signs, eligible, minimum, failures, *, verified=False):
+def classify(signs, eligible, minimum, failures, *, verified=False, feeders=0):
     issues = {e for s in signs for e in s['issues']}
     usable = [s for s in signs if not s['issues'] and s['delivered'] and s['covers']]
     if verified and not any(s['stage'] == 'final' and len(s['covers']) == 2 for s in usable):
@@ -346,6 +373,8 @@ def classify(signs, eligible, minimum, failures, *, verified=False):
     delivered = [s for s in signs if s['delivered']]
     for i, sign in enumerate(delivered):
         for prior in delivered[:i]:
+            if prior.get('feeder') and sign.get('feeder') and prior['feeder'] != sign['feeder']:
+                continue
             same_id = 'id' in sign and sign['id'] == prior.get('id')
             nearby = (abs(sign['lead_m'] - prior['lead_m']) < 35.
                       and set(prior['covers']) & set(sign['covers']))
@@ -355,6 +384,14 @@ def classify(signs, eligible, minimum, failures, *, verified=False):
         issues.add('partial_coverage')
     if any(max(s['lead_m'] for s in usable if i in s['covers']) < minimum for i in seen):
         issues.add('late')
+    for feeder in range(1, feeders+1):
+        advances = [s for s in usable if s['stage'] == 'advance' and s.get('feeder', 0) in (0, feeder)]
+        for i in (0, 1):
+            best = max((s['lead_m'] for s in advances if i in s['covers']), default=None)
+            if best is None:
+                issues.add('missing_feeder_advance')
+            elif best < minimum:
+                issues.add('late')
     if failures:
         return 'incomplete_replay', sorted(issues)
     if issues:
@@ -362,6 +399,17 @@ def classify(signs, eligible, minimum, failures, *, verified=False):
     if seen:
         return 'signed', []
     return ('unsigned' if eligible else 'missing_source'), []
+
+
+def stage_issues(signs):
+    """One valid stage cannot discharge another. Allow complementary panels."""
+    for stage in ('advance', 'final'):
+        arms = {i for s in signs if s['stage'] == stage and s['delivered']
+                and not s['issues'] for i in s['covers']}
+        if not arms:
+            yield 'missing_' + stage
+        elif arms != {0, 1}:
+            yield 'partial_' + stage
 
 
 def replay(md, dem, row, lead_seconds):
@@ -388,7 +436,8 @@ def replay(md, dem, row, lead_seconds):
     bridges = roads.ChainView(roads.ChainStore(roads.BridgeProfiles, cell, elev), frame)
     signs, failures, attempts = [], [], {}
     with tempfile.TemporaryDirectory() as folder:
-        for tx, ty in approach_tiles(path, roads.TILE):
+        paths = [path] + [exitsigns._xy(frame, f['approach']) for f in row.get('feeders', ())]
+        for tx, ty in sorted({xy for line in paths for xy in approach_tiles(line, roads.TILE)}):
             try:
                 placed, events = tile(md, frame, row, path, tx, ty, elev, bridges, folder)
             except Exception as exc:
@@ -400,15 +449,25 @@ def replay(md, dem, row, lead_seconds):
                     continue
                 event = dict(e)
                 if (s := event.get('station_m')) is not None:
-                    proposed = exitsigns._station(path, exitsigns._station_data(path)[2][-1]-s)[0]
+                    run = paths[event.get('feeder', 0)]
+                    proposed = exitsigns._station(run, exitsigns._station_data(run)[2][-1]-s)[0]
                     event['proposed_point'] = point(frame, proposed)
                 event.pop('centre', None)
                 attempts[json.dumps(event, sort_keys=True, default=native)] = event
     last = row['spans'][-1]
     speed = last.get('kmh') or (70 if last['link'] else 130 if row['ref'].startswith('A') else 110)
     minimum = round(speed * lead_seconds / 3.6, 1)
-    status, issues = classify(signs, row['eligible'], minimum, failures, verified=row.get('verified'))
-    return dict(status=status, issues=issues, signs=signs, attempts=list(attempts.values()), failures=failures,
+    import frdecisions
+    plans = [dict(stage=stage, feeder=number, stations_m=list(stations),
+                  family='lane' if overhead else 'D31' if stage == 'final' else 'D42')
+             for _, _, _, number, stage, stations, overhead in frdecisions._plans(frame, row)] if row['eligible'] else []
+    status, issues = classify(signs, row['eligible'], minimum, failures, verified=row.get('verified'),
+                              feeders=len(row.get('feeders', ())) if row['eligible'] else 0)
+    if row['eligible']:
+        issues = sorted(set(issues).union(stage_issues(signs)))
+        if issues and status == 'signed':
+            status = 'review'
+    return dict(status=status, issues=issues, plans=plans, signs=signs, attempts=list(attempts.values()), failures=failures,
                 minimum_lead_m=minimum, assumed_kmh=speed)
 
 
@@ -427,6 +486,9 @@ def features(rows):
                    geometry=dict(type='Point', coordinates=row['point']))
         yield dict(type='Feature', properties=dict(properties, role='approach'),
                    geometry=dict(type='LineString', coordinates=row['approach']))
+        for i, f in enumerate(row.get('feeders', ()), 1):
+            yield dict(type='Feature', properties=dict(properties, role='feeder', feeder=i),
+                       geometry=dict(type='LineString', coordinates=f['approach']))
         for sign in row.get('signs', ()):
             for loc in sign.get('support', {}).get('locations', ()):
                 yield dict(type='Feature', properties=dict(properties, role='post', sign_id=sign['id'],
