@@ -941,16 +941,17 @@ class Reader:
             return con
         return (_LazyCon(make) if lazy else make()), fs.protocol, errors
 
-    def query(self, layer, cell, kind="demand"):
+    def query(self, layer, cell, kind="demand", *, projection=None):
         """The layer's Features of one cell (lon/lat only; mapdata localises and marks `own`), and
-        {(dataset, license): count} of the sources of its features."""
-        spec = LAYERS[layer]
+        {(dataset, license): count} of the sources of its features. Offline builders can supply a private projection
+        without adding columns to the game's layers or modifying the shared layer table."""
+        spec = LAYERS[layer] if projection is None else projection
         bounds = cell.bounds()
         t0 = time.perf_counter()
         hits = self.index.files(spec["theme"], spec["type"], bounds, kind)
         t1 = time.perf_counter()
         if not hits:
-            return empty(layer), {}
+            return empty(layer, spec), {}
         files = {f"{spec['theme']}/{spec['type']}/{name}": self._remote(spec["theme"], spec["type"], name, urls, size)
                  for name, urls, size in hits}
         con, proto, errors = self._connect(files, kind, lazy=True)
@@ -958,7 +959,7 @@ class Reader:
             paths = sorted(files)
             rows = self._plan(con, proto, paths, files, spec, bounds, kind)
             if not rows:
-                return empty(layer), {}         # no row of these files lies in the cell
+                return empty(layer, spec), {}         # no row of these files lies in the cell
             t2 = time.perf_counter()
             out = self._run(con, proto, paths, layer, tolerant(spec, getattr(_PLAN, "present", None), layer), bounds,
                             rows, files, kind)
@@ -1381,9 +1382,10 @@ def way_sources(sources):
             if str(s.get("record_id") or "").startswith("w") and not s.get("property")]
 
 
-def empty(layer):
+def empty(layer, spec=None):
     """A layer without features, with the layer's columns and rule tables (same schema as a full one)."""
-    spec = LAYERS[layer]
+    if spec is None:
+        spec = LAYERS[layer]
     f = mg.empty(layer)
     f.clipped = np.zeros(0, bool)
     f.attrs["cx"] = np.zeros(0, np.float64)
