@@ -165,6 +165,8 @@ def _speeds(frame, tx, ty, elev, context, decks, left_hand, mph, face, de_on=Fal
     try:
         return speedsigns.build_tile(frame, tx, ty, elev, context, decks, left_hand, mph, face, de_on=de_on,
                                      towns=towns, french=french, source_roads=source_roads, obstacles=obstacles)
+    except MemoryError:
+        raise  # Leave the tile pending for Tracker._built to retry.
     except Exception as error:
         _short()
         now = time.monotonic()
@@ -179,6 +181,8 @@ def _rsigns(md, frame, tx, ty, elev, context, decks, left_hand, mph, country):
     global _warned_rsigns
     try:
         return roadsigns.build_tile(md, frame, tx, ty, elev, context, decks, left_hand, mph, country)
+    except MemoryError:
+        raise  # Leave the tile pending for Tracker._built to retry.
     except Exception as error:
         _short()
         now = time.monotonic()
@@ -198,6 +202,8 @@ def _dirs(md, frame, tx, ty, elev, context, decks, left_hand, mph, out_dir, vfs_
     try:
         return dirsigns.build_tile(md, frame, tx, ty, elev, context, decks, left_hand, mph, out_dir, vfs_dir, aid=aid,
                                    autobahn=autobahn)
+    except MemoryError:
+        raise  # Leave the tile pending for Tracker._built to retry.
     except Exception as error:
         _short()
         now = time.monotonic()
@@ -215,6 +221,8 @@ def _optional(what, build, *args, **kw):
     global _warned_optional
     try:
         return build(*args, **kw)
+    except MemoryError:
+        raise  # Leave the tile pending for Tracker._built to retry.
     except Exception as error:
         _short()
         now = time.monotonic()
@@ -234,6 +242,8 @@ def _german(source, frame, tx, ty):
     global _warned_de
     try:
         return deautobahn.german_tile(frame, tx, ty) and deautobahn.data_here(source, frame, tx, ty)
+    except MemoryError:
+        raise  # Leave the tile pending for Tracker._built to retry.
     except Exception as error:
         _short()
         now = time.monotonic()
@@ -251,6 +261,8 @@ def _autobahn(md, frame, tx, ty, elev, context, left_hand):
         if boards:
             log.debug('autobahn signs %s,%s: %d boards', tx, ty, len(boards))
         return mesh
+    except MemoryError:
+        raise  # Leave the tile pending for Tracker._built to retry.
     except Exception as error:
         _short()
         now = time.monotonic()

@@ -361,9 +361,11 @@ class Source:
         objects += self.shields.query(float(np.min(lon)), float(np.min(lat)), float(np.max(lon)), float(np.max(lat)))
         try:
             objects += self.tags.query(float(np.min(lon)), float(np.min(lat)), float(np.max(lon)), float(np.max(lat)))
-        except CancelledError:
+        except (CancelledError, MemoryError):
             raise
         except Exception as error:
+            import revisit
+            revisit.fault(here=True)
             now = time.monotonic()
             if now - self.warned >= 60.:
                 self.warned = now
@@ -375,9 +377,11 @@ class Source:
                     bx0,by0,bx1,by1=board_box
                     bla,blo,_=frame.enu_to_geodetic(np.array([bx0,bx1,bx0,bx1]),np.array([by0,by0,by1,by1]),0.)
                 objects += self.boards.query(float(np.min(blo)),float(np.min(bla)),float(np.max(blo)),float(np.max(bla)))
-            except CancelledError:
+            except (CancelledError, MemoryError):
                 raise
             except Exception as error:
+                import revisit
+                revisit.fault(here=True)
                 now=time.monotonic()
                 if now-self.warned>=60.:
                     self.warned=now
@@ -386,9 +390,11 @@ class Source:
             try:
                 objects += self.repeaters.query(float(np.min(lon)), float(np.min(lat)),
                                                 float(np.max(lon)), float(np.max(lat)), objects)
-            except CancelledError:
+            except (CancelledError, MemoryError):
                 raise
             except Exception as error:
+                import revisit
+                revisit.fault(here=True)
                 now = time.monotonic()
                 if now - self.warned >= 60.:
                     self.warned = now
@@ -419,7 +425,7 @@ def tile_objects(source, frame, tx, ty, french=False):
                 local = overlay.query(*bounds, kinds=('exit', 'through'))
                 if local:
                     live = _merge_french(live, local, countrybounds.bundled())
-            except CancelledError:
+            except (CancelledError, MemoryError):
                 raise
             except (OSError, EOFError, ValueError, KeyError, TypeError) as error:
                 log.debug('Bundled French sign index unavailable: %s', error)
@@ -591,7 +597,7 @@ def _toll_mesh(md, frame, box, elev, context, chunks, left_hand, origin, nearby_
 def _optional_french(name, build, default, *args, **kwargs):
     try:
         return build(*args, **kwargs)
-    except CancelledError:
+    except (CancelledError, MemoryError):
         raise
     except Exception as error:
         import revisit
@@ -764,15 +770,19 @@ def build_tile(md, frame, tx, ty, elev, chunks=(), left_hand=False, mph=True, ur
         try:
             boards=travelboards.build_tile(md,frame,objects,context,box,elev,chunks,out_dir,vfs_dir,
                                           faces if faces is not None else {},exits+overheads+shields)
-        except CancelledError:
+        except (CancelledError, MemoryError):
             raise
         except Exception as error:
+            import revisit
+            revisit.fault(here=True)
             log.warning('Welcome/recreation boards unavailable; other signs continue: %s',error)
         return (plazas.merge(plazas.merge(throughsigns.build(exits, overheads, origin), routemarkers.build(shields, origin)),boards),
                 milemarkers.build(miles, origin))
-    except CancelledError:
+    except (CancelledError, MemoryError):
         raise
     except Exception as error:
+        import revisit
+        revisit.fault(here=True)
         # Keep provider outages, incomplete optional data or missing glyphs from blanking roads.
         now = time.monotonic()
         if now - source.warned >= 60.:
