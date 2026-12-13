@@ -119,3 +119,16 @@ class MovementTest(unittest.TestCase):
         data = build(traffic('only_straight_on', [('w', 703, 'via')]))
         self.assertFalse(data.allows(10, 1, 20))
         self.assertTrue(data.allows(50, 1, 20))
+
+    def test_new_shape_vertices_preserve_ordered_topology_only(self):
+        tags = dict(highway='motorway')
+        old = [(10, [1, 2, 3], tags), (20, [4, 5], tags)]
+        def check(first, second=(4, 5), extra=()):
+            roads = [('w', 10, tags, first), ('w', 20, tags, second)]
+            return rules.MovementRules(rules.collect(old, [*roads, *extra], 'release'))
+        self.assertTrue(check([1, 6, 2, 7, 3]).allows(10, 3, 20))
+        self.assertIn(10, check([1, 6, 2, 3], [4, 6, 5]).blocked)
+        self.assertIn(10, check([1, 6, 2, 3], extra=[('n', 6, {'barrier': 'block'})]).blocked)
+        self.assertIn(10, check([1, 6, 2, 3], extra=[traffic('no_left_turn', [('n', 6, 'via')])]).blocked)
+        for nodes in ([1, 3], [1, 4, 2, 3], [1, 2, 3, 6], [1, 6, 3, 2], [1, 6, 2, 6, 3]):
+            self.assertIn(10, check(nodes).blocked)

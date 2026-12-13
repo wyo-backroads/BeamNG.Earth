@@ -3,7 +3,8 @@
 Supply the trusted ways pickle created locally by build_sign_tags, a Geofabrik
 France PBF, its dated source URL and --out rules.json.gz. This pass streams the
 PBF once. It never adds roads to the graph. When the restrictions snapshot is
-newer, withhold any way whose node sequence or travel direction changed.
+newer, retain ordered shape densification but withhold changed topology and
+travel direction. All movements still use the original graph coordinates.
 
 With PYTHONPATH=server:tools and the locally produced ways input, run
 
@@ -43,9 +44,18 @@ def _access(tags, side=''):
     return is_public(tags) and value not in {'emergency', 'use_sidepath'}
 
 
-def _reject(old, actual, nodes):
+def _reject(old, actual, nodes, inserted):
     old_nodes, original = old
-    if original.get('highway') != actual.get('highway') or old_nodes != tuple(nodes):
+    if original.get('highway') != actual.get('highway'):
+        return 'geometry_changed'
+    if inserted:
+        # Only new interior shape samples may differ. Every old vertex,
+        # including the exact start and end, must remain in travel order.
+        if (nodes[0] != old_nodes[0] or nodes[-1] != old_nodes[-1]
+                or tuple(n for n in nodes if n not in inserted) != old_nodes
+                or len(nodes) != len(old_nodes) + len(inserted)):
+            return 'geometry_changed'
+    elif old_nodes != tuple(nodes):
         return 'geometry_changed'
     direction = _direction(original)
     if (_direction(actual) != direction or actual.get('oneway') in ('reversible', 'alternating')
@@ -86,20 +96,29 @@ def collect(graph, events, source):
     """Reconcile OSM identities, requiring exact graph topology for all supplementary tags."""
     roads = {int(w): (tuple(map(int, nodes)), tags) for w, nodes, tags in graph}
     vertices = {n for path, _ in roads.values() for n in path}
+    # A higher id is only a conservative prefilter. Reject any added point
+    # that is shared, gated or involved in a source turn or sign relation.
+    prior_max = max(vertices, default=0)
+    inserted_ways, references, related = {}, Counter(), set()
     ways, barred, blocked, found = {}, set(), {}, set()
     changes = {}
     restrictions, signs, via_points = [], [], {}
     for kind, ident, tags, *data in events:
         if kind == 'n':
-            if ident in vertices and (not _access(tags) or tags.get('barrier') in BLOCKS and
-                                      not any(tags.get(k) in PUBLIC for k in ACCESS)):
+            if ((ident in vertices or ident > prior_max)
+                    and (not _access(tags) or tags.get('barrier') in BLOCKS and
+                         not any(tags.get(k) in PUBLIC for k in ACCESS))):
                 barred.add(ident)
         elif kind == 'w' and ident in roads:
             found.add(ident)
-            reason = _reject(roads[ident], tags, data[0])
+            inserted = {n for n in data[0] if n > prior_max}
+            references.update(inserted)
+            reason = _reject(roads[ident], tags, data[0], inserted)
             if reason:
                 blocked[str(ident)] = reason
                 continue
+            if inserted:
+                inserted_ways[ident] = inserted
             supplementary = {k: v for k, v in tags.items()
                              if k == 'destination' or k.startswith('destination:')
                              or k in {'maxspeed', 'maxspeed:forward', 'maxspeed:backward'}}
@@ -113,6 +132,7 @@ def collect(graph, events, source):
                 ways[str(ident)] = supplementary
         elif kind == 'r':
             members = data[0]
+            related.update(ref for typ, ref, role in members if typ == 'n' and ref > prior_max)
             if not any(ref in roads for typ, ref, role in members if typ == 'w'):
                 continue
             if tags.get('type') in SIGNS:
@@ -129,10 +149,19 @@ def collect(graph, events, source):
                             for a, b in zip(sequence, sequence[1:]):
                                 if a in roads and b in roads:
                                     via_points[f'{a}/{b}'] = sorted(set(roads[a][0]) & set(roads[b][0]))
+    densified = []
+    for ident, additions in inserted_ways.items():
+        if additions & (barred | related) or any(references[n] > 1 for n in additions):
+            blocked[str(ident)] = 'added_junction_or_restriction'
+            ways.pop(str(ident), None)
+            changes.pop(str(ident), None)
+        else:
+            densified.append(ident)
     for ident in roads.keys() - found:
         blocked[str(ident)] = 'missing_in_snapshot'
     return dict(format=FORMAT, source=source, license='© OpenStreetMap contributors, ODbL 1.0',
-                road_count=len(roads), ways=ways, changes=changes, blocked=blocked, barriers=sorted(barred),
+                road_count=len(roads), ways=ways, changes=changes, blocked=blocked,
+                barriers=sorted(barred & vertices), densified=sorted(densified),
                 restrictions=sorted(restrictions), signs=sorted(signs), via=via_points)
 
 
@@ -155,6 +184,7 @@ class MovementRules:
         self.blocked = set(map(int, data['blocked']))
         self.block_reasons = {int(w): why for w, why in data['blocked'].items()}
         self.barriers = set(data['barriers'])
+        self.densified = set(data.get('densified', ()))
         self.signs = data['signs']
         self.changes = {int(w): v for w, v in data.get('changes', {}).items()}
         self.ways = {int(w): t for w, t in data['ways'].items()}
