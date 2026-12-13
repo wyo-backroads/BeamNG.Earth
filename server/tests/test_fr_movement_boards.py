@@ -146,3 +146,17 @@ class DirectionBoards(unittest.TestCase):
         self.assertEqual(cue['through'], (['A29'], []))
         self.assertEqual(cue['branches'][0]['routes'], ['A13'])
         self.assertGreater(len(frinterchange.mesh([cue], (0., 0., 0.))[1]), 0)
+
+    def test_unassigned_named_exit_can_get_a_final_without_duplicating_a_live_exit(self):
+        row = dict(connector(350.), kind='exit', ref='A13')
+        row['spans'][0].update(link=False, kmh=130, lanes=2)
+        row['branches'][0].update(route='', names=['Village'])
+        row['branches'][1].update(source='inferred', evidence='downstream', lanes=2)
+        fid, spec, line, width = ribbon(40, (-350., 0.), (0., 0.))
+        roads = [(fid, spec._replace(link=False, lanes=2), line, width)]
+        signs = self.place(row, roads)
+        cue, = [s for s in signs if s['fr_stage'] == 'final']
+        self.assertEqual((cue['interchange'], cue['fr_station_m']), ('D31', 60))
+        existing = dict(id=-50, kind='exit', label={}, width=2., height=1.5, bottom=3., travel=cue['travel'], centre=cue['centre'],
+                        road_point=cue['road_point'], fr_pavement=fid)
+        self.assertFalse(any(s['fr_stage'] == 'final' for s in self.place(row, roads, existing=[existing])))

@@ -55,7 +55,14 @@ def _stations(row, arc, *, feeder=0.):
         if assigned_stations:
             yield 'advance', assigned_stations, True
             return
-    elif (not row.get('verified') and not feeder and row.get('kind') in ('connector', 'fork', 'lane_drop')):
+    elif (not row.get('verified') and not feeder and
+          (row.get('kind') in ('connector', 'fork', 'lane_drop') or
+           # Keep ordinary signed exits with the existing exit generator.
+           # A previously blank, now routed movement can be missing a final
+           # altogether. Offer a final only if both choices have real names.
+           (row.get('kind') == 'exit' and all(b['names'] for b in row['branches'])
+            and any(b.get('evidence') in ('downstream', 'routed', 'continuation')
+                    for b in row['branches'])))):
         # D31 non-assigned guidance, including reference-only arms. On a
         # one-way neck following a two-way approach, prefer the neck. Never
         # extrapolate a station beyond the actual stem.
