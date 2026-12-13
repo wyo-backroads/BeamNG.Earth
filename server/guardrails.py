@@ -34,7 +34,10 @@ GROUPS = ("guardrail", "guardrail_start", "guardrail_end", "guardrail_back", "gu
           "se_e9", "se_e10")      # (sesigns.py's: rows go in after every barrier's, medians only reads those)
 STOCK_GROUPS = GROUPS
 import euguardrails
-ALL_GROUPS = GROUPS + euguardrails.GROUPS
+FR_PROFILES = ("fr_dba", "fr_dba_end", "fr_gba")
+ALL_GROUPS = GROUPS + euguardrails.GROUPS + FR_PROFILES
+G_DBA, G_DBA_END, G_GBA = (ALL_GROUPS.index(name) for name in FR_PROFILES)
+ALONG_Y = (6, 7, G_DBA, G_DBA_END, G_GBA)
 
 
 def groups_for(rows):

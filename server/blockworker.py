@@ -1623,7 +1623,9 @@ def _fr_road_paint_key(frame, box, country):
     if str(country or "").upper() == "FR" or euguardrails.near_france(frame, box):
         import frentrygantries
 
-        return ("fr-interchange-paint-v4", frentrygantries.version() if euguardrails.enabled() else None)
+        import frmedians
+        return ("fr-interchange-paint-v4", frentrygantries.version() if euguardrails.enabled() else None,
+                frmedians.VERSION if euguardrails.enabled() else None)
     return ()
 
 
@@ -4622,6 +4624,9 @@ def _median_rows(frame, near_roads, box, elev, left_hand, country, mapped, tx, t
         rows = medians.tile_rows(frame, near_roads, box, elev, left_hand, country, mapped, decks, custom, widened,
                                  french_ground=french_ground)
         import euguardrails
+        if country == 'FR':
+            import frmedians
+            return frmedians.localize(frame, rows)
         return euguardrails.localize(frame, rows)
     except Exception as ex:
         log.warning("median barriers: tile %s_%s: %s: %s", tx, ty, type(ex).__name__, ex)

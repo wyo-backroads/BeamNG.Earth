@@ -28,6 +28,8 @@ import fast
 # steel guard rail (two W-beams back to back at the middle), two single steel rails (one along each carriageway's edge,
 # 0.75 m outside it, their backs to the median)
 NONE, JERSEY, CABLE, STEEL, RAILS = 0, 1, 2, 3, 4
+FR_SEARCH_M = 38.0      # bounded by the 40 m ground-road context
+FR_DUAL_M = 6.0         # wide enough to protect the two independent verges
 MAX_GAP_M = 22.0        # m: no pair looked for past this median width
 OPENING_M = 4.0         # m kept clear around any other road's pavement (crossovers, ramps, gores, crossing roads)
 MAPPED_REACH_M = 1.5    # m: a mapped barrier this near the median's barrier line (or within half the median) stands for it
@@ -66,7 +68,7 @@ STYLES = {
     "se": ((4.0, STEEL, JERSEY, JERSEY, CABLE, JERSEY),
            (12.0, STEEL, STEEL, STEEL, CABLE, NONE)),
     "fr": ((4.0, JERSEY, JERSEY, JERSEY, JERSEY, JERSEY),
-           (MAX_GAP_M, STEEL, STEEL, STEEL, STEEL, STEEL)),
+           (FR_SEARCH_M, STEEL, STEEL, STEEL, STEEL, STEEL)),
     "mc": ((4.0, JERSEY, JERSEY, JERSEY, JERSEY, JERSEY),
            (12.0, RAILS, JERSEY, RAILS, RAILS, NONE)),
     "es": ((3.0, JERSEY, JERSEY, JERSEY, JERSEY, JERSEY),
@@ -115,10 +117,11 @@ def _key(fid, pts, travel=0):
 def _mapped_segments(rows):
     """[ax, ay, bx, by] of the mapped barrier modules among guard rail rows (guardrails.GROUPS: the jersey groups run
     along their second column, the rest along their first)."""
+    import guardrails
     out = []
     for r in rows or ():
         g = int(r[0])
-        along = (r[11], r[12]) if g in (6, 7) else (r[8], r[9])
+        along = (r[11], r[12]) if g in guardrails.ALONG_Y else (r[8], r[9])
         h = MODULE_M / 2
         out.append((r[1] - along[0] * h, r[2] - along[1] * h, r[1] + along[0] * h, r[2] + along[1] * h))
     return np.asarray(out, np.float64).reshape(-1, 4)
@@ -160,7 +163,8 @@ def modules(roads_near, box, left_hand=False, country=None, mapped_rows=(), deck
     lines = [(item[0], item[1], np.asarray(item[2], np.float64)[:, :2], None, None) for item in roads_near]
     lines += [(item[0], item[1], np.asarray(item[2], np.float64)[:, :2], np.asarray(item[3], np.float64), None)
               for item in decks]
-    return _modules(lines, box, left_hand, country, mapped_rows, bands, MAX_GAP_M, MODULE_M)
+    reach = FR_SEARCH_M if (country or '').upper() == 'FR' else MAX_GAP_M
+    return _modules(lines, box, left_hand, country, mapped_rows, bands, reach, MODULE_M)
 
 
 def _modules(lines, box, left_hand, country, mapped_rows, bands, max_gap, step):
@@ -169,23 +173,46 @@ def _modules(lines, box, left_hand, country, mapped_rows, bands, max_gap, step):
     import roads as roadsmod
     import roadmesh
     french = (country or "").upper() == "FR"
+    if french:
+        import frmedians
+        import franceroads
+        # Incompatible lines still act as obstacles. Screen each candidate
+        # against the local crossing level and road function, never a bare ref.
+        candidates = [sp for _, sp, _, z, width in lines if z is None and sp is not None and
+                      ((width is not None and width > 0.) or (width is None and frmedians.category(sp) != 'C'))]
     pts, zs, off, half, flags, keys, allow = [], [], [0], [], [], [], []
     for fid, spec, xy, z, protected in lines:
         if len(xy) < 2 or spec is None:
             continue
         f = flags_of(spec, z is not None, country)
+        if french and getattr(spec, 'restricted', False):
+            f &= ~1
+        elif french and getattr(spec, 'express', False) and spec.oneway and not spec.link and not roadsmod.has_sidewalks(spec):
+            f |= 1
         if protected is not None:
             f = (f & ~1) | int(protected > 0.)
+        if french and f & 1 and z is None and isinstance(spec, frmedians.CorridorSpec):
+            if not any(other is not spec and frmedians.compatible(spec, other) for other in candidates):
+                f &= ~1
         if bands and f & 1 and z is None and bands.intersects(xy, spec.width / 2 + max_gap):
             f &= ~1  # Keep this carriageway as an obstacle to other runs.
         pts.append(xy)
         zs.append(np.zeros(len(xy)) if z is None else z.reshape(-1))
         off.append(off[-1] + len(xy))
-        half.append(float(protected or spec.width) / 2)
+        margin = float(protected or spec.width) / 2
+        if (french and f & 1 and protected is None and franceroads.motorway_mainline(spec)
+                and franceroads.enabled(spec if z is None else spec._replace(france=True))):
+            # An inferred shoulder may overlap the opposite shoulder. Protect
+            # every running lane and the inner white edge before using any of it.
+            margin = max(margin-1.50, franceroads.paint_layout(spec)[0]/2 + .20)
+        half.append(margin)
         flags.append(f)
         keys.append(_key(fid, xy, (spec.dir or 1) if french and f & 1 else 0))
         # The French lane markings can run nearly to the pavement edge.
-        allow.append(max(EDGE_ALLOW_M, roadsmod.edge_margin(spec) - SHOULDER_KEEP_M) if f & 1 and not french else 0.0)
+        if french and f & 1:
+            allow.append(-.05)   # DBA base is 60 cm vs 50 cm for the stock Jersey.
+        else:
+            allow.append(max(EDGE_ALLOW_M, roadsmod.edge_margin(spec) - SHOULDER_KEEP_M) if f & 1 else 0.0)
     if not any(f & 1 for f in flags):
         return np.zeros((0, 11), np.float64)
     fast.require(99, "median_modules")
@@ -222,10 +249,10 @@ def _french_inner_shoulders(roads_near, box, left_hand):
     import roads
 
     x0, y0, x1, y1 = box
-    pad = MAX_GAP_M + MODULE_M
+    pad = FR_SEARCH_M + MODULE_M
     lo, hi = np.array([x0 - pad, y0 - pad]), np.array([x1 + pad, y1 + pad])
     edges = []
-    for _fid, spec, line, *_ in roads_near:
+    for index, (_fid, spec, line, *_) in enumerate(roads_near):
         if spec is None or not flags_of(spec, country="FR") & 1:
             continue
         line = np.asarray(line, np.float64)
@@ -241,8 +268,8 @@ def _french_inner_shoulders(roads_near, box, left_hand):
             a, d, length = a[keep], d[keep], length[keep]
             u = d / length[:, None]
             normal = side * np.c_[-u[:, 1], u[:, 0]]
-            edges.append(np.column_stack((a, u, normal, length)))
-    return np.concatenate(edges) if edges else np.empty((0, 7))
+            edges.append(np.column_stack((a, u, normal, length, np.full(len(a), index))))
+    return np.concatenate(edges) if edges else np.empty((0, 8))
 
 
 def _split_french_medians(frame, roads_near, box, elev, mods, left_hand, mapped, widened, french_ground=None):
@@ -276,7 +303,7 @@ def _split_french_medians(frame, roads_near, box, elev, mods, left_hand, mapped,
         delta = reach[..., None] * u - v
         distance = dnp.norm(delta, axis=2)
         lateral = (delta * left[:, None]).sum(2)
-        valid = ((distance < MAX_GAP_M / 2. + 1.) & (np.abs(dnp.matmul(heading, u.T)) > .88)
+        valid = ((distance < FR_SEARCH_M / 2. + 1.) & (np.abs(dnp.matmul(heading, u.T)) > .88)
                  & ((delta * out).sum(2) < .07) & (along >= -1.) & (along <= length + 1.))
         score = np.where(valid, distance, np.inf)
         indices = np.arange(len(group))
@@ -289,6 +316,15 @@ def _split_french_medians(frame, roads_near, box, elev, mods, left_hand, mapped,
         return mods, []
     ids = np.asarray(result_ids)
     edge_ids = np.asarray(edge_ids)
+    import frmedians
+    pairs, inverse = np.unique(bounds[edge_ids,7].astype(int), axis=0, return_inverse=True)
+    matches = np.array([frmedians.compatible(roads_near[i][1], roads_near[j][1])
+                        for i,j in pairs])[inverse.ravel()]
+    keep = np.ones(len(mods), bool)
+    keep[ids[~matches]] = False
+    ids, edge_ids = ids[matches], edge_ids[matches]
+    if not len(ids):
+        return mods[keep], []
     ends = mods[ids, 2:6].reshape(-1, 2, 2)
     # Project both ends onto each road's own inner edge before choosing the support level.
     delta = ends[:, None, :, :] - a[edge_ids, None]
@@ -306,10 +342,10 @@ def _split_french_medians(frame, roads_near, box, elev, mods, left_hand, mapped,
     centre_step = ((centre_ground < road_span.min(1) - FR_CENTRE_STEP_M) |
                    (centre_ground > road_span.max(1) + FR_CENTRE_STEP_M)).any(1)
     bank = ((np.abs(road_span[:, 0] - road_span[:, 1]).min(1) >= FR_SPLIT_DROP_M) | centre_step)
+    bank |= gap >= FR_DUAL_M
     bank &= np.isfinite(road_span).all((1, 2))
     if not bank.any():
-        return mods, []
-    keep = np.ones(len(mods), bool)
+        return mods[keep], []
     keep[ids[bank]] = False
     ids, projected, outward, road_span, gap = (data[bank] for data in (ids, projected, outward, road_span, gap))
     count = len(ids)
@@ -351,7 +387,16 @@ def _split_french_medians(frame, roads_near, box, elev, mods, left_hand, mapped,
             continue
         if dnp.dot(np.array([-dy, dx]), outward[i, j, 0]) < 0.:
             p, q, z0, z1 = q, p, z1, z0
-        rows.append(_row(0, mid, p, q, z0, z1, zm, mods[ids[i], 6]))
+        row = _row(0, mid, p, q, z0, z1, zm, mods[ids[i], 6])
+        # Constrained split-level edge. The flat back faces the bank and
+        # the sloping face (+X) faces traffic. GBA runs along its Y axis.
+        if gap[i] < 4. and offset[i] >= .4:
+            import guardrails
+            import euguardrails
+            if euguardrails.enabled() and euguardrails.country_at(frame, row[1:4]) == 'FR':
+                row[0], row[6] = guardrails.G_GBA, .81
+                row[8:14] = [-v for v in row[11:14]] + row[8:11]
+        rows.append(row)
     return mods[keep], rows
 
 
@@ -364,14 +409,18 @@ def tile_rows(frame, roads_near, box, elev, left_hand=False, country=None, mappe
     french = (country or "").upper() == "FR"
     search = box
     if french:
+        import frmedians
+        if not frmedians.INFER:
+            return []
         x0, y0, x1, y1 = box
-        pad = MAX_GAP_M / 2. + MODULE_M
+        pad = FR_SEARCH_M / 2. + MODULE_M
         search = x0 - pad, y0 - pad, x1 + pad, y1 + pad
     mods = modules(roads_near, search, left_hand, country, mapped_rows, decks, getattr(elev, "content_bands", None))
     split = []
     if french and len(mods):
         from geotiles import box_owns
 
+        frmedians.stitch(mods)
         mods, split = _split_french_medians(frame, roads_near, box, elev, mods, left_hand, mapped_rows, widened,
                                             french_ground)
         mid = (mods[:, 2:4] + mods[:, 4:6]) / 2.
@@ -382,8 +431,7 @@ def tile_rows(frame, roads_near, box, elev, left_hand=False, country=None, mappe
         import medianbarriers
         mods = medianbarriers.native_modules(mods, custom)
     if french and not left_hand:
-        import frmedians
-
+        split.extend(frmedians.shared_rows(frame, roads_near, decks, box, elev, mapped_rows, widened, french_ground))
         split.extend(frmedians.connector_rows(frame, roads_near, box, elev, mapped_rows, widened, french_ground))
     if not len(mods):
         return np.round(_prioritize(split), 4).tolist() if split else []

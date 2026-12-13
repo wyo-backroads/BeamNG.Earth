@@ -303,7 +303,7 @@ class MedianTest(unittest.TestCase):
         for region, rows in medians.STYLES.items():
             widths = [r[0] for r in rows]
             self.assertEqual(widths, sorted(widths))
-            self.assertLessEqual(widths[-1], medians.MAX_GAP_M if region == "fr" else 20.0)
+            self.assertLessEqual(widths[-1], medians.FR_SEARCH_M if region == "fr" else 20.0)
 
 
 if __name__ == "__main__":

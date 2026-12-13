@@ -77,10 +77,11 @@ def localize(frame,rows):
 
 def _rail_segments(rows):
     """Only barrier modules, including mapped concrete/cable, for suppression."""
+    import guardrails
     a=[];b=[]
     for r in rows:
         if len(r)<17:continue
-        t=np.array(r[11:13] if int(r[0]) in (6,7) else r[8:10])
+        t=np.array(r[11:13] if int(r[0]) in guardrails.ALONG_Y else r[8:10])
         a.append(np.array(r[1:3])-t*1.5);b.append(np.array(r[1:3])+t*1.5)
     return np.asarray(a).reshape(-1,2),np.asarray(b).reshape(-1,2)
 

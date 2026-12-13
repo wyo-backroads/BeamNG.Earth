@@ -13830,7 +13830,7 @@ BOX_FLOOR_PAD_M = 0.3       # m an underwater floor's slab reaches past its carr
 
 def _bridge_chunks(frame, bseen, elev, exact, bridges=None, cells=None, walks=None, shift_of=None, width_of=None,
                    context_of=None, context_m=None, left_hand=False, country=None, sheet_marks=None, surface=None,
-                   millau=None):
+                   millau=None, reserved=None):
     """The chunks of the bridges crossing the tile box `exact` (deck surfaces flagged "deck", their
     centre / edge lines; every bridge chunk "fixed": its z is the deck's, not the ground's). Deck
     heights: from `bridges` (BridgeProfiles: whole chains, shared by every tile), else from the
@@ -13840,6 +13840,8 @@ def _bridge_chunks(frame, bseen, elev, exact, bridges=None, cells=None, walks=No
     import franceroads
 
     def paint_spec(fid, spec):
+        if reserved and fid in reserved and not spec.oneway and spec.lanes == reserved[fid].lanes:
+            return type(reserved[fid])(*spec._replace(france=True))
         # A wholly elevated way may have no French ground spec. Regionalise
         # only its marking input, leaving the solved deck spec and widths intact.
         if (not franceroads.ON or spec.france or spec.kind != "paved"
@@ -15182,8 +15184,8 @@ def _deck_chunks(decks, exact, ground_fn=None, depths=None, walks=None, shift_of
 
     def deck_markings(fid, spec, pts, lon, ws):
         interchange = fid in merge_members
-        if interchange or franceroads.freeway_link(spec) or franceroads.motorway_mainline(spec):
-            spec = paint_specs.get(fid, spec)
+        if fid in paint_specs:
+            spec = paint_specs[fid]
         if marks_of:
             ex = (marks_of(fid, spec, pts, lon, ws, interchange=True) if interchange
                   else marks_of(fid, spec, pts, lon, ws))
@@ -15962,14 +15964,12 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
             for run in cut_outside(line, clear + list(walk_cuts), .5, min_piece=1.):
                 mapped_walks.append((fid, run, style))
     chunks = []
+    reserved = {}
+    if country == 'FR' and not left_hand and roads and road_details():
+        import frmedians
+        roads, reserved = frmedians.context(roads, seen)
     if roads_out is not None:
-        if country == 'FR' and not left_hand and roads and road_details():
-            import frmedians
-
-            roads_out.extend(frmedians.connector_context(row, seen) if row[1].link and not row[1].oneway else row
-                             for row in roads)
-        else:
-            roads_out.extend(roads)
+        roads_out.extend(roads)
     if driveways_out is not None and europewalks.enabled():
         for fid, spec, pts, _ in roads:
             if spec.cls != "service" or spec.kind not in BUILT:
@@ -16063,7 +16063,7 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
     millau = millau_bridge(frame, bridge_box)
     millau_tile = millau is not None
     for ch in _bridge_chunks(frame, bseen, elev, bridge_box, bridges, cells, deck_walk, deck_shift, deck_width,
-                             bridge_context, context_m=context_m if traffic_context else None,
+                             bridge_context, reserved=reserved, context_m=context_m if traffic_context else None,
                              left_hand=left_hand, country=country, sheet_marks=sheet_marks,
                              surface=v3 if v3_on and not millau_tile else None, millau=millau):
         bridge_out.append(ch)
