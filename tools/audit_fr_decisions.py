@@ -1,0 +1,448 @@
+"""Audit the French directed motorway decisions from a checkout, with or without map tiles.
+
+    python tools/audit_fr_decisions.py --route A89 --out inventory.json
+    python tools/audit_fr_decisions.py --bbox 1.489 45.188 1.491 45.189 \
+        --generated --cache CACHE --out audit.json --geojson audit.geojson
+
+The default inventory is source evidence only. --generated invokes the actual sign
+tile pipeline on cached roads, DEM and bridge chains, then checks the composed
+panels and geometry in the output shape. Use --fetch to populate missing inputs.
+Terrain comes from the offline road grader and shared bridge chain solver.
+A lead shorter than --lead-seconds is a review flag, not a legal determination.
+"""
+import argparse
+from collections import Counter
+from contextlib import ExitStack
+import json
+import math
+import os
+from pathlib import Path
+import re
+import sys
+import tempfile
+import unicodedata
+from unittest.mock import patch
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'server'))
+
+
+def key(text):
+    return re.sub('[^A-Z0-9]', '', unicodedata.normalize('NFKD', str(text)).upper())
+
+
+def point(frame, xy):
+    lat, lon, _ = frame.enu_to_geodetic(float(xy[0]), float(xy[1]), 0.)
+    return [round(float(lon), 7), round(float(lat), 7)]
+
+
+def approach_tiles(path, size):
+    """Include tiles on both sides of seams, including those owning roadside signs."""
+    import exitsigns
+    geom = exitsigns._station_data(path)
+    result = set()
+    for s in np.linspace(0., geom[2][-1], int(math.ceil(geom[2][-1] / 12.)) + 1):
+        x, y = exitsigns._station(path, s, geom)[0][:2]
+        for a in (x - 24., x + 24.):
+            for b in (y - 24., y + 24.):
+                result.add((math.floor(a / size), math.floor(b / size)))
+    return sorted(result)
+
+
+def panels(sign):
+    """Read the compositor output, including its actual arrow counts and direction."""
+    import frhighwaysigns as fr
+    if sign.get('interchange') == 'D42':
+        refs, names = sign['through']
+        return [dict(routes=list(refs), names=list(names[:2]), turn=0, down=[]),
+                *(dict(routes=list(b['routes']), names=list(b['names'][:3]), turn=b['side'], down=[])
+                  for b in sign['branches'])]
+    if 'panels' in sign:
+        plans = [(p['fr_plan'], p['offset']) for p in sign['panels']]
+    else:
+        plans = [(p, 0.) for p, _ in fr.roadside_stacks(sign)]
+    result = []
+    for plan, offset in plans:
+        names, down, turn = [], [], None
+        for part in plan['panels']:
+            names.extend(part.get('names', ()))
+            if part.get('entry_arrow') or part.get('exit_arrow'):
+                turn = part.get('entry_arrow') or part['side']
+            count = part.get('arrow_lanes', 0)
+            for j in range(count):
+                x = (part['lane_centres'][j] if 'lane_centres' in part else
+                     plan['width'] * ((j + .5) / count - .5))
+                down.append(round(offset + x, 2))
+        result.append(dict(routes=plan['routes'], names=names, turn=turn, down=down, offset_m=round(offset, 2)))
+    return result
+
+
+def check_faces(row, faces, lanes, width, final):
+    """Compare direction and arrows with the split geometry, not with the generator's requested labels."""
+    issues, covered = [], set()
+    branches = row['branches']
+    names = [{key(n) for n in b['names']} for b in branches]
+    routes = [key(b['route']) for b in branches]
+    arrows = 0
+    for face in faces:
+        direction = face['turn']
+        labels = {key(n) for n in face['names']}
+        shields = {key(r) for r in face['routes']}
+        if direction:
+            index = int(direction > 0)
+        elif len(faces) == 2 and all('offset_m' in p for p in faces) and not any(p['turn'] for p in faces):
+            index = int(face['offset_m'] > min(p['offset_m'] for p in faces))
+        else:
+            index = row['straight']
+        other = 1 - index
+        if (labels & (names[other] - names[index]) or
+                routes[other] != routes[index] and routes[other] and routes[other] in shields and routes[index] not in shields):
+            issues.append('contradictory_direction')
+        if shields and routes[index] and routes[index] not in shields:
+            issues.append('route_mismatch')
+        if labels & (names[index] - names[other]) or routes[index] != routes[other] and routes[index] in shields:
+            covered.add(index)
+        if not final:
+            continue
+        if direction and len(faces) == 2 and direction * face.get('offset_m', 0.) < 0.:
+            issues.append('arrow_on_wrong_side')
+        if direction or face['down']:
+            arrows += len(face['down']) or int(branches[index].get('lanes') or 1)
+        if lanes and width:
+            for x in face['down']:
+                if abs(x) >= width / 2:
+                    issues.append('arrow_off_carriageway')
+                elif len(faces) == 2 and lanes >= 2:
+                    boundary = width * ((branches[0].get('lanes') or 1) / lanes - .5)
+                    if (x >= boundary) != bool(index):
+                        issues.append('arrow_over_wrong_branch')
+    if final and len(faces) == 2:
+        if lanes is None:
+            issues.append('unknown_rendered_lanes')
+        elif arrows != lanes:
+            issues.append('lane_arrow_count')
+    return sorted(set(issues)), sorted(covered)
+
+
+def supports(sign, pavements, match, chunks):
+    import exitsigns
+    import frgantries
+    import frhighwaysigns
+    import frsigndecks
+    centre = np.asarray(sign['centre'][:2])
+    travel = np.asarray(sign['travel'])
+    right = np.array([travel[1], -travel[0]])
+    if 'panels' not in sign:
+        posts = [off * sign['width'] for off in sign.get('post_offsets', (-.32, .32))]
+        clear = all(exitsigns._clear(centre + right*x, .15, exitsigns._outlines(pavements)) for x in posts)
+        return dict(posts_m=posts, clear=clear)
+    structure = frhighwaysigns.support_plan(sign)
+    posts = [x for x, _ in structure['posts']]
+    clearance = float(sign['bottom'] - sign['centre'][2])
+    if sign.get('fr_deck'):
+        # A parapet bracket is intentional on a deck. Check it against the
+        # solved deck cross-section and neighbouring decks instead of ground.
+        panels = sign['panels']
+        extent = min(p['offset']-p['width']/2 for p in panels), max(p['offset']+p['width']/2 for p in panels)
+        fit = frsigndecks.supports(match, chunks, max(p['height'] for p in panels),
+                                   side=1 if len(posts) == 1 else 0, span=extent)
+        clear = fit is not None and np.allclose(posts, fit[0], atol=.02)
+        if fit:
+            clearance = float(sign['bottom'] - fit[2])
+    else:
+        axis = centre + travel * frgantries.BEAM_DEPTH
+        clear = bool(posts) and all(exitsigns._clear(axis + right*x, .35, exitsigns._outlines(pavements))
+                                    and not exitsigns._on_deck(axis + right*x, chunks, .35) for x in posts)
+    return dict(posts_m=posts, clear=bool(clear), clearance_m=round(clearance, 3))
+
+
+def inspect(frame, row, path, sign, pavements, chunks):
+    import exitsigns
+    import frentrygantries
+    import throughsigns
+    node, way = row['id'], row['way']
+    if sign.get('fr_decision', node) != node or sign['kind'] in ('confirmation', 'ramp'):
+        return None
+    q = np.asarray(sign.get('road_point', sign['centre'])[:2], float)
+    gap, _, _, _, i, t, foot, travel = exitsigns._nearest(q, [('', None, path, 0.)])
+    span = next((s for s in row['spans'] if s['start'] <= i < s['end']), None)
+    explicit = sign.get('fr_decision') == node or sign['id'] == -way
+    facing = np.dot(travel, sign['travel']) >= .8
+    if not span or (not explicit and (gap > 8. or not facing)):
+        return None
+    arc = exitsigns._station_data(path)[2]
+    lead = float(arc[-1] - arc[i] - t*(arc[i+1]-arc[i]))
+    match = throughsigns._candidate(pavements, foot, travel, (span['way'],), exact=True,
+                                    classes=('motorway', 'trunk', 'primary'), link=span['link'])
+    if not explicit and (not match or match[0] > 4. or sign.get('fr_pavement', match[1]) != match[1]):
+        return None
+    stage = sign.get('fr_stage', 'advance' if sign.get('distance') or 'interchange' in sign else 'final')
+    faces = panels(sign)
+    if not faces:
+        return None
+    issues, support, lanes, width = [], {}, None, None
+    if not facing:
+        issues.append('wrong_facing')
+    if gap > 8. or (match and sign.get('fr_pavement', match[1]) != match[1]):
+        issues.append('wrong_pavement')
+    if match:
+        spec = match[2][2]
+        lanes = frentrygantries._lane_count(match[2], span['way'])
+        width = spec.drive_width or match[4]
+        if lanes and spec.cls in ('motorway', 'trunk') and (spec.link or spec.cls == 'motorway'):
+            import franceroads
+            width, _ = franceroads.paint_layout(spec._replace(width=match[4], lanes=lanes))
+        if lanes and sign.get('fr_decision') and 'panels' in sign:
+            actual = sorted(x for f in faces for x in f['down'])
+            expected = [width*((j+.5)/lanes-.5) for j in range(lanes)]
+            if len(actual) != lanes or not np.allclose(actual, expected, atol=.08):
+                issues.append('arrow_lane_alignment')
+        support = supports(sign, pavements, match, chunks)
+        if not support['clear']:
+            issues.append('support_clearance')
+        if support.get('clearance_m', 6.) < 5.99:
+            issues.append('low_sign')
+    else:
+        issues.append('unverified_pavement')
+    if abs(sign.get('fr_station_m', lead) - lead) > 5.:
+        issues.append('station_mismatch')
+    assigned = any(f['down'] for f in faces)
+    problems, covered = check_faces(row, faces, lanes, width, stage == 'final' or assigned)
+    return dict(id=sign['id'], stage=stage, point=point(frame, sign['centre']), lead_m=round(lead, 1),
+                source_way=span['way'], lanes=lanes, drive_width_m=width, deck=bool(sign.get('fr_deck')),
+                support=support,
+                faces=faces, covers=covered, issues=sorted(set(issues+problems)))
+
+
+def tile(md, frame, row, path, tx, ty, elev, bridges, folder):
+    """Watch one normal sign job. Never count halo predictions as rendered signs."""
+    import cdae
+    import frdecisions
+    import frentrygantries
+    import frhighwaysigns
+    import frinterchange
+    import frroadmesh
+    import frsigndecks
+    import signstream
+    records, events, decks = [], [], []
+    build, diagrams = frroadmesh.build_highways, frinterchange.mesh
+
+    def record(planner):
+        def wrapper(frame, context, box, elev, chunks=(), *args, **kwargs):
+            decks[:] = chunks
+            return planner(frame, context, box, elev, chunks, *args, **dict(kwargs, diagnostics=events))
+        return wrapper
+
+    def guides(exits, overheads, origin):
+        result = build(exits, overheads, origin)
+        if result:
+            for sign in exits:
+                records.append((sign, build, origin))
+            for sign in overheads:
+                if ready := frhighwaysigns.finalize(sign):
+                    records.append((ready, build, origin))
+        return result
+
+    def schematic(signs, origin):
+        result = diagrams(signs, origin)
+        if result:
+            records.extend((s, diagrams, origin) for s in signs if s.get('interchange') == 'D42')
+        return result
+
+    with ExitStack() as stack:
+        for module in (frentrygantries, frdecisions):
+            stack.enter_context(patch.object(module, 'placements', record(module.placements)))
+        stack.enter_context(patch.object(frroadmesh, 'build_highways', guides))
+        stack.enter_context(patch.object(frinterchange, 'mesh', schematic))
+        manifest = signstream.build_tile(md, frame, 1, tx, ty, elev, folder, '/temp', mph=False, country='FR',
+                                         bridges=lambda: bridges)
+    if not manifest:
+        raise ValueError('no generated sign tile')
+    attempts = [e for e in events if e.get('id') == row['id'] or e.get('way') == row['way']]
+    shape = Path(folder) / signstream.shape_files(1, tx, ty)['exits']
+    if not records:
+        return [], attempts
+    context = md.highway_signs.context(None, None)
+    pavements = frsigndecks.pavements(context.pavements(frame, row['approach']), decks, links=True)
+    vertices = set()
+    if shape.exists():
+        mesh = cdae.drawn_triangles(cdae.decode(cdae.plain(shape.read_bytes()))['meshes'])
+        if mesh is not None:
+            vertices = {v.tobytes() for v in mesh[0][np.unique(mesh[2])].astype('f4')}
+    signs = []
+    for sign, render, origin in records:
+        result = inspect(frame, row, path, sign, pavements, decks)
+        if result is None:
+            continue
+        if render is diagrams:
+            isolated = render([sign], origin)
+        else:
+            isolated = render([], [sign], origin) if 'panels' in sign else render([sign], [], origin)
+        # Require every drawn vertex of the isolated assembly (including the
+        # posts and text) in the packed tile. A dropped part must fail audit.
+        delivered = bool(isolated and len(isolated[1]) and all(
+            v.tobytes() in vertices for v in isolated[0][np.unique(isolated[1])].astype('f4')))
+        result.update(tile=[tx, ty], delivered=delivered, triangles=len(isolated[1]) if isolated else 0)
+        if not delivered:
+            result['issues'].append('missing_mesh')
+        signs.append(result)
+    return signs, attempts
+
+
+def classify(signs, eligible, minimum, failures):
+    issues = {e for s in signs for e in s['issues']}
+    usable = [s for s in signs if not s['issues'] and s['delivered'] and s['covers']]
+    seen = set()
+    for sign in usable:
+        seen.update(sign['covers'])
+    delivered = [s for s in signs if s['delivered']]
+    for i, sign in enumerate(delivered):
+        for prior in delivered[:i]:
+            same_id = 'id' in sign and sign['id'] == prior.get('id')
+            nearby = (abs(sign['lead_m'] - prior['lead_m']) < 35.
+                      and set(prior['covers']) & set(sign['covers']))
+            if sign['stage'] == prior['stage'] and (same_id or nearby):
+                issues.add('duplicate')
+    if seen and seen != {0, 1}:
+        issues.add('partial_coverage')
+    if any(max(s['lead_m'] for s in usable if i in s['covers']) < minimum for i in seen):
+        issues.add('late')
+    if failures:
+        return 'incomplete_replay', sorted(issues)
+    if issues:
+        return 'review', sorted(issues)
+    if seen:
+        return 'signed', []
+    return ('unsigned' if eligible else 'missing_source'), []
+
+
+def replay(md, dem, row, lead_seconds):
+    import exitsigns
+    import geodesy
+    import grading
+    import roads
+    lon, lat = row['approach'][-1]
+    frame = geodesy.EnuFrame(lat, lon)
+    path = exitsigns._xy(frame, row['approach'])
+
+    def raw(la, lo):
+        return dem.sample(la, lo, grading.PROFILE_ZOOM)
+
+    grader = grading.Grader(frame, md, raw)
+    grader.tunnel_raw, grader.dem = raw, dem
+
+    def elev(la, lo):
+        return grader.apply(la, lo, raw(la, lo) + grading.terrain_bumps(la, lo, grader), grading.ROAD_LIFT)
+
+    def cell(k):
+        return md.cell(k, layers=('roads',), kind='demand').layers.get('roads')
+
+    bridges = roads.ChainView(roads.ChainStore(roads.BridgeProfiles, cell, elev), frame)
+    signs, failures, attempts = [], [], {}
+    with tempfile.TemporaryDirectory() as folder:
+        for tx, ty in approach_tiles(path, roads.TILE):
+            try:
+                placed, events = tile(md, frame, row, path, tx, ty, elev, bridges, folder)
+            except Exception as exc:
+                failures.append(dict(tile=[tx, ty], error=type(exc).__name__, message=str(exc)[:280]))
+                continue
+            signs.extend(placed)
+            for e in events:
+                if e['reason'] == 'tile_owner':
+                    continue
+                event = dict(e)
+                if (s := event.get('station_m')) is not None:
+                    proposed = exitsigns._station(path, exitsigns._station_data(path)[2][-1]-s)[0]
+                    event['proposed_point'] = point(frame, proposed)
+                event.pop('centre', None)
+                attempts[json.dumps(event, sort_keys=True, default=native)] = event
+    last = row['spans'][-1]
+    speed = last.get('kmh') or (70 if last['link'] else 130 if row['ref'].startswith('A') else 110)
+    minimum = round(speed * lead_seconds / 3.6, 1)
+    status, issues = classify(signs, row['eligible'], minimum, failures)
+    return dict(status=status, issues=issues, signs=signs, attempts=list(attempts.values()), failures=failures,
+                minimum_lead_m=minimum, assumed_kmh=speed)
+
+
+def native(value):
+    if isinstance(value, np.ndarray):
+        return value.tolist()
+    if isinstance(value, np.generic):
+        return value.item()
+    raise TypeError(type(value))
+
+
+def features(rows):
+    for row in rows:
+        properties = {k: row[k] for k in ('id', 'ref', 'way', 'status')}
+        yield dict(type='Feature', properties=dict(properties, role='fork'),
+                   geometry=dict(type='Point', coordinates=row['point']))
+        yield dict(type='Feature', properties=dict(properties, role='approach'),
+                   geometry=dict(type='LineString', coordinates=row['approach']))
+        for sign in row.get('signs', ()):
+            yield dict(type='Feature', properties=dict(properties, role=sign['stage'], sign_id=sign['id'],
+                                                       lead_m=sign['lead_m'], delivered=sign['delivered']),
+                       geometry=dict(type='Point', coordinates=sign['point']))
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument('--bbox', nargs=4, type=float, metavar=('WEST', 'SOUTH', 'EAST', 'NORTH'))
+    ap.add_argument('--route', help='incoming or onward route reference')
+    ap.add_argument('--way', type=int, action='append', help='last incoming OSM way, repeatable')
+    ap.add_argument('--out', type=Path, required=True)
+    ap.add_argument('--geojson', type=Path, help='overlay of forks, approaches and sign positions')
+    ap.add_argument('--generated', action='store_true')
+    ap.add_argument('--cache', type=Path)
+    ap.add_argument('--release', help='matching Overture release of the map cache')
+    ap.add_argument('--fetch', action='store_true', help='permit downloads for missing inputs')
+    ap.add_argument('--lead-seconds', type=float, default=5., help='minimum time before the fork for usable guidance')
+    args = ap.parse_args(argv)
+    if args.generated and (not args.cache or not (args.bbox or args.way or args.route)):
+        ap.error('--generated requires --cache and a geographic or route selector')
+    if args.bbox:
+        w, s, e, n = args.bbox
+        if not (-180. <= w < e <= 180. and -90. <= s < n <= 90.):
+            ap.error('invalid longitude/latitude bounds')
+    if not math.isfinite(args.lead_seconds) or args.lead_seconds <= 0.:
+        ap.error('lead time must be positive')
+    from frdecisiondata import query, version
+    rows = []
+    for row in query(args.bbox or (-6., 41., 10., 52.)):
+        if args.way and row['way'] not in args.way:
+            continue
+        if args.route and key(args.route) not in {key(row['ref']), *(key(b['route']) for b in row['branches'])}:
+            continue
+        rows.append(dict(row, point=row['approach'][-1], status='unchecked' if row['eligible'] else 'missing_source'))
+    rows.sort(key=lambda r: (r['id'], r['way']))
+    if not rows:
+        ap.error('no decisions matched the selection, check the catalogue and area')
+    report = dict(catalogue=version(), mode='generated' if args.generated else 'inventory',
+                  license='© OpenStreetMap contributors, ODbL 1.0', decisions=rows)
+    if args.generated:
+        os.environ.update(BNE_FR_ROADS='on', BNE_EU_ROAD_DETAILS='on')
+        import dem
+        import mapdata
+        import netfetch
+        md = mapdata.MapData(str(args.cache), release=args.release, use_switch=True,
+                             fetcher=netfetch.Fetcher(offline=not args.fetch))
+        try:
+            terrain = dem.Dem(str(args.cache / 'dem'), fetcher=md.fetcher)
+            report.update(release=md.release, lead_seconds=args.lead_seconds)
+            for row in rows:
+                row.update(replay(md, terrain, row, args.lead_seconds))
+        finally:
+            md.close()
+    report['counts'] = Counter(r['status'] for r in rows)
+    args.out.write_text(json.dumps(report, indent=2, ensure_ascii=False, default=native, allow_nan=False)+'\n',
+                        encoding='utf-8')
+    if args.geojson:
+        overlay = dict(type='FeatureCollection', features=list(features(rows)), license=report['license'])
+        args.geojson.write_text(json.dumps(overlay, ensure_ascii=False, default=native)+'\n', encoding='utf-8')
+    print(json.dumps(report['counts']))
+
+
+if __name__ == '__main__':
+    main()
