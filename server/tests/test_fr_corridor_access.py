@@ -47,6 +47,20 @@ class AccessTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 access.compare(graph, 2, 11, 99)
 
+    def test_directed_itinerary_can_follow_a_longer_signed_branch(self):
+        with TemporaryDirectory() as tmp:
+            folder = network(Path(tmp) / 'a', [(10, 1, 2), (11, 2, 3), (12, 2, 4), (13, 4, 3)],
+                             ['N1', 'D2', 'D3', 'D3'])
+            with np.load(folder / 'roads.npz') as data:
+                notes = json.loads((folder / 'notes.json').read_text(encoding='utf-8'))
+                graph = access.Graph(data, notes, include_highways=True)
+            # Exactly the selected route. The direct 11 must never replace it.
+            route = access.follow(graph, [99, 2, 10, 12, 4, 12, 13])
+            self.assertEqual(route['branches'][0]['ways'], [12, 13])
+            for steps in ([4, 11, 13], [4, 12, 11], [4, 12, 13, 2, 10, 12]):
+                bad = access.follow(graph, [99, 2, 10, 12, *steps])
+                self.assertEqual(bad['branches'][0]['status'], 'no_path_in_search')
+
     def test_reject_conflicting_boundary_records(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)

@@ -189,7 +189,39 @@ def _steps(g, incoming, path, goal, tags, priority):
     return steps
 
 
-def compare(graph, node, before, destination, *, tags=None, priority=None):
+def _journey(g, start, first, goal, near, via):
+    """Follow explicit sign movements when supplied, including through a non-shortest exit.
+
+    Each intermediate leg must end on the designated incoming edge. Never skip a
+    control, use a prohibited movement, or revisit a node from a previous leg.
+    """
+    path, cost = [], 0.
+    visited = {g.src[start], g.dst[start]}
+    for target, approach, departure in [*via, (goal.node, None, None)]:
+        def usable(edge):
+            node = g.dst[edge]
+            if node in visited or (node == target and approach is not None and g.way(edge) != approach):
+                return False
+            return g.kind[g.edgeway[edge]] <= MAJOR or near[node]
+
+        result = next(access_paths(g, start, first, {target: [goal]}, usable,
+                                   max_cost=85_000. - cost, budget=150_000), None)
+        if result is None:
+            return None
+        _, leg_cost, leg = result
+        path.extend(leg)
+        cost += leg_cost
+        visited.update(g.dst[e] for e in leg)
+        if departure is not None:
+            start = leg[-1]
+            options = [e for e in g.outgoing(target) if g.way(e) == departure and g.turn_allowed(start, e)]
+            if len(options) != 1:
+                return None
+            first = options[0]
+    return cost, path
+
+
+def compare(graph, node, before, destination, *, tags=None, priority=None, required=None, via=()):
     """Diagnostic only. Compare all legal exits by the same static access cost."""
     n = graph.node(node)
     incoming = [] if n is None else [e for e in graph.incoming(n) if graph.way(e) == before]
@@ -200,28 +232,38 @@ def compare(graph, node, before, destination, *, tags=None, priority=None):
     # Limit residential edges to final access, as in the priority builder.
     near = np.linalg.norm((graph.xy.astype(float) - goal.xy) * SCALE, axis=1) <= 1500.
 
-    def usable(edge):
-        return graph.kind[graph.edgeway[edge]] <= MAJOR or near[graph.dst[edge]]
-
+    controls = [(graph.node(ident), incoming, outgoing) for ident, incoming, outgoing in via]
+    if any(v is None for v, *_ in controls):
+        raise ValueError('Unknown junction on specified route')
+    exits = list(graph.outgoing(n))
+    if required is not None:
+        exits = [e for e in exits if graph.way(e) == required]
+        if len(exits) != 1:
+            raise ValueError(f'Need a unique outgoing way {required} at node {node}')
     moves = []
-    for first in graph.outgoing(n):
+    for first in exits:
         move = dict(outgoing=graph.way(first), next_node=int(graph.ids[graph.dst[first]]))
         moves.append(move)
         if not graph.turn_allowed(start, first):
             move.update(status='restricted')
             continue
-        result = next(access_paths(graph, start, first, {goal.node: [goal]}, usable,
-                                   max_cost=85_000., budget=150_000), None)
+        result = _journey(graph, start, first, goal, near, controls)
         if result is None:
             move.update(status='no_path_in_search')
             continue
-        _, cost, path = result
+        cost, path = result
         indexed = _steps(graph, start, path, goal, tags or {}, priority)
         move.update(status='path', distance_m=round(sum(graph.length[e] for e in path)),
                     weighted_cost=round(cost, 1), ways=[w for w, _ in groupby(map(graph.way, path))],
                     nodes=[int(graph.ids[graph.dst[e]]) for e in path], indexed_decisions=indexed)
     return dict(node=node, incoming=before, name=goal.name, goal=destination,
                 access_node=int(graph.ids[goal.node]), branches=moves)
+
+
+def follow(graph, request, **kwargs):
+    goal, node, before, required, *steps = request
+    via = list(zip(steps[0::3], steps[1::3], steps[2::3], strict=True))
+    return dict(compare(graph, node, before, goal, required=required, via=via, **kwargs), via=via)
 
 
 def main():
@@ -233,15 +275,19 @@ def main():
     parser.add_argument('--priority', type=Path, help='local build_fr_priority_directions.py archive')
     parser.add_argument('--decision', nargs=3, type=int, action='append',
                         metavar=('NODE', 'INCOMING_WAY', 'GOAL_OSM_ID'))
+    parser.add_argument('--route', nargs='+', type=int, action='append', metavar='ID',
+                        help='goal ID followed by one or more ordered triples of node, incoming way, outgoing way')
     parser.add_argument('--out', type=Path, help='output JSON for the selected decisions')
     args = parser.parse_args()
     if args.prepare:
         if not args.bbox:
             parser.error('Supply a bounding box for --prepare')
         prepare(args.prepare, args.network, args.bbox)
-    if args.decision:
+    if args.decision or args.route:
+        if any(len(r) < 4 or (len(r) - 1) % 3 for r in args.route or []):
+            parser.error('Supply --route GOAL NODE IN OUT [NODE IN OUT ...]')
         if not args.out:
-            parser.error('Supply an output path for --decision')
+            parser.error('Supply an output path for --decision or --route')
         if args.catalogue:
             frdecisiondata.DATA = args.catalogue
         if not frdecisiondata.version():
@@ -251,13 +297,16 @@ def main():
             graph = Graph(arrays, notes, include_highways=True)
         with ZipFile(args.priority) if args.priority else nullcontext() as archive:
             lookup = _priority(archive, notes['timestamp']) if archive else None
-            rows = [compare(graph, *req, tags=notes['tags'], priority=lookup) for req in args.decision]
+            kwargs = dict(tags=notes['tags'], priority=lookup)
+            rows = [compare(graph, *req, **kwargs) for req in args.decision or []]
+            routes = [follow(graph, req, **kwargs) for req in args.route or []]
         report = dict(sources=notes.get('source_timestamps', [notes['timestamp']]), catalogue=frdecisiondata.version(),
                       bounds=notes.get('bounds'), attribution='© OpenStreetMap contributors, ODbL 1.0',
-                      scope='Offline branch-constrained public-road paths and indexed legends only', decisions=rows)
+                      scope='Offline branch-constrained public-road paths and indexed legends only',
+                      decisions=rows, routes=routes)
         args.out.write_text(json.dumps(report, indent=2, ensure_ascii=False) + '\n', encoding='utf-8')
     elif not args.prepare:
-        parser.error('Supply --prepare or at least one --decision')
+        parser.error('Supply --prepare, --route or --decision')
 
 
 if __name__ == '__main__':
