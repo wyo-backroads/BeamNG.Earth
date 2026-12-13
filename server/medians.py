@@ -157,23 +157,31 @@ def flags_of(spec, deck=False, country=None):
 def modules(roads_near, box, left_hand=False, country=None, mapped_rows=(), decks=(), bands=None):
     """medians.rs median_modules' (k, 11) for the ground carriageways roads_near ((fid, spec, centreline (k, >= 2),
     ...)) and the bridge decks ((fid, spec, xy (k, 2), z (k,), ...): BridgeProfiles.parts)."""
+    lines = [(item[0], item[1], np.asarray(item[2], np.float64)[:, :2], None, None) for item in roads_near]
+    lines += [(item[0], item[1], np.asarray(item[2], np.float64)[:, :2], np.asarray(item[3], np.float64), None)
+              for item in decks]
+    return _modules(lines, box, left_hand, country, mapped_rows, bands, MAX_GAP_M, MODULE_M)
+
+
+def _modules(lines, box, left_hand, country, mapped_rows, bands, max_gap, step):
+    """Marshal a native median pass. A supplied protected width selects the separate French link pass,
+    in which only the paired links qualify and through carriageways remain junction obstacles."""
     import roads as roadsmod
     import roadmesh
     french = (country or "").upper() == "FR"
     pts, zs, off, half, flags, keys, allow = [], [], [0], [], [], [], []
-    lines = [(item[0], item[1], np.asarray(item[2], np.float64)[:, :2], None) for item in roads_near]
-    lines += [(item[0], item[1], np.asarray(item[2], np.float64)[:, :2], np.asarray(item[3], np.float64))
-              for item in decks]
-    for fid, spec, xy, z in lines:
+    for fid, spec, xy, z, protected in lines:
         if len(xy) < 2 or spec is None:
             continue
         f = flags_of(spec, z is not None, country)
-        if bands and f & 1 and z is None and bands.intersects(xy, spec.width / 2 + MAX_GAP_M):
+        if protected is not None:
+            f = (f & ~1) | int(protected > 0.)
+        if bands and f & 1 and z is None and bands.intersects(xy, spec.width / 2 + max_gap):
             f &= ~1  # Keep this carriageway as an obstacle to other runs.
         pts.append(xy)
         zs.append(np.zeros(len(xy)) if z is None else z.reshape(-1))
         off.append(off[-1] + len(xy))
-        half.append(float(spec.width) / 2)
+        half.append(float(protected or spec.width) / 2)
         flags.append(f)
         keys.append(_key(fid, xy, (spec.dir or 1) if french and f & 1 else 0))
         # The French lane markings can run nearly to the pavement edge.
@@ -187,7 +195,7 @@ def modules(roads_near, box, left_hand=False, country=None, mapped_rows=(), deck
         np.asarray(half, np.float64), np.asarray(flags, np.int32), np.asarray(keys, np.int64),
         np.asarray(allow, np.float64), np.ascontiguousarray(_mapped_segments(mapped_rows)),
         np.asarray(style(country), np.float64).reshape(-1, 6),
-        [0.0 if left_hand else 1.0, MAX_GAP_M, OPENING_M, MAPPED_REACH_M, MODULE_M, roadmesh.MEDIAN_JOIN_M],
+        [0.0 if left_hand else 1.0, max_gap, OPENING_M, MAPPED_REACH_M, step, roadmesh.MEDIAN_JOIN_M],
         [float(v) for v in box]), np.float64)
 
 
@@ -373,8 +381,12 @@ def tile_rows(frame, roads_near, box, elev, left_hand=False, country=None, mappe
     if custom:
         import medianbarriers
         mods = medianbarriers.native_modules(mods, custom)
-    if not len(mods) and not split:
-        return []
+    if french and not left_hand:
+        import frmedians
+
+        split.extend(frmedians.connector_rows(frame, roads_near, box, elev, mapped_rows, widened, french_ground))
+    if not len(mods):
+        return np.round(_prioritize(split), 4).tolist() if split else []
     ends = np.concatenate([mods[:, 2:4], mods[:, 4:6]])
     z = np.concatenate([mods[:, 9], mods[:, 10]])           # (a deck's own height)
     ground = ~np.isfinite(z)
@@ -392,5 +404,11 @@ def tile_rows(frame, roads_near, box, elev, left_hand=False, country=None, mappe
     if french:
         # Keep the center barrier continuous before verge rails consume the road tile's distance-scaled item budget.
         # Preserve independent ranks if there are enough median modules alone to reach the cap.
-        rows[:, 7] = -1. + .25 * rows[:, 7]
+        rows = _prioritize(rows)
     return np.round(rows, 4).tolist()
+
+
+def _prioritize(rows):
+    rows = np.asarray(rows, np.float64)
+    rows[:, 7] = -1. + .25 * rows[:, 7]
+    return rows

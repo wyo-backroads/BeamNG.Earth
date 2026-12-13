@@ -15959,7 +15959,13 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                 mapped_walks.append((fid, run, style))
     chunks = []
     if roads_out is not None:
-        roads_out.extend(roads)
+        if country == 'FR' and not left_hand and roads and road_details():
+            import frmedians
+
+            roads_out.extend(frmedians.connector_context(row, seen) if row[1].link and not row[1].oneway else row
+                             for row in roads)
+        else:
+            roads_out.extend(roads)
     if driveways_out is not None and europewalks.enabled():
         for fid, spec, pts, _ in roads:
             if spec.cls != "service" or spec.kind not in BUILT:
