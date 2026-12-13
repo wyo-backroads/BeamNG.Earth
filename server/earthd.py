@@ -2574,6 +2574,8 @@ class Server:
             # graded under the roads as the block is: a rock beside a track cut into a slope floated 1.9 m over the cut
             # (Stelvio pass, the user's report 2026-10-17)
             return g.apply(la, lo, z, gradingmod.ROAD_LIFT) if g is not None else z
+        import frfoundations
+        elev = frfoundations.wrap(self.mapdata, self.dem, anchor.frame, roadsmod.tile_bbox(tx, ty), elev)
         rows = vegetationmod.tile_items(anchor.frame, tx, ty, self.veg, lambda k: True, elev, self.sea, as_json=True,
                                         raw=raw if g is not None else None)
         if rows is None:
@@ -2616,6 +2618,8 @@ class Server:
         def elev(la, lo):
             z = raw(la, lo)
             return g.apply(la, lo, z, gradingmod.ROAD_LIFT) if g is not None else z
+        import frfoundations
+        elev = frfoundations.geowrap(self.mapdata, self.dem, gx, gy, elev)
         got = vegetationmod.geo_tile_items(gx, gy, self.veg, lambda k: True, elev, self.sea, as_json=True,
                                            raw=raw if g is not None else None)
         if got is None:
@@ -3034,8 +3038,13 @@ class Server:
             res = fut.result()
             log.debug("far buildings tile %d_%d: %.2f s (queue + build)", tx, ty, time.perf_counter() - t0)
             return res
-        return buildingsmod.far_tile(anchor.frame, tx, ty, self.mapdata,
-                                     lambda la, lo: self.ground(anchor.frame, la, lo, self.dem.sample(la, lo, zoom)),
+        import frfoundations
+
+        def raw(la, lo):
+            return self.ground(anchor.frame, la, lo, self.dem.sample(la, lo, zoom))
+
+        elev = frfoundations.wrap(self.mapdata, self.dem, anchor.frame, roadsmod.tile_bbox(tx, ty), raw)
+        return buildingsmod.far_tile(anchor.frame, tx, ty, self.mapdata, elev,
                                      self.out_dir, self.vfs_dir, aid, self.lamp_region(anchor),
                                      urban_fn=self.surface.urban if getattr(self.surface, "urban", None) else None,
                                      widths=self.road_widths, left_hand=self.left_hand(anchor))
@@ -3136,6 +3145,8 @@ class Server:
             def elev(la, lo):
                 z = self.ground(anchor.frame, la, lo, self.dem.sample(la, lo, zoom), g)
                 return g.apply(la, lo, z, gradingmod.ROAD_LIFT) if g is not None else z
+            import frfoundations
+            elev = frfoundations.wrap(self.mapdata, self.dem, anchor.frame, box, elev)
             parts, n = terrainpatchmod.build(anchor.frame, elev, box, path)
         return [(f"{self.vfs_dir}/{os.path.basename(p)}", c) for p, c in parts], n
 
@@ -3765,7 +3776,9 @@ class Server:
 
         import sportsgrade
         mapped_sports = blockworker._mapped_sports(self.mapdata, self.dem, anchor.frame, box)
-        drawn = sportsgrade.Grade(anchor.frame, mapped_sports[2]).wrap(drawn)
+        import frfoundations
+        foundations = frfoundations.mapped(self.mapdata, self.dem, anchor.frame, box)
+        drawn = sportsgrade.Grade(anchor.frame, [*mapped_sports[2], *foundations]).wrap(drawn)
 
         def drawn_ground(x, y):
             return roadmeshmod.drawn_ground(anchor.frame, drawn, np.c_[x, y], self.anchor_q(anchor))
@@ -3782,7 +3795,8 @@ class Server:
                 log.warning("world props: tile %s_%s: %s: %s", tx, ty, type(ex).__name__, ex)
                 wrows, mapped_lamps = [], None
             # (on the graded ground, as blockworker.roads_tile)
-            items, _custom = buildingsmod.road_tile_items(anchor.frame, tx, ty, self.mapdata, elev,
+            building_ground = sportsgrade.Grade(anchor.frame, foundations).wrap(elev)
+            items, _custom = buildingsmod.road_tile_items(anchor.frame, tx, ty, self.mapdata, building_ground,
                                                  decks=blockworker._tile_decks(anchor.bridges, cells, tx, ty)
                                                  + blockworker._tile_decks(anchor.tunnels, cells, tx, ty), skip=skip,
                                                  cache_dir=os.path.dirname(self.out_dir), urban_fn=urban,

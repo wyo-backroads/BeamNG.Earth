@@ -164,6 +164,21 @@ class BlockCacheTest(unittest.TestCase):
         self.assertAlmostEqual(hit.info['groundZ'], level, places=2)
         self.assertEqual(_files(cold, miss.info, 0, 0), _files(warm, hit.info, 0, 0))
 
+    def test_industrial_pad_rejects_old_place_then_replays_the_same_block(self):
+        ring = [[-16., -24.], [16., -24.], [16., 24.], [-16., 24.], [-16., -24.]]
+        sites = {"sportPads": [(1536., 15.25, 2., [ring], 1.5)]}
+        with mock.patch("frfoundations.cache_parts", return_value=()):
+            old = _Built(self, self.cache, heightmap.ChunkCache(), 0., 0., self.out("old"))
+        with mock.patch("frfoundations.cache_parts", return_value=("fr-industrial-ground-v1",)):
+            cold, warm = self.out("cold"), self.out("warm")
+            fresh = _Built(self, self.cache, heightmap.ChunkCache(), 0., 0., cold, site_data=sites)
+            hit = _Built(self, self.cache, heightmap.ChunkCache(), 0., 0., warm)
+        self.assertTrue(old.kept)
+        self.assertIsNone(fresh.hit)
+        self.assertIsNotNone(hit.hit)
+        self.assertAlmostEqual(hit.info["groundZ"], 15.25, places=2)
+        self.assertEqual(_files(cold, fresh.info, 0, 0), _files(warm, hit.info, 0, 0))
+
     def test_cached_block_equals_rebuilt(self):
         """A miss keeps the block; a later build (new process: empty memory) is a hit, byte for byte the rebuild's;
         with tunnel holes too."""

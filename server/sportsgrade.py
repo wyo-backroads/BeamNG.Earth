@@ -1,4 +1,4 @@
-"""Shared terrain pads for outdoor sports surfaces, markings and equipment."""
+"""Shared terrain pads for outdoor sports surfaces and structure foundations."""
 
 import numpy as np
 
@@ -56,7 +56,7 @@ def fields_for_box(md, frame, box):
     return [field for field in fields if _overlap(field.outer, box)], infrastructure
 
 
-def _pavement(md, frame, fields):
+def _pavement(md, frame, fields, *, industrial=False):
     import mapcells
     import mapgeom
     import roads
@@ -80,11 +80,20 @@ def _pavement(md, frame, fields):
         specs = roads.road_specs(features)
         for i in np.flatnonzero(near):
             spec = specs[i]
-            if spec is None or spec.cls in NONMOTOR or _local_access(features, i, spec):
+            if spec is None:
+                if not industrial:
+                    continue
+                import railways
+                if railways.drawn(features, i) is None:
+                    continue
+                half = 2.5
+            elif spec.cls in NONMOTOR or (not industrial and _local_access(features, i, spec)):
                 continue
-            paths.extend((spec.width / 2., np.column_stack(mapgeom.enu_xy(features, frame, ring)))
+            else:
+                half = spec.width / 2.
+            paths.extend((half, np.column_stack(mapgeom.enu_xy(features, frame, ring)))
                          for ring in roads.quick_ground_parts(features, i) if len(ring) >= 2)
-    return signplacement.pavement(paths)
+    return paths if industrial else signplacement.pavement(paths)
 
 
 def _inside(points, rings):
@@ -252,30 +261,42 @@ def _distance(points, rings):
 
 
 class Grade:
-    """Evaluate the same shoulder and pad through the terrain and overlay paths."""
+    """Evaluate one ground surface in the terrain, collision and overlay paths.
+
+    Existing four-field sports records use the default margin. Industrial records
+    add an explicit fifth field for a narrower core beside constrained access roads.
+    """
 
     def __init__(self, frame, records):
         self.frame = frame
         self.patches = []
-        for _, level, shoulder, outlines in records:
+        for _, level, shoulder, outlines, *foundation in records:
+            core = foundation[0] if foundation else CORE_MARGIN_M
             rings = tuple(np.asarray(r, np.float64) for r in outlines)
-            reach = CORE_MARGIN_M + shoulder
-            self.patches.append((level, shoulder, rings, rings[0].min(0) - reach, rings[0].max(0) + reach))
+            reach = core + shoulder
+            self.patches.append((level, shoulder, core, bool(foundation), rings,
+                                 rings[0].min(0) - reach, rings[0].max(0) + reach))
 
     def _mix(self, points):
         weights = np.zeros(len(points))
         heights = np.zeros(len(points))
         core = np.full(len(points), np.nan)
-        for level, shoulder, rings, lo, hi in self.patches:
-            index = np.flatnonzero(((lo <= points) & (points <= hi)).all(1) & np.isnan(core))
+        x, y = points.T
+        for level, shoulder, margin, industrial, rings, lo, hi in self.patches:
+            index = np.flatnonzero((x >= lo[0]) & (x <= hi[0]) & (y >= lo[1]) & (y <= hi[1]) & np.isnan(core))
             if not len(index):
                 continue
             selected = points[index]
             inside = _inside(selected, rings)
             dist = np.zeros(len(index))
             if not inside.all():
-                dist[~inside] = _distance(selected[~inside], rings)
-            t = np.clip(1. - (dist - CORE_MARGIN_M) / shoulder, 0., 1.)
+                if industrial:
+                    import fast
+                    line = np.vstack((rings[0], rings[0][0]))
+                    dist[~inside] = fast._ef.polyline_dist(line, selected[~inside])
+                else:
+                    dist[~inside] = _distance(selected[~inside], rings)
+            t = np.clip(1. - (dist - margin) / shoulder, 0., 1.)
             core[index[t >= 1.]] = level
             mix = t * t * (3. - 2. * t)
             weights[index] += mix

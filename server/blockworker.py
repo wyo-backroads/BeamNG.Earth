@@ -871,7 +871,10 @@ def veg_geo(aid, lat, lon, zoom, gx, gy, out_dir, vfs_dir, flat=False):
     name = f"veg_{tkey}.flat.json" if flat else f"veg_{tkey}.json"
     _, _, south, west, north, east = geotiles.info(gx, gy)
     straw = vegetation.french_bale_key((west, south, east, north))
+    import frfoundations
+    tile = geotiles.geobox(gx, gy)
     k = revisit.key("vegg", str(tkey), int(zoom), bool(flat), _md_versions(), ("rules", _ground_rules()),
+                    *frfoundations.cache_parts(tile.frame, tile.box),
                     *((straw,) if straw is not None else ()), *vegetation.cache_ident())
     got = revisit.load(_s.cache_dir, "vegg", k)
     if got is not None:
@@ -908,6 +911,8 @@ def _veg_geo(aid, lat, lon, zoom, gx, gy, out_dir, vfs_dir, flat=False):
     def elev(la, lo):
         z = raw(la, lo)
         return g.apply(la, lo, z, gradingmod.ROAD_LIFT) if g is not None else z
+    import frfoundations
+    elev = frfoundations.geowrap(_s.md, _s.dem, gx, gy, elev)
     got = vegetationmod.geo_tile_items(gx, gy, _s.veg, lambda k: True, elev, _s.sea, as_json=True,
                                        raw=raw if g is not None else None)
     if got is None:
@@ -1488,7 +1493,8 @@ def terrain_patch(aid, lat, lon, zoom, box, path):
     def elev(la, lo):
         z = ground(frame, la, lo, _s.dem.sample(la, lo, zoom), g)
         return g.apply(la, lo, z, gradingmod.ROAD_LIFT) if g is not None else z
-    return terrainpatch.build(frame, elev, box, path)
+    import frfoundations
+    return terrainpatch.build(frame, frfoundations.wrap(_s.md, _s.dem, frame, box, elev), box, path)
 
 
 def roads_tile(aid, lat, lon, zoom, tx, ty, out_dir, vfs_dir, sidewalks, lift, buildings=False, left_hand=False,
@@ -1670,6 +1676,7 @@ def _roads_tile_cached(aid, lat, lon, zoom, tx, ty, out_dir, vfs_dir, sidewalks,
         import designs
         de = designs.cache_parts(True, frame, designs.tile_reach(box))
     seat = _tile_seat(aid, lat, lon, zoom, (tx, ty), q)
+    import frfoundations
     k = revisit.key("roads", *(() if seat is None else (seat.key,)), *revisit.frame_parts(lat, lon), zoom, tx, ty, bool(sidewalks), float(lift),
                     bool(buildings), bool(left_hand), bool(mph), None if q is None else float(q), bool(gas_stations),
                     _md_versions(bool(buildings)), float(buried), lamp_region, country, *cliff_settings.cache_parts,
@@ -1680,6 +1687,7 @@ def _roads_tile_cached(aid, lat, lon, zoom, tx, ty, out_dir, vfs_dir, sidewalks,
                     *(frservicebuildings.cache_parts(frame, box) if buildings else ()),
                     *(frgondolas.cache_parts(frame, box) if buildings else ()),
                     *frmillau.cache_parts(frame, box), *frsurfaces.asphalt_cache_parts(frame, box),
+                    *frfoundations.cache_parts(frame, box),
                     *_sncf_key(frame, box, country), *_ev_clearance_key(gas_stations, country),
                     *_fr_road_paint_key(frame, box, country),
                     *_settlement_details_key(frame, box, buildings),
@@ -2337,7 +2345,9 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
 
     import sportsgrade
     mapped_sports = _mapped_sports(_s.md, _s.dem, frame, box)
-    P.sport_pads = mapped_sports[2]
+    import frfoundations
+    foundations = frfoundations.mapped(_s.md, _s.dem, frame, box)
+    P.sport_pads = [*mapped_sports[2], *foundations]
     drawn = sportsgrade.Grade(frame, P.sport_pads).wrap(drawn)
 
     def drawn_ground(x, y):
@@ -2365,7 +2375,8 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
             wrows, mapped_lamps = [], None
         # (on the graded ground, the one the terrain is drawn with: on the raw elevation a building beside a road's
         # cutting stood over the cut; hashk014's PR #69)
-        items, _custom = buildingsmod.road_tile_items(frame, tx, ty, _s.md, elev,
+        building_ground = sportsgrade.Grade(frame, foundations).wrap(elev)
+        items, _custom = buildingsmod.road_tile_items(frame, tx, ty, _s.md, building_ground,
                                                       decks=_tile_decks(bridges, cells, tx, ty) + _tile_decks(tunnels, cells, tx, ty),
                                                       skip=skip, cache_dir=cache_dir, urban_fn=urban, widths=_s.widths,
                                                       left_hand=left_hand, toll_plazas=toll_plazas)
@@ -3347,6 +3358,7 @@ def _geo_content_key(key, zoom, buildings, left_hand, mph, gas_stations, buried,
     if de_junctions:
         import designs
         de = designs.cache_parts(True, tile.frame, designs.tile_reach(tile.box, GEO_SKIN_MARGIN_M))
+    import frfoundations
     return revisit.key("roadsg", str(key), int(zoom), bool(buildings), bool(left_hand), bool(mph), bool(gas_stations),
                        _md_versions(bool(buildings)) if md is None else md, float(buried), lamp_region, country,
                        GEO_SKIN_MARGIN_M, *cliff_settings.cache_parts,
@@ -3359,6 +3371,7 @@ def _geo_content_key(key, zoom, buildings, left_hand, mph, gas_stations, buried,
                        *(frservicebuildings.cache_parts(tile.frame, tile.box) if buildings else ()),
                        *(frgondolas.cache_parts(tile.frame, tile.box) if buildings else ()),
                        *frmillau.cache_parts(tile.frame, tile.box), *frsurfaces.asphalt_cache_parts(tile.frame),
+                       *frfoundations.cache_parts(tile.frame, tile.box),
                        *_sncf_key(tile.frame, tile.box, country), *_ev_clearance_key(gas_stations, country),
                        *_fr_road_paint_key(tile.frame, tile.box, country),
                        *_settlement_details_key(tile.frame, tile.box, buildings),
@@ -4892,7 +4905,9 @@ def _terrain_sports(md, dem, frame, cx, cy, size):
 
     half = size * heightmap.SQUARE / 2.
     box = cx - half, cy - half, cx + half, cy + half
+    import frfoundations
     _, _, pads = _mapped_sports(md, dem, frame, box)
+    pads = [*pads, *frfoundations.mapped(md, dem, frame, box)]
     if not pads:
         return {}, None
     grade = sportsgrade.Grade(frame, pads)
@@ -5187,13 +5202,18 @@ def far_buildings_tile(aid, lat, lon, zoom, tx, ty, out_dir, vfs_dir, lamp_regio
     import revisit
     frame = geodesy.EnuFrame(lat, lon)
     box = roadsmod_tile_bbox(tx, ty)
+    import frfoundations
     k = revisit.key("bldfar", *revisit.frame_parts(lat, lon), zoom, tx, ty,
+                    *frfoundations.cache_parts(frame, box),
                     _md_versions(True), lamp_region, bool(left_hand), _nyc_key(frame, box),
                     *buildingsmod.far_toll_roof_stamp(frame, box), *frservicebuildings.cache_parts(frame, box),
                     *frmillau.cache_parts(frame, box))
+    def raw(la, lo):
+        return ground(frame, la, lo, _s.dem.sample(la, lo, zoom))
+
     return _revisit_tile("bldfar", k, aid, tx, ty, out_dir, vfs_dir, f"bldfar_{aid}_{tx}_{ty}.json",
                          lambda: buildingsmod.far_tile(frame, tx, ty, _s.md,
-                                                       lambda la, lo: ground(frame, la, lo, _s.dem.sample(la, lo, zoom)),
+                                                       frfoundations.wrap(_s.md, _s.dem, frame, box, raw),
                                                        out_dir, vfs_dir, aid, lamp_region, _urban_fn(), _s.widths,
                                                        left_hand),
                          lambda res: {"n": int(res[1])},
@@ -5359,7 +5379,10 @@ def _far_geo_build(kind, tile, gzoom, out_dir, vfs_dir, lamp_region):
     if kind in ("bldfar", "bldpack"):  # (a pack: the far buildings of a whole skyline square, buildings.PACK_*)
         if not _far_cells_ready((kind, tile.key), *buildingsmod.far_needs(frame, tile, None)):
             return None
-        items, lamps, _box = buildingsmod.far_items(frame, tile, None, _s.md, raw, lamp_region, _urban_fn(), _s.widths)
+        import frfoundations
+        building_ground = frfoundations.wrap(_s.md, _s.dem, frame, tile.box, raw)
+        items, lamps, _box = buildingsmod.far_items(frame, tile, None, _s.md, building_ground, lamp_region,
+                                                     _urban_fn(), _s.widths)
         # (meshes under the 16-bit indices, one shape; a pack's in buildings.PACK_STYLE)
         mesh = (buildingsmod.pack_meshes(items) if kind == "bldpack" else buildingsmod.build_parts(items, lite=True)) \
             or None
@@ -5493,8 +5516,10 @@ def far_geo(kind, gx, gy, gzoom, out_dir, vfs_dir, lamp_region=None):
     style = buildingsmod.PACK_STYLE if kind == "bldpack" else "lite"
     building_stamp = ()
     if kind in ("bldfar", "bldpack", "bldsky"):
+        import frfoundations
         building_stamp = (buildingsmod.far_toll_roof_stamp(tile.frame, tile.box)
-                          + frservicebuildings.cache_parts(tile.frame, tile.box))
+                          + frservicebuildings.cache_parts(tile.frame, tile.box)
+                          + frfoundations.cache_parts(tile.frame, tile.box))
     k = revisit.key(kind, "g", tile.key, int(gzoom), _md_versions(kind != "brfar"), lamp_region,
                     _nyc_key(tile.frame, tile.box) if kind in ("bldfar", "bldpack") else None,
                     *((f"style={style}",) if style != "lite" else ()),     # (the lite packs' keys as before)

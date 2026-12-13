@@ -351,11 +351,15 @@ class Build:
         material_key = vegoverhaul.terrain_key() if self.surface is not None else ()
         if material_key:
             parts["materials"] = material_key
+        import frfoundations
+        stamp = frfoundations.cache_parts(f, (self.cx, self.cy, self.cx, self.cy))
+        if stamp:
+            parts["foundations"] = stamp
         if hasattr(self, "parts"):      # (the end of a build: what changed, for the log)
             self.why = [n if n != "env" else f"env {sorted(set(self.parts[n]) ^ set(v))}"
                         for n, v in parts.items() if self.parts.get(n) != v]
         self.parts = parts
-        base = _h("bnge-block", *sorted(parts.items())) if material_key else height_base
+        base = _h("bnge-block", *sorted(parts.items())) if material_key or stamp else height_base
         s = heightmap.SQUARE
         ks = [k for _, _, k in self.cells]
         x0 = np.array([kx * heightmap.CHUNK * s for kx, _ in ks], np.float64)
