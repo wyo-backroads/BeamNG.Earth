@@ -513,6 +513,7 @@ class Site:
     diagram_turns: dict | None = None
     paired_exits: tuple = ()
     ring_key: frozenset | None = None
+    lead_in: Arm | None = None
 
 
 def _near_box(box, p, margin):
@@ -1049,6 +1050,30 @@ def _road_details(graph, arm):
                 lanes=arm.spec.lanes, oneway=arm.spec.oneway, dir=arm.sense)
 
 
+def _merge_approach(graph, approach):
+    """A short channel between a one-way merge and a split may have no
+    readable station of its own. Require one unambiguous through feeder.
+    """
+    if (not approach.spec.oneway or approach.spec.cls not in THROUGH
+            or furniture._arclen(approach.line)[-1] >= 15.):
+        return None
+    merge = replace(approach, line=approach.line[::-1], sense=-approach.sense, end=True)
+    incoming = [arm for arm in _junction_arms(graph, merge) if arm.part != approach.part]
+    if len(incoming) < 2 or any(not arm.end or not arm.spec.oneway or not arm.allows(False)
+                                or not _public(graph, arm) for arm in incoming):
+        return None
+    axis = _incoming_direction(merge)
+    through = []
+    for arm in incoming:
+        ray = -_incoming_direction(arm)
+        angle = float(dnp.dot(axis, ray)) / max(.01, _length(axis) * _length(ray))
+        if angle > .82:
+            if angle < .94 or arm.spec.cls != approach.spec.cls or arm.spec.link != approach.spec.link:
+                return None
+            through.append(arm)
+    return through[0] if len(through) == 1 else None
+
+
 def _local_choices(frame, graph, legs, sites, french, labels, entries, audit):
     """Only supplement decisions without a reviewed or mapped approach plan."""
     legs = [a for a in legs if _public(graph, a)]
@@ -1119,7 +1144,8 @@ def _local_choices(frame, graph, legs, sites, french, labels, entries, audit):
         plan = dict(known.plan if known else {}, id=ident, junction='intersection', guided=True, channelized=split)
         if approach.spec.kmh:
             plan['advance_m'] = min(115., max(70., round(approach.spec.kmh * 1.25)))
-        sites[approach.key] = Site(plan, approach, outlets, False)
+        lead_in = _merge_approach(graph, approach) if split and len(outlets) >= 2 else None
+        sites[approach.key] = Site(plan, approach, outlets, False, lead_in=lead_in)
 
 
 def _distinct_headings(outlets):
@@ -2276,6 +2302,10 @@ def add(
             if arm.key in audit:
                 audit[arm.key]['reason'] = 'placement_or_owner'
                 continue
+            if not site.ring and all(p.get('legacy_priority') for _, p in site.outlets):
+                connected = [a for a in _junction_arms(graph, arm) if _public(graph, a)]
+                if len(_outbound_turns(arm, connected)) < 2:
+                    continue  # A route confirmation on a simple continuation isn't a decision.
             incoming = _road_details(graph, arm)
             incoming['dir'] = -arm.sense
             branches = []
@@ -2310,7 +2340,7 @@ def add(
         at = site.approach.vertex
         urban = _urban(frame, at, site.approach.spec, urban_fn)
         locality = _settlement(at[:2], urban, places)
-        rural = _rural_choice(site, urban, graph, route_tags)
+        rural = site.lead_in is not None or _rural_choice(site, urban, graph, route_tags)
         if site.plan.get('guided'):
             outlets = list(_attach_routes(graph, site.outlets, route_tags))
             panels = list(_destination_colours(_panels(at[:2], site.approach, outlets, urban, locality)))
@@ -2445,6 +2475,9 @@ def add(
             line = _approach_line(approach_graph, approach, reach=reach, stop_at_junction=True,
                                   pass_minor_branches=roundabout and urban,
                                   paired_exits=site.paired_exits if roundabout and urban and approach_graph is graph else ())
+            if site.lead_in is not None:
+                upstream = _approach_line(approach_graph, site.lead_in, reach=reach, stop_at_junction=True)
+                line = np.concatenate((approach.line, upstream[1:]))
             owner_width = ROUNDABOUT_OWNER_WIDTH_M if roundabout and not plan.get('reviewed') else (
                 fallback or choices[0])[width_at]
             for diagram in choices:

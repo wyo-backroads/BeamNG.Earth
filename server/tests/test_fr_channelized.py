@@ -119,3 +119,18 @@ class TestChannelizedDirections(unittest.TestCase):
         self.assertIn('QUAI DU PORT', records[0]['name'])
         branches = next(a for a in audit if a['incoming']['fid'] == 'neck')['branches']
         self.assertEqual({b['names'][0] for b in branches}, {'Quai du Port Est', 'Quai du Port Sud'})
+
+    def test_short_island_channel_uses_only_a_unique_through_feeder(self):
+        rows = [road('feeder', [(0., -160.), (0., -8.)]), road('merge', [(-50., -8.), (0., -8.)]),
+                road('neck', [(0., -8.), (0., 0.)]), road('left', [(0., 0.), (-100., 20.)]),
+                road('ahead', [(0., 0.), (0., 120.)])]
+        tags = {'left': {'name': 'Port'}, 'ahead': {'name': 'Centre'}}
+        records, _, _ = run(rows, tags)
+        board, = [r for r in records if r['kind'] == 'direction-advance']
+        self.assertEqual(board['family'], 'D42a')
+        self.assertAlmostEqual(board['distance_to_entry_m'], -board['pos'][1])
+        self.assertGreater(board['into'][1], .9)
+        for replacement in (road('merge', [(6., -80.), (0., -8.)]),
+                            road('merge', [(-50., -8.), (0., -8.)], direction=0)):
+            also_turns = run([rows[0], replacement, *rows[2:]], tags)[0]
+            self.assertFalse([r for r in also_turns if r['kind'] == 'direction-advance'])
