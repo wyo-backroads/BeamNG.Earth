@@ -142,13 +142,20 @@ def combine(rows):
     groups = {}
     for row in rows:
         key = (row['id'], row['incoming']['fid'], row['incoming']['dir'])
-        if key not in groups:
-            groups[key] = dict(row, signs=[])
-        target = groups[key]
-        if row['signs'] or not target['signs'] and len(row['branches']) > len(target['branches']):
-            target.update(branches=row['branches'], reason=row.get('reason'), junction=row['junction'])
-        target['signs'].extend(row['signs'])
-    for row in groups.values():
+        groups.setdefault(key, []).append(row)
+    for observations in groups.values():
+        # A sign owner may see only a subset of the exits visible to the
+        # junction owner. Keep every distinct directed exit, even when the
+        # only observation of it came from a tile without a sign.
+        owner = max(observations, key=lambda r: (bool(r['signs']), len(r['branches'])))
+        branches = {}
+        for obs in observations:
+            for arm in obs['branches']:
+                names = tuple(sorted(motor.key(n) for n in arm['names']))
+                key = arm.get('fid'), arm.get('dir'), arm['turn'], names
+                branches.setdefault(key, arm)
+        row = dict(owner, signs=[s for obs in observations for s in obs['signs']],
+                   branches=list(branches.values()))
         check_local(row)
         yield row
 

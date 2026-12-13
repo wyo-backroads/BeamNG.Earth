@@ -22,6 +22,20 @@ class NavigationTests(unittest.TestCase):
         duplicate, = nav.combine([two, dict(two, signs=[dict(sign, tile=[2, 2])])])
         self.assertIn('duplicate', duplicate['issues'])
 
+    def test_sign_owner_cannot_hide_a_second_branch_in_the_halo(self):
+        east = dict(fid='out1', dir=1, turn='right', names=['Église'])
+        west = dict(fid='out2', dir=1, turn='left', names=['Mairie'])
+        sign = dict(id='a', kind='direction', panels=[east], delivered=True, lead_m=12.)
+        owner = dict(id='fork', incoming=dict(fid='in', dir=1), branches=[east],
+                     junction='intersection', signs=[sign], reason=None)
+        halo = dict(owner, signs=[], branches=[east, west], reason='placement_or_owner')
+        for inputs in ([owner, halo], [halo, owner]):
+            row, = nav.combine(inputs)
+            self.assertEqual('review', row['status'])
+            self.assertIn('partial_coverage', row['issues'])
+            self.assertEqual(len(row['branches']), 2)
+            self.assertIsNone(row['reason'])
+
     def test_inventory_cannot_hide_missing_branches(self):
         s = dict(stage='final', delivered=True, lead_m=35., covers=[0], issues=[])
         self.assertIn('sign_spacing', nav.spacing([s, dict(s, lead_m=43., covers=[1])]))
