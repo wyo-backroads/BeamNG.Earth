@@ -425,6 +425,7 @@ def paint(spec, pts, osm=None, *, ws=None, phase=0., lane_growth=None, edge_axis
     """
     import markings
     import roads
+    import frmedians
     out = []
     if spec.kind != "paved":
         return out
@@ -451,7 +452,8 @@ def paint(spec, pts, osm=None, *, ws=None, phase=0., lane_growth=None, edge_axis
     if length < .01:
         return out
     mainline = motorway_mainline(spec)
-    tapered = mainline or freeway_link(spec) or interchange
+    split = frmedians.protected_link(spec)
+    tapered = mainline or freeway_link(spec) or interchange or split
     if not tapered:
         ws, phase, lane_growth, edge_axis = None, 0., None, None
     wv = spec.width if ws is None else np.asarray(ws, np.float64)
@@ -511,6 +513,20 @@ def paint(spec, pts, osm=None, *, ws=None, phase=0., lane_growth=None, edge_axis
                     continue              # a recall arrow takes the place of the overlapping dash
                 out.append((look.copy(), stripe, p))
 
+    if split:
+        # The shared physical plan takes precedence over an undivided
+        # centreline. The two 3u boundaries follow the same offset as the
+        # Jersey modules, including the asymmetric reserve on a 2+1.
+        centre = frmedians.divider_offset(spec)
+        outer = wv / 2 - edge_inset(spec)
+        for side in (1, -1):
+            line("centre", centre + side * .65, stripe=3*u)
+            line("edge", side * outer, side=side)
+        if lanes == 3 and not no_lanes:
+            side = -1 if spec.forward == 2 else 1
+            line("lane", .5 * (centre + side*(.65+outer)), T1)
+        return out
+
     plan = []
     if not no_lanes:
         plan = markings.lane_plan(osm, not spec.oneway, drive, lanes, False)
@@ -532,8 +548,20 @@ def paint(spec, pts, osm=None, *, ws=None, phase=0., lane_growth=None, edge_axis
                 if from_edge <= turning * drive / lanes + 1e-5:
                     pattern = None if how else T2
                     stripe = 5 * u
+                elif not how and mainline and turning and from_edge <= (turning+1) * drive / lanes + 1e-5:
+                    # IISR 117-3 B. Discourage late changes at verified
+                    # outgoing drops only, never on the mirrored merge.
+                    if (missing[-1]-missing[0]) * spec.dir > .1:
+                        pattern = T3
             if start_lane and not how:
-                pattern, stripe = T2, 5 * u
+                # A verified assigned split has 5u separation from the
+                # first signed lane. Finish solid at the final board.
+                import frentrygantries
+                final = max(start_lane, length - frentrygantries.STATIONS[0])
+                if final > start_lane:
+                    line("lane", off * scale, T2, a=start_lane, b=final, room=room, stripe=5*u)
+                line("lane", off * scale, a=final, room=room, stripe=5*u)
+                continue
             line("lane", off * scale, pattern, a=start_lane, room=room, stripe=stripe)
         elif role == "centre" and spec.width >= 5.2:
             gap = (width + .1) / 2
@@ -597,7 +625,7 @@ def paint(spec, pts, osm=None, *, ws=None, phase=0., lane_growth=None, edge_axis
             # has a solid median edge even when pairing fails at a map split.
             # In the absence of shoulder tags, require room for 3.5 m lanes,
             # a narrow left margin and at least 2 m of emergency shoulder.
-            no_bau = mainline and spec.width < lanes * 3.5 + .5 + 2.
+            no_bau = (mainline or freeway_link(spec)) and spec.width < lanes * 3.5 + .5 + 2.
             pat = None if no_bau or (inner and (mainline or spec.median or freeway_link(spec))) else ep
             line("edge", side * (wv / 2 - edge_inset(spec)), pat, side=side)
     return out
