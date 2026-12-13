@@ -20,13 +20,13 @@ def add_profiles(frame, box, features, chunks, bridge_view, urban=None, widths=N
     """Add profiled carriageways to the horizontal exclusion ribbons already used by sign tiles."""
     eligible, aliases_of = {}, {}
     for i, spec in enumerate(roads.bridge_specs(features)):
-        if spec is None or not spec.oneway or spec.link or spec.cls not in exitsigns.MAIN_CLASSES:
+        if spec is None or not spec.oneway or spec.cls not in exitsigns.MAIN_CLASSES:
             continue
         fid = signroads.feature_id(features, i)
         aliases = signroads.way_ids(features, i)
         if exitsigns._way_id(fid) is not None or aliases:
             name = str(features.ids[i])
-            eligible[name] = fid
+            eligible[name] = (fid, i)
             aliases_of.setdefault(name.split('~lanes', 1)[0], set()).update(aliases)
     if not eligible:
         return chunks
@@ -57,18 +57,21 @@ def add_profiles(frame, box, features, chunks, bridge_view, urban=None, widths=N
         if not np.isfinite(deck_width) or deck_width <= 0.:
             continue
         deck = exitsigns.deck_chunk(line, deck_width)
-        road_id = eligible[fid]
+        road_id, index = eligible[fid]
+        if spec.link:
+            import frentrygantries
+            spec = frentrygantries.deck_paint(frame, features, index, spec, line)
         aliases = frozenset(aliases_of[fid.split('~lanes', 1)[0]])
-        road_spec = signroads.spec(spec, left_hand=left_hand)._replace(deck=True, way_ids=aliases)
+        road_spec = signroads.spec(spec, link=spec.link, left_hand=left_hand)._replace(deck=True, way_ids=aliases)
         deck.update(bridge_id=road_id, sign_road=(road_id, road_spec, line, deck_width), widths=measured,
                     fid=fid, ws=measured)
         solved.append(deck)
     return [*chunks, *solved]
 
 
-def pavements(rows, chunks):
+def pavements(rows, chunks, *, links=False):
     """Expose solved deck rows only to the French motorway planners that can use them."""
-    elevated = [d['sign_road'] for d in chunks if 'sign_road' in d]
+    elevated = [d['sign_road'] for d in chunks if 'sign_road' in d and (links or not d['sign_road'][1].link)]
     if not elevated:
         return rows
     outlines = list(exitsigns._outlines(rows))

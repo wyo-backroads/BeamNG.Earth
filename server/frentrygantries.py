@@ -27,7 +27,7 @@ STATIONS = (27., 20., 34., 42., 15.)
 MATCH_M = 4.
 MIN_LEAD_M = 3.
 LOG = logging.getLogger('earthd.frentrygantries')
-LAYOUT_VERSION = 'entry-intervals-1'
+LAYOUT_VERSION = 'entry-intervals-2'
 
 
 @lru_cache(maxsize=1)
@@ -137,6 +137,34 @@ def signed_approach(feats, i, spec, ws):
     if not lanes_fit(spec.width if ws is None else float(np.min(ws)), 2):
         return None
     return after[0], after[3]
+
+
+def deck_paint(frame, feats, i, spec, line):
+    """An exact signed deck within a merged source may have more lanes than its ground lead.
+
+    Limit the correction to a whole verified signed interval. A nearby deck, narrower
+    span, ambiguous source, or partial overlap keeps the original paint and lane count.
+    The solver, drive surface and road widths always retain their original inputs.
+    """
+    import euguardrails
+    import franceroads
+    import signroads
+
+    if not (franceroads.ON and spec.link and spec.oneway and spec.cls == 'motorway'
+            and spec.dir == 1 and spec.lanes == 1 and euguardrails.enabled() and len(line) >= 2):
+        return spec
+    ids = signroads.way_ids(feats, i) | {exitsigns._way_id(signroads.feature_id(feats, i))}
+    for wid in sorted(w for w in ids if w is not None):
+        row = _by_way().get(str(wid))
+        if not row or sum(b['lanes'] for b in row['branches']) != 2 or not lanes_fit(spec.width, 2):
+            continue
+        if any(str(w) == str(wid) and (tags or {}).get('lanes') not in (None, 2, '2')
+               for _, _, w, tags in roads.lane_tag_parts(feats, i)):
+            continue
+        guide = exitsigns._xy(frame, row['approach'])
+        if dnp.norm(line[[0, -1], :2] - guide[[0, -1]], axis=1).max() <= MATCH_M:
+            return spec._replace(lanes=2, france=True)
+    return spec
 
 
 def _lane_count(near, way):

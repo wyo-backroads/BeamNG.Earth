@@ -13854,6 +13854,9 @@ def _bridge_chunks(frame, bseen, elev, exact, bridges=None, cells=None, walks=No
         if not got and fid in bseen:
             got = [bseen[fid][:2]]
         import lanesections
+        if got and spec.link and franceroads.enabled(spec):
+            import frentrygantries
+            spec = frentrygantries.deck_paint(frame, *got[0][:2], spec, pts)
         tags = lane_tags(*got[0]) if got else None
         phase = (franceroads.source_phase(frame, *got[0], spec, pts, lanesections.phase(*got[0]))
                  if got else 0.)
