@@ -500,6 +500,14 @@ M.CATALOG.golfflag = { { '/levels/beamng_earth/art/shapes/beamngEarth/bne_golf_f
 M.GROUP_MAX_M.jersey = 4000
 M.GROUP_MAX_M.jersey_end = 4000
 M.GROUP_MAX_M.cable = 1500
+-- tools/build_fr_median_props.py: +Y along the barrier, +X faces traffic on the single-sided GBA.
+M.CATALOG.fr_dba = { { '/levels/beamng_earth/art/shapes/beamngEarth/bne_fr_dba', .81 } }
+M.CATALOG.fr_dba_end = { { '/levels/beamng_earth/art/shapes/beamngEarth/bne_fr_dba_end', .81 } }
+M.CATALOG.fr_gba = { { '/levels/beamng_earth/art/shapes/beamngEarth/bne_fr_gba', .81 } }
+for _, group in ipairs({ 'fr_dba', 'fr_dba_end', 'fr_gba' }) do
+  M.GROUP_MAX_M[group] = M.GROUP_MAX_M.jersey
+  M.ONE_SPELLING[group] = true
+end
 M.CATALOG.kantstolpe = { { '/levels/beamng_earth/art/shapes/beamngEarth/bne_kantstolpe', 1.05 } }   -- (Sweden's post)
 M.GROUP_MAX_M.kantstolpe = 800
 M.CATALOG.giveway_b1 = { { '/levels/beamng_earth/art/shapes/beamngEarth/bne_giveway_b1', 2.30 } }   -- (Sweden's yellow give-way)
@@ -744,6 +752,7 @@ M.SEASON = { straw_n = { 7, 8, 9 }, straw_s = { 1, 2, 3 }, silage_n = { 5, 6, 7,
 -- below the tile cap.
 function M.isBarrier(g)
   return g ~= nil and (g:sub(1, 9) == 'guardrail' or g:sub(1, 6) == 'jersey' or g == 'cable' or g == 'kantstolpe'
+    or g == 'fr_dba' or g == 'fr_dba_end' or g == 'fr_gba'
     or g:sub(1, 3) == 'se_' or g:sub(1, 3) == 'de_')      -- (a sign thinned away is a rule gone, not a tree fewer)
 end
 

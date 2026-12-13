@@ -1021,6 +1021,28 @@ do -- the median barriers' groups (server guardrails.GROUPS): shapes at scale 1,
   T.check(trees.isBarrier('guardrail_back_end') and not trees.isBarrier('deciduous') and not trees.isBarrier(nil),
     'guard rails are barriers, trees not')
 end
+do -- French road rows use the same banked bases and nearby Forest collision as the stock barriers.
+  local groups = { 'fr_dba', 'fr_dba_end', 'fr_gba' }
+  local rows = {}
+  for i, g in ipairs(groups) do
+    T.check(trees.isBarrier(g) and trees.GROUP_MAX_M[g] == trees.GROUP_MAX_M.jersey, g .. ': continuous median')
+    rows[i] = { i-1, 10, i*3, 0, 0, 0, .81, -1, .8, 0, .6, 0, 1, 0, -.6, 0, .8 }
+  end
+  trees.clear()
+  trees.onRows(91, 'g0_0', rows, groups, 17)
+  trees.update(91, { x = 10, y = 4 })
+  T.check(count() == 3 and solidCount() == 3, 'all three concrete modules collide near the car')
+  for it in pairs(items) do
+    local g = groups[it.m.p.y / 3]
+    T.check(it.d.fields.shapeFile == '/levels/beamng_earth/art/shapes/beamngEarth/bne_' .. g .. '.dae',
+      g .. ': correct authored model')
+    T.check(math.abs(it.sc - 1) < 1e-6 and it.m.c and math.abs(it.m.c[0].z - .6) < 1e-6,
+      g .. ': crossfall and 1:1 scale')
+  end
+  trees.update(91, { x = 3000, y = 3000 }, { x = 10, y = 4 })
+  T.check(count() == 3 and solidCount() == 0, 'viewed from afar, median stays visible without collision')
+  trees.clear()
+end
 do -- Germany's junction signs (server designs.GROUPS): each mesh at its true size, never thinned, one spelling
   for _, g in ipairs({ 'de_z205', 'de_z206_g1', 'de_z306_p4_g3', 'de_z307' }) do
     local c = trees.CATALOG[g] and trees.CATALOG[g][1] or {}
