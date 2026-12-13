@@ -60,3 +60,45 @@ catalogue leaves signage unverified.
 This replay uses the road worker's generation functions and a local terrain survey. Live session
 overrides, neighboring client tiles and custom structures may affect the streamed result.
 It is a scenery diagnostic for the simulator. Map data © OpenStreetMap contributors, ODbL 1.0.
+
+## Settings and evidence
+
+Use the French road-detail preset. A manual server launch uses `BNE_FR_ROADS=on`
+and `BNE_EU_ROAD_DETAILS=on`. Median inference defaults on. For a control run set
+`BNE_FR_FORCE_MOTORWAY_MEDIANS=off` before launching the server. Restart after
+a change. This skips inferred French medians and their reserved centre paint.
+Mapped restraints, bridge parapets, shoulders and signs keep their own owners.
+Unset the override or set it to `on` to restore the normal preset.
+
+The inspection station spacing is at most 2.5 m. Each road centre sample has one
+geotile owner. Adjacent selected tiles can supply the corresponding restraint.
+Include a margin around the route of interest for this reason. The nearest aligned
+segments are checked at the relevant height. A bridge column can be seated on
+the concrete footprint of the parapet. Widened slab noses require the actual
+edge and outward normal to locate that footprint. A marker post cannot satisfy
+a restraint requirement.
+
+* A includes one-way motorway and trunk carriageways and physical divisions
+  within a measured two-way road. B covers conditional pairs such as links and
+  high-speed divided primary and secondary roads. C denotes an excluded layout.
+* `median_gap` includes incomplete source geometry, a missing partner,
+  inadequate space and failed geometry checks. Review `reason` before editing.
+  Treat `incompatible_pair` as a possible attribution conflict at a fork.
+* `check_inside_edge`, `check_shoulder_paint`, `check_reserve_stripes` and
+  `check_lane_divider` compare aligned paint to nominal lane offsets, with
+  allowance for dashed gaps. Tapers, ramp transitions and tile ends can still
+  trigger review. Inspect the actual lane paths before changing paint.
+* `near_forest` denotes eligibility for normal client-side near collision.
+  It does not establish that the running game loaded the shape. Frame time,
+  physical contact, traffic AI and visibility need in-game testing.
+
+## Scenery references
+
+The placement assumptions use Cerema's [January 2022 guide](https://piles.cerema.fr/IMG/pdf/cerema_guide_methodologique_dispositifs_de_retenue_en_section_courante_janvier_2022_cle02b2d2.pdf)
+on highway restraints, including its discussion of ICTAAL §7.1.1 and tables 15–16.
+See also the [2019 amendment, article 6](https://equipementsdelaroute.cerema.fr/IMG/pdf/arrete_2019-07-04_rner_cle7b239a.pdf)
+to article 4 of the French restraint rules. Marker, diagram and stripe patterns
+use the [IISR consolidated texts](https://equipementsdelaroute.cerema.fr/versions-consolidees-de-2025-des-9-parties-de-l-a528.html),
+parts 1, 5 and 7. Check the [amendment register](https://equipementsdelaroute.cerema.fr/iisr-historique-des-arretes-a632.html)
+for later changes. Interpret OSM classes with the [French mapping guidance](https://wiki.openstreetmap.org/wiki/FR:Cartographie_des_routes_en_France).
+These are visual approximations in a game.

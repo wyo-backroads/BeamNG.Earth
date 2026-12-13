@@ -191,3 +191,66 @@ class InfrastructureReplayTest(unittest.TestCase):
         self.assertEqual(rows[1]['ref'], ['A 20'])
         self.assertEqual(rows[1]['ref_source'], 'road_routes')
         self.assertEqual(rows[2]['ref'], ['A 89'])
+
+
+class RestraintEvidenceTest(unittest.TestCase):
+    def test_deck_mount_exception_is_narrow_and_cannot_waive_a_second_wall(self):
+        from fr_corridor_checks import Inventory, _clash
+        import numpy as np
+
+        assets = Inventory()
+        line = np.array([[0., 0., 6.], [10., 0., 6.]])
+        assets.add(line, 'structure', 'parapet', .225)
+        self.assertFalse(_clash(assets, (1., .01, 6.), True))
+        self.assertTrue(_clash(assets, (1., .01, 6.), False))
+        self.assertTrue(_clash(assets, (1., .15, 6.), True))
+        assets.add(line, 'inferred', 'fr_dba', .3)
+        self.assertTrue(_clash(assets, (1., .01, 6.), True))
+        self.assertFalse(_clash(assets, (1., .01, 16.), False))
+
+    def test_one_stripe_at_either_edge_does_not_prove_lane_coverage(self):
+        from fr_corridor_checks import inspect_tile
+        from test_fr_urban_medians import FRAME
+        from test_medians import BOX, pair
+        import franceroads
+
+        with patch.object(franceroads, 'ON', True):
+            paths = [(k,s._replace(france=True),p,lon) for k,s,p,lon in pair(2., lanes=2)]
+            chunks = []
+            for _,s,p,_ in paths:
+                for x in (-1, 1):
+                    a = p.copy()
+                    a[:,0] += x*franceroads.paint_layout(s)[0]/2.
+                    chunks.append(dict(m='line_bne_fr_white', w=.225, n=a))
+            rows = inspect_tile(FRAME, BOX, paths, [], [], [], [], chunks, (), ())
+            self.assertTrue(rows)
+            self.assertTrue(all('check_lane_divider' in r['issues'] for r in rows))
+            self.assertTrue(all(r['status']=='unresolved' for r in rows))
+            for _,_,p,_ in paths:
+                chunks.append(dict(m='line_bne_fr_white', w=.15, n=p))
+            rows = inspect_tile(FRAME, BOX, paths, [], [], [], [], chunks, (), ())
+            self.assertFalse(any('check_lane_divider' in r['issues'] for r in rows))
+
+    def test_mapped_cable_retains_ownership_with_inference_disabled(self):
+        from fr_corridor_checks import inspect_tile
+        from test_fr_urban_medians import FRAME
+        from test_medians import BOX, pair
+        import frmedians
+
+        mapped = [[8., 0., y, 0., 0., 1., 1., 0., 0.,1.,0., -1.,0.,0., 0.,0.,1.] for y in range(-128,129,3)]
+        with patch.object(frmedians, 'INFER', False):
+            result = inspect_tile(FRAME, BOX, pair(3.), [], mapped, [], [], [], (), ())
+        self.assertEqual({r['status'] for r in result}, {'mapped'})
+        self.assertEqual({r['barrier'] for r in result}, {'cable'})
+
+    def test_widened_bridge_nose_uses_concrete_footprint_not_slab_midpoint(self):
+        import numpy as np
+        import roadmesh
+        from fr_corridor_checks import _clash, infrastructure
+
+        edge = np.array([[0., 1.25], [20., 1.25]])
+        run = dict(edge=edge, out=np.array([[0., 1.], [0., 1.]]),
+                   line=edge*.5, z=np.full(2, 120.))
+        rails, _ = infrastructure([], [], [], [], [run], [])
+        self.assertFalse(_clash(rails, (5., .225, 120.), True))
+        self.assertTrue(_clash(rails, (5., 1.25-roadmesh.JERSEY_HALF_W/2, 120.), False))

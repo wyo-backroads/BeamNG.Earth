@@ -26,7 +26,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / 'server'), str(ROOT / 'tools')]
-import audit_fr_decisions as decisions
+import audit_fr_decisions as decisions  # noqa: E402
 
 COLOURS = {'mapped': '#045c85', 'inferred': '#00875f', 'structure': '#6553ac',
            'exception': '#cf8306', 'unresolved': '#d42d35'}
@@ -166,10 +166,11 @@ class Delivery:
             line = np.asarray(r['n']) @ rotation + origin
             if inside(line).any():
                 custom.append(dict(r, n=line))
+        from fr_corridor_checks import parapet_axis
         for r in self.parapets:
-            line = np.c_[r['line'], r['z']] @ rotation + origin
+            line = np.c_[parapet_axis(r), r['z']] @ rotation + origin
             if inside(line).any():
-                parapets.append(dict(r, line=line[:,:2], z=line[:,2]))
+                parapets.append(dict(line=line[:,:2], z=line[:,2]))
 
     def check(self, neighbours, signs):
         from fr_corridor_checks import inspect_tile
