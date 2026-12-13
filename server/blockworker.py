@@ -1623,7 +1623,7 @@ def _fr_road_paint_key(frame, box, country):
     if str(country or "").upper() == "FR" or euguardrails.near_france(frame, box):
         import frentrygantries
 
-        return ("fr-interchange-paint-v3", frentrygantries.version() if euguardrails.enabled() else None)
+        return ("fr-interchange-paint-v4", frentrygantries.version() if euguardrails.enabled() else None)
     return ()
 
 
