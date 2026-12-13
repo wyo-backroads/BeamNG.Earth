@@ -103,6 +103,13 @@ def road_like(key):
 
 @unittest.skipUnless(HAVE, "native module older than bnwt.NATIVE")
 class Codec(unittest.TestCase):
+    def test_empty_transportation_roads(self):
+        roads, sources = bnwt.empty("transportation", "roads")
+        self.assertFalse(sources)
+        self.assertEqual(len(roads), 0)
+        self.assertEqual(roads.attrs["pedestrian_access"].dtype, np.uint8)
+        self.assertEqual(roads.attrs["pedestrian_access"].size, 0)
+
     def test_round_trip_is_bit_identical(self):
         key = mapcells.CellKey(14, CX, CY)
         for n in (0, 1, 7, 40):

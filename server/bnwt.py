@@ -145,7 +145,11 @@ def empty(name, layer):
         return overture.empty(layer), {}
     spec = overture.LAYERS[layer]
     tz = pmtiles.THEME_ZOOM[spec["theme"]]
-    r = fast._ef.pmt_layer(layer, spec["type"], [], (ZOOM, 0, 0), tz, text=list(spec.get("text", ())),
+    # Reader._features derives pedestrian_access even on an empty roads layer.
+    text = list(spec.get("text", ()))
+    if layer == "roads":
+        text.append("access_restrictions")
+    r = fast._ef.pmt_layer(layer, spec["type"], [], (ZOOM, 0, 0), tz, text=text,
                            float=list(spec.get("float", ())), boolean=list(spec.get("bool", ())),
                            clip=bool(spec["clip"]), road_rules=layer == "roads",
                            src_own=layer in ("roads", "road_routes"), cap=pmtiles.CAP[tz],
