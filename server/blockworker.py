@@ -1635,15 +1635,18 @@ def _settlement_details_key(frame, box, buildings):
     import frairportways
     import frindustrialyards
     import frmetro
+    import frplanting
+    import frservices
     import frworksiteprops
     from frposters import VERSION as poster_version
     from frsettlementdetails import CACHE_VERSION
 
     airport = (frairportways.VERSION,) if frairportways.nearby(frame, box) else ()
+    planting = (frplanting.VERSION, frservices.facility_version())
     if not buildings:
-        return airport
+        return (*planting, *airport)
     metro = (frmetro.VERSION,) if frmetro.relevant(frame, box) else ()
-    return (CACHE_VERSION, poster_version, frindustrialyards.VERSION, frworksiteprops.VERSION, *metro, *airport)
+    return (CACHE_VERSION, poster_version, frindustrialyards.VERSION, frworksiteprops.VERSION, *planting, *metro, *airport)
 
 
 def _roads_tile_cached(aid, lat, lon, zoom, tx, ty, out_dir, vfs_dir, sidewalks, lift, buildings, left_hand, mph, q,
@@ -2869,7 +2872,7 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
                                          walks if walks_raw is None else walks_raw, park) if french_town else None)
             props.extend(places.tile_rows(frame, box, _s.md, elev, near_roads, country,
                                           clearance=clearance[0] if clearance else None,
-                                          french_yards=yards, obstacles=sign_obstacles, occupied=props))
+                                          french_yards=yards, obstacles=sign_obstacles, occupied=props, fuel=fuel))
         except fast.NativeMissing:
             raise
         except Exception as ex:

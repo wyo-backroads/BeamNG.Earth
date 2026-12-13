@@ -1295,6 +1295,19 @@ do -- round bales in their season only, by hemisphere (server vegetation.bale_it
     'November: the south\'s silage only')
 end
 
+do -- ornamental planting is a cluster with no collision in both seasons
+  for month = 1, 12 do
+    trees.applySeason(month)
+    local flowering = month >= 3 and month <= 10
+    for g, dormant in pairs({ coral = 'box', gold = 'sedge', trough = 'trough_winter' }) do
+      local group = 'fr_bed_' .. g
+      local shape = trees.pick(group, 0.4, 0.03)
+      T.check(shape:match('/bne_fr_bed_' .. (flowering and g or dormant) .. '$') and trees.NO_COLLIDE[group]
+        and trees.GROUP_MAX_M[group] <= 150, 'planting kit in month ' .. month .. ' for ' .. g)
+    end
+  end
+end
+
 do -- the mapped natural features' groups (server natural.py, BNE_NATURAL_*): species shapes, cliffs, leaf-off winters
   for _, g in ipairs({ 'oak', 'beech', 'birch', 'pine', 'fir', 'redwood', 'cypress', 'olive', 'holm_oak', 'cliff',
                        'leafoff_n', 'leafoff_s' }) do
@@ -1597,6 +1610,9 @@ do
   end
   for _, enabled in ipairs({ false, true, false }) do
     trees.setOverhaul(enabled)
+    trees.applySeason(7)
+    local cluster, size = trees.pick('fr_bed_coral', .37, .03)
+    T.check(cluster:match('/bne_fr_bed_coral$') and size == 1, 'the planting kit in both vegetation modes')
     trees.onRows(91, '0_0', rows, groups)
     for _ = 1, 20 do trees.update(91, { x = 0, y = 0 }) end
     local tile = trees.debugTiles()['91:0_0']

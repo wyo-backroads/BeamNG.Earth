@@ -791,6 +791,13 @@ for group, height in pairs({ fr_urban_bollard = .94, fr_corner_rail = .95, fr_co
   M.GROUP_MAX_M[group] = 260
   M.ONE_SPELLING[group] = true
 end
+-- One Forest item per cluster. These use the planter palette already loaded
+-- below in either vegetation mode. No physical shapes in planting beds.
+for name, h in pairs({ sedge = .44, box = .45, coral = .37, gold = .37, trough = .56 }) do
+  local g = 'fr_bed_' .. name
+  M.CATALOG[g] = { { FR_URBAN_FURNITURE .. '/bne_' .. g, h } }
+  M.GROUP_MAX_M[g], M.ONE_SPELLING[g], M.NO_COLLIDE[g] = 145, true, true
+end
 M.GROUP_MAX_M.fr_parking_meter = 142
 M.GROUP_MAX_M.fr_street_tree = 600
 
@@ -1109,6 +1116,13 @@ end
 
 -- Groups out of season off, in season on (SEASON); month: 1-12 (default the date's).
 function M.applySeason(month)
+  -- Select the seasonal kit before Forest creation, without seasonal road cache entries.
+  local day = month and (month - 1) * 30 + 15 or require('beamngEarth/seasondate').doy()
+  local flowers = day >= 60 and day <= 305
+  local prefix = FR_URBAN_FURNITURE .. '/bne_fr_bed_'
+  M.CATALOG.fr_bed_coral[1][1] = prefix .. (flowers and 'coral' or 'box')
+  M.CATALOG.fr_bed_gold[1][1] = prefix .. (flowers and 'gold' or 'sedge')
+  M.CATALOG.fr_bed_trough[1][1] = prefix .. (flowers and 'trough' or 'trough_winter')
   month = month or tonumber(os.date('%m'))
   for g, months in pairs(M.SEASON) do
     local on = false

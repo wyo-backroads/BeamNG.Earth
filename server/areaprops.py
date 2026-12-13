@@ -255,10 +255,12 @@ def _industrial(feats, i):
             and tags.get('military', '') in ('', 'no'))
 
 
-def _places(frame, md, keys, *, french_yards=False):
+def _places(frame, md, keys, *, french_yards=False, service=False):
     """{kind: [(fid, pts, off, box (4,), tags)]} of the places in the cells (an unclipped layer's feature once; a clipped
     land use's pieces each; a map feature in two layers from the infrastructure, whole)."""
     import overture
+    if french_yards:
+        import frplanting
     got = {}
     taken = set()                       # (the source records of the infrastructure's places)
     for layer in ("infrastructure", "land_use", "water"):
@@ -266,7 +268,7 @@ def _places(frame, md, keys, *, french_yards=False):
         seen = set()
         for feats in _layers(md, keys, layer):
             memo = feats.__dict__.setdefault("_pl_places", {})
-            fkey = (frame.lat0, frame.lon0, frame.h0, french_yards)
+            fkey = (frame.lat0, frame.lon0, frame.h0, french_yards, service)
             mine = memo.get(fkey)
             if mine is None:
                 mine = []
@@ -278,6 +280,8 @@ def _places(frame, md, keys, *, french_yards=False):
                     kind = kind_of(feats, i, layer) if _maybe(feats, i) else None
                     if kind is None and french_yards and layer == 'land_use' and _industrial(feats, i):
                         kind = 'industry'
+                    if kind is None and french_yards and layer in ('land_use', 'infrastructure'):
+                        kind = frplanting.kind(feats, i, service)
                     if kind is None:
                         continue
                     r = _rings(feats, frame, i)
@@ -1189,9 +1193,10 @@ def yard_surfaces(chunks, drives, paved_drives, decks, walks, stalls):
 
 
 def _french_site_rows(frame, box, md, keys, elev, roads, sites, segment, buildings, surface_inputs, obstacles,
-                      occupied, clearance):
+                      occupied, clearance, fuel):
     import evchargers
     import frindustrialyards
+    import frplanting
     import frworksiteprops
     import parking
     import sidewalks
@@ -1222,11 +1227,14 @@ def _french_site_rows(frame, box, md, keys, elev, roads, sites, segment, buildin
     rows.extend(frindustrialyards.rows(frame, box, elev, sites.get('industry', ()), segment=segment,
                                        buildings=buildings, surface=surface, obstacles=obstacles,
                                        occupied=[*occupied, *rows], clearance=clearance))
+    rows.extend(frplanting.rows(frame, box, md, keys, elev, sites.get('planting', ()), segment=segment,
+                                buildings=buildings, surface=surface, obstacles=obstacles,
+                                occupied=[*occupied, *rows], fuel=fuel, clearance=clearance))
     return rows
 
 
 def tile_rows(frame, box, md, elev, roads=(), country=None, keys=None, clearance=None, *, french_yards=None,
-              obstacles=None, occupied=()):
+              obstacles=None, occupied=(), fuel=()):
     """Forest rows of the places in a road tile's box (x0, y0, x1, y1) in frame. roads: build_tile's roads_out rows
     (the carriageways near the tile); country: ISO alpha-2 of the tile; clearance: its furniture.RoadClearance (the
     tower cranes kept off every drawn carriageway and deck). md None: none."""
@@ -1236,18 +1244,27 @@ def tile_rows(frame, box, md, elev, roads=(), country=None, keys=None, clearance
         keys = _keys_of(frame, box)
         if not keys:
             return []
-    places = _places(frame, md, keys, french_yards=french_yards is not None)
+    services = ()
+    if french_yards is not None:
+        import frplanting
+        import frservices
+        services = frservices.areas(frame, box)
+    places = _places(frame, md, keys, french_yards=french_yards is not None, service=bool(services))
     bands = getattr(elev, "content_bands", None)
     if bands:
         # Each installation, including its perimeter fence, has one source polygon.
         places = {kind: [row for row in rows if not bands.intersects(row[1], filled=True)]
                   for kind, rows in places.items()}
+    if french_yards is not None:
+        beds = frplanting.nearby(places, box, services)
+        if beds:
+            places['planting'] = beds
     if not places:
         return []
     lat = float(frame.lat0)
     seg = _segments(roads)
     rows = []
-    need_b = any(k in places for k in ("solar_gen", "solar_plant", "terminal", "trailer", "caravan_site", "industry"))
+    need_b = any(k in places for k in ("solar_gen", "solar_plant", "terminal", "trailer", "caravan_site", "industry", "planting"))
     blds = _buildings(frame, md, keys, box) if need_b else (np.zeros((0, 2)), np.zeros(1, np.int64))
     need_w = "terminal" in places or "marina" in places
     water = _water(frame, md, keys, box) if need_w else (np.zeros((0, 2)), np.zeros(1, np.int64))
@@ -1263,12 +1280,12 @@ def tile_rows(frame, box, md, elev, roads=(), country=None, keys=None, clearance
             raise
         except Exception as ex:
             log.warning("places: %s: %s: %s", name, type(ex).__name__, ex)
-    if french_yards is not None and obstacles is not None and ("construction" in places or "industry" in places):
+    if french_yards is not None and obstacles is not None and any(k in places for k in ("construction", "industry", "planting")):
         try:
             rows.extend(_french_site_rows(frame, box, md, keys, elev, roads, places, seg, blds, french_yards,
-                                          obstacles, [*occupied, *rows], clearance))
+                                          obstacles, [*occupied, *rows], clearance, fuel))
         except fast.NativeMissing:
             raise
         except Exception as ex:
-            log.warning("French industrial and construction props: %s: %s", type(ex).__name__, ex)
+            log.warning("French site props: %s: %s", type(ex).__name__, ex)
     return rows
