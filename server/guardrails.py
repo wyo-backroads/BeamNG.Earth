@@ -1421,7 +1421,7 @@ def bridge_rows(parapets, frame=None):
 
 def forest_rows(frame, infra_fn, exact, elev, decks=(), parapets=(), bridge_rails=False,
                 supported_decks_out=None, roads=(), mapped_halo_out=None, gore_planners=(), gore_pavement=(), *,
-                mapped_halo_m=None, french_ground=None):
+                mapped_halo_m=None, french_ground=None, roadside=None):
     enabled = euguardrails.enabled()
     context_box = exact
     french = (mapped_halo_out is not None and mapped_halo_m is None) or (enabled and euguardrails.near_france(frame, exact))
@@ -1451,4 +1451,4 @@ def forest_rows(frame, infra_fn, exact, elev, decks=(), parapets=(), bridge_rail
         return rows
     plans = [plan for planner in gore_planners for plan in planner(context, gore_pavement)]
     return euguardrails.extend(frame, roads, exact, elev, rows, decks, context=context, gore_plans=plans,
-                                french_ground=french_ground)
+                                french_ground=french_ground, roadside=roadside)

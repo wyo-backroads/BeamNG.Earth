@@ -2663,6 +2663,11 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
                                                    mapped_halo_out=mapped_halo, gore_planners=gore_planners,
                                                    gore_pavement=paved_drives,
                                                    mapped_halo_m=5.0 if stone_drops and country != "FR" else None,
+                                                   roadside=dict(walls=rwalls, walks=walks or (), drives=paved_drives,
+                                                                 widened=median_clearance or (),
+                                                                 tunnels=[ch for ch in chunks
+                                                                          if ch.get("tunnel") and ch.get("deck")])
+                                                   if country == "FR" else None,
                                                    french_ground=rail_ground)
     except Exception as ex:
         log.warning("mapped guardrails: tile %s_%s: %s: %s", tx, ty, type(ex).__name__, ex)

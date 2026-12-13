@@ -166,7 +166,7 @@ def _verge_evidence(rows):
     return xyz, lines / np.maximum(2. * half[:, None], 1e-9), half
 
 
-def _verge_covered(q, tangent, outward, evidence):
+def _verge_covered(q, tangent, outward, evidence, inward=1.5):
     xyz, axes, half = evidence
     delta = q - xyz
     along = np.clip((delta[:, :2] * axes[:, :2]).sum(1), -half, half)
@@ -175,7 +175,7 @@ def _verge_covered(q, tangent, outward, evidence):
     return bool(((np.abs(dnp.matmul(axes[:, :2], tangent)) > .85)
                  & (np.abs(dnp.matmul(offset[:, :2], tangent)) < 1.75)
                  & (np.abs(offset[:, 2]) < 2.)
-                 & (across > -6.) & (across < 1.5)).any())
+                 & (across > -6.) & (across < inward)).any())
 
 
 def _clear(q,segments,margin=.55):
@@ -351,11 +351,11 @@ def _verge_forest_rows(frame, sites, elev, module_length, module_step, clearance
             for site, centre, h, a, fwd, bk, u, kept in zip(sites, centres, z, yaw, forward, back, up, valid) if kept]
 
 
-def extend(frame,roads,box,elev,mapped,decks=(),*,context=None,gore_plans=(),french_ground=None):
+def extend(frame,roads,box,elev,mapped,decks=(),*,context=None,gore_plans=(),french_ground=None,roadside=None):
     """Verge rails with clearance from junctions, bridges and mapped barriers.
 
     Full-feature station origins and half-open ownership keep the rail at tile seams.
-    France also adds continuous verge rails on divided roads and interchange links.
+    French two-lane mainlines use outside-curve, terrain and obstacle evidence.
     """
     if not enabled():return mapped
     from europeinfra import LEFT_HAND
@@ -374,6 +374,7 @@ def extend(frame,roads,box,elev,mapped,decks=(),*,context=None,gore_plans=(),fre
     sites=[];seen=set()
     all_french_normals = []
     french = near_france(frame, box)
+    shoulders = None
     holds = {}
     for plan in gore_plans:
         for rail in plan.rails:
@@ -395,6 +396,15 @@ def extend(frame,roads,box,elev,mapped,decks=(),*,context=None,gore_plans=(),fre
         stations=(np.arange(count)+.5)*(length/count)
         # Existing source direction is preserved; dir chooses the driving side.
         pts,tans=f._at(line,stations)
+        # Across a source vertex use the full module's chord, so reversing
+        # the source direction does not move its footprint sideways.
+        if french and getattr(spec, 'france', False):
+            import franceroads
+            if franceroads.enabled(spec):
+                before = f._at(line, stations-g.MODULE_LENGTH_M/2)[0]
+                after = f._at(line, stations+g.MODULE_LENGTH_M/2)[0]
+                chord = after[:, :2] - before[:, :2]
+                tans = chord / np.maximum(dnp.norm(chord, axis=1)[:, None], 1e-9)
         left_hand = not french_only and country_at(frame,pts[len(pts)//2]) in LEFT_HAND
         side = (1 if left_hand else -1) * (spec.dir or 1)
         # On a main one-way carriageway the median is handled by medians.py.
@@ -414,15 +424,28 @@ def extend(frame,roads,box,elev,mapped,decks=(),*,context=None,gore_plans=(),fre
                     terminals[index] = 'start' if (side > 0) == rail.forward else 'end'
             if french_only and len(owned):
                 owned = owned[_french_stations(frame, verge[owned])]
+            keep = None
+            if french and len(owned) and getattr(spec, 'france', False):
+                import franceroads
+                import frshoulders
+                if franceroads.enabled(spec):
+                    if shoulders is None:
+                        shoulders = frshoulders.Context(roads, decks, **(roadside or {}))
+                    keep = shoulders.keep(frame, elev, french_ground, fid, spec, line, stations, side, verge, normals, owned)
             accepted, profile, parts, french_normals = [], [], [], []
-            for i in owned:
+            for pos, i in enumerate(owned):
                 q, t, n = verge[i], tans[i], normals[i]
                 country = 'FR' if french_only else country_at(frame,q)
                 if country not in PROFILES:continue
+                if country == "FR" and keep is not None and not keep[pos]:continue
                 yaw = dmath.atan2(t[1], t[0])
                 # Check the complete module against every nearby carriageway and junction.
                 if clearance is not None and not clearance.clear(q[0], q[1], q[2], yaw, _VERGE_SPAN, .55, 0.):continue
-                if len(evidence[0]) and _verge_covered(q,t,n,evidence):continue
+                if country == 'FR' and keep is not None and shoulders.widened is not None:
+                    if not shoulders.widened.clear(q[0], q[1], q[2], yaw, _VERGE_SPAN, .55, 0.):
+                        continue
+                if len(evidence[0]) and _verge_covered(q, t, n, evidence, 2. if country == 'FR' else 1.5):
+                    continue
                 if deck_segments is not None and g._relate(q[:2],deck_segments,t) is not None:continue
                 group_key = country, terminals.get(i, 'run') if country == 'FR' else 'run'
                 if group_key not in groups:

@@ -1,0 +1,122 @@
+"""Evidence for the outer shoulder pass of euguardrails, independent of median pairing.
+
+ICTAAL §7.1.1 as summarised by Cerema, Dispositifs de retenue en section
+courante (2022), p.12. Class L1/L2 is approximated from speed. These
+are scenery estimates on the rendered road, not engineering designs.
+"""
+import numpy as np
+
+import dnp
+import droprails
+import franceroads
+import furniture
+import roads
+
+
+def _outside(line, stations, side, fast):
+    """Signed turn between 25 m chords. Avoid noise in individual drape segments."""
+    before = furniture._at(line, stations - 25.)[0][:, :2]
+    centre = furniture._at(line, stations)[0][:, :2]
+    after = furniture._at(line, stations + 25.)[0][:, :2]
+    a, b = centre - before, after - centre
+    la, lb = dnp.norm(a, axis=1), dnp.norm(b, axis=1)
+    radius = 1.5 * (1000. if fast else 650.)
+    turn = -side * (a[:, 0]*b[:, 1] - a[:, 1]*b[:, 0])
+    return (la > 1.) & (lb > 1.) & (turn * radius > la * lb * .5 * dnp.norm(a + b, axis=1))
+
+
+class Context:
+    """One local set of access corridors and obstacles for the whole road tile."""
+    def __init__(self, nearby, decks, *, walks=(), walls=(), tunnels=(), drives=(), widened=()):
+        self.nearby = nearby
+        access = list(drives)
+        self.widened = furniture.RoadClearance(widened)._fast if widened else None
+        access.extend((wk['pts'], float(wk.get('w') or 1.5)) for wk in walks if 'pts' in wk)
+        # Tunnel lining and approaches have different owners. Ground runs stop at the mouth.
+        access.extend((d['n'], d['w']/2 + 1.) for d in tunnels)
+        obstacles = [(w['base'], float(np.max(w.get('thick', .5)))) for w in walls if 'base' in w]
+        self.clear = roads._Segs(dict(enumerate(access + obstacles)))
+        self.walls = roads._Segs(dict(enumerate(obstacles)))
+        self.structures = roads._Segs(dict(enumerate((d['n'], d['w']/2) for d in (*decks, *tunnels))))
+        self.traffic = roads._Segs({fid: (line, sp.width/2) for fid, sp, line, *_ in nearby
+                                    if sp is not None and sp.kind == 'paved'})
+
+    def _paired(self, fid, spec, points, normals):
+        """Reserve tight opposing connector intervals for the French median planner only.
+        The main road-clearance test already rejects most of these stations. Two
+        narrow links can still put both steel rails on the same divider.
+        """
+        import frmedians
+        reserved = np.zeros(len(points), bool)
+        drive, lanes = franceroads.paint_layout(spec)
+        if lanes > 2 or drive < 3.2 * lanes or frmedians.category(spec) != 'B':
+            return reserved
+        lo, hi = points[:, :2].min(0), points[:, :2].max(0)
+        for oid, other, path, *_ in self.nearby:
+            if (oid == fid or other is None or not other.link or not other.oneway
+                    or not franceroads.enabled(other) or frmedians.category(other) != 'B'
+                    or not frmedians.compatible(spec, other) or len(path) < 2):
+                continue
+            width, n = franceroads.paint_layout(other)
+            if n > 2 or width < 3.2*n:
+                continue
+            limit = (drive+width)/2 + 2*frmedians.LINK_EDGE_KEEP_M + frmedians.LINK_MAX_GAP_M
+            path = np.asarray(path)
+            if path.shape[1] < 3:
+                continue
+            a, b = path[:-1, :3], path[1:, :3]
+            near = ((np.minimum(a[:, :2], b[:, :2]) <= hi+limit)
+                    & (np.maximum(a[:, :2], b[:, :2]) >= lo-limit)).all(1)
+            a, b = a[near], b[near]
+            if other.dir < 0:
+                a, b = b, a
+            # Bound the projection matrix even with an unusually dense source polyline.
+            for k in range(0, len(a), 64):
+                start, end = a[k:k + 64], b[k:k + 64]
+                delta = end - start
+                distance = dnp.norm(delta[:, :2], axis=1)
+                direction = delta / np.maximum(distance[:, None], 1e-9)
+                lateral = np.c_[-direction[:, 1], direction[:, 0]]
+                rel = points[:, None, :] - start
+                along = (rel[:, :, :2] * direction[:, :2]).sum(2)
+                across = (rel[:, :, :2] * lateral).sum(2)
+                reserved |= ((dnp.matmul(normals, lateral.T) < -.92) & (along >= 0.) & (along <= distance)
+                             & (across > 0.) & (across <= limit)
+                             & (np.abs(rel[:, :, 2] - along * direction[:, 2]) < 1.4)).any(1)
+        return reserved
+
+    def keep(self, frame, elev, ground, fid, spec, line, stations, side, verge, normals, owned):
+        """A filtered station index, preserving mapped rows and the opposite traffic stream."""
+        # A full 3 m module plus the 45 cm inward support adjustment must stay clear.
+        safe = ~self.clear.near(verge[owned, :2], 2.05)
+        if spec.link and spec.oneway and side == spec.dir and franceroads.freeway_link(spec):
+            points = verge[owned].copy()
+            points[:, :2] -= normals[owned] * (spec.width / 2 + 1.)
+            return safe & ~self._paired(fid, spec, points, normals[owned])
+        if not spec.oneway or spec.link or spec.cls != 'motorway' or franceroads.paint_layout(spec)[1] != 2:
+            return safe
+        # Four or more consecutive 2.8 m modules with lead-in and run-out.
+        # Read a halo across ownership boundaries for the runs and short gaps.
+        fast = (spec.kmh or 130) > 110
+        reach = 10. if fast else 8.5
+        pad = 12
+        i0, i1 = max(0, owned[0]-pad), min(len(stations), owned[-1]+pad+1)
+        selection = slice(i0, i1)
+        q = verge[selection, :2]
+        normal = normals[selection]
+        danger = _outside(line, stations[selection], side, fast)
+        danger |= self.structures.near(q, 22.)
+        danger |= self.walls.near(q, reach)
+        # Sample only outboard. The opposite carriageway must not trigger this test.
+        danger |= self.traffic.near(q + normal * (reach/2.), reach/2., skip=fid)
+        need = np.flatnonzero(~danger)
+        if len(need):
+            offsets = np.array([-1., 1., 4., reach-1., 13.])
+            probes = q[need, None] + normal[need, None] * offsets[None, :, None]
+            xy = probes.reshape(-1, 2)
+            z = (ground(xy) if ground is not None else droprails._ground(frame, elev, xy)).reshape(probes.shape[:2])
+            drops = z[:, :1] - z[:, 1:]
+            # Abrupt steps, substantial fills over 25%, or a cut face in the safety zone.
+            danger[need] = ((drops[:, 0] > 1.) | (drops.max(axis=1) > 4.)
+                            | (drops[:, :3].min(axis=1) < -3.) | ~np.isfinite(z).all(axis=1))
+        return safe & droprails.runs(danger, lead=6)[owned-i0]
