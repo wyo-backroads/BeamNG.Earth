@@ -51,10 +51,28 @@ def _stations(row, arc):
         if assigned_stations:
             yield 'advance', assigned_stations, True
             return
-    # An unassigned split needs a diagram, not lane arrows.
-    advance = min(50*int((length-20)/50), 50*round(speed/3.6*30/50), MAX_LEAD)
-    if advance >= max(150, final+100):
-        yield 'advance', tuple(d for d in (advance, advance-50, advance-100) if d >= 150), False
+    # Unassigned branches use a D42-style diagram at about six seconds
+    # (IISR 5 art 83-4). Retain the early 30 s station at reviewed entry
+    # forks, where the final gantry needs its longer approach warning.
+    seconds = 30 if row.get('verified') else 6
+    step = 50 if row.get('verified') else 10
+    advance = min(step*int((length-20)/step), step*round(speed/3.6*seconds/step), MAX_LEAD)
+    minimum = max(final+50, speed/3.6*5)
+    # A near diagram inside a tunnel would be invisible. Move it before the
+    # entrance. Select the station range once from the approach, across tiles.
+    blocked = next((s for s in row['spans'] if s['tunnel']
+                    and arc[s['start']] <= length-advance < arc[s['end']]), None)
+    if blocked:
+        step = 50
+        advance = min(50*int((length-20)/50), MAX_LEAD)
+        if advance < length-arc[blocked['start']] + 30:
+            advance = 0
+    if advance >= minimum:
+        # Close to a bridge abutment a few more metres can clear the deck.
+        # Never move the warning closer than five seconds or widen the
+        # 100 m seam search in the longer-distance case.
+        tries = 4 if step == 10 else 3
+        yield 'advance', tuple(advance-i*step for i in range(tries) if advance-i*step >= minimum), False
 
 
 def _label(b):
@@ -128,8 +146,10 @@ def _diagram(frame, row, distance, match, paved, elev, chunks, ident, noise):
         return ([b['route']] if b['route'] else [], [signmesh.clean(n) for n in b['names'][:3]])
     through = legend(main)
     refs, names = legend(turn)
-    branches = [dict(side=side, routes=refs, names=names, number='', ramp_id=turn['way'])]
-    w, h = frinterchange._size('D42', branches, through)
+    branches = [dict(side=side, routes=refs, names=names, number='', ramp_id=turn['way'],
+                     toll=turn.get('toll') is True)]
+    through_toll = main.get('toll') is True
+    w, h = frinterchange._size('D42', branches, through, through_toll=through_toll)
     obj = dict(id=ident, exit={'label': _label(turn)})
     across = np.array([travel[1], -travel[0]])
     at = near[6][:2]
@@ -141,7 +161,8 @@ def _diagram(frame, row, distance, match, paved, elev, chunks, ident, noise):
         sign = exitsigns._make_sign(obj, 'advance', centre, travel, at, frame, elev, side, w, h,
                                     f'{distance} m', distance, ground_clearance=1.1, french_shoulder=True)
         if sign and (noise is None or noise.clear(sign, paved)):
-            return dict(sign, interchange='D42', branches=branches, through=through, fr_pavement=fid), 'placed'
+            return dict(sign, interchange='D42', branches=branches, through=through,
+                        through_toll=through_toll, fr_pavement=fid), 'placed'
     return None, 'roadside_clearance'
 
 

@@ -19,6 +19,28 @@ FOOT_MAX_RELIEF_M = .38
 FOOT_MAX_ROAD_OFFSET_M = 1.6
 ARM_MAX_M = 14.
 SHARED_LEVEL_MAX_M = 1.5
+# Ground signs stream independently of the road tile. Keep foundation plates
+# out of both the central concrete strip and the two possible inner rails.
+# Deck columns remain on their profiled parapet brackets (frsigndecks).
+MEDIAN_EDGE_M = 1.50
+MEDIAN_HALF_M = .95
+
+
+def _median_free(offset, edge, limit):
+    if limit == float("inf"):
+        return True
+    return (edge + MEDIAN_EDGE_M <= offset <= limit - MEDIAN_EDGE_M
+            and abs(offset - (edge + limit) * .5) > MEDIAN_HALF_M)
+
+
+def _opposing(pavements, i, at, travel):
+    row = pavements[i]
+    sp = row[1]
+    if not (sp.oneway and sp.dir and not getattr(sp, 'deck', False)
+            and sp.cls in ('motorway', 'trunk', 'primary')):
+        return False
+    near = exitsigns._nearest(at, [row])
+    return near is not None and dnp.dot(near[7], travel) * sp.dir < -.87
 
 
 def _ground(frame, elev, points):
@@ -45,8 +67,8 @@ def fit_ground(frame, pavements, match, elev, chunks, faces, *, arm=False, fallb
     axis = at + depth*travel
     outlines = exitsigns._outlines(pavements)
     reaches = (-faces[0], faces[1])
-    cap = max(width / 2., *reaches) + POLE_SEARCH_M + 2.
-    adjacent = []
+    cap = max(32., max(width / 2., *reaches) + POLE_SEARCH_M + 2.)
+    adjacent, opposing = [], []
     edges = (-width/2., width/2.)
     parent = fid.split('~lanes', 1)[0]
     for i in exitsigns._near_rows(pavements, at, cap):
@@ -56,7 +78,10 @@ def fit_ground(frame, pavements, match, elev, chunks, faces, *, arm=False, fallb
             for lo, hi in spans:
                 if lo <= 0. <= hi:
                     edges = min(edges[0], lo), max(edges[1], hi)
-        elif not spec.link and spec.cls in (*exitsigns.MAIN_CLASSES, *exitsigns.EXPRESSWAY_CLASSES):
+            continue
+        if spans and _opposing(pavements, i, at, travel):
+            opposing.extend(spans)
+        if not spec.link and spec.cls in (*exitsigns.MAIN_CLASSES, *exitsigns.EXPRESSWAY_CLASSES):
             # An access lane can pass beneath the beam when its clearance and
             # both foundations fit. A separate main carriageway sets the limit.
             adjacent.extend(spans)
@@ -68,10 +93,16 @@ def fit_ground(frame, pavements, match, elev, chunks, faces, *, arm=False, fallb
         spans = adjacent if side > 0. else [(-hi, -lo) for lo, hi in adjacent]
         limit = min((lo for lo, _hi in spans if lo >= edge-.25), default=float('inf'))
         limits.append(limit)
+        median = min((-hi for _lo, hi in opposing if -hi >= edge-.25), default=float('inf')) if side < 0 else float('inf')
+        if median > limit:
+            median = float('inf')  # intervening pavement
+        # A cantilever has no median footing. Its arm can overhang an
+        # adjacent ramp if _span_road_z verifies the entire underside.
         first = max(edge+POLE_GAP, reach+.50)
-        stop = min(first+POLE_SEARCH_M, limit-POLE_GAP)
+        stop = min(first+POLE_SEARCH_M, min(limit, median)-POLE_GAP)
         candidates = side*np.arange(first, stop+1e-6, .25)
-        candidates = [(off, point) for off in candidates if exitsigns._clear(point := axis+across*off, POLE_GAP, outlines)
+        candidates = [(off, point) for off in candidates if _median_free(abs(off), edge, median)
+                      and exitsigns._clear(point := axis+across*off, POLE_GAP, outlines)
                       and exitsigns._clear(at+across*off, POLE_GAP, outlines)
                       and not exitsigns._on_deck(point, chunks, 1.)]
         if candidates:

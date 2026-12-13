@@ -433,10 +433,18 @@ def placements(frame, objects, context, box, elev, chunks=(), left_hand=False, o
 
 
 def _row_height(branch):
-    return .71 + .29 * min(3, len(branch['names'])) + (.34 if branch['number'] and branch['routes'] else 0.)
+    return (.71 + .29 * min(3, len(branch['names'])) + (.34 if branch['number'] and branch['routes'] else 0.)
+            + (.58 if branch.get('toll') else 0.))
 
 
-def _size(style, branches, through):
+def _toll(mesh, x, z):
+    anchor = mesh.offset
+    mesh.offset = anchor+dnp.matmul(np.array([x, 0., 0.]), mesh.axes)
+    frhighwaysigns.toll_inset(mesh, z)
+    mesh.offset = anchor
+
+
+def _size(style, branches, through, *, through_toll=False):
     if style == 'D51':
         return 3.95, 2.04
     columns = len({branch['side'] for branch in branches})
@@ -447,7 +455,9 @@ def _size(style, branches, through):
     width = min(6.8, max(4.5, (measured+.35)*(3.35 if columns == 2 else 1.85),
                          (through_ink+2.*PRINT_INSET_M)/through_column))
     height = 1.42 + .26 * min(2, len(through[1])) + sum(_row_height(branch) for branch in branches)
-    return width, height
+    if through_toll or any(b.get('toll') for b in branches):
+        width = max(width, 5.)
+    return width, height+(.58 if through_toll else 0.)
 
 
 def _text(mesh, value, x, z, width, cap, *, mixed=False, face_y=frroadmesh.BOARD_FACE_Y):
@@ -541,6 +551,9 @@ def _diagram(mesh, sign, bottom):
         _direction_legend(mesh, name, trunk, top-.59-i*.26, through_column, THROUGH_CAP,
                           sign.get('through_tourist', ()))
     tip = top-.55-.26*min(2, len(through_names))
+    if sign.get('through_toll'):
+        _toll(mesh, trunk, tip-.23)
+        tip -= .58
     _direction_arrow(mesh, [(trunk, bottom+.56), (trunk, tip)])
     _text(mesh, sign['distance'], 0., bottom+.27, width-.40, .28, mixed=True)
     row = bottom+.67
@@ -561,6 +574,8 @@ def _diagram(mesh, sign, bottom):
             _routes(mesh, branch['routes'], label_x, header, label_width)
         for i, name in enumerate(branch['names'][:3]):
             _direction_legend(mesh, name, label_x, header-.32-.28*i, label_width, .245, branch.get('tourist', ()))
+        if branch.get('toll'):
+            _toll(mesh, label_x, header-.40-.28*min(3, len(branch['names'])))
         row += height
 
 

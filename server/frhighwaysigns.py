@@ -457,7 +457,9 @@ def compose(content, exit=False, distance='', lanes=2, roadside=False, confirmat
     if route_rows:
         route_width = max(map(_cartouche_row_width, route_rows))
         width = route_width if route_only else max(width, route_width)
-    header = bool(exit and not branch_lanes and (numbered or route_ref or distance or not roadside))
+    # Even an unnumbered bifurcation needs a pointing arrow on the
+    # final roadside panel. Its advance board carries distance instead.
+    header = bool(exit and not branch_lanes)
     chip, chip_width = reviewed_chip, .68
     if header and numbered and not chip and len(mapped) == 1:
         candidate, = mapped
@@ -616,6 +618,13 @@ def finalize(sign):
         direction = exits[0].get('side', sign.get('side', 1))
         main[0]['offset'] = -direction*(exits[0]['width']+.30)/2
         exits[0]['offset'] = direction*(main[0]['width']+.30)/2
+        if 'fr_entry_centres' in sign:
+            panel = main[0]
+            positions = [x-panel['offset'] for x in sign['fr_entry_centres']]
+            for register in panel['fr_plan']['panels']:
+                if (register.get('arrow_lanes') == len(positions)
+                        and all(abs(x)+.46 <= panel['width']/2 for x in positions)):
+                    register['lane_centres'] = positions
         if sign.get('fr_decision'):
             # Recomposition at the final mesh export must retain paint-relative
             # arrow positions even when one panel has much longer text.

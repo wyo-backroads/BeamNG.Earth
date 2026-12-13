@@ -56,15 +56,15 @@ def panels(sign):
     import frhighwaysigns as fr
     if sign.get('interchange') == 'D42':
         refs, names = sign['through']
-        return [dict(routes=list(refs), names=list(names[:2]), turn=0, down=[]),
-                *(dict(routes=list(b['routes']), names=list(b['names'][:3]), turn=b['side'], down=[])
+        return [dict(routes=list(refs), names=list(names[:2]), turn=0, down=[], toll=bool(sign.get('through_toll'))),
+                *(dict(routes=list(b['routes']), names=list(b['names'][:3]), turn=b['side'], down=[], toll=bool(b.get('toll')))
                   for b in sign['branches'])]
     if 'panels' in sign:
         plans = [(p['fr_plan'], p['offset']) for p in sign['panels']]
     else:
         plans = [(p, 0.) for p, _ in fr.roadside_stacks(sign)]
     result = []
-    for plan, offset in plans:
+    for face_index, (plan, offset) in enumerate(plans):
         names, down, turn = [], [], None
         for part in plan['panels']:
             names.extend(part.get('names', ()))
@@ -75,7 +75,14 @@ def panels(sign):
                 x = (part['lane_centres'][j] if 'lane_centres' in part else
                      plan['width'] * ((j + .5) / count - .5))
                 down.append(round(offset + x, 2))
-        result.append(dict(routes=plan['routes'], names=names, turn=turn, down=down, offset_m=round(offset, 2)))
+        face = dict(routes=plan['routes'], names=names, turn=turn, down=down, offset_m=round(offset, 2),
+                    toll=any(part.get('toll', False) for part in plan['panels']))
+        if 'panels' not in sign and sign['kind'] == 'advance':
+            # A roadside advance board can carry an exit legend without
+            # displaying a turn arrow. Read the served arm independently.
+            source = sign if not face_index else sign['fr_advance_partners'][face_index-1]
+            face['serves'] = source.get('side')
+        result.append(face)
     return result
 
 
@@ -86,12 +93,15 @@ def check_faces(row, faces, lanes, width, final):
     names = [{key(n) for n in b['names']} for b in branches]
     routes = [key(b['route']) for b in branches]
     arrows = 0
+    # A diagonal arrow to a lane that begins after this station occupies
+    # no current lane. A fork with assigned lanes is a different case.
+    added_lane = row['kind'] == 'exit' and lanes and sum(len(f['down']) for f in faces) == lanes
     for face in faces:
         direction = face['turn']
         labels = {key(n) for n in face['names']}
         shields = {key(r) for r in face['routes']}
-        if direction:
-            index = int(direction > 0)
+        if direction or face.get('serves'):
+            index = int((direction or face['serves']) > 0)
         elif len(faces) == 2 and all('offset_m' in p for p in faces) and not any(p['turn'] for p in faces):
             index = int(face['offset_m'] > min(p['offset_m'] for p in faces))
         else:
@@ -104,17 +114,19 @@ def check_faces(row, faces, lanes, width, final):
             issues.append('route_mismatch')
         if labels & (names[index] - names[other]) or routes[index] != routes[other] and routes[index] in shields:
             covered.add(index)
+        if 'toll' in face and 'toll' in branches[index] and face['toll'] != branches[index]['toll']:
+            issues.append('toll_mismatch')
         if not final:
             continue
         if direction and len(faces) == 2 and direction * face.get('offset_m', 0.) < 0.:
             issues.append('arrow_on_wrong_side')
-        if direction or face['down']:
+        if direction and not added_lane or face['down']:
             arrows += len(face['down']) or int(branches[index].get('lanes') or 1)
         if lanes and width:
             for x in face['down']:
                 if abs(x) >= width / 2:
                     issues.append('arrow_off_carriageway')
-                elif len(faces) == 2 and lanes >= 2:
+                elif not added_lane and len(faces) == 2 and lanes >= 2:
                     boundary = width * ((branches[0].get('lanes') or 1) / lanes - .5)
                     if (x >= boundary) != bool(index):
                         issues.append('arrow_over_wrong_branch')
@@ -126,7 +138,8 @@ def check_faces(row, faces, lanes, width, final):
     return sorted(set(issues)), sorted(covered)
 
 
-def supports(sign, pavements, match, chunks):
+def supports(frame, sign, pavements, match, chunks):
+    """Replay the actual mount family, including advance arms and deck brackets."""
     import exitsigns
     import frgantries
     import frhighwaysigns
@@ -134,28 +147,52 @@ def supports(sign, pavements, match, chunks):
     centre = np.asarray(sign['centre'][:2])
     travel = np.asarray(sign['travel'])
     right = np.array([travel[1], -travel[0]])
-    if 'panels' not in sign:
-        posts = [off * sign['width'] for off in sign.get('post_offsets', (-.32, .32))]
-        clear = all(exitsigns._clear(centre + right*x, .15, exitsigns._outlines(pavements)) for x in posts)
-        return dict(posts_m=posts, clear=clear)
-    structure = frhighwaysigns.support_plan(sign)
-    posts = [x for x, _ in structure['posts']]
-    clearance = float(sign['bottom'] - sign['centre'][2])
-    if sign.get('fr_deck'):
-        # A parapet bracket is intentional on a deck. Check it against the
-        # solved deck cross-section and neighbouring decks instead of ground.
+    arm = sign.get('fr_advance_arm')
+    if 'panels' in sign:
+        structure = frhighwaysigns.support_plan(sign)
+        legs = structure['posts']
+        depth = frgantries.BEAM_DEPTH
         panels = sign['panels']
         extent = min(p['offset']-p['width']/2 for p in panels), max(p['offset']+p['width']/2 for p in panels)
-        fit = frsigndecks.supports(match, chunks, max(p['height'] for p in panels),
-                                   side=1 if len(posts) == 1 else 0, span=extent)
-        clear = fit is not None and np.allclose(posts, fit[0], atol=.02)
+        height = max(p['height'] for p in panels)
+    elif arm:
+        depth = .39
+        legs = [(arm['post'], arm['base'])]
+        if 'left_post' in arm:
+            legs.insert(0, (arm['left_post'], arm['left_base']))
+        extent = -sign['width']/2., sign['width']/2.
+        height = sign['height']
+    else:
+        depth = .121 if 'interchange' in sign else .10
+        width = sign['width'] if 'interchange' in sign else frhighwaysigns.roadside_stacks(sign)[0][0]['width']
+        legs = list(zip((off*width for off in sign.get('post_offsets', (-.32, .32))), sign['bases']))
+    axis = centre + travel*depth
+    posts = [x for x, _ in legs]
+    points = [axis + right*x for x in posts]
+    locations = []
+    for xy, (_, base) in zip(points, legs):
+        lat, lon, h = frame.enu_to_geodetic(*xy, base)
+        locations.append([round(float(lon), 7), round(float(lat), 7), round(float(h), 2)])
+    result = dict(posts_m=posts, locations=locations)
+    if 'panels' not in sign and not arm:
+        clear = bool(posts) and all(exitsigns._clear(p, .15, exitsigns._outlines(pavements))
+                                    and not exitsigns._on_deck(p, chunks, .15) for p in points)
+        return dict(result, clear=clear, mount='roadside')
+    clearance = float(sign['bottom'] - sign['centre'][2])
+    if sign.get('fr_deck'):
+        # Deck brackets sit relative to the carriageway axis. The advance
+        # panel itself can be offset over just the outside lane.
+        shift = float(np.dot(centre-match[2][6], right))
+        fit = frsigndecks.supports(match, chunks, height, side=1 if len(posts) == 1 else 0,
+                                   span=[edge+shift for edge in extent])
+        clear = fit is not None and np.allclose(np.array(posts)+shift, fit[0], atol=.02)
         if fit:
             clearance = float(sign['bottom'] - fit[2])
     else:
-        axis = centre + travel * frgantries.BEAM_DEPTH
-        clear = bool(posts) and all(exitsigns._clear(axis + right*x, .35, exitsigns._outlines(pavements))
-                                    and not exitsigns._on_deck(axis + right*x, chunks, .35) for x in posts)
-    return dict(posts_m=posts, clear=bool(clear), clearance_m=round(clearance, 3))
+        clear = bool(posts) and all(exitsigns._clear(p, .35, exitsigns._outlines(pavements))
+                                    and not exitsigns._on_deck(p, chunks, .35) for p in points)
+    return dict(result, clear=bool(clear), clearance_m=round(clearance, 3),
+                mount='cantilever' if len(posts) == 1 else 'gantry')
 
 
 def inspect(frame, row, path, sign, pavements, chunks):
@@ -169,6 +206,10 @@ def inspect(frame, row, path, sign, pavements, chunks):
     gap, _, _, _, i, t, foot, travel = exitsigns._nearest(q, [('', None, path, 0.)])
     span = next((s for s in row['spans'] if s['start'] <= i < s['end']), None)
     explicit = sign.get('fr_decision') == node or sign['id'] == -way
+    if not explicit and sign.get('branches'):
+        targets = {b['way'] for b in row['branches']}
+        if not any(b.get('ramp_id') in targets for b in sign['branches']):
+            return None
     facing = np.dot(travel, sign['travel']) >= .8
     if not span or (not explicit and (gap > 8. or not facing)):
         return None
@@ -194,12 +235,15 @@ def inspect(frame, row, path, sign, pavements, chunks):
         if lanes and spec.cls in ('motorway', 'trunk') and (spec.link or spec.cls == 'motorway'):
             import franceroads
             width, _ = franceroads.paint_layout(spec._replace(width=match[4], lanes=lanes))
-        if lanes and sign.get('fr_decision') and 'panels' in sign:
+        if lanes and (sign.get('fr_decision') or 'fr_entry_centres' in sign) and 'panels' in sign:
             actual = sorted(x for f in faces for x in f['down'])
             expected = [width*((j+.5)/lanes-.5) for j in range(lanes)]
-            if len(actual) != lanes or not np.allclose(actual, expected, atol=.08):
+            if 'fr_entry_centres' in sign:
+                split = row['branches'][0]['lanes']
+                expected = expected[split:] if row['straight'] else expected[:split]
+            if len(actual) != len(expected) or not np.allclose(actual, expected, atol=.08):
                 issues.append('arrow_lane_alignment')
-        support = supports(sign, pavements, match, chunks)
+        support = supports(frame, sign, pavements, match, chunks)
         if not support['clear']:
             issues.append('support_clearance')
         if support.get('clearance_m', 6.) < 5.99:
@@ -291,9 +335,11 @@ def tile(md, frame, row, path, tx, ty, elev, bridges, folder):
     return signs, attempts
 
 
-def classify(signs, eligible, minimum, failures):
+def classify(signs, eligible, minimum, failures, *, verified=False):
     issues = {e for s in signs for e in s['issues']}
     usable = [s for s in signs if not s['issues'] and s['delivered'] and s['covers']]
+    if verified and not any(s['stage'] == 'final' and len(s['covers']) == 2 for s in usable):
+        issues.add('missing_verified_final')
     seen = set()
     for sign in usable:
         seen.update(sign['covers'])
@@ -361,7 +407,7 @@ def replay(md, dem, row, lead_seconds):
     last = row['spans'][-1]
     speed = last.get('kmh') or (70 if last['link'] else 130 if row['ref'].startswith('A') else 110)
     minimum = round(speed * lead_seconds / 3.6, 1)
-    status, issues = classify(signs, row['eligible'], minimum, failures)
+    status, issues = classify(signs, row['eligible'], minimum, failures, verified=row.get('verified'))
     return dict(status=status, issues=issues, signs=signs, attempts=list(attempts.values()), failures=failures,
                 minimum_lead_m=minimum, assumed_kmh=speed)
 
@@ -382,6 +428,10 @@ def features(rows):
         yield dict(type='Feature', properties=dict(properties, role='approach'),
                    geometry=dict(type='LineString', coordinates=row['approach']))
         for sign in row.get('signs', ()):
+            for loc in sign.get('support', {}).get('locations', ()):
+                yield dict(type='Feature', properties=dict(properties, role='post', sign_id=sign['id'],
+                                                           clear=sign['support']['clear']),
+                           geometry=dict(type='Point', coordinates=loc))
             yield dict(type='Feature', properties=dict(properties, role=sign['stage'], sign_id=sign['id'],
                                                        lead_m=sign['lead_m'], delivered=sign['delivered']),
                        geometry=dict(type='Point', coordinates=sign['point']))

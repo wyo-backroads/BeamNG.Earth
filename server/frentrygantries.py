@@ -27,7 +27,7 @@ STATIONS = (27., 20., 34., 42., 15.)
 MATCH_M = 4.
 MIN_LEAD_M = 3.
 LOG = logging.getLogger('earthd.frentrygantries')
-LAYOUT_VERSION = 'entry-intervals-2'
+LAYOUT_VERSION = 'entry-intervals-3'
 
 
 @lru_cache(maxsize=1)
@@ -310,6 +310,15 @@ def placements(frame, context, box, elev, chunks=(), left_hand=False, existing=(
             elif conflict := _represented(assembly, [*existing, *placed], fid, q, travel):
                 record(conflict, distance, **evidence)
             else:
+                # The through register's centre follows the lettering. Its down
+                # arrows follow the actual paint, even on unequal-width panels.
+                import franceroads
+                drive, _ = franceroads.paint_layout(near[2]._replace(width=match[4], lanes=lanes))
+                straight = row['straight']
+                first = row['branches'][0]['lanes'] if straight else 0
+                count = row['branches'][straight]['lanes']
+                assembly['fr_entry_centres'] = [drive*((j+.5)/lanes-.5)
+                                                for j in range(first, first+count)]
                 placed.append(assembly)
                 owns = owner_box is None or signlayout.owns(owner_box, assembly)
                 record('placed' if owns else 'tile_owner', distance,
