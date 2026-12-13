@@ -267,7 +267,13 @@ def inspect(frame, row, path, sign, pavements, chunks):
         issues.append('station_mismatch')
     assigned = any(f['down'] for f in faces)
     directional = sign.get('interchange') == 'D31'
-    problems, covered = check_faces(row, faces, lanes, width, assigned or (stage == 'final' and not directional))
+    later = frdecisions.later_exit(sign, row, lead)
+    if later:
+        # Retain the neighbouring board for spacing and support checks,
+        # without treating its arrow as a direction for this earlier exit.
+        problems, covered = [], []
+    else:
+        problems, covered = check_faces(row, faces, lanes, width, assigned or (stage == 'final' and not directional))
     if directional and (assigned or len(faces) != 2 or any(f.get('turn') is None for f in faces)):
         problems.append('invalid_directional_final')
     if feeder and lead <= stem_length:
@@ -276,6 +282,7 @@ def inspect(frame, row, path, sign, pavements, chunks):
                 bearing_deg=round(math.degrees(math.atan2(*sign['travel'][:2])) % 360., 2), point=point(frame, sign['centre']), lead_m=round(lead, 1),
                 source_way=span['way'], lanes=lanes, drive_width_m=width, deck=bool(sign.get('fr_deck')),
                 support=support,
+                **(dict(other_exit_way=-sign['id'], other_exit_distance_m=sign['advance_m']) if later else {}),
                 faces=faces, covers=covered, issues=sorted(set(issues+problems)))
 
 

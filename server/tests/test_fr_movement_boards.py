@@ -160,3 +160,17 @@ class DirectionBoards(unittest.TestCase):
         existing = dict(id=-50, kind='exit', label={}, width=2., height=1.5, bottom=3., travel=cue['travel'], centre=cue['centre'],
                         road_point=cue['road_point'], fr_pavement=fid)
         self.assertFalse(any(s['fr_stage'] == 'final' for s in self.place(row, roads, existing=[existing])))
+
+    def test_distant_named_ramp_at_a_nearby_station_does_not_own_this_exit(self):
+        row = connector(350.)
+        roads = [ribbon(40, (-350., 0.), (0., 0.))]
+        sign, = [s for s in self.place(row, roads) if s['fr_stage'] == 'advance']
+        other = dict(id=-999, kind='advance', label={'names': ['Port']}, advance_m=1000.,
+                     distance='1000 m', travel=sign['travel'], width=2., height=1.5, bottom=3.,
+                     centre=np.array(sign['centre']) + [65., 0., 0.],
+                     road_point=np.array(sign['road_point']) + [65., 0.])
+        def advances():
+            return [s for s in self.place(row, roads, existing=[other]) if s['fr_stage'] == 'advance']
+        self.assertEqual(len(advances()), 1)
+        other['id'] = -row['branches'][1]['way']
+        self.assertFalse(advances())

@@ -337,7 +337,21 @@ def _diagram(frame, row, distance, match, paved, elev, chunks, ident, noise, *, 
     return None, 'roadside_clearance'
 
 
-def _represented(existing, row, match, stage, feeder):
+def later_exit(sign, row, lead):
+    """A distance board for a different ramp can stand just before this split.
+
+    exitsigns uses minus the outgoing way as its ID. Require both a different
+    owner and a station outside the entire search margin. This board continues
+    to reserve physical space and reading distance.
+    """
+    ident = sign.get('id')
+    return (sign.get('kind') == 'advance' and sign.get('fr_decision') is None
+            and isinstance(ident, int) and ident < 0 and -ident != row['way']
+            and all(b['way'] != -ident for b in row['branches'])
+            and (sign.get('advance_m') or 0.) > lead + MARGIN)
+
+
+def _represented(existing, row, match, stage, feeder, distance):
     # A support on a parallel road or the opposite carriageway cannot
     # stand in for a guide on this pavement.
     _, fid, near, travel, _ = match
@@ -354,6 +368,8 @@ def _represented(existing, row, match, stage, feeder):
                                                sign.get('interchange') == 'D42' else 'final')
         if (sign.get('fr_decision') not in (None, row['id'])
                 or other_stage != stage or sign.get('fr_feeder', feeder) != feeder):
+            continue
+        if later_exit(sign, row, distance):
             continue
         if dnp.dot(travel, sign['travel']) < .85:
             continue
@@ -443,7 +459,7 @@ def placements(frame, context, box, elev, chunks=(), left_hand=False, existing=(
                 if span['bridge'] and not match[2][2].deck:
                     record('unsolved_deck', stage, distance)
                     continue
-                if _represented(existing, row, match, stage, feeder):
+                if _represented(existing, row, match, stage, feeder, distance):
                     record('represented', stage, distance)
                     break
                 if lane_board:
