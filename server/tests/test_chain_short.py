@@ -24,6 +24,7 @@ class _Store(roads.BridgeProfiles):
 
     def __init__(self, fault=None):
         self.lock = threading.RLock()
+        self.frame = types.SimpleNamespace()  # _join_portal_deck asks for the frame before the source lookup.
         self.done, self.trusses, self.piers = {}, {}, {}
         self.fault = fault          # None, "plain" or "lidar"
         self.solves = 0

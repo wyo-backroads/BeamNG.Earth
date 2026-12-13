@@ -4,6 +4,7 @@ hold that lock around it (Codex review 2026-11-13: a nested acquire deadlocked e
 import os
 import sys
 import threading
+import types
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
@@ -38,6 +39,7 @@ class PreferLockTest(unittest.TestCase):
         pst = _Store({"a": object()})
         own = _Store({})
         view = roads.ChainView.__new__(roads.ChainView)     # (no real store/frame: only _parts runs)
+        view.cs = types.SimpleNamespace(cls=_Store)  # _millau_parts checks the chain store type.
         view.prefer = _Prefer(pst)
         view._todo = lambda cells_feats, box, features=None: {0: (own, [("a",), ("b",)])}
         view._map = lambda st, got: list(got)

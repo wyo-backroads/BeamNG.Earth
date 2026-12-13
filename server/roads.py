@@ -8260,6 +8260,25 @@ class _Capped(Exception):
     certified = False
 
 
+def _owned_parts(source, feats, i, replaced):
+    """Use the lane sections unless only the unsplit copy can own this particular deck.
+
+    A long road may have an extra lane in a neighbouring cell. Its complete set of
+    sections supersedes the original for ground rendering. But the canonical bridge
+    solver only accepts pieces in a cell their span physically occupies (_held_in).
+    When a whole span lies in the *unsplit* cell, the neighbour's sections cannot
+    supply that span. Keep that cell's real profile, independently for each span.
+    """
+    fid = str(feats.ids[i])
+    if fid not in replaced:
+        return _keyed(source.keys_of, source.parts_of, feats, i)
+    cell = feats.__dict__.get("_bnge_cell")
+    if not cell or not source.CANON_LOAD or (feats.clipped is not None and feats.clipped[i]):
+        return ()
+    return [(j, ring) for j, ring in _keyed(source.keys_of, source.parts_of, feats, i)
+            if len(ring) >= 2 and all(str(key) == cell[0] for key in mapcells.cells_of(ring[:, 1], ring[:, 0]))]
+
+
 class BridgeProfiles:
     """Deck heights per bridge part for one anchor frame, each chain resolved once from all of it, so
     every tile gets the same deck (2026-10-11: computed per tile from the tile's cells, a chain's
@@ -8458,6 +8477,9 @@ class BridgeProfiles:
         # a spec rule's lookup that fell back (germanroads.adjust_specs in specs_of / road_specs) count too)
         with revisit.scope() as read:
             feats = self.cell_fn(key)
+            if feats is None:
+                # A temporarily unavailable owning cell is not an empty road layer.
+                revisit.fault(here=True)
             if feats is not None and len(feats):
                 bs = self.specs_of(feats)
                 rs = road_specs(feats)
@@ -9148,9 +9170,7 @@ class BridgeProfiles:
                 if bs[i] is None:
                     continue
                 fid = str(feats.ids[i])
-                if fid in replaced:
-                    continue
-                for j, ring in _keyed(self.keys_of, self.parts_of, feats, i):
+                for j, ring in _owned_parts(self, feats, i, replaced):
                     if (fid, j) in queued:          # a feature in several of the cells: once (2026-10-17: every
                         continue                    # part came once per cell it is in, decks made 2-3 times over)
                     e, n = mapgeom.enu_xy(feats, self.frame, ring)
@@ -9573,6 +9593,13 @@ class BridgeProfiles:
                 shaped[k] = self._join_portal_deck(k, shaped[k])
             if own is not None:
                 own = self._join_portal_deck(key, own)
+            # Do not publish a partial bridge chain in the process cache. The tile and
+            # its skin must remain retryable even if the upstream sampler missed a fault.
+            if any(len(xy) != len(z) or not np.isfinite(z).all() for _, xy, z, _ in shaped.values()) or (
+                    own is not None and (len(own[1]) != len(own[2]) or not np.isfinite(own[2]).all())):
+                import revisit
+                revisit.fault(here=True)
+                return None
         pre = {k: self._precommit(k, shaped[k], ground) for k in keep}
         beams = tpiers = None
         # (BNE_DECK_STRUCT=shadow, road revamp RS: the chain's structure groups as a JSON, from what this solve read
@@ -9607,7 +9634,9 @@ class BridgeProfiles:
                 if prof is not None:                    # (P3b: its heights are the profile's; the sheet's pins held)
                     self.__dict__.setdefault("profiled", set()).add(k)
                     self.__dict__.setdefault("profile_of", {})[k] = ck
-                if prof_short:                          # (P3c: solved again after PROFILE_RETRY_S, _retry_due)
+                # A short bridge input may recover during the session. Reuse the
+                # profile retry clock so a live retry can replace its provisional chain.
+                if prof_short or (self.STRUCTURES and n_short):
                     self.__dict__.setdefault("profile_retry", {})[k] = (ck, time.monotonic() + PROFILE_RETRY_S)
             if prof is not None and publish:
                 self.__dict__.setdefault("profiles", {}).setdefault(ck, prof)
@@ -11561,6 +11590,7 @@ class ChainView:
         self.lock = threading.Lock()
         self._mapped = {}           # (store region, pid, id(xy)) -> (xy ref, mapped part, S4 source heights)
         self._piers = {}            # store region -> (version, mapped piers, mapped beams)
+        self.CANON_LOAD = getattr(cs.cls, 'CANON_LOAD', False)
         self.specs_of, self.parts_of = cs.cls.specs_of, cs.cls.parts_of
         self.keys_of = getattr(cs.cls, "keys_of", None)
 
@@ -11591,9 +11621,9 @@ class ChainView:
                 if bs[i] is None:
                     continue
                 fid = str(feats.ids[i])
-                if fid in replaced or (features is not None and roadsys.feature(fid) not in features):
+                if features is not None and roadsys.feature(fid) not in features:
                     continue
-                for j, ring in _keyed(self.keys_of, self.parts_of, feats, i):
+                for j, ring in _owned_parts(self, feats, i, replaced):
                     cand.append((fid, j, ring, i))
             if not cand:
                 continue
@@ -11697,9 +11727,7 @@ class ChainView:
                 if bs[i] is None:
                     continue
                 fid = str(feats.ids[i])
-                if fid in replaced:
-                    continue
-                for j, ring in _keyed(self.keys_of, self.parts_of, feats, i):
+                for j, ring in _owned_parts(self, feats, i, replaced):
                     ll = np.asarray(ring, np.float64)
                     if len(ll) < 2:
                         continue
@@ -13828,6 +13856,15 @@ BOX_FLOOR_PAD_M = 0.3       # m an underwater floor's slab reaches past its carr
                             # tunnel's floor): Paris's slabs reached into other floors' gaps, 4 -> 61 crack points
 
 
+def _usable_deck_heights(z):
+    """Also guard external/alternate profile providers at the last point before clipping."""
+    if np.isfinite(z).all():
+        return True
+    import revisit
+    revisit.fault(here=True)
+    return False
+
+
 def _bridge_chunks(frame, bseen, elev, exact, bridges=None, cells=None, walks=None, shift_of=None, width_of=None,
                    context_of=None, context_m=None, left_hand=False, country=None, sheet_marks=None, surface=None,
                    millau=None, reserved=None):
@@ -13876,13 +13913,13 @@ def _bridge_chunks(frame, bseen, elev, exact, bridges=None, cells=None, walks=No
         def take(box_):
             # (BNE_ROADSHAPE=decks: each part with its shape, from the store its line comes from)
             rows = [(fid, spec, np.c_[xy, z], lon, rec) for fid, spec, xy, z, lon, rec in
-                    bridges.parts_shaped(cells, box_) if np.isfinite(z).all()]
+                    bridges.parts_shaped(cells, box_) if _usable_deck_heights(z)]
             return [r[:4] for r in rows], [r[4] for r in rows]
         if shaped:
             got, shapes = take(near)
         else:
             got = [(fid, spec, np.c_[xy, z], lon) for fid, spec, xy, z, lon in bridges.parts(cells, near)
-                   if np.isfinite(z).all()]
+                   if _usable_deck_heights(z)]
         if any(dnp.norm(np.diff(p[:, :2], axis=0), axis=1).sum() <= roadmesh.JUNCTION_MAX_PART_M
                for _fid, _sp, p, _lon in got):
             # A short branch can meet its fork outside the usual parapet context. Both tiles need all incident
@@ -13919,7 +13956,7 @@ def _bridge_chunks(frame, bseen, elev, exact, bridges=None, cells=None, walks=No
             else:
                 got = [(fid, spec, np.c_[xy, z], lon) for fid, spec, xy, z, lon in
                        bridges.parts(cells, (x0 - margin, y0 - margin, x1 + margin, y1 + margin))
-                       if np.isfinite(z).all()]
+                       if _usable_deck_heights(z)]
         dd = getattr(bridges, "depth_of", None)
         # (BNE_ROADSHAPE=sheet: the forks from their own wider input, never drawn: _sheet_window_parts)
         # (no cost where no fork can touch the tile: every tile a fork reaches draws its one-way branch)
@@ -13935,13 +13972,13 @@ def _bridge_chunks(frame, bseen, elev, exact, bridges=None, cells=None, walks=No
                 shapes_in_window = solved = None
                 if shaped:
                     records = [(fid, sp, np.c_[xy, z], lon, shape, isinstance(z, _SurfaceHeights)) for fid, sp, xy, z, lon, shape in
-                               bridges.parts_shaped(full_cells, bbox) if np.isfinite(z).all()]
+                               bridges.parts_shaped(full_cells, bbox) if _usable_deck_heights(z)]
                     parts = [r[:4] for r in records]
                     shapes_in_window = [r[4] for r in records]
                     solved = [r[5] for r in records]
                 else:
                     parts = [(fid, sp, np.c_[xy, z], lon) for fid, sp, xy, z, lon in
-                             bridges.parts(full_cells, bbox) if np.isfinite(z).all()]
+                             bridges.parts(full_cells, bbox) if _usable_deck_heights(z)]
                 context = context_of(full_cells) if context_of else (walks or {}, shift_of, width_of)
                 return roadsurf3_decks.prepare(parts, shapes_in_window, exact, context, dd, frame, country,
                                                surface["cell_fn"], surface.get("lane_memo"), solved)
@@ -14008,7 +14045,7 @@ def _bridge_chunks(frame, bseen, elev, exact, bridges=None, cells=None, walks=No
     for (fid, spec, xy, lon), z in zip(parts, zs):
         g = gz[k:k + len(xy)]
         k += len(xy)
-        if not np.isfinite(z).all():
+        if not _usable_deck_heights(z):
             continue
         # never below the ground under it (2026-10-11: abutments on low spots buried decks), then
         # smoothed along it like a road profile (the ends keep their heights: the abutments)
