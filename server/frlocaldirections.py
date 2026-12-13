@@ -17,7 +17,7 @@ import geotiles
 import signplacement
 import townsigns
 
-SIGNATURE = 'fr-local-directions-29'
+SIGNATURE = 'fr-local-directions-30'
 CHECKED_ROUTING = 6     # the priority catalogue's routing version whose route faces compare competing turns
 SOURCE_ORDER = {'reviewed': -1, 'relation': 0, 'road': 1, 'route': 2, 'legacy_route': 3, 'network': 4}
 LOCAL = frozenset(
@@ -618,7 +618,7 @@ def fallback_context(roads, box, french=None):
     count = 0
     lo, hi = np.asarray(box[:2])-ADVANCE_REACH_M, np.asarray(box[2:])+ADVANCE_REACH_M
     for _, spec, line, _ in roads:
-        if spec.kind != 'paved' or spec.cls not in THROUGH or spec.link or len(line) < 2:
+        if spec.kind != 'paved' or spec.cls not in LOCAL_DECISIONS or len(line) < 2:
             continue
         near = tuple(point for point in (line[0], line[-1]) if _near_box(box, point, ADVANCE_REACH_M))
         if not near:
@@ -628,27 +628,45 @@ def fallback_context(roads, box, french=None):
                 continue
             near = (line[at[0]], line[at[-1]])
         count += 1
-        if not major and spec.cls in MAJOR_JUNCTION_ROADS:
+        if not major and (spec.cls in RING_THROUGH or count >= 3):
             major = french is None or any(french(*point) for point in near)
         if count >= 2 and major:
             return True
     return False
 
 
-def _decision_legs(graph, box, *, branches=THROUGH, approaches=MAJOR_JUNCTION_ROADS):
+def _junction_arms(graph, endpoint):
+    """Use one vertex per feature part. Densely sampled bends often have
+    several vertices inside the endpoint tolerance, including tiny artificial
+    reverse arms where a slip reaches a merge.
+    """
+    best = {}
+    for arm in graph.arms(endpoint.vertex[:2], 1.8):
+        if arm.ring or not _connected(endpoint, arm):
+            continue
+        distance = _length(endpoint.vertex[:2] - arm.vertex[:2])
+        key = (not arm.end, distance)
+        if arm.part not in best or key < best[arm.part][0]:
+            best[arm.part] = key, [arm]
+        elif key == best[arm.part][0]:
+            best[arm.part][1].append(arm)
+    return [arm for _, rows in best.values() for arm in rows]
+
+
+def _decision_legs(graph, box, *, branches=THROUGH, approaches=MAJOR_JUNCTION_ROADS, public=False):
     """Discover true T-junctions and crossroads on the local through network."""
     seen = set()
     for part, (spec, line, way, ring) in enumerate(graph.parts):
-        if ring or spec.link or spec.cls not in branches:
+        if ring or (spec.link and not public) or spec.cls not in branches:
             continue
         for sense, away in ((1, line), (-1, line[::-1])):
             if not _near_box(box, away[0], ADVANCE_REACH_M):
                 continue
             endpoint = Arm(part, spec, away, way, sense, False, True)
-            options = {arm.key: arm for arm in graph.arms(away[0, :2], 1.8)
-                       if _connected(endpoint, arm) and not arm.ring and not arm.spec.link}
+            options = {arm.key: arm for arm in _junction_arms(graph, endpoint)
+                       if public or not arm.spec.link}
             key = frozenset(options)
-            if key in seen or not 3 <= len(key) <= 4 or len({arm.part for arm in options.values()}) < 2:
+            if key in seen or len(key) < 3 or len({arm.part for arm in options.values()}) < 2:
                 continue
             inbound = [arm for arm in options.values() if arm.spec.cls in approaches and arm.allows(False)]
             if not inbound:
@@ -921,7 +939,216 @@ def _complete_local_destinations(frame, graph, legs, sites, box, french, labels,
         site.outlets.extend(additions)
 
 
-def _sites(frame, graph, data, box, french, route_tags=None, *, possible=False, town_entries=None):
+def _public(graph, arm):
+    tags = graph.route_tags.get(graph.ids[arm.part], {})
+    return (not arm.ring and arm.spec.cls in LOCAL_DECISIONS and not tags.get('roundabout_restricted')
+            and not tags.get('expressway'))
+
+
+def _access_legs(graph, branch):
+    """Directed outgoing roads at the other end of a connector, excluding U-turns."""
+    end = replace(branch, line=branch.line[::-1], sense=-branch.sense, end=True)
+    travel = _incoming_direction(end)
+    return [leave for leave in _junction_arms(graph, end)
+            if leave.part != branch.part and leave.allows(True)
+            and _public(graph, leave) and _turn(end.vertex[:2], travel, leave, False)[0]]
+
+
+def _destination(graph, arm, labels, entries, remaining=420., used=()):
+    """Bind the first verified destination to a driven path. At a fan-out
+    a common legend is usable only if *every* continuation reaches it.
+    """
+    if arm.part in used or len(used) >= 6 or remaining < 0.:
+        return None
+    fid = graph.ids[arm.part]
+    tag = graph.route_tags.get(fid, {})
+    direct = tag.get('guidance', {}).get(arm.sense, {}).get('destination')
+    if direct and '|' not in direct:
+        if names := _legends(direct):
+            return dict(names=names, evidence='destination', via=[fid])
+    if panel := _downstream_label(graph, arm, labels, strict=True) or _entry_label(graph, arm, entries):
+        return dict(names=list(panel['names']), evidence='connected_sign', via=[fid], ref=panel.get('ref', ''))
+    refs = frrouterefs.labels(tag.get('destination_refs_by_dir', {}).get(arm.sense, ()))
+    refs = refs or frrouterefs.labels(tag.get('ref'))
+    if refs:
+        return dict(names=list(refs[:2]), evidence='route', via=[fid])
+    length = furniture._arclen(arm.line)[-1]
+    name = tag.get('name')
+    if name and not arm.spec.link and (length >= 55. or arm.spec.cls in MAJOR_JUNCTION_ROADS):
+        # Never use a cul-de-sac as an inferred destination just for its street name.
+        if arm.spec.cls in ('unclassified', 'residential', 'living_street') and not _access_legs(graph, arm):
+            return None
+        return dict(names=[name], evidence='street', via=[fid], terminal=arm)
+    if length >= remaining or not (arm.spec.oneway or arm.spec.link or length <= 95.):
+        return None
+    onward = _access_legs(graph, arm)
+    if not 1 <= len(onward) <= 3 or len(onward) > 1 and len(used) >= 3:
+        return None
+    rows = [_destination(graph, edge, labels, entries, remaining-length, (*used, arm.part)) for edge in onward]
+    if not all(rows) or any(row['names'] != rows[0]['names'] for row in rows[1:]):
+        return None
+    if len(rows) > 1:
+        return dict(names=rows[0]['names'], evidence='common_route', via=[fid])
+    return dict(rows[0], via=[fid, *rows[0]['via']])
+
+
+def _legends(text):
+    return list(dict.fromkeys(item.strip() for item in text.split(';')
+                              if 1 < len(item.strip()) <= 55 and item.strip().lower() != 'none'))[:3]
+
+
+def _lane_guidance(graph, approach):
+    tags = graph.route_tags.get(graph.ids[approach.part], {})
+    hints = tags.get('guidance', {}).get(-approach.sense, {})
+    turns = hints.get('turn_lanes', '').split('|')
+    names = hints.get('destination_lanes', '').split('|')
+    if approach.spec.oneway and approach.spec.lanes and len(turns) != approach.spec.lanes:
+        return {}
+    by_turn = {}
+    for index, text in enumerate(turns):
+        for movement in text.split(';'):
+            turn = {'through': 'straight', 'left': 'left', 'right': 'right',
+                    'slight_left': 'left', 'slight_right': 'right'}.get(movement)
+            if turn:
+                lanes, targets = by_turn.setdefault(turn, ([], []))
+                lanes.append(index + 1)
+                if len(turns) == len(names) and ';' not in text:
+                    targets.extend(_legends(names[index]))
+    return by_turn
+
+
+def _outbound_turns(approach, legs):
+    travel = _incoming_direction(approach)
+    turns = {}
+    for leave in legs:
+        if leave.key == approach.key or not leave.allows(True):
+            continue
+        turn, angle = _turn(approach.vertex[:2], travel, leave, False)
+        if turn:
+            turns[leave.key] = turn, angle
+    # A shallow slip may start almost tangent to a through lane. Compare
+    # both actual rays instead of giving the driver two straight arrows.
+    straight = sorted((abs(a), a, k) for k, (t, a) in turns.items() if t == 'straight')
+    if len(straight) > 1:
+        _, axis, _ = straight[0]
+        for _, angle, key in straight[1:]:
+            if abs(angle-axis) >= 5.:
+                turns[key] = ('left' if angle > axis else 'right'), angle
+    return turns
+
+
+def _guide_id(frame, graph, arm):
+    lat, lon, _ = frame.enu_to_geodetic(*arm.vertex)
+    return f'junction/{graph.ids[arm.part]}/{lon:.7f},{lat:.7f}/{arm.sense}'
+
+
+def _road_details(graph, arm):
+    fid = graph.ids[arm.part]
+    tags = graph.route_tags.get(fid, {})
+    return dict(fid=fid, way=arm.way, cls=arm.spec.cls, ref=tags.get('ref', ''), name=tags.get('name', ''),
+                lanes=arm.spec.lanes, oneway=arm.spec.oneway, dir=arm.sense)
+
+
+def _local_choices(frame, graph, legs, sites, french, labels, entries, audit):
+    """Only supplement decisions without a reviewed or mapped approach plan."""
+    legs = [a for a in legs if _public(graph, a)]
+    if len(legs) < 3:
+        return
+    guided = {}
+    for approach in legs:
+        if not approach.allows(False) or not french(*approach.vertex):
+            continue
+        turns = _outbound_turns(approach, legs)
+        if len(turns) < 2:
+            continue
+        known = sites.get(approach.key)
+        if known and (known.ring or known.plan.get('reviewed') or not known.outlets
+                      or not all(panel.get('legacy_priority') for _, panel in known.outlets)):
+            continue
+        signed = {(arm.part, arm.sense): panel for arm, panel in known.outlets} if known else {}
+        ident = known.plan['id'] if known else _guide_id(frame, graph, approach)
+        lanes = _lane_guidance(graph, approach)
+        outlets = []
+        branches = []
+        directions = [t for t, _ in turns.values()]
+        split = len(legs) > 4 or any(a.spec.link or a.spec.oneway for a in legs)
+        for leave in legs:
+            if leave.key not in turns:
+                continue
+            turn, angle = turns[leave.key]
+            numbers, names = lanes.get(turn, ([], []))
+            signed_panel = signed.get((leave.part, leave.sense))
+            if known and signed_panel is None:
+                continue  # Do not override the catalogue's permitted movements.
+            if leave.key not in guided:
+                guided[leave.key] = _destination(graph, leave, labels, entries)
+            data = guided[leave.key]
+            if signed_panel:
+                data = dict(signed_panel, evidence='matched_route', via=[graph.ids[leave.part]])
+            if names and directions.count(turn) == 1:
+                data = dict(names=list(dict.fromkeys(names)), evidence='destination_lanes', via=[graph.ids[leave.part]])
+            if audit is not None:
+                branch = _road_details(graph, leave)
+                branch.update(turn=turn, lanes=numbers, names=[], source='unknown')
+                if data:
+                    branch.update(names=data['names'], source=data['evidence'], via=data['via'])
+                branches.append(branch)
+            if data and directions.count(turn) == 1:
+                outlets.append((leave, dict(data, source='route', live_destination=True, guide_turn=turn,
+                                             itinerary=turn == 'straight', guide_lanes=numbers)))
+        # A shared street name need not mean the same route. When both exits
+        # lead to opposite stretches of a named road, use the proven outward
+        # heading of each stretch to qualify the name, or withhold both.
+        _distinct_headings(outlets)
+        if audit is not None:
+            for leave, panel in outlets:
+                for branch in branches:
+                    if branch['fid'] == graph.ids[leave.part] and branch['dir'] == leave.sense:
+                        branch['names'] = panel['names']
+            incoming = _road_details(graph, approach)
+            incoming['dir'] = -approach.sense
+            audit[approach.key] = dict(id=ident, at=approach.vertex.tolist(), incoming=incoming,
+                                        junction='channelized' if split else 'intersection', branches=branches,
+                                        status='rejected', reason='missing_destination', emitted=[])
+        if not outlets or not any(panel['guide_turn'] != 'straight' for _, panel in outlets):
+            continue
+        if all(a.spec.cls in ('residential', 'living_street') for a in legs) and all(
+                p['evidence'] == 'street' for _, p in outlets):
+            continue
+        # Existing placement tests preserve signed rural and reviewed distances.
+        plan = dict(known.plan if known else {}, id=ident, junction='intersection', guided=True, channelized=split)
+        if approach.spec.kmh:
+            plan['advance_m'] = min(115., max(70., round(approach.spec.kmh * 1.25)))
+        sites[approach.key] = Site(plan, approach, outlets, False)
+
+
+def _distinct_headings(outlets):
+    groups = {}
+    for _, panel in outlets:
+        groups.setdefault(tuple(panel['names']), []).append(panel)
+    drop = set()
+    for rows in groups.values():
+        if len(rows) < 2:
+            continue
+        headings = []
+        for panel in rows:
+            if panel['evidence'] != 'street':
+                break
+            out = panel['terminal'].line
+            point, _ = furniture._at(out, np.array([100.]))
+            x, y = point[0, :2] - out[0, :2]
+            if max(abs(x), abs(y)) < 45.:
+                break
+            headings.append(('Est' if x > 0 else 'Ouest') if abs(x) > abs(y) else ('Nord' if y > 0 else 'Sud'))
+        if len(set(headings)) != len(rows):
+            drop.add(tuple(rows[0]['names']))
+        else:
+            for panel, heading in zip(rows, headings):
+                panel['names'] = [panel['names'][0] + ' ' + heading]
+    outlets[:] = [(leave, panel) for leave, panel in outlets if tuple(panel['names']) not in drop]
+
+
+def _sites(frame, graph, data, box, french, route_tags=None, *, possible=False, town_entries=None, audit=None):
     """Keep surveyed movements first, then complete decisions at the same live junction."""
     sites = {}
     junctions = {}
@@ -988,7 +1215,7 @@ def _sites(frame, graph, data, box, french, route_tags=None, *, possible=False, 
             legs = {arm.key: arm for arm in connected if not arm.ring}
             if plan.get('junction') == 'mini':
                 mini_arms.update(legs)
-            if 3 <= len(legs) <= 4:
+            if len(legs) >= 3:
                 _, known = junctions.setdefault(frozenset(legs), (legs.values(), []))
                 known.extend(outlets)
 
@@ -1102,6 +1329,10 @@ def _sites(frame, graph, data, box, french, route_tags=None, *, possible=False, 
         # Identify each separately matched outlet on the diagram by its arm.
         site.outlets = [(arm, dict(panel, exit=arm.key)) for arm, panel in site.outlets]
         site.network = tuple((arm, dict(panel, exit=arm.key)) for arm, panel in site.network)
+    if possible and (route_tags or entries or labelled or audit is not None):
+        for key, legs in _decision_legs(graph, box, branches=LOCAL_DECISIONS, approaches=LOCAL_DECISIONS, public=True):
+            if not key.intersection(mini_arms):
+                _local_choices(frame, graph, legs, sites, french, labelled, entries, audit)
     return sites.values(), rings.values(), outlet_routes
 
 
@@ -1474,6 +1705,7 @@ def _panels(at, approach, outlets, urban, locality, diagram_turns=None):
         if approach.key == leave.key:
             continue
         turn, angle = _turn(at, travel, leave, 'exit' in panel)
+        turn = panel.get('guide_turn', turn)
         if panel['source'] == 'network' and diagram_turns and leave.key in diagram_turns:
             turn, angle = diagram_turns[leave.key]
         if panel['source'] == 'reviewed':
@@ -1717,6 +1949,8 @@ def _direction_record(ident, kind, layout, position, surveyed=False, support=Non
                 **({'colour': colour} if (colour := frroadmesh._local_colour(panel, names[0])) != 'white' else {}),
                 **({'symbol': symbol} if (symbol := frroadmesh._direction_symbol(panel, names[0])) else {}),
                 **({'itinerary': True} if panel.get('itinerary') else {}),
+                **({'lanes': panel['guide_lanes']} if panel.get('guide_lanes') else {}),
+                **({'evidence': panel['evidence']} if panel.get('evidence') else {}),
                 **({'route': panel['cartouche']} if panel.get('cartouche') else {}),
                 **({'routes': list(panel['routes'])} if len(panel.get('routes') or ()) > 1 else {}),
                 **({'distance_km': distances} if any(distances) else {}),
@@ -2005,11 +2239,12 @@ def add(
     city_service_sources=None,
     layered_islands=(),
     covered_routes=(),
+    diagnostics=None,
 ):
     if not roads or not any(sp.cls in RING_ROADS and sp.kind == 'paved' for _, sp, _, _ in roads):
         return []
     data = nearby(frame, box) if data is None else data
-    if not data and not route_tags:
+    if not data and not route_tags and diagnostics is None:
         # A tile without signed plans or rings can only produce a board
         # from a verified town entry. Avoid building the road graph when
         # the caller has already checked the catalogue and found none.
@@ -2024,8 +2259,9 @@ def add(
     ground_roads = [*roads, *context_roads]
     route_tags = route_tags or {}
     graph = RoadGraph(ground_roads, way_ids, roundabouts, route_tags)
+    audit = {} if diagnostics is not None else None
     found, rings, outlet_routes = _sites(frame, graph, data, box, french, route_tags,
-                                         possible=possible, town_entries=town_entries)
+                                         possible=possible, town_entries=town_entries, audit=audit)
     sites = {site.approach.key: site for site in found}
     import frroundaboutservices
 
@@ -2034,6 +2270,25 @@ def add(
         city_service_sources)
     _roundabout_approaches(frame, graph, rings, sites, box, french, route_tags, outlet_routes)
     sign_islands = list(_sign_islands(graph, rings, ground_roads, box, layered_islands))
+    if audit is not None:
+        for site in sites.values():
+            arm = site.approach
+            if arm.key in audit:
+                audit[arm.key]['reason'] = 'placement_or_owner'
+                continue
+            incoming = _road_details(graph, arm)
+            incoming['dir'] = -arm.sense
+            branches = []
+            for leave, panel in (*site.outlets, *site.network):
+                turn, _ = _turn(arm.vertex[:2], _incoming_direction(arm), leave, site.ring)
+                details = _road_details(graph, leave)
+                details.update(turn=panel.get('survey_turn', turn), names=panel['names'],
+                               source=panel['source'], lanes=[])
+                branches.append(details)
+            audit[arm.key] = dict(id=site.plan['id'], at=arm.vertex.tolist(), incoming=incoming,
+                                  junction='roundabout' if site.ring else 'intersection', branches=branches,
+                                  status='rejected', reason='placement_or_owner', emitted=[])
+        diagnostics.extend(audit.values())
     if not sites and not sign_islands and not outlet_routes and not any(known for _, known in rings):
         return []
     pavement = signplacement.pavement(
@@ -2056,7 +2311,11 @@ def add(
         urban = _urban(frame, at, site.approach.spec, urban_fn)
         locality = _settlement(at[:2], urban, places)
         rural = _rural_choice(site, urban, graph, route_tags)
-        if rural:
+        if site.plan.get('guided'):
+            outlets = list(_attach_routes(graph, site.outlets, route_tags))
+            panels = list(_destination_colours(_panels(at[:2], site.approach, outlets, urban, locality)))
+            diagram_panels = panels
+        elif rural:
             outlets = [(leave, p) for leave, p in site.outlets if p['source'] == 'reviewed'] if site.plan.get('reviewed') else site.outlets
             if site.plan.get('route_cartouches', True):
                 outlets = list(_rural_outlets(graph, outlets, route_tags))
@@ -2125,17 +2384,22 @@ def add(
                     break
                 hit = None
         if hit is not None:
-            p, into, surveyed_position, _, yield_top = hit
+            p, into, surveyed_position, station, yield_top = hit
             frroadmesh.local_direction(mesh, p, into, layout, yield_top=yield_top)
             occupied.append((p[:2], 5.0, None))
             local_count += 1
             result.append(_direction_record(plan['id'], 'direction', layout, p, surveyed_position,
                                             'yield' if yield_top is not None else None))
+            result[-1].update(into=into.tolist(), distance_to_entry_m=round(station, 2))
         if advance:
             fallback = None
             original_diagram = [panel for panel in diagram_panels if not panel.get('live_destination')]
             has_live = len(original_diagram) != len(diagram_panels)
-            if rural:
+            crossroads = rural and plan.get('channelized') and len({p['turn'] for p in diagram_panels}) >= 2
+            if crossroads:
+                diagram = frroadmesh.roundabout_layout([dict(p, exit=(p['turn'],)) for p in diagram_panels])
+                width_at = 1
+            elif rural:
                 # Avoid drawing a second board for an estimated destination at
                 # a junction whose roads have no corroborating route or sign.
                 if not any(p.get('cartouche') or p.get('live_destination') or p['source'] in ('reviewed', 'relation', 'road')
@@ -2196,16 +2460,18 @@ def add(
             occupied.append((p[:2], 18.0, None))
             if rural:
                 rural_advances += 1
+            if rural and not crossroads:
                 frroadmesh.rural_advance(mesh, p, into, diagram)
                 result.append(dict(_direction_record(plan['id']+'/advance', 'direction-advance', diagram, p),
                                    into=into.tolist(), distance_to_entry_m=round(station)))
                 continue
             frroadmesh.roundabout(mesh, p, into, diagram, distance_m=round(station),
-                                  straight_stub=plan.get('straight_stub', False))
+                                  straight_stub=plan.get('straight_stub', False), crossroads=crossroads)
             result.append(
                 {
-                    'id': plan['id'] + '/roundabout',
-                    'kind': 'roundabout-advance',
+                    'id': plan['id'] + ('/advance' if crossroads else '/roundabout'),
+                    'kind': 'direction-advance' if crossroads else 'roundabout-advance',
+                    **({'family': 'D42a'} if crossroads else {}),
                     'pos': p.tolist(),
                     'into': into.tolist(),
                     'name': ' / '.join(', '.join(panel['names']) for panel in diagram[0].values() if panel['names']),
@@ -2220,4 +2486,12 @@ def add(
                     ],
                 }
             )
+    if audit is not None:
+        records_by_id = {}
+        for record in result:
+            records_by_id.setdefault(record['id'], []).append(record)
+        for row in audit.values():
+            emitted = [r for suffix in ('', '/advance', '/roundabout') for r in records_by_id.get(row['id']+suffix, ())]
+            if emitted:
+                row.update(status='emitted', reason=None, emitted=emitted)
     return result

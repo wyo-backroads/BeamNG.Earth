@@ -836,7 +836,7 @@ def _roundabout_label(mesh, label, x, z, width, detailed):
                       x=x+gap/2, face_y=face_y)
 
 
-def roundabout(mesh, position, travel, layout, *, distance_m=None, straight_stub=False):
+def roundabout(mesh, position, travel, layout, *, distance_m=None, straight_stub=False, crossroads=False):
     """A diagrammatic advance board, built with the same lettering and metal as local signs."""
     exits, w, h = layout
     bottom = 1.48
@@ -864,11 +864,16 @@ def roundabout(mesh, position, travel, layout, *, distance_m=None, straight_stub
 
     radius = _ROUNDABOUT_RING_M if detailed else .34
     stroke_half = .052 if detailed else .042
-    radians = np.deg2rad(np.linspace(-90., 243. if detailed else 203., 40 if detailed else 36))
-    circle = np.c_[dnp.cos(radians), dnp.sin(radians)]
-    for a, b in zip(circle, circle[1:]):
-        ink([ring + a*radius, ring + b*radius, ring + b*radius*.697, ring + a*radius*.697])
-    stroke(np.array([cx, bottom + .043]), ring + np.array([0., -.8*radius]), stroke_half)
+    # D42a uses the same arrow and legend layout as D42b, with a
+    # continuous approach stem instead of a circular carriageway.
+    if crossroads:
+        stroke(np.array([cx, bottom + .043]), ring, stroke_half)
+    else:
+        radians = np.deg2rad(np.linspace(-90., 243. if detailed else 203., 40 if detailed else 36))
+        circle = np.c_[dnp.cos(radians), dnp.sin(radians)]
+        for a, b in zip(circle, circle[1:]):
+            ink([ring + a*radius, ring + b*radius, ring + b*radius*.697, ring + a*radius*.697])
+        stroke(np.array([cx, bottom + .043]), ring + np.array([0., -.8*radius]), stroke_half)
     if straight_stub and 'straight' not in exits:
         stroke(ring + np.array([0., .8*radius]), ring + np.array([0., radius+.22]), stroke_half)
     for turn, panel in exits.items():
@@ -889,6 +894,8 @@ def roundabout(mesh, position, travel, layout, *, distance_m=None, straight_stub
                 ray = np.array([0., 1.])
                 label_x, label_z, limit = cx, bottom + 1.65, w - .4 - abs(cx)
             path = (ring + ray*(.81*radius), ring + ray*.69)
+        if crossroads:
+            path = (ring, *path[1:])
         end = path[-1]
         ray = end - path[-2]
         ray /= dnp.norm(ray)

@@ -168,6 +168,23 @@ def _road_access(features, i):
     return ''
 
 
+def _directed_guidance(f, i, spec):
+    """Keep lane order in the driving direction. Unqualified two-way tags are ambiguous."""
+    result = {}
+    for sense, suffix in ((1, '_forward'), (-1, '_backward')):
+        one = getattr(spec, 'oneway', False)
+        if one and getattr(spec, 'dir', 0) != sense:
+            continue
+        hints = {}
+        for key in ('turn_lanes', 'destination_lanes', 'destination'):
+            value = _value(f, i, 'osm_' + key + suffix) or (one and _value(f, i, 'osm_' + key))
+            if value:
+                hints[key] = value
+        if hints:
+            result[sense] = hints
+    return result
+
+
 def collect(sources, ids, way_ids, layers=(), *, roundabout_names=False):
     """Per feature ref string, verified expressway flag and optional mapped name."""
     wanted = {}
@@ -198,6 +215,8 @@ def collect(sources, ids, way_ids, layers=(), *, roundabout_names=False):
         name = _value(f, i, 'name') or (known[1] if known else '')
         route = {'ref': ';'.join(refs), 'expressway': flagged, 'name': name}
         if roundabout_names:
+            if spec.cls not in ('motorway', 'service') and (guidance := _directed_guidance(f, i, spec)):
+                route['guidance'] = guidance
             if _road_access(f, i) in RESTRICTED_ACCESS:
                 route['roundabout_restricted'] = True
             elif name and spec.cls in ROUNDABOUT_NAME_CLASSES and not spec.link:
@@ -229,7 +248,7 @@ def collect(sources, ids, way_ids, layers=(), *, roundabout_names=False):
                     route['destination_ref'] = destinations
         keep_name = name and (spec.cls == 'secondary' or 'roundabout_exit_name' in route)
         if (refs or flagged or 'linked_route' in route or 'destination_refs_by_dir' in route or keep_name
-                or route.get('roundabout_restricted')
+                or route.get('roundabout_restricted') or 'guidance' in route
                 or (spec.cls == 'motorway' and not spec.link)):
             result[fid] = route
     return result
