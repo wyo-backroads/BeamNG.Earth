@@ -77,9 +77,16 @@ class ShouldersTest(unittest.TestCase):
             deck = {'n': LINE*.1, 'w': 10.}
             rows = render(decks=[deck]) if name == 'decks' else render(roadside={'tunnels':[deck]})
             self.assertTrue(rows)
-            self.assertTrue(all(18. < abs(row[1]) < 70. for row in rows))
+            self.assertTrue(all(18. < abs(row[1]) < 90. for row in rows))
         wall = {'base': np.array([[-22., -10.], [22., -10.]]), 'thick': .35}
         self.assertTrue(render(roadside={'walls': [wall]}))
+
+    def test_portal_outlasts_trimmed_ground_section(self):
+        deck = {'n': np.array([[-100., 0., 0.], [0., 0., 0.]]), 'w': 10.}
+        apron = np.array([[26., 0., 0.], [33., 0., 0.]])
+        rows = render(line=apron, roadside={'tunnels': [deck]})
+        self.assertEqual(len(rows), 3)
+        self.assertTrue(all(r[1] > 26. for r in rows))
 
     def test_access_and_mapped_guard_have_priority(self):
         crossing = np.array([[0., 0., 0.], [0., -15., 0.]])

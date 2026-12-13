@@ -105,7 +105,11 @@ class Context:
         q = verge[selection, :2]
         normal = normals[selection]
         danger = _outside(line, stations[selection], side, fast)
-        danger |= self.structures.near(q, 22.)
+        # Solved floors and graded road fragments can end 20–30 m apart
+        # at a portal (the apron forms the intervening surface). A short
+        # remaining fragment still needs the full approach treatment.
+        approach = self.structures.near(q, 45.)
+        danger |= approach
         danger |= self.walls.near(q, reach)
         # Sample only outboard. The opposite carriageway must not trigger this test.
         danger |= self.traffic.near(q + normal * (reach/2.), reach/2., skip=fid)
@@ -119,4 +123,4 @@ class Context:
             # Abrupt steps, substantial fills over 25%, or a cut face in the safety zone.
             danger[need] = ((drops[:, 0] > 1.) | (drops.max(axis=1) > 4.)
                             | (drops[:, :3].min(axis=1) < -3.) | ~np.isfinite(z).all(axis=1))
-        return safe & droprails.runs(danger, lead=6)[owned-i0]
+        return safe & (approach | droprails.runs(danger, lead=6))[owned-i0]
