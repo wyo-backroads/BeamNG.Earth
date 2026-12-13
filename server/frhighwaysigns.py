@@ -616,6 +616,13 @@ def finalize(sign):
         direction = exits[0].get('side', sign.get('side', 1))
         main[0]['offset'] = -direction*(exits[0]['width']+.30)/2
         exits[0]['offset'] = direction*(main[0]['width']+.30)/2
+        if sign.get('fr_decision'):
+            # Recomposition at the final mesh export must retain paint-relative
+            # arrow positions even when one panel has much longer text.
+            for panel in panels:
+                for register in panel['fr_plan']['panels']:
+                    if register.get('arrow_lanes'):
+                        register['lane_centres'] = [x-panel['offset'] for x in panel['fr_lane_positions']]
         return sign
     for p in main:
         p['offset'] = 0.
@@ -930,7 +937,8 @@ def draw(mesh, plan, x=0., bottom=0.):
             toll_inset(mesh, legend_bottom-TOLL_BADGE_GAP-TOLL_BADGE_HEIGHT/2)
         n = p.get('arrow_lanes', 0)
         for i in range(n):
-            arrow(mesh, width*((i+.5)/n-.5), bottom+p['bottom']+.13, .68, colour=p['colour'])
+            x_arrow = p['lane_centres'][i] if 'lane_centres' in p else width*((i+.5)/n-.5)
+            arrow(mesh, x_arrow, bottom+p['bottom']+.13, .68, colour=p['colour'])
         if n == 2 and plan['lane_distance']:
             text(mesh, plan['lane_distance'], 0., bottom+p['bottom']+.35, .23, width/3, p['colour'], italic=True)
     route_cartouches(mesh, plan['route_rows'], bottom+plan['body_height']+.25)

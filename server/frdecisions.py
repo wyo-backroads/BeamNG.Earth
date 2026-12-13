@@ -1,0 +1,246 @@
+"""Fill gaps in French direction signing on proven, directed motorway approaches.
+
+The national graph is built offline. Only the local split and its incoming
+stations are read here. Never create a support from a map coordinate alone.
+"""
+import numpy as np
+
+import dnp
+import euguardrails
+import exitsigns
+import franceroads
+import frentrygantries
+import frhighwaysigns
+import frinterchange
+import frmotorway_layout
+import frsigndecks
+import signlayout
+import signmesh
+import throughsigns
+from frdecisiondata import query, version
+
+
+# IISR 5 arts 83-4/5 and IISR 7 art 115-3. The speed limit is a proxy
+# for V15. A short connector often lacks room for the unassigned 30 s board.
+LEAD = ((50, 39), (70, 78), (90, 117), (100, 156), (110, 195), (float('inf'), 234))
+MAX_LEAD = 700
+MARGIN = 135.   # includes the 100 m search window and the roadside board offset
+
+
+def _stations(row, arc):
+    length = float(arc[-1])
+    last = row['spans'][-1]
+    speed = last.get('kmh') or (70 if last['link'] else 130 if row['ref'].startswith('A') else 110)
+    lanes = [b['lanes'] for b in row['branches']]
+    assigned = all(lanes) and sum(lanes) == last['lanes'] and max(lanes) <= 5
+    final = 35 if speed <= 80 else 60
+    if assigned and all(b['names'] for b in row['branches']):
+        # Ground entry gantries with verified legends retain the original
+        # final station. On a bridge only the solved deck can hold a sign.
+        if not (row.get('verified') and not last['bridge']):
+            yield 'final', (final, final+10, final-10), True
+        lead = next(m for v, m in LEAD if speed <= v)
+        advance = final + lead * max(1, min(lanes))
+        # Choose the stage from source geometry before examining a tile.
+        # A distant tile cannot see a nearby deck and must not independently
+        # fall back to a second advance board for that same split.
+        assigned_stations = tuple(d for d in (advance, advance+12, advance-10)
+                                  if length-d >= 12 and any(s['lanes'] == sum(lanes)
+                                  and arc[s['start']] <= length-d < arc[s['end']] and not s['tunnel']
+                                  for s in row['spans']))
+        if assigned_stations:
+            yield 'advance', assigned_stations, True
+            return
+    # An unassigned split needs a diagram, not lane arrows.
+    advance = min(50*int((length-20)/50), 50*round(speed/3.6*30/50), MAX_LEAD)
+    if advance >= max(150, final+100):
+        yield 'advance', tuple(d for d in (advance, advance-50, advance-100) if d >= 150), False
+
+
+def _label(b):
+    # Four mentions of one colour per direction, in mapped order. Route
+    # evidence alone is useful on a diagram but cannot assign a lane.
+    names = list(dict.fromkeys(b['names']))[:4]
+    route = b['route']
+    return dict(ref='', direction='', names=names, routes=[route] if route else [],
+                fr_blocks=[dict(colour='blue', names=names, toll=b.get('toll', False))])
+
+
+def _overhead(frame, row, way, match, paved, box, elev, chunks, ident):
+    branches = row['branches']
+    counts = [b['lanes'] for b in branches]
+    count = sum(counts)
+    width = match[4]
+    if not all(b['names'] for b in branches):
+        return None, 'missing_lane_legend'
+    if frentrygantries._lane_count(match[2], way) != count or not frentrygantries.lanes_fit(width, count):
+        return None, 'lanes'
+    through = row['straight']
+    side = 1 if through == 0 else -1
+    labels = [_label(b) for b in branches]
+    labels[through]['fr_through_lane_count'] = counts[through]
+    labels[1-through]['fr_branch_lanes'] = counts[1-through]
+    boards = frhighwaysigns.planned_panels(labels[through], labels[1-through], count, '', side)
+    if len(boards) != 2:
+        return None, 'panels'
+    point, travel = match[2][6], match[3]
+    for support in ('gantry', 'cantilever'):
+        panels = [dict(p, fr_support=support) for p in boards]
+        obj = dict(id=ident, through={'main_ids': [way]})
+        sign = throughsigns._assembly(frame, obj, paved, point, travel, box, elev, chunks, None,
+                                     side=side, allow_outside=True, branch_panels=panels,
+                                     check_span=True, match=match)
+        if sign is None:
+            continue
+        # The destination text can be wider than its lane. Anchor arrows to
+        # the real paint and reject a panel too far off its own group of lanes.
+        sp = match[2][2]
+        if franceroads.motorway_mainline(sp) or franceroads.freeway_link(sp):
+            drive, _ = franceroads.paint_layout(sp._replace(width=width, lanes=count))
+        else:
+            drive = sp.drive_width or width
+        if drive < count * 3.:
+            return None, 'lane_width'
+        cursor = 0
+        for panel in sorted(sign['panels'], key=lambda p: p['offset']):
+            n = counts[1-through if panel['exit'] else through]
+            xs = [drive*((i+.5)/count-.5) for i in range(cursor, cursor+n)]
+            local = [x-panel['offset'] for x in xs]
+            if max(map(abs, local))+.46 > panel['width']/2:
+                return None, 'arrow_clearance'
+            panel['fr_lane_positions'] = xs
+            plan = panel['fr_plan']
+            if sum(p.get('arrow_lanes', 0) for p in plan['panels']) != n:
+                return None, 'arrow_count'
+            cursor += n
+        return sign, 'placed'
+    return None, 'clearance'
+
+
+def _diagram(frame, row, distance, match, paved, elev, chunks, ident, noise):
+    _, fid, near, travel, width = match
+    if near[2].deck or exitsigns._on_deck(near[6], chunks, 3.):
+        return None, 'deck'
+    a = row['straight']
+    main, turn = row['branches'][a], row['branches'][1-a]
+    side = 1 if a == 0 else -1
+    def legend(b):
+        return ([b['route']] if b['route'] else [], [signmesh.clean(n) for n in b['names'][:3]])
+    through = legend(main)
+    refs, names = legend(turn)
+    branches = [dict(side=side, routes=refs, names=names, number='', ramp_id=turn['way'])]
+    w, h = frinterchange._size('D42', branches, through)
+    obj = dict(id=ident, exit={'label': _label(turn)})
+    across = np.array([travel[1], -travel[0]])
+    at = near[6][:2]
+    outline = exitsigns._outlines(paved)
+    for verge in (2., 1.35, 3., 4., 5.5, 7.):
+        centre = at + across*(width/2.+verge+w/2.)
+        if not exitsigns._clear(centre, w/2+.5, outline) or exitsigns._on_deck(centre, chunks, w/2+1.):
+            continue
+        sign = exitsigns._make_sign(obj, 'advance', centre, travel, at, frame, elev, side, w, h,
+                                    f'{distance} m', distance, ground_clearance=1.1, french_shoulder=True)
+        if sign and (noise is None or noise.clear(sign, paved)):
+            return dict(sign, interchange='D42', branches=branches, through=through, fr_pavement=fid), 'placed'
+    return None, 'roadside_clearance'
+
+
+def _represented(existing, row, match):
+    # A support on a parallel road or the opposite carriageway cannot
+    # stand in for a guide on this pavement.
+    _, fid, near, travel, _ = match
+    branch_ids = {-b['way'] for b in row['branches']}
+    for sign in existing:
+        if sign.get('fr_unplaced') or not ('panels' in sign or 'label' in sign or 'interchange' in sign):
+            continue
+        if dnp.dot(travel, sign['travel']) < .85:
+            continue
+        delta = np.asarray(sign.get('road_point', sign['centre'])[:2]) - near[6][:2]
+        if dnp.norm(delta) > 80.:
+            continue
+        if (sign.get('fr_pavement') == fid or sign.get('id') in branch_ids or
+                sign.get('id') == -row['way'] or abs(dnp.dot(delta, [travel[1], -travel[0]])) < 3.):
+            return True
+    return False
+
+
+def placements(frame, context, box, elev, chunks=(), left_hand=False, existing=(), *,
+               diagnostics=None, owner_box=None, noise=None):
+    """Resolve the complete set of alternative stations before assigning tile ownership."""
+    if left_hand:
+        return []
+    x0, y0, x1, y1 = box
+    pad = MAX_LEAD + MARGIN
+    la, lo, _ = frame.enu_to_geodetic(np.array([x0-pad, x1+pad, x1+pad, x0-pad]),
+                                      np.array([y0-pad, y1+pad, y0-pad, y1+pad]), 0.)
+    found = query((lo.min(), la.min(), lo.max(), la.max()))
+    placed = []
+    for row in sorted(found, key=lambda r: (not r.get('verified'), r['id'])):
+        def record(reason, stage=None, distance=None, **extra):
+            if diagnostics is not None:
+                diagnostics.append(dict(id=row['id'], way=row['way'], reason=reason, stage=stage,
+                                        station_m=distance, **extra))
+
+        if not row['eligible']:
+            record(row['reason'] or 'missing_source')
+            continue
+        path = exitsigns._xy(frame, row['approach'])
+        geom = exitsigns._station_data(path)
+        arc = geom[2]
+        length = float(arc[-1])
+        for stage, distances, overhead in _stations(row, arc):
+            ident = -10**12-row['id']*2-int(stage == 'final')
+            for distance in distances:
+                at = length-distance
+                if at < 12.:
+                    record('short_approach', stage, distance)
+                    continue
+                q, travel, _ = exitsigns._station(path, at, geom)
+                if not (x0-MARGIN < q[0] < x1+MARGIN and y0-MARGIN < q[1] < y1+MARGIN):
+                    continue
+                span = next((s for s in row['spans'] if arc[s['start']] <= at < arc[s['end']]), None)
+                if not span or span['tunnel']:
+                    record('tunnel' if span else 'source', stage, distance)
+                    continue
+                if overhead and span['lanes'] != sum(b['lanes'] for b in row['branches']):
+                    record('unassigned', stage, distance)
+                    continue
+                lookback = exitsigns._station(path, at-50., geom)[0]
+                if dnp.dot(q-lookback, travel) < .92*dnp.norm(q-lookback):
+                    record('sightline', stage, distance)
+                    continue
+                paved = frsigndecks.pavements(context.pavements(frame, frinterchange._lonlat(frame, [q])),
+                                               chunks, links=True)
+                match = throughsigns._candidate(paved, q, travel, [span['way']], exact=True,
+                                                classes=('motorway', 'trunk'), link=span['link'])
+                if match is None or match[0] > frentrygantries.MATCH_M:
+                    record('pavement', stage, distance)
+                    continue
+                if _represented(existing, row, match):
+                    record('represented', stage, distance)
+                    break
+                if overhead:
+                    sign, reason = _overhead(frame, row, span['way'], match, paved, box, elev, chunks, ident)
+                else:
+                    sign, reason = _diagram(frame, row, distance, match, paved, elev, chunks, ident, noise)
+                if sign is None:
+                    record(reason, stage, distance)
+                    continue
+                if euguardrails.country_at(frame, sign['centre']) != 'FR':
+                    record('outside_france', stage, distance)
+                    continue
+                if not signlayout.owns(box, sign):
+                    record('tile_owner', stage, distance)
+                    break
+                if not frmotorway_layout._support_clear(sign, [*existing, *placed]):
+                    record('support_overlap', stage, distance)
+                    continue
+                sign.update(fr_decision=row['id'], fr_stage=stage, fr_station_m=distance, fr_way=span['way'],
+                            fr_lanes=frentrygantries._lane_count(match[2], span['way']))
+                if overhead:
+                    sign = frhighwaysigns.finalize(sign)
+                placed.append(sign)
+                owns = owner_box is None or signlayout.owns(owner_box, sign)
+                record('placed' if owns else 'tile_owner', stage, distance, centre=sign['centre'])
+                break
+    return placed

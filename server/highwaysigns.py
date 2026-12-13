@@ -28,7 +28,7 @@ import throughsigns
 import travelboards
 
 log = logging.getLogger('earthd.highwaysigns')
-FRANCE_LAYOUT_VERSION = 27
+FRANCE_LAYOUT_VERSION = 28
 FRANCE_OVERLAY_DIR = Path(__file__).with_name('data') / 'fr_signs'
 FRANCE_MATCH_M = 150.
 FRANCE_MAIN_TAGS = ('highway', 'ref', 'lanes', 'int_ref', 'oneway', 'motorroad', 'expressway')
@@ -301,6 +301,7 @@ class Source:
         if euguardrails.enabled():
             import frdestinationfallbacks
             import frdistanceboards
+            import frdecisions
             import frentrygantries
             import frhighwaysigns
             import frinterchange
@@ -318,7 +319,8 @@ class Source:
                       frdistanceboards.version(), frtollsource.version(), frsos.version(),
                       frscenery.version(), frnextservice.version(), frinterchange.version(), frrappel.version(),
                       frhighwaysigns.tourism_version(), frdestinationfallbacks.version(), frspeedsurvey.version(),
-                      frsubstitution.version(), frmillauapproachsigns.VERSION, frentrygantries.version())
+                      frsubstitution.version(), frmillauapproachsigns.VERSION, frentrygantries.version(),
+                      frdecisions.version())
         return (result,travelboards.version()) if self.boards is not None else result
 
     def french_overlay_version(self, frame, box):
@@ -615,6 +617,7 @@ def build_tile(md, frame, tx, ty, elev, chunks=(), left_hand=False, mph=True, ur
         if french:
             import euguardrails
             import frdistanceboards
+            import frdecisions
             import frentrygantries
             import frhighway_refs
             import frhighwaysigns
@@ -693,6 +696,12 @@ def build_tile(md, frame, tx, ty, elev, chunks=(), left_hand=False, mph=True, ur
             diagrams = _optional_french('interchange boards', frinterchange.placements, [],
                                         frame, extra, context, box, elev, chunks, left_hand, occupied, noise=noise)
             occupied += diagrams
+            decisions = _optional_french('motorway decisions', frdecisions.placements, [],
+                                         frame, context, box, elev, chunks, left_hand, occupied, noise=noise)
+            diagrams = diagrams + [s for s in decisions if 'interchange' in s]
+            overheads.extend(s for s in decisions if 'panels' in s)
+            frames = frames + [s for s in decisions if 'panels' in s]
+            occupied += decisions
             regulatory = _optional_french('exit and bridge signs', frregulatory.placements, [],
                                           frame, context, road_features, box, elev, chunks, left_hand, occupied)
             occupied += regulatory
