@@ -210,23 +210,16 @@ def enrich_refs(md, tile, rows):
                 row.update(ref=refs[row['fid']], ref_source='road_routes')
 
 
-def tile_rows(md, site, tile):
-    """Use the road worker's generated lanes, tunnel lining, parapet cuts and localized Forest rows."""
-    import blockworker
+def road_geometry(md, site, tile):
+    """Replay common road and bridge inputs for the protection and connectivity audits."""
+    from types import SimpleNamespace
     import countrybounds
-    import droprails
-    import euguardrails
     import frbridgerails
-    import frmedians
     import furniture
-    import guardrails
-    import medianbarriers
-    import medians
     import roadmesh
     import roads
     import roadsurf3
 
-    started, cpu = time.perf_counter(), time.process_time()
     frame, box = tile.frame, tile.box
     if countrybounds.bundled().at(frame.lat0, frame.lon0) != 'FR':
         raise ValueError('Outside France or missing regional country data')
@@ -260,6 +253,30 @@ def tile_rows(md, site, tile):
         [(fid, sp, xy, z) for fid, sp, xy, z, _ in pad_parts], near, box, bridges._ground, own=False, skip=marks)
     parapets = roadmesh.parapet_runs(chunks, ctx, ground=cover, pads=pads)
     frbridgerails.plan(frame, box, parapets, deck_parts)
+    return SimpleNamespace(cells=cells, bridges=bridges, chunks=chunks, ctx=ctx, cover=cover, near=near,
+                           marks=marks, widened=widened, walks=walks, gore=gore, walls=walls, drives=drives, ground=ground, drawn=drawn,
+                           deck_parts=deck_parts, tunnel_parts=tunnel_parts, pads=pads, parapets=parapets)
+
+
+def tile_rows(md, site, tile):
+    """Use the road worker's generated lanes, tunnel lining, parapet cuts and localized Forest rows."""
+    import blockworker
+    import droprails
+    import euguardrails
+    import frmedians
+    import guardrails
+    import medianbarriers
+    import medians
+    import roadmesh
+
+    started, cpu = time.perf_counter(), time.process_time()
+    frame, box = tile.frame, tile.box
+    _, infra, elev, q, _, _ = site
+    scene = road_geometry(md, site, tile)
+    near, deck_parts, tunnel_parts = scene.near, scene.deck_parts, scene.tunnel_parts
+    parapets, marks, chunks, ground = scene.parapets, scene.marks, scene.chunks, scene.ground
+    bridges, drives, walls, widened = scene.bridges, scene.drives, scene.walls, scene.widened
+    gore, walks = scene.gore, scene.walks
     decks = [dict(n=np.column_stack((xy, z)), w=sp.width) for _, sp, xy, z, _ in deck_parts]
     floors = [ch for ch in chunks if ch.get('tunnel') and ch.get('deck')]
     paved = [(np.asarray(c['n']), c['w']/2.) for c in drives if isinstance(c, dict) and 'n' in c and 'w' in c]
