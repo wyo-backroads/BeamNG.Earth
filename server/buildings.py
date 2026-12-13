@@ -6567,10 +6567,17 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
             cxy = np.asarray(ring, np.float64)[:, :2].mean(0)
             if any(lp.contains_points(cxy[None])[0] for lp in land_paths):
                 at = dict(at, _land="industrial")
-        if tank_paths is not None and look is None and str(at.get("class") or "") not in TANK_CLASSES:
+        if tank_paths is not None and look is None:
+            typed_tank = str(at.get("class") or "") in TANK_CLASSES
             cxy = np.asarray(ring, np.float64)[:, :2].mean(0)
             for t_, tp in enumerate(tank_paths):
                 if tp.contains_points(cxy[None])[0]:
+                    if typed_tank:
+                        import frstructureowners
+                        if not frstructureowners.tank_match(frame, [x0, y0], ring, tanks[t_][0]):
+                            continue
+                        tank_used.add(t_)
+                        break
                     tank_used.add(t_)
                     t_at = tanks[t_][1]
                     at = dict(at, **{k_: v_ for k_, v_ in t_at.items()

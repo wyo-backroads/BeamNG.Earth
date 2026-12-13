@@ -180,3 +180,19 @@ class SpecializedOwnershipTest(TestCase):
         self.assertEqual(len(items), 1)
         for mesh in (buildings.build(items), buildings.build(items, lite=True), buildings.collision_mesh(items)):
             self.assertGreater(np.asarray(mesh[0])[:, 0].min(), 70.)
+
+    def test_typed_tank_copy_consumed_once(self):
+        t = np.linspace(0, 2*np.pi, 25)
+        ring = 12.*np.column_stack((np.cos(t), np.sin(t))) + [100., 100.]
+        at = {'class': 'storage_tank', 'height': 14.}
+        layer = feats('buildings', [('tank', ring, at)], mg.POLYGON, self.frame)
+        with patch('franceroads.ON', True):
+            items = buildings.tile_buildings(self.frame, *self.tile, [layer], lambda x, y: x * 0.,
+                                             tanks=[(ring, at), (ring + [30., 0.], at)])
+        self.assertEqual([s.cls for s, _, _ in items], ['tank', 'tank'])
+        import frstructureowners
+        from types import SimpleNamespace
+        cell = SimpleNamespace(layers={'buildings': layer})
+        claims = list(frstructureowners.emitted_claims(self.frame, self.tile, [cell], items))
+        self.assertEqual([c.kind for c in claims], ['industrial_tank', 'industrial_tank'])
+        self.assertEqual(claims[0].aliases, ('tank',))

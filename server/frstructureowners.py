@@ -210,3 +210,50 @@ def pylons(frame, layers, infrastructure, claims):
                                             'bridge support', 'bridge structure'))
                     ids.update((left, right))
     return linked_parts(layers, ids)
+
+
+def tank_match(frame, origin, ring, other):
+    """A mapped tank can be classed as a tank by *both* inventories. Consume the
+    matching infrastructure record only for the same French vessel footprint."""
+    import worldprops
+    a, b = _box(ring), _box(other)
+    if a is None or b is None or not (.8 <= a[2]/b[2] <= 1.25 and .8 <= a[3]/b[3] <= 1.25):
+        return False
+    if dnp.hypot(*(a[0] - b[0])) > min(2., .25*b[3]):
+        return False
+    return worldprops._french_water(*worldprops._ll(frame, *(a[0] + origin)))
+
+
+def emitted_claims(frame, box, cells, items):
+    """Audit adapters for specialists which transform their footprint in place.
+    These already own collision and LOD selection in tile_buildings. This avoids
+    re-running the landmark, gallery and tank planners or masking their own input."""
+    import buildings
+    import worldprops as wp
+    for spec, _, _ in items:
+        if spec.cls in ('tank', 'cooling_tower'):
+            kind, generator, seat = 'industrial_tank', 'buildings', 'industrial pad'
+        elif spec.fr_arques or spec.fr_fourviere or spec.fr_landmark or spec.fr_historic:
+            kind, generator, seat = 'landmark', 'buildings', 'landmark foundation'
+        elif spec.fr_service and set(spec.fr_service.uses) & {'gallery', 'lobby'}:
+            kind, generator, seat = 'service_gallery', 'frairepont', 'motorway clearance'
+        else:
+            continue
+        ring = spec.ring + np.asarray(box[:2])
+        point = ring.mean(0)
+        aliases = set()
+        for cell in cells:
+            for layer in ('buildings', 'building_parts', 'infrastructure'):
+                f = cell.layers.get(layer)
+                if f is None:
+                    continue
+                bb = f.boxes(frame)
+                for i in np.flatnonzero((f.kind == mapgeom.POLYGON) & (bb[:, :2] <= point).all(1)
+                                        & (bb[:, 2:] >= point).all(1)):
+                    if layer == 'infrastructure' and _attr(f, i, 'class') not in buildings.TANK_INFRA:
+                        continue
+                    xy = wp._ring_xy(f, i, frame)
+                    if xy is not None and len(xy) >= 3 and buildings._inside(xy, point):
+                        aliases.update(wp._water_ids(f, i))
+        yield Claim(kind, generator, tuple(point), tuple(sorted(aliases)), (), tuple(map(tuple, ring)), seat,
+                    'specialized building mesh')
