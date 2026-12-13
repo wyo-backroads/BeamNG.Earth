@@ -1,4 +1,5 @@
 """Passenger-car movement restrictions used by the offline direction index."""
+import importlib.util
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -132,3 +133,29 @@ class MovementTest(unittest.TestCase):
         self.assertIn(10, check([1, 6, 2, 3], extra=[traffic('no_left_turn', [('n', 6, 'via')])]).blocked)
         for nodes in ([1, 3], [1, 4, 2, 3], [1, 2, 3, 6], [1, 6, 3, 2], [1, 6, 2, 6, 3]):
             self.assertIn(10, check(nodes).blocked)
+
+    @unittest.skipUnless(importlib.util.find_spec('osmium'), 'pyosmium data builder not installed')
+    def test_pbf_preserves_restriction_members_and_directional_sign_roles(self):
+        import osmium
+        from osmium.osm.mutable import Node, Relation, Way
+        tags = dict(highway='motorway_link', oneway='yes')
+        graph = [(w, nodes, tags) for w, nodes in WAYS]
+        with TemporaryDirectory() as tmp:
+            source = Path(tmp, 'movement.osm.pbf')
+            with osmium.SimpleWriter(str(source)) as writer:
+                access = {3: dict(barrier='lift_gate', motorcar='yes'), 5: dict(vehicle='private')}
+                for n in [1, 2, 3, 4, 5, 9]:
+                    writer.add_node(Node(id=n, location=(n / 1000, 49), tags=access.get(n, {})))
+                for w, nodes in WAYS:
+                    writer.add_way(Way(id=w, nodes=nodes, tags=tags))
+                writer.add_relation(Relation(id=70, tags={'type': 'restriction',
+                                                          'restriction:motor_vehicle': 'no_left_turn'},
+                                             members=[('w', 20, 'from'), ('n', 2, 'via'), ('w', 30, 'to')]))
+                writer.add_relation(Relation(id=80, tags=dict(type='destination_sign', destination='Cité'),
+                                             members=[('w', 20, 'from'), ('n', 2, 'intersection'), ('w', 40, 'to')]))
+            data = rules.MovementRules(rules.collect(graph, rules._entities(source, graph), 'sample'))
+        self.assertFalse(data.allows(20, 2, 30))
+        self.assertTrue(data.allows(20, 2, 40))
+        self.assertEqual(data.barriers, {5})
+        self.assertEqual(data.signs[0][1]['destination'], 'Cité')
+        self.assertEqual(data.signs[0][2], [('w', 20, 'from'), ('n', 2, 'intersection'), ('w', 40, 'to')])
