@@ -98,3 +98,19 @@ class MovementTest(unittest.TestCase):
         data = build(traffic('no_left_turn', [('w', 20, 'via')]))
         self.assertFalse(data.allows(20, 2, 30, traversed=(10, 20, 20)))
         self.assertTrue(data.allows(20, 2, 30, traversed=(10, 50, 20)))
+
+    def test_motorway_return_and_public_feeder_share_the_same_transfer(self):
+        # Topology excerpt from relation 6995433, © OpenStreetMap contributors
+        # via Geofabrik France 2026-12-12, ODbL 1.0. Intermediate nodes omitted.
+        junction = 1299228240
+        exit_way, access, entrance = 114770155, 114770162, 114770159
+        links = dict(highway='motorway_link', oneway='yes')
+        graph = [(exit_way, [1299228372, junction], links),
+                 (access, [587348091, junction], dict(links, oneway='no')),
+                 (entrance, [junction, 1299228233, 291577171], links)]
+        events = [('w', way, tags, nodes) for way, nodes, tags in graph]
+        events.append(('r', 6995433, dict(type='restriction', restriction='no_u_turn'),
+                       [('w', exit_way, 'from'), ('n', junction, 'via'), ('w', entrance, 'to')]))
+        data = rules.MovementRules(rules.collect(graph, events, 'Geofabrik France 2026-12-12'))
+        self.assertFalse(data.allows(exit_way, junction, entrance))
+        self.assertTrue(data.allows(access, junction, entrance))
