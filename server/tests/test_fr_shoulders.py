@@ -10,7 +10,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import euguardrails as eu
 import franceroads
 import geodesy
-import guardrails
 import roads
 
 FRAME = geodesy.EnuFrame(45., 1.5)

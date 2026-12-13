@@ -10,10 +10,10 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "server"))
-import franceroads as fr
-import frgore
-import frmedians
-import roads
+import franceroads as fr  # noqa: E402
+import frgore  # noqa: E402
+import frmedians  # noqa: E402
+import roads  # noqa: E402
 
 
 class MotorwayPaintTest(unittest.TestCase):
@@ -62,7 +62,7 @@ class MotorwayPaintTest(unittest.TestCase):
         assets = (ROOT / 'mod/beamng_earth/lua/ge/extensions/beamngEarth/europeRoadAssets.lua').read_text()
         for group, body in [('fr_j11','bne_fr_j11_white'),('fr_j12','bne_fr_j14_green')]:
             self.assertIn(body, materials)
-            self.assertTrue(next(l for l in assets.splitlines() if group + ' =' in l).endswith('true },'))
+            self.assertTrue(next(line for line in assets.splitlines() if group + ' =' in line).endswith('true },'))
             root = ET.parse(folder / ('bne_' + group + '.dae'))
             self.assertFalse(any('collision' in n.get('id', '').lower() for n in root.iter()))
             meshes = root.findall('.//{*}mesh')
