@@ -179,7 +179,14 @@ class MovementRules:
                             continue
                         next_ways = {sequence[i + 1]} if i < len(middle) else targets
                         for other in next_ways:
-                            for node in data['via'].get(f'{current}/{other}', ()):
+                            joins = data['via'].get(f'{current}/{other}', ())
+                            if not joins and rule.startswith('only_'):
+                                # An enforced continuation can disappear at
+                                # the edge of a partial extract. Never infer
+                                # an alternative turn through this corridor.
+                                self.blocked.add(first)
+                                self.block_reasons.setdefault(first, 'unresolved_mandatory_via')
+                            for node in joins:
                                 self._turns[(current, node)].append((tuple(sequence[:i]), rule, next_ways))
 
     def supplement(self, way, tags):

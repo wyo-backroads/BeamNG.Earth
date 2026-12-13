@@ -114,3 +114,8 @@ class MovementTest(unittest.TestCase):
         data = rules.MovementRules(rules.collect(graph, events, 'Geofabrik France 2026-12-12'))
         self.assertFalse(data.allows(exit_way, junction, entrance))
         self.assertTrue(data.allows(access, junction, entrance))
+
+    def test_required_via_way_outside_graph_is_not_a_legal_detour(self):
+        data = build(traffic('only_straight_on', [('w', 703, 'via')]))
+        self.assertFalse(data.allows(10, 1, 20))
+        self.assertTrue(data.allows(50, 1, 20))
