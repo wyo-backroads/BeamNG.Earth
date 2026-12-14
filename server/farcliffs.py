@@ -36,13 +36,14 @@ def normal_scale(tile_size):
     return scale
 
 
-def classify(built, frame, surface=None):
+def classify(built, frame, surface=None, *, audit=None):
     """Per-triangle family (-1 terrain, 0 default, 1 canyon, 2 arid), no network waits.
 
     Known exposed land qualifies globally. Missing land cover qualifies only in
     explicit canyon regions or the arid climate rule, so dry cliff coverage does
-    not depend on near-road land-cover prefetch. Sheer forest-labelled rim walls
-    qualify too; ordinary forest slopes and other known exclusions still win.
+    not depend on near-road land-cover prefetch. Forest walls need a sheer
+    face or a coherent steep core and a break in slope. An optional audit
+    records candidate evidence by original triangle index, before layout.
     """
     p, t = built.positions, built.tris
     labels = np.full(len(t), -1, np.int8)
@@ -51,20 +52,29 @@ def classify(built, frame, surface=None):
     index, centers, forest_wall = fast._ef.cliff_far_candidates(
         np.ascontiguousarray(p, float), np.ascontiguousarray(t, np.int64),
         built.size / (built.grid.shape[0] - 1))
-    if not len(index):
-        return labels
-    centers += np.asarray(built.pos)
-    lat,lon,_ = frame.enu_to_geodetic(*centers.T)
-    classes = np.zeros(len(index),np.uint8)
-    if surface is not None:
-        classes,_ = surface.classes(lat,lon,fetch=False)  # cached only; never fetches/waits
-    # WorldCover observes the canopy from above: trees on a rim can label the
-    # nearly vertical wall below as forest. Keep ordinary forest slopes excluded,
-    # but allow its existing terrain faces to carry the lightweight rock surface.
-    # This never permits crops, buildings, snow, water or wetlands.
-    families = clifftypes.far_families(lat, lon, classes, (*EXPOSED_CLASSES, FOREST_CLASS))
-    families[(classes == FOREST_CLASS) & ~forest_wall] = -1
-    labels[index] = families
+    classes = np.zeros(len(index), np.uint8)
+    complete = None
+    if len(index):
+        centers += np.asarray(built.pos)
+        lat, lon, _ = frame.enu_to_geodetic(*centers.T)
+        if surface is not None:
+            classes, complete = surface.classes(lat, lon, fetch=False)  # cached only
+        # WorldCover can see canopy over a rim. Every triangle still checks
+        # its own cover, including exclusions for crops, buildings and water.
+        families = clifftypes.far_families(lat, lon, classes, (*EXPOSED_CLASSES, FOREST_CLASS))
+        families[(classes == FOREST_CLASS) & ~forest_wall] = -1
+        labels[index] = families
+    if audit is not None:
+        # Measurement only. No vertex or label changes, no extra cover queries.
+        tri = p[t[index]]
+        normals = np.cross(tri[:, 1]-tri[:, 0], tri[:, 2]-tri[:, 0])
+        area = .5*np.sqrt(np.sum(normals*normals, axis=1))
+        selected = labels[index] >= 0
+        audit.update(index=index, cover=classes, complete=complete, forest_wall=forest_wall,
+                     labels=labels, area_m2=area, candidates=len(index), selected=int(selected.sum()),
+                     candidate_m2=float(area.sum()), selected_m2=float(area[selected].sum()),
+                     forest_rejected=int(((classes == FOREST_CLASS) & ~forest_wall).sum()),
+                     unknown=int((classes == 0).sum()))
     return labels
 
 

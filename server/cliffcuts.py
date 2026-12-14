@@ -3,7 +3,7 @@
 Road proximity alone is not evidence: a face must rise from the road bench,
 face the road, and break into gentler ground above it. All distances are metres.
 """
-from cliffsettings import CLIFF_KERNEL
+from cliffsettings import CLIFF_KERNEL, adaptive_available
 import math
 import dmath
 
@@ -18,7 +18,8 @@ REACH_M = 64.0
 SHOULDER_M = 3.0
 ROAD_LABEL_MARGIN_M = 24.0
 HIGHWAY_CLASSES = ('motorway', 'trunk', 'primary')
-RURAL_CLASSES = HIGHWAY_CLASSES + ('secondary', 'tertiary', 'unclassified', 'residential', 'service')
+MINOR_CUT_CLASSES = ('secondary', 'tertiary')
+RURAL_CLASSES = HIGHWAY_CLASSES + MINOR_CUT_CLASSES + ('unclassified', 'residential', 'service')
 PAVEMENT_VERTICAL_GUARD_M = 2.0
 ROAD_HEIGHT_STEP_M = 4.0
 CLEARANCE_BUCKET_M = 16.0
@@ -33,28 +34,28 @@ def road_groups(ground_roads, has_source):
     """Keep the urban-highway exception separate from ordinary rural cuts.
 
     The urban flag describes land cover along a road, not the origin of a wall.
-    Only major ground roads may use this exception, and only with source DEM
-    evidence. The caller supplies ground parts, never bridge decks.
+    Only major ground roads may use the road-label exception. A separate
+    minor-road group can use the stricter bare, source-backed detector only.
+    The caller supplies ground parts, never bridge decks.
     """
     import roads
     groups = []
-    for urban in (False, True):
+    for urban, allowed in ((False, RURAL_CLASSES), (True, HIGHWAY_CLASSES), (True, MINOR_CUT_CLASSES)):
         if urban and not has_source:
             continue
-        allowed = HIGHWAY_CLASSES if urban else RURAL_CLASSES
         selected = [(k, spec, pts) for k, (_, spec, pts, _) in enumerate(ground_roads)
                     if bool(spec.urban) == urban and spec.cls in allowed]
         if not selected:
             continue
         segments = roads._Segs({str(k): (pts[:, :2], spec.width/2) for k, spec, pts in selected})
-        highways = roads._Segs({str(k): (pts[:, :2], spec.width/2) for k, spec, pts in selected
-                               if spec.cls in HIGHWAY_CLASSES})
+        highways = None if allowed == MINOR_CUT_CLASSES else roads._Segs({
+            str(k): (pts[:, :2], spec.width/2) for k, spec, pts in selected if spec.cls in HIGHWAY_CLASSES})
         groups.append((urban, segments, highways))
     return groups
 
 
 def select_roads(h, classes, xs, ys, scale, centers, vertices, groups, blocked, backed=None,
-                 *, refine_source=False, continuity=False):
+                 *, refine_source=False, continuity=False, source=None):
     """Select each road group without letting rural evidence authorize urban fill.
 
     Urban cuts retain every profile/land-cover test and additionally require
@@ -62,18 +63,25 @@ def select_roads(h, classes, xs, ys, scale, centers, vertices, groups, blocked, 
     With refine_source, return separate rural/urban land domains so the caller
     can check source agreement on the finer mesh grid instead of stair-stepping
     that check on the detection grid. Urban land alone never authorizes fitting.
+    Pass the raw source grid for compact cuts only with structure clearance.
     """
     cuts = np.zeros_like(blocked, dtype=bool)
     domain = np.zeros_like(cuts)
     urban_domain = np.zeros_like(cuts)
+    if source is not None and not adaptive_available():
+        source = None
     for urban, segments, highways in groups:
         if urban and (backed is None or not (backed & ~blocked).any()):
             continue
-        labels = segments.near(vertices, ROAD_LABEL_MARGIN_M).reshape(h.shape)
-        corridor = highways.near(vertices, REACH_M).reshape(h.shape)
+        minor = highways is None
+        if minor and (source is None or not (classes == 60).any()):
+            continue
+        labels = segments.near(vertices, SHOULDER_M if minor else ROAD_LABEL_MARGIN_M).reshape(h.shape)
+        corridor = None if minor else highways.near(vertices, REACH_M).reshape(h.shape)
         excluded = blocked | ~backed if urban else blocked
         selected, land = select(h, classes, xs, ys, scale, centers, segments,
-                                excluded, labels, corridor, with_domain=True, continuity=continuity)
+                                excluded, labels, corridor, with_domain=True, continuity=continuity,
+                                source=source, minor=minor)
         cuts |= selected
         # An empty pass must not lend a permissive domain to another group.
         if selected.any():
@@ -179,18 +187,23 @@ def sustained(evidence, extent, slope, dx, dy, *, profiles=None):
 
 
 def select(h, classes, xs, ys, scale, centers, segments, blocked, road_labels, highway_corridor=None,
-           *, with_domain=False, continuity=False):
+           *, with_domain=False, continuity=False, source=None, minor=False):
     """Confirm road-to-crest profiles in the native detector on the shared lattice."""
     import fast
     fast.require(CLIFF_KERNEL, "cliff_cut_select")
     corridor = np.zeros(np.shape(h), bool) if highway_corridor is None else highway_corridor
     roads = np.column_stack((segments.a, segments.b, segments.h))
+    options = [True] if continuity else []
+    if source is not None:
+        options = [continuity, np.ascontiguousarray(source, float), minor]
+    elif minor:
+        raise ValueError('minor urban cuts require the source terrain')
     result, domain = fast._ef.cliff_cut_select(np.ascontiguousarray(h, float),
         np.ascontiguousarray(classes, np.uint8), np.ascontiguousarray(blocked, bool),
         np.ascontiguousarray(road_labels, bool), np.ascontiguousarray(corridor, bool),
         np.ascontiguousarray(centers.reshape(-1,2), float), np.ascontiguousarray(roads, float),
         float(xs[1]-xs[0])*float(scale), float(ys[1]-ys[0]), highway_corridor is not None,
-        *([True] if continuity else []))
+        *options)
     return (result, domain) if with_domain else result
 
 

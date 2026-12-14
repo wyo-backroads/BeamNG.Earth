@@ -41,6 +41,17 @@ def continuity_available():
     return hasattr(fast._ef, "cliff_continuity")
 
 
+@lru_cache(maxsize=1)
+def adaptive_available():
+    import fast
+    return hasattr(fast._ef, "cliff_scarps")
+
+
+def mapped_enabled():
+    import natural
+    return natural.GROUND or natural.CLIFFS
+
+
 def choices(settings):
     """Normalize saved controls, including presets from before these controls existed."""
     # (the one grammar of saved values, experimental.saved_bool / saved_enum, as the mod's settings.lua reads the file:
@@ -128,9 +139,11 @@ class CliffSettings:
 
     @property
     def cache_key(self):
-        return ("dynamic-cliffs-v29", self.natural, self.road_cuts, self.detail, DEBUG,
+        return ("dynamic-cliffs-v30", self.natural, self.road_cuts, self.detail, DEBUG,
                 _geometry_identity() if self.enabled else None,
-                continuity_available() if self.enabled else False)
+                continuity_available() if self.enabled else False,
+                adaptive_available() if self.enabled else False,
+                mapped_enabled() if self.natural else False)
 
     @property
     def cache_parts(self):

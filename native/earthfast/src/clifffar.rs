@@ -13,6 +13,13 @@ const REFERENCE_GRID_M: f64 = 8.0;
 const MAX_GRID_SPACING_M: f64 = 128.0;
 const FOREST_WALL_MIN_SLOPE_DEG: f64 = 75.0;
 const MIN_PROJECTED_AREA: f64 = 1e-5;
+// Match the natural detector's steep core and support. Apply only to compact
+// triangles; a single simplified horizon face can span hundreds of metres.
+const SUPPORT_DEG: f64 = 45.0;
+const CORE_DEG: f64 = 58.0;
+const RIM_CORE_DEG: f64 = 65.0;
+const MAX_SUPPORT_SPAN_M: f64 = 24.0;
+const MIN_RIM_DROP_M: f64 = 5.0;
 
 /// Vertices shared by a cliff and real upward-facing terrain, never skirts.
 fn boundary_vertices(positions: ArrayView2<f64>, triangles: ArrayView2<i64>, labels: ArrayView1<i8>) -> Vec<i64> {
@@ -312,8 +319,18 @@ pub fn cliff_far_sample_colors<'py>(
     Ok(result.into_pyarray(py))
 }
 
-/// None for terrain/skirt faces; otherwise whether this is a sheer forest rim.
-fn eligible(v: [[f64; 3]; 3]) -> Option<bool> {
+#[derive(Clone, Copy)]
+struct Face {
+    row: usize,
+    aspect: [f64; 2],
+    grade: f64,
+    span: f64,
+    drop: f64,
+    direct: bool,
+    sheer: bool,
+}
+
+fn evidence(row: usize, v: [[f64; 3]; 3]) -> Option<Face> {
     if v.iter().flatten().any(|a| !a.is_finite()) {
         return None;
     }
@@ -327,7 +344,7 @@ fn eligible(v: [[f64; 3]; 3]) -> Option<bool> {
     let horizontal = normal[0].dhypot(normal[1]);
     let z = normal[2];
     // Vertical stitching skirts have no projected area; reversed faces stay terrain.
-    if z <= MIN_PROJECTED_AREA || horizontal <= z * MIN_SLOPE_DEG.to_radians().dtan() {
+    if z <= MIN_PROJECTED_AREA || horizontal < z * SUPPORT_DEG.to_radians().dtan() {
         return None;
     }
     let mut span = 0.0_f64;
@@ -339,7 +356,79 @@ fn eligible(v: [[f64; 3]; 3]) -> Option<bool> {
     let drop =
         v.iter().map(|p| p[2]).fold(f64::NEG_INFINITY, f64::max) - v.iter().map(|p| p[2]).fold(f64::INFINITY, f64::min);
     let minimum = MIN_FACE_DROP_M * (span / (REFERENCE_GRID_M * 2.0_f64.sqrt())).min(1.0);
-    (drop >= minimum).then_some(horizontal >= z * FOREST_WALL_MIN_SLOPE_DEG.to_radians().dtan())
+    let direct = horizontal > z * MIN_SLOPE_DEG.to_radians().dtan();
+    if drop < minimum || (!direct && span > MAX_SUPPORT_SPAN_M) {
+        return None;
+    }
+    Some(Face {
+        row,
+        aspect: [normal[0] / horizontal, normal[1] / horizontal],
+        grade: horizontal / z,
+        span,
+        drop,
+        direct,
+        sheer: horizontal >= z * FOREST_WALL_MIN_SLOPE_DEG.to_radians().dtan(),
+    })
+}
+
+/// A triangle touching a wall at one corner is not a continuation. Only
+/// shared edges of similarly facing, compact triangles count. The same edge
+/// search fits regular and adaptively triangulated terrain, including clips.
+fn supported_faces(t: ArrayView2<i64>, faces: &mut [Face]) {
+    let core = CORE_DEG.to_radians().dtan();
+    let rim = RIM_CORE_DEG.to_radians().dtan();
+    if !faces.iter().any(|a| a.span <= MAX_SUPPORT_SPAN_M && a.grade >= core)
+        || !faces.iter().any(|a| !a.direct || a.grade >= rim)
+    {
+        return;
+    }
+    let mut edges = Vec::new();
+    for (i, a) in faces.iter().enumerate() {
+        if a.span <= MAX_SUPPORT_SPAN_M {
+            let tri = t.row(a.row);
+            for k in 0..3 {
+                let (x, y) = (tri[k], tri[(k + 1) % 3]);
+                edges.push((x.min(y), x.max(y), i));
+            }
+        }
+    }
+    edges.sort_unstable();
+    let mut links = Vec::new();
+    let mut steep = vec![0_u8; faces.len()];
+    let mut shoulder = vec![false; faces.len()];
+    for edge in edges.chunk_by(|a, b| a.0 == b.0 && a.1 == b.1) {
+        // Ignore open tile boundaries, non-manifold folds and clipped skirts.
+        if edge.len() != 2 {
+            continue;
+        }
+        let (i, j) = (edge[0].2, edge[1].2);
+        let (a, b) = (faces[i], faces[j]);
+        if a.aspect[0] * b.aspect[0] + a.aspect[1] * b.aspect[1] < 0.87 {
+            continue;
+        }
+        for (u, v) in [(i, j), (j, i)] {
+            steep[u] += u8::from(faces[v].grade >= core);
+            shoulder[u] |= faces[v].grade <= faces[u].grade * 0.70;
+        }
+        links.push((i, j));
+    }
+    // Canopy over a compact cliff. Require a sustained steep core AND a
+    // break in slope; even a continuous 70 degree forest plane fails this.
+    for (i, a) in faces.iter_mut().enumerate() {
+        a.sheer |= a.grade >= rim && a.drop >= MIN_RIM_DROP_M && steep[i] >= 2 && shoulder[i];
+    }
+    let wall: Vec<_> = faces.iter().map(|f| f.sheer).collect();
+    for (i, j) in links {
+        for (u, v) in [(i, j), (j, i)] {
+            // Exactly one hop. Never use an extension as a new source.
+            if faces[v].grade >= core && steep[v] > 0 {
+                faces[u].direct = true;
+                if wall[v] && faces[u].grade >= core && steep[v] >= 2 {
+                    faces[u].sheer = true;
+                }
+            }
+        }
+    }
 }
 
 #[pyfunction]
@@ -367,13 +456,22 @@ pub fn cliff_far_candidates<'py>(
     let (indices, centers, forest) = py.detach(|| {
         let (mut indices, mut centers, mut forest) = (Vec::new(), Vec::new(), Vec::new());
         if grid_spacing <= MAX_GRID_SPACING_M {
+            let mut faces = Vec::new();
             for (row, tri) in t.rows().into_iter().enumerate() {
                 let v: [[f64; 3]; 3] = std::array::from_fn(|i| std::array::from_fn(|a| p[[tri[i] as usize, a]]));
-                if let Some(rim) = eligible(v) {
-                    indices.push(row as i64);
-                    centers.extend((0..3).map(|a| (v[0][a] + v[1][a] + v[2][a]) / 3.0));
-                    forest.push(rim);
+                if let Some(face) = evidence(row, v) {
+                    faces.push(face);
                 }
+            }
+            if grid_spacing <= 16.0 {
+                supported_faces(t, &mut faces);
+            }
+            for face in faces.into_iter().filter(|a| a.direct) {
+                let tri = t.row(face.row);
+                let [a, b, c] = [tri[0] as usize, tri[1] as usize, tri[2] as usize];
+                indices.push(face.row as i64);
+                centers.extend((0..3).map(|k| (p[[a, k]] + p[[b, k]] + p[[c, k]]) / 3.0));
+                forest.push(face.sheer);
             }
         }
         (indices, centers, forest)
@@ -405,6 +503,36 @@ mod tests {
     }
 
     use super::*;
+    fn eligible(v: [[f64; 3]; 3]) -> Option<bool> {
+        evidence(0, v).filter(|a| a.direct).map(|a| a.sheer)
+    }
+
+    #[test]
+    fn one_edge_of_support_needs_a_coherent_core() {
+        use numpy::ndarray::array;
+        let t = array![[0, 1, 2], [1, 3, 2], [0, 2, 4], [4, 2, 5]];
+        let strip = |left: f64, right: f64| {
+            let p = [
+                [0., 0., 0.], [4., 0., right], [0., 4., 0.], [4., 4., right],
+                [-4., 0., -left], [-4., 4., -left],
+            ];
+            let mut faces: Vec<_> = t.outer_iter().enumerate().map(|(i, tri)| {
+                evidence(i, std::array::from_fn(|k| p[tri[k] as usize])).unwrap()
+            }).collect();
+            supported_faces(t.view(), &mut faces);
+            faces
+        };
+        let fold = strip(4.2, 12.);
+        assert!(fold[2].direct);
+        assert!(!fold[3].direct, "do not use the extension to seed another hop");
+        assert!(!strip(-4.2, 12.)[2].direct, "opposing slope");
+        assert!(!strip(4.2, 5.)[2].direct, "insufficient core");
+        let canopy = strip(7.2, 12.);
+        assert!(canopy[0].sheer && canopy[1].sheer && canopy[2].sheer);
+        assert!(!canopy[3].sheer);
+        assert!(!strip(12., 12.).iter().any(|f| f.sheer), "no shoulder");
+    }
+
     #[test]
     fn refinement_preserves_wall_eligibility() {
         for spacing in [0.5, 1.0, 2.0, 4.0, 8.0, 16.0] {

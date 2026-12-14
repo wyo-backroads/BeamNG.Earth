@@ -2720,9 +2720,40 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
     P.cliff = None
     if cliff_settings.enabled:
         import cliffrocks
+        # Reuse geometry already collected for this tile. Include elevated
+        # structures as exclusions only, never as ground-cut authorizations.
+        def cliff_structures():
+            structures = paved_drives + [(d["n"][:, :2], d["w"]/2) for d in guardrail_decks]
+            structures.extend((wall["base"], float(np.max(wall.get("thick", roadmeshmod.WALL_THICK_M))))
+                              for wall in rwalls if len(wall["base"]) > 1)
+            return structures
+
+
+        def cliff_lines():
+            from cliffsettings import mapped_enabled
+            if not mapped_enabled():
+                return ()
+            import revisit
+            try:
+                # Use only complete sets of already cached land cells. Do
+                # not order extra downloads for optional corroboration.
+                if not all(_s.md.has(k, "land") for k in cell_keys):
+                    revisit.fault(here=True)
+                    return ()
+                layers = [_s.md.cell(k, layers=("land",), kind="background").layers.get("land")
+                          for k in cell_keys]
+                return cliffrocks.mapped_crests(frame, layers)
+            except pools.Abandoned:
+                raise
+            except Exception:
+                revisit.fault(here=True)
+                return ()
         P.cliff = cliffrocks.tile_mesh(
             frame, box, drawn, _s.surface, cells, _s.widths, cache_dir=_s.cache_dir,
             source_elev=lambda la, lo: ground(frame, la, lo, _s.dem.sample(la, lo, zoom)),
+            building_rings=rings if items is not None else None, structures=cliff_structures, cliff_lines=cliff_lines,
+            source_valid=lambda xs, ys: cliffrocks.direct_samples(_s.dem, zoom, xs, ys),
+            source_spacing=40075016.686 / (demmod.TILE * (1 << zoom)),  # conservative equatorial sample pitch
             settings=cliff_settings, defer_strips=hasattr(tile, "box"))
         if P.cliff is not None and sign_obstacles is not None and (country == "FR" or frontage_country == "FR"):
             sign_obstacles.add_rocks(P.cliff.talus)

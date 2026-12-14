@@ -16,6 +16,7 @@ mod clifffar;
 mod cliffstock;
 mod cliffground;
 mod cliffselect;
+mod cliffscarps;
 mod clifflod;
 mod cliffdetail;
 mod cliffstream;
@@ -7476,6 +7477,10 @@ fn earthfast(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(clifftransition::cliff_transition_fill_gaps, m)?)?;
     m.add_function(wrap_pyfunction!(clifftransition::cliff_transition_clip, m)?)?;
     m.add_function(wrap_pyfunction!(cliffselect::cliff_select, m)?)?;
+    m.add_function(wrap_pyfunction!(cliffscarps::cliff_scarps, m)?)?;
+    m.add_function(wrap_pyfunction!(cliffscarps::cliff_foundations, m)?)?;
+    m.add_function(wrap_pyfunction!(cliffscarps::cliff_crest_support, m)?)?;
+    m.add_function(wrap_pyfunction!(cliffscarps::cliff_bank_levels, m)?)?;
     m.add_function(wrap_pyfunction!(cliffselect::cliff_continuity, m)?)?;
     m.add_function(wrap_pyfunction!(cliffappearance::cliff_families, m)?)?;
     m.add_function(wrap_pyfunction!(cliffappearance::cliff_rock_tints, m)?)?;

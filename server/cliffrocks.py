@@ -177,6 +177,7 @@ class Mesh:
     debug_rocks: list = field(default_factory=list)  # Recorded rock footprints for the map
     debug_cuts: list = field(default_factory=list)  # Confirmed road-cut detector runs
     debug_coverage: list = field(default_factory=list)  # Geographic detector runs, independent of render detail
+    debug_stages: dict = field(default_factory=dict)
     debug_rejected: list = field(default_factory=list)  # Steep cells left out by both detectors
 
 
@@ -216,7 +217,7 @@ def displaced_surface(heights, keep, xs, ys, biomes, horizontal_scale=1.0, cuts=
 @profile_step('Cliff mesh assembly')
 def mesh(heights, keep, xs, ys, biomes, box, origin, rgb=None,
          horizontal_scale=1.0, project=None, clip_box=None, surface_data=None, road_segments=None, cuts=None,
-         road_clearance=None, natural_family=cliffmaterial.NATURAL, cache_dir=None, strip_tint=False):
+         road_clearance=None, natural_family=cliffmaterial.NATURAL, cache_dir=None, strip_tint=False, audit=None):
     """Continuous sampled rock surface with shared positions and smooth normals.
 
     A positive normal clearance separates the interior from the terrain, while
@@ -233,6 +234,9 @@ def mesh(heights, keep, xs, ys, biomes, box, origin, rgb=None,
     rim_ground = np.stack((xx, yy, h-EDGE_SINK_M),axis=-1).reshape(-1,3)
     surface, rim_weights, rim_rgb, contour = clifftransition.prepare(surface, h, keep, dx, dy,
         horizontal_scale, EDGE_SINK_M, rgb, cache_dir, ground=rim_ground)
+    if audit is not None:
+        audit.update(contour=contour.reshape(h.shape), rim_weights=rim_weights.reshape(h.shape),
+                     before_rim=0, after_rim=0, after_clearance=0, after_clip=0)
     # Normals of the displaced parametric surface, including horizontal motion.
     import fast
     normals = fast._ef.cliff_grid_normals(np.ascontiguousarray(surface, float), dx, dy, horizontal_scale)
@@ -279,18 +283,26 @@ def mesh(heights, keep, xs, ys, biomes, box, origin, rgb=None,
             # Contact strips must not inherit the satellite/shadow-painted rim.
             attributes = np.column_stack((attributes, strip_source_colors))
             boundary = np.column_stack((boundary, strip_source_colors))
+        if audit is not None:
+            audit["before_rim"] += len(selected)
         material_points, selected, attributes = clifftransition.clip(p, selected, attributes, contour, rim_ground, boundary)
+        if audit is not None:
+            audit["after_rim"] += len(selected)
         if road_segments is not None:
             import cliffcuts
             if cut_material and road_clearance is not None:
                 material_points, selected, attributes = cliffcuts.fit_clearance(material_points, selected, attributes, road_clearance)
             else:
                 selected = cliffcuts.clear_triangles(material_points, selected, road_segments)
+        if audit is not None:
+            audit["after_clearance"] += len(selected)
         if not len(selected):
             continue
         pp, tt, attrs = fast._ef.cliff_mesh_clip(np.ascontiguousarray(material_points, float),
             np.ascontiguousarray(selected, np.int64), np.ascontiguousarray(attributes, float),
             clip_box if clip_box is not None else box)
+        if audit is not None:
+            audit["after_clip"] += len(tt)
         if not len(tt):
             continue
         pp, tt, attrs = fast._ef.cliff_mesh_finish(np.ascontiguousarray(pp, float),
@@ -352,22 +364,24 @@ def _fit_coastal_rims(h, keep, domain, dx, dy):
 
 def _french_cliff_tile(frame, box, coastal):
     """Include tiles whose centre falls just seaward of their French cliff."""
-    import franceroads
     from frsurfaces import _country, frame_in_france, in_france
 
-    if not franceroads.ON or not (41.2 < frame.lat0 < 51.2 and -5.6 < frame.lon0 < 10.0):
+    if not (41.2 < frame.lat0 < 51.2 and -5.6 < frame.lon0 < 10.0):
         return False
     if frame_in_france(frame, box):
         return True
-    if not coastal:
-        return False
     x0, y0, x1, y1 = box
     lat, lon, _ = frame.enu_to_geodetic((x0 + x1) / 2, (y0 + y1) / 2, 0.)
-    if _country(float(lat), float(lon)) is not None:
+    # Natural terrain also works when the road add-on is disabled.
+    country = _country(float(lat), float(lon))
+    if country == "FR":
+        return True
+    if not coastal or country is not None:
         return False
     x, y = np.meshgrid(np.linspace(x0, x1, 5), np.linspace(y0, y1, 5))
     lat, lon, _ = frame.enu_to_geodetic(x, y, np.zeros_like(x))
-    return any(in_france(float(a), float(b)) for a, b in zip(lat.flat, lon.flat))
+    return any(in_france(float(a), float(b)) or _country(float(a), float(b)) == "FR"
+               for a, b in zip(lat.flat, lon.flat))
 
 
 @profile_step('Cliff terrain sampling')
@@ -388,19 +402,126 @@ def _refine(xs, ys, keep, biomes, box, elev, color_at, shore=None, horizontal_sc
         None if shore is None else np.ascontiguousarray(shore, bool))
 
 
+def direct_samples(reader, zoom, xs, ys):
+    """Only direct fine Mapterhorn tiles can corroborate new compact faces.
+
+    Dem.served also says Mapterhorn for an interpolated ancestor. Verify the
+    backing raw bytes *after* sampling. Check the existing RAM and disk stores
+    without downloading, including the endpoint-only session. An ambiguous
+    mirror hit never certifies fine detail. No change to the large-face path.
+    """
+    import os
+    import dem
+    import fast
+    import revisit
+    z = int(zoom)
+    tx = np.array([dem._tile_xy(0., float(x/WORLD_M_PER_DEG+180)%360-180, z)[0] for x in xs])
+    ty = np.array([dem._tile_xy(float(y/WORLD_M_PER_DEG), 0., z)[1] for y in ys])
+    ux, ix = np.unique(tx, return_inverse=True)
+    uy, iy = np.unique(ty, return_inverse=True)
+    ok = np.zeros((len(uy), len(ux)), bool)
+    mt = dem.MAPTERHORN
+    for row, y in enumerate(uy):
+        for col, x in enumerate(ux):
+            key = (z, int(x), int(y))
+            if reader.served.get(key) != mt['name']:
+                continue
+            mk = reader._mkey(mt, *key)
+            with reader._lock:
+                standin = reader._standins.get(mk)
+                memory = mk in reader._mem_raw
+            if standin is not None:
+                ok[row,col] = standin[1] is not None
+            elif memory or os.path.isfile(reader._path(mt, *key)):
+                ok[row,col] = True
+            elif not os.path.isfile(reader._miss(mt, *key)) and mk not in reader._mem_miss:
+                # Raw data evicted before the decoded mirror. Do not bake
+                # a transient confidence loss into the persistent tile cache.
+                if fast._ef.dem_listed(dem.cached_coverage(), *key, dem.COVERAGE_ZOOM, dem.GLOBAL_ZOOM):
+                    revisit.fault(here=True)
+    return ok[np.ix_(iy, ix)]
+
+
+def mapped_crests(frame, layers):
+    """Reuse directed Overture land lines when the land layer is already in use."""
+    import natural
+    lines = []
+    for f in layers:
+        cls = natural.classes(f)
+        if not len(cls):
+            continue
+        indices = np.flatnonzero((cls == "cliff") & (f.kind == 2))
+        if len(indices):
+            xy = f.xy_in(frame)
+            for i in indices:
+                lines.extend(np.ascontiguousarray(part[0], float) for part in f.parts(i, xy)
+                             if part and len(part[0]) >= 2)
+    return lines
+
+
+def structure_mask(points, building_rings, structures):
+    """Conservative whole-cell clearance at every height, including the skin setback."""
+    import fast
+    import roads
+    if callable(structures):
+        structures = structures()
+    flat = points.reshape(-1, 2)
+    gap = GRID_M / math.sqrt(2.) + 3.
+    blocked = np.zeros(len(flat), bool)
+    if building_rings:
+        blocked |= fast._ef.cliff_foundations([np.asarray(r, float) for r in building_rings], flat, gap)
+    if structures:
+        blocked |= roads._Segs(dict(enumerate(structures))).near(flat, gap)
+    return blocked.reshape(points.shape[:2])
+
+
+@profile_step('Cliff scarp profiles')
+def scarp_reasons(source, h, mid, classes, blocked, mapped, step, precise):
+    """1 clearance, 2 cover, 3 city, 4 grading, 5 grade, 6 profile, 7 run, 8 supported."""
+    import fast
+    return fast._ef.cliff_scarps(np.ascontiguousarray(source, float), np.ascontiguousarray(h, float),
+        np.ascontiguousarray(mid, float), np.ascontiguousarray(classes, np.uint8),
+        np.ascontiguousarray(blocked, bool), np.ascontiguousarray(mapped, bool), *step, precise)
+
+
+def _stage_counts(audit, owned):
+    """Compact diagnostics for the existing debugCliffMesh record.
+
+    Coarse cells count only owned centres. Triangle work before final
+    clipping includes the fine apron. The full arrays stay local.
+    """
+    counts = {key: int(np.count_nonzero(audit[key] & owned)) for key in
+              ('steep', 'large', 'seed', 'continued', 'filled', 'cuts', 'selected') if key in audit}
+    for key in ('before_rim', 'after_rim', 'after_clearance', 'after_clip'):
+        counts[key] = int(audit.get(key, 0))
+    steep = audit['steep'] & owned
+    if 'ribs' in audit:
+        counts['ribCells'] = int(np.count_nonzero(owned & audit['ribs']))
+    for key in ('protected', 'road'):
+        counts[key] = int(np.count_nonzero(steep & audit[key]))
+    if 'scarp_reason' in audit:
+        bins = np.bincount(audit['scarp_reason'][steep], minlength=9)
+        names = ('Clearance', 'Cover', 'Town', 'Source', 'Grade', 'Profile', 'Run', 'Accepted')
+        counts.update({'scarp'+name:int(n) for name, n in zip(names, bins[1:])})
+    return counts
+
+
 @profile_step('Cliff generation')
 def build(frame, box, elev, surface, road_cells=(), widths=None, color_at=None, cache_dir=None, source_elev=None,
-          features=(True, True, True), defer_strips=False, settings=None):
+          features=(True, True, True), defer_strips=False, settings=None, *, building_rings=None,
+          structures=(), source_spacing=None, cliff_lines=(), audit=None, source_valid=None):
     """Build one streamed tile, or None. Missing classification never permits rocks.
 
     color_at(lat, lon) can override the cached regional imagery sampler. No
     imagery download is added to the critical road build.
     """
-    from cliffsettings import DEBUG, SETTINGS, continuity_available
+    from cliffsettings import DEBUG, SETTINGS, continuity_available, adaptive_available
     settings = SETTINGS if settings is None else settings
     if not settings.enabled:
         return None
     faces, rocks, decals = features
+    if DEBUG and faces and audit is None:
+        audit = {}
     if surface is None or not (faces or rocks):
         return None
     import climate
@@ -429,12 +550,20 @@ def build(frame, box, elev, surface, road_cells=(), widths=None, color_at=None, 
     lat, lon = yy/WORLD_M_PER_DEG, (xx/WORLD_M_PER_DEG+180) % 360 - 180
     h = np.asarray(elev(lat, lon), float)
     classes, complete = surface.classes(lat, lon)
+    if audit is not None:
+        audit.update(complete=complete, xs=xs, ys=ys, drawn=h, classes=classes, step=step, spacing=source_spacing)
     if not complete:
+        import revisit
+        revisit.fault()
         return None
     # Reject flat tiles before fetching further geometry or colour.
     gx = (np.diff(h, axis=1)[:-1]+np.diff(h, axis=1)[1:])/(2*step[0])
     gy = (np.diff(h, axis=0)[:, :-1]+np.diff(h, axis=0)[:, 1:])/(2*step[1])
-    steep = dnp.hypot(gx, gy) >= dmath.tan(math.radians(cliffcuts.MIN_SLOPE_DEG))
+    grade = dnp.hypot(gx, gy)
+    steep = grade >= dmath.tan(math.radians(cliffcuts.MIN_SLOPE_DEG))
+    if audit is not None:
+        audit.update(steep=steep, grade=grade)
+    del grade
     if not steep.any():
         return None
     cx, cy = np.meshgrid((xs[:-1]+xs[1:])/2, (ys[:-1]+ys[1:])/2)
@@ -449,19 +578,72 @@ def build(frame, box, elev, surface, road_cells=(), widths=None, color_at=None, 
                                         ROAD_BUFFER_M + GRID_M/math.sqrt(2)).reshape(cx.shape)
     centers = np.asarray(elev(lat, lon), float)
     blocked |= ~np.isfinite(centers)
+    import fast
+    adaptive = adaptive_available()
+    protected = structure_mask(center_points, building_rings, structures) if adaptive else np.zeros_like(blocked)
+    if audit is not None:
+        audit.update(road=blocked.copy(), protected=protected, centers=center_points)
+    blocked |= protected
     keep = (qualifying_cells(h, classes, blocked, step=step) if settings.natural
             else np.zeros(blocked.shape, bool))
     continuity = continuity_available() and _french_cliff_tile(frame, box, (classes == 80).any())
+    if audit is not None:
+        audit.update(large=keep.copy(), continuity=continuity)
+    source = None
+    resolved = adaptive and source_elev is not None and source_spacing is not None and 0. < source_spacing <= 2.5
+    candidate = steep & ~blocked
+    groups = cliffcuts.road_groups(road_list, source_elev is not None) if settings.road_cuts else []
+    compact = None
+    if resolved and ((settings.natural and candidate.any()) or groups):
+        source = np.asarray(source_elev(yy/WORLD_M_PER_DEG, (xx/WORLD_M_PER_DEG+180)%360-180), float)
+        compact = source
+        if source_valid is not None:
+            valid = source_valid(xs, ys)
+            if audit is not None:
+                audit['direct'] = valid
+            if not valid.all():
+                compact = np.where(valid, source, np.nan) if valid.any() else None
+    if settings.natural and compact is not None and candidate.any():
+        mid = np.full(steep.shape, np.nan)
+        mid[candidate] = source_elev(lat[candidate], lon[candidate])
+        mapped = np.zeros_like(steep)
+        if callable(cliff_lines):
+            cliff_lines = cliff_lines()
+        if cliff_lines:
+            probes = np.column_stack((center_points[candidate], gx[candidate], gy[candidate]))
+            mapped[candidate] = fast._ef.cliff_crest_support(cliff_lines, probes)
+        reason = scarp_reasons(compact, h, mid, classes, blocked, mapped, step, building_rings is not None)
+        keep |= reason == 8
+        # A tall, broken rib can have enough steep *area* even though the
+        # tangent run of any single fold is short. Reuse the large-face
+        # kernel with a stricter core, on the source-verified profile band
+        # only. A nearby compact profile is mandatory, never just slope.
+        profiles = reason >= 7
+        if (profiles & ~keep).any():
+            band = (reason >= 6) & np.isfinite(mid) & _grow(profiles, 1)
+            ribs = qualifying_cells(h, classes, ~band, step=step, min_slope=62.,
+                support_slope=50., min_area=480., min_core_area=80., min_footprint=128.,
+                city_buffer=8. if building_rings is not None else CITY_BUFFER_M)
+            keep |= ribs
+            if audit is not None:
+                audit['ribs'] = ribs
+        if audit is not None:
+            audit.update(source=source, mid=mid, scarp_reason=reason, mapped=mapped)
+    if audit is not None:
+        audit['seed'] = keep.copy()
     if settings.natural and continuity:
         keep = extend_continuous(keep, h, classes, blocked, step)
+    if audit is not None:
+        audit['continued'] = keep.copy()
     if faces and keep.any():
         import clifftransition
         keep = clifftransition.fill_gaps(keep, h, classes, blocked, step, CITY_BUFFER_M)
+    if audit is not None:
+        audit['filled'] = keep.copy()
     cuts = np.zeros_like(keep)
     cut_domain = np.zeros_like(keep)
     urban_domain = np.zeros_like(keep)
     road_clearance = None
-    groups = cliffcuts.road_groups(road_list, source_elev is not None) if settings.road_cuts else []
     if groups:
         vx, vy, _ = frame.geodetic_to_enu(yy/WORLD_M_PER_DEG, (xx/WORLD_M_PER_DEG+180)%360-180,
                                         np.zeros(h.shape))
@@ -481,13 +663,22 @@ def build(frame, box, elev, surface, road_cells=(), widths=None, color_at=None, 
             corners = (vertex_z[:-1, :-1], vertex_z[1:, :-1], vertex_z[:-1, 1:], vertex_z[1:, 1:])
             pavement = road_clearance.cell_blocked(xy_flat, np.minimum.reduce(corners).ravel(),
                 np.maximum.reduce(corners).ravel(), cliffcuts.SHOULDER_M+GRID_M/math.sqrt(2)).reshape(cx.shape)
-            source = np.asarray(source_elev(yy/WORLD_M_PER_DEG, (xx/WORLD_M_PER_DEG+180)%360-180), float)
+            if source is None:
+                source = np.asarray(source_elev(yy/WORLD_M_PER_DEG, (xx/WORLD_M_PER_DEG+180)%360-180), float)
             backed = cliffcuts.terrain_backed(source, h, *step)
             cut_blocked &= pavement | ~backed
             cut_blocked |= ~np.isfinite(centers)
+        cut_blocked |= protected
+        if audit is not None:
+            audit.update(cut_blocked=cut_blocked, backed=backed, source=source)
         cuts, cut_domain, urban_domain = cliffcuts.select_roads(h, classes, xs, ys, scale, center_points,
-            vertices, groups, cut_blocked, backed, refine_source=True, continuity=continuity)
+            vertices, groups, cut_blocked, backed, refine_source=True, continuity=continuity,
+            source=compact if building_rings is not None else None)
+        cut_domain &= ~protected
+        urban_domain &= ~protected
         keep |= cuts
+    if audit is not None:
+        audit.update(cuts=cuts, selected=keep, cut_domain=cut_domain, urban_domain=urban_domain)
     debug_rejected = []
     if DEBUG and faces:
         import debuglayers
@@ -497,7 +688,8 @@ def build(frame, box, elev, surface, road_cells=(), widths=None, color_at=None, 
     if not keep.any():
         if debug_rejected:
             return Mesh(np.empty((0, 3)), np.empty((0, 3), np.int32),
-                        np.empty((0, 2)), np.empty((0, 4)), debug_rejected=debug_rejected)
+                        np.empty((0, 2)), np.empty((0, 4)), debug_rejected=debug_rejected,
+                        debug_stages=_stage_counts(audit, owned))
         return None
     # Sample each climate cell once. Both sides of a tile boundary use the same
     # biome for a straddling rock, even at a climate boundary.
@@ -535,6 +727,9 @@ def build(frame, box, elev, surface, road_cells=(), widths=None, color_at=None, 
         debug_coverage = debuglayers.footprint_grid(keep & owned, detector_family, xs, ys)
         debug_cuts = debuglayers.footprint_grid(cuts & owned, detector_family, xs, ys)
     shore = (classes[:-1, :-1] == 80) | (classes[:-1, 1:] == 80) | (classes[1:, :-1] == 80) | (classes[1:, 1:] == 80)
+    bank = None
+    if adaptive and settings.natural and (shore & keep).any():
+        bank = fast._ef.cliff_bank_levels(np.ascontiguousarray(h, float), np.ascontiguousarray(classes, np.uint8), *step)
     coastal_domain = None
     if continuity and settings.natural and shore.any():
         # Restrict fine fitting to exposed land near a low, mapped sea toe.
@@ -552,6 +747,8 @@ def build(frame, box, elev, surface, road_cells=(), widths=None, color_at=None, 
     # Transfer provenance with the same coarse-cell ownership as _refine.
     ci = np.clip(np.floor(((xs[:-1]+xs[1:])/2-coarse[0][0])/GRID_M).astype(int), 0, cuts.shape[1]-1)
     cj = np.clip(np.floor(((ys[:-1]+ys[1:])/2-coarse[1][0])/GRID_M).astype(int), 0, cuts.shape[0]-1)
+    if audit is not None:
+        audit.update(fine_xs=xs, fine_ys=ys, refined=keep.copy(), bank=bank)
     fine_cuts = cuts[np.ix_(cj, ci)] & keep
     if fine_cuts.any():
         # Use the same conservative terrain envelope for the cut's geometry and
@@ -595,6 +792,14 @@ def build(frame, box, elev, surface, road_cells=(), widths=None, color_at=None, 
     if coastal_domain is not None:
         keep = _fit_coastal_rims(h, keep, coastal_domain[np.ix_(cj, ci)] & ~fine_cuts,
                                  (xs[1]-xs[0])*scale, ys[1]-ys[0])
+    if bank is not None:
+        # An inland water toe is relative to the local pool, not sea level.
+        level = bank[np.ix_(cj, ci)]
+        dry = np.minimum.reduce((h[:-1, :-1], h[1:, :-1], h[:-1, 1:], h[1:, 1:])) > level + SHORE_DRY_MIN_M
+        keep &= ~np.isfinite(level) | dry
+        fine_cuts &= keep
+    if audit is not None:
+        audit.update(fitted=keep, fitted_cuts=fine_cuts, fitted_h=h)
     # Keep missing elevations invalid through toe fitting, then prevent them
     # from poisoning finite-difference normals of neighbouring valid cells.
     h = np.nan_to_num(h, nan=0, posinf=0, neginf=0)
@@ -613,7 +818,7 @@ def build(frame, box, elev, surface, road_cells=(), widths=None, color_at=None, 
     result = mesh(h, keep, xs, ys, b, world_box, (box[0], box[1], 0), colors,
                   horizontal_scale=scale, project=project, clip_box=box, surface_data=surface_data,
                   road_segments=road_segments, cuts=fine_cuts, road_clearance=road_clearance,
-                  natural_family=natural_family, cache_dir=cache_dir, strip_tint=decals)
+                  natural_family=natural_family, cache_dir=cache_dir, strip_tint=decals, audit=audit)
     if result is not None:
         envelope = _terrain_envelope(h, (xs[1]-xs[0])*scale, ys[1]-ys[0])
         def lod_ground(points):
@@ -644,11 +849,15 @@ def build(frame, box, elev, surface, road_cells=(), widths=None, color_at=None, 
                 log.exception("cliff contact strips omitted; keeping parent cliff")
                 import revisit
                 revisit.fault()
+    if audit is not None:
+        audit.update(triangles=0 if result is None else len(result.tris),
+                     vertices=0 if result is None else len(result.positions))
     if DEBUG:
         if result is None and (debug_coverage or debug_rejected):
             result = Mesh(np.empty((0, 3)), np.empty((0, 3), np.int32),
                           np.empty((0, 2)), np.empty((0, 4)))
         if result is not None:
+            result.debug_stages = _stage_counts(audit, owned)
             result.debug_coverage = debug_coverage
             result.debug_cuts = debug_cuts
             result.debug_rejected = debug_rejected

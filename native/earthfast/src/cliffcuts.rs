@@ -133,6 +133,14 @@ const END_AVERAGE_DEG: f64 = 15.0;
 const END_NATURAL_FRACTION: f64 = 0.5;
 const END_PROFILE_STEP_M: f64 = 2.0;
 const END_CREST_HEIGHT_TOLERANCE_M: f64 = 2.0;
+// A short cut cannot borrow the 160 m taper or a distant terrace. Measure
+// the run along its road bench, not the longest dimension of a steep patch.
+const SHORT_RUN_M: f64 = 14.0;
+const SHORT_RISE_M: f64 = 5.0;
+const SHORT_SPAN_M: f64 = 24.0;
+const SHORT_FOOTPRINT_M2: f64 = 48.0;
+const SHORT_CORE_DEG: f64 = 52.0;
+const SHORT_SOURCE_DEG: f64 = 45.0;
 
 fn cell_gradient(z: &[f64], v: usize, stride: usize, dx: f64, dy: f64) -> (f64, f64) {
     (
@@ -406,6 +414,71 @@ struct Profile {
     facing: bool,
     bench: bool,
     toe_supported: bool,
+    source_face: bool,
+    bench_z: f64,
+    compact_crest: Option<f64>,
+}
+
+/// A short face needs independently confirmed neighbouring road-to-crest
+/// sections at the same road level. Limit each walk to the local bench so
+/// extending the halo cannot change the aspect used for a curved road.
+fn compact_cuts(profiles: &[Profile], eligible: &[bool], result: &mut [bool], w: usize, h: usize, dx: f64, dy: f64) {
+    let candidate = |p: &Profile| eligible[p.i] && p.compact_crest.is_some();
+    if !profiles.iter().any(|p| candidate(p) && !result[p.i]) {
+        return;
+    }
+    let mut indexed = vec![None; result.len()];
+    for p in profiles.iter().filter(|p| candidate(p)) {
+        indexed[p.i] = Some(p);
+    }
+    let mut seen = vec![0; result.len()];
+    let mut queue = Vec::new();
+    for p in profiles.iter().filter(|p| candidate(p)) {
+        if result[p.i] {
+            continue;
+        }
+        let stamp = p.i + 1;
+        queue.clear();
+        queue.push(p);
+        seen[p.i] = stamp;
+        let (mut lo, mut hi) = (0.0_f64, 0.0_f64);
+        let mut at = 0;
+        while at < queue.len() {
+            let i = queue[at].i;
+            at += 1;
+            let (x, y) = (i % w, i / w);
+            for j in [
+                (x > 0).then(|| i - 1), (x + 1 < w).then_some(i + 1),
+                (y > 0).then(|| i - w), (y + 1 < h).then_some(i + w),
+            ].into_iter().flatten() {
+                if seen[j] == stamp {
+                    continue;
+                }
+                seen[j] = stamp;
+                let Some(q) = indexed[j] else { continue };
+                let (east, north) = ((q.tx - p.tx) * dx, (q.ty - p.ty) * dy);
+                let along = -p.uy * east + p.ux * north;
+                if along.abs() > SHORT_RUN_M + dx.max(dy)
+                    || (p.ux * east + p.uy * north).abs() > 3.0
+                    || p.ux * q.ux + p.uy * q.uy < 0.90
+                    || (q.bench_z - p.bench_z).abs() > 1.0 + 0.15 * along.abs()
+                    || (q.compact_crest.unwrap() - p.compact_crest.unwrap()).abs() > 3.0 + 0.30 * along.abs()
+                {
+                    continue;
+                }
+                lo = lo.min(along);
+                hi = hi.max(along);
+                queue.push(q);
+            }
+            if hi - lo + p.uy.abs() * dx + p.ux.abs() * dy >= SHORT_RUN_M
+                && queue.len() >= 4
+                && queue.len() as f64 * dx * dy >= SHORT_FOOTPRINT_M2
+            {
+                result[p.i] = true;
+                break;
+            }
+        }
+    }
 }
 
 fn select(
@@ -421,6 +494,8 @@ fn select(
     dx: f64,
     dy: f64,
     continuity: bool,
+    source: Option<&[f64]>,
+    minor: bool,
 ) -> (Vec<bool>, Vec<bool>) {
     let (w, h) = (vw - 1, vh - 1);
     let n = w * h;
@@ -432,12 +507,21 @@ fn select(
         .map(|(&c, &v)| if v || c == 50 { 1.0 } else { 0.0 })
         .collect();
     let labels_z: Vec<_> = labels.iter().map(|&v| if v { 1.0 } else { 0.0 }).collect();
-    let guard = city(cover, labels, corridor, vw, vh, dx.min(dy));
+    let guard = if minor {
+        let seeds: Vec<_> = cover.iter().zip(labels).map(|(&c, &r)| c == 50 && !r).collect();
+        grow(&seeds, vw, vh, (HIGHWAY_CITY_BUFFER_M / dx.min(dy)).ceil() as usize)
+    } else {
+        city(cover, labels, corridor, vw, vh, dx.min(dy))
+    };
     let road_strip: Vec<_> = (0..z.len())
         .map(|i| cover[i] == 50 && labels[i] && corridor.is_some_and(|c| c[i]))
         .collect();
     let mut safe: Vec<_> = (0..z.len())
-        .map(|i| z[i].is_finite() && ((natural[i] && !guard[i]) || road_strip[i]))
+        .map(|i| z[i].is_finite() && if minor {
+            cover[i] == 60 && !guard[i]
+        } else {
+            (natural[i] && !guard[i]) || road_strip[i]
+        })
         .collect();
     let probe_safe: Vec<_> = (0..z.len())
         .map(|i| safe[i] || (z[i].is_finite() && corridor.is_some_and(|c| c[i]) && (natural[i] || cover[i] == 50)))
@@ -526,6 +610,23 @@ fn select(
         }
         let mut previous_z = at(z, cx, cy);
         let (mut path, mut end_path, mut peak) = (approach, approach, previous_z);
+        // Ground-road ENU polylines carry a dummy z. Sample the graded road
+        // at the actual projection and the wall foot. A raised crossing, a
+        // different switchback level or an invented fill cannot lend a bench.
+        let source_face = source.is_some_and(|raw| {
+            if !bench || !approach || td > SHORT_SPAN_M || mag < slope(SHORT_CORE_DEG)
+                || (gx * ux + gy * uy) / mag < 0.90
+                || !corners(i).iter().all(|&j| matches!(cover[j], 20 | 30 | 60 | 100)
+                    && (raw[j] - z[j]).abs() <= 2.5)
+            {
+                return false;
+            }
+            let road = at(z, cx - ux * (distance + half) / dx, cy - uy * (distance + half) / dy);
+            let (sx, sy) = cell_gradient(raw, v, vw, dx, dy);
+            let grade = sx.dhypot(sy);
+            (road - toe).abs() <= 1.5 && previous_z - road >= 1.0
+                && grade >= slope(SHORT_SOURCE_DEG) && sx * gx + sy * gy >= 0.92 * mag * grade
+        });
         let mut profile = Profile {
             i,
             tx,
@@ -540,6 +641,9 @@ fn select(
             facing,
             bench,
             toe_supported: approach && previous_z - toe >= 5.0,
+            source_face,
+            bench_z: toe,
+            compact_crest: None,
         };
         for step in 1..=(REACH / END_PROFILE_STEP_M) as usize {
             let reach = step as f64 * END_PROFILE_STEP_M;
@@ -586,6 +690,11 @@ fn select(
             {
                 if !profile.confirmed {
                     profile.crest = reach;
+                    if source_face && end_path && span <= SHORT_SPAN_M && zz - face_toe >= SHORT_RISE_M
+                        && (zz - face_toe) / (span - face_start) >= slope(35.0)
+                    {
+                        profile.compact_crest = Some(zz);
+                    }
                 }
                 profile.confirmed = true;
             }
@@ -603,6 +712,13 @@ fn select(
     }
     if profiles.is_empty() {
         return (vec![false; n], vec![false; n]);
+    }
+    if minor {
+        let land: Vec<_> = (0..n).map(|i| corners(i).iter().all(|&j| safe[j])).collect();
+        let eligible: Vec<_> = (0..n).map(|i| land[i] && !blocked[i]).collect();
+        let mut result = vec![false; n];
+        compact_cuts(&profiles, &eligible, &mut result, w, h, dx, dy);
+        return (result, land);
     }
     let mut evidence = vec![false; n];
     let mut end_profiles = vec![false; n];
@@ -667,13 +783,17 @@ fn select(
     for i in 0..n {
         end_profiles[i] &= eligible[i];
     }
-    let result = ends(&result, &end_profiles, w, h, dx, dy);
+    let mut result = ends(&result, &end_profiles, w, h, dx, dy);
+    if source.is_some() {
+        compact_cuts(&profiles, &eligible, &mut result, w, h, dx, dy);
+    }
     if !continuity || !result.iter().any(|&v| v) {
         return (result, land);
     }
     let mut normals = vec![[0.0; 2]; n];
     let mut levels = vec![0.0; n];
     let mut fold = vec![false; n];
+    let mut shoulder = vec![false; n];
     let floor = slope(35.0);
     for p in &profiles {
         let i = p.i;
@@ -685,10 +805,11 @@ fn select(
         normals[i] = [gx / magnitude[i], gy / magnitude[i]];
         levels[i] = corners(i).iter().map(|&j| z[j]).sum::<f64>() * 0.25;
         fold[i] = p.toe_supported;
+        shoulder[i] = p.toe_supported && p.source_face;
     }
-    // Only a gap bounded by confirmed cuts can use the local road-to-wall
-    // profile without a resolved crest. Open ends still need the old proof.
-    (crate::cliffselect::follow_faces(&result, &fold, &vec![false; n], &normals,
+    // A one-sided extension without a resolved crest needs independent
+    // steep source relief and a bench at the correct road level.
+    (crate::cliffselect::follow_faces(&result, &fold, &shoulder, &normals,
         &magnitude, &levels, w, h, dx, dy), land)
 }
 
@@ -798,7 +919,7 @@ pub fn cliff_cut_sustained<'py>(
 /// blocked cells are (H-1, W-1), centres are ((H-1)*(W-1), 2), and road segments
 /// are (M, 5): ax, ay, bx, by, half-width. Returns selected and eligible cell masks.
 #[pyfunction]
-#[pyo3(signature = (heights, classes, blocked, labels, corridor, centers, roads, dx, dy, has_corridor, continuity=false))]
+#[pyo3(signature = (heights, classes, blocked, labels, corridor, centers, roads, dx, dy, has_corridor, continuity=false, source=None, minor=false))]
 pub fn cliff_cut_select<'py>(
     py: Python<'py>,
     heights: PyReadonlyArray2<'py, f64>,
@@ -812,6 +933,8 @@ pub fn cliff_cut_select<'py>(
     dy: f64,
     has_corridor: bool,
     continuity: bool,
+    source: Option<PyReadonlyArray2<'py, f64>>,
+    minor: bool,
 ) -> PyResult<(Bound<'py, PyArray2<bool>>, Bound<'py, PyArray2<bool>>)> {
     let (h, w) = (heights.shape()[0], heights.shape()[1]);
     if w < 2
@@ -822,6 +945,8 @@ pub fn cliff_cut_select<'py>(
         || blocked.shape() != [h - 1, w - 1]
         || centers.shape() != [(h - 1) * (w - 1), 2]
         || roads.shape()[1] != 5
+        || source.as_ref().is_some_and(|s| s.shape() != [h, w])
+        || (minor && (source.is_none() || has_corridor))
         || !dx.is_finite()
         || !dy.is_finite()
         || dx <= 0.0
@@ -832,6 +957,7 @@ pub fn cliff_cut_select<'py>(
         ));
     }
     let z: Vec<_> = heights.as_array().iter().copied().collect();
+    let source = source.map(|s| s.as_array().iter().copied().collect::<Vec<_>>());
     let c: Vec<_> = classes.as_array().iter().copied().collect();
     let b: Vec<_> = blocked.as_array().iter().copied().collect();
     let l: Vec<_> = labels.as_array().iter().copied().collect();
@@ -857,6 +983,8 @@ pub fn cliff_cut_select<'py>(
             dx,
             dy,
             continuity,
+            source.as_deref(),
+            minor,
         )
     });
     Ok((

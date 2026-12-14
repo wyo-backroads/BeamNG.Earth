@@ -78,6 +78,7 @@ def write(data, out_dir, vfs_dir, aid, tx, ty, origin, rock):
     if DEBUG:
         counts = {"builtTriangles": len(rock.tris), "meshParts": 0, "meshTriangles": 0, "meshBytes": 0,
                   "collisionParts": 0, "collisionTriangles": 0, "collisionBytes": 0}
+        counts.update(getattr(rock, "debug_stages", {}))
         data.update(debugCliffs=rock.debug_coverage, debugCliffCuts=rock.debug_cuts,
                     debugCliffRocks=rock.debug_rocks, debugCliffRejected=rock.debug_rejected,
                     debugCliffMesh=counts)
@@ -116,6 +117,9 @@ def write(data, out_dir, vfs_dir, aid, tx, ty, origin, rock):
         what = f"cliffStrip{k}"
         cliffstrips.write(os.path.join(out_dir, files[what]), part)
         data[what] = entry(what, part[0].positions)
+    if counts is not None:
+        counts["selectedWithoutMesh"] = int(bool(counts.get("selected")) and not counts["meshTriangles"])
+        counts["contactParts"] = len(rock.strips)
     if rock.talus:
         groups = sorted({row[0] for row in rock.talus})
         indices = {name: i for i, name in enumerate(groups)}

@@ -93,6 +93,25 @@ fn prepare(
             // Never expand across the original exclusion mask, including concave holes.
             if coverage[v] < 1. {
                 d.min(-EXCLUDED_MARGIN)
+            } else if *b < 0.90 && *b >= 0.36 {
+                // At a narrow spine the opposite rim also enters the 4 m
+                // filter. Blend back the local coverage only where the
+                // interior is sustained along one axis and enclosed across
+                // the other. Preserve broad edges and every excluded vertex.
+                let (x, y) = (v % w, v / w);
+                let rx = (3.0 / (dx * scale)).round().clamp(1., 32.) as usize;
+                let ry = (3.0 / dy).round().clamp(1., 32.) as usize;
+                let spine = |stride: usize, n: usize| {
+                    (1..=n).all(|i| coverage[v-i*stride] == 1. && coverage[v+i*stride] == 1.)
+                };
+                if x >= rx && x+rx < w && y >= ry && y+ry < h
+                    && ((coverage[v-rx] < 1. && coverage[v+rx] < 1. && spine(w, ry))
+                    || (coverage[v-ry*w] < 1. && coverage[v+ry*w] < 1. && spine(1, rx))) {
+                    let ridge = ((*b - 0.36) / 0.22).min(1.);
+                    d + 0.68 * (1. - b) * ridge
+                } else {
+                    d
+                }
             } else {
                 d
             }

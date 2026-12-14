@@ -409,6 +409,7 @@ pub(crate) fn follow_faces(
         return keep.to_vec();
     }
     let floor = slope(35.0);
+    let sustained = slope(52.0);
     let walk = |direction: f64| {
         let mut dist = vec![f64::INFINITY; keep.len()];
         let mut queue = BinaryHeap::new();
@@ -430,11 +431,17 @@ pub(crate) fn follow_faces(
                 let x = ((j % w) as f64 - (i % w) as f64) * dx;
                 let y = ((j / w) as f64 - (i / w) as f64) * dy;
                 let step = x.abs() + y.abs();
-                let next = distance + step;
+                let [vx, vy] = normals[j];
+                // Only sustained, closely parallel faces earn more reach.
+                // A rounded fold consumes full distance; even the strongest
+                // uninterrupted run stops at 22 m (open) or 68 m (gap).
+                let strong = grades[i].min(grades[j]) >= sustained
+                    && ux * vx + uy * vy >= 0.96
+                    && (levels[i] - levels[j]).abs() <= 0.6 * step;
+                let next = distance + if strong { 0.65 * step } else { step };
                 if next > GAP_M || next >= dist[j] {
                     continue;
                 }
-                let [vx, vy] = normals[j];
                 if ux * vx + uy * vy < 0.80
                     || direction * (-uy * x + ux * y) < 0.54 * step
                     || direction * (-vy * x + vx * y) < 0.54 * step
