@@ -327,31 +327,23 @@ def widened_segments(points, widths, nominal):
         yield wide[lo:hi] / 2., points[lo:hi+1, :2]
 
 
-def _clear_widened(mods, widened, diagnostics=None, *, french_frame=None):
+def _clear_widened(mods, widened, diagnostics=None, *, french=False):
     """Keep the full object clear of ground pavement at width transitions."""
     from furniture import RoadClearance
 
     clearance = RoadClearance(widened)._fast
     fallback = {tuple(r["centre_xy"]): r for r in diagnostics or () if r["outcome"] == "centre_candidate"}
     keep = np.ones(len(mods), dtype=bool)
-    # The localised DBA is 10 cm wider than the stock Jersey. Match the
-    # substitution gate in frmedians.localize, including in border tiles.
-    dba = np.zeros(len(mods), dtype=bool)
-    if french_frame is not None:
-        import euguardrails
-        import franceroads
-        concrete = (mods[:, 0] == JERSEY) & ~np.isfinite(mods[:, 9])
-        if euguardrails.enabled() and franceroads.ON and concrete.any():
-            centres = (mods[concrete, 2:4]+mods[concrete, 4:6])*.5
-            dba[concrete] = euguardrails._french_stations(french_frame, np.c_[centres, np.zeros(len(centres))])
+    # Screen the actual 50 cm Jersey here. The wider French substitute
+    # has its own test at the final Forest transform in frmedians.localize.
     for i, m in enumerate(mods):
         if np.isfinite(m[9]):  # deck heights and openings are checked by the native median planner
             continue
         dx, dy = m[4:6] - m[2:4]
         x, y = (m[2:4] + m[4:6]) / 2.
         length = max(MODULE_M, dnp.hypot(dx, dy)) / 2.
-        width = (.30 if dba[i] else .25) if m[0] == JERSEY else m[8] + .2
-        if dba[i] and m[7] > .5:
+        width = .25 if m[0] == JERSEY else m[8] + .2
+        if french and m[0] == JERSEY and m[7] > .5:
             width += .01  # anti-flicker offset of the overlapping filler
         extent = np.array([[-length, -width, 0., length, width, 0.]])
         keep[i] = clearance.clear(x, y, 0., dmath.atan2(dy, dx), extent, 0., 0.)
@@ -564,7 +556,7 @@ def tile_rows(frame, roads_near, box, elev, left_hand=False, country=None, mappe
             probe = french_ground if french_ground is not None else lambda xy: _ground(frame, elev, xy)
             mods = mods[~_mapped_mask(mods, mapped_rows, probe)]
     if widened and len(mods):
-        mods = _clear_widened(mods, widened, diagnostics, french_frame=frame if french else None)
+        mods = _clear_widened(mods, widened, diagnostics, french=french)
     if custom:
         import medianbarriers
         mods = medianbarriers.native_modules(mods, custom)

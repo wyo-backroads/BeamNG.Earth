@@ -362,7 +362,7 @@ def tile_rows(md, site, tile):
     replacement_checks = []
     median = frmedians.localize(frame, medians.tile_rows(frame, near, box, elev, False, 'FR', rails+halo,
                                                        deck_parts, custom, widened, french_ground=ground,
-                                                       diagnostics=replacement_checks))
+                                                       diagnostics=replacement_checks), widened=widened)
     median_end = time.perf_counter()
     stone = droprails.stone_enabled('FR')
     _, wall_context = blockworker._stone_walls(frame, infra, box, elev, near, 'FR', tile, None, stone,

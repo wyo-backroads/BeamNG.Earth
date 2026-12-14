@@ -4707,7 +4707,7 @@ def _median_rows(frame, near_roads, box, elev, left_hand, country, mapped, tx, t
         import euguardrails
         if country == 'FR':
             import frmedians
-            return frmedians.localize(frame, rows)
+            return frmedians.localize(frame, rows, widened=widened)
         return euguardrails.localize(frame, rows)
     except Exception as ex:
         log.warning("median barriers: tile %s_%s: %s: %s", tx, ty, type(ex).__name__, ex)

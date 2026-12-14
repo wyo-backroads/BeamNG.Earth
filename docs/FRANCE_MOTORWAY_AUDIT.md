@@ -68,6 +68,11 @@ can coexist with a positive `running_gap` when inferred shoulders overlap.
   tile frame. Their separate JSON size excludes packaging and compression.
   Exceptions are separate.
   Inspect rows marked `review_exception` and totals by reason in `review_exception_m`.
+- At a widening, `jersey` or `jersey_end` can appear alongside `fr_dba`. The
+  generator first checks the stock 50 cm concrete footprint. It uses the 60 cm
+  French model where the final position, including any filler offset, clears
+  the taper. Compare individual intervals as well as totals so that a new
+  protected section cannot hide a loss elsewhere in the corridor.
   These are heuristic screens, including possible accesses, junction setbacks and unpaired ramps.
   The replay cannot establish legal access from proximity. These metres are excluded
   from the calculated requirement and do not contribute to protected length. A null percentage means no measured requirement.

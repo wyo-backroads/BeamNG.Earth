@@ -13,7 +13,7 @@ import roads
 
 # Restart override for comparing the same road tiles. Mapped objects use their own path.
 INFER = os.environ.get('BNE_FR_FORCE_MOTORWAY_MEDIANS', 'on').lower() not in {'off','false','0'}
-VERSION = 'fr-medians-6-balanced-reserve-j11-' + ('on' if INFER else 'off')
+VERSION = 'fr-medians-7-taper-clearance-j11-' + ('on' if INFER else 'off')
 CLASSES = {'trunk', 'primary', 'secondary', 'tertiary'}
 PAIR_MIN_M = 18.
 PAIR_GAP_M = (1.0, 16.)
@@ -645,7 +645,7 @@ def connector_rows(frame, roads_near, box, elev, mapped, widened, french_ground,
         mid = (modules[:, 2:4]+modules[:, 4:6])/2.
         modules = modules[box_owns(box, *mid.T)]
     if widened and len(modules):
-        modules = medians._clear_widened(modules, widened, french_frame=frame)
+        modules = medians._clear_widened(modules, widened, french=True)
     if len(modules) and mapped:
         ground = french_ground if french_ground is not None else lambda xy: _ground(frame, elev, xy)
         modules = modules[~medians._mapped_mask(modules, mapped, ground)]
@@ -784,7 +784,7 @@ def shared_rows(frame, paths, decks, box, elev, mapped, widened, french_ground):
         if mapped:
             selected = selected[~medians._mapped_mask(selected, mapped, support, reach=.9)]
         if widened and not deck and len(selected):
-            selected = medians._clear_widened(selected, widened, french_frame=frame)
+            selected = medians._clear_widened(selected, widened, french=True)
         if not len(selected):
             continue
         if deck:
@@ -824,19 +824,29 @@ def stitch(modules):
         run[1::2, 7] = 1.  # native centimetre anti-flicker offset for overlapping ends
 
 
-def localize(frame, rows):
+def localize(frame, rows, *, widened=()):
     """Only inferred centre walls get the symmetric concrete kit. Keep mapped rows unchanged."""
     import euguardrails
     import guardrails
     import franceroads
+    import dmath
 
     out = euguardrails.localize(frame, rows)
     if out and euguardrails.enabled() and franceroads.ON:
         concrete = [r for r in out if int(r[0]) in (guardrails.G_JERSEY, guardrails.G_JERSEY_END)]
         if concrete:
             stations = np.array([r[1:4] for r in concrete])
+            # Stock Jersey and its end were checked at 50 cm. At a taper,
+            # only exchange them for the 60 cm DBA if its entire footprint
+            # still fits. Rows include the filler offset and cap orientation.
+            clearance = furniture.RoadClearance(widened)._fast if widened else None
+            footprint = np.array([[-1.5, -.30, 0., 1.5, .30, 0.]])
             for r, french in zip(concrete, euguardrails._french_stations(frame, stations)):
-                if french:
-                    r[0] = guardrails.G_DBA_END if r[0] == guardrails.G_JERSEY_END else guardrails.G_DBA
-                    r[6] = .81
+                if not french:
+                    continue
+                if clearance is not None and not clearance.clear(
+                        r[1], r[2], 0., dmath.atan2(r[12], r[11]), footprint, 0., 0.):
+                    continue
+                r[0] = guardrails.G_DBA_END if r[0] == guardrails.G_JERSEY_END else guardrails.G_DBA
+                r[6] = .81
     return out

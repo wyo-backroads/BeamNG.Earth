@@ -95,12 +95,32 @@ class BalancedMedians(unittest.TestCase):
         self.assertFalse(len(modules(ground, decks=decks)))
 
     def test_widening_checks_localised_base_width(self):
-        bars = modules(mixed())
-        widened = [(.5, np.array([[.78, -160.], [.78, 160.]]))]
-        self.assertFalse(len(medians._clear_widened(bars, widened, french_frame=FRAME)))
-        self.assertEqual(len(medians._clear_widened(bars, widened)), len(bars))
+        import guardrails
+        def build(distance):
+            taper = [(.5, np.array([[distance, -160.], [distance, 160.]]))]
+            rows = medians.tile_rows(FRAME, mixed(), BOX, flat, country='FR', widened=taper)
+            return frmedians.localize(FRAME, rows, widened=taper)
+
+        full, narrow = build(.82), build(.78)
+        self.assertGreater(len(full), 80)
+        self.assertEqual([r[1:6] for r in full], [r[1:6] for r in narrow])
+        self.assertTrue(all(r[0] == guardrails.G_DBA and r[6] == .81 for r in full))
+        self.assertTrue(all(r[0] == guardrails.G_JERSEY and r[6] == .88 for r in narrow))
+        self.assertFalse(build(.74))
         with patch('euguardrails.enabled', return_value=False):
-            self.assertEqual(len(medians._clear_widened(bars, widened, french_frame=FRAME)), len(bars))
+            self.assertTrue(all(r[0] == guardrails.G_JERSEY for r in build(.82)))
+
+    def test_widened_taper_keeps_the_stock_end_and_checks_shifted_fillers(self):
+        import guardrails
+        rows = medians.tile_rows(FRAME, mixed(), BOX, flat, country='FR')
+        end, filler = rows[0].copy(), rows[0].copy()
+        end[0] = guardrails.G_JERSEY_END
+        filler[1] += .01
+        taper = [(.5, np.array([[.805, -165.], [.805, 165.]]))]
+        result = frmedians.localize(FRAME, [end, filler], widened=taper)
+        self.assertEqual([r[0] for r in result], [guardrails.G_DBA_END, guardrails.G_JERSEY])
+        taper = [(.5, np.array([[.78, -165.], [.78, 165.]]))]
+        self.assertEqual(frmedians.localize(FRAME, [end], widened=taper)[0][0], guardrails.G_JERSEY_END)
 
     def test_actual_deck_match_and_unsupported_transition(self):
         near = mixed()
