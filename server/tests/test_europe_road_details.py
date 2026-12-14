@@ -277,12 +277,17 @@ class SignsTest(unittest.TestCase):
         with tempfile.TemporaryDirectory()as d, mock.patch.multiple(geometry,LAT=lat,LON=lon,M_LON=111320.*np.cos(np.radians(lat))),mock.patch.object(fixture,'FRAME',frame):
             md=fixture.fixture(d);self.addCleanup(md.highway_signs.close)
             with mock.patch.dict(os.environ,{'BNE_EU_ROAD_DETAILS':'on'}):
-                mesh,miles=highwaysigns.build_tile(md,frame,0,0,flat,mph=False,french=True)
+                # The split is at x=0. Only the old generic SORTIE tab lived
+                # in the downstream tile. Its removal must leave the numbered
+                # exit guidance in the approach tile intact.
+                gore,miles=highwaysigns.build_tile(md,frame,0,0,flat,mph=False,french=True)
+                self.assertIsNone(gore);self.assertIsNone(miles)
+                mesh,miles=highwaysigns.build_tile(md,frame,-1,0,flat,mph=False,french=True)
                 self.assertIsNotNone(mesh);self.assertIsNone(miles)
                 self.assertEqual(mesh[3][:len(signmesh.MATERIALS)],signmesh.MATERIALS)
                 self.assertIn('bne_fr_highway_blue',mesh[3])
-                signstream.build_tile(md,frame,1,0,0,flat,d,'/temp',mph=False,country='DE')
-                doc=json.loads((Path(d)/'signs_1_0_0.json').read_text())
+                signstream.build_tile(md,frame,1,-1,0,flat,d,'/temp',mph=False,country='DE')
+                doc=json.loads((Path(d)/'signs_1_-1_0.json').read_text())
                 self.assertIn('exits',doc);self.assertNotIn('mileposts',doc);self.assertNotIn('merges',doc)
 
     def test_street_names_and_sos_are_serializable_with_extended_materials(self):
