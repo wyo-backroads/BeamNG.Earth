@@ -52,6 +52,26 @@ steps makes a runtime request. Where evidence runs out the plan retains the unre
 reason. [Replay instructions](docs/FRENCH_NAVIGATION_REPLAY.md) distinguish source coverage
 from generated boards.
 
+### French controls and emergency phones
+
+The separate [French control index](server/data/fr_road_controls.NOTICE.md) combines
+OpenStreetMap way, node and relation records selected in December 2026. It is distributed
+under ODbL 1.0. The [road details notice](server/data/fr_road_details.NOTICE.md)
+describes the mapped phones and the conservative six-bay scenery inference. No player
+queries to Overpass are needed.
+
+### French roadside information boards
+
+The shared-lane index in `server/data/fr_shared_routes.json` uses
+[OpenStreetMap](https://www.openstreetmap.org/copyright) ways from the French national boundary,
+queried on 2026-12-14 via [Overpass](https://maps.mail.ru/osm/tools/overpass/api/interpreter).
+© OpenStreetMap contributors, [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/).
+The data records filtered `cycleway=shared_lane` traces. A local policy may generate awareness
+boards on these roads. Actual sign positions and text were not surveyed.
+To refresh, save the embedded Overpass query's JSON result and run
+`python tools/build_fr_shared_routes.py INPUT.json server/data/fr_shared_routes.json`.
+Illustrated destination boards use the existing French local signed-direction data and artwork.
+
 ### French mainline lane counts
 
 The same Geofabrik France extract dated 2026-11-28 supplies one-way motorway and trunk

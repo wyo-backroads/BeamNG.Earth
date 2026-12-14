@@ -15,6 +15,7 @@ Each model stands on the ground at its origin, Z up, its face towards -Y (the tr
   bne_rr_buffer       a buffer stop at a track's end (plan 035): its face towards -Y (the train comes from -Y), its origin on
                       the track's axis at the rail heads' height, a concrete block (its collision) with a banded beam
   bne_rr_walk         a pedestrian crossing's warning sign (a triangle with a locomotive) on a post, its face towards -Y
+  bne_rr_fr_walk      French footway warning sharing the road sign's vector artwork (--french-walk)
 Two levels of detail and a collision mesh (the post or mast) each; materials bne_rr_* (plain colours, the boards'
 faces textured).
 
@@ -244,6 +245,33 @@ def french_cross(segs):
         m.box("bne_rr_white", (0., y, 2.5), (.59, .010, .080), axes, front_mat=FRENCH_WHITE)
         m.box("bne_rr_red", (0., y - .012, 2.5), (.563, .002, .055), axes, front_mat=FRENCH_RED)
     return m
+
+
+def french_walk():
+    """Use the upright French locomotive and reflective triangle at both LODs.
+
+    No atlas here. A Collada V reversal on a triangular face clips both wheels
+    and the red border. The generic asset remains available to other countries.
+    """
+    import sys
+    sys.path.insert(0, os.path.join(HERE, "..", "server"))
+    import frrailapproaches
+    import signmesh as sm
+
+    palette = {sm.WHITE: FRENCH_WHITE, sm.RED: FRENCH_RED, sm.METAL: "bne_rr_metal",
+               sm.print_ink(sm.BLACK): "bne_rr_black", sm.print_ink(sm.WHITE): "bne_rr_white"}
+    lods = []
+    for size, segments in ((64, 12), (8, 6)):
+        model = Mesh(segments)
+        frrailapproaches._triangle(model, "A8", 0.)
+        model.tri = {palette[mat]: faces for mat, faces in model.tri.items()}
+        rise = 2.52 - max(p[2] for p in model.p)
+        for p in model.p:
+            p[2] += rise
+        model.cylinder("bne_rr_metal", 0., .06, 0., 2.30, .035)
+        lods.append((size, model))
+    name = "bne_rr_fr_walk"
+    write_dae(os.path.join(OUT, name + ".dae"), name, lods, collision("walk"))
 
 
 def french_signal(segs, barrier=False, automatic=True, detail=True):
@@ -515,6 +543,7 @@ def extra():
 
 
 def french():
+    french_walk()
     materials(texture_ext="dds")
     w, h = 256, 128
     im = Image.new("L", (w, h))
@@ -543,6 +572,8 @@ if __name__ == "__main__":
     import sys
     if "--french" in sys.argv:
         french()
+    elif "--french-walk" in sys.argv:
+        french_walk()
     elif "--extra" in sys.argv:
         extra()
     else:

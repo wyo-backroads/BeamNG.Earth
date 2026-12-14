@@ -371,6 +371,35 @@ fn rail_walk_signs<'p>(
     rails: &Obj<'p>,
     streets: &Obj<'p>,
 ) -> PyResult<List<'p>> {
+    walk_signs(py, crossings, ground, finals, rails, streets, None)
+}
+
+// The rail shard can lack the street's level_crossing node. A footway beside
+// that road then gets a second pair of generic warning boards at the rails.
+// Match the actual ground-road intersection on the same track, never a bridge
+// or just a nearby street. Keep the walk panels, which are a separate pass.
+fn walk_signs<'p>(
+    py: Python<'p>,
+    crossings: &Obj<'p>,
+    ground: &Obj<'p>,
+    finals: &Obj<'p>,
+    rails: &Obj<'p>,
+    streets: &Obj<'p>,
+    local: Option<(&Tile<'p>, &Obj<'p>)>,
+) -> PyResult<List<'p>> {
+    if crossings.len()? == 0 {
+        return Ok(PyList::empty(py));
+    }
+    let french = if let Some((tile, roads)) = local {
+        let profile = py.import("euguardrails")?;
+        (profile.call_method0("enabled")?.is_truthy()?
+            && profile
+                .call_method1("near_france", (&tile.frame, &tile.bbox))?
+                .is_truthy()?)
+        .then_some((profile, &tile.frame, roads))
+    } else {
+        None
+    };
     let streets = streets
         .try_iter()?
         .map(|q| point(&q?))
@@ -387,12 +416,51 @@ fn rail_walk_signs<'p>(
     let mut pts = vec![];
     let mut meta = vec![];
     let mut dense_lines = vec![];
+    let mut street_hits = std::collections::BTreeMap::new();
     for g in groups(crossings)? {
         if streets
             .iter()
             .any(|q| g.iter().any(|c| (c.p - *q).norm() < 10.))
         {
             continue;
+        }
+        let mut name = "rrwalk";
+        if let Some((profile, frame, roads)) = &french {
+            let p = g[0].p;
+            if profile
+                .call_method1("country_at", (frame, (p.0, p.1, 0.)))?
+                .eq("FR")?
+            {
+                name = "rrwalk_fr";
+                let mut shared = false;
+                for c in &g {
+                    let hits = match street_hits.entry(c.part) {
+                        std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
+                        std::collections::btree_map::Entry::Vacant(e) => {
+                            let track = rails.get_item(c.part)?.get_item(3)?;
+                            let lines = roads
+                                .try_iter()?
+                                .map(|r| r?.get_item(0))
+                                .collect::<PyResult<Vec<_>>>()?;
+                            let hits = py
+                                .import("roads")?
+                                .call_method1("_crossings", (vec![track], lines))?;
+                            e.insert(
+                                hits.try_iter()?
+                                    .map(|row| point(&row?.get_item(2)?))
+                                    .collect::<PyResult<Vec<_>>>()?,
+                            )
+                        }
+                    };
+                    if hits.iter().any(|p| (*p - c.p).norm() < 10.) {
+                        shared = true;
+                        break;
+                    }
+                }
+                if shared {
+                    continue;
+                }
+            }
         }
         for (sg, c) in [(1., g[0]), (-1., *g.last().unwrap())] {
             let sin = sine(c.t, c.f).max(0.35);
@@ -414,13 +482,13 @@ fn rail_walk_signs<'p>(
                 continue;
             }
             pts.push(q);
-            meta.push((floor, side));
+            meta.push((floor, side, name));
         }
     }
     let out = PyList::empty(py);
     if !pts.is_empty() {
-        for ((q, z), (floor, side)) in pts.iter().zip(heights(py, ground, &pts)?).zip(meta) {
-            out.append(prop(py, "rrwalk", *q, z.max(floor), side, 2.52)?)?;
+        for ((q, z), (floor, side, name)) in pts.iter().zip(heights(py, ground, &pts)?).zip(meta) {
+            out.append(prop(py, name, *q, z.max(floor), side, 2.52)?)?;
         }
     }
     Ok(out)
@@ -646,13 +714,14 @@ pub(super) fn tile<'p>(
     }
     let out = PyList::empty(py);
     if want_props {
-        let signs = rail_walk_signs(
+        let signs = walk_signs(
             py,
             &cs,
             &tile.ground,
             &tile.finals,
             &tile.rails,
             &array(py, &levels),
+            Some((tile, all_cr)),
         )?;
         let ends = rail_dead_ends(
             py,

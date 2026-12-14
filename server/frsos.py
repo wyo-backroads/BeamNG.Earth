@@ -32,7 +32,7 @@ HANDSET = np.array([
 
 
 def version():
-    return ('fr-sos-ce2a-v3', roadphones.signature())
+    return ('fr-sos-ce2a-v4', roadphones.signature())
 
 
 def _advance(phone, paths, ends, left_hand):
@@ -155,7 +155,8 @@ def draw(mesh, sign):
     """Blue-framed CE2a field, white M1 distance tab, and grounded metal post."""
     mesh.transform(sign['centre'], sign['travel'])
     base = sign['bottom'] - sign['centre'][2]
-    centre = base + TAB_HEIGHT + GAP + WIDTH / 2.
+    advance = bool(sign['distance_m'])
+    centre = base + WIDTH / 2. + (TAB_HEIGHT + GAP if advance else 0.)
     face_y = frroadmesh.BOARD_FACE_Y
     mesh.panel_body(WIDTH, WIDTH, centre, .060, face_y=face_y, close_front=False)
     rings = [frroadmesh._outline(WIDTH - 2 * gap, WIDTH - 2 * gap, centre, max(.006, .060 - gap))
@@ -172,11 +173,12 @@ def draw(mesh, sign):
                                           for x, z in points[triangle]])
     frroadmesh.lettering(mesh, 'S.O.S.', centre - .315, .112, .45, x=-.205)
     plate = base + TAB_HEIGHT / 2.
-    frroadmesh.board(mesh, WIDTH, TAB_HEIGHT, plate, sm.WHITE, r=.036)
-    frroadmesh.lettering(mesh, f"{sign['distance_m']} m", plate, .212, .87, mixed=True)
+    if advance:
+        frroadmesh.board(mesh, WIDTH, TAB_HEIGHT, plate, sm.WHITE, r=.036)
+        frroadmesh.lettering(mesh, f"{sign['distance_m']} m", plate, .212, .87, mixed=True)
     top = centre + WIDTH * .34
     mesh.box(sm.METAL, (0., .083, (top - .18) / 2.), (.050, .047, (top + .18) / 2.))
-    for z in (plate, centre):
+    for z in ((plate, centre) if advance else (centre,)):
         mesh.box(sm.METAL, (0., .047, z), (.29, .035, .034))
 
 
@@ -187,3 +189,64 @@ def build(md, frame, box, elev, context, chunks, left_hand, origin, occupied=())
     if not mesh.t:
         return None
     return np.asarray(mesh.p), np.asarray(mesh.t), np.asarray(mesh.uv), sm.MATERIALS, np.asarray(mesh.tm)
+
+
+def add(frame, roads, box, elev, mesh, delivered, *, ground=None, cover_fn=None, guardrails=(),
+        pavement_rings=(), decks=(), occupied=(), obstacles=None):
+    """Ground CE2a in the phone's tile. Use a position board if the verified 200 m advance
+    would require promising an independently streamed device or crosses a junction.
+    """
+    from dem import DemUnavailable
+    from frlocaldirections import barrier_context
+    from geotiles import box_owns
+    import euguardrails
+    import revisit
+    import signplacement
+
+    if not delivered:
+        return []
+    rails = barrier_context(guardrails)
+    pavement = signplacement.pavement([(sp.width/2, line) for _, sp, line, *_ in roads], pavement_rings)
+    bridges = signplacement.pavement([(half, line) for line, half in decks])
+    paths, ends = _approaches(roads)
+    taken = list(occupied)
+    records = []
+    for phone in delivered:
+        if not phone['direction']:
+            continue
+        travel = phone['travel'] * phone['direction']
+        station = _advance(phone, paths[phone['road_id']], ends, False)
+        attempts = [(*station, int(DISTANCE_M))] if station else []
+        for shift in (-1.5, 1.5):
+            attempts.append((phone['roadpoint'][:2] + shift*travel, travel, 2*phone['half'], 0))
+        for q, axis, width, distance in attempts:
+            right = np.array([axis[1], -axis[0]])
+            for offset in (1.6, 2.4, 3.5, 1.05):
+                point = q + right*(width/2 + offset)
+                if (not box_owns(box, *point) or mesh.excluded(point, WIDTH)
+                        or any(dnp.norm(point - other) < 1.25 for other in taken)
+                        or not pavement.clear(point, PANEL_RADIUS) or not rails.clear(point, .20)
+                        or not bridges.clear(point, PANEL_RADIUS)
+                        or (obstacles is not None and not obstacles.clear(point, PANEL_RADIUS))
+                        or euguardrails.country_at(frame, point) != 'FR'):
+                    continue
+                footprint = np.array([point, point-.35*axis, point+.35*axis, q+right*width/2])
+                try:
+                    z = roadphones.supported(frame, footprint, elev, ground, cover_fn)
+                except DemUnavailable:
+                    revisit.fault(here=True)
+                    continue
+                if z is None:
+                    continue
+                pos = [*map(float, point), z]
+                board = sm.Mesh(mesh.origin)
+                draw(board, dict(centre=pos, travel=axis, bottom=z+BASE, distance_m=distance))
+                if mesh.append_mesh(board):
+                    records.append(dict(kind='fr_sos_ce2a', pos=pos, into=axis.tolist(), distance_m=distance,
+                                        phone=str(phone['id']), inferred=bool(phone.get('inferred'))))
+                    taken.append(point)
+                break
+            else:
+                continue
+            break
+    return records

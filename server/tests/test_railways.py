@@ -374,6 +374,31 @@ class RailwayTest(unittest.TestCase):
         for r in signs:
             self.assertGreater(r[3], 10.0 + railways.BALLAST_H - 1.5, "on the ballast's slope, not on the land 5 m under it")
 
+    def test_parallel_footway_shares_french_road_crossing_only_at_grade(self):
+        import euguardrails
+
+        def scene(country, *, enabled=True, bridge=False):
+            f = features([[(-50., 100.), (300., 100.)], [(120., 40.), (120., 160.)],
+                          [(127., 40.), (127., 160.)], [(185., 40.), (185., 160.)]],
+                         ["standard_gauge", "secondary", "footway", "footway"],
+                         subtypes=["rail", "road", "road", "road"], flags=[(1, "is_bridge")] if bridge else ())
+            props = []
+            with mock.patch.object(euguardrails, "near_france", return_value=True), \
+                    mock.patch.object(euguardrails, "country_at", return_value=country), \
+                    mock.patch.object(euguardrails, "enabled", return_value=enabled):
+                mesh = railways.tile_mesh(FRAME, 0, 0, [f], flat, furniture=props)
+            return mesh, [r for r in props if r[0].startswith("rrwalk")]
+
+        before, legacy = scene("FR", enabled=False)
+        after, local = scene("FR")
+        self.assertEqual([r[0] for r in legacy], ["rrwalk"] * 4)
+        self.assertEqual([r[0] for r in local], ["rrwalk_fr"] * 2)
+        self.assertTrue(all(180. < r[1] < 190. for r in local))
+        self.assertAlmostEqual((local[0][4]-local[1][4]) % 360, 180., places=1)
+        np.testing.assert_array_equal(before[0], after[0], "rail panels are unchanged")
+        self.assertEqual(scene("SE")[1], legacy)
+        self.assertEqual([r[0] for r in scene("FR", bridge=True)[1]], ["rrwalk_fr"] * 4)
+
     def test_a_pedestrian_way_with_a_level_crossing_node_gets_the_crossing_devices(self):
         f = features([[(-50.0, 100.0), (300.0, 100.0)], [(120.0, 40.0), (120.0, 160.0)]],
                      ["standard_gauge", "pedestrian"], subtypes=["rail", "road"])

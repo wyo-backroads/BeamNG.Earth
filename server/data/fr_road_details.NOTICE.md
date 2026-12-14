@@ -14,6 +14,15 @@ only accepts phones beside a compatible ground motorway/trunk, outside every
 nearby carriageway. This is a mapping snapshot, not an exhaustive national
 inventory. A retained record does not guarantee an in-game object.
 
+`fr_sos_bays.json` records separate inferred candidates at mapped
+`highway=emergency_bay` sites from `fr_scenery_sites.json`. These estimates
+use the OSM snapshots under the same attribution and licence. Rebuild with
+`python3 tools/build_fr_sos_bays.py` after updating either source. The runtime
+disables inferences if the source hashes differ. Eligible routes have at least
+20 bays and 90% same-side phone matches. A candidate requires corroborating
+bays with phones ahead and behind, 900 m separation from known phones and
+other estimates, and an exact directed road match at placement.
+
 `fr_road_direction_signs.json.gz` contains 2,257 usable `destination_sign`
 relations: 2,076 white, 104 green, 77 blue. Labels, colours and outgoing geometry
 are mapped attributes. A relation without a sign node uses its mapped junction

@@ -68,6 +68,7 @@ class FrenchCrossing:
     explicit_ungated: bool
     gate_count: int = 0
     inventory_id: int | None = None
+    disused_passive: bool = False
 
 
 def _french_devices(tags):
@@ -115,7 +116,9 @@ def _inventory_matches(points, roads, clustered, rails, worn, country, country_a
         if fid == "node-way" or spec.cls == "motorway":
             continue
         for i, group in enumerate(groups):
-            if not any(rails[ri][2] != "light_rail" and worn.get(rails[ri][0], 0) == 0 for _, ri, _ in group):
+            # A disused track can still have a documented public crossing.
+            # Use that record as location evidence only. Abandoned lines stay out.
+            if not any(rails[ri][2] != "light_rail" and worn.get(rails[ri][0], 0) < 2 for _, ri, _ in group):
                 continue
             first, last = group[0][2], group[-1][2]
             mid = (first+last)/2
@@ -299,13 +302,18 @@ def crossing_rows(box, rails, roads, ground, *, worn=None, usage=None, nodes=Non
             gate_count = 0
             if french:
                 inventory = indexed.get((road_index, i))
-                gated, light, automatic, ungated, gate_count = _resolved_french_devices(tags, inventory)
+                inactive = min(ws) == 1
+                gated, light, automatic, ungated, gate_count = _resolved_french_devices(
+                    tags, None if inactive else inventory)
                 if not (gated or light or ungated) and (
                         spec.cls == "motorway" or all(rails[ri][2] == "light_rail" for ri in ris)):
                     continue
-                if nearby and min(ws) < 1 and rfid != "node-way":
+                # Keep the existing passive G1a on disused rails. Do not
+                # resurrect a historical SAL gate or claim operational lights.
+                passive = inactive and not (gated or light) and (ungated or inventory is not None)
+                if nearby and (not inactive or passive) and rfid != "node-way":
                     french_out.append(FrenchCrossing(rfid, spec, line, first[0], last[0], gated, automatic, ungated,
-                                                     gate_count, inventory.ident if inventory else None))
+                                                     gate_count, inventory.ident if inventory else None, passive))
                 if not owned:
                     continue
                 kit = "gate" if gated else "flash" if light else "cross"

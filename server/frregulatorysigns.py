@@ -163,7 +163,8 @@ def _faces(text):
             groups.append((code, value, []))
     rows = []
     for code, value, plates in groups:
-        if _renderer(code) is None:
+        # C18 is consumed only by the complementary passage planner.
+        if code != 'C18' and _renderer(code) is None:
             continue
         speed = frequency = None
         if code in NUMERIC:
@@ -222,6 +223,12 @@ def _directions(tags):
         if not direct or side or bearing is not None:
             if not directions or (side or bearing is not None) and (side, bearing) not in directions:
                 directions[(side, bearing)] = names
+    # Never discard a live exception, vehicle scope or time condition and
+    # retain the unconditional prohibition underneath it.
+    if any('conditional' in k or k in ('except', 'opening_hours', 'vehicle', 'access') for k in tags):
+        scoped = PARKING | {'B2A', 'B2B', 'B15', 'C18', 'B33'}
+        directions = {k: faces for k, v in directions.items()
+                      if (faces := tuple(face for face in v if face.code not in scoped))}
     return directions
 
 
@@ -552,7 +559,11 @@ def add(frame, roads, box, mesh, *, way_ids, country_at, mapped_sites=(), ground
         priority_end = site.inferred and any(face.code == 'AB7' for face in site.faces)
         if site.inferred and not priority_end and _covered_by_mapping(site, actual_winter, actual_xy):
             continue
-        faces = site.faces[:3]
+        # Resolve both ends of a single-lane passage together. A mapped
+        # pin by itself cannot authorize priority on an ordinary bridge.
+        faces = tuple(f for f in site.faces if f.code not in ('B15', 'C18'))[:3]
+        if not faces:
+            continue
         parallel = any(p and p[0] in PARALLEL_EXTENTS for f in faces for p in (f.plate, f.extent))
         if parallel:
             # A parallel-facing parking panel takes its own orientation. Leave

@@ -95,19 +95,17 @@ def main(output):
     img=Image.new('RGB',(680*3,cards[0].height),'white')
     for i,c in enumerate(cards):img.paste(c,(680*i,0))
     img.save(output/'profils_glissieres_europe.png')
-    m=sm.Mesh();fr.sos(m,(0,-7,0),(0,-1))
+    m=sm.Mesh();fr.sos(m,(0,-3.65,0),(0,-1))
     rows=[[eu.group_index('FR'),float(x),-4.5,0.,180.,0.,.9,0.,-1.,0.,0.,0.,-1.,0.,0.,0.,1.]
           for x in np.arange(-21.,21.01,2.8)]
-    phones=[{'point':np.array([0.,-7.,0.]),'travel':np.array([1.,0.]),'normal':np.array([0.,-1.])}]
-    rows=eu.sos_access(rows,phones)
     for row in rows:
         part=('run','start','end')[(int(row[0])-9)%3]
         append_model(m,assets.module('a','white',part),np.array(row[1:4]),np.array(row[8:17]).reshape(3,3))
     wide=render(m,(1100,430),165,12)
     close=sm.Mesh();fr.sos(close,(0,0,0),(0,1));zoom=render(close,(300,430),-10,2)
     scene=Image.new('RGB',(1400,430),'#eaeff2');scene.paste(wide,(0,0));scene.paste(zoom,(1100,0))
-    caption(scene,'Borne SOS française · renfoncement et passage',
-            'La borne conserve sa position cartographiée · la glissière métallique s’adapte localement · exemple synthétique').save(output/'borne_sos_glissiere.png')
+    caption(scene,'Borne SOS française · accès côté chaussée',
+            'La borne reste accessible · la glissière métallique reste continue · exemple synthétique').save(output/'borne_sos_glissiere.png')
     print('5 previews written to',output)
 
 

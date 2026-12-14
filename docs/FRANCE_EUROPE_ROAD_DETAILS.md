@@ -129,14 +129,19 @@ have two LODs and simple rigid collision meshes. Forest instancing reuses the
 existing continuous-barrier handling; these are not deformable restraint-system
 simulations. A separate SOS phone asset also has two LODs and rigid collision.
 
-The compact offline SOS snapshot has 13,447 mapped nodes across metropolitan
-France and Corsica. Runtime filtering emits only compatible phones beside a
-ground motorway/trunk. It never invents regularly spaced phones. Nearby steel
-rails bend outward and receive two sloped ends with an access opening. The
-dimensions are visual estimates. Concrete/cable and rails at another elevation
-are untouched. No emergency stopping lane or lay-by is invented from a phone
-node alone. Data provenance and refresh instructions are in
-`server/data/fr_road_details.NOTICE.md`.
+The offline SOS snapshot contains 13,447 mapped nodes across metropolitan
+France and Corsica. A separate, reproducible catalogue adds six inferred
+motorway refuge candidates. Mapped devices have priority. Ground phones need a
+compatible motorway or trunk, accessible shoulder, supported terrain and clear
+pavement. The phone may fit between pavement and rail on the same side.
+Its presence no longer cuts or moves steel, concrete or cable. No stopping
+lane or lay-by is added. The existing bridge parapet pass uses mapped nodes only.
+
+The physical road tile owns both the ground device and optional CE2a. An
+unambiguous directed approach within the same tile can take a 200 m advance
+board. Otherwise the generator tries a local position board without a distance
+plaque. Unavailable hardware cannot create an advance promise in another tile.
+See `server/data/fr_road_details.NOTICE.md` for sources and refresh steps.
 
 ## French motorway scenery signs
 

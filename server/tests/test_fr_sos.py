@@ -6,6 +6,8 @@ from types import SimpleNamespace
 from unittest import TestCase, mock
 
 import numpy as np
+import os
+os.environ.setdefault("BNE_REGIONAL_DIR", str(Path(__file__).resolve().parent/"fixtures"/"regional"))
 
 import frroadmesh
 import frsos
@@ -170,3 +172,61 @@ class FrenchSosTest(TestCase):
             bands = SimpleNamespace(intersects=mock.Mock(return_value=True))
             self.assertEqual(roadphones.forest_props(FRAME, rows, other, flat, bands=bands), [])
             bands.intersects.assert_called_once()
+
+    def test_mapped_precedence_exact_way_and_direction_for_refuge_estimates(self):
+        rows = [road('east', MAIN, [(-300., 0.), (330., 0.)])]
+        anchor = dict(phone(y=0.), id='refuge', inferred=True, travel=[1., 0.], ways=[20])
+        for mapped in ([anchor, phone()], [phone(), anchor]):
+            (result,) = roadphones.on_highways(FRAME, rows, BOX, phones=mapped)
+            self.assertEqual(result['id'], 41)
+        with mock.patch.object(roadphones, 'nearby', return_value=[anchor]):
+            self.assertFalse(roadphones.forest_props(FRAME, rows, BOX, flat, way_ids={'east': 10}))
+            delivered = []
+            self.assertTrue(roadphones.forest_props(FRAME, rows, BOX, flat, way_ids={'east': 20},
+                                                   accepted=delivered))
+            self.assertTrue(delivered[0]['inferred'])
+        reverse = dict(anchor, travel=[-1., 0.])
+        self.assertFalse(roadphones.on_highways(FRAME, rows, BOX, phones=[reverse]))
+
+    def test_no_advert_without_hardware_or_safe_access(self):
+        rows = [road('east', MAIN, [(-300., 0.), (330., 0.)])]
+        mesh = signmesh.Mesh()
+        def barrier(y):
+            return [[9, 210., y, 0., 0., 0., .88, 0., 1., 0., 0., 0., 1., 0., 0., 0., 1.]]
+        with mock.patch.object(roadphones, 'nearby', return_value=[phone()]):
+            for options in (dict(guardrails=barrier(-6.5)), dict(mounted={41}),
+                            dict(cover_fn=lambda lat, lon, fetch: (np.full_like(lat, 80), True)),
+                            dict(ground=lambda x, y: y*2.)):
+                delivered = []
+                self.assertFalse(roadphones.forest_props(FRAME, rows, BOX, flat, accepted=delivered, **options))
+                self.assertFalse(frsos.add(FRAME, rows, BOX, flat, mesh, delivered))
+                self.assertFalse(mesh.t)
+            delivered = []
+            (post,) = roadphones.forest_props(FRAME, rows, BOX, flat, accepted=delivered, guardrails=barrier(-7.))
+            self.assertAlmostEqual(post[2], -6.4)
+            (advance,) = frsos.add(FRAME, rows, BOX, flat, mesh, delivered)
+            self.assertEqual(advance['distance_m'], 200)
+            self.assertEqual(advance['phone'], '41')
+            with mock.patch.object(frroadmesh, 'lettering', wraps=frroadmesh.lettering) as lettering:
+                (local,) = frsos.add(FRAME, rows, (145., -50., 256., 50.), flat, mesh, delivered)
+            self.assertEqual(local['distance_m'], 0)
+            self.assertEqual([c.args[1] for c in lettering.call_args_list], ['S.O.S.'])
+
+    def test_generated_shoulders_suppress_duplicate_wrong_side_and_railway_phones(self):
+        rows = [road('east', MAIN, [(-300., 0.), (330., 0.)])]
+        candidates = [phone(y=-6.1), dict(phone(y=-6.12), id=42), dict(phone(y=7.), id=43),
+                      dict(phone(x=70.), id=44, operator='S.N.C.F.')]
+        for batch in (candidates, candidates[::-1]):
+            (result,) = roadphones.on_highways(FRAME, rows, BOX, phones=batch)
+            self.assertEqual(result['id'], 41)
+            self.assertAlmostEqual(result['point'][1], -6.75)
+
+    def test_inference_sources_are_current_and_conservative(self):
+        bays = roadphones._bays()
+        self.assertTrue(bays)
+        self.assertEqual(len(bays), len({r['id'] for r in bays}))
+        for bay in bays:
+            self.assertTrue(bay['inferred'])
+            self.assertGreaterEqual(bay['surveyed'], 20)
+            self.assertGreaterEqual(10 * bay['matched'], 9 * bay['surveyed'])
+            self.assertEqual(len(set(bay['support'])), 2)

@@ -6,6 +6,7 @@
 // reason; `cargo clippy` fails on a new one.
 #![deny(clippy::disallowed_methods, clippy::disallowed_types, clippy::iter_over_hash_type)]
 mod cliffcuts;
+mod warningevents;
 mod powerplants;
 mod mapcells;
 mod cliffsurface;
@@ -105,6 +106,7 @@ mod medians;
 mod deautobahn;
 mod speedsigns;
 mod roadsigns;
+mod signpanels;
 mod townsigns_de;
 mod dirsigns;
 mod dirsigns_face;
@@ -6947,6 +6949,8 @@ fn earthfast(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(deautobahn::autobahn_columns, m)?)?;
     m.add_function(wrap_pyfunction!(roadsigns::road_sign_place, m)?)?;
     m.add_function(wrap_pyfunction!(roadsigns::road_sign_mesh, m)?)?;
+    m.add_function(wrap_pyfunction!(signpanels::sign_stack, m)?)?;
+    m.add_function(wrap_pyfunction!(signpanels::sign_stations, m)?)?;
     m.add_function(wrap_pyfunction!(dejunction::de_stretch, m)?)?;
     m.add_function(wrap_pyfunction!(dejunction::de_junction, m)?)?;
     m.add_function(wrap_pyfunction!(speedsigns::speed_sign_general, m)?)?;
@@ -7455,6 +7459,7 @@ fn earthfast(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(cliffsurface::cliff_mesh_finish, m)?)?;
     m.add_function(wrap_pyfunction!(cliffsurface::cliff_mesh_clip, m)?)?;
     m.add_function(wrap_pyfunction!(cliffcuts::cliff_cut_toes, m)?)?;
+    m.add_function(wrap_pyfunction!(warningevents::road_warning_events, m)?)?;
     m.add_function(wrap_pyfunction!(clifflod::cliff_lod_output, m)?)?;
     m.add_function(wrap_pyfunction!(clifflod::cliff_lod_restore, m)?)?;
     m.add_function(wrap_pyfunction!(clifflod::cliff_lod_clusters, m)?)?;

@@ -8,6 +8,7 @@ from functools import lru_cache
 
 import numpy as np
 
+import dnp
 import frlocaldirections as directions
 import frroadmesh as fr
 import frwarningsmesh as warnings
@@ -40,8 +41,11 @@ def _triangle(mesh, code, z):
     else:
         ink = warnings._Ink(mesh, TRIANGLE_WIDTH * .92, z - .067)
         # Steam locomotive: cab, boiler, chimney, cowcatcher and three wheels.
-        ink.polygon(((-.204, -.122), (.174, -.122), (.136, -.071), (.116, -.071), (.116, .006),
-                     (.015, .006), (.015, .060), (-.125, .060), (-.125, -.075), (-.173, -.075)))
+        # The sign mesh uses triangle fans. Keep each piece convex so the
+        # cab does not fill the space beside the chimney when viewed head-on.
+        ink.polygon(((-.204, -.122), (.174, -.122), (.136, -.071), (-.173, -.071)))
+        ink.rect(-.125, -.071, .116, .006)
+        ink.rect(-.125, .006, .015, .060)
         ink.rect(.065, -.012, .091, .056)
         ink.rect(.049, .056, .105, .073)
         ink.polygon(((-.103, -.021), (-.031, -.021), (-.031, .030), (-.103, .030)), sm.WHITE, layer=1)
@@ -102,7 +106,7 @@ def _approach(crossing, station, outward, graph_for_tile, reach):
     if following is None:
         return ray
     more = directions._approach_line(graph, following, reach=reach-length, stop_at_junction=True)
-    start_index = int(np.linalg.norm(at[:2] - more[0, :2]) < .05)
+    start_index = int(dnp.norm(at[:2] - more[0, :2]) < .05)
     return np.concatenate((ray, more[start_index:]))
 
 
@@ -129,11 +133,12 @@ def _mount(box, clearance_for_tile, ground, line, length, station, width, road_w
 def add(frame, box, mesh, *, approaches, roads, ground, obstacles=None, decks=(), guardrails=(),
         pavement_rings=(), occupied=(), country_at=None, context_roads=(), urban=None):
     """Paint warnings and directional countdowns on the local permanent sign mesh."""
-    sites = [row for row in approaches if (row.gated or row.explicit_ungated) and row.spec.cls in CLASSES]
+    sites = [row for row in approaches if (row.gated or row.explicit_ungated or row.disused_passive)
+             and row.spec.cls in CLASSES]
     if not sites:
         return []
     roads = tuple(roads)
-    widths = {fid: spec.width for fid, spec, *_ in roads}
+    local_specs = {fid: spec for fid, spec, *_ in roads}
 
     @lru_cache(maxsize=1)
     def graph_for_tile():
@@ -156,9 +161,14 @@ def add(frame, box, mesh, *, approaches, roads, ground, obstacles=None, decks=()
     for row in sorted(sites, key=lambda row: (row.road_id, row.first, row.last)):
         code = 'A7' if row.gated else 'A8'
         legend = (('SIGNAL', 'AUTOMATIQUE') if row.gated else ('FEU', 'CLIGNOTANT')) if row.automatic else ()
-        road_width = widths.get(row.road_id, row.spec.width)
+        local = local_specs.get(row.road_id, row.spec)
+        road_width = local.width
         middle, _ = furniture._at(row.line[:, :2], np.array([(row.first+row.last)/2]))
-        urban_crossing = directions._urban(frame, (*middle[0], 0.), row.spec, urban)
+        # The wide rail search has no land-cover sampler. Use the finalized
+        # road's built-up evidence too: the rail bed can be an isolated grass
+        # pixel in a town, where the rural series may not fit either approach.
+        urban_crossing = (urban is not None and local.urban) or directions._urban(
+            frame, (*middle[0], 0.), row.spec, urban)
         stations = URBAN_STATIONS if urban_crossing else RURAL_STATIONS
         for outer_station, outward in ((row.first, -1), (row.last, 1)):
             if row.spec.oneway and outward != -int(row.spec.dir or 1):
@@ -185,5 +195,6 @@ def add(frame, box, mesh, *, approaches, roads, ground, obstacles=None, decks=()
                 clearance_for_tile().occupied.append((np.asarray(pos)[:2], POST_GAP, None))
                 sign_rows.append(dict(id=f'{row.road_id}/{latitude:.7f},{longitude:.7f}/{outward}/{int(station)}',
                                       kind='fr-rail-approach', code=warning or 'J10', stripes=stripes,
+                                      inventory_id=row.inventory_id, disused_passive=row.disused_passive,
                                       legend=' '.join(plate), distance_m=int(station), pos=pos, into=travel.tolist()))
     return sign_rows

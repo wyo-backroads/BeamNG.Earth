@@ -15,6 +15,7 @@ import dnp
 
 import drivefeat
 import exitsigns
+import frfreeflow
 import frtollsource
 import geotiles
 import mapcells
@@ -1136,6 +1137,29 @@ def plans(frame, box, elev, pavements, nodes, roofs=(), chunks=(), barriers=None
     return sites
 
 
+def _reader_axes(crossings):
+    """Use one span for an explicitly shared beam even on diverging ramps."""
+    shared, loose = defaultdict(list), []
+    for crossing in crossings:
+        key = crossing.tags.get('gantry')
+        if key:
+            shared[key].append(crossing)
+        else:
+            loose.append(crossing)
+    for group, _ in _groups(loose, ()):
+        yield group, _site_axes(group, None)
+    for group in shared.values():
+        major, axes, centre, extent = _site_axes(group, None)
+        if any(abs(dnp.dot(c.travel, major.travel)) < AXIS_DOT for c in group):
+            # A single ramp's tangent can be too oblique for the other side.
+            # Validate each original tangent against the bisector in _band.
+            travel = sum((c.travel if dnp.dot(c.travel, major.travel) >= 0. else -c.travel) for c in group)
+            travel /= max(1e-8, dnp.norm(travel))
+            aligned = [replace(c, travel=travel) if c is major else c for c in group]
+            major, axes, centre, extent = _site_axes(aligned, None)
+        yield group, (major, axes, centre, extent)
+
+
 def free_flow_plans(frame, box, elev, pavements, nodes, chunks=(), barriers=None):
     """Fit one electronic span to its mapped road crossings, never to an old booth roof."""
     if not nodes or not pavements:
@@ -1145,8 +1169,7 @@ def free_flow_plans(frame, box, elev, pavements, nodes, chunks=(), barriers=None
     if barriers is None:
         barriers = signplacement.Context()
     sites = []
-    for group, _ in _groups(crossings, ()):
-        major, axes, centre, extent = _site_axes(group, None)
+    for group, (major, axes, centre, extent) in _reader_axes(crossings):
         if not geotiles.box_owns(box, *centre) or extent[1] > 4.:
             continue
         bands = [_band(c, centre, axes, 1., chunks, pavements) for c in group]
@@ -1164,7 +1187,7 @@ def free_flow_plans(frame, box, elev, pavements, nodes, chunks=(), barriers=None
         if span is None:
             continue
         # The operator publishes the 72-hour window on its free-flow network.
-        known = all(str(c.tags.get('operator', '')).upper() in ('SAPN', 'SANEF') for c in group)
+        known = all(frfreeflow.deadline(c.tags) for c in group)
         corners = np.array([(f.x, y) for f, y in zip((*span.supports, *reversed(span.supports)), (-.5, -.5, .5, .5))])
         sites.append(Site(ident, span.centre, span.travel, lanes, (), span.supports, span.width, 1.,
                           'free-flow', 'PAIEMENT SOUS 72 H' if known else '', None, None,
@@ -1197,7 +1220,7 @@ def cache_parts(frame, box):
     else:
         parts = ()
     if frtollsource.gantries(frame, halo):
-        parts += ('fr-free-flow-v1', frtollsource.gantry_version())
+        parts += ('fr-free-flow-v2', frtollsource.gantry_version())
     return parts
 
 
@@ -1768,6 +1791,10 @@ def tile_layout(md, frame, box, elev, context, chunks=(), left_hand=False, *, gu
         return guide_blocked(sign) or _guide_conflict(sign, accepted)
 
     advances, countdown, covered = _countdown_layout(md, frame, box, elev, context, chunks, left_hand, guide_blocked)
+    accepted.extend(countdown)
+    payment, peers = frfreeflow.layout(md, frame, box, elev, context, chunks, left_hand, blocked)
+    advances.extend(payment)
+    accepted.extend(peers)
     nodes, roofs = _source(md, frame, box, context, margin=max(ROOF_REACH_M, HALO_M + ADVANCE_MAX_M))
     if not nodes:
         return [], advances
@@ -1784,7 +1811,6 @@ def tile_layout(md, frame, box, elev, context, chunks=(), left_hand=False, *, gu
     barriers = _mapped_barriers(md, frame, nodes)
     site_chunks = None
     connections = _approach_ends(roads)
-    accepted.extend(countdown)
     sites = []
 
     def keep(advance):

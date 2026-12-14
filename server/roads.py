@@ -17476,9 +17476,15 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                 bridge_roads = frbridgedecor.highways(bridge_parts) if parapets else []
                 mounted_phones = frbridgedecor.phones(frame, own_box, bridge_roads, parapets, lowered)
                 props.extend(mounted_phones.values())
-                props.extend(furniture.off_rail_beds(roadphones.forest_props(
-                    frame, roads, own_box, elev, ground, [*sign_decks, *extra_pavement],
-                    mounted=mounted_phones, bands=bands), rail_beds))
+                accepted_phones = []
+                phone_decks = [*sign_decks, *extra_pavement,
+                               *((xy, sp.width/2 + roadmesh.TUNNEL_SHOULDER + 1.)
+                                 for _, sp, xy, _, _ in underpasses)]
+                phone_posts = furniture.off_rail_beds(roadphones.forest_props(
+                    frame, roads, own_box, elev, ground, phone_decks, mounted=mounted_phones,
+                    bands=bands, guardrails=guardrail_rows, obstacles=sign_obstacles, cover_fn=cover_fn,
+                    pavement_rings=_sign_pavement_rings(chunks), way_ids=way_ids, accepted=accepted_phones), rail_beds)
+                props.extend(phone_posts)
             if walks is not None:
                 import delineators
 
@@ -17607,6 +17613,16 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                             ground=ground, obstacles=sign_obstacles, decks=terrain_decks,
                             guardrails=guardrail_rows, pavement_rings=pavement_rings,
                             occupied=[r['pos'][:2] for r in (*sign_records, *added) if 'pos' in r]))
+                if french and phone_posts:
+                    import frsos
+
+                    # Only advertise hardware delivered in this same payload, after rail-bed filtering.
+                    delivered = [r for r in accepted_phones if r['post'] in phone_posts]
+                    added.extend(frsos.add(
+                        frame, roads, own_box, elev, mesh, delivered, ground=ground, cover_fn=cover_fn,
+                        pavement_rings=pavement_rings, guardrails=guardrail_rows, obstacles=sign_obstacles,
+                        decks=phone_decks, occupied=[r['pos'][:2] for r in (*sign_records, *added) if 'pos' in r]
+                        + [r[1:3] for r in props]))
                 if french and bridge_roads:
                     ways = {}
                     for fid, *_ in bridge_roads:
@@ -17686,6 +17702,20 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                             output.append((work_mesh, work_records))
 
                     roadrecovery.detail('French worksite scenery', worksite_signs)
+                if french and not left_hand and (roads or bridge_parts):
+                    import frpanels
+                    # Place after existing controls, driveways, railings and
+                    # direction signs. Give the latter first claim on space.
+                    added.extend(roadrecovery.detail(
+                        'French roadside panels', frpanels.add, frame, [*roads, *advance_context],
+                        own_box, mesh, cells=cells, tile=(tx, ty), elev=elev, urban=urban_fn,
+                        widths=widths, route_roads=route_roads, way_ids=way_ids, route_tags=route_tags,
+                        local_plans=local_plans, roundabouts=roundabouts, crosswalks=crosswalks,
+                        signals=signals, french_crossings=french_crossings or (), mapped_sites=regulatory_sites,
+                        bridge_parts=bridge_parts, underpasses=underpasses, merge_layouts=merge_layouts,
+                        records=(*sign_records, *added), props=props, country_at=country_at, ground=ground,
+                        obstacles=sign_obstacles, decks=terrain_decks, guardrails=guardrail_rows,
+                        pavement_rings=pavement_rings, fallback=[]))
                 sign_records.extend(added)
                 if sign_mesh is None and added:
                     signs.append((mesh, sign_records))

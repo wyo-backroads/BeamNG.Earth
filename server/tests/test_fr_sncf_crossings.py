@@ -52,6 +52,23 @@ class FrenchInventoryTest(unittest.TestCase):
         _, far = self.plan('sal4', point=(120., 128.2), strong_node=True)
         self.assertIsNone(far[0].inventory_id)
 
+    def test_documented_disused_road_keeps_the_passive_cross_without_automatic_claims(self):
+        props, records = self.plan('sal2', worn={'rail': 1})
+        self.assertEqual([r[0] for r in props], ['rrcross_fr'] * 2)
+        site, = records
+        self.assertTrue(site.disused_passive)
+        self.assertFalse(site.gated or site.automatic or site.explicit_ungated)
+        self.assertEqual(site.gate_count, 0)
+        result = frrailapproaches.add(self.frame, self.box, signmesh.Mesh(), approaches=records,
+                                     roads=[('road', self.spec, self.road, 5.)], ground=flat)
+        self.assertEqual([(r['code'], r['legend'], r['inventory_id']) for r in result], [('A8', '', 123)]*2)
+        self.assertEqual(self.plan('sal2', worn={'rail': 2}), ([], []))
+        self.assertFalse(self.plan('sal2', worn={'rail': 1}, point=(140., 100.))[1])
+        self.assertFalse(self.plan('sal2', worn={'rail': 1}, osm={'crossing:barrier': 'half'})[1])
+        active, rows = self.plan('sal2')
+        self.assertEqual([r[0] for r in active], ['rrgate_fr'] * 2)
+        self.assertTrue(rows[0].automatic and rows[0].gated)
+
     def test_explicit_protection_and_unbarriered_warning(self):
         props, records = self.plan('sal4', osm={'crossing:barrier': 'half', 'crossing:light': 'no',
                                                'crossing:activation': 'manual'})

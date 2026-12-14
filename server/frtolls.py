@@ -12,7 +12,9 @@ import frroadmesh
 import signmesh as sm
 
 
-SIGNATURE = 'fr-tolls-art-5'
+SIGNATURE = 'fr-tolls-art-6'
+READER_GAP_M = .16
+FLOW_WIDTHS = {'c65a': 2.60, 'c65b': 2.60, 'c65c': 2.76, 'video': 3.16}
 ROOF_CLEARANCE = 5.72
 PANEL_CLEARANCE = 5.14
 TOLL_OPENING_M = 4.
@@ -84,6 +86,8 @@ class ApproachProfile:
 
 
 def profile_width(profile):
+    if profile.mode in FLOW_WIDTHS:
+        return FLOW_WIDTHS[profile.mode]
     return 2.42 if profile.mode == 'split' else 2.25
 
 
@@ -553,8 +557,49 @@ def _split_profile(mesh, colors, profile, z, width):
     frroadmesh.lettering(mesh, profile.legend, z+.43, .19, width-.22, white=True, face_y=PLATE_FACE)
 
 
+def _flow_profile(mesh, colors, profile, width):
+    """IISR 5, art. 74-1 and annex (C65). Operator identities are plain type, not logos."""
+    base = ROADSIDE_CLEARANCE_M
+
+    def text(label, up, height, *, white=True, x=0., limit=None):
+        frroadmesh.lettering(mesh, label, base + up, height, limit or width - .26,
+                             white=white, mixed=True, x=x, face_y=PLATE_FACE)
+
+    if profile.mode == 'video':
+        field = _Paint(sm.WHITE, _rect(1.13, base + .46, .38, .40))
+        _plate(mesh, width, .92, base + .46, sm.BLUE, (field,))
+        for line, up in zip(('pour votre sécurité', 'autoroute sous', 'vidéo-surveillance'), (.72, .46, .20)):
+            text(line, up, .175, x=-.40, limit=2.05)
+        text(profile.legend, .46, .155, white=False, x=1.13, limit=.65)
+        return [base + .46]
+    if profile.mode == 'c65c':
+        _plate(mesh, width, 1.12, base + .56, sm.BLUE)
+        text('pensez à payer', .79, .30)
+        text('votre péage', .35, .30)
+        return [base + .56]
+
+    first = profile.mode == 'c65a'
+    site, local = (1.85, 1.14) if first else (1.14, .43)
+    panels = [_Paint(sm.WHITE, _rect(0., base + up, width * .39, .30)) for up in (site, local)]
+    if first:
+        badge = _symbol(colors, 'telepeage', 0., base + .43, .26, sm.BLACK)
+        tile = _Paint(sm.BLACK, _rect(0., base + .43, .285, .285), badge)
+        panels.append(_Paint(sm.WHITE, _rect(0., base + .43, width * .39, .30), (tile,)))
+    height = site + 1.35
+    # Feed vertically aligned holes bottom-up so the polygon bridges do
+    # not cross intermediate registers during native triangulation.
+    _plate(mesh, width, height, base + height / 2., sm.BLUE, panels[::-1])
+    text('paiement' if first else 'payez le péage', site + 1., .247)
+    text('péage flux libre' if first else 'sous 72 heures', site + .60, .247)
+    text(profile.legend, site, .265, white=False, limit=width * .73)
+    text('nirio', local, .30, white=False)
+    return [base + .43, base + height - .46]
+
+
 def _roadside_profile(mesh, colors, profile, width, distance_m):
     """Draw the source-qualified registers and return their attachment heights."""
+    if profile.mode in FLOW_WIDTHS:
+        return _flow_profile(mesh, colors, profile, width)
     z, heights = ROADSIDE_CLEARANCE_M, []
     if distance_m is not None:
         at = z+DISTANCE_HEIGHT/2
@@ -671,31 +716,46 @@ def draw(mesh, centre, travel, lanes, pads=(), *, width=None, depth=9., style='w
 
 
 def draw_free_flow(mesh, centre, travel, lanes, supports, payment):
-    """Electronic reader beam. Each direction has its own payment face and per-lane readers."""
+    """Keep all readers below their sign and above the highest pavement under the span."""
     position, axis, right, forward = _pose(centre, travel)
+    lanes = tuple(lanes)
     feet = _feet(lanes, supports, position[2], .55)
-    if len(feet) != 2:
+    if len(feet) != 2 or not lanes:
+        return False
+    left, end = sorted(f.x for f in feet)
+    if any(l.direction not in (-1, 1) or not left < l.x < end for l in lanes):
         return False
     colors = _palette(mesh)
-    left, end = sorted(f.x for f in feet)
     mesh.transform(position, axis)
-    z = ROOF_CLEARANCE + .72
+    # Keep the original 5.94 m underside even for a two-line payment board.
+    # Both sensor heads sit under the same full-height plate envelope. The
+    # hanger is behind the plate, entirely clear of the printed front plane.
+    height = 1.05 if payment else .61
+    half_head = .13
+    reader_z = ROOF_CLEARANCE + .22 + half_head
+    head_top = reader_z + half_head
+    z = head_top + READER_GAP_M + height / 2.
     mesh.box(sm.METAL, ((left + end) / 2., 0., z), ((end - left) / 2. + .25, .32, .26))
     for foot in feet:
         _column(mesh, colors, foot.x, 0., foot.z - position[2], z + .03)
     for lane in lanes:
         mesh.transform(position + right * lane.x, axis * lane.direction)
-        mesh.box(colors['roof'], (0., -.11, z - .37), (.26, .28, .13))
-        mesh.box(colors['glass'], (0., -.40, z - .37), (.17, .015, .08))
-        mesh.box(sm.METAL, (.46, -.09, z - .33), (.10, .17, .10))
+        hanger = z - .26 - head_top
+        mesh.box(sm.METAL, (0., -.11, head_top + hanger / 2.), (.055, .07, hanger / 2.))
+        mesh.box(colors['roof'], (0., -.11, reader_z), (.26, .28, half_head))
+        mesh.box(colors['glass'], (0., -.40, reader_z), (.17, .015, .08))
+        mesh.box(sm.METAL, (.31, -.09, reader_z), (.05, .04, .04))
+        mesh.box(sm.METAL, (.46, -.09, head_top - .10), (.10, .17, .10))
     for direction in (1, -1):
-        facing = [lane for lane in lanes if lane.direction == direction]
+        facing = [lane.x for lane in lanes if lane.direction == direction]
         if not facing:
             continue
-        x = (facing[0].x + facing[-1].x) / 2.
+        x = (min(facing) + max(facing)) / 2.
         width = min(5.7, 2. * min(x - left, end - x) - .35)
         mesh.transform(position + right * x - forward * (.37 * direction), axis * direction)
-        _plate(mesh, width, 1.05 if payment else .61, z, sm.BLUE)
+        for side in (-1., 1.):
+            mesh.box(sm.METAL, (side * width * .28, .029, z), (.065, .021, .07))
+        _plate(mesh, width, height, z, sm.BLUE)
         frroadmesh.lettering(mesh, 'PÉAGE FLUX LIBRE', z + (.21 if payment else 0.), .29,
                              width - .28, white=True, face_y=PLATE_FACE)
         if payment:

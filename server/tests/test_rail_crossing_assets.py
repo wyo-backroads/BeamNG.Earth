@@ -67,7 +67,8 @@ class CrossingLetteringTest(unittest.TestCase):
         root = Path(__file__).resolve().parents[2]
         lua = (root / "mod/beamng_earth/lua/ge/extensions/beamngEarth/trees.lua").read_text(encoding="utf-8")
         for kind, group in (("cross", "rrcross_fr"), ("flash", "rrflash_fr"), ("gate", "rrgate_fr"),
-                            ("manual", "rrgate_manual_fr"), ("exit", "rrgate_exit_fr"), ("fence", "rrfence_fr")):
+                            ("manual", "rrgate_manual_fr"), ("exit", "rrgate_exit_fr"), ("fence", "rrfence_fr"),
+                            ("walk", "rrwalk_fr")):
             name = f"bne_rr_fr_{kind}"
             with self.subTest(kind=kind):
                 mesh = ET.parse(ART / f"{name}.dae")
@@ -80,6 +81,32 @@ class CrossingLetteringTest(unittest.TestCase):
                 self.assertEqual(bindings.count(FRENCH_PLAQUE + "-mat"), plaques)
                 self.assertEqual(bindings.count(FRENCH_PLAQUE_INK + "-mat"), plaques)
                 self.assertEqual("bne_rr_lens-mat" in bindings, kind in {"flash", "gate"})
+
+    def test_french_footway_triangle_is_upright_solid_geometry_at_both_lods(self):
+        name = "bne_rr_fr_walk"
+        model = ET.parse(ART / f"{name}.dae")
+        for size in (64, 8):
+            gid = f"{name}{size}-g"
+            mesh = model.find(f".//c:geometry[@id='{gid}']/c:mesh", NS)
+            pos = mesh.find(f"c:source[@id='{gid}-p']/c:float_array", NS)
+            pts = np.fromstring(pos.text, sep=" ").reshape(-1, 3)
+            self.assertAlmostEqual(pts[:, 2].max(), 2.52)
+            self.assertEqual(pts[:, 2].min(), 0.)
+            self.assertIsNone(mesh.find("c:triangles[@material='bne_rr_walk-mat']", NS))
+            faces = {}
+            for mat in ("bne_rr_fr_reflective_red", "bne_rr_black", "bne_rr_white"):
+                idx = mesh.find(f"c:triangles[@material='{mat}-mat']/c:p", NS)
+                tri = pts[np.fromstring(idx.text, dtype=int, sep=" ").reshape(-1, 3)]
+                normal = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+                self.assertTrue(np.all(normal[:, 1] < 0), "driver sees the front of every face")
+                faces[mat] = tri.reshape(-1, 3)
+            border = faces["bne_rr_fr_reflective_red"]
+            self.assertLess(np.ptp(border[border[:, 2] > 2.43, 0]), .2)
+            self.assertGreater(np.ptp(border[border[:, 2] < 1.86, 0]), .7)
+            black = faces["bne_rr_black"]
+            self.assertGreater(black[:, 2].min(), border[:, 2].min())
+            self.assertLess(black[:, 2].max(), border[:, 2].max())
+            self.assertLess(black[:, 1].max(), border[:, 1].min())
 
     def test_french_exit_gate_only_has_its_cabinet_collision(self):
         name = "bne_rr_fr_exit"

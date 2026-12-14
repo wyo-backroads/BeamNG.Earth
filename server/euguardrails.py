@@ -11,7 +11,7 @@ import dmath
 import dnp
 import geotiles
 
-VERSION='eu-road-details-2026-12-v11-supported-rails'
+VERSION='eu-road-details-2026-12-v12-continuous-rails'
 VERGE_CONTEXT_M = 32.0
 _VERGE_SPAN = np.array([[-1.5, 0., 0., 1.5, 0., 0.]], np.float64)
 _VERGE_GROUND_OFFSETS = {'run': (-.5, .5), 'start': (-1., 0.), 'end': (0., 1.)}
@@ -201,55 +201,6 @@ def road_key(fid, line):
     return str(fid), tuple(np.round(line[0, :2], 2)), tuple(np.round(line[-1, :2], 2))
 
 
-def sos_access(rows,phones,road_segments=None,french_ground=None):
-    """Recess existing and estimated steel rails; two sloped ends leave access.
-
-    The dimensions are scenery estimates. Concrete, cable, bridge-level rails
-    and phones in the carriageway are untouched. The phone's source position
-    remains fixed; only the local steel run adapts around it.
-    """
-    import guardrails as g
-    rows=[list(r)for r in rows];removed=set();caps=[]
-    for phone in phones:
-        p=phone['point'];t=phone['travel'];n=phone['normal'];sides={}
-        for i,r in enumerate(rows):
-            if i in removed or len(r)<17 or int(r[0])<len(g.STOCK_GROUPS):continue
-            local=int(r[0])-len(g.STOCK_GROUPS)
-            if local%3:continue                         # an existing terminal
-            q=np.asarray(r[1:4],float);delta=p[:2]-q[:2]
-            along=float(dnp.matmul(delta, t));across=float(dnp.matmul(delta, n))
-            if not 0.<across<5. or abs(along)>22 or abs(p[2]-q[2])>1.8:continue
-            if abs(along)<6.:
-                removed.add(i);continue
-            amount=min(.85,max(0.,across-.6))*dnp.sq(1-abs(along)/22.)
-            moved=q.copy();moved[:2]+=n*amount
-            if not _clear(moved,road_segments):continue
-            # Chords follow the shallow bend instead of keeping the old tangent.
-            forward=np.array(r[8:11],float)
-            slope=2*min(.85,max(0.,across-.6))*(1-abs(along)/22.)/22.*np.sign(along)
-            forward[:2]+=n*slope*float(dnp.matmul(forward[:2], t))
-            if french_ground is not None:
-                stations = np.array([-1.5, 0., 1.5])
-                z = french_ground(moved[:2] + stations[:, None] * forward[:2])
-                if not (np.abs(z - (q[2] + stations * forward[2])) <= RAIL_FOOT_TOLERANCE_M).all():
-                    continue
-                moved[2] = z[1]
-                forward[2] = (z[2] - z[0]) / 3.
-            r[1:4]=list(map(float,moved))
-            forward/=max(dnp.norm(forward),1e-9)
-            back=np.cross([0.,0.,1.],forward);back/=max(dnp.norm(back),1e-9)
-            r[8:17]=list(forward)+list(back)+list(np.cross(forward,back))
-            if abs(along)<8.79:
-                side=1 if along>0 else -1
-                if side not in sides or abs(along)<sides[side][0]:sides[side]=(abs(along),r)
-        for _,r in sides.values():
-            cap=list(r);forward=np.array(r[8:11]);direction=1 if dnp.matmul(p[:2]-r[1:3], forward[:2])>0 else -1
-            pos=np.array(r[1:4])+forward*direction*1.45
-            cap[1:4]=list(map(float,pos));cap[0]=int(r[0])+(2 if direction>0 else 1)
-            caps.append(cap)
-    return [r for i,r in enumerate(rows)if i not in removed]+caps
-
-
 def fit_french_verge(samples, heights, outward, ground, offset, clearance=None, *, min_offset=.55):
     """Choose the nearest supported shoulder for each rail module.
 
@@ -365,12 +316,6 @@ def extend(frame,roads,box,elev,mapped,decks=(),*,context=None,gore_plans=(),fre
     from europeinfra import LEFT_HAND
     import furniture as f
     import guardrails as g
-    from roadphones import on_highways
-    phones=on_highways(frame,roads,box,50)
-    if phones and decks:
-        from exitsigns import _on_deck
-
-        phones = [phone for phone in phones if not _on_deck(phone['point'][:2], decks, .65)]
     rsegs=g._road_segments(roads)
     clearance = _verge_clearance(rsegs) if rsegs is not None else None
     evidence=_verge_evidence(mapped if context is None else context)
@@ -480,4 +425,4 @@ def extend(frame,roads,box,elev,mapped,decks=(),*,context=None,gore_plans=(),fre
         all_french_normals = [n for i, n in enumerate(all_french_normals) if i not in rejected]
     result = _verge_forest_rows(frame, sites, elev, g.MODULE_LENGTH_M, g.MODULE_STEP_M, clearance, all_french_normals,
                                 french_ground)
-    return sos_access(localize(frame, list(mapped) + result), phones, rsegs, french_ground)
+    return localize(frame, list(mapped) + result)

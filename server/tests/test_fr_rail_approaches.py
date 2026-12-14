@@ -107,6 +107,27 @@ class FrenchRailApproachTest(unittest.TestCase):
                 clearance = (edges[:, 0]*dz - edges[:, 1]*dx) / np.linalg.norm(edges, axis=1)
                 self.assertGreater(float(clearance.min()), .018)
 
+    def test_final_urban_road_overrides_isolated_grass_pixel_and_fits_both_sides(self):
+        line = np.array(((0., -80., 0.), (0., 40., 0.)))
+        road = [('D8', self.spec._replace(urban=True, width=8.), line, 5.)]
+        row = railxing.FrenchCrossing('D8', self.spec, line[:, :2], 80., 80., False, False, False,
+                                     inventory_id=123, disused_passive=True)
+        grass = lambda lat, lon: np.zeros_like(lat, bool)
+        mesh, out = self.plan([row], roads_=road, urban=grass)
+        self.assertEqual([(r['code'], r['distance_m'], r['into'][1]) for r in out],
+                         [('A8', 45, 1.), ('A8', 25, -1.)])
+        for r in out:
+            self.assertGreater(abs(r['pos'][0]), 4.)
+        _, north = self.plan([row], roads_=road, urban=grass, box=(-220., 0., 220., 220.))
+        _, south = self.plan([row], roads_=road, urban=grass, box=(-220., -220., 220., 0.))
+        self.assertEqual(south + north, out)
+        for tri, mat in zip(mesh.t, mesh.tm):
+            if not sm.printed_material(sm.MATERIALS[mat]):
+                continue
+            a, b, c = np.asarray(mesh.p)[list(tri)]
+            normal = np.cross(b-a, c-a)
+            self.assertGreater(normal[1]*a[1], 0., "ink faces the approaching driver")
+
     def test_j10_real_width_and_stripes_descend_to_lane(self):
         for count in (1, 2, 3):
             mesh = sm.Mesh()

@@ -200,22 +200,14 @@ class RailsTest(unittest.TestCase):
         la,lo,_=self.frame.enu_to_geodetic(x,y,0.)
         return {'id':123,'lat':float(la),'lon':float(lo),'point':np.array([x,y,0.])}
 
-    def test_sos_uses_motorway_projection_recesses_steel_and_keeps_concrete(self):
-        with mock.patch.object(roadphones,'nearby',return_value=[self.phone()]):
-            phones=roadphones.on_highways(self.frame,self.roads,(0,-20,512,40))
-            self.assertEqual(len(phones),1)
-            rows=self.rows()
-        near=[r for r in rows if r[2]<0 and abs(r[1]-100)<20]
-        self.assertTrue(any(r[2]<-4.6 for r in near))
-        caps=[r for r in near if (r[0]-len(guardrails.STOCK_GROUPS))%3]
-        self.assertEqual(len(caps),2)
-        self.assertFalse(any(abs(r[1]-100)<6 for r in near if r not in caps))
-        for r in near:
-            part=('run','start','end')[(r[0]-9)%3]
-            vertices=np.asarray(assets.collision(part).p)@np.array(r[8:17]).reshape(3,3)+r[1:4]
-            self.assertGreater(np.min(abs(vertices[:,0]-100)),.70)
+    def test_phone_never_changes_steel_or_concrete(self):
         concrete=[6,100.,-4.5,0.,0.,0.,.88,0.,0.,-1.,0.,1.,0.,0.,0.,0.,1.]
-        self.assertEqual(eu.sos_access([concrete],phones),[concrete])
+        for mapped in ([], [concrete]):
+            with mock.patch.object(roadphones,'nearby',return_value=[]):
+                baseline=self.rows(mapped=mapped)
+            with mock.patch.object(roadphones,'nearby',return_value=[self.phone()]):
+                self.assertEqual(len(roadphones.on_highways(self.frame,self.roads,(0,-20,512,40))),1)
+                self.assertEqual(self.rows(mapped=mapped),baseline)
 
     def test_phone_in_carriageway_cannot_cut_a_gap(self):
         with mock.patch.object(roadphones,'nearby',return_value=[self.phone(y=0.)]):
@@ -223,10 +215,9 @@ class RailsTest(unittest.TestCase):
 
     def test_phone_under_a_deck_does_not_recess_ground_rail(self):
         deck = {'deck': True, 'n': np.array([[100., -20., 6.], [100., 10., 6.]]), 'w': 6.}
-        with (mock.patch.object(roadphones, 'nearby', return_value=[self.phone()]),
-              mock.patch.object(eu, 'sos_access', wraps=eu.sos_access) as recess):
+        with mock.patch.object(roadphones,'nearby',return_value=[self.phone()]) as lookup:
             eu.extend(self.frame, self.roads, (0., -20., 512., 40.), flat, [], [deck])
-        self.assertEqual(recess.call_args.args[1], [])
+            lookup.assert_not_called()
 
     def test_fallback_rails_do_not_span_a_crossing_road(self):
         sp=roads.Spec(6.,'paved',False,'secondary',False)

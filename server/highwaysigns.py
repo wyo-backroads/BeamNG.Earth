@@ -28,7 +28,7 @@ import throughsigns
 import travelboards
 
 log = logging.getLogger('earthd.highwaysigns')
-FRANCE_LAYOUT_VERSION = 31
+FRANCE_LAYOUT_VERSION = 32
 FRANCE_OVERLAY_DIR = Path(__file__).with_name('data') / 'fr_signs'
 FRANCE_MATCH_M = 150.
 FRANCE_MAIN_TAGS = ('highway', 'ref', 'lanes', 'int_ref', 'oneway', 'motorroad', 'expressway')
@@ -316,7 +316,7 @@ class Source:
             import frsubstitution
             import frtollsource
             result = (result, FRANCE_LAYOUT_VERSION, frroaddecor.version(), frservices.version(),
-                      frdistanceboards.version(), frtollsource.version(), frsos.version(),
+                      frdistanceboards.version(), frtollsource.version(), frtollsource.gantry_version(), frsos.version(),
                       frscenery.version(), frnextservice.version(), frinterchange.version(), frrappel.version(),
                       frhighwaysigns.tourism_version(), frdestinationfallbacks.version(), frspeedsurvey.version(),
                       frsubstitution.version(), frmillauapproachsigns.VERSION, frentrygantries.version(),
@@ -640,7 +640,6 @@ def build_tile(md, frame, tx, ty, elev, chunks=(), left_hand=False, mph=True, ur
             import frservices
             import frsignlamps
             import frsignshoulder
-            import frsos
             import frsubstitution
             import frtollsites
             import frtunnelgantries
@@ -743,8 +742,6 @@ def build_tile(md, frame, tx, ty, elev, chunks=(), left_hand=False, mph=True, ur
             ):
                 if placement:
                     parts.append(_optional_french(label + ' geometry', module.mesh, None, placement, origin))
-            parts.append(_optional_french('SOS approach boards', frsos.build, None, md, frame, box, elev,
-                                          context, chunks, left_hand, origin, occupied))
             lights = (_optional_french('traffic equipment lamp clearance', frsignlamps.nearby, None,
                                        md, frame, box, elev, chunks, road_features, context, left_hand,
                                        frroaddecor.HALO_M + frroaddecor.DISPLAY_SEARCH_M + 10.)

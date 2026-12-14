@@ -1,0 +1,142 @@
+{
+  "attribution": "© OpenStreetMap contributors, https://www.openstreetmap.org/copyright",
+  "inferred": [
+    {
+      "anchor": [
+        0.6687024,
+        48.1439212
+      ],
+      "id": "bay-n12031314690",
+      "inferred": true,
+      "matched": 85,
+      "route": "A11",
+      "support": [
+        "bay-n12031314696",
+        "bay-n12031314687"
+      ],
+      "surveyed": 90,
+      "travel": [
+        -0.936845,
+        -0.349744
+      ],
+      "ways": [
+        173696912
+      ]
+    },
+    {
+      "anchor": [
+        5.0065303,
+        47.0451717
+      ],
+      "id": "bay-n1951678457",
+      "inferred": true,
+      "matched": 99,
+      "route": "A36",
+      "support": [
+        "bay-n9826641457",
+        "bay-n9825596096"
+      ],
+      "surveyed": 108,
+      "travel": [
+        0.996349,
+        0.085377
+      ],
+      "ways": [
+        1427269127
+      ]
+    },
+    {
+      "anchor": [
+        0.5195281,
+        43.0909605
+      ],
+      "id": "bay-n3122643386",
+      "inferred": true,
+      "matched": 77,
+      "route": "A64",
+      "support": [
+        "bay-n1561398566",
+        "bay-n12161721311"
+      ],
+      "surveyed": 84,
+      "travel": [
+        -0.9988,
+        0.048974
+      ],
+      "ways": [
+        850057539
+      ]
+    },
+    {
+      "anchor": [
+        -1.194615,
+        46.813411
+      ],
+      "id": "bay-n2651597462",
+      "inferred": true,
+      "matched": 21,
+      "route": "A87",
+      "support": [
+        "bay-n3573292803",
+        "bay-n11538561850"
+      ],
+      "surveyed": 22,
+      "travel": [
+        0.875583,
+        0.483067
+      ],
+      "ways": [
+        30906757
+      ]
+    },
+    {
+      "anchor": [
+        -0.1570026,
+        44.9841826
+      ],
+      "id": "bay-n441595330",
+      "inferred": true,
+      "matched": 60,
+      "route": "A89",
+      "support": [
+        "bay-n12419193759",
+        "bay-n12419193745"
+      ],
+      "surveyed": 61,
+      "travel": [
+        -0.873955,
+        -0.486007
+      ],
+      "ways": [
+        23133269
+      ]
+    },
+    {
+      "anchor": [
+        3.2375871,
+        43.3057239
+      ],
+      "id": "bay-n248666737",
+      "inferred": true,
+      "matched": 73,
+      "route": "A9",
+      "support": [
+        "bay-n4996651414",
+        "bay-n248666782"
+      ],
+      "surveyed": 80,
+      "travel": [
+        0.957652,
+        0.287927
+      ],
+      "ways": [
+        23046074
+      ]
+    }
+  ],
+  "license": "ODbL-1.0",
+  "source": {
+    "fr_scenery_sites.json": "cab87be1a4743357ad26266107afaccaebe0abaaf38bb57c11cd8a71ffafa7bc",
+    "fr_sos_phones.json.gz": "c62b771f633e9964da2cdb4afe68911995317073448d5410cc562d62795ee91c"
+  }
+}
