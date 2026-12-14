@@ -1,6 +1,7 @@
 """Bundled French OSM toll-booth and free-flow points for public motor vehicles."""
 from collections import defaultdict
 from functools import lru_cache
+import csv
 import gzip
 import hashlib
 import json
@@ -13,18 +14,28 @@ import signshards
 
 DATA = Path(__file__).with_name('data') / 'fr_toll_crossings.json.gz'
 GANTRIES = DATA.with_name('fr_toll_gantries.json.gz')
+HISTORY = DATA.with_name('fr_toll_history.json.gz')
 ROAD_CLASSES = frozenset(('motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'unclassified',
                           'residential', 'living_street', 'service', 'unknown'))
 PRIVATE = frozenset(('no', 'private', 'customers', 'permit', 'delivery'))
 
-# A43 La Tour-du-Pin: these four `tunnel=building_passage` ways cross the
-# open-sided toll roof w65329430 (`building=roof`, `wall=no`, `barrier=toll_booth`).
-# Overture converts the passages' `layer=-1` into underground road spans.
-# Match the reviewed versions so a future enclosed structure cannot inherit it.
-# https://www.openstreetmap.org/way/65329430
-OPEN_CANOPY_WAYS = frozenset(('w371653214@2', 'w7970720@6', 'w371653217@2', 'w8268944@9'))
-OPEN_CANOPY_CELLS = frozenset(f'14/{x}/{y}' for x in (8438, 8439, 8440) for y in (5856, 5857, 5858))
-OPEN_CANOPY_VERSION = 'fr-open-toll-canopy-v1'
+# Only exact versions of OSM building passages under independently verified
+# open canopies, indexed in the same z14 cells as the road-facts cache.
+PASSAGES = DATA.with_name('fr_toll_passages.csv')
+
+
+def _passages(path=PASSAGES):
+    try:
+        payload = path.read_bytes()
+        rows = list(csv.DictReader(payload.decode('utf-8').splitlines()))
+        cells = frozenset(f'14/{int(row["cell_x"]) + dx}/{int(row["cell_y"]) + dy}'
+                          for row in rows for dx in (-1, 0, 1) for dy in (-1, 0, 1))
+        return frozenset(row['passage'] for row in rows), cells, hashlib.sha256(payload).hexdigest()[:16]
+    except (OSError, ValueError, KeyError, csv.Error):
+        return frozenset(), frozenset(), None
+
+
+OPEN_CANOPY_WAYS, OPEN_CANOPY_CELLS, OPEN_CANOPY_VERSION = _passages()
 
 
 def open_canopy_cell(cell):
@@ -70,12 +81,33 @@ def without_open_canopy_tunnels(rows, spans):
     return rows if keep is None else tuple(col[keep] for col in rows)
 
 
+def status(tags):
+    """Physical structure and operation are distinct. Only a current inventory
+    record can supply the active default. Lifecycle evidence takes precedence.
+    """
+    if tags.get('status') in ('unknown', 'demolished', 'inactive'):
+        return tags['status']
+    for state, prefixes in (('demolished', ('demolished', 'razed', 'removed', 'destroyed')),
+                            ('inactive', ('disused', 'abandoned', 'decommissioned', 'former', 'was'))):
+        for key in prefixes:
+            if (str(tags.get(key, '')).lower() in ('yes', 'true', '1') or
+                    any(tags.get(f'{key}:{k}') in ('toll_booth', 'toll_plaza', 'toll_gantry')
+                        for k in ('barrier', 'highway', 'amenity'))):
+                return state
+    if str(tags.get('toll', '')).lower() == 'no':
+        return 'inactive'
+    if (tags.get('construction') not in (None, 'no', '') or tags.get('proposed') not in (None, 'no', '')
+            or tags.get('toll') == 'unknown'):
+        return 'unknown'
+    return 'active'
+
+
 def public(tags):
     access = next((str(tags[k]).lower() for k in ('motorcar', 'motor_vehicle', 'vehicle', 'access') if tags.get(k)), '')
-    return access not in PRIVATE and str(tags.get('toll', '')).lower() != 'no'
+    return access not in PRIVATE and status(tags) == 'active'
 
 
-@lru_cache(maxsize=2)
+@lru_cache(maxsize=3)
 def _load(path=DATA):
     try:
         data = path.read_bytes()
@@ -99,13 +131,27 @@ def gantry_version():
     return _load(GANTRIES)[0]
 
 
+def history(frame, box):
+    """Former and unresolved objects, never a source of active instructions.
+
+    Leave present physical structures with the ordinary building owner. A
+    historical point or a demolished footprint cannot generate new geometry.
+    """
+    return _query(frame, box, _load(HISTORY)[1], 'toll_history')
+
+
+def inventory(frame, box):
+    """All three layers for diagnostics, independent of active placement."""
+    return nodes(frame, box) + gantries(frame, box) + history(frame, box)
+
+
 def gantries(frame, box):
     """Electronic charging points must never activate conventional booths or roof ownership."""
-    return _query(frame, box, _load(GANTRIES)[1], 'toll_gantry')
+    return [r for r in _query(frame, box, _load(GANTRIES)[1], 'toll_gantry') if public(r[3])]
 
 
 def nodes(frame, box):
-    return _query(frame, box, _load()[1], 'toll_booth')
+    return [r for r in _query(frame, box, _load()[1], 'toll_booth') if public(r[3])]
 
 
 def _query(frame, box, bins, kind):

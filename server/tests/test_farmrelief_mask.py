@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import numpy as np
 
 import farmrelief_mask as fm
+import farmrelief
 import geodesy
 import mapgeom
 
@@ -24,6 +25,28 @@ def tile(origin, square, n):
 
 
 class FarmReliefMaskTest(unittest.TestCase):
+    def test_managed_ground_inside_a_regional_crop_keeps_its_own_height(self):
+        def rect(l, b, r, t):
+            return lonlat([(l, b), (r, b), (r, t), (l, t), (l, b)])
+
+        land = mapgeom.build("land_use", np.array(["farm", "launch", "grass"]), [
+            (mapgeom.POLYGON, [[rect(-90, -90, 90, 90)]]),
+            (mapgeom.POLYGON, [[rect(-42, -40, 10, 30), rect(-30, -28, -5, 19)]]),
+            (mapgeom.POLYGON, [[rect(25, -30, 45, 30)]])])
+        land.attrs = {"class": np.array(["farmland", "pitch", "meadow"]),
+                      "tags": np.array(['{"source":"CORINE Land Cover"}', '{"sport":"free_flying"}', '{}'])}
+        land.clipped = np.array([True, True, False])
+        origin, square = (-60., -60.), 2.
+        lat, lon = tile(origin, square, 60)
+        cover = np.full(lat.shape, 40, np.uint8)
+        blocked = fm.blocked(FRAME, lat, lon, None, origin=origin, square=square,
+                             classes=cover, land=[land], road_layers=[])
+        bump = farmrelief.offset(FRAME, lat, lon, [land], cover, blocked, origin=origin, square=square)
+        self.assertFalse(bump[11:43, 10:14].any(), "no crest through a draped pitch")
+        self.assertFalse(bump[16:44, 44:51].any(), "a meadow keeps its grade")
+        self.assertGreater(abs(bump[24:33, 20:24]).max(), .06, "the farm in the hole is retained")
+        self.assertGreater(abs(bump[51:55]).max(), .06, "normal cropland still has relief")
+
     def test_tracks_and_wider_access_roads_use_cached_geometry(self):
         fs = mapgeom.build("roads", np.array(["track", "access"]), [
             (mapgeom.LINE, [[lonlat([(-40, 0), (40, 0)])]]),

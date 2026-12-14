@@ -17,7 +17,7 @@ import geotiles
 import signplacement
 import townsigns
 
-SIGNATURE = 'fr-local-directions-31'
+SIGNATURE = 'fr-local-directions-32'
 CHECKED_ROUTING = 6     # the priority catalogue's routing version whose route faces compare competing turns
 SOURCE_ORDER = {'reviewed': -1, 'relation': 0, 'road': 1, 'route': 2, 'legacy_route': 3, 'network': 4}
 LOCAL = frozenset(
@@ -619,7 +619,7 @@ def fallback_context(roads, box, french=None):
     count = 0
     lo, hi = np.asarray(box[:2])-ADVANCE_REACH_M, np.asarray(box[2:])+ADVANCE_REACH_M
     for _, spec, line, _ in roads:
-        if spec.kind != 'paved' or spec.cls not in LOCAL_DECISIONS or len(line) < 2:
+        if spec.kind != 'paved' or (spec.cls not in LOCAL_DECISIONS and not spec.link) or len(line) < 2:
             continue
         near = tuple(point for point in (line[0], line[-1]) if _near_box(box, point, ADVANCE_REACH_M))
         if not near:
@@ -1359,6 +1359,9 @@ def _sites(frame, graph, data, box, french, route_tags=None, *, possible=False, 
         for key, legs in _decision_legs(graph, box, branches=LOCAL_DECISIONS, approaches=LOCAL_DECISIONS, public=True):
             if not key.intersection(mini_arms):
                 _local_choices(frame, graph, legs, sites, french, labelled, entries, audit)
+    if possible and any(sp.link and sp.cls == 'motorway' for sp, *_ in graph.parts):
+        import frconnectorlabels
+        frconnectorlabels.supplement(frame, graph, box, sites, labelled, entries, french, audit)
     return sites.values(), rings.values(), outlet_routes
 
 
@@ -1856,6 +1859,8 @@ def _position(
         stations = tuple(distance + offset for offset in (0., 5., -5., 10., -10., 16., 20., 26.))
     elif advance and not roundabout and (distance := plan.get('advance_m')):
         stations = (distance, distance - 10., distance + 10., distance - 20., distance + 20., *stations)
+    if advance and plan.get('connector'):
+        stations = (*stations, 60., 55., 125., 115., 110.)
     stations = [s for s in stations if 0.0 < s <= length - 9.0]
     if candidates:
         nominal = candidates[0][1]
@@ -1887,6 +1892,8 @@ def _position(
             p[:2] + _right(-d) * min(1.35, half * 0.40) for p, d in zip(points[1:], tangents[1:])
         ]
         c = points[0, :2]
+        if plan.get('avoid_decks') and any(_near_host(c, deck, tolerance=2.) for deck in plan['avoid_decks']):
+            continue
         if advance_hosts is not None and not any(_near_host(c, host) for host in advance_hosts):
             continue
         index = None
@@ -1917,7 +1924,8 @@ def _position(
             if not clearance.face(q, points[0, 2], facing, width, eyes, share=index):
                 continue
             z = clearance.obstacles.z(q, points[0, 2]) if mount is None else row[3]
-            if roundabout and not plan.get('reviewed') and (not np.isfinite(z) or abs(z - points[0, 2]) > 2.):
+            if (roundabout or plan.get('connector')) and not plan.get('reviewed') and (
+                    not np.isfinite(z) or abs(z - points[0, 2]) > 2.):
                 continue  # An exposed verge must be at the driver's level, not beneath a deck.
             top = None if mount is None else row[6] * row[5]
             return np.r_[q, z], facing, fixed is not None and mount is None, station, top
@@ -2260,6 +2268,7 @@ def add(
     context_roads=(),
     pavement_rings=(),
     reviewed_bridges=(),
+    connector_bridges=(),
     route_tags=None,
     town_entries=None,
     city_service_sources=None,
@@ -2284,7 +2293,7 @@ def add(
     way_ids = way_ids or {}
     ground_roads = [*roads, *context_roads]
     route_tags = route_tags or {}
-    graph = RoadGraph(ground_roads, way_ids, roundabouts, route_tags)
+    graph = RoadGraph([*ground_roads, *connector_bridges], way_ids, roundabouts, route_tags)
     audit = {} if diagnostics is not None else None
     found, rings, outlet_routes = _sites(frame, graph, data, box, french, route_tags,
                                          possible=possible, town_entries=town_entries, audit=audit)
@@ -2312,11 +2321,13 @@ def add(
             for leave, panel in (*site.outlets, *site.network):
                 turn, _ = _turn(arm.vertex[:2], _incoming_direction(arm), leave, site.ring)
                 details = _road_details(graph, leave)
-                details.update(turn=panel.get('survey_turn', turn), names=panel['names'],
-                               source=panel['source'], lanes=[])
+                details.update(turn=panel.get('guide_turn', panel.get('survey_turn', turn)), names=panel['names'],
+                               source=panel.get('evidence', panel['source']), lanes=[])
+                if panel.get('via'):
+                    details['via'] = panel['via']
                 branches.append(details)
             audit[arm.key] = dict(id=site.plan['id'], at=arm.vertex.tolist(), incoming=incoming,
-                                  junction='roundabout' if site.ring else 'intersection', branches=branches,
+                                  junction='roundabout' if site.ring else 'channelized' if site.plan.get('channelized') else 'intersection', branches=branches,
                                   status='rejected', reason='placement_or_owner', emitted=[])
         diagnostics.extend(audit.values())
     if not sites and not sign_islands and not outlet_routes and not any(known for _, known in rings):
@@ -2340,7 +2351,7 @@ def add(
         at = site.approach.vertex
         urban = _urban(frame, at, site.approach.spec, urban_fn)
         locality = _settlement(at[:2], urban, places)
-        rural = site.lead_in is not None or _rural_choice(site, urban, graph, route_tags)
+        rural = site.plan.get('connector') or site.lead_in is not None or _rural_choice(site, urban, graph, route_tags)
         if site.plan.get('guided'):
             outlets = list(_attach_routes(graph, site.outlets, route_tags))
             panels = list(_destination_colours(_panels(at[:2], site.approach, outlets, urban, locality)))

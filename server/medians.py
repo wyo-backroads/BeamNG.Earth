@@ -200,25 +200,32 @@ def flags_of(spec, deck=False, country=None):
             (8 if spec.urban and not (sweden and kmh >= roadsmod.NO_WALK_KMH) else 0) | (16 if wide else 0) | (32 if spec.cls == "motorway" else 0) | (64 if deck else 0))
 
 
-def modules(roads_near, box, left_hand=False, country=None, mapped_rows=(), decks=(), bands=None):
+def modules(roads_near, box, left_hand=False, country=None, mapped_rows=(), decks=(), bands=None, *, marker_radius=0.):
     """medians.rs median_modules' (k, 11) for the ground carriageways roads_near ((fid, spec, centreline (k, >= 2),
     ...)) and the bridge decks ((fid, spec, xy (k, 2), z (k,), ...): BridgeProfiles.parts)."""
     lines = [(item[0], item[1], np.asarray(item[2], np.float64)[:, :2], None, None) for item in roads_near]
     auxiliary = {fid: type(sp) for fid, sp, *_ in roads_near if getattr(sp, "outside_lane", False)}
-    if country == 'FR' and decks:
+    evidence = {}
+    if (country or '').upper() == 'FR' and decks:
         import frmedians
+        evidence = {fid: sp for fid, sp, *_ in roads_near if isinstance(sp, frmedians.CorridorSpec)}
         inherit = frmedians.deck_auxiliary([(fid, sp, np.c_[xy, z], lon) for fid, sp, xy, z, lon in decks])
         auxiliary.update((fid, type(sp)) for fid, sp in inherit.items())
-    lines += [(item[0], auxiliary[item[0]](*item[1]) if item[0] in auxiliary else item[1],
-               np.asarray(item[2], np.float64)[:, :2], np.asarray(item[3], np.float64), None)
-              for item in decks]
+    for fid, sp, xy, z, *_ in decks:
+        if fid in auxiliary:
+            sp = auxiliary[fid](*sp)
+        if fid in evidence:
+            sp = frmedians.deck_evidence(sp, evidence[fid])
+        lines.append((fid, sp, np.asarray(xy, np.float64)[:, :2], np.asarray(z, np.float64), None))
     reach = FR_SEARCH_M if (country or '').upper() == 'FR' else MAX_GAP_M
-    return _modules(lines, box, left_hand, country, mapped_rows, bands, reach, MODULE_M)
+    return _modules(lines, box, left_hand, country, mapped_rows, bands, reach, MODULE_M, marker_radius=marker_radius)
 
 
-def _modules(lines, box, left_hand, country, mapped_rows, bands, max_gap, step):
+def _modules(lines, box, left_hand, country, mapped_rows, bands, max_gap, step, *, marker_radius=0.):
     """Marshal a native median pass. A supplied protected width selects the separate French link pass,
-    in which only the paired links qualify and through carriageways remain junction obstacles."""
+    in which only the paired links qualify and through carriageways remain junction obstacles.
+    marker_radius requests *candidates only*: the full protection planner with the narrower
+    probe. Column 8 is then the maximum clear reserve, never a Forest row spread."""
     import roads as roadsmod
     import roadmesh
     french = (country or "").upper() == "FR"
@@ -229,10 +236,7 @@ def _modules(lines, box, left_hand, country, mapped_rows, bands, max_gap, step):
         # treatment as ground pairs. Unpaired deck specs lack that estimate
         # at some source splits. Query the actual deck ribbons there.
         slab_edges = None
-        # Incompatible lines still act as obstacles. Screen each candidate
-        # against the local crossing level and road function, never a bare ref.
-        candidates = [sp for _, sp, _, z, width in lines if z is None and sp is not None and
-                      ((width is not None and width > 0.) or (width is None and frmedians.category(sp) != 'C'))]
+        eligible, incompatible = [], []
     pts, zs, off, half, flags, keys, allow = [], [], [0], [], [], [], []
     for index, (fid, spec, xy, z, protected) in enumerate(lines):
         if len(xy) < 2 or spec is None:
@@ -244,11 +248,20 @@ def _modules(lines, box, left_hand, country, mapped_rows, bands, max_gap, step):
             f |= 1
         if protected is not None:
             f = (f & ~1) | int(protected > 0.)
-        if french and f & 1 and z is None and isinstance(spec, frmedians.CorridorSpec):
-            if not any(other is not spec and frmedians.compatible(spec, other) for other in candidates):
-                f &= ~1
         if bands and f & 1 and z is None and bands.intersects(xy, spec.width / 2 + max_gap):
             f &= ~1  # Keep this carriageway as an obstacle to other runs.
+        if french and spec.link and not left_hand and protected is None and z is None:
+            f |= getattr(spec, 'external_join', 0)
+        if french and f & 1:
+            # Existence of *some* compatible road in the tile cannot authorise
+            # pairing against the actual nearest, incompatible carriageway.
+            # Keep those roads as obstacles and exclude just the pair.
+            for j, peer in eligible:
+                if not frmedians.compatible(spec, peer):
+                    incompatible.extend([j, len(flags)])
+            eligible.append((len(flags), spec))
+            if protected and getattr(spec, 'split_branch', False):
+                f |= 128
         pts.append(xy)
         zs.append(np.zeros(len(xy)) if z is None else z.reshape(-1))
         off.append(off[-1] + len(xy))
@@ -292,6 +305,9 @@ def _modules(lines, box, left_hand, country, mapped_rows, bands, max_gap, step):
             allow.append(max(EDGE_ALLOW_M, roadsmod.edge_margin(spec) - SHOULDER_KEEP_M) if f & 1 else 0.0)
     if not any(f & 1 for f in flags):
         return np.zeros((0, 11), np.float64)
+    params = [0.0 if left_hand else 1.0, max_gap, OPENING_M, MAPPED_REACH_M, step, roadmesh.MEDIAN_JOIN_M]
+    if french:
+        params.extend([1., marker_radius, *incompatible])
     fast.require(99, "median_modules")
     return np.asarray(fast._ef.median_modules(
         np.ascontiguousarray(np.concatenate(pts), np.float64), np.ascontiguousarray(np.concatenate(zs), np.float64),
@@ -299,7 +315,7 @@ def _modules(lines, box, left_hand, country, mapped_rows, bands, max_gap, step):
         np.asarray(half, np.float64), np.asarray(flags, np.int32), np.asarray(keys, np.int64),
         np.asarray(allow, np.float64), np.ascontiguousarray(_mapped_segments(mapped_rows)),
         np.asarray(style(country), np.float64).reshape(-1, 6),
-        [0.0 if left_hand else 1.0, max_gap, OPENING_M, MAPPED_REACH_M, step, roadmesh.MEDIAN_JOIN_M],
+        params,
         [float(v) for v in box]), np.float64)
 
 
@@ -311,20 +327,32 @@ def widened_segments(points, widths, nominal):
         yield wide[lo:hi] / 2., points[lo:hi+1, :2]
 
 
-def _clear_widened(mods, widened, diagnostics=None):
+def _clear_widened(mods, widened, diagnostics=None, *, french_frame=None):
     """Keep the full object clear of ground pavement at width transitions."""
     from furniture import RoadClearance
 
     clearance = RoadClearance(widened)._fast
     fallback = {tuple(r["centre_xy"]): r for r in diagnostics or () if r["outcome"] == "centre_candidate"}
     keep = np.ones(len(mods), dtype=bool)
+    # The localised DBA is 10 cm wider than the stock Jersey. Match the
+    # substitution gate in frmedians.localize, including in border tiles.
+    dba = np.zeros(len(mods), dtype=bool)
+    if french_frame is not None:
+        import euguardrails
+        import franceroads
+        concrete = (mods[:, 0] == JERSEY) & ~np.isfinite(mods[:, 9])
+        if euguardrails.enabled() and franceroads.ON and concrete.any():
+            centres = (mods[concrete, 2:4]+mods[concrete, 4:6])*.5
+            dba[concrete] = euguardrails._french_stations(french_frame, np.c_[centres, np.zeros(len(centres))])
     for i, m in enumerate(mods):
         if np.isfinite(m[9]):  # deck heights and openings are checked by the native median planner
             continue
         dx, dy = m[4:6] - m[2:4]
         x, y = (m[2:4] + m[4:6]) / 2.
         length = max(MODULE_M, dnp.hypot(dx, dy)) / 2.
-        width = .25 if m[0] == JERSEY else m[8] + .2
+        width = (.30 if dba[i] else .25) if m[0] == JERSEY else m[8] + .2
+        if dba[i] and m[7] > .5:
+            width += .01  # anti-flicker offset of the overlapping filler
         extent = np.array([[-length, -width, 0., length, width, 0.]])
         keep[i] = clearance.clear(x, y, 0., dmath.atan2(dy, dx), extent, 0., 0.)
         if fallback and not keep[i] and (x, y) in fallback:
@@ -536,7 +564,7 @@ def tile_rows(frame, roads_near, box, elev, left_hand=False, country=None, mappe
             probe = french_ground if french_ground is not None else lambda xy: _ground(frame, elev, xy)
             mods = mods[~_mapped_mask(mods, mapped_rows, probe)]
     if widened and len(mods):
-        mods = _clear_widened(mods, widened, diagnostics)
+        mods = _clear_widened(mods, widened, diagnostics, french_frame=frame if french else None)
     if custom:
         import medianbarriers
         mods = medianbarriers.native_modules(mods, custom)

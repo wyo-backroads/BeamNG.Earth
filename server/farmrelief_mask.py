@@ -14,8 +14,11 @@ SHOULDER_M = 6.0          # includes frontage, the verge and movement of the pav
 MAX_WIDTH_M = 100.0       # the maximum recognized mapping width; its half plus the shoulder fits the fetch halo
 ROAD_SEARCH_M = 60.0
 PROTECTED_CLASSES = (10, 50, 70, 80, 90, 95)   # forest, built, snow, water, wetland, mangrove (WorldCover)
-PROTECTED_AREAS = farmmask.SETTLEMENT_CLASSES | frozenset(("parking", "pedestrian", "plaza", "farmyard",
-                                                "aerodrome", "runway", "taxiway", "apron"))
+# Sports paint can be only 35 mm above its pad. A farm crest is 80 mm.
+# Mask even a partial facility before forming the tapered headland. Its whole
+# outline or grading plan may arrive separately from this terrain chunk.
+PROTECTED_AREAS = farmmask.SETTLEMENT_CLASSES | farmmask.MANAGED_OPEN | {
+    "parking", "pedestrian", "plaza", "farmyard", "aerodrome", "runway", "taxiway", "apron"}
 
 
 def road_keys(lat, lon):

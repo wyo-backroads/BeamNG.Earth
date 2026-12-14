@@ -31,7 +31,7 @@ sys.path[:0] = [str(ROOT / 'server'), str(ROOT / 'tools')]
 import audit_fr_decisions as decisions  # noqa: E402
 
 COLOURS = {'mapped': '#045c85', 'inferred': '#00875f', 'structure': '#6553ac',
-           'exception': '#cf8306', 'unresolved': '#d42d35'}
+           'marker_only': '#298fb3', 'exception': '#cf8306', 'unresolved': '#d42d35'}
 
 
 def totals(rows):
@@ -40,14 +40,14 @@ def totals(rows):
     lengths = {status: round(math.fsum(r['length_m'] for r in rows if r['status'] == status), 2)
                for status in COLOURS}
     protected = round(sum(lengths[s] for s in ('mapped', 'inferred', 'structure')), 2)
-    required = round(protected + lengths['unresolved'], 2)
+    required = round(protected + lengths['unresolved'] + lengths['marker_only'], 2)
     roadside, review = Counter(), Counter()
     for r in rows:
         roadside[r['roadside']] += r['length_m']
         if r.get('review_exception'):
             review[r['reason']] += r['length_m']
     return dict(intervals=len(rows), counts=counts, median_m=lengths, protected_m=protected,
-                required_m=required, unresolved_m=lengths['unresolved'],
+                required_m=required, marker_only_m=lengths['marker_only'], unresolved_m=lengths['unresolved'],
                 protected_pct=round(100 * protected / required, 2) if required else None,
                 roadside_m={k: round(d, 2) for k, d in sorted(roadside.items())},
                 review_exception_m={k: round(d, 2) for k, d in sorted(review.items())},
@@ -193,8 +193,9 @@ class Delivery:
     custom: list
     parapets: list
     marks: object = ()
+    markers: tuple = ()
 
-    def contribute(self, target, barriers, custom, parapets):
+    def contribute(self, target, barriers, custom, parapets, markers=None):
         """Rebase neighbouring barrier centres and rotations into the inspected tile's ENU frame."""
         source = self.tile.frame
         rotation = source.rot @ target.frame.rot.T
@@ -213,6 +214,9 @@ class Delivery:
             rows = rows[inside(rows[:,1:4])]
             rows[:,8:17] = (rows[:,8:17].reshape(-1,3) @ rotation).reshape(-1,9)
             dst.extend(rows.tolist())
+        if markers is not None and self.markers:
+            xyz = np.asarray([r[1:4] for r in self.markers]) @ rotation + origin
+            markers.extend(xyz[inside(xyz)])
         for r in self.custom:
             line = np.asarray(r['n']) @ rotation + origin
             if inside(line).any():
@@ -227,10 +231,12 @@ class Delivery:
         from fr_corridor_checks import inspect_tile
         barriers = [list(rows) for rows in self.barriers]
         custom, parapets = list(self.custom), list(self.parapets)
+        markers = [r[1:4] for r in self.markers]
         for other in neighbours:
-            other.contribute(self.tile, barriers, custom, parapets)
+            other.contribute(self.tile, barriers, custom, parapets, markers)
         rows = inspect_tile(self.tile.frame, self.tile.box, self.roads, self.decks, *barriers,
-                            self.chunks, self.marks, signs, tunnel_parts=self.tunnels, custom=custom, parapets=parapets)
+                            self.chunks, self.marks, signs, tunnel_parts=self.tunnels, custom=custom,
+                            parapets=parapets, markers=markers)
         for row in rows:
             row['tile'] = self.tile.key
         return rows
@@ -367,19 +373,25 @@ def tile_rows(md, site, tile):
                                    stone_out=[] if stone else None, walls=walls+wall_context, drives=paved, french_ground=ground)
     outer.extend(drops)
     barrier_end = time.perf_counter()
+    import frmedianmarkers
+    markers = frmedianmarkers.tile_rows(frame, near, box, ground, rails+median+drops+halo, decks=deck_parts,
+                                         bands=getattr(elev, 'content_bands', None), custom=custom, widened=widened,
+                                         paved=paved, walls=walls+wall_context)
+    marker_end = time.perf_counter()
     payload = barrier_payload(rails + median + drops)
     packed = time.perf_counter()
     delivery = Delivery(tile, near, deck_parts, (mapped, outer, median),
                         [c for c in chunks if c.get('tunnel') or c['m'].startswith('line_')],
-                        tunnel_parts, custom, parapets, marks)
+                        tunnel_parts, custom, parapets, marks, tuple(markers))
     end = time.perf_counter()
-    counts = dict(forest_json_bytes=len(payload), mapped=len(mapped), inferred_median=len(median), outer=len(outer), drop=len(drops),
+    counts = dict(median_j11=len(markers), marker_json_bytes=len(json.dumps(markers)) if markers else 0,
+                  forest_json_bytes=len(payload), mapped=len(mapped), inferred_median=len(median), outer=len(outer), drop=len(drops),
                   custom_runs=len(custom), deck_parapet_runs=len(parapets), tunnel_floor_chunks=len(floors),
                   marking_chunks=sum(c['m'].startswith('line_') for c in chunks))
     seconds = dict(roads=road_end-started, guardrails=rail_end-road_end, medians=median_end-rail_end,
-                   drops=barrier_end-median_end, pack=packed-barrier_end, audit=end-packed,
+                   drops=barrier_end-median_end, markers=marker_end-barrier_end, pack=packed-marker_end, audit=end-packed,
                    total=end-started, cpu=time.process_time()-cpu)
-    return delivery, dict(tile=tile.key, counts=counts, quantum_m=q, replacement_checks=replacement_checks,
+    return delivery, dict(tile=tile.key, counts=counts, median_j11=markers, quantum_m=q, replacement_checks=replacement_checks,
                            milliseconds={k: round(v*1000., 2) for k, v in seconds.items()})
 
 

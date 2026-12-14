@@ -18,6 +18,14 @@ def interval(status, length, roadside='none', category='A'):
 
 
 class InfrastructureAuditTest(unittest.TestCase):
+    def test_visual_marker_never_counts_toward_physical_protection(self):
+        rows = [interval('marker_only', 30), interval('inferred', 50), interval('unresolved', 20)]
+        totals = audit.totals(rows)
+        self.assertEqual(totals['marker_only_m'], 30)
+        self.assertEqual(totals['protected_pct'], 50)
+        self.assertEqual(totals['unresolved_m'], 20)
+        self.assertEqual(totals['required_m'], 100)
+
     def test_accounted_unresolved_lengths_are_not_protected(self):
         rows = [interval('mapped', 15), interval('inferred', 10), interval('structure', 5),
                 interval('exception', 30), interval('unresolved', 20, 'inferred')]

@@ -61,7 +61,11 @@ can coexist with a positive `running_gap` when inferred shoulders overlap.
   The zero-based `tiles[].sites` lists all matching selectors, with a box last.
 - In `summary`, compare categories A, B and C separately. The lengths describe sampled
   carriageways. Two directions can share one restraint. `protected_m` sums mapped,
-  inferred and equivalent structure intervals. `required_m` adds unresolved intervals.
+  inferred and equivalent structure intervals. `required_m` includes both unresolved
+  intervals and `marker_only_m`. White J11 guides carry no crash protection credit.
+  The checker requires two neighbouring emitted posts bracketing a station. It never
+  extends a run beyond its endpoints. `tiles[].median_j11` lists the prop rows in the
+  tile frame. Their separate JSON size excludes packaging and compression.
   Exceptions are separate.
   Inspect rows marked `review_exception` and totals by reason in `review_exception_m`.
   These are heuristic screens, including possible accesses, junction setbacks and unpaired ramps.
@@ -69,7 +73,10 @@ can coexist with a positive `running_gap` when inferred shoulders overlap.
   from the calculated requirement and do not contribute to protected length. A null percentage means no measured requirement.
   `roadside_m` tracks the outer side independently.
 - Open the optional GeoJSON in a GIS. Mapped protection is blue, inferred green,
-  equivalent structures purple, exceptions amber and unresolved intervals red.
+  equivalent structures purple, visual guidance light blue, exceptions amber and
+  unresolved intervals red. A parallel slip can see the median of a separate through
+  pair. The `separate_mainline_median` reason requires an intervening carriageway
+  travelling in the ramp direction and a compatible opposite mainline.
   In `tiles[].replacement_checks`, review any failed verge replacements. The centre
   coordinates are tile-local metres. A centre candidate is still subject to later checks.
   Inspect the line properties and JSON `intervals` for reasons, road details, markings,
@@ -160,3 +167,12 @@ python tools/audit_fr_decisions.py --generated --cache MAP_CACHE --release 2026-
 Use `delivered`, `covers`, `faces`, the actual support checks and `lead_m`
 together. A sign on one branch can coexist with missing guidance on the other.
 Verify visibility and readability at driving speed in the simulator.
+
+
+## French exit noses
+
+The French highway generator skips generic ramp tabs, including the white standalone
+SORTIE board and its two supports. The J14a beacon follows the rendered gore in the road
+tile. Numbered and destination panels use the separate highway sign stream. When
+checking an exit, enable both streams and inspect the final and advance boards after a
+cold load and a reload. The infrastructure replay alone does not verify all sign props.

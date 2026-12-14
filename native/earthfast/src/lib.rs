@@ -7,6 +7,7 @@
 #![deny(clippy::disallowed_methods, clippy::disallowed_types, clippy::iter_over_hash_type)]
 mod cliffcuts;
 mod warningevents;
+mod frconnectors;
 mod powerplants;
 mod mapcells;
 mod cliffsurface;
@@ -51,6 +52,7 @@ mod osmrows;
 mod textcol;
 mod osmjoin;
 mod lanesjoin;
+mod allocatedlanes;
 mod domes;
 mod roofphoto;
 mod gravity;
@@ -7460,6 +7462,7 @@ fn earthfast(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(cliffsurface::cliff_mesh_clip, m)?)?;
     m.add_function(wrap_pyfunction!(cliffcuts::cliff_cut_toes, m)?)?;
     m.add_function(wrap_pyfunction!(warningevents::road_warning_events, m)?)?;
+    m.add_function(wrap_pyfunction!(frconnectors::connector_paths, m)?)?;
     m.add_function(wrap_pyfunction!(clifflod::cliff_lod_output, m)?)?;
     m.add_function(wrap_pyfunction!(clifflod::cliff_lod_restore, m)?)?;
     m.add_function(wrap_pyfunction!(clifflod::cliff_lod_clusters, m)?)?;
@@ -7600,6 +7603,7 @@ fn earthfast(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(roadnet::lanesplit::lane_ease, m)?)?;
     m.add_function(wrap_pyfunction!(roadnet::lanesplit::lane_offset, m)?)?;
     m.add_function(wrap_pyfunction!(roadnet::lanesplit::lane_tag_parts, m)?)?;
+    m.add_function(wrap_pyfunction!(allocatedlanes::allocated_lanes, m)?)?;
     // 383: R2a's lane sections (roadnet::lanesplit: lane_joint_specs, lane_split_jobs, lane_ease, lane_offset:
     // lanesections.split's plan, _joint_specs, _ease, _offset; lane_tag_parts: roads.lane_tag_parts)
     m.add_function(wrap_pyfunction!(racedig::race_dig_floor, m)?)?;

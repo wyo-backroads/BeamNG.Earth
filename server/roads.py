@@ -6674,13 +6674,21 @@ def _lane_runs(line, room):
     return [(pts[a:b], float(d)) for a, b, d in zip(starts[:-1], starts[1:], before)]
 
 
-def section_lines(ex, feats, i, spec, pts, frame, lon, left_hand, country, ws, *, interchange=False):
+def section_lines(ex, feats, i, spec, pts, frame, lon, left_hand, country, ws, *, interchange=False,
+                  cells=(), deck=False):
     """Keep through-lane spacing while the outside auxiliary lane opens/closes.
 
     Edge lines and pavement already follow the physical centre/width profile.
     Lane separators follow the full-width lane grid, including at a taper's tip.
     """
+    import franceroads
     import lanesections
+    if franceroads.enabled(spec) and not spec.oneway and not interchange:
+        import frallocated
+        import frmedians
+        if frallocated.eligible(spec) and not frmedians.protected_link(spec):
+            return frallocated.section_lines(ex, feats, i, spec, pts, frame, left_hand, ws,
+                                             cells=cells, deck=deck)
     prof = lanesections.profile(feats, i)
     if not prof or not prof["extra"]:
         return ex
@@ -6689,7 +6697,6 @@ def section_lines(ex, feats, i, spec, pts, frame, lon, left_hand, country, ws, *
     # centre remains on its mapped placement: never shrink all four lanes.
     g = lanesections.growth(prof, lo, la)
     centre = offset_polyline(pts, prof["shift"] * (1. - g))
-    import franceroads
     phase = franceroads.source_phase(frame, feats, i, spec, pts, lanesections.phase(feats, i))
     lines = extras(spec, centre, lon, left_hand, country, lane_tags(feats, i) or {"lanes": spec.lanes},
                    defer_dashes=True, phase=phase, interchange=interchange,
@@ -6786,7 +6793,8 @@ def extras(spec, pts, lon, left_hand=False, country=None, osm=None, ws=None, shi
         out = [({**look, "m": franceroads.PAINT_MATERIAL}, width, line)
                if look["m"] == "line_white" else (look, width, line) for look, width, line in out]
         out.extend(franceroads.paint(spec, pts, osm, ws=ws, phase=phase, lane_growth=lane_growth,
-                                     edge_axis=base, interchange=interchange, signed_approach=signed_approach))
+                                     edge_axis=base, interchange=interchange, signed_approach=signed_approach,
+                                     left_hand=left_hand))
         if kind == "paved" and not has_sidewalks(spec):
             dw = EDGE_DECAL["w"]
             for side in (1, -1):
@@ -13884,7 +13892,8 @@ def _bridge_chunks(frame, bseen, elev, exact, bridges=None, cells=None, walks=No
         # A wholly elevated way may have no French ground spec. Regionalise
         # only its marking input, leaving the solved deck spec and widths intact.
         if (not franceroads.ON or spec.france or spec.kind != "paved"
-                or not spec.oneway or spec.cls not in ("motorway", "trunk")):
+                or not ((spec.oneway and spec.cls in ("motorway", "trunk"))
+                        or (not spec.oneway and spec.lanes == 3 and spec.cls in franceroads.THROUGH_CLASSES))):
             return spec
         got = copies_of(cells).get(fid)
         source = got[0] if got else bseen.get(fid)
@@ -13903,7 +13912,8 @@ def _bridge_chunks(frame, bseen, elev, exact, bridges=None, cells=None, walks=No
                  if got else 0.)
         ex = extras(spec, pts, lon, left_hand, country, tags, ws, defer_dashes=True,
                     phase=phase, interchange=interchange)
-        return (section_lines(ex, *got[0], spec, pts, frame, lon, left_hand, country, ws, interchange=interchange)
+        return (section_lines(ex, *got[0], spec, pts, frame, lon, left_hand, country, ws,
+                              interchange=interchange, cells=cells, deck=True)
                 if got else ex)
 
     if bridges is not None:
@@ -16755,7 +16765,7 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
             continue
         if fid in seen:
             ex = section_lines(ex, *seen[fid][:2], spec, pts, frame, lon, left_hand, line_country, ws,
-                               interchange=interchange)
+                               interchange=interchange, cells=cells)
             if str(country or "").upper() == "SE":
                 ex = way_lines(ex, *seen[fid][:2], spec, pts, lon, left_hand, country, ws, sh)
         ex = rampmerges.trim(fid, ex, merge_layouts)
@@ -17222,6 +17232,7 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
         local_plans = []
         advance_context = []
         reviewed_bridges = []
+        connector_bridges = []
         route_tags = {}
         sign_route_layers = ()
         town_entries = ()
@@ -17365,6 +17376,10 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                 sign_route_layers = route_layers(ref_keys) if route_layers is not None else ()
                 route_tags = frrouteinfo.collect(direction_sources, route_ids, way_ids, sign_route_layers,
                                                     roundabout_names=bool(route_site or destination_site))
+        if destination_site and any(sp.cls == 'motorway' and sp.link for _,sp,_,_ in (*roads,*advance_context)):
+            import frconnectorlabels
+            connector_bridges = frconnectorlabels.context(
+                frame, direction_sources, bseen, way_ids, route_tags, elev, (*roads, *advance_context))
         bridge_ways = {way for plan in local_plans for way in plan.get('bridge_ways', ())}
         if bridge_ways:
             for fid, (feats, i, spec) in sorted(bseen.items()):
@@ -17505,7 +17520,7 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                     way_ids=way_ids, ground=ground, obstacles=sign_obstacles, decks=terrain_decks,
                     guardrails=guardrail_rows, roundabouts=roundabouts, props=props, records=sign_records,
                     urban_fn=urban_fn, data=local_plans, context_roads=advance_context,
-                    reviewed_bridges=reviewed_bridges, route_tags=route_tags,
+                    reviewed_bridges=reviewed_bridges, route_tags=route_tags, connector_bridges=connector_bridges,
                     pavement_rings=pavement_rings, town_entries=town_entries,
                     city_service_sources=city_service_sources, layered_islands=layered_islands,
                     covered_routes=tuple((xy, sp.width / 2 + roadmesh.TUNNEL_SHOULDER + 1.)

@@ -1108,16 +1108,11 @@ def build(exits, overheads, origin):
     mesh = sm.Mesh(origin)
     mesh.materials = MATERIALS
     for sign in exits:
-        mesh.transform(sign['centre'], sign['travel'])
+        # A generic exit-gore tab is not a French direction panel. Reject
+        # legacy or external layout rows as well as suppressing new plans.
         if sign['kind'] == 'ramp':
-            import frroadmesh as fr
-            bottom = float(sign['bottom']-sign['centre'][2])
-            fr.board(mesh, 1.55, .65, bottom+.325, sm.WHITE, r=.035)
-            text(mesh, 'SORTIE '+sign['label'].get('ref', ''), 0., bottom+.325, .18, 1.35)
-            for off, base in zip(sign.get('post_offsets', (-.32, .32)), sign['bases']):
-                z = float(base-sign['centre'][2])-.22
-                mesh.box(sm.METAL, (off*1.55, .075, (bottom+.6+z)/2), (.035, .055, (bottom+.6-z)/2))
             continue
+        mesh.transform(sign['centre'], sign['travel'])
         stacks = roadside_stacks(sign)
         if not stacks:
             continue

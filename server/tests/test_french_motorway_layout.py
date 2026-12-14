@@ -352,12 +352,23 @@ class FrenchMotorwayTest(unittest.TestCase):
                 main = [panel for panel in decision['panels'] if not panel['exit']]
                 self.assertEqual([panel['label'] for panel in main], [label] if valid else [])
 
+    def test_exit_gore_uses_the_separate_beacon_without_a_sortie_tab(self):
+        for ref in ('', '26'):
+            objects, _, context = french_fixture()
+            objects[0]['exit']['label']['ref'] = ref
+            with mock.patch.object(exitsigns, '_gore', side_effect=AssertionError('reserved a tab')):
+                roadside, gantries = self.layout(objects, context)
+            self.assertTrue(any(s['kind'] == 'advance' for s in roadside))
+            self.assertTrue(gantries)
+            self.assertFalse(any(s['kind'] == 'ramp' for s in roadside))
+        self.assertIsNone(frroadmesh.build_highways([dict(kind='ramp')], [], (0., 0., 0.)))
+
     def test_no_mainline_names_keep_exit_information_without_inventing_cities(self):
         objects, _, context = french_fixture({})
         roadside, overheads = self.layout(objects, context)
         self.assertEqual(len(overheads), 1)
         self.assertTrue(all(p['exit'] for p in overheads[0]['panels']))
-        self.assertEqual({s['kind'] for s in roadside}, {'advance', 'ramp'})
+        self.assertEqual({s['kind'] for s in roadside}, {'advance'})
 
     def test_blue_exit_can_be_overhead_without_fabricating_a_mainline_board(self):
         objects, _, context = french_fixture({})
@@ -371,7 +382,7 @@ class FrenchMotorwayTest(unittest.TestCase):
         with mock.patch.object(throughsigns, '_assembly', return_value=None):
             roadside, overheads = self.layout(objects, context)
         self.assertFalse(overheads)
-        self.assertEqual({s['kind'] for s in roadside}, {'advance', 'decision', 'ramp'})
+        self.assertEqual({s['kind'] for s in roadside}, {'advance', 'decision'})
 
     def test_decks_are_not_given_ground_based_gantry_columns(self):
         objects, _, context = french_fixture()

@@ -17,6 +17,9 @@ def _panel(code, value, fast):
     if code in BOARDS:
         import frboardevents
         return frboardevents.dimensions(code, value)
+    if code == 'C29B':
+        side = 1.15 if fast else .90
+        return side, side
     if code == 'C28':
         n, left, side = value
         if not (2 <= n <= 6 and n-1 == left and side in ('left', 'right')):
@@ -71,6 +74,17 @@ def _lanes(mesh, width, height, z, value):
     ink.disc(sign*start, -.14, stem/2, sm.WHITE)
 
 
+def _passing_lane(mesh, side, z):
+    # C29b has a shortened opposing arrow and two independent forward
+    # arrows. Unlike C28 there is no joining stem or lane drop.
+    fr.board(mesh, side, side, z, sm.BLUE)
+    ink = warn._Ink(mesh, side, z)
+    for x, start, tip in ((-.21, .17, -.40), (.005, -.395, .40), (.22, -.395, .40)):
+        base = tip - (.135 if tip > start else -.135)
+        ink.rect(x-.032, min(start, base), x+.032, max(start, base), sm.WHITE)
+        ink.polygon(((x-.082, base), (x+.082, base), (x, tip)), sm.WHITE)
+
+
 def _descent(mesh, w, z, grade):
     if not 1 <= grade <= 99:
         raise ValueError("invalid signed gradient")
@@ -112,6 +126,8 @@ def draw(mesh, event, registers, bottom, bases, adjusted_m):
         if code in BOARDS:
             import frboardevents
             frboardevents.draw(mesh, code, value, z)
+        elif code == 'C29B':
+            _passing_lane(mesh, w, z)
         elif code == 'C28':
             _lanes(mesh, w, h, z, value)
         elif code == 'A16':
@@ -122,6 +138,10 @@ def draw(mesh, event, registers, bottom, bases, adjusted_m):
             ink.arrow(-.158,.335,-.335,.083,.126,sm.RED)
             ink.arrow(.151,-.335,.335,.124,.149,sm.WHITE)
         elif code in ('M1', 'M2'):
+            # A parking approach uses a nominal distance to the first
+            # usable aisle. Round only after the support has been fitted.
+            if event.code == 'C1A' and code == 'M1':
+                adjusted_m = max(10, int(adjusted_m/10.+.5)*10)
             label = _metric(mesh, code, adjusted_m, w, h, z)
         elif code in limits.PARKING_EXTENTS or code == 'M6A':
             limits.parking_plate(mesh, registers[0][2], z-h/2, code, value)

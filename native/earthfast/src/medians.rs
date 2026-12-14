@@ -21,6 +21,9 @@ const F_URBAN: i32 = 8;
 const F_WIDE: i32 = 16;
 const F_MOTORWAY: i32 = 32;
 const F_DECK: i32 = 64;
+const F_CONNECTED: i32 = 128; // confirmed transition from a shared reserve into two branches
+const F_OUTER_START: i32 = 256; // external branch at a confirmed through-road join
+const F_OUTER_END: i32 = 512;
 const DECK_DZ: f64 = 1.0;   // m: two decks' surfaces this near in height are one level
 const TYPE_SPAN: f64 = 12.0; // m either side of a module whose widest median picks its type
 const MIN_RUN: usize = 10;   // modules a run has at least (shorter: none: a 12 m stub of cable stood in a grass gore
@@ -53,6 +56,7 @@ fn spread_of(t: i32, gap: f64) -> f64 {
 }
 
 struct Net<'a> {
+    off: &'a [usize],
     pts: &'a [[f64; 2]],
     z: &'a [f64],
     // segments: (line, first vertex) and a bucket grid over them
@@ -82,7 +86,7 @@ impl<'a> Net<'a> {
                 }
             }
         }
-        Net { pts, z, seg_line, seg_v, cell, grid }
+        Net { off, pts, z, seg_line, seg_v, cell, grid }
     }
 
     /// Per line within r of p: (distance, nearest point, the segment's unit direction, the segment's vertex,
@@ -202,6 +206,10 @@ struct Ctx<'a> {
     max_deck_gap: f64,
     opening: f64,
     reach: f64,
+    // A separate protected envelope on each side may overlap the drawn shoulders.
+    balance: bool,
+    marker_radius: f64,
+    incompatible: Vec<Vec<usize>>,
 }
 
 impl<'a> Ctx<'a> {
@@ -258,6 +266,10 @@ impl<'a> Ctx<'a> {
         deck == 0 || (self.net.z[v] * (1.0 - t) + self.net.z[v + 1] * t - za).abs() <= DECK_DZ
     }
 
+    fn compatible(&self, a: usize, b: usize) -> bool {
+        self.incompatible.is_empty() || !self.incompatible[a].contains(&b)
+    }
+
     /// The other carriageway beside line a_line's point p (direction u; za: a deck's height there, NaN on the ground):
     /// (its line, the median's width m between their edges, its height there).
     fn partner(&self, a_line: usize, p: [f64; 2], u: [f64; 2], za: f64, stamp: &mut Vec<u32>, tick: &mut u32)
@@ -271,7 +283,7 @@ impl<'a> Ctx<'a> {
         let near = self.net.near(p, reach, stamp, tick);
         let mut best: Option<(f64, usize, f64, f64)> = None;     // (centre lines apart, line, gap, its height)
         for &(l, _d, q, ub, v, t) in &near {
-            if l == a_line || self.flags[l] & F_CAND == 0 || !self.level(a_line, za, l, v, t) {
+            if l == a_line || self.flags[l] & F_CAND == 0 || !self.level(a_line, za, l, v, t) || !self.compatible(a_line, l) {
                 continue;
             }
             let tb = self.travel(l, ub);
@@ -281,7 +293,15 @@ impl<'a> Ctx<'a> {
             let dq = [q[0] - p[0], q[1] - p[1]];
             let lat = dot(dq, n);
             let along = dot(dq, ta).abs();
-            if lat <= 0.0 || along > 0.5 + 0.15 * lat {
+            // A sparse bend can project onto the neighbouring chord at an angle.
+            // Only allow the extra skew on branches of an observed split. The
+            // same 4 m gap, opposing tangent and footprint checks still apply.
+            let skew = if self.balance && self.flags[a_line] & self.flags[l] & F_CONNECTED != 0 {
+                0.32
+            } else {
+                0.15
+            };
+            if lat <= 0.0 || along > 0.5 + skew * lat {
                 continue;
             }
             // (apart: to the other's nearest point, a distance that changes smoothly where the nearest point jumps)
@@ -291,7 +311,7 @@ impl<'a> Ctx<'a> {
             if gap > if deck != 0 { self.max_deck_gap } else { self.max_gap } {
                 continue;
             }
-            if best.map_or(true, |b| apart < b.0) {
+            if best.map_or(true, |b| apart < b.0 || (self.balance && apart == b.0 && self.keys[l] < self.keys[b.1])) {
                 let zb = if deck != 0 { self.net.z[v] * (1.0 - t) + self.net.z[v + 1] * t } else { f64::NAN };
                 best = Some((apart, l, gap, zb));
             }
@@ -301,7 +321,7 @@ impl<'a> Ctx<'a> {
 
     /// One station's barrier. type_gap: the median width its type is chosen by (the widest near it: no short
     /// stretch of another type where the median narrows for a few metres, A-4 near Almuradiel), NaN: its own.
-    /// Ok: (type, centre, gap, spread, the centre's height: the decks' mean, NaN on the ground).
+    /// Ok: (type, centre, available reserve, spread, the centre's height: the decks' mean, NaN on the ground).
     #[allow(clippy::too_many_arguments)]
     fn station(&self, a_line: usize, p: [f64; 2], u: [f64; 2], za: f64, type_gap: f64, stamp: &mut Vec<u32>,
                tick: &mut u32) -> Result<(i32, [f64; 2], f64, f64, f64), bool> {
@@ -311,26 +331,54 @@ impl<'a> Ctx<'a> {
         let ha = self.half[a_line];
         let Some((b_line, gap, zb)) = self.partner(a_line, p, u, za, stamp, tick) else { return Err(false) };
         let tg = if type_gap.is_finite() { type_gap.max(gap) } else { gap };
-        let ty = self.style_of(tg, self.flags[a_line] | self.flags[b_line]);
+        let mut ty = self.style_of(tg, self.flags[a_line] | self.flags[b_line]);
         if ty == T_NONE {
             return Err(false);
         }
         if self.keys[a_line] > self.keys[b_line] {
             return Err(true);                       // the other carriageway's
         }
+        // A lane count / width split can change the inferred outer pavement
+        // by metres while the facing edge lines continue unchanged. On tight
+        // medians align to the *available* reserve between protected edges.
+        // Blend back onto the nominal centre across a wide open reservation.
+        let reserve = gap + self.allow[a_line] + self.allow[b_line];
+        if self.marker_radius > 0.0 || (self.balance && ty == T_STEEL && reserve < 2.0 * half_width(ty, STEEL_SPREAD)) {
+            ty = T_JERSEY;
+        }
         let spread = spread_of(ty, gap);
-        let hw = half_width(ty, spread);
-        let c = [p[0] + n[0] * (ha + gap / 2.0), p[1] + n[1] * (ha + gap / 2.0)];
+        let hw = if self.marker_radius > 0.0 { self.marker_radius } else { half_width(ty, spread) };
+        let blend = if self.balance { ((4.0 - gap) / 2.0).clamp(0.0, 1.0) } else { 0.0 };
+        let offset = ha + 0.5 * (gap + blend * (self.allow[b_line] - self.allow[a_line]));
+        let c = [p[0] + n[0] * offset, p[1] + n[1] * offset];
         // clear of every carriageway: the pair's (and their pieces running alongside) by its width less their edge
         // allowance; any other road (a ramp, a crossover, a crossing road) by an opening
         let r = hw + self.opening + 16.0;
-        for &(l, d, _q, ul, v, t) in &self.net.near(c, r, stamp, tick) {
+        for &(l, d, q, ul, v, t) in &self.net.near(c, r, stamp, tick) {
             if !self.level(a_line, za, l, v, t) {
                 continue;                           // (a bridge over the median, the road under a viaduct)
             }
-            let par = self.flags[l] & F_CAND != 0 && dot(ul, ta).abs() > 0.9;
+            let par = self.flags[l] & F_CAND != 0 && dot(ul, ta).abs() > 0.9 && self.compatible(a_line, l);
             let need = if l == a_line || l == b_line || par {
                 hw - self.allow[l]
+            } else if self.balance && self.marker_radius == 0.0 && self.flags[a_line] & F_LINK == 0
+                && self.flags[l] & (F_OUTER_START | F_OUTER_END) != 0 && {
+                    // A confirmed, outward merge need not open the central
+                    // reservation on the far side of its through lanes. Keep
+                    // the entire ramp pavement and a clearance margin. Stop
+                    // if it turns across the median or leaves the junction.
+                    let flow = dot(self.travel(l, ul), ta);
+                    let across = dot([q[0] - p[0], q[1] - p[1]], n);
+                    let outside = (flow > 0.93 && across <= 0.1)
+                        || (flow < -0.93 && across >= ha + gap + self.half[b_line] - 0.1);
+                    let near_end = |flag: i32, i: usize| {
+                        let end = self.net.pts[i];
+                        self.flags[l] & flag != 0 && (q[0] - end[0]).dhypot(q[1] - end[1]) <= 70.0
+                    };
+                    outside && (near_end(F_OUTER_START, self.net.off[l])
+                        || near_end(F_OUTER_END, self.net.off[l + 1] - 1))
+                } {
+                hw + 0.35
             } else {
                 hw + self.opening
             };
@@ -342,7 +390,7 @@ impl<'a> Ctx<'a> {
         if self.mapped_near(c, (gap / 2.0 + 0.5).max(self.reach), ta) {
             return Err(false);
         }
-        Ok((ty, c, gap, spread, if deck != 0 { (za + zb) / 2.0 } else { f64::NAN }))
+        Ok((ty, c, reserve, spread, if deck != 0 { (za + zb) / 2.0 } else { f64::NAN }))
     }
 }
 
@@ -354,7 +402,12 @@ impl<'a> Ctx<'a> {
 /// of three lanes or more, a rural trunk, an urban trunk] by width (the first row the median is not wider than; past
 /// the last none). params: [right_hand, max_gap, opening m around other roads, mapped reach m, module length m, max
 /// gap m between two decks (wider: each has its parapet)]. z (n,): the vertices' heights (the decks'; anything on the
-/// ground). Returns (k, 11): [type, cap (0, 1 the run's start, 2 its end), ax, ay, bx, by (the median's middle line),
+/// ground). Optional params tail: [balance protected edges, marker half-width or 0,
+/// then pairs of incompatible candidate indices]. A marker probe returns only
+/// candidate geometry (type 1), never a rendered row. In this case the
+/// spread column reports the maximum clear reserve across all three samples
+/// (allow includes 5 cm per side for the wider concrete base).
+/// Returns (k, 11): [type, cap (0, 1 the run's start, 2 its end), ax, ay, bx, by (the median's middle line),
 /// rank 0..1, filler (1: the piece's end-aligned last module, overlapping the one before), spread (m: the rails'
 /// either side), za, zb (on a deck its height at a and b, NaN on the ground)].
 #[pyfunction]
@@ -408,6 +461,19 @@ pub fn modules(pts: &[[f64; 2]], z: &[f64], off: &[usize], half: &[f64], flags: 
     let reach = params.get(3).copied().unwrap_or(1.5);
     let ml = params.get(4).copied().unwrap_or(3.0);
     let max_deck_gap = params.get(5).copied().unwrap_or(6.0);
+    let balance = params.get(6).is_some_and(|v| *v > 0.5);
+    let marker_radius = params.get(7).copied().unwrap_or(0.0);
+    let mut incompatible = Vec::new();
+    if params.len() > 8 {
+        incompatible = vec![Vec::new(); nl];
+        for pair in params[8..].chunks_exact(2) {
+            let (a, b) = (pair[0] as usize, pair[1] as usize);
+            if a < nl && b < nl {
+                incompatible[a].push(b);
+                incompatible[b].push(a);
+            }
+        }
+    }
     let mut mapped_grid: HashMap<(i32, i32), Vec<u32>> = HashMap::new();
     for (k, m) in mapped.iter().enumerate() {
         let (x0, x1) = (m[0].min(m[2]), m[0].max(m[2]));
@@ -419,7 +485,7 @@ pub fn modules(pts: &[[f64; 2]], z: &[f64], off: &[usize], half: &[f64], flags: 
         }
     }
     let ctx = Ctx { net: Net::new(pts, z, off, 24.0), half, flags, keys, allow, mapped, mapped_grid, style, right_hand,
-                    max_gap, max_deck_gap, opening, reach };
+                    max_gap, max_deck_gap, opening, reach, balance, marker_radius, incompatible };
     let mut stamp = vec![0u32; ctx.net.seg_line.len()];
     let mut tick = 0u32;
     let pad = 40.0;
@@ -449,6 +515,15 @@ pub fn modules(pts: &[[f64; 2]], z: &[f64], off: &[usize], half: &[f64], flags: 
         if len < ml {
             continue;
         }
+        // Use denser chords around bends. The models are still 3 m long:
+        // this is a smaller *pitch*, so an outside bend cannot pull their
+        // ends apart. Use the source feature only, never the tile's extent.
+        let bend = balance && flags[a_line] & F_LINK != 0 && pts[a..b].windows(3).any(|v| {
+            let u = [v[1][0] - v[0][0], v[1][1] - v[0][1]];
+            let w = [v[2][0] - v[1][0], v[2][1] - v[1][1]];
+            dot(u, w) < 0.98 * u[0].dhypot(u[1]) * w[0].dhypot(w[1])
+        });
+        let ml = if bend { ml.min(2.6) } else { ml };
         // the modules' starts: a grid of ml from the line's start, the last one aligned to its end (a filler)
         let nfull = (len / ml).floor() as usize;
         let mut starts: Vec<(f64, bool)> = (0..nfull).map(|k| (k as f64 * ml, false)).collect();
@@ -458,7 +533,7 @@ pub fn modules(pts: &[[f64; 2]], z: &[f64], off: &[usize], half: &[f64], flags: 
         // whether the line goes on into another carriageway of the same direction at its start / end (no cap there)
         let joins = |p: [f64; 2], t: [f64; 2]| -> bool {
             for l in 0..nl {
-                if l == a_line || flags[l] & F_CAND == 0 || off[l + 1] < off[l] + 2 {
+                if l == a_line || flags[l] & F_CAND == 0 || off[l + 1] < off[l] + 2 || !ctx.compatible(a_line, l) {
                     continue;
                 }
                 let (s, e) = (off[l], off[l + 1] - 1);
@@ -498,7 +573,7 @@ pub fn modules(pts: &[[f64; 2]], z: &[f64], off: &[usize], half: &[f64], flags: 
             let mut res: Result<(i32, [f64; 2], [f64; 2], f64, f64, f64), bool> = Err(false);
             let mut cs = [[0.0; 2]; 3];
             let mut zs = [f64::NAN; 3];
-            let mut spread = STEEL_SPREAD;
+            let mut spread = if marker_radius > 0.0 { 0.0 } else { STEEL_SPREAD };
             let mut ty0 = T_NONE;
             let mut ok = true;
             let mut cont = false;
@@ -514,14 +589,16 @@ pub fn modules(pts: &[[f64; 2]], z: &[f64], off: &[usize], half: &[f64], flags: 
             for (j, s) in [s0, s0 + ml / 2.0, s0 + ml].into_iter().enumerate() {
                 let (p, u) = at(pts, a, b, &cum, s.clamp(0.0, len));
                 match ctx.station(a_line, p, u, z_at(s), type_gap, &mut stamp, &mut tick) {
-                    Ok((ty, c, _w, sp, zc)) => {
+                    Ok((ty, c, reserve, sp, zc)) => {
                         zs[j] = zc;
                         if j > 0 && ty != ty0 {
                             ok = false;
                         }
                         ty0 = ty;
                         cs[j] = c;
-                        if j == 1 {
+                        if marker_radius > 0.0 {
+                            spread = spread.max(reserve + 0.1);
+                        } else if j == 1 {
                             spread = sp;
                         }
                     }
@@ -535,7 +612,30 @@ pub fn modules(pts: &[[f64; 2]], z: &[f64], off: &[usize], half: &[f64], flags: 
                 let mid = [(cs[0][0] + cs[2][0]) / 2.0, (cs[0][1] + cs[2][1]) / 2.0];
                 let chord = (cs[2][0] - cs[0][0]).dhypot(cs[2][1] - cs[0][1]);
                 if (cs[1][0] - mid[0]).dhypot(cs[1][1] - mid[1]) < 0.5 && chord > 0.8 * ml && chord < 1.2 * ml {
-                    res = Ok((ty0, cs[0], cs[2], spread, zs[0], zs[2]));
+                    // The rigid model follows the chord, not the arc. On
+                    // short connector pitches its tips also overhang the
+                    // tested stations. Check the actual centre and both
+                    // tips against pavement and genuine openings.
+                    let clear = !balance || marker_radius > 0.0 || flags[a_line] & F_LINK == 0 || {
+                        let unit = [(cs[2][0] - cs[0][0]) / chord, (cs[2][1] - cs[0][1]) / chord];
+                        [-1.5, 0., 1.5].iter().enumerate().all(|(j, step)| {
+                            let centre = [mid[0] + step * unit[0], mid[1] + step * unit[1]];
+                            let hw = half_width(ty0, spread);
+                            ctx.net.near(centre, hw + opening + 16., &mut stamp, &mut tick).iter().all(
+                                |&(l, d, _, u, v, t)| {
+                                    if !ctx.level(a_line, zs[j], l, v, t) {
+                                        return true;
+                                    }
+                                    let along = flags[l] & F_CAND != 0 && dot(unit, u).abs() > 0.85
+                                        && ctx.compatible(a_line, l);
+                                    d - half[l] >= hw + if along { -allow[l] } else { opening }
+                                }
+                            )
+                        })
+                    };
+                    if clear {
+                        res = Ok((ty0, cs[0], cs[2], spread, zs[0], zs[2]));
+                    }
                 }
             } else if cont {
                 res = Err(true);
@@ -582,7 +682,11 @@ pub fn modules(pts: &[[f64; 2]], z: &[f64], off: &[usize], half: &[f64], flags: 
                 }
                 MIN_RUN
             };
-            if 1 + run(-1) + run(1) < MIN_RUN {
+            // A split between two known opposing arms of a divided link
+            // can have only a few clear modules between its taper and gore.
+            // Preserve the longer anti-stub rule on independent slip roads.
+            let minimum = if balance && flags[a_line] & F_CONNECTED != 0 { 4 } else { MIN_RUN };
+            if 1 + run(-1) + run(1) < minimum {
                 continue;                           // a stub (a lone module or a few): no run
             }
             let cap = if g0 { 1.0 } else if g1 { 2.0 } else { 0.0 };

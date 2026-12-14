@@ -14968,6 +14968,7 @@ def main():
 def run(ap, args):
     try:            # first, before any startup work (the CDN lookups below fetch): a mixed install never serves
         fast.require_far_lease("the world server")      # (with fast.require(MIN_VERSION): every kernel it calls)
+        franceroads.require_native()
         vegoverhaul.require_native()
     except fast.NativeMissing as ex:
         log.error("startup refused: %s", ex)            # (the launcher's "Last error": server_start_diagnostic)

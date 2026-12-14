@@ -13,7 +13,7 @@ import roads
 
 # Restart override for comparing the same road tiles. Mapped objects use their own path.
 INFER = os.environ.get('BNE_FR_FORCE_MOTORWAY_MEDIANS', 'on').lower() not in {'off','false','0'}
-VERSION = 'fr-medians-5-supported-corridors-' + ('on' if INFER else 'off')
+VERSION = 'fr-medians-6-balanced-reserve-j11-' + ('on' if INFER else 'off')
 CLASSES = {'trunk', 'primary', 'secondary', 'tertiary'}
 PAIR_MIN_M = 18.
 PAIR_GAP_M = (1.0, 16.)
@@ -144,6 +144,7 @@ def french_sections(frame, run, width, index):
 # running width, the 11 cm half-stripe and a margin on each side of the stock wall.
 LINK_EDGE_KEEP_M = .15
 LINK_MAX_GAP_M = 4.0   # concrete range in the French median style table
+SPLIT_PITCH_M = 2.7    # 10% overlap on the source axis to absorb outside-bend stretch
 
 
 # Rendering-only subclasses keep the exact Spec tuple layout. Never feed them
@@ -243,8 +244,8 @@ def _reserve(sp, f, i, arms):
         return None
     spec = (ForwardPair if 2 in counts else ProtectedSpec)(*sp)
     spec.end_nodes = {n for n, a, _ in nodes if a in (0., 1.)}
-    spec.confirmed = physically_split or (sp.cls == 'motorway' and
-                                         any(sorted(arms.get(n, ())) == [-1, 1] for n in spec.end_nodes))
+    spec.split_nodes = {n for n in spec.end_nodes if sorted(arms.get(n, ())) == [-1, 1]}
+    spec.confirmed = physically_split or (sp.cls == 'motorway' and bool(spec.split_nodes))
     return spec
 
 
@@ -310,8 +311,12 @@ def compatible(a, b):
     if a.cls != b.cls and not {a.cls, b.cls} <= {'motorway', 'trunk'}:
         return False
     refs, other = getattr(a, 'refs', ()), getattr(b, 'refs', ())
-    if refs and other and not set(refs).intersection(other) and not (a.median or b.median):
-        return False
+    if refs and other and not set(refs).intersection(other):
+        # Geometry can infer an apparent median between unrelated roads.
+        # Conflicting numbers in the same network outweigh this estimate.
+        # Different networks (e.g. E and A) can share one carriageway.
+        if not (a.median or b.median) or {v[0] for v in refs if v}.intersection(v[0] for v in other if v):
+            return False
     x, y = getattr(a, 'layer_id', None), getattr(b, 'layer_id', None)
     return x is None or y is None or x == y
 
@@ -354,13 +359,57 @@ def context(paths, seen):
         if choice is not None:
             shared[fid] = spec
         out.append((fid, spec, p, lon))
+    # At one-to-two transitions the pair can be shorter than an independent
+    # motorway run. Only mark the two branches of a verified split: exactly
+    # one incoming and one outgoing one-way arm, with no other access.
+    split_nodes = {node for sp in shared.values() for node in sp.split_nodes}
+    if split_nodes:
+        for fid, spec, *_ in out:
+            if isinstance(spec, CorridorSpec) and spec.link and spec.oneway and fid in seen:
+                spec.split_branch = any(n in split_nodes and a in (0., 1.) for n, a, _ in _nodes(*seen[fid][:2]))
+    _external_merges(out)
     _outside_lane(out, seen, shared)
     return _paired_layout(out, seen, shared), shared
+
+
+def _external_merges(paths):
+    """Confirm which end of a ramp leaves or joins the *outside* of a through pair."""
+    if not any(isinstance(sp, CorridorSpec) and sp.link and sp.oneway for _, sp, *_ in paths):
+        return
+    for arms in furniture._arms(paths).values():
+        if len(arms) != 3 or any(not isinstance(a[1], CorridorSpec) or not a[1].oneway
+                                 or category(a[1]) == 'C' for a in arms):
+            continue
+        ramps = [a for a in arms if a[1].link]
+        if len(ramps) != 1:
+            continue
+        ramp = ramps[0]
+        a, b = [arm for arm in arms if not arm[1].link]
+        if (furniture._outbound(a) == furniture._outbound(b) or not compatible(a[1], b[1])
+                or dnp.vecdot(a[2], b[2]) > -.95 or max(dnp.norm(arm[3]-ramp[3]) for arm in (a,b)) > .35):
+            continue
+        outbound = furniture._outbound(ramp)
+        u = a[2] if furniture._outbound(a) == outbound else b[2]
+        v = ramp[2]
+        outer = (u[0]*v[1]-u[1]*v[0]) * (-1. if outbound else 1.)
+        if outer > .005 and dnp.vecdot(u, v) > .93:
+            spec = ramp[1]
+            spec.external_join = getattr(spec, 'external_join', 0) | (256 if ramp[4] else 512)
 
 
 class OutsideLane(CorridorSpec):
     # No change to the centreline, width, lane count or direction.
     outside_lane = True
+
+
+def deck_evidence(spec, source):
+    """Preserve same-source restrictions across a bridge without carrying ground-only offsets."""
+    if not isinstance(source, CorridorSpec):
+        return spec
+    spec = (type(spec) if isinstance(spec, CorridorSpec) else CorridorSpec)(*spec)
+    spec.refs, spec.restricted = source.refs, source.restricted
+    spec.express, spec.layer_id = source.express, source.layer_id
+    return spec
 
 
 def deck_auxiliary(parts):
@@ -531,7 +580,7 @@ def _link_lines(paths, decks=()):
         if spec is None or len(path) < 2:
             continue
         protected = link_width(spec)
-        if protected:
+        if protected or (isinstance(spec, CorridorSpec) and spec.link):
             owners[fid] = spec
         if protected and getattr(spec, 'signed_cut', None):
             # Native clearance accepts one width per line. Move only its inner
@@ -559,6 +608,7 @@ def _link_lines(paths, decks=()):
             sp = type(owner)(*sp._replace(france=True))
         elif sp.link and sp.oneway:
             sp = sp._replace(france=True)
+        sp = deck_evidence(sp, owner)
         yield fid, sp, xy[:, :2], z, link_width(sp)
 
 
@@ -576,13 +626,26 @@ def connector_rows(frame, roads_near, box, elev, mapped, widened, french_ground,
     lines = list(_link_lines(roads_near, decks))
     if sum(row[4] > 0 for row in lines) < 2:
         return []
-    modules = medians._modules(lines, box, False, 'FR', (), getattr(elev, 'content_bands', None),
-                               LINK_MAX_GAP_M, guardrails.MODULE_STEP_M)
+    bands = getattr(elev, 'content_bands', None)
+    # A split's outside arc can be longer than the reference arm even
+    # on a densely sampled line with no single pronounced corner. Use
+    # the closer pitch only on those arms. Other links keep their own
+    # phase across tiles, and still count as obstacles in both passes.
+    split = [bool(width and getattr(sp, 'split_branch', False)) for _, sp, _, _, width in lines]
+    if sum(split) >= 2:
+        runs = []
+        for selected, pitch in ((False, guardrails.MODULE_STEP_M), (True, SPLIT_PITCH_M)):
+            group = [(*row[:4], row[4] if branch == selected else 0.) for row, branch in zip(lines, split)]
+            if sum(row[4] > 0 for row in group) >= 2:
+                runs.append(medians._modules(group, box, False, 'FR', (), bands, LINK_MAX_GAP_M, pitch))
+        modules = np.concatenate(runs)
+    else:
+        modules = medians._modules(lines, box, False, 'FR', (), bands, LINK_MAX_GAP_M, guardrails.MODULE_STEP_M)
     if len(modules):
         mid = (modules[:, 2:4]+modules[:, 4:6])/2.
         modules = modules[box_owns(box, *mid.T)]
     if widened and len(modules):
-        modules = medians._clear_widened(modules, widened)
+        modules = medians._clear_widened(modules, widened, french_frame=frame)
     if len(modules) and mapped:
         ground = french_ground if french_ground is not None else lambda xy: _ground(frame, elev, xy)
         modules = modules[~medians._mapped_mask(modules, mapped, ground)]
@@ -721,7 +784,7 @@ def shared_rows(frame, paths, decks, box, elev, mapped, widened, french_ground):
         if mapped:
             selected = selected[~medians._mapped_mask(selected, mapped, support, reach=.9)]
         if widened and not deck and len(selected):
-            selected = medians._clear_widened(selected, widened)
+            selected = medians._clear_widened(selected, widened, french_frame=frame)
         if not len(selected):
             continue
         if deck:

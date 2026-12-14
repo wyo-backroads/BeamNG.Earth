@@ -130,7 +130,11 @@ def main(*, textures=True):
             opacity = image.getchannel('A')
             colour = Image.new('RGB', image.size, UNDERTONE[kind])
             colour.paste(image, mask=opacity)
-            colour = ImageEnhance.Brightness(colour).enhance(1.16 if kind == 'cereal' else 1.13)
+            # The canopy normals already receive full overhead light. Keep
+            # hue variation in the leaves without amplifying the green of a
+            # full field again through the material's transmission.
+            colour = ImageEnhance.Color(colour).enhance(.72)
+            colour = ImageEnhance.Brightness(colour).enhance(.95 if kind == 'cereal' else .90)
             colour.save(SOURCES / f'{name}_b.color.webp', lossless=True)
             opacity.save(SOURCES / f'{name}_o.data.webp', lossless=True)
         for suffix, footprint in FOOTPRINTS:
@@ -139,7 +143,7 @@ def main(*, textures=True):
                     (2, module(name, height, False, footprint))]
             write_dae(shapes / f'{shape}.dae', shape, lods, Mesh())
         materials[name] = {'name': name, 'mapTo': name, 'class': 'Material', 'doubleSided': True,
-                           'invertBackFaceNormals': False, 'subSurface': True, 'subSurfaceIntensity': 1,
+                           'invertBackFaceNormals': False, 'subSurface': True, 'subSurfaceIntensity': .18,
                            'alphaTest': True, 'alphaRef': 66, 'translucent': False, 'castShadows': False,
                            'version': 1.5, 'Stages': [{'baseColorMap': f'{VFS}/{name}_b.color.dds',
                                                       'opacityMap': f'{VFS}/{name}_o.data.dds',

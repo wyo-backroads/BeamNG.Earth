@@ -549,7 +549,7 @@ def _make_sign(obj, kind, centre, travel, road_point, frame, elev, side, width, 
 def place(frame, objects, roads, box, elev, chunks=(), left_hand=False, mph=True, link_ids=(),
           pavements=None, ramp_mains=None, profile=None, advance_stations=None,
           roadside_side=None, ground_clearance=2.4, advance_only=False, main_classes=MAIN_CLASSES,
-          french_shoulder=False, sign_clear=None, shoulder_road_clearance=None):
+          french_shoulder=False, sign_clear=None, shoulder_road_clearance=None, gore_panel=True):
     """Place OSM destination signs along the generated mainline and in clear exit gores.
 
     Choose one clear gore on the full generated pavement, then test tile ownership.
@@ -649,7 +649,9 @@ def place(frame, objects, roads, box, elev, chunks=(), left_hand=False, mph=True
                 out.append(sign)
                 break
 
-        if advance_only:
+        # Some networks use a beacon in the painted nose. Suppress the
+        # generic exit tab before reserving a support or layout clearance.
+        if advance_only or not gore_panel:
             continue
         width, height = size(label, 'ramp')
         candidate = _gore(extra, approach, ramp, pavements, ramp_mains, width)

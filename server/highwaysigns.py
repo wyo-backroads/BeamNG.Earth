@@ -28,7 +28,7 @@ import throughsigns
 import travelboards
 
 log = logging.getLogger('earthd.highwaysigns')
-FRANCE_LAYOUT_VERSION = 32
+FRANCE_LAYOUT_VERSION = 33
 FRANCE_OVERLAY_DIR = Path(__file__).with_name('data') / 'fr_signs'
 FRANCE_MATCH_M = 150.
 FRANCE_MAIN_TAGS = ('highway', 'ref', 'lanes', 'int_ref', 'oneway', 'motorroad', 'expressway')
@@ -502,7 +502,7 @@ def guide_layout(frame, objects, context, box, elev, chunks=(), left_hand=False,
                 stations = tuple((m, f'{m:g} m') for m in metres)
                 kwargs = dict(profile=frmotorway_layout.roadside_size,
                               advance_stations=stations, roadside_side=1, ground_clearance=.45,
-                              advance_only=advance is not None, french_shoulder=True)
+                              advance_only=advance is not None, french_shoulder=True, gore_panel=False)
                 if exitsigns.is_expressway(extra.get('main_tags', {})):
                     kwargs['main_classes'] = (*exitsigns.MAIN_CLASSES, *exitsigns.EXPRESSWAY_CLASSES)
             placed = exitsigns.place(frame, [obj], (), area, elev, chunks, left_hand, mph,

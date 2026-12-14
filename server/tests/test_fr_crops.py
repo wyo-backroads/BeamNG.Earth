@@ -188,6 +188,25 @@ class FrenchCropTests(unittest.TestCase):
         self.assertEqual(len(np.unique(np.round(points, 3), axis=0)), len(points))
         np.testing.assert_allclose(np.r_[a.height, b.height], frcrops.HEIGHTS[0])
 
+        # A vector tile can supply a fragment bbox instead of the full
+        # parcel's bbox. Both halves still need the very same row phase.
+        west.attrs['cy'][0] -= .001
+        east.attrs['cy'][0] += .001
+        with (patch.object(frcrops.franceroads, 'ON', True), patch('countrybounds.bundled') as countries):
+            countries.return_value.at.return_value = 'FR'
+            halves = [frcrops.items(f, chm, cells, cells, bounds[i], veg._empty(), groups=veg.CROP_GROUPS,
+                                    neighbours=((bounds[1-i], other),))[0]
+                      for i, (f, other) in enumerate(((west, east), (east, west)))]
+        centres = []
+        for half in halves:
+            full = half.scale > 2.75
+            self.assertTrue(full.any())
+            centres.append(np.column_stack(veg._to3857(half.lon[full], half.lat[full])))
+        axis = np.array([math.cos(axis), math.sin(axis)])
+        rows = np.concatenate(centres) @ np.array([-axis[1], axis[0]])
+        steps = (rows - rows[0]) / (frcrops.CLIPPED_PITCH * frcrops.ACROSS_M)
+        np.testing.assert_allclose(steps, np.rint(steps), atol=2e-6)
+
     def test_crop_shapes_keep_plant_height_and_row_density_across_footprints(self):
         assets = (Path(__file__).resolve().parents[2] / 'mod/beamng_earth/levels/beamng_earth/art/shapes/'
                   'beamngEarth/fr_crops')
@@ -272,6 +291,45 @@ class FrenchCropTests(unittest.TestCase):
         actual = frcrops._crop_land(points, np.array([1., 0.]), np.array([0., 1.]), 17., 9.,
                                    SimpleNamespace(sample=lambda *_: cover.ravel()))
         np.testing.assert_array_equal(actual, [True, False, False])
+
+    def test_regional_import_respects_pasture_soil_and_photography(self):
+        import surface
+        axis, turn = np.eye(2)
+        points = np.zeros((2, 2))
+        cover = np.repeat([veg.WC['grass'], veg.WC['crop']], 9)
+        allowed = frcrops._crop_land(points, axis, turn, 17., 9., SimpleNamespace(sample=lambda *_: cover))
+        np.testing.assert_array_equal(allowed, [False, True])
+        frame = geodesy.EnuFrame(46., 2.)
+        east, north = np.meshgrid(np.arange(16.), np.arange(16.))
+        lat, lon, _ = frame.enu_to_geodetic(east, north, 0.)
+        ring = np.stack((lon, lat), axis=-1)[[0, 0, 15, 15, 0], [0, 15, 15, 0, 0]]
+        land = mapgeom.build('land_use', np.array(['regional']), [(mapgeom.POLYGON, [[ring]])])
+        land.attrs = {'class': ['farmland'], 'tags': ['{"source":"CORINE Land Cover"}']}
+        self.assertEqual(frcrops.ground_colour(land, 0, None), 0)
+        original = np.full(lat.shape, surface.GRASS, np.uint8)
+        original[4:7] = surface.DIRT
+        original[8:11] = surface.FRENCH_CROP
+        with patch.object(surface, 'french_field_style', return_value=True):
+            np.testing.assert_array_equal(surface.paint_fields(original, lat, lon, [land]), original)
+            land.attrs['tags'] = ['{}']
+            parcel = surface.paint_fields(original, lat, lon, [land])
+            self.assertEqual(parcel[5, 6], surface.FRENCH_CROP)
+            self.assertEqual(parcel[12, 6], surface.FRENCH_CROP)
+
+    def test_root_clearance_survives_a_local_depression_and_tillage(self):
+        frame = geodesy.EnuFrame(46., 2.)
+
+        def elevation(lat, lon):
+            z = np.zeros((2, 5, 5))
+            z[:, 2, 2] = -.72
+            middle = np.zeros((2, 4, 5))
+            middle[1, 1, 1] = .70
+            return np.concatenate((z.ravel(), middle.ravel()))
+
+        fits, base, _ = frcrops.fit_ground(frame, np.zeros(2), np.zeros(2), np.zeros(2), np.ones(2), elevation)
+        np.testing.assert_array_equal(fits, [True, False])
+        self.assertLess(base[0] - .75, -.72 - .08)
+        self.assertGreater(base[0] + .9, .08)
 
     def test_clipped_stands_fit_the_shared_pitch_with_small_overlaps(self):
         for lat in (41.3, 47.40653, 51.5):

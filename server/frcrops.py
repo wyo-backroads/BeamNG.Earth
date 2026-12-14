@@ -14,14 +14,14 @@ import vegoverhaul
 
 GROUPS = ('fr_crop_cereal', 'fr_crop_maize', 'fr_crop_sunflower')
 HEIGHTS = (.9, 1.7, 1.3)
-CACHE_KEY = '-fr-crops7'
+CACHE_KEY = '-fr-crops8'
 # Overlap the mature rows slightly along their ends. The footprints only
 # shrink at field boundaries and around obstacles.
 ALONG_M = 33.0
 ACROSS_M = 19.3
 HALF_ALONG_M = 17.4
 HALF_ACROSS_M = 9.8
-CLIPPED_PITCH = 1.49  # Fallback shared Mercator pitch for clipped fields without a source centre.
+CLIPPED_PITCH = 1.49  # Shared Mercator pitch for clipped fields without a reliable source centre.
 CROP_SCALE_OFFSET = 2.  # Exact crop scale in the existing Forest row. Older rows sent 1 and scaled by height.
 CORNER_M = 4.
 HALO_MERCATOR_M = 62.
@@ -63,7 +63,7 @@ def open_fields(feats):
     cls = attrs.get('class')
     farm = (feats.kind == 3) & (cls == 'farmland')
     tagged, subtype = attrs.get('tags'), attrs.get('subtype')
-    known = (feats.kind == 3) & np.isin(cls, ('pasture', 'meadow'))
+    known = (feats.kind == 3) & np.isin(cls, tuple(farmmask.MANAGED_OPEN))
     for i in np.flatnonzero(farm):
         if vegoverhaul.ON:
             tags = farmmask.crop_tags(feats, i)
@@ -119,6 +119,10 @@ def ground_colour(feats, row, laws):
     """One-based crop palette entry, zero for land outside France or without a usable field."""
     import vegetation as v
 
+    # Preserve the source photo on a regional import spanning many actual
+    # parcels. One inferred crop colour would tint bare and harvested areas.
+    if farmmask.coarse(feats, row):
+        return 0
     parts = feats.parts(row)
     if not parts or not parts[0] or len(parts[0][0]) < 3:
         return 0
@@ -208,7 +212,7 @@ def _crop_lattice(ring, axis, along, across, seeds):
 
 
 def _source_centre(feats, row):
-    """Overture keeps the original bbox centre on every piece of a clipped source feature."""
+    """A bbox centre. Vector-tile fragments can have different centres for the same source ID."""
     lon, lat = feats.attrs.get("cx"), feats.attrs.get("cy")
     if lon is None or lat is None or not np.isfinite((lon[row], lat[row])).all():
         return None
@@ -368,10 +372,10 @@ def _crop_land(points, axis, turn, half_along, half_across, cover):
     lon, lat = v._to4326(*(points[:, None, :] + probe).reshape(-1, 2).T)
     lc = cover.sample(lon, lat).reshape(-1, len(probe))
     open_land = (lc == v.WC['crop']) | (lc == v.WC['grass'])
-    # A grassy or fallow field may have crop use. Accept its open pixels while
-    # the final terrain check keeps the stands off steep or uneven ground.
+    # Grass at the margins is plausible, but pasture alone is insufficient
+    # evidence to seed a mature stand inside a regional land-use import.
     protected = (lc == v.WC['built']) | (lc == v.WC['water'])
-    return open_land[:, 0] & (np.count_nonzero(open_land, axis=1) >= 5) & ~protected.any(axis=1)
+    return (lc[:, 0] == v.WC['crop']) & (np.count_nonzero(open_land, axis=1) >= 5) & ~protected.any(axis=1)
 
 
 def _plantable(points, path, holes, axis, turn, sec, scale, chm, mask, *, headland=0., edges=None, cover=None,
@@ -407,9 +411,18 @@ def fit_ground(frame, east, north, yaw, scale, elev):
     b = half_b[:, None, None] * PITCH_SAMPLES[None, None, :]
     x = east[:, None, None] + a * co - b * si
     y = north[:, None, None] + a * si + b * co
-    lat, lon, _ = frame.enu_to_geodetic(x.ravel(), y.ravel(), 0.)
+    # A full stand spans almost 35 m. Probe between its longitudinal
+    # samples too (4.35 m nominal spacing, comparable to 4.9 m across).
+    # Keep the short modules cheap and batch everything in one DEM call.
+    full = scale >= .75
+    xs, ys = x.ravel(), y.ravel()
+    if full.any():
+        xs = np.concatenate((xs, (.5 * (x[full, 1:] + x[full, :-1])).ravel()))
+        ys = np.concatenate((ys, (.5 * (y[full, 1:] + y[full, :-1])).ravel()))
+    lat, lon, _ = frame.enu_to_geodetic(xs, ys, 0.)
     _, _, ground = frame.geodetic_to_enu(lat, lon, elev(lat, lon))
-    ground = np.asarray(ground, np.float64).reshape(x.shape)
+    probes = np.asarray(ground, np.float64)
+    ground = probes[:x.size].reshape(x.shape)
     grade_a = np.diff(ground, axis=1) / (half_a[:, None, None] / 2.)
     grade_b = np.diff(ground, axis=2) / (half_b[:, None, None] / 2.)
     steep = dnp.hypot(np.abs(grade_a).max(axis=(1, 2)), np.abs(grade_b).max(axis=(1, 2))) > MAX_GRADE
@@ -419,7 +432,20 @@ def fit_ground(frame, east, north, yaw, scale, elev):
     base = np.median(residual, axis=(1, 2))
     # A steep bank at the edge can hide in the average grade. The rigid rows
     # also need to follow a nearly planar patch so the plants stay planted.
-    even = np.abs(residual - base[:, None, None]).max(axis=(1, 2)) <= .75 * scale
+    # The ribbons extend 75 cm below the nominal root. Leave clearance
+    # for the unsampled tillage ridges and the quantised pitch/roll. Shift
+    # the base only if necessary, without burying the shortest cereal heads.
+    top, bottom = residual.max(axis=(1, 2)), residual.min(axis=(1, 2))
+    if full.any():
+        mid = probes[x.size:].reshape(-1, 4, 5)
+        am = .5 * (a[full, 1:] + a[full, :-1])
+        extra = mid - along[full, None, None] * am - across[full, None, None] * b[full]
+        top[full] = np.maximum(top[full], extra.max(axis=(1, 2)))
+        bottom[full] = np.minimum(bottom[full], extra.min(axis=(1, 2)))
+    low = top - .56 * scale
+    high = bottom + np.where(full, .35, .58) * scale
+    even = (low <= high) & (np.maximum(top - base, base - bottom) <= .75 * scale)
+    base = np.clip(base, low, high)
     angles = np.degrees(dnp.arctan2(np.stack((along, across)), 1.))
     return ~steep & even, base, angles
 
@@ -547,31 +573,31 @@ def items(feats, chm, blocked, canopy, bounds, existing, *, groups, harvested=()
             if landcover is None:
                 continue
         sec = 1./max(.25, dmath.cos(math.radians(lat)))
-        # Every part of a source polygon gets the same centre from Overture, including across cell cuts.
-        pitch = CLIPPED_PITCH if clipped and source_centre is None else sec
-        parts = _field_parts(feats, index, box if clipped else None, CORNER_M * pitch)
+        # A tiny change of latitude shifts a lattice projected from the
+        # Mercator origin by many rows. Use a shared pitch on regional
+        # outlines or when adjacent fragments disagree about their centre.
+        shared = []
         if clipped:
-            for (nw, ns, ne, nn), neighbour in neighbours:
+            for bounds2, neighbour in neighbours:
                 index2 = neighbour.index(fid)
-                if index2 < 0:
-                    continue
-                sx, sy = v._to3857(nw, ns)
-                ex, ey = v._to3857(ne, nn)
-                parts.extend(_field_parts(neighbour, index2, (sx, sy, ex, ey), CORNER_M * pitch))
+                if index2 >= 0:
+                    shared.append((bounds2, neighbour, index2))
+        fallback = clipped and (coarse or source_centre is None or
+                                any(_source_centre(f, i) != source_centre for _, f, i in shared))
+        pitch = CLIPPED_PITCH if fallback else sec
+        parts = _field_parts(feats, index, box if clipped else None, CORNER_M * pitch)
+        for (nw, ns, ne, nn), neighbour, index2 in shared:
+            sx, sy = v._to3857(nw, ns)
+            ex, ey = v._to3857(ne, nn)
+            parts.extend(_field_parts(neighbour, index2, (sx, sy, ex, ey), CORNER_M * pitch))
         area = 0.
         for pth, _holes, _clip in parts:
             xy = pth.vertices - pth.vertices[0]
             area += .5 * abs(float(np.sum(xy[:, 0] * np.roll(xy[:, 1], -1) - xy[:, 1] * np.roll(xy[:, 0], -1))))
         if area < 4300.:
             continue
-        if clipped:
-            # Each map tile sees only its part of the same source feature. Use the shared id, not the clip rectangle.
-            angle = (seeds[0] - .5) * math.pi
-            if coarse:
-                # The regional mask has no field-row bearing. Keep stands aligned on one stable axis.
-                axis = np.array([1., 0.]) if abs(angle) < math.pi/4 else np.array([0., 1.])
-            else:
-                axis = np.array([dmath.cos(angle), dmath.sin(angle)])
+        if clipped or coarse:
+            axis = np.asarray(farmmask.clipped_axis(farmmask.phase(fid), coarse))
         else:
             axis = v._edge_axis(ring)
         turn = np.array([-axis[1], axis[0]])

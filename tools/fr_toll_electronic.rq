@@ -1,0 +1,7 @@
+PREFIX geo: <http://www.opengis.net/ont/geosparql#>
+SELECT ?s ?tag ?kind ?wkt WHERE {
+ VALUES ?tag { <https://www.openstreetmap.org/wiki/Key:highway> }
+ VALUES ?kind { "toll_gantry" }
+ ?s ?tag ?kind .
+ ?s geo:hasGeometry/geo:asWKT ?wkt .
+} LIMIT 10000

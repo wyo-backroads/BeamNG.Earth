@@ -30,6 +30,20 @@ MEDIAN_PAVEMENT_MAX_TRIM_M = 2.0
 OBSERVED_MIXED = {15954261: 330.}
 
 
+def require_native():
+    """The prior tester also reported 699. Verify this build's kernels by name."""
+    if not ON:
+        return
+    import fast
+
+    missing = [name for name in ('allocated_lanes', 'connector_paths', 'median_modules',
+                                 'sign_stack', 'road_warning_events', 'cliff_bank_levels')
+               if not callable(getattr(fast._ef, name, None))]
+    if missing:
+        raise fast.NativeMissing('French roads need the matching earthfast module. Missing '
+                                 + ', '.join(missing) + '. ' + fast.REBUILD + fast._loaded())
+
+
 def observed_lane_tags(feats, i, tags):
     import osmtags
     tags = dict(tags or {})
@@ -395,7 +409,7 @@ def mre_polygons(pts):
             yield q
 
 
-def recall_polygons(pts, s, direction):
+def recall_polygons(pts, s, direction, *, left_hand=False):
     """Approximate six-metre curved return arrow, bending to the driver's right.
 
     Convex pieces avoid concave-polygon triangulation ambiguities. Use only for
@@ -403,7 +417,7 @@ def recall_polygons(pts, s, direction):
     """
     p, d = at(pts, s)
     d *= direction
-    left = np.array([-d[1], d[0]])
+    left = np.array([-d[1], d[0]]) * (-1 if left_hand else 1)
     t = np.linspace(0., 1., 9)
     xy = np.c_[.55 - .85 * t * t, -3. + 5. * t]
 
@@ -458,7 +472,7 @@ def signed_taper(spec, ss, start_lane, sparse=True):
 
 
 def paint(spec, pts, osm=None, *, ws=None, phase=0., lane_growth=None, edge_axis=None, interchange=False,
-          signed_approach=None):
+          signed_approach=None, left_hand=False):
     """roads.extras tuples. Whole-road phases; geometry-inferred fallback is explicit.
 
     Where OSM describes overtaking, it wins for the entire mapped feature. Without
@@ -473,6 +487,7 @@ def paint(spec, pts, osm=None, *, ws=None, phase=0., lane_growth=None, edge_axis
     if spec.kind != "paved":
         return out
     osm = {k: v for k, v in (osm or {}).items() if v is not None}
+    source_tags = osm.copy() if not spec.oneway and not spec.urban else None
     if osm.get("overtaking") in {"forward", "backward"}:
         allowed = osm.pop("overtaking")
         osm.setdefault("overtaking:forward", "yes" if allowed == "forward" else "no")
@@ -554,25 +569,35 @@ def paint(spec, pts, osm=None, *, ws=None, phase=0., lane_growth=None, edge_axis
         # The shared physical plan takes precedence over an undivided
         # centreline. The two 3u boundaries follow the same offset as the
         # Jersey modules, including the asymmetric reserve on a 2+1.
-        centre = frmedians.divider_offset(spec)
+        centre = frmedians.divider_offset(spec, left_hand)
         outer = wv / 2 - edge_inset(spec)
         for side in (1, -1):
             line("centre", centre + side * .65, stripe=3*u)
             line("edge", side * outer, side=side)
         if lanes == 3 and not no_lanes:
-            side = -1 if spec.forward == 2 else 1
+            side = -1 if (spec.forward == 2) != left_hand else 1
             line("lane", .5 * (centre + side*(.65+outer)), T1)
         return out
 
     plan = []
-    if not no_lanes:
-        plan = markings.lane_plan(osm, not spec.oneway, drive, lanes, False)
+    allocated = None
+    if not no_lanes and lanes == 3 and not spec.oneway:
+        import frallocated
+        if frallocated.eligible(spec):
+            total = markings._count(source_tags.get("lanes")) or lanes
+            profile = frallocated.profiles([(length, total, source_tags)])[0]
+            osm = frallocated.plan_tags(osm, *profile[:2])
+            allocated = frallocated.interior(spec, pts, osm, profile, left_hand)
+    if allocated is not None:
+        out.extend(allocated)
+    elif not no_lanes:
+        plan = markings.lane_plan(osm, not spec.oneway, drive, lanes, left_hand)
         if plan is None:
             plan = markings.lane_plan({"lanes:forward": str(lanes if spec.oneway else max(1, lanes // 2))},
-                                      not spec.oneway, drive, lanes, False)
+                                      not spec.oneway, drive, lanes, left_hand)
     explicit = any(str(osm.get(k, "")).lower() in {"yes", "no", "both", "forward", "backward"}
                    for k in ("overtaking", "overtaking:forward", "overtaking:backward", "divider"))
-    events = bends(pts) if not explicit and not spec.urban and not spec.oneway and spec.width >= 5.2 else []
+    events = bends(pts) if plan and not explicit and not spec.urban and not spec.oneway and spec.width >= 5.2 else []
     for off, role, how in plan or []:
         if role == "lane":
             if outside_lane:
@@ -611,7 +636,7 @@ def paint(spec, pts, osm=None, *, ws=None, phase=0., lane_growth=None, edge_axis
             if how == "double":
                 line("centre", off * scale)
             elif how in {"solid_right", "solid_left"}:
-                sign = -1 if how == "solid_right" else 1
+                sign = -1 if (how == "solid_right") != left_hand else 1
                 line("centre", off * scale + sign * gap)
                 line("centre", off * scale - sign * gap, pattern)
             elif events:

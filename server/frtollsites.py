@@ -82,6 +82,8 @@ class Site:
     footprint: np.ndarray
     replaces_roof: bool = False
     modules: tuple = ()
+    unmatched_equipment: tuple = ()
+    unserved_lanes: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -682,7 +684,7 @@ def _booth_pad(band, side, depth, at, z, drive, barriers, chunks, *, verge_roof=
                         or not barriers.visible(at(edge - side * .15, y), at(far, y), .12)):
                     break
             else:
-                heights = [z(x, y) for y in ys]
+                heights = z(x, tuple(ys))
                 if not np.isfinite(heights).all() or max(heights) - min(heights) > .55:
                     continue
                 middle = len(ys) // 2
@@ -730,7 +732,7 @@ def _divider_options(band, bands, roof, depth, at, z, safe, barriers, chunks, x,
                                for r in (_estimated_rail(c, y) for c in bands))):
                     break
             else:
-                heights = [z(x, y) for y in ys]
+                heights = z(x, tuple(ys))
                 if not np.isfinite(heights).all() or max(heights) - min(heights) > .55:
                     continue
                 if abs(heights[middle] - z(serving, 0.)) > .33:
@@ -811,6 +813,9 @@ def _shifted_divider(band, bands, roof, depth, at, z, drive_rings, barriers, chu
     # Convert the opening normal to the approach into this plaza's local cross section.
     across = opening * band.paved_width / spec.width
     painted = np.asarray([lane.x for lane in lanes])
+    road_centre = _lateral_at(band.road, 0., band.crossing.segment)
+    if road_centre is None:
+        return None
     candidates = (painted[1:] + painted[:-1]) / 2.
     others = signplacement.Context(_other_ribbons(band, drive_rings))
     for cut in sorted(range(count - 1), key=lambda i: (abs(candidates[i] - painted.mean()), i)):
@@ -825,6 +830,10 @@ def _shifted_divider(band, bands, roof, depth, at, z, drive_rings, barriers, chu
             for j in range(cut+2, count):
                 moved[j] = max(moved[j], moved[j-1] + across)
             if np.max(np.abs(moved-painted)) > TOLL_PASSAGE_SHIFT_M:
+                continue
+            # Reject the same impossible centre cross-section as _passage_clear
+            # once, before probing every island length and its terrain heights.
+            if np.max(np.abs(moved - road_centre)) + across / 2. + .13 > band.paved_width / 2. + 1e-8:
                 continue
             access = moved[cut+1 if band.direction > 0 else cut]
             for pad in _divider_options(band, bands, roof, depth, at, z, others, barriers, chunks,
@@ -906,7 +915,13 @@ def _plan(frame, box, elev, chunks, group, roof, pavement, pavements, barriers, 
         rails = [_estimated_rail(band, y) for band in bands]
         return all(r is None or abs(r - x) >= radius + .25 for r in rails)
 
+    @lru_cache(maxsize=256)
     def z(x, y):
+        # Grade all probes along an island in one pass. The same sample row
+        # can be shared by different widths at this station.
+        if isinstance(y, tuple):
+            probes = mid + right * x + np.asarray(y)[:, None] * travel
+            return frame.surface_enu(*probes.T, elev)[-1]
         return exitsigns._ground_z(frame, elev, at(x, y))
 
     radius = max(25., dimensions[0] / 2. + 15., max(abs(ln.x) + ln.width / 2. for ln in lanes) + 15.)
@@ -922,12 +937,14 @@ def _plan(frame, box, elev, chunks, group, roof, pavement, pavements, barriers, 
     edges = [min(outer[0] - 1., -roof_half + .5), max(outer[1] + 1., roof_half - .5)]
     pads = []
     served = set()
+    equipment = defaultdict(list)
 
     def attach(band, pad):
         if pad is None or any(abs(pad.x - other.x) <= (pad.width + other.width) / 2. + .25 for other in pads):
             return False
         pads.append(pad)
         served.add(band.crossing.id)
+        equipment[band.crossing.id].append(pad)
         return True
 
     for band in bands:
@@ -948,18 +965,29 @@ def _plan(frame, box, elev, chunks, group, roof, pavement, pavements, barriers, 
                 if attach(band, pad):
                     reserved_pads.append(pad)
                     break
-    if roof is not None and roof.replaceable:
+    # With a surveyed crossing but no matching stock footprint the planner
+    # already builds a bounded shelter. Fit equipment inside that same envelope.
+    # This is a clearance test only, never a claim against an adjacent building.
+    divider_roof = roof
+    if roof is None and all(_exact_crossing(b.crossing) and b.crossing.tags.get('operator')
+                            and b.crossing.tags.get('osm_toll_mainline') for b in bands):
+        divider_roof = Roof(np.asarray([at(x, y) for x, y in (
+            (outer[0], -depth / 2.), (outer[1], -depth / 2.),
+            (outer[1], depth / 2.), (outer[0], depth / 2.))]), None)
+    if divider_roof is not None and divider_roof.replaceable:
         passages = {}
         for band in bands:
             if band.direction:
-                dividers = list(_divider_pads(band, bands, roof, depth, at, z, drive_rings, barriers, chunks))
+                dividers = list(_divider_pads(band, bands, divider_roof, depth, at, z, drive_rings, barriers, chunks))
                 if dividers:
                     pads.extend(dividers)
-                elif shifted := _shifted_divider(band, bands, roof, depth, at, z, drive_rings, barriers, chunks):
+                    equipment[band.crossing.id].extend(dividers)
+                elif shifted := _shifted_divider(band, bands, divider_roof, depth, at, z, drive_rings, barriers, chunks):
                     pad, openings = shifted
                     pads.append(pad)
+                    equipment[band.crossing.id].append(pad)
                     passages.update(openings)
-                elif (band.crossing.id not in served and len(band.lanes) >= 2 and not band.crossing.spec.link
+                elif (roof is not None and band.crossing.id not in served and len(band.lanes) >= 2 and not band.crossing.spec.link
                       and band.crossing.spec.cls in ('motorway', 'trunk')
                       and signplacement.inside(band.crossing.point, roof.ring)):
                     # A fully occupied centre can still have a reachable booth outside the painted lanes.
@@ -988,6 +1016,13 @@ def _plan(frame, box, elev, chunks, group, roof, pavement, pavements, barriers, 
         supports = list(outer_feet())
     if len(supports) != 4:
         return None
+    # Validate after the support fallback and passage shifts, using exactly
+    # the renderer's final island test. Retain diagnostics per crossing.
+    pads = [pad for pad in pads if _pad_usable(pad, lanes)]
+    missing = tuple(b.crossing.id for b in bands if not any(p in pads for p in equipment[b.crossing.id]))
+    affected = tuple(ln.x for b in bands if b.crossing.id in missing for ln in b.lanes)
+    if missing:
+        log.debug('Toll crossing(s) %s have no clear equipment fit', missing)
     outside = supports[0].x, supports[2].x
     for x in _inner_supports(bands, (-near_y, near_y), outside, clear):
         supports.extend(Foot(x, y, z(x, y)) for y in (-near_y, near_y))
@@ -1023,7 +1058,7 @@ def _plan(frame, box, elev, chunks, group, roof, pavement, pavements, barriers, 
     name = (roof.name if roof is not None else '') or str(major.tags.get('name') or '')
     return Site(ident, (*map(float, mid), float(max(ground))), tuple(map(float, travel)), tuple(lanes), tuple(pads),
                 tuple(supports), width, depth, 'wave', name,
-                roof.id if roof is not None else None, roof.way if roof is not None else None, footprint, replaces)
+                roof.id if roof is not None else None, roof.way if roof is not None else None, footprint, replaces, unmatched_equipment=missing, unserved_lanes=affected)
 
 
 def _separate_modules(first, second):
@@ -1110,7 +1145,9 @@ def _plan_modules(frame, box, elev, chunks, group, roof, pavement, pavements, ba
     ident = f'way:{roof.way}' if roof.way else f'booth:{major.id}'
     return replace(modules[0], id=ident, centre=(*map(float, centre), max(module.centre[2] for module in modules)),
                    travel=tuple(map(float, travel)), lanes=(), supports=(), pads=(), width=float(dimensions[0]),
-                   depth=float(dimensions[1]), footprint=roof.ring, replaces_roof=replaces_roof, modules=tuple(modules))
+                   depth=float(dimensions[1]), footprint=roof.ring, replaces_roof=replaces_roof, modules=tuple(modules),
+                   unmatched_equipment=tuple(sorted({c.id for c in group if c.id not in covered} |
+                                                   {key for m in modules for key in m.unmatched_equipment})))
 
 
 def _plan_site(frame, box, elev, chunks, group, roof, pavement, pavements, barriers, nodes):
@@ -1216,7 +1253,7 @@ def cache_parts(frame, box):
     reach = 2. * ROOF_REACH_M
     halo = (box[0] - reach, box[1] - reach, box[2] + reach, box[3] + reach)
     if frtollsource.nodes(frame, halo) or any(_overlaps(_xy(frame, ref['roof']), halo) for ref in _references()):
-        parts = ('fr-toll-structures-v12', frtollsource.version())
+        parts = ('fr-toll-structures-v13', frtollsource.version(), frtollsource.OPEN_CANOPY_VERSION)
     else:
         parts = ()
     if frtollsource.gantries(frame, halo):
@@ -1307,7 +1344,9 @@ def add_plazas(signs, plazas, origin):
     def draw_module(mesh, module):
         if module.style == 'free-flow':
             return frtolls.draw_free_flow(mesh, module.centre, module.travel, module.lanes, module.supports, module.name)
-        return frtolls.draw(mesh, module.centre, module.travel, module.lanes, module.pads,
+        lanes = tuple(replace(lane, options=()) if lane.x in module.unserved_lanes else lane
+                      for lane in module.lanes)
+        return frtolls.draw(mesh, module.centre, module.travel, lanes, module.pads,
                             width=module.width, depth=module.depth, style=module.style, name=module.name,
                             supports=module.supports, existing_roof=module.roof_id is not None and not module.replaces_roof)
 

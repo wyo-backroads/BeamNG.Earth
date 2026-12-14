@@ -534,8 +534,11 @@ def polygon_kind(layer, f, i):
             return GRAVEL, 1        # (a paved lot is painted asphalt: surface.paint_square's lots)
         return 255, 0
     if cls in ("pitch", "track"):
+        import sportssource
         from sportlayouts import canonical
 
+        if cls == "pitch" and sportssource.free_flight(tags):
+            return SURFACE_KIND.get(surf, GRASS), 1
         sports = (canonical(name) for name in str(tags.get("sport") or "").split(";"))
         sport = next((name for name in sports if name and name != "multi"), None)
         if cls == "pitch":
@@ -1687,7 +1690,7 @@ def _render(imagery, frame, x0, y0, size, px, md, surface, widths, pending, veg,
 # square from above, nothing player-dependent in the keys (per-level steps,
 # c18ac2f5, showed as nested squares). No GEN_PENDING (a square made without all of its map data is a revisit fault
 # and made again after FAR_RETRY_S).
-FAR_VERSION = 3
+FAR_VERSION = 4
 FAR_SQ_M = 1024.0
 FAR_MIN_T = 2.0
 FAR_MAX_T = 2.0

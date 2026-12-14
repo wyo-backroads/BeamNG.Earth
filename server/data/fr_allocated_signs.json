@@ -1,0 +1,22 @@
+{
+  "format": 1,
+  "source": "© OpenStreetMap contributors, ODbL 1.0, https://www.openstreetmap.org/copyright",
+  "date": "2026-12-14T04:55:56Z",
+  "columns": "node lat_e7 lon_e7 metres direction",
+  "signs": [
+    [
+      17072513,
+      455680606,
+      67122249,
+      500,
+      1
+    ],
+    [
+      14008546341,
+      441175388,
+      30642374,
+      900,
+      0
+    ]
+  ]
+}

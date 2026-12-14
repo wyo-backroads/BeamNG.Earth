@@ -3019,6 +3019,17 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
                             sign_obstacles, props, signs, development=local_development,
                             mapped=lambda: [infra_fn(key) for key in roadsmod.cells_of_tile(frame, tx, ty, 70.)],
                             crossings=frontage_crossings, guardrails=guardrail_rows + (mapped_halo or []), parking=park or ())
+    if country == 'FR' and not left_hand and euguardrails.enabled():
+        import frmedianmarkers
+        # This visual-only layer consumes final restraint, gore and roadside
+        # ownership. It cannot modify the rail budget or the road geometry.
+        fallback_posts = roadrecovery.detail(
+            'French median delineators', frmedianmarkers.tile_rows, frame, near_roads, box, rail_ground,
+            guardrail_rows + (mapped_halo or []), decks=deck_parts, bands=getattr(elev, 'content_bands', None),
+            custom=barrier_chunks, widened=median_clearance, paved=paved_drives, props=props,
+            obstacles=sign_obstacles, walls=rwalls, fallback=())
+        if fallback_posts:
+            props = (props or []) + fallback_posts
     import racedig                  # (BNE_RACEWAY_DIG: no prop, pole or wire end on a racetrack's band)
     racedig.tile_clear(frame, cells, props, wires, elev, _s.md)
     if toll_plazas:

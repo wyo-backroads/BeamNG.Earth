@@ -199,6 +199,28 @@ def supports(frame, sign, pavements, match, chunks):
                 mount='cantilever' if len(posts) == 1 else 'gantry')
 
 
+def same_pavement(sign, match, pavements, q):
+    """A parent road and its paint slice can coincide at a section seam.
+
+    Require both live centrelines at the support's road point. Different
+    slices, unrelated IDs and mismatched decks remain independent.
+    """
+    import exitsigns
+    import frrouteinfo
+    expected = match[1]
+    observed = sign.get('fr_pavement', expected)
+    if observed == expected:
+        return True
+    if not isinstance(observed, str) or not isinstance(expected, str):
+        return False
+    section = frrouteinfo.SECTION.fullmatch(expected)
+    if not section or section[1] != observed or np.linalg.norm(match[2][6] - q) > .5:
+        return False
+    parent = exitsigns._nearest(q, [p for p in pavements if p[0] == observed])
+    return (parent is not None and parent[0] < .5 and parent[2].deck == match[2][2].deck
+            and np.dot(parent[7], match[2][7]) > .98)
+
+
 def inspect(frame, row, path, sign, pavements, chunks):
     import exitsigns
     import frentrygantries
@@ -230,7 +252,7 @@ def inspect(frame, row, path, sign, pavements, chunks):
     match = (frdecisions.pavement_match(pavements, foot, travel, span) if span.get('bidirectional')
              else throughsigns._candidate(pavements, foot, travel, (span['way'],), exact=True,
                                           classes=('motorway', 'trunk', 'primary'), link=span['link']))
-    if not explicit and (not match or match[0] > 4. or sign.get('fr_pavement', match[1]) != match[1]):
+    if not explicit and (not match or match[0] > 4. or not same_pavement(sign, match, pavements, q)):
         return None
     stage = sign.get('fr_stage', 'advance' if sign.get('distance') or 'interchange' in sign else 'final')
     faces = panels(sign)
@@ -239,7 +261,7 @@ def inspect(frame, row, path, sign, pavements, chunks):
     issues, support, lanes, width = [], {}, None, None
     if not facing:
         issues.append('wrong_facing')
-    if gap > 8. or (match and match[0] > 4.) or (match and sign.get('fr_pavement', match[1]) != match[1]):
+    if gap > 8. or (match and match[0] > 4.) or (match and not same_pavement(sign, match, pavements, q)):
         issues.append('wrong_pavement')
     if match:
         spec = match[2][2]

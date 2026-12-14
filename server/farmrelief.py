@@ -1,10 +1,8 @@
 """Shallow field ridges on the existing terrain lattice."""
-import hashlib
 import math
 
 import numpy as np
 
-import dmath
 import dnp
 import farmmask
 import fast
@@ -86,12 +84,10 @@ def _tiles(frame, land, x0, y0, square, shape, include_coarse):
         key = coarse, fid
         value = fields.get(key)
         if value is None:
-            seed = int.from_bytes(hashlib.blake2b(fid.encode(), digest_size=8).digest(), "little")
-            phase = seed / 2.**64
+            phase = farmmask.phase(fid)
             if clipped or coarse:
                 # A tile-cut exterior is artificial. Fragments of the same source agree across the cut.
-                angle = phase * math.pi
-                ax, ay = dmath.cos(angle), dmath.sin(angle)
+                ax, ay = farmmask.clipped_axis(phase, coarse)
             else:
                 ax, ay = fast._ef.edge_axis(np.ascontiguousarray(ring), 8.)
             value = fields[key] = len(styles)

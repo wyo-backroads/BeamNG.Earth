@@ -635,13 +635,16 @@ def _build_fields(s, headlands=False):
         rings, params, lines, wsum = [], [], [], []
         settlements = None
         for feats, i, part in farmmask.parts(s.lots, sf.FARM_CLASSES):
-            # The photo painter's furrows need an unambiguous field edge. Crop material and its fine detail still
-            # use the full hole-aware raster, including multipart and generalized areas.
+            # The photo painter's furrows need an unambiguous field edge. The
+            # material raster handles multipart fields and their holes.
             if len(part) != 1 or farmmask.coarse(feats, i):
                 continue
             if settlements is None:
+                exclusions = farmmask.SETTLEMENT_CLASSES
+                if headlands:
+                    exclusions |= farmmask.MANAGED_OPEN
                 settlements = [farmmask.bounds(np.asarray(p[0]))
-                               for _, _, p in farmmask.parts(s.lots, farmmask.SETTLEMENT_CLASSES)]
+                               for _, _, p in farmmask.parts(s.lots, exclusions)]
             ring = np.asarray(part[0], np.float64)
             left, bottom, right, top = farmmask.bounds(ring)
             if any(left < r and l < right and bottom < t and b < top for l, b, r, t in settlements):
@@ -649,8 +652,14 @@ def _build_fields(s, headlands=False):
             ids = getattr(feats, "ids", None)
             e, n = mapgeom.enu_xy(feats, frame, ring)
             xy = np.column_stack([np.asarray(e, np.float64), np.asarray(n, np.float64)])
-            u = sf._long_axis(xy)
-            centre = xy.mean(axis=0)
+            if headlands and ids is not None and getattr(feats, "clipped", None) is not None and feats.clipped[i]:
+                # The clipped piece's longest side and centroid change at a map
+                # seam. Use the same row direction as the stands and relief.
+                u = farmmask.clipped_axis(farmmask.phase(ids[i]), False)
+                centre = (0., 0.)
+            else:
+                u = sf._long_axis(xy)
+                centre = xy.mean(axis=0)
             rings.append(xy)
             params.append((sf._field_phase(None if ids is None else ids[i], xy), -float(u[1]), float(u[0]),
                            float(centre[0]), float(centre[1])))

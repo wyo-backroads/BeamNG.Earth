@@ -54,9 +54,12 @@ def operator(tags, era=ERA):
 def deadline(tags):
     # Existing unnumbered SAPN readers may retain their unbranded deadline.
     # Never project these records along a road as if the route were verified.
-    return bool(operator(tags) or (not tags.get('highway:ref') and
-                str(tags.get('operator', '')).upper() in ('SAPN', 'SANEF') and
-                not any(tags.get(k) for k in ('start_date', 'end_date', 'disused', 'construction'))))
+    # Sanef also confirms a 72 h deadline on A4. Its local payment method
+    # is a terminal, so the Nirio profile is not appropriate on that route.
+    route = ''.join(str(tags.get('highway:ref', '')).upper().split())
+    known = str(tags.get('operator', '')).upper() in (('SANEF',) if route == 'A4' else ('SAPN', 'SANEF'))
+    return bool(operator(tags) or (route in ('', 'A4') and known and frtollsource.public(tags)
+                                   and not any(tags.get(k) for k in ('start_date', 'end_date'))))
 
 
 def _stations(c, normal, reverse, exits, separated):

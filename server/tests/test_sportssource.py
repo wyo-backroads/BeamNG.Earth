@@ -68,6 +68,22 @@ class SportsSourceTest(unittest.TestCase):
         self.assertAlmostEqual(sportssource.line_width(a.tags), 7.32)
         self.assertAlmostEqual(sportssource.line_width({'width': '8.5 m'}), 8.5)
 
+    def test_landing_area_stays_open_without_a_court_or_white_perimeter(self):
+        import genground
+        import surface
+        polygon = [[rectangle(-.0001, -.0001, .0001, .0001)]]
+        field = feature('land_use', mapgeom.POLYGON, polygon, {'sport': 'free_flying', 'free_flying:site': 'landing'})
+        self.assertEqual(len(list(sportssource.classifications(field))), 1, 'retain the vegetation mask')
+        self.assertEqual(sportssource.sites(self.frame, self.box, [field]), [])
+        self.assertEqual(genground.polygon_kind('land_use', field, 0), (genground.GRASS, 1))
+        grid = np.linspace(-.0002, .0002, 41)
+        lon, lat = np.meshgrid(grid, grid)
+        soil = np.full(lon.shape, surface.FRENCH_CROP, np.uint8)
+        self.assertEqual(surface.paint_sports(soil, lat, lon, [field])[20, 20], surface.GRASS)
+        football = feature('land_use', mapgeom.POLYGON, polygon, {'sport': 'soccer'})
+        self.assertEqual(genground.polygon_kind('land_use', football, 0), (genground.TURF, 1))
+        self.assertEqual(len(sportssource.sites(self.frame, self.box, [football])), 1)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -61,6 +61,16 @@ class TestPanels(unittest.TestCase):
             self.assertEqual(row['into'], [0., 1.])
         self.assertEqual(signpanels.metric_text(1500.), '1,5 km')
 
+    def test_passing_lane_extent_is_independent_of_the_advance_station(self):
+        e = event('C29B', plate=('M2', 900.), shift=12., fast=True)
+        blocked = SimpleNamespace(intersects=lambda q, radius: abs(q[1]) < 2.)
+        row, = self.fit(e, bands=blocked)
+        self.assertEqual(row['codes'], ['C29B'])
+        self.assertNotEqual(row['station'], e.station)
+        self.assertEqual(row['plate'], ['M2', '900 m'])
+        self.assertTrue(self.mesh.t)
+        self.assertFalse(self.fit(e, country='BE'))
+
     def test_short_remaining_approach(self):
         # No shifted support can accidentally cross the start of the event.
         e = event('A16', value=7, shift=16., plate=('M1', 3.))

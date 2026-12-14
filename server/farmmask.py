@@ -1,12 +1,19 @@
 """Mapped crop land and the developed land that takes precedence over it."""
+import hashlib
 import json
+import math
 
 import numpy as np
 
+import dmath
 import fast
 
 CROP_CLASSES = frozenset(("farmland", "plant_nursery", "farm"))
 SETTLEMENT_CLASSES = frozenset(("residential", "commercial", "industrial", "retail"))
+# More precise open uses inside regional agricultural outlines. They can have
+# their own terrain material or a closely draped playing surface.
+MANAGED_OPEN = frozenset(("pitch", "track", "playground", "schoolyard", "golf_course",
+                          "grass", "meadow", "pasture", "garden", "park"))
 LAVENDER_CLASSES = CROP_CLASSES | {"farmyard", "meadow"}
 LAVENDER_NAMES = frozenset(("lavender", "lavandin", "lavande", "lavandula",
                             "lavandula angustifolia", "lavandula x intermedia", "lavandula × intermedia"))
@@ -80,14 +87,7 @@ def bounds(ring):
 
 def coarse(f, i):
     """CORINE imports describe broad land cover, which contains many actual fields and boundaries."""
-    tags = f.attrs.get("tags")
-    if tags is None:
-        return False
-    try:
-        data = json.loads(tags[i])
-    except (TypeError, ValueError):
-        return False
-    return isinstance(data, dict) and _coarse_tags(data)
+    return _coarse_tags(crop_tags(f, i))
 
 
 def _coarse_tags(data):
@@ -95,11 +95,25 @@ def _coarse_tags(data):
             or bool(data.get("CLC:id") and data.get("CLC:code")))
 
 
-def raster(features, to_px, shape, *, extra_crops=()):
+def phase(fid):
+    seed = int.from_bytes(hashlib.blake2b(str(fid).encode(), digest_size=8).digest(), "little")
+    return seed / 2.**64
+
+
+def clipped_axis(phase, regional):
+    """A shared bearing for all parts, independent of the direction of any artificial cut."""
+    if regional:
+        return (1., 0.) if phase < .5 else (0., 1.)
+    angle = phase * math.pi
+    return dmath.cos(angle), dmath.sin(angle)
+
+
+def raster(features, to_px, shape, *, extra_crops=(), parcels_only=False):
     """Rasterize crop (1), additional crop labels, and developed land (2) in priority order."""
     h, w = shape
     rings, ring_ends, poly_ends, labels = [], [0], [0], []
-    layers = ((CROP_CLASSES, 1, None), *extra_crops, (SETTLEMENT_CLASSES, 2, None))
+    select_crop = (lambda f, i: not coarse(f, i)) if parcels_only else None
+    layers = ((CROP_CLASSES, 1, select_crop), *extra_crops, (SETTLEMENT_CLASSES, 2, None))
     for classes, label, select in layers:
         for _, _, part in parts(features, classes, select):
             p = np.asarray(part[0], np.float64)

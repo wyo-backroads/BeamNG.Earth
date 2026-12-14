@@ -1212,7 +1212,11 @@ def paint_fields(idx, lat, lon, feats_list, *, surveys=None, widths=None, waitin
         if french:
             harvests = surveys.farm_harvests(lat, lon, feats_list, widths, waiting) if isinstance(surveys, Surface) else ()
             extra_crops += ((FARM_CLASSES, 4, lambda f, i: farmmask.cereal(f, i) and str(f.ids[i]) not in harvests),)
-    mask = farmmask.raster(feats_list, grid_affine(lat, lon), idx.shape, extra_crops=extra_crops) if feats_list else None
+    # A regional agricultural outline can cover bare soil, pastures and entire
+    # hamlets. Keep the underlying cover there (classify already selects French
+    # soil on actual cropland). Precise parcels and settlements still win.
+    mask = (farmmask.raster(feats_list, grid_affine(lat, lon), idx.shape, extra_crops=extra_crops,
+                            parcels_only=french) if feats_list else None)
     out = idx
     cereal = None
     if mask is not None:
@@ -1307,7 +1311,8 @@ def paint_sports(idx, lat, lon, feats_list):
     items = []
     for feats, rows in features:
         for i, sports, surface, tags in rows:
-            material = _sports_material(sports, surface)
+            material = (GRASS if sportssource.free_flight(tags) and surface in ("", "grass")
+                        else _sports_material(sports, surface))
             line = feats.kind[i] == mapgeom.LINE
             width = max(1, round(sportssource.line_width(tags) * px_per_m)) if line else 0
             for part in feats.parts(i):

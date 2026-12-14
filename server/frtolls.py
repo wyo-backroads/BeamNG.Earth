@@ -12,7 +12,7 @@ import frroadmesh
 import signmesh as sm
 
 
-SIGNATURE = 'fr-tolls-art-6'
+SIGNATURE = 'fr-tolls-art-7'
 READER_GAP_M = .16
 FLOW_WIDTHS = {'c65a': 2.60, 'c65b': 2.60, 'c65c': 2.76, 'video': 3.16}
 ROOF_CLEARANCE = 5.72
@@ -698,6 +698,10 @@ def draw(mesh, centre, travel, lanes, pads=(), *, width=None, depth=9., style='w
         soffit = float(dnp.interp(lane.x, roof[:, 0], roof[:, 1]))
         mesh.box(colors['fascia'], (lane.x, 0., soffit - .027), (.15, .52, .045))
         mesh.box(colors['white_mark'], (lane.x, 0., soffit - .073), (.11, .45, .011))
+    # A surveyed roof may survive an unsafe fit. Do not advertise an
+    # operational lane through a shelter with no usable collection equipment.
+    if not any(p.booth and p.width >= .90 and p.length >= 3.6 for p in islands):
+        return True
     if name:
         def titles(mesh):
             title_z = ROOF_CLEARANCE + .55

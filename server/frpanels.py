@@ -12,11 +12,14 @@ import signplacement
 
 def version():
     import fast
+    import frallocated
     import frboardevents
+    import frparkingevents
     import frrestrictionevents
     import frwarningevents
     return ':'.join(('fr-panels-1', 'native' if hasattr(fast._ef, 'sign_stations') else 'off',
-                     frwarningevents.VERSION, frboardevents.version(), frrestrictionevents.version()))
+                     frwarningevents.VERSION, frboardevents.version(), frrestrictionevents.version(),
+                     frparkingevents.version(), frallocated.sign_version()))
 
 
 def _supports(terrain, offsets, fast, road, height, q, travel, width):
@@ -174,7 +177,9 @@ def add(frame, roads, box, mesh, *, cells, tile, elev, urban, widths, route_road
     import roadrecovery
     if not hasattr(fast._ef, 'sign_stations'):
         return []
+    import frallocated
     import frboardevents
+    import frparkingevents
     import frrestrictionevents
     import frwarningevents
     # Each pass consumes the existing source snapshot. A corrupt optional
@@ -185,9 +190,12 @@ def add(frame, roads, box, mesh, *, cells, tile, elev, urban, widths, route_road
     queue('French signed restrictions', frrestrictionevents.plans, frame, roads, box, cells=cells,
           way_ids=way_ids, crosswalks=crosswalks, signals=signals, french_crossings=french_crossings,
           mapped_sites=mapped_sites, records=records, bridge_parts=bridge_parts, underpasses=underpasses)
+    queue('French signed passing lanes', frallocated.signs, frame, roads, box, cells=cells, way_ids=way_ids)
     queue('French lane and grade warnings', frwarningevents.plans, frame, cells, box, elev,
           chunks=bridge_parts, context=roads, urban=urban, widths=widths, route_roads=route_roads, tile=tile,
           merge_layouts=merge_layouts)
     queue('French local information', frboardevents.plans, frame, roads, box, cells=cells, way_ids=way_ids,
           route_tags=route_tags, local_plans=local_plans, roundabouts=roundabouts, records=records)
+    queue('French parking approaches', frparkingevents.plans, frame, roads, box,
+          way_ids=way_ids, mapped_sites=mapped_sites, records=records)
     return place(events, roads, box, mesh, records=records, **clearance)

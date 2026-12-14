@@ -80,7 +80,27 @@ Local counts take priority. Rebuild from the trusted sign builder output with
 `python tools/build_fr_motorway_lanes.py --ways ways.pickle --snapshot 2026-11-28`.
 The data is © OpenStreetMap contributors under ODbL 1.0.
 
-### French electronic tolling
+### French passing lanes
+
+The [C29b catalogue](server/data/fr_allocated_signs.json) records an offline OpenStreetMap
+snapshot from 14 December 2026. © OpenStreetMap contributors, ODbL 1.0.
+[The extractor](tools/build_fr_allocated_signs.py) includes the query and preserves explicit
+M2 lengths. The French road kit draws the arrows with its own primitives. A source sign
+requires compatible directional lanes and a supported verge before it can appear.
+
+### French parking approaches
+
+The [December 2026 parking index](server/data/fr_parking_approaches.NOTICE.md) uses mapped
+approaches from OpenStreetMap via Overpass. © OpenStreetMap contributors, ODbL 1.0.
+
+### French toll structures and electronic tolling
+
+The [French toll data notice](server/data/fr_toll_passages.NOTICE.md) describes source
+snapshots, coverage and rebuilds. OpenStreetMap API and QLever evidence from December 2026
+supplements the base extracts with open roof passages, two A4 readers and separate records
+for former or unresolved sites. © OpenStreetMap contributors, ODbL 1.0.
+[Overture Maps](https://docs.overturemaps.org/attribution/) buildings 2026-11-18.0
+supply the OSM roof matches.
 
 The optional French road details use a bundled OpenStreetMap index of active `highway=toll_gantry`
 points. A shared `man_made=gantry` way identifies one structure across both carriageways. The 2026-12-12

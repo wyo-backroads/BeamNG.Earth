@@ -151,6 +151,30 @@ def _partner(data, fid, sp, centre, travel, level):
     return best, partner, dz
 
 
+def _intervening_mainline(data, level, ctr, travel, normal, hit, other):
+    """Do not charge a through-road median to an adjacent parallel exit.
+
+    Require an actual same-level carriageway *between* the ramp and the
+    detected restraint, in the ramp direction, paired to the opposite road.
+    A wrong-way or unrelated line near the ramp remains a review finding.
+    """
+    if other.link:
+        return False
+    distance = (hit[7][:2] - ctr[:2]) @ normal
+    for _, sp, line, surface, bounds in data:
+        if (surface != level or not sp.oneway or not sp.dir or sp.link or frmedians.category(sp) != 'A'
+                or not frmedians.compatible(sp, other)
+                or not near(bounds, np.r_[ctr[:2], ctr[:2]], distance)):
+            continue
+        at, uv = furniture._at(line, furniture._project(line, ctr[None, :2]))
+        delta = at[0] - ctr
+        offset = delta[:2] @ normal
+        if (abs(delta[2]) < 1.45 and abs(delta[:2] @ travel) < 2. and (uv[0] @ travel)*sp.dir > .9
+                and 0. < offset <= distance - franceroads.paint_layout(sp)[0]/2. + running_shift(sp) + .08):
+            return True
+    return False
+
+
 def _guides(frame, signs):
     points, posts = [], []
     for row in signs:
@@ -207,8 +231,18 @@ def inspect_tile(
     tunnel_parts=(),
     custom=(),
     parapets=(),
+    markers=(),
 ):
     assets, paint = infrastructure(mapped, outer, median, custom, parapets, chunks)
+    # Only count intervals bracketed by two actual J11 posts. No extrapolation
+    # at the ends, and no credit towards metres of physical protection.
+    visual = Inventory()
+    for k, point in enumerate(markers):
+        a = np.asarray(point)
+        for other in markers[k+1:]:
+            b = np.asarray(other)
+            if 5. < np.linalg.norm(a[:2]-b[:2]) < 7. and abs(a[2]-b[2]) < 1.:
+                visual.add([a, b], 'marker_only', 'fr_j11')
     choices, posts = _guides(frame, signs)
     # Test each footing directly against emitted segments, not just the
     # theoretical centre of the median or a station several metres away.
@@ -311,7 +345,10 @@ def inspect_tile(
             elif other and not frmedians.compatible(sp, other):
                 # An incompatible nearby ramp is not an exemption for a required mainline.
                 status, reason = ('unresolved' if group == 'A' else 'exception'), 'independent_corridors'
-                if hit and hit[1] == 'inferred':
+                if (hit and hit[1] == 'inferred' and sp.link
+                        and _intervening_mainline(data, level, ctr, t, n, hit, other)):
+                    reason = 'separate_mainline_median'
+                elif hit and hit[1] == 'inferred':
                     issues.add('incompatible_pair')
                     status, reason, model = 'unresolved', 'incompatible_pair', hit[2]
             elif (
@@ -364,6 +401,11 @@ def inspect_tile(
                 reason = 'insufficient_lane_clearance'
             elif access.near(at[None, :2], 4.3)[0]:
                 status, reason = 'exception', 'access_or_gore_clearance'
+            if (markers and other and level == 'ground' and status == 'unresolved' and not hit
+                    and reason in ('insufficient_lane_clearance', 'no_emitted_protection')):
+                reserve = ctr + np.r_[n * (drive/2 - outward + measures['running_gap']/2), 0.]
+                if any(h[3] > .93 for h in visual.hits(reserve, t, .65, .55)):
+                    status, reason, model = 'marker_only', 'visual_delineation', 'fr_j11'
             if any(not h[5] for h in all_hits):
                 issues.add('invalid_basis')
             if status == 'unresolved':
@@ -438,7 +480,7 @@ def inspect_tile(
                     review_exception=status == 'exception' and reason != 'no_protected_layout',
                     barrier=model,
                     mesh=bool(model),
-                    collision='structure' if status == 'structure' else 'near_forest' if model else 'unverified',
+                    collision='none' if status == 'marker_only' else 'structure' if status == 'structure' else 'near_forest' if model else 'unverified',
                     roadside=verge,
                     marking=marking,
                     signage=decision['status'] if decision else 'unassessed',

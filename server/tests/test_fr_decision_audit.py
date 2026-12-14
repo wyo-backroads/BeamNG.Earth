@@ -28,6 +28,20 @@ def row_a75():
 
 
 class AuditTest(unittest.TestCase):
+    def test_pavement_requires_live_parent_at_same_station(self):
+        from types import SimpleNamespace
+        sign = {'fr_pavement': 'road'}
+        q = np.array([0., 0.])
+        parent = ('road', SimpleNamespace(deck=False), [[-1., 0.], [1., 0.]], 7.)
+        piece = ('road~lanes0-250000000', *parent[1:])
+        match = (0., piece[0], exitsigns._nearest(q, [piece]))
+        self.assertTrue(audit.same_pavement(sign, match, [parent], q))
+        self.assertFalse(audit.same_pavement(sign, match, [parent], q + 1.))
+        self.assertFalse(audit.same_pavement({'fr_pavement': 'road~lanes3-5'}, match, [parent], q))
+        raised = ('road', SimpleNamespace(deck=True), *parent[2:])
+        self.assertFalse(audit.same_pavement(sign, match, [raised], q))
+
+
     def test_catalogue_reports_both_sites_without_claiming_real_signs(self):
         with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()):
             out, geo = Path(folder)/'forks.json', Path(folder)/'map.geojson'

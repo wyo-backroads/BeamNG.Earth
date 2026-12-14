@@ -44,6 +44,14 @@ def _value(feats, name, i, default=''):
     return values[i] if values is not None else default
 
 
+def free_flight(tags):
+    """Flight sites use leisure=pitch for the open area, including sloping take-offs."""
+    activities = {s.strip().lower() for s in str(tags.get("sport") or "").split(";") if s.strip()}
+    if activities:
+        return activities <= {"free_flying", "paragliding", "hang_gliding"}
+    return tags.get("free_flying:site") in {"landing", "takeoff", "takeoff;landing"}
+
+
 def classify(feats, i):
     """(canonical sports, surface, tags) for an outdoor pitch or athletics track, or None."""
     kind = feats.kind[i]
@@ -227,7 +235,10 @@ def sites(frame, box, land_use, infrastructure=()):
         for feats in tables:
             if feats is not None and len(feats):
                 for row in _table_rows(feats):
-                    groups[row.key].append((row, feats))
+                    # Retain the open-ground mask in classifications(), but
+                    # never build or grade a synthetic turf court here.
+                    if not free_flight(row.tags):
+                        groups[row.key].append((row, feats))
 
     result = []
     low, high = np.asarray(box[:2]), np.asarray(box[2:])

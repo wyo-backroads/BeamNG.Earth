@@ -15,6 +15,14 @@ import frtollsource
 
 def records(source):
     """One pass, also usable with a streamed France PBF via /dev/stdin."""
+    if str(source).endswith('.json'):
+        for item in json.loads(Path(source).read_bytes())['elements']:
+            tags = item.get('tags', {})
+            if item['type'] == 'node' and tags.get('highway') == 'toll_gantry':
+                yield [item['id'], item['lon'], item['lat'], tags]
+            elif item['type'] == 'way' and tags.get('man_made') == 'gantry':
+                yield ['way', item['id'], item['nodes']]
+        return
     import osmium
 
     if source == '-':
@@ -51,12 +59,18 @@ def crossings(rows, bounds):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('extract', nargs='+', help='local OSM PBF/XML extract(s), or - for PBF on stdin')
+    parser.add_argument('--base', type=Path, help='prior index for a disjoint supplemental OSM extract')
     parser.add_argument('--source', required=True, help='OSM snapshot and territory for attribution')
     parser.add_argument('--country-bands', type=Path, required=True)
     parser.add_argument('--out', type=Path, default=frtollsource.GANTRIES)
     args = parser.parse_args()
     rows = (item for source in args.extract for item in records(source))
     result = list(crossings(rows, countrybounds.BandIndex(str(args.country_bands))))
+    if args.base:
+        base = json.loads(gzip.decompress(args.base.read_bytes()))
+        if base['format'] != 1 or set(r[0] for r in result).intersection(r[0] for r in base['crossings']):
+            parser.error('An incremental extract must be disjoint from the base inventory')
+        result = sorted([*base['crossings'], *result], key=lambda row: row[0])
     if not result:
         parser.error('No active gantry points were found')
     index = dict(format=1, source=args.source, license='ODbL-1.0 (OpenStreetMap contributors)', crossings=result)
