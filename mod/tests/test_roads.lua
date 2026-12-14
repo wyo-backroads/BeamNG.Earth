@@ -1320,9 +1320,23 @@ roads.onDrop({anchorId=7,key='0_0'})
 for _=1,12 do roads.update(gov,7,{x=0,y=0,z=0}) end
 T.check(not roads.cliffPiecesReady('0_0',7) and cliffObjects()==0, 'tile removal removes all cliff parts')
 require('beamngEarth/cliffcontact').ready = false
+cliffTile.cliffStrip2={shape='/t/cliff_bank.cdae',pos={0,0,0},bank=true}
 roads.onTile({anchorId=7,key='0_0',data=cliffTile,n=0},7)
 for _=1,12 do roads.update(gov,7,{x=0,y=0,z=0}) end
-T.check(cliffObjects()==3 and roads.cliffPiecesReady('0_0',7), 'missing private stock skips contacts but keeps cliff faces')
+T.check(cliffObjects()==4 and roads.cliffPiecesReady('0_0',7), 'missing stock skips contacts and keeps faces and bundled banks')
+do
+  local bank
+  for _,o in pairs(S.objects) do
+    if o.fields and o.fields.shapeName=='/t/cliff_bank.cdae' then bank=o end
+  end
+  T.check(bank and bank.fields.collisionType=='None', 'bank skin on an anchor tile is visual only')
+end
+roads.onDrop({anchorId=7,key='0_0'})
+for _=1,12 do roads.update(gov,7,{x=0,y=0,z=0}) end
+roads.configureCliffs({available=true, natural=true, roadCuts=false})
+roads.onTile({anchorId=7,key='0_0',data=cliffTile,n=0},7)
+for _=1,12 do roads.update(gov,7,{x=0,y=0,z=0}) end
+T.check(cliffObjects()==3, 'disabling road cuts also disables banks while natural cliffs remain enabled')
 roads.onDrop({anchorId=7,key='0_0'})
 for _=1,12 do roads.update(gov,7,{x=0,y=0,z=0}) end
 roads.configureCliffs({available=true, natural=false, roadCuts=false})

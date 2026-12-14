@@ -139,11 +139,13 @@ class CliffSettings:
 
     @property
     def cache_key(self):
-        return ("dynamic-cliffs-v30", self.natural, self.road_cuts, self.detail, DEBUG,
+        if self.road_cuts:
+            import heightmap
+        return ("dynamic-cliffs-v31", self.natural, self.road_cuts, self.detail, DEBUG,
                 _geometry_identity() if self.enabled else None,
                 continuity_available() if self.enabled else False,
                 adaptive_available() if self.enabled else False,
-                mapped_enabled() if self.natural else False)
+                mapped_enabled() if self.natural else False, heightmap.SQUARE if self.road_cuts else None)
 
     @property
     def cache_parts(self):

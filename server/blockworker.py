@@ -2656,7 +2656,15 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
                                   chunks, ctx, ground=cover, pads=pads_near, fallback=[])
     import guardrails as guardrailsmod
     import droprails
-    infra_fn = lambda key: _s.md.cell(key, layers=("infrastructure",), kind="demand").layers.get("infrastructure")
+    from cliffsettings import SETTINGS as cliff_settings
+    bank_layers = {} if cliff_settings.road_cuts else None
+
+    def infra_fn(key):
+        layer = _s.md.cell(key, layers=("infrastructure",), kind="demand").layers.get("infrastructure")
+        if bank_layers is not None:
+            bank_layers[key] = layer
+        return layer
+
     low_parapet_decks = set()
     deck_parts = []                 # the bridges' parts near the tile (the median barriers' on joined decks too)
     guardrail_decks = []
@@ -2716,7 +2724,6 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
     guardrail_rows = guardrail_rows + _sign_rows(frame, cell_fn, near_roads, nodes, box, elev, urban, _s.widths, left_hand,
                                                  country, tx, ty, wide)
     mark("medians")
-    from cliffsettings import SETTINGS as cliff_settings
     P.cliff = None
     if cliff_settings.enabled:
         import cliffrocks
@@ -2728,6 +2735,9 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
                               for wall in rwalls if len(wall["base"]) > 1)
             return structures
 
+        def bank_walls():
+            import cliffbanks
+            return cliffbanks.mapped_walls(frame, bank_layers.values())
 
         def cliff_lines():
             from cliffsettings import mapped_enabled
@@ -2751,13 +2761,15 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
         P.cliff = cliffrocks.tile_mesh(
             frame, box, drawn, _s.surface, cells, _s.widths, cache_dir=_s.cache_dir,
             source_elev=lambda la, lo: ground(frame, la, lo, _s.dem.sample(la, lo, zoom)),
-            building_rings=rings if items is not None else None, structures=cliff_structures, cliff_lines=cliff_lines,
+            building_rings=rings if items is not None else None, structures=cliff_structures,
+            cliff_lines=cliff_lines, bank_walls=bank_walls,
             source_valid=lambda xs, ys: cliffrocks.direct_samples(_s.dem, zoom, xs, ys),
             source_spacing=40075016.686 / (demmod.TILE * (1 << zoom)),  # conservative equatorial sample pitch
             settings=cliff_settings, defer_strips=hasattr(tile, "box"))
         if P.cliff is not None and sign_obstacles is not None and (country == "FR" or frontage_country == "FR"):
             sign_obstacles.add_rocks(P.cliff.talus)
         mark("cliffs")
+    bank_layers = None
     for finish in roadside_jobs:
         finish(guardrail_rows, paved_drives, deck_parts, parapets, low_parapet_decks)
     if school_paint:
@@ -3322,6 +3334,11 @@ def _write_geo_content(out_dir, vfs_dir, tile, P):
                 for ring in part:
                     revision.update(np.ascontiguousarray(ring))
             data["swimmingPoolHash"] = revision.hexdigest()[:16]
+        banks = getattr(getattr(P, "cliff", None), "bank_input", None)
+        if banks is not None:
+            # The anchor projects these receivers later. Their geometry still
+            # belongs to the content identity used for restored road skins.
+            data["bankHash"] = hashlib.sha256(pickle.dumps(banks, protocol=4)).hexdigest()
         text = json.dumps(data, separators=(",", ":"), sort_keys=True)
         h = _content_hash(text, vfs_dir)
         data["h"] = h
@@ -3346,6 +3363,8 @@ def _write_geo_content(out_dir, vfs_dir, tile, P):
             inputs['recovered'] = tuple(P.recovered)
         if getattr(P, "cliff", None) is not None:
             inputs["cliff_strips"] = P.cliff.strip_inputs
+        if banks is not None:
+            inputs["cliff_banks"] = banks
         if getattr(P, "surface_until", None) is not None:
             inputs["surface_until"] = P.surface_until
         if getattr(P, "surface_short", False):
@@ -4064,10 +4083,11 @@ def _geo_skin_build(aid, lat, lon, zoom, gx, gy, out_dir, vfs_dir, sidewalks, li
         boxes["walkcol"] = boxes.get("walk", [])
     if local_materials:
         data["localMaterials"] = sorted(local_materials)
-    if inputs.get("cliff_strips"):
+    if inputs.get("cliff_strips") or inputs.get("cliff_banks") is not None:
         import cliffscene
         try:
-            cliffscene.write_contacts(data, out_dir, vfs_dir, names, inputs["cliff_strips"], tile, frame, drawn, q)
+            cliffscene.write_contacts(data, out_dir, vfs_dir, names, inputs.get("cliff_strips"),
+                                      tile, frame, drawn, q, inputs.get("cliff_banks"))
         except Exception:
             log.exception("cliff contact strips omitted; keeping road skin")
             import revisit

@@ -494,14 +494,19 @@ do
   run(2,B)
   T.check(#objsWith('dynamic_strip_a')==0 and #objsWith('dynamic_strip_b')==1, 'contact strip replaced with the new anchor skin')
   require('beamngEarth/cliffcontact').ready = false
-  roads.onSkin({anchorId=2,key=key,data={cliffStrip1={shape='/s/dynamic_strip_missing.cdae',pos={0,0,0}}}},2)
+  roads.onSkin({anchorId=2,key=key,data={
+    cliffStrip1={shape='/s/dynamic_strip_missing.cdae',pos={0,0,0}},
+    cliffStrip2={shape='/s/dynamic_bank.cdae',pos={0,0,0},bank=true},
+    cliffStrip3={shape='/s/dynamic_strip_invalid.cdae',pos={0,0,0},bank='true'}}},2)
   run(2,B)
   T.check(#objsWith('dynamic_strip')==0 and #objsWith('dynamic_cliff')==2, 'unavailable contact skin removes old strip without removing cliff faces')
+  local banks=objsWith('dynamic_bank')
+  T.check(#banks==1 and banks[1].fields.collisionType=='None', 'bundled bank skin loads without private stock or collision')
   roads.onTile(msg,2,B)
   T.check(#called('trees','onGeoRows')==1, 'reconnect restores cleared rock rows')
   roads.onDrop({anchorId=2,key=key})
   run(2,B)
-  T.check(#objsWith('dynamic_cliff')==0 and #objsWith('dynamic_strip')==0, 'geotile drop removes cliff and skin')
+  T.check(#objsWith('dynamic_cliff')==0 and #objsWith('dynamic_strip')==0 and #objsWith('dynamic_bank')==0, 'geotile drop removes cliff and skin')
   local drops=called('trees','dropKey')
   T.check(#drops==1 and drops[1][3]=='g:t'..key, 'geotile drop removes its rock population')
   roads.configureCliffs(nil)

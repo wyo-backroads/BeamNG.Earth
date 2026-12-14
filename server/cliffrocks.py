@@ -177,6 +177,8 @@ class Mesh:
     debug_rocks: list = field(default_factory=list)  # Recorded rock footprints for the map
     debug_cuts: list = field(default_factory=list)  # Confirmed road-cut detector runs
     debug_coverage: list = field(default_factory=list)  # Geographic detector runs, independent of render detail
+    bank_input: dict | None = None
+    bank_parts: list = field(default_factory=list)
     debug_stages: dict = field(default_factory=dict)
     debug_rejected: list = field(default_factory=list)  # Steep cells left out by both detectors
 
@@ -509,7 +511,7 @@ def _stage_counts(audit, owned):
 @profile_step('Cliff generation')
 def build(frame, box, elev, surface, road_cells=(), widths=None, color_at=None, cache_dir=None, source_elev=None,
           features=(True, True, True), defer_strips=False, settings=None, *, building_rings=None,
-          structures=(), source_spacing=None, cliff_lines=(), audit=None, source_valid=None):
+          structures=(), bank_walls=(), source_spacing=None, cliff_lines=(), audit=None, source_valid=None):
     """Build one streamed tile, or None. Missing classification never permits rocks.
 
     color_at(lat, lon) can override the cached regional imagery sampler. No
@@ -580,6 +582,8 @@ def build(frame, box, elev, surface, road_cells=(), widths=None, color_at=None, 
     blocked |= ~np.isfinite(centers)
     import fast
     adaptive = adaptive_available()
+    if adaptive and callable(structures):
+        structures = structures()
     protected = structure_mask(center_points, building_rings, structures) if adaptive else np.zeros_like(blocked)
     if audit is not None:
         audit.update(road=blocked.copy(), protected=protected, centers=center_points)
@@ -679,6 +683,60 @@ def build(frame, box, elev, surface, road_cells=(), widths=None, color_at=None, 
         keep |= cuts
     if audit is not None:
         audit.update(cuts=cuts, selected=keep, cut_domain=cut_domain, urban_domain=urban_domain)
+    bank_input = None
+    if (faces and settings.road_cuts and compact is not None and building_rings is not None
+            and (building_rings or len(road_segments.h))):
+        # A narrow cut can span less than one coarse cell. Pass a dry,
+        # infrastructure-adjacent band to the finer terrain material pass.
+        import cliffbanks
+        suitable = np.isfinite(compact) & np.isin(classes, (10,20,30,50,60,100))
+        def all_corners(mask):
+            return mask[:-1,:-1] & mask[:-1,1:] & mask[1:,:-1] & mask[1:,1:]
+        open_land = all_corners(classes != 10)
+        engineered = ~all_corners(np.abs(compact-h) < 1.)
+        bank_domain = (all_corners(suitable) & (open_land | engineered) & ~_grow(keep,1)
+                       & _grow(dnp.hypot(gx,gy) >= dmath.tan(math.radians(24.)),1))
+        if bank_domain.any():
+            import pools
+            try:
+                walls = bank_walls() if callable(bank_walls) else bank_walls
+                bank_input = cliffbanks.prepare(frame, box, xs, ys, bank_domain, open_land,
+                                                road_segments, building_rings, [*structures, *walls])
+            except pools.Abandoned:
+                raise
+            except Exception:
+                import revisit
+                revisit.fault()
+                log.exception("bank mask unavailable, keeping detailed cliffs")
+
+    def with_banks(result):
+        if bank_input is None:
+            return result
+        import cliffstrips
+        parts = []
+        if not defer_strips:
+            surface_at = cliffstrips.TerrainSurface(frame, elev, None)
+            try:
+                parts = cliffbanks.project(bank_input, frame, box, frame, surface_at,
+                                           cliffstrips.PARTS_MAX - (len(result.strips) if result else 0))
+            except pools.Abandoned:
+                raise
+            except Exception:
+                import revisit
+                revisit.fault()
+                log.exception("bank projection unavailable, keeping detailed cliffs")
+                return result
+            if not parts:
+                return result
+            for part in parts:
+                part[0][:,:2] -= np.asarray(box[:2])
+        if result is None:
+            result = Mesh(np.empty((0, 3)), np.empty((0, 3), np.int32),
+                          np.empty((0, 2)), np.empty((0, 4)))
+        result.bank_input = bank_input if defer_strips else None
+        result.bank_parts = parts
+        return result
+
     debug_rejected = []
     if DEBUG and faces:
         import debuglayers
@@ -687,10 +745,10 @@ def build(frame, box, elev, surface, road_cells=(), widths=None, color_at=None, 
         debug_rejected = debuglayers.footprint_grid(steep & owned & ~keep, 0, xs, ys)
     if not keep.any():
         if debug_rejected:
-            return Mesh(np.empty((0, 3)), np.empty((0, 3), np.int32),
+            return with_banks(Mesh(np.empty((0, 3)), np.empty((0, 3), np.int32),
                         np.empty((0, 2)), np.empty((0, 4)), debug_rejected=debug_rejected,
-                        debug_stages=_stage_counts(audit, owned))
-        return None
+                        debug_stages=_stage_counts(audit, owned)))
+        return with_banks(None)
     # Sample each climate cell once. Both sides of a tile boundary use the same
     # biome for a straddling rock, even at a climate boundary.
     kr = np.floor((90-lat)/climate.RES).astype(int)
@@ -861,7 +919,7 @@ def build(frame, box, elev, surface, road_cells=(), widths=None, color_at=None, 
             result.debug_coverage = debug_coverage
             result.debug_cuts = debug_cuts
             result.debug_rejected = debug_rejected
-    return result
+    return with_banks(result)
 
 
 def tile_mesh(*args, **kwargs):

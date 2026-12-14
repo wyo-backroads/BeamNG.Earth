@@ -48,20 +48,49 @@ def skin_files(key, aid):
     return {f"cliffStrip{i}": f"rs_{aid}_{key}_cliffStrip{i}.cdae" for i in range(1, CONTACT_PARTS + 1)}
 
 
-def write_contacts(data, out_dir, vfs_dir, names, patches, tile, frame, drawn, quantum):
+def _write_banks(data, out_dir, vfs_dir, names, parts, used, origin, counts=None):
+    """Surface detail only. Contact strips have first claim on every slot."""
+    import cdae
+    import cliffmaterial
+    if counts is not None:
+        counts.update(bankParts=0, bankTriangles=0)
+    for positions, triangles, uv, colors, normals in parts:
+        if used >= CONTACT_PARTS:
+            break
+        if not len(positions) or not len(triangles):
+            continue
+        what = f"cliffStrip{used + 1}"
+        cdae.write(os.path.join(out_dir, names[what]), positions, triangles, uvs=uv, colors=colors,
+                   normals=normals, material=cliffmaterial.ROAD_CUT_MATERIAL, object_name="cliffBank",
+                   tangent_uvs=uv, close=False)
+        data[what] = {"bank": True, "shape": f"{vfs_dir}/{names[what]}", "pos": list(origin),
+                      "bounds": positions.min(axis=0).tolist() + positions.max(axis=0).tolist()}
+        used += 1
+        if counts is not None:
+            counts["bankParts"] += 1
+            counts["bankTriangles"] += len(triangles)
+
+
+def write_contacts(data, out_dir, vfs_dir, names, patches, tile, frame, drawn, quantum, banks=None):
     """Project saved receivers onto this anchor's actual terrain lattice."""
-    if not patches:
+    if not patches and banks is None:
         return
     import numpy as np
     import cliffstrips
-    patches = cliffstrips.map_patches(patches, tile.frame, frame, np.array((*tile.box[:2], 0.0)))
     surface = cliffstrips.TerrainSurface(frame, drawn, quantum)
-    for i, part in enumerate(cliffstrips.project_parts(patches, surface), 1):
-        what = f"cliffStrip{i}"
-        cliffstrips.write(os.path.join(out_dir, names[what]), part)
-        p = part[0].positions
-        data[what] = {"shape": f"{vfs_dir}/{names[what]}", "pos": [0, 0, 0],
-                      "bounds": p.min(axis=0).tolist() + p.max(axis=0).tolist()}
+    used = 0
+    if patches:
+        patches = cliffstrips.map_patches(patches, tile.frame, frame, np.array((*tile.box[:2], 0.0)))
+        for used, part in enumerate(cliffstrips.project_parts(patches, surface), 1):
+            what = f"cliffStrip{used}"
+            cliffstrips.write(os.path.join(out_dir, names[what]), part)
+            p = part[0].positions
+            data[what] = {"shape": f"{vfs_dir}/{names[what]}", "pos": [0, 0, 0],
+                          "bounds": p.min(axis=0).tolist() + p.max(axis=0).tolist()}
+    if banks is not None and used < CONTACT_PARTS:
+        import cliffbanks
+        parts = cliffbanks.project(banks, tile.frame, tile.box, frame, surface, CONTACT_PARTS - used)
+        _write_banks(data, out_dir, vfs_dir, names, parts, used, (0, 0, 0))
 
 
 def write(data, out_dir, vfs_dir, aid, tx, ty, origin, rock):
@@ -120,6 +149,14 @@ def write(data, out_dir, vfs_dir, aid, tx, ty, origin, rock):
     if counts is not None:
         counts["selectedWithoutMesh"] = int(bool(counts.get("selected")) and not counts["meshTriangles"])
         counts["contactParts"] = len(rock.strips)
+    if getattr(rock, "bank_parts", None):
+        try:
+            _write_banks(data, out_dir, vfs_dir, files, rock.bank_parts, len(rock.strips), origin, counts)
+        except Exception:
+            import logging
+            import revisit
+            logging.getLogger("earthd.cliffscene").exception("bank detail omitted for tile %s_%s", tx, ty)
+            revisit.fault()
     if rock.talus:
         groups = sorted({row[0] for row in rock.talus})
         indices = {name: i for i, name in enumerate(groups)}

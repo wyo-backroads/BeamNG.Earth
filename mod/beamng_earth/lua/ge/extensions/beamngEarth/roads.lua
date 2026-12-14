@@ -33,7 +33,7 @@ function M._refreshSignTrees(keys)
 end
 
 -- Bounded streamed parts, matching server/cliffscene.py. Faces are content;
--- contact strips follow the anchor's terrain skin through swaps and rebases.
+-- contact and bank strips follow the anchor's terrain skin through swaps and rebases.
 M.CLIFF_WHATS, M.CLIFF_STRIPS = {}, {}
 for i = 1, 64 do M.CLIFF_WHATS[i] = i == 1 and 'cliff' or ('cliff'..i) end
 for i = 1, 24 do M.CLIFF_STRIPS[i] = 'cliffStrip'..i end
@@ -42,6 +42,11 @@ for i = 1, 256 do M.CLIFF_COLLIDERS[i] = 'cliffCol'..i end
 function M.isCliffCollider(what) return type(what) == 'string' and what:match('^cliffCol%d+$') ~= nil end
 function M.isCliff(what) return what == 'cliff' or (type(what) == 'string' and what:match('^cliff%d+$') ~= nil) end
 function M.isCliffStrip(what) return type(what) == 'string' and what:match('^cliffStrip%d+$') ~= nil end
+function M._cliffStripReady(w)
+  -- Bank skins use the bundled road-cut material. Contact strips need private stock maps.
+  if w.bank == true then return M._cliffRoadCuts end
+  return require('beamngEarth/cliffcontact').ready
+end
 -- PR #1412's cliffs (server BNE_CLIFFS): their parts join the tile loops only after hello says cliffs are on
 -- (M.configureCliffs); off, every list and loop is the one without them (no entries, no per-part matching).
 M._cliffsOn = false
@@ -1517,7 +1522,7 @@ function M.onSkin(msg, currentAnchor)
   for _, what in ipairs(M.SKIN_WHATS) do
     local w = data[what]
     local sl = msgSlot(msg, what)
-    if M._cliffsOn and M.isCliffStrip(what) and not require('beamngEarth/cliffcontact').ready then w = nil end
+    if M._cliffsOn and type(w) == 'table' and M.isCliffStrip(what) and not M._cliffStripReady(w) then w = nil end
     if type(w) == 'table' and w.shape and type(w.pos) == 'table' then
       local spots = what == 'puddle' and type(w.spots) == 'table' and w.spots or nil   -- (aquaplane.lua)
       if sl then w = { shape = sl.path, pos = w.pos }; t.slots[what] = sl end
@@ -2122,7 +2127,7 @@ function M.onTile(msg, currentAnchor, a)
   for _, what in ipairs(withStreamParts({ 'walk', 'deck', 'bld', 'bld2', 'bld3', 'bld4', 'bldcol', 'walkcol', 'tunnel', 'barrier', 'rail', 'rail2', 'rail3', 'railcol', 'railcol2', 'railcol3',
       'buscol', 'sports', 'sportscol' })) do
     local w = data[what]
-    if M._cliffsOn and M.isCliffStrip(what) and not require('beamngEarth/cliffcontact').ready then w = nil end
+    if M._cliffsOn and type(w) == 'table' and M.isCliffStrip(what) and not M._cliffStripReady(w) then w = nil end
     if type(w) == 'table' and w.shape and type(w.pos) == 'table' then
       local q = { key = key, walk = w, what = what, tile = tiles[key],
         renderOnly = (M._cliffsOn and (M.isCliff(what) or M.isCliffStrip(what))) or (lean and what:sub(1, 3) == 'bld' and what ~= 'bldcol')
@@ -2942,7 +2947,8 @@ for k, list in pairs({ whats = WHATS, content = M.CONTENT_WHATS, skin = M.SKIN_W
   M._cliffBase[k] = copy
 end
 function M.configureCliffs(flags)
-  local on = type(flags) == 'table' and (flags.natural == true or flags.roadCuts == true) or false
+  M._cliffRoadCuts = type(flags) == 'table' and flags.roadCuts == true
+  local on = M._cliffRoadCuts or (type(flags) == 'table' and flags.natural == true)
   if on == M._cliffsOn then return end
   M._cliffsOn = on
   local function rebuild(list, base, extra)
