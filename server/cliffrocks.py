@@ -700,8 +700,6 @@ def build(frame, box, elev, surface, road_cells=(), widths=None, color_at=None, 
         xy_flat = center_points.reshape(-1, 2)
         bounds = (xy_flat.min(axis=0)-cliffcuts.REACH_M, xy_flat.max(axis=0)+cliffcuts.REACH_M)
         road_clearance = cliffcuts.RoadClearance(road_segments, road_height, bounds)
-        if fit_toe:
-            road_clearance.include_wall_solids(retaining_walls)
     if groups:
         vx, vy, _ = frame.geodetic_to_enu(yy/WORLD_M_PER_DEG, (xx/WORLD_M_PER_DEG+180)%360-180,
                                         np.zeros(h.shape))
@@ -731,6 +729,11 @@ def build(frame, box, elev, surface, road_cells=(), widths=None, color_at=None, 
         keep |= cuts
     natural_toe = None
     if fit_toe and keep.any():
+        # Keep the pavement guard for the coarse profile search. Testing
+        # truck headroom against whole four-metre cells there can remove a
+        # valid seed and disconnect the face well beyond the road. Apply
+        # the full envelope at refinement and on every emitted triangle.
+        road_clearance.include_wall_solids(retaining_walls)
         toe, from_cut = cliffcuts.road_toes(keep, cuts, compact, h, classes, center_points, road_segments,
                                            fixed | ~np.isfinite(centers), step)
         if toe.any():

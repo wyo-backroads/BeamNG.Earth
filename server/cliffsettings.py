@@ -156,7 +156,8 @@ class CliffSettings:
     def cache_key(self):
         if self.road_cuts:
             import heightmap
-        return ("dynamic-cliffs-v32", self.natural, self.road_cuts, self.detail, DEBUG,
+        version = "dynamic-cliffs-v33" if self.road_cuts else "dynamic-cliffs-v32"
+        return (version, self.natural, self.road_cuts, self.detail, DEBUG,
                 _geometry_identity() if self.enabled else None,
                 continuity_available() if self.enabled else False,
                 adaptive_available() if self.enabled else False,

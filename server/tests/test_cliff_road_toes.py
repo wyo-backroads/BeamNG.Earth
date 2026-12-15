@@ -162,6 +162,32 @@ class RoadToes(unittest.TestCase):
             self.assertGreater(rock.positions[:, 0].min()+box[0], 11.)
         self.assertEqual(self.build(cs.CliffSettings(), box), ({}, None))
 
+    def test_centreline_search_keeps_partial_seed_but_mesh_clears_headroom(self):
+        # This bank intersects the expanded coarse search radius. Its high
+        # corner clears the pavement guard while still below truck height.
+        # The uphill part of the cell is clear of the shoulder in plan.
+        def heights(lat, lon):
+            x, _, _ = self.frame.geodetic_to_enu(lat, lon, 0.)
+            return 200. + np.clip(x-5., 0., 22.)*1.1
+
+        box = (-12., -24., 40., 24.)
+        audit = {}
+        with patch('surface._roads_list_enu', return_value=self.road), \
+             patch.object(cr, '_french_cliff_tile', return_value=True):
+            rock = cr.build(self.frame, box, heights, self, source_elev=heights,
+                            source_spacing=1., building_rings=(), audit=audit,
+                            settings=cs.CliffSettings(False, True), features=(True, False, False))
+        x, y = np.moveaxis(audit['centers'], -1, 0)
+        partial = (x > 6.) & (x < 8.) & (abs(y) < 12.)
+        self.assertTrue(partial.any())
+        self.assertFalse(audit['cut_blocked'][partial].any())
+        self.assertTrue((audit['cuts'] & ~audit['toe'])[partial].all())
+        p = rock.positions + [*box[:2], 0.]
+        self.assertLess(p[:, 0].min(), 8.)
+        guard = cuts.RoadClearance(self.segments, lambda xy: np.full(len(xy), 200.))
+        guard.include_wall_solids([])
+        self.assertEqual(len(cuts.clear_triangles(p, rock.tris, self.segments, guard)), len(rock.tris))
+
     def test_shared_wall_top_across_tiles_in_either_order(self):
         split = 1.25
         boxes = ((0., -12., 33., split), (0., split, 33., 15.))
