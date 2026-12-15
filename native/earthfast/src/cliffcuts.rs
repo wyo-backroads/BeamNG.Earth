@@ -992,3 +992,142 @@ pub fn cliff_cut_select<'py>(
         Array2::from_shape_vec((h - 1, w - 1), domain).unwrap().into_pyarray(py),
     ))
 }
+
+/// Follow an existing face into a road setback. Grading may move a rock face
+/// uphill by several metres, so compare the *transverse profile* before and
+/// after grading. Do not let a raised road fill, a flat shelf or a missing
+/// neighbouring measurement extend the wall. No independent seeds here.
+fn road_toes(
+    seed: &[bool], cuts: &[bool], raw: &[f64], z: &[f64], cover: &[u8],
+    eligible: &[bool], w: usize, h: usize, dx: f64, dy: f64,
+) -> (Vec<bool>, Vec<bool>) {
+    let vw = w + 1;
+    let n = w * h;
+    let mut normals = vec![[0.0; 2]; n];
+    let mut connected = vec![false; n];
+    let mut distance = vec![f64::INFINITY; n];
+    let mut from_cut = vec![false; n];
+    let mut queue = BinaryHeap::new();
+    for i in 0..n {
+        if !eligible[i] {
+            continue;
+        }
+        let (x, y) = (i % w, i / w);
+        let v = y * vw + x;
+        let corners = [v, v + 1, v + vw, v + vw + 1];
+        if !corners.iter().all(|&j| {
+            matches!(cover[j], 10 | 20 | 30 | 60 | 100)
+                && raw[j].is_finite() && z[j].is_finite() && z[j] <= raw[j] + 1.0
+        }) {
+            continue;
+        }
+        let (gx, gy) = cell_gradient(z, v, vw, dx, dy);
+        let grade = gx.dhypot(gy);
+        if grade < slope(CORE_SLOPE_DEG) {
+            continue;
+        }
+        let (nx, ny) = (gx / grade, gy / grade);
+        let at = |s: f64| sample(raw, vw, h + 1,
+            x as f64 + 0.5 + nx * s / dx, y as f64 + 0.5 + ny * s / dy);
+        let (low, mid, high) = (at(-6.0), at(0.0), at(6.0));
+        let level = corners.iter().map(|&j| z[j]).sum::<f64>() * 0.25;
+        // Both halves must rise towards the same hillside. A deep excavation
+        // is admissible only when the original profile also reaches its level.
+        if !(mid - low >= 2.0 && high - mid >= 2.0 && high - low >= 8.0
+            && (level >= low - 2.0 || (grade >= slope(50.) && level >= at(-12.0) - 2.0))) {
+            continue;
+        }
+        let (sx, sy) = cell_gradient(raw, v, vw, dx, dy);
+        if sx * nx + sy * ny < 0.65 * sx.dhypot(sy) {
+            continue;
+        }
+        normals[i] = [nx, ny];
+        connected[i] = true;
+        if seed[i] {
+            distance[i] = 0.0;
+            from_cut[i] = cuts[i];
+            queue.push(Step(0.0, i));
+        }
+    }
+    while let Some(Step(d, i)) = queue.pop() {
+        if d != distance[i] {
+            continue;
+        }
+        let [nx, ny] = normals[i];
+        for (oy, ox) in TOE_NEIGHBOURS {
+            let (x, y) = ((i % w) as isize + ox, (i / w) as isize + oy);
+            if x < 0 || y < 0 || x >= w as isize || y >= h as isize {
+                continue;
+            }
+            let j = y as usize * w + x as usize;
+            if !connected[j] || !connected[y as usize * w + i % w] && !connected[i / w * w + x as usize] {
+                continue;
+            }
+            let [mx, my] = normals[j];
+            if nx * mx + ny * my < FACING {
+                continue;
+            }
+            let (ex, ey) = (ox as f64 * dx, oy as f64 * dy);
+            let step = ex.dhypot(ey);
+            // Prefer cross-slope travel to the foot or upper shoulder.
+            // Allow small lateral corrections around a folded road cutting.
+            let next = d + if (ex * mx + ey * my).abs() >= 0.5 * step { step } else { 2.0 * step };
+            if next <= 16.0 && next < distance[j] {
+                distance[j] = next;
+                from_cut[j] = from_cut[i];
+                queue.push(Step(next, j));
+            }
+        }
+    }
+    let extra = (0..n).map(|i| !seed[i] && distance[i].is_finite()).collect();
+    (extra, from_cut)
+}
+
+#[pyfunction]
+pub fn cliff_road_toes<'py>(
+    py: Python<'py>,
+    seed: PyReadonlyArray2<'py, bool>,
+    cuts: PyReadonlyArray2<'py, bool>,
+    source: PyReadonlyArray2<'py, f64>,
+    heights: PyReadonlyArray2<'py, f64>,
+    classes: PyReadonlyArray2<'py, u8>,
+    eligible: PyReadonlyArray2<'py, bool>,
+    dx: f64,
+    dy: f64,
+) -> PyResult<(Bound<'py, PyArray2<bool>>, Bound<'py, PyArray2<bool>>)> {
+    let (h, w) = (seed.shape()[0], seed.shape()[1]);
+    if h == 0 || w == 0 || cuts.shape() != [h, w] || eligible.shape() != [h, w]
+        || [source.shape(), heights.shape(), classes.shape()].iter().any(|s| *s != [h + 1, w + 1])
+        || [dx, dy].iter().any(|v| !v.is_finite() || *v <= 0.0)
+    {
+        return Err(PyValueError::new_err("aligned road toe grids and positive spacing required"));
+    }
+    let (seed, cuts, raw, z, c, eligible) = (
+        seed.as_slice()?, cuts.as_slice()?, source.as_slice()?,
+        heights.as_slice()?, classes.as_slice()?, eligible.as_slice()?,
+    );
+    let (extra, cut) = py.detach(|| road_toes(seed, cuts, raw, z, c, eligible, w, h, dx, dy));
+    Ok((
+        Array2::from_shape_vec((h, w), extra).unwrap().into_pyarray(py),
+        Array2::from_shape_vec((h, w), cut).unwrap().into_pyarray(py),
+    ))
+}
+
+#[cfg(test)]
+mod road_toe_tests {
+    use super::*;
+
+    #[test]
+    fn directed_toe_accepts_displaced_cut_but_stops_at_exclusions() {
+        let (w, h) = (24, 10);
+        let raw: Vec<_> = (0..(w + 1) * (h + 1)).map(|i| (i % (w + 1)) as f64 * 6.).collect();
+        let seed: Vec<_> = (0..w*h).map(|i| i % w == 12).collect();
+        let eligible: Vec<_> = (0..w*h).map(|i| i % w != 10).collect();
+        let run = |z: &[f64]| road_toes(&seed, &seed, &raw, z, &vec![10; raw.len()], &eligible, w, h, 3., 4.).0;
+        let shifted = run(&raw.iter().map(|v| v - 15.).collect::<Vec<_>>());
+        assert!(shifted[11] && shifted[17]);
+        assert!(!shifted[9] && !shifted[10] && !shifted[12] && !shifted[18]);
+        assert!(!run(&raw.iter().map(|v| v + 4.).collect::<Vec<_>>()).contains(&true));
+        assert!(!run(&raw.iter().map(|v| 55. - v).collect::<Vec<_>>()).contains(&true));
+    }
+}

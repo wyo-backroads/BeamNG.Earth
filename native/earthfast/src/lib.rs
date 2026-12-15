@@ -7486,6 +7486,7 @@ fn earthfast(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(clifftransition::cliff_transition_clip, m)?)?;
     m.add_function(wrap_pyfunction!(cliffselect::cliff_select, m)?)?;
     m.add_function(wrap_pyfunction!(cliffscarps::cliff_scarps, m)?)?;
+    m.add_function(wrap_pyfunction!(cliffscarps::cliff_supported_face, m)?)?;
     m.add_function(wrap_pyfunction!(cliffscarps::cliff_foundations, m)?)?;
     m.add_function(wrap_pyfunction!(cliffscarps::cliff_crest_support, m)?)?;
     m.add_function(wrap_pyfunction!(cliffscarps::cliff_bank_levels, m)?)?;
@@ -7526,6 +7527,7 @@ fn earthfast(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(cliffselect::cliff_extend, m)?)?;
     m.add_function(wrap_pyfunction!(cliffsurface::cliff_surface, m)?)?;
     m.add_function(wrap_pyfunction!(cliffcuts::cliff_cut_select, m)?)?;
+    m.add_function(wrap_pyfunction!(cliffcuts::cliff_road_toes, m)?)?;
     m.add_function(wrap_pyfunction!(cliffcuts::cliff_road_clearance, m)?)?;
     m.add_function(wrap_pyfunction!(cliffcuts::cliff_cut_ends, m)?)?;
     m.add_function(wrap_pyfunction!(cliffcuts::cliff_cut_sustained, m)?)?;

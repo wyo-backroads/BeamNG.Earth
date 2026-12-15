@@ -396,7 +396,28 @@ def _cells_of(cx, cy):
 FETCH_THREADS = 8       # water cells fetched at once (water(), _build)
 
 
-def _lookup(r, pts, kx, ky, out, near):
+def _bank_points(pts, kx, ky, out, terrain):
+    """Dry line-bank cuts only, scoped by the tester's bundled region data.
+    Resolve the country at each affected point so neighbouring cells, chunks
+    and different anchors agree. No border downloads or per-block masks."""
+    import house_regions
+    d, lv = out
+    lat, lon, z = terrain
+    pick = np.flatnonzero(d < 0)
+    if len(pick):
+        pick = pick[(pts[2][pick] == kx) & (pts[3][pick] == ky) & (z[pick] > lv[pick] - d[pick])]
+    if len(pick):
+        try:
+            inside = house_regions.departments(np.column_stack((lat[pick], lon[pick])))
+        except (OSError, ValueError) as ex:
+            log.debug("line banks: no regional coverage (%s)", ex)
+            revisit.fault(here=True)
+            return pick[:0]
+        pick = pick[np.asarray(inside, bool)]
+    return pick
+
+
+def _lookup(r, pts, kx, ky, out, near, terrain=None):
     """SeaCarver.water's lookup in cell (kx, ky) of raster r for the points pts (flat mx, my, cx, cy) there: the floor
     depth bilinear, the level of the nearest pixel, written into out (flat d, lv); earthfast.sea_cell_lookup. near (r
     without the sea's bathymetry): False, nothing written, when any point's 2 x 2 pixels hold the sea's level, the only
@@ -412,8 +433,19 @@ def _lookup(r, pts, kx, ky, out, near):
         recs["depth"][0], recs["level"][0] = depth, level
         idx, raw, bh, bw = np.zeros((1, 1), "<i4"), recs.reshape(-1).view(np.uint8), *np.shape(depth)
     h, w = np.shape(depth)
-    return fast._ef.sea_cell_lookup(*pts, kx, ky, float(kx * CELL_PX), float(ky * CELL_PX), idx, raw, bh, bw, h, w,
-                                    near, SEA_E, LAKE_NOT_SEA_M / 2, *out)
+    cell = (kx, ky, float(kx * CELL_PX), float(ky * CELL_PX), idx, raw, bh, bw, h, w)
+    ok = fast._ef.sea_cell_lookup(*pts, *cell, near, SEA_E, LAKE_NOT_SEA_M / 2, *out)
+    if ok and terrain is not None:
+        # Repeat only a sparse dry fringe against the very same stencil.
+        # Its adjusted ceiling is private to carve. Public depths, levels,
+        # the channel mask and the cached rasters are bit-for-bit unchanged.
+        pick = _bank_points(pts, kx, ky, out, terrain)
+        if len(pick):
+            caps = np.empty(len(pick), np.float32)
+            fast._ef.sea_cell_lookup(*(a[pick] for a in pts), *cell, False, SEA_E, LAKE_NOT_SEA_M / 2,
+                                     caps, np.empty_like(caps), terrain[2][pick], LINE_BANK_M * LINE_BANK_SLOPE)
+            out[0][pick] = caps
+    return ok
 
 
 def _short(hit):
@@ -1321,11 +1353,12 @@ class SeaCarver:
                 self._warm_thread.start()
             self._warm_cv.notify()
 
-    def water(self, lat, lon, wait=True):
+    def water(self, lat, lon, wait=True, *, _ground=None):
         """(floor depth below the surface, the surface's level) at the points: depth 0 and level NaN on
         land; the depth bilinear (continuous across the shore), the level of the nearest pixel.
         wait=False: cells not at hand are left out (and built in the background); a third array then
-        says which points were known."""
+        says which points were known. Private _ground is used by carve only:
+        on dry line banks the signed depth then encodes the fitted ceiling."""
         lat = np.asarray(lat, np.float64)
         lon = np.asarray(lon, np.float64)
         d = np.zeros(lat.shape, np.float32)
@@ -1338,6 +1371,7 @@ class SeaCarver:
         cy = np.floor(my / CELL_PX).astype(np.int64)
         pts = tuple(np.ascontiguousarray(a.reshape(-1)) for a in (mx, my, cx, cy))
         out = (d.reshape(-1), lv.reshape(-1))      # (views: written in place)
+        terrain = None if _ground is None else (lat.ravel(), lon.ravel(), np.broadcast_to(_ground, d.shape).ravel())
         later = []
         if wait:
             # the cells not at hand built side by side, their water cells fetched side by side first (one after
@@ -1364,7 +1398,7 @@ class SeaCarver:
                 full = False
             if r is None:
                 continue
-            if not _lookup(r, pts, int(kx), int(ky), out, not full):
+            if not _lookup(r, pts, int(kx), int(ky), out, not full, terrain):
                 if not wait:                        # (by the sea: not at hand until its bathymetry is in)
                     later.append((int(kx), int(ky)))
                     known[(cx == kx) & (cy == ky)] = False
@@ -1372,7 +1406,7 @@ class SeaCarver:
                 r = self.raster(int(kx), int(ky))   # (a point by the sea: its floor waits for the bathymetry)
                 if r is None:
                     continue
-                _lookup(r, pts, int(kx), int(ky), out, False)
+                _lookup(r, pts, int(kx), int(ky), out, False, terrain)
         if later:
             import revisit
             revisit.fault()                 # (left out: nothing built now is kept)
@@ -1386,7 +1420,11 @@ class SeaCarver:
     def carve(self, lat, lon, z):
         """z (DEM heights at the points) with the beds of the sea, the lakes and the rivers carved in (a
         negative depth: a stream's bank, kept no higher than its level plus that)."""
-        d, lv = self.water(lat, lon)
+        import franceroads
+        if franceroads.ON:
+            d, lv = self.water(lat, lon, _ground=np.asarray(z, np.float64))
+        else:
+            d, lv = self.water(lat, lon)
         import fast
         fast.require(564, "terrain water beds")
         heights = np.broadcast_to(np.asarray(z, np.float64), d.shape)

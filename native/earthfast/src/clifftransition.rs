@@ -63,6 +63,7 @@ fn prepare(
     dy: f64,
     scale: f64,
     sink: f64,
+    curved: bool,
 ) -> (Vec<[f64; 3]>, Vec<f64>, Vec<f64>) {
     let mut touch = vec![0u8; w * h];
     for y in 0..h - 1 {
@@ -102,12 +103,48 @@ fn prepare(
                 let rx = (3.0 / (dx * scale)).round().clamp(1., 32.) as usize;
                 let ry = (3.0 / dy).round().clamp(1., 32.) as usize;
                 let spine = |stride: usize, n: usize| {
-                    (1..=n).all(|i| coverage[v-i*stride] == 1. && coverage[v+i*stride] == 1.)
+                    (1..=n)
+                        .all(|i| coverage[v - i * stride] == 1. && coverage[v + i * stride] == 1.)
                 };
-                if x >= rx && x+rx < w && y >= ry && y+ry < h
-                    && ((coverage[v-rx] < 1. && coverage[v+rx] < 1. && spine(w, ry))
-                    || (coverage[v-ry*w] < 1. && coverage[v+ry*w] < 1. && spine(1, rx))) {
-                    let ridge = ((*b - 0.36) / 0.22).min(1.);
+                // An oblique rib can lose both axis-aligned spines even
+                // though the whole strip is supported. Trace its measured
+                // local tangent for the same physical distance on both sides.
+                // Both normal probes must still hit a rim. Do not broaden a
+                // general edge or cross a cutout on the way to another face.
+                let oblique = || {
+                    let gx = (heights[v + 1] - heights[v - 1]) / (dx * scale);
+                    let gy = (heights[v + w] - heights[v - w]) / dy;
+                    let norm = gx.dhypot(gy);
+                    if norm < 1. || !norm.is_finite() {
+                        return false;
+                    }
+                    let (u, t) = (gx / norm, gy / norm);
+                    let at = |a: f64, b: f64| {
+                        let ix = (a * rx as f64).round() as isize;
+                        let iy = (b * ry as f64).round() as isize;
+                        coverage[(v as isize + ix + iy * w as isize) as usize]
+                    };
+                    if at(u, t) == 1. || at(-u, -t) == 1. {
+                        return false;
+                    }
+                    let n = rx.max(ry);
+                    (1..=n).all(|i| {
+                        let f = i as f64 / n as f64;
+                        at(-t * f, u * f) == 1. && at(t * f, -u * f) == 1.
+                    })
+                };
+                if x < rx || x + rx >= w || y < ry || y + ry >= h {
+                    return d;
+                }
+                let axial = (coverage[v - rx] < 1. && coverage[v + rx] < 1. && spine(w, ry))
+                    || (coverage[v - ry * w] < 1. && coverage[v + ry * w] < 1. && spine(1, rx));
+                if axial || (curved && oblique()) {
+                    // With both rims in the blur, thin diagonals can top
+                    // out below half coverage. Reach full spine support at
+                    // that midpoint or the shared taper buries even the
+                    // centre. Leave the original axial response unchanged.
+                    let ramp = if axial { 0.22 } else { 0.50 - 0.36 };
+                    let ridge = ((*b - 0.36) / ramp).min(1.);
                     d + 0.68 * (1. - b) * ridge
                 } else {
                     d
@@ -155,6 +192,7 @@ fn prepare(
 
 /// Smooth coverage on the source halo before chart splitting or tile clipping.
 #[pyfunction]
+#[pyo3(signature = (surface, heights, keep, dx, dy, scale, sink, curved=false))]
 pub fn cliff_transition_surface<'py>(
     py: Python<'py>,
     surface: PyReadonlyArray2<'py, f64>,
@@ -164,6 +202,7 @@ pub fn cliff_transition_surface<'py>(
     dy: f64,
     scale: f64,
     sink: f64,
+    curved: bool,
 ) -> PyResult<(
     Bound<'py, PyArray2<f64>>,
     Bound<'py, PyArray2<f64>>,
@@ -191,7 +230,7 @@ pub fn cliff_transition_surface<'py>(
     if p.iter().flatten().chain(z.iter()).any(|v| !v.is_finite()) {
         return Err(PyValueError::new_err("nonfinite cliff transition grid"));
     }
-    let (p, weights, field) = py.detach(|| prepare(&p, &z, &k, w, h, dx, dy, scale, sink));
+    let (p, weights, field) = py.detach(|| prepare(&p, &z, &k, w, h, dx, dy, scale, sink, curved));
     Ok((
         Array2::from_shape_vec((h * w, 3), p.into_iter().flatten().collect())
             .unwrap()

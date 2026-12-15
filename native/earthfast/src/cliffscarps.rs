@@ -1,25 +1,41 @@
 //! Local, scale-aware evidence for independent ribs too small for cliff_select.
 //! No component-wide admission. Each emitted cell needs its own compatible run.
-use crate::cliffselect::{grow, sample};
+use crate::cliffselect::{grow, neighbours, sample};
 use crate::dm::Dm;
 use numpy::{
     ndarray::Array2, IntoPyArray, PyArray1, PyArray2, PyReadonlyArray2, PyUntypedArrayMethods,
 };
 use pyo3::{exceptions::PyValueError, prelude::*};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 
 #[derive(Default, Clone, Copy)]
 struct Profile {
     normal: [f64; 2],
+    grade: f64,
     level: f64,
     relief: f64,
     core: bool,
     bare: bool,
     guarded: bool,
+    canopy: bool,
 }
 
 fn slope(angle: f64) -> f64 {
     angle.to_radians().dtan()
+}
+
+impl Profile {
+    // Reject a drainage, a change of facing or a vegetation break. A
+    // plausible grade alone cannot connect two different steps in a fold.
+    fn matches(self, other: Self, x: f64, y: f64) -> bool {
+        let [u, v] = self.normal;
+        let [a, b] = other.normal;
+        let rise = 0.5 * ((u * x + v * y) * self.grade + (a * x + b * y) * other.grade);
+        self.canopy == other.canopy
+            && u * a + v * b >= 0.84
+            && self.relief.min(other.relief) >= 0.4 * self.relief.max(other.relief)
+            && (other.level - self.level - rise).abs() <= 1.6 + 0.18 * (x.abs() + y.abs())
+    }
 }
 
 struct Grid<'a> {
@@ -28,7 +44,7 @@ struct Grid<'a> {
     mid: &'a [f64],
     cover: &'a [u8],
     blocked: &'a [bool],
-    mapped: &'a [bool],
+    mapped: Option<&'a [bool]>,
     w: usize,
     h: usize,
     dx: f64,
@@ -45,6 +61,7 @@ impl Grid<'_> {
         city: &[bool],
         inner: &[bool],
         precise: bool,
+        attached: bool,
     ) -> Result<Profile, u8> {
         let (w, dx, dy) = (self.w, self.dx, self.dy);
         let (x, y) = (i % w, i / w);
@@ -82,9 +99,10 @@ impl Grid<'_> {
             return Err(5);
         }
         let (u, t) = (gx / grade, gy / grade);
-        let bare = self.mapped[i] || corners.iter().all(|&j| c[j] == 60);
-        let mapped = self.mapped[i];
-        let guarded = town || (!mapped && corners.iter().any(|&j| c[j] == 10));
+        let mapped = self.mapped.is_some_and(|mask| mask[i]);
+        let bare = mapped || corners.iter().all(|&j| c[j] == 60);
+        let canopy = corners.iter().any(|&j| c[j] == 10);
+        let guarded = town || (!mapped && canopy);
         let mid = self.mid[i];
         let at = |r: f64| {
             sample(
@@ -131,7 +149,9 @@ impl Grid<'_> {
             }
             false
         };
-        if !shoulder(-1., lo) || !shoulder(1., hi) {
+        // The shoulders bound independent ribs. A member of a taller wall
+        // instead needs explicit connectivity to the already selected rock.
+        if !attached && (!shoulder(-1., lo) || !shoulder(1., hi)) {
             return Err(6);
         }
         let core = grade.min(actual)
@@ -144,11 +164,17 @@ impl Grid<'_> {
             });
         Ok(Profile {
             normal: [u, t],
-            level: mid,
+            grade,
+            // The independent midpoint verifies the two half profiles.
+            // Compare adjacent grades at their own measurement scale. A
+            // subcell ledge can otherwise look like a jump between two
+            // coarse cells even though the shared edges agree.
+            level: if attached { at(0.) } else { mid },
             relief,
             core,
             bare,
             guarded,
+            canopy,
         })
     }
 
@@ -237,7 +263,7 @@ impl Grid<'_> {
             && cores * 2 >= count
             && length * p.relief >= if guarded { 180. } else { 60. }
     }
-    fn classify(&self, precise: bool) -> Vec<u8> {
+    fn settlement_masks(&self) -> (Vec<bool>, Vec<bool>) {
         let built: Vec<_> = self.cover.iter().map(|&c| c == 50).collect();
         let mask = |radius: f64| {
             grow(
@@ -247,11 +273,15 @@ impl Grid<'_> {
                 (radius / self.dx.min(self.dy)).ceil() as usize,
             )
         };
-        let (city, inner) = (mask(64.), mask(8.));
+        (mask(64.), mask(8.))
+    }
+
+    fn classify(&self, precise: bool) -> Vec<u8> {
+        let (city, inner) = self.settlement_masks();
         let mut reasons = vec![7; self.w * self.h];
         let mut profiles = vec![Profile::default(); reasons.len()];
         for (i, p) in profiles.iter_mut().enumerate() {
-            match self.profile(i, &city, &inner, precise) {
+            match self.profile(i, &city, &inner, precise, false) {
                 Ok(value) => *p = value,
                 Err(reason) => reasons[i] = reason,
             }
@@ -262,6 +292,128 @@ impl Grid<'_> {
             }
         }
         reasons
+    }
+
+    fn offset(&self, i: usize, j: usize) -> (f64, f64) {
+        (
+            ((j % self.w) as f64 - (i % self.w) as f64) * self.dx,
+            ((j / self.w) as f64 - (i / self.w) as f64) * self.dy,
+        )
+    }
+
+    // Test the local width of a slot, irrespective of its length or whether
+    // it is closed at the ends. Both sides must be original rock. Shared
+    // edges only, so even a one-cell exclusion interrupts the connection.
+    fn bridge_slots(&self, i: usize, profiles: &[Profile], keep: &[bool], result: &mut [bool]) {
+        const WIDTH_M: f64 = 24.;
+        for (stride, pitch, limit) in [
+            (1, self.dx, self.w - i % self.w),
+            (self.w, self.dy, self.h - i / self.w),
+        ] {
+            let [u, v] = profiles[i].normal;
+            let mut k = i;
+            for step in 1..limit {
+                if step as f64 * pitch > WIDTH_M {
+                    break;
+                }
+                let j = k + stride;
+                let (x, y) = self.offset(k, j);
+                let q = profiles[j];
+                if !profiles[k].matches(q, x, y) || u * q.normal[0] + v * q.normal[1] < 0.80 {
+                    break;
+                }
+                if keep[j] {
+                    if profiles[i].core || q.core {
+                        for m in (i + stride..j).step_by(stride) {
+                            result[m] = true;
+                        }
+                    }
+                    break;
+                }
+                k = j;
+            }
+        }
+    }
+
+    // A tangent walk cannot descend from a high crest. Follow the measured
+    // fall line of a confirmed core, bounded in metres including turns.
+    // The two tests are independent: neither can reseed the other.
+    fn recover(&self, keep: &[bool], precise: bool) -> Vec<bool> {
+        const DESCENT_M: f64 = 16.;
+        let (city, inner) = self.settlement_masks();
+        let mut profiles = vec![Profile::default(); keep.len()];
+        let mut queue = VecDeque::new();
+        let mut distance = vec![f64::INFINITY; keep.len()];
+        let adjacent = |i| neighbours(i, self.w, self.h);
+        let floor = slope(50.);
+        let supported = |p: Profile| p.grade >= floor && (!p.guarded || p.grade >= 10. / 8.);
+        for (i, p) in profiles.iter_mut().enumerate() {
+            if !self.mid[i].is_finite() || (keep[i] && adjacent(i).all(|j| keep[j])) {
+                continue;
+            }
+            if let Ok(q) = self.profile(i, &city, &inner, precise, true) {
+                *p = q;
+                // The last measured section may be rounded. Look one
+                // shared edge inside the original face for its core. An
+                // attached section can never supply another core.
+                if keep[i] && !q.core && supported(q) {
+                    p.core = adjacent(i).any(|j| {
+                        let (x, y) = self.offset(i, j);
+                        keep[j]
+                            && self
+                                .profile(j, &city, &inner, precise, true)
+                                .is_ok_and(|r| r.core && q.matches(r, x, y))
+                    });
+                }
+                if keep[i] && p.core {
+                    distance[i] = 0.;
+                    queue.push_back(i);
+                }
+            }
+        }
+        if queue.is_empty() {
+            return keep.to_vec();
+        }
+        let mut result = keep.to_vec();
+        for (i, p) in profiles.iter().enumerate() {
+            if keep[i] && p.relief > 0. {
+                self.bridge_slots(i, &profiles, keep, &mut result);
+            }
+        }
+        while let Some(i) = queue.pop_front() {
+            let p = profiles[i];
+            for j in adjacent(i) {
+                let q = profiles[j];
+                if keep[j] || !supported(q) {
+                    continue;
+                }
+                let (x, y) = self.offset(i, j);
+                let step = x.abs() + y.abs();
+                let next = distance[i] + step;
+                if next > DESCENT_M
+                    || next >= distance[j]
+                    || q.level > p.level - 0.5 * step
+                    || x * p.normal[0] + y * p.normal[1] > -0.45 * step
+                    || x * q.normal[0] + y * q.normal[1] > -0.45 * step
+                    || !p.matches(q, x, y)
+                {
+                    continue;
+                }
+                // Check the neighbouring section before walking on.
+                // Filtering afterwards could strand the bottom of a run.
+                let sustained = adjacent(j).any(|k| {
+                    let (a, b) = self.offset(j, k);
+                    (a * q.normal[1] - b * q.normal[0]).abs() >= 0.55 * (a.abs() + b.abs())
+                        && q.matches(profiles[k], a, b)
+                });
+                if sustained {
+                    result[j] = true;
+                    distance[j] = next;
+                    queue.push_back(j);
+                }
+            }
+        }
+        result
     }
 }
 
@@ -305,7 +457,7 @@ pub fn cliff_scarps<'py>(
             mid: m,
             cover: c,
             blocked: b,
-            mapped: evidence,
+            mapped: Some(evidence),
             w,
             h,
             dx,
@@ -313,6 +465,52 @@ pub fn cliff_scarps<'py>(
         }
         .classify(precise)
     });
+    Ok(Array2::from_shape_vec((h, w), out)
+        .unwrap()
+        .into_pyarray(py))
+}
+
+/// Complete measured faces only. The caller masks unbacked source vertices
+/// with NaN and supplies an independent DEM midpoint for every candidate.
+#[pyfunction]
+pub fn cliff_supported_face<'py>(
+    py: Python<'py>,
+    keep: PyReadonlyArray2<'py, bool>,
+    source: PyReadonlyArray2<'py, f64>,
+    drawn: PyReadonlyArray2<'py, f64>,
+    mid: PyReadonlyArray2<'py, f64>,
+    cover: PyReadonlyArray2<'py, u8>,
+    blocked: PyReadonlyArray2<'py, bool>,
+    dx: f64,
+    dy: f64,
+    precise: bool,
+) -> PyResult<Bound<'py, PyArray2<bool>>> {
+    let (h, w) = (keep.shape()[0], keep.shape()[1]);
+    if h == 0
+        || w == 0
+        || source.shape() != [h + 1, w + 1]
+        || drawn.shape() != source.shape()
+        || cover.shape() != source.shape()
+        || mid.shape() != keep.shape()
+        || blocked.shape() != keep.shape()
+        || ![dx, dy].iter().all(|d| d.is_finite() && *d > 0.)
+    {
+        return Err(PyValueError::new_err("invalid supported cliff grids"));
+    }
+    let grid = Grid {
+        source: source.as_slice()?,
+        drawn: drawn.as_slice()?,
+        mid: mid.as_slice()?,
+        cover: cover.as_slice()?,
+        blocked: blocked.as_slice()?,
+        mapped: None,
+        w,
+        h,
+        dx,
+        dy,
+    };
+    let seed = keep.as_slice()?;
+    let out = py.detach(|| grid.recover(seed, precise));
     Ok(Array2::from_shape_vec((h, w), out)
         .unwrap()
         .into_pyarray(py))
@@ -498,9 +696,21 @@ mod tests {
         let mut blocked = vec![true; w * h];
         let classify = |block: &[bool], drawn: &[f64]| {
             Grid {
-                source: &source, drawn, mid: &mid, cover: &cover, blocked: block, mapped: &mapped,
-                w, h, dx: 3., dy: 4.,
-            }.classify(false).into_iter().filter(|&r| r == 8).count()
+                source: &source,
+                drawn,
+                mid: &mid,
+                cover: &cover,
+                blocked: block,
+                mapped: Some(&mapped),
+                w,
+                h,
+                dx: 3.,
+                dy: 4.,
+            }
+            .classify(false)
+            .into_iter()
+            .filter(|&r| r == 8)
+            .count()
         };
         for y in 6..11 {
             blocked[y * w + 10] = false;

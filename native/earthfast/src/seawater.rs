@@ -121,6 +121,36 @@ impl Raster<'_> {
     }
 }
 
+/// Only for a *ground* lookup in a line channel's signed dry apron.
+/// Negative depth encodes distance up the local bank. Outside the apron
+/// the raster goes back to zero, which is also the waterline. Bilinear
+/// depth there creates a second trench almost down to the waterline.
+/// Complete the ramp with its outer value at unsupported corners. On a
+/// bank higher than that ramp, ease the remaining rise back to the DEM.
+/// Each result is between the old dry cap and the DEM. The water surface,
+/// depth queries and all wet vertices retain their original values.
+fn bank_cap(d: f32, level: f32, z: f64, reach: f64, corners: [f64; 4], tx: f64, ty: f64) -> f32 {
+    let rise = z - f64::from(level);
+    if !rise.is_finite() || rise <= -f64::from(d) {
+        return d;
+    }
+    // The 4 m apron exceeds a pixel diagonal. A zero next to a wet
+    // sample may be an exact point on the toe, never the outer edge.
+    let outside = if corners.iter().any(|&v| v > 0.0) {
+        0.0
+    } else {
+        let [a, b, c, e] = corners.map(|v| if v == 0.0 { 1.0 } else { 0.0 });
+        ((1.0 - tx) * a + tx * b) * (1.0 - ty) + ((1.0 - tx) * c + tx * e) * ty
+    };
+    let ramp = -f64::from(d) + outside * reach;
+    if ramp >= rise || ramp >= reach {
+        return 0.0; // uncut ground
+    }
+    let u = ramp / reach;
+    let excess = (rise - reach).max(0.0);
+    -(ramp + excess * u * u * (3.0 - 2.0 * u)) as f32
+}
+
 /// seacarve.SeaCarver.water's lookup in cell (kx, ky) (origin ox, oy in z16 pixels: kx * CELL_PX, ky * CELL_PX) for
 /// the points whose cell (cx, cy) it is (mx, my: their fractional z16 pixels; all flat, one order), from a raster of
 /// h x w pixels stored as bh x bw blocks: idx (slots of the blocks), raw (the slots' RAW_DTYPE records as bytes). With
@@ -128,13 +158,15 @@ impl Raster<'_> {
 /// pixels hold a level within thr of sea_e (as f32s). Otherwise d (the floor depth, bilinear) and lv (the nearest
 /// pixel's level) are written at those points, True.
 #[pyfunction]
-#[pyo3(signature = (mx, my, cx, cy, kx, ky, ox, oy, idx, raw, bh, bw, h, w, near, sea_e, thr, d, lv))]
+#[pyo3(signature = (mx, my, cx, cy, kx, ky, ox, oy, idx, raw, bh, bw, h, w, near, sea_e, thr, d, lv,
+                    bank_heights=None, bank_range=0.0))]
 #[allow(clippy::too_many_arguments)]
 pub fn sea_cell_lookup(mx: PyReadonlyArray1<'_, f64>, my: PyReadonlyArray1<'_, f64>,
                        cx: PyReadonlyArray1<'_, i64>, cy: PyReadonlyArray1<'_, i64>, kx: i64, ky: i64, ox: f64, oy: f64,
                        idx: PyReadonlyArray2<'_, i32>, raw: PyReadonlyArray1<'_, u8>, bh: usize, bw: usize, h: usize,
                        w: usize, near: bool, sea_e: f64, thr: f64, mut d: PyReadwriteArray1<'_, f32>,
-                       mut lv: PyReadwriteArray1<'_, f32>) -> PyResult<bool> {
+                       mut lv: PyReadwriteArray1<'_, f32>, bank_heights: Option<PyReadonlyArray1<'_, f64>>,
+                       bank_range: f64) -> PyResult<bool> {
     // (rust-numpy's views assume aligned data: an unaligned NumPy array, a view at a byte offset, is refused first)
     if !(mx.is_aligned() && my.is_aligned() && cx.is_aligned() && cy.is_aligned() && idx.is_aligned()
          && d.is_aligned() && lv.is_aligned()) {
@@ -142,6 +174,11 @@ pub fn sea_cell_lookup(mx: PyReadonlyArray1<'_, f64>, my: PyReadonlyArray1<'_, f
     }
     let (mx, my, cx, cy) = (mx.as_array(), my.as_array(), cx.as_array(), cy.as_array());
     let n = mx.len();
+    let ground = match &bank_heights {
+        Some(z) if z.len() == n && z.is_aligned() && bank_range > 0.0 && bank_range.is_finite() => Some(z.as_array()),
+        Some(_) => return Err(PyValueError::new_err("sea_cell_lookup: expected one height per point and positive bank range")),
+        None => None,
+    };
     if my.len() != n || cx.len() != n || cy.len() != n || d.len() != n || lv.len() != n {
         return Err(PyValueError::new_err("sea_cell_lookup: mx, my, cx, cy, d and lv alike"));
     }
@@ -205,6 +242,13 @@ pub fn sea_cell_lookup(mx: PyReadonlyArray1<'_, f64>, my: PyReadonlyArray1<'_, f
             let ni = np_i64((fx + 0.5).floor()).clamp(0, w as i64 - 1) as usize;
             let nj = np_i64((fy + 0.5).floor()).clamp(0, h as i64 - 1) as usize;
             *lv = r.level(nj, ni);
+            if let Some(z) = &ground {
+                if *d < 0.0 {
+                    let corners = [r.depth(j0, i0), r.depth(j0, i0 + 1),
+                                   r.depth(j0 + 1, i0), r.depth(j0 + 1, i0 + 1)];
+                    *d = bank_cap(*d, *lv, z[k], bank_range, corners, tx, ty);
+                }
+            }
         };
         let threads = crate::par::threads_for(n, crate::par::MAP_ITEMS_PER_THREAD);
         let parts: Vec<(usize, &mut [f32], &mut [f32])> = ds.chunks_mut(crate::par::PART)
@@ -217,4 +261,33 @@ pub fn sea_cell_lookup(mx: PyReadonlyArray1<'_, f64>, my: PyReadonlyArray1<'_, f
         true
     })();
     Ok(ok)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::bank_cap;
+
+    #[test]
+    fn dry_bank_reaches_the_dem_without_second_toe() {
+        // A 3 m cap, then unsupported ground. A small bilinear weight
+        // on that last bank sample used to make a trench 11 m deep.
+        let mut previous = 100.0;
+        for i in 0..100 {
+            let tx = i as f64 / 100.0;
+            let d = (-3.0 * (1.0 - tx)) as f32;
+            let cap = bank_cap(d, 100.0, 111.0, 4.0, [-3.0, 0.0, -3.0, 0.0], tx, 0.25);
+            let z = if cap == 0.0 { 111.0 } else { 100.0 - cap };
+            assert!(z >= previous && z <= 111.0);
+            previous = z;
+        }
+        assert!((previous - 111.0).abs() < 0.02);
+    }
+
+    #[test]
+    fn ordinary_ramp_rough_ground_and_toe_survive() {
+        assert_eq!(bank_cap(-2.0, 20.0, 23.0, 4.0, [-2.0; 4], 0.0, 0.0), -2.0);
+        assert_eq!(bank_cap(-2.0, 20.0, 20.2, 4.0, [-2.0; 4], 0.0, 0.0), -2.0);
+        assert_eq!(bank_cap(-0.25, 20.0, 21.8, 4.0, [0.0, -1.0, 0.5, -1.0], 0.25, 0.0), -0.25);
+        assert_eq!(bank_cap(-0.01, 20.0, 21.8, 4.0, [0.0, -1.0, 0.0, -1.0], 0.01, 0.0), 0.0);
+    }
 }

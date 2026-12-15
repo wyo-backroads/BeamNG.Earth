@@ -175,8 +175,28 @@ pub fn koppen_samples<'py>(
         .into_pyarray(py))
 }
 
+/// A steep sample on a short graded step is poor evidence of exposed rock.
+/// Keep the continuous soil already underneath it. Compare the local gradient
+/// to the rise over an 8 m profile, independent of the receiver pitch. Use
+/// the full available chord at edges and never infer a step from missing data.
+fn soil_step(u: ArrayView2<'_, f64>, class: u8, y: usize, x: usize, square: f64, slope: f64) -> bool {
+    if !matches!(class, 20 | 30 | 40 | 50 | 100) || !matches!(square, 1.0 | 2.0) {
+        return false;
+    }
+    let (h, w) = u.dim();
+    let r = (4.0 / square) as usize;
+    let (x0, x1) = (x.saturating_sub(r), (x+r).min(w-1));
+    let (y0, y1) = (y.saturating_sub(r), (y+r).min(h-1));
+    let sx = (u[[y, x1]] - u[[y, x0]]) / ((x1-x0) as f64 * square);
+    let sy = (u[[y1, x]] - u[[y0, x]]) / ((y1-y0) as f64 * square);
+    // Cultivated and built-up cover provide independent evidence of grading.
+    // For grass/scrub require a clearly gentler surrounding profile.
+    let span_grade = if matches!(class, 40 | 50) { slope } else { slope * 0.7 };
+    sx * sx + sy * sy < span_grade * span_grade
+}
+
 #[pyfunction]
-#[pyo3(signature=(classes, u, square, lat, lon, climate, res, lut, materials, dry, slope, lawn_settings, distances))]
+#[pyo3(signature=(classes, u, square, lat, lon, climate, res, lut, materials, dry, slope, lawn_settings, distances, bank_soil=false))]
 pub fn landcover_classify<'py>(
     py: Python<'py>,
     classes: PyReadonlyArray2<'py, u8>,
@@ -192,6 +212,7 @@ pub fn landcover_classify<'py>(
     slope: f64,
     lawn_settings: (f64, f64, f64),
     distances: (f64, f64, f64),
+    bank_soil: bool,
 ) -> PyResult<Bound<'py, PyArray2<u8>>> {
     let (c, u, lut) = (classes.as_array(), u.as_array(), lut.as_array());
     let (lat, lon, grid) = (
@@ -231,7 +252,9 @@ pub fn landcover_classify<'py>(
                 let (y0, y1) = (y.saturating_sub(1), (y + 1).min(h - 1));
                 let gx = (u[[y, x1]] - u[[y, x0]]) / (square * (x1 - x0) as f64);
                 let gy = (u[[y1, x]] - u[[y0, x]]) / (square * (y1 - y0) as f64);
-                if gx * gx + gy * gy > slope * slope {
+                if gx * gx + gy * gy > slope * slope
+                    && !(bank_soil && m != sand_id && soil_step(u, c[i], y, x, square, slope))
+                {
                     m = rock;
                 }
             }

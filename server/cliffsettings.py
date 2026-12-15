@@ -47,6 +47,21 @@ def adaptive_available():
     return hasattr(fast._ef, "cliff_scarps")
 
 
+@lru_cache(maxsize=1)
+def recovery_available():
+    import fast
+    return all(callable(getattr(fast._ef, name, None))
+               for name in ("cliff_supported_face", "cliff_road_toes"))
+
+
+def bank_material(lat, lon):
+    """The same policy for the painted block and its on-disk material key."""
+    if not SETTINGS.road_cuts:
+        return False
+    import frsurfaces
+    return frsurfaces.in_france(lat, lon)
+
+
 def mapped_enabled():
     import natural
     return natural.GROUND or natural.CLIFFS
@@ -141,10 +156,11 @@ class CliffSettings:
     def cache_key(self):
         if self.road_cuts:
             import heightmap
-        return ("dynamic-cliffs-v31", self.natural, self.road_cuts, self.detail, DEBUG,
+        return ("dynamic-cliffs-v32", self.natural, self.road_cuts, self.detail, DEBUG,
                 _geometry_identity() if self.enabled else None,
                 continuity_available() if self.enabled else False,
                 adaptive_available() if self.enabled else False,
+                recovery_available() if self.enabled else False,
                 mapped_enabled() if self.natural else False, heightmap.SQUARE if self.road_cuts else None)
 
     @property

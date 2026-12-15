@@ -194,3 +194,11 @@ Coordinates point to the feature or an approach area. Choose a nearby driving la
 | A26 Thérouanne | `50.6691201, 2.2528845` | Heading 331° for the roadside SOS installation |
 
 For a bug report, note coordinates, heading, whether the area was already cached, and what happened when driving the opposite approach or revisiting the tile. A screenshot and the matching server-log timestamp help identify the affected tile. Saved performance reports are in `beamngEarth/reports/` inside the active BeamNG user folder.
+
+## Cliffs and riverbanks
+
+Start with Natural Cliffs and Road Cuts on, Normal detail, bundled textures and water enabled. Wait for the terrain, walls, rock and collision to finish streaming. Drive along a cut at road height, cross the tile edge, then return from the other direction. Repeat in full light and shade. Compare from above after a restart. Record the coordinates, heading, load state, options and build with any failure.
+
+- Check for sharp rectangular banks, grid teeth, seams across a rock face and holes above walls. Existing shelves, drainage gaps and grass on fill should survive. Inspect both sides of divided highways. Test the lane, shoulder and wall below a supported toe for invisible collision.
+- Follow a bend on a sloping river past a bridge or island. Inspect both banks and check that the water remains within the channel. Verify the dry bank can be driven where appropriate. Check nearby vegetation, fields, signs, barriers, lane paint and toll equipment.
+- Repeat with only one cliff option at a time and then both off. Restart the world server after changing options. A riverbank correction can remain with cliffs off. No full cache purge is needed.

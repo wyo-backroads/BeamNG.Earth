@@ -17,6 +17,8 @@ What changed in each release of BeamNG.Earth, newest first.
 
 ### Fixed
 
+- French cliffs retain their fitted rock surfaces through supported gaps and down to road and wall clearances. Small earth banks use the terrain material. A dry-edge correction reduces repeated trenches beside sloping rivers. In-game verification is pending.
+
 - Restored French motorway ramp edge lines, merge-lane markings, and chevrons on supported paved areas.
 - Restored French overhead destination boards at mapped motorway entry forks where the rendered lanes support the sign.
 - French roundabouts share one advance diagram across the lanes of each approach. The board stands 100 metres along the incoming road when there is a safe shoulder at that distance.

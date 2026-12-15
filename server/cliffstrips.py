@@ -198,6 +198,20 @@ def ground_faces(ground_at, lo, hi):
                                        ground_at).reshape(-1, 3, 3)
 
 
+def attach_walls(patches, segments, origin):
+    """Keep just the measured wall spans near each contact's receiver."""
+    walls = segments.copy()
+    walls[:, :4] -= np.tile(origin, 2)
+    half = walls[:, 4:5] + RECEIVER_MARGIN_M + GROUND_GRID_M
+    lo = np.minimum(walls[:, :2], walls[:, 2:4]) - half
+    hi = np.maximum(walls[:, :2], walls[:, 2:4]) + half
+    for patch in patches:
+        run = patch['run'][:, :2]
+        near = ((lo <= run.max(axis=0)) & (hi >= run.min(axis=0))).all(axis=1)
+        if near.any():
+            patch['walls'] = walls[near]
+
+
 def map_patches(patches, source, target, origin):
     """Map cached receiver patches into the anchor that owns the drawn terrain."""
     import geotiles
@@ -211,6 +225,16 @@ def map_patches(patches, source, target, origin):
                             np.ascontiguousarray(patch['faces'].reshape(-1,3)+origin, float),
                             (source.lat0, source.lon0), (target.lat0, target.lon0)).reshape(-1,3,3),
                         normals=unit(dnp.matmul(patch['normals'], r.T)), albedo=patch['albedo']))
+        if 'walls' in patch:
+            # Transform both ends at both heights, retaining the entire slab
+            # after the anchor moves. Work on a copy of the cached spans.
+            walls = patch['walls'].copy()
+            xy = np.repeat(walls[:, :4].reshape(-1, 2), 2, axis=0)
+            z = np.tile(walls[:, 5:7], 2).ravel()
+            p = geotiles.world_map(source, target, np.column_stack((xy, z)) + origin).reshape(-1, 4, 3)
+            walls[:, :4] = p[:, ::2, :2].reshape(-1, 4)
+            walls[:, 5], walls[:, 6] = p[:, :, 2].min(axis=1), p[:, :, 2].max(axis=1)
+            out[-1]['walls'] = walls
     return out
 
 
@@ -225,6 +249,27 @@ def _strip_tint(strip, projector, faces, albedo, ground_count):
         np.ascontiguousarray(strip.receiver, np.int64), np.ascontiguousarray(faces.reshape(-1,9), float),
         np.ascontiguousarray(albedo.reshape(-1,9), float), np.ascontiguousarray(projector.axes, float),
         tuple(projector.origin), ground_count)
+
+
+def _clear_wall_contacts(strip, walls):
+    """Only the final, terrain-lifted position can prove wall clearance."""
+    import cliffcuts
+    import fast
+    p = strip.positions[strip.tris]
+    center = p[:, :, :2].mean(axis=1)
+    radius = dnp.norm(p[:, :, :2]-center[:, None], axis=2).max(axis=1)
+    gap = cliffcuts.WALL_CLEARANCE_M
+    blocked = fast._ef.cliff_road_clearance(center, p[:, :, 2].min(axis=1), p[:, :, 2].max(axis=1),
+        radius+gap, walls, cliffcuts.CLEARANCE_BUCKET_M, gap)
+    if blocked.any():
+        # Different receiver IDs can duplicate the same vertex. Fade all
+        # copies on the new rim via the existing erosion texture lookup.
+        _, ids = np.unique(np.rint(strip.positions*1e5), axis=0, return_inverse=True)
+        ids = ids.ravel()
+        rim = np.isin(ids, ids[strip.tris[blocked]])
+        strip.threshold[rim] = 1.
+        strip.uvs2[rim, 0] = 1. - .5/LOOKUP_WIDTH
+        strip.tris = strip.tris[~blocked]
 
 
 @profile_step('Cliff contact projection')
@@ -261,6 +306,10 @@ def project_parts(patches, ground_at):
         # a steep fold. Correct the final XY location, not the pre-lift sample.
         strip.positions[:, 2] = np.maximum(strip.positions[:, 2],
                                            ground_at(strip.positions[:, :2])+GROUND_CLEARANCE_M)
+        if 'walls' in patch:
+            _clear_wall_contacts(strip, patch['walls'])
+            if not len(strip.tris):
+                continue
         colors = np.column_stack((np.rint(srgb(np.clip(tint, 0, 1))*255), np.full(len(tint), 255))).astype(np.uint8)
         parts.append((strip, colors)); total += len(strip.tris)
     return pack_parts(parts)

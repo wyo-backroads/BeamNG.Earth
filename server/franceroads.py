@@ -37,8 +37,20 @@ def require_native():
     import fast
 
     missing = [name for name in ('allocated_lanes', 'connector_paths', 'median_modules',
-                                 'sign_stack', 'road_warning_events', 'cliff_bank_levels')
+                                 'sign_stack', 'road_warning_events', 'cliff_bank_levels',
+                                 'cliff_continuity', 'cliff_scarps', 'cliff_crest_support',
+                                 'cliff_foundations', 'cliff_supported_face', 'cliff_road_toes')
                if not callable(getattr(fast._ef, name, None))]
+    # Several releases share the same kernel version. Reject an older ABI
+    # before a worker silently omits a face or fails during terrain painting.
+    for name, args in (('cliff_cut_select', ('source', 'minor')),
+                       ('cliff_transition_surface', ('curved',)),
+                       ('sea_cell_lookup', ('bank_heights', 'bank_range')),
+                       ('landcover_classify', ('bank_soil',))):
+        fn = getattr(fast._ef, name, None)
+        signature = getattr(fn, '__text_signature__', '') or ''
+        if not callable(fn) or not all(arg + '=' in signature for arg in args):
+            missing.append(name)
     if missing:
         raise fast.NativeMissing('French roads need the matching earthfast module. Missing '
                                  + ', '.join(missing) + '. ' + fast.REBUILD + fast._loaded())

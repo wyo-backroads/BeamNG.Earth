@@ -219,7 +219,8 @@ def displaced_surface(heights, keep, xs, ys, biomes, horizontal_scale=1.0, cuts=
 @profile_step('Cliff mesh assembly')
 def mesh(heights, keep, xs, ys, biomes, box, origin, rgb=None,
          horizontal_scale=1.0, project=None, clip_box=None, surface_data=None, road_segments=None, cuts=None,
-         road_clearance=None, natural_family=cliffmaterial.NATURAL, cache_dir=None, strip_tint=False, audit=None):
+         road_clearance=None, natural_family=cliffmaterial.NATURAL, cache_dir=None, strip_tint=False, audit=None,
+         curved=False):
     """Continuous sampled rock surface with shared positions and smooth normals.
 
     A positive normal clearance separates the interior from the terrain, while
@@ -235,7 +236,7 @@ def mesh(heights, keep, xs, ys, biomes, box, origin, rgb=None,
     import clifftransition
     rim_ground = np.stack((xx, yy, h-EDGE_SINK_M),axis=-1).reshape(-1,3)
     surface, rim_weights, rim_rgb, contour = clifftransition.prepare(surface, h, keep, dx, dy,
-        horizontal_scale, EDGE_SINK_M, rgb, cache_dir, ground=rim_ground)
+        horizontal_scale, EDGE_SINK_M, rgb, cache_dir, ground=rim_ground, curved=curved)
     if audit is not None:
         audit.update(contour=contour.reshape(h.shape), rim_weights=rim_weights.reshape(h.shape),
                      before_rim=0, after_rim=0, after_clearance=0, after_clip=0)
@@ -292,7 +293,7 @@ def mesh(heights, keep, xs, ys, biomes, box, origin, rgb=None,
             audit["after_rim"] += len(selected)
         if road_segments is not None:
             import cliffcuts
-            if cut_material and road_clearance is not None:
+            if road_clearance is not None and (cut_material or road_clearance.wall_segments is not None):
                 material_points, selected, attributes = cliffcuts.fit_clearance(material_points, selected, attributes, road_clearance)
             else:
                 selected = cliffcuts.clear_triangles(material_points, selected, road_segments)
@@ -404,7 +405,7 @@ def _refine(xs, ys, keep, biomes, box, elev, color_at, shore=None, horizontal_sc
         None if shore is None else np.ascontiguousarray(shore, bool))
 
 
-def direct_samples(reader, zoom, xs, ys):
+def direct_samples(reader, zoom, xs, ys, *, stencil=False):
     """Only direct fine Mapterhorn tiles can corroborate new compact faces.
 
     Dem.served also says Mapterhorn for an interpolated ancestor. Verify the
@@ -417,8 +418,21 @@ def direct_samples(reader, zoom, xs, ys):
     import fast
     import revisit
     z = int(zoom)
-    tx = np.array([dem._tile_xy(0., float(x/WORLD_M_PER_DEG+180)%360-180, z)[0] for x in xs])
-    ty = np.array([dem._tile_xy(float(y/WORLD_M_PER_DEG), 0., z)[1] for y in ys])
+    if stencil:
+        # Match demsample.rs. Bilinear taps straddle tile borders up to
+        # half a pixel inside a tile. A direct centre can still mix in a
+        # lower-resolution neighbour. Check both taps without requesting it.
+        n = 1 << z
+        width = dem.TILE * n
+        lon = (np.asarray(xs, float)/WORLD_M_PER_DEG + 180.) % 360. - 180.
+        lat = np.asarray(ys, float)/WORLD_M_PER_DEG
+        px = np.floor((lon/360. + .5)*width - .5).astype(np.int64)
+        py = np.floor((.5 - dnp.arcsinh(dnp.tan(lat*(math.pi/180.)))/math.tau)*width - .5).astype(np.int64)
+        tx = np.concatenate((px, px+1)) // dem.TILE % n
+        ty = np.clip(np.concatenate((py, py+1)) // dem.TILE, 0, n-1)
+    else:
+        tx = np.array([dem._tile_xy(0., float(x/WORLD_M_PER_DEG+180)%360-180, z)[0] for x in xs])
+        ty = np.array([dem._tile_xy(float(y/WORLD_M_PER_DEG), 0., z)[1] for y in ys])
     ux, ix = np.unique(tx, return_inverse=True)
     uy, iy = np.unique(ty, return_inverse=True)
     ok = np.zeros((len(uy), len(ux)), bool)
@@ -441,6 +455,9 @@ def direct_samples(reader, zoom, xs, ys):
                 # a transient confidence loss into the persistent tile cache.
                 if fast._ef.dem_listed(dem.cached_coverage(), *key, dem.COVERAGE_ZOOM, dem.GLOBAL_ZOOM):
                     revisit.fault(here=True)
+    if stencil:
+        cols = ok[:, ix[:len(xs)]] & ok[:, ix[len(xs):]]
+        return cols[iy[:len(ys)]] & cols[iy[len(ys):]]
     return ok[np.ix_(iy, ix)]
 
 
@@ -497,6 +514,11 @@ def _stage_counts(audit, owned):
     for key in ('before_rim', 'after_rim', 'after_clearance', 'after_clip'):
         counts[key] = int(audit.get(key, 0))
     steep = audit['steep'] & owned
+    if 'supported' in audit:
+        counts['supportedCells'] = int(np.count_nonzero(owned & audit['supported'] & ~audit['continued']))
+    if 'toe' in audit:
+        counts['toeCells'] = int(np.count_nonzero(owned & audit['toe']))
+        counts['wallToeCells'] = int(np.count_nonzero(owned & audit['toe'] & audit['protected']))
     if 'ribs' in audit:
         counts['ribCells'] = int(np.count_nonzero(owned & audit['ribs']))
     for key in ('protected', 'road'):
@@ -511,7 +533,8 @@ def _stage_counts(audit, owned):
 @profile_step('Cliff generation')
 def build(frame, box, elev, surface, road_cells=(), widths=None, color_at=None, cache_dir=None, source_elev=None,
           features=(True, True, True), defer_strips=False, settings=None, *, building_rings=None,
-          structures=(), bank_walls=(), source_spacing=None, cliff_lines=(), audit=None, source_valid=None):
+          structures=(), bank_walls=(), source_spacing=None, cliff_lines=(), audit=None, source_valid=None,
+          retaining_walls=()):
     """Build one streamed tile, or None. Missing classification never permits rocks.
 
     color_at(lat, lon) can override the cached regional imagery sampler. No
@@ -582,15 +605,29 @@ def build(frame, box, elev, surface, road_cells=(), widths=None, color_at=None, 
     blocked |= ~np.isfinite(centers)
     import fast
     adaptive = adaptive_available()
+    continuity = continuity_available() and _french_cliff_tile(frame, box, (classes == 80).any())
+    curved = continuity and hasattr(fast._ef, "cliff_supported_face")
+    recovery = continuity and hasattr(fast._ef, "cliff_road_toes")
     if adaptive and callable(structures):
         structures = structures()
-    protected = structure_mask(center_points, building_rings, structures) if adaptive else np.zeros_like(blocked)
+    if recovery:
+        # Independent masonry often lacks a measured top. Preserve it, like
+        # decks, foundations and drives, at every elevation.
+        bank_walls = bank_walls() if callable(bank_walls) else bank_walls
+        structures = [*structures, *bank_walls]
+    fixed = structure_mask(center_points, building_rings, structures) if adaptive else np.zeros_like(blocked)
+    protected = fixed
+    if adaptive and retaining_walls:
+        import roadmesh
+        walls = [(w["base"], float(np.max(w.get("thick", roadmesh.WALL_THICK_M))))
+                 for w in retaining_walls if len(w["base"]) > 1]
+        protected = fixed | structure_mask(center_points, (), walls)
+        structures = [*structures, *walls]
     if audit is not None:
-        audit.update(road=blocked.copy(), protected=protected, centers=center_points)
+        audit.update(road=blocked.copy(), protected=protected, fixed=fixed, centers=center_points)
     blocked |= protected
     keep = (qualifying_cells(h, classes, blocked, step=step) if settings.natural
             else np.zeros(blocked.shape, bool))
-    continuity = continuity_available() and _french_cliff_tile(frame, box, (classes == 80).any())
     if audit is not None:
         audit.update(large=keep.copy(), continuity=continuity)
     source = None
@@ -639,6 +676,12 @@ def build(frame, box, elev, surface, road_cells=(), widths=None, color_at=None, 
         keep = extend_continuous(keep, h, classes, blocked, step)
     if audit is not None:
         audit['continued'] = keep.copy()
+    if curved and settings.natural and compact is not None and candidate.any() and keep.any():
+        keep = fast._ef.cliff_supported_face(np.ascontiguousarray(keep, bool), np.ascontiguousarray(compact, float),
+            np.ascontiguousarray(h, float), np.ascontiguousarray(mid, float), np.ascontiguousarray(classes, np.uint8),
+            np.ascontiguousarray(blocked, bool), *step, building_rings is not None)
+        if audit is not None:
+            audit['supported'] = keep.copy()
     if faces and keep.any():
         import clifftransition
         keep = clifftransition.fill_gaps(keep, h, classes, blocked, step, CITY_BUFFER_M)
@@ -648,6 +691,17 @@ def build(frame, box, elev, surface, road_cells=(), widths=None, color_at=None, 
     cut_domain = np.zeros_like(keep)
     urban_domain = np.zeros_like(keep)
     road_clearance = None
+    fit_toe = (faces and recovery and compact is not None and building_rings is not None
+               and len(road_segments.h) and (bool(groups) or keep.any()))
+    if source_elev is not None and (groups or fit_toe):
+        def road_height(xy):
+            la, lo, _ = frame.enu_to_geodetic(xy[:, 0], xy[:, 1], np.zeros(len(xy)))
+            return frame.geodetic_to_enu(la, lo, elev(la, lo))[2]
+        xy_flat = center_points.reshape(-1, 2)
+        bounds = (xy_flat.min(axis=0)-cliffcuts.REACH_M, xy_flat.max(axis=0)+cliffcuts.REACH_M)
+        road_clearance = cliffcuts.RoadClearance(road_segments, road_height, bounds)
+        if fit_toe:
+            road_clearance.include_wall_solids(retaining_walls)
     if groups:
         vx, vy, _ = frame.geodetic_to_enu(yy/WORLD_M_PER_DEG, (xx/WORLD_M_PER_DEG+180)%360-180,
                                         np.zeros(h.shape))
@@ -657,12 +711,6 @@ def build(frame, box, elev, surface, road_cells=(), widths=None, color_at=None, 
         cut_blocked |= ~np.isfinite(centers)
         backed = None
         if source_elev is not None:
-            def road_height(xy):
-                la, lo, _ = frame.enu_to_geodetic(xy[:, 0], xy[:, 1], np.zeros(len(xy)))
-                return frame.geodetic_to_enu(la, lo, elev(la, lo))[2]
-            xy_flat = center_points.reshape(-1, 2)
-            bounds = (xy_flat.min(axis=0)-cliffcuts.REACH_M, xy_flat.max(axis=0)+cliffcuts.REACH_M)
-            road_clearance = cliffcuts.RoadClearance(road_segments, road_height, bounds)
             vertex_z = frame.geodetic_to_enu(yy/WORLD_M_PER_DEG, (xx/WORLD_M_PER_DEG+180)%360-180, h)[2]
             corners = (vertex_z[:-1, :-1], vertex_z[1:, :-1], vertex_z[:-1, 1:], vertex_z[1:, 1:])
             pavement = road_clearance.cell_blocked(xy_flat, np.minimum.reduce(corners).ravel(),
@@ -681,10 +729,24 @@ def build(frame, box, elev, surface, road_cells=(), widths=None, color_at=None, 
         cut_domain &= ~protected
         urban_domain &= ~protected
         keep |= cuts
+    natural_toe = None
+    if fit_toe and keep.any():
+        toe, from_cut = cliffcuts.road_toes(keep, cuts, compact, h, classes, center_points, road_segments,
+                                           fixed | ~np.isfinite(centers), step)
+        if toe.any():
+            cuts |= toe & from_cut
+            cut_domain |= toe & from_cut
+            natural_toe = toe & ~from_cut
+            keep |= toe
+        if audit is not None:
+            audit['toe'] = toe
     if audit is not None:
         audit.update(cuts=cuts, selected=keep, cut_domain=cut_domain, urban_domain=urban_domain)
     bank_input = None
-    if (faces and settings.road_cuts and compact is not None and building_rings is not None
+    # French tiles already render supported rock through the displaced face
+    # and its contacts. Never bake a second cell mask, even on a bank-only
+    # tile. This gates both the direct writer and later anchor projections.
+    if (not continuity and faces and settings.road_cuts and compact is not None and building_rings is not None
             and (building_rings or len(road_segments.h))):
         # A narrow cut can span less than one coarse cell. Pass a dry,
         # infrastructure-adjacent band to the finer terrain material pass.
@@ -808,7 +870,8 @@ def build(frame, box, elev, surface, road_cells=(), widths=None, color_at=None, 
     if audit is not None:
         audit.update(fine_xs=xs, fine_ys=ys, refined=keep.copy(), bank=bank)
     fine_cuts = cuts[np.ix_(cj, ci)] & keep
-    if fine_cuts.any():
+    toe = natural_toe[np.ix_(cj, ci)] & keep if natural_toe is not None else None
+    if fine_cuts.any() or (toe is not None and toe.any()):
         # Use the same conservative terrain envelope for the cut's geometry and
         # UV/height chart. Correcting individual buried vertices afterwards can
         # stretch one tiny texture interval over several metres at a road edge.
@@ -825,6 +888,13 @@ def build(frame, box, elev, surface, road_cells=(), widths=None, color_at=None, 
                 np.maximum.reduce(corners).ravel(), cliffcuts.SHOULDER_M+radius)
         else:
             road_blocked = road_segments.near(points, cliffcuts.SHOULDER_M+radius)
+        if toe is not None and toe.any():
+            # A natural face may meet a cutting. Fit only the new cells to
+            # the ground, leaving the parent material and relief unchanged.
+            seated = _fit_cut_toes(h, toe, toe & ~road_blocked.reshape(toe.shape),
+                                   (xs[1]-xs[0])*scale, ys[1]-ys[0])
+            keep = (keep & ~toe) | seated
+    if fine_cuts.any():
         domain = cut_domain[np.ix_(cj, ci)].copy()
         urban_land = urban_domain[np.ix_(cj, ci)]
         if urban_land.any() and source_elev is not None:
@@ -876,7 +946,7 @@ def build(frame, box, elev, surface, road_cells=(), widths=None, color_at=None, 
     result = mesh(h, keep, xs, ys, b, world_box, (box[0], box[1], 0), colors,
                   horizontal_scale=scale, project=project, clip_box=box, surface_data=surface_data,
                   road_segments=road_segments, cuts=fine_cuts, road_clearance=road_clearance,
-                  natural_family=natural_family, cache_dir=cache_dir, strip_tint=decals, audit=audit)
+                  natural_family=natural_family, cache_dir=cache_dir, strip_tint=decals, audit=audit, curved=curved)
     if result is not None:
         envelope = _terrain_envelope(h, (xs[1]-xs[0])*scale, ys[1]-ys[0])
         def lod_ground(points):
@@ -899,10 +969,13 @@ def build(frame, box, elev, surface, road_cells=(), widths=None, color_at=None, 
                 z = elev(la, lo)
                 return frame.geodetic_to_enu(la, lo, z)[2]
             try:
+                inputs = cliffstrips.prepare(result, strip_ground)
+                if fit_toe and len(road_clearance.wall_segments):
+                    cliffstrips.attach_walls(inputs, road_clearance.wall_segments, box[:2])
                 if defer_strips:
-                    result.strip_inputs = cliffstrips.prepare(result, strip_ground)
+                    result.strip_inputs = inputs
                 else:
-                    result.strips = cliffstrips.tile_parts(result, strip_ground)
+                    result.strips = cliffstrips.project_parts(inputs, strip_ground)
             except Exception:
                 log.exception("cliff contact strips omitted; keeping parent cliff")
                 import revisit

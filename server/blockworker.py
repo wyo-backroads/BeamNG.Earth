@@ -2657,7 +2657,8 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
     import guardrails as guardrailsmod
     import droprails
     from cliffsettings import SETTINGS as cliff_settings
-    bank_layers = {} if cliff_settings.road_cuts else None
+    # Mapped masonry also constrains natural faces in the French renderer.
+    bank_layers = {} if cliff_settings.enabled else None
 
     def infra_fn(key):
         layer = _s.md.cell(key, layers=("infrastructure",), kind="demand").layers.get("infrastructure")
@@ -2730,10 +2731,7 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
         # Reuse geometry already collected for this tile. Include elevated
         # structures as exclusions only, never as ground-cut authorizations.
         def cliff_structures():
-            structures = paved_drives + [(d["n"][:, :2], d["w"]/2) for d in guardrail_decks]
-            structures.extend((wall["base"], float(np.max(wall.get("thick", roadmeshmod.WALL_THICK_M))))
-                              for wall in rwalls if len(wall["base"]) > 1)
-            return structures
+            return paved_drives + [(d["n"][:, :2], d["w"]/2) for d in guardrail_decks]
 
         def bank_walls():
             import cliffbanks
@@ -2762,8 +2760,9 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
             frame, box, drawn, _s.surface, cells, _s.widths, cache_dir=_s.cache_dir,
             source_elev=lambda la, lo: ground(frame, la, lo, _s.dem.sample(la, lo, zoom)),
             building_rings=rings if items is not None else None, structures=cliff_structures,
-            cliff_lines=cliff_lines, bank_walls=bank_walls,
-            source_valid=lambda xs, ys: cliffrocks.direct_samples(_s.dem, zoom, xs, ys),
+            cliff_lines=cliff_lines, bank_walls=bank_walls, retaining_walls=rwalls,
+            source_valid=lambda xs, ys: cliffrocks.direct_samples(
+                _s.dem, zoom, xs, ys, stencil=cliffrocks._french_cliff_tile(frame, box, True)),
             source_spacing=40075016.686 / (demmod.TILE * (1 << zoom)),  # conservative equatorial sample pitch
             settings=cliff_settings, defer_strips=hasattr(tile, "box"))
         if P.cliff is not None and sign_obstacles is not None and (country == "FR" or frontage_country == "FR"):

@@ -10,11 +10,12 @@ MATERIALS = ('bne_cliff_strata_terrain', 'bne_cliff_roadcut_terrain',
 MEANS = json.loads(Path(__file__).with_name('cliff_transition_means.json').read_text())
 
 
-def prepare(surface, heights, keep, dx, dy, scale, sink, rgb=None, cache_dir=None, ground=None):
+def prepare(surface, heights, keep, dx, dy, scale, sink, rgb=None, cache_dir=None, ground=None, curved=False):
     fast.require(CLIFF_KERNEL, 'cliff_transition_surface')
     fitted, weights, contour = fast._ef.cliff_transition_surface(
         np.ascontiguousarray(surface.reshape(-1,3),float), np.ascontiguousarray(heights,float),
-        np.ascontiguousarray(keep,bool), float(dx), float(dy), float(scale), float(sink))
+        np.ascontiguousarray(keep,bool), float(dx), float(dy), float(scale), float(sink),
+        **({'curved': True} if curved else {}))
     # Only the rim samples the raw cached photograph. The interior retains its
     # shadow-rejecting mineral inference. No downloads or per-tile textures.
     target = np.zeros_like(fitted)

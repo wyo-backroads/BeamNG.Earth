@@ -291,6 +291,26 @@ class BlockCacheTest(unittest.TestCase):
             self.assertEqual(old_heights, new_heights)
             self.assertEqual(self.keys(), no_surface)
 
+    def test_french_bank_material_reuses_heights_but_repaints_on_restart(self):
+        import cliffsettings
+        import franceroads
+        surface = _Pads()
+        frame = geodesy.EnuFrame(44., 3.)
+        def build(name):
+            return _Built(self, self.cache, heightmap.ChunkCache(), 0., 0., self.out(name),
+                          surface=surface, frame=frame)
+        with mock.patch.object(franceroads, "ON", True):
+            with mock.patch.object(cliffsettings, "SETTINGS", cliffsettings.CliffSettings(True, False)):
+                old = build("old")
+                self.assertTrue(old.kept)
+                self.assertIsNotNone(build("old-again").hit)
+            with mock.patch.object(cliffsettings, "SETTINGS", cliffsettings.CliffSettings(True, True)):
+                changed = build("new")
+                self.assertIsNone(changed.hit)
+                self.assertEqual(old.bc.chunk_keys, changed.bc.chunk_keys)
+                self.assertEqual(changed.calls, 0)
+                self.assertIsNotNone(build("new-again").hit)
+
     def test_pads_in_keys(self):
         """A bus yard near a chunk changes that chunk's key (it levels the ground) and the block's; one far off changes
         nothing; a fuel pad near the block changes the block's key alone."""

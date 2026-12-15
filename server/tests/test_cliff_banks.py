@@ -38,7 +38,8 @@ class Cover:
 
 class BankTests(unittest.TestCase):
     def setUp(self):
-        self.frame = geodesy.EnuFrame(44., 3.)
+        # The cell-aligned overlay remains the legacy path outside France.
+        self.frame = geodesy.EnuFrame(44., 12.)
         self.box = (-16., -16., 16., 16.)
         self.ring = np.array([[8., -14.], [12., -14.], [12., 14.], [8., 14.]])
         self.input = dict(mask=np.ones((48, 48), bool), origin=(-24, -24))
@@ -85,7 +86,7 @@ class BankTests(unittest.TestCase):
         self.assertEqual((triangles(south), triangles(north)), (b, a))
 
     def test_rebased_receiver_uses_the_new_anchor_lattice(self):
-        anchor = geodesy.EnuFrame(44.00005, 2.99995)
+        anchor = geodesy.EnuFrame(44.00005, 11.99995)
         surface = cliffstrips.TerrainSurface(anchor, self.elev, 1/32)
         (p, t, *_), = cliffbanks.project(self.input, self.frame, self.box, anchor, surface, 1)
         self.assertGreater(len(t), 0)
@@ -113,6 +114,46 @@ class BankTests(unittest.TestCase):
         with patch.object(cliffbanks, 'prepare', side_effect=AssertionError("unexpected preparation")):
             self.assertIsNone(self.build(enabled=False))
         self.assertIsNone(self.build(source_valid=lambda x, y: np.zeros((len(y), len(x)), bool)))
+
+    def test_french_terrace_never_bakes_a_second_surface(self):
+        # Same stepped urban grade as above, through the normal country gate.
+        self.frame = geodesy.EnuFrame(44., 3.)
+        with patch.object(cliffbanks, 'prepare', side_effect=AssertionError("cell mask")), \
+             patch.object(cliffbanks, 'project', side_effect=AssertionError("second surface")):
+            for deferred in (False, True):
+                self.assertIsNone(self.build(defer=deferred))
+
+    def test_soil_is_continuous_on_short_steps_at_both_pitches(self):
+        import surface
+        import franceroads
+        with patch.object(franceroads, "ON", True):
+            for pitch in (1., 2.):
+                x = np.arange(-16., 17., pitch)
+                u = np.tile(1.5 * np.clip(x + 1., 0., 2.), (len(x), 1))
+                lat, lon = np.full_like(u, 44.), np.full_like(u, 3.)
+                for code in (20, 30, 40, 50, 60):
+                    cls = np.full_like(u, code, dtype=np.uint8)
+                    def paint(h):
+                        return surface.classify(cls, h, pitch, lat, lon)
+                    with patch.object(cliffsettings, 'SETTINGS', cliffsettings.CliffSettings(True, False)):
+                        self.assertIn(surface.ROCK, paint(u))
+                    with patch.object(cliffsettings, 'SETTINGS', cliffsettings.CliffSettings(False, True)):
+                        if code == 60:
+                            self.assertIn(surface.ROCK, paint(u))
+                        else:
+                            np.testing.assert_array_equal(paint(u), paint(u*0))
+                        self.assertIn(surface.ROCK, paint(u*4))
+                        self.assertIn(surface.ROCK, surface.classify(cls, u, pitch, lat, lon+9.))
+
+    def test_stale_native_with_old_signatures_rejected(self):
+        import franceroads
+        import fast
+        for name in ("cliff_supported_face", "cliff_road_toes", "cliff_transition_surface",
+                     "cliff_cut_select", "landcover_classify", "sea_cell_lookup"):
+            with patch.object(franceroads, 'ON', True), patch.object(fast._ef, name,
+                    None if name in ("cliff_supported_face", "cliff_road_toes") else len):
+                with self.assertRaisesRegex(fast.NativeMissing, name):
+                    franceroads.require_native()
 
     def test_mapped_retaining_wall_without_generated_stone(self):
         line = np.array([[1., -50.], [1., 50.]])

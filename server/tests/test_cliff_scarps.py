@@ -171,6 +171,26 @@ class Scarps(unittest.TestCase):
             reader.served[key]='aws-terrarium'
             self.assertFalse(available())
 
+    def test_half_pixel_over_missing_neighbour_does_not_certify_fine_rock(self):
+        from types import SimpleNamespace
+        import threading
+        n = 1 << 16
+        # Four source tiles meet at the origin. Only the centre's own
+        # southeast tile is directly backed at first.
+        e = s = n//2
+        key = (16, e, s)
+        reader = SimpleNamespace(served={key: 'mapterhorn'}, _lock=threading.Lock(),
+            _mkey=lambda src, *k: k, _standins={}, _mem_raw={key: b'raw'})
+        def mask():
+            return cr.direct_samples(reader, 16, [.1, 2.], [-.1, -2.], stencil=True)
+        np.testing.assert_array_equal(mask(), [[False, False], [False, True]])
+        for x, y in ((e-1, s), (e, s-1), (e-1, s-1)):
+            reader.served[16, x, y] = 'mapterhorn'
+            reader._mem_raw[16, x, y] = b'raw'
+        self.assertTrue(mask().all())
+        reader.served[16, e-1, s-1] = 'aws-terrarium'
+        np.testing.assert_array_equal(mask(), [[False, True], [True, True]])
+
     def test_grid_window_and_road_switch_independence(self):
         h=self.source
         mid=(h[1:,1:]+h[:-1,:-1])/2

@@ -160,17 +160,22 @@ def classify(classes, u, square, lat=None, lon=None):
     else:
         lat = lon = None
     lut = _OVERHAUL_LUT if vegoverhaul.ON else _LUT
+    options = {}
     # paint_fields is skipped in blocks without vector lots. Keep unclaimed cropland on plowed soil
     # there too. Only the survey/harvest pass may opt a French field into seasonal cereal cover.
     if lat is not None and lat.ndim == 2 and lat.size and lat.shape == lon.shape:
+        import cliffsettings
         centre = (lat.shape[0] // 2, lat.shape[1] // 2)
+        if cliffsettings.bank_material(float(lat[centre]), float(lon[centre])):
+            options["bank_soil"] = True
         if french_field_style(float(lat[centre]), float(lon[centre])):
             lut = lut.copy()
             lut[40] = FRENCH_CROP
     return fast._ef.landcover_classify(classes, np.asarray(u, np.float64), square, lat, lon, grid, climate.RES, lut,
                                        (LAWN, DRYGRASS, SAND, ROCK, SNOW), DRY_KOPPEN,
                                        dmath.tan(math.radians(ROCK_SLOPE_DEG)),
-                                       (LAWN_PATCH_M, LAWN_SHARE_DRY, LAWN_SHARE_HUMID), beaches.grid_distances())
+                                       (LAWN_PATCH_M, LAWN_SHARE_DRY, LAWN_SHARE_HUMID), beaches.grid_distances(),
+                                       **options)
 
 
 def warp(lat, lon):

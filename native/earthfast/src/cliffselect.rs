@@ -24,7 +24,7 @@ fn slope(degrees: f64) -> f64 {
 }
 
 /// A bounded four-neighbour walk; diagonal corners must never join separate faces.
-fn neighbours(i: usize, w: usize, h: usize) -> impl Iterator<Item = usize> {
+pub(crate) fn neighbours(i: usize, w: usize, h: usize) -> impl Iterator<Item = usize> {
     let (x, y) = (i % w, i / w);
     [
         (y > 0).then(|| i - w),

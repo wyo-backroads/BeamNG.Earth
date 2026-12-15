@@ -210,7 +210,15 @@ def settings(grading, md, widths, surface, sea, airports, lids, *, terrain_drawn
     import grading as gradingmod
     import roads as roadsmod
     db = getattr(airports, "db", None)
-    return (bool(grading), md is not None, widths is not None, surface is not None, sea is not None,
+    water = sea is not None
+    if water:
+        import franceroads
+        if franceroads.ON:
+            # Also key the stale-place note and all consumers of the carved
+            # ground. Water rasters, map facts and road plans are unchanged.
+            import house_regions
+            water = ("line-bank", 1, house_regions.VERSION)
+    return (bool(grading), md is not None, widths is not None, surface is not None, water,
             None if airports is None else str(getattr(db, "snapshot", "?")), lids is not None,
             repr(getattr(roadsmod, "ROADS_IN_GROUND", None)), float(gradingmod.ROAD_LIFT),
             (gradingmod.BATTER_M_MAX, gradingmod.BATTER_HILL_GRADE, gradingmod.BATTER_HILL_M_MAX)
@@ -349,6 +357,12 @@ class Build:
                  "dem": int(self.hm_zoom), "lattice": (float(heightmap.SQUARE), int(heightmap.CHUNK))}
         height_base = _h("bnge-block", *sorted(parts.items()))
         material_key = vegoverhaul.terrain_key() if self.surface is not None else ()
+        if self.surface is not None:
+            import cliffsettings
+            if cliffsettings.SETTINGS.road_cuts:
+                lat, lon, _ = f.enu_to_geodetic(self.cx, self.cy, 0.)
+                if cliffsettings.bank_material(float(lat), float(lon)):
+                    material_key += (("bank-soil", 1),)
         if material_key:
             parts["materials"] = material_key
         import frfoundations

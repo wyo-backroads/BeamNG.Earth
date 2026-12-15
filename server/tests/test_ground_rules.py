@@ -82,6 +82,16 @@ class GroundRulesTest(unittest.TestCase):
         s = blockcache.settings(True, None, object(), None, object(), None, object())
         self.assertEqual(blockcache.ground_rules(True, None, object(), None, object(), None, object()), s[:10])
 
+    def test_line_bank_datum_only_keys_the_carved_terrain(self):
+        import franceroads
+        def rules(sea):
+            return blockcache.ground_rules(True, None, None, None, sea, None, None)
+        with mock.patch.object(franceroads, "ON", False):
+            dry, unmodified = rules(None), rules(object())
+        with mock.patch.object(franceroads, "ON", True):
+            self.assertEqual(dry, rules(None))
+            self.assertNotEqual(unmodified, rules(object()))
+
     def test_cut_and_fill_mode_distinguishes_graded_terrain(self):
         import grading
 
