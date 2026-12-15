@@ -45,9 +45,16 @@ def _load():
     try:
         raw = DATA.read_bytes()
         package = json.loads(gzip.decompress(raw))
-        if package['format'] == 1 and package['spacing_m'] == SPACING_M:
+        if package['format'] == 2 and package['spacing_m'] == SPACING_M:
+            if not package.get('policy_revision') or not isinstance(package['stations'], list):
+                raise ValueError('Missing route policy')
+            package['stations'] = [r for r in package['stations'] if isinstance(r, dict) and not r.get('exclude')]
+            for row in package['stations']:
+                names, distances = row['label']['names'], row['label']['distances']
+                if not names or len(names) != len(distances) or len(row.get('evidence', ())) != len(names):
+                    raise ValueError('Incomplete station metadata')
             return ('fr-distance:' + hashlib.sha256(raw).hexdigest(), Index(package['stations']))
-    except (OSError, ValueError, KeyError, TypeError, EOFError):
+    except (OSError, ValueError, KeyError, IndexError, TypeError, EOFError):
         pass
     return None, Index(())
 
@@ -156,10 +163,16 @@ def place(frame, objects, context, box, elev, chunks, left_hand, occupied):
             if row['class'] != 'motorway' and not frmotorway_layout.divided_expressway(
                     pavements, found, mapped=row['class'] in exitsigns.EXPRESSWAY_CLASSES):
                 continue
+            metres = row['label'].get('fr_route_m')
+            if metres:
+                from frroadmesh import distance_label
+                label = dict(row['label'], distances=[distance_label(m-offset, estimated=True) for m in metres])
+                obj = dict(obj, through=dict(row, label=label))
             sign = frmotorway_layout.confirmation(frame, obj, pavements, point, found[3], area, elev, chunks, found=found)
             if sign is None or euguardrails.country_at(frame, sign['centre']) != 'FR':
                 continue
             if signlayout.owns(box, sign) and not any(signlayout.overlap(sign, other) for other in (*occupied, *out)):
+                sign['fr_routing'] = row.get('evidence', [])
                 out.append(sign)
             break
     return out

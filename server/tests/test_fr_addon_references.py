@@ -386,6 +386,11 @@ class FrenchAddonReferenceTest(unittest.TestCase):
         self.assertFalse(any('fr_advance_plan' in panel for sign in gantries for panel in sign['panels']))
         self.assertTrue(any(sign['id'] == -4133387 for sign in gantries))
         self.assertTrue(any(sign['id'] == -529047049 and sign['distance'] == '500 m' for sign in roadside))
+        retained, = [s for s in roadside if s['distance'] == '500 m' and s['id'] == -529047049]
+        np.testing.assert_allclose(retained['road_point'][:2], point, atol=.03)
+        self.assertNotIn('fr_advance_arm', retained)
+        self.assertEqual(retained['fr_sight']['lanes'], 4)
+        self.assertGreaterEqual(retained['fr_sight']['seconds'], 2.)
 
 
 if __name__ == '__main__':

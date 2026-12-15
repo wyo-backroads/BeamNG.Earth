@@ -1109,8 +1109,19 @@ class Vegetation:
         except Exception as e:                  # not at hand: scattered as before
             log.debug("vegetation: land use of %s: %s", (x, y), e)
             self._tl.dem_failed = True         # rebuild once the land use is available
+        planted_canopy = None
+        orchard_blocked = blocked
         if orchard.any():
+            import frsurfaces
+            if frsurfaces.in_france((lat0 + lat1) * .5, (lon0 + lon1) * .5):
+                planted_canopy = hs
+                orchard_blocked = blocked | paved | vines | sports
+                _mask_polys(lu, orchard_blocked, chm, 0.,
+                            select=np.isin(lu.attrs["class"], tuple(farmmask.SETTLEMENT_CLASSES |
+                                                                    farmmask.MANAGED_OPEN | {"farmyard"})))
             keep = _keep_off_mask(tree, orchard, chm)
+            if planted_canopy is not None:
+                keep |= tree.height >= 9.
             tree, lcls = tree.take(keep), lcls[keep]
         if vines.any():             # (the vines' own canopy read as bushes all over a vineyard: its rows stand there)
             keep = _keep_off_mask(tree, vines, chm) | (tree.height >= VINE_TREE_M)
@@ -1141,7 +1152,7 @@ class Vegetation:
             scatter = self._scatter(cd, lc, field_exclusions, chm, hs, nat_ground)
             edge = self._edge(cd, lc, blocked | orchard | vines, road, chm, hs)
         bounds = (lon0, lat0, lon1, lat1)
-        planted = orchard_items(lu, chm, blocked, bounds)
+        planted = orchard_items(lu, chm, orchard_blocked, bounds, canopy=planted_canopy)
         rows = vineyard_items(lu, chm, blocked, bounds, self._heights if self.dem is not None else None)
         french_fields = frcrops.relevant(bounds)
         harvested = set()
@@ -1768,15 +1779,89 @@ def _lattice(xy, holes, u, along, across, phase_a, phase_b, max_steps=300):
     return None if got is None else np.asarray(got[0])
 
 
-def orchard_items(feats, chm, blocked, bounds=None):
+def _planted_plots(feats, chm, blocked, bounds, canopy):
+    """A fixed lattice for split orchards and all their parts. Positions,
+    variety and height depend on the world grid, never the fragment index.
+    """
+    seen = set()
+    grid = (chm.x0, chm.y0, chm.dx, chm.dy)
+    obstacles = np.ascontiguousarray(blocked, np.uint8)
+    height = np.ascontiguousarray(canopy, np.float32)
+    for f, i, part in farmmask.parts((feats,), {"orchard"}):
+        fid = str(f.ids[i])
+        regional = farmmask.coarse(f, i)
+        clipped = getattr(f, "clipped", None) is not None and f.clipped[i]
+        xy = np.column_stack(_to3857(*part[0].T))
+        if not clipped and abs(float(dnp.dot(xy[:, 0], np.roll(xy[:, 1], -1))
+                                     - dnp.dot(xy[:, 1], np.roll(xy[:, 0], -1)))) < 2 * ORCHARD_MIN_M2:
+            continue
+        phase = farmmask.phase(fid)
+        u = (farmmask.clipped_axis(phase, regional) if clipped or regional
+             else fast._ef.edge_axis(np.ascontiguousarray(xy), 8.))
+        # Projected metres. The wider pitch limits the budget of large CLC
+        # zones even before canopy confirmation. Never scale by fragment area.
+        along, across = (20., 24.) if regional else (7.5, 9.)
+        pts = _lattice(xy, part[1:], u, along, across, phase * along, phase * across, max_steps=550)
+        if pts is None or not len(pts):
+            continue
+        mask = fast._ef.orchard_candidates(pts, height, obstacles, grid, regional)
+        if bounds is not None:
+            west, south, east, north = bounds
+            x0, y0 = _to3857(west, south)
+            x1, y1 = _to3857(east, north)
+            mask &= (pts[:, 0] >= x0) & (pts[:, 0] < x1) & (pts[:, 1] > y0) & (pts[:, 1] <= y1)
+        pts = pts[mask]
+        if not len(pts):
+            continue
+        # Suppress duplicate pieces while retaining disjoint parts of the same feature.
+        keys = np.rint(pts * 8).astype(np.int64)
+        take = []
+        for j, point in enumerate(map(tuple, keys)):
+            if point not in seen:
+                seen.add(point)
+                take.append(j)
+        if take:
+            a, b = keys[take].T
+            yield pts[take], u, _hash01(a.view(np.uint64), b.view(np.uint64), 5)
+
+
+def orchard_items(feats, chm, blocked, bounds=None, *, canopy=None):
     """Trees in lines on land_use class orchard: along the long side, one line every ORCHARD_ACROSS_M.
     blocked is the canopy grid's buildings, roads and water. bounds (lon0, lat0, lon1, lat1) keeps a tree
     in this cell. None of the random canopy."""
     if feats is None or len(getattr(feats, "kind", ())) == 0 or feats.attrs.get("class") is None:
         return _empty()
+    xs, ys, hs, yaws, ranks, us = [], [], [], [], [], []
+    source = (_planted_plots(feats, chm, blocked, bounds, canopy) if canopy is not None
+              else _stock_orchards(feats, chm, blocked, bounds))
+    for pts, u, uh in source:
+        lon, lat = _to4326(pts[:, 0], pts[:, 1])
+        yaw0 = math.degrees(dmath.atan2(float(u[1]), float(u[0])))
+        xs.append(lon)
+        ys.append(lat)
+        hs.append(4.2 + 2.3 * uh)
+        yaws.append(yaw0 + (uh - 0.5) * 24.0)
+        ranks.append(uh * 0.18)
+        us.append(uh)
+    if not xs:
+        return _empty()
+    lon, lat = np.concatenate(xs), np.concatenate(ys)
+    height = np.concatenate(hs).astype(np.float32)
+    yaw = np.concatenate(yaws).astype(np.float32)
+    rank = np.concatenate(ranks).astype(np.float32)
+    u = np.concatenate(us)
+    if len(lon) > ORCHARD_CELL_MAX:
+        keep = np.sort(np.argsort(rank, kind="stable")[:ORCHARD_CELL_MAX])
+        lon, lat, height, yaw, rank, u = lon[keep], lat[keep], height[keep], yaw[keep], rank[keep], u[keep]
+    group = np.full(len(lon), G_DECIDUOUS, np.uint8)
+    group = regional(group, height, lat, lon, np.full(len(lon), WC["crop"], np.uint8), u)
+    return Items(lon, lat, height, (0.12 * height + 1.0).astype(np.float32),
+                 np.full(len(lon), KIND_TREE, np.uint8), group, rank, yaw, np.ones(len(lon), np.float32))
+
+
+def _stock_orchards(feats, chm, blocked, bounds):
     cls = np.asarray(feats.attrs["class"]).astype(str)
     ids = getattr(feats, "ids", None)
-    xs, ys, hs, yaws, ranks, us = [], [], [], [], [], []
     seen = set()
     for i in np.flatnonzero((np.asarray(feats.kind) == 3) & (cls == "orchard")):
         fid = ids[i] if ids is not None else i
@@ -1832,29 +1917,7 @@ def orchard_items(feats, chm, blocked, bounds=None):
             pts = pts[(pts[:, 0] >= ex0) & (pts[:, 0] < ex1) & (pts[:, 1] > ey0) & (pts[:, 1] <= ey1)]
         if len(pts) == 0:
             continue
-        lon, lat = _to4326(pts[:, 0], pts[:, 1])
-        uh = _hash01(np.full(len(pts), key), np.arange(len(pts), dtype=np.uint64), 5)
-        yaw0 = math.degrees(dmath.atan2(float(u[1]), float(u[0])))
-        xs.append(lon)
-        ys.append(lat)
-        hs.append(4.2 + 2.3 * uh)
-        yaws.append(yaw0 + (uh - 0.5) * 24.0)
-        ranks.append(uh * 0.18)
-        us.append(uh)
-    if not xs:
-        return _empty()
-    lon, lat = np.concatenate(xs), np.concatenate(ys)
-    height = np.concatenate(hs).astype(np.float32)
-    yaw = np.concatenate(yaws).astype(np.float32)
-    rank = np.concatenate(ranks).astype(np.float32)
-    u = np.concatenate(us)
-    if len(lon) > ORCHARD_CELL_MAX:
-        keep = np.sort(np.argsort(rank, kind="stable")[:ORCHARD_CELL_MAX])
-        lon, lat, height, yaw, rank, u = lon[keep], lat[keep], height[keep], yaw[keep], rank[keep], u[keep]
-    group = np.full(len(lon), G_DECIDUOUS, np.uint8)
-    group = regional(group, height, lat, lon, np.full(len(lon), WC["crop"], np.uint8), u)
-    return Items(lon, lat, height, (0.12 * height + 1.0).astype(np.float32),
-                 np.full(len(lon), KIND_TREE, np.uint8), group, rank, yaw, np.ones(len(lon), np.float32))
+        yield pts, u, _hash01(np.full(len(pts), key), np.arange(len(pts), dtype=np.uint64), 5)
 
 
 # Vineyards (Overture land_use class vineyard; the asset survey's #11): Italy's grape_vine_group, three rows 2.45 m

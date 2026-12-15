@@ -643,6 +643,11 @@ def build(frame, feats_list, elev, centre, urban_fn=None, window=WINDOW_M, decks
             w = driving_width(spec)
             # A narrow street gets the stock game's ~20 cm precision instead of a 60 cm corner cut.
             tolerance = min(SIMPLIFY_M, max(0.1, w * 0.035))
+            if spec.france and spec.oneway and not spec.link and spec.cls in ("motorway", "trunk"):
+                # Keep the fitted mainline bend in the traffic graph. RDP
+                # otherwise discards 30–50 cm of the driving curve in one
+                # chord. Straight sections still use the usual edge budget.
+                tolerance = min(tolerance, .08)
             for k in _rdp(p, tolerance):
                 sk = round(float(s[k]), 2)
                 if not any(abs(sk - m) < 0.05 for m in marks):

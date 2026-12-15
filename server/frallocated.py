@@ -145,7 +145,20 @@ def _parts(f, i, default):
         if not n and fw and bw:
             n = fw + bw + (roadlanes.count(tags.get('lanes:both_ways')) or 0)
         result.append((float(a), float(b), n if n and n <= 12 else default, tags))
-    return sorted(result, key=lambda q:(q[0], q[1]))
+    # Preserve holes in the linear reference as their own unknown ranges.
+    # Otherwise two mapped ways on opposite sides of a missing record look
+    # contiguous. Only a known three-lane total and agreeing neighbours may
+    # fill a short hole, using the native classifier's ordinary distance cap.
+    ordered = []
+    pos = 0.
+    for part in sorted(result, key=lambda q: (q[0], q[1])):
+        if part[0] > pos + 1e-6:
+            ordered.append((pos, part[0], default, {}))
+        ordered.append(part)
+        pos = part[1]
+    if ordered and pos < 1. - 1e-6:
+        ordered.append((pos, 1., default, {}))
+    return ordered
 
 
 def _axis(frame, f, i):

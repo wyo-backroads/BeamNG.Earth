@@ -4223,7 +4223,8 @@ class Server:
                          if french_town else None)
                 props.extend(places.tile_rows(anchor.frame, box, self.mapdata, elev, near_roads, self.country(anchor),
                                               clearance=clearance[0] if clearance else None,
-                                              french_yards=yards, obstacles=sign_obstacles, occupied=props, fuel=fuel))
+                                              french_yards=yards, obstacles=sign_obstacles, occupied=props, fuel=fuel,
+                                              yard_ground=drawn_ground))
             except fast.NativeMissing:
                 raise
             except Exception as ex:

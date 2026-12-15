@@ -35,7 +35,7 @@ FORMAT = 2                  # (2: the OSM road tags' build in the key, joined at
 # the bends were rounded: read from the rounded lines instead, a slip road's mouth stood elsewhere and one building of
 # an I-83 tile was cut differently, 2026-11-12)
 STATE = ("_lanes_built", "_rails_built", "_osm_built", "_rail_nodes", "_sign_nodes", "_road_revision",
-         "_lane_section_joints")
+         "_lane_section_joints", "_rail_review")
 MEMOS = ("_xy_in", "_centres", "_boxes", "_boxes_in", "_ll_boxes", "_lonlat_boxes", "_feature_boxes", "_ecef",
          "_id_pos", "_ids_at")      # pure in the arrays, made again when asked for: not kept
 FIELDS = ("layer", "ids", "kind", "part_off", "ring_off", "coord_off", "lonlat", "en", "own", "clipped", "attrs", "rules")

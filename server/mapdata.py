@@ -78,6 +78,7 @@ import rangeread
 import revisit
 import levelways
 import roadsmooth
+import railvisibility
 import staging
 import xproc
 
@@ -692,12 +693,22 @@ class MapData:
         memory, never on the object other threads may be reading (a join sets its columns one at a time: a reader
         took some of one join and some of another, R4 of ~/bnge-tests/manifestaudit). The layer itself when none is
         due (the usual case: one join a build, at the decode)."""
+        # Visibility may have filtered the last rail using only Overture while a shard was absent.
+        # A late join can *restore* a preserved line as well as retire it. Re-read the original arrays
+        # and derive the whole cell again, never join on the reduced set. Failed reads use STAND_IN_S.
+        pending = layer == "roads" and getattr(feats, "_rail_review", False)
+        if (pending and getattr(feats, "_bnge_fallback", None) is None
+                and self.rail_tags is not None and self.rail_tags.version() is not None):
+            frame = geodesy.EnuFrame(*key.center(), 0.0)
+            entry, _, _ = self._decoded_layer(key, layer, "demand", frame)
+            return entry[0]
         if layer != "roads" or feats is None or not len(feats) or not self._joins_due(feats):
             return feats
         import copy
         c = copy.copy(feats)                # (its own __dict__, attrs and rules; the arrays shared, never changed)
         c.attrs, c.rules = dict(feats.attrs), dict(feats.rules)
-        self._rails(key, layer, c)
+        if not pending:
+            self._rails(key, layer, c)
         self._lanes(key, layer, c)
         self._drive(key, layer, c)
         if all(c.__dict__.get(f) == feats.__dict__.get(f) for f in ("_rails_built", "_lanes_built", "_drive_built")):
@@ -757,6 +768,8 @@ class MapData:
         import frmotorwaylanes
         switches = [levelways.ON, lanesections.ON, roadsmooth.ON, roadsmooth.G2_ON, roadsmooth.RAIL_ON,
                     roadsmooth.SWITCH_PIN_ON, railtags.LANES_ON]
+        if asks["rail_tags"] and railvisibility.hidden():
+            switches.append(railvisibility.identity())
         if lanesections.ON and frmotorwaylanes.identity():
             switches.append(frmotorwaylanes.identity())
         try:
@@ -1001,6 +1014,8 @@ class MapData:
              "osmtags": self.osm_tags_build(network=False),
              "gradesep": (gradesep.VERSION, gradesep.MODE) if gradesep.TUNNELS else None,
              "osmfuel": OSM_POI_VERSION if OSM_FUEL else False}
+        if railvisibility.hidden():
+            v["rail_visibility"] = railvisibility.identity()
         st = getattr(self, "station_tags", None)
         if st is not None:                      # (the chargers' capacity and charge points: the weekly build in use)
             v["stations"] = st.known()
@@ -1988,6 +2003,7 @@ class MapData:
                 f = self._dec_load(key, layer, dec) if dec is not None else None
                 made = f is None
                 osm_ok = True
+                rail_review = False
                 if made:
                     f = mapgeom.Features.from_arrays(layer, arrays, "")
                     moved = False
@@ -2005,6 +2021,12 @@ class MapData:
                     self._rails(key, layer, f, **({"built": vers["rail_tags"]} if "rail_tags" in vers else {}))
                     self._lanes(key, layer, f, **({"built": vers["lane_tags"]} if "lane_tags" in vers else {}))
                 if made and layer == "roads":
+                    if railvisibility.hidden():
+                        # Shared by PMTiles, parquet fallback and CIP. Filter before crossing promotion,
+                        # smoothing, grading, exclusions, station props and near/far railway geometry.
+                        rail_review = (getattr(self, "rail_tags", None) is not None and "_rails_built" not in f.__dict__
+                                       and "subtype" in f.attrs and bool((np.asarray(f.attrs["subtype"]) == "rail").any()))
+                        f = railvisibility.filter_layer(f, frame)
                     f = levelways.promote(f, frame)         # (a street mapped as a footway over a level crossing: a road)
                     # (a merged highway's own lane sections as their own pieces, before the bends are rounded:
                     # lanesections.py, from PR #880)
@@ -2012,6 +2034,8 @@ class MapData:
                     f = self._lane_sections(key, layer, kind, frame, f, ctx, bad)
                     osm_ok = osm_ok and not bad
                     f = roadsmooth.smooth(f, frame)         # (bends as arcs, not corners: roadsmooth.py)
+                    if rail_review:
+                        f.__dict__["_rail_review"] = True
                     if (dec is not None and osm_ok and revisit.thread_faults() == read_faults
                             and revisit.thread_lidar_faults() == read_lidar):
                         self._dec_store(key, layer, dec, f, ctx, vers)

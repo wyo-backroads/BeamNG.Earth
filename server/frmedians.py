@@ -13,7 +13,7 @@ import roads
 
 # Restart override for comparing the same road tiles. Mapped objects use their own path.
 INFER = os.environ.get('BNE_FR_FORCE_MOTORWAY_MEDIANS', 'on').lower() not in {'off','false','0'}
-VERSION = 'fr-medians-7-taper-clearance-j11-' + ('on' if INFER else 'off')
+VERSION = 'fr-medians-8-profile-' + ('on' if INFER else 'off')
 CLASSES = {'trunk', 'primary', 'secondary', 'tertiary'}
 PAIR_MIN_M = 18.
 PAIR_GAP_M = (1.0, 16.)
@@ -369,6 +369,7 @@ def context(paths, seen):
                 spec.split_branch = any(n in split_nodes and a in (0., 1.) for n, a, _ in _nodes(*seen[fid][:2]))
     _external_merges(out)
     _outside_lane(out, seen, shared)
+    _compact_mainline(out, seen, shared)
     return _paired_layout(out, seen, shared), shared
 
 
@@ -498,6 +499,50 @@ def _outside_lane(paths, seen, reserved):
             paired.__dict__.update(spec.__dict__)
             paths[k] = (fid, paired, path, lon)
             reserved[fid] = paired
+
+
+class CompactThree(CorridorSpec):
+    # Three 3.3 m running lanes, on the same physical pavement. The
+    # median edge stays close to the inner line of a two-lane motorway.
+    compact_three = True
+    balance_inner = True
+
+
+def _compact_mainline(paths, seen, reserved):
+    """Reconcile unplaced, inferred 3-lane sections with an actual opposing road.
+
+    A symmetric 13–18 m estimate can paint running lanes on top of each
+    other. Use only a sustained opposing pair with room to carry the full
+    strip outwards. Narrow, measured and explicitly placed lanes stay put.
+    """
+    import roadpairs
+    import lanesections
+    through = [row for row in paths if isinstance(row[1], CorridorSpec)
+               and row[1].cls in ('motorway', 'trunk') and row[1].oneway
+               and not row[1].link and category(row[1]) == 'A' and row[1].lanes in (2, 3)]
+    if len(through) < 2:
+        return
+    for k, (fid, sp, p, lon) in enumerate(paths):
+        if ((fid in reserved and not isinstance(reserved[fid], CompactThree))
+                or fid not in seen or not isinstance(sp, CorridorSpec)
+                or sp.cls not in ('motorway', 'trunk') or sp.lanes != 3 or sp.link or not sp.oneway
+                or sp.width < 12.7 or category(sp) != 'A' or (sp.kmh or 0.) < 80.):
+            continue
+        f, i = seen[fid][:2]
+        if (roads._osm(f, 'width', i) is not None or roads.mapped_rule_width(f, i) is not None
+                or (lanesections.profile(f, i) or {}).get('extra')
+                or any((tags or {}).get(key) for *_, tags in roads.lane_tag_parts(f, i)
+                       for key in ('placement', 'placement:forward', 'placement:backward',
+                                   'width:lanes', 'turn:lanes'))):
+            continue
+        peers = [r for r in through if compatible(sp, r[1])]
+        spacing = roadpairs.opposing_spacing(peers, max_spacing=11.6, min_run=30.)
+        if not 9. <= spacing.get(fid, 0.) <= 11.6:
+            continue
+        fitted = CompactThree(*sp)
+        fitted.__dict__.update(sp.__dict__)
+        paths[k] = (fid, fitted, p, lon)
+        reserved[fid] = fitted
 
 
 class PairedLink(CorridorSpec):

@@ -14,7 +14,7 @@ import vegoverhaul
 
 GROUPS = ('fr_crop_cereal', 'fr_crop_maize', 'fr_crop_sunflower')
 HEIGHTS = (.9, 1.7, 1.3)
-CACHE_KEY = '-fr-crops8'
+CACHE_KEY = '-fr-crops9'
 # Overlap the mature rows slightly along their ends. The footprints only
 # shrink at field boundaries and around obstacles.
 ALONG_M = 33.0
@@ -63,9 +63,11 @@ def open_fields(feats):
     cls = attrs.get('class')
     farm = (feats.kind == 3) & (cls == 'farmland')
     tagged, subtype = attrs.get('tags'), attrs.get('subtype')
-    known = (feats.kind == 3) & np.isin(cls, tuple(farmmask.MANAGED_OPEN))
+    known = (feats.kind == 3) & np.isin(cls, tuple(farmmask.NON_ARABLE))
     for i in np.flatnonzero(farm):
-        if vegoverhaul.ON:
+        if farmmask.managed_field(feats, i):
+            known[i] = True
+        elif vegoverhaul.ON:
             tags = farmmask.crop_tags(feats, i)
             known[i] = bool(tags.get("crop") or tags.get("produce") or farmmask.other_cultivation(feats, i, tags))
         else:

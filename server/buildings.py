@@ -5974,7 +5974,11 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
     theatre_exclusions = ()
     service_areas = ()
     crossings = {}
+    toll_ground = None
     if historic is not None:
+        import frstructureowners
+        toll_ground = frstructureowners.toll_ground(frame, (x0, y0, x1, y1), layers, skip, carriageways,
+                                                     bridges_xy, decks, water_xy)
         import frservicebuildings
         service_areas = frservicebuildings.sites(frame, (x0, y0, x1, y1))
         if service_areas:
@@ -6355,6 +6359,9 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
                 continue
             is_ml = "src_dataset" in a and str(a["src_dataset"][i]) != "OpenStreetMap"
             if is_ml and _ml_false(ring, bridges_xy, water_xy, ml_roads_xy if ml_roads_xy is not None else roads_xy):
+                continue
+            if (toll_ground is not None and not bparts and _on_support(ring, supports) is None
+                    and toll_ground.rejects(ring, f, i, at, elev)):
                 continue
             if key is not None:
                 seen.add(key)
@@ -8283,7 +8290,7 @@ def far_toll_roof_stamp(frame, box):
         return ()
     import frtollsource
 
-    return ('fr-toll-far-roofs-v5', frtollsource.version())
+    return ('fr-toll-far-roofs-v6', frtollsource.version())
 
 
 def stock_toll_roof_ids(frame, box, layers, *, compact=None, claims=None):
@@ -8376,7 +8383,6 @@ def _compact_toll_fallbacks(frame, box, ground, roofs, carriageways, decks):
     import geotiles
     import revisit
     from frtolls import ROOF_CLEARANCE
-    from polygon import Path
 
     x0, y0, _, _ = box
     origin = np.array([x0, y0])
@@ -8409,10 +8415,9 @@ def _compact_toll_fallbacks(frame, box, ground, roofs, carriageways, decks):
             continue
         if np.any(np.diff(np.sort(offsets[:, 0])) > STOCK_TOLL_FALLBACK_BAY_M):
             continue
-        x, y = np.meshgrid(np.arange(low[0] - x0, high[0] - x0, 4.),
-                           np.arange(low[1] - y0, high[1] - y0, 4.))
-        probes = np.column_stack((x.ravel(), y.ravel()))
-        probes = probes[Path(exterior).contains_points(probes)]
+        probes = fast._ef.ground_probes(exterior, 1.)
+        if not len(probes):
+            continue
         try:
             heights, = _ground_up(frame, x0, y0, ground, [np.vstack((posts, exterior, probes))])
         except dem.DemUnavailable:

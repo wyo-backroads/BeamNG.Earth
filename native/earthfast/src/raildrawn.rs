@@ -209,3 +209,83 @@ pub fn rail_drawn_cols<'py>(py: Python<'py>, n: usize, subtype: Option<PyReadonl
     }
     Ok((plain.into_pyarray(py), bridges.into_pyarray(py), wout.into_pyarray(py)))
 }
+
+/// Visibility needs stronger evidence than the majority vote used to choose the wear texture.
+/// Take the union of the mapped intervals. Overlapping flags never make a partly live way disappear.
+fn entirely_abandoned(spans: &mut [(f64, f64)]) -> bool {
+    spans.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+    let mut through: f64 = 0.0;
+    for &(a, b) in spans.iter() {
+        if !(0.0 <= a && a <= through && a < b && b <= 1.0) {
+            return false;
+        }
+        through = through.max(b);
+    }
+    through == 1.0
+}
+
+/// Rows to remove before deriving any railway or road output. A current explicit way classification
+/// overrides a historical flag. Preserve tourist and museum lines and ambiguous status combinations.
+/// Even when an abandoned way also carries a path, this mask may only remove its *rail* record.
+#[pyfunction]
+#[pyo3(signature = (rail, railway, usage, preserved, flags))]
+pub fn rail_abandoned_mask<'py>(
+    py: Python<'py>, rail: PyReadonlyArray1<'py, bool>, railway: Option<PyReadonlyArray2<'py, u32>>,
+    usage: Option<PyReadonlyArray2<'py, u32>>, preserved: Option<PyReadonlyArray2<'py, u32>>,
+    flags: Option<Flags<'py>>,
+) -> PyResult<Bound<'py, PyArray1<bool>>> {
+    let rail = rail.as_array();
+    let n = rail.len();
+    let way = railway.as_ref().map(|a| Col::new(a, n, "railway")).transpose()?;
+    let use_ = usage.as_ref().map(|a| Col::new(a, n, "usage")).transpose()?;
+    let historic = preserved.as_ref().map(|a| Col::new(a, n, "preserved")).transpose()?;
+    let mut conflicting = vec![false; n];
+    let mut spans = vec![Vec::new(); n];
+    if let Some((f, s, e, v)) = &flags {
+        let (fi, start, end) = (f.as_array(), s.as_array(), e.as_array());
+        let values = Col::new(v, fi.len(), "flags")?;
+        if start.len() != fi.len() || end.len() != fi.len() {
+            return Err(PyValueError::new_err("rail_abandoned_mask: inconsistent flag lengths"));
+        }
+        for (j, &id) in fi.iter().enumerate() {
+            let i = id as usize;
+            if i >= n || !rail[i] {
+                continue;
+            }
+            let value = values.row(j);
+            if eq(value, "is_disused") || eq(value, "is_under_construction") {
+                conflicting[i] = true;
+            }
+            if eq(value, "is_abandoned") {
+                spans[i].push((start[j], end[j]));
+            }
+        }
+    }
+    let mut drop = vec![false; n];
+    for i in 0..n {
+        if !rail[i] || conflicting[i] {
+            continue;
+        }
+        let usage = use_.as_ref().map_or(&[][..], |v| v.row(i));
+        let preserved = historic.as_ref().map_or(&[][..], |v| v.row(i));
+        if eq(usage, "tourism") || eq(usage, "heritage") || (!preserved.is_empty() && !eq(preserved, "no")) {
+            continue;
+        }
+        let status = way.as_ref().map_or(&[][..], |v| v.row(i));
+        drop[i] = eq(status, "abandoned") || (status.is_empty() && entirely_abandoned(&mut spans[i]));
+    }
+    Ok(drop.into_pyarray(py))
+}
+
+#[cfg(test)]
+mod status_tests {
+    use super::entirely_abandoned;
+
+    #[test]
+    fn fragmented_flags_must_cover_the_way() {
+        assert!(entirely_abandoned(&mut [(0.25, 1.0), (0.0, 0.5)]));
+        assert!(!entirely_abandoned(&mut [(0.0, 0.9), (0.0, 0.9)]));
+        assert!(!entirely_abandoned(&mut [(0.0, 0.4), (0.41, 1.0)]));
+        assert!(!entirely_abandoned(&mut []));
+    }
+}

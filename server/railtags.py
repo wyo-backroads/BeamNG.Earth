@@ -30,22 +30,26 @@ ON = os.environ.get("BNE_RAILTAGS", "on") != "off"
 SHARD_ZOOM = 7
 SHARD_RETRY_S = 600             # a shard that could not be had: asked again after this long (not by every tile meanwhile)
 COLUMNS = ("railway", "gauge", "electrified", "service", "usage", "highway")    # (highway: a rail trail, railways.drawn)
-# Tags read only with BNE_RAIL_LIFECYCLE (railways.heritage: a heritage line keeps its level crossings; road revamp
-# R1h): joined (attrs osm_<tag>) and part of the shared decisions' shard slices (decisions._shard_slice) only then, so
-# with the switch off a shard carrying them changes neither the cached road layers nor the decisions' digests.
+# Both lifecycle crossings and visibility need heritage status. Include it in the shared
+# decisions' shard digest only when one of those policies reads it.
 LIFECYCLE_ON = os.environ.get("BNE_RAIL_LIFECYCLE", "off") == "on"     # (railways.RAIL_LIFECYCLE's switch)
 LIFECYCLE_TAGS = ("railway:preserved",)
 
 
+def _heritage_tags():
+    import railvisibility
+    return LIFECYCLE_ON or railvisibility.hidden()
+
+
 def rail_columns():
-    """The OSM tags RailTags.join adds as attrs (osm_<tag>): COLUMNS, and LIFECYCLE_TAGS with BNE_RAIL_LIFECYCLE."""
-    return COLUMNS + LIFECYCLE_TAGS if LIFECYCLE_ON else COLUMNS
+    """The OSM tags RailTags.join adds as attrs (osm_<tag>): COLUMNS, and LIFECYCLE_TAGS if read."""
+    return COLUMNS + LIFECYCLE_TAGS if _heritage_tags() else COLUMNS
 
 
 def slice_tags(t):
     """A way's tags t as the shared decisions' slices read them (decisions._shard_slice): without LIFECYCLE_TAGS
-    unless BNE_RAIL_LIFECYCLE is on."""
-    if LIFECYCLE_ON or not isinstance(t, dict) or not any(k in t for k in LIFECYCLE_TAGS):
+    unless the running configuration reads them."""
+    if _heritage_tags() or not isinstance(t, dict) or not any(k in t for k in LIFECYCLE_TAGS):
         return t
     return {k: v for k, v in t.items() if k not in LIFECYCLE_TAGS}
 

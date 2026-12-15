@@ -69,7 +69,7 @@ def version():
         digest = hashlib.sha256(DATA.read_bytes()).hexdigest()[:16]
     except OSError:
         digest = 'missing'
-    return 'fr-road-controls-1:' + digest
+    return 'fr-road-controls-2:' + digest
 
 
 def nearby(frame, box, halo=HALO):
@@ -437,10 +437,98 @@ def _warning(road, sign, hazard, code, ident, source):
                  shift=2., plate=('M1', lead) if lead < desired else None)
 
 
-def _passage_events(roads, pins, controls, way_ids):
-    for chain, entries in _passages(roads):
+def _priority_spans(roads, controls):
+    """Source merge recovery. A short priority way may be just an interior
+    interval of one much longer rendered road, carrying a different ID.
+    Require both ends AND both heading anchors, no parallel match, usable
+    waiting room on each side and a genuinely two-way single-file section.
+    """
+    for c in controls:
+        if c.code != 'priority':
+            continue
+        a, start, end, b = c.points
+        if not 8. <= dnp.norm(b-a) <= 180.:
+            continue
+        candidates = []
+        for r in roads:
+            sp = r.spec
+            if (sp.cls not in WARN or sp.oneway or sp.median or sp.link or sp.lanes not in (None, 0, 1)
+                    or not 4.25 <= sp.width <= 5.0 or r.structure or r.length < 41.):
+                continue
+            if not np.all((a >= r.line[:, :2].min(0)-1.25) & (a <= r.line[:, :2].max(0)+1.25)):
+                continue
+            at = furniture._project(r.line, c.points)
+            q, _ = furniture._at(r.line, at)
+            if dnp.norm(q[:, :2]-c.points, axis=1).max() > 1.25:
+                continue
+            sign = 1 if at[-1] > at[0] else -1
+            length = sign*(at[-1]-at[0])
+            if not 9. <= length <= 180. or min((at[1]-at[0])*sign, (at[3]-at[2])*sign) < 2.:
+                continue
+            if min(at[0],at[3]) < 16. or r.length-max(at[0],at[3]) < 16.:
+                continue
+            if (dnp.dot(_unit(start-a), _unit(q[1,:2]-q[0,:2])) < .92
+                    or dnp.dot(_unit(b-end), _unit(q[3,:2]-q[2,:2])) < .92):
+                continue
+            candidates.append((r, sign, at, q, length))
+        if len(candidates) != 1:
+            continue
+        r, sign, at, q, length = candidates[0]
+        arc = furniture._arclen(r.line)
+        lo, hi = sorted((at[0], at[3]))
+        path = np.vstack((q[0], r.line[(arc > lo+.05) & (arc < hi-.05)][::sign], q[-1]))
+        centre = Road('priority-'+c.ident, r.spec, path, length)
+        # Keep entry geometry in source order so directional mapped pins
+        # continue to be interpreted in the source's own orientation.
+        entries = []
+        for pos, point, sense in ((at[0], q[0], sign), (at[-1], q[-1], -sign)):
+            approach = np.vstack((r.line[arc < pos-.05], point)) if sense > 0 else np.vstack(
+                (point, r.line[arc > pos+.05]))
+            entries.append((Road(r.fid, r.spec, approach, float(furniture._arclen(approach)[-1])), sense))
+        yield [(centre, 1)], entries
+
+
+def _passage_visible(chain, entries, signals):
+    # Both waiting drivers must see across the complete shared corridor.
+    # Check the chord against its narrowest part and against crest heights.
+    ends = [_at(r.directed(sense), r.length-8.)[0] for r, sense in entries]
+    line = np.vstack((ends[0], *(r.directed(s) for r, s in chain), ends[1]))
+    a, b = line[0], line[-1]
+    ray = b[:2]-a[:2]
+    length = float(dnp.norm(ray))
+    if length < 15. or not np.isfinite(line).all():
+        return False
+    along = dnp.matmul(line[:, :2]-a[:2], ray)/(length*length)
+    gap = dnp.norm(line[:, :2]-(a[:2]+along[:, None]*ray), axis=1)
+    if (np.min(np.diff(along)) < -1.75/length
+            or gap.max() > min(r.spec.width for r, _ in chain)*.5-.45
+            or (line[:, 2]-(a[2]+along*(b[2]-a[2]))).max() > .90):
+        return False
+    if signals is not None and len(signals):
+        delta = np.asarray(signals)[:, :2]-a[:2]
+        t = np.clip(dnp.matmul(delta, ray)/(length*length), 0., 1.)
+        if (dnp.norm(delta-t[:, None]*ray, axis=1) < 12.).any():
+            return False
+    return True
+
+
+def _passage_events(roads, pins, controls, way_ids, signals=None, audit=None):
+    import itertools
+    for chain, entries in itertools.chain(_passages(roads), _priority_spans(roads, controls)):
         winner = _priority(chain, entries, pins, controls, way_ids)
-        key = 'passage-'+','.join(r.fid for r, _ in chain)+'-'+','.join(r.fid for r, _ in entries)
+        key = ('passage-'+','.join(sorted(r.fid for r, _ in chain))
+               +'-'+','.join(sorted(r.fid for r, _ in entries)))
+        # IISR 4 art. 64. Longer alternats need a traffic study.
+        if sum(r.length for r, _ in chain) > 50.:
+            winner, reason = 0, 'over 50 m'
+        elif not _passage_visible(chain, entries, signals):
+            winner, reason = 0, 'signal or incomplete mutual visibility'
+        elif not winner:
+            reason = 'no unambiguous directional evidence'
+        else:
+            reason = 'confirmed priority'
+        if audit is not None:
+            audit.append((key, reason))
         for i, (r, sign) in enumerate(entries):
             if winner:
                 code = 'C18' if winner == (1 if i == 0 else -1) else 'B15'
@@ -548,7 +636,7 @@ def _combine(candidates, records, sites):
 
 
 def plans(frame, roads, box, *, cells=(), way_ids, crosswalks=(), records=(), mapped_sites=(),
-          bridge_parts=(), underpasses=(), french_crossings=(), signals=None):
+          bridge_parts=(), underpasses=(), french_crossings=(), signals=None, passage_audit=None):
     """Return road-relative requests. The shared mount pass checks France,
     ownership, sight lines, terrain and the two installations of each pair."""
     controls = nearby(frame, box)
@@ -585,6 +673,6 @@ def plans(frame, roads, box, *, cells=(), way_ids, crosswalks=(), records=(), ma
             event = _end(c, [r for r in streets if not r.structure], cells)
             if event:
                 candidates.append(event)
-    candidates.extend(_passage_events(streets, sites, controls, way_ids))
+    candidates.extend(_passage_events(streets, sites, controls, way_ids, signals, passage_audit))
     candidates.extend(_pedestrians(streets, crosswalks, french_crossings, signals))
     return _combine(candidates, records, sites)

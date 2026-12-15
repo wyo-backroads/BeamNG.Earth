@@ -17,7 +17,7 @@ def version():
     import frparkingevents
     import frrestrictionevents
     import frwarningevents
-    return ':'.join(('fr-panels-1', 'native' if hasattr(fast._ef, 'sign_stations') else 'off',
+    return ':'.join(('fr-panels-2', 'native' if hasattr(fast._ef, 'sign_stations') else 'off',
                      frwarningevents.VERSION, frboardevents.version(), frrestrictionevents.version(),
                      frparkingevents.version(), frallocated.sign_version()))
 
@@ -75,8 +75,8 @@ def _duplicate(event, q, travel, existing):
 def place(events, roads, box, mesh, *, country_at, ground=None, obstacles=None,
           decks=(), guardrails=(), pavement_rings=(), records=(), props=(), audit=None):
     """Join events with placement context. Keep explicit records first.
-    A related group is accepted atomically within the owning tile. Other
-    tiles own their own supports and must independently pass clearance.
+    The midpoint of a passage owns both controls, even across a tile seam.
+    Unrelated events retain ordinary support ownership.
     """
     from functools import partial
     import geotiles
@@ -107,8 +107,23 @@ def place(events, roads, box, mesh, *, country_at, ground=None, obstacles=None,
         # We never treat two adjacent boards as a stack without an explicit
         # lower register. A paired passage must have both distinct controls.
         codes = {e.code for e in batch.values()}
-        if codes & {'B15', 'C18'} and codes != {'B15', 'C18'}:
-            continue
+        fit_context = clearance
+        paired = bool(codes & {'B15', 'C18'})
+        if paired:
+            from dataclasses import replace
+            if len(batch) != 2 or codes != {'B15', 'C18'}:
+                continue
+            poses = [signpanels.stations(e, 30.) for e in batch.values()]
+            if not all(poses):
+                continue
+            a, b = [np.array(p[0][2:4]) for p in poses]
+            if not geotiles.box_owns(box, *((a+b)*.5)):
+                continue
+            # Preflight both installations in the same terrain, obstacle
+            # and geometry context. Keep non-owner placements bounded.
+            if not terrain.visible(a, b, .35) or not clearance.rails.visible(a, b, .35):
+                continue
+            fit_context = replace(clearance, box=(box[0]-115., box[1]-115., box[2]+115., box[3]+115.))
         for event in batch.values():
             width, height, regs = frpanelmesh.layout(event)
             offsets = np.array((-.31, .31) if width > 1.45 else (0.,)) * width
@@ -119,10 +134,10 @@ def place(events, roads, box, mesh, *, country_at, ground=None, obstacles=None,
             margin = 1.20 if event.fast else .63
             x, y, _, u, v = poses[0][2:7]
             nominal = np.array([x,y]) + np.array([v,-u])*event.side*((event.width+width)*.5+margin)
-            if not geotiles.box_owns(box, *nominal):
+            if not paired and not geotiles.box_owns(box, *nominal):
                 note(event, 'other owner')
                 continue
-            fit = signpanels.mount(event, poses, width, clearance, mesh,
+            fit = signpanels.mount(event, poses, width, fit_context, mesh,
                                    partial(_supports, terrain, offsets, event.fast),
                                    margin=margin, setbacks=(0., .85, 1.70, 2.65))
             if fit is None:
@@ -170,9 +185,73 @@ def place(events, roads, box, mesh, *, country_at, ground=None, obstacles=None,
     return result
 
 
+def roundabout_warnings(roads, entries, signals, records, *, rings=None, mapped=()):
+    """AB25 precedes an actual yielding entry (IISR 3 art. 42-10).
+    Follow its directed approach across unambiguous joins only. A mapped
+    AB25, including a shared stack, keeps priority across owner boundaries.
+    """
+    import furniture
+    import islands
+    import frprioritywarning
+    import roundabouts
+    if not entries or not roundabouts.enabled():
+        return []
+    rings = rings if rings is not None else islands.ring_fids(roads)
+    graph = local.RoadGraph(roads, {}, rings)
+    explicit = [(np.asarray(r['pos'][:2]), np.asarray(r['into'][:2])) for r in records
+                if 'AB25' in (r.get('codes') or (r.get('code'),)) and 'pos' in r and 'into' in r]
+    pins = [site for site in mapped if any(face.code == 'AB25' for face in site.faces)]
+    events = []
+    for fid, spec, outward, half in entries:
+        if spec.cls in ('service', 'living_street') or (spec.oneway and not spec.dir):
+            continue
+        mouth = outward[0, :2]
+        arms = graph.arms(mouth, islands.JOIN_APPROACH_M)
+        if not any(a.ring and abs(a.vertex[2]-outward[0, 2]) <= 1.15 for a in arms):
+            continue
+        if signals is not None and len(signals) and (dnp.norm(np.asarray(signals)[:, :2]-mouth, axis=1) < 14.).any():
+            continue
+        arm = next((a for a in arms if not a.ring and a.allows(False) and graph.ids[a.part] == fid
+                    and dnp.dot(a.line[1,:2]-a.vertex[:2], outward[1,:2]-mouth) > 0.), None)
+        if arm is None:
+            continue
+        desired = 50. if spec.urban else 150.
+        line = local._approach_line(graph, arm, desired+half+35., True, True)[::-1]
+        length = float(furniture._arclen(line)[-1])
+        hazard = length-half
+        distance = min(desired, 5.*int((hazard-3.)/5.))
+        if distance < (20. if spec.urban else 25.):
+            continue
+        def covers(point, heading=None, pin=None):
+            station, _, axis, gap = frprioritywarning._course(line, point)
+            if gap > spec.width*.5+5. or not 2. < length-station < desired+80.:
+                return False
+            if heading is not None:
+                return dnp.dot(heading, axis) > .75
+            return frprioritywarning._direction(pin, axis, -arm.sense)
+        if (any(covers(point, into) for point, into in explicit)
+                or any(covers(np.asarray(p.xy), pin=p) for p in pins)):
+            continue
+        # The nearest support is allowed to move around other instructions.
+        # A reduced lead always receives a measured M1 distance.
+        event = signpanels.Event(f'AB25/{fid}/{arm.sense}', 'AB25', line, hazard-distance,
+                                 spec.width, 'French yield at circulating ring',
+                                 shift=min(16., distance-17.), plate=('M1', distance) if distance < desired else None)
+        events.append(event)
+    return events
+
+
+def _roundabout_events(frame, roads, box, entries, signals, records, rings, mapped_sites):
+    import frregulatorysigns
+    if not entries or not rings:
+        return []
+    pins = frregulatorysigns.nearby(frame, box, halo=245.)
+    return roundabout_warnings(roads, entries, signals, records, rings=rings, mapped=(*pins, *mapped_sites))
+
+
 def add(frame, roads, box, mesh, *, cells, tile, elev, urban, widths, route_roads, way_ids,
         route_tags, local_plans, roundabouts, crosswalks, signals, french_crossings, mapped_sites,
-        bridge_parts, underpasses, records, merge_layouts=(), **clearance):
+        bridge_parts, underpasses, records, merge_layouts=(), roundabout_entries=(), **clearance):
     import fast
     import roadrecovery
     if not hasattr(fast._ef, 'sign_stations'):
@@ -190,6 +269,8 @@ def add(frame, roads, box, mesh, *, cells, tile, elev, urban, widths, route_road
     queue('French signed restrictions', frrestrictionevents.plans, frame, roads, box, cells=cells,
           way_ids=way_ids, crosswalks=crosswalks, signals=signals, french_crossings=french_crossings,
           mapped_sites=mapped_sites, records=records, bridge_parts=bridge_parts, underpasses=underpasses)
+    queue('French roundabout warnings', _roundabout_events, frame, roads, box, roundabout_entries, signals,
+          records, roundabouts, mapped_sites)
     queue('French signed passing lanes', frallocated.signs, frame, roads, box, cells=cells, way_ids=way_ids)
     queue('French lane and grade warnings', frwarningevents.plans, frame, cells, box, elev,
           chunks=bridge_parts, context=roads, urban=urban, widths=widths, route_roads=route_roads, tile=tile,

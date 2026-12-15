@@ -163,12 +163,13 @@ def _reviewed_advance(frame, obj, advance, path, length, pavements, area, elev, 
 
     extra = obj['exit']
     metres = advance['metres']
-    distance = f'{metres:g} m'
-    main = extra.get('through_label') if advance.get('main') else None
-    if main:
-        main = dict(main, fr_lane_distance=distance)
+    import guidesight
     for shift in (0., -6., 6., -12., 12., -18., 18.):
         station = length-metres+shift
+        distance = f'{metres-shift:g} m'
+        main = extra.get('through_label') if advance.get('main') else None
+        if main:
+            main = dict(main, fr_lane_distance=distance)
         if not 0. <= station <= length-20.:
             continue
         at, travel, _ = exitsigns._station(path, station)
@@ -196,6 +197,9 @@ def _reviewed_advance(frame, obj, advance, path, length, pavements, area, elev, 
             sign = throughsigns._assembly(frame, obj, pavements, at, travel, area, elev, chunks, None,
                 side=extra['side'], distance=distance, branch_panels=panels, check_span=True, match=match)
             if sign is None or any(signlayout.overlap(sign, other) for other in occupied):
+                continue
+            if not guidesight.readable(frame, elev, sign, path, station, match[2][2].kmh, lanes,
+                                       metres-shift, chunks, occupied):
                 continue
             if controls:
                 sign.update(fr_lane_control=controls, fr_lane_positions=positions,

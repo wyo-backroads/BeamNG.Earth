@@ -2938,7 +2938,8 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
                                          walks if walks_raw is None else walks_raw, park) if french_town else None)
             props.extend(places.tile_rows(frame, box, _s.md, elev, near_roads, country,
                                           clearance=clearance[0] if clearance else None,
-                                          french_yards=yards, obstacles=sign_obstacles, occupied=props, fuel=fuel))
+                                          french_yards=yards, obstacles=sign_obstacles, occupied=props, fuel=fuel,
+                                          yard_ground=drawn_ground))
         except fast.NativeMissing:
             raise
         except Exception as ex:

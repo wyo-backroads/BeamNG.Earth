@@ -202,3 +202,7 @@ Start with Natural Cliffs and Road Cuts on, Normal detail, bundled textures and 
 - Check for sharp rectangular banks, grid teeth, seams across a rock face and holes above walls. Existing shelves, drainage gaps and grass on fill should survive. Inspect both sides of divided highways. Test the lane, shoulder and wall below a supported toe for invisible collision.
 - Follow a bend on a sloping river past a bridge or island. Inspect both banks and check that the water remains within the channel. Verify the dry bank can be driven where appropriate. Check nearby vegetation, fields, signs, barriers, lane paint and toll equipment.
 - Repeat with only one cliff option at a time and then both off. Restart the world server after changing options. A riverbank correction can remain with cliffs off. No full cache purge is needed.
+
+## Infrastructure and scenery V4
+
+Follow the [V4 checks](FRANCE_V4.md). Start the server in the extracted tester folder using `tester_france.bat`. Keep the cliff defaults and let the new plans rebuild. Drive both directions before and after a reload. Note the position, heading, sign role and any collision at a rail end, underpass, narrow bridge or toll island. Check the result after travelling away and returning. Compare fields with each vegetation setting and test the abandoned railway switch with a world server restart.

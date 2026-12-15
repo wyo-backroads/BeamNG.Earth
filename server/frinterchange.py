@@ -27,6 +27,9 @@ DIAGRAM_OFFSETS_M = (-75, 75, -150, 150)
 DIAGRAM_STATIONS = tuple(distance+offset for distance in DIAGRAM_M for offset in (0, *DIAGRAM_OFFSETS_M))
 QUERY_MARGIN_M = 3250.
 ADJACENT_BRANCH_M = 320.
+# Group close exits when the next standard one-kilometre advance can
+# compete with the preceding final. Keep both in the same query halo.
+SEQUENTIAL_M = min(1100., QUERY_MARGIN_M-max(DIAGRAM_STATIONS))
 SIGHTLINE_M = 60.
 PRINT_INSET_M = .20
 THROUGH_SIDE = .27
@@ -108,13 +111,15 @@ def _eligible(obj):
     tags = extra.get('main_tags', {})
     return (bool(extra.get('ramp_id') and extra.get('main_ids') and len(extra.get('ramp', ())) >= 2
                  and len(extra.get('approach', ())) >= 2 and extra.get('side') in (-1, 1))
-            and not frservices.names(extra['label'])
+            and (not frservices.names(extra['label']) or
+                 bool(_label(extra['label'])[2] and set(extra['label'].get('names', ()))
+                      - set(frservices.names(extra['label']))))
             and any(_label(extra['label']))
             and (not tags.get('highway') or tags['highway'] in exitsigns.MAIN_CLASSES
                  or exitsigns.is_expressway(tags)))
 
 
-def _following(frame, first, second):
+def _following(frame, first, second, limit=ADJACENT_BRANCH_M):
     a, b = first['exit'], second['exit']
     if not set(a['main_ids']).intersection(b['main_ids']):
         return None
@@ -127,7 +132,7 @@ def _following(frame, first, second):
     if near is None or near[0] > 6. or dnp.dot(travel, near[7]) < .93:
         return None
     remaining = float(dnp.norm(path[near[4]+1:] - np.vstack([near[6], path[near[4]+1:-1]]), axis=1).sum())
-    return remaining if 25. < remaining <= ADJACENT_BRANCH_M else None
+    return remaining if 25. < remaining <= limit else None
 
 
 def _groups(frame, objects):
@@ -150,9 +155,34 @@ def _groups(frame, objects):
         repeated = any(j != i and routes <= _motorway_branch(other)
                        and _following(frame, other, first) is not None for j, other in primary.items())
         yield first, group, not repeated
-    for i, group in enumerate(groups):
-        if i not in primary and i not in consumed:
-            yield group[0], group, False
+    # Pair only immediate successive numbered exits on a common directed
+    # approach. Resolve a chain of three using the closest two exits, so
+    # no exit number appears on two sequential warnings. Preserve finals.
+    other_groups = {i: group for i, group in enumerate(groups) if i not in primary and i not in consumed}
+    candidates = []
+    for i, group in other_groups.items():
+        first = group[0]
+        number = _label(first['exit']['label'])[2]
+        if len(group) != 1 or not number:
+            continue
+        later = [(gap, j) for j, other in enumerate(groups)
+                 if j != i and (gap := _following(frame, first, other[0], SEQUENTIAL_M)) is not None]
+        if not later:
+            continue
+        gap, j = min(later)
+        if j not in other_groups or len(groups[j]) != 1:
+            continue
+        second = groups[j][0]
+        other = _label(second['exit']['label'])[2]
+        if other and number != other and first['exit']['side'] == second['exit']['side']:
+            candidates.append((gap, first['id'], i, j))
+    pairs = {}
+    for _, _, i, j in sorted(candidates):
+        if i not in consumed and j not in consumed:
+            pairs[i] = groups[j]
+            consumed.update((i, j))
+    for i, group in other_groups.items():
+        yield group[0], [*group, *pairs.get(i, ())], False
 
 
 def _lonlat(frame, points):
@@ -370,7 +400,7 @@ def _place_style(frame, obj, approach, style, distances, dimensions, classes, co
         sign = trial(distance)
         if sign and clear(sign):
             return sign
-        if style == 'D42' and (sign is not None or noise is not None):
+        if style in ('D42', 'D51d') and (sign is not None or noise is not None):
             for offset in DIAGRAM_OFFSETS_M:
                 if (alternate := trial(distance+offset)) and clear(alternate):
                     return alternate
@@ -413,6 +443,9 @@ def placements(frame, objects, context, box, elev, chunks=(), left_hand=False, o
                                  tourist={sm.clean(name) for name in frhighwaysigns.tourist_names(branch['label'])}))
         if extra['ramp_id'] not in seen or len(branches) > 3:
             continue
+        sequential = (not motorway and len(branches) == 2 and len({b['number'] for b in branches}) == 2
+                      and all(b['number'] for b in branches) and len(group) == 2
+                      and _following(frame, first, group[1], SEQUENTIAL_M) is not None)
         path, ways = _extend(frame, path, extra['main_ids'], classes, context, left_hand, max(stations))
         extended = dict(first, exit=dict(extra, approach=_lonlat(frame, path), main_ids=sorted(ways), fr_bundled=True))
         projected = exitsigns._xy(frame, extended['exit']['approach'])
@@ -422,6 +455,10 @@ def placements(frame, objects, context, box, elev, chunks=(), left_hand=False, o
         through = routes or _road_refs(extra), names
         through_tourist = {sm.clean(name) for name in frhighwaysigns.tourist_names(through_label)}
         for style, distances in (('D51', NOTICE_M if motorway else ()), ('D42', DIAGRAM_M)):
+            # The distance register is the directed lead to the first
+            # exit, never the spacing between these two diversions.
+            if sequential and style == 'D42':
+                style = 'D51d'
             dimensions = _size(style, branches, through)
             if sign := _place_style(frame, extended, approach, style, distances, dimensions, classes, context, elev, left_hand,
                                     occupied, result, noise):
@@ -446,6 +483,8 @@ def _toll(mesh, x, z):
 
 
 def _size(style, branches, through, *, through_toll=False):
+    if style == 'D51d':
+        return 3.1, 3.25
     if style == 'D51':
         return 3.95, 2.04
     columns = len({branch['side'] for branch in branches})
@@ -564,8 +603,11 @@ def _diagram(mesh, sign, bottom):
         height = _row_height(branch)
         label_x = side*width*(.20 if same_side else .327)
         label_width = min(width*(.46 if same_side else .30), width-2.*(abs(label_x)+PRINT_INSET_M))
-        arrow_x = side*width*(-.069 if same_side else .13)
-        _direction_arrow(mesh, [(trunk, row+.11), (trunk+side*.24, row+.35), (arrow_x, row+.55)], .13)
+        # Cap the arm independently of label growth. Keep .22 m for
+        # the head and clearance to the first glyph on narrow panels.
+        reach = min(.83, max(.49, width*(.154 if same_side else .105)))
+        arrow_x = trunk+side*reach
+        _direction_arrow(mesh, [(trunk, row+.11), (trunk+side*.18, row+.33), (arrow_x, row+.50)], .13)
         header = row+height-.17
         if number := branch['number']:
             frhighwaysigns.exit_badge(mesh, number, label_x, header)
@@ -578,6 +620,25 @@ def _diagram(mesh, sign, bottom):
         if branch.get('toll'):
             _toll(mesh, label_x, header-.40-.28*min(3, len(branch['names'])))
         row += height
+
+
+def _sequence(mesh, sign, bottom):
+    # A single separate white warning face and distance register.
+    width, height = sign['width'], sign['height']
+    side = sign['branches'][0]['side']
+    frroadmesh.board(mesh, width, height-.73, bottom+(height+.73)/2, sm.WHITE, r=.06)
+    frroadmesh.board(mesh, width, .66, bottom+.33, sm.WHITE, r=.06)
+    frhighwaysigns.text(mesh, sign['distance'], 0., bottom+.33, .31, width-.35)
+    x = -side*.96
+    ink = sm.print_ink(sm.BLACK)
+    y = frhighwaysigns.LEGEND_Y
+    mesh.face(ink, [(x+dx, y, bottom+z) for dx, z in ((-.12,.8),(.12,.8),(.12,3.04),(-.12,3.04))])
+    for i, b in enumerate(sign['branches']):
+        z = bottom+1.53+i
+        frhighwaysigns.exit_badge(mesh, b['number'], side*.60, z)
+        # D51d uses blunt stubs, not the pointed D42 branch arrow.
+        points = [(0., -.56), (.66, -.16), (.71, .01), (.53, .05), (0., -.28)]
+        mesh.face(ink, [(x+side*dx, y, z+dz) for dx, dz in points[::side]])
 
 
 def direction_stack(through, through_toll, arm):
@@ -632,14 +693,18 @@ def draw(mesh, sign):
     if sign['interchange'] == 'D31':
         _direction_board(mesh, sign, bottom)
         return
-    frroadmesh.board(mesh, width, height, bottom+height/2, frhighwaysigns.BLUE, r=.09)
+    if sign['interchange'] == 'D51d':
+        _sequence(mesh, sign, bottom)
+    else:
+        frroadmesh.board(mesh, width, height, bottom+height/2, frhighwaysigns.BLUE, r=.09)
     for z in (bottom+.23, bottom+height-.25):
         mesh.box(sm.METAL, (0., .058, z), (width/2-.11, .034, .045))
     for off, ground in zip(sign['post_offsets'], sign['bases']):
         low = ground-sign['centre'][2]-.26
         high = bottom+height-.16
         mesh.box(sm.METAL, (off*width, .121, (high+low)/2), (.071, .076, (high-low)/2))
-    (_notice if sign['interchange'] == 'D51' else _diagram)(mesh, sign, bottom)
+    if sign['interchange'] != 'D51d':
+        (_notice if sign['interchange'] == 'D51' else _diagram)(mesh, sign, bottom)
 
 
 def mesh(placed, origin):

@@ -6,10 +6,14 @@ What changed in each release of BeamNG.Earth, newest first.
 
 ### Added
 
+- The French tester adds a World setting for abandoned railways, French guardrail anchors, freight containers, advance and oncoming-priority guidance. See [French infrastructure and scenery](docs/FRANCE_V4.md).
+
 - Vegetation overhaul adds regional tree species, additional stock vegetation, seasonal ground cover, and distant forests. The Experimental setting starts off and takes effect after restarting the world server. French custom crops remain active in both modes.
 - Mapped outdoor cemeteries in France can get terrain-fitted iron fencing along their outer boundaries where the map has no wall or fence. Mapped gates, paths, and driveways stay open. In-game verification is pending.
 
 ### Changed
+
+- Revised French divided-road protection, curve and merge paint, approach guidance, toll and pier clearance, orchard planting and course surfaces. Rebuild the native modules for the new geometry and placement checks.
 
 - French motorway forks can carry a destination through successive signed choices. Short connectors can use separate feeder diagrams and a common final direction board when the map does not assign individual lanes.
 

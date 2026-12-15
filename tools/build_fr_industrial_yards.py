@@ -130,6 +130,45 @@ def totes(detail):
     return mesh
 
 
+def container(length, detail):
+    """ISO dry box. Local +X is the door end. Dimensions include the gear."""
+    mesh = Mesh(6)
+    h, w, a = 2.591, 1.219, length / 2.
+    paint = 'blue' if length > 10 else 'orange'
+    if not detail:
+        box(mesh, paint, (0., 0., h/2.), (a, w, h/2.))
+        for y in (-.60, .60):
+            box(mesh, 'steel', (a+.002, y, h/2.), (.002, .018, 1.12))
+        return mesh
+    # A continuous folded sheet avoids one extra solid per rib. The flat
+    # backing, header and sill close the corrugations at either end.
+    box(mesh, paint, (-.026, 0., h/2.), (a-.046, w-.052, h/2.-.018))
+    n = 41 if length > 10 else 20
+    step = (length-.32)/n
+    for side in (-1, 1):
+        for i in range(n):
+            x = -a+.16+i*step
+            profile = [(x+t*step, side*(w-d)) for t, d in ((0, .048), (.37, .048), (.50, .009), (.87, .009), (1., .048))]
+            for (x0, y0), (x1, y1) in zip(profile, profile[1:]):
+                quad = [(x0, y0, .12), (x1, y1, .12), (x1, y1, h-.12), (x0, y0, h-.12)]
+                mesh.face(PREFIX+paint, quad if side < 0 else quad[::-1])
+        for z in (.065, h-.065):
+            box(mesh, paint, (0., side*(w-.041), z), (a-.085, .039, .065))
+        for end in (-1, 1):
+            box(mesh, paint, (end*(a-.084), side*(w-.065), h/2.), (.082, .061, h/2.-.08))
+            for z in (.058, h-.058):
+                box(mesh, 'steel', (end*(a-.089), side*(w-.081), z), (.089, .081, .058))
+        # Paired doors, weather seals, locking rods, handles and hinges.
+        box(mesh, 'dark', (a-.064, 0., h/2.), (.010, 1.104, 1.205))
+        box(mesh, paint, (a-.053, .552*side, h/2.), (.009, .54, 1.174))
+        for z in (.36, 1.29, 2.23):
+            box(mesh, 'steel', (a-.028, 1.084*side, z), (.012, .092, .039))
+        for y in (.205*side, .872*side):
+            box(mesh, 'steel', (a-.025, y, h/2.), (.015, .018, 1.196))
+            box(mesh, 'dark', (a-.010, y+.092*side, .933), (.009, .101, .019))
+    return mesh
+
+
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     designs = (
@@ -138,6 +177,9 @@ def main():
         ('reels', reels, (.0, .0, .68), (1.27, .60, .68)),
         ('totes', totes, (.0, .0, 1.09), (1.18, .49, 1.09)),
     )
+    designs += tuple((name, lambda detail, size=size: container(size, detail),
+                      (0., 0., 1.2955), (size/2., 1.219, 1.2955))
+                     for name, size in (('iso20', 6.058), ('iso40', 12.192)))
     for kind, build, centre, half in designs:
         name = PREFIX + kind
         collision = Mesh(6)

@@ -111,6 +111,11 @@
       "doc_url": "https://github.com/TecnaGamer/BeamNG.Earth/blob/main/docs/OSM_TAGS.md"
     },
     {
+      "key": "crossing:activation",
+      "description": "Railway ways and crossing/catenary nodes retained in the weekly OSM railway shards; not every retained value produces a distinct model.",
+      "doc_url": "https://github.com/TecnaGamer/BeamNG.Earth/blob/main/docs/OSM_TAGS.md"
+    },
+    {
       "key": "crossing:barrier",
       "description": "Railway ways and crossing/catenary nodes retained in the weekly OSM railway shards; not every retained value produces a distinct model.",
       "doc_url": "https://github.com/TecnaGamer/BeamNG.Earth/blob/main/docs/OSM_TAGS.md"
@@ -206,6 +211,21 @@
       "doc_url": "https://github.com/TecnaGamer/BeamNG.Earth/blob/main/docs/OSM_TAGS.md"
     },
     {
+      "key": "destination:symbol",
+      "description": "Exit destinations, road references and lane context used to lay out highway signs.",
+      "doc_url": "https://github.com/TecnaGamer/BeamNG.Earth/blob/main/docs/OSM_TAGS.md"
+    },
+    {
+      "key": "destination:symbol:backward",
+      "description": "Exit destinations, road references and lane context used to lay out highway signs.",
+      "doc_url": "https://github.com/TecnaGamer/BeamNG.Earth/blob/main/docs/OSM_TAGS.md"
+    },
+    {
+      "key": "destination:symbol:forward",
+      "description": "Exit destinations, road references and lane context used to lay out highway signs.",
+      "doc_url": "https://github.com/TecnaGamer/BeamNG.Earth/blob/main/docs/OSM_TAGS.md"
+    },
+    {
       "key": "direction",
       "description": "Mapped highway milestones and route/direction references.",
       "doc_url": "https://github.com/TecnaGamer/BeamNG.Earth/blob/main/docs/OSM_TAGS.md"
@@ -242,6 +262,11 @@
     },
     {
       "key": "exit_to",
+      "description": "Exit destinations, road references and lane context used to lay out highway signs.",
+      "doc_url": "https://github.com/TecnaGamer/BeamNG.Earth/blob/main/docs/OSM_TAGS.md"
+    },
+    {
+      "key": "expressway",
       "description": "Exit destinations, road references and lane context used to lay out highway signs.",
       "doc_url": "https://github.com/TecnaGamer/BeamNG.Earth/blob/main/docs/OSM_TAGS.md"
     },
@@ -358,6 +383,11 @@
     {
       "key": "milestone",
       "description": "Mapped highway milestones and route/direction references.",
+      "doc_url": "https://github.com/TecnaGamer/BeamNG.Earth/blob/main/docs/OSM_TAGS.md"
+    },
+    {
+      "key": "motorroad",
+      "description": "Exit destinations, road references and lane context used to lay out highway signs.",
       "doc_url": "https://github.com/TecnaGamer/BeamNG.Earth/blob/main/docs/OSM_TAGS.md"
     },
     {

@@ -256,7 +256,8 @@ def inspect_tile(
         if tags.get('osm_toll_mainline') and frtollsource.public(tags)
     ]
     shared = {fid: sp for fid, sp, *_ in roads_near if frmedians.protected_link(sp)}
-    paired = {fid: sp for fid, sp, *_ in roads_near if getattr(sp, 'running_width', None) or getattr(sp, 'outside_lane', False)}
+    paired = {fid: sp for fid, sp, *_ in roads_near if getattr(sp, 'running_width', None) or getattr(sp, 'outside_lane', False)
+              or getattr(sp, 'compact_three', False)}
     if franceroads.ON and deck_parts:
         deck_paths = [(fid, sp, np.c_[xy, z], lon) for fid, sp, xy, z, lon in deck_parts]
         paired = {**frmedians.deck_auxiliary(deck_paths), **paired}

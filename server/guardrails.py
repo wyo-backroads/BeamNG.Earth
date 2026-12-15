@@ -35,7 +35,9 @@ GROUPS = ("guardrail", "guardrail_start", "guardrail_end", "guardrail_back", "gu
 STOCK_GROUPS = GROUPS
 import euguardrails
 FR_PROFILES = ("fr_dba", "fr_dba_end", "fr_gba")
-ALL_GROUPS = GROUPS + euguardrails.GROUPS + FR_PROFILES
+FR_ENDS = ("guardrail_fr_anchor_start", "guardrail_fr_anchor_end")
+ALL_GROUPS = GROUPS + euguardrails.GROUPS + FR_PROFILES + FR_ENDS
+G_FR_START, G_FR_END = (ALL_GROUPS.index(name) for name in FR_ENDS)
 G_DBA, G_DBA_END, G_GBA = (ALL_GROUPS.index(name) for name in FR_PROFILES)
 ALONG_Y = (6, 7, G_DBA, G_DBA_END, G_GBA)
 
@@ -467,7 +469,7 @@ GAP_LATERAL_M = 3.5             # m: ... when its end stands this near (or less)
 
 def _deck_segments(decks):
     """Deck centre-line segments of all decks with the deck index, half width, unit, length."""
-    cols = {"a": [], "unit": [], "len": [], "half": [], "idx": []}
+    cols = {"z0": [], "z1": [], "a": [], "unit": [], "len": [], "half": [], "idx": []}
     for k, deck in enumerate(decks or ()):
         line = np.asarray(deck.get("n", ()), np.float64)
         if line.ndim != 2 or len(line) < 2 or line.shape[1] < 2:
@@ -482,6 +484,9 @@ def _deck_segments(decks):
         if not np.isfinite(width):
             width = 0.0
         n = int(keep.sum())
+        z = line[:, 2] if line.shape[1] >= 3 else np.full(len(line), np.nan)
+        cols["z0"].append(z[:-1][keep])
+        cols["z1"].append(z[1:][keep])
         cols["a"].append(a[keep])
         cols["unit"].append(d[keep] / length[keep, None])
         cols["len"].append(length[keep])
@@ -577,7 +582,7 @@ def _across_deck_lanes(a, b, za, zb, lsegs):
 def _road_segments(roads):
     """Ground carriageway segments (build_tile roads_out: (fid, spec, centreline (k, >= 2), ...)): start, unit,
     length, half width."""
-    cols = {"a": [], "unit": [], "len": [], "half": []}
+    cols = {"z0": [], "z1": [], "a": [], "unit": [], "len": [], "half": []}
     for item in roads or ():
         spec, line = item[1], np.asarray(item[2], np.float64)
         if spec is None or line.ndim != 2 or len(line) < 2:
@@ -587,6 +592,9 @@ def _road_segments(roads):
         keep = length > 1e-6
         if not keep.any():
             continue
+        z = line[:, 2] if line.shape[1] >= 3 else np.full(len(line), np.nan)
+        cols["z0"].append(z[:-1][keep])
+        cols["z1"].append(z[1:][keep])
         cols["a"].append(a[keep])
         cols["unit"].append(d[keep] / length[keep, None])
         cols["len"].append(length[keep])
@@ -713,7 +721,7 @@ def _moved(a, b, target, origin, unit):
     return move(a), move(b)
 
 
-def _relate(mid, segs, direction=None):
+def _relate(mid, segs, direction=None, *, level=None):
     """Relate a rail module to a nearby deck only when it runs along that deck.
 
     A point-only test misclassifies a guardrail on a lower road crossing under a bridge as a
@@ -734,6 +742,10 @@ def _relate(mid, segs, direction=None):
             return None
         tangent = tangent / tangent_len
         aligned = np.abs(dnp.matmul(segs["unit"], tangent)) >= PARAPET_PARALLEL_DOT
+    if level is not None and "z0" in segs:
+        t = np.clip(along / segs["len"], 0., 1.)
+        z = segs["z0"] + (segs["z1"] - segs["z0"]) * t
+        aligned &= ~np.isfinite(z) | (np.abs(z - level) <= 2.75)
     near = span & aligned & (past <= BRIDGE_SIDE_CLEARANCE_M + ALONGSIDE_REACH_M)
     if not near.any():
         return None
@@ -1422,6 +1434,43 @@ def bridge_rows(parapets, frame=None):
     return rows
 
 
+def _french_anchors(frame, rows):
+    """Replace legacy outward-projecting caps within supported steel spans.
+
+    A source cap inherits the adjacent span's rank. Use that only as an
+    exposure hint. A clipped-away parent cannot leave a collision wedge,
+    and another aligned span beyond the seam vetoes the taper.
+    """
+    import fast
+    caps = {1, 2, 4, 5}
+    if not any(r[0] in caps for r in rows):
+        return rows
+    positions = np.asarray([r[1:4] for r in rows])
+    french = euguardrails._french_stations(frame, positions)
+    hints = {(r[7], r[0] in (4, 5)) for r, fr in zip(rows, french) if fr and r[0] in caps}
+    if not hints:
+        return rows
+    result, steel = [], []
+    for r, fr in zip(rows, french):
+        if fr and r[0] in caps:
+            continue
+        if fr and r[0] in (0, 3):
+            steel.append(r)
+        result.append(r)
+    if not steel:
+        return result
+    raw = np.asarray(steel)
+    span = dnp.norm(raw[:, 8:10], axis=1)
+    if np.any(span < 1e-6):
+        return result
+    exposed = [(r[7], r[0] == 3) in hints for r in steel]
+    inputs = np.c_[raw[:, 1:4], raw[:, 8:11] / span[:, None], exposed]
+    for row, part in zip(steel, fast._ef.fr_rail_profile(inputs)[:, 4]):
+        if part:
+            row[0] = G_FR_START if part == 1 else G_FR_END
+    return result
+
+
 def forest_rows(frame, infra_fn, exact, elev, decks=(), parapets=(), bridge_rails=False,
                 supported_decks_out=None, roads=(), mapped_halo_out=None, gore_planners=(), gore_pavement=(), *,
                 mapped_halo_m=None, french_ground=None, roadside=None):
@@ -1442,6 +1491,10 @@ def forest_rows(frame, infra_fn, exact, elev, decks=(), parapets=(), bridge_rail
         context_box = x0 - pad, y0 - pad, x1 + pad, y1 + pad
     context = _mapped_forest_rows(frame, infra_fn, context_box, elev, decks, parapets, bridge_rails,
                                   supported_decks_out, roads, french_ground=french_ground)
+    if enabled and has_verge and french_ground is not None:
+        import franceroads
+        if franceroads.ON and any(franceroads.enabled(spec) for _, spec, *_ in roads):
+            context = _french_anchors(frame, context)
     rows = context
     if context_box is not exact:
         rows = []

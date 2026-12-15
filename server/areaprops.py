@@ -7,7 +7,8 @@ detail and variety"), as Forest rows [group, x, y, z, yaw, scale, height, rank] 
   kind; the stock table is 16 m long, its face looks along local +y), blocks of rows between service aisles;
 - container terminals (man_made=container_terminal, industrial=container_*): stacks of 40 ft boxes 1-4 high in
   blocks between lanes, an apron kept free along the quay, and ship-to-shore gantry cranes along the quay (where the
-  terminal's outline meets water), their booms out over the water;
+  terminal's outline meets water), their booms out over the water. French freight replaces only the boxes,
+  using supported one-high 20 and 40 ft bays in frindustrialyards;
 - marinas (leisure=marina): boats moored along the piers (man_made=pier lines and outlines) where the water is;
 - trailer parks (residential=trailer_park, landuse=residential): Utah's caravan in rows between the park's streets,
   scaled to a single-wide home in North America; caravan sites (tourism=caravan_site, and camp sites with
@@ -291,7 +292,10 @@ def _places(frame, md, keys, *, french_yards=False, service=False):
                     rec = str(src[i]) if src is not None and i < len(src) else ""
                     pts, off = r
                     box = np.array([pts[:, 0].min(), pts[:, 1].min(), pts[:, 0].max(), pts[:, 1].max()])
-                    mine.append((kind, fid, rec, pts, off, box, _tags(feats, i)))
+                    tags = _tags(feats, i)
+                    if kind == 'industry' and 'landuse' not in tags:
+                        tags = dict(tags, landuse=_cls(feats, i))
+                    mine.append((kind, fid, rec, pts, off, box, tags))
                 if len(memo) >= 2:
                     memo.pop(next(iter(memo)), None)
                 memo[fkey] = mine
@@ -615,7 +619,7 @@ def _quay_axis(spots):
     return math.degrees(dmath.atan2(s_, c) / 2.0) % 180.0
 
 
-def terminal_rows(frame, places, box, elev, seg, blds, water, parking=None):
+def terminal_rows(frame, places, box, elev, seg, blds, water, parking=None, *, stock=True):
     """Container stacks and quay cranes of the container terminals meeting box: the stacks in blocks along the quay (the
     terminal's water edge; without one, along its outline's long side), off its buildings, roads, car parks and the
     quay's apron; the cranes along the quay."""
@@ -637,6 +641,13 @@ def terminal_rows(frame, places, box, elev, seg, blds, water, parking=None):
             fast.require(NATIVE, "places.edge_spots")
             spots = fast._ef.edge_spots(pts, off, np.ascontiguousarray(water[0]), np.ascontiguousarray(water[1]),
                                         CRANE_SPACING, CRANE_PROBE, CRANE_INSET, [-1e12, -1e12, 1e12, 1e12])
+        # Keep the quay cranes under their existing owner even where a
+        # country has replaced stock stacks with supported freight.
+        if _area(pts, off) >= CRANE_MIN_M2:
+            for x, y, w in spots.tolist():
+                placed.append((_h01(fid, round(x, 0), round(y, 0)), x, y, w))
+        if not stock:
+            continue
         axis = _quay_axis(spots)
         got = _grid(pts, off, float("nan") if axis is None else axis, STACK_SIZE, STACK_PITCH, STACK_BLOCK,
                     STACK_AISLE, STACK_MARGIN, seg_all, avoid, STACK_BLD_M, box)
@@ -653,9 +664,6 @@ def terminal_rows(frame, places, box, elev, seg, blds, water, parking=None):
                         else 0.12 + 0.18 * tone
                     rows.append([G_STACK, round(x, 2), round(y, 2), round(zz + k * STACK_H, 2), round(yaw_b, 1), 1.0,
                                  STACK_H, round(rank, 4)])
-        if _area(pts, off) >= CRANE_MIN_M2:
-            for x, y, w in spots.tolist():
-                placed.append((_h01(fid, round(x, 0), round(y, 0)), x, y, w))
     # the cranes: one of any two closer than CRANE_APART_M (the lower hash), each tile keeping its own
     placed.sort()
     kept = []
@@ -1193,7 +1201,7 @@ def yard_surfaces(chunks, drives, paved_drives, decks, walks, stalls):
 
 
 def _french_site_rows(frame, box, md, keys, elev, roads, sites, segment, buildings, surface_inputs, obstacles,
-                      occupied, clearance, fuel):
+                      occupied, clearance, fuel, yard_ground):
     import evchargers
     import frindustrialyards
     import frplanting
@@ -1224,6 +1232,8 @@ def _french_site_rows(frame, box, md, keys, elev, roads, sites, segment, buildin
     surface = signplacement.pavement(corridors, rings)
     rows = frworksiteprops.rows(frame, box, elev, sites.get('construction', ()), surface=surface,
                                obstacles=obstacles, occupied=occupied, clearance=clearance)
+    rows.extend(frindustrialyards.cargo_rows(frame, box, md, keys, sites, roads, segment, buildings,
+                                              surface, obstacles, [*occupied, *rows], clearance, yard_ground))
     rows.extend(frindustrialyards.rows(frame, box, elev, sites.get('industry', ()), segment=segment,
                                        buildings=buildings, surface=surface, obstacles=obstacles,
                                        occupied=[*occupied, *rows], clearance=clearance))
@@ -1234,7 +1244,7 @@ def _french_site_rows(frame, box, md, keys, elev, roads, sites, segment, buildin
 
 
 def tile_rows(frame, box, md, elev, roads=(), country=None, keys=None, clearance=None, *, french_yards=None,
-              obstacles=None, occupied=(), fuel=()):
+              obstacles=None, occupied=(), fuel=(), yard_ground=None):
     """Forest rows of the places in a road tile's box (x0, y0, x1, y1) in frame. roads: build_tile's roads_out rows
     (the carriageways near the tile); country: ISO alpha-2 of the tile; clearance: its furniture.RoadClearance (the
     tower cranes kept off every drawn carriageway and deck). md None: none."""
@@ -1269,8 +1279,12 @@ def tile_rows(frame, box, md, elev, roads=(), country=None, keys=None, clearance
     need_w = "terminal" in places or "marina" in places
     water = _water(frame, md, keys, box) if need_w else (np.zeros((0, 2)), np.zeros(1, np.int64))
     parking = _parking(frame, md, keys, box) if "terminal" in places else None
+    stock = True
+    if "terminal" in places:
+        import franceroads
+        stock = french_yards is None and not (country == 'FR' and franceroads.ON)
     for name, fn in (("solar", lambda: solar_rows(frame, places, box, elev, seg, blds, lat, md)),
-                     ("terminal", lambda: terminal_rows(frame, places, box, elev, seg, blds, water, parking)),
+                     ("terminal", lambda: terminal_rows(frame, places, box, elev, seg, blds, water, parking, stock=stock)),
                      ("marina", lambda: marina_rows(frame, places, box, elev, md, keys, water)),
                      ("trailer", lambda: trailer_rows(frame, places, box, elev, seg, blds, country, md)),
                      ("construction", lambda: construction_rows(frame, places, box, elev, seg, clearance))):
@@ -1280,10 +1294,11 @@ def tile_rows(frame, box, md, elev, roads=(), country=None, keys=None, clearance
             raise
         except Exception as ex:
             log.warning("places: %s: %s: %s", name, type(ex).__name__, ex)
-    if french_yards is not None and obstacles is not None and any(k in places for k in ("construction", "industry", "planting")):
+    if (french_yards is not None and obstacles is not None
+            and any(k in places for k in ("construction", "industry", "planting", "terminal"))):
         try:
             rows.extend(_french_site_rows(frame, box, md, keys, elev, roads, places, seg, blds, french_yards,
-                                          obstacles, [*occupied, *rows], clearance, fuel))
+                                          obstacles, [*occupied, *rows], clearance, fuel, yard_ground))
         except fast.NativeMissing:
             raise
         except Exception as ex:

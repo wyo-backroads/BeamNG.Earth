@@ -63,6 +63,8 @@ return {
   guardrail_eu_thin_none_run = { '/levels/beamng_earth/art/shapes/beamngEarth/europe_road_details/bne_guardrail_eu_thin_none_run', .9, 1600 },
   guardrail_eu_thin_none_start = { '/levels/beamng_earth/art/shapes/beamngEarth/europe_road_details/bne_guardrail_eu_thin_none_start', .9, 1600 },
   guardrail_eu_thin_none_end = { '/levels/beamng_earth/art/shapes/beamngEarth/europe_road_details/bne_guardrail_eu_thin_none_end', .9, 1600 },
+  guardrail_fr_anchor_start = { '/levels/beamng_earth/art/shapes/beamngEarth/europe_road_details/bne_guardrail_fr_anchor_start', .9, 1600 },
+  guardrail_fr_anchor_end = { '/levels/beamng_earth/art/shapes/beamngEarth/europe_road_details/bne_guardrail_fr_anchor_end', .9, 1600 },
   fr_sos_phone = { '/levels/beamng_earth/art/shapes/beamngEarth/europe_road_details/bne_fr_sos_phone', 1.825, 800 },
   fr_street_post = { '/levels/beamng_earth/art/shapes/beamngEarth/europe_road_details/bne_fr_street_post', 2.49, 500, true },
   fr_j14a = { '/levels/beamng_earth/art/shapes/beamngEarth/europe_road_details/bne_fr_j14a', 1.7, 1000, true },

@@ -2040,6 +2040,14 @@ def build(frame, chunks, elev, origin, lift=0.0, clip=None, follow=False, q=None
                 batches = v2
             else:
                 batches = [(m, t, st, None, 0) for m, t, st, _c in batches]
+            if not SURFACE_V2 and "line_bne_fr_white" in mats:
+                # The 2 mm terrain tolerance used to swallow a full 2 mm
+                # lift. Ask the same receiver solver as V2 for positive
+                # clearance, retaining its cutting-wall step cap per cell.
+                stripes = dr & (M == mats.index("line_bne_fr_white")) & (TL == LIFT["mark"] + lift)
+                if stripes.any():
+                    batches = [(m & ~stripes, t, s, c, r) for m, t, s, c, r in batches]
+                    batches.append((stripes, .002, None, .00025, 0))
             for mask, tol, step, clear, refine in batches:
                 if not mask.any():
                     continue
@@ -2551,7 +2559,7 @@ def deck(chunks, origin, piers=(), context=(), beams=(), ground=(), parapets=Non
         nv = sum(len(a) for a in P)
     if piers:
         def add_piers():
-            for p in _piers_clear(piers, rb):
+            for p in _piers_clear(piers, rb, ground=ground, context=ctx):
                 _pier(p, origin, P, T, UV, M, side)
 
         optional_mesh('bridge pier mesh', add_piers)
@@ -2749,10 +2757,54 @@ def _pad(ring, centre, origin, P, T, UV, M, top, side, field=None):
     M.append(np.full(2 * k, side))
 
 
-def _piers_clear(piers, rb):
+PIER_VERGE_M = 1.0   # beyond the full paved width, including any rendered hard shoulder
+PIER_HEIGHT_M = 5.5  # includes crown, slight banking and grade sampling tolerance
+
+
+def pier_segments(lines):
+    """Pack the road/deck axes and swept radii for one bridge. Widths can vary
+    along the axis. Unknown heights protect the whole vertical column."""
+    rows = []
+    for pts, radius in lines:
+        if len(pts) < 2:
+            continue
+        pts = np.asarray(pts, np.float64)
+        xyz = pts[:, :3] if pts.shape[1] >= 3 else np.c_[pts, np.full(len(pts), np.nan)]
+        hw = np.broadcast_to(radius, (len(pts),))
+        rows.append(np.column_stack((xyz[:-1], xyz[1:], np.maximum(hw[:-1], hw[1:]) + PIER_VERGE_M)))
+    return np.vstack(rows) if rows else np.empty((0, 7))
+
+
+def pier_clear(pier, segments):
+    """Conservative bound of the very same caps, columns and tapered walls
+    used for the visible and solid faces by _pier. Keep the spaces between
+    separate columns usable when the overhead cap clears traffic."""
+    import fast
+    solids = []
+    for c, ht, hn, z0, z1, taper in pier_boxes(pier):
+        grow = taper * max(z1 - z0, 0.)
+        solids.append((*c, *pier[2:4], ht + grow * .5, hn + grow, z0, z1))
+    return fast._ef.pier_prisms_clear(segments, solids, PIER_HEIGHT_M)
+
+
+def _piers_clear(piers, rb, ground=(), context=()):
     """The piers that cross no other deck under their top: a pier of the Queensboro Bridge's upper roadway stood on
     the ground through the lower one, across its lanes (the user, 2026-10-17: "objects blocking the bridge road")."""
-    if not piers or not rb:
+    if not piers:
+        return []
+    corridors = [c["pier_paths"] for c in ground if "pier_paths" in c]
+    if corridors:
+        # The tile's 30 m apron includes placements owned by its neighbours.
+        # Check long segments between samples and lower decks at their own
+        # heights. A rejected support cannot leave a separate collider.
+        paths = [row for group in corridors for row in group]
+        for (left, right, _, _, _, heights), chunk in list(rb) + list(context):
+            if not chunk.get("tunnel") and heights is not None:
+                paths.append((np.c_[(left + right) / 2, heights],
+                              dnp.hypot(*(left - right).T) / 2 + PARAPET_W))
+        segments = pier_segments(paths)
+        return [p for p in piers if pier_clear(p, segments)]
+    if not rb:
         return list(piers)
     lines = [(((l + r) / 2), float(np.median(dnp.hypot(*(l - r).T))) / 2 + PARAPET_W, z) for (l, r, v, m, layer, z), c in rb
              if not c.get("tunnel")]

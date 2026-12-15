@@ -787,7 +787,8 @@ def _facts_load(feats, kind, extra):
 # (bakepack.py), in place of the code hash; the plans' key holds it too (plancache.plans_format). Bump it whenever a
 # change makes other facts (level ranges, specs, lane flow, grade separations or their inputs' rules), or players keep
 # the old ones; tests/test_bake_formats.py fails until it is bumped.
-FACTS_FORMAT = 34     # 34: consistent French motorway lane evidence across source cells.
+FACTS_FORMAT = 35     # 35: French road and rail source ownership.
+                      # 34: consistent French motorway lane evidence across source cells.
                       # 33: discard facts published from fallback layers; 32: a segment Overture merged from several OSM ways takes the surface most of it has (merged_surface; Sulzburg's Herrenweg, GitHub #1506), 2026-11-24; 31: small machine-learned outlines (sheds, garages) kept where OSM maps a house within 20 m (osmml.py, 2026-11-19); 30: the street walls without the machine-learned building outlines OSM's buildings make stale (osmml.py: an ML outline where OSM maps a cell's buildings, or overlapping an OSM one, left out of the buildings layer; Fells Point's demolished rowhouses on vacant lots, the user 2026-11-18): the widths of town streets between buildings (_wall_capped, _laned_walled), 2026-11-18; 29: a mapped width (Overture's width rule, OpenStreetMap's width) wider than WIDTH_PLATFORM_X x the road's lanes and a shoulder each side is a right-of-way, not the carriageway: left out by every reader of a mapped width (width_rejected, its lanes the most any lane data gives the road, read from its home copy; MA Route 2's 100 ft on a two-lane trunk, GitHub #901), 2026-11-17; 28: a long feature's level ranges from its home copy laid on this copy's own extent (home_ranges: the copies of a segment are cut to other lengths per cell; the Main-Weser-Bahn's bridge in Treysa lay 100 m off in one; PR #1399), 2026-11-16; 27: a motorway link mapped with 3 or more lanes, with no width or turn:lanes, that its diverge gives 2 or more fewer lanes takes what it gives (_lane_overrides, tapers::ramp_lane_rule; rampoverrides' I-65 Exit 76 correction by way id deleted: the road revamp's R1, 2026-11-16); 26: a cycleway with sidewalk=both / left / right is a street closed to cars, a road with its sidewalks (STYLE "cycleway", the user's London report 2026-11-12), 2026-11-12; 25: a town street of a mapped lane count between buildings takes its sidewalks out to them and, a two-lane primary, its parking lanes (roads._laned_walled; Eastern Avenue at Fells Point, the user's reports 18 and 19), 2026-11-12; 23: deterministic maths (GitHub #1169: the same facts on Windows, Linux and every glibc / CPU), 2026-11-12; 22: the roads layer's max_height_m rule (vehicle height limits) and the rail parts of a long segment where the map puts them (pmtiles anchors, railways MIN_PART_M: short rail bridges kept), Robitnik's PR #1193; 21: a motorway's or trunk road's built-up land read 90 m out (URBAN_HIGHWAY_BESIDE_M, PR #1117: its urban flag, widths); 20: a road's measured width and wall clearance from its own copy of the road in each cell, not whichever cell's copy the process measured first (roadwidth._memo_key), 2026-11-12; 19: a road joined at a bridge's end node is not a crossing under it on any system (earthfast levelrules END_EPS_M: the bridge's reach hung on the last bit of the C library's hypot, other level ranges on Ubuntu 22.04 / Windows than on a newer glibc at Vienna's S1 Rautenweg), 2026-11-12; 18: a town street's carriageway kept clear of the walls along it where the map gives no width (roads._wall_capped, roadwidth.clearance_row: Campulung, Setagaya, Trastevere; GitHub #1184, #543), 2026-11-12; 17: a junction standing over a tunnel the DEM shows open is an underpass: its arms' crossings by the node count (gradesep.JOINED_ENDS, Vienna's S1 under Rautenweg, GitHub #1083), 2026-11-12; 16: a merged highway's ways of other lane counts as lane sections of their own (lanesections.py, PR #880 by DerEifrige-f), the default widths of roads without a mapped width measured on aerials (WIDTH_TABLE: regions, town one-way streets, no parking on top of a mapped lane count), narrow winding rural roads (WINDING_*), 2026-11-12; 15: the road centrelines rounded and curvature continuous by default (roadsmooth.py), 2026-11-12; 14: the regional gravel rule needs REGIONAL_MIN_ROADS mapped roads, not one road's segments (GitHub #834), and a residential / unclassified street with built-up land beside it stays paved (REGIONAL_BESIDE_SHARE, GitHub #824); flagstone / tiles paving cobble (PR #971); 13: a grade separation's bridge spans a skew crossing (the bridged road's half width over the tangent added: a track at 45 deg under the A4 at Glaireuse cut a trench through its carriageway past a square deck, GitHub #1020), its fractions and every bridge/tunnel reach's in sub_polyline's metric (gradesep._metric, _ring_kx: on a 15 km road the deck stood 8.7 m off its crossing); 12: a long road's copy far from its home takes the grade separations its neighbour cells found too (_home_far: the A4 at Glaireuse, GitHub #1020); 11: an underpass in a cutting the DEM shows (gradesep._underpasses: a longer road tunnel with the ground over it under TUNNEL_OPEN_COVER, SEP_M under the line over it either side: Highway 3 at Hameenlinna, GitHub #1009) bridged by the roads over it; 10: a short ground gap between a tunnel's portal and a bridge of the same road made bridge (_portal_decks: CA-1's northbound Tom Lantos bore, a 22 % drop onto its bridge); 9: underpasses: a tunnel's portal kept where its own approach road joins it (_tunnel_reach, the I-280 underpass at Millbrae), a road's home cell takes the grade separations every cell it crosses found for it (_gradesep_elsewhere: CA-1's bridge over Wilder Tunnel); 8: bridge parts retain mapped local level transitions (PR #873), a segment's tunnel ranges joined only over a gap inside one source way (PR #927, was: any gap under 30 m); 7: PR #843 (restored highway shoulders, regional merge marking profiles: Spec.state); 6: busways (PR #836) and walkway spans (PR #842) in the cells; 5: PR #505's Spec.france (French road scenery flag); 4: pass roads with a mapped or default two-lane count stay mountain roads (the Stelvio); 3: PR #471 lane counts (validated highway counts, two-lane highway default) and #686 (Swedish dual carriageways, 2.75 m lanes); 2: OSM's own surface first, "unpaved" on car roads gravel, regional gravel for untagged minor roads
 
 
@@ -8100,7 +8101,7 @@ PIER_CHANNEL_CLEAR = 15.0   # no pier in water whose run wants this much clearan
 PIER_IN_WATER_M = 8.0   # m a pier in water reaches under its surface
 
 
-def pier_sites(xy, z, width, ground_fn, road_lines=(), wet_fn=None, depth=None):
+def pier_sites(xy, z, width, ground_fn, road_lines=(), wet_fn=None, depth=None, *, half_widths=None):
     """The piers under a bridge deck (xy (k, 2), deck top z (k,), width m): [(x, y, ux, uy, z_top, z_bottom, width)],
     (ux, uy) along the deck, z_top under its girders (roadmesh.DECK_DEPTH + GIRDER_D), z_bottom in the ground (or
     PIER_IN_WATER_M under water); evenly spaced inside the part (its ends are abutments or joints) at PIER_SPAN_M,
@@ -8122,6 +8123,12 @@ def pier_sites(xy, z, width, ground_fn, road_lines=(), wet_fn=None, depth=None):
     if n < 2:
         return []
     under = DECK_FULL_DEPTH if depth is None else float(depth)
+    # Stand clear of the whole approach and shoulder when the caller has
+    # resolved widths. Keep legacy spacing where the country has not opted in.
+    protected = None
+    if half_widths is not None:
+        protected = roadmesh.pier_segments(zip(road_lines, half_widths, strict=True))
+        road_lines = ()
     segs = [np.asarray(ln, np.float64) for ln in road_lines if len(ln) >= 2]
     A = np.concatenate([ln[:-1] for ln in segs]) if segs else np.zeros((0, 2))
     B = np.concatenate([ln[1:] for ln in segs]) if segs else np.zeros((0, 2))
@@ -8131,10 +8138,15 @@ def pier_sites(xy, z, width, ground_fn, road_lines=(), wet_fn=None, depth=None):
         wet_runs = (w, s)
     out = []
     pw = float(np.clip(0.7 * width, 2.5, 14.0))
+    previous = 0.
+    choices = ((0., .25, -.25, .4, -.4) if protected is None
+               else (0., .10, -.10, .20, -.20, .30, -.30, .40, -.40, .50, -.50))
     for i in range(1, n):
         placed = None
-        for off in (0.0, 0.25, -0.25, 0.4, -0.4):
+        for off in choices:
             sc = L * i / n + off * span
+            if protected is not None and sc - previous < .45 * span:
+                continue
             if sc < 0.5 * span or sc > L - 0.5 * span:
                 continue
             p = np.array([dnp.interp(sc, s, xy[:, 0]), dnp.interp(sc, s, xy[:, 1])])
@@ -8166,7 +8178,10 @@ def pier_sites(xy, z, width, ground_fn, road_lines=(), wet_fn=None, depth=None):
                     if water_clear(ss[b] - ss[a]) >= PIER_CHANNEL_CLEAR and a < k < b:
                         continue
                     zb = g - PIER_IN_WATER_M
-            placed = (float(p[0]), float(p[1]), float(t[0]), float(t[1]), zt, zb, float(width))
+            candidate = (float(p[0]), float(p[1]), float(t[0]), float(t[1]), zt, zb, float(width))
+            if protected is not None and not roadmesh.pier_clear(candidate, protected):
+                continue
+            placed, previous = candidate, sc
             break
         if placed is not None:
             out.append(placed)
@@ -8286,6 +8301,34 @@ def _owned_parts(source, feats, i, replaced):
         return ()
     return [(j, ring) for j, ring in _keyed(source.keys_of, source.parts_of, feats, i)
             if len(ring) >= 2 and all(str(key) == cell[0] for key in mapcells.cells_of(ring[:, 1], ring[:, 0]))]
+
+
+def pier_underpasses(feats, frame):
+    """Negative relative level is not evidence of a protected deep bore.
+
+    A lower motorway can have no ground geometry at all in the bridge
+    solve because a crossing was encoded as level -1. Keep it out of
+    support footprints without changing its grade or counting it as
+    a second ground road. Explicit bores keep their existing treatment.
+    """
+    import franceroads
+    level = feats.rules.get("level")
+    if not franceroads.ON or level is None or not len(level.feature):
+        return
+    rows = np.unique(np.asarray(level.feature)[np.asarray(level.value) == -1])
+    if not len(rows):
+        return
+    flags = feats.rules.get("flags")
+    tubes = tunnel_specs(feats)
+    for i in rows.tolist():
+        if not 0 <= i < len(feats) or tubes[i] is None:
+            continue
+        if flags is not None and any(v == "is_tunnel" for v, _, _ in flags.for_feature(i)):
+            continue
+        if franceroads.french_feature(feats, i):
+            lines = mapgeom.enu_rings(feats, frame, tunnel_parts(feats, i))
+            if lines:
+                yield (str(feats.ids[i]), "under"), lines, tubes[i].width / 2
 
 
 class BridgeProfiles:
@@ -8493,6 +8536,10 @@ class BridgeProfiles:
                 bs = self.specs_of(feats)
                 rs = road_specs(feats)
                 names = feats.attrs.get("name")
+                if self.STRUCTURES:
+                    for source, lines, half in pier_underpasses(feats, self.frame):
+                        roads_.append((source, lines))
+                        self.__dict__.setdefault("_ghw", {})[source] = half
                 placed = feats.attrs.get(lanesections.PROFILE)      # (the lane sections: lanesections.unplaced)
                 hrule = feats.rules.get("max_height_m") if MAPPED_RANGES() else None
                 for i in range(len(feats)):
@@ -9797,10 +9844,24 @@ class BridgeProfiles:
         spec, xy, z, _lon = part
         # (its ground roads and railways: the chain's ground also holds its cells' height limits, ("lim", cell), which
         # are no lines: pier_sites raised on them and the bridge lost every pier, the Bowker Overpass 2026-11-14)
-        lines = [ln for gk, v in (ground or {}).items() if gk[1] in ("g", "r") for ln in v]
+        sources = [(gk, ln) for gk, v in (ground or {}).items() if gk[1] in ("g", "r") for ln in v]
+        lines = [ln for _, ln in sources]
         try:
+            import frsurfaces, roadmesh, franceroads
+            half = None
+            if len(xy) and getattr(self, "frame", None) is not None and franceroads.ON:
+                lat, lon, _ = self.frame.enu_to_geodetic(*xy[len(xy) // 2, :2], 0.)
+                if frsurfaces.in_france(float(lat), float(lon)):
+                    for gk, value in (ground or {}).items():
+                        if gk[1] == "under":
+                            sources.extend((gk, ln) for ln in value)
+                            lines.extend(value)
+                    # Railways and missing width evidence retain a 7 m reserve.
+                    hw = self.__dict__.get("_ghw", {})
+                    half = [hw.get(gk, PIER_ROAD_M - roadmesh.PIER_VERGE_M) for gk, _ in sources]
             return pier_sites(np.asarray(xy, np.float64), np.asarray(z, np.float64), spec.width,
-                              self._ground, lines, self._wet_at, self.__dict__.get("depth", {}).get(k))
+                              self._ground, lines, self._wet_at, self.__dict__.get("depth", {}).get(k),
+                              half_widths=half)
         except Exception as ex:             # no piers rather than no bridge
             log.debug("piers of %s: %s: %s", k, type(ex).__name__, ex)
             return []
@@ -16050,6 +16111,17 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                     service is not None and service[i] == "driveway" or
                     _rule_value(f.rules.get("subclass"), i) == "driveway"):
                 driveways_out.append((fid, spec, pts))
+    import franceroads
+    pier_paths = None
+    if cover_out is not None and country == "FR" and franceroads.ON:
+        # Private deck context. Keep the unsimplified aligned road and each
+        # taper, not one width per feature. Exclude it from parapet ribbons.
+        pier_paths = [(line[:, :2], style.width / 2) for _, line, style in mapped_walks]
+        for feats in cells:
+            if feats is not None:
+                for _, lines, hw in pier_underpasses(feats, frame):
+                    pier_paths.extend((ln, hw) for ln in lines)
+        cover_out.append(dict(fixed=True, pier_paths=pier_paths))
     if cover_out is not None:
         # the ground carriageways for the decks' parapet test (roadmesh.deck ground=): drawn or painted into the ground,
         # a deck at grade across one has no parapet over its lanes (GitHub #96). With the roads in the ground there
@@ -16693,6 +16765,12 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
     for road_index, (fid, spec, pts, lon) in enumerate(roads):
         ws = widths_at(fid, spec, pts) if all_widths is None else all_widths[road_index]
         half = spec.width / 2 if ws is None else (ws[:-1] + ws[1:]) / 4  # surface paints each segment at its mean
+        if pier_paths is not None:
+            if ws is not None and getattr(spec, 'outside_lane', False):
+                axis = offset_polyline(pts, -spec.dir * (ws / 2. - 4.2) / 2.)
+                pier_paths.append((axis, (ws / 2. + 4.2) / 2.))
+            else:
+                pier_paths.append((pts, half if ws is None else np.maximum(ws, spec.width) / 2.))
         if french_curb_rounds:
             french_curb_half_widths[id(pts)] = half if ws is None else ws / 2.
         if median_clearance_out is not None and ws is not None and np.any(ws > spec.width + .01):
@@ -16778,7 +16856,17 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
         centre_blockers = _RoadCuts(tr, tr.mask(stems_of, fid, nst), hw_cut, zebras)
         paint_cut = (link_cut if french_ramp(spec) else motorway_cut
                      if franceroads.enabled(spec) and franceroads.motorway_mainline(spec) else hw_cut)
-        paint_blockers = _RoadCuts(tr, tr.mask(paintc_of, fid, ne), paint_cut)
+        paint_near = ne
+        fast_paint = (franceroads.enabled(spec) and spec.oneway and spec.cls in ("motorway", "trunk"))
+        if fast_paint:
+            # A non-intersecting road above a cut can overlap this road's
+            # shoulder in plan. Exempt only disjoint graded height ranges.
+            # Any same-level portion retains the normal opening test.
+            if not hasattr(tr, "grade_band"):
+                tr.grade_band = np.array([(p[:, 2].min(), p[:, 2].max()) for _, _, p, _ in roads])
+            lo, hi = tr.grade_band[road_index]
+            paint_near = ne & ~((tr.grade_band[:, 1] < lo - 3.) | (tr.grade_band[:, 0] > hi + 3.))
+        paint_blockers = _RoadCuts(tr, tr.mask(paintc_of, fid, paint_near), paint_cut)
         # (the gravel edge decal: built carriageways, CUT_MARGIN from one it goes on in, else the decal's width + gap)
         decal_blockers = _RoadCuts(tr, ne & built_m,
                                    np.where(~tr.mask(going_of, fid, all_m), hw_cut, decal_far))
@@ -16841,7 +16929,7 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                 centre_kind = look.get("kind") in ("centre", "lane")
                 keep = tr.mask({fid: protected}, fid, line_ok)
                 if french_merge_paint:
-                    keep = tr.mask(paintc_of, fid, keep)
+                    keep = tr.mask(paintc_of, fid, keep & paint_near)
                 line_blockers = lb_memo[lb_key] = _RoadCuts(
                     tr, tr.mask(stems_of, fid, keep) if centre_kind else keep, paint_cut, zebras)
             wb = curb_blockers if look.get("median") else walk_blockers
@@ -16917,7 +17005,10 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                 if cut_centres and look.get('kind') == 'centre':
                     lines_by = lines_by + cut_centres
                 for run in cut_outside(piece, wb if walk else lines_by, 0.5 if walk or look.get("dash") else 2.0, keep_m):
-                    for c in split(densify(simplify(run))):
+                    # Do not undo adaptive high-speed curve sampling at
+                    # the final paint pass. Keep straight ribbons cheap.
+                    tol = roadsmooth.EDGE_TOL_M if fast_paint and french_paint and roadsmooth.ON else None
+                    for c in split(densify(simplify(run, tol=tol))):
                         if len(c) >= 2:
                             if supported and look.get("kind") in ("centre", "lane", "edge"):
                                 for line, fixed in tunnelapproaches.marking_runs(c, supported):
@@ -17380,6 +17471,9 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
             import frconnectorlabels
             connector_bridges = frconnectorlabels.context(
                 frame, direction_sources, bseen, way_ids, route_tags, elev, (*roads, *advance_context))
+        if route_site and bseen:
+            connector_bridges.extend(frlocaldirections.ring_spans(
+                frame, own_box, bseen, roundabouts, layered_roads, way_ids, route_tags, elev))
         bridge_ways = {way for plan in local_plans for way in plan.get('bridge_ways', ())}
         if bridge_ways:
             for fid, (feats, i, spec) in sorted(bseen.items()):
@@ -17726,6 +17820,7 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                         own_box, mesh, cells=cells, tile=(tx, ty), elev=elev, urban=urban_fn,
                         widths=widths, route_roads=route_roads, way_ids=way_ids, route_tags=route_tags,
                         local_plans=local_plans, roundabouts=roundabouts, crosswalks=crosswalks,
+                        roundabout_entries=roundabout_entries,
                         signals=signals, french_crossings=french_crossings or (), mapped_sites=regulatory_sites,
                         bridge_parts=bridge_parts, underpasses=underpasses, merge_layouts=merge_layouts,
                         records=(*sign_records, *added), props=props, country_at=country_at, ground=ground,

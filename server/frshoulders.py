@@ -96,6 +96,11 @@ class Context:
             return safe & ~self._paired(fid, spec, points, normals[owned]), False
         if not spec.oneway or spec.link or spec.cls != 'motorway' or franceroads.paint_layout(spec)[1] != 2:
             return safe, False
+        # A built-up or positively identified divided autoroute has a
+        # continuing roadside constraint. Do not reset to the isolated
+        # rural hazard test at each source split or gap in the wall layer.
+        if spec.urban or getattr(spec, 'median', None) or getattr(spec, 'express', False):
+            return safe, False
         # Four or more consecutive 2.8 m modules with lead-in and run-out.
         # Read a halo across ownership boundaries for the runs and short gaps.
         fast = (spec.kmh or 130) > 110

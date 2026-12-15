@@ -58,6 +58,11 @@ G2_OUT_TOL_M = 0.02             # m: the points kept on a curve are as few as st
 # (... the fast classes' closer: at 0.02 m a R 300 m curve's points are 7 m apart and turn 1.3 degrees each, felt at
 # speed and read by the banking; the slow classes' are most of a cell's lines)
 G2_FAST_TOL_M = 0.005
+# Preserve the class's curvature and connector pins. The tighter chord error
+# keeps more knots only on curved portions. The rendered edge then needs a
+# comparable second-stage error bound (roads.build_tile).
+MAINLINE_TOL_M = 0.003
+EDGE_TOL_M = 0.006
 G2_FAST = {"motorway", "trunk", "raceway", "primary"}
 G2_OUT_M = 20.0                 # ... at most this far apart ...
 G2_OUT_DEG = 6.0                # ... and turning at most this between two
@@ -271,6 +276,12 @@ def smooth(feats, frame):
         window = _lookup(cls[lines], G2_WINDOW_M, 8.0)
         window = np.where(link[lines], np.minimum(window, G2_LINK_WINDOW_M), window)
         tols = np.where(np.isin(cls[lines].astype(str), list(G2_FAST)), G2_FAST_TOL_M, np.nan)
+        import franceroads
+        if franceroads.ON:
+            high_speed = np.isin(cls[lines], ("motorway", "trunk")) & ~link[lines]
+            for j in np.flatnonzero(high_speed):
+                if franceroads.french_feature(feats, int(lines[j])):
+                    tols[j] = MAINLINE_TOL_M
         pts, po_, ko, old_s, new_s = smooth_lines_g2(xy, off, radius[lines], window, pin_off, pins, tols)
         moved = np.flatnonzero(ko[1:] > ko[:-1])
     else:

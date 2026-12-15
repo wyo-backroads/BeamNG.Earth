@@ -2,6 +2,9 @@
 //! detail and variety"): solar farms' panel tables, a container terminal's stacks, a trailer park's homes (area_grid),
 //! the cranes along a port's quays (edge_spots) and the boats moored along a marina's piers (berths). Pure geometry in
 //! the frame the server hands over; which places and which models is server/places.py's.
+#[path = "siteground.rs"]
+pub mod siteground;
+
 use crate::dm::Dm;
 
 use std::collections::HashMap;

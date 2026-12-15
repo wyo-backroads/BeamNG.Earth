@@ -4,7 +4,8 @@ drawn by trees.lua. Heights are the meshes' vertical size, so a row of that heig
 (trees.pick scales height / catalog height).
 
 Towers are Overture infrastructure points (or a polygon's centre). Containers fill an industrial /
-works / farmyard polygon, lined up with its long side. A blank billboard is placed only where the
+works / farmyard polygon, lined up with its long side. France uses frindustrialyards
+in the area-prop pass, where graded surfaces and traffic obstacles are available. A blank billboard is placed only where the
 source tags say advertising=billboard. That tag is not filled in the pinned Overture release, so the
 boards also come from OpenStreetMap (billboardsource.py). The mesh is West Coast's drag-strip board,
 which carries the poster; its face looks along local +y. A barn replaces the
@@ -923,6 +924,10 @@ def _yards(frame, feats):
         try:
             c, u, hl, hw = buildings.oriented_box(xy)
         except Exception:
+            continue
+        # French freight is generated once, with the rendered yard surfaces.
+        # A generic industrial lot or a farmyard is not evidence of storage.
+        if _french_water(*_ll(frame, *c)):
             continue
         fid = ids[i] if ids is not None else (round(float(c[0]), 1), round(float(c[1]), 1))
         v = np.array([-float(u[1]), float(u[0])])

@@ -3,6 +3,8 @@
 The national graph is built offline. Only the local split and its incoming
 stations are read here. Never create a support from a map coordinate alone.
 """
+from functools import lru_cache
+
 import numpy as np
 
 import dnp
@@ -14,6 +16,7 @@ import frhighwaysigns
 import frinterchange
 import frmotorway_layout
 import frsigndecks
+import guidesight
 import signlayout
 import signmesh
 import throughsigns
@@ -160,13 +163,41 @@ def pavement_match(paved, q, travel, span):
     return min(choices, default=None, key=lambda x: (x[0], x[1]))
 
 
+@lru_cache(maxsize=1)
+def _active_ways():
+    import frtollsource
+    return {int(way): str(ident) for path in (frtollsource.DATA, frtollsource.GANTRIES)
+            for entries in frtollsource._load(path)[1].values() for ident, _, _, tags in entries
+            if frtollsource.public(tags) for way in tags.get('osm_toll_ways', ()) if str(way).isdigit()}
+
+
+def _toll_evidence(row):
+    """Charge only on a mapped movement that uniquely crosses an active
+    booth or gantry. Explicit positive or negative evidence takes priority.
+    """
+    a, b = row['branches']
+    branches = []
+    for arm, other in ((a, b), (b, a)):
+        if 'toll' not in arm and arm.get('path'):
+            unmatched = set(arm['path'])-set(other.get('path', ()))
+            active = _active_ways()
+            if ways := sorted(unmatched.intersection(active)):
+                arm = dict(arm, toll=True, toll_source=f'OSM n{active[ways[0]]} via w{ways[0]}')
+        branches.append(arm)
+    return dict(row, branches=branches)
+
+
 def _label(b):
     # Four mentions of one colour per direction, in mapped order. Route
     # evidence alone is useful on a diagram but cannot assign a lane.
     names = list(dict.fromkeys(b['names']))[:4]
     route = b['route']
-    return dict(ref='', direction='', names=names, routes=[route] if route else [],
-                fr_blocks=[dict(colour='blue', names=names, toll=b.get('toll', False))])
+    label = dict(ref='', direction='', names=names, routes=[route] if route else [])
+    if route and not route.startswith('A') and not b.get('toll'):
+        label['fr_blocks'] = frhighwaysigns.registers(label, directional=True)
+    else:
+        label['fr_blocks'] = [dict(colour='blue', names=names, toll=b.get('toll', False))]
+    return label
 
 
 def _overhead(frame, row, way, match, paved, box, elev, chunks, ident):
@@ -220,15 +251,49 @@ def _overhead(frame, row, way, match, paved, box, elev, chunks, ident):
     return None, 'clearance'
 
 
+def continuation_label(extra, way):
+    """Recover a through legend on an otherwise exit-only final.
+
+    A final on a relocated support can pre-empt the decision diagram.
+    Require the signed ramp and incoming way at this exact split and
+    matching controls on both sides of the through movement. The route
+    alone cannot assign a lane or move a name onto the other carriageway.
+    """
+    if (not way or way != extra.get('main_id') or way not in extra['main_ids']
+            or extra.get('fr_reference') or not extra.get('ramp_id')
+            or not extra['label'].get('names')):
+        return None
+    lon, lat = extra['approach'][-1]
+    candidates = []
+    for row in query((lon-.0001, lat-.0001, lon+.0001, lat+.0001)):
+        if (not row['eligible'] or row.get('verified') or row['kind'] != 'exit'
+                or row['way'] != way or row['spans'][-1]['link']
+                or extra['side'] != (1 if row['straight'] == 0 else -1)):
+            continue
+        main = row['branches'][row['straight']]
+        turn = row['branches'][1-row['straight']]
+        proof = main.get('provenance') or {}
+        if (turn['way'] != extra['ramp_id'] or not _compatible(extra['label'], turn)
+                or not main['names'] or main.get('evidence') != 'continuation'
+                or not proof.get('upstream_record') or not proof.get('record')
+                or not main['route'] or main['route'] not in frinterchange._road_refs(extra)):
+            continue
+        candidates.append(dict(_label(main), fr_through_lane_count=0,
+                               fr_continuation_id=row['id']))
+    return candidates[0] if len(candidates) == 1 else None
+
+
 def paired_fork(frame, objects, contexts, area, elev, chunks):
     """Use the directed lane inventory before separate exit boards reserve the shoulder."""
     if len(objects) != 2:
         return None
     pair = sorted(objects.values(), key=lambda obj: obj['exit']['side'])
     arms = [obj['exit'] for obj in pair]
+    number = arms[0]['label'].get('ref')
+    shared_number = number and number == arms[1]['label'].get('ref') and frinterchange.EXIT_REF.fullmatch(str(number))
     if ([a['side'] for a in arms] != [-1, 1] or
             any(a.get('fr_reference') or 'fr_advance_only_m' in a or not a.get('ramp_id')
-                or not a.get('approach') or a['label'].get('ref') for a in arms)):
+                or not a.get('approach') or (a['label'].get('ref') and not shared_number) for a in arms)):
         return None
     lon, lat = arms[0]['approach'][-1]
     ids = [a['ramp_id'] for a in arms]
@@ -240,30 +305,55 @@ def paired_fork(frame, objects, contexts, area, elev, chunks):
         # expand a truncated label from the same directed lane group.
         if any(not _compatible(a['label'], b) for a, b in zip(arms, row['branches'])):
             continue
+        row = _toll_evidence(row)
         path = exitsigns._xy(frame, row['approach'])
         geom = exitsigns._station_data(path)
         arc = geom[2]
         ident = pair[0]['id']
         paved = contexts[ident]
         for stage, distances, overhead in _stations(row, arc):
-            if stage != 'final' or not overhead:
+            if stage != 'final' or not (overhead or shared_number):
                 continue
             for distance in distances:
                 at = arc[-1]-distance
                 if at < 12.:
                     continue
                 span = next(s for s in row['spans'] if arc[s['start']] <= at < arc[s['end']])
-                if span['tunnel'] or span['lanes'] != sum(b['lanes'] for b in row['branches']):
+                if span['tunnel'] or (overhead and span['lanes'] != sum(b['lanes'] for b in row['branches'])):
                     continue
                 q, travel, _ = exitsigns._station(path, at, geom)
                 if not _visible(path, geom, at, q, travel):
                     continue
                 match = throughsigns._candidate(paved, q, travel, [span['way']], exact=True,
                                                 classes=('motorway', 'trunk'), link=span['link'])
+                if match is None and shared_number and not overhead:
+                    # For a non-lane board only, accept an unambiguous
+                    # source trajectory when a way was merged or renamed.
+                    match = frmotorway_layout._advance_approach(arms[0], paved, q, travel, exact=True, source=path)
                 if match is None or match[0] > frentrygantries.MATCH_M:
                     continue
-                sign, _ = _overhead(frame, row, span['way'], match, paved, area, elev, chunks, ident)
-                if sign is not None:
+                if overhead:
+                    sign, _ = _overhead(frame, row, span['way'], match, paved, area, elev, chunks, ident)
+                else:
+                    # A common exit ID does not prove lane allocation.
+                    # Preserve both route choices in a directional mount.
+                    main = row['straight']
+                    labels = [_label(b) for b in row['branches']]
+                    for label, arm in zip(labels, arms):
+                        if arm['label'].get('routes'):
+                            label['routes'] = arm['label']['routes']
+                    labels[main]['fr_through_lane_count'] = 0
+                    labels[1-main]['ref'] = number
+                    side = 1 if not main else -1
+                    count = frentrygantries._lane_count(match[2], span['way']) or span['lanes'] or 2
+                    panels = frhighwaysigns.planned_panels(labels[main], labels[1-main], count, '', side)
+                    if len(panels) != 2:
+                        continue
+                    sign = throughsigns._assembly(frame, pair[0], paved, q, travel, area, elev, chunks, None,
+                                                  side=side, allow_outside=True, branch_panels=panels,
+                                                  check_span=True, match=match)
+                if sign is not None and guidesight.readable(frame, elev, sign, path, at, span.get('kmh'),
+                                                           span['lanes'], distance, chunks):
                     sign.update(fr_decision=row['id'], fr_stage=stage, fr_station_m=distance,
                                 fr_way=span['way'], fr_lanes=span['lanes'])
                     return frhighwaysigns.finalize(sign)
@@ -274,7 +364,7 @@ def _compatible(label, branch):
     names = [signmesh.clean(n) for n in label.get('names', ())]
     routes = frhighwaysigns.refs(label)
     return (names and names == [signmesh.clean(n) for n in branch['names'][:len(names)]]
-            and (not routes or routes == frhighwaysigns.refs(dict(routes=[branch['route']])))
+            and (not routes or branch['route'] in routes)
             and not label.get('fr_blocks'))
 
 
@@ -410,6 +500,7 @@ def placements(frame, context, box, elev, chunks=(), left_hand=False, existing=(
                 and (not a['names'] or not b['names'] or set(a['names']) == set(b['names']))):
             record('ambiguous_destination')
             continue
+        row = _toll_evidence(row)
         plans = tuple(_plans(frame, row))
         if not plans:
             record('tunnel' if any(s['tunnel'] for s in row['spans']) else 'short_approach')
@@ -418,7 +509,11 @@ def placements(frame, context, box, elev, chunks=(), left_hand=False, existing=(
             length = float(arc[-1])
             ident = (-3*10**12-row['id']*32-feeder if feeder else
                      -10**12-row['id']*2-int(stage == 'final'))
-            for distance in distances:
+            # Add farther alternatives only when an otherwise viable
+            # candidate is hidden or too close to another board. A failed source match cannot migrate.
+            trials = list(distances)
+            extended = False
+            for distance in trials:
                 at = length-distance
                 if at < 12. and (overhead or stage != 'final'):
                     record('short_approach', stage, distance)
@@ -480,9 +575,22 @@ def placements(frame, context, box, elev, chunks=(), left_hand=False, existing=(
                     continue
                 if any(signlayout.reading_conflict(sign, other) for other in occupied):
                     record('reading_distance', stage, distance)
+                    if stage == 'advance' and not extended:
+                        trials.extend(d for shift in (45, 75, 95)
+                                      if (d := distances[0]+shift) <= MAX_LEAD and d not in trials)
+                        extended = True
                     continue
                 if not frmotorway_layout._support_clear(sign, occupied):
                     record('support_overlap', stage, distance)
+                    continue
+                if (lane_board or sign.get('fr_advance_arm')) and not guidesight.readable(
+                        frame, elev, sign, path, at, span.get('kmh') or (70 if span['link'] else 130),
+                        span['lanes'], distance, chunks, occupied):
+                    record('obscured', stage, distance, sight=sign['fr_sight'])
+                    if not extended:
+                        trials.extend(d for shift in (36, 65, 95)
+                                      if (d := distances[0]+shift) <= MAX_LEAD and d not in trials)
+                        extended = True
                     continue
                 sign.update(fr_decision=row['id'], fr_stage=stage, fr_station_m=distance, fr_way=span['way'],
                             fr_feeder=feeder, fr_lanes=frentrygantries._lane_count(match[2], span['way']))

@@ -1193,7 +1193,7 @@ FRENCH_FARM_MIX = 0.15
 
 
 def french_field_style(lat, lon):
-    """Use the French field treatment only for the French scenery pack and inside a mapped department."""
+    """Cover French parcels including coastal cells missed by simplified department boundaries."""
     if not (41.2 < lat < 51.2 and -5.6 < lon < 10.0):
         return False
     import franceroads
@@ -1201,9 +1201,12 @@ def french_field_style(lat, lon):
         return False
     import house_regions
     try:
-        return bool(house_regions.department(lat, lon))
+        if house_regions.department(lat, lon):
+            return True
     except (OSError, ValueError):
-        return False
+        pass
+    import frsurfaces
+    return frsurfaces.in_france(lat, lon)
 
 
 def paint_fields(idx, lat, lon, feats_list, *, surveys=None, widths=None, waiting=None):
@@ -1226,14 +1229,16 @@ def paint_fields(idx, lat, lon, feats_list, *, surveys=None, widths=None, waitin
     cereal = None
     if mask is not None:
         developed = (mask == 2) & crop
+        managed = (mask == 5) & crop
         plantable = ~np.isin(idx, (MUD, FOREST, ROCK, SNOW, WET))
         mapped = (mask == 1) & plantable
         lavender = (mask == 3) & plantable if extra_crops else None
         cereal = (mask == 4) & plantable if len(extra_crops) == 2 else None
-        if (developed.any() or mapped.any()
+        if (developed.any() or mapped.any() or managed.any()
                 or (lavender is not None and lavender.any()) or (cereal is not None and cereal.any())):
             out = idx.copy()
             out[developed] = DIRT
+            out[managed] = GRASS
             out[mapped] = FRENCH_CROP if french else CROP
             if lavender is not None:
                 out[lavender] = LAVENDER
@@ -1316,8 +1321,11 @@ def paint_sports(idx, lat, lon, feats_list):
     items = []
     for feats, rows in features:
         for i, sports, surface, tags in rows:
-            material = (GRASS if sportssource.free_flight(tags) and surface in ("", "grass")
-                        else _sports_material(sports, surface))
+            course = sportssource.open_ground(tags)
+            if course and surface in ("", "grass", "ground", "mud", "soil", "unpaved"):
+                material = GRASS if surface == "grass" or (not surface and course == "grass") else DIRT
+            else:
+                material = _sports_material(sports, surface)
             line = feats.kind[i] == mapgeom.LINE
             width = max(1, round(sportssource.line_width(tags) * px_per_m)) if line else 0
             for part in feats.parts(i):

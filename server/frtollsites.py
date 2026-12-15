@@ -9,6 +9,7 @@ import logging
 import math
 from pathlib import Path
 import re
+import unicodedata
 
 import numpy as np
 import dnp
@@ -121,6 +122,7 @@ class Crossing:
     line: np.ndarray
     segment: int
     fid: str
+    offset: float = math.inf
 
 
 @dataclass(frozen=True)
@@ -166,13 +168,13 @@ def canopy_class(layer, i, cls):
 
 
 def untyped_roof(layer, i, cls, tags, ring, verified):
-    """Recognize an anonymous canopy whose mapped public toll lane crosses its outline."""
+    """Recognize an untyped canopy from verified public toll lanes inside its outline."""
     if canopy_class(layer, i, cls) not in ('', 'yes', 'building', 'unknown') or not verified:
         return False
     # Survey attribution and a generic building designation say nothing about use.
     # A named shop, office, gallery or enclosed station must retain its own walls.
     if (tags.get('building', 'yes') not in ('yes', 'building')
-            or set(tags) - {'building', 'source', 'source:geometry', 'operator', 'height', 'roof:shape'}
+            or set(tags) - {'building', 'source', 'source:geometry', 'operator', 'height', 'roof:shape', 'name'}
             or tags.get('roof:shape', 'flat') != 'flat'):
         return False
     attrs = layer.attrs
@@ -180,10 +182,18 @@ def untyped_roof(layer, i, cls, tags, ring, verified):
     levels = attrs.get('level')
     if levels is not None and np.isfinite(levels[i]) and levels[i] > 1.:
         return False
-    for field in ('name', 'roof_shape'):
-        values = attrs.get(field)
-        if values is not None and str(values[i] or '').lower() not in ('', 'nan', 'none', 'flat'):
-            return False
+    shapes, names = attrs.get('roof_shape'), attrs.get('name')
+    if shapes is not None and str(shapes[i] or '').lower() not in ('', 'nan', 'none', 'flat'):
+        return False
+    # Overture can keep the name of a toll barrier but lose its open-roof
+    # class. Require multiple separated lane matches below for these. A
+    # neighbouring named shop, toll office or elevated gallery is not a roof.
+    name = unicodedata.normalize('NFC', str(tags.get('name') or (names[i] if names is not None else '') or ''))
+    name = name.casefold().strip()
+    named = name not in ('', 'none', 'nan')
+    if named and (not re.match(r'^(?:(?:gare|barri[èe]re|station) (?:de )?)?p[ée]age\b', name)
+                  or re.search(r'\b(?:bureau|bureaux|centre|administration|boutique|local|service|galerie)\b', name)):
+        return False
     floors, heights = attrs.get('num_floors'), attrs.get('height')
     if floors is not None and np.isfinite(floors[i]):
         measured = attrs.get('_bdtopo_floors')
@@ -198,6 +208,11 @@ def untyped_roof(layer, i, cls, tags, ring, verified):
     offsets = [float(dnp.dot(np.subtract(p, centre), axis)) for p in verified if signplacement.inside(p, ring)]
     if not offsets:
         return False
+    if named:
+        if levels is not None and np.isfinite(levels[i]) and levels[i] > 0.:
+            return False
+        return (half_span >= 1.5 * half_depth and max(offsets) - min(offsets) >= 4.
+                and min(map(abs, offsets)) < .8 * half_span)
     if (records is not None and railtags.way_id(str(records[i])) is not None and half_span <= 45.
             and min(map(abs, offsets)) < .8 * half_span):
         return True
@@ -478,7 +493,8 @@ def _crossings(nodes, pavements, roofs=(), *, physical=False, two_way=False, req
         _, fid, spec, line, segment, _, foot, axis = near
         if any(dnp.norm(foot - c.point) < 2. for c in result):
             continue
-        result.append(Crossing(str(ident), foot, axis * (spec.dir or 1), tags, spec, line, segment, fid))
+        result.append(Crossing(str(ident), foot, axis * (spec.dir or 1), tags, spec, line, segment, fid,
+                               float(near[0])))
     return result
 
 
@@ -585,6 +601,19 @@ def _exact_crossing(crossing):
     way = exitsigns._way_id(crossing.fid)
     return way is not None and (way in crossing.tags.get('osm_toll_ways', ())
                                 or way == HISTORICAL_CROSSINGS.get(crossing.id))
+
+
+def _divider_supported(crossing):
+    """A merged Overture mainline can change way ID at a surveyed booth.
+    Accept its unambiguous centreline match only for clearance-tested divider
+    equipment. Do not turn a geometric association into a way or sign match."""
+    tags, road = crossing.tags, crossing.spec
+    if not (tags.get('operator') and tags.get('osm_toll_mainline')):
+        return False
+    return _exact_crossing(crossing) or (
+        crossing.offset <= .35 and not road.link and road.oneway and road.cls == 'motorway'
+        and bool(tags.get('osm_toll_ways') and tags.get('highway:ref') and tags.get('name'))
+    )
 
 
 def _band(crossing, centre, axes, depth, chunks, pavements=()):
@@ -767,6 +796,39 @@ def _divider_pads(band, bands, roof, depth, at, z, drive_rings, barriers, chunks
                                           opening_at_edges=edges), None)
         if candidate is not None:
             yield candidate
+
+
+def _parallel_islands(bands, roof, depth, at, z, drive_rings, barriers, chunks):
+    """Two adjacent, individually mapped toll lanes can have overlapping
+    *road* widths (each inherits a whole ramp's shoulders). Protect both
+    actual centre paths at full opening and every other ribbon at full
+    width. Never shift a path to manufacture an island in a narrow gap."""
+    from frtolls import TOLL_OPENING_M
+
+    if not roof.id or not roof.replaceable:
+        return
+    ordered = sorted(bands, key=lambda band: band.lanes[0].x)
+    for a, b in zip(ordered, ordered[1:]):
+        if (not a.direction or a.direction != b.direction or a.crossing.fid == b.crossing.fid
+                or any(len(v.lanes) != 1 or not v.crossing.spec.oneway
+                       or not v.crossing.tags.get('osm_toll_ways')
+                       or not signplacement.inside(v.crossing.point, roof.ring)
+                       or v.lanes[0].width < TOLL_OPENING_M for v in (a, b))):
+            continue
+        left, right = a.lanes[0].x, b.lanes[0].x
+        if not TOLL_OPENING_M + 1.15 <= right-left <= 7.:
+            continue
+        # Only the two mapped ribbons contribute their shoulders. A third
+        # frontage road, split, median obstruction or raised deck still vetoes.
+        other = [poly for fid, line, poly in drive_rings
+                 if not any(fid == way and np.array_equal(line, part) for v in (a, b) for way, part in v.sources)]
+        safe = signplacement.pavement([(TOLL_OPENING_M/2., v.paint_axis) for v in (a, b)], other)
+        serving = b if a.direction > 0 else a
+        candidate = next(_divider_options(serving, bands, roof, depth, at, z, safe, barriers, chunks,
+                                          (left+right)/2., serving.lanes[0].x, (1.30, 1.10, .95), TOLL_OPENING_M,
+                                          compact=True), None)
+        if candidate:
+            yield serving, candidate
 
 
 def _passage_clear(band, lanes, shifted, opening, pad, at, barriers, others, chunks):
@@ -969,8 +1031,7 @@ def _plan(frame, box, elev, chunks, group, roof, pavement, pavements, barriers, 
     # already builds a bounded shelter. Fit equipment inside that same envelope.
     # This is a clearance test only, never a claim against an adjacent building.
     divider_roof = roof
-    if roof is None and all(_exact_crossing(b.crossing) and b.crossing.tags.get('operator')
-                            and b.crossing.tags.get('osm_toll_mainline') for b in bands):
+    if roof is None and all(_divider_supported(b.crossing) for b in bands):
         divider_roof = Roof(np.asarray([at(x, y) for x, y in (
             (outer[0], -depth / 2.), (outer[1], -depth / 2.),
             (outer[1], depth / 2.), (outer[0], depth / 2.))]), None)
@@ -995,6 +1056,10 @@ def _plan(frame, box, elev, chunks, group, roof, pavement, pavements, barriers, 
                         pad = _booth_pad(band, side, depth, at, z, drive, barriers, chunks, verge_roof=roof)
                         if attach(band, pad):
                             break
+        if roof is not None:
+            for band, pad in _parallel_islands(bands, roof, depth, at, z, drive_rings, barriers, chunks):
+                if band.crossing.id not in served and _pad_usable(pad, lanes):
+                    attach(band, pad)
         if passages:
             lanes = [replace(lane, passage=passages.get(lane.x)) for lane in lanes]
             pads = [pad for pad in pads if _pad_usable(pad, lanes)]
@@ -1219,8 +1284,14 @@ def free_flow_plans(frame, box, elev, pavements, nodes, chunks=(), barriers=None
         if half > 25.:
             continue
         ident = 'gantry:' + major.tags.get('gantry', 'node:' + major.id)
+        # At a closely paired ramp a support can need the far verge of
+        # the neighbouring ribbon. Keep the same beam and reader axes,
+        # check the highest pavement underneath, and never relax clearance.
+        reaches = (1.85, 2.6, 3.5, 4.5)
+        if major.spec.link and half <= 10.:
+            reaches += (5.5, 6.5)
         span = _advance_span(frame, elev, ident, centre, major.travel, major.spec._replace(width=2. * half),
-                             lanes, pavements, pavement, barriers, chunks, reaches=(1.85, 2.6, 3.5, 4.5))
+                             lanes, pavements, pavement, barriers, chunks, reaches=reaches)
         if span is None:
             continue
         # The operator publishes the 72-hour window on its free-flow network.
@@ -1253,11 +1324,11 @@ def cache_parts(frame, box):
     reach = 2. * ROOF_REACH_M
     halo = (box[0] - reach, box[1] - reach, box[2] + reach, box[3] + reach)
     if frtollsource.nodes(frame, halo) or any(_overlaps(_xy(frame, ref['roof']), halo) for ref in _references()):
-        parts = ('fr-toll-structures-v13', frtollsource.version(), frtollsource.OPEN_CANOPY_VERSION)
+        parts = ('fr-toll-structures-v14', frtollsource.version(), frtollsource.OPEN_CANOPY_VERSION)
     else:
         parts = ()
     if frtollsource.gantries(frame, halo):
-        parts += ('fr-free-flow-v2', frtollsource.gantry_version())
+        parts += ('fr-free-flow-v3', frtollsource.gantry_version())
     return parts
 
 

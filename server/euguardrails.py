@@ -11,9 +11,12 @@ import dmath
 import dnp
 import geotiles
 
-VERSION='eu-road-details-2026-12-v12-continuous-rails'
+VERSION='eu-road-details-2026-12-v13-supported-ends'
 VERGE_CONTEXT_M = 32.0
 _VERGE_SPAN = np.array([[-1.5, 0., 0., 1.5, 0., 0.]], np.float64)
+# Retain clearance where levels are unknown or the two road profiles
+# could share a junction. Real deck clearances are well outside this band.
+_LEVEL_SPAN = np.array([[-1.5, 0., -2.75, 1.5, 0., 2.75]], np.float64)
 _VERGE_GROUND_OFFSETS = {'run': (-.5, .5), 'start': (-1., 0.), 'end': (0., 1.)}
 RAIL_EDGE_PROBE_M = .4
 RAIL_LEVEL_TOLERANCE_M = .5
@@ -102,7 +105,9 @@ def _french_roadside(spec):
     if spec.kind != 'paved' or spec.cls not in ('motorway', 'trunk', 'primary', 'secondary'):
         return False
     return not roads.has_sidewalks(spec) and (
-        spec.link or not getattr(spec, 'urban', True) or (spec.oneway and (spec.kmh or 0) >= roads.NO_WALK_KMH))
+        spec.link or not getattr(spec, 'urban', True) or (spec.oneway and (
+            (spec.kmh or 0) >= roads.NO_WALK_KMH or getattr(spec, 'express', False)
+            or (spec.cls == 'trunk' and bool(getattr(spec, 'median', None))))))
 
 
 def verge_candidate(spec, french=False):
@@ -147,8 +152,9 @@ def _verge_evidence(rows):
     a, b = _rail_segments(rows)
     xyz = np.asarray([r[1:4] for r in rows if len(r) >= 17], float).reshape(-1, 3)
     lines = np.column_stack((b - a, np.zeros(len(a))))
-    terminals = [(np.asarray(r[1:4]), np.asarray(r[8:10]) * (-1 if r[0] in (1, 5) else 1))
-                 for r in rows if len(r) >= 17 and r[0] in (1, 2, 4, 5)]
+    import guardrails
+    terminals = [(np.asarray(r[1:4]), np.asarray(r[8:10]) * (-1 if r[0] in (1, 5, guardrails.G_FR_START) else 1))
+                 for r in rows if len(r) >= 17 and r[0] in (1, 2, 4, 5, guardrails.G_FR_START, guardrails.G_FR_END)]
     if terminals:
         ends, outward = map(np.asarray, zip(*terminals))
         gaps, spans = [], []
@@ -185,15 +191,16 @@ def _clear(q,segments,margin=.55):
     return not (dnp.norm(v-s[:,None]*segments['unit'],axis=1)<segments['half']+margin).any()
 
 
-def _verge_clearance(segments):
-    """One native segment grid for all candidates in a tile; z is unknown for this clearance check."""
+def _verge_clearance(segments, *, levels=False):
+    """Native span test. Unknown elevations always block, including mixed 2-D/3-D data."""
     import fast
     import roadwidth
     fast.require(147, 'RoadClearance')
     a = segments['a']
     b = a + segments['unit'] * segments['len'][:, None]
     z = np.full(len(a), np.nan)
-    return fast._ef.Clearance(np.column_stack((a, z)), np.column_stack((b, z)), segments['half'],
+    za, zb = (segments.get('z0', z), segments.get('z1', z)) if levels else (z, z)
+    return fast._ef.Clearance(np.column_stack((a, za)), np.column_stack((b, zb)), segments['half'],
                               np.zeros(len(a)), float(roadwidth.BUCKET))
 
 
@@ -238,7 +245,7 @@ def fit_french_verge(samples, heights, outward, ground, offset, clearance=None, 
                 xy = (points[1, :2] + points[2, :2]) * .5
                 h = (terrain[row, j, 1] + terrain[row, j, 2]) * .5
                 dx, dy = direction[i]
-                if not clearance.clear(*xy, h, dmath.atan2(dy, dx), _VERGE_SPAN, .4, 0.):
+                if not clearance.clear(*xy, h, dmath.atan2(dy, dx), _LEVEL_SPAN, .4, 0.):
                     continue
             samples[i], heights[i], valid[i] = points, terrain[row, j], True
             break
@@ -246,7 +253,7 @@ def fit_french_verge(samples, heights, outward, ground, offset, clearance=None, 
 
 
 def _verge_forest_rows(frame, sites, elev, module_length, module_step, clearance=None, french_normals=(),
-                       french_ground=None):
+                       french_ground=None, *, profile_box=None, structures=None, mapped=()):
     """Sample each visible rail's footprint on the same ground as its pivot."""
     if not sites:
         return []
@@ -296,14 +303,36 @@ def _verge_forest_rows(frame, sites, elev, module_length, module_step, clearance
     # in plan view if a rocky verge's DEM contains an abrupt height step.
     ratio = module_length / module_step
     max_grade = dmath.sqrt(ratio * ratio - 1.)
+    groups = np.asarray([site[0] for site in sites])
+    if profile_box is not None:
+        import fast
+        import guardrails
+        # Each site retains its nominal owner through fitting. Resolve
+        # both neighbours in the halo before dropping unowned modules.
+        selected = np.asarray([site[5] for site in sites]) & valid
+        if selected.any():
+            xy = centres[selected, :2]
+            free = ~structures.near(xy, 4.)
+            if len(mapped):
+                # No extra nose at an existing material handoff.
+                import roads
+                ends = roads._Segs({i: (np.asarray([r[1:3], r[1:3]]) + np.array([[-.5, 0.], [.5, 0.]]), 0.)
+                                    for i, r in enumerate(mapped)})
+                free &= ~ends.near(xy, 4.)
+            profile = np.c_[xy, z[selected], along[selected], grade[selected], free]
+            solved = fast._ef.fr_rail_profile(profile)
+            z[selected], along[selected], grade[selected] = solved[:, 0], solved[:, 1:3], solved[:, 3]
+            groups[selected] = np.choose(solved[:, 4].astype(int),
+                                         [groups[selected], guardrails.G_FR_START, guardrails.G_FR_END])
+        valid &= geotiles.box_owns(profile_box, *np.asarray([site[1][:2] for site in sites]).T)
     forward = np.column_stack((along, np.clip(grade, -max_grade, max_grade)))
     forward /= np.maximum(dnp.norm(forward, axis=1, keepdims=True), 1e-9)
     back = np.cross([0., 0., 1.], forward)
     back /= np.maximum(dnp.norm(back, axis=1, keepdims=True), 1e-9)
     up = np.cross(forward, back)
     yaw = np.degrees(dnp.arctan2(forward[:, 1], forward[:, 0]))
-    return [[site[0], float(centre[0]), float(centre[1]), float(h), float(a), 0., .9, 0., *fwd, *bk, *u]
-            for site, centre, h, a, fwd, bk, u, kept in zip(sites, centres, z, yaw, forward, back, up, valid) if kept]
+    return [[int(group), float(centre[0]), float(centre[1]), float(h), float(a), 0., .9, 0., *fwd, *bk, *u]
+            for group, centre, h, a, fwd, bk, u, kept in zip(groups, centres, z, yaw, forward, back, up, valid) if kept]
 
 
 def extend(frame,roads,box,elev,mapped,decks=(),*,context=None,gore_plans=(),french_ground=None,roadside=None):
@@ -324,6 +353,7 @@ def extend(frame,roads,box,elev,mapped,decks=(),*,context=None,gore_plans=(),fre
     all_french_normals = []
     french = near_france(frame, box)
     shoulders = None
+    level_clearance = None
     conditional = []
     holds = {}
     for plan in gore_plans:
@@ -348,13 +378,15 @@ def extend(frame,roads,box,elev,mapped,decks=(),*,context=None,gore_plans=(),fre
         pts,tans=f._at(line,stations)
         # Across a source vertex use the full module's chord, so reversing
         # the source direction does not move its footprint sideways.
+        solve = False
         if french and getattr(spec, 'france', False):
             import franceroads
             if franceroads.enabled(spec):
-                before = f._at(line, stations-g.MODULE_LENGTH_M/2)[0]
-                after = f._at(line, stations+g.MODULE_LENGTH_M/2)[0]
-                chord = after[:, :2] - before[:, :2]
-                tans = chord / np.maximum(dnp.norm(chord, axis=1)[:, None], 1e-9)
+                solve = True
+                if level_clearance is None and rsegs is not None:
+                    level_clearance = _verge_clearance(rsegs, levels=True)
+                from medians import fitted_road_edge
+                axis_arc = f._arclen(line)
         country_mid = 'FR' if french_only else country_at(frame, pts[len(pts)//2])
         left_hand = country_mid in LEFT_HAND
         side = (1 if left_hand else -1) * (spec.dir or 1)
@@ -362,15 +394,36 @@ def extend(frame,roads,box,elev,mapped,decks=(),*,context=None,gore_plans=(),fre
         sides = (side, -side) if french_only and (spec.link or not spec.oneway) else (side,)
         groups = {}
         for side in sides:
+            if solve:
+                # A tight outside shoulder is longer than the road axis:
+                # shifting stations after spacing creates periodic gaps.
+                # Lay out each verge in its own arc length. Convert back
+                # to source stations only for access and gore decisions.
+                edge = fitted_road_edge(line, spec.width/2., side, (roadside or {}).get('widened'), setback=1.)
+                arc = f._arclen(edge)
+                if arc[-1] < g.MODULE_LENGTH_M:
+                    continue
+                count = int(math.ceil(arc[-1]/g.MODULE_STEP_M))
+                at = (np.arange(count)+.5)*(arc[-1]/count)
+                stations = dnp.interp(at, arc, axis_arc)
+                verge = f._at(edge, at)[0]
+                before = f._at(edge, at-g.MODULE_LENGTH_M/2)[0]
+                after = f._at(edge, at+g.MODULE_LENGTH_M/2)[0]
+                chord = after[:, :2] - before[:, :2]
+                tans = chord / np.maximum(dnp.norm(chord, axis=1)[:, None], 1e-9)
+            else:
+                verge = pts.copy()
             normals = np.column_stack((-tans[:, 1], tans[:, 0])) * side
-            verge = pts.copy()
-            verge[:, :2] += normals * (spec.width / 2 + 1.)
-            owned = np.flatnonzero(geotiles.box_owns(box, verge[:, 0], verge[:, 1]))
+            if not solve:
+                verge[:, :2] += normals * (spec.width / 2 + 1.)
+            # Two neighbours either way, including adjacent source ways.
+            query = (box[0]-8.,box[1]-8.,box[2]+8.,box[3]+8.) if solve else box
+            owned = np.flatnonzero(geotiles.box_owns(query, verge[:, 0], verge[:, 1]))
             reserved = holds.get((identity, side), ())
             terminals = {}
             for rail in reserved:
                 owned = owned[(stations[owned] < rail.low) | (stations[owned] >= rail.high)]
-                if rail.terminal:
+                if rail.terminal and not solve:
                     index = np.searchsorted(stations, rail.high) if rail.forward else np.searchsorted(stations, rail.low) - 1
                     terminals[index] = 'start' if (side > 0) == rail.forward else 'end'
             if french_only and len(owned):
@@ -385,7 +438,7 @@ def extend(frame,roads,box,elev,mapped,decks=(),*,context=None,gore_plans=(),fre
                     keep, deferred = shoulders.keep(fid, spec, line, stations, side, verge, normals, owned)
             french_mask = (_french_stations(frame, verge[owned]) if keep is not None and not french_only
                            and country_mid == 'FR' else None)
-            accepted, profile, parts, french_normals = [], [], [], []
+            accepted, profile, parts, french_normals, fitted = [], [], [], [], []
             for pos, i in enumerate(owned):
                 q, t, n = verge[i], tans[i], normals[i]
                 country = 'FR' if french_only or (french_mask is not None and french_mask[pos]) else country_at(frame,q)
@@ -393,19 +446,25 @@ def extend(frame,roads,box,elev,mapped,decks=(),*,context=None,gore_plans=(),fre
                 if country == "FR" and keep is not None and not keep[pos]:continue
                 yaw = dmath.atan2(t[1], t[0])
                 # Check the complete module against every nearby carriageway and junction.
-                if clearance is not None and not clearance.clear(q[0], q[1], q[2], yaw, _VERGE_SPAN, .55, 0.):continue
+                localized = solve and country == 'FR'
+                check = level_clearance if localized else clearance
+                span = _LEVEL_SPAN if localized else _VERGE_SPAN
+                if check is not None and not check.clear(q[0], q[1], q[2], yaw, span, .55, 0.):continue
                 if country == 'FR' and keep is not None and shoulders.widened is not None:
                     if not shoulders.widened.clear(q[0], q[1], q[2], yaw, _VERGE_SPAN, .55, 0.):
                         continue
                 if len(evidence[0]) and _verge_covered(q, t, n, evidence, 2. if country == 'FR' else 1.5):
                     continue
-                if deck_segments is not None and g._relate(q[:2],deck_segments,t) is not None:continue
+                if deck_segments is not None and g._relate(q[:2], deck_segments, t,
+                                                           level=q[2] if localized else None) is not None:
+                    continue
                 group_key = country, terminals.get(i, 'run') if country == 'FR' else 'run'
                 if group_key not in groups:
                     groups[group_key] = group_index(country, str(fid), group_key[1])
                 if deferred and country == 'FR':
                     conditional.append((len(sites)+len(accepted), keep, pos))
                 accepted.append(i)
+                fitted.append(localized)
                 profile.append(groups[group_key])
                 parts.append(group_key[1])
                 french_normals.append(n if country == 'FR' else None)
@@ -416,13 +475,16 @@ def extend(frame,roads,box,elev,mapped,decks=(),*,context=None,gore_plans=(),fre
             before, _ = f._at(line, stations[accepted]-half)
             after, _ = f._at(line, stations[accepted]+half)
             road_grade = side * (after[:, 2] - before[:, 2]) / g.MODULE_LENGTH_M
-            sites.extend(zip(profile, verge[accepted], tans[accepted]*side, road_grade, parts))
+            sites.extend(zip(profile, verge[accepted], tans[accepted]*side, road_grade, parts, fitted))
             all_french_normals.extend(french_normals)
     if conditional:
         shoulders.resolve(frame, elev, french_ground)
         rejected = {i for i, mask, pos in conditional if not mask[pos]}
         sites = [site for i, site in enumerate(sites) if i not in rejected]
         all_french_normals = [n for i, n in enumerate(all_french_normals) if i not in rejected]
-    result = _verge_forest_rows(frame, sites, elev, g.MODULE_LENGTH_M, g.MODULE_STEP_M, clearance, all_french_normals,
-                                french_ground)
+    result = _verge_forest_rows(frame, sites, elev, g.MODULE_LENGTH_M, g.MODULE_STEP_M,
+                                level_clearance or clearance, all_french_normals, french_ground,
+                                profile_box=box if shoulders else None,
+                                structures=shoulders.structures if shoulders else None,
+                                mapped=mapped if context is None else context)
     return localize(frame, list(mapped) + result)

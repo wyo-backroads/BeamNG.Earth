@@ -185,12 +185,14 @@ def _legend(graph, path, catalogue, labels, entries):
             if not ids.intersection([branch['way'], *provenance.get('path', [])]):
                 continue
             if branch.get('names') and branch.get('route'):
-                options.append((branch['names'][0], branch['route']))
+                options.append((tuple(branch['names']), branch['route']))
         route = frrouterefs.labels(tags.get('ref') or next((r['ref'] for r in links if r and r.get('ref')), ''))
-        if options and len(set(options)) == 1:
-            name, ref = options[0]
-            return dict(names=[name], ref=ref, evidence='connected_carriageway', via=via,
-                        colour='blue', symbol='motorway')
+        if options and len({ref for _, ref in options}) == 1:
+            names, ref = options[0]
+            common = [name for name in names if all(name in other for other, _ in options)]
+            if common:
+                return dict(names=common, ref=ref, evidence='connected_carriageway', via=via,
+                            colour='blue', symbol='motorway')
         if route:
             return dict(names=[route[0]], evidence='route', via=via, colour='blue', symbol='motorway')
         return None

@@ -27,7 +27,6 @@ from frscenery_signs import _paint
 MARGIN = 145.
 CURVE_WIDTH = 1.15
 CURVE_HEIGHT = .8660254037844386*CURVE_WIDTH
-J4_WIDTH, J4_HEIGHT = .69, .59
 MAINS = ('trunk', 'primary', 'secondary')
 LINKS = ('motorway', *MAINS)
 CONTROLS = {'B2A': 'no_left', 'B2B': 'no_right', 'AB3A': 'yield', 'AB4': 'stop'}
@@ -50,7 +49,7 @@ def _within(point, box, pad=0.):
     return box[0]-pad <= x < box[2]+pad and box[1]-pad <= y < box[3]+pad
 
 
-def _bends(path):
+def _bends(path, speed):
     """Sustained heading changes over 54 metres of rendered road."""
     length = float(dnp.norm(np.diff(path, axis=0), axis=1).sum())
     if length < 64.:
@@ -61,11 +60,27 @@ def _bends(path):
     after, _ = furniture._at(path, centres+27.)
     a, b = centre-before, after-centre
     signed = dnp.arctan2(a[:, 0]*b[:, 1]-a[:, 1]*b[:, 0], (a*b).sum(1))
-    peaks = []
-    for i in sorted(np.flatnonzero(np.abs(signed) >= .47), key=lambda i: (-abs(signed[i]), i)):
-        if not any(abs(centres[i]-distance) < 82. for distance, _, _ in peaks):
-            peaks.append((float(centres[i]), -1 if signed[i] > 0. else 1, abs(float(signed[i]))))
-    return sorted(peaks)
+    import fast
+    result = []
+    for peak, start, end, count in fast._ef.curve_runs(signed.tolist(), speed):
+        station = float(centres[peak])
+        if count == 2 or (count and centres[end]-centres[start] < 48.):
+            markers = (station-7., station+15.)
+        elif count:
+            # The heading-change filter already spans 27 m on either side.
+            # Keep all but the leading post within the sustained arc.
+            markers = tuple(np.linspace(centres[start]-5., centres[end]+3., count))
+        else:
+            markers = ()
+        result.append((station, -1 if signed[peak] > 0. else 1, markers))
+    return result
+
+
+def _chevron_size(spec, width):
+    # IISR 1 art. 9-2 D, square J4 monochevrons. No repeated multi-board.
+    if spec.oneway:
+        return 1. if spec.cls == 'motorway' or spec.link else .8
+    return .6 if width >= 5.2 else .4
 
 
 def _travel_paths(row):
@@ -94,8 +109,8 @@ def _support(frame, elev, chunks, outlines, row, q, travel, occupied, *, ident, 
                 or exitsigns._on_deck(centre, chunks, width/2+.6)):
             continue
         support = frsignshoulder.supports(frame, elev, near[6], centre, travel, width, (0.,),
-                                         clearance=1.25 if kind == 'j4' else 1.49,
-                                         road_clearance=1.50 if kind == 'j4' else 2.0)
+                                         clearance=1. if kind == 'j4' else 1.49,
+                                         road_clearance=1. if kind == 'j4' else 2.0)
         if support is None or euguardrails.country_at(frame, (*centre, support[0])) != 'FR':
             continue
         z, _, bottom = support
@@ -135,14 +150,14 @@ def _bend_signs(frame, elev, chunks, pavement, rings, box, occupied, regulatory)
             key = ('fr-interchange-bend', i, sense)
             bends = geometry.get(key)
             if bends is None:
-                bends = geometry[key] = _bends(path)
-            for station, side, radians in bends:
+                bends = geometry[key] = _bends(path, row[1].kmh or (60. if row[1].link else 80.))
+            for station, side, markers in bends:
                 apex, tangent, _ = exitsigns._station(path, station)
-                if not _within(apex, box, MARGIN):
+                if not markers and not _within(apex, box, MARGIN):
                     continue
                 key = (ident, sense, round(station))
                 blockers = (*occupied, *plans)
-                if not any(p['kind'] == 'bend' and dnp.norm(apex-p['road_point']) < 85.
+                if _within(apex, box, MARGIN) and not any(p['kind'] == 'bend' and dnp.norm(apex-p['road_point']) < 85.
                            and dnp.dot(tangent, p['travel']) > .85 for p in plans):
                     warning = _shared(row, path, station, side, regulatory, blockers)
                     leads = (65., 49., 34., 21.) if row[1].link else (115., 90., 65., 43.)
@@ -155,20 +170,30 @@ def _bend_signs(frame, elev, chunks, pavement, rings, box, occupied, regulatory)
                                                ident=key, kind='bend', side=side, width=CURVE_WIDTH, height=CURVE_HEIGHT)
                     if warning is not None:
                         plans.append(warning)
-                if radians >= .65:
-                    for repeat, offsets in enumerate(((-7., 0., -12.), (15., 21., 27.))):
-                        for delta in offsets:
-                            at = station+delta
-                            q, unit, length = exitsigns._station(path, at)
-                            if not 4. <= at <= length-5.:
-                                continue
-                            face = exitsigns._station(path, max(0., at-27.))[1]
-                            marker = _support(frame, elev, chunks, outlines, row, q, unit, (*occupied, *plans),
-                                              ident=(*key, repeat), kind='j4', side=side, width=J4_WIDTH, height=J4_HEIGHT,
-                                              face=face, offset_side=-side)
-                            if marker is not None:
-                                plans.append(marker)
-                                break
+                if not markers:
+                    continue
+                size = _chevron_size(row[1], row[3])
+                lookback = np.clip((row[1].kmh or 60.)/3.6*1.65, 18., 35.)
+                for repeat, station_m in enumerate(markers):
+                    for delta in (0., 3., -3., 6.):
+                        at = station_m + delta
+                        q, unit, length = exitsigns._station(path, at)
+                        if not (4. <= at <= length-5. and _within(q, box, 25.)):
+                            continue
+                        eye, forward, _ = exitsigns._station(path, max(0., at-lookback))
+                        ray = q-eye
+                        face = ray / max(dnp.norm(ray), 1.e-6)
+                        if dnp.dot(forward, face) < .65:
+                            continue
+                        if any(p['kind'] == 'j4' and dnp.norm(q-p['road_point']) < 12.
+                               and dnp.dot(face, p['travel']) > .6 for p in plans):
+                            continue
+                        marker = _support(frame, elev, chunks, outlines, row, q, unit, (*occupied, *plans),
+                                          ident=(*key, repeat), kind='j4', side=side, width=size, height=size,
+                                          face=face, offset_side=-side)
+                        if marker is not None:
+                            plans.append(marker)
+                            break
     return plans
 
 
@@ -380,8 +405,9 @@ def mesh(placed, origin):
         start = sign['bottom']-centre[2]
         z, kind = start+sign['height']/2, sign['kind']
         if kind == 'j4':
-            frroadmesh.board(mesh, J4_WIDTH, J4_HEIGHT, z, frhighwaysigns.BLUE, edge=sm.WHITE)
-            _paint(mesh, sm.print_ink(sm.WHITE), [(sign['side']*x, z+h) for x, h in
+            size = sign['width']
+            frroadmesh.board(mesh, size, size, z, frhighwaysigns.BLUE, edge=sm.WHITE)
+            _paint(mesh, sm.print_ink(sm.WHITE), [(sign['side']*x*size/.65, z+h*size/.59) for x, h in
                    ((-.227, -.183), (-.060, -.183), (.214, 0.), (-.060, .183), (-.227, .183), (.045, 0.))])
         elif kind == 'bend':
             code = 'A1A' if sign['side'] > 0 else 'A1B'

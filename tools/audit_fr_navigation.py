@@ -124,7 +124,9 @@ def check_local(row):
         for sign in signs:
             for panel in sign['panels']:
                 if names & {motor.key(x) for x in panel['names']}:
-                    if panel['turn'] == arm['turn']:
+                    same_exit = (not panel.get('outlet') or
+                                 (arm.get('fid'), arm.get('dir')) == (panel['outlet'], panel.get('outlet_dir')))
+                    if panel['turn'].split('-')[0] == arm['turn'] and same_exit:
                         if sign['delivered']:
                             covered.add(i)
                     elif not any(b['turn'] == panel['turn'] and names & {motor.key(n) for n in b['names']}

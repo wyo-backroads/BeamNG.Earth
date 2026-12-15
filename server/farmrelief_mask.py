@@ -17,7 +17,7 @@ PROTECTED_CLASSES = (10, 50, 70, 80, 90, 95)   # forest, built, snow, water, wet
 # Sports paint can be only 35 mm above its pad. A farm crest is 80 mm.
 # Mask even a partial facility before forming the tapered headland. Its whole
 # outline or grading plan may arrive separately from this terrain chunk.
-PROTECTED_AREAS = farmmask.SETTLEMENT_CLASSES | farmmask.MANAGED_OPEN | {
+PROTECTED_AREAS = farmmask.SETTLEMENT_CLASSES | farmmask.NON_ARABLE | {
     "parking", "pedestrian", "plaza", "farmyard", "aerodrome", "runway", "taxiway", "apron"}
 
 

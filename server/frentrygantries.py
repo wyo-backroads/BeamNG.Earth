@@ -9,6 +9,7 @@ from pathlib import Path
 import numpy as np
 
 import dnp
+import guidesight
 import exitsigns
 import frhighwaysigns
 import frmotorway_layout
@@ -302,6 +303,10 @@ def placements(frame, context, box, elev, chunks=(), left_hand=False, existing=(
                     break
                 record('clearance', distance, support=support, **evidence)
             if assembly is None:
+                continue
+            if not guidesight.readable(frame, elev, assembly, path, length-distance, near[2].kmh or 70.,
+                                       lanes, distance, chunks, (*existing, *placed)):
+                record('obscured', distance, sight=assembly['fr_sight'], **evidence)
                 continue
             # All tiles stop at the same first feasible station, including a
             # rejection on ownership or an assembly already covering this fork.

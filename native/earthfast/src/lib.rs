@@ -8,6 +8,7 @@
 mod cliffcuts;
 mod warningevents;
 mod frconnectors;
+mod frdirection;
 mod powerplants;
 mod mapcells;
 mod cliffsurface;
@@ -75,6 +76,7 @@ mod traffic;
 mod dsm;
 mod vegmask;
 mod roadgeom;
+mod pierclear;
 mod roadsmooth;
 mod roadshape;
 mod shore;
@@ -105,6 +107,7 @@ mod islands;
 mod ribbons;
 mod groundpaint;
 mod medians;
+mod railprofile;
 mod deautobahn;
 mod speedsigns;
 mod roadsigns;
@@ -6927,6 +6930,7 @@ fn earthfast(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(subdivide_tris, m)?)?;
     m.add_function(wrap_pyfunction!(deck_edges_covered, m)?)?;
     m.add_function(wrap_pyfunction!(points_near_segments, m)?)?;
+    m.add_function(wrap_pyfunction!(pierclear::pier_prisms_clear, m)?)?;
     m.add_function(wrap_pyfunction!(over_tunnel, m)?)?;
     m.add_function(wrap_pyfunction!(veg_rows_json, m)?)?;
     m.add_function(wrap_pyfunction!(follow_tris, m)?)?;
@@ -6945,6 +6949,7 @@ fn earthfast(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(rtin_mesh, m)?)?;
     m.add_function(wrap_pyfunction!(medians::median_modules, m)?)?;
     m.add_function(wrap_pyfunction!(medians::median_rows, m)?)?;
+    m.add_function(wrap_pyfunction!(railprofile::fr_rail_profile, m)?)?;
     m.add_function(wrap_pyfunction!(speedsigns::speed_sign_place, m)?)?;
     m.add_function(wrap_pyfunction!(speedsigns::speed_sign_mesh, m)?)?;
     m.add_function(wrap_pyfunction!(deautobahn::autobahn_signs, m)?)?;
@@ -6953,6 +6958,8 @@ fn earthfast(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(roadsigns::road_sign_mesh, m)?)?;
     m.add_function(wrap_pyfunction!(signpanels::sign_stack, m)?)?;
     m.add_function(wrap_pyfunction!(signpanels::sign_stations, m)?)?;
+    m.add_function(wrap_pyfunction!(signpanels::guide_sight, m)?)?;
+    m.add_function(wrap_pyfunction!(signpanels::curve_runs, m)?)?;
     m.add_function(wrap_pyfunction!(dejunction::de_stretch, m)?)?;
     m.add_function(wrap_pyfunction!(dejunction::de_junction, m)?)?;
     m.add_function(wrap_pyfunction!(speedsigns::speed_sign_general, m)?)?;
@@ -7136,6 +7143,7 @@ fn earthfast(m: &Bound<'_, PyModule>) -> PyResult<()> {
     // another branch's)
     // 198: reframe_segs (roadwidth's walls in another cell's frame in one pass)
     m.add_function(wrap_pyfunction!(vegclumps::veg_clumps, m)?)?;
+    m.add_function(wrap_pyfunction!(vegclumps::orchard_candidates, m)?)?;
     m.add_function(wrap_pyfunction!(vegclumps::field_lattice, m)?)?;
     m.add_function(wrap_pyfunction!(vegclumps::edge_axis, m)?)?;
     // 201: vegclumps (vegetation: the stock clump trees in a forest's far rings, GitHub #1074; field_lattice: the
@@ -7144,6 +7152,8 @@ fn earthfast(m: &Bound<'_, PyModule>) -> PyResult<()> {
     // 200: places (solar farms, container stacks, trailer parks: area_grid; port cranes: edge_spots; marina boats:
     // berths; mapped street furniture off the carriageways: street_points)
     m.add_function(wrap_pyfunction!(places::area_grid, m)?)?;
+    m.add_function(wrap_pyfunction!(places::siteground::freight_slots, m)?)?;
+    m.add_function(wrap_pyfunction!(places::siteground::ground_probes, m)?)?;
     m.add_function(wrap_pyfunction!(places::edge_spots, m)?)?;
     m.add_function(wrap_pyfunction!(places::berths, m)?)?;
     m.add_function(wrap_pyfunction!(places::street_points, m)?)?;
@@ -7463,6 +7473,8 @@ fn earthfast(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(cliffcuts::cliff_cut_toes, m)?)?;
     m.add_function(wrap_pyfunction!(warningevents::road_warning_events, m)?)?;
     m.add_function(wrap_pyfunction!(frconnectors::connector_paths, m)?)?;
+    m.add_function(wrap_pyfunction!(frdirection::diagram_stations, m)?)?;
+    m.add_function(wrap_pyfunction!(frdirection::ring_exclusions, m)?)?;
     m.add_function(wrap_pyfunction!(clifflod::cliff_lod_output, m)?)?;
     m.add_function(wrap_pyfunction!(clifflod::cliff_lod_restore, m)?)?;
     m.add_function(wrap_pyfunction!(clifflod::cliff_lod_clusters, m)?)?;
@@ -7725,6 +7737,7 @@ fn earthfast(m: &Bound<'_, PyModule>) -> PyResult<()> {
     // railways.profile in one call, numpy's cumsum order). (r2a7 was given 473-479, but dev's module is 480 already
     // (rs-s1): VERSION has to pass 480 so that a 480 module, which lacks it, fails the start check)
     m.add_function(wrap_pyfunction!(raildrawn::rail_drawn_cols, m)?)?;
+    m.add_function(wrap_pyfunction!(raildrawn::rail_abandoned_mask, m)?)?;
     // 486: the full port's railways.drawn / wear (raildrawn::rail_drawn_cols: a layer's drawn class and wear per
     // feature in one pass, the glue reading the columns). 484 and 485 are other branches'
     m.add_function(wrap_pyfunction!(railspans::rail_span_clip, m)?)?;

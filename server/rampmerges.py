@@ -492,7 +492,9 @@ def ground(frame, cells, urban=None, widths=None, left_hand=False, *, french_pai
     import roads
     import mapgeom
     def build():
-        rows, seen, terminals, copies = [], set(), {}, {}
+        import lanesections
+        replaced = (lanesections.replaced_roads(cells) if lanesections.ON and franceroads.ON else set())
+        rows, seen, terminals, copies = [], set(replaced), {}, {}
         for feats in cells:
             if feats is None:
                 continue
@@ -709,6 +711,17 @@ def connections(rows):
                         or dnp.matmul(tangent[0], travel) * (ms.dir or 1) < .75):
                     continue
                 side = project(main, line[[other]])[3][0]
+                if franceroads.enabled(ms) and abs(side) <= .25:
+                    # Tangential slip roads share the first few metres. A
+                    # single sub-centimetre point cannot determine the side.
+                    # Look ahead within this same connected slip only.
+                    away = line if end == 0 else line[::-1]
+                    dist = min(32., roadmarkings.arc(away)[-1])
+                    offsets = project(main, sample(away, np.linspace(0., dist, 9)))[3]
+                    reliable = offsets[np.abs(offsets) > .25]
+                    if not len(reliable) or reliable.min() * reliable.max() <= 0.:
+                        continue
+                    side = reliable[0]
                 if abs(side) > .05:
                     out[mid, fid] = 1 if side > 0 else -1
     return out

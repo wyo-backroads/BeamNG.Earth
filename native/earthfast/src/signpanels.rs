@@ -146,3 +146,119 @@ mod tests {
         assert!(stations(10., 4., 9., 4., false).iter().all(|r| r[0] < 8.));
     }
 }
+
+// Each prism is a horizontal segment, half-width and low/high elevation.
+// A face is the degenerate (zero thickness) case. This conservative test
+// clips the complete pyramid from an eye to the rectangle, not just rays
+// to the centre or four corners. A narrow post can hide a single letter.
+type Prism = [f64; 7];
+
+fn blocked(eye: &[f64; 5], face: &Prism, block: &Prism) -> bool {
+    let dx = face[2] - face[0];
+    let dy = face[3] - face[1];
+    let len = dx.dhypot(dy);
+    let (u, v) = (dx / len, dy / len);
+    let x0 = (face[0] - eye[0]) * u + (face[1] - eye[1]) * v;
+    let y = (face[0] - eye[0]) * -v + (face[1] - eye[1]) * u;
+    if y <= 0.1 {
+        return true;
+    }
+    let z0 = face[5] - eye[2];
+    let z1 = face[6] - eye[2];
+    let bx = (block[2] - block[0]) * 0.5;
+    let by = (block[3] - block[1]) * 0.5;
+    let scale = block[4] / bx.dhypot(by).max(1e-9);
+    let mx = block[0] + bx - eye[0];
+    let my = block[1] + by - eye[1];
+    let mz = (block[6] + block[5]) * 0.5 - eye[2];
+    let hz = (block[6] - block[5]) * 0.5;
+    // Reject on a separating plane of either object. No early acceptance
+    // based on an unblocked sample. The extra prism axes matter on skews.
+    let outside = |a: f64, b: f64, c: f64| {
+        let middle = mx * a + my * b + mz * c;
+        let extent = (a * bx + b * by).abs() + scale * (a * by - b * bx).abs() + hz * c.abs();
+        let first = a * (face[0] - eye[0]) + b * (face[1] - eye[1]);
+        let last = first + a * dx + b * dy;
+        middle - extent > (first.max(last) + (z0 * c).max(z1 * c)).max(0.)
+            || middle + extent < (first.min(last) + (z0 * c).min(z1 * c)).min(0.)
+    };
+    !(outside(-v, u, 0.)
+        || outside(0., 0., 1.)
+        || outside(bx, by, 0.)
+        || outside(-by, bx, 0.)
+        || outside(y * u + x0 * v, y * v - x0 * u, 0.)
+        || outside(y * u + (x0 + len) * v, y * v - (x0 + len) * u, 0.)
+        || outside(v * z0, -u * z0, y)
+        || outside(v * z1, -u * z1, y))
+}
+
+/// One result per lane eye. 0 clear, 1 off-axis, 2+ index of the first
+/// possible blocker. The face endpoints run from the driver's left to right.
+#[pyfunction]
+pub fn guide_sight(
+    eyes: Vec<[f64; 5]>,
+    faces: Vec<Prism>,
+    solids: Vec<Prism>,
+) -> PyResult<Vec<usize>> {
+    if faces.is_empty()
+        || faces.iter().any(|f| (f[0]-f[2]).dhypot(f[1]-f[3]) < 0.01)
+        || faces.iter().chain(&solids).any(|b| b[4] < 0. || b[6] < b[5] || !b.iter().all(|x| x.is_finite()))
+        || eyes.iter().flatten().any(|x| !x.is_finite())
+    {
+        return Err(PyValueError::new_err("invalid visibility geometry"));
+    }
+    Ok(eyes.iter().map(|eye| {
+        for f in &faces {
+            let x = (f[0]+f[2])*0.5-eye[0];
+            let y = (f[1]+f[3])*0.5-eye[1];
+            let range = x.dhypot(y);
+            let (a, b) = (f[2]-f[0], f[3]-f[1]);
+            if x*eye[3]+y*eye[4] < 0.82*range || y*a-x*b < 0.82*range*a.dhypot(b) {
+                return 1;
+            }
+            if let Some(i) = solids.iter().position(|s| blocked(eye, f, s)) {
+                return i+2;
+            }
+        }
+        0
+    }).collect())
+}
+
+/// A sustained bend is a run of same-handed heading changes measured
+/// across two 27 m chords. Return peak index, usable first and last
+/// samples and the number of individual markers. One run, one warning.
+#[pyfunction]
+pub fn curve_runs(angles: Vec<f64>, speed_kmh: f64) -> Vec<[usize; 4]> {
+    let mut runs = Vec::new();
+    let mut i = 0;
+    while i < angles.len() {
+        if angles[i].abs() < 0.32 || !angles[i].is_finite() {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        let mut apex = i;
+        i += 1;
+        while i < angles.len() && angles[i] * angles[start].signum() >= 0.32 {
+            if angles[i].abs() > angles[apex].abs() {
+                apex = i;
+            }
+            i += 1;
+        }
+        let turn = angles[apex].abs();
+        if turn < 0.47 {
+            continue;
+        }
+        let arc = ((i - start - 1) * 8) as f64;
+        let radius = 27. / turn;
+        let speed = (speed_kmh / 3.6).clamp(10., 30.);
+        let spacing = (radius * 0.56).min(speed * 1.45).clamp(16., 29.);
+        let count = if turn >= 0.65 || (turn >= 0.50 && arc >= 56.) {
+            2.max((arc / spacing).round() as usize + 1)
+        } else {
+            0
+        };
+        runs.push([apex, start, i-1, count]);
+    }
+    runs
+}

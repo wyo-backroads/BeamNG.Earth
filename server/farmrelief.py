@@ -11,7 +11,7 @@ import fast
 AMPLITUDE_M = .08  # 16 cm from trough to crest at full strength
 FADE_M = 6.
 FARMLAND = frozenset(("farmland",))
-PROTECTED = farmmask.SETTLEMENT_CLASSES | {"lake", "pond", "reservoir", "river", "water", "wetland"}
+PROTECTED = farmmask.SETTLEMENT_CLASSES | farmmask.NON_ARABLE | {"lake", "pond", "reservoir", "river", "water", "wetland"}
 UNSUITABLE_COVER = (10, 50, 70, 80, 90, 95)  # tree cover, built-up, snow, water and wetlands
 _UNSUITABLE = np.isin(np.arange(256, dtype=np.uint8), UNSUITABLE_COVER)
 
@@ -95,7 +95,8 @@ def _tiles(frame, land, x0, y0, square, shape, include_coarse):
         append(part, ring, value)
     if not values:
         return None, None, None
-    for _, _, part in farmmask.parts(land, PROTECTED):
+    for _, _, part in farmmask.parts(land, PROTECTED | FARMLAND, lambda f, i:
+                                      f.attrs["class"][i] in PROTECTED or farmmask.managed_field(f, i)):
         ring = to_xy(part[0])
         if intersects(ring):
             append(part, ring, 0)

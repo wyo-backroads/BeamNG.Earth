@@ -813,7 +813,7 @@ do
   local exp = { 'roadSigns', 'expNlRoadSigns', 'expRoadRevamp', 'expSurfaceOverlay', 'expNewSidewalks', 'expEuScenery',
     'expVegOverhaul', 'expDropRails', 'expEntranceFlares', 'expPriorityStops',
     'expRoadBumps', 'expRoughDirt', 'expWearStrips', 'expGradeGuard', 'expTerrainBumps', 'expRoadFollow', 'expCliffWalls',
-    'expTunnelLids', 'expSubseaTunnels', 'expAiTunnels', 'expRailCollide', 'expCatenary', 'expRailCrossings', 'expRailTunnels',
+    'expTunnelLids', 'expSubseaTunnels', 'expAiTunnels', 'showAbandonedRailways', 'expRailCollide', 'expCatenary', 'expRailCrossings', 'expRailTunnels',
     'expRailCurves', 'expWatertight', 'expCanadaLidar', 'expStaleRevisit', 'expWinter', 'expWetRoads', 'expPuddlesV2',
     'expLeafCycle', 'expLocalSnow', 'expLocalRoadState' }
   local inOrder, defaultOn = {}, {}
@@ -863,6 +863,16 @@ do
   T.check(settings.uiSet('expDropRails', false).ok, 'turned off on the page')
   T.check(files[settings.FILE].version == 5 and files[settings.FILE].expDropRails == false, 'saved as version 5 with false')
   T.check(settings.load().expDropRails == false and settings.load().roadSigns == true, 'the off sticks; the others stay on')
+  -- World page. This setting was added without changing existing v5 choices.
+  files[settings.FILE] = nil
+  T.check(settings.load().showAbandonedRailways == false, 'fresh install hides abandoned French railways')
+  files[settings.FILE] = { version = 4, showAbandonedRailways = true }
+  T.check(settings.load().showAbandonedRailways == true, 'old explicit abandoned railway preference survives')
+  for _, on in ipairs({ false, true, false }) do
+    T.check(settings.uiSet('showAbandonedRailways', on).ok, 'railway visibility saved from World page')
+    T.check(files[settings.FILE].showAbandonedRailways == on and settings.load().showAbandonedRailways == on,
+      'railway visibility survives a reload')
+  end
   -- a failed save of an Experimental switch: refused, the last saved value kept (Codex r277 #6)
   local w0 = jsonWriteFile
   jsonWriteFile = function() return false end

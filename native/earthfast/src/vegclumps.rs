@@ -393,6 +393,60 @@ fn inside_ring(r: &[[f64; 2]], px: f64, py_: f64) -> bool {
     c & 1 == 1
 }
 
+/// A regional orchard outline is evidence of land use, not the footprint of every
+/// planted plot. Require a low canopy neighbourhood there, preserve tall trees
+/// and leave clearance to blocked pixels even on a surveyed plot.
+#[pyfunction]
+pub fn orchard_candidates<'py>(
+    py: Python<'py>,
+    xy: PyReadonlyArray2<'py, f64>,
+    height: PyReadonlyArray2<'py, f32>,
+    blocked: PyReadonlyArray2<'py, u8>,
+    grid: (f64, f64, f64, f64),
+    regional: bool,
+) -> PyResult<Bound<'py, PyArray1<bool>>> {
+    let (points, h, mask) = (xy.as_array(), height.as_array(), blocked.as_array());
+    let (x0, y0, dx, dy) = grid;
+    if h.dim() != mask.dim() || points.ncols() != 2 || h.is_empty()
+        || !(dx > 0.0 && dy > 0.0 && dx.is_finite() && dy.is_finite())
+    {
+        return Err(PyValueError::new_err("orchard_candidates: invalid canopy grid or points"));
+    }
+    let eligible = py.detach(|| {
+        let mut out = Vec::with_capacity(points.nrows());
+        let (rows, cols) = h.dim();
+        let radius = (6.0 / dx.min(dy)).ceil().min(12.) as usize;
+        for p in points.rows() {
+            let (x, y) = ((p[0] - x0) / dx, (y0 - p[1]) / dy);
+            if !(0.0 <= x && x < cols as f64 && 0.0 <= y && y < rows as f64) {
+                out.push(false);
+                continue;
+            }
+            let (c, r) = (x as usize, y as usize);
+            let (mut samples, mut crowns) = (0, 0);
+            let mut clear = mask[[r, c]] == 0;
+            for i in r.saturating_sub(radius)..=(r + radius).min(rows - 1) {
+                for j in c.saturating_sub(radius)..=(c + radius).min(cols - 1) {
+                    let (east, north) = ((x - j as f64 - 0.5) * dx, (y - i as f64 - 0.5) * dy);
+                    let d2 = east * east + north * north;
+                    if d2 > 36.0 {
+                        continue;
+                    }
+                    let z = h[[i, j]];
+                    if d2 < 6.25 && (mask[[i, j]] != 0 || z >= 9.0) {
+                        clear = false;
+                    }
+                    samples += 1;
+                    crowns += i32::from((1.25..9.0).contains(&z));
+                }
+            }
+            out.push(clear && (!regional || (samples >= 8 && crowns * 5 >= samples)));
+        }
+        out
+    });
+    Ok(eligible.into_pyarray(py))
+}
+
 /// The lattice points (i * along + phase_a) u + (j * across + phase_b) v (v = u turned left) over the rings' extent
 /// along u and v, inside the first ring and outside the others (holes), i-major. rings: (k, 2) vertices (open), ring_off
 /// (r + 1,). None when the lattice would be over max_steps along either axis. Returns (pts (m, 2), i (m,), j (m,)).

@@ -637,12 +637,12 @@ def _build_fields(s, headlands=False):
         for feats, i, part in farmmask.parts(s.lots, sf.FARM_CLASSES):
             # The photo painter's furrows need an unambiguous field edge. The
             # material raster handles multipart fields and their holes.
-            if len(part) != 1 or farmmask.coarse(feats, i):
+            if len(part) != 1 or farmmask.coarse(feats, i) or (headlands and farmmask.managed_field(feats, i)):
                 continue
             if settlements is None:
                 exclusions = farmmask.SETTLEMENT_CLASSES
                 if headlands:
-                    exclusions |= farmmask.MANAGED_OPEN
+                    exclusions |= farmmask.NON_ARABLE
                 settlements = [farmmask.bounds(np.asarray(p[0]))
                                for _, _, p in farmmask.parts(s.lots, exclusions)]
             ring = np.asarray(part[0], np.float64)

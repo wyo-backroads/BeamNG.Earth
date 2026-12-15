@@ -18,8 +18,10 @@ CLEARANCE_M = 6.
 
 def add_profiles(frame, box, features, chunks, bridge_view, urban=None, widths=None, left_hand=False):
     """Add profiled carriageways to the horizontal exclusion ribbons already used by sign tiles."""
-    eligible, aliases_of = {}, {}
+    eligible, aliases_of, visible = {}, {}, {}
     for i, spec in enumerate(roads.bridge_specs(features)):
+        if spec is not None:
+            visible[str(features.ids[i])] = signroads.feature_id(features, i)
         if spec is None or not spec.oneway or spec.cls not in exitsigns.MAIN_CLASSES:
             continue
         fid = signroads.feature_id(features, i)
@@ -28,15 +30,20 @@ def add_profiles(frame, box, features, chunks, bridge_view, urban=None, widths=N
             name = str(features.ids[i])
             eligible[name] = (fid, i)
             aliases_of.setdefault(name.split('~lanes', 1)[0], set()).update(aliases)
-    if not eligible:
+    if not visible:
         return chunks
     shift_of = roads.deck_shift_fn(frame, [features], urban, widths, left_hand)
     width_of = roads.deck_width_fn(frame, [features])
     replaced = lanesections.replaced_roads([features])
-    solved = []
-    for fid, spec, xy, z, _ in bridge_view().parts([features], box):
+    solved, profiles = [], {}
+    view = bridge_view()
+    for fid, spec, xy, z, _ in view.parts([features], box):
         if len(xy) < 2 or not np.isfinite(z).all():
             continue
+        # Secondary road bridges can hide mainline boards. Use their
+        # height solve for visibility without admitting new mounting roads.
+        if fid in visible:
+            profiles.setdefault(visible[fid], []).append((np.c_[xy, z], spec.width))
         if fid not in eligible or fid in replaced:
             import frmillau
 
@@ -66,7 +73,21 @@ def add_profiles(frame, box, features, chunks, bridge_view, urban=None, widths=N
         deck.update(bridge_id=road_id, sign_road=(road_id, road_spec, line, deck_width), widths=measured,
                     fid=fid, ws=measured)
         solved.append(deck)
-    return [*chunks, *solved]
+    out = [dict(d, sight_profiles=profiles[d['bridge_id']]) if d.get('bridge_id') in profiles else d
+           for d in chunks] + solved
+    if out and hasattr(view, 'piers_in'):
+        x, y, a, b = box
+        solids = []
+        for pier in view.piers_in((x-20., y-20., a+20., b+20.)):
+            for centre, along, across, low, high, taper in roadmesh.pier_boxes(pier):
+                if high <= low:
+                    continue
+                grow = taper*(high-low)
+                axis = np.asarray(pier[2:4])*(along+.5*grow)
+                solids.append([*(centre-axis), *(centre+axis), across+grow, low, high])
+        if solids:
+            out[0] = dict(out[0], sight_piers=solids)
+    return out
 
 
 def pavements(rows, chunks, *, links=False):

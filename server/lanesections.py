@@ -133,17 +133,22 @@ def replaced_roads(cells):
     Neighbouring cells can have different lane-tag coverage. Keep the original if
     only part of its replacement is available; otherwise it duplicates the sections.
     """
+    import franceroads
+    cells = tuple(cells)
     intervals = {}
+    children = {}
     for f in cells:
         if f is None or PROFILE not in f.attrs:
             continue
         for i, fid in enumerate(f.ids):
-            if not profile(f, i) or (f.clipped is not None and f.clipped[i]):
+            if not profile(f, i):
                 continue
             match = re.fullmatch(r"(.+)~lanes(\d+)-(\d+)", str(fid))
             if match:
                 parent, a, b = match.groups()
-                intervals.setdefault(parent, set()).add((int(a), int(b)))
+                children.setdefault(parent, set()).add(str(fid))
+                if f.clipped is None or not f.clipped[i]:
+                    intervals.setdefault(parent, set()).add((int(a), int(b)))
     covered = set()
     for parent, spans in intervals.items():
         end = 0
@@ -153,6 +158,18 @@ def replaced_roads(cells):
             end = max(end, b)
         if end == 1000000000:
             covered.add(parent)
+    # An incomplete section set can coexist with its intact source in a
+    # neighbour. Publishing both lets each cut ALL the other's paint. Only
+    # discard the orphan copies if the full source is actually available.
+    pending = children.keys() - covered
+    if pending and franceroads.ON:
+        for f in cells:
+            if f is None:
+                continue
+            for i, fid in enumerate(f.ids):
+                if (fid in pending and (f.clipped is None or not f.clipped[i])
+                        and franceroads.french_feature(f, i)):
+                    covered.update(children[fid])
     return covered
 
 

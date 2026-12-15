@@ -257,3 +257,79 @@ def emitted_claims(frame, box, cells, items):
                         aliases.update(wp._water_ids(f, i))
         yield Claim(kind, generator, tuple(point), tuple(sorted(aliases)), (), tuple(map(tuple, ring)), seat,
                     'specialized building mesh')
+
+
+class TollGround:
+    """Guard anonymous, unmeasured shells around a mapped toll. The exact same
+    ownership and support checks run before both detailed and distant meshes.
+    A building retained here stays in its measured position, never on a roof."""
+
+    def __init__(self, frame, origin, crossings, roofs, carriageways, bridges, decks, water):
+        import signplacement
+
+        self.frame = frame
+        self.origin = np.asarray(origin, float)
+        self.crossings = np.asarray(crossings, float).reshape(-1, 2) - self.origin
+        self.water = water or ()
+        lines = [(3.5, xy) for xy in bridges or ()]
+        lines.extend((max(3.5, float(d[2])/2.) if len(d) > 2 else 3.5, d[0]) for d in decks or ())
+        if carriageways is not None:
+            seg, half = carriageways
+            lines.extend((w, line.reshape(2, 2)) for line, w in zip(seg, half))
+        self.blocked = signplacement.pavement(lines, roofs)
+
+    def rejects(self, ring, layer, i, attrs, elev):
+        import buildings
+        import fast
+        import signplacement
+
+        if (str(attrs.get('class') or '') not in GENERIC or attrs.get('name')
+                or attrs.get('_fr_aire') or attrs.get('_parts_drawn') or attrs.get('has_parts')
+                or number(layer, i, 'min_height') > .5 or number(layer, i, 'level') > 0.
+                or number(layer, i, 'min_floor') > 0. or np.isfinite(number(layer, i, 'num_floors'))
+                or np.isfinite(number(layer, i, 'height')) or _attr(layer, i, 'is_underground', False)):
+            return False
+        lo, hi = ring.min(0), ring.max(0)
+        if not np.any(((self.crossings >= lo - 85.) & (self.crossings <= hi + 85.)).all(axis=1)):
+            return False
+        if not self.blocked.clear_polygon(ring, .45):
+            return True
+        for shore, holes in self.water:
+            if signplacement.Context([shore]).clear_polygon(ring, .25):
+                continue
+            # A dry island inside a water polygon can support its own building.
+            if not any(all(signplacement.inside(p, hole) for p in ring) for hole in holes):
+                return True
+        probes = fast._ef.ground_probes(ring, 1.)
+        if not len(probes):
+            return True
+        z, = buildings._ground_up(self.frame, *self.origin, elev, [probes])
+        if not np.isfinite(z).all():
+            return True
+        # A long service building can legitimately follow a smooth grade.
+        # Reject abrupt retaining steps and pits independently of total rise.
+        plane = np.column_stack((probes - probes.mean(0), np.ones(len(z))))
+        coeff, _, rank, _ = dnp.lstsq(plane, z)
+        return (rank != 3 or dnp.hypot(*coeff[:2]) > .35
+                or np.max(np.abs(z - dnp.matmul(plane, coeff))) > 1.6)
+
+
+def toll_ground(frame, box, layers, skip, carriageways, bridges, decks, water):
+    """Build only on tiles with verified toll members. Skip all typed and
+    intentionally elevated buildings in the caller, including service bridges."""
+    import buildings
+
+    points, _ = buildings._stock_toll_points(frame, box)
+    crossings = [p for p, member in points if member]
+    if not crossings:
+        return None
+    roofs = []
+    for layer in layers:
+        if layer is None or not skip:
+            continue
+        for i, ident in enumerate(layer.ids):
+            if ident in skip or str(ident) in skip:
+                for part in layer.parts(i):
+                    if part and len(part[0]) >= 3:
+                        roofs.append(np.column_stack(mapgeom.enu_xy(layer, frame, part[0])) - box[:2])
+    return TollGround(frame, box[:2], crossings, roofs, carriageways, bridges, decks, water)

@@ -300,6 +300,20 @@ def reviewed_register(block):
     return register
 
 
+def activity_exit(content):
+    """A numbered local activity-zone exit with no signed connecting route.
+
+    A commune qualifying an industrial estate is not evidence of a signed
+    green route to its centre. Never override mapped colour or route data.
+    """
+    names = content.get('names', ())
+    if (not content.get('ref') or len(names) < 2 or content.get('fr_blocks')
+            or content.get('colour') or refs(content) or frservices.names(content)):
+        return False
+    return any(re.match(r'^(?:Z ?A(?: ?C)?|Z ?I|ZONE INDUSTRIELLE|ZONE COMMERCIALE|'
+                        r'(?:ZONE|PARC) D ACTIVITES?)\b', frdestinations.key(name)) for name in names)
+
+
 def registers(content, exit=False, directional=False):
     """Explicit registers first; otherwise separate listed green/local poles."""
     supplied = content.get('fr_blocks')
@@ -332,6 +346,9 @@ def registers(content, exit=False, directional=False):
                   symbols=[symbols[i] or _tourist_symbol(tourist[raw_names[i]]) for i, _ in heritage])] if heritage else []
     if not destinations:
         return brown + service_registers
+    if exit and activity_exit(content):
+        return [dict(names=[n], symbols=[symbols[i]], colour='white', italic=False,
+                     distances=mapped_distances([(i, n)])) for i, n in destinations] + brown
     colour = content.get('colour')
     if colour not in ('blue', 'green', 'white', 'yellow'):
         routes = refs(content)

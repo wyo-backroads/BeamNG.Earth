@@ -537,8 +537,9 @@ def polygon_kind(layer, f, i):
         import sportssource
         from sportlayouts import canonical
 
-        if cls == "pitch" and sportssource.free_flight(tags):
-            return SURFACE_KIND.get(surf, GRASS), 1
+        course = sportssource.open_ground(tags)
+        if course:
+            return SURFACE_KIND.get(surf.removeprefix("recreation_"), GRASS if course == "grass" else BARE), 1
         sports = (canonical(name) for name in str(tags.get("sport") or "").split(";"))
         sport = next((name for name in sports if name and name != "multi"), None)
         if cls == "pitch":
@@ -635,6 +636,18 @@ def polygons(frame, x0, y0, size, px, feats_list, more=None, *, crop_styles=None
         xy = None
         for i in poly_rows:
             kind, order = polygon_kind(layer, f, i)
+            if crop_styles is not None and kind in (ORCHARD, CROP):
+                import frsurfaces
+                if frsurfaces.in_france(frame.lat0, frame.lon0):
+                    if kind == ORCHARD:
+                        # A CLC outline spans real plots, access roads and buildings.
+                        # Keep the underlying cover there. For surveyed orchards the
+                        # placed trees supply the crowns, without a second dot grid.
+                        if farmmask.coarse(f, i):
+                            continue
+                        kind = GRASS
+                    elif farmmask.managed_field(f, i):
+                        kind, order = GRASS, 0
             if kind == 255:
                 continue
             if xy is None:

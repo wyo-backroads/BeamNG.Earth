@@ -31,6 +31,8 @@ sys.path.insert(0, str(SERVER))
 import countrybounds
 import exitsigns
 import frdestinations
+import frdecisiondata
+import fr_liaisons
 import frdistanceboards
 import frhighway_refs
 import frrouterefs
@@ -121,10 +123,9 @@ def network(main, links, places):
                            label=throughsigns.label(tags, allow_lane_groups=True, french=True),
                            ground=all(tags.get(k, 'no') in ('no', '0', 'false', '')
                                       for k in ('bridge', 'tunnel', 'covered'))))
-    # Match city centres to the outward end of an exit, or the end of the major
-    # road itself. A motorway segment passing nearby without access is insufficient.
-    road_ends = set(start).difference(end)
-    access = np.asarray(sorted((ramp_ends - main_junctions) | road_ends), dtype=np.int32)
+    # A dangling mainline node could be the extract boundary, particularly
+    # at a frontier. Require a directed off-ramp, never a mainline dead end.
+    access = np.asarray(sorted(ramp_ends - main_junctions), dtype=np.int32)
     return graph_points, (start, end, costs), signed, (access, ramp_names)
 
 
@@ -200,6 +201,22 @@ def potential_stations(ways, measured):
             if j >= len(labelled) or begins[labelled[j]] - station > LOOKAHEAD_M:
                 continue
             posted = chain[labelled[j]]['label']
+            # Do not let a short local register hide a posted through pole.
+            # Require consecutive downstream occurrences on the same directed
+            # chain, plus national corridor evidence and actual routed access.
+            names = list(posted.get('fr_full_names', posted['names']))
+            seen_names = {frdestinations.key(name) for name in names}
+            previous = set()
+            for k in labelled[j+1:]:
+                if begins[k] - station > LOOKAHEAD_M:
+                    break
+                later = chain[k]['label']
+                following = {frdestinations.key(n): n for n in later.get('fr_full_names', later['names'])}
+                for key, name in following.items():
+                    if key in previous and key not in seen_names and fr_liaisons.support(name, way['route'][1]):
+                        names.append(name)
+                        seen_names.add(key)
+                previous = set(following)
             s = station - begins[i]
             point, approach = on_way(way, s)
             if len(surveyed) and np.any(metres(surveyed, point) <= frdistanceboards.MEASURED_GAP_M):
@@ -208,19 +225,22 @@ def potential_stations(ways, measured):
             cost = float(way['arc'][way['cuts'][after]] - s)
             yield dict(way=way['id'], kind=way['route'][0], route=way['route'][1],
                        point=point, approach=approach, vertex=int(way['vertices'][after]), cost=cost,
-                       names=posted.get('fr_full_names', posted['names']),
+                       names=names,
                        routes=[ref for ref in frrouterefs.compact(posted['routes']) if not ref.startswith('S')],
-                       posted=posted if i == j else {})
+                       posted=posted if i == labelled[j] else {})
 
 
 def locality_names(candidates, wanted):
     grouped = defaultdict(list)
     for candidate in candidates:
-        name = frdestinations.key(candidate['name'])
+        # Cross-border inputs may carry a distinct official French name.
+        # This joins to a real place in the graph, never to a frontier pin.
         kind = candidate.get('place')
-        if name in wanted and kind in LOCALITY_CLASSES:
-            grouped[name].append((LOCALITY_CLASSES[kind], int(candidate['id']), kind,
-                                  np.array([candidate['lon'], candidate['lat']])))
+        names = {frdestinations.key(candidate[k]) for k in ('name', 'name:fr') if candidate.get(k)}
+        if kind in LOCALITY_CLASSES:
+            for name in names.intersection(wanted):
+                grouped[name].append((LOCALITY_CLASSES[kind], int(candidate['id']), kind,
+                                      np.array([candidate['lon'], candidate['lat']])))
     for name, options in sorted(grouped.items()):
         options.sort(key=lambda row: (-row[0], row[1]))
         rank, _, kind, point = options[0]
@@ -266,7 +286,7 @@ def route_distances(graph_points, edges, access, stations, places):
     unique = np.flatnonzero(np.r_[True, (start[1:] != start[:-1]) | (end[1:] != end[:-1])])
     n = len(graph_points) + len(named)
     graph = csr_matrix((np.minimum.reduceat(weights, unique), (start[unique], end[unique])), shape=(n, n))
-    km = defaultdict(dict)
+    route_m = defaultdict(dict)
     for name, (seed, point) in named.items():
         distances = dijkstra(graph, indices=seed, limit=1_400_000.)
         for i in wanted[name]:
@@ -275,8 +295,8 @@ def route_distances(graph_points, edges, access, stations, places):
             direct = metres(point, station['point'])
             if not 1200. <= distance <= min(1_400_000., direct * 3. + 18000.):
                 continue
-            km[i][name] = int(math.floor(distance / 1000. + .5))
-    return km
+            route_m[i][name] = int(math.floor(distance + .5))
+    return route_m
 
 
 def build(main, links, coords, places, countries, measured):
@@ -296,13 +316,14 @@ def build(main, links, coords, places, countries, measured):
             if key in routed[i] and key not in seen:
                 seen.add(key)
                 names.append(name)
-                distances.append(str(routed[i][key]))
+                distances.append(routed[i][key])
         if not names:
             continue
         point = np.round(station['point'], 7).tolist()
         uid = f'{station["way"]}:{point}'
         routes = list(frrouterefs.compact((station['route'], *station['routes'])))
-        label = dict(ref='', names=names, routes=routes, distances=distances, colour='blue', fr_estimated_distances=True)
+        label = dict(ref='', names=names, routes=routes, distances=[str((m+500)//1000) for m in distances],
+                     colour='blue', fr_estimated_distances=True, fr_route_m=distances)
         for field in ('fr_posted_route_refs', 'fr_itineraries'):
             if field in station['posted']:
                 label[field] = station['posted'][field]
@@ -312,15 +333,192 @@ def build(main, links, coords, places, countries, measured):
     return sorted(rows, key=lambda row: (row['point'], row['id']))
 
 
+def conflict(station):
+    """D61b is downstream confirmation. Never put it in the final fork zone."""
+    q = np.asarray(station['point'])
+    x, y = q
+    ways = set(station['main_ids'])
+    for row in frdecisiondata.query((x-.012, y-.008, x+.012, y+.008)):
+        if not row['eligible'] or row['kind'] == 'connector':
+            continue
+        for span in row['spans']:
+            if span['way'] not in ways:
+                continue
+            # Suppress the last six seconds plus the entire shoulder
+            # relocation allowance. An unrelated crossing cannot match.
+            distance = metres(q, np.asarray(row['approach'][-1]))
+            speed = span.get('kmh') or 110.
+            if distance < speed / 3.6 * 6. + max(frdistanceboards.STATION_OFFSETS_M):
+                return dict(decision=row['id'], way=span['way'], separation_m=round(float(distance), 1))
+    return None
+
+
+def relocate(package, main, links, coords, source):
+    """Recover a misplaced station downstream of a mapped entry on its own route.
+
+    Follow contiguous directed OSM nodes, not region boundaries or nearest
+    carriageways. A partial extract can only prove movements contained in it.
+    Keep the old station as an audit exclusion wherever proof runs out.
+    """
+    _, _, ways, _ = network(main, links, coords)
+    entries = {int(nodes[-1 if sense > 0 else 0])
+               for _, nodes, tags in links if len(nodes) and tags.get('access') not in ('private', 'no')
+               for sense in directions(tags)}
+    speeds = {wid: int(t['maxspeed']) for wid, _, t in main if str(t.get('maxspeed')).isdigit()}
+    vertices = {wid: nodes if exitsigns._direction(tags) > 0 else nodes[::-1] for wid, nodes, tags in main}
+    wanted = defaultdict(list)
+    for row in package['stations']:
+        if (reason := conflict(row)):
+            wanted[reason['way']].append(row)
+    measured = measured_sources()
+    for chain in chains(ways):
+        if not any(w['id'] in wanted for w in chain):
+            continue
+        ends = np.cumsum([w['arc'][-1] for w in chain])
+        starts = np.r_[0., ends[:-1]]
+        surveyed = np.asarray([point for w in chain for point in measured.get(w['id'], ())])
+        merges = sorted((starts[k]+w['arc'][j], w['id'])
+                        for k, w in enumerate(chain) for j, node in enumerate(vertices[w['id']]) if node in entries)
+        for i, way in enumerate(chain):
+            for row in wanted[way['id']]:
+                if way['route'][1] not in row['label']['routes']:
+                    continue
+                point = np.asarray(row['point'])
+                # Locate the original station within the corresponding oriented segment.
+                a, b = way['coords'][:-1], way['coords'][1:]
+                v = b-a
+                t = np.clip(((point-a)*v).sum(1)/np.maximum((v*v).sum(1), 1.e-20), 0., 1.)
+                gaps = metres(point, a+t[:, None]*v)
+                j = int(np.argmin(gaps))
+                if gaps[j] > 8.:
+                    continue
+                original = starts[i] + way['arc'][j] + t[j] * (way['arc'][j+1]-way['arc'][j])
+                merge = next(((s, wid) for s, wid in merges if original < s < original + 2600.), None)
+                if not merge:
+                    continue
+                speed = speeds.get(merge[1], 110 if row['class'] == 'motorway' else 90)
+                station = merge[0] + speed * 15. / 3.6
+                k = int(np.searchsorted(ends, station))
+                if k >= len(chain) or any(merge[0] < s < station for s, _ in merges):
+                    continue
+                new = chain[k]
+                if not new['ground'] or station-original >= 3500.:
+                    continue
+                # Retain a name across the split only with a matching
+                # downstream through register on this same directed chain.
+                label = next((w['label'] for idx, w in enumerate(chain[k:], k)
+                              if starts[idx]-station < LOOKAHEAD_M and w.get('label')), None)
+                if not label:
+                    continue
+                onward = {frdestinations.key(n) for n in label.get('fr_full_names', label['names'])}
+                face = row['label']
+                if any(frdestinations.key(n) not in onward for n in face['names']):
+                    continue
+                q, path = on_way(new, station-starts[k])
+                if len(surveyed) and np.min(metres(surveyed, q)) < frdistanceboards.MEASURED_GAP_M:
+                    continue
+                costs = face.get('fr_route_m') or [int(distance)*1000 for distance in face['distances']]
+                moved = [round(cost - (station-original)) for cost in costs]
+                if min(moved) < 1200:
+                    continue
+                candidate = dict(row, main_ids=[new['id']], point=np.round(q, 7).tolist(),
+                                 approach=np.round(path, 7).tolist(),
+                                 label=dict(face, fr_route_m=moved, distances=[str((m+500)//1000) for m in moved]))
+                if conflict(candidate):
+                    continue
+                candidate['relocation'] = dict(source=source, from_point=row['point'], original_way=way['id'],
+                                               merge_m=round(merge[0]-original), offset_m=round(station-original),
+                                               kmh=speed, rounded_input='fr_route_m' not in face,
+                                               path=[w['id'] for w in chain[i:k+1]])
+                row.update(candidate)
+    return package
+
+
+def enrich(package):
+    """Reapply policy to an already routed index without changing its paths."""
+    records = defaultdict(list)
+    poles = json.loads(frdestinations.DATA.read_text(encoding='utf8'))
+    for row in poles['rows']:
+        for alias in row['name'].split('|'):
+            records[frdestinations.key(alias)].append(row)
+    policy = fr_liaisons.catalogue()
+    stations = []
+    for row in package['stations']:
+        label = row['label']
+        names, distances = label['names'], label['distances']
+        if len(names) != len(distances):
+            raise ValueError(f"Misaligned distances on {row['id']}")
+        route = next((ref for ref in label['routes'] if ref.startswith(('A','N'))), None)
+        proof = []
+        for name in names:
+            matches = records.get(frdestinations.key(name), [])
+            support = fr_liaisons.support(name, route) if route else None
+            entry = {}
+            if len(matches) == 1:
+                pole = matches[0]
+                entry.update(pole=pole['department'] + '/' + frdestinations.key(pole['name']), group=pole['group'])
+            elif matches:
+                entry['ambiguous'] = True
+            if support:
+                # The route graph supplies the direction. The order alone
+                # cannot prove the station lies on the entire itinerary.
+                entry['corridor'] = support['record']
+            proof.append(entry)
+        # Four through mentions on a motorway (IISR 5, art. 81). A
+        # corridor match ranks a name only after directed route access.
+        # Keep one nearer intermediate and retain the rejected register
+        # facts so re-indexing with another policy remains reproducible.
+        order = list(range(len(names)))
+        if len(order) > 4 and row['class'] == 'motorway':
+            nearest = min(order, key=lambda j: (int(distances[j]), j))
+            order.sort(key=lambda j: (j != nearest, 'corridor' not in proof[j], 'pole' not in proof[j], j))
+            row['omitted'] = [{'name': names[j], 'km': distances[j], 'reason': 'through_limit'}
+                              for j in order[4:]]
+            order = order[:4]
+        order.sort(key=lambda j: (-int(distances[j]), j))
+        for field in ('names', 'distances', 'fr_route_m'):
+            if field in label:
+                label[field] = [label[field][j] for j in order]
+        row['evidence'] = [proof[j] for j in order]
+        row['exclude'] = conflict(row)
+        stations.append(row)
+    return dict(package, format=2, stations=stations, policy_revision=policy['revision'],
+                policy_sha256=policy['sha256'], pole_sha256=poles['source_csv_sha256'],
+                decisions=frdecisiondata.version())
+
+
+def publish(package, target):
+    raw = json.dumps(enrich(package), ensure_ascii=False, separators=(',', ':')).encode()
+    pending = target.with_suffix(target.suffix + '.part')
+    pending.write_bytes(gzip.compress(raw, compresslevel=9, mtime=0))
+    pending.replace(target)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument('--refresh', type=Path, help='re-index an existing routed station file')
     source.add_argument('--snapshot', type=Path, help='trusted local sign-builder ways.pickle/nodes.pickle directory')
     source.add_argument('--planet', help='path to the map extract used for the ordinary sign index')
-    parser.add_argument('--country-bands', required=True, type=Path)
-    parser.add_argument('--source-label', required=True, help='versioned source data identity for attribution')
+    parser.add_argument('--country-bands', type=Path)
+    parser.add_argument('--source-label', help='versioned source data identity for attribution')
     parser.add_argument('--out', default=frdistanceboards.DATA, type=Path)
+    parser.add_argument('--relocate', type=Path, help='OSM network for re-siting conflicting old stations')
     args = parser.parse_args()
+    if args.refresh:
+        with gzip.open(args.refresh, 'rt', encoding='utf8') as stream:
+            package = json.load(stream)
+        if args.relocate:
+            if not args.source_label:
+                parser.error('Relocation needs a dated --source-label')
+            main, links, *_ = first_pass(str(args.relocate), french=True)
+            ids = np.unique(np.concatenate([refs for _, refs, _ in main + links]))
+            coords = _rail().second_pass(str(args.relocate), ids)
+            relocate(package, main, links, coords, args.source_label)
+        publish(package, args.out)
+        return
+    if not args.country_bands or not args.source_label:
+        parser.error('OSM builds require --country-bands and --source-label')
     if args.snapshot:
         with (args.snapshot / 'ways.pickle').open('rb') as file:
             main_ways, links, *_ = pickle.load(file)
@@ -335,10 +533,7 @@ def main():
     out = dict(format=1, spacing_m=int(frdistanceboards.SPACING_M), source=args.source_label,
                places=townsigns.bundled().metadata['source'], license='ODbL-1.0 (OpenStreetMap contributors)',
                stations=rows)
-    raw = json.dumps(out, ensure_ascii=False, separators=(',', ':')).encode()
-    pending = args.out.with_suffix(args.out.suffix + '.part')
-    pending.write_bytes(gzip.compress(raw, compresslevel=9, mtime=0))
-    pending.replace(args.out)
+    publish(relocate(out, main_ways, links, coords, args.source_label), args.out)
     print(f'{len(rows):,} estimated boards, {args.out.stat().st_size:,} bytes')
 
 

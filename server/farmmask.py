@@ -14,6 +14,9 @@ SETTLEMENT_CLASSES = frozenset(("residential", "commercial", "industrial", "reta
 # their own terrain material or a closely draped playing surface.
 MANAGED_OPEN = frozenset(("pitch", "track", "playground", "schoolyard", "golf_course",
                           "grass", "meadow", "pasture", "garden", "park"))
+# Specialized crops have their own planting, soil and exclusions.
+PERENNIALS = frozenset(("orchard", "vineyard"))
+NON_ARABLE = MANAGED_OPEN | PERENNIALS
 LAVENDER_CLASSES = CROP_CLASSES | {"farmyard", "meadow"}
 LAVENDER_NAMES = frozenset(("lavender", "lavandin", "lavande", "lavandula",
                             "lavandula angustifolia", "lavandula x intermedia", "lavandula × intermedia"))
@@ -42,6 +45,25 @@ def other_cultivation(feats, i, tags):
 
 def _crop_tokens(names):
     return {token.strip().lower() for token in str(names).replace(",", ";").split(";") if token.strip()}
+
+
+def managed_field(feats, i):
+    """Specific land use on a generic farmland record also owns the ground."""
+    subtype = feats.attrs.get("subtype")
+    if subtype is not None and subtype[i] in NON_ARABLE:
+        return not lavender(feats, i)
+    tags = crop_tags(feats, i)
+    return (str(tags.get("landuse")) in NON_ARABLE or str(tags.get("farmland")) in NON_ARABLE
+            or any(str(tags.get(k) or "").strip().lower() not in ("", "false", "0", "no", "none")
+                   for k in ("orchard", "trees")))
+
+
+def managed_soil(feats, i):
+    # A surveyed arable parcel with vines or trees can still have tilled soil.
+    # Leave it in the generic French soil band while excluding cereal, annual
+    # planting and furrow relief. A separate orchard polygon owns its cover.
+    subtype = feats.attrs.get("subtype")
+    return ((subtype is None or subtype[i] not in PERENNIALS) and managed_field(feats, i))
 
 
 def lavender(feats, i):
@@ -113,7 +135,9 @@ def raster(features, to_px, shape, *, extra_crops=(), parcels_only=False):
     h, w = shape
     rings, ring_ends, poly_ends, labels = [], [0], [0], []
     select_crop = (lambda f, i: not coarse(f, i)) if parcels_only else None
-    layers = ((CROP_CLASSES, 1, select_crop), *extra_crops, (SETTLEMENT_CLASSES, 2, None))
+    exclusions = ((NON_ARABLE, 5, lambda f, i: not lavender(f, i)),
+                  (CROP_CLASSES, 5, managed_soil)) if parcels_only else ()
+    layers = ((CROP_CLASSES, 1, select_crop), *extra_crops, *exclusions, (SETTLEMENT_CLASSES, 2, None))
     for classes, label, select in layers:
         for _, _, part in parts(features, classes, select):
             p = np.asarray(part[0], np.float64)

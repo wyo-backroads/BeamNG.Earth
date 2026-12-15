@@ -52,6 +52,21 @@ def free_flight(tags):
     return tags.get("free_flying:site") in {"landing", "takeoff", "takeoff;landing"}
 
 
+def open_ground(tags):
+    """Terrain use for open courses mapped as pitches. Keep the exclusion
+    mask, but never fit a playing slab or a level sports pad to the course.
+    An explicitly mixed use with a playing sport retains its normal layout.
+    """
+    if free_flight(tags):
+        return "grass"
+    sports = {s.strip().lower() for s in str(tags.get("sport") or "").split(";") if s.strip()}
+    if sports and sports <= {"motocross", "enduro", "motocross_racing", "motorcycle_trial", "bmx"}:
+        return "dirt"
+    if sports and sports <= {"karting", "motor", "motor_sport", "motorsport", "motorcycling"}:
+        return "course"
+    return None
+
+
 def classify(feats, i):
     """(canonical sports, surface, tags) for an outdoor pitch or athletics track, or None."""
     kind = feats.kind[i]
@@ -237,7 +252,7 @@ def sites(frame, box, land_use, infrastructure=()):
                 for row in _table_rows(feats):
                     # Retain the open-ground mask in classifications(), but
                     # never build or grade a synthetic turf court here.
-                    if not free_flight(row.tags):
+                    if open_ground(row.tags) is None:
                         groups[row.key].append((row, feats))
 
     result = []

@@ -127,7 +127,8 @@ def start_run(cache_dir):
 # The plans' output format: their key in the revisit cache (kept across updates) and in baked packs (bakepack.py), in
 # place of the code hash. Bump it whenever a change makes other plans (grading, its inputs' rules), or players keep the
 # old ones; tests/test_bake_formats.py fails until it is bumped (its fixture's digest is stored with the number).
-PLANS_FORMAT = 114    # 114: French lane counts across source cells and motorway separator geometry.
+PLANS_FORMAT = 115    # 115: French road profiles, bridge supports, railway filtering and open courses.
+                      # 114: French lane counts across source cells and motorway separator geometry.
                       # 113: merge the French terrain and approach rules into the 1.11.2 plans.
                       # 112: a deck's free-end step measured over END_STEP_RUN_M (PR #1450; 77 to 111 were used by
                       # other branches' plans in git history, so not reused); 76: deterministic constrained carriageway and subsea profiles (tq 141)

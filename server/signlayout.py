@@ -240,13 +240,25 @@ def arrange(frame, roadside, overheads, contexts, objects, elev, chunks, *, fork
                     if near is None or near[0] > 4. or abs(dnp.dot(near[7], sign['travel'])) < .80:
                         continue
                     road_point = near[6]
+                distance, metres = sign['distance'], sign['advance_m']
+                if french and sign['kind'] == 'advance' and metres:
+                    path = exitsigns._xy(frame, source['exit']['approach'])
+                    at = exitsigns._nearest(road_point, [('', None, path, 0.)])
+                    if at is None or at[0] > 5. or dnp.dot(at[7], sign['travel']) < .85:
+                        continue
+                    _, lengths, arc = exitsigns._station_data(path)
+                    measured = round(float(arc[-1]-arc[at[4]]-at[5]*lengths[at[4]]))
+                    distance = f'{measured:g} m'
                 trial = exitsigns._make_sign(source, sign['kind'], centre,
                     np.asarray(sign['travel']), np.r_[road_point, 0. if french else exitsigns._ground_z(frame, elev, road_point)],
                     frame, elev, sign['side'], sign['width'], sign['height'],
-                    sign['distance'], sign['advance_m'], sign['state'],
+                    distance, metres, sign['state'],
                     ground_clearance=sign.get('ground_clearance', 2.4), french_shoulder=french)
                 if trial is None:
                     continue
+                if french and sign['kind'] == 'advance' and metres:
+                    trial['fr_nominal_m'] = metres
+                    trial['advance_m'] = measured
                 if 'mount_side' in sign:
                     trial['mount_side'] = sign['mount_side']
                 if not _blocked(trial, fixed):

@@ -523,9 +523,17 @@ pub fn modules(pts: &[[f64; 2]], z: &[f64], off: &[usize], half: &[f64], flags: 
             let w = [v[2][0] - v[1][0], v[2][1] - v[1][1]];
             dot(u, w) < 0.98 * u[0].dhypot(u[1]) * w[0].dhypot(w[1])
         });
-        let ml = if bend { ml.min(2.6) } else { ml };
+        // Three metres measured on one carriageway is longer on the
+        // opposite side of a bend and longer again along a 3-D chord.
+        // Reserve a small overlap in plan. Distribute the last residual
+        // over this complete feature (never the owner's clipped extent).
+        // The connector pass already supplies its own shorter pitch.
+        let lap = balance && marker_radius == 0. && flags[a_line] & F_LINK == 0 && len >= 30.;
+        let ml = if bend { ml.min(2.6) } else if lap {
+            len / (len / ml.min(2.94)).ceil()
+        } else { ml };
         // the modules' starts: a grid of ml from the line's start, the last one aligned to its end (a filler)
-        let nfull = (len / ml).floor() as usize;
+        let nfull = if lap { (len / ml).round() } else { (len / ml).floor() } as usize;
         let mut starts: Vec<(f64, bool)> = (0..nfull).map(|k| (k as f64 * ml, false)).collect();
         if len - nfull as f64 * ml > 0.3 {
             starts.push((len - ml, true));
@@ -654,7 +662,12 @@ pub fn modules(pts: &[[f64; 2]], z: &[f64], off: &[usize], half: &[f64], flags: 
             let gone = |j: Option<usize>, at_end: bool| -> bool {
                 match j {
                     Some(j) if j < evals.len() => match evals[j] {
-                        Ok((t2, _, _, _, _, _)) => t2 != ty,
+                        Ok((t2, a2, b2, _, _, _)) => {
+                            // An adjoining material change alone does not expose
+                            // a concrete nose. Never slope into continuous steel.
+                            let (p, q) = if at_end { (cb, a2) } else { (ca, b2) };
+                            t2 != ty && (!balance || (p[0]-q[0]).dhypot(p[1]-q[1]) > 0.15)
+                        },
                         Err(cont) => !cont && near_box[j],
                     },
                     _ => {
@@ -685,7 +698,14 @@ pub fn modules(pts: &[[f64; 2]], z: &[f64], off: &[usize], half: &[f64], flags: 
             // A split between two known opposing arms of a divided link
             // can have only a few clear modules between its taper and gore.
             // Preserve the longer anti-stub rule on independent slip roads.
-            let minimum = if balance && flags[a_line] & F_CONNECTED != 0 { 4 } else { MIN_RUN };
+            // A verified opposing mainline on a short ground/deck
+            // fragment does not become a slip road at the source split.
+            let through = flags[a_line] & (F_MOTORWAY | F_LINK) == F_MOTORWAY;
+            let minimum = if balance && (flags[a_line] & F_CONNECTED != 0 || through) {
+                4
+            } else {
+                MIN_RUN
+            };
             if 1 + run(-1) + run(1) < minimum {
                 continue;                           // a stub (a lone module or a few): no run
             }

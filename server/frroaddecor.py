@@ -130,7 +130,20 @@ def competes(gantry, other):
     travel = np.asarray(gantry['travel'])
     right = np.array([travel[1], -travel[0]])
     delta = np.asarray(other['centre'][:2]) - centre
-    if dnp.dot(delta, delta) > dnp.sq(GANTRY_CONTEXT_M) or not other.get('poles'):
+    if dnp.dot(delta, delta) > dnp.sq(GANTRY_CONTEXT_M):
+        return False
+    # A raised shoulder arm is also a guide in the driver's view.
+    # Span-only competition previously missed these completely.
+    if (other.get('fr_advance_arm') or (other.get('panels') and 'display' not in other) or other.get('interchange')) and 'travel' in other:
+        if dnp.dot(travel, other['travel']) > .91:
+            edge = max((abs(p.get('offset', 0.))+.5*p['width'] for p in other.get('panels', ())),
+                       default=.5*other.get('width', 0.))
+            lateral = dnp.dot(delta, right)
+            span = gantry.get('span', gantry['poles'])
+            if (min(span)-edge-2. < lateral < max(span)+edge+2.
+                    and abs(dnp.dot(delta, travel)) < min(90., 55.+edge*4.)):
+                return True
+    if not other.get('poles'):
         return False
     forward = np.asarray(other['travel'])
     across = np.array([forward[1], -forward[0]])

@@ -12,7 +12,7 @@ import dmath
 import dnp
 
 ON = os.environ.get("BNE_FR_ROADS", "off").lower() in {"on", "1", "true"}
-VERSION = "fr-roads-signs-v10-historic-setts"
+VERSION = "fr-roads-signs-v11-infrastructure"
 PAINT_MATERIAL = "line_bne_fr_white"
 RURAL_WIDTH = {"primary": 7.0, "secondary": 6.0, "tertiary": 5.0,
                "unclassified": 4.5, "residential": 5.0, "service": 3.5}
@@ -36,7 +36,10 @@ def require_native():
         return
     import fast
 
-    missing = [name for name in ('allocated_lanes', 'connector_paths', 'median_modules',
+    missing = [name for name in ('allocated_lanes', 'connector_paths', 'median_modules', 'fr_rail_profile',
+                                 'guide_sight', 'curve_runs', 'diagram_stations', 'ring_exclusions',
+                                 'pier_prisms_clear', 'ground_probes', 'freight_slots',
+                                 'rail_abandoned_mask', 'orchard_candidates',
                                  'sign_stack', 'road_warning_events', 'cliff_bank_levels',
                                  'cliff_continuity', 'cliff_scarps', 'cliff_crest_support',
                                  'cliff_foundations', 'cliff_supported_face', 'cliff_road_toes')
@@ -209,8 +212,15 @@ def outside_width(width):
     return np.clip((np.asarray(width) - 14.) * .875, 0., 3.5)
 
 
+def compact_three(spec):
+    """Carry an inferred layout onto a matching, sufficiently wide deck only."""
+    return getattr(spec, "compact_three", False) and spec.width >= 12.7 and spec.lanes == 3
+
+
 def expressway_shift(spec):
     """Outward lane-grid shift on a constrained pair, retaining >=35 cm of outer shoulder."""
+    if compact_three(spec):
+        return .85
     if getattr(spec, "outside_lane", False):
         return 1.75 if spec.lanes == 3 else 0.
     return .15 if narrow_expressway(spec) else 0.
@@ -223,6 +233,8 @@ def edge_inset(spec):
         # The adjacent opposite-flow ramp shares our inferred shoulder.
         # Paint and the clipping mask both use the checked running width.
         return max(.25, (spec.width - spec.running_width) * .5)
+    if compact_three(spec):
+        return (spec.width - 9.9)/2
     if getattr(spec, "outside_lane", False) and spec.lanes == 3:
         return 3.25
     if motorway_mainline(spec) or freeway_link(spec):
@@ -237,6 +249,8 @@ def edge_inset(spec):
 def paint_layout(spec):
     """Lanes between the edge stripes, shared with gantry and toll placement."""
     import roads
+    if compact_three(spec):
+        return 9.9, 3
     if not (motorway_mainline(spec) or freeway_link(spec) or narrow_expressway(spec)):
         return roads.lane_layout(spec)
     # The generic French rural width includes the shoulder. Counting it
@@ -514,7 +528,8 @@ def paint(spec, pts, osm=None, *, ws=None, phase=0., lane_growth=None, edge_axis
         # MRE guides an undivided road: OSM lane_markings=no is compatible.
         return [({"m": PAINT_MATERIAL, "tl": 1., "p": 5, "kind": "mre", "polygon": True}, 0., q)
                 for q in mre_polygons(pts)]
-    no_lanes = str(osm.get("lane_markings", "")).lower() == "no"
+    unmarked = {"no", "false", "0", "none"}
+    no_lanes = str(osm.get("lane_markings", "")).strip().lower() in unmarked
     u = unit(spec)
     width = 2 * u
     ss = stations(pts)
@@ -538,7 +553,7 @@ def paint(spec, pts, osm=None, *, ws=None, phase=0., lane_growth=None, edge_axis
         spec = spec._replace(lanes=2)
         wv = wv - 2 * inset
         osm = {**osm, **tags}
-        no_lanes = str(tags.get("lane_markings", "")).lower() == "no"
+        no_lanes = str(osm.get("lane_markings", "")).strip().lower() in unmarked
     drive, lanes = paint_layout(spec)
     scale = 1. if ws is None else np.maximum(drive + wv - spec.width, .5) / max(drive, .5)
 
@@ -691,7 +706,7 @@ def paint(spec, pts, osm=None, *, ws=None, phase=0., lane_growth=None, edge_axis
             line("centre", off * scale - how * gap, TP1 if spec.urban else T1)
     if outside_lane and lanes == 2 and not no_lanes and ws is not None:
         line("lane", -spec.dir * 4., T2, room=outside_width(wv)-.5, stripe=5*u)
-    ep = edge_pattern(spec)
+    ep = None if no_lanes else edge_pattern(spec)
     if ep is None and not no_lanes and spec.oneway:
         ep = single_lane_edge_pattern(spec, drive, lanes)
         if ep is not None and roads.parking_width(spec):

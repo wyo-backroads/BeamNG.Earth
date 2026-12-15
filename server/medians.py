@@ -215,7 +215,10 @@ def modules(roads_near, box, left_hand=False, country=None, mapped_rows=(), deck
         if fid in auxiliary:
             sp = auxiliary[fid](*sp)
         if fid in evidence:
-            sp = frmedians.deck_evidence(sp, evidence[fid])
+            source = evidence[fid]
+            if isinstance(source, frmedians.CompactThree) and sp.lanes == 3 and sp.width >= 12.7:
+                sp = frmedians.CompactThree(*sp)
+            sp = frmedians.deck_evidence(sp, source)
         lines.append((fid, sp, np.asarray(xy, np.float64)[:, :2], np.asarray(z, np.float64), None))
     reach = FR_SEARCH_M if (country or '').upper() == 'FR' else MAX_GAP_M
     return _modules(lines, box, left_hand, country, mapped_rows, bands, reach, MODULE_M, marker_radius=marker_radius)
@@ -269,7 +272,8 @@ def _modules(lines, box, left_hand, country, mapped_rows, bands, max_gap, step, 
         shoulder = 0.
         paint = spec._replace(france=True) if french and z is not None else spec
         if (french and f & 1 and protected is None and franceroads.enabled(paint)
-                and (franceroads.motorway_mainline(paint) or franceroads.narrow_expressway(paint))):
+                and (franceroads.motorway_mainline(paint) or franceroads.narrow_expressway(paint)
+                     or getattr(paint, 'compact_three', False))):
             # A divided highway can have overlapping synthetic shoulders. The native
             # planner needs the deck's real edge to test whether the slab is
             # joined, but only the running lanes + inner stripe for traffic
@@ -346,13 +350,40 @@ def _clear_widened(mods, widened, diagnostics=None, *, french=False):
         if french and m[0] == JERSEY and m[7] > .5:
             width += .01  # anti-flicker offset of the overlapping filler
         extent = np.array([[-length, -width, 0., length, width, 0.]])
-        keep[i] = clearance.clear(x, y, 0., dmath.atan2(dy, dx), extent, 0., 0.)
+        # Preserve a centimetre of numerical slack at a fitted taper.
+        # Quantised pivots and rotations must not turn a nominal sub-mm
+        # clearance into a physical overlap.
+        margin = .01 if french and m[0] == JERSEY else 0.
+        keep[i] = clearance.clear(x, y, 0., dmath.atan2(dy, dx), extent, margin, 0.)
         if fallback and not keep[i] and (x, y) in fallback:
             fallback[x, y].update(outcome="unresolved", reason="widened")
     return mods[keep]
 
 
-def _french_inner_shoulders(roads_near, box, left_hand):
+def fitted_road_edge(line, half, side, widened, setback=0.):
+    """Use a source taper's own pavement envelope before ground fitting.
+
+    Segment endpoints must match the same source line. Independent crossings,
+    access mouths and overlapping roads remain clearance obstacles. Keep
+    the original width if the edge is asymmetric or has no matched spans.
+    """
+    import roads
+    offsets = np.full(len(line), float(half))
+    if widened:
+        points = {tuple(p): i for i,p in enumerate(line[:, :2])}
+        for widths, xy in widened:
+            if len(xy)<2 or tuple(xy[0,:2]) not in points:
+                continue
+            i = points[tuple(xy[0,:2])]
+            j = i + len(xy)
+            if j > len(line) or not np.array_equal(line[i:j,:2],xy[:,:2]):
+                continue
+            offsets[i:j-1] = np.maximum(offsets[i:j-1], widths)
+            offsets[i+1:j] = np.maximum(offsets[i+1:j], widths)
+    return roads.offset_polyline(line, side * (offsets + setback))
+
+
+def _french_inner_shoulders(roads_near, box, left_hand, widened=()):
     """Return segments of median-facing pavement edges and their outward normals."""
     import roads
 
@@ -367,7 +398,7 @@ def _french_inner_shoulders(roads_near, box, left_hand):
         if len(line) < 2:
             continue
         side = (-1. if left_hand else 1.) * (spec.dir or 1)
-        edge = roads.offset_polyline(line[:, :2], side * float(spec.width) / 2.)[:, :2]
+        edge = fitted_road_edge(line[:, :2], spec.width / 2., side, widened)
         a, b = edge[:-1], edge[1:]
         d = b - a
         length = dnp.hypot(*d.T)
@@ -395,7 +426,7 @@ def _split_french_medians(frame, roads_near, box, elev, mods, left_hand, mapped,
     ids = np.flatnonzero(~np.isfinite(mods[:, 9]) & ~np.isfinite(mods[:, 10]))
     if not len(ids):
         return mods, []
-    bounds = _french_inner_shoulders(roads_near, box, left_hand)
+    bounds = _french_inner_shoulders(roads_near, box, left_hand, widened)
     if len(bounds) < 2:
         return mods, []
     a, u, out, length = bounds[:, :2], bounds[:, 2:4], bounds[:, 4:6], bounds[:, 6]
