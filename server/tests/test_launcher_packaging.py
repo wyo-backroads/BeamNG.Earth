@@ -5,6 +5,10 @@ PyInstaller builds of launcher.py from the repo root: its analysis follows the s
 import ast
 import importlib.util
 import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -55,9 +59,43 @@ class SourceZipTest(unittest.TestCase):
         self.assertIn("tester_france.sh", pkg.FILES)
         self.assertIn("tester_france.sh", pkg.EXECUTABLE)
         self.assertIn("tester_france.bat", pkg.FILES)
+        for bat in Path(ROOT).glob("tester_france_*.bat"):
+            self.assertIn(bat.name, pkg.FILES)
         self.assertIn("BeamNG.Earth-French-Tester.exe", pkg.FILES)
         self.assertIn("docs/FRANCE_TEST_COORDINATES.md", pkg.FILES)
         self.assertNotIn("tools/build_fr_license_plates.py", pkg.TOOLS)
+
+    def test_windows_france_defaults_are_session_only(self):
+        script = (Path(ROOT) / "tester_france.bat").read_text(encoding="utf-8")
+        for key, value in (("BNE_VEG_OVERHAUL", "on"), ("BNE_FR_COVER", "dense")):
+            default = f'if not defined {key} set "{key}={value}"'
+            self.assertLess(script.index("setlocal"), script.index(default))
+            self.assertLess(script.index(default), script.index("call "))
+        self.assertIn("tester_france_cover_legacy.bat", package().FILES)
+
+    @unittest.skipUnless(os.name == "nt", "requires cmd.exe")
+    def test_windows_france_profiles_reach_server(self):
+        # Exercise the shipped scripts, including the EXE's argument, without installing or starting the game.
+        with tempfile.TemporaryDirectory(prefix="French tester ") as folder:
+            for bat in Path(ROOT).glob("tester_france*.bat"):
+                shutil.copy(bat, folder)
+            (Path(folder) / "run_server.bat").write_text(
+                "@echo off\necho RESULT %BNE_VEG_OVERHAUL%/%BNE_FR_COVER%/%BNE_FR_MAPPED_TREES% %*\nexit /b 7\n",
+                encoding="ascii")
+            env = os.environ.copy()
+            for key in ("BNE_VEG_OVERHAUL", "BNE_FR_COVER", "BNE_FR_MAPPED_TREES"):
+                env.pop(key, None)
+            cases = [("", "on/dense/"), ("_cover_dense", "on/dense/"), ("_cover_legacy", "off/off/"),
+                     ("_cover_baseline", "on/off/"), ("_cover_scatter", "on/scatter/"), ("_cover_full", "on/full/"),
+                     ("_mapped_trees_on", "on/dense/on"), ("_mapped_trees_off", "on/dense/off")]
+            for suffix, mode in cases:
+                for arg in ("", "--launch-game "):
+                    with self.subTest(suffix=suffix, arg=arg):
+                        command = f"tester_france{suffix}.bat {arg}".rstrip()
+                        proc = subprocess.run(["cmd.exe", "/d", "/c", command], cwd=folder, env=env,
+                                              capture_output=True, text=True, timeout=10)
+                        self.assertEqual(proc.returncode, 7, proc.stderr)
+                        self.assertIn(f"RESULT {mode} {arg}-- --regional-poles europe", proc.stdout.splitlines())
 
     def test_every_root_module_of_the_launcher_is_packed(self):
         pkg = package()

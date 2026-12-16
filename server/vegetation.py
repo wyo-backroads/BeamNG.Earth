@@ -63,8 +63,8 @@ VERSION = 31          #(the cached cells hold their groups: 14 for the regional 
                       # end on a slope, _row_cos; 31: keep inferred vegetation off mapped playing surfaces)
 OVERHAUL_VERSION = 3
 # Optional France tester profiles. Read once, before worker vegetation caches open.
-# The normal France launch follows the saved overhaul option. Wrappers
-# can pin a profile for one session without changing the player's choices.
+# The Windows France tester defaults to Dense for one session. Its comparison
+# wrappers set explicit profiles without changing the player's saved options.
 _FR_DEFAULT = "dense" if os.getenv("BNE_FR_ROADS", "").lower() in {"on", "1", "true"} else ""
 FR_COVER = os.environ.get("BNE_FR_COVER", _FR_DEFAULT).strip().lower()
 FR_LIMITS = {"scatter": 6000, "dense": 9000, "full": 15000}

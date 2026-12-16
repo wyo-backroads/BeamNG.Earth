@@ -31,7 +31,7 @@ FILES = ["install.py", "modtextures.py", "cliffstock.py", "clifftextures.py", "s
          "docs/research/2026-11-02-world-bundle.json", "docs/research/2026-11-02-release-1.8.1-world-bundle.json",
          "BeamNG.Earth-French-Tester.exe", "tester_france.bat", "tester_france.sh", "docs/FRANCE_TEST_CHECKLIST.md",
          "docs/FRANCE_V42.md", "tester_france_cover_baseline.bat", "tester_france_cover_scatter.bat",
-         "tester_france_cover_dense.bat", "tester_france_cover_full.bat",
+         "tester_france_cover_dense.bat", "tester_france_cover_full.bat", "tester_france_cover_legacy.bat",
          "tester_france_mapped_trees_on.bat", "tester_france_mapped_trees_off.bat",
          "docs/FRANCE_MOTORWAY_AUDIT.md", "docs/FRANCE_TEST_COORDINATES.md", "docs/FRANCE_EUROPE_ROAD_DETAILS.md", "addons/french-road-signs/README.md",
          "beammp/MODERNIZATION.md"]

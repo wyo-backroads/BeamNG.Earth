@@ -4,7 +4,9 @@
 
 Close BeamNG.drive and the old server. Extract the complete French tester ZIP into a fresh folder so you can keep V4 for comparison. The tester includes matching native modules. You can skip the source build steps below.
 
-Run `tester_france_cover_dense.bat` to enable the new vegetation for this session. The ordinary `tester_france.bat` respects the saved vegetation overhaul setting. If that setting is off, the ordinary launcher keeps legacy vegetation.
+Run `tester_france.bat` for the main drive (checks 01–21). It defaults to Dense even if the saved vegetation overhaul setting is off. Look for `Dense vegetation ON for this session` in the tester window. The French tester EXE uses the same script with `--launch-game`. Neither changes the saved vegetation preference.
+
+The comparison launchers and explicit `BNE_VEG_OVERHAUL` and `BNE_FR_COVER` environment values still take precedence. If you need to force Dense regardless of those variables, use `tester_france_cover_dense.bat`. For the rails check with the overhaul disabled (26), run `tester_france_cover_legacy.bat` and switch grass off separately. Restore grass and restart with `tester_france.bat` afterwards.
 
 Let the installer update the unpacked mod, keep the server window open and launch BeamNG.drive with Vulkan. Choose Freeroam → BeamNG.Earth. Check the France landscape line in `%LOCALAPPDATA%\beamng-earth\logs\server.log` for `profile=dense`. Wait for terrain, vegetation and collision to settle before comparing views.
 
@@ -19,7 +21,7 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r server\requirements.txt
 .\.venv\Scripts\python.exe tools\build_native.py
 if ($LASTEXITCODE) { throw 'Native build failed' }
-.\tester_france_cover_baseline.bat
+.\tester_france.bat
 ```
 
 Use another supported installed Python version in the first command if needed. Allow the normal installer to prepare the matching mod in the selected BeamNG user folder. The installer replaces that folder's unpacked BeamNG.Earth mod. Use a separate game user folder for isolation. Keep the server window open and launch BeamNG.drive with Vulkan. Choose Freeroam → BeamNG.Earth. Check the server log under `%LOCALAPPDATA%\beamng-earth\logs` for the France landscape line. A mixed install or a missing native symbol needs a rebuild.
@@ -30,7 +32,8 @@ For a Linux source check, use the virtual environment and native build steps in 
 
 | Launch | Result |
 | --- | --- |
-| tester_france.bat | Existing saved or explicit overhaul choice. Disabled keeps legacy vegetation. Enabled uses Dense with up to 9,000 singles. |
+| tester_france.bat | Defaults to the overhaul with Dense cover for this session, up to 9,000 singles per tile. |
+| tester_france_cover_legacy.bat | Disables the overhaul for this session. Look for `overhaul=False` in the France landscape line. |
 | tester_france_cover_baseline.bat | Forces the overhaul with V4 scatter rules, enhanced cover disabled. Other V4.2 changes stay active. |
 | tester_france_cover_scatter.bat | Enhanced scatter, rows, intermediate shrubs and banks, 6,000 single rows per tile. |
 | tester_france_cover_dense.bat | Same placements with up to 9,000 singles. |
