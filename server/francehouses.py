@@ -218,13 +218,19 @@ class ResidentialLand:
         for f in layers:
             if f is None or "class" not in f.attrs:
                 continue
+            clipped = getattr(f, "clipped", None)
             for i in range(len(f)):
                 cls = str(f.attrs["class"][i])
                 sub = str(f.attrs["subtype"][i]) if "subtype" in f.attrs else ""
                 label = False if cls in self.DENY or sub in self.DENY else True if cls == "residential" or sub == "residential" else None
-                if label is None or str(f.ids[i]) in seen or int(f.kind[i]) != 3:
+                if label is None or int(f.kind[i]) != 3:
                     continue
-                seen.add(str(f.ids[i]))
+                # Two map cells may each own a different piece of the same
+                # residential or exclusion polygon. Only deduplicate whole copies.
+                if clipped is None or not clipped[i]:
+                    if str(f.ids[i]) in seen:
+                        continue
+                    seen.add(str(f.ids[i]))
                 for p in f.parts(i):
                     rings = [np.asarray(r, np.float64) for r in p]
                     if not rings or any(r.ndim != 2 or r.shape[1] != 2 or len(r) < 4 or not np.isfinite(r).all()

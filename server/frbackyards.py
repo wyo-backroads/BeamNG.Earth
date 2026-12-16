@@ -2,6 +2,7 @@
 
 from collections import defaultdict
 from dataclasses import dataclass
+from itertools import islice
 
 import dnp
 import numpy as np
@@ -31,6 +32,11 @@ class Yard:
     poly: np.ndarray
     boundaries: tuple
     green: bool
+    plots: object = None
+    own: object = None
+    house: str = ""
+    fitted: bool = False
+    entry: object = None
 
 
 def _wall_frames(ring, front, approach, *, compact):
@@ -47,8 +53,8 @@ def _wall_frames(ring, front, approach, *, compact):
     if not compact:
         if front is None:
             return
-        depths = (mid - front[1]) @ away
-        rear = ((normals @ away >= .75) & (np.abs(tangent @ front[2]) >= .72)
+        depths = dnp.matmul(mid - front[1], away)
+        rear = ((dnp.matmul(normals, away) >= .75) & (np.abs(dnp.matmul(tangent, front[2])) >= .72)
                 & (depths >= 4.) & (widths >= MIN_WIDTH_M + 1.))
         order = np.flatnonzero(rear)
         if len(order):
@@ -58,8 +64,8 @@ def _wall_frames(ring, front, approach, *, compact):
         order = np.argsort(-widths, kind="stable")
         depths = np.full(len(ring), 4.)
     else:
-        bearing = normals @ away
-        depths = mid @ away - np.min(ring @ away)
+        bearing = dnp.matmul(normals, away)
+        depths = dnp.matmul(mid, away) - np.min(dnp.matmul(ring, away))
         order = np.flatnonzero((bearing >= -.35) & (widths >= MIN_COMPACT_M + 1.))
         lateral = depths + .30 * np.minimum(widths, 15.)
         order = order[np.lexsort((-lateral[order], bearing[order] < .65))]
@@ -126,11 +132,11 @@ def _garden_shapes(wall, neighbours, own, box, *, compact):
     depth = min(5. + house_depth * .42, MAX_DEPTH_M)
     minimum = MIN_COMPACT_M if compact else MIN_DEPTH_M
     # A farther house cannot own any point in this yard, regardless of the fence setback.
-    reach = 2. * (dnp.norm(middle - own) + np.hypot(half, depth) + NEIGHBOUR_GAP_M)
+    reach = 2. * (dnp.norm(middle - own) + dnp.hypot(half, depth) + NEIGHBOUR_GAP_M)
     normals, limits = neighbours.partition(own, reach)
-    side = normals @ axis
-    end = normals @ out
-    room = limits - normals @ (middle - own)
+    side = dnp.matmul(normals, axis)
+    end = dnp.matmul(normals, out)
+    room = limits - dnp.matmul(normals, middle - own)
     if compact:
         # Fit the garden to the owning tile instead of discarding an otherwise clear site at a seam.
         clearance = FENCE_CLEARANCE_M * (np.abs(axis) + np.abs(out))
@@ -178,12 +184,31 @@ def _garden_shapes(wall, neighbours, own, box, *, compact):
         yield quad, protected
 
 
-def _linear_obstructions(walks, carriageways, driveways, drives, box):
+def _observed_shapes(wall, neighbours, own, box, plots):
+    """Share the same neighbour partition and tile ownership as ordinary lawns."""
+    middle, axis, out, width, _ = wall
+    # Most rear facades lack two credible side runs. Avoid constructing an
+    # 80 m neighbourhood of clipping planes for an empty lot proposal.
+    if not plots.shapes(middle, axis, out, float(width), []):
+        return
+    reach = 2. * (dnp.norm(middle - own) + 40. + NEIGHBOUR_GAP_M)
+    normals, limits = neighbours.partition(own, reach)
+    room = limits - dnp.matmul(normals, middle - own)
+    side = dnp.matmul(normals, axis)
+    end = dnp.matmul(normals, out)
+    clearance = .43 * (np.abs(axis) + np.abs(out))
+    planes = np.column_stack((np.r_[side, -axis, axis], np.r_[end, -out, out],
+                              np.r_[room, middle - box[:2] - clearance, box[2:] - middle - clearance]))
+    for poly, margin in plots.shapes(middle, axis, out, float(width), planes.tolist()):
+        yield np.asarray(poly), np.asarray(margin)
+
+
+def _linear_obstructions(walks, carriageways, driveways, drives, box, *, paths=()):
     """Use finite-width path polygons so a thin diagonal path cannot pass between probes."""
     runs = [(line, spec.width / 2) for _, spec, line, _ in carriageways]
     runs += [(line, spec.width / 2) for _, spec, line in driveways]
     runs += [(np.asarray(d["n"]), d["w"] / 2) for d in drives if len(d["n"]) >= 2]
-    for line, half in runs:
+    for line, half in (*runs, *paths):
         q = np.asarray(line, float)[:, :2]
         if len(q) < 2:
             continue
@@ -216,17 +241,21 @@ def _protected_quad(a, b, out, depth):
 def _yard_grade(yards, z_at):
     """Fence stages and lawn share the same graded ground, including their interior."""
     q = np.asarray(yards)
-    axis, rear = q[:, 1] - q[:, 0], q[:, 3] - q[:, 0]
-    places = (q[:, 0, None, None] + axis[:, None, None] * np.linspace(0., 1., 3)[None, None, :, None]
-              + rear[:, None, None] * np.linspace(0., 1., 5)[None, :, None, None])
+    # Evaluate both sides of a tapered plot, increasing the longitudinal
+    # sampling only when an observed long plot is present in this batch.
+    stages = 12 if np.any(dnp.norm(q[:, 3] - q[:, 0], axis=1) > MAX_DEPTH_M + .1) else 4
+    depth = np.linspace(0., 1., stages + 1)[None, :, None, None]
+    lateral = np.linspace(0., 1., 3)[None, None, :, None]
+    edges = q[:, None, :2] * (1 - depth) + q[:, None, 3:1:-1] * depth
+    places = edges[:, :, :1] * (1 - lateral) + edges[:, :, 1:] * lateral
     z = np.asarray(z_at(*places.reshape(-1, 2).T)).reshape(places.shape[:-1])
-    cross = np.abs(np.diff(z, axis=2)) <= .13 + MAX_GRADE * dnp.norm(axis, axis=1)[:, None, None] / 2
-    along = np.abs(np.diff(z, axis=1)) <= .13 + MAX_GRADE * dnp.norm(rear, axis=1)[:, None, None] / 4
+    cross = np.abs(np.diff(z, axis=2)) <= .13 + MAX_GRADE * dnp.norm(np.diff(places, axis=2), axis=3)
+    along = np.abs(np.diff(z, axis=1)) <= .13 + MAX_GRADE * dnp.norm(np.diff(places, axis=1), axis=3)
     return np.isfinite(z).all(axis=(1, 2)) & cross.all(axis=(1, 2)) & along.all(axis=(1, 2))
 
 
 def plan(houses, rings, walks, carriageways, barriers, paved, green, drives, z_at, photo=None, *,
-         box, residential=(), public=(), driveways=()):
+         box, residential=(), public=(), driveways=(), plots=None):
     """Give each suitable house the largest clear rear garden it can fit, or a smaller side garden."""
     if not houses:
         return []
@@ -271,23 +300,30 @@ def plan(houses, rings, walks, carriageways, barriers, paved, green, drives, z_a
     walls = streetfront._walls(blocked, barriers)
     planted_bounds = streetfront._RingBounds(green)
     result = {}
-    for compact in (False, True):
-        choices = []
+
+    def choices(compact, planned):
         for i, (spec, ring, front, own) in enumerate(candidates):
-            if i in result:
+            if i in planned:
                 continue
             approach = _approach(spec, ring, streets, accesses) if compact and front is None else None
-            for wall in _wall_frames(ring, front, approach, compact=compact):
-                choices.extend((i, quad, protected) for quad, protected
-                               in _garden_shapes(wall, neighbours, own, box, compact=compact))
-        # Bound the ray and terrain sample arrays independently of house density.
-        for j in range(0, len(choices), _LAYOUT_BATCH):
-            batch = [(i, quad, protected) for i, quad, protected in choices[j:j + _LAYOUT_BATCH]
-                     if i not in result]
+            for n, wall in enumerate(_wall_frames(ring, front, approach, compact=compact)):
+                if plots is not None and n == 0 and (not compact or front is None):
+                    for quad, protected in _observed_shapes(wall, neighbours, own, box, plots):
+                        yield i, quad, protected, True
+                for quad, protected in _garden_shapes(wall, neighbours, own, box, compact=compact):
+                    yield i, quad, protected, False
+
+    # Bound candidate polygons as well as ray and terrain sample arrays.
+    # Freeze the exclusion list at the beginning of each pass so batch
+    # membership and sampling remain identical to an eager enumeration.
+    for compact in (False, True):
+        pending = choices(compact, set(result))
+        while chunk := list(islice(pending, _LAYOUT_BATCH)):
+            batch = [choice for choice in chunk if choice[0] not in result]
             if not batch:
                 continue
-            polygons = np.array([quad for _, quad, _ in batch])
-            viable = ~streetfront._green_overlap(np.array([protected for _, _, protected in batch]),
+            polygons = np.array([choice[1] for choice in batch])
+            viable = ~streetfront._green_overlap(np.array([choice[2] for choice in batch]),
                                                  blocked_bounds, walls, barriers)
             if not viable.any():
                 continue
@@ -300,7 +336,21 @@ def plan(houses, rings, walks, carriageways, barriers, paved, green, drives, z_a
             if supported.any():
                 supported[supported] = _yard_grade(checked[supported], z_at)
             for k, planted in zip(np.flatnonzero(viable)[supported], known_green[supported]):
-                i, quad, _ = batch[k]
+                i, quad, _, fitted = batch[k]
                 if i not in result:
-                    result[i] = Yard(candidates[i][0].seed, quad, (quad[[0, 3, 2, 1]],), bool(planted))
+                    spec, ring, _, own = candidates[i]
+                    entry = (quad[0] + quad[1]) * .5
+                    door = getattr(spec, "door", None)
+                    if door is not None and 0 <= door[0] < len(ring):
+                        a, b = ring[door[0]], ring[(door[0] + 1) % len(ring)]
+                        where = a + (b - a) * np.clip(door[1] / max(.01, dnp.norm(b - a)), 0., 1.)
+                        if dnp.norm(where - entry) <= .5 * dnp.norm(quad[1] - quad[0]) + 1.:
+                            entry = where
+                    # An unclassified building was already required to have
+                    # either a modelled house or mapped residential use.
+                    cls = str(getattr(spec, "cls", "") or "").lower()
+                    if cls in UNTYPED:
+                        cls = "house" if getattr(spec, "fr_house", None) else "residential"
+                    result[i] = Yard(spec.seed, quad, (quad[[0, 3, 2, 1]],), bool(planted),
+                                     plots, own, cls, fitted, entry)
     return [result[i] for i in sorted(result)]

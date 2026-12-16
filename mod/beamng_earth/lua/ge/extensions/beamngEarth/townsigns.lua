@@ -27,7 +27,7 @@ M.TREE_GROUPS = { deciduous = true, conifer = true, shrub = true, pine_west = tr
 
 -- Additional vegetation groups get the same sign clearances when the server enables their catalog.
 local OVERHAUL_TREE_GROUPS = { 'eucalyptus', 'poplar', 'creosote', 'birch', 'oak', 'beech', 'pine_eu', 'spruce',
-  'snag_broad', 'snag_conifer', 'palm_dry', 'maquis', 'shrub_north', 'shrub_tropical', 'fern', 'deadwood', 'tro_thicket',
+  'fr_bank', 'fr_screen', 'fr_maquis', 'snag_broad', 'snag_conifer', 'palm_dry', 'maquis', 'shrub_north', 'shrub_tropical', 'fern', 'deadwood', 'tro_thicket',
   'deciduous_open', 'oak_open', 'birch_open', 'beech_open', 'pine_west_open', 'mediterranean_open', 'tropical_open',
   'conifer_open', 'spruce_open', 'pine_eu_open', 'redwood', 'tro_understory', 'desert_shrub_hot', 'savanna', 'laurel',
   'pine_maritime', 'deadwood_tropical', 'oak_veteran', 'tro_giant' }

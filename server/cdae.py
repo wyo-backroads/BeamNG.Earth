@@ -444,7 +444,7 @@ def _empty(elem):
     return (0, elem, b"")
 
 
-def _mesh_data(P, T, TM, nmat, normals, uvs, uvs2, tangent_uvs, colors, split_drawn=False):
+def _mesh_data(P, T, TM, nmat, normals, uvs, uvs2, tangent_uvs, colors, split_drawn=False, limit=None):
     """Compute shading on the whole surface, then marshal its bounded meshes. T is sorted by TM."""
     if T.min() < 0 or T.max() >= len(P):
         raise CdaeError("triangle index outside positions")
@@ -468,14 +468,15 @@ def _mesh_data(P, T, TM, nmat, normals, uvs, uvs2, tangent_uvs, colors, split_dr
     if UV2 is not None:
         UV2[:, 1] = np.float32(1.0) - UV2[:, 1]
     C = None if colors is None else np.asarray(colors, np.uint8).reshape(-1, 4)[order]
-    if len(V) <= VERTS_MAX:
+    limit = VERTS_MAX if limit is None else min(limit, VERTS_MAX)
+    if len(V) <= limit:
         return [_mesh_body(V, NN, TV, UV2, TG, C, idx, TM, nmat)]
     bodies = []
     start = 0
     # The junction writer numbers each split draw in source-winding first-use order.
     # Restore draw winding after renumbering to keep its existing serialized output.
     partition_tris = idx[:, ::-1] if split_drawn else idx
-    for vertices, local in mesh_parts(partition_tris, len(V), VERTS_MAX):
+    for vertices, local in mesh_parts(partition_tris, len(V), limit):
         if split_drawn:
             local = local[:, ::-1]
         stop = start + len(local)
@@ -556,7 +557,8 @@ LOD_TOP_SIZE = 2.0          # px: the size of the one (or the last, coarsest) de
 @profile_step('Native shape encoding')
 def encode(positions, tris, normals=None, uvs=None, material="bngEarthDae", uvs2=None,
            tangent_uvs=None, object_name="tile", tri_materials=None, colors=None, collision_only=False, lods=None,
-           collisions=None, close=False, open_tris=None, packed=None, parts=None, split_drawn=False, unaligned=None):
+           collisions=None, close=False, open_tris=None, packed=None, parts=None, split_drawn=False, unaligned=None,
+           collision_vertices=None):
     """Shape bytes for one static mesh, laid out exactly as the engine writes a compiled
     Collada file with the same geometry.
 
@@ -567,6 +569,8 @@ def encode(positions, tris, normals=None, uvs=None, material="bngEarthDae", uvs2
     Several materials: material a list of names and tri_materials (m,) each triangle's index in
     it; the triangles are grouped into one primitive per material (in list order). colors (n, 4)
     uint8 RGBA per vertex (materials with vertColor multiply their base colour by it).
+    collision_vertices: optional smaller vertex window for collision-only shapes. Use a multiple of the repeated solid's
+    vertex count to bound Windows collider construction time without splitting any of those solids.
     collision_only: the one detail is a collision detail ("Collision-1", negative size): never drawn, used by a
     TSStatic with collisionType "Collision Mesh" (a hidden "Visible Mesh" object got no collision at all). Its object
     is named "Colmesh" whatever object_name says: the engine only collides with collision-detail objects whose name
@@ -641,7 +645,8 @@ def encode(positions, tris, normals=None, uvs=None, material="bngEarthDae", uvs2
         collisions = [(unalign(Pc), Tc, TMc) for Pc, Tc, TMc in collisions]
     P = np.asarray(positions, np.float64).reshape(-1, 3)
     T, TM = _sorted_tris(tris, tri_materials, nmat)
-    levels = [_mesh_data(P, T, TM, nmat, normals, uvs, uvs2, tangent_uvs, colors, split_drawn)]
+    levels = [_mesh_data(P, T, TM, nmat, normals, uvs, uvs2, tangent_uvs, colors, split_drawn,
+                         collision_vertices if collision_only else None)]
 
     def detail(d):
         P = np.asarray(d["positions"], np.float64).reshape(-1, 3)

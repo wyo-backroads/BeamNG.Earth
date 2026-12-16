@@ -180,7 +180,7 @@ M.URGENT_EVERY_FRAMES = 3
 --    URGENT_SURFACE_S (URGENT_SURFACE_MIN_M at least), are made at once like an urgent deck (urgentWalk).
 M.KIND_SPLIT = true
 M.WALK_KIND = { road = 'roadSurf', walk = 'roadSurf', bank = 'roadSurf', walkcol = 'roadCol', bldcol = 'roadCol', railcol = 'roadCol',
-  railcol2 = 'roadCol', railcol3 = 'roadCol', buscol = 'roadCol', sportscol = 'roadCol', barrier = 'roadCol', deck = 'roadDrive',
+  railcol2 = 'roadCol', railcol3 = 'roadCol', buscol = 'roadCol', sportscol = 'roadCol', boundarycol = 'roadCol', barrier = 'roadCol', deck = 'roadDrive',
   tunnel = 'roadDrive' }
 for _, what in ipairs(M.DECK_PIECES) do M.WALK_KIND[what] = 'roadDrive' end
 M.DUE = true
@@ -410,6 +410,10 @@ end
 local function loadMaterials()
   if loadedMaterials then return end
   for _, f in ipairs(M.MATERIAL_FILES) do loadJsonMaterialsFile(f) end
+  -- A mapped-property geotile can precede the first Forest rows.
+  if not scenetree.findObject('bne_fr_fence_mat_hedge') then
+    loadJsonMaterialsFile('/levels/beamng_earth/art/shapes/beamngEarth/fr_fences/main.materials.json')
+  end
   for _, f in ipairs(require('beamngEarth/gasstations').MATERIAL_FILES) do loadJsonMaterialsFile(f) end   -- (pumps)
   local fields, order = {}, {}
   for _, name in ipairs(M.OPAQUE) do
@@ -628,7 +632,7 @@ local function dropTile(key)
   if t.puddle then deleteQ[#deleteQ + 1] = t.puddle end
   if t.deck then deleteQ[#deleteQ + 1] = t.deck end
   for _, w in ipairs(withStreamParts({ 'bld', 'bld2', 'bld3', 'bld4', 'bldcol', 'walkcol', 'tunnel', 'barrier', 'rail', 'rail2', 'rail3',
-      'railcol', 'railcol2', 'railcol3', 'buscol', 'sports', 'sportscol' })) do if t[w] then deleteQ[#deleteQ + 1] = t[w] end end
+      'railcol', 'railcol2', 'railcol3', 'buscol', 'sports', 'sportscol', 'boundary', 'boundarycol' })) do if t[w] then deleteQ[#deleteQ + 1] = t[w] end end
   if t.wire then deleteQ[#deleteQ + 1] = t.wire end
   for _, w in ipairs(M.SIGN_WHATS) do if t[w] then deleteQ[#deleteQ + 1] = t[w] end end
   if t.signs then deleteQ[#deleteQ + 1] = t.signs end
@@ -1014,7 +1018,7 @@ local geotile = require('beamngEarth/geotile')
 local geodesy = require('beamngEarth/geodesy')
 local anchorObj = nil       -- the current anchor (geodesy) the geotiles are placed into (M.update, onTile)
 M.CONTENT_WHATS = { 'signs', 'construction', 'deck', 'bld', 'bld2', 'bld3', 'bld4', 'bldcol', 'wire', 'tunnel', 'rail', 'rail2', 'rail3',
-  'railcol', 'railcol2', 'railcol3', 'buscol', 'sports', 'sportscol' }
+  'railcol', 'railcol2', 'railcol3', 'buscol', 'sports', 'sportscol', 'boundary', 'boundarycol' }
 M.SKIN_WHATS = { 'road', 'walk', 'walkcol', 'puddle', 'bank' }     -- (puddle: shown only while wet, M.setPuddles; bank: winter W3's snowbanks, render only, with winter on)
 
 local swapState = nil        -- a generation swap being staged: { gen, parts, tiles } (M.swapBegin)
@@ -1264,7 +1268,7 @@ local function geoRenderOnly(what, t)
   local parts = t.parts
   return (what == 'deck' and parts.deckCol1 ~= nil and not t.deckFallback)
     or (M._cliffsOn and (M.isCliff(what) or M.isCliffStrip(what))) or what == 'wire' or what == 'signs'
-    or what == 'construction' or what == 'sports'
+    or what == 'construction' or what == 'sports' or what == 'boundary'
     or (parts.bldcol ~= nil and what:sub(1, 3) == 'bld' and what ~= 'bldcol')
     or (parts.railcol ~= nil and isRailDrawn(what))
 end
@@ -2047,7 +2051,7 @@ function M.onTile(msg, currentAnchor, a)
   -- pooled shape files: the server's slot paths instead of the tile's own files
   local slots = {}
   for _, what in ipairs(withStreamParts({ 'road', 'deck', 'walk', 'walkcol', 'bld', 'bld2', 'bld3', 'bld4', 'bldcol', 'wire', 'signs', 'construction', 'tunnel', 'rail', 'rail2', 'rail3',
-      'railcol', 'railcol2', 'railcol3', 'barrier', 'buscol', 'sports', 'sportscol', 'exits', 'mileposts', 'merges', 'speeds', 'dirs',
+      'railcol', 'railcol2', 'railcol3', 'barrier', 'buscol', 'sports', 'sportscol', 'boundary', 'boundarycol', 'exits', 'mileposts', 'merges', 'speeds', 'dirs',
       'rsigns', 'autobahn' })) do
     local sl = msgSlot(msg, what)
     if sl then
@@ -2125,13 +2129,13 @@ function M.onTile(msg, currentAnchor, a)
   local leanRail = type(data.railcol) == 'table' and data.railcol.shape ~= nil
   -- tunnels (server roadmesh.tunnel: tubes and portals) and railway tracks (server railways.py) collide like the decks
   for _, what in ipairs(withStreamParts({ 'walk', 'deck', 'bld', 'bld2', 'bld3', 'bld4', 'bldcol', 'walkcol', 'tunnel', 'barrier', 'rail', 'rail2', 'rail3', 'railcol', 'railcol2', 'railcol3',
-      'buscol', 'sports', 'sportscol' })) do
+      'buscol', 'sports', 'sportscol', 'boundary', 'boundarycol' })) do
     local w = data[what]
     if M._cliffsOn and type(w) == 'table' and M.isCliffStrip(what) and not M._cliffStripReady(w) then w = nil end
     if type(w) == 'table' and w.shape and type(w.pos) == 'table' then
       local q = { key = key, walk = w, what = what, tile = tiles[key],
         renderOnly = (M._cliffsOn and (M.isCliff(what) or M.isCliffStrip(what))) or (lean and what:sub(1, 3) == 'bld' and what ~= 'bldcol')
-          or (leanDeck and what == 'deck') or (leanWalk and what == 'walk') or what == 'sports' or (leanRail and isRailDrawn(what)) }
+          or (leanDeck and what == 'deck') or (leanWalk and what == 'walk') or what == 'sports' or what == 'boundary' or (leanRail and isRailDrawn(what)) }
       if leanDeck and what == 'deck' then tiles[key].deckWalk = w end
       if not q.renderOnly then tiles[key].colWant[what] = true end
       if q.renderOnly or M.collideNear(tiles[key]) then walkQ[#walkQ + 1] = q else parked[#parked + 1] = q end
@@ -2933,7 +2937,7 @@ end
 M.GHOST_FAR_WAIT_S = 2      -- ... from this long after the rebase on
 local ghostSince = nil      -- stopwatch since the last rebase that left ghosts
 
-local WHATS = { 'walk', 'road', 'puddle', 'deck', 'bld', 'bld2', 'bld3', 'bld4', 'bldcol', 'walkcol', 'wire', 'signs', 'construction', 'tunnel', 'barrier', 'rail', 'rail2', 'rail3', 'railcol', 'railcol2', 'railcol3', 'buscol', 'sports', 'sportscol',
+local WHATS = { 'walk', 'road', 'puddle', 'deck', 'bld', 'bld2', 'bld3', 'bld4', 'bldcol', 'walkcol', 'wire', 'signs', 'construction', 'tunnel', 'barrier', 'rail', 'rail2', 'rail3', 'railcol', 'railcol2', 'railcol3', 'buscol', 'sports', 'sportscol', 'boundary', 'boundarycol',
   'exits', 'mileposts', 'merges', 'speeds', 'dirs', 'rsigns', 'autobahn' }
 
 -- hello's cliffs ({available, natural, roadCuts}; core.lua): the cliff parts join WHATS, CONTENT_WHATS and SKIN_WHATS
@@ -3292,7 +3296,7 @@ function M.update(gov, currentAnchor, player, view, a, dtSim, dtReal)
       -- the buildings' and sidewalks' lean meshes are a collision detail (server cdae collision_only): never drawn
       local deckPiece = M.DECK_PIECE_SET[q.what]
       local collide = (deckPiece or q.what == 'bldcol' or q.what == 'walkcol' or q.what == 'railcol' or q.what == 'buscol'
-        or q.what == 'sportscol' or (M._cliffsOn and M.isCliffCollider(q.what))) and 'Collision Mesh' or not isRoad
+        or q.what == 'sportscol' or q.what == 'boundarycol' or (M._cliffsOn and M.isCliffCollider(q.what))) and 'Collision Mesh' or not isRoad
       local signStatus = q.what == 'construction' and 'constructionImport' or (q.geo and q.what == 'signs' and 'signImport')
       local ok, id = pcall(signStatus and M._createSign or createWalk, walk, staged and 'None' or collide,
         q.what:sub(1, 3) == 'bld', deckPiece)

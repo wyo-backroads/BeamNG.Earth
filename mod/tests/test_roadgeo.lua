@@ -685,4 +685,46 @@ do
   T.check(#objsWith('goals') == 0, 'dropping sports content removes its visual mesh')
   roads.COLLIDE_CHECK_S = interval
 end
+do
+  local interval = roads.COLLIDE_CHECK_S
+  roads.COLLIDE_CHECK_S = 0
+  local x, y = B:geodeticToWorld(clat, clon, 0)
+  local msg = { anchorId = 2, key = key, data = { frame = { clat, clon }, h = 'boundaries',
+    boundary = { shape = '/s/frontage.cdae', pos = { 0, 0, 0 } },
+    boundarycol = { shape = '/s/frontage_rigid.cdae', pos = { 0, 0, 0 } },
+    colliders = { boundarycol = { { -2, 0, -1, 2, 1, 6 } } } } }
+  car.x, car.y = x + 2000, y
+  T.check(roads.onTile(msg, 2, B), 'mapped property geotile accepted')
+  run(2, B)
+  local panel = objsWith('frontage.cdae')[1]
+  T.check(panel and panel.fields.collisionType == 'None' and #objsWith('frontage_rigid') == 0,
+    'property features render beyond collision range')
+  for n = 1, 3 do
+    car.x = x + 25
+    run(2, B)
+    roads.onTile(msg, 2, B)
+    run(2, B)
+    local rigid = objsWith('frontage_rigid')
+    T.check(#rigid == 1 and rigid[1].fields.collisionType == 'Collision Mesh' and #objsWith('frontage') == 2,
+      'one close-range property collision batch after repeated delivery')
+    car.x = x + 2400
+    run(2, B)
+    T.check(#objsWith('frontage_rigid') == 0 and objsWith('frontage.cdae')[1] == panel,
+      'teleport parks the rigid batch without replacing the visual')
+  end
+  roads.onDrop({ anchorId = 2, key = key })
+  run(2, B)
+  T.check(#objsWith('frontage') == 0, 'tile retirement releases both property shapes')
+  msg.data.boundarycol, msg.data.colliders, msg.data.h = nil, nil, 'hedge-only'
+  car.x = x + 25
+  roads.onTile(msg, 2, B)
+  run(2, B)
+  local hedge = objsWith('frontage.cdae')[1]
+  T.check(hedge and hedge.fields.collisionType == 'None' and #objsWith('frontage') == 1,
+    'an entirely leafy frontage is never promoted to visible-mesh collision')
+  roads.onDrop({ anchorId = 2, key = key })
+  run(2, B)
+  T.check(#objsWith('frontage') == 0, 'leafy frontage retires as well')
+  roads.COLLIDE_CHECK_S = interval
+end
 T.done('test_roadgeo')

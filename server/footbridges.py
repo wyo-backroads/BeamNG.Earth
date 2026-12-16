@@ -3,7 +3,7 @@ the ground). The walkways are not drawn as roads (roads.STYLE leaves them out), 
 
 A walkway's bridge pieces (the classes grading.WALK_SPAN_CLASSES, OSM bridge=*) get a concrete slab, parapets and
 piers, in the road tile's railway mesh (railways.tile_mesh: drawn, and colliding through its lean collider). The deck
-runs straight between the ground at its ends (on a bank it may rest on the ground). Only where that line clears what
+runs between the ground at its ends (French path decks also fit both local approaches). Only where it clears what
 it crosses: a carriageway under it by CLEAR_ROAD_M, the ground by CLEAR_GROUND_M somewhere, never buried more than
 BURIED_M (inside END_M of its ends it may meet anything). A footbridge
 over a street at grade in the elevation data (an overpass whose stairs or ramps the map has as other ways) would
@@ -52,6 +52,8 @@ def _width(feats, i, cls):
 def parts(frame, cells, box, reach=REACH_M):
     """[(fid, xy (k, 2) every STEP_M, width m)]: the walkways' bridge pieces near box (x0, y0, x1, y1), each feature
     once (by id), in id order."""
+    import franceroads
+    import frpaths
     import mapgeom
     import railways
     near = (box[0] - reach, box[1] - reach, box[2] + reach, box[3] + reach)
@@ -89,7 +91,11 @@ def parts(frame, cells, box, reach=REACH_M):
                     xy = railways._resample(xy, STEP_M)
                     L = float(railways._arc(xy)[-1]) if len(xy) >= 2 else 0.0
                     if LEN_RANGE_M[0] <= L <= LEN_RANGE_M[1]:
-                        out.append((fid, xy, _width(feats, i, c)))
+                        part = (fid, xy, _width(feats, i, c))
+                        if (franceroads.ON and c in frpaths.WIDTH and not roads.unbuilt(feats, i)
+                                and franceroads.french_feature(feats, i)):
+                            part = frpaths.bridge(frame, cells, part)
+                        out.append(part)
     out.sort(key=lambda p: (p[0], float(p[1][0, 0]), float(p[1][0, 1])))
     return out
 
@@ -132,6 +138,12 @@ def deck(xy, zg, crossers):
     return z
 
 
+def _slab(mesh, left, right, tl, tr, v, u0, u1, concrete, up):
+    if len(v) >= 2:
+        mesh.strip(np.c_[left, tl], np.c_[right, tr], u0, u1, v, concrete, up)
+        mesh.strip(np.c_[left, tl - DECK_D], np.c_[right, tr - DECK_D], u0, u1, v, concrete, -up)
+
+
 def add(mesh, bridges, ground, crossers, ex, concrete, small, obstacles=None):
     """The decks of bridges (parts') into railways' _Mesh mesh: the slab and its parapets over the points within ex (the
     tile's box with its overlap), the piers into small (railways.tile_mesh draws them with the sleepers, as room
@@ -139,16 +151,29 @@ def add(mesh, bridges, ground, crossers, ex, concrete, small, obstacles=None):
     import railways
     if not bridges:
         return
-    allxy = np.concatenate([xy for _, xy, _ in bridges])
-    zg_all = np.asarray(ground(allxy), np.float64)
+    import frpaths
+    points = [xy for _, xy, _ in bridges]
+    extra = sum(map(len, points))
+    points.extend(b.landing_probes for b in bridges if isinstance(b, frpaths.Bridge))
+    zg_all = np.asarray(ground(np.concatenate(points)), np.float64)
     up = np.array([0.0, 0.0, 1.0])
     k = 0
-    for _fid, xy, w in bridges:
+    for part in bridges:
+        _fid, xy, w = part
         zg = zg_all[k:k + len(xy)]
         k += len(xy)
-        z = deck(xy, zg, crossers)
-        if z is None:
-            continue
+        if isinstance(part, frpaths.Bridge):
+            landings = zg_all[extra:extra + 6]
+            fit = frpaths.fitted_deck(xy, w, zg, landings, crossers)
+            extra += 6
+            if fit is None:
+                continue
+            z, tilt = fit
+        else:
+            z = deck(xy, zg, crossers)
+            if z is None:
+                continue
+            tilt = None
         inside = (xy[:, 0] >= ex[0] - STEP_M) & (xy[:, 0] <= ex[2] + STEP_M) & \
                  (xy[:, 1] >= ex[1] - STEP_M) & (xy[:, 1] <= ex[3] + STEP_M)
         if not inside.any():
@@ -156,14 +181,45 @@ def add(mesh, bridges, ground, crossers, ex, concrete, small, obstacles=None):
         u = railways._left(xy)
         s = railways._arc(xy)
         half = w / 2.0
+        if tilt is None:
+            zl, zr, split = z, z, (False, False)
+        else:
+            zl, zr, split = frpaths.landing_edges(s, w, z, tilt, landings)
         for i, j in railways._runs(~inside):
             sl = slice(i, j + 1)
             p, uu, t, v = xy[sl], u[sl], z[sl], s[sl] / 3.0
             out_l = np.c_[uu, np.zeros(len(p))]
             left, right = p + uu * half, p - uu * half
-            mesh.strip(np.c_[left, t], np.c_[right, t], 0.0, w / 3.0, v, concrete, up)
-            mesh.strip(np.c_[left, t - DECK_D], np.c_[right, t - DECK_D], 0.0, w / 3.0, v, concrete, -up)
-            for sg in (1, -1):
+            tl, tr = zl[sl], zr[sl]
+            start, finish = i == 0 and split[0], j == len(xy) - 1 and split[-1]
+            body = slice(1 if start else 0, -1 if finish else None)
+            _slab(mesh, left[body], right[body], tl[body], tr[body], v[body], 0., w / 3., concrete, up)
+            for fit, q in ((start, slice(0, 2)), (finish, slice(-2, None))):
+                if fit:
+                    # Replace this one strip with two sharing the measured centre.
+                    _slab(mesh, left[q], p[q], tl[q], t[q], v[q], 0., w / 6., concrete, up)
+                    _slab(mesh, p[q], right[q], t[q], tr[q], v[q], w / 6., w / 3., concrete, up)
+            if tilt is not None:
+                # Close the actual end, never the cut at a tile seam. A
+                # steep bank can drop away under one corner even when the
+                # centre meets its approach. Seat the end face below both
+                # sampled edges without extending a fill into the channel.
+                for end, k_end, sg in ((0, i, -1), (-1, j, 1)):
+                    if k_end != (0 if end == 0 else len(xy) - 1):
+                        continue
+                    edge = [[*left[end], tl[end]], [*right[end], tr[end]]]
+                    bank = list(landings.reshape(2, 3)[end, 1:])
+                    uv = [0., w / 3.]
+                    if split[end]:
+                        edge.insert(1, [*p[end], t[end]])
+                        bank.insert(1, t[end])
+                        uv.insert(1, w / 6.)
+                    top = np.asarray(edge)
+                    low = top.copy()
+                    low[:, 2] = np.minimum(top[:, 2] - DECK_D, np.asarray(bank) - .08)
+                    normal = sg * np.array([uu[end, 1], -uu[end, 0], 0.])
+                    mesh.strip(top, low, 0., DECK_D / 3., np.asarray(uv), concrete, normal)
+            for sg, t in ((1, tl), (-1, tr)):
                 o = out_l * sg
                 e_out, e_in = p + uu * sg * (half + PARAPET_T), p + uu * sg * half
                 hi = t + PARAPET_H

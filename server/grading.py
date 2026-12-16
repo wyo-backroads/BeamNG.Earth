@@ -7934,13 +7934,15 @@ class _Planner:
             if not keys:
                 return base
         plans, pack = self._plan_set(keys, roads_only)
+        import frpaths
+        paths = [] if roads_only or planned_only else frpaths.indexes(self, keys)
         if racedig.ON:      # (a raceway round the points by the map cells round them, not by what was planned
             # before: Codex review of 05a15e20, the same query unsmoothed on a cold planner and smoothed on a warm one)
             graded = bool(plans) or (RACEWAY_SMOOTH_ON and bool(self._raceway_lines(lat.ravel(), lon.ravel())))
         else:
             graded = bool(plans) or (RACEWAY_SMOOTH_ON and self._has_keeps(keys))
         e = n = None
-        if graded:
+        if graded or paths:
             e, n, _ = self.frame.geodetic_to_enu(lat.ravel(), lon.ravel(), 0.0)
             e, n = np.asarray(e), np.asarray(n)
         if DECK_GROUND_ON:      # (the ground under a deck, not the bridge the elevation holds there: DECK_GROUND_*)
@@ -7948,7 +7950,7 @@ class _Planner:
             got = self._deck_ground(lat.ravel(), lon.ravel(), flat, e, n, keys=keys)
             if got is not flat:
                 base = np.asarray(got, np.float64).reshape(shape)
-        if not graded:
+        if not graded and not paths:
             return base
         batter = self._batter_window(pack, e, n) if BATTER_ON and pack.n else None
         out = grade_points(e, n, base.ravel(), pack, lift, batter) if plans else np.array(base.ravel(), np.float64, copy=True)
@@ -7966,6 +7968,7 @@ class _Planner:
         # (roads_only: the roads' grading alone, the same whichever cells' tunnels are planned already: a tunnel's
         # portal was at the graded road or at the bare ground by whether its own cover was known yet)
         keep = None if roads_only else self._over_tunnels(e, n, keys)
+        covers = keep.copy() if paths and keep is not None else None
         if keep is not None:
             # (a small change stays: a road over the tunnel lies on its own graded profile, the ground over the tunnel
             # left ungraded under it stood a few cm over the E6's lanes as patches of bare ground, GitHub #2)
@@ -7985,6 +7988,8 @@ class _Planner:
                 out = out + d
         if self.water is not None and plans and not roads_only:
             _keep_water_by_approaches(pack, e, n, lat.ravel(), lon.ravel(), base.ravel(), out, self.water)
+        if paths:
+            frpaths.apply(self, paths, pack, e, n, lat.ravel(), lon.ravel(), base.ravel(), out, race, covers)
         return out.reshape(shape)
 
     def road_band(self, lat, lon, reach, planned_only=False):

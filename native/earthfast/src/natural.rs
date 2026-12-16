@@ -308,7 +308,8 @@ impl Grid<'_> {
 /// wall, the water's edge)]; defaults: a height per slot. -> (x, y, height, crown radius (ground m),
 /// slot, from_row, height source (the evidence model's rank: 1 its tag, 2 the canopy model, 3 its trunk's girth, 5 its
 /// species' usual), keep_tops)
-#[pyfunction]
+#[pyfunction(signature=(pts, slot, height, crown, circ, rows, row_off, row_slot, row_height, row_crown,
+                         hs, blocked, road, curb, push, grid, bounds, tops, sec, params, defaults, audit=None))]
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn natural_trees<'py>(py: Python<'py>, pts: PyReadonlyArray2<'py, f64>, slot: PyReadonlyArray1<'py, u8>,
                           height: PyReadonlyArray1<'py, f32>, crown: PyReadonlyArray1<'py, f32>,
@@ -318,7 +319,8 @@ pub fn natural_trees<'py>(py: Python<'py>, pts: PyReadonlyArray2<'py, f64>, slot
                           hs: PyReadonlyArray2<'py, f32>, blocked: PyReadonlyArray2<'py, u8>,
                           road: PyReadonlyArray2<'py, u8>, curb: PyReadonlyArray2<'py, u8>,
                           push: PyReadonlyArray3<'py, f32>, grid: Vec<f64>, bounds: Vec<f64>,
-                          tops: PyReadonlyArray2<'py, f64>, sec: f64, params: Vec<f64>, defaults: Vec<f64>)
+                          tops: PyReadonlyArray2<'py, f64>, sec: f64, params: Vec<f64>, defaults: Vec<f64>,
+                          audit: Option<Bound<'py, pyo3::types::PyDict>>)
         -> PyResult<(Bound<'py, PyArray1<f64>>, Bound<'py, PyArray1<f64>>, Bound<'py, PyArray1<f32>>,
                      Bound<'py, PyArray1<f32>>, Bound<'py, PyArray1<u8>>, Bound<'py, PyArray1<bool>>,
                      Bound<'py, PyArray1<u8>>, Bound<'py, PyArray1<bool>>)> {
@@ -414,60 +416,80 @@ pub fn natural_trees<'py>(py: Python<'py>, pts: PyReadonlyArray2<'py, f64>, slot
         hh.push(h);
         crr.push(cr);
     }
-    // the canopy's tops that are a mapped tree: within its crown (dedupe_m at least) of one
-    let all: Vec<(f64, f64)> = cands.iter().map(|c| (c.x, c.y)).collect();
-    let rmax = crr.iter().cloned().fold(dedupe_m, f64::max) * sec;
-    let ab = Buckets::new(&all, rmax.max(1.0));
-    let nt = tv.shape()[0];
-    let mut keep_tops = vec![true; nt];
-    for t in 0..nt {
-        let (x, y) = (tv[[t, 0]], tv[[t, 1]]);
-        ab.near(x, y, rmax, &mut near);
-        for &j in &near {
-            let r = crr[j].max(dedupe_m) * sec;
-            if (all[j].0 - x).dhypot(all[j].1 - y) <= r {
-                keep_tops[t] = false;
-                break;
-            }
-        }
-    }
     // the cell's own: on its grid, never on a building / water / deck, out of a road's corridor
     let (mut ox, mut oy, mut oh, mut ocr, mut os, mut orow) = (vec![], vec![], vec![], vec![], vec![], vec![]);
     let mut ohs = vec![];
+    // Enhanced placement keeps the original stations for seam ownership but
+    // uses the actual supported root for duplicate rejection. The legacy path
+    // retains the prior canopy associations and movement policy.
+    let enhanced = audit.is_some();
+    let mut anchors = Vec::with_capacity(cands.len());
+    let mut occupied = std::collections::BTreeMap::<(i64,i64),Vec<(f64,f64)>>::new();
+    let mut reasons = [0usize; 6];
+    let mut moved = 0usize;
+    let mut maximum = 0f64;
     for (j, c) in cands.iter().enumerate() {
-        if !(c.x >= bx0 && c.x < bx1 && c.y >= by0 && c.y < by1) {
+        let owns = c.x >= bx0 && c.x < bx1 && c.y >= by0 && c.y < by1;
+        if !enhanced || !owns {
+            anchors.push((c.x, c.y, crr[j]));
+        }
+        if !owns {
             continue;
         }
         let (r, col) = match g.px(c.x, c.y) {
             Some(p) => p,
-            None => continue,
+            None => { reasons[0] += 1; continue; },
         };
         let (mut x, mut y) = (c.x, c.y);
         if near_blocked(r as i64, col as i64) {
-            continue;
+            reasons[1] += 1; continue;
         }
         if g.road[[r, col]] != 0 {
             let (pc, pr) = (pu[[0, r, col]] as f64, pu[[1, r, col]] as f64);
             if !(pc.is_finite() && pr.is_finite()) {
-                continue;
+                reasons[2] += 1; continue;
             }
             let nc = (col as f64 + pc).round() as i64;
             let nr = (r as f64 + pr).round() as i64;
             let (n_r, n_c) = (g.hs.shape()[0] as i64, g.hs.shape()[1] as i64);
             if nc < 0 || nr < 0 || nc >= n_c || nr >= n_r {
-                continue;
+                reasons[0] += 1; continue;
             }
             let (nr, nc) = (nr as usize, nc as usize);
             if near_blocked(nr as i64, nc as i64) || g.curb[[nr, nc]] != 0 {
-                continue;
+                reasons[3] += 1; continue;
             }
             // (to the target pixel's centre, as the canopy's tops stand: the masks are judged there, and a trunk
             // kept where it is mapped could stand up to half a pixel inside the drawn kerb)
             x = g.x0 + (nc as f64 + 0.5) * g.dx;
             y = g.y0 - (nr as f64 + 0.5) * g.dy;
             if !(x >= bx0 && x < bx1 && y >= by0 && y < by1) {
+                reasons[0] += 1; continue;
+            }
+        }
+        if enhanced {
+            let distance = (x-c.x).dhypot(y-c.y) / sec;
+            if distance > 2.5 {
+                reasons[4] += 1;
                 continue;
             }
+            let cell = 1.25*sec;
+            let (u,v) = ((x/cell).floor() as i64, (y/cell).floor() as i64);
+            let duplicate = (u-1..=u+1).any(|a| (v-1..=v+1).any(|b| {
+                occupied.get(&(a,b)).is_some_and(|list| list.iter().any(|&(sx,sy)| {
+                    (sx-x).dhypot(sy-y) < cell
+                }))
+            }));
+            if duplicate {
+                reasons[5] += 1;
+                continue;
+            }
+            occupied.entry((u,v)).or_default().push((x,y));
+            if distance > 0.01 {
+                moved += 1;
+                maximum = maximum.max(distance);
+            }
+            anchors.push((x,y,crr[j]));
         }
         ox.push(x);
         oy.push(y);
@@ -476,6 +498,31 @@ pub fn natural_trees<'py>(py: Python<'py>, pts: PyReadonlyArray2<'py, f64>, slot
         os.push(c.slot);
         orow.push(c.row);
         ohs.push(hsrc[j]);
+    }
+    // the canopy's tops that are a mapped tree: within its crown (dedupe_m at least) of one
+    let all: Vec<(f64, f64)> = anchors.iter().map(|c| (c.0, c.1)).collect();
+    let rmax = crr.iter().cloned().fold(dedupe_m, f64::max) * sec;
+    let ab = Buckets::new(&all, rmax.max(1.0));
+    let nt = tv.shape()[0];
+    let mut keep_tops = vec![true; nt];
+    for t in 0..nt {
+        let (x, y) = (tv[[t, 0]], tv[[t, 1]]);
+        ab.near(x, y, rmax, &mut near);
+        for &j in &near {
+            let r = anchors[j].2.max(dedupe_m) * sec;
+            if (all[j].0 - x).dhypot(all[j].1 - y) <= r {
+                keep_tops[t] = false;
+                break;
+            }
+        }
+    }
+    if let Some(stats) = audit {
+        for (name,count) in ["outside_grid","solid","no_curb","blocked_curb","excess_move","duplicate_stem"]
+            .iter().zip(reasons) {
+            stats.set_item(*name, count)?;
+        }
+        stats.set_item("moved", moved)?;
+        stats.set_item("max_move_cm", (maximum * 100.).round() as usize)?;
     }
     Ok((ox.into_pyarray(py), oy.into_pyarray(py), oh.into_pyarray(py), ocr.into_pyarray(py), os.into_pyarray(py),
         orow.into_pyarray(py), ohs.into_pyarray(py), keep_tops.into_pyarray(py)))

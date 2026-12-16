@@ -12,6 +12,10 @@ on another road's carriageway (a junction opens the rail), near a mapped barrier
 (its parapet) or in town (spec.urban). The smooth face is toward the road. Only stations within WINDOW_M of the tile
 are looked at, the tile keeps the modules it owns (geotiles.box_owns).
 
+In France the final sampled terrain enables an edge-length lattice with physical end planes. A second drop
+test beyond a graded shelf, level-aware access and support checks, and shared steel/stone stations live in
+earthfast/droprails.rs. Legacy stations and caps below still apply elsewhere.
+
 BNE_DROP_RAILS=on enables steel rails globally. The French road details also enable them on ordinary rural main
 roads with drops. European road details can build low masonry parapets where a supported ledge remains between the
 pavement and the drop."""
@@ -25,7 +29,7 @@ import dnp
 
 import geotiles
 
-VERSION = "drop-rails-3-supported-shoulder"
+VERSION = "drop-rails-4-french-edge-profiles"
 STONE_VERSION = "drop-parapets-1"
 CLASSES = {"motorway", "trunk", "primary", "secondary", "tertiary", "unclassified"}
 STONE_CLASSES = {"primary", "secondary", "tertiary", "unclassified"}
@@ -261,6 +265,139 @@ def _row(group, p, a, b, za, zb, z, rank):
             *map(float, forward), *map(float, back), *map(float, up)]
 
 
+def _obstacles(near_roads, decks, drives, mapped, walls, box):
+    """Pack occupied intervals, including both ends' elevation and thickness."""
+    import guardrails
+
+    groups = []
+
+    def add(a, b, half, za, zb, ta, tb, kind):
+        if len(a):
+            groups.append(np.column_stack([a, b, *(np.broadcast_to(v, len(a)) for v in
+                                                      (half, za, zb, ta, tb, kind))]))
+
+    for segments, kind in ((guardrails._road_segments(near_roads), 1), (guardrails._deck_segments(decks), 2)):
+        if segments is None:
+            continue
+        a = segments["a"]
+        b = a + segments["unit"] * segments["len"][:, None]
+        # Missing levels are conservatively treated as an access, never ignored.
+        z0, z1 = segments["z0"], segments["z1"]
+        known = np.isfinite(z0) & np.isfinite(z1)
+        add(a, b, segments["half"], np.where(known, z0, 0.), np.where(known, z1, 0.),
+            0., 0., np.where(known, kind, 5))
+    for line, half in drives:
+        p = np.asarray(line, float)[:, :2]
+        add(p[:-1], p[1:], half, 0., 0., 0., 0., 5)
+    rows = np.asarray([r[:17] for r in mapped if len(r) >= 17], float)
+    if len(rows):
+        axis = np.where(np.isin(rows[:, 0], guardrails.ALONG_Y)[:, None], rows[:, 11:14], rows[:, 8:11])
+        a = rows[:, 1:4] - 1.5 * axis
+        b = rows[:, 1:4] + 1.5 * axis
+        add(a[:, :2], b[:, :2], .12, a[:, 2], b[:, 2], a[:, 2] + rows[:, 6], b[:, 2] + rows[:, 6], 3)
+    for wall in walls:
+        if wall.get("rock") or len(wall["base"]) < 2:
+            continue
+        half = np.broadcast_to(np.asarray(wall["thick"]), len(wall["base"])) * .5
+        c = wall["base"] - wall["toward"] * half[:, None]
+        foot, top = wall["foot"], wall["top"]
+        add(c[:-1], c[1:], np.maximum(half[:-1], half[1:]), foot[:-1], foot[1:], top[:-1], top[1:], 4)
+    if not groups:
+        return np.empty((0, 10), float)
+    o = np.concatenate(groups)
+    # Restrict even the obstacle list to the station halo. Long river roads
+    # can run for kilometres outside this tile.
+    low = np.minimum(o[:, :2], o[:, 2:4]) - o[:, 4:5]
+    high = np.maximum(o[:, :2], o[:, 2:4]) + o[:, 4:5]
+    return o[((high >= np.asarray(box[:2]) - 48.) & (low <= np.asarray(box[2:4]) + 48.)).all(axis=1)]
+
+
+def _stone_runs(s, h, profiles, own, out):
+    """Adjacent owners use the same joint normals, top and foot. The usual
+    road-mesh writer gives these sections their solid wall and collision."""
+    stone = profiles[:, 0] == 2
+    chosen = np.flatnonzero(stone & own)
+    if not len(chosen):
+        return
+    prev, nxt = profiles[:, 6:8].astype(int).T
+    # Symmetric averaging across a bend, including the unowned neighbour.
+    face = -s[:, 10:12]
+    # Existing wall ends can fall inside a station. Only build the
+    # unprotected fraction. Never connect through a clipped interval.
+    fraction = profiles[:, 8:10]
+    endpoint = (s[:, None, 2:4] * (1. - fraction[..., None]) +
+                s[:, None, 4:6] * fraction[..., None] - face[:, None] * profiles[:, 10:12, None])
+    normals = np.repeat(face[:, None, :], 2, axis=1)
+    # Seat both faces below the interpolated terrain, including the rear
+    # midpoint where the graded shoulder can round into a steep slope.
+    foot = np.minimum(h[:, 3:5], h[:, 9:11]) - .35
+    foot -= np.maximum(foot.mean(axis=1, keepdims=True) - h[:, 11:12] + .15, 0.)
+    foot = np.minimum(foot, foot[:, :1] * (1. - fraction) + foot[:, 1:] * fraction)
+    top = h[:, 3:4] * (1. - fraction) + h[:, 4:5] * fraction + STONE_HEIGHT_M
+    joined = stone & (nxt >= 0) & stone[nxt] & (fraction[:, 1] > .999) & (fraction[nxt, 0] < .001)
+    a = np.flatnonzero(joined)
+    b = nxt[a]
+    if len(a):
+        toward = face[a] + face[b]
+        toward /= np.maximum(dnp.hypot(*toward.T), 1e-6)[:, None]
+        normals[a, 1] = normals[b, 0] = toward
+        endpoint[a, 1] = endpoint[b, 0] = .5 * (endpoint[a, 1] + endpoint[b, 0])
+        foot[a, 1] = foot[b, 0] = np.minimum(foot[a, 1], foot[b, 0])
+        top[a, 1] = top[b, 0] = .5 * (top[a, 1] + top[b, 0])
+    cuts = np.flatnonzero((prev[chosen[1:]] != chosen[:-1]) | ~joined[chosen[:-1]]) + 1
+    for run in np.split(chosen, cuts):
+        indices = (np.r_[run, run[-1]], np.r_[np.zeros(len(run), int), 1])
+        out.append(dict(base=endpoint[indices], top=top[indices], foot=foot[indices], toward=normals[indices],
+                        thick=np.full(len(run) + 1, STONE_WIDTH_M), concrete=False, rock=False,
+                        parapet=True, masonry="fieldstone"))
+
+
+def _french_edges(frame, near_roads, paths, box, ground, decks, drives, mapped, walls, stone_out):
+    """Marshal the road evidence once for both directions and the tile halo."""
+    import euguardrails
+    import fast
+    import guardrails
+
+    packed = []
+    for i, (_, spec, line) in enumerate(paths):
+        stone = (stone_out is not None and spec.cls in STONE_CLASSES and not spec.link and not spec.median
+                 and (not spec.kmh or spec.kmh <= 90))
+        packed.append(np.column_stack((np.full(len(line), i), line[:, :3], np.full(len(line), spec.width / 2),
+                                       np.full(len(line), stone))))
+    s = fast._ef.fr_drop_stations(np.concatenate(packed), tuple(box[:4]))
+    if not len(s):
+        return [], set()
+    a, b, c, q, n = (s[:, k:k + 2] for k in (2, 4, 6, 8, 10))
+    t = np.column_stack((n[:, 1], -n[:, 0]))
+    # All points on the final triangulated ground, including the actual
+    # stock post and both feet of each possible low French terminal.
+    samples = np.stack((c, q - n * .63, q + n * .08, a, b,
+                        *(q + n * d for d in (*DROP_REACH_M, 12.)),
+                        *(p + n * STONE_WIDTH_M for p in (a, b, q)),
+                        *(q + n * .077 + t * d for d in (.94, -.43, -.94, .43))), axis=1)
+    z = ground(samples.reshape(-1, 2)).reshape(len(s), -1)
+    france = euguardrails._french_stations(frame, np.c_[q, z[:, 2]])
+    border = set(s[~france, 0].astype(int))
+    # Preserve the 6 m trough of a narrow ravine even if the opposite
+    # bank rises at 8 m. Only the lower of the two interior heights is
+    # needed in the native drop maximum. Keep the shelf toe separate.
+    heights = np.column_stack((z[:, :6], np.minimum(z[:, 6], z[:, 7]), z[:, 8:], france))
+    obstacles = _obstacles(near_roads, decks, drives, mapped, walls, box)
+    profiles = fast._ef.fr_drop_profiles(s, heights, obstacles)
+    owned = geotiles.box_owns(box, *q.T)
+    if stone_out is not None:
+        _stone_runs(s, heights, profiles, owned, stone_out)
+    groups = (None, G_RAIL, None, guardrails.G_FR_START, guardrails.G_FR_END)
+    out = []
+    for k in np.flatnonzero(owned & np.isin(profiles[:, 0], (1, 3, 4))):
+        part, height, grade = profiles[k, :3]
+        fid = paths[int(s[k, 0])][0]
+        rank = hashlib.blake2b(f"{fid}:{int(s[k, 13])}:{int(s[k, 1])}".encode(), digest_size=4).digest()
+        out.append(_row(groups[int(part)], q[k], q[k] - t[k], q[k] + t[k], -grade, grade,
+                        height, int.from_bytes(rank, "big") / 4294967296.0))
+    return out, border
+
+
 def tile_rows(frame, near_roads, box, elev, mapped=(), decks=(), *, stone_out=None, walls=(), drives=(),
               french_verges=False, french_ground=None):
     """Forest rows (guardrails.forest_rows' layout and GROUPS) of road tile box: near_roads build_tile's roads_out
@@ -271,7 +408,40 @@ def tile_rows(frame, near_roads, box, elev, mapped=(), decks=(), *, stone_out=No
         return []
     import euguardrails
     import guardrails
+    import franceroads
     x0, y0, x1, y1 = box[:4]
+    # Modern French roads supply the final ground sampler. Keep the older
+    # global option and the border's non-French stations on their own path.
+    modern = french_verges and french_ground is not None and franceroads.ON
+    out, paths, legacy, seen = [], [], [], set()
+    for fid, spec, line, *_ in near_roads:
+        if not wanted(spec) and not (modern and spec is not None and franceroads.narrow(spec)):
+            continue
+        line = np.asarray(line, np.float64)
+        if line.ndim != 2 or len(line) < 2 or line.shape[1] < 3:
+            continue
+        bands = getattr(elev, "content_bands", None)
+        if bands and bands.intersects(line, spec.width / 2 + 6.):
+            continue
+        ident = (str(fid), tuple(np.round(line[0, :2], 2)), tuple(np.round(line[-1, :2], 2)))
+        if ident in seen:
+            continue
+        seen.add(ident)
+        seg = dnp.hypot(*np.diff(line[:, :2], axis=0).T)
+        line = line[np.r_[True, seg > 1e-6]]
+        if len(line) < 2:
+            continue
+        if (modern and not spec.link and not spec.median
+                and not euguardrails.verge_candidate(spec, french=True)):
+            paths.append((fid, spec, line))
+        else:
+            legacy.append((fid, spec, line, False))
+    if paths:
+        out, border = _french_edges(frame, near_roads, paths, box, french_ground, decks, drives,
+                                    mapped, walls, stone_out)
+        legacy.extend((*paths[i], True) for i in sorted(border) if wanted(paths[i][1]))
+    if not legacy:
+        return out
     rsegs = guardrails._road_segments(near_roads)
     shoulder_clearance = None
     ra, rb = euguardrails._rail_segments(mapped)
@@ -283,29 +453,12 @@ def tile_rows(frame, near_roads, box, elev, mapped=(), decks=(), *, stone_out=No
         lanes = [(line, float(spec.width) / 2) for _, spec, line, *_ in near_roads if spec is not None]
         edges = [(deck["n"], float(deck["w"]) / 2) for deck in decks]
         pavement = _Segs(dict(enumerate([*lanes, *edges, *drives])))
-    out, seen = [], set()
-    for fid, spec, line, *_ in near_roads:
-        if not wanted(spec):
-            continue
+    for fid, spec, line, border_part in legacy:
         french_steel = not global_steel and french_verges and euguardrails.french_drop_candidate(spec)
         steel = global_steel or french_steel
         stone = (stone_out is not None and spec.cls in STONE_CLASSES and not spec.link and not spec.median
                  and (not spec.kmh or spec.kmh <= 90))
         if not steel and not stone:
-            continue
-        line = np.asarray(line, np.float64)
-        if line.ndim != 2 or len(line) < 2 or line.shape[1] < 3:
-            continue
-        bands = getattr(elev, "content_bands", None)
-        if bands and bands.intersects(line, spec.width / 2 + 6.0):
-            continue
-        ident = (str(fid), tuple(np.round(line[0, :2], 2)), tuple(np.round(line[-1, :2], 2)))
-        if ident in seen:
-            continue
-        seen.add(ident)
-        seg = dnp.hypot(*np.diff(line[:, :2], axis=0).T)
-        line = line[np.r_[True, seg > 1e-6]]
-        if len(line) < 2:
             continue
         arc = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(line[:, :2], axis=0).T))]
         s = np.arange(0.5 * MODULE_STEP_M, arc[-1], MODULE_STEP_M)
@@ -338,6 +491,8 @@ def tile_rows(frame, near_roads, box, elev, mapped=(), decks=(), *, stone_out=No
             ok &= ~_near(q, wa, wb, MAPPED_M + depth)
             if deck_segs is not None:
                 ok &= np.array([guardrails._relate(qq, deck_segs, tt) is None for qq, tt in zip(q, t)], bool)
+            if border_part:
+                ok &= ~euguardrails._french_stations(frame, np.c_[q, p[:, 2]])
             cover = runs(danger & ok) & ok
             if not cover.any():
                 continue

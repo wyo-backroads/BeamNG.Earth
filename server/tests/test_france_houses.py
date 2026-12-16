@@ -229,6 +229,23 @@ class HouseTest(unittest.TestCase):
         s = b.plan(rect(w=30, d=20), {"class": "", "_fr_residential": True}, lat=48.77, lon=7.85)
         self.assertIsNone(s.fr_house)
 
+    def test_residential_and_school_fragments_survive_cell_order(self):
+        frame = geodesy.EnuFrame(48.77, 7.85)
+        halves = []
+        for x in (-40., 0.):
+            cell = features(frame, "land_use", [
+                ("homes", rect(x, -20., 40., 40.), {"class": "residential"}),
+                ("school", rect(x, -5., 40., 10.), {"class": "school"}),
+                ("whole", rect(65., 10., 15., 15.), {"class": "residential"})])
+            cell.clipped = np.array([True, True, False])
+            halves.append(cell)
+        lat, lon, _ = frame.enu_to_geodetic(np.array([-20., 20., -20., 20., 70.]),
+                                            np.array([10., 10., 0., 0., 15.]), 0.)
+        for layers in (halves, halves[::-1]):
+            land = fr.ResidentialLand(layers)
+            self.assertEqual(len(land.areas), 5)
+            np.testing.assert_equal(land.at_many(lat, lon), [True, True, False, False, True])
+
     def test_residential_land_institutional_overlap_excludes_guess(self):
         frame = geodesy.EnuFrame(48.77, 7.85)
         f = features(frame, "land_use", [("res", rect(-100, -100, 200, 200), {"class": "residential"}),

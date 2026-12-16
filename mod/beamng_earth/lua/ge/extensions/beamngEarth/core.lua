@@ -1475,6 +1475,8 @@ local function onMessage(msg)
     trees.clear()
     ambience.clear()
     st.vegOverhaul, st.vegFar = nil, nil
+    trees.france = nil
+    if groundcover.setLandscape then groundcover.setLandscape(nil) end
     trees.setOverhaul(false)
     ambience.setOverhaul(false)
     seasonlook.setOverhaul(false)
@@ -1562,6 +1564,8 @@ local function onMessage(msg)
       end
       st.vegOverhaul, st.vegFar = enabled, enabled and msg.vegFar ~= nil and msg.vegFar == trees.VEG_FAR
       trees.setOverhaul(enabled)
+      trees.france = type(msg.frLandscape) == "table"
+      if groundcover.setLandscape then groundcover.setLandscape(msg.frLandscape) end
       ambience.setOverhaul(enabled)
       seasonlook.setOverhaul(enabled)
       seasonlook.setMode(msg.season)

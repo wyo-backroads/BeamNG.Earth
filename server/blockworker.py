@@ -1636,7 +1636,8 @@ def _fr_road_paint_key(frame, box, country):
         import frentrygantries
 
         import frmedians
-        return ("fr-interchange-paint-v4", frentrygantries.version() if euguardrails.enabled() else None,
+        import natural
+        return ("fr-interchange-paint-v4", natural.mapped_tile(frame, box), frentrygantries.version() if euguardrails.enabled() else None,
                 frmedians.VERSION if euguardrails.enabled() else None)
     return ()
 
@@ -2569,7 +2570,7 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
                                            redrape=walks_raw is None, props=props, grass=front_grass,
                                            furniture_clearance=clearance[0] if clearance else None,
                                            crossings=frontage_crossings or (), bands=bands)
-        if frontage_country == "FR" and natural.TREES:
+        if frontage_country == "FR" and natural.mapped_tile(frame, box):
             import frurbanfurniture
 
             props[:] = natural.off_mapped(props, frame, tx, ty, _s.md, (furniture.G_STREET_TREE, frurbanfurniture.TREE))
@@ -2710,7 +2711,8 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
                                                    widened=median_clearance, french_ground=rail_ground)
     stones, wall_context = _stone_walls(frame, infra_fn, box, elev, near_roads, country, tx, ty, stone_drops,
                                         decks=guardrail_decks, bridges=bridges, sea=_s.sea is not None,
-                                        ground=rail_ground)
+                                        ground=rail_ground, walks=walks if walks_raw is None else walks_raw,
+                                        drives=paved_drives)
     if stone_drops:
         rwalls = droprails.prefer_mapped_parapets(rwalls, wall_context)
     drop_walls = [] if stone_drops else None
@@ -2833,6 +2835,7 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
     bld = None
     garage_sound = ()
     oil_wells = []
+    P.boundaries = []
     if buildings:
         import oilwells
         _radii = []
@@ -2861,7 +2864,10 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
                                                                         for _f, spec, xy, z, _l in deck_parts] + rail_decks,
                                      roads=near_roads, french=frontage_country == "FR",
                                      guardrail_rows=guardrail_rows + (mapped_halo or []) if frontage_country == "FR" else (),
-                                     ground=rail_ground))
+                                     ground=rail_ground, boundary_mesh=P.boundaries,
+                                     walks=walks if walks_raw is None else walks_raw, drives=paved_drives,
+                                     garden_roads=cells, signs=signs, crossings=frontage_crossings,
+                                     buildings=rings if items is not None else ()))
         except Exception as ex:
             log.warning("fences: tile %s_%s: %s: %s", tx, ty, type(ex).__name__, ex)
         import picnic
@@ -3118,7 +3124,7 @@ def _roads_tile(aid, lat, lon, zoom, tx, ty, out_dir, vfs_dir, sidewalks, lift, 
                                walk_ground=lambda x, y: roadmeshmod.drawn_ground(frame, P.drawn, np.c_[x, y], q),
                                speed_traps=P.speed_traps, bus_col=P.bus_col, cliff_mesh=P.cliff,
                                construction=P.construction, reward_lights=P.reward_lights,
-                               sports_gear=P.sports_gear,
+                               sports_gear=P.sports_gear, boundaries=P.boundaries,
                                french_surfaces=frsurfaces.frame_in_france(frame, P.box),
                                surface_frame=frame) + (P.fuel_pads, P.fuel_tried)
     mark("write")
@@ -3133,7 +3139,7 @@ GEO_INPUTS_KEPT = 96        # geotiles' skin inputs kept in memory per process (
 EXACT_TOL_COL_M = 0.03      # m a colliding part placed rigidly may be off before it gets its exact variant ...
 EXACT_TOL_M = 0.10          # ... and a render-only part
 GEO_COLLIDING = ("bldcol", "deck", "tunnel", "railcol", "railcol2", "railcol3", "rail", "rail2", "rail3", "barrier", "buscol",
-                 "sportscol")    # parts the car hits ("bld*" too without a bldcol)
+                 "sportscol", "boundarycol")    # parts the car hits ("bld*" too without a bldcol)
 _geo_lock = threading.Lock()
 _geo_graders = {}           # (lat0, lon0) -> grading.Grader view of a geotile's frame
 _geo_inputs = {}            # geotile key -> (its session file's _file_sig, its skin inputs), the most recently used last
@@ -3274,7 +3280,7 @@ def _write_geo_content(out_dir, vfs_dir, tile, P):
                                    speed_traps=getattr(P, "speed_traps", ()), bus_col=getattr(P, "bus_col", None),
                                    cliff_mesh=getattr(P, "cliff", None), construction=getattr(P, "construction", None),
                                    reward_lights=getattr(P, "reward_lights", ()),
-                                   sports_gear=getattr(P, "sports_gear", None),
+                                   sports_gear=getattr(P, "sports_gear", None), boundaries=getattr(P, "boundaries", ()),
                                    french_surfaces=frsurfaces.in_france(tile.frame.lat0, tile.frame.lon0),
                                    surface_frame=tile.frame)
         with open(os.path.join(tmpdir, f"roads_0_{tile}_None.json"), encoding="utf-8") as f:
@@ -3294,7 +3300,7 @@ def _write_geo_content(out_dir, vfs_dir, tile, P):
             pivot = parts["deck"]["pivot"] if what.startswith("deckCol") else None
             info = _shape_info(src, e["pos"], what, shape, pivot)
             _write_bytes(os.path.join(out_dir, dst), shape)
-            if what.startswith("bld") or what in ("deck", "signs", "construction", "sports", "sportscol"):
+            if what.startswith("bld") or what in ("deck", "signs", "construction", "sports", "sportscol", "boundary", "boundarycol"):
                 # These shapes can change without moving their bounds.
                 e["meshHash"] = hashlib.sha1(shape).hexdigest()[:16]
             e["shape"] = f"{vfs_dir}/{dst}"
@@ -4715,7 +4721,7 @@ def _median_rows(frame, near_roads, box, elev, left_hand, country, mapped, tx, t
 
 
 def _stone_walls(frame, infra_fn, box, elev, near_roads, country, tx, ty, with_context, *, decks=(), bridges=None,
-                 sea=False, ground=None):
+                 sea=False, ground=None, walks=(), drives=()):
     """Mapped stone and its nearby extent, from the same infrastructure pass."""
     import fences
     context = [] if with_context else None
@@ -4726,7 +4732,7 @@ def _stone_walls(frame, infra_fn, box, elev, near_roads, country, tx, ty, with_c
             x0, y0, x1, y1 = box
             piers = bridges.piers_in((x0-margin, y0-margin, x1+margin, y1+margin))
         walls = fences.stone_walls(frame, infra_fn, box, elev, roads=near_roads, country=country, context_out=context,
-                                  decks=decks, piers=piers, ground=ground)
+                                  decks=decks, piers=piers, ground=ground, walks=walks, drives=drives)
         if sea:
             import quays
             surveyed = quays.walls(frame, box)

@@ -3,7 +3,7 @@
 OpenStreetMap's barrier=fence with fence_type=chain_link, and barrier=wall with wall=noise_barrier (or
 barrier=noise_barrier), kept on the feature's class and in source_tags; stone walls (wall=dry_stone ...) as
 stone meshes (stone_walls). In France with PR #505's European road details on (streetfront.country_at_tile), the
-mapped fences, walls and hedges take regional panels and the stock shrub instead (french_rows), and yards get inferred
+mapped fences, walls and hedges use measured ground sections (boundarymesh), bridges keep Forest panels and yards get inferred
 boundaries (inferred_rows). Other fences and walls are left out. Straight stock panels along the line: West Coast USA's chain-link panel (s_chainlink_old, 2.04 m,
 origin at its forward end) and its concrete noise blocker (s_concrete_noiseblocker, 4 m along local +y,
 origin at one end). A panel is kept when its centre is in the tile, so a line split across tiles is not
@@ -74,7 +74,7 @@ HEDGE_CROWN_PER_M = 1.0
 HEDGE_ROAD_MARGIN_M = .15
 HEDGE_SHIFT_M = 2.5
 FR_HEIGHTS = {"limestone": .95, "dark_stone": .94, "brick": 1.05, "iron": 1.23, "mesh": 1.14,
-              "wood": 1.16, "slats": 1.12, "rails": 1.19}
+              "wood": 1.16, "slats": 1.12, "rails": 1.19, "trim": 1.70}
 FR_PALETTES = {
     "alsace": ("wood", "mesh", "rails", "iron", "wood", "limestone"),
     "east": ("wood", "mesh", "iron", "rails", "limestone"),
@@ -120,6 +120,52 @@ def _fence_deck_hint(feats, i):
     except (TypeError, ValueError, IndexError):
         return None
     return True if level > 0 else (False if level < 0 else None)
+
+
+def is_ground_boundary(feats, i, tags):
+    """Only ground-level boundaries and openings can own part of a garden."""
+    if (tags.get("location") in {"underground", "underwater", "underground_passage"}
+            or tags.get("tunnel") in {"yes", "true", "1"} or _fence_deck_hint(feats, i)):
+        return False
+    levels = feats.attrs.get("level")
+    for layer in (tags.get("layer"), tags.get("level"), levels[i] if levels is not None else None):
+        try:
+            if math.isfinite(float(layer)) and float(layer) != 0.:
+                return False
+        except (TypeError, ValueError):
+            continue
+    return True
+
+
+def _measurement(value, low, high, field):
+    """Single OSM measure in metres. Ambiguous units and lists are unknown."""
+    if value is None or value == "":
+        return None
+    import fast
+    fast.require(0, "boundary_metres")
+    metres = fast._ef.boundary_metres(str(value), low, high)
+    if metres is None:
+        log.debug("mapped boundary: invalid %s %r", field, str(value)[:64])
+    return metres
+
+
+def gate_radius(feats, i, tags=None):
+    """Clear half span of a mapped access, or None for a different object/level."""
+    cls = str(feats.attrs["class"][i]).lower() if feats.attrs.get("class") is not None else ""
+    tags = _tags(feats, i) if tags is None else tags
+    kind = tags.get("barrier") or cls
+    if kind not in STONE_GATE_TYPES | {"sliding_gate", "entrance", "stile", "turnstile", "cycle_barrier"}:
+        return None
+    if kind == "entrance" and not tags.get("barrier"):
+        subtypes = feats.attrs.get("subtype")
+        if subtypes is not None and subtypes[i] == "building":
+            return None
+    if not is_ground_boundary(feats, i, tags):
+        return None
+    width = _measurement(tags.get("width") or tags.get("maxwidth:physical"), .4, 24., "gate width")
+    if width:
+        return width / 2. + .10
+    return .75 if kind in {"kissing_gate", "stile", "turnstile"} else STONE_GATE_GAP_M
 
 
 def kind_of(feats, i, tags=None):
@@ -241,7 +287,7 @@ def _slope_rows(rows, ground, decks=(), elevated=()):
     shapes = {G_CHAIN: (CHAIN_H, CHAIN_LEN, (-CHAIN_OX, 0., -CHAIN_LIFT), .04, 0.),
               G_WALL: (WALL_H, WALL_LEN, (WALL_ACROSS, WALL_ALONG, 0.), WALL_ACROSS, 0.),
               G_FR_WALL: (WALL_H, WALL_LEN, (0., 0., 0.), FR_WALL_HALF_M, FR_WALL_SINK_M-.04)}
-    shapes.update({f'fr_fence_{style}': (height, PANEL_M, (0., 0., 0.), FR_PANEL_HALF_M,
+    shapes.update({f'fr_fence_{style}': (height, PANEL_M, (0., 0., 0.), .32 if style == "trim" else FR_PANEL_HALF_M,
                                         FR_PANEL_BASE_M.get(style, .05)-FR_PANEL_BURY_M)
                    for style, height in FR_HEIGHTS.items()})
     panels = [(i, row, shapes[row[0]]) for i, row in enumerate(rows) if row[0] in shapes]
@@ -283,7 +329,7 @@ def _slope_rows(rows, ground, decks=(), elevated=()):
             terrain = ground(probes.reshape(-1, 2)).reshape(probes.shape[:-1])
             roots = np.minimum(samples[selected].mean(1), terrain[:, 2, 1])
             residual = terrain.min(axis=2) - grade[selected, None]*stations
-            buried = sink[selected] * scale[selected] * ratios[selected]**2
+            buried = sink[selected] * scale[selected] * dnp.sq(ratios[selected])
             centres[selected, 2] = np.fmin(roots, residual.min(1)+buried)
     except DemUnavailable:
         # A panel can extend into an unavailable DEM tile even when its pivot
@@ -644,8 +690,20 @@ def _street_front(ring, streets, door, *, minimum_setback=1.7):
             tangent, half[road], setback[edge, road], local[road])
 
 
+# Keep existing geometry authoritative. This calls the same V4 line-overlap
+# test used for eliminating parallel mapped and generated bridge rail runs.
+GARDEN_MATCH_M = 1.5
+
+
+def garden_occupied(line, mapped_edges):
+    if mapped_edges is None or len(line) != 2:
+        return False
+    from guardrails import _overlaps_bridge_parapet
+    return _overlaps_bridge_parapet(line[0], line[1], mapped_edges, distance_limit=GARDEN_MATCH_M)
+
+
 def inferred_rows(frame, houses, rings, walks, carriageways, barriers, paved, green, drives, z_at, photo, *,
-                  residential=(), public=(), driveways=(), bands=None):
+                  residential=(), public=(), driveways=(), bands=None, mapped_edges=None, plots=None):
     """Supplement mapped French boundaries at suitable residential setbacks."""
     import furniture
     import roads
@@ -709,6 +767,8 @@ def inferred_rows(frame, houses, rings, walks, carriageways, barriers, paved, gr
             continue
         length = min(width * abs(dnp.matmul(along, tangent)) - .4, 20.)
         ends = np.array([centre - tangent * length / 2, centre + tangent * length / 2])
+        if garden_occupied(ends, mapped_edges):
+            continue
         near_wall = np.array([a + .18 * (mid - a), b + .18 * (mid - b)]) - .22 * out
         yard = np.array([*ends, near_wall[1], near_wall[0]])[None]
         if (streetfront._green_overlap(yard, blocked_bounds, exclusion, barriers)[0]
@@ -720,9 +780,9 @@ def inferred_rows(frame, houses, rings, walks, carriageways, barriers, paved, gr
             garden |= photo.strip_share(yard, photo.green)[0] >= .23
             if not garden and photo.strip_share(yard, photo.mask)[0] >= .71:
                 continue
+        likely_home = getattr(spec, "cls", None) in HOUSE_CLASSES or getattr(spec, "roof", None) != "flat"
+        known_residential = streetfront._inside(yard_centre, home_bounds)[0]
         if not garden:
-            known_residential = streetfront._inside(yard_centre, home_bounds)[0]
-            likely_home = getattr(spec, "cls", None) in HOUSE_CLASSES or getattr(spec, "roof", None) != "flat"
             if known_residential or local:
                 minimum, density = (1.15, .84) if likely_home else (1.7, .66)
             else:
@@ -741,7 +801,8 @@ def inferred_rows(frame, houses, rings, walks, carriageways, barriers, paved, gr
         region = profile(float(lat), float(lon))
         if region is None:
             continue
-        style = ("hedge" if garden and depth > 3. and furniture._h01("fr-yard-hedge", seed) < .20
+        hedge = "trim" if plots is not None else "hedge"
+        style = (hedge if garden and depth > 3. and furniture._h01("fr-yard-hedge", seed) < .20
                  else french_panel("fence", {}, region, seed))
         if door is not None and door[0] == edge:
             entry = float(dnp.matmul(a + door[1] * along - centre, tangent))
@@ -754,37 +815,56 @@ def inferred_rows(frame, houses, rings, walks, carriageways, barriers, paved, gr
         minimum = .9 if style == "hedge" else .72
         spans = ((-length / 2, min(entry - gap_half, length / 2)),
                  (max(entry + gap_half, -length / 2), length / 2))
+        if plots is not None:
+            # Determine mapped ownership on the complete frontage first. Two
+            # separate gate returns must not hide a mapped opening between them.
+            owner = (ring.min(axis=0) + ring.max(axis=0)) * .5
+            modelled = getattr(spec, "fr_house", None) or getattr(spec, "cls", "") in HOUSE_CLASSES
+            supported = garden or (known_residential and (modelled or local and likely_home))
+            runs = plots.runs(ends, owner, bool(supported), False)
+            limits = [dnp.matmul(np.asarray(run) - centre, tangent) for run in runs]
+            spans = [(max(start, lo), min(finish, hi)) for start, finish in spans for lo, hi in limits]
         spans = [(start, finish) for start, finish in spans if finish - start >= minimum]
         # A fragment shorter than a panel only reads as a gate return if the other side exists.
         if style != "hedge" and len(spans) == 1 and spans[0][1] - spans[0][0] < PANEL_M:
             continue
         for start, finish in spans:
             line = np.array([centre + start * tangent, centre + finish * tangent])
+            if garden_occupied(line, mapped_edges):
+                continue
             pending.extend(_french_panel_row(style, p, d, panel_m)
                            for p, d, panel_m in _french_panels(style, line))
     pending = [r for r in _clear_hedges(pending, road_bands + access) if r is not None]
     if not pending:
         return []
     x, y = np.array([(r[1], r[2]) for r in pending]).T
-    return _slope_rows(_forest_rows(pending, z_at(x, y)), lambda xy: np.asarray(z_at(*xy.T)))
+    ground = np.asarray(z_at(x, y), dtype=float)
+    valid = np.isfinite(ground)
+    supported = [row for row, keep in zip(pending, valid) if keep]
+    return _slope_rows(_forest_rows(supported, ground[valid]), lambda xy: np.asarray(z_at(*xy.T)))
 
 
 
-def french_rows(frame, infra_fn, box, elev, carriageways=(), *, decks=(), ground=None):
-    """(rows, fids) of PR #505's French mapped boundaries in box: fences (chain-link ones too), garden walls and hedges
-    as regional panels / the stock shrub (french_panel), clear of the carriageways and of mapped gates; fids: the
-    features handled here (rows() leaves them out). Regional fence styles on a mapped bridge use its deck height.
-    Noise walls, stone walls and stock chain-link parapets on bridges are handled by the other passes."""
+def french_rows(frame, infra_fn, box, elev, carriageways=(), *, decks=(), ground=None, boundary_mesh=None,
+                walks=(), drives=(), signs=(), buildings=(), garden_roads=(), crossings=()):
+    """Return Forest rows and handled IDs. Production passes a boundary_mesh
+    list for grounded property sections. Bridge panels and the Forest-only
+    preview API retain their original catalogue and deck logic."""
+    import boundarymesh
     if infra_fn is None:
         return [], set()
     import geotiles
     from house_regions import profile
     x0, y0, x1, y1 = map(float, box)
-    la, lo, _ = frame.enu_to_geodetic(np.array([x0, x0, x1, x1]), np.array([y0, y1, y0, y1]), np.zeros(4))
+    pad = 76. if boundary_mesh is not None else 0.
+    la, lo, _ = frame.enu_to_geodetic(np.array([x0-pad, x0-pad, x1+pad, x1+pad]),
+                                     np.array([y0-pad, y1+pad, y0-pad, y1+pad]), np.zeros(4))
+    pad = max(pad, BBOX_PAD_M)
     try:
         keys = mapcells.cells_for_points(la, lo, pad_lat=0.00005, pad_lon=0.00005, max_cells=64)
     except (ValueError, OverflowError):
         return [], set()
+    sources, openings = [], []
     fr_pending, gates, taken, seen = [], [], set(), set()
     for key in keys:
         try:
@@ -795,8 +875,8 @@ def french_rows(frame, infra_fn, box, elev, carriageways=(), *, decks=(), ground
         if feats is None or not len(feats) or feats.attrs.get("class") is None and feats.attrs.get("tags") is None:
             continue
         boxes = feats.boxes(frame)
-        nearby = ((boxes[:, 2] >= x0 - BBOX_PAD_M) & (boxes[:, 0] <= x1 + BBOX_PAD_M) &
-                  (boxes[:, 3] >= y0 - BBOX_PAD_M) & (boxes[:, 1] <= y1 + BBOX_PAD_M))
+        nearby = ((boxes[:, 2] >= x0 - pad) & (boxes[:, 0] <= x1 + pad) &
+                  (boxes[:, 3] >= y0 - pad) & (boxes[:, 1] <= y1 + pad))
         classes = feats.attrs.get("class")
         for i in np.flatnonzero(nearby):
             fid = str(feats.ids[i])
@@ -804,13 +884,24 @@ def french_rows(frame, infra_fn, box, elev, carriageways=(), *, decks=(), ground
                 continue
             seen.add(fid)
             cls = str(classes[i]).strip().lower() if classes is not None else ""
-            if feats.kind[i] == mapgeom.POINT and cls in {"gate", "lift_gate", "swing_gate"}:
-                gates.append(boxes[i, :2])
+            if feats.kind[i] == mapgeom.POINT:
+                radius = gate_radius(feats, i)
+                if radius:
+                    point = boxes[i, :2].tolist()
+                    gates.append(boxes[i, :2])
+                    openings.append((point, point, radius, 3))
                 continue
             if feats.kind[i] not in (mapgeom.LINE, mapgeom.POLYGON):
                 continue
             tags = _tags(feats, i)
-            if not (cls in {"fence", "wall", "hedge", *CHAIN_TYPES} or tags.get("barrier") in {"fence", "wall", "hedge"}):
+            if boundary_mesh is not None and gate_radius(feats, i, tags):
+                for part in feats.parts(i):
+                    if part and len(part[0]) >= 2:
+                        pts = np.column_stack(mapgeom.enu_xy(feats, frame, np.asarray(part[0], np.float64))).tolist()
+                        openings.extend((a, b, .12, 3) for a, b in zip(pts, pts[1:]))
+                continue
+            if not (cls in {"fence", "wall", "hedge", *CHAIN_TYPES}
+                    or tags.get("barrier") in {"fence", "wall", "hedge", *CHAIN_TYPES}):
                 continue
             group = kind_of(feats, i, tags)
             bridge = _fence_deck_hint(feats, i) is True
@@ -824,7 +915,8 @@ def french_rows(frame, infra_fn, box, elev, carriageways=(), *, decks=(), ground
                 continue
             style = french_panel(cls, tags, region, fid)
             heights = feats.attrs.get("height")
-            if style is not None and style != "hedge" and heights is not None and heights[i] is not None:
+            measured = boundary_mesh is not None and not bridge
+            if not measured and style is not None and style != "hedge" and heights is not None and heights[i] is not None:
                 try:
                     if float(heights[i]) > 2.3:
                         style = None
@@ -833,7 +925,7 @@ def french_rows(frame, infra_fn, box, elev, carriageways=(), *, decks=(), ground
             if style is None:
                 continue
             taken.add(fid)
-            if bridge and not decks:
+            if (bridge and not decks) or (measured and not is_ground_boundary(feats, i, tags)):
                 continue
             for part in feats.parts(i):
                 if not part or len(part[0]) < 2:
@@ -842,9 +934,25 @@ def french_rows(frame, infra_fn, box, elev, carriageways=(), *, decks=(), ground
                 line = np.column_stack((e, n))
                 if getattr(elev, "content_bands", None) and elev.content_bands.intersects(line, 2.0):
                     continue
+                if measured:
+                    if style == "hedge" and tags.get("area") != "no" and (feats.kind[i] == mapgeom.POLYGON or (
+                            tags.get("area") == "yes" and len(line) > 3 and np.array_equal(line[0], line[-1]))):
+                        import vegetation
+                        if vegetation.FR_COVER:  # Filled once by the area pass, not a second hedge around the rim.
+                            continue
+                    sources.append((fid, boundarymesh.source(feats, i, tags, style, fid, line)))
+                    continue
                 for centre, tangent, length_m in _french_panels(style, line):
                     if geotiles.box_owns(box, *centre):
                         fr_pending.append((style, centre, tangent, length_m, bridge))
+    support = ground or (lambda xy: _ground_samples(frame, elev, xy))
+    if sources:
+        if garden_roads:
+            import frgarden
+            near = (x0 - 6., y0 - 6., x1 + 6., y1 + 6.)
+            drives = [*drives, *frgarden.paths(frame, garden_roads, near, lines_only=True)]
+        boundary_mesh.extend(boundarymesh.sections(box, sources, openings, support, carriageways,
+                                                   walks, drives, signs, buildings, crossings))
     if not fr_pending:
         return [], taken
     import roads
@@ -875,7 +983,6 @@ def french_rows(frame, infra_fn, box, elev, carriageways=(), *, decks=(), ground
         else:
             pending.append(row)
     result = []
-    support = ground or (lambda xy: _ground_samples(frame, elev, xy))
 
     if pending:
         xy = np.array([[p[1], p[2]] for p in pending], np.float64)
@@ -897,7 +1004,8 @@ def french_rows(frame, infra_fn, box, elev, carriageways=(), *, decks=(), ground
 
 
 def rows(frame, infra_fn, box, elev, decks=(), roads=(), french=False, carriageways=None, *, noise_only=False,
-         guardrail_rows=(), ground=None):
+         guardrail_rows=(), ground=None, boundary_mesh=None, walks=(), drives=(), signs=(), buildings=(),
+         garden_roads=(), crossings=()):
     """Forest rows [group, x, y, z, yaw, scale, height, rank] of the chain-link fences and noise walls whose
     centre is inside box (x0, y0, x1, y1). decks ([{"n": (k, 3) XYZ, "w": road width}], as guardrails.forest_rows
     takes them): a wall or fence on a bridge stands on its deck, not on the ground under it (GitHub #775: a noise
@@ -921,7 +1029,9 @@ def rows(frame, infra_fn, box, elev, decks=(), roads=(), french=False, carriagew
     if carriageways is not None and not roads:      # (PR #505's name for the same roads_out rows)
         roads = carriageways
     support = ground or (lambda xy: _ground_samples(frame, elev, xy))
-    fr_rows, fr_taken = (french_rows(frame, infra_fn, box, elev, roads, decks=decks, ground=support)
+    fr_rows, fr_taken = (french_rows(frame, infra_fn, box, elev, roads, decks=decks, ground=support,
+                                     boundary_mesh=boundary_mesh, walks=walks, drives=drives, signs=signs,
+                                     buildings=buildings, garden_roads=garden_roads, crossings=crossings)
                          if french and not noise_only else ([], set()))
     x0, y0, x1, y1 = map(float, box)
     la, lo, _ = frame.enu_to_geodetic(np.array([x0, x0, x1, x1]), np.array([y0, y1, y0, y1]), np.zeros(4))
@@ -1381,6 +1491,10 @@ def _stone_wall(feats, i, country=None, tags=None):
             h = float(tags.get("height", "").replace("m", "").strip())
         except ValueError:
             h = float("nan")
+    if country == 'FR' and not retaining:
+        import boundarymesh
+        measured, _ = boundarymesh.dimensions(feats, i, tags)
+        h = measured if measured is not None else float("nan")
     if local_retaining:
         if math.isfinite(h) and not STONE_H_RANGE[0] <= h <= STONE_H_RANGE[1]:
             return None
@@ -1390,6 +1504,8 @@ def _stone_wall(feats, i, country=None, tags=None):
             return None
         return h if math.isfinite(h) else STONE_LOCAL_H_M, 'fieldstone', False
     masonry = 'fieldstone' if wall in FIELDSTONE_TYPES or material in FIELDSTONE_TYPES else None
+    if country == 'FR' and not retaining and math.isfinite(h):
+        return h, masonry, False
     return h if STONE_H_RANGE[0] <= h <= STONE_H_RANGE[1] else STONE_H_M, masonry, False
 
 
@@ -1456,7 +1572,8 @@ def _wall_structure_clear(xy, normal, foot, top, decks, piers):
     return ~(blocked[:n-1] | blocked[1:n] | blocked[n:])
 
 
-def stone_walls(frame, infra_fn, box, elev, roads=(), *, country=None, context_out=None, decks=(), piers=(), ground=None):
+def stone_walls(frame, infra_fn, box, elev, roads=(), *, country=None, context_out=None, decks=(), piers=(), ground=None,
+                walks=(), drives=()):
     """The mapped stone walls in box (x0, y0, x1, y1) as roads.retaining_walls' wall dicts (base, top, foot, toward,
     thick, back_top, parapet), for roadmesh.tunnel's stone: each mapped line's pieces whose segments' middles are in
     the box (a wall split across tiles meets at the edge, not drawn twice), cut where a ground road (roads: build_tile's
@@ -1479,6 +1596,7 @@ def stone_walls(frame, infra_fn, box, elev, roads=(), *, country=None, context_o
     except (ValueError, OverflowError):
         return []
     lines, gates, seen = [], [], set()
+    gate_lines = []
     for key in keys:
         try:
             feats = infra_fn(key)
@@ -1488,7 +1606,7 @@ def stone_walls(frame, infra_fn, box, elev, roads=(), *, country=None, context_o
         if feats is None or not len(feats) or feats.attrs.get("class") is None and feats.attrs.get("tags") is None:
             continue
         boxes = feats.boxes(frame)
-        margin = pad + STONE_GATE_GAP_M + STONE_STEP_M
+        margin = pad + (12.1 if french else STONE_GATE_GAP_M) + STONE_STEP_M
         nearby = ((boxes[:, 2:] >= lo_xy - margin) & (boxes[:, :2] <= hi_xy + margin)).all(axis=1)
         classes, subtypes = feats.attrs.get('class'), feats.attrs.get('subtype')
         for i in np.flatnonzero(nearby):
@@ -1498,15 +1616,24 @@ def stone_walls(frame, infra_fn, box, elev, roads=(), *, country=None, context_o
             kind = int(feats.kind[i])
             if kind == mapgeom.POINT:
                 cls = str(classes[i]).strip().lower() if classes is not None else ''
-                barrier = _tags(feats, i).get('barrier')
+                tags = _tags(feats, i)
+                barrier = tags.get('barrier')
                 opening = barrier == 'entrance' or (cls == 'entrance' and subtypes is not None and subtypes[i] == 'barrier')
-                if cls in STONE_GATE_TYPES or barrier in STONE_GATE_TYPES or opening:
-                    gates.append(boxes[i, :2])
+                radius = (gate_radius(feats, i, tags) if french else STONE_GATE_GAP_M
+                          if cls in STONE_GATE_TYPES or barrier in STONE_GATE_TYPES or opening else None)
+                if radius:
+                    gates.append((*boxes[i, :2], radius))
                     seen.add(fid)
                 continue
             if kind not in (mapgeom.LINE, mapgeom.POLYGON):
                 continue
             tags = _tags(feats, i)
+            if french and gate_radius(feats, i, tags):
+                seen.add(fid)
+                for part in feats.parts(i):
+                    if part and len(part[0]) >= 2:
+                        gate_lines.append(np.column_stack(mapgeom.enu_xy(feats, frame, np.asarray(part[0], np.float64))))
+                continue
             wall = _stone_wall(feats, i, country, tags)
             if wall is None:
                 continue
@@ -1554,20 +1681,33 @@ def stone_walls(frame, infra_fn, box, elev, roads=(), *, country=None, context_o
 
     road_index = _Segs({i: (pts, float(getattr(spec, 'width', 0.) or 0.) / 2)
                         for i, (_fid, spec, pts, *_rest) in enumerate(roads)})
-    gates = np.asarray(gates).reshape(-1, 2)
+    gates = np.asarray(gates).reshape(-1, 3)
     probes_by_line = [np.concatenate((xy, (xy[:-1] + xy[1:]) / 2)) for xy, *_rest in lines]
-    all_blocked = road_index.near(np.concatenate(probes_by_line), STONE_ROAD_GAP_M)
+    probe_xy = np.concatenate(probes_by_line)
+    all_blocked = road_index.near(probe_xy, STONE_ROAD_GAP_M)
+    if gate_lines:
+        all_blocked |= _Segs({i: (line, .15) for i, line in enumerate(gate_lines)}).near(probe_xy, STONE_THICK_M / 2)
+    access_blocked = None
+    if french and (walks or drives):
+        import boundarymesh
+        access = boundarymesh._blocks((), (), walks, drives, (), (), ())
+        access_index = _Segs({i: ([a, b], r) for i, (a, b, r, kind) in enumerate(access) if kind != 1})
+        access_blocked = access_index.near(probe_xy, STONE_THICK_M / 2)
     runs = []
     offset = 0
     for (xy, along, normal, h, masonry, retaining), probes in zip(lines, probes_by_line):
         blocked = all_blocked[offset:offset + len(probes)]
+        if access_blocked is not None and not retaining:
+            # Include the full swept section of the property wall. A structural
+            # retaining wall is supporting terrain and remains in its own pass.
+            blocked |= access_blocked[offset:offset + len(probes)]
         offset += len(probes)
         if len(gates):
-            close = gates[((gates >= probes.min(0) - STONE_GATE_GAP_M) &
-                           (gates <= probes.max(0) + STONE_GATE_GAP_M)).all(axis=1)]
+            close = gates[((gates[:, :2] >= probes.min(0) - gates[:, 2:]) &
+                           (gates[:, :2] <= probes.max(0) + gates[:, 2:])).all(axis=1)]
             if len(close):
-                distances = probes[:, None] - close
-                blocked |= ((distances * distances).sum(axis=2) < STONE_GATE_GAP_M * STONE_GATE_GAP_M).any(axis=1)
+                distances = probes[:, None] - close[:, :2]
+                blocked |= ((distances * distances).sum(axis=2) < close[:, 2] * close[:, 2]).any(axis=1)
         keep = ~(blocked[:len(xy)-1] | blocked[1:len(xy)] | blocked[len(xy):])
         for a, b in _wall_runs(keep):
             sl = slice(a, b+1)

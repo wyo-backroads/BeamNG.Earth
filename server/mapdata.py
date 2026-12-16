@@ -133,7 +133,7 @@ VERSION = 2                     # pipeline version: bump when what a cell's laye
 # keyed by the Overture release alone). That build is in versions() ("osmtags"), so in every key made of the joined
 # roads (plans, cell facts, road tiles, the decoded roads' cache); the old files, with their own week's tags, are
 # fetched again once.
-LAYER_VERSIONS = {"roads": 10}
+LAYER_VERSIONS = {"roads": 10, "land": 2}   # Land now also carries scrub / heath and hedge areas.
 # The decoded layers that carry the stamp of the file they were read from (MapData.layer_stamp_of): what genground's sun
 # fits kept on disk are made from (the stamp of the layer read, not of the file now: a layer kept in memory may be older)
 STAMPED_LAYERS = ("buildings", "canopy")

@@ -57,6 +57,7 @@ S_CORRECTION, S_MAPPED, S_MEASURED, S_DERIVED, S_PRIOR, S_DEFAULT = 0, 1, 2, 3, 
 TREE_CLASSES = ("tree",)
 ROW_CLASSES = ("tree_row",)
 FOREST_CLASSES = ("forest", "wood")
+SCRUB_CLASSES = ("scrub", "shrub", "shrubbery")
 CLIFF_CLASSES = ("cliff",)
 ROCK_CLASSES = ("rock", "bare_rock", "stone")
 LOOSE_CLASSES = ("scree", "shingle")
@@ -108,6 +109,23 @@ BATHY_RAMP_PX = 32          # a band's floor ramps over this many z16 pixels fro
 def require():
     fast.require(NATIVE, "natural features")
     return fast._ef
+
+
+# The French override applies only inside the active landscape.
+FR_MAPPED = os.getenv("BNE_FR_MAPPED_TREES", os.getenv("BNE_NATURAL_TREES", "on")).strip().lower() == "on"
+
+
+def mapped_active(lat, lon):
+    import vegetation
+    if vegetation.FR_COVER and vegetation.french_cover(lat, lon):
+        return FR_MAPPED
+    return TREES
+
+
+def mapped_tile(frame, box):
+    import vegetation
+    import frsurfaces
+    return FR_MAPPED if vegetation.FR_COVER and frsurfaces.frame_in_france(frame, box) else TREES
 
 
 def veg_key():

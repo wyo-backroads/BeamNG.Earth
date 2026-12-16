@@ -1,0 +1,8 @@
+@echo off
+setlocal DisableDelayedExpansion
+cd /d "%~dp0" || exit /b 1
+set "BNE_VEG_OVERHAUL=on"
+set "BNE_FR_COVER=dense"
+echo France cover test / dense / vegetation overhaul ON
+call ".\tester_france.bat" %*
+exit /b %errorlevel%

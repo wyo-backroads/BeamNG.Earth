@@ -6,6 +6,10 @@ What changed in each release of BeamNG.Earth, newest first.
 
 ### Added
 
+- With Vegetation overhaul enabled, French roadsides gain layered shrubs, saplings and dry scrub. Mapped trees and rows have priority. Forest margins, hedgerows and stream banks follow local conditions across mainland France and Corsica.
+- French gardens use mapped walls, hedges and openings to shape lawns, beds and shared edges. Wire and hedge profiles fit the space beside paths. Footbridges and narrow walking and cycling paths follow the terrain more closely.
+- Exposed bends can receive barriers beyond a graded shoulder. Existing parapets and access gaps constrain the new runs. See the [V4.2 controls and driving checks](docs/FRANCE_V42.md). In-game verification is pending.
+
 - The French tester adds a World setting for abandoned railways, French guardrail anchors, freight containers, advance and oncoming-priority guidance. See [French infrastructure and scenery](docs/FRANCE_V4.md).
 
 - Vegetation overhaul adds regional tree species, additional stock vegetation, seasonal ground cover, and distant forests. The Experimental setting starts off and takes effect after restarting the world server. French custom crops remain active in both modes.

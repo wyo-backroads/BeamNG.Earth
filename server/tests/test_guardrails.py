@@ -95,7 +95,8 @@ class GuardrailStockAssetTest(unittest.TestCase):
         self.assertIn("/art/shapes/objects/jerseybarrier_3m", source)
         self.assertTrue(os.path.isfile(os.path.join(root, "mod", "beamng_earth", "levels", "beamng_earth", "art", "shapes",
                                                     "beamngEarth", "bne_cable_barrier.dae")))
-        self.assertIn("elseif t.n <= rowCap then", source)
+        self.assertIn("elseif t.n <= rowCap or (t.railRanks and #t.railRanks <= rowCap) then", source)
+        self.assertIn("if t.furn and M.france then t.railRanks = {} end", source)
 
 
 class GuardrailForestTest(unittest.TestCase):

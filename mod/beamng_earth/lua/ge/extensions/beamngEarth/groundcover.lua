@@ -514,7 +514,10 @@ end
 -- its full reach. Concentrate woodland accents and meadow flowers in the near field too.
 local frenchAccents = { flowers = true, buttercups = true, woodflowers = true, nettles = true,
   weeds = true, vines = true, shrubs = true, garrigue = true, herb = true, heads = true }
-function M.plan(name, d, french)
+-- Tester-only multiplier on the close natural grass pass. Keep the wide pass
+-- and all crop, wetland, beach and lawn definitions at their existing shares.
+local frenchNearDensity, landscape = 1, nil
+function M.plan(name, d, french, nearDensity)
   local out = {}
   for _, e in ipairs(join(M.PROFILES[name] or M.DEFS, LAVENDER_COVER)) do
     local w = M.weight(e.months, d)
@@ -532,6 +535,9 @@ function M.plan(name, d, french)
         for k, v in pairs(e) do c[k] = v end
         if w < 1 then c.share, c.weight = e.share * w, w end
         if scale then c.radiusScale = scale end
+        if french and nearDensity and e.radiusScale and (e.layer == G or e.layer == DRY) then
+          c.share = c.share * nearDensity
+        end
         e = c
       end
       out[#out + 1] = e
@@ -577,6 +583,7 @@ M.distance = 1.0
 M.snow = 1.0
 M.RADIUS_FIELDS = { radius = true, dissolveRadius = true }
 
+local requested = 0
 local created = {}        -- object names we made
 local made = {}           -- entry id -> true (made for the current profile and month)
 local layered = false     -- a block with surface layers was loaded this level (objects can exist)
@@ -674,7 +681,7 @@ local function removeAll()
     local o = scenetree.findObject(name)
     if o then pcall(function() o:delete() end) end
   end
-  created = {}
+  created, requested = {}, 0
   made = {}
 end
 
@@ -713,8 +720,9 @@ local function makeOne(e, def)
   local old = scenetree.findObject(name)
   if old then old:delete() end
   local gc = createObject('GroundCover')
-  local dist = M.distance
+  local dist, attempts = M.distance, 0
   for _, c in ipairs(M.fieldsFor(def, e.layer, e.share * M.density * M.snow * dist * dist, dist, e.types)) do
+    if c[1] == "maxElements" then attempts = tonumber(c[3]) or 0 end
     gc:setField(c[1], c[2], c[3])
   end
   for k, v in pairs(e.fields or {}) do
@@ -732,6 +740,7 @@ local function makeOne(e, def)
   scenetree.MissionGroup:addObject(gc)
   pcall(function() gc:postApply() end) -- the first layered GroundCover once showed nothing until this
   created[#created + 1] = name
+  requested = requested + attempts
 end
 
 -- Preserve the released objects and counts with the overhaul disabled.
@@ -785,7 +794,7 @@ function M.ensure(materials)
     end
   end
   -- (each entry on its own: a stock file missing in some game version costs that plant only)
-  for _, e in ipairs(M.plan(profile, month, frenchActive)) do
+  for _, e in ipairs(M.plan(profile, month, frenchActive, frenchNearDensity)) do
     local id = e.name or e.id or e.src
     if not made[id] and wanted(e) then
       made[id] = true
@@ -824,6 +833,21 @@ function M.setEnabled(on)
     M.afterBlockChange()
   end
   return M.enabled
+end
+
+-- The server handshake supplies the trial profile. Keep the grass control
+-- independent of the server density and the player's saved grass settings.
+function M.setLandscape(info)
+  landscape = type(info) == 'table' and info or nil
+end
+
+-- A one-shot experiment from the GE console. No per-frame changes.
+function M.setFrenchNearDensity(v)
+  if v ~= 1 and v ~= 1.5 and v ~= 2 then return false end
+  if v == frenchNearDensity then return true end
+  frenchNearDensity = v
+  if frenchActive and overhaulActive and M.enabled then remake() end
+  return true
 end
 
 -- Density (the settings page): 'low' / 'normal' / 'high' or a factor; existing objects are made
@@ -905,7 +929,8 @@ end
 -- The level ended (its objects are gone with it, the stock materials loaded for it too: a level started again in
 -- the same game session found no m_grass_* / wca_groundcover and drew no grass, 2026-10-19).
 function M.reset()
-  created = {}
+  frenchNearDensity, landscape = 1, nil
+  created, requested = {}, 0
   made = {}
   defsCache = {}
   loadedMaterials = {}
@@ -939,11 +964,12 @@ end
 
 function M.status()
   local status = { enabled = M.enabled, density = M.density, distance = M.distance, snow = M.snow,
-    objects = #created, materialsLoaded = next(loadedMaterials) ~= nil, error = lastError }
+    objects = #created, requestedElements = requested, landscape = landscape, materialsLoaded = next(loadedMaterials) ~= nil, error = lastError }
   if overhaulEnabled() then
     local names = {}
     for i, n in ipairs(created) do names[i] = n:sub(#M.PREFIX + 1) end
     status.french = frenchActive
+    status.frenchNearDensity = frenchActive and frenchNearDensity or 1
     status.names, status.profile, status.koppen, status.day = names, profile, climate.k, month
   end
   return status

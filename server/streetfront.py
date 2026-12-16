@@ -746,19 +746,23 @@ def country_at_tile(frame, box):
     return europewalks.country_for(float(lon), float(lat))
 
 
-def barrier_lines(frame, features, box):
+def barrier_lines(frame, features, box, *, garden_extras=None, garden_lines=None):
     """Mapped boundaries block inferred ground and vehicles even where the model is not drawn."""
     classes = {"fence", "wall", "hedge", "ditch", "drain", "retaining_wall", "noise_barrier", "guard_rail", "guardrail",
                "railing", "cycle_barrier"}
     out, seen = [], set()
     x0, y0, x1, y1 = box
     for feats in features:
-        if feats is None or not len(feats) or "class" not in feats.attrs:
+        if feats is None or not len(feats):
+            continue
+        cls = feats.attrs.get("class")
+        if cls is None:
             continue
         bounds = feats.boxes(frame)
         near = (bounds[:, 2] >= x0) & (bounds[:, 0] <= x1) & (bounds[:, 3] >= y0) & (bounds[:, 1] <= y1)
-        for i in np.flatnonzero(near & np.isin(feats.attrs["class"], list(classes)) &
-                                np.isin(feats.kind, [mapgeom.LINE, mapgeom.POLYGON])):
+        linear = near & np.isin(feats.kind, [mapgeom.LINE, mapgeom.POLYGON])
+        mapped = np.isin(cls, list(classes))
+        for i in np.flatnonzero(linear & mapped):
             fid = str(feats.ids[i])
             if fid in seen:
                 continue
@@ -767,11 +771,21 @@ def barrier_lines(frame, features, box):
                 for ring in part:
                     if len(ring) >= 2:
                         out.append(np.column_stack(mapgeom.enu_xy(feats, frame, ring)))
+    if garden_extras is not None or garden_lines is not None:
+        import frgarden
+
+        for kind, line, fid in frgarden._sources(frame, features, box):
+            if kind == "boundary":
+                if garden_lines is not None:
+                    garden_lines.append(line)
+                if garden_extras is not None and fid not in seen:
+                    garden_extras.append(line)
     return out
 
 
 def tile(frame, box, features, walks, rings, items, carriageways, driveways, drives, z_at, country, left_hand,
-         photo=None, redrape=False, props=None, grass=None, furniture_clearance=None, crossings=(), bands=None):
+         photo=None, redrape=False, props=None, grass=None, furniture_clearance=None, crossings=(), bands=None,
+         mapped_trees=(), garden_roads=()):
     """Common street frontage pass for anchor tiles and retained geotiles."""
     import buildings
     import europewalks
@@ -802,7 +816,8 @@ def tile(frame, box, features, walks, rings, items, carriageways, driveways, dri
             # Small single-storey flat-roofed outbuildings stay out of the candidate set.
             minimum = 42. if cls in UNTYPED and spec.roof == "flat" and floors == 1 else 28.
             usual = low_house and minimum <= area <= 410.
-            if usual:
+            if usual and not any(getattr(spec, flag, None) for flag in
+                                 ("fr_apartment", "fr_commercial", "fr_hospital", "industrial")):
                 front_yards.append((spec, ring))
             known_home = cls in HOUSE_CLASSES or cls == "residential" or getattr(spec, "fr_house", None)
             if (usual or (known_home and floors <= 4 and 22. <= area <= 650.)) and not getattr(spec, "fr_apartment", None):
@@ -840,18 +855,24 @@ def tile(frame, box, features, walks, rings, items, carriageways, driveways, dri
                                       walks, rings, carriageways, drives, spots, barriers, protected, z_at, props,
                                       clearance=furniture_clearance, crossings=crossings, fallback=props)
     occupied = areas[0] + [parts[0] for _, _, parts, _ in bays]
+    if front_yards or yards:
+        import frgarden
+
+        plots, obstacles, garden_barriers, reserved = frgarden.prepare(frame, features, near, rings, mapped_trees, props)
+        public = areas[3] + areas[5] + reserved + list(frurbanfurniture._crossing_rings(crossings))
+        public.extend(frgarden.paths(frame, garden_roads, near))
     if front_yards:
         import fences
 
-        props.extend(fences.inferred_rows(frame, front_yards, rings, walks, carriageways, barriers, occupied,
-                                         areas[1], drives, z_at, photo, residential=areas[4],
-                                         public=areas[3] + areas[5], driveways=driveways, bands=bands))
+        props.extend(fences.inferred_rows(frame, front_yards, rings, walks, carriageways, obstacles,
+                                         occupied, areas[1], drives, z_at, photo, residential=areas[4],
+                                         public=public, driveways=driveways, bands=bands, plots=plots))
     if yards:
         import frbackyarddecor
         import frbackyards
         gardens = roadrecovery.detail('French backyards', frbackyards.plan, yards, rings, walks, carriageways,
-                                      barriers, occupied, areas[1], drives, z_at, photo, box=box,
-                                      residential=areas[4], public=areas[3] + areas[5],
+                                      garden_barriers, occupied, areas[1], drives, z_at, photo, box=box,
+                                      residential=areas[4], public=public, plots=plots,
                                       driveways=driveways, fallback=())
         if bands:
             gardens = [garden for garden in gardens if not bands.intersects(garden.poly, filled=True)]
@@ -871,13 +892,25 @@ def finish(frame, tx, ty, md, walks, rings, items, carriageways, driveways, driv
     if country is None:
         return [], []
     try:
-        features = [layer for key in roads.cells_of_tile(frame, tx, ty, BUILT_FRONT_M + 2.)
-                    for layer in md.cell(key, layers=("land_use", "infrastructure", "water"), kind="demand").layers.values()]
+        layers = ("land_use", "infrastructure", "water")
+        if country == "FR" and items and props is not None:
+            layers += ("roads",)
+        features, garden_roads = [], []
+        for key in roads.cells_of_tile(frame, tx, ty, BUILT_FRONT_M + 2.):
+            cell = md.cell(key, layers=layers, kind="demand")
+            for name, layer in cell.layers.items():
+                (garden_roads if name == "roads" else features).append(layer)
     except (OSError, RuntimeError, ValueError) as exc:
         logging.getLogger("earthd.roads").debug("street frontage data unavailable: %s", exc)
         return [], []
     box = roads.tile_bbox(tx, ty)
     cache_dir = getattr(md, "cache_dir", None)
     photo = cached_photo(frame, box, cache_dir) if cache_dir and rings else None
+    mapped_trees = ()
+    if country == "FR" and items and props is not None:
+        import natural
+
+        if natural.mapped_tile(frame, box):
+            mapped_trees = natural.mapped_tree_xy(frame, tx, ty, md, margin_m=BUILT_FRONT_M + 2.)
     return tile(frame, box, features, walks, rings, items, carriageways, driveways, drives, z_at, country,
-                left_hand, photo, redrape, props, grass, furniture_clearance, crossings, bands)
+                left_hand, photo, redrape, props, grass, furniture_clearance, crossings, bands, mapped_trees, garden_roads)

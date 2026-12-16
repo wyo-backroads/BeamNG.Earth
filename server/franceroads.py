@@ -12,7 +12,7 @@ import dmath
 import dnp
 
 ON = os.environ.get("BNE_FR_ROADS", "off").lower() in {"on", "1", "true"}
-VERSION = "fr-roads-signs-v11-infrastructure"
+VERSION = "fr-roads-signs-v12-gardens"
 PAINT_MATERIAL = "line_bne_fr_white"
 RURAL_WIDTH = {"primary": 7.0, "secondary": 6.0, "tertiary": 5.0,
                "unclassified": 4.5, "residential": 5.0, "service": 3.5}
@@ -42,11 +42,15 @@ def require_native():
                                  'rail_abandoned_mask', 'orchard_candidates',
                                  'sign_stack', 'road_warning_events', 'cliff_bank_levels',
                                  'cliff_continuity', 'cliff_scarps', 'cliff_crest_support',
-                                 'cliff_foundations', 'cliff_supported_face', 'cliff_road_toes')
+                                 'cliff_foundations', 'cliff_supported_face', 'cliff_road_toes',
+                                 'GardenLayout', 'boundary_fit', 'boundary_metres', 'boundary_mesh',
+                                 'fr_drop_stations', 'fr_drop_profiles', 'FrPathIndex', 'frpath_hits', 'frpath_deck',
+                                 'landscape_bands', 'landscape_cover', 'cover_roots', 'cover_select')
                if not callable(getattr(fast._ef, name, None))]
     # Several releases share the same kernel version. Reject an older ABI
     # before a worker silently omits a face or fails during terrain painting.
-    for name, args in (('cliff_cut_select', ('source', 'minor')),
+    for name, args in (('natural_trees', ('audit',)),
+                       ('cliff_cut_select', ('source', 'minor')),
                        ('cliff_transition_surface', ('curved',)),
                        ('sea_cell_lookup', ('bank_heights', 'bank_range')),
                        ('landcover_classify', ('bank_soil',))):

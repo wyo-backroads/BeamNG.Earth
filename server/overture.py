@@ -192,7 +192,7 @@ _TAGS = "CAST(to_json(source_tags) AS VARCHAR) AS tags"
 # the land layer's tags: only the keys natural.py reads (a Paris cell's mapped trees carry survey dates, cadastre refs,
 # names in French ...: 158 kB of its CIP section, most of it tags nothing reads)
 LAND_TAG_KEYS = ("natural", "genus", "species", "taxon", "genus:la", "species:la", "leaf_type", "leaf_cycle", "height",
-                 "circumference", "diameter_crown", "wetland", "surface")
+                 "circumference", "diameter_crown", "wetland", "surface", "area", "barrier")
 _LAND_TAGS = ("CAST(to_json(map_from_entries(list_filter(map_entries(source_tags), e -> e.key IN ("
               + ", ".join(f"'{k}'" for k in LAND_TAG_KEYS) + ")))) AS VARCHAR) AS tags")
 DIVISION_LANGS = ("en", "de", "fr", "it")
@@ -273,7 +273,8 @@ LAYERS = {
                  text=("subtype", "class", "src_dataset", "src_record", "surface", "tags"),
                  float=("level", "elevation"),
                  where="class IN ('tree', 'tree_row', 'forest', 'wood', 'cliff', 'rock', 'bare_rock', 'stone', "
-                       "'scree', 'shingle', 'sand', 'beach', 'dune', 'glacier', 'wetland')"),
+                       "'scree', 'shingle', 'sand', 'beach', 'dune', 'glacier', 'wetland', "
+                       "'scrub', 'shrub', 'shrubbery', 'heath', 'hedge')"),
     # depth polygons below the water's surface (CC0: ETOPO / GLOBathy; natural.py, BNE_NATURAL_BATHY): lake and sea
     # floors where NOAA's sea floor is missing and for the lakes, which have none
     "bathymetry": dict(theme="base", type="bathymetry", clip=True, cols=f"{_SRC}, depth",

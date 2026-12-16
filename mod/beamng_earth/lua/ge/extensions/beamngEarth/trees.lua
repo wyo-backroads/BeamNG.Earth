@@ -570,6 +570,7 @@ M.CATALOG.fr_fence_hedge = M.CATALOG.fr_hedge -- Older server rows still use the
 M.GROUP_MAX_M.fr_hedge = 350
 M.GROUP_MAX_M.fr_fence_hedge = 350
 M.NO_COLLIDE.fr_hedge = true
+M.NO_COLLIDE.fr_fence_trim = true
 M.NO_COLLIDE.fr_fence_hedge = true
 for group, asset in pairs(require('beamngEarth/frRadarAssets')) do
   M.CATALOG[group] = { { asset[1], asset[2] } }
@@ -847,7 +848,6 @@ local MATERIALS = {
   FR_WORKSITE_PROPS,
   FR_STRAW_BALES,
   '/levels/beamng_earth/art/shapes/beamngEarth/fr_radars',
-  '/levels/beamng_earth/art/shapes/beamngEarth/fr_fences',
   '/levels/beamng_earth/art/shapes/beamngEarth/europe_stops',
   '/levels/beamng_earth/art/shapes/beamngEarth/europe_road_details',
   '/levels/beamng_earth/art/shapes/beamngEarth/fr_traffic',
@@ -1152,6 +1152,9 @@ local function setup()
   if not ready then
     M.applySeason()
     signalshape.loadFrenchMaterials()
+    if not scenetree.findObject('bne_fr_fence_mat_hedge') then
+      pcall(loadJsonMaterialsFile, '/levels/beamng_earth/art/shapes/beamngEarth/fr_fences/main.materials.json')
+    end
     for _, m in ipairs(MATERIALS) do
       local p = m .. '/main.materials.json'
       if not FS or FS:fileExists(p) then pcall(loadJsonMaterialsFile, p) end
@@ -1681,18 +1684,34 @@ local function tileThreshold(d, t)
     if d <= r[1] then
       if n <= r[2] then return want end
       local far = d > M.CLUMP_M
-      local rk = far and t.ranksFar or t.ranksNear
+      local rk = far and t.ranksFar or (not far and t.ranksNear)
       if not rk then
         local f, s, names, m = t.f, t.s, t.groups or GROUPS, 0
         rk = newTable(n, 0)
+        if t.furn and M.france then t.railRanks = {} end
         for i = 1, n do
           local b = (i - 1) * s
           local g = names[f[b + F_GROUP] + 1]
           local out = far and f[b + F_SCALE] < 0 or not far and g ~= nil and M.FAR_ONLY[g]
-          if not out then m = m + 1; rk[m] = f[b + F_RANK] end
+          if not out then
+            m = m + 1
+            rk[m] = f[b + F_RANK]
+            if t.railRanks and M.isBarrier(g) then
+              -- Reserve the row in the normal ranking. A second list is
+              -- only needed if the safety rows alone fill a whole tile.
+              t.railRanks[#t.railRanks + 1] = rk[m]
+              rk[m] = -1
+            end
+          end
+        end
+        if t.railRanks then
+          if #t.railRanks > 0 then table.sort(t.railRanks) else t.railRanks = nil end
         end
         table.sort(rk)
         if far then t.ranksFar = rk else t.ranksNear = rk end
+      end
+      if t.railRanks and #t.railRanks >= r[2] then
+        return math.min(want, t.railRanks[r[2] + 1] or 1)
       end
       if #rk <= r[2] then return want end
       return math.min(want, rk[r[2] + 1])
@@ -2466,10 +2485,10 @@ function M.update(anchorId, player, view, frameMs, fill, cover)
           rowCap = rowCap or tileRowCap(dist)
           if capped then
             r = 2
-          elseif t.n <= rowCap then
+          elseif t.n <= rowCap or (t.railRanks and #t.railRanks <= rowCap) then
             r = 0
           end
-        elseif capped then
+        elseif capped or (t.railRanks and #t.railRanks >= (rowCap or tileRowCap(dist))) then
           r = 2     -- this group is not shown this far out
         end
         -- the far clumps beyond CLUMP_M, the trees they stand for within it
@@ -2675,8 +2694,8 @@ function M.keepupMissing(px, py, r)
           local cap = g and groupCap(g)
           if M.isBarrier(g) then
             rowCap = rowCap or tileRowCap(dist)
-            if cap and dist > cap then rk = 2 elseif t.n <= rowCap then rk = 0 end
-          elseif cap and dist > cap then rk = 2 end
+            if cap and dist > cap then rk = 2 elseif t.n <= rowCap or (t.railRanks and #t.railRanks <= rowCap) then rk = 0 end
+          elseif (cap and dist > cap) or (t.railRanks and #t.railRanks >= (rowCap or tileRowCap(dist))) then rk = 2 end
           if g and M.FAR_ONLY[g] then
             if dist <= M.CLUMP_M then rk = 2 end
           elseif f[b + F_SCALE] < 0 and dist > M.CLUMP_M then rk = 2 end
@@ -2741,13 +2760,16 @@ function M.itemCount()
 end
 
 function M.status()
-  local n, pending = #tileList, 0
+  local n, pending, retiring, rows = #tileList, 0, 0, 0
   for li = 1, n do                       -- (a numeric loop: compiled; pairs runs in the interpreter)
     local t = tiles[tileList[li]]
+    rows = rows + (t.n or 0)
+    if t.drop or t.flush then retiring = retiring + 1 end
     -- A settled far tile in the detailed ring intentionally shows zero rows.
     if t.pending or (t.shown == 0 and not (t.vegFar and t.groupsComplete)) then pending = pending + 1 end
   end
-  return { tiles = n, items = M.itemCount(), pending = pending, made = M.made, removed = M.removed, errors = M.errors,
+  return { tiles = n, retiring = retiring, rows = rows, density = M.quality, distance = M.distance,
+    items = M.itemCount(), pending = pending, made = M.made, removed = M.removed, errors = M.errors,
     forestCreateMs = forestCreateMs, forestCreateMaxMs = forestCreateMaxMs,
     geoMoved = M.geoMoved, geoFlushed = M.geoFlushed }   -- (geotiles: placed again at a rebase, made again)
 end

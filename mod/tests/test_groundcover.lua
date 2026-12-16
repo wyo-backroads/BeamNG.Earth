@@ -286,10 +286,53 @@ local function smallRadius() return tonumber(scenetree.findObject(nearName).fiel
 T.check(gc.status().french and near(smallRadius(), 24), 'French block activates the near vegetation profile')
 gc.rebuild()
 T.check(near(smallRadius(), 24), 'a rebase retains French vegetation')
+-- Opt-in France coverage preview. More near placement attempts without pushing
+-- the wide pass out, changing crop layers, or repeating a rebuild each frame.
+do
+  local function maxElements(id)
+    return tonumber(scenetree.findObject(gc.PREFIX .. id).fields.maxElements)
+  end
+  local n0, w0, fl0 = maxElements('smallNear'), maxElements('small'), flushes
+  T.check(not gc.setFrenchNearDensity(0) and not gc.setFrenchNearDensity(7)
+    and not gc.setFrenchNearDensity('bad') and flushes == fl0, 'reject invalid preview values')
+  T.check(gc.setFrenchNearDensity(1.5) and near(maxElements('smallNear'), n0 * 1.5)
+    and maxElements('small') == w0 and near(smallRadius(), 24), 'near grass only, radius stays fixed')
+  T.check(gc.setFrenchNearDensity(1.5) and flushes == fl0 + 1, 'no rebuild when unchanged')
+  T.check(gc.setFrenchNearDensity(2) and near(maxElements('smallNear'), n0 * 2)
+    and gc.status().frenchNearDensity == 2, 'double near profile')
+  gc.rebuild()
+  T.check(near(maxElements('smallNear'), n0 * 2), 'preview survives rebase')
+  for _, profileName in ipairs({'mediterranean', 'temperate', 'continental', 'boreal'}) do
+    for m = 1, 12 do
+      for _, fr in ipairs({true, false}) do
+        local a, b = gc.plan(profileName, gc.dayOfMonth(m), fr), gc.plan(profileName, gc.dayOfMonth(m), fr, 2)
+        local ok = #a == #b
+        for i, item in ipairs(a) do
+          local factor = fr and item.id and item.id:match('Near$')
+            and (item.layer == gc.LAYERS.grass or item.layer == gc.LAYERS.dry) and 2 or 1
+          ok = ok and b[i].id == item.id and item.radiusScale == b[i].radiusScale
+            and near(b[i].share, item.share * factor)
+        end
+        T.check(ok, 'same objects and radii, correct seasonal shares ' .. profileName .. ' ' .. m)
+      end
+    end
+  end
+  T.check(gc.setFrenchNearDensity(1) and near(maxElements('smallNear'), n0), 'reset preview')
+  gc.setFrenchNearDensity(2)
+end
 terrain.isFrench = wasFrench
 gc.ensure(grass)
 T.check(not gc.status().french and near(smallRadius(), 30), 'leaving France restores the ordinary profile')
+T.check(gc.status().frenchNearDensity == 1, 'no preview outside France')
 gc.reset()
+do
+  terrain.isFrench = function() return true end
+  gc.setClimate(15)
+  gc.ensure(grass)
+  T.check(gc.status().frenchNearDensity == 1, 'level reset ends the preview')
+  terrain.isFrench = wasFrench
+  gc.reset()
+end
 
 -- At a new block without a climate vote, only a surveyed lavender layer gets lavender plants.
 gc.setMonth(7)

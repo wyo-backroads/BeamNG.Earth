@@ -1,6 +1,8 @@
 """Build the mapped French boundary panels with the project's COLLADA exporter."""
 
+import io
 import json
+import random
 from pathlib import Path
 import sys
 import uuid
@@ -10,11 +12,13 @@ try:        # (first: numpy's AVX-512 kernels held back before anything imports 
 except ImportError:     # (loaded by its path into another process, a test: that process's entry point guards)
     pass
 import numpy as np
+from PIL import Image, ImageDraw
 
 from build_rail_crossing_props import Mesh, write_dae
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "server"))
+import fast  # noqa: E402
 from fences import (FR_HEIGHTS, FR_WALL_HALF_M, FR_WALL_JOIN_M, FR_WALL_OPAQUE_H, FR_WALL_SINK_M,
                     G_FR_WALL, PANEL_M, WALL_ALONG, WALL_H)  # noqa: E402
 
@@ -36,6 +40,114 @@ COLOURS = {
     "acoustic_steel": ((.29, .36, .35), None, .48),
     "acoustic_glazing": ((.42, .67, .70), None, 0.),
 }
+
+
+# Repeatable, one-metre materials for the measured sections. Compact alpha
+# masks preserve the openings without individual wires, links or pickets.
+PATTERNS = {
+    "wire": (117, 125, 122),
+    "chain": (97, 108, 108),
+    "mesh": (58, 84, 72),
+    "pickets": (153, 113, 79),
+    "rails": (69, 77, 79),
+    "slats": (210, 204, 194),
+    "ironwork": (52, 60, 56),
+}
+LEAVES = ("hedge", "thicket")
+
+
+def foliage(name):
+    # Small overlapping sprays over larger patches of light and shade. Wrap
+    # the tips of each spray to the opposite edge for continuous strips.
+    randomizer = random.Random(604 if name == "hedge" else 281)
+    img = Image.new("RGB", (256, 256), (32, 52, 18))
+    brush = ImageDraw.Draw(img)
+    for scale, count in ((3, 340), (1, 720)):
+        for _ in range(count):
+            x = randomizer.randrange(256)
+            y = randomizer.randrange(256)
+            tone = randomizer.randrange(28, 87)
+            for _ in range(6):
+                cx = (x + scale * randomizer.randint(-8, 8)) % 256
+                cy = (y + scale * randomizer.randint(-8, 8)) % 256
+                r = scale * randomizer.randint(3, 6)
+                q = randomizer.randint(-r, r)
+                value = tone + randomizer.randrange(-12, 20)
+                colour = (value, value + (27 if name == "hedge" else 18), max(9, value - 22))
+                for ix in (0, -256 if cx > 128 else 256):
+                    for iy in (0, -256 if cy > 128 else 256):
+                        a, b = cx + ix, cy + iy
+                        if not (-r <= a <= 255+r and -r <= b <= 255+r):
+                            continue
+                        shape = [(a-q, b-r), (a+r, b-r//2), (a+q, b+r), (a-r, b+r//2)]
+                        brush.polygon(shape, fill=colour)
+                        brush.line(shape[:2], fill=tuple(c + 16 for c in colour))
+    return img
+
+
+def pattern(name):
+    colour = PATTERNS[name]
+    img = Image.new("RGBA", (256, 256), (*colour, 0))
+    draw = ImageDraw.Draw(img)
+    if name == "wire":
+        for y in range(32, 256, 64):
+            draw.line([(0, y), (255, y)], fill=colour, width=3)
+    elif name == "rails":
+        for y in range(24, 256, 64):
+            draw.line([(0, y), (255, y)], fill=colour, width=25)
+            draw.line([(0, y - 11), (255, y - 11)], fill=(113, 121, 124), width=2)
+    elif name == "chain":
+        for x in range(-256, 513, 32):
+            for dx in (-256, 256):
+                draw.line([(x, 0), (x + dx, 256)], fill=colour, width=2)
+    elif name == "mesh":
+        for x in range(0, 256, 16):
+            draw.line([(x, 0), (x, 255)], fill=colour, width=2)
+        for y in range(0, 256, 64):
+            draw.line([(0, y), (255, y)], fill=colour, width=2)
+    else:
+        width = {"ironwork": 6, "slats": 30, "pickets": 23}[name]
+        for x in range(0, 256, 32):
+            draw.rectangle([x, 0, x + width - 1, 255], fill=colour)
+            draw.line([(x, 0), (x, 255)], fill=tuple(c+18 for c in colour), width=2)
+        for y in range(32, 256, 128):
+            draw.line([(0, y), (255, y)], fill=colour, width=9)
+    return img
+
+
+def textures(materials):
+    for key in (*PATTERNS, *LEAVES):
+        leaf = key in LEAVES
+        image = foliage(key) if leaf else pattern(key)
+        source = io.BytesIO()
+        image.save(source, format="WEBP", lossless=True, quality=100, exact=True)
+        # Same BC7 encoder and linear-light mips as the mod's texture builder.
+        def write(role, fmt, derive=""):
+            fname = f"{key}.{role}.dds"
+            (OUT / fname).write_bytes(fast._ef.texture_dds(source.getvalue(), fmt, role, derive, 1))
+            return f"{VFS}/fr_fences/{fname}"
+
+        mat = material(key)
+        stage = {"baseColorMap": write("color", "BC7_SRGB"), "roughnessFactor": .81, "metallicFactor": 0.}
+        materials[mat] = {"name": mat, "mapTo": mat, "class": "Material", "version": 1.5, "Stages": [stage],
+                          "persistentId": str(uuid.uuid5(uuid.NAMESPACE_URL, "beamng-earth:" + mat))}
+        if leaf:
+            stage["normalMap"] = write("normal", "BC5", "normal_box:2.1")
+        else:
+            materials[mat].update(alphaTest=True, alphaRef=95, translucent=False)
+
+
+def clipped_hedge(far):
+    mesh = Mesh()
+    h = FR_HEIGHTS["trim"]
+    yz = [(-.28, -.05), (.28, -.05), (.32, h), (-.32, h)] if far else [
+        (-.28, -.05), (.28, -.05), (.32, h-.18), (.23, h), (-.23, h), (-.32, h-.18)]
+    for (y, z), (v, w) in zip(yz, yz[1:] + yz[:1]):
+        points = [(-HALF, y, z), (-HALF, v, w), (HALF, v, w), (HALF, y, z)]
+        mesh.face(material("hedge"), points, [(x, j if abs(w-z) < .1 else k) for x, j, k in points])
+    for x, section in ((HALF, yz), (-HALF, yz[::-1])):
+        mesh.face(material("hedge"), [(x, y, z) for y, z in section], section)
+    return mesh
 
 
 def material(name):
@@ -64,6 +176,8 @@ def rail(mesh, name, a, b, radius):
 
 
 def panel(style, far=False):
+    if style == "trim":
+        return clipped_hedge(far)
     mesh = Mesh()
     h = FR_HEIGHTS[style]
     if style in {"limestone", "dark_stone"}:
@@ -135,21 +249,23 @@ def build():
         stage = {"baseColorFactor": [*colour, 1.], "roughnessFactor": .66 if metallic else .88,
                  "metallicFactor": metallic}
         if texture:
-            stage["baseColorMap"] = f"{VFS}/fr_houses/{texture}.color.png"
-            stage["normalMap"] = f"{VFS}/fr_houses/{texture}.normal.png"
+            stage["baseColorMap"] = f"{VFS}/fr_houses/{texture}.color.dds"
+            stage["normalMap"] = f"{VFS}/fr_houses/{texture}.normal.dds"
         materials[name] = {"name": name, "mapTo": name, "class": "Material", "version": 1.5, "Stages": [stage],
                            "persistentId": str(uuid.uuid5(uuid.NAMESPACE_URL, "beamng-earth:" + name))}
         if key == "acoustic_glazing":
             stage.update(opacityFactor=.18, roughnessFactor=.18)
             materials[name].update(doubleSided=True, translucent=True, translucentBlendOp="LerpAlpha",
                                    translucentZWrite=False, castShadows=False, alphaTest=False)
+    textures(materials)
     (OUT / "main.materials.json").write_text(json.dumps(materials, indent=2) + "\n", encoding="utf-8")
     lua = ["-- Generated by tools/build_french_fences.py", "return {"]
     for style, height in FR_HEIGHTS.items():
         group = f"fr_fence_{style}"
         name = "bne_" + group
         collision = Mesh()
-        box(collision, "render", 0., 0., height / 2, HALF, .10, height / 2)
+        if style != "trim":
+            box(collision, "render", 0., 0., height / 2, HALF, .10, height / 2)
         write_dae(OUT / f"{name}.dae", name, [(48, panel(style)), (2, panel(style, True))], collision)
         lua.append(f"  {group} = {{ '{VFS}/fr_fences/{name}', {height:g} }},")
     name = "bne_" + G_FR_WALL

@@ -242,7 +242,7 @@ local STOCK = {
 
 M.FAR_RINGS = { { 300, 1.0 }, { 700, 0.6 }, { 1500, 0.35 }, { 2500, 0.2 }, { 4000, 0.12 }, { 1e9, 0.07 } }
 M.FAR_ONLY = { birch_clump = true, oak_clump = true, beech_clump = true }
-M.NEAR_CAPS = { maquis = 250, shrub_north = 250, shrub_tropical = 250, tro_understory = 250, deadwood = 150,
+M.NEAR_CAPS = { fr_bank = 250, fr_screen = 430, fr_maquis = 430, maquis = 250, shrub_north = 250, shrub_tropical = 250, tro_understory = 250, deadwood = 150,
   deadwood_tropical = 150, tro_thicket = 250, desert_shrub_hot = 250 }
 local EXTRA_MATERIALS = { JRI .. 'trees/tropical_wide_leaves', JRI .. 'trees/vines', UT .. 'groundcover/pebbles', SIR }
 
@@ -269,6 +269,11 @@ end
 function M.build(legacy)
   local groups = {}
   for g, list in pairs(STOCK) do groups[g] = selectShapes(list) end
+  -- Share the same stock meshes and materials. A small stable subset of
+  -- the taller shrubs keeps the silhouette when the low plants fall away.
+  groups.fr_bank = { groups.shrub[1] }
+  groups.fr_screen = { groups.shrub[1], groups.shrub[2] }
+  groups.fr_maquis = { groups.maquis[1], groups.maquis[2] }
   groups.olive = selectShapes(legacy.olive)
   groups.holm_oak = selectShapes(legacy.holm_oak)
   for _, g in ipairs({ 'deciduous', 'oak', 'birch', 'beech', 'pine_west', 'mediterranean', 'tropical', 'conifer',
@@ -290,7 +295,7 @@ end
 local CONIFERS = { conifer = true, conifer_open = true, spruce = true, spruce_open = true, pine_eu = true,
   pine_eu_open = true, pine_west = true, pine_west_open = true, redwood = true, pine_maritime = true,
   snag_conifer = true, conifer_clump = true }
-local BUSHES = { shrub = true, maquis = true, shrub_north = true, shrub_tropical = true, tro_understory = true,
+local BUSHES = { fr_bank = true, fr_screen = true, fr_maquis = true, shrub = true, maquis = true, shrub_north = true, shrub_tropical = true, tro_understory = true,
   fern = true, desert_shrub = true, desert_shrub_hot = true, creosote = true }
 function M.lean(group, rank)
   if group == 'deadwood' or group == 'deadwood_tropical' then return 0, 0 end

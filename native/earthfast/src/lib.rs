@@ -11,6 +11,7 @@ mod frconnectors;
 mod frdirection;
 mod powerplants;
 mod mapcells;
+mod boundaries;
 mod cliffsurface;
 mod cliffappearance;
 mod cliffphoto;
@@ -44,6 +45,8 @@ mod lidarbc;
 mod polardem;
 mod dmmatmul;
 mod species;
+mod frcover;
+mod frlandscape;
 mod devctx;
 mod reach;
 mod devraster;
@@ -76,6 +79,7 @@ mod traffic;
 mod dsm;
 mod vegmask;
 mod roadgeom;
+mod gardens;
 mod pierclear;
 mod roadsmooth;
 mod roadshape;
@@ -108,6 +112,7 @@ mod ribbons;
 mod groundpaint;
 mod medians;
 mod railprofile;
+mod droprails;
 mod deautobahn;
 mod speedsigns;
 mod roadsigns;
@@ -152,6 +157,7 @@ mod dirtnoise;
 mod racedig;
 mod racejoin;
 mod railmesh;
+mod frpaths;
 mod railstations;
 mod catenary;
 mod railfit;
@@ -6950,6 +6956,8 @@ fn earthfast(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(medians::median_modules, m)?)?;
     m.add_function(wrap_pyfunction!(medians::median_rows, m)?)?;
     m.add_function(wrap_pyfunction!(railprofile::fr_rail_profile, m)?)?;
+    m.add_function(wrap_pyfunction!(droprails::fr_drop_stations, m)?)?;
+    m.add_function(wrap_pyfunction!(droprails::fr_drop_profiles, m)?)?;
     m.add_function(wrap_pyfunction!(speedsigns::speed_sign_place, m)?)?;
     m.add_function(wrap_pyfunction!(speedsigns::speed_sign_mesh, m)?)?;
     m.add_function(wrap_pyfunction!(deautobahn::autobahn_signs, m)?)?;
@@ -6963,6 +6971,7 @@ fn earthfast(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(dejunction::de_stretch, m)?)?;
     m.add_function(wrap_pyfunction!(dejunction::de_junction, m)?)?;
     m.add_function(wrap_pyfunction!(speedsigns::speed_sign_general, m)?)?;
+    m.add_class::<gardens::GardenLayout>()?;
     m.add_class::<cachemap::CoverIndex>()?;
     m.add_function(wrap_pyfunction!(cachemap::cover_rect_tiles, m)?)?;
     m.add_function(wrap_pyfunction!(areacover::area_tiles, m)?)?;
@@ -7328,6 +7337,7 @@ fn earthfast(m: &Bound<'_, PyModule>) -> PyResult<()> {
         // 262: deterministic maths (dm: the libm crate in every kernel instead of the platform's C library; dm_vec and
         // the dm_<fn> scalars for server/dnp.py / dmath.py: Windows and Linux plan the same roads, GitHub #1169)
     dm::register(m)?;
+    boundaries::register(m)?;
     demsample::register(m)?;
     demtiles::register(m)?;
     follow::register(m)?;
@@ -7937,6 +7947,7 @@ fn earthfast(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(landcover::landcover_dry_west, m)?)?;
     // 564: merged
     railmesh::register(m)?;
+    frpaths::register(m)?;
     railstations::register(m)?;
     catenary::register(m)?;
     // 596: the road surface + bridge rewrite's shadow product and M0 audit (native/roadsys; BNE_ROADSYS=shadow); 600: M2's
@@ -8109,6 +8120,10 @@ fn earthfast(m: &Bound<'_, PyModule>) -> PyResult<()> {
     // The crossed-face hold (the crossed faces' edges as chain_heights' holds in SqStroke.floors) was cut (tq259 r15); a crossing's own stations only.
     // roads-worse-fix's own note: (695, tq259 Codex r238c / d259, THE CUT: SQ_FORMAT 7, the record names each run end's owner tunnel end, rule P's moved portal shelved (a portal is the mapped end), the stub rule in the record, legacy one question per tunnel range, KEEP_ARMS_MAX 16 in resolve_joint and both case readers, a mouth arm never a ramp nor a ramp's deck, floors in the square key; roadsys_tunnel_mouths 10-tuple (owner feature, owner point, inner); roads-general-rule renumbers above, 696); (694, tq257 Codex r238b #1-#4: SQ_FORMAT 6, one pairing rule at a node (resolve_joint: active mouths by the legacy flags, then a maximum matching first by rank), the keep problem stored (kcases), one legacy question per tunnel end (tq), tunnel_lines 7-tuple (tuns 9-tuples: dx per end, r238b #4), roadsys_pins_legacy (questions, flags, case blob; tuns 8-tuples); 693, tq255 Codex r238a #3: SQ_FORMAT 5, mlows apart from lows, keep_by tagged by tunnel, tunnel_lines keep groups, roadsys_pins_legacy kws / kbuilt / klegacy; 692, tq255 Codex r238a: keep_ends pairs one deck arm with one tunnel arm per joint (direction, flow), tunnel_goes_on shared by the record and the mapped fallback, loops read per end; 690 / 691 are roads-general-rule / waterfloor; 687: roadsys_end_digs, tq240 S1; 688: square.rs keep, SQ_FORMAT 3: a deck end at a tunnel's mouth keeps its ground; 689: keep_ends pass, dig_w = max(kept base, mouth), roadsys_pins_legacy kw, roadsys_end_digs removed, SQ_FORMAT 4)
     species::register(m)?;
+    m.add_function(wrap_pyfunction!(frcover::cover_select, m)?)?;
+    m.add_function(wrap_pyfunction!(frcover::cover_roots, m)?)?;
+    m.add_function(wrap_pyfunction!(frlandscape::landscape_cover, m)?)?;
+    m.add_function(wrap_pyfunction!(frlandscape::landscape_bands, m)?)?;
     m.add("VERSION", 699)?;  // (699: roadtone green_cast, a tone row's 10th column (paved / concrete green-cast margin), tq340 (the integrator renumbers: m1refine-299, pr1528-review, pr1556-review also claim 699); 698: winter's far slot leases above the roads' 697, friday merge; 694: QP_FORMAT 11 landing knot bounds whatever the centre's credit, tq255; roads-worse-fix holds 693: the branch landing second renumbers above the other; 690: QP_FORMAT 10 landing_dig, tq252 (R2's profile_pin_field qtaper and the face-edge holds cut in tq259 r15, Codex r259m); 687: roadsys_end_digs, tq240 S1; 688: square.rs keep, SQ_FORMAT 3: a deck end at a tunnel's mouth keeps its ground; 689: keep_ends pass, dig_w = max(kept base, mouth), roadsys_pins_legacy kw, roadsys_end_digs removed, SQ_FORMAT 4)
     Ok(())
 }

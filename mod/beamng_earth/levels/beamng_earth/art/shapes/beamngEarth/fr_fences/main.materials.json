@@ -243,5 +243,154 @@
     "translucentZWrite": false,
     "castShadows": false,
     "alphaTest": false
+  },
+  "bne_fr_fence_mat_wire": {
+    "name": "bne_fr_fence_mat_wire",
+    "mapTo": "bne_fr_fence_mat_wire",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_fences/wire.color.dds",
+        "roughnessFactor": 0.81,
+        "metallicFactor": 0.0
+      }
+    ],
+    "persistentId": "fc93e871-692f-57a9-9861-b0d2d4a7f731",
+    "alphaTest": true,
+    "alphaRef": 95,
+    "translucent": false
+  },
+  "bne_fr_fence_mat_chain": {
+    "name": "bne_fr_fence_mat_chain",
+    "mapTo": "bne_fr_fence_mat_chain",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_fences/chain.color.dds",
+        "roughnessFactor": 0.81,
+        "metallicFactor": 0.0
+      }
+    ],
+    "persistentId": "4eac1f98-91e4-5d97-8442-65060eefb5ac",
+    "alphaTest": true,
+    "alphaRef": 95,
+    "translucent": false
+  },
+  "bne_fr_fence_mat_mesh": {
+    "name": "bne_fr_fence_mat_mesh",
+    "mapTo": "bne_fr_fence_mat_mesh",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_fences/mesh.color.dds",
+        "roughnessFactor": 0.81,
+        "metallicFactor": 0.0
+      }
+    ],
+    "persistentId": "b6433619-ae41-56ed-b2f3-ad59e50562d2",
+    "alphaTest": true,
+    "alphaRef": 95,
+    "translucent": false
+  },
+  "bne_fr_fence_mat_pickets": {
+    "name": "bne_fr_fence_mat_pickets",
+    "mapTo": "bne_fr_fence_mat_pickets",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_fences/pickets.color.dds",
+        "roughnessFactor": 0.81,
+        "metallicFactor": 0.0
+      }
+    ],
+    "persistentId": "25bde89e-6526-51da-a918-f80950bc5189",
+    "alphaTest": true,
+    "alphaRef": 95,
+    "translucent": false
+  },
+  "bne_fr_fence_mat_rails": {
+    "name": "bne_fr_fence_mat_rails",
+    "mapTo": "bne_fr_fence_mat_rails",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_fences/rails.color.dds",
+        "roughnessFactor": 0.81,
+        "metallicFactor": 0.0
+      }
+    ],
+    "persistentId": "5c4166fc-92cf-5f31-9016-4baac8f844a9",
+    "alphaTest": true,
+    "alphaRef": 95,
+    "translucent": false
+  },
+  "bne_fr_fence_mat_slats": {
+    "name": "bne_fr_fence_mat_slats",
+    "mapTo": "bne_fr_fence_mat_slats",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_fences/slats.color.dds",
+        "roughnessFactor": 0.81,
+        "metallicFactor": 0.0
+      }
+    ],
+    "persistentId": "5803d22d-64c6-520b-98c8-ce4e56b85c4a",
+    "alphaTest": true,
+    "alphaRef": 95,
+    "translucent": false
+  },
+  "bne_fr_fence_mat_ironwork": {
+    "name": "bne_fr_fence_mat_ironwork",
+    "mapTo": "bne_fr_fence_mat_ironwork",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_fences/ironwork.color.dds",
+        "roughnessFactor": 0.81,
+        "metallicFactor": 0.0
+      }
+    ],
+    "persistentId": "d4ef679f-8784-584b-ba49-4e9e76686c94",
+    "alphaTest": true,
+    "alphaRef": 95,
+    "translucent": false
+  },
+  "bne_fr_fence_mat_hedge": {
+    "name": "bne_fr_fence_mat_hedge",
+    "mapTo": "bne_fr_fence_mat_hedge",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_fences/hedge.color.dds",
+        "roughnessFactor": 0.81,
+        "metallicFactor": 0.0,
+        "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_fences/hedge.normal.dds"
+      }
+    ],
+    "persistentId": "6148ed4b-25a6-5b77-bf2f-af1c003e953e"
+  },
+  "bne_fr_fence_mat_thicket": {
+    "name": "bne_fr_fence_mat_thicket",
+    "mapTo": "bne_fr_fence_mat_thicket",
+    "class": "Material",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_fences/thicket.color.dds",
+        "roughnessFactor": 0.81,
+        "metallicFactor": 0.0,
+        "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_fences/thicket.normal.dds"
+      }
+    ],
+    "persistentId": "72843f0d-e6fe-558e-83bd-a6c74445e37b"
   }
 }

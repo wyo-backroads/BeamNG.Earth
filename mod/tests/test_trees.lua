@@ -659,6 +659,17 @@ T.check(trees.tileThreshold(1000, ranked(800, 1)) == 0.35, 'under the cap: the r
 T.check(math.abs(trees.tileThreshold(2000, ranked(10000, 1)) - 400 / 10000) < 1e-12, 'far: 400')
 T.check(trees.tileThreshold(0, { f = {}, s = trees.STRIDE, n = 0 }) == 1.0, 'no rows')
 
+do
+  local t = ranked(6200, 1)
+  t.furn, t.groups = true, { 'shrub', 'guardrail_back_end' }
+  for i = 0, 99 do t.f[1 + i * t.s] = 1 end
+  trees.france = true
+  local cut = trees.tileThreshold(0, t)
+  T.check(#t.railRanks == 100 and math.abs(cut - 5900/6200) < 1e-10,
+    'reserve 100 high-rank safety rows, then draw only 5900 plants')
+  trees.france = nil
+end
+
 -- rows packed flat: STRIDE numbers a row in the server's order, the readers' defaults, a broken row never shown
 do
   -- (an FFI double array where there is FFI: read through these, not # or table.concat)

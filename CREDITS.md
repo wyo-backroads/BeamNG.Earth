@@ -10,6 +10,10 @@ Status: **in use** = used by the current main branch; **branch** = on a feature 
 yet; **planned** = in the roadmap, not used yet; **reference** = consulted for research or tuning
 only, nothing redistributed. Licence notes marked *(verify)* must be re-checked before any release.
 
+## French landscape review
+
+The French V4.2 review uses the existing Overture Maps, OpenStreetMap, canopy, land cover and elevation sources credited below. The development references include mapper observations and photographs supplied for the project. The district map is © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). The [IGN and OFB BD Haie catalogue](https://www.data.gouv.fr/datasets/bd-haie) and [Copernicus Small Woody Features 2021](https://land.copernicus.eu/en/products/high-resolution-layer-small-woody-features/small-woody-features-2021) were considered for research. No imagery or new data from these products ships with the mod.
+
 ## Regional furniture experiment (bundled, opt-in)
 
 - `server/data/country_bounds.zip`: worldwide territorial countries/dependencies,
@@ -27,6 +31,9 @@ only, nothing redistributed. Licence notes marked *(verify)* must be re-checked 
   original and follow the repository MIT licence. User-supplied street photographs
   were silhouette references only; no photo pixels or other authors' models are
   redistributed. The new kit uses country profiles, not named-village exceptions.
+- French property boundary meshes, the clipped hedge model, foliage textures and
+  openwork fence patterns are original procedural assets under the repository MIT
+  licence. Rebuild the assets with `tools/build_french_fences.py`.
 
 ## Map data (downloaded at runtime by the companion server and cached on the player's disk)
 

@@ -3938,7 +3938,7 @@ class Server:
             margin = max(parkingmod.AISLE_LAYOUT_HALO_M, streetfront.BUILT_FRONT_M + 2. if frontage_country else 2.)
             rings = buildingsmod.near_rings(anchor.frame, tx, ty, self.mapdata, margin=margin, skip=skip)
             props[:] = furnituremod.off_buildings(props, rings)
-            if naturalmod.TREES:        # (nor a made-up one by a mapped tree, natural.py)
+            if naturalmod.TREES and frontage_country != "FR":  # (nor a made-up one by a mapped tree, natural.py)
                 props[:] = naturalmod.off_mapped(props, anchor.frame, tx, ty, self.mapdata,
                                                  (furnituremod.G_STREET_TREE,))
             props.extend(buildingsmod.doors(items, lines, x0, y0, drives, infer_fences=frontage_country != "FR",
@@ -3954,6 +3954,10 @@ class Server:
                                                frontage_country, self.left_hand(anchor), redrape=True, props=props,
                                                grass=front_grass, furniture_clearance=clearance[0] if clearance else None,
                                                crossings=frontage_crossings or ())
+            if frontage_country == "FR" and naturalmod.mapped_tile(anchor.frame, box):
+                import frurbanfurniture
+                props[:] = naturalmod.off_mapped(props, anchor.frame, tx, ty, self.mapdata,
+                                                 (furnituremod.G_STREET_TREE, frurbanfurniture.TREE))
             chunks += paving
             if frontage_country and front_grass is not None:
                 key = f"{anchor.frame.lat0:.8f}:{anchor.frame.lon0:.8f}:{tx}:{ty}"
@@ -4050,7 +4054,8 @@ class Server:
             deck_parts, barrier_chunks, widened=median_clearance, french_ground=rail_ground)
         stones, wall_context = blockworker._stone_walls(anchor.frame, infra_fn, box, elev, near_roads, country,
                                                         tx, ty, stone_drops, decks=guardrail_decks, bridges=anchor.bridges,
-                                                        sea=self.sea is not None, ground=rail_ground)
+                                                        sea=self.sea is not None, ground=rail_ground, walks=walks,
+                                                        drives=paved_drives)
         if stone_drops:
             rwalls = droprails.prefer_mapped_parapets(rwalls, wall_context)
         drop_walls = [] if stone_drops else None
@@ -4143,6 +4148,7 @@ class Server:
         bld = None
         garage_sound = ()
         oil_wells = []
+        boundaries = []
         custom_entries = []             # the tile's baked 3dmr.eu / local models (roads.write_tile's "b3dmr")
         if self.buildings:
             import oilwells
@@ -4166,7 +4172,9 @@ class Server:
                     {"n": np.column_stack((xy, z)), "w": spec.width} for _f, spec, xy, z, _l in deck_parts] + rail_decks,
                     roads=near_roads, french=frontage_country == "FR",
                     guardrail_rows=guardrail_rows + (mapped_halo or []) if frontage_country == "FR" else (),
-                    ground=rail_ground))
+                    ground=rail_ground, boundary_mesh=boundaries, walks=walks, drives=paved_drives,
+                    garden_roads=cells, signs=signs, crossings=frontage_crossings,
+                    buildings=rings if items is not None else ()))
             except Exception as ex:
                 log.warning("fences: tile %s_%s: %s: %s", tx, ty, type(ex).__name__, ex)
             import picnic
@@ -4308,7 +4316,7 @@ class Server:
                                    walk_ground=lambda x, y: roadmeshmod.drawn_ground(
                                        anchor.frame, drawn, np.c_[x, y], self.anchor_q(anchor)),
                                    speed_traps=speed_traps, construction=construction,
-                                   sports_gear=sport_gear,
+                                   sports_gear=sport_gear, boundaries=boundaries,
                                    french_surfaces=frsurfaces.frame_in_france(anchor.frame, box),
                                    surface_frame=anchor.frame)
 
@@ -9588,7 +9596,7 @@ BOOST_FULL_MAX_S = 300.0    # full priority loading (Server.load_boost's telepor
 # (rs / rx: the road geotiles' skins and exact variants of the anchor; rail / railcol / tunnel: its road tiles' rail and
 # tunnel shapes. Left out until 2026-11-02: kept until the server stopped, GitHub #599's 9 GB session folder)
 ANCHOR_TILE_FILES = ("roads", "road", "walks", "walkcol", "deck", "bld", "bldcol", "bldfar", "wire", "veg", "navgraph",
-                     "rs", "rx", "rail", "railcol", "tunnel", "buscol", "sports", "sportscol")
+                     "rs", "rx", "rail", "railcol", "tunnel", "buscol", "sports", "sportscol", "boundary", "boundarycol")
 
 
 def _far_cfg():
@@ -11231,6 +11239,11 @@ class Connection:
                  "overtureRelease": _overture_release(),
                  "farFormat": self.s.far_format, "material": farfield.MATERIAL,
                  "nearVisual": self.s.near_visual, "attribution": self.s.attribution()}
+            if franceroads.ON:
+                import droprails
+                m["frLandscape"] = dict(profile=vegetationmod.FR_COVER or "baseline",
+                                        mapped=naturalmod.FR_MAPPED if vegetationmod.FR_COVER else naturalmod.TREES,
+                                        globalRails=droprails.enabled(), rails=droprails.VERSION in droprails.key("FR"))
             self.cloudctl = msg.get("cloudCtl") == 1
             if self.cloudctl:
                 m["clouds"] = self.clouds_flag()
@@ -14971,6 +14984,13 @@ def run(ap, args):
         fast.require_far_lease("the world server")      # (with fast.require(MIN_VERSION): every kernel it calls)
         franceroads.require_native()
         vegoverhaul.require_native()
+        if franceroads.ON:
+            import droprails
+            import natural
+            log.info("France landscape | overhaul=%s profile=%s mapped=%s dropRailsGlobal=%s railsFR=%s",
+                     vegoverhaul.ON, vegetationmod.FR_COVER or "baseline",
+                     natural.FR_MAPPED if vegetationmod.FR_COVER else natural.TREES, droprails.enabled(),
+                     droprails.VERSION in droprails.key("FR"))
     except fast.NativeMissing as ex:
         log.error("startup refused: %s", ex)            # (the launcher's "Last error": server_start_diagnostic)
         raise SystemExit(str(ex))

@@ -19172,6 +19172,7 @@ def shape_files(aid, tx, ty, deck_pieces=True):
            "rail": f"rail_{aid}_{tx}_{ty}.cdae", "signs": f"signs_{aid}_{tx}_{ty}.cdae", "railcol": f"railcol_{aid}_{tx}_{ty}.cdae",
            "barrier": f"barrier_{aid}_{tx}_{ty}.cdae", "buscol": f"buscol_{aid}_{tx}_{ty}.cdae",
            "construction": f"construction_{aid}_{tx}_{ty}.cdae",
+           "boundary": f"boundary_{aid}_{tx}_{ty}.cdae", "boundarycol": f"boundarycol_{aid}_{tx}_{ty}.cdae",
            "sports": f"sports_{aid}_{tx}_{ty}.cdae", "sportscol": f"sportscol_{aid}_{tx}_{ty}.cdae"}
     if deck_pieces and _deck_pieces_enabled():
         for k in range(1, DECK_PARTS + 1):
@@ -19292,7 +19293,7 @@ def write_tile(out_dir, vfs_dir, aid, tx, ty, chunks, walks=None, road_mesh=None
                rail_mesh=None, garage_sound=(), wells=(), guardrail_rows=None, custom_entries=None, decals=True,
                bld_none=False, barrier_mesh=None, barrier_chunks=(), turbines=(), signs=None, towns=None,
                walk_ground=None, speed_traps=(), bus_col=None, cliff_mesh=None, *, toll_plazas=None, construction=None,
-               reward_lights=(), french_surfaces=False, surface_frame=None, sports_gear=None):
+               reward_lights=(), french_surfaces=False, surface_frame=None, sports_gear=None, boundaries=()):
     """Write a tile's chunks (atomically), its sidewalk mesh (walks: build_tile's runs, if any:
     `walks_<a>_<tx>_<ty>.cdae`, announced in the tile as "walk": {shape, pos}) and its road mesh
     (road_mesh: roadmesh.build's result: `road_<a>_<tx>_<ty>.cdae`, "road": {shape, pos}; the mod then
@@ -19435,6 +19436,21 @@ def write_tile(out_dir, vfs_dir, aid, tx, ty, chunks, walks=None, road_mesh=None
         boxes["walkcol"] = boxes.get("walk", [])
     if "sportscol" in data:
         boxes["sportscol"] = sports_gear[1]
+    if boundaries:
+        import boundarymesh
+        import roadrecovery
+
+        x0, y0, _, _ = tile_bbox(tx, ty)
+        origin = [x0, y0, 0.]
+        shape = f"boundary_{aid}_{tx}_{ty}.cdae"
+        col = f"boundarycol_{aid}_{tx}_{ty}.cdae"
+        bounds = roadrecovery.detail('mapped boundary mesh', boundarymesh.write, os.path.join(out_dir, shape),
+                                     os.path.join(out_dir, col), boundaries, origin, recovery_tile=(tx, ty))
+        if bounds is not None:
+            data["boundary"] = {"shape": f"{vfs_dir}/{shape}", "pos": origin}
+        if bounds:
+            data["boundarycol"] = {"shape": f"{vfs_dir}/{col}", "pos": origin}
+            boxes["boundarycol"] = bounds
     if deck_mesh is not None and _deck_pieces_enabled():
         try:
             entries, piece_boxes = _write_deck_pieces(out_dir, vfs_dir, shape_files(aid, tx, ty), data["deck"], chunks)

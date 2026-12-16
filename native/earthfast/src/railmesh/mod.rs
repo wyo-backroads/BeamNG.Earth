@@ -523,6 +523,7 @@ fn rail_tile_mesh<'p>(
             (tunnels, worn.into_any(), gauges.into_any(), rails)
         };
         let walk = PyList::empty(py);
+        let mut landing_checks = false;
         let bridges = if rw.getattr("FOOTBRIDGES_ON")?.is_truthy()? {
             fb.call_method1("parts", (&frame, &cells, &bbox))?
         } else {
@@ -542,6 +543,7 @@ fn rail_tile_mesh<'p>(
             let b = b?;
             let xy = b.get_item(1)?;
             if bbox_hits(&xy, clip)? && !covered(&under, &xy)? {
+                landing_checks |= b.hasattr("landing_probes")?;
                 walk.append(b)?;
             }
         }
@@ -628,7 +630,7 @@ fn rail_tile_mesh<'p>(
             let cross = cross_heights(py, &cr, &ground)?;
             (all, cr, cross.into_any())
         };
-        let walk_cr = if rw.getattr("FOOT_CLEAR")?.is_truthy()?
+        let walk_cr = if (landing_checks || rw.getattr("FOOT_CLEAR")?.is_truthy()?)
             && !walk.is_empty()
             && true_cross
             && all_cr.len()? + tunnels.len()? > cr.len()?

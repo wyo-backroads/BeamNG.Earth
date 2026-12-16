@@ -261,6 +261,8 @@ def paint_roads(idx, lat, lon, feats_list, square, urban_fn=None, widths=None, e
     import europewalks
     import frhistoricpaving
 
+    import franceroads
+    import frpaths
     european = europewalks.enabled()
     h, w = idx.shape
     grid = grid_affine(lat, lon)
@@ -290,6 +292,7 @@ def paint_roads(idx, lat, lon, feats_list, square, urban_fn=None, widths=None, e
     segs = {k: ([], []) for k in ROAD_ORDER}    # kind -> (segments (m, 4) in samples, half widths in samples)
     lawn, verge, grass_verge = ([], []), ([], []), ([], [])
     footpaths, stone_paths = ([], []), ([], [])
+    path_materials = {}
     seen = set()
     # The rural grass treatment is local to Romania and Hungary.
     eastern = european and 43. < la_c < 50. and 15. < lo_c < 31.
@@ -370,15 +373,21 @@ def paint_roads(idx, lat, lon, feats_list, square, urban_fn=None, widths=None, e
                 continue
             if specs[i] is None:
                 m = 4. / square + 2.
-                if (european and c_hi[i] >= -m and c_lo[i] <= w + m
+                if ((european or franceroads.ON) and c_hi[i] >= -m and c_lo[i] <= w + m
                         and r_hi[i] >= -m and r_lo[i] <= h + m):
-                    walk = europewalks.mapped_walk(feats, i)
+                    walk = europewalks.mapped_walk(feats, i) if european else None
                     if walk is not None:
                         seen.add(fid)
                         for ring in roadsmod.ground_parts(feats, i):
                             c, r = to_px(ring[:, 0], ring[:, 1])
                             add(stone_paths if walk.surface == frhistoricpaving.WALK_SURFACE else footpaths,
                                 c, r, walk.width / 2 + .15)
+                    elif (path := frpaths.profile(feats, i, walk_checked=european)) is not None:
+                        seen.add(fid)
+                        pieces = roadsmod.quick_ground_parts if quick else roadsmod.ground_parts
+                        for ring in pieces(feats, i):
+                            c, r = to_px(ring[:, 0], ring[:, 1])
+                            add(path_materials.setdefault(path.kind, ([], [])), c, r, path.width / 2)
                 continue
             seen.add(fid)
             if pavement is not None and roadsurf3.replaces_ground_paint(specs[i]):
@@ -459,6 +468,10 @@ def paint_roads(idx, lat, lon, feats_list, square, urban_fn=None, widths=None, e
         # even on WorldCover's built-up village pixels, while roads and footways
         # still win below.
         out[mask(grass_verge) & np.isin(out, (GRASS, LAWN, DIRT, FOREST, DRYGRASS, CROP, FRENCH_CROP, WET))] = GRASS
+    for kind in ROAD_ORDER:
+        if kind in path_materials:
+            mat = LAWN if kind == "grass" and vegoverhaul.ON else ROAD_MATERIAL[kind]
+            out[mask(path_materials[kind]) & (idx != MUD)] = mat
     if footpaths[0]:
         out[mask(footpaths)] = ROAD_MATERIAL["paved"]
     if stone_paths[0]:
