@@ -1,9 +1,14 @@
 """Production garden layout, including the native interval and lot fit pass."""
+import os
+from pathlib import Path
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
 import numpy as np
+
+# The Alpine and Corsican profiles require country borders even in a fresh checkout.
+os.environ.setdefault("BNE_REGIONAL_DIR", str(Path(__file__).parent / "fixtures" / "regional"))
 
 import fast
 import fences
