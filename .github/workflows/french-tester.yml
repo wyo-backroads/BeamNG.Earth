@@ -8,67 +8,92 @@ on:
 permissions:
   contents: read
 
-jobs:
-  native:
-    name: Native module on ${{ matrix.os }}
-    strategy:
-      matrix:
-        include:
-          - os: ubuntu-22.04
-            artifact: native-linux
-            module: server/earthfast.abi3.so
-          - os: windows-latest
-            artifact: native-windows
-            module: server/earthfast.pyd
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.12"
-      - name: Build the release module
-        run: python tools/build_native.py
-      - name: Check that the rebuilt module loads
-        run: >-
-          python -c "import sys; sys.path.insert(0, 'server');
-          from earthfast import conifer_share, species_groups, conifer_odds, veteran_oaks, open_groups, coast_palms, shrub_groups"
-      - uses: actions/upload-artifact@v7
-        with:
-          name: ${{ matrix.artifact }}
-          path: ${{ matrix.module }}
-          if-no-files-found: error
-          retention-days: 1
+env:
+  BNE_TELEMETRY: "off"
+  PYTHONDONTWRITEBYTECODE: "1"
+  PYTHONUTF8: "1"
 
+jobs:
   package:
-    name: Package the French tester
-    needs: native
-    runs-on: ubuntu-22.04
-    timeout-minutes: 10
+    name: Build Atlas for Windows x64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    outputs:
+      digest: ${{ steps.hash.outputs.digest }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          python-version: "3.12"
-      - uses: actions/download-artifact@v8
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
-          pattern: native-*
-          merge-multiple: true
-          path: server
-      - name: Build and check the tester ZIP
-        id: zip
-        shell: bash
+          python-version: "3.12.10"
+      - name: Test the launcher and acquire pinned build inputs
         run: |
-          python tools/package.py --out dist
-          zip="dist/BeamNG.Earth-French-Tester-${GITHUB_SHA::8}.zip"
-          mv dist/BeamNG.Earth-*.zip "$zip"
-          python -m zipfile -t "$zip"
-          sha256sum "$zip"
-          echo "path=$zip" >> "$GITHUB_OUTPUT"
-      - name: Upload the tester ZIP
-        uses: actions/upload-artifact@v7
+          python -m unittest tools.test_atlas
+          echo 'ziglang==0.14.1 --hash=sha256:6eb9d4d759b292c83810dbee2e9e8e3fbfbf01d864e6e9811bae711fd74e1c2f' > "$RUNNER_TEMP/zig.txt"
+          python -m pip install --only-binary=:all: --no-deps --require-hashes -r "$RUNNER_TEMP/zig.txt"
+          python tools/atlas_inputs.py "$RUNNER_TEMP/wheels"
+      - name: Bundle the checked 699 module, game mod and embedded runtime
+        run: |
+          zig="$(python -c 'from pathlib import Path; import ziglang; print(Path(ziglang.__file__).with_name("zig"))')"
+          test "$("$zig" version)" = 0.14.1
+          python tools/build_app.py --atlas "$RUNNER_TEMP/wheels" tools/atlas-seed Atlas.exe --zig "$zig"
+      - name: Check the executable and record its SHA-256
+        id: hash
+        run: |
+          sha256sum --check Atlas.exe.sha256
+          echo "digest=$(cut -d ' ' -f1 Atlas.exe.sha256)" >> "$GITHUB_OUTPUT"
+          echo "Atlas.exe for $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+          cat Atlas.exe.sha256 >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload the tester ZIP with Atlas.exe at its root
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          path: ${{ steps.zip.outputs.path }}
-          archive: false
+          name: Atlas-Scenery-4.2.2-Windows
+          path: Atlas.exe
           if-no-files-found: error
+          compression-level: 0
           retention-days: 30
+
+  verify:
+    name: Verify the downloaded tester on Windows
+    needs: package
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          sparse-checkout: tools/verify_atlas.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: Atlas-Scenery-4.2.2-Windows
+      - name: Verify clean and repeat launch, native features and isolated server readiness
+        shell: pwsh
+        env:
+          EXPECTED: ${{ needs.package.outputs.digest }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((Get-FileHash Atlas.exe).Hash -ne $env:EXPECTED) { throw 'Wrong artifact' }
+          $test = Join-Path $env:RUNNER_TEMP 'Atlas QA é'
+          New-Item -ItemType Directory -Path $test | Out-Null
+          $env:LOCALAPPDATA = $test
+          Copy-Item Atlas.exe $test
+          foreach ($n in 1,2) {
+            $p = Start-Process "$test\Atlas.exe" -ArgumentList '--self-test' -PassThru -Wait
+            if ($p.ExitCode) {
+              Get-Content "$test\Atlas\startup.txt" -ErrorAction SilentlyContinue
+              throw "Bootstrap failed on run $n with code $($p.ExitCode)"
+            }
+          }
+          $meta = Get-Content "$test\Atlas\verified.json" -Raw | ConvertFrom-Json
+          if ($meta.build.commit -ne $env:GITHUB_SHA) { throw 'Wrong build' }
+          $dir = Get-ChildItem "$test\Atlas\Builds" -Directory | Select-Object -First 1
+          & "$dir\.venv\Scripts\python.exe" -B -X utf8 tools/verify_atlas.py $test
+          if ($LASTEXITCODE) {
+            Get-Content "$test\server-error.txt","$test\bootstrap.log","$test\ready.log" -Tail 20 -ErrorAction SilentlyContinue
+            throw 'Offline server did not become ready'
+          }
+          Get-Content "$test\server-verified.json"
