@@ -249,6 +249,28 @@ def _nearest(poly, p):
     return q[k], float(d[k])
 
 
+def _nearest_batch(poly, points):
+    """Same projection, libm and first-segment ties as _nearest. Limit the
+    projection working set even on unusually long motorway centrelines."""
+    a = poly[:-1, :2]
+    ab = poly[1:, :2] - a
+    length2 = np.maximum((ab * ab).sum(1), 1e-12)
+    batch = max(1, 16384 // len(a))
+    nearest = np.empty((len(points), 2), dtype=np.float64)
+    distance = np.empty(len(points), dtype=np.float64)
+    for first in range(0, len(points), batch):
+        xyz = points[first:first + batch, None, :2]
+        t = np.clip(((xyz - a) * ab).sum(2) / length2, 0, 1)
+        q = a + t[:, :, None] * ab
+        delta = q - xyz
+        d = dnp.hypot(delta[:, :, 0], delta[:, :, 1])
+        k = np.argmin(d, axis=1)
+        rows = np.arange(len(k))
+        nearest[first:first + batch] = q[rows, k]
+        distance[first:first + batch] = d[rows, k]
+    return nearest, distance
+
+
 def _resample(pts, step):
     seg = dnp.hypot(*np.diff(pts[:, :2], axis=0).T)
     s = np.r_[0.0, np.cumsum(seg)]
@@ -284,10 +306,14 @@ def gores(roads_, *, ramp_filter=None):
                 if mf == fid:
                     continue
                 _, d = _nearest(mp, e)
+                if d > ms.width / 2 + 1.5:
+                    continue
                 # A placement-aware slip lane starts outside the reference
                 # line. Choose the through continuation, not a section ending
                 # at the fork or the opposite carriageway across the median.
                 dz = abs(float(mp[np.argmin(dnp.norm(mp[:, :2] - e[:2], axis=1)), 2] - e[2]))
+                if dz >= 2.:
+                    continue
                 score = d + _nearest(mp, look)[1]
                 if d <= ms.width / 2 + 1.5 and dz < 2. and (hit is None or score < hit[2]):
                     hit = (ms, mp, score)
@@ -299,14 +325,10 @@ def gores(roads_, *, ramp_filter=None):
             # the channelizing lines and must not swallow the painted wedge.
             mw = roads.lane_layout(ms)[0]
             rw = roads.lane_layout(sp)[0]
-            q, s = _resample(p if end == 0 else p[::-1], 1.0)
-            q = q[s <= GORE_REACH_M]
-            gaps, sides = [], []
-            for x in q:
-                m, d = _nearest(mp, x)
-                gaps.append(d - mw / 2 - rw / 2)
-                sides.append((x[:2] - m) / max(d, 1e-9))
-            gaps = np.asarray(gaps)
+            q = sample[_station <= GORE_REACH_M]
+            nearest, distances = _nearest_batch(mp, q)
+            gaps = distances - mw / 2 - rw / 2
+            sides = (q[:, :2] - nearest) / np.maximum(distances[:, None], 1e-9)
             inside = np.flatnonzero((gaps >= GORE_MIN_M) & (gaps <= GORE_MAX_M))
             if len(inside) < 3:
                 continue
@@ -326,7 +348,7 @@ def gores(roads_, *, ramp_filter=None):
             up = -1.0 if exit_ else 1.0
             for k in range(k0, k1 + 1, int(GORE_STEP_M)):
                 a = np.r_[q[k][:2] - sides[k] * rw / 2, q[k][2]]
-                m, _ = _nearest(mp, q[k])
+                m = nearest[k]
                 b = np.r_[m + sides[k] * mw / 2, q[k][2]]
                 kk = min(k + 1, len(q) - 1)
                 t = q[kk][:2] - q[max(kk - 1, 0)][:2]
