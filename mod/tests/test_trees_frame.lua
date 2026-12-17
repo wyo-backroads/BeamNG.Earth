@@ -186,7 +186,7 @@ local driveKb = 0
 if BENCH then collectgarbage('collect'); collectgarbage('stop'); driveKb = collectgarbage('count') end
 if BENCH and os.getenv('PROFILE') == '1' then
   local prof = require('jit.p')
-  prof.start(os.getenv('PMODE') or 'Fl', '/tmp/claude-1000/s/029271729282/scratchpad/trees.prof')
+  prof.start(os.getenv('PMODE') or 'Fl', os.getenv('TREE_PROFILE') or 'trees.prof')
   drive(DRIVE)
   prof.stop()
 else

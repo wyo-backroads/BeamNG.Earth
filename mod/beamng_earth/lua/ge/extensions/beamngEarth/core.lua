@@ -1490,6 +1490,7 @@ local function onMessage(msg)
   elseif t == 'hello' then
     st.roadPatch = msg.roadPatch == 1
     if not st.roadPatch and M._roadstate and not M._roadstate.reset(true) then M._stopRoadState() end
+    M._frPerf = msg.frPerformance and {at=0,frames=0,total=0,peak=0} or nil
     M._cliffsAvailable = msg.cliffs and msg.cliffs.available == true or false
     M._cliffsDebug = msg.cliffs and msg.cliffs.debug == true or false     -- (server BNE_CLIFFS_DEBUG)
     require('beamngEarth/clifftalus').configure(msg.cliffs)
@@ -3269,7 +3270,28 @@ function M._psum.frame(ms, hrec)
   local summary = ps.mod.take(st.clock, perflog.takeDrops)
   if summary then net.send({ type = 'perf_summary', summary = summary }) end
 end
+function M._frSample(p)
+  local r, f = roads.status(), farfield.stats()
+  local contact = require('beamngEarth/cliffcontact')
+  local sample = { client=true, frameMeanMs=p.total/p.frames, frameMaxMs=p.peak, frames=p.frames,
+    roadTiles=r.tiles, roadMeshes=r.roadMeshes, roadQueued=r.queued, roadDeleting=r.deleting, decks=r.decks,
+    buildingTiles=r.buildings, barriers=r.guardrailForestRows, solidAround=r.solidAround,
+    treeItems=trees.itemCount(), created=trees.made, removed=trees.removed,
+    farLive=f.live, farOld=f.old, farDeleting=f.deleting, farQueued=f.queued, farFailed=f.failed,
+    imports=f.imports, exactMiss=f.exactMiss, materials=f.materials, materialCreates=f.materialsCreated,
+    retexture=f.retex, spareTexels=f.spareTexels, contact=contact.ready, patches=M._enginepatches.states() }
+  log('I','beamngEarth','FR421 '..jsonEncode(sample))
+end
+
 local function perfFrame(ms, hrec)
+  local p = M._frPerf
+  if p then
+    p.frames, p.total, p.peak = p.frames+1, p.total+ms, math.max(p.peak,ms)
+    if st.clock>=p.at then
+      pcall(M._frSample,p)
+      p.at,p.frames,p.total,p.peak = st.clock+10,0,0,0
+    end
+  end
   local lines = perflog.frame(ms, st.clock, perfContext, hrec, marks, perfEngine)
   M._resourcewatch.tick(st.clock)
   pcall(M._psum.frame, ms, hrec)

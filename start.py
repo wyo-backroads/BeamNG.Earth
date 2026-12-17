@@ -220,7 +220,26 @@ def run_restarting(cmd, user_dir, base_env, run=None, limiter=None, pick=None, m
         if not first and ids:
             install.say("  Experimental features on (the settings page): " + ", ".join(ids))
         first = False
-        code = run(cmd, server_log_path(), env)
+        report, thread = None, None
+        log_path = server_log_path()
+        if env.get("BNGEARTH_PERF_REPORT") == "1":
+            import datetime
+            import threading
+            import frperf
+            folder = os.path.join(ROOT, "performance", datetime.datetime.now().strftime("%Y%m%d-%H%M%S-%f"))
+            try:
+                report = frperf.Session(folder, mod_dir or user_dir, env, log_path)
+                thread = threading.Thread(target=report.run, daemon=True)
+                thread.start()
+                install.say("  Local performance report " + folder)
+            except (ValueError, OSError) as error:
+                install.say(f"  Performance report unavailable {error}")
+        try:
+            code = run(cmd, log_path, env)
+        finally:
+            if thread:
+                report.stop.set()
+                thread.join(3)
         if not sr.wants_restart(code):
             return code
         if not limiter.allow(time.time()):

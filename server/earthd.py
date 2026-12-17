@@ -79,6 +79,7 @@ import shutil  # noqa: E402
 import collections  # noqa: E402
 import threading  # noqa: E402
 import time  # noqa: E402
+import frperf  # noqa: E402
 from collections import OrderedDict, deque  # noqa: E402
 import concurrent.futures  # noqa: E402
 import multiprocessing  # noqa: E402
@@ -5165,6 +5166,7 @@ class Server:
             return self.late_pool
         return self.block_pools[lane][0] if self.block_pools and progress is None else None
 
+    @frperf.timed("terrainJob")
     def make_heightmap(self, anchor, cx, cy, progress, lane=LANE_REQUEST, queued_at=None):
         """Worker thread: build and write one 1024² terrain. The follow / prefetch blocks (no progress
         callback) build in the block process when there is one; the anchor's first block here, so its
@@ -11277,6 +11279,8 @@ class Connection:
                                  ("contactMode", "BNE_FR_CLIFF_MODE")):
                     if os.environ.get(var):
                         m["cliffs"][key] = os.environ[var]
+            if frperf.ENABLED:
+                m["frPerformance"] = True
             if budget.TIER in ("lean", "emergency"):    # (a low-memory machine: the mod warns on the emergency tier)
                 m["memoryTier"] = budget.TIER
                 note = budget.memory_notice(tier_=budget.TIER)
@@ -14391,6 +14395,15 @@ async def main_async(args, restart=None):
     memwatchmod.start()
     server.boost_cpus, server.catchup_cpus = lend_sets(getattr(args, "load_boost", "on"), server.server_cpus,
                                                        server.game_cpus)
+
+    if frperf.ENABLED:
+        def sample_france():
+            try:
+                print("FR421 " + json.dumps(frperf.server_sample(server, args)), flush=True)
+            except Exception:
+                log.warning("France performance snapshot unavailable")
+            asyncio.get_running_loop().call_later(10, sample_france)
+        sample_france()
 
     async def net_log():
         while True:
