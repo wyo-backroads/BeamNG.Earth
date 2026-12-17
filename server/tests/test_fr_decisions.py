@@ -108,6 +108,35 @@ class ChanourdieTest(unittest.TestCase):
         remaining = frdecisions.placements(FRAME, ctx, BOX, flat, existing=signs[:1])
         self.assertEqual([s['id'] for s in remaining], [signs[1]['id']])
 
+    def test_welded_taper_retries_one_step_upstream_before_tile_ownership(self):
+        line = np.array([[-500., 0., 0.], [0., 0., 0.]])
+        lat, lon, _ = FRAME.enu_to_geodetic(*line.T)
+        span = dict(way=WAY, start=0, end=1, lanes=2, link=False, tunnel=False, bridge=False, kmh=90)
+        self.row.update(verified=False, lane_confidence='unknown', straight=0,
+                        spans=[span], approach=np.c_[lon, lat].tolist())
+        spec = self.sp._replace(deck=False, link=False, width=11.)
+        pavement = signroads.Pavements([(f'osm:w{WAY}:end', spec, line, 11.)])
+        ctx = SimpleNamespace(pavements=lambda *a: pavement)
+
+        def advances():
+            return [s for a, b in ((-500., -155.), (-155., 10.))
+                    for s in frdecisions.placements(FRAME, ctx, (a, -100., b, 100.), flat)
+                    if s['fr_stage'] == 'advance']
+
+        original, = advances()
+        self.assertEqual(original['distance'], '150 m')
+        # The ordinary station and every shorter trial fall inside the widening.
+        taper = np.array([[-154., -25.], [-103., -25.], [-103., 5.], [-154., 5.], [-154., -25.]])
+        pavement.welded = lambda _: (taper,)
+        moved, = advances()
+        self.assertEqual(moved['id'], original['id'])
+        self.assertEqual(moved['branches'], original['branches'])
+        self.assertEqual(moved['distance'], '160 m')
+        self.assertEqual(moved['fr_station_m'], 160)
+        # The extra attempt is bounded even with usable pavement farther away.
+        taper[taper[:, 0] == -154., 0] = -165.
+        self.assertFalse(advances())
+
     @patch('franceroads.ON', True)
     @patch('euguardrails.enabled', return_value=True)
     def test_correct_only_paint_of_exact_verified_span(self, _):

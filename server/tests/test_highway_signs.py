@@ -20,6 +20,7 @@ import earthd
 import geotiles
 import highwaysigns
 import milemarkers
+import mapgeom
 import railtags
 import signshards
 import roads
@@ -45,13 +46,22 @@ class FakeTags:
         return [o for o in self.objects if lon0 <= o['lon'] <= lon1 and lat0 <= o['lat'] <= lat1]
 
 
+class CompleteRoadMap(FakeMapData):
+    """A valid map with no roads outside the first cell. Missing layers would correctly defer caching."""
+    def roads_product_dir(self, key, name):
+        return None
+
+    def cell(self, key, layers=(), kind="demand"):
+        return SimpleNamespace(layers={"roads": self.feats if key == self.first else mapgeom.empty("roads")})
+
+
 def fixture(raw_dir):
     f = features([[(-1900., 100.), (700., 100.)], [(0., 100.), (100., -20.), (200., -100.)]],
                  ['motorway', 'motorway'], ids=['osm:w10:0', 'osm:w20:0'])
     f.rules['oneway'] = rules([(0, 1.), (1, 1.)], 'float')
     f.rules['subclass'] = rules([(1, 'link')])
     f.attrs['osm_lanes'] = np.array([2., 1.])
-    md = FakeMapData(f, roads.cells_of_tile(FRAME, 0, 0)[0])
+    md = CompleteRoadMap(f, roads.cells_of_tile(FRAME, 0, 0)[0])
     md.cache_dir, md.fetcher = raw_dir, None
     main, ramp = f.parts(0)[0][0], f.parts(1)[0][0]
     exit_obj = dict(id=-20, lon=float(ramp[0][0]), lat=float(ramp[0][1]), tags={}, ways=[],
@@ -218,7 +228,9 @@ class StreamingTest(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(self.temp.cleanup)
         self.tracker = signstream.Tracker()
         self.addCleanup(self.tracker.close)
-        self.conn = SimpleNamespace(s=SimpleNamespace(out_dir=self.temp.name), sent=[])
+        # This tracker represents a connected client after the matching vegetation handshake.
+        self.conn = SimpleNamespace(s=SimpleNamespace(out_dir=self.temp.name), sent=[],
+                                    veg_overhaul=earthd.vegoverhaul.ON)
         self.conn.send = self.conn.sent.append
         self.pending = []
         def queue(*args):

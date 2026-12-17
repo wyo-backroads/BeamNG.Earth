@@ -583,6 +583,14 @@ def placements(frame, context, box, elev, chunks=(), left_hand=False, existing=(
                                             final=stage == 'final')
                 if sign is None:
                     record(reason, stage, distance)
+                    # A welded taper can take the old verge and every shorter
+                    # station. After the normal trials, allow one step upstream
+                    # on this same open span. Keep the actual lead on the face.
+                    if (reason == 'roadside_clearance' and stage == 'advance' and distance == distances[0]
+                            and not overhead and not row.get('verified') and not span['bridge']
+                            and getattr(paved, 'welded', None) is not None
+                            and distance + 10 <= MAX_LEAD and length - distance - 10 >= arc[span['start']]):
+                        trials.append(distance + 10)
                     continue
                 if euguardrails.country_at(frame, sign['centre']) != 'FR':
                     record('outside_france', stage, distance)
