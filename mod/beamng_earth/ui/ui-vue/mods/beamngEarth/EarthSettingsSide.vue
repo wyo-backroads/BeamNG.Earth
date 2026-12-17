@@ -10,19 +10,20 @@
       and take effect when you load it.</div>
 
     <div class="earth-help">
-      <div class="earth-help-title">{{ help ? help.name : "" }}</div>
-      <div class="earth-help-text">{{ help ? help.desc : "Point at a setting to see what it does." }}</div>
-      <div v-if="help && help.note" class="earth-note">{{ help.note }}</div>
+      <div class="earth-help-title">{{ help ? localized(help.name) : "" }}</div>
+      <div class="earth-help-text">{{ help ? localized(help.desc) : "Point at a setting to see what it does." }}</div>
+      <div v-if="help && help.note" class="earth-note">{{ localized(help.note) }}</div>
     </div>
 
     <div class="earth-side-buttons">
-      <BngButton :accent="ACCENTS.outlined" @click="showWelcome">Welcome page</BngButton>
-      <BngButton v-if="back" :accent="ACCENTS.main" @click="close">Back</BngButton>
+      <BngButton :accent="ACCENTS.outlined" @click="showWelcome">{{ localized('Welcome page') }}</BngButton>
+      <BngButton v-if="back" :accent="ACCENTS.main" @click="close">{{ localized('Back') }}</BngButton>
     </div>
   </div>
 </template>
 
 <script setup>
+import { localized } from "./earthSettingsStore.js"
 import { onMounted, onUnmounted } from "vue"
 import { BngButton, BngCardHeading, ACCENTS } from "@/common/components/base"
 import {

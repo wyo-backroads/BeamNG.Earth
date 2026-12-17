@@ -727,10 +727,18 @@ export function close() {
 }
 
 // The poll, while any settings page is open (started / stopped by each: a count)
+import { startLocalization, criticalText } from "./i18n.js"
+import labels from "./sceneryLabels.js"
+let stopLang = null
+export function localized(text) {
+  const key = Object.hasOwn(labels, text) && labels[text]
+  return key ? criticalText(key, text) : text
+}
 let users = 0
 let pollTimer = null
 export function startPolling() {
   if (users++ === 0) {
+    stopLang = startLocalization()
     if (!Object.keys(config.value).length) config.value = { ...defaultSettings }
     refresh()
     pollTimer = setInterval(refresh, 2000) // status lines while a page is open
@@ -738,6 +746,8 @@ export function startPolling() {
 }
 export function stopPolling() {
   if (--users <= 0) {
+    stopLang?.()
+    stopLang = null
     users = 0
     if (pollTimer) clearInterval(pollTimer)
     pollTimer = null

@@ -483,3 +483,35 @@ INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
 CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
 ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 POSSIBILITY OF SUCH DAMAGE.
+
+
+## Scenery 4.2.2 additions
+
+New Zealand scenery from TecnaGamer/BeamNG.Earth #1574, adapted to the Scenery runtime. Settings labels use a subset of the following catalogs. Upstream testing notes describe the original project.
+
+## Interface translations
+
+These are BeamNG.Earth translations contributed in PR #1484, based on the mod's English text.
+The locale codes match BeamNG.drive so language selection works with the game. The translation
+work used AI assistance. The Polish in-game check covered the interface and key gameplay flows.
+
+| Locale | Contributor | Translation source | Language review |
+|---|---|---|---|
+| `de-DE` | ProGraMajster | AI-assisted translation from English | Native-speaker review pending |
+| `es-ES` | ProGraMajster | AI-assisted translation from English | Native-speaker review pending |
+| `es-419` | ProGraMajster | AI-assisted translation from English | Native-speaker review pending |
+| `fr-FR` | ProGraMajster | AI-assisted translation from English | Native-speaker review pending |
+| `ja-JP` | ProGraMajster | AI-assisted translation from English | Native-speaker review pending |
+| `ko-KR` | ProGraMajster | AI-assisted translation from English | Native-speaker review pending |
+| `pl-PL` | ProGraMajster | AI-assisted translation from English | Manual in-game check by the contributor. Full catalog review pending |
+| `pt-BR` | ProGraMajster | AI-assisted translation from English | Native-speaker review pending |
+| `pt-PT` | ProGraMajster | AI-assisted translation from English | Native-speaker review pending |
+| `ru-RU` | ProGraMajster | AI-assisted translation from English | Native-speaker review pending |
+| `zh-Hans` | ProGraMajster | AI-assisted translation from English | Native-speaker review pending |
+| `zh-Hant` | ProGraMajster | AI-assisted translation from English | Native-speaker review pending |
+
+
+| Reference | Source | Purpose | License |
+|---|---|---|---|
+| LINZ aerial imagery (`s3://nz-imagery`, read once while developing; not downloaded by the game) | Toitū Te Whenua Land Information New Zealand | New Zealand's roof colour proportions (`NZ_ROOF_PAINTS`): 5,359 roofs in nine towns; only the proportions and median colours are in the code | CC BY 4.0 | "LINZ aerial imagery (CC BY 4.0)" | in use (2026-11-27) |
+| Mapillary street-level imagery (viewed once while developing; no photos kept or distributed) | Mapillary (Meta) | New Zealand's wall colour and material proportions (`NZ_WALL_PAINTS`, `NZ_HOUSE_WALLS`, `NZ_HOUSE_BRICK`): noted by eye for 260 houses in nine towns' suburbs (colours from the 220 not brick) | photos CC BY-SA 4.0; viewing through the API for this use confirmed by Mapillary support (2026-11) | "Building colour proportions derived from street-level imagery on Mapillary (https://www.mapillary.com)" | in use (2026-11-28) |
