@@ -418,7 +418,12 @@ FS.fileExists = realExists
 farfield.onSwap(swap(1, 401, { '0_50_50', '0_51_50' }))
 step(free, camNorth)
 T.check(obj('0_50_50').pos.z == 2, 'the newer far_tile of a key wins')
-T.check(farfield.stats().failed == 1 and farfield._tile('0_51_50') ~= nil, 'failed add counted, group not stuck')
+T.check(farfield.stats().failed == 1 and farfield._tile('0_51_50') == nil, 'failed add never live')
+T.check((farfield.takeMissing() or {})[1]=='0_51_50', 'failed add requested again')
+farfield.onTile(tile(1, 0, 51, 50))
+farfield.onSwap(swap(1, 402, { '0_51_50' }))
+for i=1,4 do step(free, camNorth) end
+T.check(farfield._tile('0_51_50') and not farfield._tile('0_51_50').failed, 'healthy resend recovers')
 -- stale anchor messages are ignored
 farfield.onTile(tile(7, 0, 60, 60)); farfield.onSwap(swap(7, 1, { '0_60_60' }))
 step(free, camNorth)
