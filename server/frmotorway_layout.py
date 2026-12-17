@@ -13,6 +13,7 @@ import threading
 import time
 
 import numpy as np
+import frsignsurface
 import dnp
 import guidesight
 
@@ -289,7 +290,7 @@ def mount_guide(frame, sign, match, pavements, elev, chunks, stacks, *, full_spa
                     width=width, height=height, fr_deck=True, fr_advance_arm=arm)
     start = max(edge+1.25, board+width/2+.70)
     arm_left = -width/2 + .15
-    outlines = exitsigns._outlines(pavements)
+    outlines = frsignsurface.outlines(pavements, at)
     if full_span:
         from frgantries import fit_ground
 
@@ -950,7 +951,7 @@ def median_position(frame, pavements, near, opposite, width, right, panel_width,
     if edge-other_edge < 1.10:
         return None
     centre = near[6]+right*(edge+other_edge)/2
-    outlines = exitsigns._outlines(pavements)
+    outlines = frsignsurface.outlines(pavements, centre)
     radius = panel_width/2+.5
     if not exitsigns._clear(centre, .55, outlines) or exitsigns._on_deck(centre, chunks, radius):
         return None
@@ -1009,7 +1010,7 @@ def confirmation(frame, obj, pavements, q, travel, area, elev, chunks, found=Non
         edge = lane_edge(near, width, right)
         centres = (at+right*(edge+verge+plan['width']/2) for verge in (2., 1.35, .8, 3., 4., 5.5, 7., 9., 11., 13.))
     side = -1 if opposite is not None else 1
-    outlines = exitsigns._outlines(pavements)
+    outlines = frsignsurface.outlines(pavements, at)
     for centre in centres:
         if opposite is None and (not exitsigns._clear(centre, plan['width']/2+.5, outlines)
                                  or exitsigns._on_deck(centre, chunks, plan['width']/2+1.)):

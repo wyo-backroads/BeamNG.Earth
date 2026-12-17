@@ -82,6 +82,30 @@ class FrenchRailProfile(unittest.TestCase):
             np.testing.assert_allclose(edge[:,0], -side*np.array([6.04,6.67,6.67]))
             self.assertTrue(np.all(np.abs(edge[1:,0]) > 6.07 + .18))
 
+    def test_tapered_ramp_pairing_uses_the_actual_source_axis(self):
+        from test_fr_link_medians import pair
+        import frshoulders
+        link = pair()[0][1]
+        threshold = frmedians.link_width(link) + frmedians.LINK_MAX_GAP_M
+        for spacing, independent in ((threshold + .6, True), (threshold - .6, False)):
+            paths = pair(spacing)
+            key, spec, line, _ = paths[0]
+            shoulder = frshoulders.Context(paths, ())
+            verge = np.array([[0., spec.width/2. + 2.5, 0.]])
+            keep, _ = shoulder.keep(key, spec, line, np.array([160.]), 1, verge,
+                                    np.array([[0., 1.]]), np.array([0]))
+            self.assertEqual(keep.tolist(), [independent])
+
+    def test_inward_support_retry_cannot_enter_widened_pavement(self):
+        import furniture
+        points = np.array([[[0., 6., 0.], [-1.5, 6., 0.], [1.5, 6., 0.]]])
+        clearance = furniture.RoadClearance([(5.4, LINE[:, :2])])._fast
+        def ground(xyz):
+            return np.where(xyz[:, 1] > 5.7, -1., 0.)
+        samples = (points, -np.ones((1, 3)), np.array([[0., 1., 0.]]), ground, 1.)
+        self.assertTrue(eu.fit_french_verge(*samples)[2][0])
+        self.assertFalse(eu.fit_french_verge(*samples, widened=clearance)[2][0])
+
     def test_reject_orphan_mapped_wedges(self):
         def raw(group,x,rank):
             return [group,x,2.,0.,0.,0.,.9,rank, 1.,0.,0.,0.,1.,0.,0.,0.,1.]

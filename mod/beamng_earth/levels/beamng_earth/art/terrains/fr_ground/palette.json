@@ -226,5 +226,15 @@
     "aoMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png",
     "baseColorDetailTex": "/levels/beamng_earth/art/terrains/bngEarth_fr_plowed_b.png",
     "normalDetailTex": "/levels/beamng_earth/art/terrains/bngEarth_fr_plowed_nm.png"
+  },
+  "bngEarthGroundBush": {
+    "baseColorDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/litter_b.png",
+    "normalDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/litter_nm.png",
+    "roughnessDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png",
+    "aoDetailTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png",
+    "baseColorMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/meadow_macro_b.png",
+    "normalMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/meadow_macro_nm.png",
+    "roughnessMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png",
+    "aoMacroTex": "/levels/beamng_earth/art/terrains/fr_ground/neutral.png"
   }
 }

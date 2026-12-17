@@ -1,5 +1,15 @@
 """Build Paris Métro sidewalk stair mouths and two original Art Nouveau entrances."""
 
+try:
+    import npyfirst  # noqa: F401  (apply the server's numerical guard before NumPy)
+except ModuleNotFoundError as exc:
+    if exc.name != "npyfirst":
+        raise
+    if __package__:
+        from . import npyfirst  # noqa: F401
+    elif __name__ == "__main__":
+        raise
+
 import json
 import math
 from pathlib import Path

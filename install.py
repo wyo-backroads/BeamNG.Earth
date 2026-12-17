@@ -286,7 +286,7 @@ def ensure_mod_active(user_dir):
     return True
 
 
-def ensure_mods_not_disabled(user_dir):
+def ensure_mods_not_disabled(user_dir, *, tester=False):
     """Undo the game's "mods disabled after an update" (settings/settings.json disableModsAfterUpdate): after a game
     update BeamNG turns every mod off, and the setting keeps them all off at every start until the player turns them
     back on in the main menu, so BeamNG.Earth's level was simply missing (Discord, 2026-11-04/05: "the mods were
@@ -300,6 +300,10 @@ def ensure_mods_not_disabled(user_dir):
     except (OSError, ValueError):
         return False
     if not isinstance(data, dict) or data.get("disableModsAfterUpdate") is not True:
+        return False
+    if tester:
+        say("BeamNG.drive has disabled all mods after an update. Enable them in the game's mod manager "
+            "before entering BeamNG.Earth. The France tester leaves global settings alone.")
         return False
     data["disableModsAfterUpdate"] = False
     tmp = path + ".bnge-tmp"
@@ -328,9 +332,12 @@ def install_mod(user_dir, assume_yes, dry_run, quiet=False, game_running=False, 
         fail(f"the mod folder is missing: {MOD_SRC}\n  Run install.py from the unzipped BeamNG.Earth folder.")
     dest = os.path.join(user_dir, "mods", "unpacked", MOD_NAME)
     packed = os.path.join(user_dir, "mods", MOD_NAME + ".zip")
+    tester = bool(os.environ.get("BNGE_FRANCE_PROFILE"))
     if os.path.isfile(packed):
+        if tester and not dry_run:
+            fail(f"Two copies of BeamNG.Earth would load. Move {packed} out of mods and run the France tester again.")
         say(f"Note: there is also a zipped copy at {packed}; remove it so the game does not load two versions.")
-    if not dry_run and not game_running and ensure_mods_not_disabled(user_dir):
+    if not dry_run and not game_running and ensure_mods_not_disabled(user_dir, tester=tester):
         say("Mods: BeamNG.drive had turned all mods off after its update; turned them back on (as its main menu's "
             "\"enable mods\" button does).")
     enabled = not dry_run and ensure_mod_active(user_dir)
@@ -347,6 +354,8 @@ def install_mod(user_dir, assume_yes, dry_run, quiet=False, game_running=False, 
             note(f"Mod: already up to date in {dest}")
             return "enabled" if enabled else "current"
         if not (assume_yes and quiet) and not ask(f"Mod: an older copy is installed in {dest}. Replace it?", assume_yes):
+            if tester:
+                fail("The installed mod was kept. Select a separate tester user folder to install this build.")
             note("Mod: kept the installed copy (it may not match this server version).")
             return "kept"
         if dry_run:
@@ -642,6 +651,10 @@ def freeze_cliff_choice(user_dir, settings=None, env=None):
         if server not in sys.path:
             sys.path.insert(0, server)
         import cliffsettings
+        if env.get("BNGE_FRANCE_PROFILE"):
+            import frtester
+            import experimental
+            settings = frtester.overlay(experimental.read_settings(user_dir) if settings is None else settings, env)
         return cliffsettings.frozen_env(dict(env, BNGE_USER_DIR=user_dir), settings)
     except Exception:
         env["BNGEARTH_CLIFF_CHOICES"] = "{}"        # (cliffsettings.CHOICES_ENV: the defaults; env is canonical: a
@@ -662,6 +675,10 @@ def main():
     if sys.version_info < MIN_PY:
         fail(f"Python {MIN_PY[0]}.{MIN_PY[1]} or newer is needed (this is {sys.version.split()[0]}). "
              "Get it from https://www.python.org/downloads/")
+    if os.environ.get("BNGE_FRANCE_PROFILE") and not args.dry_run:
+        from launcher import game_still_running, server_port_busy
+        if server_port_busy() or game_still_running():
+            fail("Close BeamNG.drive and the previous world server before installing the France tester.")
     say(f"BeamNG.Earth {version()} installer")
     say("")
     user_dir = choose_user_dir(args)
@@ -679,6 +696,9 @@ def main():
         setup_venv(args.dry_run)
     save_config(user_dir, args.dry_run)
 
+    if os.environ.get("BNGE_FRANCE_PROFILE"):
+        say("France tester setup complete. Keep this window open during the drive.")
+        return
     launcher = "run_server.bat (double-click it)" if IS_WIN else "./run_server.sh"
     say("")
     say("Done. Next:")

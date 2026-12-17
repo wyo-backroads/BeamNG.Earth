@@ -7,6 +7,16 @@ links, with a short final connection to an exact matching OSM place centre.
 Run with an OSM extract or the trusted local sign-builder ways/nodes pickles.
 Requires numpy, scipy, and osmium for the extract mode.
 """
+try:
+    import npyfirst  # noqa: F401  (apply the server's numerical guard before NumPy)
+except ModuleNotFoundError as exc:
+    if exc.name != "npyfirst":
+        raise
+    if __package__:
+        from . import npyfirst  # noqa: F401
+    elif __name__ == "__main__":
+        raise
+
 import argparse
 from bisect import bisect_left
 from collections import defaultdict

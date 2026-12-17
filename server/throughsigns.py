@@ -341,7 +341,7 @@ def dimensions(content):
     return min(10., max(5.8, longest+.9, header+.8)), 3.7+max(0, len(content['names'])-1)*.88
 
 
-def _span_road_z(frame, pavements, at_xy, travel, offsets, elev, chunks):
+def _span_road_z(frame, pavements, at_xy, travel, offsets, elev, chunks, *, extra=()):
     """Highest pavement under a proposed shared beam, or None over a deck."""
     left, right = offsets
     across = np.array([travel[1], -travel[0]])
@@ -351,8 +351,9 @@ def _span_road_z(frame, pavements, at_xy, travel, offsets, elev, chunks):
             return None
     samples = [0.]
     outlines = signs._outlines(pavements)
-    for i in signs._near_rows(pavements, at_xy, max(abs(left), abs(right))):
-        for lo, hi in signs._spans(outlines[i], at_xy, travel, across):
+    near = signs._near_rows(pavements, at_xy, max(abs(left), abs(right)))
+    for poly in [*(outlines[i] for i in near), *extra]:
+        for lo, hi in signs._spans(poly, at_xy, travel, across):
             lo, hi = max(lo, left), min(hi, right)
             if hi > lo:
                 samples.extend(np.linspace(lo, hi, int(np.ceil(hi-lo))+1))

@@ -12,7 +12,9 @@ goto checkinstall
 :plainpython
 python install.py
 :checkinstall
+if errorlevel 1 goto install_failed
 if exist ".venv\Scripts\python.exe" goto run
+:install_failed
 echo.
 echo The installer did not finish. Install Python 3.10+ from https://www.python.org/downloads/
 echo (tick "Add python.exe to PATH"), then double-click run_server.bat again.

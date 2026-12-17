@@ -84,12 +84,22 @@ def digest(b):
 
 # try598 (627722d5)'s Python buildings.py on this digest()
 DIGEST = "09454b3b7c9438ea061efd7037226bc2ff3d3b51ef3cfda795afaefa22ccf82d"
+# France 22c742b8, same 400 specs with closed roof edges and registered roof finishes.
+FRANCE_DIGEST = "21e1bec7e36e2957291221c75b8b9ec2c1caf809cb55daf7d953ffa8828700c5"
 
 
 class BldMeshTest(unittest.TestCase):
-    @mock.patch.object(bld, "_box_roof_edges", lambda *_: None)  # The render closure is covered in test_buildings.
+    @mock.patch.object(bld, "_box_roof_edges", lambda *_: None)
     def test_pieces_match_try598(self):
-        self.assertEqual(digest(bld), DIGEST)
+        # try598 registered only the tinted keys. The fixture's bare ROOF_TILES
+        # therefore reached the fallback lookup. Recreate that input palette.
+        with mock.patch.dict(bld.LOOKS):
+            bld.LOOKS.pop(bld.ROOF_TILES)
+            self.assertEqual(digest(bld), DIGEST)
+
+    def test_pieces_match_france_with_roof_finishes_and_closed_edges(self):
+        self.assertEqual(bld.LOOKS[bld.ROOF_TILES], bld.LOOKS[bld.ROOF_TILES + "|0"])
+        self.assertEqual(digest(bld), FRANCE_DIGEST)
 
     def test_mesh_ops(self):
         m = bld.Mesh()

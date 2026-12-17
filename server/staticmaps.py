@@ -142,3 +142,36 @@ def mapped(path, decode):
         return _map(f)
     except (OSError, ValueError):
         return decode()
+
+
+def decode_png(path, size, mode, dtype):
+    """The PNG at path as an array of dtype, its header checked first (Codex r1 P3 on #1545): the format PNG, the size
+    (width, height) and the mode those of the map the caller reads, else a ValueError before a pixel is decoded (a
+    wrong or swapped file never reaches the rules, nor a decode of a size nobody expects). A missing file raises
+    FileNotFoundError."""
+    from PIL import Image
+    with Image.open(path) as im:
+        if im.format != "PNG":
+            raise ValueError(f"staticmaps: {os.path.basename(path)} is {im.format}, not a PNG")
+        if tuple(im.size) != tuple(size):
+            raise ValueError(f"staticmaps: {os.path.basename(path)} is {im.size[0]} x {im.size[1]}, "
+                             f"not {size[0]} x {size[1]}")
+        if im.mode != mode:
+            raise ValueError(f"staticmaps: {os.path.basename(path)} is mode {im.mode}, not {mode}")
+        return np.ascontiguousarray(np.asarray(im, dtype))
+
+
+def points(lat, lon):
+    """lat, lon as float64 arrays of the same shape (a ValueError when they differ: a short list never broadcasts or
+    pairs a point with another's longitude)."""
+    lat, lon = np.asarray(lat, np.float64), np.asarray(lon, np.float64)
+    if lat.shape != lon.shape:
+        raise ValueError(f"staticmaps: {lat.shape} latitudes, {lon.shape} longitudes")
+    return lat, lon
+
+
+def expect(a, shape, dtype, name):
+    """a checked to be shape and dtype (the decoded or memory-mapped map), else a ValueError naming it."""
+    if tuple(a.shape) != tuple(shape) or a.dtype != np.dtype(dtype):
+        raise ValueError(f"staticmaps: {name} is {a.dtype} {tuple(a.shape)}, not {np.dtype(dtype)} {tuple(shape)}")
+    return a

@@ -27,6 +27,12 @@ from test_roads import FRAME, LAT, LON, M_LAT, M_LON, features  # noqa: E402
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
+def loaded_cells(layers):
+    """These synthetic maps are fully loaded. A missing road layer (None) would defer publication until retry."""
+    empty = features([], [])
+    return lambda key: layers.get(key, empty)
+
+
 def scene(twin2=False):
     """(the west cell's Features, the east cell's, the boxes near deck a and deck b): a bridge chain over a map cell's
     east edge (a, b end to end), a twin beside it (one deck), a ramp ending on deck a (a T), a street under it, and an
@@ -276,7 +282,7 @@ class GroupsTest(unittest.TestCase):
                         levels=[(0, 1.0, 0.0, 1.0)], ids=["p"])
         eastf = features([[(east + w / 2 + 1.0, -100), (east + w / 2 + 1.0, 100)]], ["primary"],
                          levels=[(0, 1.0, 0.0, 1.0)], ids=["q"])
-        cell_fn = lambda key: west if key == home else eastf if key == ekey else None      # noqa: E731
+        cell_fn = loaded_cells({home: west, ekey: eastf})
         flat = lambda la, lo: np.full(np.shape(la), 10.0)             # noqa: E731
         got = []
         for first in ((east - 20, -20, east - 2, 20), (east + 2, -20, east + 20, 20)):
@@ -313,7 +319,7 @@ class GroupsTest(unittest.TestCase):
             self.assertGreater(east - xp, 1.1 * (w / 2 + 20.0 + structures.TOUCH_M))     # (past S2a's halo)
             west = features([[(xp, -100), (xp, 100)]], ["primary"], levels=[(0, 1.0, 0.0, 1.0)], ids=["p"])
             eastf = features([[(xq, -100), (xq, 100)]], ["primary"], levels=[(0, 1.0, 0.0, 1.0)], ids=["q"])
-            cell_fn = lambda key, a=west, b=eastf: a if key == home else b if key == ekey else None  # noqa: E731
+            cell_fn = loaded_cells({home: west, ekey: eastf})
 
             def specs(feats, wide=wide):
                 return [s._replace(width=wide) if s is not None and str(feats.ids[i]) == "q" else s
@@ -351,7 +357,8 @@ class GroupsTest(unittest.TestCase):
         lines = [[(xs[i] + (xs[i + 1] - xs[i]) * t / 8, y) for t in range(9)] for i in range(7)]
         ids = [f"c{i}" for i in range(7)]
         feats = features(lines, ["primary"] * 7, levels=[(i, 1.0, 0.0, 1.0) for i in range(7)], ids=ids)
-        cell_fn = lambda key: feats if key.y == home.y and key.z == home.z else None      # noqa: E731
+        empty = features([], [])
+        cell_fn = lambda key: feats if key.y == home.y and key.z == home.z else empty     # noqa: E731
         flat = lambda la, lo: np.full(np.shape(la), 10.0)             # noqa: E731
         got = []
         for budget, box in ((roads.CHAIN_HALO_CELLS, (xs[0], y - 10, xs[0] + 50, y + 10)),
@@ -561,7 +568,7 @@ def end_on_scene():
     fy.attrs["osm_layer"] = np.array([1.0, 2.0])
     fyn = features([a, g], ["primary", "residential"], flags=[(0, "is_bridge")], ids=["A", "G"])
     fyn.attrs["osm_layer"] = np.array([1.0, np.nan])
-    cell_fn = lambda key: fy if key == ykey else fyn if key == ynkey else None      # noqa: E731
+    cell_fn = loaded_cells({ykey: fy, ynkey: fyn})
     boxes = {"A": (xm - 5, y_n + 350, xm + 5, y_n + 360), "B": (xm + 250, y_n - 9, xm + 260, y_n - 3)}
     return cell_fn, boxes, [fy, fyn]
 

@@ -178,5 +178,14 @@
   "scope": "content",
   "zstd": 17
  },
- "bump": null
+ "bump": {
+  "sha": "e650e3849dc377690d52d22243f57bc59e897025",
+  "why": "France V4.2 requires land.2 for mapped scrub, heath and hedges. Use source layers until a matching compact archive is published.",
+  "code": {
+   "layer_versions": {
+    "land": 2,
+    "roads": 10
+   }
+  }
+ }
 }

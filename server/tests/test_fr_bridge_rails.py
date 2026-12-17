@@ -33,6 +33,49 @@ def geometry(box, source=None):
 @patch('euguardrails.country_at', return_value='FR')
 @patch('euguardrails.enabled', return_value=True)
 class FrenchBridgeRailTest(unittest.TestCase):
+    @staticmethod
+    def _surface(span=20., refine=True):
+        edge = np.array([[0., 7.45], [span, 7.45]])
+        norm = np.array([[0., 1.], [0., 1.]])
+        run = dict(edge=edge, z=np.array([20., 21.]), out=norm, mid=edge,
+                   inner=edge - norm * roadmesh.PARAPET_W, line=edge - norm * roadmesh.PARAPET_W * .5,
+                   ends=edge.tolist(), nose=False, v=None)
+        return dict(deck_runs=[run], fr_edge_clearance=refine, fixed=True,
+                    xy=np.array([[0., -7.45], [span, -7.45], [span, 7.45], [0., 7.45]]),
+                    deck_z=np.array([20., 21., 21., 20.]), deck_depth=1.0, rs_face=True,
+                    T=np.array([[0, 1, 2], [2, 3, 0]]))
+
+    @staticmethod
+    def _crossing(x, z=20.):
+        return dict(n=[[x, -10., z], [x, 20., z]], w=6., m="asphalt")
+
+    def test_surface_clearance_retains_the_unblocked_part_of_a_long_edge(self, *_):
+        deck = self._surface()
+        approach = self._crossing(20.)
+        runs = roadmesh.parapet_runs([deck], ground=[approach])
+        self.assertEqual(len(runs), 1)
+        edge = runs[0]["edge"]
+        np.testing.assert_allclose(edge[:, 0], [0., 16.])
+        np.testing.assert_allclose(runs[0]["z"], [20., 20.8])
+        self.assertEqual(len(deck["deck_runs"][0]["ends"]), 2)
+        source = parts(profile=np.array([[0., 0., 20.], [20., 0., 21.]]))
+        frbridgerails.plan(FRAME, (-1., -9., 21., 9.), runs, source)
+        mesh = roadmesh.deck([deck], (0., 0., 0.), parapets=runs)
+        self.assertIn(frbridgerails.RAIL_STEEL, mesh[3])
+        self.assertTrue(np.isfinite(mesh[0]).all())
+        self.assertLess(mesh[1].max(), len(mesh[0]))
+
+    def test_surface_interior_opening_preserves_access_but_ignores_a_lower_crossing(self, *_):
+        deck = self._surface()
+        runs = roadmesh.parapet_runs([deck], ground=[self._crossing(10.)])
+        self.assertEqual(len(runs), 2)
+        np.testing.assert_allclose([r["edge"][:, 0] for r in runs], [[0., 6.], [14., 20.]])
+        # Probe rows do not add triangles to untouched spans.
+        runs = roadmesh.parapet_runs([deck], ground=[self._crossing(10., z=10.)])
+        self.assertEqual(len(runs), 1)
+        np.testing.assert_array_equal(runs[0]["edge"], deck["deck_runs"][0]["edge"])
+        self.assertEqual(roadmesh.parapet_runs([self._surface(refine=False)], ground=[self._crossing(20.)]), [])
+
     def test_box_rails_share_both_end_sections_and_posts_have_one_owner(self, *_):
         groups = []
         for box in ((-1., -25., 47., 25.), (47., -25., 96., 25.)):

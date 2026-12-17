@@ -1,6 +1,6 @@
 """The German Autobahn signs' own lettering atlas (tools/build_de_autobahn_atlas.py -> server/data/de_sign_font.json,
 de_autobahn/de_letters_o.data.png) and its reader server/deautobahnfont.py: DINish and the RWB/RWBA pictograms in one
-opacity texture with materials of their own; the shared sign atlas untouched."""
+opacity texture with materials of their own. The shared atlas retains its original glyphs alongside the French face."""
 import hashlib
 import json
 import sys
@@ -20,6 +20,42 @@ from tools import package  # noqa: E402
 SCENERY = "levels/beamng_earth/art/shapes/beamngEarth/de_autobahn/"
 MOD = ROOT / "mod/beamng_earth" / SCENERY
 SHARED_ATLAS_SHA = "1c79aa7a8c1c4db4802f69fa444a39e6e813721fdc2c5175ba2fdd8845a4cbdc"   # sign_font.json at d5941c7c
+
+
+TEXTURE_SOURCES = ROOT / "mod/texture_sources/levels/beamng_earth/art/shapes/beamngEarth"
+SHARED_OPACITY = TEXTURE_SOURCES / "regional_signs/sign_font_opacity.data.webp"
+SHARED_FONT = ROOT / "server/data/sign_font.json"
+
+
+def _original_packing(meta, source):
+    """Replay the upstream shelf layout without the additional French motorway face.
+    Use the actual UVs and ink in the shipped source, independent of local font libraries."""
+    width, height = meta["atlas_size"]
+    images = []
+    for face, font in meta["fonts"].items():
+        for char, glyph in font["glyphs"].items():
+            if not any(glyph["uv"]):
+                continue
+            l, b, r, t = glyph["uv"]
+            rect = (round(l * width), round((1-t) * height), round(r * width), round((1-b) * height))
+            images.append((face, char, source.crop(rect)))
+
+    opacity = Image.new("L", (width, height))
+    x = y = row_height = 0
+    pad = 3
+    for face, char, ink in sorted(images, key=lambda item: (-item[2].height, item[0], item[1])):
+        w, h = ink.size
+        if x + w + pad*2 > width:
+            x, y, row_height = 0, y + row_height, 0
+        left, top = x + pad, y + pad
+        opacity.paste(ink, (left, top))
+        meta["fonts"][face]["glyphs"][char]["uv"] = [
+            left / width, 1 - (top + h) / height, (left + w) / width, 1 - top / height]
+        x += w + pad*2
+        row_height = max(row_height, h + pad*2)
+    meta["glyphs"] = meta["fonts"]["legacy"]["glyphs"]
+    payload = (json.dumps(meta, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n").encode("utf-8")
+    return payload, opacity.tobytes()
 
 
 class AtlasTest(unittest.TestCase):
@@ -117,8 +153,39 @@ class MaterialsTest(unittest.TestCase):
             self.assertIn(SCENERY + name, client)
 
     def test_shared_atlas_untouched(self):
-        self.assertEqual(hashlib.sha256((ROOT / "server/data/sign_font.json").read_bytes()).hexdigest(),
-                         SHARED_ATLAS_SHA)
+        meta = json.loads(SHARED_FONT.read_bytes())
+        self.assertEqual(meta["glyphs"], meta["fonts"]["legacy"]["glyphs"])
+        del meta["fonts"]["fr_motorway"]
+        with Image.open(SHARED_OPACITY) as im:
+            self.assertEqual(im.size, tuple(meta["atlas_size"]))
+            original, opacity = _original_packing(meta, im.convert("L"))
+        self.assertEqual(hashlib.sha256(original).hexdigest(), SHARED_ATLAS_SHA)
+        # SHA-256 of the decoded upstream v1.11.4-beta shared opacity source, in L mode.
+        self.assertEqual(hashlib.sha256(opacity).hexdigest(),
+                         "1c2c2901b723bd06b615e54516d73864c8cf414d5fcca77af580d2431693dd75")
+
+    def test_french_motorway_extension(self):
+        fonts = json.loads(SHARED_FONT.read_bytes())["fonts"]
+        extra, l1 = fonts["fr_motorway"], fonts["l1"]
+        self.assertEqual(extra["sha256"], l1["sha256"])
+        self.assertEqual((extra["horizontal_scale"], extra["letter_spacing"]), (0.94, 0.015))
+        self.assertEqual({c: g["advance"] for c, g in extra["glyphs"].items()},
+                         {c: g["advance"] for c, g in l1["glyphs"].items()})
+        # Also pin the V4.2 extension's actual UV positions and the combined source pixels.
+        payload = json.dumps(extra, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        self.assertEqual(hashlib.sha256(payload).hexdigest(),
+                         "73f8ffca41e8a0132ce461c14f49eb0abe9a71c3c59f856aaceecac040292356")
+        with Image.open(SHARED_OPACITY) as im:
+            self.assertEqual(hashlib.sha256(im.convert("L").tobytes()).hexdigest(),
+                             "0fad321dd950ead3efe1cd2d35abc52fe3f8d49f48a5a4a2452cd1c6f9e5ada1")
+
+    def test_german_atlas_matches_official_release(self):
+        # The German atlas stays byte-identical to v1.11.4-beta after normalizing Windows checkout newlines.
+        de_font = (ROOT / "server/data/de_sign_font.json").read_text(encoding="utf-8")
+        self.assertEqual(hashlib.sha256(de_font.encode("utf-8")).hexdigest(),
+                         "b4c6f1cb40a648443d38b0b1ef00339cb024ff7571a29a8f76722495af699c48")
+        self.assertEqual(hashlib.sha256((TEXTURE_SOURCES / "de_autobahn/de_letters_o.data.webp").read_bytes()).hexdigest(),
+                         "52d3e2315f8ebf89f5556794bd9fc8d15210e4a561612e555d1f565094bb94d0")
 
 
 if __name__ == "__main__":

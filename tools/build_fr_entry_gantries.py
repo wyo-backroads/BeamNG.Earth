@@ -1,4 +1,14 @@
 """Index signed French motorway entry forks from pinned OpenStreetMap ways and nodes."""
+try:
+    import npyfirst  # noqa: F401  (apply the server's numerical guard before NumPy)
+except ModuleNotFoundError as exc:
+    if exc.name != "npyfirst":
+        raise
+    if __package__:
+        from . import npyfirst  # noqa: F401
+    elif __name__ == "__main__":
+        raise
+
 import argparse
 from collections import defaultdict
 import json

@@ -91,9 +91,12 @@ class Context:
         # A full 3 m module plus the 45 cm inward support adjustment must stay clear.
         safe = ~self.clear.near(verge[owned, :2], 2.05)
         if spec.link and spec.oneway and side == spec.dir and franceroads.freeway_link(spec):
-            points = verge[owned].copy()
-            points[:, :2] -= normals[owned] * (spec.width / 2 + 1.)
-            return safe & ~self._paired(fid, spec, points, normals[owned]), False
+            # A long speed taper changes both the offset and the verge tangent.
+            # Compare the two source axes at their actual stations. Subtracting
+            # a nominal half width can wrongly reserve an independent ramp.
+            points, axis = furniture._at(line, stations[owned])
+            normals = side * np.c_[-axis[:, 1], axis[:, 0]]
+            return safe & ~self._paired(fid, spec, points, normals), False
         if not spec.oneway or spec.link or spec.cls != 'motorway' or franceroads.paint_layout(spec)[1] != 2:
             return safe, False
         # A built-up or positively identified divided autoroute has a

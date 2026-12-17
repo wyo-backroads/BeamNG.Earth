@@ -278,7 +278,7 @@ class Mesh:
 
     def _town_face(self,plan,style,exit=False):
         w,h,z=plan.width,plan.height,plan.centre;p=plan.profile
-        french = plan.country == 'FR'
+        french = getattr(style, 'country', '') == 'FR'
         bg,edge=COLOUR[style.background],COLOUR[style.border]
         if exit and plan.country in {'FR','MC'}:edge=BLACK
         self.rect(METAL,w+.025,h+.025,z,-.026,p.radius+.01)

@@ -13,7 +13,6 @@ field "speeds", everywhere, not only in the US), render-only, under the highwayS
 from functools import lru_cache
 from concurrent.futures import CancelledError
 import logging
-import threading
 
 import numpy as np
 
@@ -33,7 +32,7 @@ GENERAL_AHEAD_M = (100.0, 200.0, 300.0)
 RANK = {"motorway": 7, "trunk": 6, "primary": 5, "secondary": 4, "tertiary": 3, "unclassified": 2, "residential": 1}
 MARGIN_M = 900.0                # the roads this far round a tile: its junctions and the nearby signs that thin it out
 REPEAT_M = (1609.344, 3218.688)  # a reminder about every mile in town and every two out of it (PR #363's 2 miles)
-CELL_FRAMES = 4                 # anchors a cell keeps its rows for
+CELL_FRAMES = signroads.CELL_FRAMES  # anchors a cell keeps its rows for
 STYLE_MUTCD, STYLE_VIENNA, STYLE_CANADA, STYLE_SWEDEN = 0, 1, 2, 3     # (the kernels draw STYLE_SWEDEN as STYLE_VIENNA)
 # speed_sign_mesh's material indices: white, red, metal, lettering, black (exit.materials.json's)
 MATERIALS = ['bne_exit_white', 'bne_guide_red', 'bne_exit_metal', 'bne_guide_letters_black', 'bne_guide_black']
@@ -50,7 +49,6 @@ C31_POLE_X = -0.05
 C31_D = (0.60, 0.60, 0.90, 0.90)
 # m from the road to the lower edge: the Vienna mesh's mount(), within 1.0-2.0 m (TSFS 2019:74 1 kap. 13 §)
 C31_MOUNT_RURAL, C31_MOUNT_TOWN, C31_MIN_GROUND = 1.52, 2.0, 1.2
-_lock = threading.Lock()
 log = logging.getLogger('earthd.speedsigns')
 
 
@@ -96,14 +94,18 @@ def _limits(feats, i, spec, mph, face):
 def _cell_rows(feats, frame, urban, widths, left_hand, mph, face=STYLE_VIENNA):
     """{fid: (lon/lat line, xy line, meta [half width, dir, rank, urban, link], [(fraction, connector)],
     [(fraction, value)], [(start, end)] off the ground, (zone km/h or 0, class without _link))} of a decoded map cell in
-    frame (kept on the cell, made again when the lane shards join it later: their zones, mapdata._lanes)."""
+    frame (kept on the cell, made again when the lane shards join it later: their zones, mapdata._lanes). Rows made
+    short of something (a level_ranges fault: a stand-in home copy, the lidar rule; a stand-in layer itself) are kept on
+    the layer's short side instead (roads._short_put: their fault replayed to every reader), CELL_FRAMES of them at
+    most."""
     key = (frame.lat0, frame.lon0, frame.h0, bool(left_hand), urban, widths, bool(mph), face,
            feats.__dict__.get("_lanes_built"))
-    with _lock:
-        memo = feats.__dict__.setdefault('_speed_rows', {})
-        got = memo.get(key)
-    if got is not None:
-        return got
+    return signroads.cached_rows(
+        feats, '_speed_rows', key, lambda: _cell_rows_made(feats, frame, urban, widths, left_hand, mph, face))
+
+
+def _cell_rows_made(feats, frame, urban, widths, left_hand, mph, face):
+    """_cell_rows' rows, made now."""
     specs = signroads.cell_specs(feats, urban, widths, left_hand)
     bspecs = roads.bridge_specs(feats)
     con = feats.rules.get("connectors")
@@ -139,10 +141,6 @@ def _cell_rows(feats, frame, urban, widths, left_hand, mph, face=STYLE_VIENNA):
             z = zone_kmh.get(zone[i]) if zone is not None and isinstance(zone[i], str) else None
             got[str(feats.ids[i])] = (line, pts, meta, cons, _limits(feats, i, sp, mph, face), skips,
                                       (z or 0, str(sp.cls).removesuffix("_link")))
-    with _lock:
-        if len(memo) >= CELL_FRAMES:
-            memo.pop(next(iter(memo)))
-        memo[key] = got
     return got
 
 

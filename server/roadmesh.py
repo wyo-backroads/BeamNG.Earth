@@ -3216,12 +3216,39 @@ def _parapet_cover(rb, context=()):
 
 
 
-def _open_face_runs(runs, roads, pads):
+def _edge_clearance_samples(run):
+    """Sample a sparse road-system strip for clearance, keeping its exact knots for rendering.
+
+    The native deck has no fixed station interval. Rejecting a whole segment for one endpoint
+    under an approach can lose metres of free edge. Checking the two endpoints alone can also
+    leave a solid rail across a driveway between them. Only the cut ends need extra geometry.
+    """
+    length = dnp.hypot(*np.diff(run["edge"], axis=0).T)
+    if not len(length) or np.max(length) <= 1.0:
+        return run, None
+    counts = np.maximum(1, np.ceil(length).astype(np.int64))
+    starts = np.r_[0, np.cumsum(counts)]
+    seg = np.repeat(np.arange(len(counts)), counts)
+    t = (np.arange(len(seg)) - starts[seg]) / counts[seg]
+    sampled = dict(run)
+    for k in ("mid", "line", "edge", "inner", "z", "out"):
+        v = np.asarray(run[k])
+        f = t if v.ndim == 1 else t[:, None]
+        sampled[k] = np.concatenate([v[seg] + (v[seg + 1] - v[seg]) * f, v[-1:]])
+    normals = sampled["out"]
+    normals /= np.maximum(dnp.hypot(*normals.T), 1e-9)[:, None]
+    normals[starts] = run["out"]
+    return sampled, starts
+
+
+def _open_face_runs(runs, roads, pads, *, refine=False):
     """Open the free outline wherever an approach or junction pad occupies its height."""
     import fast
     import roads as roadsmod
     if not runs or (not roads and not len(pads)):
         return runs
+    if refine:
+        runs, knots = zip(*(_edge_clearance_samples(r) for r in runs))
     pts = np.concatenate([np.c_[r["edge"], r["z"]] for r in runs])
     blocked = np.zeros(len(pts), bool)
     if roads:
@@ -3245,7 +3272,7 @@ def _open_face_runs(runs, roads, pads):
     if len(pads):
         blocked |= roadsmod.pad_inside(pads, pts[:, :2], z=pts[:, 2])
     out, start = [], 0
-    for run in runs:
+    for i, run in enumerate(runs):
         n = len(run["z"])
         free = ~blocked[start:start+n]
         start += n
@@ -3254,8 +3281,12 @@ def _open_face_runs(runs, roads, pads):
             if b - a < 2:
                 continue
             piece = dict(run)
+            take = slice(a, b)
+            if refine and knots[i] is not None:
+                keep = knots[i]
+                take = np.r_[a, keep[(keep > a) & (keep < b - 1)], b - 1]
             for k in ("mid", "line", "edge", "inner", "z", "out"):
-                piece[k] = run[k][a:b]
+                piece[k] = run[k][take]
             piece["ends"] = list(run["ends"])
             if a:
                 piece["ends"].append(piece["edge"][0])
@@ -3284,7 +3315,8 @@ def parapet_runs(chunks, context=(), _rb=None, ground=(), pads=()):
         return []
     approaches = _ground_carriageways(list(chunks) + list(ground))
     if face_runs:
-        face_runs = _open_face_runs(face_runs, approaches + rb + ctx, pads)
+        face_runs = _open_face_runs(face_runs, approaches + rb + ctx, pads,
+                                    refine=any(c.get("fr_edge_clearance") for c in chunks))
     if not rb:
         return face_runs
     cr = [r for r, _ in ctx]

@@ -30,9 +30,9 @@ def marker(x=120.,y=0.,direction='E',mile=116,source='osm',state='MI'):
     return milemarkers._object(state,69,mile,direction,ll(x,y),milemarkers.AXES[direction],source)
 
 
-def pavement(direction=1,y=0.,start=-500.,end=1200.):
-    spec = roads.Spec(7.4,'paved',False,'motorway',True,2.5,direction,110.,
-                      lanes=(2,0,0) if direction > 0 else (0,2,0))
+def pavement(direction=1,y=0.,start=-500.,end=1200.,width=7.4):
+    # Spec holds a resolved lane count. The road direction is carried separately.
+    spec = roads.Spec(width,'paved',False,'motorway',True,2.5,direction,110.,lanes=2)
     line = np.array([[start,y,0.],[end,y,0.]])
     line,width = roadlanes.pavement(spec,line,FRAME)
     return ('main'+str(direction),roadlanes.spec(spec),line,width)
@@ -113,6 +113,27 @@ class PlacementTest(unittest.TestCase):
         self.assertGreater(west['centre'][1],35.+ribbons[1][3]/2.)
         self.assertGreater(east['travel'][0],.99)
         self.assertLess(west['travel'][0],-.99)
+
+    def test_french_profile_preserves_us_shoulders_and_marker_scope(self):
+        import franceroads
+
+        width = 2 * (roads.LANE_W['motorway'] + roads.SHOULDER_M)
+        box = (-500., -100., 1000., 100.)
+        with mock.patch.object(franceroads, 'ON', True):
+            ribbons = [pavement(1, 0., width=width), pavement(-1, 35., width=width)]
+            for _, spec, _, _ in ribbons:
+                self.assertEqual(spec.lanes, 2)
+                self.assertAlmostEqual(spec.drive_width, width - 2 * roads.SHOULDER_M)
+                self.assertIsNone(spec.paint_offset)
+            objects = [marker(), marker(y=35., direction='W')]
+            signs = milemarkers.place(FRAME, objects, ribbons, box, flat)
+            self.assertEqual(len(signs), 2)
+            self.assertEqual({sign['direction'] for sign in signs}, {'EAST', 'WEST'})
+            for sign in signs:
+                side = 1 if sign['direction'] == 'EAST' else -1
+                edge = (0. if side == 1 else 35.) - side * width / 2.
+                self.assertAlmostEqual(side * (edge - sign['centre'][1]) - milemarkers.WIDTH / 2., 1.2)
+            self.assertEqual(milemarkers.query(geodesy.EnuFrame(49.35, .34), box), [])
 
     def test_one_marker_across_adjacent_tiles_even_with_duplicate_sources(self):
         obj = marker(x=256.)

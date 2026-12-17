@@ -13,7 +13,7 @@ M.LEVELS = { low = 0.75, normal = 1.0, high = 1.5, ultra = 2.0, extreme = 3.0 }
 M.CHECK_S = 2
 M.level = 'game'
 
-local saved = nil           -- the player's value before ours (nil: ours not set)
+local saved, applied         -- the player's value before ours (nil: ours not set)
 local lastCheck = -math.huge
 
 local function reg() return rawget(_G, 'VariableRegistry') end
@@ -23,8 +23,12 @@ function M.valueFor(level) return M.LEVELS[level] end
 
 function M.restore()
   local vr = reg()
-  if saved ~= nil and vr then pcall(vr.set, M.PREF, saved) end
-  saved = nil
+  if saved ~= nil and vr then
+    local ok, cur = pcall(vr.get, M.PREF)
+    -- The player may have changed graphics again since our last poll.
+    if ok and tonumber(cur) == applied then pcall(vr.set, M.PREF, saved) end
+  end
+  saved, applied = nil, nil
 end
 
 -- Our value in our level (every CHECK_S, and at once after setLevel); the player's elsewhere.
@@ -38,9 +42,11 @@ function M.update(inOurLevel, force)
   if not vr then return end
   local ok, cur = pcall(vr.get, M.PREF)
   cur = ok and tonumber(cur) or nil
-  if cur ~= nil and math.abs(cur - want) < 1e-6 then return end
-  if cur ~= nil then saved = cur end      -- (not ours: the player's, or a value their graphics settings set since)
-  pcall(vr.set, M.PREF, want)
+  if cur == nil or math.abs(cur - want) < 1e-6 then return end
+  -- A preset change can follow a tester override. Never save our own
+  -- previous value in place of the player's mesh quality.
+  if cur ~= applied then saved = cur end
+  if pcall(vr.set, M.PREF, want) then applied = want end
 end
 
 function M.setLevel(level, inOurLevel)

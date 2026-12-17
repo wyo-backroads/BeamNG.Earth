@@ -4,6 +4,16 @@ Accepts sorted PBF extracts (including streamed URLs), OSM map XML, and
 Overpass JSON with sign nodes and their containing ways. Use an exact France
 boundary band file. The source tags stay intact for the runtime's sign parser.
 """
+try:
+    import npyfirst  # noqa: F401  (apply the server's numerical guard before NumPy)
+except ModuleNotFoundError as exc:
+    if exc.name != "npyfirst":
+        raise
+    if __package__:
+        from . import npyfirst  # noqa: F401
+    elif __name__ == "__main__":
+        raise
+
 import argparse
 from collections import defaultdict
 from datetime import datetime

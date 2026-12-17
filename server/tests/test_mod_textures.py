@@ -12,6 +12,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 MOD = ROOT / "mod" / "beamng_earth"
@@ -74,6 +75,15 @@ def check_pow2_mips(test, data, what):
 
 
 class ModTexturesTest(unittest.TestCase):
+    def test_terrain_layers_keep_distinct_persistent_ids(self):
+        rows = json.loads((TERRAINS / "main.materials.json").read_text(encoding="utf-8"))
+        self.assertEqual(len({r["persistentId"] for r in rows.values()}), len(rows))
+        for region, number, model in (("FrenchCrop", 74, "DIRT"), ("Wet", 75, "MUD"),
+                                      ("Lavender", 76, "DIRT"), ("Bush", 77, "DIRT")):
+            row = rows["bngEarthGround" + region]
+            self.assertEqual(row["persistentId"], f"3b0f6f0e-8f5e-4a51-9a59-0b8e2f6a1c{number}")
+            self.assertEqual(row["groundmodelName"], model)
+
     def test_night_window_atlases_use_white_and_amber_light(self):
         import numpy as np
         from PIL import Image
@@ -226,6 +236,43 @@ class ModTexturesTest(unittest.TestCase):
             stamp[some]["key"] = "0" * 64
             (Path(d) / modtextures.STAMP).write_text(json.dumps(stamp))
             self.assertEqual(modtextures.reusable(d, todo), set(todo) - {some})
+
+    def test_encode_batches_keep_fallback_and_cache_stamp(self):
+        from PIL import Image
+
+        native = modtextures.native()
+        with tempfile.TemporaryDirectory() as d:
+            work = Path(d)
+            mod, cache = work / "mod", work / "cache"
+            mod.mkdir()
+            cache.mkdir()
+            source, fallback = work / "normal.png", work / "fallback.png"
+            Image.new("RGB", (8, 8), (12, 34, 56)).save(source)
+            Image.new("RGB", (8, 8), (78, 90, 123)).save(fallback)
+            encoded = native.texture_dds(source.read_bytes(), "BC7", "data")
+            (mod / "kept.dds").write_bytes(encoded)
+            (cache / "already-cached.dds").write_bytes(encoded)
+            todo = {f"tiles/{i}.dds": dict(path=str(source), key=f"tile-{i}", format="BC7", role="data")
+                    for i in range(6)}
+            todo["tiles/3.dds"].update(path=str(work / "missing.png"),
+                                       fallback=dict(path=str(fallback), key="bundled"))
+            todo["kept.dds"] = dict(todo["tiles/0.dds"], key="already-kept")
+            todo["cached.dds"] = dict(todo["tiles/0.dds"], key="already-cached")
+
+            encoder = mock.Mock(texture_dds_files=mock.Mock(wraps=native.texture_dds_files))
+            with mock.patch.object(modtextures, "native", return_value=encoder), \
+                 mock.patch.object(modtextures, "DDS_BATCH_SIZE", 2):
+                made_count, reused_count, _ = modtextures.build(str(mod), todo, keep={"kept.dds"},
+                                                               threads=3, cache_dir=str(cache))
+
+            self.assertEqual((made_count, reused_count), (6, 2))
+            self.assertEqual([(len(call.args[0]), call.args[1]) for call in encoder.texture_dds_files.call_args_list],
+                             [(2, 3), (2, 3), (1, 1), (2, 3)])
+            bundled = native.texture_dds(fallback.read_bytes(), "BC7", "data")
+            self.assertEqual((mod / "tiles/3.dds").read_bytes(), bundled)
+            self.assertEqual((cache / "bundled.dds").read_bytes(), bundled)
+            self.assertFalse((cache / "tile-3.dds").exists())
+            self.assertTrue(modtextures.current(str(mod), todo))
 
     def test_derived_maps_are_the_tools_own(self):
         """A texture set's normal / roughness maps made from its colour map are the build tools' (bit for bit)."""

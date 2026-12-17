@@ -5,6 +5,16 @@ build_fr_exit_fallbacks.py. Inputs are local pickles from the same extract.
 Keep unresolved two-arm choices for the audit without suggesting a legend.
 Only a true directed node connects roads. Coordinates are never snapped.
 """
+try:
+    import npyfirst  # noqa: F401  (apply the server's numerical guard before NumPy)
+except ModuleNotFoundError as exc:
+    if exc.name != "npyfirst":
+        raise
+    if __package__:
+        from . import npyfirst  # noqa: F401
+    elif __name__ == "__main__":
+        raise
+
 import argparse
 from collections import Counter, defaultdict
 from functools import lru_cache

@@ -4,6 +4,16 @@ The trusted inputs are the ordinary sign builder's matching ways and nodes
 pickles. No settlement proximity, sibling exit numbers, or external services
 infer a legend. Runtime uses these rows only after explicit and reviewed data.
 """
+try:
+    import npyfirst  # noqa: F401  (apply the server's numerical guard before NumPy)
+except ModuleNotFoundError as exc:
+    if exc.name != "npyfirst":
+        raise
+    if __package__:
+        from . import npyfirst  # noqa: F401
+    elif __name__ == "__main__":
+        raise
+
 import argparse
 from collections import Counter, defaultdict
 from dataclasses import dataclass

@@ -7,6 +7,7 @@ import dnp
 
 import mapcells
 import mapgeom
+import revisit
 
 
 MARGIN_M = 320.                 # neighbouring pavement around the full sign approach
@@ -46,8 +47,9 @@ def merge(cells):
         out.attrs[name] = merged
     for name in sorted({k for f, _, _, _ in sources for k in f.rules}):
         fi, values, starts, ends = [], [], [], []
-        tables = [(f.rules[name], remap) for f, _, _, remap in sources if name in f.rules]
-        for table, remap in tables:
+        for f, _, _, remap in sources:
+            if (table := f.rules.get(name)) is None:
+                continue
             rows = np.flatnonzero((table.feature >= 0) & (table.feature < len(remap)))
             index = remap[table.feature[rows]]
             keep = index >= 0
@@ -58,7 +60,7 @@ def merge(cells):
             ends.append(table.end[rows])
         fi = np.concatenate(fi)
         order = np.argsort(fi, kind='stable')
-        # Stable sorting groups the selected features without reordering their own rule rows.
+        # Retain each feature's own rule row order when grouping rows by output feature.
         out.rules[name] = mapgeom.RuleTable(fi[order], np.concatenate(values)[order],
                                           np.concatenate(starts, dtype=np.float32)[order],
                                           np.concatenate(ends, dtype=np.float32)[order])
@@ -72,6 +74,31 @@ class Context:
         self.bytes = 0
         self.lock = threading.RLock()
 
+    def _read(self, keys, make):
+        """A merged neighbourhood must not outlive a provisional map cell. Session lidar rules can
+        stay in memory if each hit reports the rule to the enclosing tile's revisit scope."""
+        import mapdata
+
+        with revisit.scope(local=True) as read:
+            cells = [self.cell(key) for key in keys]
+            result = make(cells)
+            whole = all(f is not None and mapdata._lane_context_whole(f) for f in cells)
+            if not whole and not read.n:
+                revisit.fault(here=True)
+        if read.n or read.until is not None:
+            return result, False
+        if read.lidar:
+            if not any(f.__dict__.get('_lidar_rule') for f in cells):
+                return result, False
+            result._sign_lidar = True
+        return result, True
+
+    @staticmethod
+    def _hit(result):
+        if getattr(result, '_sign_lidar', False):
+            revisit.fault(lidar=True)
+        return result
+
     def around(self, points, *, margin=MARGIN_M):
         """One stable neighbourhood for a whole source line or an OSM exit approach."""
         points = np.asarray(points, float)
@@ -83,7 +110,9 @@ class Context:
         with self.lock:
             got = self.cache.get(keys)
             if got is None:
-                context = merge([self.cell(key) for key in keys])
+                context, keep = self._read(keys, merge)
+                if not keep:
+                    return context
                 # Reserve space for derived pavement outlines as well as source arrays.
                 size = 3 * sum(a.nbytes for a in context.to_arrays('').values())
                 got = context, size
@@ -94,4 +123,5 @@ class Context:
                     self.bytes -= old_size
             else:
                 self.cache.move_to_end(keys)
+                return self._hit(got[0])
             return got[0]

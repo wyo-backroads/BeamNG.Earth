@@ -26,7 +26,8 @@ def at(lat, lon):
 
 
 def replacement(material):
-    if material.startswith("bne_bld_"):
+    # The New Zealand roof sheet has no French replacement.
+    if material.startswith("bne_bld_") and material != "bne_bld_roof_corrugated":
         return "bne_fr_bld_" + material.removeprefix("bne_bld_")
     if material == "bne_bridge_concrete":
         return "bne_fr_bld_concrete"

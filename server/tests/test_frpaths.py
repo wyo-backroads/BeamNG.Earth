@@ -229,7 +229,7 @@ class FrenchPaths(unittest.TestCase):
 
     def test_split_landing_hits_supported_corners_and_keeps_centre(self):
         xy = np.column_stack((np.arange(0., 42., 2.), np.zeros(21)))
-        part = frpaths.bridge(FRAME, [], ("bridge", xy, 2.))
+        part = frpaths.bridge(FRAME, [], ("bridge", xy, 2., footbridges.Footbridge(None, False)))
 
         def ground(q):
             x, y = q.T
@@ -255,6 +255,33 @@ class FrenchPaths(unittest.TestCase):
         self.assertTrue(top.any() and under.any())
         self.assertTrue((normal[top, 2] > 0.).all())
         self.assertTrue((normal[under, 2] < 0.).all())
+
+    def test_short_french_bridge_keeps_mapped_surface_rails_and_fitted_landings(self):
+        f = features([[(241., 128.), (271., 128.)]], ["footway"],
+                     flags=[(0, "is_bridge")], surfaces=[(0, "asphalt")])
+        parts = footbridges.parts(FRAME, [f, f], (0., 0., 256., 256.))
+        self.assertEqual(len(parts), 1)
+        self.assertIsInstance(parts[0], frpaths.Bridge)
+        style = parts[0][3]
+        self.assertTrue(style.light)
+        self.assertEqual(style.material, "bne_bridge_asphalt")
+
+        def ground(xy):
+            x, y = xy.T
+            return 10. + .03*(y - 128.) - np.where((x > 245.) & (x < 267.), 7., 0.)
+        seams = []
+        for tile in (0, 1):
+            mesh = railways.tile_mesh(FRAME, tile, 0, [f], ground)
+            p, _, _, materials, ids = mesh
+            self.assertTrue({style.material, footbridges.RAIL_MATERIAL} <= {materials[i] for i in ids})
+            self.assertIsNotNone(railways.collision_mesh(mesh))
+            world = p + np.array([256.*tile, 0., 0.])
+            edges = parts[0].landing_probes.reshape(2, 3, 2)[tile, 1:]
+            for corner in np.column_stack((edges, ground(edges))):
+                self.assertTrue((np.abs(world - corner) < 1.e-4).all(axis=1).any())
+            seams.append(np.unique(world[np.abs(world[:, 0] - 256.) < 1., 2]))
+        self.assertTrue(len(seams[0]))
+        np.testing.assert_allclose(seams[0], seams[1], atol=1.e-5)
 
     def test_tile_seam_visible_and_colliding(self):
         f = features([[(226., 128.), (286., 128.)], [(216., 122.), (226., 128.)], [(286., 128.), (298., 128.)]],

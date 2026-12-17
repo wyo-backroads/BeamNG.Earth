@@ -135,7 +135,7 @@ T.check(sums, 'a cross-fade sums to 1 every day')
 T.check(gc.weight(oct_may, 10) == 1 and gc.weight(jun_sep, 10) == 0, 'a window over the new year')
 
 -- every profile within the generic budget, every month; every entry's definition and pointed types exist
-local generic = gc.budget(gc.DEFS, STOCK)
+local generic = gc.budget(gc.PROFILES.generic, STOCK)
 T.check(generic > 290000 and generic < 320000, 'generic budget as dev: ' .. generic)
 local report = {}
 for name, p in pairs(gc.PROFILES) do
@@ -334,6 +334,22 @@ do
   gc.reset()
 end
 
+-- The incoming block's country wins over the old terrain flag. If the import
+-- fails, both its French profile and the previous layer list must survive.
+do
+  gc.ensure(grass, true)
+  local bush, block, french = gc.layerState()
+  T.check(not bush and french, 'first French block gets its near cover immediately')
+  gc.ensure({ { gc.BUSH, 'DIRT' } }, false)
+  T.check(gc.layerState() and not gc.status().french, 'NZ layer uses its own floor even with the overhaul')
+  T.check(scenetree.findObject(gc.PREFIX .. 'forest_plants') ~= nil, 'NZ bush undergrowth made for the NZ layer')
+  gc.restoreLayers(bush, block, french)
+  T.check(not gc.layerState() and gc.status().french and gc.status().objects > 0,
+    'failed swap restores French profile and grass layers')
+  T.check(scenetree.findObject(gc.PREFIX .. 'forest_plants') == nil, 'NZ bush removed after failed import')
+  gc.reset()
+end
+
 -- At a new block without a climate vote, only a surveyed lavender layer gets lavender plants.
 gc.setMonth(7)
 gc.ensure({ { 'bngEarthGroundFrenchCrop', 'DIRT' } })
@@ -343,7 +359,7 @@ st = gc.status()
 T.check(named('lavenderField') and not named('cropRipe'), 'lavender rendered before climate data')
 overhaul = false
 gc.ensure({ { 'bngEarthGroundWet', 'MUD' }, { 'bngEarthGroundLavender', 'DIRT' } })
-T.check(gc.status().objects == #gc.DEFS and gc.status().profile == nil, 'disabled cover uses existing objects')
+T.check(gc.status().objects == #gc.PROFILES.generic and gc.status().profile == nil, 'disabled cover uses existing objects')
 T.check(scenetree.findObject(gc.PREFIX .. 'lavenderField') == nil, 'switching away removes seasonal cover')
 T.check(not gc.setClimate(8), 'climate does not rebuild disabled cover')
 local short = scenetree.findObject(gc.PREFIX .. 'small_grass_close')

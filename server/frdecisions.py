@@ -6,6 +6,7 @@ stations are read here. Never create a support from a map coordinate alone.
 from functools import lru_cache
 
 import numpy as np
+import frsignsurface
 
 import dnp
 import euguardrails
@@ -414,9 +415,22 @@ def _diagram(frame, row, distance, match, paved, elev, chunks, ident, noise, *, 
     obj = dict(id=ident, exit={'label': _label(turn)})
     across = np.array([travel[1], -travel[0]])
     at = near[6][:2]
-    outline = exitsigns._outlines(paved)
-    for verge in (2., 1.35, 3., 4., 5.5, 7.):
-        centre = at + across*(width/2.+verge+w/2.)
+    outline = frsignsurface.outlines(paved, at)
+    mounts = [(width/2.+gap+w/2., w) for gap in (2., 1.35, 3., 4., 5.5, 7.)]
+    for poly in outline[len(paved):]:
+        for lo, hi in exitsigns._spans(poly, at, travel, across):
+            if lo <= width/2.+4. and width/2. < hi < width/2.+14.:
+                mounts.extend((hi+gap+w/2., w) for gap in (1.35, 2., 3.))
+                # A widened lane can pinch the verge against a parallel ramp.
+                # Fit the same diagram to that strip only when the face can
+                # retain at least 90% of its width and both edges clear by .5 m.
+                limit = min((a for i in exitsigns._near_rows(paved, at, 32.)
+                             for a, b in exitsigns._spans(outline[i], at, travel, across)
+                             if a > hi), default=float('inf'))
+                if max(.90*w, 4.5) <= limit-hi-1.2 < w:
+                    mounts.append(((limit+hi)/2., limit-hi-1.2))
+    for offset, w in mounts:
+        centre = at + across*offset
         if not exitsigns._clear(centre, w/2+.5, outline) or exitsigns._on_deck(centre, chunks, w/2+1.):
             continue
         sign = exitsigns._make_sign(obj, 'advance', centre, travel, at, frame, elev, side, w, h,

@@ -42,7 +42,83 @@ def rectangle(x0, y0, x1, y1):
     return np.array([[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]])
 
 
+# --- reference: streetfront._inside/_green_overlap before PR #1693 (one footprint at a time), kept verbatim to check the
+# bounds-filtered and batched versions give the same answers
+def _old_inside(points, rings):
+    inside = np.zeros(len(points), bool)
+    for ring in rings:
+        lo, hi = ring.min(axis=0), ring.max(axis=0)
+        ii = np.flatnonzero(~inside & np.all((points >= lo) & (points <= hi), axis=1))
+        if len(ii):
+            inside[ii] = streetfront.polygon.contains_points(ring, points[ii])
+    return inside
+
+
+def _old_green_overlap(quads, rings, walls, lines=()):
+    ends = np.roll(quads, -1, axis=1)
+    start = quads.reshape(-1, 2)
+    delta = ends.reshape(-1, 2) - start
+    length = streetfront.dnp.norm(delta, axis=1)
+    directions = delta / np.maximum(length, 1e-9)[:, None]
+    hit = walls.rays(start, directions, max(float(length.max()), .01))
+    overlap = ((hit <= length + .001) | _old_inside(start, rings)).reshape(quads.shape[:2]).any(axis=1)
+    lo, hi = quads.min(axis=1), quads.max(axis=1)
+    for ring in list(rings) + list(lines):
+        p = ring[0]
+        for i in np.flatnonzero(~overlap & np.all((p >= lo) & (p <= hi), axis=1)):
+            overlap[i] = streetfront.polygon.contains_points(quads[i], p[None])[0]
+    return overlap
+
+
+def _random_ring(rng):
+    """A closed footprint: a rectangle, an L (concave) or a star, somewhere in a 60 m square."""
+    x, y = rng.uniform(0., 60., 2)
+    w, h = rng.uniform(.5, 12., 2)
+    shape = int(rng.integers(3))
+    if shape == 0:
+        ring = rectangle(x, y, x + w, y + h)[:-1]
+    elif shape == 1:
+        ring = np.array([[x, y], [x + w, y], [x + w, y + h / 3], [x + w / 3, y + h / 3], [x + w / 3, y + h], [x, y + h]])
+    else:
+        k = int(rng.integers(5, 12))
+        a = np.sort(rng.uniform(0., 2 * np.pi, k))
+        r = rng.uniform(.3, 1., k) * max(w, h) / 2
+        ring = np.column_stack([x + r * np.cos(a), y + r * np.sin(a)])
+    return np.concatenate([ring, ring[:1]]) if rng.random() < .5 else ring
+
+
+def _frontage_corpus(cases=150, seed=1693):
+    rng = np.random.default_rng(seed)
+    for _ in range(cases):
+        rings = [_random_ring(rng) for _ in range(int(rng.integers(1, 12)))]
+        lines = [rng.uniform(0., 60., (int(rng.integers(2, 5)), 2)) for _ in range(int(rng.integers(0, 3)))]
+        points = rng.uniform(-5., 65., (int(rng.integers(0, 80)), 2))
+        if len(points) and rings:
+            points[:len(rings[0])] = rings[0][:len(points)]               # (on a footprint's corners)
+            points[-1, int(rng.integers(2))] = np.nan
+        corners = rng.uniform(0., 60., (int(rng.integers(1, 20)), 2))
+        size = rng.uniform(.2, 15., (len(corners), 2))
+        quads = np.stack([corners, corners + size * [1, 0], corners + size, corners + size * [0, 1]], axis=1)
+        yield rings, lines, points, quads
+
+
 class FootprintProbeTest(unittest.TestCase):
+    def test_probes_equal_the_old_implementation(self):
+        # PR #1693: _inside with footprint bounds and the batched _green_overlap answer exactly as before
+        hits = 0
+        for case, (rings, lines, points, quads) in enumerate(_frontage_corpus()):
+            with self.subTest(case=case):
+                old = _old_inside(points, rings)
+                np.testing.assert_array_equal(streetfront._inside(points, rings), old)
+                np.testing.assert_array_equal(streetfront._inside(points, streetfront._RingBounds(rings)), old)
+                walls = streetfront._walls(rings, lines)
+                old = _old_green_overlap(quads, rings, walls, lines)
+                np.testing.assert_array_equal(streetfront._green_overlap(quads, rings, walls, lines), old)
+                np.testing.assert_array_equal(
+                    streetfront._green_overlap(quads, streetfront._RingBounds(rings), walls, lines), old)
+                hits += int(old.sum())
+        self.assertGreater(hits, 50, "the corpus has overlapping quads")
+
     def test_bounds_keep_exact_containment_for_overlapping_and_concave_footprints(self):
         concave = np.array([[0., 0.], [4., 0.], [4., 1.], [1., 1.], [1., 4.], [0., 4.]])
         rings = [rectangle(30., 30., 32., 32.), concave, rectangle(.5, .5, 1.5, 1.5)]

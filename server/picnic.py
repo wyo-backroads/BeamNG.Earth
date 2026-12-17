@@ -373,6 +373,28 @@ def _layer_marks(feats):
     return out
 
 
+def osm_fn(osm, pending):
+    """rows' osm_fn for a road tile: osm.cells(keys, wait=False) (picnicsource.Source; None: no source), the cells
+    still being read at that read appended to pending (pending_fault)."""
+    if osm is None:
+        return None
+    return lambda keys: osm.cells(keys, wait=False, pending=pending)
+
+
+def pending_fault(pending):
+    """tq532 (policy ii): a road tile that asked for picnic cells still being read (osm_fn's pending) is not kept:
+    revisit.fault(here=True) once, in the reader's thread (its build's scope; never the process's), and the job
+    trace's "picnic_pending" record. The faults said (0 or 1)."""
+    if not pending:
+        return 0
+    import jobtrace
+    import revisit
+    revisit.fault(here=True)
+    if jobtrace.ON:
+        jobtrace.picnic_pending(pending)
+    return 1
+
+
 def _service_spots(frame, box):
     """Deduplicate overlapping site inventories before assigning table ownership."""
     import frservices

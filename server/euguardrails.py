@@ -208,7 +208,7 @@ def road_key(fid, line):
     return str(fid), tuple(np.round(line[0, :2], 2)), tuple(np.round(line[-1, :2], 2))
 
 
-def fit_french_verge(samples, heights, outward, ground, offset, clearance=None, *, min_offset=.55):
+def fit_french_verge(samples, heights, outward, ground, offset, clearance=None, *, min_offset=.55, widened=None):
     """Choose the nearest supported shoulder for each rail module.
 
     Samples are its origin and the two ends. All three ground samples must agree with the running level
@@ -241,11 +241,16 @@ def fit_french_verge(samples, heights, outward, ground, offset, clearance=None, 
     for row, i in enumerate(at):
         for j in np.flatnonzero(choices[row]):
             points = trial[row, j]
-            if clearance is not None:
+            if clearance is not None or widened is not None:
                 xy = (points[1, :2] + points[2, :2]) * .5
                 h = (terrain[row, j, 1] + terrain[row, j, 2]) * .5
                 dx, dy = direction[i]
-                if not clearance.clear(*xy, h, dmath.atan2(dy, dx), _LEVEL_SPAN, .4, 0.):
+                yaw = dmath.atan2(dy, dx)
+                if clearance is not None and not clearance.clear(*xy, h, yaw, _LEVEL_SPAN, .4, 0.):
+                    continue
+                # An inward ground-support retry can consume the original
+                # breathing room at a widened ramp nose or an adjacent taper.
+                if widened is not None and not widened.clear(*xy, h, yaw, _VERGE_SPAN, .4, 0.):
                     continue
             samples[i], heights[i], valid[i] = points, terrain[row, j], True
             break
@@ -253,7 +258,7 @@ def fit_french_verge(samples, heights, outward, ground, offset, clearance=None, 
 
 
 def _verge_forest_rows(frame, sites, elev, module_length, module_step, clearance=None, french_normals=(),
-                       french_ground=None, *, profile_box=None, structures=None, mapped=()):
+                       french_ground=None, *, profile_box=None, structures=None, mapped=(), widened=None):
     """Sample each visible rail's footprint on the same ground as its pivot."""
     if not sites:
         return []
@@ -286,7 +291,8 @@ def _verge_forest_rows(frame, sites, elev, module_length, module_step, clearance
                     return french_ground(points[:, :2])
                 heights[french] = sample(samples[french].reshape(-1, 3)).reshape(-1, 3)
             samples[french], heights[french], valid[french] = fit_french_verge(
-                samples[french], heights[french], np.c_[normals, np.zeros(len(normals))], sample, 1., clearance)
+                samples[french], heights[french], np.c_[normals, np.zeros(len(normals))], sample, 1., clearance,
+                widened=widened)
             centres = samples[:, 0]
     except DemUnavailable:
         # A module can reach a neighbouring terrain tile even when its pivot
@@ -486,5 +492,6 @@ def extend(frame,roads,box,elev,mapped,decks=(),*,context=None,gore_plans=(),fre
                                 level_clearance or clearance, all_french_normals, french_ground,
                                 profile_box=box if shoulders else None,
                                 structures=shoulders.structures if shoulders else None,
+                                widened=shoulders.widened if shoulders else None,
                                 mapped=mapped if context is None else context)
     return localize(frame, list(mapped) + result)

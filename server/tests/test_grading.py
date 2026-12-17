@@ -675,6 +675,8 @@ class SharpCutTest(unittest.TestCase):
         grading._add_cuts(FRAME, [p], elev)
         self.assertIsNone(p.cut)
 
+    @unittest.mock.patch("franceroads.ON", True)
+    @unittest.mock.patch("frsurfaces.in_france", lambda _lat, _lon: True)
     def test_a_steep_continuous_hillside_is_no_retaining_wall(self):
         import types
         xy = np.c_[np.arange(0.0, 81.0, 8.0), np.zeros(11)]
@@ -686,6 +688,31 @@ class SharpCutTest(unittest.TestCase):
 
         grading._add_cuts(FRAME, [p], elev)
         self.assertTrue(p.cut is None or not np.isfinite(p.cut[:, [1, 4]]).any())
+
+    @unittest.mock.patch("franceroads.ON", True)
+    def test_foreign_planner_keeps_stock_cuttings_when_french_roads_are_on(self):
+        xy = np.c_[np.arange(0., 81., 8.), np.zeros(11)]
+        p = types.SimpleNamespace(xy=xy, z=np.full(11, 10.), half=5., road_half=4., cut=None)
+
+        def elev(la, lo):
+            _, n, _ = FRAME.geodetic_to_enu(np.asarray(la), np.asarray(lo), np.zeros(np.shape(la)))
+            return 10. + .9 * np.maximum(np.abs(n) - p.half, 0.)
+
+        grading._add_cuts(FRAME, [p], elev)
+        self.assertIsNotNone(p.cut)
+        self.assertTrue(np.isfinite(p.cut[:, [1, 4]]).all())
+
+    @unittest.mock.patch("franceroads.ON", True)
+    def test_default_cut_and_fill_checks_region_once_per_planner(self):
+        # Only the default selection is regional. An explicit vanilla preview applies worldwide.
+        with unittest.mock.patch.object(grading, "BATTER_FRANCE_ONLY", True):
+            for is_fr in (True, False):
+                with unittest.mock.patch("frsurfaces.in_france", return_value=is_fr) as country:
+                    planner = grading._Planner(FRAME, None, None)
+                    self.assertEqual(planner._use_batter, is_fr)
+                    country.assert_called_once_with(FRAME.lat0, FRAME.lon0)
+        with unittest.mock.patch.object(grading, "BATTER_FRANCE_ONLY", False):
+            self.assertTrue(grading._Planner(FRAME, None, None)._use_batter)
 
 
 class ShoulderTest(unittest.TestCase):

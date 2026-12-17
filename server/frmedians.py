@@ -13,7 +13,7 @@ import roads
 
 # Restart override for comparing the same road tiles. Mapped objects use their own path.
 INFER = os.environ.get('BNE_FR_FORCE_MOTORWAY_MEDIANS', 'on').lower() not in {'off','false','0'}
-VERSION = 'fr-medians-8-profile-' + ('on' if INFER else 'off')
+VERSION = 'fr-medians-9-speed-tapers-' + ('on' if INFER else 'off')
 CLASSES = {'trunk', 'primary', 'secondary', 'tertiary'}
 PAIR_MIN_M = 18.
 PAIR_GAP_M = (1.0, 16.)

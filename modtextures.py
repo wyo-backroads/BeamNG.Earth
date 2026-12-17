@@ -30,7 +30,7 @@ SOURCES = os.path.join(ROOT, "mod", "texture_sources")
 MANIFEST = os.path.join(SOURCES, "textures.json")
 STAMP = ".bne_textures.json"
 NATIVE = 648                    # the earthfast version with texdds (648: its "coverage" derive, the twig cards' mips)
-DDS_BATCH_SIZE = 24             # the encoder holds all of a batch's decoded levels and outputs in memory
+DDS_BATCH_SIZE = 24             # bound the encoder's decoded levels and outputs in memory
 
 
 class TexturesError(RuntimeError):
@@ -196,10 +196,12 @@ def build(mod_dir, todo, keep=(), threads=0, cache_dir=None):
             continue
         jobs.append((e["path"], dst, e["format"], e["role"], e.get("derive", "")))
         names.append(rel)
+    bad = []
     for first in range(0, len(jobs), DDS_BATCH_SIZE):
         batch = jobs[first:first + DDS_BATCH_SIZE]
         batch_names = names[first:first + DDS_BATCH_SIZE]
-        errs = native().texture_dds_files(batch, int(threads or os.cpu_count() or 4))
+        encode = native().texture_dds_files
+        errs = encode(batch, int(threads or os.cpu_count() or 4))
         # Optional sources must not make an otherwise valid bundled install fail.
         # Retry only failed optional cliff maps, and stamp the actual fallback.
         for i, (name, err) in enumerate(zip(batch_names, errs)):
@@ -207,15 +209,16 @@ def build(mod_dir, todo, keep=(), threads=0, cache_dir=None):
             if err and fallback:
                 _, dst, fmt, role, derive = batch[i]
                 print(f"Cliffs: optional {name} could not be encoded; using bundled texture.")
-                errs[i] = native().texture_dds_files([(fallback["path"], dst, fmt, role, derive)], 1)[0]
+                errs[i] = encode([(fallback["path"], dst, fmt, role, derive)], 1)[0]
                 if not errs[i]:
                     todo[name].update(fallback)
-        bad = [f"{n}: {err}" for n, err in zip(batch_names, errs) if err]
-        if bad:
-            raise TexturesError("could not make the textures:\n  " + "\n  ".join(bad[:10]))
-        for name, job in zip(batch_names, batch):
-            if todo[name].get("skip_largest_mip"):
+        for name, job, err in zip(batch_names, batch, errs):
+            if err:
+                bad.append(f"{name}: {err}")
+            elif todo[name].get("skip_largest_mip"):
                 _skip_largest_mip(job[1], todo[name]["format"])
+    if bad:
+        raise TexturesError("could not make the textures:\n  " + "\n  ".join(bad[:10]))
     stamp = {}
     for rel, e in sorted(todo.items()):
         path = os.path.join(mod_dir, *rel.split("/"))

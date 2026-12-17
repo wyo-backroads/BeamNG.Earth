@@ -78,10 +78,20 @@ def main():
     if not user_dir:
         install.fail("no BeamNG.drive user folder known. Run the installer first: python install.py")
 
-    if args.launch_game:
+    france = os.environ.get("BNGE_FRANCE_PROFILE")
+    if france:
+        from launcher import server_port_busy
+        if server_port_busy():
+            install.fail("An existing world server is still running. Close it before starting the France tester.")
+    if args.launch_game or (france and os.environ.get("BNGE_FRANCE_LAUNCH") == "game"):
         extra = args.extra[1:] if args.extra[:1] == ["--"] else args.extra
         cmd = [prepared_python(), os.path.join(ROOT, "launcher.py"), "--user-dir", user_dir,
                "--no-update-check", "--no-beammp"]
+        if france and france != "saved":
+            renderer = os.environ.get("BNGE_FRANCE_GFX", "vk").lower()
+            if renderer not in ("vk", "dx11"):
+                install.fail("BNGE_FRANCE_GFX must be vk or dx11.")
+            cmd += ["--gfx", renderer]
         if args.keep_mod:
             cmd.append("--keep-mod")
         try:
@@ -89,6 +99,10 @@ def main():
         except KeyboardInterrupt:
             sys.exit(0)
 
+    if france:
+        from launcher import game_still_running
+        if game_still_running():
+            install.fail("Close BeamNG.drive before refreshing the France tester mod.")
     py = prepared_python()
     help_text = server_flags(py)
     mod_dir = user_dir
@@ -291,11 +305,18 @@ def server_env(user_dir, base_env, times=(), overture_release=None):
         settings = {}
     if not isinstance(settings, dict):  # ({} is the snapshot of a failed read, never None: no helper reads a newer
         settings = {}                   # file, round 4 #3; START_ENV below is of the same {})
+    if env.get("BNGE_FRANCE_PROFILE"):
+        import frtester
+        settings = frtester.overlay(settings, env)
     try:                                # (the server applies this same read, {} included: cpupin.start_snapshot,
         import cpupin                   # round 5, Codex r259d #3; too large for the variable: {} here as well)
         text, fits = cpupin.snapshot_text(settings)
         if not fits:
             settings = {}
+            if env.get("BNGE_FRANCE_PROFILE") and frtester.active(env):
+                install.say("[France] Saved settings too large. Using only the session profile.")
+                settings = frtester.overlay({}, env)
+                text, fits = cpupin.snapshot_text(settings)
         childenv.put(env, cpupin.SNAPSHOT_ENV, text)
     except Exception:
         settings = {}

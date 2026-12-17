@@ -424,6 +424,20 @@ def table(signs, z_ground, z_road, sys_row):
     return np.ascontiguousarray(out)
 
 
+def _outside_french_layout(frame, signs):
+    """The generic atlas is selected by the anchor. At a border, leave French poles to the
+    local generator and keep the neighboring country's poles on its own side."""
+    import euguardrails
+
+    if not len(signs) or not euguardrails.enabled():
+        return signs
+    import countrybounds
+
+    la, lo, _ = frame.enu_to_geodetic(signs[:, 0], signs[:, 1], 0.)
+    codes = countrybounds.bundled().codes_at(np.column_stack((la, lo)))
+    return signs[[code != 'FR' for code in codes]] if 'FR' in codes else signs
+
+
 def build_tile(md, frame, tx, ty, elev, context, decks=(), left_hand=False, mph=True, country=None):
     """The mesh (signstream.write_tile's) of road tile (tx, ty)'s road signs, or None (none)."""
     sys_row = system(country)
@@ -431,7 +445,7 @@ def build_tile(md, frame, tx, ty, elev, context, decks=(), left_hand=False, mph=
         return None
     box = roads.tile_bbox(tx, ty)
     signs = place(md, frame, box, context, left_hand, mph, sys_row)
-    signs = supported(signs, sys_row)
+    signs = _outside_french_layout(frame, supported(signs, sys_row))
     keep = [k for k in range(len(signs)) if not exitsigns._on_deck(signs[k, :2], decks, 1.5)]
     if not keep:
         return None

@@ -19,6 +19,8 @@ Spec = roads.Spec
 
 
 class ParkingTunnels(unittest.TestCase):
+    @mock.patch("franceroads.ON", True)
+    @mock.patch("franceroads.french_feature", lambda _f, _i: True)
     def test_garage_aisles_keep_ground_access_without_cutting_a_tunnel(self):
         f = features([[(0, y), (60, y)] for y in range(0, 45, 15)], ["service"] * 3,
                      flags=[(0, "is_tunnel", 0.2, 1.0), (1, "is_tunnel"), (2, "is_tunnel")],
@@ -27,6 +29,15 @@ class ParkingTunnels(unittest.TestCase):
         self.assertEqual([s is not None for s in roads.tunnel_specs(f)], [False, False, True])
         self.assertEqual([bool(roads.tunnel_parts(f, i)) for i in range(3)], [False, False, True])
         self.assertEqual([bool(roads.ground_parts(f, i)) for i in range(3)], [True, False, False])
+
+    def test_foreign_aisles_keep_their_mapped_tunnel_even_in_the_french_tester(self):
+        for enabled in (False, True):
+            with self.subTest(enabled=enabled), mock.patch("franceroads.ON", enabled):
+                # The synthetic feature is in test_roads.FRAME, outside metropolitan France.
+                f = features([[(0, 0), (60, 0)]], ["service"], flags=[(0, "is_tunnel")],
+                             subclasses=[(0, "parking_aisle")])
+                self.assertIsNotNone(roads.tunnel_specs(f)[0])
+                self.assertTrue(roads.tunnel_parts(f, 0))
 
 
 def line(x0, x1, step=4.0, y=0.0):
@@ -319,6 +330,40 @@ class OpenUnderpass(unittest.TestCase):
 
 
 class LowArch(unittest.TestCase):
+    @mock.patch.object(roads, "MAPPED_RANGES", lambda: True)
+    @mock.patch("franceroads.ON", True)
+    @mock.patch("portals.ON", True)
+    @mock.patch("countrybounds.bundled")
+    def test_only_a_flat_roof_fits_the_short_mapped_underpass(self, borders):
+        from test_roads import FRAME, LON, M_LON
+
+        def solve(cover, country):
+            borders.return_value.codes_at.side_effect = lambda pts: [country] * len(pts)
+            f = features([[(-20, 0), (20, 0)]], ["unclassified"], flags=[(0, "is_tunnel")])
+
+            def embankment(la, lo):
+                e = (np.asarray(lo) - LON) * M_LON
+                return 10.0 + np.where(np.abs(e) < 17.0, cover, 0.0)
+            tp = roads.TunnelProfiles(FRAME, lambda key: f, embankment)
+            chunks = roads._tunnel_chunks(tp, [f], (-128., -128., 128., 128.))
+            return [c for c in chunks if c.get("tunnel")]
+
+        tube = solve(5.45, "FR")
+        self.assertTrue(tube and all(c.get("deck") and c.get("concrete") for c in tube))
+        for c in tube:
+            self.assertGreaterEqual(c["tunnel_h"], roads.CLEAR_MINOR_M)
+            self.assertLess(roads.arch_edge_clear(c["tunnel_h"], c["w"]), roads.CLEAR_MINOR_M)
+            self.assertTrue(np.allclose(np.asarray(c["n"])[:, 2], 10., atol=0.05))
+        with mock.patch.object(roadmesh, "_tunnel_section", wraps=roadmesh._tunnel_section) as section:
+            mesh = roadmesh.tunnel(tube, (0., 0., 0.))
+            self.assertTrue(len(mesh[1]))
+            self.assertTrue(section.call_args.kwargs["box"])
+        self.assertFalse(solve(5.1, "FR"), "insufficient room even for a box")
+        self.assertFalse(solve(5.45, "DE"), "upstream outside France")
+        self.assertFalse(solve(5.45, None), "unknown country")
+        with mock.patch("portals.ON", False):
+            self.assertFalse(solve(5.45, "FR"), "no flat roof without the portal implementation")
+
     @mock.patch.object(roads, "MAPPED_RANGES", lambda: False)     # (the default mode's arch: t1k's clearance rule aside)
     def test_a_park_bridge_is_a_low_stone_arch(self):
         # 5 m of ground over a short 'tunnel' (Central Park's West Drive over the 86th Street Transverse): a tube that

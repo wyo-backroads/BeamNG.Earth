@@ -79,6 +79,14 @@ M.SCHEMA = {
     label = 'Tree density' },
   treeDistance = { kind = 'enum', default = 'normal', values = { 'nearest', 'near', 'medium', 'normal', 'far', 'farther', 'max' },
     label = 'Tree draw distance' },
+  streetLampBrightness = { kind = 'number', default = 100, min = 0, max = 100, debounceSave = true, label = 'Street lamp brightness (%)' },
+  streetLampGlow = { kind = 'number', default = 100, min = 0, max = 100, debounceSave = true, label = 'Street lamp glow (%)' },
+  streetLampBeam = { kind = 'number', default = 100, min = 50, max = 150, debounceSave = true, label = 'Street lamp beam width (%)' },
+  -- the small props' draw distance (trees.setPropDistance: shrubs, doors, street furniture, signs, lamps and poles
+  -- shown farther out; tq383 stage 1): opt-in, set by settings.set or a prepared file only. Not in a preset, not on
+  -- the settings page (earthSettingsStore.js has its own list), the file's version unchanged; 'normal' is the old code
+  propDistance = { kind = 'enum', default = 'normal', values = { 'normal', 'far', 'farther' },
+    label = 'Prop draw distance' },
   nightLights = { kind = 'enum', default = 'normal', values = { 'few', 'normal', 'many' }, label = 'Street lamp lights' },
   -- the road surface's wear (server roadwear.py, the message road_wear): off; basic (a concrete road's joints, grassy
   -- edges on country roads); full (also crack lines, patches, potholes, oil spots, autumn leaves; the tyre polish, crack
@@ -323,6 +331,11 @@ M.SCHEMA = {
   serverCoreClass = { kind = 'enum', default = 'auto', values = { 'auto', 'performance', 'efficiency' },
     label = 'World server CPU core type' },
   serverPriority = { kind = 'enum', default = 'low', values = { 'low', 'normal' }, label = 'World server priority' },
+  -- the server's loading boosts on some of the game's cores, on top of serverCores (its baseline): after a teleport
+  -- and while a driving player's world is behind (server cpupin.lends: off = --load-boost off and BNGE_CATCHUP_LEND=0,
+  -- read when it starts, unless either is set by hand: then this changes nothing; GitHub #1643). A file without it
+  -- (from before): on, as before
+  serverBorrowCores = { kind = 'bool', default = true, label = 'Borrow game cores when behind' },
   -- after a teleport the server on every CPU core and the game on two, until the new place is loaded (server
   -- cpupin.full_split, read at each teleport; the user, 2026-10-31)
   teleportPriority = { kind = 'bool', default = false, label = 'Full priority loading (joining, teleports)' },
@@ -346,8 +359,8 @@ M.SCHEMA = {
   updateDismissed = { kind = 'string', default = '', maxLen = 40, label = 'Update notice dismissed (version)' },
   devNoticeSeen = { kind = 'string', default = '', maxLen = 40, label = 'Development build notice seen (version)' },
 }
-M.ORDER = { 'quality', 'naturalCliffs', 'cliffRoadCuts', 'cliffDetail', 'cliffTextures', 'terrainDetail', 'lodPx', 'groundPhoto', 'groundSource', 'groundGrid', 'terrainShadows', 'softTerrainSwaps', 'limitGroundUploads', 'trees', 'treeDistance', 'buildingDistance', 'objectDetail',
-  'grassDistance', 'nightLights', 'roadDetail', 'distantTraffic', 'distantTrafficWithoutTraffic', 'distantTrafficQuality', 'rebaseDistance',
+M.ORDER = { 'quality', 'naturalCliffs', 'cliffRoadCuts', 'cliffDetail', 'cliffTextures', 'terrainDetail', 'lodPx', 'groundPhoto', 'groundSource', 'groundGrid', 'terrainShadows', 'softTerrainSwaps', 'limitGroundUploads', 'trees', 'treeDistance', 'propDistance', 'buildingDistance', 'objectDetail',
+  'grassDistance', 'nightLights', 'streetLampBrightness', 'streetLampGlow', 'streetLampBeam', 'roadDetail', 'distantTraffic', 'distantTrafficWithoutTraffic', 'distantTrafficQuality', 'rebaseDistance',
   'viewDistanceMode', 'viewDistanceKm', 'hazeStrength', 'skyMode', 'seasonDate', 'clouds',
   'weatherMode', 'weatherPreset', 'weatherIntensity', 'weatherChange', 'weatherPrecip', 'rainVisibility', 'weatherStormLight',
   'weatherLightning', 'weatherStreaks', 'weatherWetLook', 'weatherWetGrip', 'weatherPuddleLook', 'weatherSoundSource', 'weatherThunderSound', 'weatherRainSound', 'weatherWindSound', 'realClouds',
@@ -355,7 +368,8 @@ M.ORDER = { 'quality', 'naturalCliffs', 'cliffRoadCuts', 'cliffDetail', 'cliffTe
   'dashboardSatellite',
   'hudVisible', 'statusBar', 'profilerMode', 'runtimeProfiler',
   'placeNamesOnline', 'telemetry', 'telemetryPerf', 'telemetryNet', 'mapStyle', 'mapPause', 'creditsVisible', 'beammpOnLaunch',
-  'creditsCorner', 'creditsSize', 'mainMenuTile', 'cacheCapGb', 'routeDownload', 'routeAvoidHighways', 'serverCores', 'serverCoreClass', 'serverPriority', 'teleportPriority', 'maxRamGb', 'devOutlineKm',
+  'creditsCorner', 'creditsSize', 'mainMenuTile', 'cacheCapGb', 'routeDownload', 'routeAvoidHighways', 'serverCores', 'serverCoreClass', 'serverPriority', 'serverBorrowCores',
+  'teleportPriority', 'maxRamGb', 'devOutlineKm',
   'devMapKm',
   -- (the Experimental page's: server/experimental.py FEATURES, in its order; roadSigns is above)
   'expNlRoadSigns', 'expRoadRevamp', 'expSurfaceOverlay', 'expNewSidewalks', 'expEuScenery',
@@ -442,6 +456,16 @@ end
 M.MIGRATE = { weatherMode = { auto = 'real' }, cacheCapGb = { unlimited = 0 } }
 
 local values = {}       -- the settings in use (always complete and valid)
+-- Session overrides are applied once per France tester server, never saved to the player's file.
+local france, configuringHello
+local function fileValue(k)
+  if france and france.original[k] ~= nil then return france.original[k] end
+  return values[k]
+end
+local function fixedForSession(k)
+  return france and france.launch[k] ~= nil and M.isRestartKey(k) and k ~= 'roadSigns' and k ~= 'maxRamGb'
+end
+
 local cachePolls = 0    -- uiState calls (the cache usage is asked every CACHE_POLL-th)
 M.CACHE_POLL = 5
 local pageFlag = false  -- index.js said the page exists
@@ -467,6 +491,7 @@ M.RETIRED = { gasStations = true, framePacing = true, expGenGround = true }
 -- (M.commit, Codex r279-flip3 #3): the next start reads the file, so a value not in it would be a restart that
 -- applies nothing.
 M.RESTART_KEYS = { 'groundGrid', 'groundSource', 'serverCores', 'serverCoreClass', 'serverPriority', 'models3dmr',
+  'serverBorrowCores',
   'maxRamGb', 'naturalCliffs', 'cliffRoadCuts', 'cliffDetail', 'cliffTextures', 'roadSigns', 'expNlRoadSigns',
   'expRoadRevamp', 'expSurfaceOverlay', 'expNewSidewalks', 'expEuScenery', 'expVegOverhaul', 'expDropRails', 'expEntranceFlares',
   'expPriorityStops', 'expRoadBumps', 'expRoughDirt', 'expWearStrips', 'expGradeGuard', 'expTerrainBumps',
@@ -475,6 +500,7 @@ M.RESTART_KEYS = { 'groundGrid', 'groundSource', 'serverCores', 'serverCoreClass
   'expStaleRevisit', 'expWinter', 'expWetRoads', 'expPuddlesV2', 'expLeafCycle', 'expLocalSnow', 'expLocalRoadState' }
 M.SAVE_FAILED = 'the settings file could not be written: the change is not kept'
 M._persisted = {}       -- (the RESTART_KEYS values the file holds: as loaded, then as last saved; M.commit)
+local lampSaveIn, lampSaveError
 
 -- The ONE grammar of a saved value, the mod's and the server's (server experimental.py's comment, which this follows;
 -- shared cases mod/tests/fixtures/exp_defaults.json, read by both suites; Codex r279-flip3 #1):
@@ -516,6 +542,8 @@ end
 -- Read the file (path: FILE): every valid known value is taken, the rest stays at its default.
 -- Returns the values and a list of warnings (unknown keys, invalid values, an unreadable file).
 function M.load(path)
+  local session, live = france, values
+  france = nil
   values = defaults()
   local warnings = {}
   local read = rawget(_G, 'jsonReadFile')
@@ -555,6 +583,13 @@ function M.load(path)
   for _, w in ipairs(warnings) do log('W', 'beamngEarth', 'settings: ' .. w) end
   M.persist()                   -- (the file as read: what the server's next start reads too)
   if values.quality == 'auto' then M.resolveAuto() end
+  if session then
+    france = session
+    for k in pairs(france.launch) do
+      france.original[k] = values[k]
+      values[k] = live[k]
+    end
+  end
   return values, warnings
 end
 
@@ -616,9 +651,11 @@ end
 -- Pick a preset: its knobs set, saved and applied. Returns { ok, settings, error }.
 function M.setQuality(p)
   if not M.PRESETS[p] then return { ok = false, error = 'unknown preset ' .. tostring(p) } end
-  for _, k in ipairs(M.PRESET_KEYS) do values[k] = M.PRESETS[p][k] end
-  values.quality = p
-  local saved = M.commit()      -- (not written: its restart-bound knobs, the Ground grid, keep their saved values)
+  for _, k in ipairs(M.PRESET_KEYS) do
+    if not fixedForSession(k) then values[k] = M.PRESETS[p][k] end
+  end
+  values.quality = M.matchingPreset() or 'custom'
+  local saved = france ~= nil or M.commit()      -- (not written: its restart-bound knobs, the Ground grid, keep their saved values)
   for _, k in ipairs(M.PRESET_KEYS) do M.apply(k) end
   local at = rawget(_G, 'beamngEarth_airtraffic')
   if at and at.applyBudgets then pcall(at.applyBudgets, p) end       -- (its model and contrail budgets by preset)
@@ -630,7 +667,7 @@ function M.save(path)
   local write = rawget(_G, 'jsonWriteFile')
   if not write then return false end
   local out = { version = M.VERSION }
-  for k, v in pairs(values) do out[k] = v end
+  for k in pairs(values) do out[k] = fileValue(k) end
   -- Profiling requires a fresh opt-in after restarting/reloading the extension.
   out.runtimeProfiler = false
   local ok, err = pcall(write, path or M.FILE, out, true)
@@ -641,7 +678,7 @@ end
 -- The RESTART_KEYS values as the file now holds them (M._persisted).
 function M.persist()
   M._persisted = {}
-  for _, k in ipairs(M.RESTART_KEYS) do M._persisted[k] = values[k] end
+  for _, k in ipairs(M.RESTART_KEYS) do M._persisted[k] = fileValue(k) end
 end
 
 function M.isRestartKey(key)
@@ -654,10 +691,17 @@ end
 -- nothing; Codex r279-flip3 #3: set, a preset, the first run's preset and the reset all come here). Returns whether it
 -- was written and the keys put back.
 function M.commit()
-  if M.save() then M.persist(); return true, {} end
+  local pendingLampSave = lampSaveIn ~= nil
+  lampSaveIn = nil
+  if M.save() then
+    lampSaveError = nil
+    M.persist()
+    return true, {}
+  end
+  if pendingLampSave then lampSaveError = 'Street lamp settings could not be saved. They apply until the game closes.' end
   local back = {}
   for _, k in ipairs(M.RESTART_KEYS) do
-    if M._persisted[k] ~= nil and values[k] ~= M._persisted[k] then values[k] = M._persisted[k]; back[#back + 1] = k end
+    if M._persisted[k] ~= nil and fileValue(k) ~= M._persisted[k] then values[k] = M._persisted[k]; back[#back + 1] = k end
   end
   for _, k in ipairs(back) do
     for _, pk in ipairs(M.PRESET_KEYS) do
@@ -803,6 +847,7 @@ function M.serverGraphics()
 end
 
 local function sendGraphics()
+  if configuringHello then return end
   local core = ext('beamngEarth_core')
   if core and core.sendGraphics then core.sendGraphics() end
 end
@@ -909,6 +954,8 @@ M.APPLY = {
     require('beamngEarth/trees').setDistance(v)
     sendGraphics()          -- (the server's tree tiles reach as far)
   end,
+  -- (draw selection in the mod from rows already sent: no server message; 'normal' leaves trees.lua as it was)
+  propDistance = function(v) require('beamngEarth/trees').setPropDistance(v) end,
   terrainDetail = sendGraphics,
   lodPx = sendGraphics,
   buildingDistance = sendGraphics,
@@ -923,6 +970,9 @@ M.APPLY = {
     if values.softTerrainSwaps and values.groundPhoto == '4096' then applyPhotoSize() end
   end,
   objectDetail = function(v) require('beamngEarth/enginepref').setLevel(v, inOurLevel()) end,
+  streetLampBrightness = function(v) require('beamngEarth/nightlights').setBrightness(v) end,
+  streetLampGlow = function(v) require('beamngEarth/nightlights').setGlow(v) end,
+  streetLampBeam = function(v) require('beamngEarth/nightlights').setBeam(v) end,
   nightLights = function(v) require('beamngEarth/nightlights').setLightCount(v) end,
   distantTraffic = function(v) require('beamngEarth/trafficvisuals').setEnabled(v) end,
   distantTrafficWithoutTraffic = function(v) require('beamngEarth/trafficvisuals').setWithoutTraffic(v) end,
@@ -940,7 +990,7 @@ M.APPLY = {
   end,
   highwaySigns = function(v)
     local core = ext('beamngEarth_core')
-    if core and core.setHighwaySigns then core.setHighwaySigns(v) else require('beamngEarth/roads').setSignsEnabled(v) end
+    if not configuringHello and core and core.setHighwaySigns then core.setHighwaySigns(v) else require('beamngEarth/roads').setSignsEnabled(v) end
   end,
   directionSigns = function(v)
     local core = ext('beamngEarth_core')
@@ -1023,13 +1073,89 @@ function M.applyAll()
   for _, k in ipairs(M.ORDER) do if k ~= 'hudVisible' then M.apply(k) end end
 end
 
--- Validate, store, save and apply one value. Returns { ok, value, error }.
-function M.set(key, v)
+-- The server is authoritative for its fixed generation settings. Only mirror
+-- known restart keys, never unrelated controls (privacy, files, debugging).
+-- Retain Ultra's density, horizon and high terrain detail but bound the number
+-- of simultaneously drawn tree/prop tiles, dynamic lights and ground uploads.
+local function franceQuality(msg)
+  local q = {}
+  for k, v in pairs(M.PRESETS.ultra) do q[k] = v end
+  q.quality, q.objectDetail, q.lodPx = 'custom', 'high', 0
+  q.treeDistance, q.propDistance, q.nightLights = 'normal', 'normal', 'normal'
+  q.streetLampBrightness, q.streetLampGlow, q.streetLampBeam = 85, 75, 100
+  q.distantTraffic, q.distantTrafficWithoutTraffic = false, false
+  q.softTerrainSwaps, q.limitGroundUploads = true, true
+  q.roads, q.highwaySigns, q.directionSigns, q.roadSigns = true, true, true, true
+  q.townSigns = false     -- V4 uses its own signage, no generic town boards
+  q.townFarmConstructionProps, q.powerPlants = true, true
+  q.cliffDetail = 'high'
+  q.maxRamGb = M.validate('maxRamGb', msg.frTester.maxRamGb) or 'auto'
+  local start = type(msg.startSettings) == 'table' and msg.startSettings or {}
+  for _, k in ipairs(type(msg.startFixed) == 'table' and msg.startFixed or {}) do
+    if M.isRestartKey(k) then
+      local v = M.validate(k, start[k])
+      if v ~= nil then q[k] = v end
+    end
+  end
+  q.expVegOverhaul = msg.vegOverhaul == true
+  return q
+end
+
+-- Core sends these once after the hello, including on reconnect. Applying each
+-- callback here would ask for the same sign / road tiles to be rebuilt twice.
+local sentByHello = { directionSigns = true, roadSigns = true, roadDetail = true, townSigns = true }
+function M.franceSession(msg)
+  local quality = type(msg.frTester) == 'table' and msg.frTester.profile == 'quality'
+  if not quality and not france then return end
+  if quality and france and france.session == msg.sessionId then return end
+  local was = M.getAll()
+  if france then
+    for k, v in pairs(france.original) do values[k] = v end
+    france = nil
+  end
+  if quality then
+    france = { session = msg.sessionId, launch = franceQuality(msg), original = {} }
+    for k, v in pairs(france.launch) do
+      france.original[k] = values[k]
+      values[k] = v
+    end
+  end
+  configuringHello = true
+  local changes = {}
+  for _, k in ipairs(M.ORDER) do
+    if values[k] ~= was[k] then
+      changes[#changes + 1] = k .. '=' .. tostring(was[k]) .. '->' .. tostring(values[k])
+      if not sentByHello[k] then M.apply(k) end
+    end
+  end
+  configuringHello = nil
+  if not france then
+    log('I', 'beamngEarth', 'France tester: restored saved settings')
+    return
+  end
+  local g = M.serverGraphics()
+  local note = g.photoPx ~= requestedPhotoSize() and ' (requested size pending next level)' or ''
+  log('I', 'beamngEarth', string.format(
+    'France V4.2 quality: %s, trees=%s/%s overhaul=%s props=%s cover=%s lights=%s (%s/%s/%s) lod=%s buildings=%s photo=%s%s shadows=%s roads=%s signs=%s/%s/%s cliffs=%s/%s RAM=%s',
+    values.expRoadRevamp and 'road preview' or 'French roads', values.trees, values.treeDistance, tostring(values.expVegOverhaul), values.propDistance, values.groundCoverDensity,
+    values.nightLights, values.streetLampBrightness, values.streetLampGlow, values.streetLampBeam, g.lodScale,
+    g.buildingScale, g.photoPx, note, tostring(values.terrainShadows), tostring(values.roads), tostring(values.highwaySigns),
+    tostring(values.directionSigns), tostring(values.roadSigns), tostring(msg.cliffs and msg.cliffs.available == true or false),
+    values.cliffDetail, values.maxRamGb))
+  if #changes > 0 then log('I', 'beamngEarth', 'France session overrides: ' .. table.concat(changes, ', ')) end
+end
+
+-- Validate, store and apply one value. The page's lamp sliders share a trailing save.
+function M.set(key, v, fromPage)
   local val, err = M.validate(key, v)
   if val == nil then return { ok = false, error = err, value = values[key] } end
+  if fixedForSession(key) then
+    return { ok = false, value = values[key], error = 'Controlled by the France tester launcher for this session' }
+  end
   if key == 'quality' then
     if M.PRESETS[val] then return M.setQuality(val) end
     if val == 'auto' then
+      if france then return { ok = true, settings = M.uiReset() } end
       local saved = M.resolveAuto() ~= false
       M.applyAll()
       return { ok = saved, value = values.quality, settings = M.getAll(), error = (not saved) and M.SAVE_FAILED or nil }
@@ -1039,6 +1165,15 @@ function M.set(key, v)
   local follows = false
   for _, k in ipairs(M.PRESET_KEYS) do if k == key then follows = true end end
   if follows then values.quality = M.matchingPreset() or 'custom' end     -- (a knob moved: Custom, or the preset it now is)
+  if france and france.launch[key] ~= nil then
+    M.apply(key)
+    return { ok = true, value = val, quality = values.quality }
+  end
+  if fromPage and M.SCHEMA[key].debounceSave then
+    lampSaveIn = 0.25
+    M.apply(key)
+    return { ok = true, value = val, quality = values.quality }
+  end
   local saved = M.commit()
   if not saved and M.isRestartKey(key) then
     -- (a setting read at the server's start counts only through the file: not written, the page keeps the last saved
@@ -1095,12 +1230,15 @@ function M.uiState()
   local st = core and core._state and core._state() or nil
   local dev = ext('beamngEarth_dev')
   local status = {
+    frTester = france and 'quality' or nil,
+    vegOverhaul = st and st.vegOverhaul == true,
+    lampSaveError = lampSaveError,
     connection = net.state(), lastError = (not net.isConnected()) and net.lastError or nil,
     session = st and st.sessionId, anchorId = st and st.anchorId,
     anchorLat = st and st.anchor and st.anchor.lat, anchorLon = st and st.anchor and st.anchor.lon,
     playerLat = st and st.player and st.player.lat, playerLon = st and st.player and st.player.lon,
     dist = st and st.player and st.player.dist, rebaseDistance = rebase.distance,
-    status = st and st.status or '', inOurLevel = st and st.inOurLevel or false,
+    status = st and st.status or '', statusMessage = st and st.statusMessage, inOurLevel = st and st.inOurLevel or false,
     attribution = core and core.attribution and core.attribution() or '',
     credits = core and core.credits and core.credits() or nil, -- the on-screen data credits now
     -- the connection banner's state line { id, level, text, guard } (docs/ROADMAP.md "Robustness" 1)
@@ -1118,9 +1256,17 @@ function M.uiState()
   if at and at.status then
     local a = at.status()
     status.airTrafficConsent = at.CONSENT_VERSION
-    if not a.on then status.airTraffic = 'Off'
-    elseif a.connected then status.airTraffic = string.format('%d aircraft (%s)', a.count or 0, a.credit or a.source or '')
-    else status.airTraffic = 'Waiting for data' .. (a.error and (': ' .. a.error) or '') end
+    if not a.on then
+      status.airTraffic = 'Off'
+      status.airTrafficMessage = { key = 'settings.option.off' }
+    elseif a.connected then
+      status.airTraffic = string.format('%d aircraft (%s)', a.count or 0, a.credit or a.source or '')
+      status.airTrafficMessage = { key = 'settings.airTraffic.count', params = { count = a.count or 0, source = a.credit or a.source or '' } }
+    else
+      status.airTraffic = 'Waiting for data' .. (a.error and (': ' .. a.error) or '')
+      status.airTrafficMessage = a.error and { key = 'settings.airTraffic.waitingError', params = { error = a.error } }
+        or { key = 'settings.airTraffic.waiting' }
+    end
   end
   -- the download cache: the server's last numbers, fresh ones asked every CACHE_POLL-th call (the page
   -- polls every 2 s while it is open)
@@ -1151,10 +1297,15 @@ function M.uiState()
     dev = dev and dev.state and dev.state() or nil, hudVisible = ui.visible }
 end
 
-function M.uiSet(key, v) return M.set(key, v) end
+function M.uiSet(key, v) return M.set(key, v, true) end
 
 
 function M.uiReset()
+  if france then
+    for k, v in pairs(france.launch) do values[k] = v end
+    for _, k in ipairs(M.ORDER) do if france.launch[k] ~= nil then M.apply(k) end end
+    return M.getAll()
+  end
   values = defaults()
   M.resolveAuto()                               -- (quality 'auto': the hardware's preset again; M.commit)
   M.commit()                                    -- (not written: the restart-bound settings keep their saved values)
@@ -1815,12 +1966,24 @@ function M.redirectBigMap(inOurLevel)
   end
 end
 
+local i18n = require('beamngEarth/i18n')
+M.uiLanguagePreference = i18n.preference
+M.uiSetLanguage = i18n.setPreference
+M.onSettingsChanged = i18n.gameLanguageChanged
+M.onLanguageChanged = i18n.gameLanguageChanged
+
 function M.onExtensionLoaded()
   M.load()
   M.applyAll()
 end
 
+local function flushLampSave()
+  if lampSaveIn then M.commit() end
+end
+M.onExit = flushLampSave
+
 function M.onExtensionUnloaded()
+  flushLampSave()
   M.mapOpened(false)
   M.redirectBigMap(false)
 end
@@ -1920,7 +2083,11 @@ local function releaseMap(why)
   if mapCtl then M.mapControls(false) else M.mapHold(false) end
 end
 
-function M.onUpdate()
+function M.onUpdate(dtReal)
+  if lampSaveIn and dtReal then
+    lampSaveIn = lampSaveIn - dtReal
+    if lampSaveIn <= 0 then M.commit() end
+  end
   if mapOpen then keepMapMenuActions() end
   if (mapCtl or mapPaused) and mapPolledAt and os.clock() - mapPolledAt > M.MAP_LOST_S then
     releaseMap(string.format('the map has not asked for %.0f s', os.clock() - mapPolledAt))

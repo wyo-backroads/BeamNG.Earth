@@ -50,6 +50,8 @@ GROUND = {
     "bngEarthGroundFrenchCrop": (None, "soil_macro"),
     "bngEarthGroundWet": ("mud", "soil_macro"),
     "bngEarthGroundLavender": (None, "soil_macro"),
+    # Keep the packed layer table complete. Only NZ terrain paints this forest-floor slot.
+    "bngEarthGroundBush": ("litter", "meadow_macro"),
 }
 
 # Mesh surfaces are aliased only as they are serialized, after deciding their render and collision geometry.

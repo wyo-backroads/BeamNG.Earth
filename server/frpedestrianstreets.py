@@ -87,6 +87,11 @@ def _mapped_access(feats, i):
             or any(tags.get(key + ':conditional') for key in (*MOTOR_KEYS, *EXCEPTION_MODES))):
         return EXCEPTION
 
+    if getattr(feats, "_bnge_access_retry", None) is not None:
+        # Offline roads.10 files may lack the grant column. Never persist an entry based on
+        # unknown access. Other road products can use the original geometry unchanged.
+        import revisit
+        revisit.fault(here=True)
     rules_column = feats.attrs.get('pedestrian_access')
     granted = rules_column[i] if rules_column is not None else ABSENT
     if granted in (EXCEPTION, PUBLIC):

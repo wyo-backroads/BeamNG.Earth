@@ -189,12 +189,9 @@ def _disk_store(md, key, want, got, reads):
     """Home cell key's lane graph got kept under key want with its read list, when every read cell's layer may be
     (reads: [(cell, its decoded layer or None)]); nothing raised."""
     import json
-    import shutil
-    import threading
     d = md.roads_product_dir(key, "lanes")
     if d is None:
         return
-    tmp = None
     try:
         read = []
         for k, f in reads:
@@ -203,19 +200,16 @@ def _disk_store(md, key, want, got, reads):
                 return              # (a cell not there, a stand-in, its tags not joined: made again next time)
             read.append([str(k), stamp])
         body = json.dumps({"read": read, "graph": got}, separators=(",", ":"))
-        tmp = f"{d}.{os.getpid()}.{threading.get_ident()}.tmp"
-        os.makedirs(tmp, exist_ok=True)
-        with open(os.path.join(tmp, "ok"), "w", encoding="utf-8") as fh:
-            fh.write(want + "\n" + body)
-        if os.path.isdir(d):        # (another key's, or another process's of the same)
-            shutil.rmtree(d, ignore_errors=True)
-        os.rename(tmp, d)
-        tmp = None
+        import mapdata              # (another key's, or another process's of the same: moved aside, never deleted here)
+        text = want + "\n" + body
+        with mapdata._MirrorTmp(d) as t:
+            with t.open("ok", text=True) as fh:     # (utf-8, newline "\n": its bytes are text's)
+                fh.write(text)
+            published = t.publish()
+        if published:                   # (the mirror's growth signal, as every writer gives: Codex r4 P2)
+            md._mirror_note(len(text.encode("utf-8")))
     except Exception:
         pass
-    finally:
-        if tmp is not None:
-            shutil.rmtree(tmp, ignore_errors=True)
 
 
 def _cells_of(frame, box):
@@ -758,6 +752,7 @@ def surface_chunks(got, box, country=None, lon=None, surface_v2=False, terrain_p
     """The road mesh chunks of tile_surface's result: one "tri" chunk per owner material (draped, as the ground
     roads), the markings (dashed ones with their phase from the piece's station 0), and with surface_v2 the variation
     overlay on the pieces' lanes and the edge blends on their outer edges."""
+    import franceroads
     import markings
     import roadmarkings
     import roads as roadsmod
@@ -798,6 +793,26 @@ def surface_chunks(got, box, country=None, lon=None, surface_v2=False, terrain_p
         sp = pieces[k][1]
         prof = roadmarkings.for_road(sp, country, lon or 0.0)
         cc = str(country or "").upper()
+        if cc == "FR" and franceroads.ON and sp.kind == "paved" and not sp.mountain:
+            # Keep the lane event's one set of boundaries and station phases. Apply
+            # the same IISR units and transitions as the approaching French paint,
+            # including elevated parts whose profile spec lacks a regional flag.
+            u = franceroads.unit(sp)
+            white = {"m": franceroads.PAINT_MATERIAL, "tl": 1., "p": 5}
+            outer = white
+            if franceroads.motorway_mainline(sp) or franceroads.freeway_link(sp):
+                _, lanes = franceroads.paint_layout(sp)
+                if sp.width >= lanes * 3.5 + 2.5:
+                    outer = dict(white, dash=franceroads.edge_pattern(sp))
+            memo[k] = {
+                "edge": (outer, 3 * u),
+                "edge_left": (white, 3 * u),
+                "lane": (dict(white, dash=franceroads.T1), 2 * u),
+                "exit": (dict(white, dash=franceroads.T2), 5 * u),
+                "channel": (white, 3 * u),
+                "stripe": (white, STRIPE_W),
+            }
+            return memo[k]
         exit_dash = (prof.ramp[:2] if prof is not None and prof.ramp else
                      roadmarkings.DEFAULT.ramp[:2] if prof is not None or cc == "US" else
                      EXIT_DASH.get(cc, EXIT_DASH_DEFAULT))

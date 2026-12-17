@@ -222,6 +222,7 @@ class SquareTest(unittest.TestCase):
             return dict(tab, cell=str(key))
         home = mapcells.cell_of(lat0, lon0)
         cc.table = fake_table
+        cc.entry = lambda key, snapshot=None: (None, fake_table(key))   # (roadsys.square reads (stamp, table))
         # rows -> a table in lon / lat (the module's own layout), every row in the home cell
         ids, texts, nums, ints, lls, cons, rng = [], [], [], [], [], [], []
         for fid_, _cell, t, n, i, p, c, r in rows:
@@ -276,6 +277,7 @@ class SquareTest(unittest.TestCase):
             return dict(tab, cell=str(key))
         cc = roadsys._Cells(cell_fn=lambda k: None)
         cc.table = fake_table
+        cc.entry = lambda key, snapshot=None: (None, fake_table(key))   # (roadsys.square reads (stamp, table))
         store = type("S", (), {})()
         store.frame = geotiles.WorldFrame(lat0, lon0)
         store.cell_fn = fake_table
@@ -428,6 +430,7 @@ class EndGroundTest(unittest.TestCase):
             return dict(tab, cell=str(key))
         home = mapcells.cell_of(lat0, lon0)
         cc.table = fake_table
+        cc.entry = lambda key, snapshot=None: (None, fake_table(key))   # (roadsys.square reads (stamp, table))
         ids, texts, nums, ints, lls, cons, rng = [], [], [], [], [], [], []
         for fid_, _cell, t, n, i, p, c, r in rows:
             la, lo, _ = frame.enu_to_geodetic(p[:, 0], p[:, 1], 0.0)
@@ -1045,18 +1048,23 @@ class StructuresTest(unittest.TestCase):
         self.assertIn("roadsys.ground_cut(frame, cell_fn, la, lo, z, box, elev)", src[i:i + 1700])
         bw = (HERE / "blockworker.py").read_text(encoding="utf-8")
         # (666: every evaluator hands its own ground to the abutment's seat's decision, so they all decide alike)
-        import re
+        import ast
         ed = (HERE / "earthd.py").read_text(encoding="utf-8")
         for text in (bw, ed):
-            for m in re.finditer(r"roadsmod\.block_arch_raise\(", text):
-                depth, k = 1, m.end()
-                while depth:
-                    depth += {"(": 1, ")": -1}.get(text[k], 0)
-                    k += 1
-                # (but the hand-over's unseated ground, drawn as without the seat on purpose: its choices are made on it)
-                if text.rfind("def unseated(la, lo):", 0, m.start()) > text.rfind("\n    def ", 0, m.start()) - 1:
-                    continue
-                self.assertTrue(text[m.end():k - 1].rstrip().endswith("elev"), text[m.start():k])
+            tree = ast.parse(text)
+            unseated = {node for f in ast.walk(tree) if isinstance(f, ast.FunctionDef) and f.name == "unseated"
+                        for node in ast.walk(f)}
+            calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call)
+                     and ast.unparse(n.func) == "roadsmod.block_arch_raise"]
+            self.assertTrue(calls)
+            for call in calls:
+                # The French portal provider is passed by keyword. The eighth positional
+                # argument must still be the evaluator's own elevation sampler, except
+                # for the intentionally unseated hand-over.
+                self.assertEqual(len(call.args), 7 if call in unseated else 8, ast.unparse(call))
+                if call not in unseated:
+                    self.assertEqual(ast.unparse(call.args[7]), "elev", ast.unparse(call))
+                self.assertTrue(any(kw.arg == "bridges" for kw in call.keywords), ast.unparse(call))
         for caller in ("def gen(la, lo):", "def drawn(la, lo):"):
             j = bw.index(caller)
             self.assertIn("block_arch_raise(", bw[j:j + 400])

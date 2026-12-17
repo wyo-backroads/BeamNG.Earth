@@ -2,7 +2,7 @@ name: French tester ZIP
 
 on:
   push:
-    branches: [french-road-sign-addon]
+    branches: [french-road-sign-addon, integration/france-v42-1.11.4-beta]
   workflow_dispatch:
 
 permissions:
@@ -27,12 +27,16 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
+      - name: Exercise tester entry points and archive manifest
+        run: python -m unittest discover -s server/tests -p test_launcher_packaging.py -v
       - name: Build the release module
         run: python tools/build_native.py
       - name: Check that the rebuilt module loads
         run: >-
           python -c "import sys; sys.path.insert(0, 'server');
-          from earthfast import conifer_share, species_groups, conifer_odds, veteran_oaks, open_groups, coast_palms, shrub_groups"
+          from earthfast import conifer_share, species_groups, conifer_odds, veteran_oaks, open_groups, coast_palms, shrub_groups,
+          GardenLayout, FrPathIndex, fr_drop_stations, cliff_supported_face, boundary_mesh, cover_select, VERSION;
+          assert VERSION == 702"
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.artifact }}
@@ -59,6 +63,7 @@ jobs:
         id: zip
         shell: bash
         run: |
+          echo "$GITHUB_SHA" > server/france_revision.txt
           python tools/package.py --out dist
           zip="dist/BeamNG.Earth-French-Tester-${GITHUB_SHA::8}.zip"
           mv dist/BeamNG.Earth-*.zip "$zip"

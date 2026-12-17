@@ -104,6 +104,8 @@ M.SOURCES = {
           items = '/art/beamngEarth/groundcover/plants.items.json' },
   island = { materials = SI .. 'art/shapes/groundcover/main.materials.json',
              items = SI .. 'main/MissionGroup/Level_objects/vegetation/items.level.json' },
+  hirochi_floor = { materials = HIROCHI .. 'art/shapes/groundcover/main.materials.json',
+            items = HIROCHI .. 'main/MissionGroup/vegetation/terrain_forest_floor/items.level.json' },
 }
 local function list(v) return type(v) == 'table' and v or { v } end
 
@@ -139,6 +141,14 @@ M.DEFS = {
   { source = 'hirochi', src = 'small_grass_close', name = 'small_grass_close_forest', layer = FOREST, share = 0.08 },
   { source = 'wcusa', src = 'grass_dry_1', name = 'grass_dry_1_dry', layer = DRY, share = 0.2 },
   { source = 'hirochi', src = 'small_grass_close', name = 'small_grass_close_dry', layer = DRY, share = 0.06 },
+}
+local BUSH_DEFS = {
+  -- New Zealand's bush floor (server/surface.py BUSH): thick undergrowth and no grass under the trees: Jungle Rock
+  -- Island's undergrowth, shrubs and frond plants, Hirochi's ferns; ~63k elements (twice that cost frames)
+  { source = 'jri', src = 'forest_plants', layer = 'bngEarthGroundBush', share = 0.04 },
+  { source = 'jri', src = 'Forest_bushes', layer = 'bngEarthGroundBush', share = 0.06 },
+  { source = 'jri', src = 'Forest_bushes2', layer = 'bngEarthGroundBush', share = 0.12 },
+  { source = 'hirochi_floor', src = 'fern1', layer = 'bngEarthGroundBush', share = 0.08 },
 }
 
 -- Month windows (the northern hemisphere's months, 1-12, from the first day of month a to the last of month b; the
@@ -519,7 +529,7 @@ local frenchAccents = { flowers = true, buttercups = true, woodflowers = true, n
 local frenchNearDensity, landscape = 1, nil
 function M.plan(name, d, french, nearDensity)
   local out = {}
-  for _, e in ipairs(join(M.PROFILES[name] or M.DEFS, LAVENDER_COVER)) do
+  for _, e in ipairs(join(M.PROFILES[name] or M.PROFILES.generic, LAVENDER_COVER)) do
     local w = M.weight(e.months, d)
     if w >= M.MIN_WEIGHT then
       local scale
@@ -566,6 +576,10 @@ function M.budget(planned, defs)
   return n
 end
 
+-- The bush floor's layer: its definitions are read only once a block lists it (New Zealand's tree cover alone), and one
+-- that cannot be made leaves the rest of the ground cover as it is.
+M.BUSH = 'bngEarthGroundBush'
+M.DEFS = join(M.PROFILES.generic, BUSH_DEFS) -- public inventory, including the optional NZ floor
 M.PREFIX = 'bngEarthGC_'
 -- set on every object after the stock fields (see the header)
 M.PLACEMENT = { { 'useNewPlacement', '1' }, { 'useNewPlacementGpu', '0' } }
@@ -600,6 +614,9 @@ local lat = nil
 local lon = nil         -- (the anchor's: the Atlantic's Csb, M.profileOf)
 local keepSeen = false    -- (remake: the same place, the layers seen kept)
 M.dayOverride = nil       -- (console: a calendar day of the year instead of today's)
+local bushSeen = false     -- the block last loaded lists the bush layer
+local bushMade = false     -- the bush definitions made (or tried) for the objects there are
+local unreadable = {}      -- source -> why, a bush definition's file that could not be read (tried once a level)
 
 local SKIP = { name = true, class = true, persistentId = true, __parent = true, position = true, Types = true,
   internalName = true, canSave = true }
@@ -682,7 +699,7 @@ local function removeAll()
     if o then pcall(function() o:delete() end) end
   end
   created, requested = {}, 0
-  made = {}
+  made, bushMade = {}, false
 end
 
 local function currentMonth()
@@ -743,12 +760,44 @@ local function makeOne(e, def)
   requested = requested + attempts
 end
 
+-- Track the actual block through swaps and failed imports. Never infer bush coverage
+-- from the climate (France and New Zealand both have oceanic habitats).
+function M.leaveLayers() bushSeen, lastBlock = false, nil end
+function M.layerState() return bushSeen, lastBlock, frenchActive end
+function M.restoreLayers(bush, block, french)
+  bushSeen, lastBlock = bush and true or false, block
+  if french ~= nil and french ~= frenchActive then
+    removeAll()
+    frenchActive, seen = french, nil
+    M.ensure(nil, french)
+    M.afterBlockChange()
+  end
+end
+
+local function ensureBush()
+  if not bushSeen or bushMade then return end
+  bushMade = true
+  for _, e in ipairs(BUSH_DEFS) do
+    if not unreadable[e.source] then
+      local ok, err = pcall(function()
+        local def = source(e.source)[e.src]
+        if def then makeOne(e, def)
+        else log('W', 'beamngEarth', 'ground cover: no ' .. e.src .. ' in ' .. e.source) end
+      end)
+      if not ok then
+        unreadable[e.source], lastError = err, tostring(err)
+        log('W', 'beamngEarth', 'ground cover: ' .. lastError)
+      end
+    end
+  end
+end
+
 -- Preserve the released objects and counts with the overhaul disabled.
 local function ensureLegacy()
   if not M.enabled or #created > 0 then return #created > 0 end
   if not scenetree.MissionGroup then return false end
   local ok, err = pcall(function()
-    for _, e in ipairs(M.DEFS) do
+    for _, e in ipairs(M.PROFILES.generic) do
       local def = source(e.source)[e.src]
       if def then
         makeOne(e, def)
@@ -761,6 +810,7 @@ local function ensureLegacy()
     lastError = tostring(err)
     log('W', 'beamngEarth', 'ground cover: ' .. lastError)
     removeAll()
+    return false
   end
   return #created > 0
 end
@@ -768,24 +818,31 @@ end
 -- Create the GroundCovers of the profile and month (the surface layers exist); with `materials` (the block's
 -- {name, ground model} list) only those of layers some block listed since the last rebuild, the others once a
 -- block lists them (made then, the ones there kept). Returns true if any exist.
-function M.ensure(materials)
+function M.ensure(materials, frenchGround)
   layered = true
   local mode = overhaulEnabled()
-  local french = mode and require('beamngEarth/terrain').isFrench()
+  -- loadBlock makes cover before swapping in the new terrain, so the current
+  -- terrain flag still refers to the previous block when crossing borders.
+  if mode and frenchGround == nil then frenchGround = require('beamngEarth/terrain').isFrench() end
+  local french = mode and frenchGround == true
   if mode ~= overhaulActive or french ~= frenchActive then
     removeAll()
     defsCache, lastError = {}, nil
     seen, lastBlock, month = nil, nil, nil
     overhaulActive, frenchActive = mode, french
   end
-  if not overhaulActive then return ensureLegacy() end
   if type(materials) == 'table' then
     lastBlock = {}
     for _, m in ipairs(materials) do lastBlock[type(m) == 'table' and m[1] or m] = true end
+    bushSeen = lastBlock[M.BUSH] == true
     if seen then for l in pairs(lastBlock) do seen[l] = true end end
   end
   if not M.enabled then return #created > 0 end
   if not scenetree.MissionGroup then return false end
+  if not overhaulActive then
+    if ensureLegacy() then ensureBush() end
+    return #created > 0
+  end
   if #created == 0 then
     month = currentMonth()
     if not keepSeen then
@@ -812,6 +869,7 @@ function M.ensure(materials)
       end
     end
   end
+  ensureBush()
   return #created > 0
 end
 
@@ -940,6 +998,7 @@ function M.reset()
   overhaulActive, frenchActive = false, false
   profile = 'generic'
   climate = { k = nil, biome = nil }
+  bushSeen, bushMade, unreadable = false, false, {}
 end
 
 -- A teleport or a floating-origin rebase moved the world under the grass: make the objects again

@@ -47,23 +47,47 @@ class Pavements(list):
         self.plans = {}
 
 
-_specs_lock = threading.Lock()
+_rows_lock = threading.Lock()
+
+
+def cached_rows(feats, name, key, make):
+    """Keep a bounded set of clean and provisional rows separately. Provisional hits replay
+    their fault until mapdata replaces the layer, as for the renderer's level ranges."""
+    import revisit
+
+    st = feats.__dict__
+    with _rows_lock:
+        memo = st.setdefault(name, {})
+        got = memo.get(key)
+    if got is not None:
+        return got
+    got = roads._short_get(st, name, key)
+    if got is not roads._MISS:
+        return got
+    with roads._making(st) as mk:
+        got = make()
+    reason = mk.reason
+    if reason is None and "_bnge_fallback" in st:
+        # A stand-in layer faults before the row build starts (mapdata._cell_collect).
+        reason = "layer"
+        revisit.fault(here=True)
+    with _rows_lock:
+        if reason is not None:
+            fa = st.get("_faulty") or {}
+            old = [k for k in list(fa) if type(k) is tuple and k[0] == name]
+            for k in old[:max(0, len(old) - CELL_FRAMES + 1)]:
+                fa.pop(k, None)
+            return roads._short_put(st, name, got, reason, key)
+        if len(memo) >= CELL_FRAMES:
+            memo.pop(next(iter(memo)))
+        memo[key] = got
+    return got
 
 
 def cell_specs(feats, urban=None, widths=None, left_hand=False):
-    """roads.road_specs of a decoded map cell, kept on it (the sign rows and the speed signs share one: road_specs
-    is the costly part of both)."""
-    key = (urban, widths, bool(left_hand))
-    with _specs_lock:
-        memo = feats.__dict__.setdefault('_sign_specs', {})
-        got = memo.get(key)
-    if got is None:
-        got = roads.road_specs(feats, urban, widths, left_hand)
-        with _specs_lock:
-            if len(memo) >= CELL_FRAMES:
-                memo.pop(next(iter(memo)))
-            memo[key] = got
-    return got
+    """The sign pavement and the speed signs share the road renderer's widths and lane counts."""
+    key = (urban, widths, bool(left_hand), feats.__dict__.get('_lanes_built'))
+    return cached_rows(feats, '_sign_specs', key, lambda: roads.road_specs(feats, urban, widths, left_hand))
 
 
 def spec(value, link=False, left_hand=False):
@@ -137,15 +161,15 @@ class Context(signcontext.Context):
         super().__init__(cell)
         self.urban, self.widths = urban, widths
         self._hoods = OrderedDict()
+        self._surface = None
 
     def _cell_rows(self, feats, frame, left_hand):
         """(rows, outlines) of one decoded map cell in frame (kept on the cell for CELL_FRAMES anchors)."""
-        key = (frame.lat0, frame.lon0, frame.h0, bool(left_hand), self.urban, self.widths)
-        with self.lock:
-            memo = feats.__dict__.setdefault('_sign_rows', {})
-            got = memo.get(key)
-        if got is not None:
-            return got
+        key = (frame.lat0, frame.lon0, frame.h0, bool(left_hand), self.urban, self.widths,
+               feats.__dict__.get('_lanes_built'))
+        return cached_rows(feats, '_sign_rows', key, lambda: self._make_rows(feats, frame, left_hand))
+
+    def _make_rows(self, feats, frame, left_hand):
         rows, polys = [], []
         specs = cell_specs(feats, self.urban, self.widths, left_hand)
         placement = roads.placement_context([feats], self.urban, self.widths, left_hand)  # (as the road tiles draw)
@@ -174,12 +198,7 @@ class Context(signcontext.Context):
                         sp = sp._replace(way_ids=aliases | {int(way)}, entry_lanes=(int(way), a, b, int(tags['lanes'])))
                 rows.append((fid, sp, line, width))
                 polys.append(polygon(line, width))
-        got = (rows, polys)
-        with self.lock:
-            if len(memo) >= CELL_FRAMES:
-                memo.pop(next(iter(memo)))
-            memo[key] = got
-        return got
+        return rows, polys
 
     def pavements(self, frame, points, left_hand=False, margin=signcontext.MARGIN_M):
         """The pavement rows of the map cells within signcontext.MARGIN_M of points (lon, lat), each feature once,
@@ -195,10 +214,18 @@ class Context(signcontext.Context):
             got = self._hoods.get(hood)
             if got is not None:
                 self._hoods.move_to_end(hood)
-                return got
+                return self._hit(got)
+        got, keep = self._read(keys, lambda cells: self._combine(cells, frame, left_hand))
+        if keep:
+            with self.lock:
+                self._hoods[hood] = got
+                while len(self._hoods) > NEIGHBOURHOODS:
+                    self._hoods.popitem(last=False)
+        return got
+
+    def _combine(self, cells, frame, left_hand):
         rows, polys, seen = [], [], set()
-        for key in keys:
-            feats = self.cell(key)
+        for feats in cells:
             if feats is None or not len(feats):
                 continue
             cell_rows, cell_polys = self._cell_rows(feats, frame, left_hand)
@@ -210,9 +237,15 @@ class Context(signcontext.Context):
                 rows.append(row)
                 polys.append(poly)
             seen |= fids
-        got = Pavements(rows, polys)
-        with self.lock:
-            self._hoods[hood] = got
-            while len(self._hoods) > NEIGHBOURHOODS:
-                self._hoods.popitem(last=False)
-        return got
+        result = Pavements(rows, polys)
+        import roadsurf3
+        if roadsurf3.ON and self.cell is not None and any(
+                r[1].paint_offset is not None and r[1].cls in roadsurf3.V3_CLASSES for r in rows):
+            from functools import partial
+            import frsignsurface
+
+            with self.lock:
+                if self._surface is None:
+                    self._surface = frsignsurface.Ground(self.cell, self.urban, self.widths)
+            result.welded = partial(self._surface.boundaries, frame, left_hand)
+        return result

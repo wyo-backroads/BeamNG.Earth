@@ -188,7 +188,7 @@ def apply(planner, cells, pack, e, n, lat, lon, base, out, race=None, covers=Non
 
 
 class Bridge(tuple):
-    """A normal footbridges.parts three-tuple with two ground approach probes."""
+    """A styled footbridges.parts tuple with two ground approach probes."""
     def __new__(cls, part, probes):
         instance = tuple.__new__(cls, part)
         instance.landing_probes = probes
@@ -203,7 +203,7 @@ def bridge(frame, cells, part):
     import railways
     import roads
 
-    _, xy, width = part
+    _, xy, width, _style = part
     ends = xy[[0, -1]]
     left = railways._left(xy)[[0, -1]]
     outward = left[:, ::-1] * np.array([[-1., 1.], [1., -1.]])

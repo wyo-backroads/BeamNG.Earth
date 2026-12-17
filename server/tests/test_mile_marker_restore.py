@@ -124,7 +124,7 @@ class MigrationTest(unittest.TestCase):
             self.assertEqual(roads.shape_files(1, 0, 0)['barrier'], 'barrier_1_0_0.cdae')
             worker = Path(tmp, 'worker')
             worker.mkdir()
-            state = SimpleNamespace(md=md, dem=FakeDem(), widths=None, surface=None, airports=None,
+            state = SimpleNamespace(md=md, dem=FakeDem(), cache_dir=tmp, widths=None, surface=None, airports=None,
                                     sea=None, lock=threading.Lock(), bridges={}, anchor=lambda *a: (None, None))
             with mock.patch.object(blockworker, '_s', state), \
                  mock.patch.object(medianbarriers, 'tile', return_value=(mesh, chunks)):

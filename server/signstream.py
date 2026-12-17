@@ -15,6 +15,7 @@ import logging
 import math
 import os
 import time
+from contextlib import nullcontext
 
 import numpy as np
 
@@ -148,8 +149,12 @@ def build_tile(md, frame, aid, tx, ty, elev, out_dir, vfs_dir, urban=None, width
         area = (x0-margin, y0-margin, x1+margin, y1+margin)
         decks = highwaysigns._optional_french('deck sign profiles', frsigndecks.add_profiles, decks,
                                               frame, area, feats, decks, bridges, urban, widths, left_hand)
-    exits, miles = highwaysigns.build_tile(md, frame, tx, ty, elev, decks, left_hand, mph, urban, widths, french=french,
-                                         out_dir=out_dir, vfs_dir=vfs_dir, faces=dir_faces, road_features=feats if french else None)
+    if french:
+        import frsignsurface
+    with frsignsurface.sign_tile() if french else nullcontext():
+        exits, miles = highwaysigns.build_tile(md, frame, tx, ty, elev, decks, left_hand, mph, urban, widths,
+                                             french=french, out_dir=out_dir, vfs_dir=vfs_dir, faces=dir_faces,
+                                             road_features=feats if french else None)
     merges = None if french else mergesigns.build_tile(frame, tx, ty, [feats], elev, decks, urban, widths, left_hand, context)
     return write_tile(out_dir, vfs_dir, aid, tx, ty, (exits, miles, merges, speeds, dir_mesh, rsign_mesh, autobahn), dir_faces)
 

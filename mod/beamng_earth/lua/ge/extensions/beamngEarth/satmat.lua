@@ -103,10 +103,11 @@ local function readHeader(path, length)
 end
 
 local function ddsHeader(texture, length)
-  length = length or 88   -- the usual imagery check needs the FourCC, at bytes 85–88
-  -- Streamed DDS files live in the game's writable VFS. As in baretrees.lua,
-  -- binary io.open can open them without creating a full-file Lua string.
-  if io and io.open and texture:find('/temp/beamngEarth/', 1, true) == 1 then
+  if type(texture) ~= 'string' then return nil end
+  length = length or 88 -- FourCC ends at byte 88. French masks also check the DXGI format.
+  if io and io.open and texture:find('/temp/beamngEarth/', 1, true) == 1
+      and not texture:find('..', 1, true) and not texture:find('\\', 1, true)
+      and not texture:find('\0', 1, true) then
     if userPath == nil then
       userPath = false
       if FS and FS.getUserPath then
@@ -114,7 +115,7 @@ local function ddsHeader(texture, length)
         if ok and type(path) == 'string' and #path > 0 then userPath = path:gsub('[/\\]+$', '') end
       end
     end
-    if userPath and not texture:find('..', 1, true) and not texture:find('\\', 1, true) then
+    if userPath then
       local data = readHeader(userPath .. texture, length)
       if data then return data end
     end

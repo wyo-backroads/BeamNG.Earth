@@ -77,7 +77,7 @@ class CoverTest(unittest.TestCase):
             with patch.object(v, "french_cover", return_value=False):
                 self.assertFalse(natural.mapped_active(51., 11.))
             with tempfile.TemporaryDirectory() as path:
-                veg = v.Vegetation(SimpleNamespace(release="x"), path)
+                veg = v.Vegetation(SimpleNamespace(versions=lambda: ("fixture",)), path)
                 def key(active):
                     with patch.object(natural, 'FR_MAPPED', active):
                         return veg._path(8400, 5500)
@@ -89,13 +89,13 @@ class CoverTest(unittest.TestCase):
         import geotiles
         import revisit
 
-        md = SimpleNamespace(release="fixture")
+        md = SimpleNamespace(versions=lambda: ("fixture",))
         keys = []
         gx, gy = geotiles.tile_of(46., 2.)
         self.assertFalse(revisit.keyed_env("BNE_FR_COVER"))
         self.assertFalse(revisit.keyed_env("BNE_FR_MAPPED_TREES"))
         with (tempfile.TemporaryDirectory() as path,
-              patch.object(blockworker, "_s", SimpleNamespace(md=md, cache_dir=path)),
+              patch.object(blockworker, "_s", SimpleNamespace(md=md, cache_dir=path, veg=v.Vegetation(md, path))),
               patch.object(blockworker, "_md_versions", return_value=("md",)),
               patch.object(blockworker, "_ground_rules", return_value=()),
               patch.object(revisit, "ON", True), patch.object(revisit, "load", return_value=None) as load,
@@ -114,7 +114,8 @@ class CoverTest(unittest.TestCase):
                     with patch.object(warm, "_build", side_effect=AssertionError("uncached")):
                         two = warm.cell((14, 8283, 5800))
                     self.assertEqual(len(two), count)
-                    for field in vars(data):
+                    self.assertEqual(one.rs, two.rs)
+                    for field in v.Items.__dataclass_fields__:
                         np.testing.assert_array_equal(getattr(one, field), getattr(two, field))
         self.assertEqual(keys[0], keys[-1])
         self.assertEqual(len(set(keys)), 3)
@@ -135,7 +136,7 @@ class CoverTest(unittest.TestCase):
         veg = v.Vegetation(None)
         calls = []
         release = threading.Event()
-        def build(x, y):
+        def build(x, y, *, folder):
             calls.append(x)
             release.wait(1.)
             return x
@@ -149,7 +150,7 @@ class CoverTest(unittest.TestCase):
             veg.cell((14, i, 1))
         self.assertEqual(len(veg._cell_locks), 0)
         self.assertEqual(len(veg._mem), v.MEM_CELLS)
-        veg._path = lambda x, y: __file__
+        veg._path = lambda x, y, *, folder: __file__
         for i in range(2*v.DISK_HINTS):
             self.assertTrue(veg.ready((14, i, 2)))
         self.assertEqual(len(veg._on_disk), v.DISK_HINTS)
