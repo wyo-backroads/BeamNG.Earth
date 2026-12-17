@@ -34,3 +34,4 @@ dialog{max-width:min(490px,94%);overflow-wrap:anywhere}dialog label{display:flex
 @media(max-width:395px){.spothead{flex-wrap:wrap}.info h3{font-size:18px}.controls small{min-width:0}main{padding:0 3%}}
 .expand{padding:4px 0;border:0;color:#b7d4d1}
 .triangle{display:inline-block;width:0;height:0;border:6px solid transparent;border-left:10px solid currentColor;margin-right:5px}
+dialog .actions .primary{color:#112629;background:#ffbf72;border-color:#ffbf72}dialog .actions .primary:hover{background:#ffd397}dialog .actions button{font-weight:600}#dest{font-family:Consolas,monospace;font-size:13px}#progress{position:sticky;top:5px;z-index:3}

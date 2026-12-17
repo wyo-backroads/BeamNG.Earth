@@ -11,10 +11,34 @@ import zipfile
 from package_france421 import ROOT, git, package
 
 
+def mark():
+    """32-bit multi-resolution Windows icon from the Atlas double summit."""
+    import struct
+    parts = []
+    for n in (16,32,48,64):
+        raw = bytearray()
+        for row in range(n):
+            for col in range(n):
+                x,y=(col+.5)*40/n-3, (n-row-.5)*40/n-5
+                gold = ((0<=x<=19 and 2<=y<=27 and x>=15-(y-2)*.60 and
+                         x<=min(15+(y-2)*.58,19-(y-9)*.61)) or
+                        (9<=y<=27 and abs(x-23)<=(y-9)*.612 and abs(x-23)>=(y-21)*.5))
+                raw.extend((114,191,255,255) if gold else (28,24,12,255))
+        mask = bytes(n*((n+31)//32)*4)
+        hdr = struct.pack('<IiiHHIIiiII',40,n,n*2,1,32,0,len(raw),0,0,0,0)
+        parts.append((n,hdr+raw+mask))
+    directory = struct.pack('<HHH',0,1,len(parts))
+    offset = 6+16*len(parts)
+    for n,body in parts:
+        directory += struct.pack('<BBBBHHII',n,n,0,0,1,32,len(body),offset)
+        offset += len(body)
+    return directory+b''.join(b for _,b in parts)
+
+
 def resource(manifest):
     version = manifest['atlas']
     v = version.replace('.', ',')+',0'
-    return f'''1 VERSIONINFO
+    return f'''1 ICON "atlas.ico"\n1 VERSIONINFO
 FILEVERSION {v}
 PRODUCTVERSION {v}
 FILEOS 0x40004L
@@ -111,6 +135,7 @@ def build(args, work):
         '#define BUILD_ID L"'+meta['scenery']+'-'+meta['commit'][:12]+'"\n#define PAYLOAD_LEN '+str(zpath.stat().st_size)+
         '\nstatic BYTE expected[]='+array(digest)+';\nstatic struct {const wchar_t *name;DWORD offset,len;BYTE sha[32];} entries[]={\n'+
         '\n'.join(header)+'\n{0}};\n',encoding='ascii')
+    (work/'atlas.ico').write_bytes(mark())
     (work/'atlas.rc').write_text(resource(meta),encoding='ascii')
     subprocess.run([args.zig,'rc','/fo','atlas.res','atlas.rc'],cwd=work,check=True)
     subprocess.run([args.zig,'cc','-target','x86_64-windows-gnu','-Oz','-s','-Wl,--subsystem,windows','-I.',
