@@ -68,7 +68,7 @@ function notes(){
     }
     const repo=feed==='original'?'TecnaGamer':'wyo-backroads'
     if(/^[\w.-]+$/.test(r.tag)){
-      const a=add('a','GitHub release (external) ↗',box)
+      const a=add('a','GitHub release (external)',box)
       a.href='https://github.com/'+repo+'/BeamNG.Earth/releases/tag/'+r.tag
       a.target='_blank';a.rel='noreferrer noopener'
     }

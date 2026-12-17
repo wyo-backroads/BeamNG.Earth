@@ -37,6 +37,9 @@ def save(path, data):
 
 
 def clean(text):
+    if "### Added" in text:
+        text = text[text.index("### Added"):]
+    text = re.sub(r"(?m)^\|.*$", "", text)
     text = re.sub(r'(?s)<!--.*?-->|<[^>]*>|!\[[^]]*\]\([^)]*\)', '', text)
     text = re.sub(r'\[([^]]*)\]\([^)]*\)', r'\1', text)
     text = re.split(r'(?im)^\s*(?:[-—–]{2,}|#{0,6}\s*(?:contributors|credits|thanks to|authors?|signed|cheers|regards)\b|[—–]\s*\S)', text)[0]
