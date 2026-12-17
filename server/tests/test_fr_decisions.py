@@ -108,6 +108,30 @@ class ChanourdieTest(unittest.TestCase):
         remaining = frdecisions.placements(FRAME, ctx, BOX, flat, existing=signs[:1])
         self.assertEqual([s['id'] for s in remaining], [signs[1]['id']])
 
+    def test_welded_verge_cannot_move_a_d42_across_another_feeder(self):
+        line = np.array([[-200., 0., 0.], [200., 0., 0.]])
+        spec = self.sp._replace(deck=False, lanes=1, way_ids=frozenset({UPSTREAM}))
+        base = (self.fid, spec, line, 8.3)
+        match = (0., self.fid, exitsigns._nearest(np.zeros(2), [base]), np.array([1., 0.]), 8.3)
+        other = WAY + 1
+        second = spec._replace(way_ids=frozenset({other}))
+        self.row.update(straight=0, verified=False, kind='connector', feeders=[
+            dict(spans=[dict(way=way)]) for way in (UPSTREAM, other)])
+        sheet = np.array([[-80., -16.], [80., -16.], [80., 5.], [-80., 5.], [-80., -16.]])
+
+        def place(offset):
+            rows = signroads.Pavements([base, (f'osm:w{other}:other', second, line+[0., -offset, 0.], 8.3)])
+            rows.welded = lambda _: (sheet,)
+            return frdecisions._diagram(FRAME, self.row, 170, match, rows, flat, (), -1, None)
+
+        # Distinct approach ribbons can be separated or already partly joined.
+        for offset in (9., 7.):
+            self.assertEqual(place(offset), (None, 'roadside_clearance'))
+        # A wide auxiliary lane without an intervening ramp can still use its far verge.
+        sign, reason = place(40.)
+        self.assertEqual(reason, 'placed')
+        self.assertLess(sign['centre'][1], -16.)
+
     def test_welded_taper_retries_one_step_upstream_before_tile_ownership(self):
         line = np.array([[-500., 0., 0.], [0., 0., 0.]])
         lat, lon, _ = FRAME.enu_to_geodetic(*line.T)

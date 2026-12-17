@@ -417,16 +417,24 @@ def _diagram(frame, row, distance, match, paved, elev, chunks, ident, noise, *, 
     at = near[6][:2]
     outline = frsignsurface.outlines(paved, at)
     mounts = [(width/2.+gap+w/2., w) for gap in (2., 1.35, 3., 4., 5.5, 7.)]
+    sections = None
     for poly in outline[len(paved):]:
         for lo, hi in exitsigns._spans(poly, at, travel, across):
             if lo <= width/2.+4. and width/2. < hi < width/2.+14.:
+                if sections is None:
+                    sections = [span for i in exitsigns._near_rows(paved, at, 32.)
+                                for span in exitsigns._spans(outline[i], at, travel, across)]
+                # A welded sheet can join two approach ramps. Do not extend
+                # a feeder's D42 across the next ramp to its outer shoulder,
+                # where it can mask the second feeder's own diagram. The
+                # source ribbons can already overlap at the start of a merge.
+                if row.get('feeders') and any(0. < a < hi and b > width/2. for a, b in sections):
+                    continue
                 mounts.extend((hi+gap+w/2., w) for gap in (1.35, 2., 3.))
                 # A widened lane can pinch the verge against a parallel ramp.
                 # Fit the same diagram to that strip only when the face can
                 # retain at least 90% of its width and both edges clear by .5 m.
-                limit = min((a for i in exitsigns._near_rows(paved, at, 32.)
-                             for a, b in exitsigns._spans(outline[i], at, travel, across)
-                             if a > hi), default=float('inf'))
+                limit = min((a for a, b in sections if a > hi), default=float('inf'))
                 if max(.90*w, 4.5) <= limit-hi-1.2 < w:
                     mounts.append(((limit+hi)/2., limit-hi-1.2))
     for offset, w in mounts:
