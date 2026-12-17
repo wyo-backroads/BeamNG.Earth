@@ -471,6 +471,54 @@ class SurveyDataError(ValueError):
     not used, and read again from the source (a ValueError, as the callers of Lines.load expect)."""
 
 
+def _count(v):
+    """A WFS count member as an int, or None (absent, WFS 2.0's "unknown", not an integer)."""
+    return v if isinstance(v, int) and not isinstance(v, bool) else None
+
+
+def wfs_page(d, start, count):
+    """(features, numberMatched or None) of one Geoplateforme WFS GetFeature page (GeoJSON) asked at STARTINDEX start
+    with COUNT count, or SurveyDataError when it is not a whole feature page: not a FeatureCollection with a features
+    list (RFC 7946 3.3), an exception or error member, numberReturned (when given) not its features' count, or fewer
+    features than numberMatched (when an integer) leaves from start: max(0, min(count, numberMatched - start)) (a page
+    asked past the end is empty and valid: the service's own answer, captured 2026-12-10, tests/fixtures/
+    ign_wfs_pages.json). The caller checks numberMatched stays the same across a cell's pages. Its failure is not a
+    FetchError (no netfetch fault): the reader's handler counts it (roadz lines(), bdtopo load()); tq457."""
+    if not isinstance(d, dict) or d.get("type") != "FeatureCollection":
+        raise SurveyDataError("WFS: not a FeatureCollection")
+    feats = d.get("features")
+    if not isinstance(feats, list):
+        raise SurveyDataError("WFS: no features list")
+    if any(k in d for k in ("exception", "exceptions", "error")):
+        raise SurveyDataError("WFS: an exception answer")
+    if "numberReturned" in d and _count(d["numberReturned"]) != len(feats):
+        raise SurveyDataError(f"WFS: numberReturned {d['numberReturned']!r}, {len(feats)} features")
+    nm = _count(d.get("numberMatched"))
+    if nm is not None and len(feats) != max(0, min(int(count), nm - int(start))):
+        raise SurveyDataError(f"WFS: {len(feats)} features at {start} of {nm} matched (COUNT {count})")
+    return feats, nm
+
+
+def wfs_matched(prev, nm, read):
+    """numberMatched of a cell's pages so far (prev: the earlier pages', None while none gave an integer; nm: this
+    page's; read: the cell's features so far, this page's included), or SurveyDataError: once a total is known every
+    later page must give the same integer (none, or another one: the data changed between them, or a page of another
+    answer; without it an empty page would end the read short of the total), and a total is never below the features
+    already read (Codex tq457 rv1)."""
+    if prev is not None and nm != prev:
+        raise SurveyDataError(f"WFS: numberMatched {nm!r} after {prev}")
+    if nm is not None and nm < read:
+        raise SurveyDataError(f"WFS: numberMatched {nm} below the {read} features read")
+    return nm
+
+
+def wfs_done(nm, read):
+    """A cell's read ends (its last page short): SurveyDataError when a total is known and the features read are not
+    it (nothing saved; tq457)."""
+    if nm is not None and read != nm:
+        raise SurveyDataError(f"WFS: the pages ended at {read} features of {nm} matched")
+
+
 class Lines:
     """3D road lines of one cell and source: lonlat (n, 2) and z (n,) (m; NaN: none) of every vertex, off (L + 1,) the
     lines' vertex ranges, level (L,) int8 (>0 bridge, 0 ground, <0 tunnel), ref / name (L,) text, corrected: the
@@ -1277,15 +1325,22 @@ class RoadZ:
         lon0, lat0, lon1, lat1 = key.bounds()
         rows = []
         props = "geometrie,position_par_rapport_au_sol,cpx_numero,nom_collaboratif_gauche,fictif"
+        nm, read = None, 0
         for page in range(WFS_PAGES):
             url = (f"{WFS_URL}?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=BDTOPO_V3:troncon_de_route"
                    f"&PROPERTYNAME={props}&BBOX={lon0:.6f},{lat0:.6f},{lon1:.6f},{lat1:.6f},CRS:84&SRSNAME=CRS:84"
                    f"&OUTPUTFORMAT=application/json&COUNT={WFS_PAGE}&STARTINDEX={page * WFS_PAGE}&SORTBY=cleabs")
             d = self._get_json(url, lane=WFS_LANE)
-            feats = d.get("features") or []
+            feats, got = wfs_page(d, page * WFS_PAGE, WFS_PAGE)
+            read += len(feats)
+            nm = wfs_matched(nm, got, read)
             rows += parse_ign(feats)
             if len(feats) < WFS_PAGE:
+                wfs_done(nm, read)
                 break
+        else:
+            if nm != read:
+                raise SurveyDataError("Incomplete IGN road cell at page limit")
         return Lines.build(rows)
 
     def _tlm(self, key):
