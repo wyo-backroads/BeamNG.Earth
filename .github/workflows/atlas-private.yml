@@ -1,0 +1,57 @@
+name: Atlas private Windows verification
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    if: github.event.repository.private == true
+    runs-on: [self-hosted, Windows, X64, atlas-private]
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Disable automatic line ending conversion in this job
+        run: |
+          'GIT_CONFIG_COUNT=1' | Out-File $env:GITHUB_ENV -Append
+          'GIT_CONFIG_KEY_0=core.autocrlf' | Out-File $env:GITHUB_ENV -Append
+          'GIT_CONFIG_VALUE_0=false' | Out-File $env:GITHUB_ENV -Append
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Build with read-only pinned inputs from the private runner
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((zig version) -ne '0.14.1') { throw 'Expected Zig 0.14.1' }
+          if ((python -V) -ne 'Python 3.12.10') { throw 'Expected CPython 3.12.10' }
+          python -m unittest tools.test_atlas
+          if ($LASTEXITCODE) { throw 'Launcher tests failed' }
+          python tools/build_app.py --atlas "$env:ATLAS_INPUTS\wheels" "$env:ATLAS_INPUTS\region" Atlas.exe
+          if ($LASTEXITCODE) { throw 'Packaging failed' }
+      - name: Verify a clean user path, repeat extraction and actual local subprocess
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $test = Join-Path $env:RUNNER_TEMP ("QA é " + [guid]::NewGuid())
+          New-Item -Type Directory -Path $test | Out-Null
+          $env:LOCALAPPDATA = $test
+          Copy-Item Atlas.exe $test
+          if (-not ((Get-Content Atlas.exe.sha256) -like ((Get-FileHash Atlas.exe).Hash + '*'))) { throw 'Wrong artifact hash' }
+          foreach ($n in 1,2) {
+            $proc = Start-Process "$test\Atlas.exe" -ArgumentList '--self-test' -PassThru -Wait
+            if ($proc.ExitCode) { throw 'Bootstrap failed' }
+          }
+          $meta = Get-Content "$test\Atlas\verified.json" | ConvertFrom-Json
+          if ($meta.build.commit -ne (git rev-parse HEAD)) { throw 'Mismatched build' }
+          $dir = Get-ChildItem "$test\Atlas\Builds" -Directory | Select-Object -First 1
+          & "$dir\.venv\Scripts\python.exe" -B -X utf8 tools/verify_atlas.py $test
+          if ($LASTEXITCODE) { throw 'Offline child could not start' }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: private-atlas
+          path: |
+            Atlas.exe
+            Atlas.exe.sha256
+          if-no-files-found: error
+          retention-days: 5

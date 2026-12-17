@@ -61,7 +61,14 @@ def run():
         a,b=(c[0] for c in cells)
         same=all(np.array_equal(getattr(a,f),getattr(b,f)) for f in ('lon','lat','height','radius','rank','yaw','kind','scale'))
         match=np.array_equal(cells[0][1],cells[1][1])
-        print(label, lat,lon,len(a),len(b),same,match,files[0]==files[1],sorted(set(k for k in cells[0][1] if k.startswith('nz_'))),flush=True)
+        def records(c):
+            rows, names=c
+            return {(float(x),float(y),int(k)):str(name) for x,y,k,name in zip(rows.lon,rows.lat,rows.kind,names)}
+        left,right=map(records,cells)
+        shared=left.keys() & right.keys()
+        same_types=sum(left[k]==right[k] for k in shared)
+        print(label, lat,lon,len(a),len(b),len(shared),same_types,same,match,files[0]==files[1],
+              sorted(set(str(k) for k in cells[0][1] if k.startswith('nz_'))),flush=True)
         if compare is baseline:
             assert same and match and files[0]==files[1]
         else:

@@ -87,7 +87,7 @@ def build(args, work):
                 continue
             if name.startswith('docs/') and not name.startswith('docs/licenses/'):
                 continue
-            if name=='server/selfupdate.py':
+            if name in ('server/selfupdate.py','server/README.md','README.md'):
                 continue
             data=(ROOT/name).read_bytes()
             if name=='atlas/manifest.json':
@@ -113,7 +113,7 @@ def build(args, work):
         '\n'.join(header)+'\n{0}};\n',encoding='ascii')
     (work/'atlas.rc').write_text(resource(meta),encoding='ascii')
     subprocess.run([args.zig,'rc','/fo','atlas.res','atlas.rc'],cwd=work,check=True)
-    subprocess.run([args.zig,'cc','-target','x86_64-windows-gnu','-Oz','-s','-mwindows','-I.',
+    subprocess.run([args.zig,'cc','-target','x86_64-windows-gnu','-Oz','-s','-Wl,--subsystem,windows','-I.',
                     str(ROOT/'atlas/bootstrap.c'),'atlas.res','-lbcrypt','-lshell32','-o','win.exe'],cwd=work,check=True)
     with args.dest.open('wb') as out:
         for path in [work/'win.exe',zpath]:
