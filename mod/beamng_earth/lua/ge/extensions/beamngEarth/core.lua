@@ -298,13 +298,24 @@ local function startTeleport()
   local id = levelinfo.placeId(choice)
   local p = id and places.find(id)
   if p then return teleportTo(p.lat, p.lon, p.name, 'start') end
-  if choice == levelinfo.RANDOM and net.isConnected() then
-    st.randomStart = { id = nextId(), t0 = st.clock }
-    net.send({ type = 'random_place', id = st.randomStart.id })
+  if choice == levelinfo.RANDOM and net.isReady() then
+    local id = nextId()
+    if not net.send({ type = 'random_place', id = id }) then return false end
+    st.randomStart = { id = id, t0 = st.clock }
     setStatus('Picking a random place...')
     return true
   end
   return defaultStart()
+end
+
+-- Mission start and the server hello may arrive in either order. TCP alone
+-- cannot accept a world request. Never consume the start for a dropped send.
+function M._startLevelDrive()
+  if not st.inOurLevel or not net.isReady() or st.autoTeleportDone or st.anchor or st.pending
+    or st.userDirMismatch or st.releaseHold then return end
+  -- The level removed every tile object, so forget the connection's sent tiles.
+  if not net.send({ type = 'world_reset' }) then return end
+  st.autoTeleportDone = startTeleport() == true
 end
 
 -- cx, cy: where the anchor's first terrain should be centred in the NEW frame
@@ -312,8 +323,8 @@ end
 -- place: { x, y } the player's spot in the new frame when it is not the origin (a teleport onto another BeamMP
 -- player's anchor, mpsession.adoptAnchor).
 local function requestAnchor(lat, lon, purpose, cx, cy, place)
-  if not net.isConnected() then
-    setStatus('Companion server not connected (127.0.0.1:' .. net.PORT .. ')')
+  if not net.isReady() then
+    setStatus('Companion server not ready (127.0.0.1:' .. net.PORT .. ')')
     return false
   end
   if st.releaseHold then      -- (a server of other map data than this level's world: nothing is asked of it)
@@ -321,11 +332,11 @@ local function requestAnchor(lat, lon, purpose, cx, cy, place)
     return false
   end
   local id = nextId()
+  if not net.send({ type = 'prepare_anchor', requestId = id, lat = lat, lon = lon, cx = cx or 0, cy = cy or 0,
+    px = place and place.x or nil, py = place and place.y or nil, purpose = purpose }) then return false end
   if purpose == 'teleport' then st.loadingFault = nil end
   st.pending = { requestId = id, purpose = purpose, lat = lat, lon = lon, sentAt = st.clock, cx = cx, cy = cy,
     place = place }
-  net.send({ type = 'prepare_anchor', requestId = id, lat = lat, lon = lon, cx = cx or 0, cy = cy or 0,
-    px = place and place.x or nil, py = place and place.y or nil, purpose = purpose })
   return true
 end
 
@@ -658,6 +669,7 @@ local function commitTeleport(msg)
   -- a new place: grass made fresh (with tools/gcpatch the engine keeps it across block moves)
   if ok then groundcover.rebuild() end
   if not ok then
+    log('E', 'beamngEarth', 'Atlas startup: terrain import failed: ' .. tostring(err))
     setStatus('Terrain import failed: ' .. tostring(err))
     st.retryAt = st.clock + rebase.RETRY_S -- don't re-request every frame
     return false, err
@@ -720,6 +732,7 @@ local function commitTeleport(msg)
   st.block, st.terrainPending, st.terrainErrorAt = { cx = tr.cx, cy = tr.cy }, nil, nil
   edgeguard.newFrame(st.guard)
   M._deckguard.newFrame(st.deck)
+  log('I', 'beamngEarth', 'Atlas startup: terrain imported ' .. tostring(msg.anchorId))
   sendCommits(msg.anchorId, tr.cx, tr.cy)
   activateWorld()
   st.skyTimer, st.poseTimer = SKY_INTERVAL, POSE_INTERVAL -- refresh both right away
@@ -1433,7 +1446,7 @@ local function onMessage(msg)
     local anchors = (snapshotSession == farfield.session()) and farfield.heldAnchors() or {}
     if snapshotSession and snapshotSession == farfield.session() and st.anchorId then anchors[#anchors + 1] = st.anchorId end
     -- vegFlat: the vegetation tiles may come as one flat array of numbers (trees.lua onTile), no table per tree
-    net.send({ type = 'hello', protocol = PROTOCOL, format = FORMAT, modVersion = MOD_VERSION,
+    local sent = net.send({ type = 'hello', protocol = PROTOCOL, format = FORMAT, modVersion = MOD_VERSION,
     -- the release this copy of the mod came with (release.lua, written by the packaging: a BeamMP server's copy names
     -- its version, and the app tells the player when it is not its own; none in the dev tree)
     release = M.releaseVersion(),
@@ -1462,7 +1475,7 @@ local function onMessage(msg)
       userPath = (FS and FS.getUserPath) and FS:getUserPath() or nil,
       deckGuard = M._deckguard.PROTO,  -- (it slows the car before a bridge whose road tile is late: 'deck_spans')
       readySet = 1 })      -- (it takes a built block near its target: follow.preferReady, 'terrain_ready_set')
-    setStatus('Connected to companion server')
+    setStatus(sent and 'Waiting for companion handshake' or 'Could not send companion handshake')
   elseif t == '_disconnected' then
     M._setCloudCtl(false)
     st.roadPatch = nil
@@ -1471,7 +1484,7 @@ local function onMessage(msg)
     -- to its end, committed or rolled back, and only then is the car let go: the new terrain was left under the old
     -- skins when the connection went in between)
     if st.swap and not M._swapLive() then st.swap.cancel = 'the connection was lost' end
-    st.pending, st.sessionId, st.terrainPending = nil, nil, nil
+    st.pending, st.sessionId, st.terrainPending, st.randomStart = nil, nil, nil, nil
     st.teleportRetry, st.loadingFault = nil, nil
     M.fastAreaPause(nil)        -- (a fast pre-cache's pause ends with the app that ran it)
     cacheInfo = nil
@@ -1516,6 +1529,7 @@ local function onMessage(msg)
     else
       net.serverHello(nil, nil, msg)
     end
+    if net.isReady() and net.isCurrent(msg) then setStatus('Connected to companion server') end
     require('beamngEarth/profiler').serverHello(msg.runtimeProfiler)
     -- the welcome page's telemetry defaults for this computer's region and the choice the server waits for (settings.lua)
     if rawget(_G, 'beamngEarth_settings') and beamngEarth_settings.serverPrivacy then
@@ -1693,9 +1707,8 @@ local function onMessage(msg)
       -- asked again in updateWorld).
       st.resync = true
       requestAnchor(st.anchor.lat, st.anchor.lon, 'resync', resyncHint())
-    elseif st.inOurLevel and not st.anchor and not st.autoTeleportDone then
-      st.autoTeleportDone = true
-      startTeleport()
+    else
+      M._startLevelDrive()
     end
   elseif t == 'status' then
     st.status = tostring(msg.text)
@@ -3436,6 +3449,14 @@ local function onUpdate(dtReal, dtSim)
     end
   end
   st.clock = st.clock + dtReal
+  if st.inOurLevel and not st.anchor and not net.isReady() and not st.startupWarned and st.clock >= 15 then
+    st.startupWarned = true
+    local text = 'BeamNG.Earth has no server handshake. Check the server and the active Earth mod. Retrying automatically.'
+    log('W', 'beamngEarth', text)
+    if guihooks and guihooks.trigger then
+      guihooks.trigger('Message', { ttl = 25, category = 'bngEarthHandshake', icon = 'warning', msg = text })
+    end
+  end
   if st.randomStart and st.clock - st.randomStart.t0 > RANDOM_WAIT_S then    -- no random place came: the default
     st.randomStart = nil
     if not st.anchor then defaultStart() end
@@ -3749,6 +3770,7 @@ local function onLevelStart()
   farfield.forget()
   terrain.onLevelChanged()
   st.inOurLevel = getCurrentLevelIdentifier() == LEVEL_ID
+  if st.inOurLevel then log('I', 'beamngEarth', 'Atlas startup: level entered') end
   -- (the stock terrain query answers the drawn ground past the block on our level, for other mods: ground.lua)
   pcall(require('beamngEarth/ground').setLevel, st.inOurLevel)
   -- the window opens by itself only in our level; elsewhere use beamngEarth_core.toggleUI(). With
@@ -3787,14 +3809,9 @@ local function onLevelStart()
   else
     setStatus('Flat terrain failed: ' .. tostring(err))
   end
-  if net.isConnected() then
-    -- the level took every tile object: the server forgets what it sent this connection (its geotiles are kept as
-    -- sent across anchors), else after another level and back the roads and buildings stayed missing until a
-    -- teleport (game perf report 2026-11-12, #10; a no-op for the connection's first level)
-    net.send({ type = 'world_reset' })
+  if net.isReady() then
     M._trafficvisuals.session(st.sessionId, lastHello and lastHello.trafficVisuals == M._trafficvisuals.PROTO)
-    st.autoTeleportDone = true
-    startTeleport()
+    M._startLevelDrive()
   end
 end
 

@@ -204,7 +204,19 @@ local function terrainMsg(cx, cy, path, zBase)
   return { cx = cx, cy = cy, heightmap = path, size = 1024, squareSize = SQ, zBase = zBase or 1100, maxHeight = 3500 }
 end
 
-core.onExtensionLoaded() -- a level is "loaded": our level -> flat ground + activate
+if os.getenv('TEST_LATE_HELLO') then
+  -- The game connects in the menu, then enters Earth while hello is still in flight.
+  local group = scenetree.MissionGroup
+  scenetree.MissionGroup = nil
+  core.onExtensionLoaded()
+  for _ = 1, 3 do core.onUpdate(0.05, 0.05) end
+  T.check(#received('hello') == 1, 'menu connected before mission')
+  scenetree.MissionGroup = group
+  core.onClientStartMission()
+  T.check(#received('prepare_anchor') == 0, 'must wait for the server hello')
+else
+  core.onExtensionLoaded() -- a level is "loaded": our level -> flat ground + activate
+end
 T.check(calls.importMaps == 1, 'flat terrain imported on level start')
 T.check(scenetree.theLevelInfo.visibleDistance == 100000, 'visibleDistance 100 km')
 local tb = scenetree.findObject('bngEarthTerrain')

@@ -2,18 +2,15 @@
 from pathlib import Path
 import os
 import sys
-import time
-import tempfile
-import json
-import subprocess
+import runpy
 
+tools=Path(__file__).resolve().parent
 root=Path(sys.executable).parents[2]
 os.chdir(root)
 from atlas import session
 from atlas.releases import BUILD, save
 import start, launcher
-import ctypes
-import contextlib
+from atlas import readiness
 
 def check(test):
     profile = test/('QA é space '+str(os.getpid()))
@@ -22,6 +19,8 @@ def check(test):
     user.mkdir(parents=True)
     home.mkdir()
     save(user/'settings/beamngEarth.json', {'version':5,'expVegOverhaul':True})
+    world=runpy.run_path(str(tools/'atlas_world_check.py'))
+    world['seed'](home/'cache')
     env,argv = session.config(home,user,session.DEFAULT)
     env.pop('BNE_VEG_OVERHAUL')
     env['LOCALAPPDATA']=str(profile)
@@ -37,14 +36,19 @@ def check(test):
         job=session.Owner(cmd,env,output)
         try:
             ok=launcher.wait_server_ready(job.child,str(log),port=0,timeout=410)
-            if log.exists():
-                (test/'ready.log').write_bytes(log.read_bytes()[-12000:])
             assert ok,'No fresh post-bind marker'
             assert (user/'mods/unpacked/beamng_earth/lua/ge/extensions/beamngEarth/atlas-places.json').exists()
             assert 'profile=dense mapped=True' in log.read_text('utf8',errors='replace')
-            save(test/'server-verified.json',dict(ready=True,flags=ids,native=BUILD['native'],commit=BUILD['commit']))
+            files=readiness.verify_install(root,user)
+            terrain=world['exercise'](user,log)
+            sys.path.append(str(test/'qa-only'))
+            lua=world['lua_client'](user,log,tools.parent/'mod/tests')
+            save(test/'server-verified.json',dict(ready=True,flags=ids,native=BUILD['native'],
+                                                commit=BUILD['commit'],installed=files,terrain=terrain,lua=lua))
         finally:
             job.close()
+            if log.exists():
+                (test/'ready.log').write_bytes(log.read_bytes()[-12000:])
 
 
 if __name__=='__main__':

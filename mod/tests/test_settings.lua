@@ -559,13 +559,23 @@ end
 
 -- leave the shared modules as found
 rebase.distance, ui.visible, ui.compact, ui.hudHidden = dist0, vis0, compact0, false
--- a text setting: the dismissed update notice's version (core.lua drawUpdateNotice), not on the page
+-- Atlas retired the upstream update prompt. An old dismissal cannot reactivate it.
 do
   local st = require('beamngEarth/settings')
-  T.check(st.validate('updateDismissed', '1.5.1') == '1.5.1', 'updateDismissed: a version string')
-  T.check(st.validate('updateDismissed', {}) == nil, 'updateDismissed: a table is refused')
-  T.check(#st.validate('updateDismissed', string.rep('x', 100)) == 40, 'updateDismissed: at most maxLen characters')
-  T.check(st.HIDDEN.updateDismissed, 'updateDismissed: not on the settings page')
+  T.check(st.validate('updateDismissed', '1.5.1') == nil and not st.HIDDEN.updateDismissed,
+    'no stale upstream update settings')
+  local hooks, prev, id, warning = guihooks, beamngEarth_core, getCurrentLevelIdentifier
+  getCurrentLevelIdentifier = function() return st.LEVEL_ID end
+  guihooks = { trigger = function(_, data)
+    if type(data) == 'table' and data.category == 'bngEarthInit' then warning = data.msg end
+  end }
+  beamngEarth_core = nil
+  st.onClientPostStartMission()
+  T.check(warning and warning:find('core did not load'), 'independent warning when Earth core failed to load')
+  beamngEarth_core, warning = {}, nil
+  st.onClientPostStartMission()
+  T.check(not warning, 'no missing core warning on a normal load')
+  guihooks, beamngEarth_core, getCurrentLevelIdentifier = hooks, prev, id
 end
 
 -- the world server's share of the CPU (GitHub #529): on the page, the defaults as before (server cpupin.player_settings)

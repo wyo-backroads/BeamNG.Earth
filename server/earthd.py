@@ -11031,6 +11031,10 @@ class Connection:
             self.status(self.last_status)
 
     async def run(self):
+        # Track only startup transitions, never per-frame poses or coordinates.
+        # A TCP port probe is not a game connection.
+        self._atlas = bool(os.environ.get("ATLAS_SCENERY_HOME"))
+        self._atlas_hello = self._atlas_done = False
         log.info("client connected %s", self.peer)
         self.s.connections.add(self)
         self.streamer = asyncio.create_task(self.stream())
@@ -11078,6 +11082,8 @@ class Connection:
             await asyncio.gather(self.streamer, return_exceptions=True)
             self._far().close()         # (its jobs' callbacks hold this connection: a cycle Python's GC cannot see)
             await asyncio.gather(*pending_tasks, return_exceptions=True)
+            if self._atlas:
+                log.info("Atlas startup: %s %d", "disconnected" if self._atlas_hello else "no-hello", self.peer[1])
             log.info("client disconnected %s", self.peer)
 
     def build_veg_tile(self, aid, tx, ty):
@@ -11259,6 +11265,8 @@ class Connection:
                 fmt = msg.get("format")
                 if (type(capability) is not int or capability != 1 or msg.get("protocol") != PROTOCOL
                         or type(fmt) is not int or fmt < self.s.layout.format):
+                    if getattr(self, "_atlas", False):
+                        log.warning("Atlas startup: incompatible %d", self.peer[1])
                     self.status("Vegetation overhaul requires the matching BeamNG.Earth mod. Update the mod or "
                                 "start the server with Vegetation overhaul turned off.")
                     return
@@ -11485,7 +11493,10 @@ class Connection:
                                and self.s.layout.mesh)
             if self.global_far:
                 m["globalFar"] = farfield.GLOBAL_PROTO
-            self.send(m)
+            sent = self.send(m)
+            if getattr(self, "_atlas", False) and sent is not False:
+                self._atlas_hello = msg.get("protocol") == PROTOCOL and isinstance(fmt, (int, float)) and fmt >= lay.format
+                log.info("Atlas startup: %s %d", "hello" if self._atlas_hello else "incompatible", self.peer[1])
             self.version_note(msg)          # (after the hello and its protocol / format notes)
             if self.weather.msg is not None:        # a reconnected mod gets the weather again
                 self.send(self.weather.msg)
@@ -11506,6 +11517,9 @@ class Connection:
                 log.info("the game's %d %s on CPUs %s", n, "processes" if sys.platform == "win32" else "threads",
                          ",".join(map(str, sorted(self.s.game_cpus))))
         elif kind == "prepare_anchor":
+            if (getattr(self, "_atlas", False) and self._atlas_hello and not self._atlas_done
+                    and msg.get("purpose") != "view"):
+                log.info("Atlas startup: requested %d", self.peer[1])
             self.spawn(self.prepare_anchor(msg))
         elif kind == "server_list":             # the BeamNG.Earth servers for the tab in BeamMP's browser
             self.spawn(self.server_list())
@@ -11692,6 +11706,7 @@ class Connection:
             _perf(self.s).on_summary(msg.get("summary"))
         elif kind == "world_reset":             # the mod's level started again after another one (the level took
             self.release_legacy_terrain()
+            self._atlas_done = False
             self.forget_world()                 # every tile): all sent again
         elif kind == "far_missing":             # far tiles a far_swap named that the mod never had: sent again
             self.far_missing(msg)
@@ -12368,6 +12383,8 @@ class Connection:
         if self.s.gas_stations:         # the shapes of the region's gas stations, preloaded (only that region's)
             ready["fuelShapes"] = gasstationsmod.style_shapes(gasstationsmod.style_of(lat, lon))
         progress["done"] = self.send(ready) is not False     # (see the view reply: only a reply the transport took)
+        if getattr(self, "_atlas", False) and self._atlas_hello and not self._atlas_done and progress["done"]:
+            log.info("Atlas startup: dispatched %d %d", self.peer[1], anchor.id)
         self.status(f"Terrain ready ({time.perf_counter() - t0:.1f} s)")
         if gz is not None and declared:     # (a player's teleport: not a rebase while driving, nor the level start)
             self.spawn(self.tunnel_floor_late(anchor, place or (0.0, 0.0), gz))
@@ -12737,6 +12754,10 @@ class Connection:
     def commit_terrain(self, msg):
         fast.require(578, "terrain commit")
         fast._ef.terrain_commit(self, msg, _num, log)
+        if (getattr(self, "_atlas", False) and self._atlas_hello and not self._atlas_done
+                and self.confirmed_terrain and self.confirmed_terrain[0] == msg.get("anchorId")):
+            self._atlas_done = True
+            log.info("Atlas startup: confirmed %d %d", self.peer[1], self.confirmed_terrain[0])
 
     def slots_gone(self, gone):
         """pose.slotsGone [[slot, serial], ...]: the mod's objects (or never-spawned instances) of those far_tile

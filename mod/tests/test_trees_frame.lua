@@ -30,7 +30,14 @@ local function note(s)
   for i = 1, #s do hash = bit.bxor(hash, s:byte(i)); hash = bit.tobit(hash * 16777619) end
   hash = bit.bxor(hash, 10); hash = bit.tobit(hash * 16777619)
 end
-local function fmt(v) return string.format('%.2f', v) end
+local function fmt(v)
+  -- The original LuaJIT rounded exact half-centimetres away from zero.
+  -- Newer builds use ties-to-even. Keep the original trace and hashes on both.
+  if math.abs(v) * 8 % 2 == 1 then
+    v = (v < 0 and -1 or 1) * math.ceil(math.abs(v) * 100) / 100
+  end
+  return string.format('%.2f', v)
+end
 -- the Forests made and their setPosRot calls (frame, Forest id, transform): a second FNV hash, apart from the item
 -- golden above (Codex tq549 r1 P3: an extra empty Forest, a spare the old code deferred, left the item hash equal)
 local fhash, nForests, nPosRot = 2166136261, 0, 0

@@ -1955,6 +1955,14 @@ function M.onClientPostStartMission()
   appliedView = nil
   M.applyAll()
   local level = rawget(_G, 'getCurrentLevelIdentifier') and getCurrentLevelIdentifier()
+  -- Independent of core.lua: give an actionable error even when that module failed to load.
+  if level == M.LEVEL_ID and not rawget(_G, 'beamngEarth_core') then
+    log('E', 'beamngEarth', 'Atlas startup: core unavailable')
+    if guihooks and guihooks.trigger then
+      guihooks.trigger('Message', { ttl = 40, category = 'bngEarthInit', icon = 'warning',
+        msg = 'BeamNG.Earth core did not load. Return to the menu. Check Mod Manager and restart with only Earth enabled.' })
+    end
+  end
   if level == M.LEVEL_ID and ((values.welcomeSeen or 0) < M.WELCOME_VERSION or M.privacyNeeded()) then
     welcomeAt = os.clock() + M.WELCOME_DELAY_S       -- (and until the telemetry choice is made: before playing)
     M._privacyAsked = M.privacyNeeded() or nil

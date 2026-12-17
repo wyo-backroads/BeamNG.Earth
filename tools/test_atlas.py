@@ -8,12 +8,13 @@ import tempfile
 import threading
 import time
 import unittest
+import zipfile
 from unittest.mock import patch, Mock
 from urllib.error import HTTPError
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT),str(ROOT/'server')]
-from atlas import activation, app, intent, releases, session
+from atlas import activation, app, intent, readiness, releases, session
 from atlas.releases import read, save
 
 
@@ -189,6 +190,99 @@ class Tests(unittest.TestCase):
             for var in ('BNE_FR_CLIFF_MODE','BNE_CLIFFS','BNE_ROADSYS'):
                 self.assertNotIn(var,env)
             self.assertNotIn('--launch-game',opts)
+
+
+    def test_earth_copy_detection(self):
+        with zipfile.ZipFile(self.user/'mods/other.zip','w') as z:
+            z.writestr(readiness.CORE, 'old code')
+        with self.assertRaisesRegex(ValueError, 'other.zip'):
+            readiness.check_copies(self.user)
+        save(self.user/'mods/db.json', {'mods': {'other': {'active': False}}})
+        readiness.check_copies(self.user)
+        save(self.user/'mods/unpacked/old'/readiness.ENTRY, {})
+        with self.assertRaisesRegex(ValueError, 'old'):
+            readiness.check_copies(self.user)
+
+    def test_preflight(self):
+        root=self.root/'installation'
+        src=root/'mod/beamng_earth'
+        dest=self.user/'mods/unpacked/beamng_earth'
+        self.mod.unlink()
+        for rel in readiness.REQUIRED:
+            save(src/rel, {})
+            save(dest/rel, {})
+        tex='art/texture.dds'
+        save(root/'mod/texture_sources/textures.json', {'textures': {tex:{}}})
+        save(dest/tex, {})
+        save(dest/'.bne_textures.json', {tex:dict(key='test',size=2,sha256=hashlib.sha256(b'{}').hexdigest())})
+        self.assertEqual(readiness.verify_install(root,self.user)['generatedTextures'],1)
+        save(dest/readiness.CORE, {'other':True})
+        with self.assertRaisesRegex(ValueError, 'differ'):
+            readiness.verify_install(root,self.user)
+        save(dest/readiness.CORE, {})
+        save(dest/tex, {'damaged':True})
+        with self.assertRaisesRegex(ValueError, 'texture'):
+            readiness.verify_install(root,self.user)
+        (dest/readiness.ENTRY).unlink()
+        with self.assertRaisesRegex(ValueError, 'Missing'):
+            readiness.verify_install(root,self.user)
+
+    def test_session_start(self):
+        log=self.root/'server.log'
+        game=self.user/'beamng.log'
+        game.write_text('beamngEarth_core loaded\n')
+        log.write_text('INFO earthd: Atlas startup: hello 39481\n')
+        w=readiness.Monitor(self.user,log,0)
+        w.poll(False,120)
+        self.assertEqual(w.state,'listening')
+        self.assertNotIn('coreLoaded',w.events)
+        with log.open('a') as f:
+            f.write('client connected\nINFO earthd: Atlas startup: no-hello 10000\nclient disconnected\n')
+        self.assertNotIn('No Earth handshake',w.poll(True,200))
+        self.assertEqual(w.probes,1)
+        with game.open('a') as f:
+            f.write("attempt to index global 'arcanox_inputHelper' (a nil value)\n")
+        self.assertIn('Arcanox',w.poll(True,250))
+        self.assertEqual(w.state,'listening')
+        with log.open('a') as f:
+            f.write('INFO earthd: Atlas startup: hello 10001\nINFO earthd: Atlas startup: requested 10001\n')
+            f.write('INFO earthd: Atlas startup: dispatched 10001 2\nINFO earthd: Atlas startup: confirmed 10001 1\n')
+        self.assertIn('Waiting for the game',w.poll(True,252))
+        self.assertIn('unconfirmed',w.poll(True,300))
+        with log.open('a') as f:
+            f.write('INFO earthd: Atlas startup: confirmed 10001 2\n')
+        self.assertIn('client confirmed',w.poll(True,305))
+        w.server_line('INFO earthd: Atlas startup: disconnected 10001',306)
+        w.server_line('INFO earthd: Atlas startup: hello 10002',307)
+        w.server_line('INFO earthd: Atlas startup: confirmed 10001 2',308)
+        self.assertEqual(w.state,'hello')
+        self.assertNotIn('10001',json.dumps(w.snapshot()))
+        w.game_line('GELua.clientStartMission| starting levelPath: /levels/beamng_earth/main.level.json',309)
+        self.assertIn('not requested',w.message(323))
+        w.server_line("the game cannot find the world's files",325)
+        self.assertIn('different user folders',w.message(326))
+
+    def test_game_errors(self):
+        w=readiness.Monitor(self.user,self.root/'server.log',0)
+        w.game_line('GELua.beamngEarth| Atlas startup: core unavailable',3)
+        self.assertIn('without its Lua core', w.message(4))
+        w.game_line('beamngEarth/trees.lua:2770: function has more than 60 upvalues',5)
+        self.assertIn('failed to compile', w.message(6))
+        w.server_line('INFO earthd: Atlas startup: hello 10001',7)
+        w.game_line('GELua.beamngEarth| message hello failed: fixture',8)
+        self.assertIn('Lua initialization', w.message(9))
+
+    def test_export_start(self):
+        s=session.Session(self.home)
+        folder=s.diagnostics/'20261217-000000-000000'
+        save(folder/'session.json', {'recent':[{'line':'private'}]})
+        w=readiness.Monitor(self.user,self.home/'logs/server.log',0)
+        w.game_line('private name: beamngEarth_core loaded',1)
+        save(folder/'world-start.json', w.snapshot())
+        s.share()
+        with zipfile.ZipFile(s.diagnostics/'Atlas-summary.zip') as z:
+            self.assertIn('coreLoaded',json.loads(z.read('world-start.json'))['firstSeenSeconds'])
+            self.assertNotIn(b'private',b''.join(z.read(k) for k in z.namelist()))
 
 if __name__=='__main__':
     unittest.main()

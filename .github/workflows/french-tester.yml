@@ -65,12 +65,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-          sparse-checkout: tools/verify_atlas.py
+          sparse-checkout: |
+            tools/verify_atlas.py
+            tools/atlas_world_check.py
+            mod/tests/atlas_live.lua
+            mod/tests/minijson.lua
+            mod/tests/stubs.lua
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: Atlas-Scenery-4.2.2-Windows
-      - name: Verify clean and repeat launch, native features and isolated server readiness
+      - name: Verify clean and repeat launch, native features and terrain generation over the local protocol
         shell: pwsh
         env:
           EXPECTED: ${{ needs.package.outputs.digest }}
@@ -91,9 +96,13 @@ jobs:
           $meta = Get-Content "$test\Atlas\verified.json" -Raw | ConvertFrom-Json
           if ($meta.build.commit -ne $env:GITHUB_SHA) { throw 'Wrong build' }
           $dir = Get-ChildItem "$test\Atlas\Builds" -Directory | Select-Object -First 1
+          # LuaJIT is QA-only. Never install packages into the embedded player runtime.
+          'lupa==2.8 --hash=sha256:281bedc5deb92d31e649a3552edd662449365a635904fa4d5cb4509c7245e34e' | Set-Content -Encoding ascii "$test\qa.txt"
+          python -m pip install --no-deps --only-binary=:all: --python-version 3.12 --implementation cp --abi cp312 --platform win_amd64 --target "$test\qa-only" --require-hashes -r "$test\qa.txt"
+          if ($LASTEXITCODE) { throw 'QA Lua runtime unavailable' }
           & "$dir\.venv\Scripts\python.exe" -B -X utf8 tools/verify_atlas.py $test
           if ($LASTEXITCODE) {
             Get-Content "$test\server-error.txt","$test\bootstrap.log","$test\ready.log" -Tail 20 -ErrorAction SilentlyContinue
-            throw 'Offline server did not become ready'
+            throw 'Offline world generation check failed'
           }
           Get-Content "$test\server-verified.json"

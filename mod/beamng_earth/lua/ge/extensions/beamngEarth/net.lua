@@ -50,6 +50,7 @@ local outHead, outTail, outPos, outBytes = 1, 0, 1, 0
 local outRetained = 0          -- the partial head frame still retains its already-sent prefix
 local sendBytes, sendCalls = 0, 0
 local leaseSession, leaseId = nil, nil -- server-issued game ownership; survives transport/level resets
+local helloWait = 0
 local ready = false          -- hello must complete on this transport before world requests/pose acknowledgements
 local generation = 0
 local receivedOn = setmetatable({}, { __mode = 'k' }) -- metadata follows queued messages without extending their lifetime
@@ -119,7 +120,7 @@ local function closeSocket(err)
 end
 
 local function connectedEvent()
-  generation, ready = generation + 1, false
+  generation, ready, helloWait = generation + 1, false, 0
   local event = { type = '_connected' }
   receivedOn[event] = generation
   events[#events + 1] = event
@@ -252,6 +253,10 @@ function M.update(dt, unlimited)
     end
   elseif state == 'connecting' then
     pollConnect(dt)
+  elseif not ready then
+    -- A silent listener or an exception during hello must not strand a level
+    -- indefinitely. Allow loading-screen stalls and drain received frames first.
+    helloWait = helloWait + math.min(dt, 1)
   end
   -- connect/disconnect events come before this frame's messages, a disconnect raised
   -- while receiving comes after them
@@ -266,6 +271,9 @@ function M.update(dt, unlimited)
   if state == 'connected' then
     flush()
     if sock then receive(out, limit, spent) end
+    if sock and not ready and helloWait >= 20 and rawH > rawT and #out == 0 then
+      closeSocket('server hello timeout')
+    end
   end
   if #events > 0 then
     for _, e in ipairs(events) do out[#out + 1] = e end

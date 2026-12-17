@@ -13,10 +13,13 @@ ui_imgui = setmetatable({ Begin = function() return true end,
 local incoming, sent = {}, {}
 local net = { PORT = 47613, attempts = function() return 1 end, everConnected = function() return true end }
 net.isConnected = function() return true end
+net.isReady = function() return net.ready end
+net.isCurrent = function() return true end
+net.serverHello = function() net.ready = true end
 net.state = function() return 'connected' end
 net.send = function(msg) sent[#sent + 1] = msg; return true end
 net.update = function() local batch = incoming; incoming = {}; return batch end
-net.close = function() end
+net.close = function() net.ready = false end
 net.setIdle = function() end
 package.loaded['beamngEarth/net'] = net
 local function received(kind)

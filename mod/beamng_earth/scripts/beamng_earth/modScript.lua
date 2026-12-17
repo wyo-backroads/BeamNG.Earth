@@ -28,3 +28,4 @@ setExtensionUnloadMode('beamngEarth_api', 'manual')
 setExtensionUnloadMode('beamngEarth_finder', 'manual')
 -- The live air traffic (airtraffic.lua: off by default; while off it has no per-frame hook at all).
 setExtensionUnloadMode('beamngEarth_airtraffic', 'manual')
+if log then log('I', 'beamngEarth', 'Atlas startup: extensions registered') end

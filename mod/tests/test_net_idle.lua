@@ -106,4 +106,22 @@ do
   for i = 1, 3 do upd('idle again ' .. i) end
   T.check(got == 3, 'the message held back by the failed receive arrives once, the next one too: ' .. got)
 end
+-- A listener which never replies to hello cannot keep the game in limbo forever.
+do
+  package.loaded['beamngEarth/net'] = nil
+  local stub = { settimeout=function() end, connect=function() return true end, setoption=function() end,
+    close=function() end, send=function(_, d) return #d end, receive=function() return nil, 'timeout', '' end }
+  package.loaded.socket = {tcp=function() return stub end}
+  local client = require('beamngEarth/net')
+  client.update(3)
+  T.check(client.isConnected() and not client.isReady(), 'TCP alone is not ready')
+  client.update(120)
+  T.check(client.isConnected(), 'one loading hitch is not a timeout')
+  for i=1,19 do client.update(1) end
+  T.check(not client.isConnected() and client.lastError == 'server hello timeout', 'silent listener times out')
+  client.update(3)
+  client.serverHello('second', 'lease')
+  for i=1,50 do client.update(1) end
+  T.check(client.isReady(), 'fresh handshake recovers and remains live')
+end
 T.done('net_idle')

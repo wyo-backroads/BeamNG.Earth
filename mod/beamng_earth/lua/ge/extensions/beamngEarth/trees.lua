@@ -2312,6 +2312,36 @@ local function passSkips(anchorId, player, view)
       and lastPass.clock() < M.RECHECK_S * 1000
 end
 
+-- Keep the accounting captures out of update. LuaJIT builds with the
+-- Lua 5.1 closure limit reject the whole module at more than 60 upvalues.
+local function beginPass(anchorId, player, view, frameMs, fill)
+  dirty = false                           -- (set again below by anything this pass leaves undone)
+  if player then
+    passMark.anchor, passMark.x, passMark.y = anchorId, player.x, player.y
+    passMark.vx, passMark.vy = view and view.x, view and view.y
+    passMark.clock = stopwatch.new()
+    lastPass = passMark
+  else
+    lastPass = nil
+  end
+  local budget = M.PER_FRAME * M.EVERY_N
+  -- the previous pass's work, for a hitch's context (core.perfContext: the engine's tick pays for a pass's Forest
+  -- changes, 0.5 us an item of every shape touched; a repeatable 136-612 ms tick beside a Manhattan park, 2026-11-08)
+  local w = frameWork[2]
+  frameWork[2], frameWork[1] = frameWork[1], w
+  local nTouched = 0
+  for shape in pairs(touched) do touched[shape] = nil; nTouched = nTouched + 1 end
+  w.made, w.removed, w.shapes, w.items, w.new, w.forests = M.made - workMade, M.removed - workRemoved, nTouched,
+    touchedItems, newShapes, newForests
+  workMade, workRemoved = M.made, M.removed
+  newForests = 0
+  M.lastShapeItems = touchedItems        -- the previous frame's (diagnostics)
+  touchedItems, newShapes = 0, 0
+  if fill == nil then fill = frameMs ~= nil and frameMs >= M.LOADING_FRAME_MS end
+  newShapeCap = frameMs == nil and math.huge or (fill and M.NEW_SHAPES_FILL or M.NEW_SHAPES_PER_FRAME)
+  return budget, fill
+end
+
 function M.update(anchorId, player, view, frameMs, fill, cover)
   local cliffSupport = nil
   if not next(tiles) then return end
@@ -2337,30 +2367,8 @@ function M.update(anchorId, player, view, frameMs, fill, cover)
     topUpPool(frameMs, cover, elapsed)
     return
   end
-  dirty = false                           -- (set again below by anything this pass leaves undone)
-  if player then
-    passMark.anchor, passMark.x, passMark.y = anchorId, player.x, player.y
-    passMark.vx, passMark.vy = view and view.x, view and view.y
-    passMark.clock = stopwatch.new()
-    lastPass = passMark
-  else
-    lastPass = nil
-  end
-  local budget = M.PER_FRAME * M.EVERY_N
-  -- the previous pass's work, for a hitch's context (core.perfContext: the engine's tick pays for a pass's Forest
-  -- changes, 0.5 us an item of every shape touched; a repeatable 136-612 ms tick beside a Manhattan park, 2026-11-08)
-  local w = frameWork[2]
-  frameWork[2], frameWork[1] = frameWork[1], w
-  local nTouched = 0
-  for shape in pairs(touched) do touched[shape] = nil; nTouched = nTouched + 1 end
-  w.made, w.removed, w.shapes, w.items, w.new, w.forests = M.made - workMade, M.removed - workRemoved, nTouched,
-    touchedItems, newShapes, newForests
-  workMade, workRemoved = M.made, M.removed
-  newForests = 0
-  M.lastShapeItems = touchedItems        -- the previous frame's (diagnostics)
-  touchedItems, newShapes = 0, 0
-  if fill == nil then fill = frameMs ~= nil and frameMs >= M.LOADING_FRAME_MS end
-  newShapeCap = frameMs == nil and math.huge or (fill and M.NEW_SHAPES_FILL or M.NEW_SHAPES_PER_FRAME)
+  local budget
+  budget, fill = beginPass(anchorId, player, view, frameMs, fill)
   releaseGhosts(anchorId, player)
   bandCapsUpdate()
   -- A normal pass has no retirement work. Keep the reverse drain order whenever drops, flushes or an anchor change require it.

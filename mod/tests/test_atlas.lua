@@ -1,5 +1,6 @@
 -- No engine objects or teleports. Exercise the actual gate used before final placement.
-local A = dofile('mod/beamng_earth/lua/ge/extensions/beamngEarth/atlas.lua')
+local dir = arg[0]:match('^(.*)[/\\]') or '.'
+local A = dofile(dir .. '/../beamng_earth/lua/ge/extensions/beamngEarth/atlas.lua')
 local checks = 0
 local function check(v)
   checks = checks+1

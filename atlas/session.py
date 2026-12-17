@@ -10,7 +10,7 @@ import threading
 import time
 import zipfile
 
-from . import intent, releases
+from . import intent, readiness, releases
 from .activation import Activation
 from .releases import BASE, BUILD, FILE, read, save
 
@@ -145,10 +145,13 @@ class Session:
     def log(self, text):
         self.status = text
         path = self.sc/'atlas.log'
-        if path.exists() and path.stat().st_size > 256000:
-            path.replace(path.with_suffix('.previous'))
-        with path.open('a', encoding='utf8') as f:
-            f.write(time.strftime('%Y-%m-%d %H:%M:%S ')+text+'\n')
+        try:
+            if path.exists() and path.stat().st_size > 256000:
+                path.replace(path.with_suffix('.previous'))
+            with path.open('a', encoding='utf8') as f:
+                f.write(time.strftime('%Y-%m-%d %H:%M:%S ')+text+'\n')
+        except OSError:
+            pass  # A locked or full log must never terminate the game server.
 
     def enqueue(self, action, data):
         with self.lock:
@@ -211,6 +214,8 @@ class Session:
                 return
             check_closed()
             self.act.start(user, action, bool(key))
+            if action == 'scenery':
+                readiness.check_copies(user)
             if action == 'original':
                 self.official(user)
             else:
@@ -258,7 +263,7 @@ class Session:
         if path.exists():
             path.replace(logs/'previous-start.log')
         for old in sorted(self.diagnostics.glob('20??????-??????-??????'))[:-7]:
-            if old.is_dir() and set(p.name for p in old.iterdir()) <= {'session.json','summary.txt'}:
+            if old.is_dir() and set(p.name for p in old.iterdir()) <= {'session.json','summary.txt','world-start.json'}:
                 shutil.rmtree(old)
         # Seed missing defaults in the isolated profile only. On the next restart the
         # game's saved choices still control the server, including explicit false.
@@ -296,40 +301,72 @@ class Session:
                 raise ValueError('Scenery could not start. Check logs/startup.log and logs/server.log in the Scenery folder.')
         if self.stop.is_set():
             return
+        import bmplaunch
+        guard(user)
+        if Path(launcher.user_folder()).resolve() != user.resolve():
+            raise ValueError('The BeamNG user folder changed during installation. Close the game and retry.')
+        self.log('Verifying installed Earth scripts, level files and textures…')
+        installed = readiness.verify_install(ROOT, user)
+        if self.stop.is_set():
+            return
         if game_open():
             raise ValueError(CLOSED)
+        if child.poll() is not None or bmplaunch.windows_listening(launcher.SERVER_PORT) is False:
+            raise ValueError('The local Earth server stopped listening. Check logs/server.log and retry.')
         if key:
             intent.offer(self.sc, sid, key)
         self.cancellable = False
-        self.log('Server ready. Choose a renderer, then Freeroam → BeamNG.Earth.' +
+        start = time.monotonic()
+        watch = readiness.Monitor(user, path, start)
+        self.log(watch.message(start) +
                  (' Leave the start at its default for this Spotlight drive.' if key else ''))
         game_proc = subprocess.Popen([str(game)], cwd=game.parent)
-        start = time.monotonic()
-        seen = False
-        last = start
+        seen, last, saved_snapshot = False, start, None
         while True:
-            time.sleep(3)
+            time.sleep(2)
             now = time.monotonic()
-            if game_open() or game_proc.poll() is None:
-                seen, last = True, now
-            elif now-last > (17 if seen else 100):
+            pids = launcher.game_pids()
+            # Steam and the renderer chooser can exit well before the actual game appears.
+            seen = seen or bool(pids)
+            if pids is None or pids or game_proc.poll() is None or launcher.game_launcher_running():
+                last = now
+            elif now-last > (17 if seen else 120):
                 break
-            if child.poll() is not None:
-                self.status = 'Server stopped. Close the game, then review diagnostics.'
-            reports = sorted(self.diagnostics.glob('20*/session.json'))
-            if reports and reports[-1].stat().st_mtime >= self.launched:
-                report = read(reports[-1], {})
-                self.runtime = report.get('runtimeCheck','')
-                if report.get('effectiveWorkers'):
-                    self.runtime += ' • Distant workers '+str(report['effectiveWorkers'])
-                if report.get('gameSettings'):
-                    self.runtime += ' • Vegetation overhaul '+('on' if report['gameSettings'].get('vegetation') else 'off')
-                if report.get('spotlight'):
-                    self.runtime += ' • '+report['spotlight']
-            if key and now-start>600 and (self.sc/'drive.json').exists():
-                (self.sc/'drive.json').unlink(missing_ok=True)
-                self.log('Spotlight request expired. Continue normally or copy coordinates.')
-        self.log('Game closed. Restoring the previous mod…')
+            try:
+                status = watch.poll(bool(pids), now)
+                if child.poll() is not None:
+                    status = 'Server stopped. Close the game and check logs/server.log.'
+                    if watch.state != 'stopped':
+                        watch.transition('stopped', now)
+                if status != self.status:
+                    self.log(status)
+                if key and now-start > 600 and (self.sc/'drive.json').exists():
+                    (self.sc/'drive.json').unlink(missing_ok=True)
+                reports = sorted(self.diagnostics.glob('20*/session.json'))
+                if reports and reports[-1].stat().st_mtime >= self.launched:
+                    report = read(reports[-1], {})
+                    dest = reports[-1].with_name('world-start.json')
+                    snapshot = dict(watch.snapshot(), installed=installed)
+                    if saved_snapshot != (dest, snapshot):
+                        save(dest, snapshot)
+                        saved_snapshot = (dest, snapshot)
+                    self.runtime = report.get('runtimeCheck','') if watch.state == 'confirmed' else ''
+                    if self.runtime and report.get('effectiveWorkers'):
+                        self.runtime += ' • Distant workers '+str(report['effectiveWorkers'])
+                    if self.runtime and report.get('gameSettings'):
+                        self.runtime += ' • Vegetation overhaul '+('on' if report['gameSettings'].get('vegetation') else 'off')
+                    if report.get('spotlight'):
+                        self.runtime += ' • '+report['spotlight']
+            except Exception as exc:
+                # Nonessential telemetry must not unwind the supervisor and close the Windows job.
+                self.runtime = 'Startup diagnostics unavailable ('+type(exc).__name__+'). Check logs/server.log.'
+        if not seen:
+            raise ValueError('BeamNG.drive did not start. Check Steam and the renderer selection.')
+        if 'confirmed' not in watch.events:
+            self.failure = True
+            self.log('Game closed without a confirmed Earth terrain block. Export summary for the startup checks.')
+        else:
+            self.log('Game closed. Restoring the previous mod…')
         self.runtime = ''
 
     def share(self):
@@ -342,3 +379,6 @@ class Session:
             safe = {k:data[k] for k in ('build','compatibility','roads','regions','workersRequested','runtimeCheck',
                     'effectiveWorkers','gameSettings','counts','stages','serializedCdae','elapsedSec','peaks') if k in data}
             out.writestr('session.json', json.dumps(safe, indent=2))
+            world = read(files[-1].with_name('world-start.json'))
+            if world:
+                out.writestr('world-start.json', json.dumps(world, indent=2))
