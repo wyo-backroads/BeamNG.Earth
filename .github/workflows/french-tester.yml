@@ -31,7 +31,7 @@ jobs:
           python-version: "3.12.10"
       - name: Test the launcher and acquire pinned build inputs
         run: |
-          python -m unittest tools.test_atlas
+          python -m unittest tools.test_atlas server.tests.test_launcher_lifecycle.SpawnSitesTest
           echo 'ziglang==0.14.1 --hash=sha256:6eb9d4d759b292c83810dbee2e9e8e3fbfbf01d864e6e9811bae711fd74e1c2f' > "$RUNNER_TEMP/zig.txt"
           python -m pip install --only-binary=:all: --no-deps --require-hashes -r "$RUNNER_TEMP/zig.txt"
           python tools/atlas_inputs.py "$RUNNER_TEMP/wheels"

@@ -2198,6 +2198,7 @@ class SpawnSitesTest(unittest.TestCase):
     EACH reference is counted per function (a second Popen beside a known one fails), not (function, API) pairs. Not
     covered: a second call through an alias (`run = run or subprocess.run; run(a); run(b)` is one reference)."""
     FILES = tuple(sorted(p.name for p in Path(launcher.__file__).parent.glob("*.py"))) + \
+        tuple(sorted(f"atlas/{p.name}" for p in (Path(launcher.__file__).parent / "atlas").glob("*.py"))) + \
         tuple(f"server/{m}.py" for m in ("selfupdate", "srvrestart", "updates", "experimental", "overturepick",
                                           "netfetch", "npyguard"))
     SPAWN = ({("subprocess", n) for n in ("Popen", "run", "call", "check_call", "check_output", "getoutput",
@@ -2225,7 +2226,13 @@ class SpawnSitesTest(unittest.TestCase):
         ("launcher.py", "direct_start", "_spawn_native_game"): (1, "native Linux game, --launch direct (flagged)"),
         ("launcher.py", "game_launcher_running", "subprocess.run"): (1, "process list"),
         ("launcher.py", "open_terminal", "subprocess.Popen"): (1, "a terminal running the launcher again"),
-        ("launcher.py", "hand_over", "subprocess.Popen"): (1, "the updated launcher"),
+        # Atlas does not hand over to a downloaded update. Inventory both explicit launch modes.
+        ("atlas/session.py", "Owner.__init__", "subprocess.Popen"): (1, "the supervised world server"),
+        ("atlas/session.py", "Session.official", "subprocess.Popen"): (1, "the selected original edition"),
+        ("atlas/session.py", "Session.scenery", "subprocess.Popen"): (1, "Windows game after Scenery preflight"),
+        ("atlas/app.py", "App.post", "os.startfile"): (1, "open a diagnostics folder"),
+        ("atlas/app.py", "show", "subprocess.Popen"): (1, "Edge launcher window"),
+        ("atlas/releases.py", "check_signature", "subprocess.run"): (1, "Windows Authenticode check"),
         ("launcher.py", "start_replaced", "subprocess.Popen"): (1, "the replaced launcher"),
         ("launcher.py", "_fork_parent_pid", "from multiprocessing import"): (1, "multiprocessing.spawn.is_forking: reads argv, starts nothing (ram-report-v2's spawned_child, met at the friday merge)"),
         ("bmplaunch.py", "start", "subprocess.Popen"): (1, "BeamMP's launcher (--no-launch: it never starts the game)"),

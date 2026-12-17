@@ -120,6 +120,7 @@ def exercise(user, log):
 
 def lua_client(user, log, tests):
     """Drive the installed Lua client over TCP. Only the game APIs and LuaSocket interface are emulated."""
+    from atlas.readiness import Monitor
     from lupa.luajit21 import LuaRuntime
     from PIL import Image
     lua = LuaRuntime(encoding=None, unpack_returned_tuples=True)
@@ -139,6 +140,7 @@ def lua_client(user, log, tests):
     evidence = log.read_text('utf8',errors='replace')
     port = int(re.search(r'^earthd listening on 127\.0\.0\.1:(\d+) ',evidence,re.M)[1])
     assert str(user) in evidence
+    monitor = Monitor(user, log, time.monotonic())
     imported = []
     def check_file(path):
         if not path.startswith(b'/temp/beamngEarth/'):
@@ -171,13 +173,15 @@ def lua_client(user, log, tests):
             raise TimeoutError('Installed Lua did not commit its first block')
         assert imported
         for _ in range(100):
-            status = log.read_text('utf8',errors='replace')
-            if status.count('Atlas startup: confirmed ') > evidence.count('Atlas startup: confirmed '):
+            monitor.poll(False, time.monotonic())  # No BeamNG process on this runner.
+            if monitor.state == 'confirmed':
                 break
             time.sleep(.05)
         else:
             raise AssertionError('No server confirmation from installed Lua')
+    assert {'hello','requested','dispatched','confirmed'} <= monitor.events.keys(), monitor.snapshot()
     result = dict(compiled=len(sources), manualExtensions=g.manualCount, treeUpvalues=g.captures,
+                  startup=monitor.snapshot(),
                   heightRange=imported[0], gameAPIs='stubbed', transport='loopback')
     print('CI installed Lua',result,flush=True)
     return result
