@@ -172,8 +172,6 @@ local cacheInfo = nil         -- the server's last 'cache' message (download cac
 -- main chunk is at its 200 locals)
 local appPaths = nil          -- the server's last 'app_paths' (the cache folder, the BeamMP launcher; apppaths.py)
 local appPathAnswers = 0      -- how many of them answered a choice (the settings page tells a new answer by it)
-local updateInfo = nil       -- a newer version on GitHub: { current, latest, url } (server updates.py)
-local updateHidden = false   -- the notice closed for this session (its releases-page button)
 local cacheClears = 0         -- answers to a clear so far (the settings page waits for the next one)
 
 local function resetState()
@@ -2026,19 +2024,6 @@ local function onMessage(msg)
   elseif t == 'credits' then
     -- the sources around the player (server credits.py): msg.near, msg.far, drawn by credits.lua
     credits.onMessage(msg)
-  elseif t == 'update' then
-    -- a newer version on GitHub (server updates.py): said once a session in game, and on the settings page
-    if type(msg.latest) == 'string' then
-      updateInfo = { current = tostring(msg.current or ''), latest = msg.latest, url = tostring(msg.url or ''),
-        dev = msg.dev == true }     -- (a development build: devbuild.lua)
-    end
-  elseif t == 'update_status' then
-    -- the "Update now" download (server selfupdate.py): progress, ready, error; shown in the update notice
-    if updateInfo then
-      updateInfo.status = { state = tostring(msg.state or ''), text = tostring(msg.text or ''),
-        done = tonumber(msg.done) or 0, total = tonumber(msg.total) or 0 }
-      if msg.state == 'ready' or msg.state == 'error' then updateHidden = false end
-    end
   elseif t == 'app_paths' then
     -- the settings page's "Cache folder" and "BeamMP launcher": the paths now, and the answer to the last choice
     local r = type(msg.result) == 'table' and msg.result or nil
@@ -2834,11 +2819,6 @@ end
 
 -- The imgui window, the on-screen credits (one text draw; the attribution line until the server
 -- sends credits) and the connection banner (in our level or world only; hidden like the credits).
--- A newer version on GitHub (the server's update check, updates.py): a small window that stays until the player opens the
--- releases page (hidden for this session) or dismisses it (hidden until a newer version; settings updateDismissed). It was
--- a 15 s toast (the user, 2026-10-18: "Make it persistant and add a dismiss buttion or a buttion to open the releases
--- page").
-M.RELEASES_URL = 'https://github.com/TecnaGamer/BeamNG.Earth/releases/latest'
 -- A web page in the player's browser through the server (updates.open_page: only this project's pages, its Discord and
 -- Ko-fi, a GitHub profile): the game's openWebBrowser refuses every site outside its own domain filter, and does
 -- nothing in the native Linux build. Without a server, the game's own call. The settings page's About links.
@@ -2848,49 +2828,6 @@ function M.openPage(url)
   if openWebBrowser then pcall(openWebBrowser, url) end
   return false
 end
-local function drawUpdateNotice()
-  if updateHidden or not updateInfo or settings.get('updateDismissed') == tostring(updateInfo.latest) then return end
-  local im = ui_imgui
-  if not im then return end
-  local vp = im.GetMainViewport()
-  if vp then
-    -- the top left corner (the user, 2026-10-18)
-    im.SetNextWindowPos(im.ImVec2(vp.Pos.x + 12, vp.Pos.y + 12), im.Cond_Always, im.ImVec2(0, 0))
-  end
-  local flags = im.WindowFlags_AlwaysAutoResize + im.WindowFlags_NoCollapse + im.WindowFlags_NoSavedSettings
-    + im.WindowFlags_NoTitleBar
-  if im.Begin('BeamNG.Earth update##beamngEarthUpdate', nil, flags) then
-    im.Text(string.format('BeamNG.Earth %s%s is available (you have %s).', updateInfo.dev and 'development build ' or '',
-      tostring(updateInfo.latest), tostring(updateInfo.current)))
-    local us = updateInfo.status
-    if us and us.text ~= '' then
-      if us.state == 'progress' and us.total > 0 then
-        im.Text(string.format('%s %d of %d MB', us.text, math.floor(us.done / 1048576), math.floor(us.total / 1048576)))
-      else
-        im.TextWrapped(us.text)
-      end
-    end
-    -- the packaged app downloads and checks the new version itself (GitHub #140); a git copy pulls
-    if not (us and (us.state == 'progress' or us.state == 'ready')) and net.isConnected() then
-      if im.Button('Update now') then
-        updateInfo.status = { state = 'progress', text = 'Asking GitHub...', done = 0, total = 0 }
-        net.send({ type = 'update_now' })
-      end
-      im.SameLine()
-    end
-    if im.Button('Open releases page') then
-      local url = (updateInfo.url ~= '' and updateInfo.url) or M.RELEASES_URL
-      -- the server opens it (the game's openWebBrowser does nothing in the native Linux build); the game's own
-      -- call only without a server
-      M.openPage(url)
-      updateHidden = true
-    end
-    im.SameLine()
-    if im.Button('Dismiss') then settings.set('updateDismissed', tostring(updateInfo.latest)) end
-  end
-  im.End()
-end
-
 local beammpBroken = false   -- an error in the BeamMP window turns it off for the session
 local mpsessionBroken = false -- the same for the BeamMP session by area (mpsession.lua)
 -- Collision foci besides the vehicles' (collisionfoci.update's extra): the stored far cars about to come back
@@ -2939,16 +2876,10 @@ local function drawUi(dt)
     require('beamngEarth/minimaproads').hook()
     levelinfo.hookSpawnPois()
   end
-  if updateInfo and st.inOurLevel and st.active and not credits.hiddenByUi()
-      and (st.clock or 0) > (st.loadingUntil or 0) then
-    local ok, err = pcall(drawUpdateNotice)
-    if not ok then updateInfo = nil; log('E', 'beamngEarth', 'update notice: ' .. tostring(err)) end
-  end
   -- a development build's notice (devbuild.lua), below the update notice when that one is up
   if st.inOurLevel and st.active and not credits.hiddenByUi() and (st.clock or 0) > (st.loadingUntil or 0)
       and lastHello and M._devbuild.isDev(lastHello.appVersion) then
-    local up = updateInfo and not updateHidden and settings.get('updateDismissed') ~= tostring(updateInfo.latest)
-    local ok, err = pcall(M._devbuild.draw, lastHello.appVersion, settings, up and 120 or 12)
+    local ok, err = pcall(M._devbuild.draw, lastHello.appVersion, settings, 12)
     if not ok then lastHello.appVersion = nil; log('E', 'beamngEarth', 'dev build notice: ' .. tostring(err)) end
   end
 end
@@ -4217,7 +4148,6 @@ end
 -- The on-screen data credits in use: the server's (near + far), else the attribution line.
 function M.credits() return credits.text(creditsFallback) end
 -- The update the server found on GitHub ({ current, latest, url }) or nil (settings page).
-function M.updateInfo() return updateInfo end
 
 -- The download cache (server cache.py), for the settings page: the last usage the server sent (nil
 -- before any: no server, or one without a cache), and the page's requests to the server: the size cap

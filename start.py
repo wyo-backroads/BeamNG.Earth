@@ -226,7 +226,7 @@ def run_restarting(cmd, user_dir, base_env, run=None, limiter=None, pick=None, m
             import datetime
             import threading
             import frperf
-            folder = os.path.join(ROOT, "performance", datetime.datetime.now().strftime("%Y%m%d-%H%M%S-%f"))
+            folder = os.path.join(os.getenv("ATLAS_SCENERY_HOME", ROOT), "performance", datetime.datetime.now().strftime("%Y%m%d-%H%M%S-%f"))
             try:
                 report = frperf.Session(folder, mod_dir or user_dir, env, log_path)
                 thread = threading.Thread(target=report.run, daemon=True)
@@ -397,6 +397,9 @@ def run_logged(cmd, log_path, env=None):
         out = getattr(sys.stdout, "buffer", None)
         try:
             for line in iter(proc.stdout.readline, b""):
+                if env.get("ATLAS_SCENERY_HOME") and log.tell() > 8 * 1024 * 1024:
+                    log.seek(0)
+                    log.truncate()
                 log.write(line)
                 log.flush()
                 if out is not None:

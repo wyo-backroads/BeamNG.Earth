@@ -10047,60 +10047,6 @@ class Connection:
             return
         self.send({"type": "server_list", "servers": servers if isinstance(servers, list) else []})
 
-    async def check_update(self):
-        """The update check after a hello: an 'update' message when GitHub has a newer version (updates.py); offline or
-        up to date: nothing."""
-        try:
-            r = await asyncio.get_running_loop().run_in_executor(
-                self.s.ui_pool, updatesmod.check, updatesmod.local_version(), self.s.net)
-        except Exception as e:          # never a reason to drop the connection
-            log.debug("update check: %s: %s", type(e).__name__, e)
-            return
-        if r:
-            import selfupdate
-            b = selfupdate.blocked()
-            if b and not updatesmod.newer(r["latest"], b["version"]):
-                # (Windows would not start that version: offered again, it would be downloaded and blocked again)
-                log.info("update %s not offered: Windows blocked it (%s)", r["latest"], b["by"] or "?")
-                return
-            log.info("update available: %s -> %s (%s)", r["current"], r["latest"], r["url"])
-            self.send({"type": "update", **r})
-
-    async def update_now(self):
-        """The update notice's "Update now": the latest release's file for this packaged app downloaded beside it and
-        checked (selfupdate.download), with update_status {state: progress | ready | error, text, done, total}."""
-        import selfupdate
-        loop = asyncio.get_running_loop()
-        last = [0.0]
-
-        def progress(done, total):
-            now = time.monotonic()
-            if now - last[0] >= 0.5:
-                last[0] = now
-                loop.call_soon_threadsafe(self.send, {"type": "update_status", "state": "progress", "done": done,
-                                                      "total": total, "text": "Downloading the update..."})
-        self.send({"type": "update_status", "state": "progress", "done": 0, "total": 0, "text": "Asking GitHub..."})
-        try:
-            version, path = await loop.run_in_executor(self.s.ui_pool, selfupdate.download, self.s.net,
-                                                       updatesmod.local_version(), None, progress)
-        except selfupdate.UpdateError as e:
-            log.info("update now: %s", e)
-            self.send({"type": "update_status", "state": "error", "text": str(e)})
-            return
-        except Exception as e:          # never a reason to drop the connection
-            log.warning("update now: %s: %s", type(e).__name__, e)
-            self.send({"type": "update_status", "state": "error", "text": f"{type(e).__name__}: {e}"[:200]})
-            return
-        log.info("update now: %s downloaded to %s", version, path)
-        mine = selfupdate.packaged_path()
-        if mine and os.path.realpath(mine) == os.path.realpath(path):    # (Linux: the AppImage itself was replaced)
-            text = (f"BeamNG.Earth {version} is installed in {os.path.basename(path)}. Close the game and start "
-                    f"BeamNG.Earth again to use it.")
-        else:
-            text = (f"BeamNG.Earth {version} is downloaded. Close the game: the next time you start "
-                    f"BeamNG.Earth it starts {os.path.basename(path)}.")
-        self.send({"type": "update_status", "state": "ready", "version": version, "text": text})
-
     async def addons_list(self, refresh=False):
         """The Add-ons page's list: 'addons' {addons: [card...], error?} (addons.Addons.cards)."""
         try:
@@ -11460,8 +11406,6 @@ class Connection:
                 self.send(self.s.cache.message())
             if self.s.areas is not None:            # the saved areas (the map's Places panel)
                 self.send(self.s.areas_message())
-            if self.s.update_check:
-                self.spawn(self.check_update())     # a newer version on GitHub: the mod says so (updates.py)
             if getattr(self.s, "game_cpus", None):  # the game off the server's cores (cpupin.py)
                 n = cpupin.pin_game(self.s.game_cpus)
                 log.info("the game's %d %s on CPUs %s", n, "processes" if sys.platform == "win32" else "threads",
@@ -11576,8 +11520,6 @@ class Connection:
             self.spawn(self.random_place(msg))
         elif kind == "place_previews":          # the level select's place pictures (placepreview.py)
             self.spawn(self.place_previews(msg))
-        elif kind == "update_now":              # the update notice's "Update now" (selfupdate.py)
-            self.spawn(self.update_now())
         elif kind == "open_page":               # the update notice's button: the releases page (updates.open_page)
             # (and the Add-ons page's links: an add-on's own text or repo, addons.Addons.openable)
             allow = self.s._addons.openable if getattr(self.s, "_addons", None) is not None else None
@@ -14393,7 +14335,7 @@ async def main_async(args, restart=None):
         budget.register_shed(rangeread.clear_memory)
     if hasattr(getattr(server.far_pool, "local", server.far_pool), "want"):
         getattr(server.far_pool, "local", server.far_pool).want = server.far_limit     # (ElasticPool: extras on a boost)
-    server.update_check = args.update_check == "on"
+    server.update_check = False  # Atlas owns the Scenery lifecycle.
     server.geo_tiles = args.geo_tiles == "on"
     server.global_far = args.global_far == "on"
     server.lod_px = args.lod_px

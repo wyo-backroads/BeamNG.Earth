@@ -350,8 +350,6 @@ M.SCHEMA = {
   devMapKm = { kind = 'number', default = 10, min = 1, max = 80, label = 'Dev mini-map radius (km)' },
   -- not on the page (not in ORDER): the welcome version last shown (EarthWelcome.vue)
   welcomeSeen = { kind = 'number', default = 0, min = 0, max = 1000, label = 'Welcome page seen (version)' },
-  -- not on the page: the newer version whose update notice the player dismissed (core.lua drawUpdateNotice)
-  updateDismissed = { kind = 'string', default = '', maxLen = 40, label = 'Update notice dismissed (version)' },
   devNoticeSeen = { kind = 'string', default = '', maxLen = 40, label = 'Development build notice seen (version)' },
 }
 M.ORDER = { 'quality', 'naturalCliffs', 'cliffRoadCuts', 'cliffDetail', 'cliffTextures', 'terrainDetail', 'lodPx', 'groundPhoto', 'groundSource', 'groundGrid', 'terrainShadows', 'softTerrainSwaps', 'limitGroundUploads', 'trees', 'treeDistance', 'buildingDistance', 'objectDetail',
@@ -375,7 +373,7 @@ M.ORDER = { 'quality', 'naturalCliffs', 'cliffRoadCuts', 'cliffDetail', 'cliffTe
   'expLeafCycle', 'expLocalSnow', 'expLocalRoadState' }
 
 -- Stored but not on the settings page
-M.HIDDEN = { welcomeSeen = true, updateDismissed = true, devNoticeSeen = true, qualityDetected = true, telemetryChoice = true,
+M.HIDDEN = { welcomeSeen = true, devNoticeSeen = true, qualityDetected = true, telemetryChoice = true,
   airTrafficConsent = true }
 
 -- The quality presets: each sets these knobs at once ('high' = the defaults before presets existed, 2026-10-28). A
@@ -1118,7 +1116,6 @@ function M.uiState()
     credits = core and core.credits and core.credits() or nil, -- the on-screen data credits now
     -- the connection banner's state line { id, level, text, guard } (docs/ROADMAP.md "Robustness" 1)
     banner = core and core.banner and core.banner() or nil,
-    update = core and core.updateInfo and core.updateInfo() or nil,  -- a newer version on GitHub
   }
   -- server features (status only): weather and gravity
   local w = ext('beamngEarth_weather')

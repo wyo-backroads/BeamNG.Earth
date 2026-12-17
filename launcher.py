@@ -2800,91 +2800,11 @@ def user_folder():
 
 
 def hand_over():
-    """A packaged copy with a newer one downloaded beside it by the in-game "Update now" (server selfupdate.py,
-    GitHub #140): start that one with these arguments instead. True when it was started."""
-    if not (FROZEN or os.environ.get("APPIMAGE")):
-        return False
-    try:
-        sys.path.insert(0, os.path.join(ROOT, "server"))
-        import install
-        import selfupdate
-        new = selfupdate.staged(install.version())
-    except Exception:                   # the old copy runs as before
-        return False
-    if not new:
-        return False
-    env = clean_env()                   # (the new copy without this one's AppImage variables and library path)
-    old = selfupdate.packaged_path()
-    if old:                             # (the new copy keeps this file: the player's shortcut starts it, GitHub #900)
-        env[selfupdate.HANDED_OVER_FROM] = old
-    print(f"Starting the updated BeamNG.Earth: {os.path.basename(new)}", flush=True)
-    try:
-        proc = subprocess.Popen([new] + sys.argv[1:], env=env, cwd=os.path.dirname(new),
-                                **({"creationflags": subprocess.CREATE_NEW_CONSOLE} if IS_WIN
-                                   else {"start_new_session": True}))
-    except OSError as e:
-        code = str(e)
-    else:
-        # (a new copy that dies at once, blocked or removed by an antivirus, or a damaged download, made every start
-        # of this one flash a window and close: "the .exe opens for a split second then closes", Discord 2026-11-05)
-        try:
-            code = proc.wait(timeout=HANDOVER_CHECK_S)
-        except subprocess.TimeoutExpired:
-            return True
-        if code == 0:
-            return True
-    sac = smart_app_control_on() or "4551" in str(code)
-    if sac:
-        problem(f"Windows Smart App Control blocked the updated BeamNG.Earth ({os.path.basename(new)}).",
-                "It only runs apps from a verified publisher, and BeamNG.Earth is not code-signed yet (it is "
-                "planned). This version keeps working, and that version will not be offered again.")
-    else:
-        problem(f"The updated BeamNG.Earth ({os.path.basename(new)}) closed right after starting ({code}).",
-                "Starting this version instead. An antivirus may have blocked it: the in-game Update now (Settings, "
-                "About) downloads it again.")
-    try:
-        selfupdate.drop_staged(blocked_by="smart_app_control" if sac else None)
-    except Exception:
-        pass
     return False
 
 
-def smart_app_control_on():
-    """Is Windows 11's Smart App Control enforcing (it blocks unsigned apps without a "run anyway"; GitHub #823)?
-    HKLM\\SYSTEM\\CurrentControlSet\\Control\\CI\\Policy VerifiedAndReputablePolicyState: 0 off, 1 on, 2 evaluation."""
-    if not IS_WIN:
-        return False
-    try:
-        import winreg
-        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\CI\Policy") as k:
-            return int(winreg.QueryValueEx(k, "VerifiedAndReputablePolicyState")[0]) == 1
-    except (OSError, ValueError):
-        return False
-
-
 def prune_old_copies(environ=None):
-    """The packaged copy that runs (no newer one to hand over to): the old copies beside it that nothing needs are
-    deleted (selfupdate.prune_old, GitHub #900), the one a hand-over started this from kept. Never fails the start."""
-    environ = os.environ if environ is None else environ
-    if not (FROZEN or environ.get("APPIMAGE")):
-        return []
-    try:
-        sys.path.insert(0, os.path.join(ROOT, "server"))
-        import install
-        import selfupdate
-        selfupdate.note_started_from(environ.get(selfupdate.HANDED_OVER_FROM))
-        if environ.get("APPIMAGE"):
-            selfupdate.clean_leftovers(environ["APPIMAGE"])
-        gone = selfupdate.prune_old(install.version())
-    except Exception:
-        return []
-    if gone:
-        print(f"Removed {len(gone)} old BeamNG.Earth file(s): {', '.join(gone)}", flush=True)
-    return gone
-
-
-HANDOVER_CHECK_S = 5.0          # hand_over: the new copy must still run this long after its start (else: this one)
-UPDATE_TITLE = "BeamNG.Earth update"
+    return None
 
 
 def update_popup(text, run=None, which=None, windows=None):
@@ -2936,63 +2856,9 @@ def bounded(fn, seconds):
     return out[0] if out else None
 
 
-def update_at_start(args, ask=input, popup=update_popup, packaged=None, check=None, download=None, start=None):
-    """Before the game starts: when GitHub has a newer BeamNG.Earth, ask in a pop-up (update_popup; the console window
-    when no pop-up can be shown) whether to install it now; yes downloads it beside this file (selfupdate.download,
-    the same as the in-game "Update now") and starts it instead. True when the new copy was started. Offline, up to
-    date, a source copy, --no-update-check or nowhere to ask: False and nothing asked."""
-    packaged = (FROZEN or bool(os.environ.get("APPIMAGE"))) if packaged is None else packaged
-    if getattr(args, "no_update_check", False) or not packaged or os.environ.get("BNE_UPDATER_RESTARTED"):
-        return False
-    try:
-        sys.path.insert(0, os.path.join(ROOT, "server"))
-        import install
-        import netfetch
-        import selfupdate
-        import updates
-        net = netfetch.default_fetcher()
-        current = install.version()
-        got = bounded(lambda: (check or updates.check)(current, net), UPDATE_CHECK_S)
-    except Exception:                   # never a reason not to start
-        return False
-    if not got:
-        return False
-    row("Update", f"BeamNG.Earth {got['latest']} is out (you have {got['current']})")
-    yes = popup(f"BeamNG.Earth {got['latest']} is out (you have {got['current']}).\n\n"
-                "Install it now, before the game starts?\n\n"
-                "Yes downloads it and starts the new version.\nNo starts this version.")
-    if yes is None:
-        if not (sys.stdin and sys.stdin.isatty()):
-            return False
-        try:
-            yes = ask("Install it now, before the game starts? [Y/n] ").strip().lower() in ("", "y", "yes")
-        except (EOFError, OSError, KeyboardInterrupt):
-            return False
-    if not yes:
-        say("Starting this version. (The game offers the update too: Settings, About.)")
-        return False
-
-    def progress(done, total):
-        if total:
-            _out(f"\r  Downloading... {done * 100 // total}% ({done >> 20} of {total >> 20} MB)")
-
-    try:
-        version, new_path = (download or selfupdate.download)(net, current, None, progress)
-    except Exception as e:              # selfupdate.UpdateError or anything else: this version starts
-        say()
-        problem(f"The update could not be downloaded: {e}", "Starting this version instead.")
-        return False
-    say()
-    row("Update", f"BeamNG.Earth {version} downloaded")
-    replaced = False
-    if not IS_WIN and asset_is_appimage():
-        try:
-            replaced = os.path.realpath(new_path) == os.path.realpath(os.environ.get(selfupdate.APP_PATH_ENV) or "")
-        except Exception:
-            replaced = False
-    if replaced:                        # (Linux: this AppImage's file was replaced in place: run the file again)
-        return (start or start_replaced)(new_path)
-    return (start or hand_over)()
+def update_at_start(*args, **kwargs):
+    """Scenery never checks or installs original-edition updates."""
+    return False
 
 
 def asset_is_appimage():

@@ -117,6 +117,14 @@ class Session:
         if info.is_file():
             self.data["package"] = json.loads(info.read_text(encoding="utf8"))
 
+        manifest = Path(__file__).resolve().parents[1] / 'atlas' / 'manifest.json'
+        if env.get("ATLAS_SCENERY_HOME") and manifest.exists():
+            build = json.loads(manifest.read_text(encoding="utf8"))
+            self.data.update(build="BeamNG.Earth/Scenery " + build["scenery"], edition="scenery",
+                             compatibility=build, roads="1.11.2", regions=["FR", "NZ"],
+                             workersRequested=env.get("ATLAS_WORKERS"), runtimeCheck="Await client sample")
+            self.data["configuration"].pop("BNE_FR_CLIFF_MODE", None)
+
     def line(self, text):
         if "FR421 " in text:
             try:
@@ -171,6 +179,8 @@ class Session:
         self.data["serializedCdae"] = dict(files=meshes, bytes=volume, largestBytes=peak)
         self.data.update(elapsedSec=round(time.monotonic()-self.start), counts=dict(self.counts),
                          stages=timings, peaks=self.peak, recent=list(self.events))
+        if any(e.get("client") for e in self.events):
+            self.data["runtimeCheck"] = "Client sample received"
         report = json.dumps(self.data, indent=2)
         summary = [self.data["build"], "Sampled peaks and cumulative stage wall times. Overlapping stages are not additive.",
                    "Missing data means unavailable. Object counts and serialized bytes do not measure GPU memory."]

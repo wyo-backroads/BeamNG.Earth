@@ -25,6 +25,8 @@ GAME_LINUX = os.path.join("BinLinux", "BeamNG.drive.x64")
 
 def data_dir():
     """Where the launcher keeps its files (logs, the gcpatch copy, app.json): the server's cache folder's parent."""
+    if os.environ.get("ATLAS_SCENERY_HOME"):
+        return os.environ["ATLAS_SCENERY_HOME"]
     if IS_WIN:
         base = os.environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"), "AppData", "Local")
         return os.path.join(base, "beamng-earth")

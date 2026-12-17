@@ -466,8 +466,6 @@ export function restartServer() {
 // / connected, plus the edge guard's line) and its level (info / ok / warn / error)
 export const bannerText = computed(() => (status.value.banner && status.value.banner.text) || "")
 export const bannerLevel = computed(() => (status.value.banner && status.value.banner.level) || "info")
-// a newer version on GitHub: { current, latest, url } (core.updateInfo)
-export const update = computed(() => status.value.update || null)
 // a link from the About page, in the system's browser through the server (core.openPage: the game's openWebBrowser
 // refuses GitHub, Discord and Ko-fi, "unable to open webpage due to domain filter"; the server opens only the
 // page's own links and GitHub profiles, updates.openable)
@@ -475,11 +473,6 @@ export function openLink(url) {
   if (typeof url === "string" && url.startsWith("https://")) {
     engineLua(`if beamngEarth_core and beamngEarth_core.openPage then beamngEarth_core.openPage(${JSON.stringify(url)}) end`)
   }
-}
-
-export function openUpdate() {
-  const url = update.value && update.value.url
-  if (url) engineLua(`openWebBrowser(${JSON.stringify(url)})`)
 }
 
 export function fmt(v, digits) {

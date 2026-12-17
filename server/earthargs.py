@@ -204,7 +204,7 @@ def build_parser(spec, home=None, parser_class=argparse.ArgumentParser):
                     help="screen-space LOD: far tiles split while their split would pop more than this many pixels "
                          "on the player's screen and merge while it would pop less (camera, field of view, "
                          "resolution; 0: distance rule only; a mod's lodPx setting overrides it)")
-    ap.add_argument("--update-check", choices=("on", "off"), default="on",
+    ap.add_argument("--update-check", choices=("off",), default="off",
                     help="ask GitHub for a newer version after a game connects (updates.py; off: tests)")
     ap.add_argument("--weather", choices=("on", "off"), default="on",
                     help="real weather at the player from Open-Meteo.com (keyless; every 10 min or 25 km)")
