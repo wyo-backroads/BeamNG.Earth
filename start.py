@@ -34,6 +34,11 @@ RECOMMENDED = [
 
 
 def server_flags(py):
+    if os.getenv('ATLAS_SCENERY_HOME'):
+        # The bundle pins both entry points. Use the identical option table without
+        # another cold native interpreter, redirected handles or a --help process.
+        import earthargs
+        return earthargs.build_parser(earthargs.LIGHT).format_help()
     r = subprocess.run([py, EARTHD, "--help"], capture_output=True, text=True, errors="replace", cwd=ROOT)
     if r.returncode != 0:
         install.fail("the server does not start:\n" + (r.stderr or r.stdout).strip() +
@@ -385,6 +390,9 @@ def run_logged(cmd, log_path, env=None):
     """Run the server (in env, default this process's), its output shown here as before and written to log_path too;
     its exit code."""
     env = dict(os.environ if env is None else env)
+    atlas = bool(env.get('ATLAS_SCENERY_HOME'))
+    if atlas:
+        cmd = [cmd[0], '-u', '-X', 'utf8', *cmd[1:]]
     if not log_path:
         return subprocess.call(cmd, cwd=ROOT, env=env)
     env["PYTHONUNBUFFERED"] = "1"       # (lines as they come, not in blocks through the pipe)
@@ -394,7 +402,7 @@ def run_logged(cmd, log_path, env=None):
         return subprocess.call(cmd, cwd=ROOT, env=env)
     with log:
         proc = subprocess.Popen(cmd, cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        out = getattr(sys.stdout, "buffer", None)
+        out = None if atlas else getattr(sys.stdout, "buffer", None)
         try:
             for line in iter(proc.stdout.readline, b""):
                 if env.get("ATLAS_SCENERY_HOME") and log.tell() > 8 * 1024 * 1024:

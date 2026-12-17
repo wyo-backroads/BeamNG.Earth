@@ -98,7 +98,7 @@ $('spawn').onclick=()=>act('scenery',{id:cards[pos].id})
 $('cancel').onclick=()=>act('cancel')
 $('restore').onclick=()=>act('recover')
 $('official').onclick=()=>{
-  if(state.installed)return act('original',{approved:true})
+  if(state.installed)return act('original')
   $('approveTitle').textContent='BeamNG.Earth '+build.original
   $('source').textContent=(state.local?'Copy the verified local Windows application':'Download the official Windows application')+
     ' from TecnaGamer/BeamNG.Earth on GitHub (external). '+(build.originalSize/1e6).toFixed(1)+' MB. Atlas checks the file before launch.'

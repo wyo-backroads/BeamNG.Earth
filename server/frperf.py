@@ -122,10 +122,14 @@ class Session:
             build = json.loads(manifest.read_text(encoding="utf8"))
             self.data.update(build="BeamNG.Earth/Scenery " + build["scenery"], edition="scenery",
                              compatibility=build, roads="1.11.2", regions=["FR", "NZ"],
-                             workersRequested=env.get("ATLAS_WORKERS"), runtimeCheck="Await client sample")
+                             gameVersion=env.get("ATLAS_GAME_VERSION"), workersRequested=env.get("ATLAS_WORKERS"), runtimeCheck="Await client sample")
             self.data["configuration"].pop("BNE_FR_CLIFF_MODE", None)
 
     def line(self, text):
+        if 'Atlas drive placed' in text:
+            self.data['spotlight'] = 'placement acknowledged by game'
+        if 'Atlas drive unavailable' in text:
+            self.data['spotlight'] = 'unsafe or unavailable, use normal play or copy coordinates'
         if "FR421 " in text:
             try:
                 obj = json.loads(text.split("FR421 ", 1)[1])

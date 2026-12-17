@@ -285,10 +285,10 @@ local function startTeleport()
   local key = lastHello and lastHello.atlasDrive
   if key then
     lastHello.atlasDrive = nil
-    local entry = not beammp.inSession() and require('beamngEarth/atlas').find(key)
+    local entry = lastHello.driveUntil and os.time() <= lastHello.driveUntil and not beammp.inSession() and require('beamngEarth/atlas').find(key)
     if entry and st.inOurLevel and not st.anchor then
       local a = entry.spawn
-      if teleportTo(a.lat, a.lon, entry.name, 'start', a.heading) then
+      if teleportTo(a.lat, a.lon, entry.name, 'tool', a.heading) then
         st.atlas, st.atlasDeadline = entry, st.clock+90
         return true
       end
@@ -1539,6 +1539,7 @@ local function onMessage(msg)
     roads.setSession(msg.sessionId)   -- the road / building tiles' pooled shape files belong to this server
     lastHello = {}           -- the server's version and options, for the reports' hardware.json
     for k, v in pairs(msg) do if k ~= 'attribution' and type(v) ~= 'table' then lastHello[k] = v end end
+    if lastHello.atlasDrive then lastHello.driveUntil = os.time()+600 end
     -- road tiles belong to the session that sent them: a restarted server (anchor ids start again
     -- at 1) never drops the old session's tiles, so they stayed forever (2026-10-11: meshes of four
     -- sessions in the scene, some built by older code)

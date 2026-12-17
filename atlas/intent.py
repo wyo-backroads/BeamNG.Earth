@@ -1,4 +1,4 @@
-"""A new server gets, at most, one signed-in-process offer for the first local level."""
+"""A new server gets, at most, one session-bound offer for the first local level."""
 import os
 import time
 from pathlib import Path

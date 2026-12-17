@@ -39,7 +39,7 @@ class App:
                       recovery=not s.busy and s.act.journal.exists(), installed=s.installed, local=bool(s.local),
                       failure=s.failure, feeds=self.feeds)
         if init:
-            result.update(build=BUILD, cards=self.places, index=self.index, dest=str(s.target.parent))
+            result.update(build=BUILD, cards=self.places, index=self.index, dest='%LOCALAPPDATA%'+chr(92)+'Atlas'+chr(92)+str(s.target.parent.relative_to(s.home)).replace('/',chr(92)))
         return result
 
     def post(self, data):

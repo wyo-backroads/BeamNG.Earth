@@ -58,6 +58,28 @@ def check_closed():
         raise ValueError(CLOSED)
 
 
+def check_game_version(exe):
+    """Block known incompatible old clients. The server retains its own protocol checks."""
+    file = exe.parent/'Bin64/BeamNG.drive.x64.exe'
+    if not file.exists():
+        file = exe
+    api = ctypes.WinDLL('version')
+    name = str(file)
+    n = api.GetFileVersionInfoSizeW(name,None)
+    if n <= 0:
+        return None
+    buf = ctypes.create_string_buffer(n)
+    ptr = ctypes.POINTER(ctypes.c_uint32)()
+    size = ctypes.c_uint()
+    if not api.GetFileVersionInfoW(name,0,n,buf) or not api.VerQueryValueW(
+            buf,chr(92),ctypes.byref(ptr),ctypes.byref(size)) or size.value<16 or ptr[0]!=0xFEEF04BD:
+        return None
+    version=(ptr[2]>>16, ptr[2]&65535)
+    if version[0]==0 and 0<version[1]<41:
+        raise ValueError('This private candidate targets BeamNG.drive 0.41. Check your game version.')
+    return '.'.join(map(str,version))
+
+
 def guard(user):
     options = read(user/'settings/settings.json', {})
     db = read(user/'mods/db.json', {})
@@ -150,9 +172,11 @@ class Session:
             key = data.get('id')
             if key and (action != 'scenery' or key not in intent.cards()):
                 raise ValueError('This destination is unavailable. Use Play Scenery or copy coordinates.')
-            if action == 'original' and not self.installed and data.get('approved') is not True:
+            if action == 'original' and data.get('approved') is not True and not releases.trusted(self.target):
+                self.installed = False
                 raise ValueError('Confirm the official download first.')
             self.edition = action
+            self.game_version = None
             self.launched = time.time()
             self.runtime = ''
             self.stop.clear()
@@ -175,6 +199,8 @@ class Session:
             game = Path(launcher.windows_game_dir() or '')/'BeamNG.drive.exe'
             if not game.is_file() or not game.is_absolute():
                 raise ValueError('BeamNG.drive was not found. Start it once through Steam and close it.')
+            if action == 'scenery':
+                self.game_version = check_game_version(game)
             user = Path(launcher.user_folder())
             guard(user)
             if action == 'original':
@@ -202,6 +228,8 @@ class Session:
                 (self.sc/'drive.json').unlink(missing_ok=True)
                 if self.act.journal.exists() and not game_open() and not launcher.server_port_busy():
                     self.act.restore()
+                    if self.status.startswith("Game closed."):
+                        self.log("Session ended. Previous mod restored.")
                 if self.stop.is_set() and not self.failure:
                     self.log('Launch cancelled.')
             except Exception:
@@ -251,14 +279,17 @@ class Session:
             env.pop('BNE_VEG_OVERHAUL', None)
             env['BNE_FR_COVER'] = self.prefs['cover']
         env['BNGEARTH_GAME_DIR'] = str(game.parent)
+        env['ATLAS_GAME_VERSION'] = self.game_version or 'unverified'
         self.log('Refreshing Scenery assets and starting the local server. First preparation can take several minutes.')
         py = ROOT/'.venv/Scripts/python.exe'
-        cmd = [str(py),str(ROOT/'start.py'),'--user-dir',str(user),'--',*opts]
+        cmd = [str(py),'-u','-X','utf8',str(ROOT/'start.py'),'--user-dir',str(user),'--',*opts]
         with (logs/'startup.log').open('wb') as logfile:
             self.owned = Owner(cmd, env, logfile)
         child = self.owned.child
         deadline = time.monotonic()+480
         while not self.stop.is_set():
+            if (logs/'startup.log').stat().st_size>0:
+                self.status = 'Preparing assets and waiting for the local server…'
             if launcher.wait_server_ready(child, str(path), timeout=1):
                 break
             if child.poll() is not None or time.monotonic()>deadline:
@@ -293,10 +324,13 @@ class Session:
                     self.runtime += ' • Distant workers '+str(report['effectiveWorkers'])
                 if report.get('gameSettings'):
                     self.runtime += ' • Vegetation overhaul '+('on' if report['gameSettings'].get('vegetation') else 'off')
+                if report.get('spotlight'):
+                    self.runtime += ' • '+report['spotlight']
             if key and now-start>600 and (self.sc/'drive.json').exists():
                 (self.sc/'drive.json').unlink(missing_ok=True)
                 self.log('Spotlight request expired. Continue normally or copy coordinates.')
         self.log('Game closed. Restoring the previous mod…')
+        self.runtime = ''
 
     def share(self):
         files = sorted(self.diagnostics.glob('20*/session.json'))
@@ -306,5 +340,5 @@ class Session:
         with zipfile.ZipFile(self.diagnostics/'Atlas-summary.zip','w',zipfile.ZIP_DEFLATED) as out:
             # No paths, raw events, coordinates, account names or free-text log lines.
             safe = {k:data[k] for k in ('build','compatibility','roads','regions','workersRequested','runtimeCheck',
-                    'counts','stages','serializedCdae','elapsedSec','peaks') if k in data}
+                    'effectiveWorkers','gameSettings','counts','stages','serializedCdae','elapsedSec','peaks') if k in data}
             out.writestr('session.json', json.dumps(safe, indent=2))
