@@ -282,6 +282,18 @@ local function defaultStart()
   return teleportTo(lat, lon, nil, 'start')
 end
 local function startTeleport()
+  local key = lastHello and lastHello.atlasDrive
+  if key then
+    lastHello.atlasDrive = nil
+    local entry = not beammp.inSession() and require('beamngEarth/atlas').find(key)
+    if entry and st.inOurLevel and not st.anchor then
+      local a = entry.spawn
+      if teleportTo(a.lat, a.lon, entry.name, 'start', a.heading) then
+        st.atlas, st.atlasDeadline = entry, st.clock+90
+        return true
+      end
+    end
+  end
   local choice = levelinfo.chosen()
   local id = levelinfo.placeId(choice)
   local p = id and places.find(id)
@@ -2323,8 +2335,24 @@ local function updateWorld(dt)
   if st.placeFrames then
     st.placeFrames = st.placeFrames - 1
     if st.placeFrames <= 0 then
-      st.placeFrames = nil
-      placePlayer(st.placeZ)
+      if st.atlas then
+        local ok, z = pcall(require('beamngEarth/atlas').ready, st, M)
+        if ok and z and not beammp.inSession() then
+          st.atlas, st.placeFrames = nil, nil
+          placePlayer(z)
+          log('I','beamngEarth','Atlas drive placed')
+        elseif st.clock < st.atlasDeadline and not beammp.inSession() then
+          st.placeFrames = 5
+        else
+          st.atlas, st.placeFrames = nil, nil
+          log('W','beamngEarth','Atlas drive unavailable. Normal start or copy coordinates.')
+          if not beammp.inSession() then defaultStart() end
+          setStatus('Spotlight unavailable. Try normal play or Copy coordinates in Atlas.')
+        end
+      else
+        st.placeFrames = nil
+        placePlayer(st.placeZ)
+      end
     end
     return -- no rebase decisions while the player is being placed
   end
@@ -3904,6 +3932,7 @@ end
 -- kind: 'teleport' (M.teleport) or 'start' (the level start's), for the recent places list; 'tool'
 -- (M.teleport with opts.record == false: test tools like tools/benchmark.lua) is not recorded
 teleportTo = function(lat, lon, name, kind, heading)
+  st.atlas = nil
   pcall(M._psum.mod.teleport)
   st.startHeading, st.headingFor = nil, nil   -- (only "Where you left off" sets the car's heading: the start's, below)
   lat, lon = tonumber(lat), tonumber(lon)

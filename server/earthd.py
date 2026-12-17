@@ -11264,6 +11264,11 @@ class Connection:
                                  ("contactMode", "BNE_FR_CLIFF_MODE")):
                     if os.environ.get(var):
                         m["cliffs"][key] = os.environ[var]
+            if os.getenv("ATLAS_DRIVE"):
+                from atlas.intent import take
+                drive = take()
+                if drive:
+                    m["atlasDrive"] = drive
             if frperf.ENABLED:
                 m["frPerformance"] = True
             if budget.TIER in ("lean", "emergency"):    # (a low-memory machine: the mod warns on the emergency tier)

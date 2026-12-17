@@ -1,0 +1,65 @@
+{
+  "version": 1,
+  "places": [
+    {
+      "id": "gonneville",
+      "name": "A29 · Gonneville",
+      "country": "FR",
+      "region": "Normandie",
+      "description": "Follow the hedgerows past open fields and look for the breaks at farm gates.",
+      "lat": 49.38368,
+      "lon": 0.24724,
+      "art": "gonneville.svg",
+      "approved": true,
+      "build": "4.2.2",
+      "spawn": {
+        "lat": 49.38343296,
+        "lon": 0.24720312,
+        "heading": 36.104,
+        "width": 14.0,
+        "verification": "offline",
+        "link": "5459d483-d746-4b4d-9465-26750825f460"
+      }
+    },
+    {
+      "id": "le-torpt",
+      "name": "A13 · Le Torpt",
+      "country": "FR",
+      "region": "Normandie",
+      "description": "Cross the twin motorway decks and trace the guardrails along the approaches.",
+      "lat": 49.33699,
+      "lon": 0.37856,
+      "art": "le-torpt.svg",
+      "approved": true,
+      "build": "4.2.2",
+      "spawn": {
+        "lat": 49.33721721,
+        "lon": 0.37757354,
+        "heading": 106.967,
+        "width": 18.0,
+        "verification": "offline",
+        "link": "12781486-0e27-4d9b-8dfc-93fa385b3351"
+      }
+    },
+    {
+      "id": "margny",
+      "name": "Margny-lès-Compiègne",
+      "country": "FR",
+      "region": "Hauts-de-France",
+      "description": "Explore the residential streets, garden walls and tree-lined green.",
+      "lat": 49.42408,
+      "lon": 2.81792,
+      "art": "margny.svg",
+      "approved": true,
+      "build": "4.2.2",
+      "spawn": {
+        "lat": 49.42456022,
+        "lon": 2.8191683,
+        "heading": 328.317,
+        "width": 5.8,
+        "verification": "offline",
+        "link": "secondary"
+      }
+    }
+  ]
+}
