@@ -1,7 +1,7 @@
 'use strict';
 const $ = id => document.getElementById(id)
 const token = location.hash.slice(1)
-let build, cards, pos, feed='scenery', lastNotes='', state, pressing=false, flash=''
+let recommend=false, build, cards, pos, feed='scenery', lastNotes='', state, pressing=false, flash=''
 const api = async (action, extra={}) => {
   const r = await fetch('/api',{method:'POST',headers:{'Content-Type':'application/json','X-Atlas':token},
     body:JSON.stringify({action,...extra})})
@@ -109,11 +109,12 @@ $('approve').onclick=()=>{$('consent').close();act('original',{approved:true})}
 document.querySelectorAll('.close').forEach(b=>b.onclick=()=>b.closest('dialog').close())
 $('prefs').onclick=()=>{
   if(!state)return
+  recommend=false
   $('cover').value=state.prefs.cover;$('workers').value=state.prefs.workers
   $('options').showModal()
 }
-$('reset').onclick=()=>{$('cover').value='dense';$('workers').value='0'}
-$('save').onclick=()=>{$('options').close();act('settings',{cover:$('cover').value,workers:+$('workers').value})}
+$('reset').onclick=()=>{recommend=true;$('cover').value='dense';$('workers').value='0'}
+$('save').onclick=()=>{$('options').close();act('settings',{recommended:recommend,cover:$('cover').value,workers:+$('workers').value})}
 for(const id of ['folder','logs','share']) $(id).onclick=()=>{$('options').close();act(id)}
 async function init(){
   try{

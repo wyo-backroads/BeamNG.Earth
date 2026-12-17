@@ -3239,7 +3239,9 @@ end
 function M._frSample(p)
   local r, f = roads.status(), farfield.stats()
   local contact = require('beamngEarth/cliffcontact')
-  local sample = { client=true, frameMeanMs=p.total/p.frames, frameMaxMs=p.peak, frames=p.frames,
+  local sample = { client=true, vegetation=st.vegOverhaul==true, distant=st.vegFar==true,
+    signs=settings.get('roadSigns'), cuts=settings.get('cliffRoadCuts'), natural=settings.get('naturalCliffs'),
+    frameMeanMs=p.total/p.frames, frameMaxMs=p.peak, frames=p.frames,
     roadTiles=r.tiles, roadMeshes=r.roadMeshes, roadQueued=r.queued, roadDeleting=r.deleting, decks=r.decks,
     buildingTiles=r.buildings, barriers=r.guardrailForestRows, solidAround=r.solidAround,
     treeItems=trees.itemCount(), created=trees.made, removed=trees.removed,

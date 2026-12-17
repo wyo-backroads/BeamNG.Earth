@@ -137,6 +137,10 @@ class Session:
                 if obj.get("server") or obj.get("client"):
                     obj["elapsedSec"] = round(time.monotonic()-self.start, 2)
                     self.events.append(obj)
+                    if obj.get('server'):
+                        self.data["effectiveWorkers"] = obj.get('farWorkers')
+                    if obj.get('client'):
+                        self.data["gameSettings"] = {k:obj.get(k) for k in ('vegetation','distant','signs','cuts','natural','contact','patches')}
                     for k, v in obj.items():
                         if k != "elapsedSec" and type(v) in (float, int):
                             self.peak[k] = max(self.peak.get(k, v), v)

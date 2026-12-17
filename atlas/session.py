@@ -29,7 +29,8 @@ def config(home, user, pref, drive=''):
     gb = budget.total_gb() or 16
     workers = pref['workers'] or capacity(gb, os.cpu_count() or 4)
     settings = read(user/'settings/beamngEarth.json', {})
-    explicit = settings.get('expVegOverhaul')
+    import experimental
+    explicit = experimental.saved_bool(settings.get('expVegOverhaul'))
     veg = explicit is not False and pref['cover'] != 'legacy'
     env = {k:v for k,v in os.environ.items() if not k.upper().startswith(('BNE_', 'BNGE', 'ATLAS_', 'PYTHON'))}
     env.update(BNE_EU_ROAD_DETAILS='on', BNE_TOWNSIGNS='off', BNE_FR_ROADS='on', BNE_FR_HOUSES='on',
@@ -139,6 +140,8 @@ class Session:
                 pref = dict(cover=data.get('cover'), workers=int(data.get('workers',0)))
                 if pref['cover'] not in ('dense','scatter','legacy') or pref['workers'] not in range(4):
                     raise ValueError('Unsupported preference')
+                if data.get('recommended'):
+                    pref['restore'] = True
                 save(self.sc/'preferences.json', pref)
                 self.prefs = pref
                 return
@@ -229,8 +232,24 @@ class Session:
         for old in sorted(self.diagnostics.glob('20??????-??????-??????'))[:-7]:
             if old.is_dir() and set(p.name for p in old.iterdir()) <= {'session.json','summary.txt'}:
                 shutil.rmtree(old)
+        # Seed missing defaults in the isolated profile only. On the next restart the
+        # game's saved choices still control the server, including explicit false.
+        settings_path = user/'settings/beamngEarth.json'
+        saved = read(settings_path, None if settings_path.exists() else {'version':5})
+        if not isinstance(saved, dict):
+            raise ValueError('Unreadable Scenery settings. Preserve and repair the settings file first.')
+        if self.prefs.get('restore'):
+            saved.update(expVegOverhaul=True, naturalCliffs=True, cliffRoadCuts=True, expCliffWalls=True,
+                         expDropRails=True, roadSigns=True, expRoadRevamp=False)
+        saved.setdefault('expVegOverhaul', True)
+        save(settings_path,saved)
+        if self.prefs.pop('restore', False):
+            save(self.sc/'preferences.json',self.prefs)
         sid = secrets.token_hex(24)
         env, opts = config(self.sc, user, self.prefs, sid if key else '')
+        if self.prefs['cover'] != 'legacy':
+            env.pop('BNE_VEG_OVERHAUL', None)
+            env['BNE_FR_COVER'] = self.prefs['cover']
         env['BNGEARTH_GAME_DIR'] = str(game.parent)
         self.log('Refreshing Scenery assets and starting the local server. First preparation can take several minutes.')
         py = ROOT/'.venv/Scripts/python.exe'
@@ -270,6 +289,10 @@ class Session:
             if reports and reports[-1].stat().st_mtime >= self.launched:
                 report = read(reports[-1], {})
                 self.runtime = report.get('runtimeCheck','')
+                if report.get('effectiveWorkers'):
+                    self.runtime += ' • Distant workers '+str(report['effectiveWorkers'])
+                if report.get('gameSettings'):
+                    self.runtime += ' • Vegetation overhaul '+('on' if report['gameSettings'].get('vegetation') else 'off')
             if key and now-start>600 and (self.sc/'drive.json').exists():
                 (self.sc/'drive.json').unlink(missing_ok=True)
                 self.log('Spotlight request expired. Continue normally or copy coordinates.')

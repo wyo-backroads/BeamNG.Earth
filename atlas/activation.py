@@ -46,7 +46,7 @@ class Activation:
             move(user/n, original/n)
         # Only inherit preferences from a recognizable previous Scenery install.
         prior = original / CORE[0] / 'lua/ge/extensions/beamngEarth/cliffcontact.lua'
-        if edition == 'scenery' and not slot.exists() and prior.exists() and 'cliff_contact_v2' in prior.read_text('utf8'):
+        if edition == 'scenery' and not slot.exists() and prior.exists() and 'normal.normal.dds' in prior.read_text('utf8') and 'stamp.generation' in prior.read_text('utf8'):
             for n in CORE[3:6]:
                 if (original/n).is_file():
                     (slot/n).parent.mkdir(parents=True, exist_ok=True)
