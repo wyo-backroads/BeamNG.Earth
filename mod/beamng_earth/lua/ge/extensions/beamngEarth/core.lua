@@ -404,9 +404,9 @@ local function loadBlock(tr, aid, allowShadowSkip)
   if warn then warnOnce('height', 'terrain height scale: ' .. warn) end
   local layers = (type(tr.layers) == 'table' and type(tr.materials) == 'table')
     and { masks = tr.layers, materials = tr.materials } or nil -- server --surface on (surface.py)
-  if layers then
-    groundcover.ensure(st.vegOverhaul and layers.materials or nil)
-  end
+  -- (the bush state follows the block only once it is installed: a failed import keeps the block in use and its floor)
+  local bushWas = groundcover.layerState()
+  if layers then groundcover.ensure(layers.materials) end
   -- Detail mode: the block's photo (server write_base; or its stand-in, write_quick_base: the far tiles' textures of
   -- its ground), else the level's flat base (false). nil (left as it was) kept the block before's photo on the
   -- materials, drawn on this block where it had moved: the ground of 128 m or more away, its painted roads beside the
@@ -429,6 +429,7 @@ local function loadBlock(tr, aid, allowShadowSkip)
   local ter = M.TER_SWAP and type(tr.ter) == 'string'
   if ter and terrain.swap(tr.ter, sq, maxH, x, y, tr.zBase, layers, base, baseSize, allowShadowSkip, tr.frenchGround) then
     M._rewetDrop(tr.ter)
+    if not layers then groundcover.leaveLayers() end
     st.blockLoads = (st.blockLoads or 0) + 1      -- (M.groundSerial)
     roads.terrainSwapped()      -- its collision follows by itself next frame: no other rebuild meanwhile
     groundcover.afterBlockChange()
@@ -443,9 +444,12 @@ local function loadBlock(tr, aid, allowShadowSkip)
   -- every block import / move drops all the grass on it; rebuild it before this frame is drawn
   groundcover.afterBlockChange()
   if ok then
+    if not layers then groundcover.leaveLayers() end
     st.blockLoads = (st.blockLoads or 0) + 1
     M._blockPhotoInstalled(base)
     st.blockMsg = tr
+  else
+    groundcover.restoreLayers(bushWas)
   end
   return ok, err
 end

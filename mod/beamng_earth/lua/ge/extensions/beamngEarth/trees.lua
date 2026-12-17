@@ -40,7 +40,7 @@ M.CLUMP_M = 200
 M.VEG_FAR = 1  -- Separate render-only forest tiles, negotiated in hello.
 M.overhaul = false
 M.FAR_ONLY = { conifer_clump = true, deciduous_clump = true, oak_west_clump = true, mediterranean_clump = true,
-  eucalyptus_clump = true }
+  eucalyptus_clump = true, nz_broadleaf_clump = true }
 -- small props only near the player (2026-10-14, Fells Point at street level: ~10 ms a frame for the Forest
 -- with a door on every house out to 300 m): the tile distance (m) beyond which a group is not shown
 -- rocks only over the fine ground (farfield.NEAR_RADII: L0 within 400 m): beyond it the coarser tiles round off the
@@ -52,6 +52,17 @@ M.GROUP_MAX_M = { tuft = 200, fern = 200, shrub = 250, desert_shrub = 250, rock 
   stop = 300, giveway = 300, signal = 500, signal_left = 500, fence = 150, wallsign_logistics = 800, wallsign_rentabox = 800, wallsign_lemon = 800, wallsign_turboburger = 500,
   speed30 = 300, speed40 = 300, speed50 = 300, speed60 = 300, speed70 = 300, guardrail = 4000, guardrail_start = 4000, guardrail_end = 4000,
   guardrail_back = 4000, guardrail_back_start = 4000, guardrail_back_end = 4000 }
+-- New Zealand's shrub caps (server vegetation.nz_groups): not in GROUP_MAX_M until a tile holding an item of one of
+-- these groups loads (addTile, once), so elsewhere the caps list and the band work are as before (Codex r1 P2 on
+-- #1574). A header marked nzp = 1 names New Zealand's groups only where the tile has an item of one (vegetation
+-- tile_groups): its names decide, no row is read (r1 P2-2 on the S2 take). An unmarked header naming one (a tile of
+-- the S2 draft kept by a stale revisit, a header of every name) may name a group it has no item of: its rows decide,
+-- as before the marker (r2 P2-2), rather than no caps, which would leave real NZ shrubs uncapped. Server tiles
+-- elsewhere name none (no scan). M.clear takes the caps away again. Same 250 m as shrub.
+M.NZ_CAPS = { nz_shrub_north = 250, nz_shrub_south = 250 }
+local NZ_CAP_GROUPS = { 'nz_shrub_north', 'nz_shrub_south' }
+local nzCapsOn = false
+
 -- The caps above are for a car at rest. At speed (PROP_LEAD_MIN_MS and over) the furniture and guard-rail tiles ahead
 -- of the car count PROP_LEAD_S seconds of driving nearer (PROP_LEAD_MAX_M at most) for them: a door's 120 m is 2.4 s at
 -- 110 mph (keep-up measure, 2026-11-13, tools/keepup.py). 0: off.
@@ -122,7 +133,7 @@ M.BEHIND_HYST_M = 30
 -- ahead) ride the next rebuild, as before: a deadline for each of them doubled a Steam Deck drive's rebuilds (52 against
 -- 23-27 in Fells Point at 45 mph).
 M.CLOSE_M = 120
-M.NO_COLLIDE = { tuft = true, fern = true, fr_j1 = true, fr_j3 = true, fr_j6 = true, shrub = true, desert_shrub = true, door = true, lamplens = true, high_mast_light = true, fr_lantern_light = true, lampglow = true, wallsign_logistics = true, wallsign_rentabox = true,
+M.NO_COLLIDE = { tuft = true, fern = true, nz_shrub_north = true, nz_shrub_south = true, fr_j1 = true, fr_j3 = true, fr_j6 = true, shrub = true, desert_shrub = true, door = true, lamplens = true, high_mast_light = true, fr_lantern_light = true, lampglow = true, wallsign_logistics = true, wallsign_rentabox = true,
   wallsign_lemon = true, wallsign_turboburger = true, rooftank = true }
 -- BeamNG Forest items only support static rigid collision ('1') or none ('0'), never bendable saplings.
 -- Keep saplings under TREE_SOLID_MIN_M (vegetation.TREE_MIN_M is 3.0 m, scaled down from 8-11 m stock meshes,
@@ -133,6 +144,7 @@ M.TREE_GROUPS = {
   oak_west = true, tropical = true, mediterranean = true, eucalyptus = true, poplar = true,
   oak = true, beech = true, birch = true, pine = true, fir = true, redwood = true,
   cypress = true, olive = true, holm_oak = true, leafoff_n = true, leafoff_s = true,
+  nz_broadleaf = true, nz_evergreen = true, nz_pine = true, nz_palm = true,
 }
 
 local SCALE_MIN, SCALE_MAX = 0.3, 2.5      -- (M.pick's scale limits: an item is drawn at its mesh's height times these)
@@ -407,6 +419,43 @@ M.CATALOG = {
     { IT .. 'trees/trees_italy/cork_oak_medium', 11.2 }, { IT .. 'trees/trees_italy/maritime_pine_2', 11.9 },
     { IT .. 'trees/trees_italy/maritime_pine', 12.0 }, { IT .. 'trees/trees_italy/holm_oak', 12.9 },
     { IT .. 'trees/trees_italy/cork_oak_large_1', 13.9 },
+  },
+  -- New Zealand's trees (server vegetation.nz_groups: mixed by latitude): heights from the shapes' bounds (their .dae
+  -- meshes, 2026-11-27). Tropical broadleaves (Jungle Rock Island's), dark evergreens (Italy's holm and cork oaks),
+  -- radiata pine (West Coast USA's), palms; the north's and the south's bushes (Hirochi's ferns in both)
+  nz_broadleaf = {
+    { JRI .. 'trees/bush_tropical_1/tro_bush_huge', 5.5 }, { JRI .. 'trees/trees_tropical_2/tro_tree_2_tiny', 6.1 },
+    { JRI .. 'trees/bush_tropical_2/tro_bush_2_small', 6.1 }, { JRI .. 'trees/trees_tropical_2/tro_tree_2_medium', 18.5 },
+    { JRI .. 'trees/trees_tropical_1/tro_tree_1_huge', 20.6 }, { JRI .. 'trees/trees_tropical_2/tro_tree_2_tall_02', 26.8 },
+    { JRI .. 'trees/trees_tropical_2/tro_tree_2_tall', 32.3 },
+  },
+  nz_evergreen = {
+    { IT .. 'trees/trees_italy/holm_oak_city_small', 5.6 }, { IT .. 'trees/trees_italy/holm_oak_bush_huge', 7.2 },
+    { IT .. 'trees/trees_italy/holm_oak_city_tall', 9.6 }, { IT .. 'trees/trees_italy/cork_oak_medium', 11.2 },
+    { IT .. 'trees/trees_italy/holm_oak', 12.9 }, { IT .. 'trees/trees_italy/cork_oak_large_1', 13.9 },
+  },
+  nz_pine = {
+    { WCA .. 'trees/trees_conifer/pine_radiata_small', 8.6 }, { WCA .. 'trees/trees_conifer/pine_radiata_forest', 13.3 },
+    { WCA .. 'trees/trees_conifer/pine_radiata_large', 13.2 }, { WCA .. 'trees/trees_conifer/pine_radiata_weathered', 13.2 },
+  },
+  nz_palm = {
+    { JRI .. 'trees/trees_palm/palm_small', 8.9 }, { JRI .. 'trees/trees_palm/palm_short', 9.1 },
+    { JRI .. 'trees/trees_palm/palm_medium', 18.0 }, { JRI .. 'trees/trees_palm/palm_tall', 25.3 },
+  },
+  nz_shrub_north = {
+    { HIR .. 'groundcover/lush_ferns_02_a', 0.62 }, { HIR .. 'groundcover/lush_ferns_02_b', 0.75 },
+    { HIR .. 'groundcover/lush_ferns_01_a', 1.0 }, { HIR .. 'groundcover/lush_ferns_01_b', 1.49 },
+    { JRI .. 'trees/bush_tropical_1/tro_tree_1_bush_large', 3.3 }, { JRI .. 'trees/bush_tropical_1/tro_bush_small', 3.9 },
+  },
+  nz_shrub_south = {
+    { HIR .. 'groundcover/lush_ferns_02_a', 0.62 }, { HIR .. 'groundcover/lush_ferns_02_b', 0.75 },
+    { HIR .. 'groundcover/lush_ferns_01_a', 1.0 }, { HIR .. 'groundcover/lush_ferns_01_b', 1.49 },
+    { IT .. 'trees/trees_italy/fluffy_bush', 2.5 }, { IT .. 'trees/trees_italy/cork_oak_bush_medium', 3.0 },
+    { IT .. 'trees/trees_italy/holm_oak_bush', 5.9 },
+  },
+  nz_broadleaf_clump = {
+    { JRI .. 'trees/trees_tropical_2/tro_tree_2_filler', 20.2 }, { JRI .. 'trees/trees_tropical_2/tro_tree_2_filler_04', 24.2 },
+    { JRI .. 'trees/trees_tropical_2/tro_tree_2_filler_02', 29.9 },
   },
   -- Far clumps (server vegetation.CLUMP_OF, GitHub #1074): one item for a forest square's 4-8 trees, shown only
   -- beyond CLUMP_M (FAR_ONLY) where those trees are not (rows with a negative scale). The stock maps' own forest
@@ -1567,7 +1616,16 @@ local function allow(shape)
 end
 
 -- A tile's items as a flat array (STRIDE numbers each, or more: stride), shown from the next update on.
-local function addTile(anchorId, tileKey, flat, stride, groups, geo, count)
+local function registerNzCaps()
+  nzCapsOn = true
+  for _, g in ipairs(NZ_CAP_GROUPS) do
+    local cap = M.NZ_CAPS[g]
+    M.GROUP_MAX_M[g] = cap
+  end
+  for _, ot in pairs(tiles) do ot.maxCap = nil end
+end
+
+local function addTile(anchorId, tileKey, flat, stride, groups, geo, count, nzSparse)
   local key = geo and ('g:' .. tostring(tileKey)) or (anchorId .. ':' .. tostring(tileKey))
   local old = tiles[key]
   local tx, ty = tostring(tileKey):match('(%-?%d+)_(%-?%d+)$')
@@ -1592,6 +1650,12 @@ local function addTile(anchorId, tileKey, flat, stride, groups, geo, count)
   -- Flush the old handles under the frame budget before using the new row indices.
   if old and (old.flush or t.furn and old.drop and next(old.made) ~= nil) then t.flush = true end
   if t.flush or (not t.geo and anchorId ~= retireAnchor) then retirePending = true end
+  if not nzCapsOn and t.groups then
+    local names = t.groups
+    for i = 1, #names do
+      if M.NZ_CAPS[names[i]] and (nzSparse or M.tileHasGroup(t, names[i])) then registerNzCaps(); break end
+    end
+  end
   setTile(key, t)
   dirty = true
   if M.onKeepupTile then M.onKeepupTile(key, t) end       -- (keepup.lua: a debug recorder, off unless a tool starts it)
@@ -1638,10 +1702,10 @@ function M.onTile(msg, currentAnchor, anchorObj, far)
   if ok and type(data) == 'table' and type(data.flat) == 'table' and stride and stride >= M.STRIDE
       and stride == math.floor(stride) then
     local flat, count = M.packFlat(data.flat, stride)
-    addTile(msg.anchorId, msg.key, flat, stride, data.groups, geo, count)
+    addTile(msg.anchorId, msg.key, flat, stride, data.groups, geo, count, data.nzp == 1)
   elseif ok and type(data) == 'table' and type(data.items) == 'table' then
     local flat, count = M.flatten(data.items, M.STRIDE)
-    addTile(msg.anchorId, msg.key, flat, M.STRIDE, data.groups, geo, count)
+    addTile(msg.anchorId, msg.key, flat, M.STRIDE, data.groups, geo, count, data.nzp == 1)
   else
     M.errors = M.errors + 1
     return
@@ -1863,6 +1927,11 @@ local function bandCapsUpdate()
   for i = n + 1, #bandCaps do bandCaps[i] = nil end
   table.sort(bandCaps, fartherFirst)
   for i = 1, n do bandSums[i] = bandSums[i - 1] + bandCaps[i] end
+end
+
+function M.bandCapsNow()
+  bandCapsUpdate()
+  return { unpack(bandCaps) }
 end
 
 local function groupCap(group)
@@ -2720,6 +2789,13 @@ function M.clear()
   retirePending, retireAnchor = false, nil
   travel = { total = 0 }
   liveItems = 0
+  if nzCapsOn then          -- (New Zealand's shrub caps: back to the registry as loaded, until an NZ tile comes again)
+    nzCapsOn = false
+    for _, g in ipairs(NZ_CAP_GROUPS) do
+      M.GROUP_MAX_M[g] = nil
+
+    end
+  end
 end
 
 -- Level end: the level deletes its objects itself.

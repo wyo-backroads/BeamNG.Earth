@@ -11912,7 +11912,7 @@ class Connection:
 
     def terrain_msg(self, key, info):
         fast.require(578, "terrain message")
-        materials = surfacemod.MATERIALS[:surfacemod.material_count()]
+        materials = surfacemod.message_materials(info.get("layers"))
         out = fast._ef.terrain_message(self, key, info, heightmap.SQUARE, materials)
         if franceroads.ON and getattr(self.s, "near_visual", None) in BLOCK_DRAWN:
             import frsurfaces
