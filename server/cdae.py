@@ -43,6 +43,7 @@ import numpy as np
 
 import fast
 import staging
+import frperf
 
 SHAPE_VERSION = 31
 EXPORTER_VERSION = 0x7C
@@ -813,6 +814,8 @@ def write(path, positions, tris, close=True, open_tris=None, **kw):
     with open(tmp, "wb") as f:
         f.write(data)
     staging.replace(tmp, path)
+    if frperf.ENABLED:
+        frperf.mesh_written(len(data))
     return len(data)
 
 

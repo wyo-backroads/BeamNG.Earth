@@ -10,8 +10,17 @@ import time
 
 ENABLED = os.environ.get("BNGEARTH_PERF_REPORT") == "1"
 _stages = {}
+_mesh = [0, 0, 0]
 _lock = threading.Lock()
 _next = 0.0
+
+
+def mesh_written(size):
+    """Serialized files and bytes, including collision. Never count these as GPU memory."""
+    with _lock:
+        _mesh[0] += 1
+        _mesh[1] += size
+        _mesh[2] = max(_mesh[2], size)
 
 
 def stage(name, seconds):
@@ -27,8 +36,9 @@ def stage(name, seconds):
             return
         _next = now + 10
         data = {k: [n, round(t, 3), round(mx, 3)] for k, (n, t, mx) in _stages.items()}
+        meshes = _mesh.copy()
     try:
-        print("FR421 " + json.dumps({"worker": os.getpid(), "ms": data}, separators=(",", ":")), flush=True)
+        print("FR421 " + json.dumps({"worker": os.getpid(), "ms": data, "cdae": meshes}, separators=(",", ":")), flush=True)
     except OSError:
         pass
 
@@ -112,14 +122,15 @@ class Session:
             try:
                 obj = json.loads(text.split("FR421 ", 1)[1])
                 if "worker" in obj:
-                    self.workers[obj["worker"]] = obj["ms"]
+                    self.workers[obj["worker"]] = (obj["ms"], obj.get("cdae", [0,0,0]))
                     if len(self.workers) > 64:
                         self.workers.pop(next(iter(self.workers)))
                     return
                 if obj.get("server") or obj.get("client"):
+                    obj["elapsedSec"] = round(time.monotonic()-self.start, 2)
                     self.events.append(obj)
                     for k, v in obj.items():
-                        if type(v) in (float, int):
+                        if k != "elapsedSec" and type(v) in (float, int):
                             self.peak[k] = max(self.peak.get(k, v), v)
             except (ValueError, KeyError, TypeError, AttributeError):
                 self.counts["bad sample"] += 1
@@ -148,19 +159,28 @@ class Session:
             for line in log.read():
                 self.line(line)
         total = {}
-        for sample in self.workers.values():
+        meshes, volume, peak = 0, 0, 0
+        for sample, (files, size, largest) in self.workers.values():
+            meshes += files
+            volume += size
+            peak = max(peak, largest)
             for key, (n, t, mx) in sample.items():
                 a, b, c = total.get(key, (0, 0, 0))
                 total[key] = (a+n, b+t, max(c, mx))
         timings = {k: dict(n=n, meanMs=round(t/n, 3), maxMs=mx) for k,(n,t,mx) in total.items() if n}
+        self.data["serializedCdae"] = dict(files=meshes, bytes=volume, largestBytes=peak)
         self.data.update(elapsedSec=round(time.monotonic()-self.start), counts=dict(self.counts),
                          stages=timings, peaks=self.peak, recent=list(self.events))
         report = json.dumps(self.data, indent=2)
         summary = [self.data["build"], "Sampled peaks and cumulative stage wall times. Overlapping stages are not additive.",
-                   "Missing data means unavailable. Object counts do not measure GPU memory."]
+                   "Missing data means unavailable. Object counts and serialized bytes do not measure GPU memory."]
         for k, v in self.data.items():
-            if k != "recent":
+            if k not in ("recent", "stages"):
                 summary.append(k + "  " + json.dumps(v))
+        summary += ["", "Generation stages", f"{'stage':26s} {'samples':>8s} {'mean ms':>11s} {'peak ms':>11s}"]
+        for key in sorted(timings):
+            row = timings[key]
+            summary.append(f"{key:26s} {row['n']:8d} {row['meanMs']:11.2f} {row['maxMs']:11.2f}")
         for key in ("server", "client"):
             summary.append("Latest " + key + "  " + json.dumps(next((v for v in reversed(self.events) if v.get(key)), None)))
         for name, data in (("session.json", report), ("summary.txt", "\n".join(summary))):

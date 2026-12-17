@@ -20,7 +20,7 @@ class LocalReport(unittest.TestCase):
                 f.write("WARN private | texture invalid filepath '/x/cliff_contact_v2/roughness.data.dds'\n")
                 f.write('FR421 {"client":true,"roadTiles":10}\n')
                 f.write('FR421 {"client":true,"roadTiles":')
-            server.write_text('FR421 {"worker":54,"ms":{"signs_tile":[2,30,18]}}\n')
+            server.write_text('FR421 {"worker":54,"cdae":[2,7800,4800],"ms":{"signs_tile":[2,30,18]}}\n')
             report.save()
             with game.open('a') as f:
                 f.write('21}\n')
@@ -29,6 +29,7 @@ class LocalReport(unittest.TestCase):
             report.save()
             self.assertEqual(report.peak, {'gameSampledVramMiB':2769, 'roadTiles':21})
             self.assertEqual(report.data['stages']['signs_tile']['meanMs'], 15)
+            self.assertEqual(report.data['serializedCdae']['bytes'], 7800)
             self.assertEqual(report.counts['invalid path'], 1)
             self.assertEqual(report.counts['hitches'], 1)
             for i in range(200):
