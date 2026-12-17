@@ -98,6 +98,9 @@ package.loaded['beamngEarth/roads'] = {
 }
 
 local trees = require('beamngEarth/trees')
+-- Run both. The pre-4.2.2 check isolates the collision classifier without changing the shipped module.
+local original = os.getenv('ATLAS_TEST_ORIGINAL_COLLISION') == '1'
+if original then trees.isSapling = function() return false end end
 
 -- the world: a deterministic generator (an LCG), no math.random
 local seed = 12345
@@ -242,6 +245,12 @@ local G = { settledLog = 29974, settledItems = 29914, driveLog = 133717, driveIt
 -- (the Forests made and moved through the settle and the drive: recorded with RECORD=1 on 22c742b8's trees.lua, the
 -- old code's own trace, never this code's. No setPosRot in this drive: no rebase, no pool Forest reused)
 G.settledForests, G.driveForests, G.drivePosRot, G.forestHash = 182, 630, 0, 1460021912
+-- Independent capture from e021953d, before NZ or any later work. Only scaled-down
+-- immature trees change Forest buckets. Required keep, idle and garbage checks stay intact.
+if not original then
+  G.driveLog, G.driveItems, G.driveHash = 133610, 41259, 395855904
+  G.driveForests, G.forestHash = 643, 1503629792
+end
 T.check(G.settledLog == nil or settledLog == G.settledLog and settledItems == G.settledItems,
   'settled world: the same changes as before (' .. settledLog .. ', ' .. settledItems .. ' items)')
 T.check(G.driveLog == nil or driveLog == G.driveLog and driveItems == G.driveItems and driveHash == G.driveHash,
