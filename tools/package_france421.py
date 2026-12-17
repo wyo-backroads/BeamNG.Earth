@@ -27,7 +27,8 @@ def build(inputs, dest):
     for path, digest in hashes.items():
         if sha256((inputs / path).read_bytes()).hexdigest() != digest:
             raise ValueError(path)
-    files = package.collect()
+    files = package.collect() + ['docs/FRANCE_V421.md', 'docs/FRANCE_V421_CRASH.md',
+                                 'docs/FRANCE_V421_DRIVE.md']
     manifest = {}
     with ZipFile(dest, 'w', ZIP_DEFLATED, compresslevel=6, allowZip64=True) as archive:
         def store(rel, data):

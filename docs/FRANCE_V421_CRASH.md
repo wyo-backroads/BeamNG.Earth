@@ -1,0 +1,48 @@
+# France V4.2.1 crash investigation
+
+## What the five native dumps establish
+
+All five MINIDUMP exception streams report Windows access violation **0xC0000005** at **BeamNG.drive.x64.exe + 0x28C112**. Each exception context has that instruction pointer, verified against that dump's executable base. Thread name stream 24 maps each exception thread to **BeamNGMain**. The paired current logs identify 0.41.0.0 build 332972 and Vulkan. The individual beamng.log is byte-identical to the current log in 3f90d3a7. Rotated logs are history, not additional independent crashes.
+
+| Archive folder prefix | Thread | Windows exception parameters | Peak / last sampled VRAM MiB | Contact file and warning time (s) | Crash (s) | Last logged hitch |
+|---|---:|---|---:|---|---:|---|
+| dbb10326 | 19916 | write 0 | 3064 / 3025 | source.color.dds 95.06655 | 300.89904 | 44.34430, 3.39986 |
+| 3f90d3a7 | 11776 | read FFFFFFFFFFFFFFFF | 2776 / 2769 | roughness.data.dds 162.63321 | 162.63345 | 44.34430, 3.39986 |
+| 45ad06d0 | 34752 | write 0 | 1409 / 1409 | none | 47.63271 | 44.34430, 3.39986 |
+| 077d2d8e | 27732 | read FFFFFFFFFFFFFFFF | 3181 / 3181 | normal.dds failed 309.50391, path warning 315.68886 | 328.60495 | 44.34233, 3.39830 |
+| a3681f95 | 31604 | read FFFFFFFFFFFFFFFF | 3652 / 3290 | coverage.data.dds 363.11648 | 444.56176 | 44.34434, 3.39987 |
+
+The third and fourth columns distinguish exception parameters from hardware register contents and interval samples from crash-time memory. The highest interval sample was 45.6% of 8,017 MiB. No explicit device loss, VK_ERROR or out-of-memory message was found in the five current game logs. An unsampled allocation spike, driver fault or engine reset remains possible. Three last hitch locations match exactly. The other two are approximately 252 m and 5 m away. Hitches do not establish the position at the instant of the exception.
+
+### What failed in native code
+
+The memory ranges in all five dumps include the same code. At +0x28C10A the code sets EAX to FFFFFFFF, then loads RDI from [RCX]. The fault at +0x28C112 is the four bytes F0 0F C1 07, an atomic 32-bit add of −1 through RDI. The following comparison with 1 and conditional release, followed by replacing the pointer, are consistent with moving a reference-counted handle. The two write cases have RDI zero. Two read cases have RDI 706D692E65610000 and one has 006E005F006B0000. These are invalid addresses. The OS reports all ones for those reads. It does not mean the instruction literally loaded all ones into RDI.
+
+The same leading executable-relative stack words recur, including +0x2BEDA9 and +0xF67403. Unwinding and assigning function names require more information. Short DDS and terrain-rim fragments in two stack snapshots support examining resource handling, but stack buffers can be stale. The executable CodeView GUID is 2BC90EA0-E254-420E-B955-B90D7280C8AB, age 1, in all five dumps. No matching PDB, complete heap, engine source or loaded private DDS byte set was supplied. The faulting code belongs to the main executable. Its exact subsystem, the object type and the origin of the invalid pointer remain unknown. A GPU function or a specific mod destructor cannot be inferred from the offset.
+
+### Timing and engine changes
+
+The roughness warning precedes the logged crash by 0.00024 s. A recorded overall graphics change at 142.861 s preceded that crash by 19.77245 s. The user's Medium to High description supplies the direction. The other session logging overall quality changes (dbb10326) last recorded one at 291.703 s. Three current logs contain no such action. The window-target reset messages are also seen in normal renderer initialization. Four warning lines report the same path before and after correction, byte for byte as printed. Those lines cannot establish what the engine normalized internally. One normal map load explicitly failed. The incident without a contact warning and long intervals between other warnings and crashes weaken a single-cause explanation.
+
+The archives lack patch status files. No reliable active patch list is inferable from the module lists, since in-process patches may not load a DLL. The baseline Windows game-start helper can apply dtsmooth and terfast. gcpatch and texkeep are Linux-only. The normal manual server route does not start that helper. No engine binary or memory patch was added or changed. Use the optional report to capture available engine patch states on the next run. An absent status file is inconclusive.
+
+## What changed
+
+1. The old launcher copied existing stock color, normal, AO and roughness DDS members from terrain.zip. The contact roughness map is copied from the stock _r.data.dds member. Native code synthesizes coverage and the lookup threshold from the height PNG. A separate native job generates ground detail, AO and roughness. The contact normal lost its .normal.dds convention. A four-byte signature check on copied inputs did not protect the generated textures. Individual atomic replacements left an interval during which a reader could observe different generations. A successful stamp did not protect a later client read.
+2. Both families now publish immutable generations under /temp/beamngearth/shapes/cliff_contact_v2/ and cliff_ground_v2/. A complete private staging directory is verified and then renamed within its parent. A concurrent publisher may reuse an already verified set. A damaged set gets a new path. The server sends the exact generation identifiers in the handshake, with no mutable shared current pointer. The old v1 cache and damaged generations remain available as evidence. There is no repair in a render callback.
+3. The launcher checks magic, header sizes and flags, 2D shape, dimensions, supported block compression and declared mip lengths, including the DX10 header. It checks the complete payload length, output SHA-256, manifest, encoded contact references and the stock archive's CRC/size identity. It accepts a deliberately single-level threshold and valid partial chains. The stock pixels, normal strength, other maps, opacity cutoff, mesh, UVs and mip policy remain intact. This tests file structure and integrity. It cannot guarantee the driver's interpretation of every block.
+4. The client requires the pinned manifest, positive lengths and matching files before registration. It reuses a present material across repeated configuration and restores a missing one after scene teardown. Ground families remap their legacy template paths to that generation, and check their session JSON before loading. Talus checks copied map sizes, validates model lengths and shares material IDs by tint. The original model remapping, Forest LODs, tile removal and collision ownership remain in place. Invalid resources fail visibly with a warning. Authored cliff maps stay available when private ground detail is unavailable. The engine owns live material release.
+5. No quality callback was found that regenerates the contact images. The launcher can prepare them again on a server restart while a game is running. Files previously named in a live session now remain stable across that event. The archive does not prove this race occurred. No evidence supports forcing lower graphics, reducing Dense vegetation or disabling a renderer.
+
+## Offline results and next test
+
+The crash-area replay used 44.34430, 3.39986 in the existing Tarn capture, plus a second nearby window and two origin frames. The original and repaired A runs produced matching face, collision, bank and contact byte digests in eight direct and deferred rows. A return to the first frame recovered the same output. The direct crash tile had six faces (3,052,239 bytes), 22 collision parts (2,130,858 bytes) and 14 contacts (5,114,221 bytes). These are serialized assets, not dedicated memory. B changed only the contact serialization. C retained identical exports and the Lua gate rejected contact drawing. D uses the original master-off path. The Lua harness tested missing and truncated maps, 20 reconnects with a live registration and a new mission without one. The concurrent publisher fixture used six threads, 20 requests and a subsequent source change. Windows native code produced valid sample coverage and threshold files of 844 and 4,244 bytes. These tests cannot exercise BeamNG renderer reloads.
+
+Follow the separate driving checklist. With the same renderer, route and settings, compare A through D in separate game processes. If only A fails, prioritize the custom material, generated maps and shader parameters. If A and B fail but C does not, investigate strip geometry or object lifetimes common to A and B. If C fails but D does not, investigate other dynamic cliff systems, including rocks and ground. A D failure keeps broader terrain, engine, patches and renderer paths in scope. A stock material also changes shading and alpha behavior, so a clean B is not a definitive attribution. A single clean drive cannot establish stability.
+
+For another crash, retain the complete original report ZIP, beamng.log, session.json, summary.txt, the exact build manifest, selected configuration, graphics-change sequence and the game's private v1/v2 manifests and maps locally before cleanup. Provide private dumps to BeamNG support with the GUID, build and offset for symbolication. Request the symbolized stack, object type at the fault and caller lifetime, plus renderer breadcrumbs and allocation errors if available. Do not redistribute stock textures or publish raw dumps.
+
+Input SHA-256 values
+
+- Archive f2f1f816d5fd036b14296db756e79b02767688f8c96863d81be1883d24a9716d
+- Standalone log d41fbec8db6a20540d1f2662bfd22afc58ad2834a6fb3ebbfbb6675b3547c02e
