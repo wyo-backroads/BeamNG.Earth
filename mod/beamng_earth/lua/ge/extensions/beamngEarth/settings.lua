@@ -79,6 +79,9 @@ M.SCHEMA = {
     label = 'Tree density' },
   treeDistance = { kind = 'enum', default = 'normal', values = { 'nearest', 'near', 'medium', 'normal', 'far', 'farther', 'max' },
     label = 'Tree draw distance' },
+  streetLampBrightness = { kind = 'number', default = 100, min = 0, max = 100, label = 'Street lamp brightness (%)' },
+  streetLampGlow = { kind = 'number', default = 100, min = 0, max = 100, label = 'Street lamp glow (%)' },
+  streetLampBeam = { kind = 'number', default = 100, min = 50, max = 150, label = 'Street lamp beam width (%)' },
   nightLights = { kind = 'enum', default = 'normal', values = { 'few', 'normal', 'many' }, label = 'Street lamp lights' },
   -- the road surface's wear (server roadwear.py, the message road_wear): off; basic (a concrete road's joints, grassy
   -- edges on country roads); full (also crack lines, patches, potholes, oil spots, autumn leaves; the tyre polish, crack
@@ -323,6 +326,11 @@ M.SCHEMA = {
   serverCoreClass = { kind = 'enum', default = 'auto', values = { 'auto', 'performance', 'efficiency' },
     label = 'World server CPU core type' },
   serverPriority = { kind = 'enum', default = 'low', values = { 'low', 'normal' }, label = 'World server priority' },
+  -- the server's loading boosts on some of the game's cores, on top of serverCores (its baseline): after a teleport
+  -- and while a driving player's world is behind (server cpupin.lends: off = --load-boost off and BNGE_CATCHUP_LEND=0,
+  -- read when it starts, unless either is set by hand: then this changes nothing; GitHub #1643). A file without it
+  -- (from before): on, as before
+  serverBorrowCores = { kind = 'bool', default = true, label = 'Borrow game cores when behind' },
   -- after a teleport the server on every CPU core and the game on two, until the new place is loaded (server
   -- cpupin.full_split, read at each teleport; the user, 2026-10-31)
   teleportPriority = { kind = 'bool', default = false, label = 'Full priority loading (joining, teleports)' },
@@ -342,12 +350,10 @@ M.SCHEMA = {
   devMapKm = { kind = 'number', default = 10, min = 1, max = 80, label = 'Dev mini-map radius (km)' },
   -- not on the page (not in ORDER): the welcome version last shown (EarthWelcome.vue)
   welcomeSeen = { kind = 'number', default = 0, min = 0, max = 1000, label = 'Welcome page seen (version)' },
-  -- not on the page: the newer version whose update notice the player dismissed (core.lua drawUpdateNotice)
-  updateDismissed = { kind = 'string', default = '', maxLen = 40, label = 'Update notice dismissed (version)' },
   devNoticeSeen = { kind = 'string', default = '', maxLen = 40, label = 'Development build notice seen (version)' },
 }
 M.ORDER = { 'quality', 'naturalCliffs', 'cliffRoadCuts', 'cliffDetail', 'cliffTextures', 'terrainDetail', 'lodPx', 'groundPhoto', 'groundSource', 'groundGrid', 'terrainShadows', 'softTerrainSwaps', 'limitGroundUploads', 'trees', 'treeDistance', 'buildingDistance', 'objectDetail',
-  'grassDistance', 'nightLights', 'roadDetail', 'distantTraffic', 'distantTrafficWithoutTraffic', 'distantTrafficQuality', 'rebaseDistance',
+  'grassDistance', 'nightLights', 'streetLampBrightness', 'streetLampGlow', 'streetLampBeam', 'roadDetail', 'distantTraffic', 'distantTrafficWithoutTraffic', 'distantTrafficQuality', 'rebaseDistance',
   'viewDistanceMode', 'viewDistanceKm', 'hazeStrength', 'skyMode', 'seasonDate', 'clouds',
   'weatherMode', 'weatherPreset', 'weatherIntensity', 'weatherChange', 'weatherPrecip', 'rainVisibility', 'weatherStormLight',
   'weatherLightning', 'weatherStreaks', 'weatherWetLook', 'weatherWetGrip', 'weatherPuddleLook', 'weatherSoundSource', 'weatherThunderSound', 'weatherRainSound', 'weatherWindSound', 'realClouds',
@@ -355,7 +361,8 @@ M.ORDER = { 'quality', 'naturalCliffs', 'cliffRoadCuts', 'cliffDetail', 'cliffTe
   'dashboardSatellite',
   'hudVisible', 'statusBar', 'profilerMode', 'runtimeProfiler',
   'placeNamesOnline', 'telemetry', 'telemetryPerf', 'telemetryNet', 'mapStyle', 'mapPause', 'creditsVisible', 'beammpOnLaunch',
-  'creditsCorner', 'creditsSize', 'mainMenuTile', 'cacheCapGb', 'routeDownload', 'routeAvoidHighways', 'serverCores', 'serverCoreClass', 'serverPriority', 'teleportPriority', 'maxRamGb', 'devOutlineKm',
+  'creditsCorner', 'creditsSize', 'mainMenuTile', 'cacheCapGb', 'routeDownload', 'routeAvoidHighways', 'serverCores', 'serverCoreClass', 'serverPriority', 'serverBorrowCores',
+  'teleportPriority', 'maxRamGb', 'devOutlineKm',
   'devMapKm',
   -- (the Experimental page's: server/experimental.py FEATURES, in its order; roadSigns is above)
   'expNlRoadSigns', 'expRoadRevamp', 'expSurfaceOverlay', 'expNewSidewalks', 'expEuScenery',
@@ -366,7 +373,7 @@ M.ORDER = { 'quality', 'naturalCliffs', 'cliffRoadCuts', 'cliffDetail', 'cliffTe
   'expLeafCycle', 'expLocalSnow', 'expLocalRoadState' }
 
 -- Stored but not on the settings page
-M.HIDDEN = { welcomeSeen = true, updateDismissed = true, devNoticeSeen = true, qualityDetected = true, telemetryChoice = true,
+M.HIDDEN = { welcomeSeen = true, devNoticeSeen = true, qualityDetected = true, telemetryChoice = true,
   airTrafficConsent = true }
 
 -- The quality presets: each sets these knobs at once ('high' = the defaults before presets existed, 2026-10-28). A
@@ -467,6 +474,7 @@ M.RETIRED = { gasStations = true, framePacing = true, expGenGround = true }
 -- (M.commit, Codex r279-flip3 #3): the next start reads the file, so a value not in it would be a restart that
 -- applies nothing.
 M.RESTART_KEYS = { 'groundGrid', 'groundSource', 'serverCores', 'serverCoreClass', 'serverPriority', 'models3dmr',
+  'serverBorrowCores',
   'maxRamGb', 'naturalCliffs', 'cliffRoadCuts', 'cliffDetail', 'cliffTextures', 'roadSigns', 'expNlRoadSigns',
   'expRoadRevamp', 'expSurfaceOverlay', 'expNewSidewalks', 'expEuScenery', 'expVegOverhaul', 'expDropRails', 'expEntranceFlares',
   'expPriorityStops', 'expRoadBumps', 'expRoughDirt', 'expWearStrips', 'expGradeGuard', 'expTerrainBumps',
@@ -923,6 +931,9 @@ M.APPLY = {
     if values.softTerrainSwaps and values.groundPhoto == '4096' then applyPhotoSize() end
   end,
   objectDetail = function(v) require('beamngEarth/enginepref').setLevel(v, inOurLevel()) end,
+  streetLampBrightness = function(v) require('beamngEarth/nightlights').setBrightness(v) end,
+  streetLampGlow = function(v) require('beamngEarth/nightlights').setGlow(v) end,
+  streetLampBeam = function(v) require('beamngEarth/nightlights').setBeam(v) end,
   nightLights = function(v) require('beamngEarth/nightlights').setLightCount(v) end,
   distantTraffic = function(v) require('beamngEarth/trafficvisuals').setEnabled(v) end,
   distantTrafficWithoutTraffic = function(v) require('beamngEarth/trafficvisuals').setWithoutTraffic(v) end,
@@ -1105,7 +1116,6 @@ function M.uiState()
     credits = core and core.credits and core.credits() or nil, -- the on-screen data credits now
     -- the connection banner's state line { id, level, text, guard } (docs/ROADMAP.md "Robustness" 1)
     banner = core and core.banner and core.banner() or nil,
-    update = core and core.updateInfo and core.updateInfo() or nil,  -- a newer version on GitHub
   }
   -- server features (status only): weather and gravity
   local w = ext('beamngEarth_weather')

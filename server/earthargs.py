@@ -135,10 +135,11 @@ def build_parser(spec, home=None, parser_class=argparse.ArgumentParser):
     ap.add_argument("--pin", choices=("on", "off"), default="on",
                     help="Linux and Windows: the server on the last quarter of the physical cores and the game on "
                          "the rest (cpupin.py; default on; BNGE_SERVER_CORES=<n> for n cores)")
-    ap.add_argument("--load-boost", choices=("on", "off"), default="on",
+    ap.add_argument("--load-boost", choices=("on", "off"), default=None,
                     help="Linux or Windows with --pin on: after a teleport, while the player waits for the world, the server may "
                          "also use half of the game's cores (at idle priority) until the far field is done or the "
-                         "player moves (cpupin.boosted; default on)")
+                         "player moves (cpupin.boosted; default: the settings page's Borrow game cores when behind, "
+                         "else on; given, it beats the page)")
     ap.add_argument("--sched", choices=("auto", "idle", "normal"), default="auto",
                     help="Linux: idle scheduling (the server runs only on CPU time the game leaves) or normal; auto "
                          "(default): idle unless the server has cores of its own (--pin)")
@@ -203,8 +204,8 @@ def build_parser(spec, home=None, parser_class=argparse.ArgumentParser):
                     help="screen-space LOD: far tiles split while their split would pop more than this many pixels "
                          "on the player's screen and merge while it would pop less (camera, field of view, "
                          "resolution; 0: distance rule only; a mod's lodPx setting overrides it)")
-    ap.add_argument("--update-check", choices=("on", "off"), default="on",
-                    help="ask GitHub for a newer version after a game connects (updates.py; off: tests)")
+    ap.add_argument("--update-check", choices=("off",), default="off",
+                    help="Scenery application updates are disabled")
     ap.add_argument("--weather", choices=("on", "off"), default="on",
                     help="real weather at the player from Open-Meteo.com (keyless; every 10 min or 25 km)")
     ap.add_argument("--gravity", choices=("on", "off"), default="on",

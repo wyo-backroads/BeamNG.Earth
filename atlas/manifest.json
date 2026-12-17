@@ -1,0 +1,18 @@
+{
+  "atlas": "1.0.0",
+  "scenery": "4.2.2",
+  "foundation": "1.11.2-beta",
+  "baseline": "f0fc7b80a4b97fc33a6d89059515fcea53cde9d7",
+  "native": 699,
+  "native_sha256": "e1fab385ff32c8446096c81ce12106535a46d9050aa6f237cfb662e82aa7c4ea",
+  "channel": "private",
+  "original": "v1.11.4-beta",
+  "protocol": 4,
+  "mapData": 2,
+  "roadData": 10,
+  "landData": 2,
+  "vegetationCache": 35,
+  "blockCache": 2,
+  "originalSize": 253233104,
+  "originalSha256": "b4593f2f17d70c10b21b08affa4799499a0d650329719cfeedfe918ffeba6943"
+}

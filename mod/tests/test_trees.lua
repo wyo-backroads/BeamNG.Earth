@@ -1664,4 +1664,253 @@ do
   loadJsonMaterialsFile, trees.bareMap = savedLoader, savedMap
 end
 
+
+do -- saplings below TREE_SOLID_MIN_M stay pass-through while mature trees, rocks and road furniture stay collidable
+  T.check(trees.TREE_SOLID_MIN_M == 4.5, 'sapling collision cutoff matches expected default')
+  T.check(not trees.itemCollidable('deciduous', 3.0) and not trees.itemCollidable('birch', 4.49),
+    'saplings below cutoff do not collide')
+  T.check(trees.itemCollidable('juniper', 2.6) and not trees.itemCollidable('conifer', 3.8),
+    'a small conifer sapling below cutoff does not collide; a juniper bush at its own size does (tq507 d)')
+  T.check(trees.itemCollidable('deciduous', 4.5) and trees.itemCollidable('conifer', 12.0),
+    'trees at or above cutoff still collide')
+  T.check(trees.itemCollidable('rock', 0.6) and trees.itemCollidable('jersey', 0.88)
+    and trees.itemCollidable('dp_bollard', 0.95) and trees.itemCollidable('stop', 3.0),
+    'rocks, barriers, bollards and signs keep collision regardless of height')
+  T.check(not trees.itemCollidable('shrub', 5.0), 'NO_COLLIDE shrubs stay non-solid at any height')
+
+  trees.clear()
+  files['/t/saplings'] = '{ groups = { "deciduous", "birch", "juniper", "rock", "jersey" }, items = { '
+    .. '{0, 10, 10, 0, 0, 1, 3.2, 0.1}, '
+    .. '{0, 14, 10, 0, 0, 1, 8.3, 0.1001}, '      -- (rank 0.1001: the 8.3 m aspen, as the 3.2 m sapling's)
+    .. '{1, 18, 10, 0, 0, 1, 3.5, 0.2}, '
+    .. '{2, 22, 10, 0, 0, 1, 2.6, 0.3}, '
+    .. '{3, 26, 10, 0, 0, 1, 0.8, 0.4}, '
+    .. '{4, 30, 10, 0, 0, 1, 0.88, 0.5} } }'
+  trees.onTile({ anchorId = 42, key = 'sap', path = '/t/saplings', n = 6 }, 42)
+  trees.update(42, { x = 15, y = 10 })
+  T.check(count() == 6 and solidCount() == 4,
+    'near player: 2 saplings stay non-solid while tall tree, juniper bush, rock and jersey collide (' .. solidCount() .. ')')
+  local seenSap, seenTall = nil, nil
+  for it in pairs(items) do
+    if it.m.p.x == 10 then seenSap = it.d end
+    if it.m.p.x == 14 then seenTall = it.d end
+  end
+  T.check(seenSap and seenTall and seenSap ~= seenTall
+    and seenSap.fields.shapeFile == seenTall.fields.shapeFile
+    and seenSap.fields.collidable == '0' and seenTall.fields.collidable == '1',
+    'sapling and same-shape mature tree use separate non-solid vs solid datablocks')
+
+  trees.REACH = true
+  trees.onTile({ anchorId = 42, key = 'sap', path = '/t/saplings', n = 6 }, 42)
+  trees.update(42, { x = 15, y = 10, speed = 0 })
+  T.check(solidCount() == 4, 'REACH preserves sapling non-collision while keeping solid items collidable')
+  trees.REACH = false
+  trees.clear()
+end
+
+do -- tq507 (a): a tree is a sapling by its DRAWN height (the picked mesh scaled as the item is made: M.pick's 0.3 floor),
+  -- not its row height. A 4.0 m poplar draws the 16.5 m mesh at 0.3 (4.95 m), a 4.0 m redwood the 38.1 m one (11.43 m):
+  -- both visible above the cutoff, so both keep dev's collision; a 3.2 m deciduous draws at 3.2 m and passes through.
+  T.check(trees.itemCollidable('poplar', 4.0, 0.1) and trees.itemCollidable('redwood', 4.0, 0.1),
+    'pure: a short row drawn above the cutoff collides')
+  T.check(not trees.itemCollidable('deciduous', 3.2, 0.1), 'pure: a row drawn below the cutoff does not')
+  trees.clear()
+  files['/t/drawn'] = '{ groups = { "poplar", "redwood", "deciduous" }, items = { '
+    .. '{0, 10, 10, 0, 0, 1, 4.0, 0.1}, {1, 14, 10, 0, 0, 1, 4.0, 0.1}, {2, 18, 10, 0, 0, 1, 3.2, 0.1} } }'
+  trees.onTile({ anchorId = 42, key = 'drawn', path = '/t/drawn', n = 3 }, 42)
+  trees.update(42, { x = 14, y = 10 })
+  local solidAt = {}
+  for it in pairs(items) do solidAt[it.m.p.x] = it.d.fields.collidable == '1' end
+  T.check(count() == 3 and solidAt[10] == true and solidAt[14] == true and solidAt[18] == false,
+    'update: the 4.95 m poplar and 11.43 m redwood collide, the 3.2 m deciduous does not')
+  trees.clear()
+end
+
+do -- tq507 (b): a tile sent again under the same key keeps its Forest items by row index. A solid item whose row
+  -- is now a sapling stays solid, as on dev (nothing re-made, no rebuild asked): re-made, its collider would go only
+  -- at a rebuild boxed at the new row's position. A sapling sent again mature asks the rebuild round it. A tile sent
+  -- again unchanged re-makes and asks nothing.
+  local realRoads = package.loaded['beamngEarth/roads']
+  local reqs = {}
+  package.loaded['beamngEarth/roads'] = { behindDir = function() return nil end, behindBy = function() return 0 end,
+    requestCollision = function(d) reqs[#reqs + 1] = d or false end, requestLate = function() end }
+  trees.clear()
+  local function send(h, x, car)
+    files['/t/swap'] = '{ groups = { "deciduous" }, items = { {0, ' .. (x or 10) .. ', 12, 0, 0, 1, ' .. h .. ', 0.1} } }'
+    trees.onTile({ anchorId = 42, key = 'swap', path = '/t/swap', n = 1 }, 42)
+    trees.update(42, car or { x = 14, y = 10 })
+  end
+  local function only() local it = next(items); return it end
+  send(8.3)
+  T.check(count() == 1 and solidCount() == 1 and #reqs > 0, '(a mature tree near the car: solid, rebuild asked)')
+  local first = only()
+  reqs = {}
+  send(8.3)
+  T.check(count() == 1 and solidCount() == 1 and #reqs == 0 and only() == first,
+    'sent again unchanged: nothing re-made, no rebuild asked')
+  send(3.2)
+  T.check(count() == 1 and solidCount() == 1 and #reqs == 0 and only() == first,
+    'sent again as a sapling while solid: nothing re-made, no rebuild asked, still solid (as on dev)')
+  trees.clear()
+  reqs = {}
+  send(3.2)
+  T.check(count() == 1 and solidCount() == 0, '(a sapling near the car, first sent: not solid)')
+  reqs = {}
+  send(3.2)
+  T.check(count() == 1 and solidCount() == 0 and #reqs == 0, 'the sapling sent again unchanged: no rebuild asked')
+  send(8.3)
+  local b = reqs[#reqs]
+  T.check(count() == 1 and solidCount() == 1 and type(b) == 'table' and b[1] <= 10 and b[4] >= 10
+    and b[2] <= 12 and b[5] >= 12, 'sent again mature: solid, the rebuild asked round it')
+  -- the moved replacement (Codex r2 P2b): a solid tree at (14,12), the car at (10,12); the row is sent again as a
+  -- 3.2 m sapling at (110,12). The old item stays where it was, drawn and solid: no collider without its tree, and
+  -- no rebuild asked
+  trees.clear()
+  reqs = {}
+  local car = { x = 10, y = 12 }
+  send(8.3, 14, car)
+  first = only()
+  T.check(count() == 1 and solidCount() == 1 and first.m.p.x == 14 and #reqs > 0, '(the solid tree at (14,12))')
+  reqs = {}
+  send(3.2, 110, car)
+  local it = only()
+  T.check(count() == 1 and solidCount() == 1 and it == first and it.m.p.x == 14 and it.m.p.y == 12 and #reqs == 0,
+    'moved replacement: the solid tree stays drawn at (14,12), no rebuild asked, no invisible collider')
+  trees.clear()
+  package.loaded['beamngEarth/roads'] = realRoads
+end
+
+do -- tq507 (c): the cutoff through update: a deciduous row of 4.49 m (the 8.3 m mesh at 0.54) passes through, one of
+  -- 4.50 m collides (drawn heights are the rows' own here: no float step at the boundary)
+  trees.clear()
+  files['/t/edge'] = '{ groups = { "deciduous" }, items = { '
+    .. '{0, 10, 10, 0, 0, 1, 4.49, 0.1}, {0, 14, 10, 0, 0, 1, 4.50, 0.1} } }'
+  trees.onTile({ anchorId = 42, key = 'edge', path = '/t/edge', n = 2 }, 42)
+  trees.update(42, { x = 12, y = 10 })
+  local solidAt = {}
+  for it in pairs(items) do solidAt[it.m.p.x] = it.d.fields.collidable == '1' end
+  T.check(count() == 2 and solidAt[10] == false and solidAt[14] == true, 'update: 4.49 m not solid, 4.50 m solid')
+  trees.clear()
+end
+
+do -- tq507 (b2, Codex r3 P2): a tile of solid trees sent again unchanged costs what it did on dev: a row whose live
+  -- item is already solid keeps it without the sapling test, so the scan picks no mesh for it (M.pick: shapeOf's cache
+  -- is the tile's, empty after a resend). 40 mature rows near the car, all solid; sent again, 0 picks.
+  trees.clear()
+  local rows = {}
+  for k = 0, 39 do
+    rows[#rows + 1] = '{0, ' .. (4 + (k % 8) * 2) .. ', ' .. (6 + math.floor(k / 8) * 2) .. ', 0, 0, 1, 8.3, 0.1}'
+  end
+  files['/t/many'] = '{ groups = { "deciduous" }, items = { ' .. table.concat(rows, ', ') .. ' } }'
+  local function send()
+    trees.onTile({ anchorId = 42, key = 'many', path = '/t/many', n = 40 }, 42)
+    trees.update(42, { x = 10, y = 10 })
+  end
+  send()
+  T.check(count() == 40 and solidCount() == 40, '(40 mature trees near the car: all solid)')
+  local realPick, picks = trees.pick, 0
+  trees.pick = function(...) picks = picks + 1; return realPick(...) end
+  send()
+  trees.pick = realPick
+  T.check(count() == 40 and solidCount() == 40 and picks == 0,
+    'sent again unchanged: still 40 solid, no mesh picked for a kept solid item (picks: ' .. picks .. ')')
+  trees.clear()
+end
+
+do -- tq507 (d): a mesh no taller than the cutoff at its own size is a small MATURE tree (the olive, 4.3 m; the juniper
+  -- bush, 2.6 m), not a sapling: its rows keep dev's collision, so no group's ordinary rows all pass through. A 3.2 m
+  -- deciduous row (the 8.3 m aspen scaled down) is still a sapling.
+  T.check(trees.itemCollidable('olive', 3.5, 0.1) and trees.itemCollidable('mediterranean', 3.5, 0.1)
+    and trees.itemCollidable('juniper', 2.6, 0.1) and trees.itemCollidable('juniper', 3.0, 0.1),
+    'pure: olive, a mediterranean row drawn as the olive, and junipers collide')
+  T.check(not trees.itemCollidable('deciduous', 3.2, 0.1) and not trees.itemCollidable('conifer', 3.8, 0.1),
+    'pure: a scaled-down tall mesh is still a sapling')
+  trees.clear()
+  files['/t/olive'] = '{ groups = { "olive", "mediterranean", "deciduous" }, items = { '
+    .. '{0, 10, 10, 0, 0, 1, 3.5, 0.1}, {1, 14, 10, 0, 0, 1, 3.5, 0.1}, {2, 18, 10, 0, 0, 1, 3.2, 0.1} } }'
+  trees.onTile({ anchorId = 42, key = 'olive', path = '/t/olive', n = 3 }, 42)
+  trees.update(42, { x = 14, y = 10 })
+  local solidAt = {}
+  for it in pairs(items) do solidAt[it.m.p.x] = it.d.fields.collidable == '1' end
+  T.check(count() == 3 and solidAt[10] == true and solidAt[14] == true and solidAt[18] == false,
+    'update: 3.5 m olives collide, the 3.2 m deciduous does not')
+  trees.clear()
+end
+do -- the NZ shrub caps cost other places nothing: registered from the header of the first tile naming one (the server
+  -- names New Zealand's groups only in a tile holding an item of them), no row read; clear takes them away again
+  -- (Codex r1 P2 on #1574; r1 P2-2 on its S2 take)
+  trees.clear()
+  trees.onRows(41, 'p1_0', { { 0, 300, 128, 0, 0, 1, 2.2, 0.0 } }, { 'door' })
+  local legacy = trees.bandCapsNow()
+  local scans, realHas = 0, trees.tileHasGroup
+  trees.tileHasGroup = function(...) scans = scans + 1; return realHas(...) end
+  local hawaii = { 'deciduous', 'conifer', 'shrub', 'rock', 'pine_west', 'palm', 'juniper', 'desert_shrub',
+    'desert_rock', 'oak_west', 'tropical', 'mediterranean', 'conifer_clump', 'deciduous_clump', 'oak_west_clump',
+    'mediterranean_clump', 'vine', 'straw_n', 'straw_s', 'silage_n', 'silage_s', 'eucalyptus', 'eucalyptus_clump',
+    'poplar', 'creosote', 'vine_row' }
+  local rows = {}
+  for i = 1, 1000 do rows[i] = { i % 4, 300 + i % 50, 300 + math.floor(i / 50), 0, 0, 1, 1.0, i / 1000 } end
+  trees.onRows(41, 'p1_1', rows, hawaii)
+  trees.tileHasGroup = realHas
+  T.check(scans == 0, 'a 1000-row tile elsewhere: no row scan for NZ groups (' .. scans .. ')')
+  T.check(trees.GROUP_MAX_M.nz_shrub_north == nil and trees.GROUP_MAX_M.nz_shrub_south == nil
+    and #trees.bandCapsNow() == #legacy, 'tiles elsewhere: no NZ cap entries, band caps as before')
+  -- a header naming every group without the marker (a tile from the S2 draft kept by a stale revisit, a JsonRows
+  -- whose groups the server did not know): the name alone registers nothing, the rows decide (Codex r2 P2-2)
+  local full = {}
+  for i, g in ipairs(hawaii) do full[i] = g end
+  for _, g in ipairs({ 'nz_broadleaf', 'nz_evergreen', 'nz_pine', 'nz_palm', 'nz_shrub_north', 'nz_shrub_south',
+    'nz_broadleaf_clump' }) do full[#full + 1] = g end
+  local function veg(key, groups, rowsTxt, nzp)
+    local names = {}
+    for i, g in ipairs(groups) do names[i] = '"' .. g .. '"' end
+    files['/t/' .. key] = '{ groups = { ' .. table.concat(names, ', ') .. ' }, ' .. (nzp and 'nzp = 1, ' or '')
+      .. 'items = { ' .. rowsTxt .. ' } }'
+    trees.onTile({ anchorId = 41, key = key, path = '/t/' .. key, n = 1 }, 41)
+  end
+  veg('h1', full, '{0, 300, 700, 0, 0, 1, 9.0, 0.1}, {0, 310, 700, 0, 0, 1, 9.0, 0.2}')
+  T.check(trees.GROUP_MAX_M.nz_shrub_north == nil and trees.GROUP_MAX_M.nz_shrub_south == nil,
+    'Hawaii, every name and deciduous rows, no marker: no NZ caps')
+  local nz = {}
+  for i, g in ipairs(hawaii) do nz[i] = g end
+  for _ = 1, 4 do nz[#nz + 1] = '' end
+  nz[#nz + 1] = 'nz_shrub_north'
+  scans = 0
+  trees.tileHasGroup = function(...) scans = scans + 1; return realHas(...) end
+  veg('n1', nz, '{30, 300, 600, 0, 0, 1, 1.0, 0.0}', true)
+  trees.tileHasGroup = realHas
+  T.check(trees.GROUP_MAX_M.nz_shrub_north == 250 and trees.GROUP_MAX_M.nz_shrub_south == 250 and scans == 0,
+    'a marked NZ tile naming nz_shrub_north brings both caps (250 m, as shrub), no row scan (' .. scans .. ')')
+  T.check(#trees.bandCapsNow() == #legacy + 2, 'band caps grow only then')
+  trees.clear()
+  T.check(trees.GROUP_MAX_M.nz_shrub_north == nil and trees.GROUP_MAX_M.nz_shrub_south == nil,
+    'clear: the NZ caps gone, the registry as at load')
+  trees.onRows(41, 'p1_3', { { 0, 300, 128, 0, 0, 1, 2.2, 0.0 } }, { 'door' })
+  T.check(#trees.bandCapsNow() == #legacy, 'clear: band caps as before')
+  veg('h2', full, '{31, 300, 700, 0, 0, 1, 1.0, 0.1}')
+  T.check(trees.GROUP_MAX_M.nz_shrub_south == 250, 'no marker, an nz_shrub_south row: the rows register them')
+  trees.clear()
+end
+
+do -- New Zealand's trees are trees: their saplings under TREE_SOLID_MIN_M pass through, as every tree group's (Codex r1
+  -- P2-1 on the S2 take of #1574); grown ones collide; the far clump is no tree item (FAR_ONLY)
+  for _, g in ipairs({ 'nz_broadleaf', 'nz_evergreen', 'nz_pine', 'nz_palm' }) do
+    T.check(trees.TREE_GROUPS[g] == true, g .. ': a tree group')
+    T.check(not trees.itemCollidable(g, 3.5), g .. ': a 3.5 m sapling does not collide')
+    T.check(trees.itemCollidable(g, 12.0), g .. ': a 12 m tree collides')
+  end
+  trees.clear()
+  files['/t/nzsap'] = '{ groups = { "nz_pine", "nz_pine" }, items = { '
+    .. '{0, 10, 10, 0, 0, 1, 3.5, 0.1}, {1, 14, 10, 0, 0, 1, 13.0, 0.2} } }'
+  trees.onTile({ anchorId = 43, key = 'nzsap', path = '/t/nzsap', n = 2 }, 43)
+  trees.update(43, { x = 12, y = 10 })
+  local sap, tall
+  for it in pairs(items) do
+    if it.m.p.x == 10 then sap = it.d end
+    if it.m.p.x == 14 then tall = it.d end
+  end
+  T.check(count() == 2 and sap and tall and sap.fields.collidable == '0' and tall.fields.collidable == '1',
+    'update: the 3.5 m nz_pine in collision range passes through, the 13 m one collides')
+  trees.clear()
+end
 T.done('test_trees')

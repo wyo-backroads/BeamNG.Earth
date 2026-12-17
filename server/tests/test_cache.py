@@ -604,6 +604,11 @@ class ThreadTest(Base):
         for i in range(10):
             put(self.root, f"imagery/usgs/16/1/{i}.jpg", MB, T0 - DAY)
         c = self.make(cap_gb=0.005)
+        # Isolate cap pacing from the host disk reserve. Disk-pressure
+        # eviction has its own tests and can legitimately remove all ten.
+        import collections
+        Du = collections.namedtuple("Du", "total used free")
+        c.disk_usage = lambda _: Du(500e9, 400e9, 100e9)
         c.tick()
         self.assertEqual(c.usage()[1], 4, "over the cap: evicted at once after the walk")
         for i in range(10, 14):

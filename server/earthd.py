@@ -79,6 +79,7 @@ import shutil  # noqa: E402
 import collections  # noqa: E402
 import threading  # noqa: E402
 import time  # noqa: E402
+import frperf  # noqa: E402
 from collections import OrderedDict, deque  # noqa: E402
 import concurrent.futures  # noqa: E402
 import multiprocessing  # noqa: E402
@@ -120,6 +121,7 @@ import placepreview as placepreviewmod  # noqa: E402
 import placenames as placenamesmod  # noqa: E402
 import maplabels as maplabelsmod  # noqa: E402
 import places as placesmod  # noqa: E402
+import placedetails as placedetailsmod  # noqa: E402
 import runtimeprofiler
 import streamleases
 import pools as poolsmod  # noqa: E402
@@ -472,6 +474,88 @@ BASE_PX = 2048                  # ... and as the game gets it: enlarged (a plain
 # (painted dots against objects at the same points, in game 2026-10-28; the user: "the decals are still offset").
 # The photo is rendered over the square moved back by that much.
 BASE_SHIFT_M = heightmap.SQUARE / 2
+# A block's base photo made again (Connection.base_refresh) and back with the same pending set, nothing new since: no
+# progress (this process says its data is here, base_ready; the block process's render still finds something missing
+# there: its own fits, vegetation or road cells). Its next try waits BASE_BACKOFF_S, doubling to BASE_BACKOFF_MAX_S, and
+# no longer once something changed (BaseStale marks, base_ready False then True, the snow, the photo size). Before, it
+# was rendered again at every pose: 464 renders of the start block in 11 min, the block process busy (tq548, run12).
+# Only when the next try is made: never what a render makes. (Capped at a minute: a block process's state that clears
+# with nothing this process sees, its own fits or cells, is not tried 5 min late.)
+BASE_BACKOFF_S = 5.0
+BASE_BACKOFF_MAX_S = 60.0
+BASE_PROBE_S = 1.0          # s between looks at a waiting block's data (base_ready) and marks
+# (base_ready is sampled there, not watched: a False between two looks (a vegetation cell built short expiring and
+# built again within the second) is not seen, and the block waits on to BASE_BACKOFF_MAX_S. Seen exactly, it would need
+# a readiness count in vegetation, mapdata and genground (in the revisit code key: every kept item made again) or
+# base_ready asked at every pose while it waits (photo_refresh_key skips it then). A cell built short in the block
+# process is its own for SHORT_RETRY_S (60 s) anyway: a sooner try there finds it short again. Codex tq548 round 1.)
+
+
+def _base_clock():
+    """(the clock of base_refresh's waits: tests hand in their own)"""
+    return time.monotonic()
+
+
+class BaseStale(set):
+    """Server.base_stale: a set that numbers each block's marks (add, update) from one counter, so a block waiting
+    after no progress (base_refresh) sees a new reason to be made again (a snow change, the imagery analyses, a new
+    size: any of the places that mark it) even while it was stale already. A block's number goes with it (discard).
+    add(key, news=False): a render's own re-mark of its block (Server._base_kept: still pending), not news: a block
+    marked already keeps its number (a block not marked gets one). The Rust photo_refresh_key only asks `in`."""
+    __slots__ = ("marks", "_seq")
+
+    def __init__(self, *a):
+        super().__init__(*a)
+        self.marks = {}
+        self._seq = itertools.count(1)
+
+    def add(self, key, news=True):
+        if news or key not in self.marks:
+            self.marks[key] = next(self._seq)
+        set.add(self, key)
+
+    def update(self, *its):
+        for it in its:
+            for key in it:
+                self.add(key)
+
+    def discard(self, key):
+        # (the set first, the mark after; add the other way round: an add and a discard from two threads (the event
+        # loop, an executor) can leave a block without its mark (its next mark news), never a mark without its block)
+        set.discard(self, key)
+        self.marks.pop(key, None)
+
+
+def _base_procs(s):
+    """(base_refresh) The block process a refresh renders in, as (its pool, the pool's processes made again so far,
+    generations swapped): another pool or a new process has none of the per-process state (its fits, vegetation and
+    road cells, what it gave up on) a render back with the same pending found missing (_base_backoff_probe)."""
+    bp = getattr(s, "block_pools", None)
+    pool = getattr(s, "photo_pool", None) or (bp[LANE_PREFETCH][0] if bp else None)
+    return pool, getattr(pool, "respawns", 0), getattr(pool, "rotations", 0)
+
+
+def _same_procs(a, b):
+    return a[0] is b[0] and a[1:] == b[1:]
+
+
+def _base_wait_drop(s, key, *infos):
+    """(base_refresh) Block key's wait ends: its deadline off its hm entry and off the ones given (a copy of the entry,
+    the one in its place now), where it is still this wait's (a copy carries it: dict(old), a version swap)."""
+    e = getattr(s, "base_backoff", {}).pop(key, None)
+    if e is not None:
+        for info in (e["info"],) + infos:
+            if info is not None and info.get("baseRetryAt") == e["at"]:
+                info.pop("baseRetryAt", None)
+
+
+def _pending_names(pending):
+    """(a base photo's pending set for the log: its markers' names, the analysis regions as they are)"""
+    if not pending:
+        return "-"
+    return ",".join(sorted(str(p[0]) if isinstance(p, tuple) and len(p) == 1 else str(p) for p in pending))
+
+
 BASE_AO_VFS = "/levels/beamng_earth/art/terrains/bngEarth_base_ao.png"   # every surface layer's aoBaseTex
 # The ground photo sizes the mod may choose (its graphics setting groundPhoto, the 'graphics' message's photoPx; the
 # user, 2026-10-28: "much more control in the graphics settings"): the level ships the flat base maps of each
@@ -1658,7 +1742,8 @@ class Server:
         self.hm_stage = {}              # terrain key -> what its build waits on now (the stuck log, prepare_terrain)
         self.block_files = fast.native(569, "terrain file ownership").BlockFiles()
         self.ter_serial = itertools.count()
-        self.base_stale = set()         # blocks whose base photo lacks lazy imagery (NAIP) still to come
+        self.base_stale = BaseStale()   # blocks whose base photo lacks lazy imagery (NAIP) still to come
+        self.base_backoff = {}          # block -> its wait after no progress (Connection.base_refresh, BASE_BACKOFF_S)
         self.base_skipped = set()      # blocks built without their photo (a fast player's prefetch: base_refresh)
         self.base_none = {}             # block -> its full photos refused for missing imagery (BASE_NONE_TRIES)
         self.quick_pool = ThreadPoolExecutor(1, thread_name_prefix="quick-base")   # stand-in photos (_quick_later)
@@ -5165,6 +5250,7 @@ class Server:
             return self.late_pool
         return self.block_pools[lane][0] if self.block_pools and progress is None else None
 
+    @frperf.timed("terrainJob")
     def make_heightmap(self, anchor, cx, cy, progress, lane=LANE_REQUEST, queued_at=None):
         """Worker thread: build and write one 1024² terrain. The follow / prefetch blocks (no progress
         callback) build in the block process when there is one; the anchor's first block here, so its
@@ -6198,10 +6284,14 @@ class Server:
         """A base photo was rendered with these (imagery.render pending) still to come: base_refresh renders it
         again once they are here."""
         key = (anchor.id, cx, cy)
-        self.base_pending[key] = frozenset(pending)
+        was, self.base_pending[key] = self.base_pending.get(key), frozenset(pending)
         if surfacemod.PHOTO_ROADS_PENDING not in pending and genground.GEN_PENDING not in pending \
                 and self.base_ready(anchor, cx, cy):
             self.base_stale.discard(key)
+        elif isinstance(self.base_stale, BaseStale):
+            # (the render's own re-mark, its block still pending as it was: not news for the block's wait,
+            # base_refresh; another pending set, another photo of it (a rebuild's) meanwhile: news)
+            self.base_stale.add(key, news=was != self.base_pending[key])
         else:
             self.base_stale.add(key)
         area = getattr(self, "_roadsurf_area", None)     # (tests hand in a stand-in server)
@@ -9469,6 +9559,9 @@ class Server:
                 if key not in self.hm_committed and key not in self.hm_sent:
                     del self.hm[key]
                     getattr(self.hm_sent, "ever", set()).discard(key)
+                    # (its anchor gone: its base_refresh wait and mark too; the block stays in base_stale, as before)
+                    getattr(self, "base_backoff", {}).pop(key, None)
+                    getattr(self.base_stale, "marks", {}).pop(key, None)
             repaint = getattr(self, "repaint_retry", {})    # (the blocks gone with it: no retry state; round 2 #14)
             for key in [k for k in repaint if k[0] == aid and k not in self.hm]:
                 del repaint[key]
@@ -9587,7 +9680,15 @@ BAKE_FETCH = os.environ.get("BNGE_BAKE_FETCH", "off") == "on"   # the data repo'
 # there are any (the user, 2026-11-02: no cloud baking while world gen changes daily; local packs, BeamMP servers, later)
 CATCHUP_MORE_S = 10.0       # s behind all along before the catch-up boost lends half the game's cores
 HOLD_BOOST_CALM_S = 2.0     # s after an edge hold ends before its boost does (Connection.hold_boost)
-CATCHUP_LEND_SHARE = float(os.environ.get("BNGE_CATCHUP_LEND", "0.25"))     # of the game's cores (cpupin.boosted)
+
+
+def _catchup_lend_share(environ):
+    """The catch-up's share of the game's cores (cpupin.boosted) by BNGE_CATCHUP_LEND (0: none; the settings page's
+    "Borrow game cores when behind" off sets it, cpupin.apply_player_settings)."""
+    return float(environ.get("BNGE_CATCHUP_LEND", "0.25"))
+
+
+CATCHUP_LEND_SHARE = _catchup_lend_share(os.environ)  # (read again at the start: start_cores, after the page's choice)
 CATCHUP_LEND_AT_NORMAL = os.environ.get("BNGE_CATCHUP_LEND_NORMAL", "0") == "1"   # ... also at normal priority
 BELOW_GAME = True               # (main: the server below the game's priority, --nice > 0; tests: as by default)
 CATCHUP_MIN_MS = 8.0        # m/s: only while driving (a parked player's work waits as before)
@@ -10035,60 +10136,6 @@ class Connection:
             self.send({"type": "server_list", "error": "the server list did not answer"})
             return
         self.send({"type": "server_list", "servers": servers if isinstance(servers, list) else []})
-
-    async def check_update(self):
-        """The update check after a hello: an 'update' message when GitHub has a newer version (updates.py); offline or
-        up to date: nothing."""
-        try:
-            r = await asyncio.get_running_loop().run_in_executor(
-                self.s.ui_pool, updatesmod.check, updatesmod.local_version(), self.s.net)
-        except Exception as e:          # never a reason to drop the connection
-            log.debug("update check: %s: %s", type(e).__name__, e)
-            return
-        if r:
-            import selfupdate
-            b = selfupdate.blocked()
-            if b and not updatesmod.newer(r["latest"], b["version"]):
-                # (Windows would not start that version: offered again, it would be downloaded and blocked again)
-                log.info("update %s not offered: Windows blocked it (%s)", r["latest"], b["by"] or "?")
-                return
-            log.info("update available: %s -> %s (%s)", r["current"], r["latest"], r["url"])
-            self.send({"type": "update", **r})
-
-    async def update_now(self):
-        """The update notice's "Update now": the latest release's file for this packaged app downloaded beside it and
-        checked (selfupdate.download), with update_status {state: progress | ready | error, text, done, total}."""
-        import selfupdate
-        loop = asyncio.get_running_loop()
-        last = [0.0]
-
-        def progress(done, total):
-            now = time.monotonic()
-            if now - last[0] >= 0.5:
-                last[0] = now
-                loop.call_soon_threadsafe(self.send, {"type": "update_status", "state": "progress", "done": done,
-                                                      "total": total, "text": "Downloading the update..."})
-        self.send({"type": "update_status", "state": "progress", "done": 0, "total": 0, "text": "Asking GitHub..."})
-        try:
-            version, path = await loop.run_in_executor(self.s.ui_pool, selfupdate.download, self.s.net,
-                                                       updatesmod.local_version(), None, progress)
-        except selfupdate.UpdateError as e:
-            log.info("update now: %s", e)
-            self.send({"type": "update_status", "state": "error", "text": str(e)})
-            return
-        except Exception as e:          # never a reason to drop the connection
-            log.warning("update now: %s: %s", type(e).__name__, e)
-            self.send({"type": "update_status", "state": "error", "text": f"{type(e).__name__}: {e}"[:200]})
-            return
-        log.info("update now: %s downloaded to %s", version, path)
-        mine = selfupdate.packaged_path()
-        if mine and os.path.realpath(mine) == os.path.realpath(path):    # (Linux: the AppImage itself was replaced)
-            text = (f"BeamNG.Earth {version} is installed in {os.path.basename(path)}. Close the game and start "
-                    f"BeamNG.Earth again to use it.")
-        else:
-            text = (f"BeamNG.Earth {version} is downloaded. Close the game: the next time you start "
-                    f"BeamNG.Earth it starts {os.path.basename(path)}.")
-        self.send({"type": "update_status", "state": "ready", "version": version, "text": text})
 
     async def addons_list(self, refresh=False):
         """The Add-ons page's list: 'addons' {addons: [card...], error?} (addons.Addons.cards)."""
@@ -10561,6 +10608,44 @@ class Connection:
             self.send({"type": "towns_result", "id": rid, "towns": [], "complete": False, "error": type(e).__name__})
             return
         self.send({"type": "towns_result", "id": rid, "towns": rows, "complete": complete})
+
+    def _place_lookup(self):
+        """The place details' lookup over the places archive's tiles on disk (placedetails.py), made once; None
+        without map data or when the cells come from parquet (no tiles to read the details back from)."""
+        md = self.s.mapdata
+        pmt = getattr(md, "pmtiles", None) if md is not None else None
+        if pmt is None:
+            return None
+        lk = getattr(self.s, "_place_lookup", None)
+        if lk is None or lk[0] is not pmt:      # (a new reader: a new release; the lookup keys its tiles by it too)
+            arch = pmt.archive("places")
+            lk = self.s._place_lookup = (pmt, placedetailsmod.Lookup(
+                functools.partial(placedetailsmod.tile_on_disk, arch), release=lambda: getattr(pmt, "release", "")))
+        return lk[1]
+
+    async def place_details(self, msg):
+        """The modding API's place details {"id", "places": [{"id", "lat", "lon"}]} -> place_details_result {"id",
+        "details", "missing", "error"} (placedetails.py; api.placeDetails in the mod): the address, phones,
+        websites, socials, brand and category path of places an add-on got from api.places, read back from the
+        place tiles on disk. One answer, nothing fetched for it."""
+        rid = msg.get("id")
+        wanted, why = placedetailsmod.request(msg)
+        if wanted is None:
+            self.send({"type": "place_details_result", "id": rid, "details": [], "missing": [], "error": why})
+            return
+        lookup = self._place_lookup()
+        if lookup is None:
+            self.send({"type": "place_details_result", "id": rid, "details": [], "missing": [w[0] for w in wanted],
+                       "error": "no place tiles (BeamNG.Earth's roads are off, or BNGE_MAP_SOURCE=parquet)"})
+            return
+        try:
+            found, missing = await asyncio.get_running_loop().run_in_executor(self.s.api_pool, lookup.find, wanted)
+        except Exception as e:
+            log.info("place_details: %s: %s", type(e).__name__, e)
+            self.send({"type": "place_details_result", "id": rid, "details": [], "missing": [w[0] for w in wanted],
+                       "error": f"{type(e).__name__}"})
+            return
+        self.send({"type": "place_details_result", "id": rid, "details": found, "missing": missing})
 
     async def ground(self, msg):
         """The modding API's ground heights {"id", "anchorId", "pts": [x, y, ...]} (game coordinates of that anchor's
@@ -11265,6 +11350,17 @@ class Connection:
             if cliffs_available() or cliffs_debug:     # (PR #1412's cliffs: hello without them when off, as before)
                 m["cliffs"] = {"available": cliffs_available(), "natural": cliff_settings.natural,
                                "roadCuts": cliff_settings.road_cuts, "debug": cliffs_debug}
+                for key, var in (("contactSet", "BNGEARTH_CONTACT_SET"), ("groundSet", "BNGEARTH_GROUND_SET"),
+                                 ("contactMode", "BNE_FR_CLIFF_MODE")):
+                    if os.environ.get(var):
+                        m["cliffs"][key] = os.environ[var]
+            if os.getenv("ATLAS_DRIVE"):
+                from atlas.intent import take
+                drive = take()
+                if drive:
+                    m["atlasDrive"] = drive
+            if frperf.ENABLED:
+                m["frPerformance"] = True
             if budget.TIER in ("lean", "emergency"):    # (a low-memory machine: the mod warns on the emergency tier)
                 m["memoryTier"] = budget.TIER
                 note = budget.memory_notice(tier_=budget.TIER)
@@ -11405,8 +11501,6 @@ class Connection:
                 self.send(self.s.cache.message())
             if self.s.areas is not None:            # the saved areas (the map's Places panel)
                 self.send(self.s.areas_message())
-            if self.s.update_check:
-                self.spawn(self.check_update())     # a newer version on GitHub: the mod says so (updates.py)
             if getattr(self.s, "game_cpus", None):  # the game off the server's cores (cpupin.py)
                 n = cpupin.pin_game(self.s.game_cpus)
                 log.info("the game's %d %s on CPUs %s", n, "processes" if sys.platform == "win32" else "threads",
@@ -11511,6 +11605,8 @@ class Connection:
             self.spawn(self.places(msg))
         elif kind == "towns":                   # the modding API's towns round a point (placenames.py; api.towns)
             self.spawn(self.towns(msg))
+        elif kind == "place_details":           # the modding API's place details (placedetails.py; api.placeDetails)
+            self.spawn(self.place_details(msg))
         elif kind == "ground":                  # the modding API's ground heights past the block (ground.lua)
             self.spawn(self.ground(msg))
         elif kind == "map_focus":              # the 3D map flying: where the view will end (map3d.flyHint)
@@ -11519,8 +11615,6 @@ class Connection:
             self.spawn(self.random_place(msg))
         elif kind == "place_previews":          # the level select's place pictures (placepreview.py)
             self.spawn(self.place_previews(msg))
-        elif kind == "update_now":              # the update notice's "Update now" (selfupdate.py)
-            self.spawn(self.update_now())
         elif kind == "open_page":               # the update notice's button: the releases page (updates.open_page)
             # (and the Add-ons page's links: an add-on's own text or repo, addons.Addons.openable)
             allow = self.s._addons.openable if getattr(self.s, "_addons", None) is not None else None
@@ -11896,7 +11990,7 @@ class Connection:
 
     def terrain_msg(self, key, info):
         fast.require(578, "terrain message")
-        materials = surfacemod.MATERIALS[:surfacemod.material_count()]
+        materials = surfacemod.message_materials(info.get("layers"))
         out = fast._ef.terrain_message(self, key, info, heightmap.SQUARE, materials)
         if franceroads.ON and getattr(self.s, "near_visual", None) in BLOCK_DRAWN:
             import frsurfaces
@@ -12863,17 +12957,27 @@ class Connection:
             return
         anchor = s.anchors.get(aid)
         size = s.layout.block * heightmap.SQUARE
+        now = _base_clock()
+        if getattr(s, "base_backoff", None):        # (a block waits after no progress: its wait ends early on news)
+            Connection._base_backoff_probe(self, aid, now)
         fast.require(588, "terrain photo prediction")
-        key = fast._ef.photo_refresh_key(self, aid, anchor, time.monotonic())
+        key = fast._ef.photo_refresh_key(self, aid, anchor, now)
         if key is None:
             return
         self.base_busy = True
+        # (what it was rendered with last and whether this process said its data is here: photo_refresh_key takes a
+        # block whose photo was skipped without asking base_ready; the same pending back from a ready one is no
+        # progress, _base_backoff_after. Its mark, the photo size and the block process as at the pick: one changed
+        # during the render is news, not taken in as the state the block then waits with)
+        before, ready = s.base_pending.get(key), key not in s.base_skipped
+        pick = {"mark": getattr(s.base_stale, "marks", {}).get(key), "px": getattr(s, "base_px", None),
+                "procs": _base_procs(s), "info": s.hm.get(key)}
 
         async def run():
             try:
                 # its BC7 encode: in the photo process when there is one (in the prefetch lane's, a block ahead waited
                 # behind it and came late, 2026-11-05)
-                pool = getattr(s, "photo_pool", None) or (s.block_pools[LANE_PREFETCH][0] if s.block_pools else None)
+                pool = pick["procs"][0]
                 rev = next(s.base_rev)
                 # (one snow snapshot for the refresh: its key, its render and its store, as _base_photo's; the
                 # generation first)
@@ -12899,15 +13003,18 @@ class Connection:
                         in_season, season, revisitmod.scoped_call, s.write_base, anchor, key[1], key[2], pool, rev,
                         snow=snow))
                     f0.append(b)
+                snowed = False
                 if name is not None and not kept and Server._snow_block_since(s, gen0, key):
                     s.base_stale.add(key)       # (its snow changed since the snapshot: not kept, painted again)
-                    bk = None
+                    bk, snowed = None, True
                 info = s.hm.get(key)
                 if info is None:
                     return
                 if name is None:
-                    # A provider has no pixels here yet. Leave other oncoming blocks eligible.
-                    info["baseRetryAt"] = time.monotonic() + 5.0
+                    # A provider has no pixels here yet. Leave other oncoming blocks eligible. (Not a render back with
+                    # its pending: a wait after no progress ends, its next one from BASE_BACKOFF_S)
+                    getattr(s, "base_backoff", {}).pop(key, None)
+                    info["baseRetryAt"] = _base_clock() + 5.0
                     return
                 info.pop("baseRetryAt", None)
                 old, info["base"] = info.get("base"), name
@@ -12916,8 +13023,12 @@ class Connection:
                     # refresh deferred at speed (core BASE_LATER_MS), and a material rebuild then needs the pack;
                     # deleted here, the game packed the photo again on its main thread, ~0.75 s frames, 2026-11-03)
                     info.setdefault("old_bases", []).append(old)
+                after = s.base_pending.get(key)
                 if not kept:
-                    log.info("base photo of %s rendered again with its NAIP (%s)", key, name)
+                    log.info("base photo of %s rendered again with its NAIP (%s), pending %s (before: %s)", key, name,
+                             _pending_names(after), _pending_names(before))
+                Connection._base_backoff_after(self, key, anchor, info, not kept and ready and not snowed
+                                               and after is not None and after == before, gen0, pick)
                 if bk is not None:          # (the place's final photo: a later visit's first takes it, revisit)
                     await self.loop.run_in_executor(s.hm_pool, s._base_keep, anchor, key[1], key[2], bk, name, f0)
                 # A predicted block still on the server carries this photo in its first terrain message.
@@ -12930,9 +13041,85 @@ class Connection:
                 log.exception("base photo refresh %s", key)
                 s.base_stale.discard(key)
                 s.base_skipped.discard(key)
+                getattr(s, "base_backoff", {}).pop(key, None)
             finally:
                 self.base_busy = False
         self.spawn(run())
+
+    def _base_backoff_after(self, key, anchor, info, same, gen0, pick):
+        """(base_refresh, its render done) A block still stale after a render back with the pending set it had (same:
+        this process said its data is here, nothing new came: no progress) waits before its next try: BASE_BACKOFF_S,
+        doubled at each such render to BASE_BACKOFF_MAX_S (info["baseRetryAt"], photo_refresh_key). Anything else
+        (progress, another pending set, final, news during the render: a new mark, another photo size or block
+        process than at the pick) ends its wait for good. The wait is kept with the block's state as at the pick
+        (pick: its mark, the size, the block process) and its hm entry (a block built again starts from
+        BASE_BACKOFF_S). Schedules only: the photo is the render's."""
+        s = self.s
+        bo = getattr(s, "base_backoff", None)
+        if bo is None:
+            bo = s.base_backoff = {}
+        if not same or key not in s.base_stale or info is not pick["info"] \
+                or getattr(s.base_stale, "marks", {}).get(key) != pick["mark"] \
+                or getattr(s, "base_px", None) != pick["px"] or not _same_procs(_base_procs(s), pick["procs"]):
+            bo.pop(key, None)       # (news during the render, the block built again during it too: no wait)
+            return
+        e = bo.get(key)
+        if e is not None and (e["info"] is not info or e["mark"] != pick["mark"] or e["px"] != pick["px"]
+                              or e["snow"] != gen0 or not _same_procs(e["procs"], pick["procs"]) or e["unready"]):
+            # (its block built again since, or news since its last render the probe did not see: the wait ran out
+            # first, the probe looks at waiting blocks only; not its wait)
+            e = None
+        delay = BASE_BACKOFF_S if e is None else min(e["delay"] * 2, BASE_BACKOFF_MAX_S)
+        at = _base_clock() + delay
+        bo[key] = {"delay": delay, "anchor": anchor, "info": info, "mark": pick["mark"], "snow": gen0,
+                   "px": pick["px"], "procs": pick["procs"], "unready": False, "at": at}
+        info["baseRetryAt"] = at
+        log.info("base photo of %s: back with the same pending (%s) and nothing new: next try in %.0f s", key,
+                 _pending_names(s.base_pending.get(key)), delay)
+
+    def _base_backoff_probe(self, aid, now):
+        """(base_refresh, at most every BASE_PROBE_S while a block waits) A waiting block's wait ends early when
+        something changed for it: a new mark (BaseStale: the snow, the analyses, another size, its data here),
+        the snow or the photo size, or this process's base_ready False and then True (its data came). A block gone (not
+        in hm or built again: another hm entry, not stale, its anchor replaced) or no longer in use (this anchor's,
+        neither the last committed nor the last handed out) is dropped, its wait too. Every block's wait ends when the
+        block process was made again or replaced (_base_procs: a new process has none of the state the renders found
+        missing). base_ready asked for this anchor's blocks in use only."""
+        s = self.s
+        if now < getattr(self, "base_probe_at", 0.0):
+            return
+        self.base_probe_at = now + BASE_PROBE_S
+        bo = s.base_backoff
+        marks = getattr(s.base_stale, "marks", None)
+        procs = _base_procs(s)
+        # (the blocks photo_refresh_key looks at for this anchor: the last committed and the last handed out)
+        cur = {h[-1] for h in (s.hm_committed, s.hm_sent) if len(h)}
+        for key, e in list(bo.items()):
+            info = s.hm.get(key)
+            anchor = s.anchors.get(key[0])
+            respawned = not _same_procs(procs, e["procs"])
+            if info is not e["info"] or anchor is not e["anchor"] or key not in s.base_stale or respawned or \
+                    (key[0] == aid and key not in cur):
+                # (gone, built again, or no longer looked at: its wait dropped, so a block come back to is tried at
+                # once, as before; the dict holds the blocks in use alone. The block process made again: tried at once.
+                # Its deadline off the entry in its place too where that is a copy carrying it: a version swap's)
+                _base_wait_drop(s, key, info)
+                if respawned:
+                    log.info("base photo of %s: its block process was made again, its wait ended", key)
+                continue
+            if key[0] != aid or info.get("baseRetryAt", 0.0) <= now:
+                continue            # (another anchor's: its own poses; due: photo_refresh_key takes it)
+            news = (marks is not None and marks.get(key) != e["mark"]) or getattr(s, "snow_gen", 0) != e["snow"] \
+                or getattr(s, "base_px", None) != e["px"]
+            if not news:
+                if not s.base_ready(anchor, key[1], key[2]):
+                    e["unready"] = True
+                    continue
+                news = e["unready"]
+            if news:
+                bo.pop(key, None)
+                info.pop("baseRetryAt", None)
+                log.info("base photo of %s: something new, its wait ended", key)
 
     # --- an older version shown while the current one is built (Server.stale_probe) -----------------------------------
     def stale_start(self, anchor):
@@ -13192,6 +13379,7 @@ class Connection:
             if same:                    # (the mod keeps the block it has: its info without the mark)
                 kept = dict(old)
                 kept.pop("stale", None)
+                _base_wait_drop(s, key, kept)   # (a wait after no progress, base_refresh: the old entry's, not the copy's)
                 s.hm[key] = kept
                 drop(info)
             else:
@@ -14336,7 +14524,7 @@ async def main_async(args, restart=None):
         budget.register_shed(rangeread.clear_memory)
     if hasattr(getattr(server.far_pool, "local", server.far_pool), "want"):
         getattr(server.far_pool, "local", server.far_pool).want = server.far_limit     # (ElasticPool: extras on a boost)
-    server.update_check = args.update_check == "on"
+    server.update_check = False  # Atlas owns the Scenery lifecycle.
     server.geo_tiles = args.geo_tiles == "on"
     server.global_far = args.global_far == "on"
     server.lod_px = args.lod_px
@@ -14377,12 +14565,17 @@ async def main_async(args, restart=None):
     memwatchmod.register(*[m for p in [p for p, _q in block_pools] + [photo_pool, far_pool, road_pool, far_bld_pool]
                            for m in (poolsmod.members(p) if isinstance(p, poolsmod.SlotPool) else [p])])
     memwatchmod.start()
-    server.boost_cpus = (cpupin.boosted(server.server_cpus, server.game_cpus)
-                         if getattr(args, "load_boost", "on") == "on" else None)
-    # (a driving player's catch-up lends less: half the game's cores for the whole of a 150 mph drive took its frame
-    # rate from ~52 to ~40 fps, nyc_speed.py 2026-11-02)
-    server.catchup_cpus = (cpupin.boosted(server.server_cpus, server.game_cpus, CATCHUP_LEND_SHARE)
-                           if server.boost_cpus else None) or server.boost_cpus
+    server.boost_cpus, server.catchup_cpus = lend_sets(getattr(args, "load_boost", "on"), server.server_cpus,
+                                                       server.game_cpus)
+
+    if frperf.ENABLED:
+        def sample_france():
+            try:
+                print("FR421 " + json.dumps(frperf.server_sample(server, args)), flush=True)
+            except Exception:
+                log.warning("France performance snapshot unavailable")
+            asyncio.get_running_loop().call_later(10, sample_france)
+        sample_france()
 
     async def net_log():
         while True:
@@ -14896,6 +15089,16 @@ def fast_pool_size(cpus=None, gb=None, free=None):
     return max(2, min(FAST_POOL_MAX, cpus - FAST_POOL_KEEP, int(gb / FAST_POOL_GB), by_free))
 
 
+def lend_sets(load_boost, server_cpus, game_cpus):
+    """(the teleport's boost set, the catch-up's set) of the game's cores the server may borrow (cpupin.boosted), both
+    None with --load-boost off (also the settings page's "Borrow game cores when behind" off: start_cores) or nothing
+    to lend. The catch-up lends less (CATCHUP_LEND_SHARE): half the game's cores for the whole of a 150 mph drive
+    took its frame rate from ~52 to ~40 fps, nyc_speed.py 2026-11-02."""
+    boost = cpupin.boosted(server_cpus, game_cpus) if load_boost == "on" else None
+    catchup = (cpupin.boosted(server_cpus, game_cpus, CATCHUP_LEND_SHARE) if boost else None) or boost
+    return boost, catchup
+
+
 def START_GUARD():
     """Started right after start_cores (launcher.run_server sets it: the packaged app's parent watch, a thread)."""
 
@@ -14914,6 +15117,11 @@ def start_cores(args):
     (tq259: cpupin.start_split puts the split on the whole process; a thread already running would keep every CPU).
     Logs nothing (the log is not set up yet): run() says what was chosen (args.chosen, args.settings_error,
     args.cpu_split and cpupin.describe())."""
+    global CATCHUP_LEND_SHARE
+    # (--load-boost as given, None when not: given, it beats the page's "Borrow game cores when behind"; until the
+    # page's choice is read, and when that read fails, the default on)
+    given_boost = getattr(args, "load_boost", None)
+    args.load_boost = given_boost or "on"
     if args.max_ram_gb is not None:     # (the settings page's choice otherwise: cpupin.apply_player_settings)
         import budget as _b
         os.environ[_b.SETTING_ENV] = str(args.max_ram_gb) if args.max_ram_gb > 0 else "auto"
@@ -14933,9 +15141,11 @@ def start_cores(args):
         else:
             os.environ.pop("BNGE_USER_DIR", None)
         # (set by hand, so the page's value cannot change them: the restart button leaves them out, srvrestart.py)
+        lend_hand = cpupin.lend_by_hand(os.environ, given_boost)    # (before apply_player_settings sets it)
         args.hand = [k for k, on in (("serverCores", os.environ.get("BNGE_SERVER_CORES")),
                                      ("serverCoreClass", os.environ.get(cpupin.CORE_CLASS_ENV)),
-                                     ("models3dmr", os.environ.get("BNE_3DMR")), ("serverPriority", args.nice != NICE))
+                                     ("models3dmr", os.environ.get("BNE_3DMR")), ("serverPriority", args.nice != NICE),
+                                     (cpupin.LEND_KEY, lend_hand))
                      if on]
         # (the file read once: the split and the restart page's start-time view, srvrestart.start_view, see one read;
         # under a supervisor its read, passed in cpupin.SNAPSHOT_ENV ({} of a failed one too), and no read here: one
@@ -14943,7 +15153,13 @@ def start_cores(args):
         snap = cpupin.start_snapshot()
         os.environ.pop(cpupin.SNAPSHOT_ENV, None)       # (this start's alone: never inherited by what it starts)
         args.settings_file = cpupin.settings_file(args.user_dir) if snap is None else snap
-        args.nice, args.chosen = cpupin.apply_player_settings(args.user_dir, args.nice, NICE, d=args.settings_file)
+        args.nice, args.chosen = cpupin.apply_player_settings(args.user_dir, args.nice, NICE, d=args.settings_file,
+                                                              load_boost=given_boost)
+        # ("Borrow game cores when behind" off, GitHub #1643: no teleport boost either, as --load-boost off, and
+        # LEND_ENV=0 from apply_player_settings; a lend set by hand, either of them, and the page changes nothing)
+        if not lend_hand and not cpupin.lends(args.settings_file):
+            args.load_boost = "off"
+        CATCHUP_LEND_SHARE = _catchup_lend_share(os.environ)
     except Exception as e:          # (the defaults then)
         args.settings_error = e
     args.cpu_split = cpupin.NO_SPLIT

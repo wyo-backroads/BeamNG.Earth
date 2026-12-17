@@ -3,6 +3,7 @@ local T = dofile(dir .. '/testlib.lua')
 local files, copies, warnings = {}, 0, 0
 local stockAvailable = true
 FS = {
+  fileSize = function() return 512 end,
   directoryCreate = function() end,
   fileExists = function(_, path) return files[path] ~= nil end,
   copyFile = function(_, source, target)

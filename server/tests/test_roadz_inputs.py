@@ -102,7 +102,7 @@ class SurveyInputTest(unittest.TestCase):
 
             def fetch(*args, **kwargs):
                 calls.append(1)
-                return {"features": [ign([[3, 44, 8], [3.001, 44, 9]])]}
+                return {"type": "FeatureCollection", "features": [ign([[3, 44, 8], [3.001, 44, 9]])]}
 
             provider._get_json = fetch
             got = provider.lines("ign", key)
@@ -117,6 +117,19 @@ class SurveyInputTest(unittest.TestCase):
         lines = roadz.Lines([[3, 44], [3.001, 44]], [float("inf"), 9], [0, 2], [1], [""], [""])
         self.assertTrue(np.isnan(lines.z[0]))
         self.assertEqual(lines.z[1], 9)
+
+
+class FranceWFSRecovery(unittest.TestCase):
+    def test_bad_page_does_not_become_empty_cell(self):
+        valid = dict(type="FeatureCollection", features=[], numberMatched=0)
+        for bad in ({}, [], dict(valid,error=True), dict(valid,numberMatched=1),
+                    dict(valid,numberReturned=True), dict(valid,features=None)):
+            with self.assertRaises(roadz.SurveyDataError):
+                roadz.wfs_page(bad, 0, 100)
+        self.assertEqual(roadz.wfs_page(valid, 0, 100), ([], 0))
+        for new in (None, 19, 21):
+            with self.assertRaises(roadz.SurveyDataError):
+                roadz.wfs_matched(20, new, 20)
 
 
 if __name__ == "__main__":

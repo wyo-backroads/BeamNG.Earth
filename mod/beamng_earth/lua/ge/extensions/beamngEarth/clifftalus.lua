@@ -97,9 +97,17 @@ function M.remapModel(text, spec, group)
 end
 
 local function copy(source, target)
-  if FS:fileExists(target) then return true end
-  FS:copyFile(source,target)
-  return FS:fileExists(target)
+  if not FS:fileExists(target) then FS:copyFile(source,target) end
+  if not FS:fileExists(target) then return false end
+  -- These are verbatim VFS copies. A copy abandoned during loading can
+  -- exist but be truncated. Never overwrite a path held by the engine.
+  local ok, same = pcall(function()
+    local a,b = FS:fileSize(source),FS:fileSize(target)
+    if type(a)=='number' and type(b)=='number' and a>0 and b>=0 then return a==b end
+  end)
+  if ok and same~=nil then return same end
+  local src,dst = readFile(source),readFile(target)
+  return src~=nil and src==dst
 end
 
 function M.prepareTextures()
@@ -202,10 +210,21 @@ function M.catalog(group, incremental)
   if not M.isGroup(group) then return nil end
   local state = preparing[group]
   if not state then
-    local material = M.ROOT..group..'.materials.json'
+    -- Large, medium and rubble variants of a tint use the same three IDs.
+    local material = M.ROOT..'tint_'..group:sub(-6)..'.materials.json'
     local encoded = jsonEncode(M.materials(group))
-    if readFile(material) ~= encoded then writeFile(material,encoded) end
-    loadJsonMaterialsFile(material)
+    local changed = readFile(material) ~= encoded
+    if changed then writeFile(material,encoded) end
+    if readFile(material) ~= encoded then M.fail(group,'incomplete material'); return nil end
+    local present = not changed and scenetree
+    if present then
+      for _, name in pairs(M.materialNames(group)) do
+        if not scenetree.findObject(name) then present=false; break end
+      end
+    end
+    if not present and loadJsonMaterialsFile(material)==false then
+      M.fail(group,'material registration failed'); return nil
+    end
     local kind = M.kind(group)
     state = {result={}, shapes=kind == 'outcrop' and M.OUTCROP_SHAPES
       or kind == 'companion' and M.COMPANION_SHAPES or M.RUBBLE_SHAPES}
@@ -219,6 +238,12 @@ function M.catalog(group, incremental)
       local text = M.remapModel(readFile(M.ROOT..'templates/'..source[1]..'.cdae'), models[source[1]], group)
       if not text then M.fail(group, 'compiled stock model unavailable or invalid'); return nil end
       writeFile(path,text)
+    end
+    local spec = models[source[1]]
+    local ok, bytes = pcall(function() return FS:fileSize(path) end)
+    if not ok or type(bytes)~='number' or bytes<=0 then bytes = #(readFile(path) or '') end
+    if not spec or not spec.bytes or bytes ~= spec.bytes then
+      M.fail(group,'incomplete compiled rock'); return nil
     end
     state.result[#state.result+1] = {path,source[2]}
     if #state.result == #state.shapes then

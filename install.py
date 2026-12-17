@@ -367,7 +367,9 @@ def install_mod(user_dir, assume_yes, dry_run, quiet=False, game_running=False, 
     else:
         status = "installed"
     os.makedirs(os.path.dirname(dest), exist_ok=True)
-    shutil.copytree(MOD_SRC, dest, ignore=_ignore_mod_source, dirs_exist_ok=True)
+    # The isolated Atlas copy needs the file bytes, without inherited installation metadata.
+    copy = shutil.copyfile if os.getenv("ATLAS_SCENERY_HOME") else shutil.copy2
+    shutil.copytree(MOD_SRC, dest, ignore=_ignore_mod_source, dirs_exist_ok=True, copy_function=copy)
     if len(keep) < len(todo):
         say(f"Mod: making its textures ({len(todo) - len(keep)} of {len(todo)}; once per update) ...")
     try:

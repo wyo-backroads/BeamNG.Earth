@@ -359,4 +359,7 @@ def main():
 
 
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["--atlas"]:
+        import build_atlas
+        sys.exit(build_atlas.main(sys.argv[2:]))
     main()

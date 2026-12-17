@@ -55,6 +55,9 @@ export const settingsSchema = [
         options: [ { label: "Low", value: "low" }, { label: "Medium", value: "medium" }, { label: "High", value: "high" } ] },
       { id: "nightLights", type: "select", default: "normal", name: "Street lamp lights", desc: "How many street lamps near you cast real light on the road at night (the lamps further out still glow). Fewer: cheaper nights.",
         options: [ { label: "Few", value: "few" }, { label: "Normal", value: "normal" }, { label: "Many", value: "many" } ] },
+      { id: "streetLampBrightness", type: "float", min: 0, max: 100, step: 1, default: 100, name: "Street lamp brightness (%)", desc: "Light cast onto the road by street lamps." },
+      { id: "streetLampGlow", type: "float", min: 0, max: 100, step: 1, default: 100, name: "Street lamp glow (%)", desc: "Glow from lamp lenses, lantern glass and distant halos." },
+      { id: "streetLampBeam", type: "float", min: 50, max: 150, step: 5, default: 100, name: "Street lamp beam width (%)", desc: "Width of the illuminated patch under each lamp. 100% uses its original beam angles." },
       { id: "roadDetail", type: "select", default: "full", name: "Road surface detail", desc: "Wear on the roads from the game's own decals: Basic adds a concrete road's joints and grassy edges on country roads; Full also crack lines, repair patches, potholes on poor roads, oil spots in parking lots and fallen leaves under trees in the autumn. Drawn with the road itself (no extra objects); Off is lightest. Needs Roads.",
         options: [ { label: "Off", value: "off" }, { label: "Basic", value: "basic" }, { label: "Full", value: "full" } ] },
       { id: "distantTraffic", type: "bool", default: false, name: "Distant traffic lights", desc: "Moving headlights and taillights on distant roads at night. Follows game traffic unless Distant lights without traffic is on. Density follows the local time. Needs Roads." },
@@ -302,6 +305,8 @@ export const settingsSchema = [
       { id: "serverPriority", type: "select", default: "low", name: "World server priority", desc: "Low (the default): the game always comes first, the map can take longer to load. Normal: the app gets its fair share, so the map loads faster on a busy CPU, at a few frames per second.",
         note: RESTART_NOTE,
         options: [ { label: "Low", value: "low" }, { label: "Normal", value: "normal" } ] },
+      { id: "serverBorrowCores", type: "bool", default: true, name: "Borrow game cores when behind", desc: "Right after a teleport, or while you drive and the world falls behind, the app may borrow some of the game's CPU cores on top of the cores set above (its baseline). Turn off and the app stays on its own cores for these loading boosts (a brief hold at the edge of the loaded world can still use more); the world may then load more slowly, mostly at high speed. Full priority loading below is a separate choice.",
+        note: RESTART_NOTE },
       { id: "teleportPriority", type: "bool", default: false, name: "Full priority loading", desc: "When you join the world and after a teleport, the app builds the place on every CPU core and the game keeps only two, until the place around you has finished loading. The new place loads much faster; the game runs at a lower frame rate meanwhile. Takes effect at your next teleport or the next time you join." },
       { id: "memoryUsage", type: "info", name: "World server memory", desc: "The memory the BeamNG.Earth app holds now to build the world (all its processes together), and its limit. The game's own memory is not counted." },
       { id: "maxRamGb", type: "select", default: "auto", name: "Max RAM for BeamNG.Earth", desc: "Sets the combined RAM limit for the world server and its workers. Auto picks a budget based on your computer's total RAM, up to 24 GB. Use available RAM lets the server use more than 32 GB when the computer has enough free memory and lowers the budget when the game or other programs need it.",
@@ -461,8 +466,6 @@ export function restartServer() {
 // / connected, plus the edge guard's line) and its level (info / ok / warn / error)
 export const bannerText = computed(() => (status.value.banner && status.value.banner.text) || "")
 export const bannerLevel = computed(() => (status.value.banner && status.value.banner.level) || "info")
-// a newer version on GitHub: { current, latest, url } (core.updateInfo)
-export const update = computed(() => status.value.update || null)
 // a link from the About page, in the system's browser through the server (core.openPage: the game's openWebBrowser
 // refuses GitHub, Discord and Ko-fi, "unable to open webpage due to domain filter"; the server opens only the
 // page's own links and GitHub profiles, updates.openable)
@@ -470,11 +473,6 @@ export function openLink(url) {
   if (typeof url === "string" && url.startsWith("https://")) {
     engineLua(`if beamngEarth_core and beamngEarth_core.openPage then beamngEarth_core.openPage(${JSON.stringify(url)}) end`)
   }
-}
-
-export function openUpdate() {
-  const url = update.value && update.value.url
-  if (url) engineLua(`openWebBrowser(${JSON.stringify(url)})`)
 }
 
 export function fmt(v, digits) {
@@ -729,10 +727,18 @@ export function close() {
 }
 
 // The poll, while any settings page is open (started / stopped by each: a count)
+import { startLocalization, criticalText } from "./i18n.js"
+import labels from "./sceneryLabels.js"
+let stopLang = null
+export function localized(text) {
+  const key = Object.hasOwn(labels, text) && labels[text]
+  return key ? criticalText(key, text) : text
+}
 let users = 0
 let pollTimer = null
 export function startPolling() {
   if (users++ === 0) {
+    stopLang = startLocalization()
     if (!Object.keys(config.value).length) config.value = { ...defaultSettings }
     refresh()
     pollTimer = setInterval(refresh, 2000) // status lines while a page is open
@@ -740,6 +746,8 @@ export function startPolling() {
 }
 export function stopPolling() {
   if (--users <= 0) {
+    stopLang?.()
+    stopLang = null
     users = 0
     if (pollTimer) clearInterval(pollTimer)
     pollTimer = null

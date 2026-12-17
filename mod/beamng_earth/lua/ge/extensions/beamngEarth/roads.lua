@@ -549,6 +549,14 @@ local function now() return os.clock() * 1000 end
 -- a tile's track mesh is cut into "rail", "rail2", "rail3" (server railways.split_mesh: 16-bit indices); with a lean
 -- "railcol" (and its "railcol2", "railcol3") they only render
 local function isRailDrawn(what) return what == 'rail' or what == 'rail2' or what == 'rail3' end
+function M.isRailCol(what) return what == 'railcol' or what == 'railcol2' or what == 'railcol3' end
+local function hasRailCol(tbl, withShape)
+  if type(tbl) ~= 'table' then return false end
+  if not withShape then return tbl.railcol ~= nil or tbl.railcol2 ~= nil or tbl.railcol3 ~= nil end
+  return (type(tbl.railcol) == 'table' and tbl.railcol.shape ~= nil)
+    or (type(tbl.railcol2) == 'table' and tbl.railcol2.shape ~= nil)
+    or (type(tbl.railcol3) == 'table' and tbl.railcol3.shape ~= nil)
+end
 
 -- Main-thread cost of each kind of unit (n, total ms, worst ms) since the level loaded: road chunks, deletes, each
 -- mesh kind of a road tile (road, walk, bld, bldcol, deck ...), far building tiles, collision reloads. status().units
@@ -1270,7 +1278,7 @@ local function geoRenderOnly(what, t)
     or (M._cliffsOn and (M.isCliff(what) or M.isCliffStrip(what))) or what == 'wire' or what == 'signs'
     or what == 'construction' or what == 'sports' or what == 'boundary'
     or (parts.bldcol ~= nil and what:sub(1, 3) == 'bld' and what ~= 'bldcol')
-    or (parts.railcol ~= nil and isRailDrawn(what))
+    or (hasRailCol(parts) and isRailDrawn(what))
 end
 
 -- A swapped deck follows the same distance-parking rules as a freshly made deck.
@@ -2126,7 +2134,7 @@ function M.onTile(msg, currentAnchor, a)
   local lean = type(data.bldcol) == 'table' and data.bldcol.shape ~= nil
   local leanDeck = type(data.deckCol1) == 'table' and data.deckCol1.shape ~= nil
   local leanWalk = type(data.walkcol) == 'table' and data.walkcol.shape ~= nil
-  local leanRail = type(data.railcol) == 'table' and data.railcol.shape ~= nil
+  local leanRail = hasRailCol(data, true)
   -- tunnels (server roadmesh.tunnel: tubes and portals) and railway tracks (server railways.py) collide like the decks
   for _, what in ipairs(withStreamParts({ 'walk', 'deck', 'bld', 'bld2', 'bld3', 'bld4', 'bldcol', 'walkcol', 'tunnel', 'barrier', 'rail', 'rail2', 'rail3', 'railcol', 'railcol2', 'railcol3',
       'buscol', 'sports', 'sportscol', 'boundary', 'boundarycol' })) do
@@ -3295,7 +3303,7 @@ function M.update(gov, currentAnchor, player, view, a, dtSim, dtReal)
       local isRoad = q.what == 'road' or q.what == 'wire' or q.renderOnly   -- render-only meshes
       -- the buildings' and sidewalks' lean meshes are a collision detail (server cdae collision_only): never drawn
       local deckPiece = M.DECK_PIECE_SET[q.what]
-      local collide = (deckPiece or q.what == 'bldcol' or q.what == 'walkcol' or q.what == 'railcol' or q.what == 'buscol'
+      local collide = (deckPiece or q.what == 'bldcol' or q.what == 'walkcol' or M.isRailCol(q.what) or q.what == 'buscol'
         or q.what == 'sportscol' or q.what == 'boundarycol' or (M._cliffsOn and M.isCliffCollider(q.what))) and 'Collision Mesh' or not isRoad
       local signStatus = q.what == 'construction' and 'constructionImport' or (q.geo and q.what == 'signs' and 'signImport')
       local ok, id = pcall(signStatus and M._createSign or createWalk, walk, staged and 'None' or collide,

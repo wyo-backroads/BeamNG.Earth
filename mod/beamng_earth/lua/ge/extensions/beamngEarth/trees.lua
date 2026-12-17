@@ -40,7 +40,7 @@ M.CLUMP_M = 200
 M.VEG_FAR = 1  -- Separate render-only forest tiles, negotiated in hello.
 M.overhaul = false
 M.FAR_ONLY = { conifer_clump = true, deciduous_clump = true, oak_west_clump = true, mediterranean_clump = true,
-  eucalyptus_clump = true }
+  eucalyptus_clump = true, nz_broadleaf_clump = true }
 -- small props only near the player (2026-10-14, Fells Point at street level: ~10 ms a frame for the Forest
 -- with a door on every house out to 300 m): the tile distance (m) beyond which a group is not shown
 -- rocks only over the fine ground (farfield.NEAR_RADII: L0 within 400 m): beyond it the coarser tiles round off the
@@ -52,6 +52,17 @@ M.GROUP_MAX_M = { tuft = 200, fern = 200, shrub = 250, desert_shrub = 250, rock 
   stop = 300, giveway = 300, signal = 500, signal_left = 500, fence = 150, wallsign_logistics = 800, wallsign_rentabox = 800, wallsign_lemon = 800, wallsign_turboburger = 500,
   speed30 = 300, speed40 = 300, speed50 = 300, speed60 = 300, speed70 = 300, guardrail = 4000, guardrail_start = 4000, guardrail_end = 4000,
   guardrail_back = 4000, guardrail_back_start = 4000, guardrail_back_end = 4000 }
+-- New Zealand's shrub caps (server vegetation.nz_groups): not in GROUP_MAX_M until a tile holding an item of one of
+-- these groups loads (addTile, once), so elsewhere the caps list and the band work are as before (Codex r1 P2 on
+-- #1574). A header marked nzp = 1 names New Zealand's groups only where the tile has an item of one (vegetation
+-- tile_groups): its names decide, no row is read (r1 P2-2 on the S2 take). An unmarked header naming one (a tile of
+-- the S2 draft kept by a stale revisit, a header of every name) may name a group it has no item of: its rows decide,
+-- as before the marker (r2 P2-2), rather than no caps, which would leave real NZ shrubs uncapped. Server tiles
+-- elsewhere name none (no scan). M.clear takes the caps away again. Same 250 m as shrub.
+M.NZ_CAPS = { nz_shrub_north = 250, nz_shrub_south = 250 }
+local NZ_CAP_GROUPS = { 'nz_shrub_north', 'nz_shrub_south' }
+local nzCapsOn = false
+
 -- The caps above are for a car at rest. At speed (PROP_LEAD_MIN_MS and over) the furniture and guard-rail tiles ahead
 -- of the car count PROP_LEAD_S seconds of driving nearer (PROP_LEAD_MAX_M at most) for them: a door's 120 m is 2.4 s at
 -- 110 mph (keep-up measure, 2026-11-13, tools/keepup.py). 0: off.
@@ -122,8 +133,44 @@ M.BEHIND_HYST_M = 30
 -- ahead) ride the next rebuild, as before: a deadline for each of them doubled a Steam Deck drive's rebuilds (52 against
 -- 23-27 in Fells Point at 45 mph).
 M.CLOSE_M = 120
-M.NO_COLLIDE = { tuft = true, fern = true, fr_j1 = true, fr_j3 = true, fr_j6 = true, shrub = true, desert_shrub = true, door = true, lamplens = true, high_mast_light = true, fr_lantern_light = true, lampglow = true, wallsign_logistics = true, wallsign_rentabox = true,
+M.NO_COLLIDE = { tuft = true, fern = true, nz_shrub_north = true, nz_shrub_south = true, fr_j1 = true, fr_j3 = true, fr_j6 = true, shrub = true, desert_shrub = true, door = true, lamplens = true, high_mast_light = true, fr_lantern_light = true, lampglow = true, wallsign_logistics = true, wallsign_rentabox = true,
   wallsign_lemon = true, wallsign_turboburger = true, rooftank = true }
+-- BeamNG Forest items only support static rigid collision ('1') or none ('0'), never bendable saplings.
+-- Keep saplings under TREE_SOLID_MIN_M (vegetation.TREE_MIN_M is 3.0 m, scaled down from 8-11 m stock meshes,
+-- while shrubs up to 4.1 m do not collide) pass-through without making rocks, barriers or poles non-solid.
+M.TREE_SOLID_MIN_M = 4.5
+M.TREE_GROUPS = {
+  deciduous = true, conifer = true, pine_west = true, palm = true, juniper = true,
+  oak_west = true, tropical = true, mediterranean = true, eucalyptus = true, poplar = true,
+  oak = true, beech = true, birch = true, pine = true, fir = true, redwood = true,
+  cypress = true, olive = true, holm_oak = true, leafoff_n = true, leafoff_s = true,
+  nz_broadleaf = true, nz_evergreen = true, nz_pine = true, nz_palm = true,
+}
+
+local SCALE_MIN, SCALE_MAX = 0.3, 2.5      -- (M.pick's scale limits: an item is drawn at its mesh's height times these)
+
+-- Pure: is a tree row of height h, drawn with a mesh meshH m tall (M.pick's third value), a sapling (not solid)? By
+-- the height it is DRAWN at, as M.pick scales it (h, held to SCALE_MIN .. SCALE_MAX of the mesh), not the row's:
+-- a 4.0 m regional poplar draws the 16.5 m mesh at the 0.3 floor, 4.95 m (tq507, Codex P2). A mesh no taller than
+-- the cutoff at its own size is a small mature tree, never a sapling (the olive, 4.3 m: most olive rows are under
+-- 4.5 m and real olive trunks are solid; the juniper bush, 2.6 m): only a tall tree's mesh scaled down is one.
+function M.isSapling(h, meshH)
+  h, meshH = tonumber(h), tonumber(meshH)
+  if not h or not meshH or meshH <= M.TREE_SOLID_MIN_M then return false end
+  return math.max(SCALE_MIN * meshH, math.min(SCALE_MAX * meshH, h)) < M.TREE_SOLID_MIN_M
+end
+
+-- Pure: whether an item in `near` distance collides (groups not in NO_COLLIDE, excluding saplings: M.isSapling of the
+-- mesh M.pick gives the row; rank: the row's, 0 if nil).
+function M.itemCollidable(group, height, rank)
+  if M.NO_COLLIDE[group or ''] then return false end
+  local h = tonumber(height)
+  if M.TREE_GROUPS[group] and h then
+    local _, sc, meshH = M.pick(group, h, rank or 0)
+    if meshH and M.isSapling(sc * meshH, meshH) then return false end
+  end
+  return true
+end
 -- The 100 mph stutter (2026-10-15 probes): a frame that adds or removes Forest items costs the engine's tick ~0.5 us
 -- for every item in the level of each SHAPE touched (whatever its item type or Forest), so a frame making 300 items of
 -- ~20 shapes among ~130k items cost ~100 ms. A frame touches shapes whose items add up to SHAPE_ITEMS_PER_FRAME at most
@@ -372,6 +419,43 @@ M.CATALOG = {
     { IT .. 'trees/trees_italy/cork_oak_medium', 11.2 }, { IT .. 'trees/trees_italy/maritime_pine_2', 11.9 },
     { IT .. 'trees/trees_italy/maritime_pine', 12.0 }, { IT .. 'trees/trees_italy/holm_oak', 12.9 },
     { IT .. 'trees/trees_italy/cork_oak_large_1', 13.9 },
+  },
+  -- New Zealand's trees (server vegetation.nz_groups: mixed by latitude): heights from the shapes' bounds (their .dae
+  -- meshes, 2026-11-27). Tropical broadleaves (Jungle Rock Island's), dark evergreens (Italy's holm and cork oaks),
+  -- radiata pine (West Coast USA's), palms; the north's and the south's bushes (Hirochi's ferns in both)
+  nz_broadleaf = {
+    { JRI .. 'trees/bush_tropical_1/tro_bush_huge', 5.5 }, { JRI .. 'trees/trees_tropical_2/tro_tree_2_tiny', 6.1 },
+    { JRI .. 'trees/bush_tropical_2/tro_bush_2_small', 6.1 }, { JRI .. 'trees/trees_tropical_2/tro_tree_2_medium', 18.5 },
+    { JRI .. 'trees/trees_tropical_1/tro_tree_1_huge', 20.6 }, { JRI .. 'trees/trees_tropical_2/tro_tree_2_tall_02', 26.8 },
+    { JRI .. 'trees/trees_tropical_2/tro_tree_2_tall', 32.3 },
+  },
+  nz_evergreen = {
+    { IT .. 'trees/trees_italy/holm_oak_city_small', 5.6 }, { IT .. 'trees/trees_italy/holm_oak_bush_huge', 7.2 },
+    { IT .. 'trees/trees_italy/holm_oak_city_tall', 9.6 }, { IT .. 'trees/trees_italy/cork_oak_medium', 11.2 },
+    { IT .. 'trees/trees_italy/holm_oak', 12.9 }, { IT .. 'trees/trees_italy/cork_oak_large_1', 13.9 },
+  },
+  nz_pine = {
+    { WCA .. 'trees/trees_conifer/pine_radiata_small', 8.6 }, { WCA .. 'trees/trees_conifer/pine_radiata_forest', 13.3 },
+    { WCA .. 'trees/trees_conifer/pine_radiata_large', 13.2 }, { WCA .. 'trees/trees_conifer/pine_radiata_weathered', 13.2 },
+  },
+  nz_palm = {
+    { JRI .. 'trees/trees_palm/palm_small', 8.9 }, { JRI .. 'trees/trees_palm/palm_short', 9.1 },
+    { JRI .. 'trees/trees_palm/palm_medium', 18.0 }, { JRI .. 'trees/trees_palm/palm_tall', 25.3 },
+  },
+  nz_shrub_north = {
+    { HIR .. 'groundcover/lush_ferns_02_a', 0.62 }, { HIR .. 'groundcover/lush_ferns_02_b', 0.75 },
+    { HIR .. 'groundcover/lush_ferns_01_a', 1.0 }, { HIR .. 'groundcover/lush_ferns_01_b', 1.49 },
+    { JRI .. 'trees/bush_tropical_1/tro_tree_1_bush_large', 3.3 }, { JRI .. 'trees/bush_tropical_1/tro_bush_small', 3.9 },
+  },
+  nz_shrub_south = {
+    { HIR .. 'groundcover/lush_ferns_02_a', 0.62 }, { HIR .. 'groundcover/lush_ferns_02_b', 0.75 },
+    { HIR .. 'groundcover/lush_ferns_01_a', 1.0 }, { HIR .. 'groundcover/lush_ferns_01_b', 1.49 },
+    { IT .. 'trees/trees_italy/fluffy_bush', 2.5 }, { IT .. 'trees/trees_italy/cork_oak_bush_medium', 3.0 },
+    { IT .. 'trees/trees_italy/holm_oak_bush', 5.9 },
+  },
+  nz_broadleaf_clump = {
+    { JRI .. 'trees/trees_tropical_2/tro_tree_2_filler', 20.2 }, { JRI .. 'trees/trees_tropical_2/tro_tree_2_filler_04', 24.2 },
+    { JRI .. 'trees/trees_tropical_2/tro_tree_2_filler_02', 29.9 },
   },
   -- Far clumps (server vegetation.CLUMP_OF, GitHub #1074): one item for a forest square's 4-8 trees, shown only
   -- beyond CLUMP_M (FAR_ONLY) where those trees are not (rows with a negative scale). The stock maps' own forest
@@ -913,6 +997,7 @@ local foci = {}         -- other vehicles' collision foci { x, y, r, trees } (M.
 local dirty = true      -- a tree pass has work (M.update: a pass with none is skipped)
 local retirePending, retireAnchor = false, nil
 local lastPass = nil    -- { anchor, x, y, vx, vy, clock } of the last full pass (M.update)
+local passMark = {}     -- (lastPass's table, kept while lastPass is nil after a reset)
 local ghostSince = nil               -- since the last rebase that left ghost tiles (M.transform)
 local types = {}        -- "shape" / "shape#n" (not solid) -> TSForestItemData
 local pop = {}          -- shape -> its items in the level
@@ -1272,7 +1357,7 @@ function M.pick(group, h, rank, scale)
       end
     end
   end
-  return v[1], math.max(0.3, math.min(2.5, h / v[2]))
+  return v[1], math.max(SCALE_MIN, math.min(SCALE_MAX, h / v[2])), v[2]
 end
 
 local GROUPS = { 'deciduous', 'conifer', 'shrub', 'rock' }
@@ -1379,7 +1464,12 @@ local function shapeOf(t, i)
     leftSignalReady = ok and made or false
     if not leftSignalReady then log('W', 'beamngEarth.trees', 'left signal shape: ' .. tostring(made)) end
   end
-  s, sc = M.pick(g, f[b + F_HEIGHT], f[b + F_RANK], f[b + F_SCALE])
+  local meshH
+  s, sc, meshH = M.pick(g, f[b + F_HEIGHT], f[b + F_RANK], f[b + F_SCALE])
+  if M.TREE_GROUPS[g] and meshH and M.isSapling(sc * meshH, meshH) then
+    t.sapling = t.sapling or {}
+    t.sapling[i] = true
+  end
   if M.bareMap and not FR_CROP_GROUPS[g] then s = M.bareMap(s, f[b + F_RANK]) end
   s = spelled(s, (M.ONE_SPELLING[g] or (g:sub(1, 5) == 'speed')) and 0 or spellingFor(s, t.variant))
   t.shapes[i], t.scales[i] = s, sc
@@ -1526,7 +1616,16 @@ local function allow(shape)
 end
 
 -- A tile's items as a flat array (STRIDE numbers each, or more: stride), shown from the next update on.
-local function addTile(anchorId, tileKey, flat, stride, groups, geo, count)
+local function registerNzCaps()
+  nzCapsOn = true
+  for _, g in ipairs(NZ_CAP_GROUPS) do
+    local cap = M.NZ_CAPS[g]
+    M.GROUP_MAX_M[g] = cap
+  end
+  for _, ot in pairs(tiles) do ot.maxCap = nil end
+end
+
+local function addTile(anchorId, tileKey, flat, stride, groups, geo, count, nzSparse)
   local key = geo and ('g:' .. tostring(tileKey)) or (anchorId .. ':' .. tostring(tileKey))
   local old = tiles[key]
   local tx, ty = tostring(tileKey):match('(%-?%d+)_(%-?%d+)$')
@@ -1551,6 +1650,12 @@ local function addTile(anchorId, tileKey, flat, stride, groups, geo, count)
   -- Flush the old handles under the frame budget before using the new row indices.
   if old and (old.flush or t.furn and old.drop and next(old.made) ~= nil) then t.flush = true end
   if t.flush or (not t.geo and anchorId ~= retireAnchor) then retirePending = true end
+  if not nzCapsOn and t.groups then
+    local names = t.groups
+    for i = 1, #names do
+      if M.NZ_CAPS[names[i]] and (nzSparse or M.tileHasGroup(t, names[i])) then registerNzCaps(); break end
+    end
+  end
   setTile(key, t)
   dirty = true
   if M.onKeepupTile then M.onKeepupTile(key, t) end       -- (keepup.lua: a debug recorder, off unless a tool starts it)
@@ -1597,10 +1702,10 @@ function M.onTile(msg, currentAnchor, anchorObj, far)
   if ok and type(data) == 'table' and type(data.flat) == 'table' and stride and stride >= M.STRIDE
       and stride == math.floor(stride) then
     local flat, count = M.packFlat(data.flat, stride)
-    addTile(msg.anchorId, msg.key, flat, stride, data.groups, geo, count)
+    addTile(msg.anchorId, msg.key, flat, stride, data.groups, geo, count, data.nzp == 1)
   elseif ok and type(data) == 'table' and type(data.items) == 'table' then
     local flat, count = M.flatten(data.items, M.STRIDE)
-    addTile(msg.anchorId, msg.key, flat, M.STRIDE, data.groups, geo, count)
+    addTile(msg.anchorId, msg.key, flat, M.STRIDE, data.groups, geo, count, data.nzp == 1)
   else
     M.errors = M.errors + 1
     return
@@ -1726,6 +1831,9 @@ M.tileThreshold = tileThreshold
 -- its graph changes, a few times a minute while driving: all 5,300 tiles of a drive through LA rescanned each time
 -- kept the tree passes at their time limit, the new tiles' trees waiting behind (2026-11-02).
 M.suppress = nil
+-- (M.suppressGroups: the groups M.suppress can hide, set with it; nil: any. A row of another group skips it, and its
+-- geotile placement, before the call: tq549)
+M.suppressGroups = nil
 -- M.hiders[name](group, x, y, anchor) -> true hides one too, for the other modules that need it (townsigns.lua: the
 -- trees in front of a town sign), each under its own name; M.refreshNear re-runs the rows of the tiles near a spot
 -- that changed.
@@ -1734,7 +1842,8 @@ local function hidden(g, x, y, anchor, t, z)
   -- (M.suppress takes the anchor's world: navgraph's switchable heads. A geotile's items are in its own frame: placed
   -- first, else its static boom never matched the head that stands for it and both stood side by side, the user's
   -- report 21 at Fells Point, 2026-11-12, "Double traffic light")
-  if M.suppress then
+  local sg = M.suppressGroups
+  if M.suppress and (sg == nil or sg[g]) then
     local sx, sy = x, y
     if t and t.geo and t.pl then sx, sy = geotile.apply(t.pl, x, y, z or 0) end
     if M.suppress(g, sx, sy) then return true end
@@ -1818,6 +1927,11 @@ local function bandCapsUpdate()
   for i = n + 1, #bandCaps do bandCaps[i] = nil end
   table.sort(bandCaps, fartherFirst)
   for i = 1, n do bandSums[i] = bandSums[i - 1] + bandCaps[i] end
+end
+
+function M.bandCapsNow()
+  bandCapsUpdate()
+  return { unpack(bandCaps) }
 end
 
 local function groupCap(group)
@@ -2180,26 +2294,58 @@ function M.cliffGroundReady(t, i, support)
   return true
 end
 
+-- the distance from p to tile t's box (M.update's order)
+local function passBoxDist(p, t)
+  local h = t.half or 128
+  local dx = math.max(math.abs(p.x - t.cx) - h, 0)
+  local dy = math.max(math.abs(p.y - t.cy) - h, 0)
+  return math.sqrt(dx * dx + dy * dy)
+end
+
+-- (a pass with nothing to do: nothing dirty, the car and the view within RECHECK_M of the last full pass, under
+-- RECHECK_S since it)
+local function passSkips(anchorId, player, view)
+  return not dirty and not ghostSince and #foci == 0 and lastPass and lastPass.anchor == anchorId and player
+      and math.abs(player.x - lastPass.x) + math.abs(player.y - lastPass.y) < M.RECHECK_M
+      and (view and lastPass.vx and math.abs(view.x - lastPass.vx) + math.abs(view.y - lastPass.vy) < M.RECHECK_M
+        or not view and not lastPass.vx)
+      and lastPass.clock() < M.RECHECK_S * 1000
+end
+
 function M.update(anchorId, player, view, frameMs, fill, cover)
   local cliffSupport = nil
   if not next(tiles) then return end
   if frameMs and frameMs <= 0 then return end
   frameN = frameN + 1
   if frameN % M.EVERY_N ~= 0 then return end
-  local limit, elapsed = frameMs or M.FRAME_MS, M.clock()
+  local limit = frameMs or M.FRAME_MS
+  -- A skipped pass whose spare-Forest decision cannot read its time (the pool full, or the budget under
+  -- FOREST_CREATE_MS: topUpPool's test is false for any elapsed >= 0) returns before the pass's stopwatch (an hptimer
+  -- and a closure, ~100 B a skip: tq549). Any other pass starts it where it always did, before setup and the skip test,
+  -- so a skipped pass that may top up the pool charges setup and the skip test as before, and a full pass's budget
+  -- counts them too (Codex tq549 r1 P2: charging such a skip 0 ms made a Forest the old code deferred). (setup() does
+  -- nothing once ready, so the early test sees what the test below it would.)
+  if ready and (#pool >= M.spareWanted(frameMs, cover) or limit < FOREST_CREATE_MS)
+      and passSkips(anchorId, player, view) then
+    M.skipped = (M.skipped or 0) + 1      -- (diagnostics)
+    return
+  end
+  local elapsed = M.clock()
   if not setup() then return end
-  if not dirty and not ghostSince and #foci == 0 and lastPass and lastPass.anchor == anchorId and player
-      and math.abs(player.x - lastPass.x) + math.abs(player.y - lastPass.y) < M.RECHECK_M
-      and (view and lastPass.vx and math.abs(view.x - lastPass.vx) + math.abs(view.y - lastPass.vy) < M.RECHECK_M
-        or not view and not lastPass.vx)
-      and lastPass.clock() < M.RECHECK_S * 1000 then
+  if passSkips(anchorId, player, view) then
     M.skipped = (M.skipped or 0) + 1      -- (diagnostics)
     topUpPool(frameMs, cover, elapsed)
     return
   end
   dirty = false                           -- (set again below by anything this pass leaves undone)
-  lastPass = player and { anchor = anchorId, x = player.x, y = player.y, vx = view and view.x, vy = view and view.y,
-    clock = stopwatch.new() } or nil
+  if player then
+    passMark.anchor, passMark.x, passMark.y = anchorId, player.x, player.y
+    passMark.vx, passMark.vy = view and view.x, view and view.y
+    passMark.clock = stopwatch.new()
+    lastPass = passMark
+  else
+    lastPass = nil
+  end
   local budget = M.PER_FRAME * M.EVERY_N
   -- the previous pass's work, for a hitch's context (core.perfContext: the engine's tick pays for a pass's Forest
   -- changes, 0.5 us an item of every shape touched; a repeatable 136-612 ms tick beside a Manhattan park, 2026-11-08)
@@ -2261,12 +2407,7 @@ function M.update(anchorId, player, view, frameMs, fill, cover)
   -- pass, sorted as plain numbers (orderKey) by the default `<`. A table per tile, every tile sorted with a Lua
   -- comparator, cost ~4 ms a pass and 580 KB of garbage over the 5,500 tiles of a drive through LA (2026-11-02),
   -- outside the tree frame's time limit: every third frame ~10 ms, which the frame pacer spread over every frame.
-  local function boxDist(p, t)
-    local h = t.half or 128
-    local dx = math.max(math.abs(p.x - t.cx) - h, 0)
-    local dy = math.max(math.abs(p.y - t.cy) - h, 0)
-    return math.sqrt(dx * dx + dy * dy)
-  end
+  local boxDist = passBoxDist             -- (one function, not a closure a pass: tq549)
   -- behind the moving car (BEHIND_M above; the heading roads.lua keeps): no solid items
   local okR, roadsM = pcall(require, 'beamngEarth/roads')
   local bdir = okR and type(roadsM) == 'table' and roadsM.behindDir and roadsM.behindDir() or nil
@@ -2544,6 +2685,17 @@ function M.update(anchorId, player, view, frameMs, fill, cover)
             solid = false
           end
         end
+        -- A sapling (t.sapling, by its drawn height) is not solid. Tested last, and only for a row not solid now: an
+        -- item kept solid from an older payload of this tile (the tile sent again under the same key, its row now a
+        -- sapling) stays solid, as on dev: re-made, its collider would leave only at a rebuild boxed at the NEW row's
+        -- position, while the old one stayed, invisible, where it was. A sapling is never made solid, so t.solid[i]
+        -- with t.sapling[i] comes only from such a resend. So shapeOf runs here only where the item is re-made below
+        -- anyway: an unchanged resend of solid trees picks no mesh (shapeOf's cache is the tile's: empty after a
+        -- resend; Codex r3 P2, 18,000 rows took 8 ms against dev's 0.5).
+        if solid and M.TREE_GROUPS[g] and r < want and t.solid[i] ~= true then
+          shapeOf(t, i)           -- (cached: the mesh and scale the item is made with, t.sapling by its drawn height)
+          if t.sapling and t.sapling[i] then solid = false end
+        end
         if r < want and (not t.made[i] or (t.solid[i] == true) ~= solid) then
           local sh, sc = shapeOf(t, i)
           if budget <= 0 then stop(t, i, skipped, want, band, near); return end
@@ -2637,6 +2789,13 @@ function M.clear()
   retirePending, retireAnchor = false, nil
   travel = { total = 0 }
   liveItems = 0
+  if nzCapsOn then          -- (New Zealand's shrub caps: back to the registry as loaded, until an NZ tile comes again)
+    nzCapsOn = false
+    for _, g in ipairs(NZ_CAP_GROUPS) do
+      M.GROUP_MAX_M[g] = nil
+
+    end
+  end
 end
 
 -- Level end: the level deletes its objects itself.

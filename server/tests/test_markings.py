@@ -12,6 +12,20 @@ import markings  # noqa: E402
 import roads  # noqa: E402
 
 
+class ProjectionBatchTest(unittest.TestCase):
+    def test_bitwise_against_individual_queries(self):
+        import markings
+        random = np.random.default_rng(421)
+        for length in (2, 7, 97, 310):
+            p = random.random((length, 3))
+            p[0] = p[1]
+            x = random.random((301, 3))
+            q, d = markings._nearest_batch(p, x)
+            individual = [markings._nearest(p, row) for row in x]
+            np.testing.assert_array_equal(q, [a for a, _ in individual])
+            np.testing.assert_array_equal(d, [b for _, b in individual])
+
+
 class StyleTest(unittest.TestCase):
     def test_countries(self):
         self.assertEqual(markings.style("US").centre, "line_yellow")

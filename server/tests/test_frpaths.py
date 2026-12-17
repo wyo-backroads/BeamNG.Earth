@@ -191,7 +191,9 @@ class FrenchPaths(unittest.TestCase):
         pl, key = planner(f), Cell()
         pl.md.cell.side_effect = OSError("offline")
         with revisit.scope() as attempt:
-            self.assertEqual(frpaths.indexes(pl, [key]), [])
+            for _ in range(15):
+                self.assertEqual(frpaths.indexes(pl, [key]), [])
+            self.assertEqual(pl.md.cell.call_count, 1)
         self.assertFalse(attempt.complete)
         pl.md.cell.side_effect = None
 

@@ -23,18 +23,21 @@ function M.configure(flags)
     log('E', 'beamngEarth.cliffmaterials', 'Cliff materials are unavailable; reinstall the mod with the cliff flags enabled.')
     return
   end
-  local ground = true
-  for _, file in ipairs({'sources.json', 'detail.data.dds', 'normal.dds', 'ao.data.dds', 'roughness.data.dds'}) do
-    if not FS:fileExists(GROUND..file) then ground = false; break end
-  end
+  local ground = require('beamngEarth/cliffcontact').directory('ground', flags.groundSet,
+    {'detail.data.dds','normal.normal.dds','ao.data.dds','roughness.data.dds'})
   local selected = {}
   for name, material in pairs(materials) do
     if enabled(name, flags) then
-      if not ground then
+      do
         for _, stage in ipairs(material.Stages or {}) do
           for map, strength in pairs(DETAIL) do
             if type(stage[map]) == 'string' and stage[map]:sub(1, #GROUND) == GROUND then
-              stage[map], stage[strength] = '', 0
+              if ground then
+                local name = stage[map]:sub(#GROUND+1)
+                stage[map] = ground..(name=='normal.dds' and 'normal.normal.dds' or name)
+              else
+                stage[map], stage[strength] = '', 0
+              end
             end
           end
         end
@@ -45,11 +48,23 @@ function M.configure(flags)
   if not ground then
     log('W', 'beamngEarth.cliffmaterials', 'Private ground detail is unavailable; using authored cliff maps without that decoration.')
   end
-  local path = ROOT..'cliff_session.materials.json'
+  local path = ROOT..'cliff_session_'..(ground and flags.groundSet or 'base')
+    ..(flags.natural and '_n' or '')..(flags.roadCuts and '_r' or '')..'.materials.json'
   local encoded = jsonEncode(selected)
   FS:directoryCreate(ROOT, true)
   if readFile(path) ~= encoded then writeFile(path, encoded) end
-  loadJsonMaterialsFile(path)
+  if readFile(path)~=encoded then
+    log('E','beamngEarth.cliffmaterials','Incomplete session material file')
+    return
+  end
+  if M.registered==encoded and scenetree then
+    local present = true
+    for name in pairs(selected) do
+      if not scenetree.findObject(name) then present=false; break end
+    end
+    if present then return end
+  end
+  if loadJsonMaterialsFile(path)~=false then M.registered=encoded end
 end
 
 return M

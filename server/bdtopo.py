@@ -544,6 +544,8 @@ class Source:
         import json
         lon0, lat0, lon1, lat1 = key.bounds()
         feats = []
+        import roadz
+        nm = None
         for page in range(PAGES):
             url = (f"{WFS_URL}?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=BDTOPO_V3:batiment"
                    f"&PROPERTYNAME={FIELDS}&BBOX={lon0:.6f},{lat0:.6f},{lon1:.6f},{lat1:.6f},CRS:84&SRSNAME=CRS:84"
@@ -555,9 +557,11 @@ class Source:
             with self._lock:
                 self.stats["requests"] += 1
                 self.stats["bytes"] += len(res.body)
-            got = json.loads(body.decode("utf-8")).get("features") or []
+            got, matched = roadz.wfs_page(json.loads(body.decode("utf-8")), page * PAGE, PAGE)
             feats += got
+            nm = roadz.wfs_matched(nm, matched, len(feats))
             if len(got) < PAGE:
+                roadz.wfs_done(nm, len(feats))
                 return feats
         raise IOError(f"bdtopo {key}: more than {PAGES * PAGE} buildings")
 

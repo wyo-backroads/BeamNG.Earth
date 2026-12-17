@@ -5,32 +5,29 @@
   <div class="earth-side">
     <BngCardHeading>BeamNG.Earth</BngCardHeading>
     <div class="earth-status" :class="'is-' + bannerLevel">{{ bannerText || connectionText }}</div>
-    <div v-if="update" class="earth-update">
-      <span>Update: {{ update.latest }} (you have {{ update.current }})</span>
-      <BngButton :accent="ACCENTS.outlined" @click="openUpdate">Download page</BngButton>
-    </div>
     <div class="earth-loading">{{ statusText }}</div>
     <div v-if="offLevel" class="earth-offlevel">Not on the BeamNG.Earth level: graphics and world settings are saved
       and take effect when you load it.</div>
 
     <div class="earth-help">
-      <div class="earth-help-title">{{ help ? help.name : "" }}</div>
-      <div class="earth-help-text">{{ help ? help.desc : "Point at a setting to see what it does." }}</div>
-      <div v-if="help && help.note" class="earth-note">{{ help.note }}</div>
+      <div class="earth-help-title">{{ help ? localized(help.name) : "" }}</div>
+      <div class="earth-help-text">{{ help ? localized(help.desc) : "Point at a setting to see what it does." }}</div>
+      <div v-if="help && help.note" class="earth-note">{{ localized(help.note) }}</div>
     </div>
 
     <div class="earth-side-buttons">
-      <BngButton :accent="ACCENTS.outlined" @click="showWelcome">Welcome page</BngButton>
-      <BngButton v-if="back" :accent="ACCENTS.main" @click="close">Back</BngButton>
+      <BngButton :accent="ACCENTS.outlined" @click="showWelcome">{{ localized('Welcome page') }}</BngButton>
+      <BngButton v-if="back" :accent="ACCENTS.main" @click="close">{{ localized('Back') }}</BngButton>
     </div>
   </div>
 </template>
 
 <script setup>
+import { localized } from "./earthSettingsStore.js"
 import { onMounted, onUnmounted } from "vue"
 import { BngButton, BngCardHeading, ACCENTS } from "@/common/components/base"
 import {
-  help, update, bannerText, bannerLevel, connectionText, statusText, offLevel, openUpdate, showWelcome, close,
+  help, bannerText, bannerLevel, connectionText, statusText, offLevel, showWelcome, close,
   startPolling, stopPolling,
 } from "./earthSettingsStore.js"
 
@@ -71,7 +68,6 @@ onUnmounted(stopPolling)
   color: var(--bng-orange-300, #fa3);
 }
 
-.earth-update { display: flex; align-items: center; justify-content: space-between; gap: 0.5em; }
 
 .earth-help {
   flex: 1 1 auto;

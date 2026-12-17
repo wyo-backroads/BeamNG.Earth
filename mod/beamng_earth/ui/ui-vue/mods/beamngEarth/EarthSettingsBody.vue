@@ -3,7 +3,7 @@
        rows, the game's own BngRow / BngSelect / BngSwitch ... Shown in the pause menu's BeamNG.Earth tab
        (EarthSettingsPage.vue) and in the full settings page (EarthSettings.vue). -->
   <div class="earth-main">
-    <BngCardHeading>{{ category.name }}</BngCardHeading>
+    <BngCardHeading>{{ localized(category.name) }}</BngCardHeading>
     <div v-if="category.intro" class="earth-intro">{{ category.intro }}</div>
 
     <!-- Restart world server: a setting read only at the server's start differs from its start-time value, or a restart
@@ -33,7 +33,7 @@
           @click="setQuality(p.id)"
           @mouseenter="setHelp(p)"
           @focusin="setHelp(p)"
-        >{{ p.name }}</BngButton>
+        >{{ localized(p.name) }}</BngButton>
       </div>
       <div class="earth-intro">
         {{ config.quality === "custom" ? "Custom: your own mix of the settings below." : presetLine }}
@@ -51,7 +51,7 @@
       @mouseenter="setHelp(item)"
       @focusin="setHelp(item)"
     >
-      <template #label>{{ item.name }}</template>
+      <template #label>{{ localized(item.name) }}</template>
 
       <BngSelect
         v-if="item.type === 'select'"
@@ -109,7 +109,7 @@
           @keydown.enter="openLink('https://github.com/' + c.login)"
         >{{ c.login }}</span>
       </div>
-      <BngButton v-else-if="item.type === 'feedback'" :accent="ACCENTS.outlined" @click="openFeedback(item.what)">{{ item.label }}</BngButton>
+      <BngButton v-else-if="item.type === 'feedback'" :accent="ACCENTS.outlined" @click="openFeedback(item.what)">{{ localized(item.label) }}</BngButton>
 
       <!-- Clear cache: asks in the row first -->
       <div v-else-if="item.type === 'action'" class="earth-inline">
@@ -163,6 +163,7 @@
 </template>
 
 <script setup>
+import { localized } from "./earthSettingsStore.js"
 import { computed, reactive, watch, nextTick } from "vue"
 import { BngButton, BngSwitch, BngSlider, BngInput, BngSelect, BngRow, BngCardHeading, ACCENTS } from "@/common/components/base"
 import {

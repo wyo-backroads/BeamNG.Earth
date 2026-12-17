@@ -30,6 +30,7 @@ import time
 
 import numpy as np
 import dmath
+import frperf
 import dnp
 
 import secrossings
@@ -853,6 +854,7 @@ def plan_elev(la, lo):
     return st.lids.apply(la, lo, z) if getattr(st, "lids", None) is not None else z
 
 
+@frperf.timed("veg_geo")
 def veg_geo(aid, lat, lon, zoom, gx, gy, out_dir, vfs_dir, flat=False):
     """earthd.Server.build_veg_geo in this process (the road tiles' processes): geotile (gx, gy)'s trees, bushes and
     rocks written to out_dir: (vfs path, n, frame (lat, lon), pivot) or None. In the server's process they were ~35
@@ -944,6 +946,7 @@ def _take_pads(fuel_pads):
         _s.surface.add_fuel_pads(fuel_pads or ())
 
 
+@frperf.timed("build")
 def build(aid, lat, lon, hm_zoom, q, cx, cy, size, out_dir, name, ter_name=None, fuel_pads=None, provisional=False,
           ground_at=(0.0, 0.0)):
     """_build, given up (pools.Abandoned) once a teleport leaves anchor aid (_abandon_check)."""
@@ -1517,6 +1520,7 @@ def roads_tile(aid, lat, lon, zoom, tx, ty, out_dir, vfs_dir, sidewalks, lift, b
 STACK_DUMP_S = float(os.environ.get("BNGE_STACK_DUMP_S", "") or 75.0)   # s before a slow tile's stacks go to the log
 
 
+@frperf.timed("signs_tile")
 def signs_tile(aid, lat, lon, zoom, tx, ty, out_dir, vfs_dir, left_hand=False, mph=True, country=None, dirs=False,
                rsigns=False, dej=False, towns_on=False):
     """signstream.build_tile here: the highway signs of a road tile the mod has (from cody196's PR #363), in a road
@@ -1852,6 +1856,8 @@ def _stage_clock():
 
     def mark(name):
         t = time.perf_counter()
+        if frperf.ENABLED:
+            frperf.stage(name, t - clock[0])
         stages[name] = stages.get(name, 0.0) + t - clock[0]
         clock[0] = t
         if xproc._cancelled():          # (a teleport left its place: _abandon_check)

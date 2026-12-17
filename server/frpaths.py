@@ -104,6 +104,7 @@ def indexes(planner, keys):
         return []
     import revisit
     import roads
+    build = revisit.active_build()
     result = []
     for key in keys:
         if not hasattr(key, "bounds"):
@@ -121,10 +122,24 @@ def indexes(planner, keys):
                 if entry[0] is not None:
                     result.append(entry[0])
                 continue
+            if build is not None:
+                misses = planner.__dict__.setdefault("_path_misses", OrderedDict())
+                last = misses.get(key)
+                if last and last[0] is build and time.monotonic() < last[1]:
+                    revisit.fault(here=True)
+                    continue
         before = revisit.thread_faults(), revisit.thread_lidar_faults()
         try:
             feats = planner.md.cell(key, layers=("roads",), kind="demand").layers.get("roads")
         except Exception as exc:
+            # Failed reads are never complete. Coalesce bursts within this
+            # attempt only. A new generation can immediately observe recovery.
+            if build is not None and isinstance(exc, (OSError, TimeoutError)):
+                with planner.lock:
+                    misses[key] = (build, time.monotonic() + 0.5)
+                    misses.move_to_end(key)
+                    while len(misses) > MAX_CELLS:
+                        misses.popitem(last=False)
             log.debug("path layer %s unavailable: %s", key, exc)
             revisit.fault(here=True)
             continue

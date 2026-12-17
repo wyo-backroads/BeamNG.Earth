@@ -281,7 +281,7 @@ class FakeFetcher:
         time.sleep(self.delay)
         if self.fail:
             raise IOError("offline")
-        return Res(json.dumps({"features": self.features}).encode())
+        return Res(json.dumps({"type": "FeatureCollection", "features": self.features}).encode())
 
 
 class SourceTest(unittest.TestCase):

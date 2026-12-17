@@ -317,7 +317,11 @@ def project_parts(patches, ground_at):
 
 def write(path, part):
     import cdae
+    import os
+    # Diagnostic B changes only this material slot. The BNE_* switch is part
+    # of revisit and block cache keys. Bank skins have a separate writer.
+    material = "rocks_desert_ca" if os.getenv("BNE_FR_CLIFF_MODE") == "B" else MATERIAL
     strip, colors = part
     return cdae.write(str(path), strip.positions, strip.tris, uvs=strip.uvs, uvs2=strip.uvs2,
-                      normals=strip.normals, colors=colors, material=MATERIAL,
+                      normals=strip.normals, colors=colors, material=material,
                       object_name='cliffContact', tangent_uvs=strip.uvs, close=False)

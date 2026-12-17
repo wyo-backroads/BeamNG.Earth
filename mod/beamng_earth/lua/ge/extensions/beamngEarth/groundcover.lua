@@ -104,6 +104,8 @@ M.SOURCES = {
           items = '/art/beamngEarth/groundcover/plants.items.json' },
   island = { materials = SI .. 'art/shapes/groundcover/main.materials.json',
              items = SI .. 'main/MissionGroup/Level_objects/vegetation/items.level.json' },
+  hirochi_floor = { materials = HIROCHI .. 'art/shapes/groundcover/main.materials.json',
+            items = HIROCHI .. 'main/MissionGroup/vegetation/terrain_forest_floor/items.level.json' },
 }
 local function list(v) return type(v) == 'table' and v or { v } end
 
@@ -566,6 +568,9 @@ function M.budget(planned, defs)
   return n
 end
 
+-- The bush floor's layer: its definitions are read only once a block lists it (New Zealand's tree cover alone), and one
+-- that cannot be made leaves the rest of the ground cover as it is.
+M.BUSH = 'bngEarthGroundBush'
 M.PREFIX = 'bngEarthGC_'
 -- set on every object after the stock fields (see the header)
 M.PLACEMENT = { { 'useNewPlacement', '1' }, { 'useNewPlacementGpu', '0' } }
@@ -617,6 +622,7 @@ end
 -- The stock definitions of one source by name, from its items files (one JSON object per line).
 local function readDefs(source)
   local want = {}
+  for _, d in ipairs(M.BUSH_DEFS) do if d.source == source then want[d.src] = true end end
   for _, d in ipairs(M.DEFS) do if d.source == source then want[d.src] = true end end
   if overhaulActive then
     for _, profileDefs in pairs(M.PROFILES) do
@@ -744,6 +750,36 @@ local function makeOne(e, def)
 end
 
 -- Preserve the released objects and counts with the overhaul disabled.
+-- Fern and bush layers are exclusive to imported NZ tree cover.
+M.BUSH = 'bngEarthGroundBush'
+M.BUSH_DEFS = {
+  { source = 'jri', src = 'forest_plants', layer = M.BUSH, share = .04 },
+  { source = 'jri', src = 'Forest_bushes', layer = M.BUSH, share = .06 },
+  { source = 'jri', src = 'Forest_bushes2', layer = M.BUSH, share = .12 },
+  { source = 'hirochi_floor', src = 'fern1', layer = M.BUSH, share = .08 },
+}
+local unavailable = {}
+function M.leaveLayers() lastBlock = {} end
+function M.layerState() return lastBlock ~= nil and lastBlock[M.BUSH] == true end
+function M.restoreLayers(previous)
+  lastBlock = lastBlock or {}
+  lastBlock[M.BUSH] = previous or nil
+end
+local function ensureBush()
+  if not lastBlock or not lastBlock[M.BUSH] then return end
+  for _, e in ipairs(M.BUSH_DEFS) do
+    local id = 'nz_' .. e.src
+    if not made[id] and not unavailable[e.source] then
+      e.name = id
+      local ok, err = pcall(function()
+        local def = source(e.source)[e.src]
+        if def then makeOne(e, def); made[id] = true end
+      end)
+      if not ok then unavailable[e.source] = true; lastError = tostring(err); log('W','beamngEarth.groundcover',lastError) end
+    end
+  end
+end
+
 local function ensureLegacy()
   if not M.enabled or #created > 0 then return #created > 0 end
   if not scenetree.MissionGroup then return false end
@@ -757,11 +793,7 @@ local function ensureLegacy()
       end
     end
   end)
-  if not ok then
-    lastError = tostring(err)
-    log('W', 'beamngEarth', 'ground cover: ' .. lastError)
-    removeAll()
-  end
+  if not ok then lastError = tostring(err) end
   return #created > 0
 end
 
@@ -778,7 +810,6 @@ function M.ensure(materials)
     seen, lastBlock, month = nil, nil, nil
     overhaulActive, frenchActive = mode, french
   end
-  if not overhaulActive then return ensureLegacy() end
   if type(materials) == 'table' then
     lastBlock = {}
     for _, m in ipairs(materials) do lastBlock[type(m) == 'table' and m[1] or m] = true end
@@ -786,6 +817,7 @@ function M.ensure(materials)
   end
   if not M.enabled then return #created > 0 end
   if not scenetree.MissionGroup then return false end
+  if not overhaulActive then ensureLegacy(); ensureBush(); return #created > 0 end
   if #created == 0 then
     month = currentMonth()
     if not keepSeen then
@@ -793,6 +825,7 @@ function M.ensure(materials)
       if seen then for l in pairs(lastBlock) do seen[l] = true end end
     end
   end
+  ensureBush()
   -- (each entry on its own: a stock file missing in some game version costs that plant only)
   for _, e in ipairs(M.plan(profile, month, frenchActive, frenchNearDensity)) do
     local id = e.name or e.id or e.src
@@ -929,6 +962,7 @@ end
 -- The level ended (its objects are gone with it, the stock materials loaded for it too: a level started again in
 -- the same game session found no m_grass_* / wca_groundcover and drew no grass, 2026-10-19).
 function M.reset()
+  unavailable = {}
   frenchNearDensity, landscape = 1, nil
   created, requested = {}, 0
   made = {}
@@ -940,6 +974,7 @@ function M.reset()
   overhaulActive, frenchActive = false, false
   profile = 'generic'
   climate = { k = nil, biome = nil }
+  bushSeen, bushMade, unreadable = false, false, {}
 end
 
 -- A teleport or a floating-origin rebase moved the world under the grass: make the objects again

@@ -20,7 +20,14 @@ TINY_GB = 13.0              # ... and below this (an 8 or 12 GB PC) its smaller 
 # decoding them again (sampled on a Steam Deck, 2026-10-20)
 SMALL_DEM_TILES = 192       # decoded 512² float32 DEM tiles (1 MB each)
 SMALL_WALL_CELLS = 12       # cells of building walls for the street widths (roadwidth.WALL_CELLS, 48)
-SMALL_MAPDATA_MB = 160      # decoded map data layers (mapdata.MEM_MB, 256): a road tile's cells still fit
+SMALL_MAPDATA_MB = 384      # decoded map data layers (mapdata.MEM_MB, 256; 160 until 2026-12-10): a road tile's cells fit, and so
+                            # do the layers of the neighbouring ones. At 160 a cold Paris re-decoded 20,000 layers in 15 minutes
+                            # (a Steam Deck's decode_s 1,622 -> 739, settled -38 %; a PC small arm -43 %), at 384 the server's
+                            # peak the same (tq473 knee, 160/256/384/512: 512 only +300 MB for little more). The desktop tier
+                            # never keeps less (apply: max with it). Only a Steam Deck (14.8 GB) is measured: from SMALL_BIG_GB of RAM
+                            # (a machine of 13.0 up to, not including, 14.0 GB, or an unknown RAM, keeps SMALL_LOW_MAPDATA_MB)
+SMALL_BIG_GB = 14.0         # from this much RAM the small tier's SMALL_MAPDATA_MB (below, down to TINY_GB: the old size)
+SMALL_LOW_MAPDATA_MB = 160  # (the small tier's size before 2026-12-10)
 TINY_DEM_TILES = 128
 TINY_MAPDATA_MB = 128       # (a Baltimore road tile's cells: ~124 MB)
 SMALL_ROAD_PROCESSES = 2    # road-tile processes (earthd ROAD_PROCESSES; with one the road tiles never caught up)
@@ -427,7 +434,8 @@ def apply(is_small=None):
         dem.MEM_TILES = EMERGENCY_DEM_TILES if emergency else LEAN_DEM_TILES if leanest else \
             TINY_DEM_TILES if tiny else SMALL_DEM_TILES
         mapdata.MEM_MB = EMERGENCY_MAPDATA_MB if emergency else LEAN_MAPDATA_MB if leanest else \
-            TINY_MAPDATA_MB if tiny else SMALL_MAPDATA_MB
+            TINY_MAPDATA_MB if tiny else \
+            SMALL_MAPDATA_MB if gb is not None and gb >= SMALL_BIG_GB else SMALL_LOW_MAPDATA_MB
         roadwidth.WALL_CELLS = LEAN_WALL_CELLS if leanest else SMALL_WALL_CELLS
         import roads
         roads.FACTS_MEM_KEPT = LEAN_FACTS_CELLS if leanest else SMALL_FACTS_CELLS   # (~0.5 MB a city cell's facts)
@@ -455,17 +463,25 @@ def apply(is_small=None):
             farfield.TEX_DEFAULT[cells] = tuple(min(t, far_tex) for t in tex)
     else:
         sizes = desktop_sizes()
-        if sizes:           # (the desktop tier by the RAM limit: a 32 GB PC: ~315 DEM tiles, 160 MB of map data)
+        if sizes:           # (the desktop tier by the RAM limit: a 32 GB PC: ~315 DEM tiles, the small tier's 384 MB of map data at least)
             import dem
             import mapdata
             dem.MEM_TILES = min(dem.MEM_TILES, sizes[0])
-            mapdata.MEM_MB = sizes[1]       # (the limit's: 384 at the 24 GB cap, above the module's 256)
+            mapdata.MEM_MB = max(sizes[1], SMALL_MAPDATA_MB)    # (the limit's: 384 at the 24 GB cap; never below the small tier's)
         import dem
         if dem.MIRROR_ZSTD:     # (a packed mirror's tiles are each process's own: dem.PACKED_MEM_TILES)
             dem.MEM_TILES = min(dem.MEM_TILES, dem.PACKED_MEM_TILES)
     if os.environ.get("BNGE_DEM_MEM_TILES"):        # (A/B: decoded DEM tiles kept per process)
         import dem
         dem.MEM_TILES = int(os.environ["BNGE_DEM_MEM_TILES"])
+    if os.environ.get("BNGE_MAPDATA_MB"):           # (A/B: decoded map-data layers MB kept per process)
+        import mapdata
+        try:
+            mb = int(os.environ["BNGE_MAPDATA_MB"])
+        except ValueError:              # (malformed: ignored, the tier's value stays)
+            mb = 0
+        if mb > 0:
+            mapdata.MEM_MB = mb
     # every machine: a desktop's server held 13-17 GB in its eleven processes (1-1.5 GB a worker, mostly freed memory
     # its 40-65 threads' arenas kept), next to the game; a 32 GB PC with 4 cores swapped (GitHub #496, 2026-10-30)
     _malloc_small()

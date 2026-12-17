@@ -172,8 +172,6 @@ local cacheInfo = nil         -- the server's last 'cache' message (download cac
 -- main chunk is at its 200 locals)
 local appPaths = nil          -- the server's last 'app_paths' (the cache folder, the BeamMP launcher; apppaths.py)
 local appPathAnswers = 0      -- how many of them answered a choice (the settings page tells a new answer by it)
-local updateInfo = nil       -- a newer version on GitHub: { current, latest, url } (server updates.py)
-local updateHidden = false   -- the notice closed for this session (its releases-page button)
 local cacheClears = 0         -- answers to a clear so far (the settings page waits for the next one)
 
 local function resetState()
@@ -284,6 +282,18 @@ local function defaultStart()
   return teleportTo(lat, lon, nil, 'start')
 end
 local function startTeleport()
+  local key = lastHello and lastHello.atlasDrive
+  if key then
+    lastHello.atlasDrive = nil
+    local entry = lastHello.driveUntil and os.time() <= lastHello.driveUntil and not beammp.inSession() and require('beamngEarth/atlas').find(key)
+    if entry and st.inOurLevel and not st.anchor then
+      local a = entry.spawn
+      if teleportTo(a.lat, a.lon, entry.name, 'tool', a.heading) then
+        st.atlas, st.atlasDeadline = entry, st.clock+90
+        return true
+      end
+    end
+  end
   local choice = levelinfo.chosen()
   local id = levelinfo.placeId(choice)
   local p = id and places.find(id)
@@ -404,9 +414,9 @@ local function loadBlock(tr, aid, allowShadowSkip)
   if warn then warnOnce('height', 'terrain height scale: ' .. warn) end
   local layers = (type(tr.layers) == 'table' and type(tr.materials) == 'table')
     and { masks = tr.layers, materials = tr.materials } or nil -- server --surface on (surface.py)
-  if layers then
-    groundcover.ensure(st.vegOverhaul and layers.materials or nil)
-  end
+  -- (the bush state follows the block only once it is installed: a failed import keeps the block in use and its floor)
+  local bushWas = groundcover.layerState()
+  if layers then groundcover.ensure(layers.materials) end
   -- Detail mode: the block's photo (server write_base; or its stand-in, write_quick_base: the far tiles' textures of
   -- its ground), else the level's flat base (false). nil (left as it was) kept the block before's photo on the
   -- materials, drawn on this block where it had moved: the ground of 128 m or more away, its painted roads beside the
@@ -429,6 +439,7 @@ local function loadBlock(tr, aid, allowShadowSkip)
   local ter = M.TER_SWAP and type(tr.ter) == 'string'
   if ter and terrain.swap(tr.ter, sq, maxH, x, y, tr.zBase, layers, base, baseSize, allowShadowSkip, tr.frenchGround) then
     M._rewetDrop(tr.ter)
+    if not layers then groundcover.leaveLayers() end
     st.blockLoads = (st.blockLoads or 0) + 1      -- (M.groundSerial)
     roads.terrainSwapped()      -- its collision follows by itself next frame: no other rebuild meanwhile
     groundcover.afterBlockChange()
@@ -443,9 +454,12 @@ local function loadBlock(tr, aid, allowShadowSkip)
   -- every block import / move drops all the grass on it; rebuild it before this frame is drawn
   groundcover.afterBlockChange()
   if ok then
+    if not layers then groundcover.leaveLayers() end
     st.blockLoads = (st.blockLoads or 0) + 1
     M._blockPhotoInstalled(base)
     st.blockMsg = tr
+  else
+    groundcover.restoreLayers(bushWas)
   end
   return ok, err
 end
@@ -1490,6 +1504,7 @@ local function onMessage(msg)
   elseif t == 'hello' then
     st.roadPatch = msg.roadPatch == 1
     if not st.roadPatch and M._roadstate and not M._roadstate.reset(true) then M._stopRoadState() end
+    M._frPerf = msg.frPerformance and {at=0,frames=0,total=0,peak=0} or nil
     M._cliffsAvailable = msg.cliffs and msg.cliffs.available == true or false
     M._cliffsDebug = msg.cliffs and msg.cliffs.debug == true or false     -- (server BNE_CLIFFS_DEBUG)
     require('beamngEarth/clifftalus').configure(msg.cliffs)
@@ -1524,6 +1539,7 @@ local function onMessage(msg)
     roads.setSession(msg.sessionId)   -- the road / building tiles' pooled shape files belong to this server
     lastHello = {}           -- the server's version and options, for the reports' hardware.json
     for k, v in pairs(msg) do if k ~= 'attribution' and type(v) ~= 'table' then lastHello[k] = v end end
+    if lastHello.atlasDrive then lastHello.driveUntil = os.time()+600 end
     -- road tiles belong to the session that sent them: a restarted server (anchor ids start again
     -- at 1) never drops the old session's tiles, so they stayed forever (2026-10-11: meshes of four
     -- sessions in the scene, some built by older code)
@@ -1963,6 +1979,9 @@ local function onMessage(msg)
   elseif t == 'towns_result' then            -- the modding API's towns (api.lua; server placenames.py)
     local api = rawget(_G, 'beamngEarth_api')
     if api and api._onTowns then api._onTowns(msg) end
+  elseif t == 'place_details_result' then    -- the modding API's place details (api.lua; server placedetails.py)
+    local api = rawget(_G, 'beamngEarth_api')
+    if api and api._onPlaceDetails then api._onPlaceDetails(msg) end
   elseif t == 'ground_result' then           -- the land's heights past the block (ground.lua; server earthd ground)
     local gm = package.loaded['beamngEarth/ground']
     if gm and gm.onResult then gm.onResult(msg) end
@@ -2018,19 +2037,6 @@ local function onMessage(msg)
   elseif t == 'credits' then
     -- the sources around the player (server credits.py): msg.near, msg.far, drawn by credits.lua
     credits.onMessage(msg)
-  elseif t == 'update' then
-    -- a newer version on GitHub (server updates.py): said once a session in game, and on the settings page
-    if type(msg.latest) == 'string' then
-      updateInfo = { current = tostring(msg.current or ''), latest = msg.latest, url = tostring(msg.url or ''),
-        dev = msg.dev == true }     -- (a development build: devbuild.lua)
-    end
-  elseif t == 'update_status' then
-    -- the "Update now" download (server selfupdate.py): progress, ready, error; shown in the update notice
-    if updateInfo then
-      updateInfo.status = { state = tostring(msg.state or ''), text = tostring(msg.text or ''),
-        done = tonumber(msg.done) or 0, total = tonumber(msg.total) or 0 }
-      if msg.state == 'ready' or msg.state == 'error' then updateHidden = false end
-    end
   elseif t == 'app_paths' then
     -- the settings page's "Cache folder" and "BeamMP launcher": the paths now, and the answer to the last choice
     local r = type(msg.result) == 'table' and msg.result or nil
@@ -2330,8 +2336,24 @@ local function updateWorld(dt)
   if st.placeFrames then
     st.placeFrames = st.placeFrames - 1
     if st.placeFrames <= 0 then
-      st.placeFrames = nil
-      placePlayer(st.placeZ)
+      if st.atlas then
+        local ok, z = pcall(require('beamngEarth/atlas').ready, st, M)
+        if ok and z and not beammp.inSession() then
+          st.atlas, st.placeFrames = nil, nil
+          placePlayer(z)
+          log('I','beamngEarth','Atlas drive placed')
+        elseif st.clock < st.atlasDeadline and not beammp.inSession() then
+          st.placeFrames = 5
+        else
+          st.atlas, st.placeFrames = nil, nil
+          log('W','beamngEarth','Atlas drive unavailable. Normal start or copy coordinates.')
+          if not beammp.inSession() then defaultStart() end
+          setStatus('Spotlight unavailable. Try normal play or Copy coordinates in Atlas.')
+        end
+      else
+        st.placeFrames = nil
+        placePlayer(st.placeZ)
+      end
     end
     return -- no rebase decisions while the player is being placed
   end
@@ -2826,11 +2848,6 @@ end
 
 -- The imgui window, the on-screen credits (one text draw; the attribution line until the server
 -- sends credits) and the connection banner (in our level or world only; hidden like the credits).
--- A newer version on GitHub (the server's update check, updates.py): a small window that stays until the player opens the
--- releases page (hidden for this session) or dismisses it (hidden until a newer version; settings updateDismissed). It was
--- a 15 s toast (the user, 2026-10-18: "Make it persistant and add a dismiss buttion or a buttion to open the releases
--- page").
-M.RELEASES_URL = 'https://github.com/TecnaGamer/BeamNG.Earth/releases/latest'
 -- A web page in the player's browser through the server (updates.open_page: only this project's pages, its Discord and
 -- Ko-fi, a GitHub profile): the game's openWebBrowser refuses every site outside its own domain filter, and does
 -- nothing in the native Linux build. Without a server, the game's own call. The settings page's About links.
@@ -2840,49 +2857,6 @@ function M.openPage(url)
   if openWebBrowser then pcall(openWebBrowser, url) end
   return false
 end
-local function drawUpdateNotice()
-  if updateHidden or not updateInfo or settings.get('updateDismissed') == tostring(updateInfo.latest) then return end
-  local im = ui_imgui
-  if not im then return end
-  local vp = im.GetMainViewport()
-  if vp then
-    -- the top left corner (the user, 2026-10-18)
-    im.SetNextWindowPos(im.ImVec2(vp.Pos.x + 12, vp.Pos.y + 12), im.Cond_Always, im.ImVec2(0, 0))
-  end
-  local flags = im.WindowFlags_AlwaysAutoResize + im.WindowFlags_NoCollapse + im.WindowFlags_NoSavedSettings
-    + im.WindowFlags_NoTitleBar
-  if im.Begin('BeamNG.Earth update##beamngEarthUpdate', nil, flags) then
-    im.Text(string.format('BeamNG.Earth %s%s is available (you have %s).', updateInfo.dev and 'development build ' or '',
-      tostring(updateInfo.latest), tostring(updateInfo.current)))
-    local us = updateInfo.status
-    if us and us.text ~= '' then
-      if us.state == 'progress' and us.total > 0 then
-        im.Text(string.format('%s %d of %d MB', us.text, math.floor(us.done / 1048576), math.floor(us.total / 1048576)))
-      else
-        im.TextWrapped(us.text)
-      end
-    end
-    -- the packaged app downloads and checks the new version itself (GitHub #140); a git copy pulls
-    if not (us and (us.state == 'progress' or us.state == 'ready')) and net.isConnected() then
-      if im.Button('Update now') then
-        updateInfo.status = { state = 'progress', text = 'Asking GitHub...', done = 0, total = 0 }
-        net.send({ type = 'update_now' })
-      end
-      im.SameLine()
-    end
-    if im.Button('Open releases page') then
-      local url = (updateInfo.url ~= '' and updateInfo.url) or M.RELEASES_URL
-      -- the server opens it (the game's openWebBrowser does nothing in the native Linux build); the game's own
-      -- call only without a server
-      M.openPage(url)
-      updateHidden = true
-    end
-    im.SameLine()
-    if im.Button('Dismiss') then settings.set('updateDismissed', tostring(updateInfo.latest)) end
-  end
-  im.End()
-end
-
 local beammpBroken = false   -- an error in the BeamMP window turns it off for the session
 local mpsessionBroken = false -- the same for the BeamMP session by area (mpsession.lua)
 -- Collision foci besides the vehicles' (collisionfoci.update's extra): the stored far cars about to come back
@@ -2931,16 +2905,10 @@ local function drawUi(dt)
     require('beamngEarth/minimaproads').hook()
     levelinfo.hookSpawnPois()
   end
-  if updateInfo and st.inOurLevel and st.active and not credits.hiddenByUi()
-      and (st.clock or 0) > (st.loadingUntil or 0) then
-    local ok, err = pcall(drawUpdateNotice)
-    if not ok then updateInfo = nil; log('E', 'beamngEarth', 'update notice: ' .. tostring(err)) end
-  end
   -- a development build's notice (devbuild.lua), below the update notice when that one is up
   if st.inOurLevel and st.active and not credits.hiddenByUi() and (st.clock or 0) > (st.loadingUntil or 0)
       and lastHello and M._devbuild.isDev(lastHello.appVersion) then
-    local up = updateInfo and not updateHidden and settings.get('updateDismissed') ~= tostring(updateInfo.latest)
-    local ok, err = pcall(M._devbuild.draw, lastHello.appVersion, settings, up and 120 or 12)
+    local ok, err = pcall(M._devbuild.draw, lastHello.appVersion, settings, 12)
     if not ok then lastHello.appVersion = nil; log('E', 'beamngEarth', 'dev build notice: ' .. tostring(err)) end
   end
 end
@@ -3269,7 +3237,30 @@ function M._psum.frame(ms, hrec)
   local summary = ps.mod.take(st.clock, perflog.takeDrops)
   if summary then net.send({ type = 'perf_summary', summary = summary }) end
 end
+function M._frSample(p)
+  local r, f = roads.status(), farfield.stats()
+  local contact = require('beamngEarth/cliffcontact')
+  local sample = { client=true, vegetation=st.vegOverhaul==true, distant=st.vegFar==true,
+    signs=settings.get('roadSigns'), cuts=settings.get('cliffRoadCuts'), natural=settings.get('naturalCliffs'),
+    frameMeanMs=p.total/p.frames, frameMaxMs=p.peak, frames=p.frames,
+    roadTiles=r.tiles, roadMeshes=r.roadMeshes, roadQueued=r.queued, roadDeleting=r.deleting, decks=r.decks,
+    buildingTiles=r.buildings, barriers=r.guardrailForestRows, solidAround=r.solidAround,
+    treeItems=trees.itemCount(), created=trees.made, removed=trees.removed,
+    farLive=f.live, farOld=f.old, farDeleting=f.deleting, farQueued=f.queued, farFailed=f.failed,
+    imports=f.imports, exactMiss=f.exactMiss, materials=f.materials, materialCreates=f.materialsCreated,
+    retexture=f.retex, spareTexels=f.spareTexels, contact=contact.ready, patches=M._enginepatches.states() }
+  log('I','beamngEarth','FR421 '..jsonEncode(sample))
+end
+
 local function perfFrame(ms, hrec)
+  local p = M._frPerf
+  if p then
+    p.frames, p.total, p.peak = p.frames+1, p.total+ms, math.max(p.peak,ms)
+    if st.clock>=p.at then
+      pcall(M._frSample,p)
+      p.at,p.frames,p.total,p.peak = st.clock+10,0,0,0
+    end
+  end
   local lines = perflog.frame(ms, st.clock, perfContext, hrec, marks, perfEngine)
   M._resourcewatch.tick(st.clock)
   pcall(M._psum.frame, ms, hrec)
@@ -3612,9 +3603,9 @@ local function onUpdate(dtReal, dtSim)
       t = mark('foci', t)
       ok, err = pcall(terrainpatch.update, dtReal, st.anchorId, collisionfoci.last, st.player, pb, net.send)
       if not ok then fociBroken = true; log('E', 'beamngEarth', 'terrain patches: ' .. tostring(err)) end
-      ok, err = pcall(require('beamngEarth/spaceclouds').update, dtReal, st.anchor, st.anchorId, net.send)
+      ok, err = pcall((M._spaceclouds or M._lazy('spaceclouds')).update, dtReal, st.anchor, st.anchorId, net.send)
       if not ok then log('E', 'beamngEarth', 'space clouds: ' .. tostring(err)) end
-      ok, err = pcall(require('beamngEarth/globe').update, dtReal, st.anchor, st.anchorId, net.send)
+      ok, err = pcall((M._globe or M._lazy('globe')).update, dtReal, st.anchor, st.anchorId, net.send)
       if not ok then log('E', 'beamngEarth', 'globe: ' .. tostring(err)) end
       ok, err = pcall(farcars.update, dtReal)
       if not ok then fociBroken = true; log('E', 'beamngEarth', 'far cars: ' .. tostring(err)) end
@@ -3629,12 +3620,12 @@ local function onUpdate(dtReal, dtSim)
     navgraph.update(st.anchorId, pb, gov)
     t = mark('navgraph', t)
     do
-      local ok, err = pcall(require('beamngEarth/rumble').update, dtReal, navgraph.currentGraph(), not st.paused)
+      local ok, err = pcall((M._rumble or M._lazy('rumble')).update, dtReal, navgraph.currentGraph(), not st.paused)
       if not ok then log('W', 'beamngEarth', 'rumble strips: ' .. tostring(err)) end
     end
     t = mark('rumble', t)
     do                              -- (traffic over the limit as the country drives: speeding.lua)
-      local ok, err = pcall(require('beamngEarth/speeding').update, dtReal, navgraph.currentGraph())
+      local ok, err = pcall((M._speeding or M._lazy('speeding')).update, dtReal, navgraph.currentGraph())
       if not ok then log('E', 'beamngEarth', 'speeding: ' .. tostring(err)) end
     end
     t = mark('speeding', t)
@@ -3645,7 +3636,7 @@ local function onUpdate(dtReal, dtSim)
         if not ok then log('E', 'beamngEarth', 'winter: ' .. tostring(err)) end
       end
     end
-    require('beamngEarth/minimaproads').update(navgraph.currentGraph())
+    (M._minimaproads or M._lazy('minimaproads')).update(navgraph.currentGraph())
     t = mark('minimaproads', t)
     do
       local ok, err = pcall(M._trafficvisuals.update, dtReal, dtSim, st, pb, gov)
@@ -3944,6 +3935,7 @@ end
 -- kind: 'teleport' (M.teleport) or 'start' (the level start's), for the recent places list; 'tool'
 -- (M.teleport with opts.record == false: test tools like tools/benchmark.lua) is not recorded
 teleportTo = function(lat, lon, name, kind, heading)
+  st.atlas = nil
   pcall(M._psum.mod.teleport)
   st.startHeading, st.headingFor = nil, nil   -- (only "Where you left off" sets the car's heading: the start's, below)
   lat, lon = tonumber(lat), tonumber(lon)
@@ -4188,7 +4180,6 @@ end
 -- The on-screen data credits in use: the server's (near + far), else the attribution line.
 function M.credits() return credits.text(creditsFallback) end
 -- The update the server found on GitHub ({ current, latest, url }) or nil (settings page).
-function M.updateInfo() return updateInfo end
 
 -- The download cache (server cache.py), for the settings page: the last usage the server sent (nil
 -- before any: no server, or one without a cache), and the page's requests to the server: the size cap
@@ -4721,6 +4712,13 @@ M.onExtensionLoaded = onExtensionLoaded
 M.onExtensionUnloaded = onExtensionUnloaded
 
 M._trafficvisuals = require('beamngEarth/trafficvisuals')
+-- The modules the frame update calls every frame, required the first time and kept in M._<name> (a require a module a
+-- frame, five a frame, for nothing: tq549). (core has no room for more locals; codeswap reloads core with them)
+function M._lazy(name)
+  local m = require('beamngEarth/' .. name)
+  M['_' .. name] = m
+  return m
+end
 M._addons = require('beamngEarth/addons')       -- the Add-ons page's game side (a field: the 200-local limit)
 
 -- Another copy of the mod mounted under this code (a BeamMP server's copy replacing the player's when they join, theirs

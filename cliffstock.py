@@ -8,27 +8,33 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
+import struct
+import uuid
 import tempfile
 import zipfile
 
 import modtextures
 
-RECIPE = "cliff-contact-1"
+RECIPE = "cliff-contact-2"
 PREFIX = "assets/materials/terrain/rock/t_dirt_rocky/t_dirt_rocky"
 COPIES = {
     "_b.color.dds": "source.color.dds",
-    "_nm.normal.dds": "normal.dds",
+    "_nm.normal.dds": "normal.normal.dds",
     "_ao.data.dds": "ao.data.dds",
     "_r.data.dds": "roughness.data.dds",
 }
 MATERIAL = "bne_cliff_contact_strip"
-VIRTUAL_ROOT = "/temp/beamngEarth/shapes/cliff_contact_v1/"
+VIRTUAL_ROOT = "/temp/beamngearth/shapes/cliff_contact_v2/"
 OUTPUTS = {*COPIES.values(), "coverage.data.dds", "threshold.data.dds", "contact.materials.json"}
 
 
 def prepare_enabled(game_dir, user_dir, *, env=None, diagnostic=print):
     """Startup entry point; resolve the game lazily, only for enabled categories."""
     env = os.environ if env is None else env
+    session = env
+    for key in ("BNGEARTH_CONTACT_SET", "BNGEARTH_GROUND_SET"):
+        session.pop(key, None)
     enabled = env.get("BNE_CLIFFS", "on").strip().lower() in {"1", "on", "true"}
     if not enabled:
         return None
@@ -42,8 +48,12 @@ def prepare_enabled(game_dir, user_dir, *, env=None, diagnostic=print):
     import clifftextures
     clifftextures.prepare(user_dir, env, diagnostic)
     game = game_dir() if callable(game_dir) else game_dir
-    contact = prepare(game, user_dir, enabled=True, diagnostic=diagnostic)
-    prepare_ground(game, user_dir, enabled=True, diagnostic=diagnostic)
+    mode = env.get("BNE_FR_CLIFF_MODE", "A")
+    contact = prepare(game, user_dir, enabled=True, diagnostic=diagnostic) if mode == "A" else None
+    ground = prepare_ground(game, user_dir, enabled=True, diagnostic=diagnostic)
+    for key, folder in (("CONTACT", contact), ("GROUND", ground)):
+        if isinstance(folder, Path):
+            session["BNGEARTH_" + key + "_SET"] = folder.name
     prepare_models(game, user_dir, enabled=True, diagnostic=diagnostic)
     return contact
 
@@ -136,10 +146,9 @@ def prepare_models(game_dir, user_dir, *, enabled, native=None, diagnostic=print
         return None
 
 
-def _material(factor):
-    root = VIRTUAL_ROOT
+def _material(factor, root=VIRTUAL_ROOT):
     stage = dict(baseColorMap=root + "source.color.dds", baseColorFactor=factor, vertColor=True,
-                 normalMap=root + "normal.dds", normalMapStrength=.65,
+                 normalMap=root + "normal.normal.dds", normalMapStrength=.65,
                  roughnessMap=root + "roughness.data.dds", roughnessFactor=1, metallicFactor=0,
                  ambientOcclusionMap=root + "ao.data.dds", ambientOcclusionFactor=.35,
                  opacityMap=root + "coverage.data.dds", opacityFactor=1, opacityMapUseUV=0,
@@ -169,13 +178,12 @@ def _prepare(game_dir, user_dir, *, enabled, native, diagnostic, ground):
     """
     if not enabled:
         return None
-    root = "/temp/beamngEarth/shapes/cliff_ground_v1/" if ground else VIRTUAL_ROOT
-    recipe = "cliff-ground-1" if ground else RECIPE
-    copies = {"_nm.normal.dds": "normal.dds"} if ground else COPIES
+    root = "/temp/beamngearth/shapes/cliff_ground_v2/" if ground else VIRTUAL_ROOT
+    recipe = "cliff-ground-2" if ground else RECIPE
+    copies = {"_nm.normal.dds": "normal.normal.dds"} if ground else COPIES
     sources = ("_b.png", "_ao.png", "_r.png") if ground else ("_h.png", "_b.png")
-    expected = {"normal.dds", "detail.data.dds", "ao.data.dds", "roughness.data.dds"} if ground else OUTPUTS
-    target = Path(user_dir) / root.lstrip("/")
-    stamp_path = target / "sources.json"
+    expected = {"normal.normal.dds", "detail.data.dds", "ao.data.dds", "roughness.data.dds"} if ground else OUTPUTS
+    parent = Path(user_dir) / root.lstrip("/")
     try:
         if not game_dir:
             raise FileNotFoundError("BeamNG installation was not found")
@@ -187,13 +195,16 @@ def _prepare(game_dir, user_dir, *, enabled, native, diagnostic, ground):
             members = {suffix: archive.getinfo(PREFIX + suffix) for suffix in (*copies, *sources)}
             identity = dict(recipe=recipe, encoder=ef.TEXDDS_ID,
                             members={s: [i.CRC, i.file_size] for s, i in members.items()})
-            try:
-                stamp = json.loads(stamp_path.read_text(encoding="utf-8"))
-                if stamp["identity"] == identity and set(stamp["outputs"]) == expected and all(
-                        _hash((target / name).read_bytes()) == digest for name, digest in stamp["outputs"].items()):
+            canonical = _hash(json.dumps(identity, sort_keys=True).encode())[:32]
+            key = canonical[:16]
+            # A session pins one entire generation. Never rewrite or prune a live
+            # DDS path, even if the player restarts the server during a reload.
+            for target in sorted(parent.glob(key + "?" * 16)):
+                if _verified(target, identity, expected, root):
                     return target
-            except (OSError, ValueError, KeyError, TypeError):
-                pass
+            target = parent / canonical
+            if target.exists():  # Damaged published generations may still be held by the engine.
+                target = parent / (key + uuid.uuid4().hex[:16])
             outputs = {name: archive.read(PREFIX + suffix) for suffix, name in copies.items()}
             if any(not data.startswith(b"DDS ") for data in outputs.values()):
                 raise ValueError("stock contact maps are not DDS textures")
@@ -204,21 +215,93 @@ def _prepare(game_dir, user_dir, *, enabled, native, diagnostic, ground):
                 coverage, threshold = ef.cliff_contact_maps(archive.read(PREFIX + "_h.png"))
                 factor = ef.cliff_contact_color_factor(archive.read(PREFIX + "_b.png"))
                 outputs.update({"coverage.data.dds": coverage, "threshold.data.dds": threshold,
-                                "contact.materials.json": (json.dumps(_material(factor), indent=2) + "\n").encode()})
-        target.mkdir(parents=True, exist_ok=True)
-        stamp = dict(identity=identity, outputs={name: _hash(data) for name, data in outputs.items()})
-        # Temporary files in the same directory make replacement atomic even
-        # when the user's cache is on another drive than the system temp folder.
-        for name, data in [*outputs.items(), (stamp_path.name, json.dumps(stamp).encode())]:
-            with tempfile.NamedTemporaryFile(dir=target, delete=False) as handle:
-                temporary = Path(handle.name)
-                handle.write(data)
+                                "contact.materials.json": (json.dumps(_material(factor, root + target.name + "/"), allow_nan=False, indent=2) + "\n").encode()})
+        parent.mkdir(parents=True, exist_ok=True)
+        stage = Path(tempfile.mkdtemp(prefix=".building-", dir=parent))
+        try:
+            for name, data in outputs.items():
+                (stage / name).write_bytes(data)
+            stamp = dict(identity=identity, generation=target.name,
+                         outputs={n: _hash(b) for n, b in outputs.items()},
+                         sizes={n: len(b) for n, b in outputs.items()})
+            (stage / "sources.json").write_text(json.dumps(stamp), encoding="utf-8")
+            if not _verified(stage, identity, expected, root, target.name):
+                raise ValueError("invalid DDS, material references or manifest in " + recipe)
             try:
-                temporary.replace(target / name)
-            finally:
-                temporary.unlink(missing_ok=True)
+                stage.rename(target)
+            except OSError:
+                # A second launcher can win the same atomic publication.
+                if not _verified(target, identity, expected, root):
+                    raise
+        finally:
+            if stage.exists():
+                shutil.rmtree(stage)
         return target
     except (OSError, ValueError, KeyError, zipfile.BadZipFile, modtextures.TexturesError) as error:
         label = "ground detail" if ground else "contact decoration"
         diagnostic(f"Dynamic cliffs: {label} unavailable: {error}")
         return None
+
+
+def valid_dds(data):
+    """Accept a single block-compressed 2D image with exactly its declared mips."""
+    if len(data) < 128 or data[:4] != b"DDS ":
+        return False
+    size, flags, h, w, linear, depth, levels = struct.unpack_from("<7I", data, 4)
+    pfsize, pf = struct.unpack_from("<II", data, 76)
+    caps, caps2 = struct.unpack_from("<II", data, 108)
+    if (size != 124 or flags & 0x1007 != 0x1007 or pfsize != 32 or not pf & 4
+            or not caps & 0x1000 or caps2 or depth > 1 or not (0 < min(w, h) <= max(w, h) <= 16384)):
+        return False
+    levels = levels if flags & 0x20000 else 1
+    if not 1 <= levels <= max(w, h).bit_length():
+        return False
+    offset = 128
+    code = data[84:88]
+    if code == b"DX10":
+        if len(data) < 148:
+            return False
+        fmt, dimension, misc, count = struct.unpack_from("<4I", data, 128)
+        if dimension != 3 or misc & 4 or count != 1 or fmt not in (71,72,74,75,77,78,80,81,83,84,98,99):
+            return False
+        block = 8 if fmt in (71,72,80,81) else 16
+        offset = 148
+    elif code in (b"DXT1", b"ATI1", b"BC4U", b"BC4S"):
+        block = 8
+    elif code in (b"DXT3", b"DXT5", b"ATI2", b"BC5U", b"BC5S"):
+        block = 16
+    else:
+        return False
+    for level in range(levels):
+        n = ((w+3)//4) * ((h+3)//4) * block
+        if level == 0 and flags & 0x80000 and linear != n:
+            return False
+        offset += n
+        w, h = max(1, w//2), max(1, h//2)
+    return len(data) == offset
+
+
+def _verified(folder, identity, expected, root, generation=None):
+    generation = generation or folder.name
+    try:
+        if len(generation) != 32 or any(c not in "0123456789abcdef" for c in generation):
+            return False
+        stamp = json.loads((folder / "sources.json").read_bytes())
+        if (stamp["generation"] != generation or stamp["identity"] != identity
+                or set(stamp["outputs"]) != expected):
+            return False
+        for name in expected:
+            data = (folder / name).read_bytes()
+            if len(data) != stamp["sizes"][name] or _hash(data) != stamp["outputs"][name]:
+                return False
+            if name.endswith(".dds"):
+                if not valid_dds(data):
+                    return False
+            else:
+                material = json.loads(data)
+                factor = material[MATERIAL]["Stages"][0]["baseColorFactor"]
+                if material != _material(factor, root + generation + "/"):
+                    return False
+        return True
+    except (OSError, ValueError, IndexError, KeyError, TypeError):
+        return False

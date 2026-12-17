@@ -48,7 +48,7 @@ import vegoverhaul
 
 log = logging.getLogger("earthd.vegetation")
 
-VERSION = 31          #(the cached cells hold their groups: 14 for the regional rules of GitHub #110; 16: the roads'
+VERSION = 35          #(the cached cells hold their groups: 14 for the regional rules of GitHub #110; 16: the roads'
                       # drawn widths and sidewalks kept clear; 17: BC's lidar canopy heights, mapdata's canopy layer 2;
                       # 18: the rounded junction corners kept clear, roadcorners.py; 19: one tree per flat crown,
                       # thin_tops; 20: none on or beside a bridge deck, _mask_decks; 21: orchard rows, canopy trees
@@ -157,6 +157,9 @@ G_FR_BANK = _OVERHAUL_INDEX["fr_bank"]    # Low, soil-supported bank shrubs elig
 _SPECIES_GROUP_ID = np.array([_OVERHAUL_INDEX[name] for name in _SPECIES_GROUPS], np.uint8)
 
 
+NZ_NAMES = ("nz_broadleaf", "nz_evergreen", "nz_pine", "nz_palm", "nz_shrub_north", "nz_shrub_south", "nz_broadleaf_clump")
+(G_NZ_BROADLEAF, G_NZ_EVERGREEN, G_NZ_PINE, G_NZ_PALM, G_NZ_SHRUB_NORTH,
+ G_NZ_SHRUB_SOUTH, G_NZ_BROADLEAF_CLUMP) = range(len(OVERHAUL_GROUPS), len(OVERHAUL_GROUPS)+7)
 # Far clumps (GitHub #1074, "trees cost too much"; the asset survey 2026-11-10): a forest's canopy trees gathered on a
 # world-fixed grid of about CLUMP_CELL_M squares (a whole number of them a geotile: none straddles two); a square with
 # CLUMP_MIN of them gets one item of a stock clump shape (trees.lua's *_clump groups: East Coast USA's
@@ -165,7 +168,9 @@ _SPECIES_GROUP_ID = np.array([_OVERHAUL_INDEX[name] for name in _SPECIES_GROUPS]
 # beyond its near ring (trees.lua CLUMP_M) and the square's trees, flagged by a negative scale, only within it: a far
 # forest tile of ~900 single trees becomes ~150 clumps. Other groups (palms, junipers, tropical trees) stay single.
 CLUMP_OF = {G_CONIFER: G_CONIFER_CLUMP, G_PINE_WEST: G_CONIFER_CLUMP, G_DECIDUOUS: G_DECIDUOUS_CLUMP,
-            G_OAK_WEST: G_OAK_WEST_CLUMP, G_MEDITERRANEAN: G_MEDITERRANEAN_CLUMP, G_EUCALYPTUS: G_EUCALYPTUS_CLUMP}
+            G_OAK_WEST: G_OAK_WEST_CLUMP, G_MEDITERRANEAN: G_MEDITERRANEAN_CLUMP, G_EUCALYPTUS: G_EUCALYPTUS_CLUMP,
+            G_NZ_BROADLEAF: G_NZ_BROADLEAF_CLUMP, G_NZ_EVERGREEN: G_MEDITERRANEAN_CLUMP,   # (holm oaks' own filler)
+            G_NZ_PINE: G_CONIFER_CLUMP}
 CLUMP_GROUPS = tuple(sorted(set(CLUMP_OF.values())))
 _CLUMP_NAMES = {
     "conifer_clump": ("redwood", "pine", "fir", "pine_eu", "spruce", "pine_maritime",
@@ -423,6 +428,12 @@ def _leaf_share(code, share):
                                                            np.ascontiguousarray(share, np.float64)))
 
 
+def _leaf_typed(code):
+    """Where the forests' leaf codes give a leaf type (needle-, broad- or mixed-leaved: natural_leaf_share's prior, not
+    the region's share, chose conifer or broadleaf): nz_groups keeps that choice."""
+    return (np.asarray(code, np.uint8) & 3) != 0
+
+
 def _leaf_groups(group, code, lat):
     """The groups after the forests' leaf cycle (natural_leaf_groups): evergreen broadleaves holm oaks; with
     BNE_NATURAL_LEAF=season the deciduous broadleaves bare in their winter (leafoff_n / leafoff_s)."""
@@ -432,6 +443,62 @@ def _leaf_groups(group, code, lat):
         np.ascontiguousarray(np.broadcast_to(np.asarray(lat, np.float64), (n,))), G_DECIDUOUS, G_HOLM_OAK,
         [G_DECIDUOUS, G_POPLAR, G_OAK_WEST], [G_LEAFOFF_N, G_LEAFOFF_S], bool(natural.SEASON),
         natural.TROPICS_LAT), np.uint8)
+
+
+# New Zealand's trees (2026-11-27: the eastern US's oaks, aspens and firs are not native there, and Jungle Rock
+# Island's plants suit its north but not its south): stock shapes, mixed by latitude (trees.lua's nz_* groups): tropical
+# broadleaves (Jungle Rock) in the north giving way to dark evergreens (Italy's holm and cork oaks, standing in for the
+# southern beeches), radiata pine (West Coast USA's) and, low down, a few palms (for the nikau, gone before the middle of
+# the South Island). Towns keep some European trees, more in the south. A first mix, to be tuned by eye.
+NZ_BOX = (-47.6, 166.0, -34.0, 179.0)       # south, west, north, east (buildings.region_style's)
+NZ_TREES = (G_NZ_BROADLEAF, G_NZ_EVERGREEN, G_NZ_PINE, G_NZ_PALM)
+NZ_MIX_LAT = (36.0, 39.5, 42.5, 43.5, 45.5)             # degrees south; between them in proportion
+NZ_MIX = ((0.65, 0.12, 0.15, 0.08), (0.45, 0.35, 0.15, 0.05), (0.20, 0.60, 0.18, 0.02), (0.15, 0.67, 0.18, 0.00),
+          (0.05, 0.75, 0.20, 0.00))                     # the shares of NZ_TREES at each
+NZ_NORTH_SOUTH = (36.0, 45.5)
+NZ_TOWN_DECIDUOUS = (0.10, 0.35)    # built-up land's European trees, north and south
+NZ_PALM_MAX_M = 300.0               # palms stand on ground under this
+
+
+def nz_groups(group, lat, lon, lcls, u, town_u, leaf=None):
+    """The groups of New Zealand's items (inside NZ_BOX; elsewhere unchanged) from regional()'s: its trees by NZ_MIX
+    at their latitude, built-up land's partly left European; its bushes the north's or the south's (a share falling
+    southward). Desert bushes and rocks, which regional() gives dry-looking land north of 42, are New Zealand's scrub
+    and stone. u, town_u: two hashed [0, 1) per item. leaf (None: no item): True where the map says the tree's leaf
+    type, which is then kept (a conifer a pine, a broadleaf one of the broad-leaved trees). Pure."""
+    group = np.asarray(group, np.uint8)
+    n = len(group)
+    lat, lon = (np.broadcast_to(np.asarray(a, np.float64), (n,)) for a in (lat, lon))
+    out = group.copy()
+    nz = _in_box(lat, lon, NZ_BOX)
+    if not nz.any():
+        return out
+    alat = np.abs(lat)
+    mix = np.column_stack([dnp.interp(alat, NZ_MIX_LAT, [m[k] for m in NZ_MIX]) for k in range(len(NZ_TREES))])
+    tree = nz & ((group == G_DECIDUOUS) | (group == G_CONIFER))
+    town = tree & (np.asarray(lcls) == WC["built"]) \
+        & (np.asarray(town_u) < dnp.interp(alat, NZ_NORTH_SOUTH, NZ_TOWN_DECIDUOUS))
+    pick = np.minimum((np.asarray(u)[:, None] >= np.cumsum(mix, axis=1)).sum(1), len(NZ_TREES) - 1)
+    out[tree] = np.asarray(NZ_TREES, np.uint8)[pick[tree]]
+    out[town] = G_DECIDUOUS
+    if leaf is not None:
+        said = tree & np.asarray(leaf, bool)
+        broad = said & (group == G_DECIDUOUS) & ~town
+        share = mix[:, 0] / (mix[:, 0] + mix[:, 1])          # (of the two broad-leaved: NZ_TREES' first two)
+        out[broad] = np.where(np.asarray(u)[broad] < share[broad], G_NZ_BROADLEAF, G_NZ_EVERGREEN)
+        out[said & (group == G_CONIFER)] = G_NZ_PINE
+    shrub = nz & ((group == G_SHRUB) | (group == G_DESERT_SHRUB))
+    north = np.asarray(u) < dnp.interp(alat, NZ_NORTH_SOUTH, (1.0, 0.0))
+    out[shrub & north] = G_NZ_SHRUB_NORTH
+    out[shrub & ~north] = G_NZ_SHRUB_SOUTH
+    out[nz & (group == G_DESERT_ROCK)] = G_ROCK
+    return out
+
+
+def _near_nz(lat, lon):
+    """Whether any point is inside NZ_BOX: elsewhere nz_groups changes nothing, and its hashes are not made."""
+    lat, lon = np.asarray(lat, np.float64), np.asarray(lon, np.float64)
+    return lat.size > 0 and bool(_in_box(lat, lon, NZ_BOX).any())
 
 
 def _in_box(lat, lon, box):
@@ -745,7 +812,10 @@ class Vegetation:
             with self._lock:
                 if k in self._mem:
                     return self._mem[k]
+            self._tl.short = False
             items = self._load(*k)
+            if self._tl.short:
+                return items
             with self._lock:
                 self._mem[k] = items
                 while len(self._mem) > MEM_CELLS:
@@ -1124,7 +1194,7 @@ class Vegetation:
         u1, u2, u3, u4 = (_hash01(gx, gy, s) for s in (1, 2, 3, 4))
         code = leaf[jj, ii] if leaf is not None else None
         riparian = None if near_water is None else near_water[jj, ii]
-        if vegoverhaul.ON:
+        if vegoverhaul.ON and not _near_nz(tlat, tlon):
             sec = 1.0 / max(.05, dmath.cos(dmath.radians((lat0 + lat1) / 2.0)))
             road_open = _dilate(curb, max(1, int(round(16.0 * sec / chm.dx))))[jj, ii] if curb.any() else False
             cover = _cover_at(hs >= TREE_MIN_M, max(1, int(round(15.0 * sec / chm.dx))), jj, ii)
@@ -1142,6 +1212,9 @@ class Vegetation:
             group = regional(group, th, tlat, tlon, lcls, _hash01(gx, gy, 7), riparian=riparian)
             if code is not None:
                 group = _leaf_groups(group, code, tlat)
+        if _near_nz(tlat, tlon):            # (a forest's leaf type kept: its prior chose conifer or broadleaf, _leaf_typed)
+            group = self._nz(group, tlat, tlon, lcls, _hash01(gx, gy, 41), _hash01(gx, gy, 42),
+                             None if code is None else _leaf_typed(code))
         kind = np.where(is_tree, KIND_TREE, KIND_BUSH).astype(np.uint8)
         jitter = chm.dx * 0.5
         tlon2, tlat2 = _to4326(mx[ii] + (u3 - 0.5) * jitter, my[jj] + (u4 - 0.5) * jitter)
@@ -1352,6 +1425,12 @@ class Vegetation:
             group = np.where(generic, reg, group).astype(np.uint8)
             if code is not None:
                 group = np.where(generic, _leaf_groups(group, code, lat), group).astype(np.uint8)
+            if _near_nz(lat, lon):          # (New Zealand's own trees, as the canopy's; the tree's or its forest's leaf
+                said = known if code is None else known | _leaf_typed(code)        # type kept, as it chose)
+                u_nz = np.asarray(ef.natural_hash(np.ascontiguousarray(x, np.float64),
+                                                  np.ascontiguousarray(y, np.float64), [56, 57]))
+                group = np.where(generic, self._nz(group, lat, lon, lcls, u_nz[:, 0], u_nz[:, 1], said), group) \
+                    .astype(np.uint8)
         rank_scale = .08 if FR_COVER and french_cover(lat_c, float(lon[0])) else .5
         gsrc = np.where(known, natural.S_MAPPED, natural.S_PRIOR)
         if code is not None:
@@ -1447,12 +1526,34 @@ class Vegetation:
         GI, GJ, lon, lat, cls = GI[forest], GJ[forest], lon[forest], lat[forest], cls[forest]
         size = 1.2 + 1.8 * _hash01(GI, GJ, 24)
         n = len(lon)
+        group = regional(np.full(n, G_SHRUB, np.uint8), size, lat, lon, cls, _hash01(GI, GJ, 25))
+        if _near_nz(lat, lon):
+            u_nz = _hash01(GI, GJ, 41)
+            group = nz_groups(group, lat, lon, cls, u_nz, u_nz)
         items = Items(lon, lat, size.astype(np.float32), (size * 0.6).astype(np.float32),
-                      np.full(n, KIND_BUSH, np.uint8),
-                      regional(np.full(n, G_SHRUB, np.uint8), size, lat, lon, cls, _hash01(GI, GJ, 25)),
-                      _hash01(GI, GJ, 26).astype(np.float32), (_hash01(GI, GJ, 27) * 360.0).astype(np.float32),
-                      (0.8 + 0.4 * _hash01(GI, GJ, 28)).astype(np.float32))
+                     np.full(n, KIND_BUSH, np.uint8), group,
+                     _hash01(GI, GJ, 26).astype(np.float32), (_hash01(GI, GJ, 27) * 360.0).astype(np.float32),
+                     (0.8 + 0.4 * _hash01(GI, GJ, 28)).astype(np.float32))
+
         return _regional_shrubs(items, cls, understory=True)
+
+    def _nz(self, group, lat, lon, lcls, u, town_u, leaf=None):
+        """nz_groups, with its palms on high ground (NZ_PALM_MAX_M, from the DEM) made dark evergreens. A DEM that
+        cannot answer: the cell is not kept (_short)."""
+        out = nz_groups(group, lat, lon, lcls, u, town_u, leaf)
+        palm = np.flatnonzero(out == G_NZ_PALM)
+        if len(palm) and self.dem is not None:
+            try:
+                z = np.asarray(self.dem.sample(np.asarray(lat)[palm], np.asarray(lon)[palm], ROCK_SLOPE_ZOOM),
+                               np.float64)
+            except Exception as e:          # (offline, no tile)
+                log.debug("vegetation: no height for palms: %s", e)
+                import revisit
+                revisit.fault(here=True)
+                self._tl.short = self._tl.dem_failed = True
+                return out
+            out[palm[z > NZ_PALM_MAX_M]] = G_NZ_EVERGREEN
+        return out
 
     def _slope(self, px, py):
         """The ground's slope (rise over run) at Web Mercator points (px, py), from the DEM ROCK_SLOPE_D m either side
@@ -1566,10 +1667,13 @@ class Vegetation:
         sel = rock | bush
         n = int(sel.sum())
         size = 0.4 + 1.6 * dnp.sq(_hash01(GI[sel], GJ[sel], 14))
+        group = regional(np.where(rock[sel], G_ROCK, G_SHRUB), size, lat[sel], lon[sel], cls[sel],
+                         _hash01(GI[sel], GJ[sel], 18)) if n else None
+        if n and _near_nz(lat[sel], lon[sel]):
+            u_nz = _hash01(GI[sel], GJ[sel], 41)
+            group = nz_groups(group, lat[sel], lon[sel], cls[sel], u_nz, u_nz)
         items = Items(lon[sel], lat[sel], size.astype(np.float32), (size * 0.6).astype(np.float32),
-                     np.where(rock[sel], KIND_ROCK, KIND_BUSH).astype(np.uint8),
-                     regional(np.where(rock[sel], G_ROCK, G_SHRUB), size, lat[sel], lon[sel], cls[sel],
-                              _hash01(GI[sel], GJ[sel], 18)),
+                     np.where(rock[sel], KIND_ROCK, KIND_BUSH).astype(np.uint8), group,
                      _hash01(GI[sel], GJ[sel], 15).astype(np.float32),
                      (_hash01(GI[sel], GJ[sel], 16) * 360.0).astype(np.float32),
                      (0.8 + 0.4 * _hash01(GI[sel], GJ[sel], 17)).astype(np.float32)) if n else _empty()
@@ -1801,7 +1905,7 @@ def clumps(tree, lcls, lat, roads=None):
     fast.require(321, "veg_clumps")
     x, y = _to3857(tree.lon, tree.lat)
     clump_groups = OVERHAUL_CLUMP_OF if vegoverhaul.ON else CLUMP_OF
-    table = [255] * len(OVERHAUL_GROUPS if vegoverhaul.ON else GROUPS)
+    table = [255] * (G_NZ_BROADLEAF_CLUMP + 1)
     for g, c in clump_groups.items():
         table[g] = c
     if roads is None:
@@ -2742,6 +2846,9 @@ def farm_foliage(feats, chm, blocked, bounds=None, *, skip=frozenset()):
         lon, lat, height, yaw, rank, u = lon[keep], lat[keep], height[keep], yaw[keep], rank[keep], u[keep]
     group = np.full(len(lon), G_SHRUB, np.uint8)
     group = regional(group, height, lat, lon, np.full(len(lon), WC["crop"], np.uint8), u)
+    if _near_nz(lat, lon):
+        u_nz = (np.asarray(u, np.float64) * 7919.0) % 1.0
+        group = nz_groups(group, lat, lon, np.full(len(lon), WC["crop"], np.uint8), u_nz, u_nz)
     return Items(lon, lat, height, (0.4 * height).astype(np.float32),
                  np.full(len(lon), KIND_BUSH, np.uint8), group, rank, yaw, np.ones(len(lon), np.float32))
 
@@ -2975,9 +3082,11 @@ TRACK_MAX_S = 2.0           # ... or this long after its last pass, or something
 
 class JsonRows(str):
     """tile_items' rows already as their JSON text (as_json; write_tile writes it as is); n: how many; audio, biome:
-    the tile's forest ambience (_ambience); stride: its rows' length (8, or 10 with vines: _tile_rows)."""
+    the tile's forest ambience (_ambience); stride: its rows' length (8, or 10 with vines: _tile_rows); nz: the NZ_IDS
+    its items use (tile_groups; None: not known, every name listed)."""
     n = 0
     stride = 8
+    nz = None
     audio = ()
     biome = (0, 0)
 
@@ -2988,7 +3097,7 @@ class JsonRows(str):
 AUDIO_CELL_M = 256.0 / 12
 AUDIO_H_MID = 15.0
 AUDIO_H_LARGE = 19.0
-AUDIO_SOUND = [g for g in range(len(GROUPS)) if g not in (G_ROCK, G_DESERT_ROCK, G_VINE, G_CLIFF, G_VINE_ROW) + CLUMP_GROUPS
+AUDIO_SOUND = list(NZ_TREES) + [g for g in range(len(GROUPS)) if g not in (G_ROCK, G_DESERT_ROCK, G_VINE, G_CLIFF, G_VINE_ROW) + CLUMP_GROUPS
                + BALE_GROUPS + CROP_GROUPS]
 OVERHAUL_AUDIO_SOUND = AUDIO_SOUND + [
     g for g in range(len(GROUPS), len(OVERHAUL_GROUPS))
@@ -3019,6 +3128,7 @@ def _no_items(as_json, lat, lon):
     if not as_json:
         return []
     out = JsonRows("[]")
+    out.nz = ()
     out.audio, out.biome = _ambience([], [], [], [], [], lat, lon)
     return out
 
@@ -3261,6 +3371,7 @@ def _tile_rows(it, e, n, z, tilt, as_json, clat, clon):
             text = "[[" + "],[".join(a + b for a, b in zip(parts, extra)) + "]]"
         out = JsonRows(text)
         out.n = len(it)
+        out.nz = _nz_used(it.group)
         out.stride = FLAT_STRIDE if tilt is None else TILT_STRIDE
         out.audio, out.biome = _ambience(it.group, e, n, z, it.height, clat, clon)
         return out
@@ -3386,6 +3497,36 @@ def groups_list():
     return list(BASE_GROUPS + NATURAL_GROUPS if natural.VEG_ON else BASE_GROUPS)
 
 
+NZ_IDS = tuple(range(G_NZ_BROADLEAF, G_NZ_BROADLEAF_CLUMP + 1))     # New Zealand's groups (nz_groups, CLUMP_OF)
+NZ_SPARSE = 1       # a tile header's "nzp": its NZ group names only where it has an item of one (write_tile, trees.lua)
+
+
+def _nz_used(group):
+    """The NZ_IDS among a tile's item groups, ascending."""
+    g = np.asarray(group)
+    if not len(g) or int(g.max()) < NZ_IDS[0]:
+        return ()
+    return tuple(int(v) for v in np.unique(g) if NZ_IDS[0] <= v <= NZ_IDS[-1])
+
+
+def tile_groups(used):
+    """A tile file's group names (groups_list) with New Zealand's (NZ_IDS) named only when the tile has an item of
+    one (used: its item groups, or those of NZ_IDS): "" in the others' places, the list cut after its last name. The
+    numbers stay; a tile elsewhere names the groups as before S2 of #1574 (its file byte for byte), and the mod
+    registers the NZ shrub caps from the header alone, no row read (trees.lua, Codex r1 P2-2)."""
+    names = groups_list()
+    have = set(_nz_used(list(used)))
+    if not have:
+        return names
+    names = names + [""] * (G_NZ_BROADLEAF - len(names)) + list(NZ_NAMES)
+    for g in NZ_IDS:
+        if g not in have:
+            names[g] = ""
+    while names and names[-1] == "":
+        names.pop()
+    return names
+
+
 def write_tile(out_dir, vfs_dir, aid, tx, ty, rows, flat=False, geo=None):
     """The tile's file: {"groups", "items": rows}, or with flat (a mod that reads it: hello.vegFlat) {"groups",
     "stride": FLAT_STRIDE, "flat": [...]} (flat_json) under its own name. (vfs path, items). geo: a geotile's
@@ -3398,19 +3539,25 @@ def write_tile(out_dir, vfs_dir, aid, tx, ty, rows, flat=False, geo=None):
     with open(tmp, "w") as f:
         # (the tile's sound: the forest cloud's nodes and biome, ambience.lua; tile_items as_json's rows carry them)
         sound = {"audio": rows.audio, "biome": rows.biome} if isinstance(rows, JsonRows) else {}
+        known = not (isinstance(rows, JsonRows) and rows.nz is None)
+        names = (tile_groups(rows.nz if isinstance(rows, JsonRows) else (r[0] for r in rows)) if known
+                 else tile_groups(NZ_IDS))
+        # (nzp: this header names New Zealand's groups only where the tile has an item of one, tile_groups: the mod
+        # registers the NZ caps by name only then. Only in a tile naming one: a tile elsewhere is the file as before)
+        mark = {"nzp": NZ_SPARSE} if known and any(names[g] for g in NZ_IDS if g < len(names)) else {}
         if geo is not None:             # (the tile's frame and pivot: the mod places it, geotile.lua)
             sound = dict(sound, frame=list(geo["frame"]), pivot=geo["pivot"])
         if flat:
             # (a tile with vines: TILT_STRIDE, the rows' pitch and roll after FLAT_STRIDE's; an older mod skips them)
             stride = (getattr(rows, "stride", FLAT_STRIDE) if isinstance(rows, JsonRows)
                       else len(rows[0]) if rows else FLAT_STRIDE)
-            head = dict({"groups": groups_list()}, **sound, stride=stride, flat=[])
+            head = dict({"groups": names}, **mark, **sound, stride=stride, flat=[])
             f.write(json.dumps(head, separators=(",", ":"))[:-3] + flat_json(rows) + "}")
         elif isinstance(rows, JsonRows):  # (tile_items as_json: the items' text, as json.dumps writes them)
-            head = dict({"groups": groups_list()}, **sound, items=[])
+            head = dict({"groups": names}, **mark, **sound, items=[])
             f.write(json.dumps(head, separators=(",", ":"))[:-3] + rows + "}")
         else:
-            f.write(json.dumps({"groups": groups_list(), "items": rows}, separators=(",", ":")))  # the C encoder
+            f.write(json.dumps(dict({"groups": names}, **mark, items=rows), separators=(",", ":")))  # the C encoder
     staging.replace(tmp, path)
     return f"{vfs_dir}/{name}", rows.n if isinstance(rows, JsonRows) else len(rows)
 

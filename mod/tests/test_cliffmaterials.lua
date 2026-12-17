@@ -2,8 +2,10 @@ local dir = (arg[0]:match('^(.*)[/\\]') or '.')
 local T = dofile(dir..'/testlib.lua')
 local selected, reads, loads, warnings = {}, 0, 0, 0
 local ground = false
+local id=string.rep('a',32)
+jsonReadFile=function() return {generation=id,sizes=setmetatable({},{__index=function() return 160 end})} end
 local root = '/temp/beamngEarth/shapes/cliff_ground_v1/'
-FS = { fileExists=function() return ground end, directoryCreate=function() end }
+FS = { fileSize=function() return 160 end, fileExists=function() return ground end, directoryCreate=function() end }
 readFile = function() reads=reads+1; return '{}' end
 writeFile = function() end
 log = function() warnings=warnings+1 end
@@ -28,9 +30,9 @@ local stage = selected.bne_cliff_roadcut_arid.Stages[1]
 T.check(stage.detailMap=='' and stage.detailBaseColorMapStrength==0 and stage.normalMap=='authored.normal.dds',
   'missing private detail preserves authored maps without missing texture references')
 ground = true
-materials.configure({natural=true})
+materials.configure({natural=true,groundSet=id})
 T.check(selected.bne_cliff_strata and not selected.bne_cliff_roadcut and selected.bne_cliff_roadcut_arid,
   'natural opt-in excludes limestone road cuts')
-T.check(selected.bne_cliff_roadcut_arid.Stages[1].detailMap==root..'detail.data.dds', 'prepared private detail retained')
+T.check(selected.bne_cliff_roadcut_arid.Stages[1].detailMap=='/temp/beamngearth/shapes/cliff_ground_v2/'..id..'/detail.data.dds', 'prepared private detail retained')
 T.check(warnings==1 and loads==2, 'missing detail reports once for its configuration')
 T.done('test_cliffmaterials')

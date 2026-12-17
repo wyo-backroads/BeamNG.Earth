@@ -1,29 +1,9 @@
-"""Update check (the user, 2026-10-15: "add an update system where the mod will check GitHub for any updates").
-
-The project's latest published main release on GitHub is compared with this copy's VERSION; when it is newer the server tells the
-mod ('update' message), which says so once in game and on its settings page, with the link to the download.
-This uses the same release endpoint as the one-click downloader, so a version committed before a failed or
-cancelled release build is not advertised. Development builds continue to use the releases list.
-
-    newer("1.4.1-preview", "1.4.0-preview") -> True
-    check(local_version, net) -> {"current", "latest", "url"} or None (up to date, offline, no VERSION there)
-
-Development builds (the user, 2026-10-30: "every push to dev would create a new pre-release"): the release workflow
-builds each push to the dev branch as the GitHub pre-release v<VERSION>.dev.<n> ("1.7.2-beta.dev.37": newer than
-1.7.2-beta, older than 1.7.3-beta). A copy that is one asks GitHub's releases list instead (pre-releases included),
-so it is told of the next development build or the next beta, whichever is newer.
-"""
-import json
+"""Scenery version parsing and allowlisted browser links. No official application feed."""
 import os
 import re
 import sys
-import threading
-import time
-
-import netfetch
 
 REPO = "TecnaGamer/BeamNG.Earth"
-LATEST_API = f"https://api.github.com/repos/{REPO}/releases/latest"
 PAGE_URL = f"https://github.com/{REPO}/releases"      # the downloads (.exe / AppImage)
 # the folder with VERSION: above server/, or the packaged app's bundle (launcher.py frozen by PyInstaller, where
 # every module sits at the bundle's top)
@@ -67,75 +47,19 @@ def newer(latest, current):
 
 
 def check(current, net=None):
-    """The update GitHub has for version current, or None. Blocking (a worker thread)."""
-    if not current:
-        return None
-    net = net if net is not None else netfetch.default_fetcher()
-    if is_dev(current):
-        rel = newest_release(net)
-        if rel is None or not newer(rel[0], current):
-            return None
-        return {"current": current, "latest": rel[0], "url": rel[1], "dev": is_dev(rel[0])}
-    try:
-        raw = net.get(LATEST_API, kind="background", headers={"Accept": "application/vnd.github+json"})
-        release = json.loads(raw.body.decode("utf-8", "replace"))
-    except (netfetch.FetchError, OSError, ValueError):
-        return None
-    if not isinstance(release, dict) or release.get("draft") or release.get("prerelease"):
-        return None
-    latest = str(release.get("tag_name") or "").removeprefix("v")
-    url = str(release.get("html_url") or "")
-    if is_dev(latest) or not newer(latest, current) or url != f"{PAGE_URL}/tag/v{latest}":
-        return None
-    return {"current": current, "latest": latest, "url": url}
-
-
-RELEASES_API = f"https://api.github.com/repos/{REPO}/releases?per_page=30"
-RELEASES_TTL_S = 3 * 3600.0     # the releases list kept this long (api.github.com: a few requests a day, netfetch)
-_releases = [0.0, None]
-_releases_lock = threading.Lock()
+    """Scenery does not consult the official application feed."""
+    return None
 
 
 def releases(net, fresh=False):
-    """GitHub's releases of the project (newest first, pre-releases included, drafts not), kept RELEASES_TTL_S; None
-    when GitHub did not answer."""
-    import json
-    with _releases_lock:
-        if not fresh and _releases[1] is not None and time.monotonic() - _releases[0] < RELEASES_TTL_S:
-            return _releases[1]
-    try:
-        r = net.get(RELEASES_API, kind="demand", headers={"Accept": "application/vnd.github+json"})
-        got = json.loads(r.body.decode("utf-8", "replace"))
-    except (netfetch.FetchError, OSError, ValueError):
-        return None
-    if not isinstance(got, list):
-        return None
-    got = [x for x in got if isinstance(x, dict) and not x.get("draft")]
-    with _releases_lock:
-        _releases[:] = [time.monotonic(), got]
-    return got
+    return []
 
 
 def newest_release(net, fresh=False):
-    """(version, page url, release) of the newest release or pre-release on GitHub, or None."""
-    best = None
-    for x in releases(net, fresh) or ():
-        v = str(x.get("tag_name") or "").lstrip("v")
-        url = str(x.get("html_url") or "")
-        if parse(v) is None or not url.startswith(f"https://github.com/{REPO}/"):
-            continue
-        if best is None or newer(v, best[0]):
-            best = (v, url, x)
-    return best
+    return None
 
 
-# The mod's update notice asks the server to open the releases page: the game's openWebBrowser does nothing in the
-# native Linux build (the user, 2026-10-18: "i clicked open releases page but it never opened my browser"). Only this
-# project's GitHub pages are opened (a message from the mod cannot open anything else).
 OPEN_PREFIX = f"https://github.com/{REPO}/"
-# ... and the settings page's About links (the game's openWebBrowser refuses every site outside its own domain filter:
-# "unable to open webpage due to domain filter", 2026-11-05): the project's Discord, Ko-fi and Patreon, exactly, and a
-# contributor's GitHub profile (github.com/<login>, nothing after it)
 OPEN_EXACT = ("https://discord.gg/tgf", "https://ko-fi.com/tecnagamer", "https://www.patreon.com/tecnagamer", f"https://github.com/{REPO}")
 _PROFILE = re.compile(r"https://github\.com/[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?")
 
