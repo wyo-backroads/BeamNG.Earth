@@ -42,6 +42,9 @@ def build(inputs, dest):
         for name in files:
             data = (ROOT / name).read_bytes()
             blob = hashlib.sha1(b'blob %d\0' % len(data) + data).hexdigest()
+            if blob != tree.get(name) and name.endswith(".bat"):
+                lf = data.replace(b"\r\n", b"\n")
+                blob = hashlib.sha1(b"blob %d\0" % len(lf) + lf).hexdigest()
             if blob != tree.get(name):
                 raise ValueError("Uncommitted file " + name)
             store(name, data)
