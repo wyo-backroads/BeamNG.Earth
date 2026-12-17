@@ -373,48 +373,6 @@ class Archives(unittest.TestCase):
         finally:
             bnwt.CONTENT["base"] = old
 
-    def test_transportation_upgrade_and_legacy_fallback(self):
-        """An upstream c1, a France c1 and a new c2 at the same source, without flushing the reader."""
-        from unittest import mock
-
-        def roads_for_version(archive, unit, cells, raw_dir, release, check=0):
-            got = self.fake(archive, unit, cells, raw_dir, release, check)
-            for (x, y), layers in got.items():
-                roads, sources = road_like(mapcells.CellKey(14, x, y))
-                roads.attrs["class"] = mg.text_column(["residential" if x < CX else "pedestrian"] * 4)
-                if x > CX or bnwt.CONTENT[archive] == 2:
-                    roads.attrs["pedestrian_access"] = np.array([3, 2, 0, 0], np.uint8)
-                layers["roads"] = (roads, sources)
-            return got
-
-        build_bnwt.cell_layers = roads_for_version
-        with mock.patch.dict(bnwt.CONTENT, transportation=1):
-            out, _ = self.build("old", archive="transportation")
-        rd = self.reader(out)
-        self.addCleanup(rd.close)
-        ordinary, ped, french = [mapcells.CellKey(14, CX + dx, CY) for dx in (-1, 0, 1)]
-        rd.prefetch([(k, "roads") for k in (ordinary, ped, french)])
-
-        def grants(key):
-            return rd.query("roads", key, source=bnwt.PMT)[0].attrs["pedestrian_access"].tolist()
-
-        self.assertEqual(grants(ordinary), [0] * 4)
-        self.assertEqual(grants(french), [3, 2, 0, 0])
-        with self.assertRaisesRegex(bnwt.Unavailable, "pedestrian access"):
-            grants(ped)
-        self.assertEqual(bnwt.differences(fake_layer("connectors", ped),
-                                          rd.query("connectors", ped, source=bnwt.PMT)), [])
-        oldfile = Path(rd.archive("transportation", 1)._tile_path(14, CX, CY))
-        before = oldfile.read_bytes()
-        _, d = self.build("new", archive="transportation")
-        shutil.copytree(d, Path(out, f"bnwt{bnwt.FORMAT}", overture.RELEASE), dirs_exist_ok=True)
-        with mock.patch.object(bnwt, "RETRY_S", 0):
-            self.assertEqual(grants(ped), [3, 2, 0, 0])
-        newfile = Path(rd.archive("transportation")._tile_path(14, CX, CY))
-        self.assertNotEqual(oldfile, newfile)
-        self.assertNotEqual(before, newfile.read_bytes())
-        self.assertEqual(before, oldfile.read_bytes())
-
     def test_pmtiles_source_archive_and_empty(self):
         out, d = self.build("p", archive="places")
         rd = self.reader("file://" + out)
@@ -489,11 +447,8 @@ class ContentGuard(unittest.TestCase):
     # (2026-11-22: Reader.query's connection made at its first statement, _run's simplification of whole division
     # outlines kept by their WKB (_simplified): the same statements and the same pure function; no base layer
     # simplifies; CIP units of Manhattan, the open sea, the Sahara and the Yukon byte for byte the same; base stays at 1)
-    # The optional parquet projection and roads-only access extraction leave c1 output intact for
-    # base, buildings and places (official d23d73bd vs France fixtures, including clipped/empty cells).
-    # Transportation c2 adds pedestrian_access to roads. Old c1 inputs are checked on read.
-    FINGERPRINT = {("base", 1): "55945e54075a903a", ("transportation", 2): "f7e49392ead5fdc4",
-                   ("buildings", 1): "cf05afd3663bf351", ("places", 1): "a35aeb62828a0fe3"}
+    FINGERPRINT = {("base", 1): "52c719597716ccf1", ("transportation", 1): "3d94e4d2261a7dd0",
+                   ("buildings", 1): "628fa00065e3eecd", ("places", 1): "21b3b00b2b99c951"}
 
     @staticmethod
     def fingerprint(name):

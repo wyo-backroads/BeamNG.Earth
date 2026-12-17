@@ -90,8 +90,7 @@ def child_env(env=os.environ, frozen=None):
     and could load the bundle's libraries before the system's (libasound and its ALSA plugins must be the player's
     own): PyInstaller's saved original back, or none."""
     frozen = getattr(sys, "frozen", False) if frozen is None else frozen
-    import childenv
-    out = childenv.drop_worker_only(dict(env))      # (the synth is no worker: never the ledger's key, tq334)
+    out = dict(env)
     if frozen and os.name != "nt":
         orig = out.pop("LD_LIBRARY_PATH_ORIG", None)
         if orig:

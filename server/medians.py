@@ -360,13 +360,14 @@ def _clear_widened(mods, widened, diagnostics=None, *, french=False):
     return mods[keep]
 
 
-def _edge_widths(line, half, widened):
+def fitted_road_edge(line, half, side, widened, setback=0.):
     """Use a source taper's own pavement envelope before ground fitting.
 
     Segment endpoints must match the same source line. Independent crossings,
     access mouths and overlapping roads remain clearance obstacles. Keep
     the original width if the edge is asymmetric or has no matched spans.
     """
+    import roads
     offsets = np.full(len(line), float(half))
     if widened:
         points = {tuple(p): i for i,p in enumerate(line[:, :2])}
@@ -379,18 +380,11 @@ def _edge_widths(line, half, widened):
                 continue
             offsets[i:j-1] = np.maximum(offsets[i:j-1], widths)
             offsets[i+1:j] = np.maximum(offsets[i+1:j], widths)
-    return offsets
-
-
-def fitted_road_edge(line, half, side, widened, setback=0.):
-    """Follow the actual pavement before placing a shoulder or an outside rail."""
-    import roads
-    return roads.offset_polyline(line, side * (_edge_widths(line, half, widened) + setback))
+    return roads.offset_polyline(line, side * (offsets + setback))
 
 
 def _french_inner_shoulders(roads_near, box, left_hand, widened=()):
     """Return segments of median-facing pavement edges and their outward normals."""
-    import franceroads
     import roads
 
     x0, y0, x1, y1 = box
@@ -404,9 +398,7 @@ def _french_inner_shoulders(roads_near, box, left_hand, widened=()):
         if len(line) < 2:
             continue
         side = (-1. if left_hand else 1.) * (spec.dir or 1)
-        half = spec.width / 2.
-        widths = _edge_widths(line, half, widened)
-        edge = roads.offset_polyline(line[:, :2], side * widths)
+        edge = fitted_road_edge(line[:, :2], spec.width / 2., side, widened)
         a, b = edge[:-1], edge[1:]
         d = b - a
         length = dnp.hypot(*d.T)
@@ -415,46 +407,8 @@ def _french_inner_shoulders(roads_near, box, left_hand, widened=()):
             a, d, length = a[keep], d[keep], length[keep]
             u = d / length[:, None]
             normal = side * np.c_[-u[:, 1], u[:, 0]]
-            extra = widths - half if franceroads.enabled(spec) else np.zeros_like(widths)
-            edges.append(np.column_stack((a, u, normal, length, np.full(len(a), index),
-                                          extra[:-1][keep], extra[1:][keep])))
-    return np.concatenate(edges) if edges else np.empty((0, 10))
-
-
-def _fit_taper_centres(mods, ids, ends, projected, bounds, edge_ids, roads_near):
-    """Re-centre a verified ground pair where a one-sided taper consumes its former median.
-
-    Keep the native longitudinal stations, including the end filler. Require room for
-    the entire rigid model between the actual paved edges and preserve access openings.
-    The usual ground, mapped, custom, widening and ownership checks still run afterwards.
-    """
-    from furniture import RoadClearance
-    from roads import BUILT
-
-    changed = (bounds[edge_ids, 8:] > .01).any((1, 2))
-    if not changed.any():
-        return
-    delta = ends[:, 1] - ends[:, 0]
-    normal = np.c_[-delta[:, 1], delta[:, 0]] / np.maximum(dnp.norm(delta, axis=1)[:, None], 1e-9)
-    sides = ((projected - ends[:, None]) * normal[:, None, None]).sum(3)
-    gap = sides[:, 1] - sides[:, 0]
-    shift = sides.mean(1)
-    half = np.where(mods[ids, 0] == JERSEY, .32, mods[ids, 8]+.21)
-    fit = (changed & (gap.min(1) > 2.*half) & (gap.max(1) < FR_DUAL_M)
-           & (np.abs(shift).max(1) <= 2.) & (np.abs(shift[:, 0]-shift[:, 1]) < .30))
-    if not fit.any():
-        return
-    paved = [(sp.width/2. + (0. if flags_of(sp, country='FR') & 1 else OPENING_M), np.asarray(path)[:, :2])
-             for _, sp, path, *_ in roads_near if sp and sp.kind in BUILT and len(path) > 1]
-    clearance = RoadClearance(paved)._fast
-    for i in np.flatnonzero(fit):
-        target = ends[i] + normal[i] * shift[i, :, None]
-        dx, dy = target[1] - target[0]
-        h = max(MODULE_M, dnp.hypot(dx, dy)) / 2.
-        footprint = np.array([[-h, -half[i], 0., h, half[i], 0.]])
-        if clearance.clear(*target.mean(0), 0., dmath.atan2(dy, dx), footprint, 0., 0.):
-            ends[i] = target
-            mods[ids[i], 2:6] = target.ravel()
+            edges.append(np.column_stack((a, u, normal, length, np.full(len(a), index))))
+    return np.concatenate(edges) if edges else np.empty((0, 8))
 
 
 def _split_french_medians(frame, roads_near, box, elev, mods, left_hand, mapped, widened, french_ground=None,
@@ -476,7 +430,6 @@ def _split_french_medians(frame, roads_near, box, elev, mods, left_hand, mapped,
     if len(bounds) < 2:
         return mods, []
     a, u, out, length = bounds[:, :2], bounds[:, 2:4], bounds[:, 4:6], bounds[:, 6]
-    tapers = (bounds[:, 8:] > .01).any()
     result_ids, edge_ids = [], []
     # Keep intermediate arrays bounded where many expressways share a tile.
     for group in np.array_split(ids, (len(ids) + 127) // 128):
@@ -488,11 +441,6 @@ def _split_french_medians(frame, roads_near, box, elev, mods, left_hand, mapped,
         along = (v * u).sum(2)
         reach = np.clip(along, 0., length)
         delta = reach[..., None] * u - v
-        if tapers:
-            # Identify the same sides as the native nominal-width planner, even
-            # if an expanded edge now lies beyond its original module centre.
-            extra = bounds[:, 8] + (bounds[:, 9] - bounds[:, 8]) * (reach / length)
-            delta -= extra[..., None] * out
         distance = dnp.norm(delta, axis=2)
         lateral = (delta * left[:, None]).sum(2)
         valid = ((distance < FR_SEARCH_M / 2. + 1.) & (np.abs(dnp.matmul(heading, u.T)) > .88)
@@ -521,8 +469,6 @@ def _split_french_medians(frame, roads_near, box, elev, mods, left_hand, mapped,
     # Project both ends onto each road's own inner edge before choosing the support level.
     delta = ends[:, None, :, :] - a[edge_ids, None]
     projected = a[edge_ids, None] + ((delta * u[edge_ids, None]).sum(3)[..., None] * u[edge_ids, None])
-    if tapers:
-        _fit_taper_centres(mods, ids, ends, projected, bounds, edge_ids, roads_near)
     outward = out[edge_ids, None]
     gap = dnp.norm((projected[:, 0] - projected[:, 1]), axis=2).min(1)
     # A ravine can also cross between two level carriageways. Using its terrain for the center barrier would

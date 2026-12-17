@@ -74,7 +74,7 @@ class FrenchWayCounts(unittest.TestCase):
                 return mapdata.MapData._dec_key(md, "0", "roads", {})[0]
             before = key()
             self.assertIn(frmotorwaylanes.identity(), before)
-            path = folder + "/5.dec"  # The decoded-roads mirror accepts numbered .dec folders.
+            path = folder + "/layer"
             self.assertGreater(roadlayercache.store(path, before, layer(), []), 0)
             self.assertIsNotNone(roadlayercache.load(path, before, lambda cell: None))
             with patch.object(frmotorwaylanes, "_digest", return_value="other"):

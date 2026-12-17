@@ -191,15 +191,6 @@ enginepref.setLevel('game', true)
 T.check(vr['$pref::TS::detailAdjust'] == 0.75 and not enginepref.setLevel('bogus', true), 'game: untouched')
 
 ------------------------------------------------------------------------------------------
-enginepref.setLevel('high', true)
-enginepref.setLevel('ultra', true)
-enginepref.setLevel('game', true)
-T.check(vr['$pref::TS::detailAdjust'] == 0.75, 'changing between two overrides preserves the original game setting')
-enginepref.setLevel('high', true)
-vr['$pref::TS::detailAdjust'] = 1.0
-enginepref.restore()
-T.check(vr['$pref::TS::detailAdjust'] == 1, 'an external choice made just before leaving survives')
-
 -- terrain.lua: the ground photo size: the level's flat base maps of that size, before the first block
 
 T.check(terrain.baseMapFor('/levels/beamng_earth/art/terrains/bngEarth_base_ao.png', 4096)

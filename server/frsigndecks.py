@@ -37,11 +37,6 @@ def add_profiles(frame, box, features, chunks, bridge_view, urban=None, widths=N
     replaced = lanesections.replaced_roads([features])
     solved, profiles = [], {}
     view = bridge_view()
-    import roadsys
-    drawn = None
-    if roadsys.SURFACE and getattr(view, 'cell_fn', None) is not None:
-        import frsignsurface
-        drawn = frsignsurface.Deck(frame, view)
     for fid, spec, xy, z, _ in view.parts([features], box):
         if len(xy) < 2 or not np.isfinite(z).all():
             continue
@@ -77,10 +72,6 @@ def add_profiles(frame, box, features, chunks, bridge_view, urban=None, widths=N
         road_spec = signroads.spec(spec, link=spec.link, left_hand=left_hand)._replace(deck=True, way_ids=aliases)
         deck.update(bridge_id=road_id, sign_road=(road_id, road_spec, line, deck_width), widths=measured,
                     fid=fid, ws=measured)
-        if drawn is not None:
-            import frmillau
-            if not frmillau.is_span(fid, xy, frame):
-                deck['drawn_top'] = drawn
         solved.append(deck)
     out = [dict(d, sight_profiles=profiles[d['bridge_id']]) if d.get('bridge_id') in profiles else d
            for d in chunks] + solved
@@ -106,9 +97,7 @@ def pavements(rows, chunks, *, links=False):
         return rows
     outlines = list(exitsigns._outlines(rows))
     outlines.extend(exitsigns._outline(r[2], r[3]) for r in elevated)
-    combined = signroads.Pavements([*rows, *elevated], outlines)
-    combined.welded = getattr(rows, 'welded', None)
-    return combined
+    return signroads.Pavements([*rows, *elevated], outlines)
 
 
 def supports(match, chunks, panel_height, side=0, *, span=()):
@@ -128,19 +117,11 @@ def supports(match, chunks, panel_height, side=0, *, span=()):
     edges = next(((lo, hi) for lo, hi in section if lo <= 0. <= hi), None)
     if edges is None:
         return None
-    z = float(line[k, 2] * (1. - t) + line[k+1, 2] * t)
-    bases = [z, z]
-    peak = z
-    if 'drawn_top' in deck:
-        actual = deck['drawn_top'].section(deck['fid'], point, travel, z)
-        if actual is not None:
-            lo_edge, hi_edge, left_z, right_z, peak = actual
-            edges, bases = (lo_edge, hi_edge), [left_z, right_z]
     poles = [edges[0] - EDGE_MARGIN_M, edges[1] + EDGE_MARGIN_M]
     if side:
-        index = 0 if side < 0 else 1
-        poles, bases = [poles[index]], [bases[index]]
-    bottom = max(z, peak) + CLEARANCE_M
+        poles = [poles[0 if side < 0 else 1]]
+    z = float(line[k, 2] * (1. - t) + line[k+1, 2] * t)
+    bottom = z + CLEARANCE_M
     lo, hi = min(0., *poles, *span), max(0., *poles, *span)
     samples = point + np.linspace(lo, hi, int(np.ceil(hi-lo))+1)[:, None] * across
     source = fid.split('~lanes', 1)[0]
@@ -160,4 +141,4 @@ def supports(match, chunks, panel_height, side=0, *, span=()):
                 other_z = other_line[j, 2] * (1. - f) + other_line[j+1, 2] * f
                 if z - .5 <= other_z <= bottom + panel_height + .5:
                     return None
-    return poles, bases, z, bottom
+    return poles, [z] * len(poles), z, bottom

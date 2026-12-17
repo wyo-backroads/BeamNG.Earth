@@ -347,13 +347,11 @@ def ask_path(question, want, accept, ask=None, say=print, name=None, start=None,
     """In a console: the path of something, from the system's window (Enter) or typed / pasted. accept(path) gives the
     value to keep or None when it is not there; returns that value, or None (skipped: an empty answer with no window,
     "s", or tries wrong answers)."""
-    from localization import t
-
     ask = ask or input
     window = True
     for _ in range(tries):
-        hint = t("launcher.path.window") if window else \
-            t("launcher.path.type")
+        hint = "Enter: choose it in a window, or type / paste the path (S: skip): " if window else \
+            "Type or paste the path (Enter: skip): "
         try:
             answer = ask(f"  {question}\n  {hint}")
         except (EOFError, OSError):
@@ -366,15 +364,15 @@ def ask_path(question, want, accept, ask=None, say=print, name=None, start=None,
                 return None
             state, path = pick(want, question, start=start, name=name)
             if state == "none":
-                say(t("launcher.path.noWindow"))
+                say("  (no file window here: type the path instead)")
                 window = False
                 continue
             if state == "cancel":
-                say(t("launcher.path.cancelled"))
+                say("  (nothing chosen)")
                 continue
             answer = path
         value = accept(answer)
         if value:
             return value
-        say(t("launcher.path.missing", path=answer))
+        say(f"  Not found there: {answer}")
     return None

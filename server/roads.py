@@ -25,7 +25,6 @@ import logging
 import math
 import collections
 import hashlib
-import itertools
 import os
 import threading
 import time
@@ -37,9 +36,7 @@ import dmath
 import dnp
 import fast
 
-import franceroads
 import frportalprofiles
-import jobtrace
 import junctions
 import mapcells
 import mapgeom
@@ -391,20 +388,15 @@ def home_copy(feats, i):
     home = _home_cells(feats)[i]        # (every feature's at once: _home_cell one by one was 0.5 CPU-s of a cold tile)
     if home == me[0]:
         return None
-    import mapdata
-    import revisit
     try:
         near = {f.__dict__["_bnge_cell"][0]: f for f in _near_layers(hook, {home})
                 if f is not None and f.__dict__.get("_bnge_cell")}
-    except Exception as e:              # (this cell's own; not kept: made again with them, as _gradesep_many)
+    except Exception as e:              # (this cell's own)
         log.debug("home copy: neighbours: %s: %s", type(e).__name__, e)
-        revisit.fault()
         return None
     other = near.get(home)
     if other is None:
         return None
-    if "_bnge_fallback" in other.__dict__ or mapdata._layer_stale(other):
-        revisit.fault(here=True)        # (a stand-in or stale home copy, held: its first taker had the fault)
     pos = other.__dict__.get("_id_pos")
     if pos is None:
         pos = other.__dict__["_id_pos"] = {fid: j for j, fid in enumerate(other.ids.tolist())}
@@ -536,20 +528,17 @@ def level_ranges(feats, i, _home=True):
         h = home_copy(feats, i)
         if h is not None:
             return list(home_ranges(feats, i, h[0], h[1], level_ranges(h[0], h[1], _home=False)))
-    st = feats.__dict__
-    snap = st.get("_rows")
-    got = snap.lvl.get(i) if snap is not None else None
+    memo = feats.__dict__.setdefault("_level_ranges", {})
+    got = memo.get(i)
     if got is None:
         _cell_ranges(feats)
-        snap = st.get("_rows")
-        got = snap.lvl.get(i) if snap is not None else None
-        if got is None:
-            got = _short_rows_get(st, "lvl", [i]).get(i)       # (read short before: replayed)
+        got = memo.get(i)
         if got is None:
             if RANGE_OWNERS:
                 got = _level_many_owned(feats, [i])[i]
             else:
-                got = _level_many(feats, [i])[i]
+                _level_many(feats, [i])
+                got = memo[i]
     if feats.__dict__.get("_lidar_rule"):
         import revisit                      # (the rule for want of the lidar: nothing built on it is kept)
         revisit.fault(lidar=True)
@@ -570,8 +559,6 @@ def _level_lists(feats, idx):
     home copies' (home_copy) and this layer's each made at once, the neighbours asked once."""
     if MAPPED_RANGES():
         return {i: tag_level_ranges(feats, i) for i in idx}
-    import mapdata
-    import revisit
     out, own, by = {}, [], {}
     me = feats.__dict__.get("_bnge_cell")
     hook = feats.__dict__.get("_bnge_neighbours")
@@ -583,16 +570,12 @@ def _level_lists(feats, idx):
             try:
                 near = {f.__dict__["_bnge_cell"][0]: f for f in _near_layers(hook, away)
                         if f is not None and f.__dict__.get("_bnge_cell")}
-            except Exception as e:          # (this cell's own; not kept: made again with them, as home_copy)
+            except Exception as e:          # (this cell's own)
                 log.debug("home copy: neighbours: %s: %s", type(e).__name__, e)
-                revisit.fault()
-        standin = False
         for i in idx:
             other = near.get(homes[i]) if homes[i] != me[0] else None
             j = None
             if other is not None:
-                if "_bnge_fallback" in other.__dict__ or mapdata._layer_stale(other):
-                    standin = True          # (a stand-in or stale home copy, held: its first taker had the fault)
                 pos = other.__dict__.get("_id_pos")
                 if pos is None:
                     pos = other.__dict__["_id_pos"] = {fid: k for k, fid in enumerate(other.ids.tolist())}
@@ -601,8 +584,6 @@ def _level_lists(feats, idx):
                 own.append(i)
             else:
                 by.setdefault(id(other), (other, []))[1].append((i, j))
-        if standin:
-            revisit.fault(here=True)
     else:
         own = list(idx)
     for other, pairs in by.values():
@@ -617,229 +598,37 @@ def _level_memo(feats, idx):
     """{i: level_ranges(feats, i, _home=False)} of features idx (the memo's lists), the missing ones made at once."""
     if not idx:
         return {}
-    st = feats.__dict__
-    snap = st.get("_rows")
-    memo = snap.lvl if snap is not None else {}
+    memo = feats.__dict__.setdefault("_level_ranges", {})
     made = {}
     if any(i not in memo for i in idx):
         _cell_ranges(feats)
-        snap = st.get("_rows")
-        memo = snap.lvl if snap is not None else {}
         miss = [i for i in idx if i not in memo]
         if miss:
-            made = _short_rows_get(st, "lvl", miss)             # (read short before: replayed)
-            miss = [i for i in miss if i not in made]
-        if miss:
-            made.update(_level_many_owned(feats, miss) if RANGE_OWNERS else _level_many(feats, miss))
+            if RANGE_OWNERS:
+                made = _level_many_owned(feats, miss)
+            else:
+                _level_many(feats, miss)
     if feats.__dict__.get("_lidar_rule"):
         import revisit                      # (the rule for want of the lidar: nothing built on it is kept)
         revisit.fault(lidar=True)
-    return {i: made[i] if i in made else memo[i] for i in idx}
+    if RANGE_OWNERS:
+        return {i: made[i] if i in made else memo[i] for i in idx}
+    return {i: memo[i] for i in idx}
 
 
-# tq456 C1: a layer's raw, rule and level rows are ONE snapshot, st["_rows"] = Rows(raw, rul, lvl, rule), published by
-# one assignment (the loaders) or grown with setdefault under _FACTS_LOCK while it is still the layer's snapshot (a
-# clean making's rows). A row made short of something (revisit: this thread's faults moved, a remembered miss's until,
-# the layer marked) never goes there: it goes to the layer's short side (_faulty), read back by the next reader only
-# with the fault replayed in ITS thread. A short put marks the layer (_mark: _bnge_short, a one-slot holder; a published
-# layer is never joined or copied since tq503, mapdata rule G): no making on it ends clean again, no facts key is made
-# through it (_fact_cell), and the map data decodes it again once STAND_IN_S has passed (mapdata._layer_stale). Rows
-# made on the layer's own lidar rule go to the short side too, unmarked, and replay lidar (tq480 option C); only a
-# loader's Rows(..., rule=True) shares rows built on the rule.
-Rows = namedtuple("Rows", "raw rul lvl rule")
-_MISS = object()
-_ROWS_OK = (None,)                  # (making reasons whose rows are shared: clean only)
-
-
-def _rows_snap(st):
-    """The layer's Rows snapshot, an empty one made (under the lock) when it has none."""
-    snap = st.get("_rows")
-    if snap is None:
-        with _FACTS_LOCK:
-            snap = st.get("_rows")
-            if snap is None:
-                snap = st["_rows"] = Rows({}, {}, {}, False)
-    return snap
-
-
-def _mark(st):
-    h = st.setdefault("_bnge_short", [None])
-    if h[0] is None:
-        h[0] = time.monotonic()
-
-
-def _marked(st):
-    h = st.get("_bnge_short")
-    return h is not None and h[0] is not None
-
-
-def _replay(reason):
-    import revisit
-    if reason == "lidar-rule":
-        revisit.fault(lidar=True)
-    else:
-        revisit.fault(here=True)
-
-
-def _short_put(st, name, value, reason, key=None):
-    """value made short (reason) kept on the layer's short side for the next reader (_short_get replays the fault);
-    value itself returned (the caller's making is its own).
-    (tq480 deviation 1 from r3 I2: "lidar-rule" does NOT mark the layer. Values and rows made on the layer's own
-    lidar rule are never shared: they live on the short side and replay lidar=True to every reader (a join copy that
-    shares the snapshot but not the flag too). Marking it would age a session-long rule layer out each STAND_IN_S,
-    drop its session keep (_fact_cell None) and turn the lidar faults of everything made on it into ordinary ones
-    (the "layer" reason), which tq411 D1 forbids. "lidar-transient" (the lidar count moved, the layer's own flag
-    unset) marks, as designed.)"""
-    if reason != "lidar-rule":
-        _mark(st)
-    st.setdefault("_faulty", {}).setdefault(name if key is None else (name, key), (value, reason))
-    return value
-
-
-def _short_get(st, name, key=None):
-    """A short value kept by _short_put, its fault replayed in this thread; _MISS when there is none."""
-    fa = st.get("_faulty")
-    ent = fa.get(name if key is None else (name, key)) if fa else None
-    if ent is None:
-        return _MISS
-    _replay(ent[1])
-    return ent[0]
-
-
-def _short_rows_entry(st, reason):
-    """The layer's short rows (a Rows of three dicts, grown in place), made on first use; the layer marked (not for
-    its own lidar rule: _short_put). An entry made on the rule takes a later other reason (replayed as that)."""
-    if reason != "lidar-rule":
-        _mark(st)
-    fa = st.setdefault("_faulty", {})
-    ent = fa.setdefault("rows", (Rows({}, {}, {}, False), reason))
-    if ent[1] == "lidar-rule" and reason != "lidar-rule":
-        fa["rows"] = ent = (ent[0], reason)
-    return ent[0]
-
-
-def _short_rows_get(st, part, idx):
-    """{i: row} of idx found in the layer's short rows' part ("raw" / "rul" / "lvl"), the fault replayed once if any."""
-    fa = st.get("_faulty")
-    ent = fa.get("rows") if fa else None
-    if ent is None:
-        return {}
-    d = getattr(ent[0], part)
-    got = {i: d[i] for i in idx if i in d}
-    if got:
-        _replay(ent[1])
-    return got
-
-
-class _making:
-    """with _making(st) as m: a making of the layer st's memo; m.reason after it: None (clean), "ordinary" (this
-    thread's faults moved or a remembered miss's until), "layer" (the layer is marked: faulted here), "lidar-rule"
-    (the lidar count moved on a layer on the rule) or "lidar-transient" (moved otherwise)."""
-    __slots__ = ("st", "f0", "l0", "sc", "rd", "reason")
-
-    def __init__(self, st):
-        self.st = st
-        self.reason = None
-
-    def __enter__(self):
-        import revisit
-        self.f0, self.l0 = revisit.thread_faults(), revisit.thread_lidar_faults()
-        self.sc = revisit.scope(local=True)
-        self.rd = self.sc.__enter__()
-        return self
-
-    def __exit__(self, et, ev, tb):
-        import revisit
-        self.sc.__exit__(et, ev, tb)
-        if et is not None:
-            return False
-        if revisit.thread_faults() != self.f0 or self.rd.until is not None:
-            self.reason = "ordinary"
-        elif _marked(self.st):
-            self.reason = "layer"
-            revisit.fault(here=True)
-        elif revisit.thread_lidar_faults() != self.l0:
-            self.reason = "lidar-rule" if self.st.get("_lidar_rule") else "lidar-transient"
-        return False
-
-
-def _rows_put(st, snap, part, idx, rows, reason):
-    """{i: row} of the rows made for idx by a making that ended with reason: a shared one (_ROWS_OK) goes into snap's
-    part while snap is still the layer's snapshot (a row there first is the one handed back); else it is the
-    caller's alone. A short one goes to the layer's short rows."""
-    if reason in _ROWS_OK:
-        with _FACTS_LOCK:
-            if st.get("_rows") is snap:
-                d = getattr(snap, part)
-                return {i: d.setdefault(i, r) for i, r in zip(idx, rows)}
-        return dict(zip(idx, rows))
-    d = getattr(_short_rows_entry(st, reason), part)
-    out = {}
-    for i, r in zip(idx, rows):
-        d.setdefault(i, r)
-        out[i] = r
-    return out
-
-
-def _layer_memo(feats, name, make):
-    """feats' memo name: make() (which reads every input of it itself) made once, kept when its making is clean;
-    a short one is kept on the short side, handed to the next reader with its fault (_short_get)."""
-    st = feats.__dict__
-    got = st.get(name)
-    if got is not None:
-        return got
-    got = _short_get(st, name)
-    if got is not _MISS:
-        return got
-    with _making(st) as mk:
-        got = make()
-    if mk.reason is None:
-        return st.setdefault(name, got)
-    return _short_put(st, name, got, mk.reason)
-
-
-def _layer_memo_keyed(feats, name, key, make):
-    """_layer_memo of the entry key of feats' dict memo name."""
-    st = feats.__dict__
-    memo = st.get(name)
-    got = memo.get(key) if memo is not None else None
-    if got is not None:
-        return got
-    got = _short_get(st, name, key)
-    if got is not _MISS:
-        return got
-    with _making(st) as mk:
-        got = make()
-    if mk.reason is None:
-        return st.setdefault(name, {}).setdefault(key, got)
-    return _short_put(st, name, got, mk.reason, key)
-
-
-def _level_rows_made(feats, idx):
-    """[level row] of features idx made now: their rule ranges with the lidar's elevated stretches (_lidar_answers) made
-    bridge and gap-filled again; earthfast.LevelLayer.rules, all at once."""
+def _level_many(feats, idx):
+    """level_ranges of features idx into feats' memo where not there yet: their rule ranges with the lidar's elevated
+    stretches (_lidar_answers) made bridge and gap-filled again (one ending 12 m short of the map's deck left a ground
+    piece between them mid-ramp, by I-395 in Baltimore); earthfast.LevelLayer.rules, all at once."""
+    memo = feats.__dict__.setdefault("_level_ranges", {})
+    idx = [i for i in idx if i not in memo]
+    if not idx:
+        return
     rule = _rule_many(feats, idx)
     answers = _lidar_answers(feats) if LIDAR_GAPS_ON else {}
     lid = [answers.get(str(feats.ids[i])) or () for i in idx] if answers else None
-    return _level_steps(feats, idx, rule, _STEP_LIDAR | _STEP_GAPS, lid)
-
-
-def _level_many(feats, idx, memo=None):
-    """level_ranges of features idx: their rule ranges with the lidar's elevated stretches (_lidar_answers) made
-    bridge and gap-filled again (one ending 12 m short of the map's deck left a ground piece between them mid-ramp, by
-    I-395 in Baltimore); earthfast.LevelLayer.rules, all at once. memo given (_cell_ranges' own rows, inside its making):
-    the missing ones put there. Else {i: row}: made in a making of their own, shared when it is clean (_rows_put)."""
-    if memo is not None:
-        idx = [i for i in idx if i not in memo]
-        if idx:
-            for i, r in zip(idx, _level_rows_made(feats, idx)):
-                memo.setdefault(i, r)
-        return memo
-    st = feats.__dict__
-    snap = _rows_snap(st)
-    with _making(st) as mk:
-        rows = _level_rows_made(feats, idx)
-    return _rows_put(st, snap, "lvl", idx, rows, mk.reason)
+    for i, r in zip(idx, _level_steps(feats, idx, rule, _STEP_LIDAR | _STEP_GAPS, lid)):
+        memo.setdefault(i, r)
 
 
 # FAST_GAP's range bookkeeping (BNE_FAST_GAP=on; off, the code above as it always was): a layer's ranges are kept in its
@@ -852,29 +641,21 @@ def _level_many_owned(feats, idx):
     """_level_many with RANGE_OWNERS: {i: its ranges} of every one of idx. A row goes into the memo only from the thread
     building the layer's ranges (busy, its owner); every other reader's row is its own alone (made short of something,
     its fault is that reader's: the build would have kept it and said the layer done). A row published meanwhile is
-    the one handed back. The memo's look, the owner's test and the insertion are one step under the facts lock.
-    "failed" (its owner's making raised, tq518) counts as "busy" here: dev's layer stayed "busy" with the same owner,
-    whose clean retries went into the memo (Codex r1 P2-1: one build, not one a read)."""
+    the one handed back. The memo's look, the owner's test and the insertion are one step under the facts lock."""
     st = feats.__dict__
-    snap = _rows_snap(st)
+    memo = st.setdefault("_level_ranges", {})
     with _FACTS_LOCK:
-        out = {i: snap.lvl[i] for i in idx if i in snap.lvl}
+        out = {i: memo[i] for i in idx if i in memo}
     todo = [i for i in idx if i not in out]
-    if todo:
-        out.update(_short_rows_get(st, "lvl", todo))        # (read short before: replayed)
-        todo = [i for i in todo if i not in out]
     if not todo:
         return out
-    with _making(st) as mk:
-        rows = _level_rows_made(feats, todo)
-    if mk.reason not in _ROWS_OK:
-        out.update(_rows_put(st, snap, "lvl", todo, rows, mk.reason))     # (the short rows: never published)
-        return out
+    rule = _rule_many(feats, todo)
+    answers = _lidar_answers(feats) if LIDAR_GAPS_ON else {}
+    lid = [answers.get(str(feats.ids[i])) or () for i in todo] if answers else None
+    rows = _level_steps(feats, todo, rule, _STEP_LIDAR | _STEP_GAPS, lid)
     with _FACTS_LOCK:
-        cur = st.get("_rows")
-        memo = cur.lvl if cur is not None else {}
-        mine = (cur is snap and st.get("_ranges_state") in ("busy", "failed")
-                and st.get("_ranges_owner") == threading.get_ident())
+        memo = st.setdefault("_level_ranges", {})
+        mine = st.get("_ranges_state") == "busy" and st.get("_ranges_owner") == threading.get_ident()
         for i, r in zip(todo, rows):
             if i in memo:
                 out[i] = memo[i]        # (published meanwhile)
@@ -895,81 +676,39 @@ def rule_level_ranges(feats, i):
 def _rule_many(feats, idx):
     """[rule_level_ranges] of features idx (the memo's lists: callers must not change them), the missing ones made at
     once (earthfast.LevelLayer.rules)."""
-    st = feats.__dict__
-    snap = _rows_snap(st)
-    memo = snap.rul
+    memo = feats.__dict__.setdefault("_rule_level_ranges", {})
     miss = [i for i in idx if i not in memo]
-    if not miss:
-        return [memo[i] for i in idx]
-    made = _short_rows_get(st, "rul", miss)                 # (read short before: replayed)
-    miss = [i for i in miss if i not in made]
     if miss:
-        with _making(st) as mk:
-            raw = _raw_memo(feats)
-            rows = _level_steps(feats, miss, [raw[i] for i in miss], _STEP_SKEW | _STEP_GAPS)
-        made.update(_rows_put(st, snap, "rul", miss, rows, mk.reason))
-    return [made[i] if i in made else memo[i] for i in idx]
+        raw = _raw_memo(feats)
+        for i, r in zip(miss, _level_steps(feats, miss, [raw[i] for i in miss], _STEP_SKEW | _STEP_GAPS)):
+            memo.setdefault(i, r)
+    return [memo[i] for i in idx]
 
 
 def raw_level_ranges(feats, i):
     """level_ranges as the map has them, before _skew_decks (road_specs reads these: _skew_decks needs the specs)."""
-    st = feats.__dict__
-    snap = st.get("_rows")
-    got = snap.raw.get(i) if snap is not None else None
+    memo = feats.__dict__.setdefault("_raw_level_ranges", {})
+    got = memo.get(i)
     if got is None:
         _cell_ranges(feats, load_only=True)
-        snap = _rows_snap(st)
-        got = snap.raw.get(i)
+        got = memo.get(i)
         if got is None:
-            got = _short_rows_get(st, "raw", [i]).get(i)       # (read short before: replayed)
-        if got is None:
-            with _making(st) as mk:
-                row = _level_ranges(feats, i)
-            got = _rows_put(st, snap, "raw", [i], [row], mk.reason)[i]
+            got = memo[i] = _level_ranges(feats, i)
     return list(got)
 
 
 def _raw_memo(feats):
     """{i: raw_level_ranges} of every feature (the memo itself: callers must not change it), the missing ones made at
-    once (_level_ranges_many). The rules after them (earthfast.LevelLayer.rules) read every feature's. Read short
-    (the layer's short rows, or made short here): the short rows' own dict, topped up from the shared rows."""
-    st = feats.__dict__
+    once (_level_ranges_many). The rules after them (earthfast.LevelLayer.rules) read every feature's."""
+    memo = feats.__dict__.setdefault("_raw_level_ranges", {})
     n = len(feats)
-    snap = st.get("_rows")
-    if snap is not None and len(snap.raw) >= n:
-        return snap.raw
-    _cell_ranges(feats, load_only=True)
-    snap = _rows_snap(st)
-    memo = snap.raw
-    miss = [i for i in range(n) if i not in memo]
-    if not miss:
-        return memo
-    have = _short_rows_get(st, "raw", miss)                 # (read short before: replayed)
-    miss = [i for i in miss if i not in have]
-    reason = None
-    if miss:
-        with _making(st) as mk:
-            got = _level_ranges_many(feats, miss)
-        reason = mk.reason
-        made = _rows_put(st, snap, "raw", miss, got, reason)
-        if jobtrace.ON:                 # (tq411's trace only, admit.py: the rows a full fill offered)
-            import admit
-            admit.offered(feats, got, len(miss) == n)
-    if not have and reason in _ROWS_OK:
-        with _FACTS_LOCK:
-            if st.get("_rows") is snap:
-                return memo             # (made clean into the shared rows)
-            out = dict(memo)            # (replaced meanwhile: this making's rows the caller's alone)
-        out.update(made)
-        return out
-    if reason is None:                  # (read short only: the entry's own reason, not "ordinary" over a rule entry)
-        ent = (st.get("_faulty") or {}).get("rows")
-        reason = ent[1] if ent is not None else "ordinary"
-    d = _short_rows_entry(st, reason).raw    # (short: the short rows' dict, the shared ones added)
-    with _FACTS_LOCK:
-        for i, r in list(memo.items()):
-            d.setdefault(i, r)
-    return d
+    if len(memo) < n:
+        _cell_ranges(feats, load_only=True)
+        miss = [i for i in range(n) if i not in memo]
+        if miss:
+            for i, r in zip(miss, _level_ranges_many(feats, miss)):
+                memo.setdefault(i, r)
+    return memo
 
 
 def _raw_all(feats):
@@ -1003,8 +742,6 @@ FACTS_LOG = bool(os.environ.get("BNGE_FACTS_LOG"))
 def _fact_cell(state, *, run_ranges=False):
     """A shared facts ID. Only run-local ranges can reuse a fixed missing-lidar decision."""
     if "_bnge_fallback" in state:
-        return None
-    if _marked(state):                  # (a layer something was made short on: nothing keyed through it, tq456 C1)
         return None
     if state.get("_lidar_rule"):
         import deckseat
@@ -1050,16 +787,9 @@ def _facts_load(feats, kind, extra):
 # (bakepack.py), in place of the code hash; the plans' key holds it too (plancache.plans_format). Bump it whenever a
 # change makes other facts (level ranges, specs, lane flow, grade separations or their inputs' rules), or players keep
 # the old ones; tests/test_bake_formats.py fails until it is bumped.
-FACTS_FORMAT = 36     # 36 combines the independently versioned French and upstream formats 35. Never mix them.
-                      # France 35: road and rail ownership. France 34: motorway lane evidence across cells.
-                      # Upstream 35: the release's road facts rebuilt once: the facts and layer joins of earlier versions (stand-in, stale and lane/rail join states, tq503 / Rule G; the cellfacts and roadsys items they made) are no longer mixed in, 2026-12-11; 34: a bus station's drive lanes keep the map's width and surface (road_specs no longer widens what this process's road jobs had found: bridge ranges, specs and lane flow depended on which station tile was built first, tq410), 2026-12-09; 33: discard facts published from fallback layers; 32: a segment Overture merged from several OSM ways takes the surface most of it has (merged_surface; Sulzburg's Herrenweg, GitHub #1506), 2026-11-24; 31: small machine-learned outlines (sheds, garages) kept where OSM maps a house within 20 m (osmml.py, 2026-11-19); 30: the street walls without the machine-learned building outlines OSM's buildings make stale (osmml.py: an ML outline where OSM maps a cell's buildings, or overlapping an OSM one, left out of the buildings layer; Fells Point's demolished rowhouses on vacant lots, the user 2026-11-18): the widths of town streets between buildings (_wall_capped, _laned_walled), 2026-11-18; 29: a mapped width (Overture's width rule, OpenStreetMap's width) wider than WIDTH_PLATFORM_X x the road's lanes and a shoulder each side is a right-of-way, not the carriageway: left out by every reader of a mapped width (width_rejected, its lanes the most any lane data gives the road, read from its home copy; MA Route 2's 100 ft on a two-lane trunk, GitHub #901), 2026-11-17; 28: a long feature's level ranges from its home copy laid on this copy's own extent (home_ranges: the copies of a segment are cut to other lengths per cell; the Main-Weser-Bahn's bridge in Treysa lay 100 m off in one; PR #1399), 2026-11-16; 27: a motorway link mapped with 3 or more lanes, with no width or turn:lanes, that its diverge gives 2 or more fewer lanes takes what it gives (_lane_overrides, tapers::ramp_lane_rule; rampoverrides' I-65 Exit 76 correction by way id deleted: the road revamp's R1, 2026-11-16); 26: a cycleway with sidewalk=both / left / right is a street closed to cars, a road with its sidewalks (STYLE "cycleway", the user's London report 2026-11-12), 2026-11-12; 25: a town street of a mapped lane count between buildings takes its sidewalks out to them and, a two-lane primary, its parking lanes (roads._laned_walled; Eastern Avenue at Fells Point, the user's reports 18 and 19), 2026-11-12; 23: deterministic maths (GitHub #1169: the same facts on Windows, Linux and every glibc / CPU), 2026-11-12; 22: the roads layer's max_height_m rule (vehicle height limits) and the rail parts of a long segment where the map puts them (pmtiles anchors, railways MIN_PART_M: short rail bridges kept), Robitnik's PR #1193; 21: a motorway's or trunk road's built-up land read 90 m out (URBAN_HIGHWAY_BESIDE_M, PR #1117: its urban flag, widths); 20: a road's measured width and wall clearance from its own copy of the road in each cell, not whichever cell's copy the process measured first (roadwidth._memo_key), 2026-11-12; 19: a road joined at a bridge's end node is not a crossing under it on any system (earthfast levelrules END_EPS_M: the bridge's reach hung on the last bit of the C library's hypot, other level ranges on Ubuntu 22.04 / Windows than on a newer glibc at Vienna's S1 Rautenweg), 2026-11-12; 18: a town street's carriageway kept clear of the walls along it where the map gives no width (roads._wall_capped, roadwidth.clearance_row: Campulung, Setagaya, Trastevere; GitHub #1184, #543), 2026-11-12; 17: a junction standing over a tunnel the DEM shows open is an underpass: its arms' crossings by the node count (gradesep.JOINED_ENDS, Vienna's S1 under Rautenweg, GitHub #1083), 2026-11-12; 16: a merged highway's ways of other lane counts as lane sections of their own (lanesections.py, PR #880 by DerEifrige-f), the default widths of roads without a mapped width measured on aerials (WIDTH_TABLE: regions, town one-way streets, no parking on top of a mapped lane count), narrow winding rural roads (WINDING_*), 2026-11-12; 15: the road centrelines rounded and curvature continuous by default (roadsmooth.py), 2026-11-12; 14: the regional gravel rule needs REGIONAL_MIN_ROADS mapped roads, not one road's segments (GitHub #834), and a residential / unclassified street with built-up land beside it stays paved (REGIONAL_BESIDE_SHARE, GitHub #824); flagstone / tiles paving cobble (PR #971); 13: a grade separation's bridge spans a skew crossing (the bridged road's half width over the tangent added: a track at 45 deg under the A4 at Glaireuse cut a trench through its carriageway past a square deck, GitHub #1020), its fractions and every bridge/tunnel reach's in sub_polyline's metric (gradesep._metric, _ring_kx: on a 15 km road the deck stood 8.7 m off its crossing); 12: a long road's copy far from its home takes the grade separations its neighbour cells found too (_home_far: the A4 at Glaireuse, GitHub #1020); 11: an underpass in a cutting the DEM shows (gradesep._underpasses: a longer road tunnel with the ground over it under TUNNEL_OPEN_COVER, SEP_M under the line over it either side: Highway 3 at Hameenlinna, GitHub #1009) bridged by the roads over it; 10: a short ground gap between a tunnel's portal and a bridge of the same road made bridge (_portal_decks: CA-1's northbound Tom Lantos bore, a 22 % drop onto its bridge); 9: underpasses: a tunnel's portal kept where its own approach road joins it (_tunnel_reach, the I-280 underpass at Millbrae), a road's home cell takes the grade separations every cell it crosses found for it (_gradesep_elsewhere: CA-1's bridge over Wilder Tunnel); 8: bridge parts retain mapped local level transitions (PR #873), a segment's tunnel ranges joined only over a gap inside one source way (PR #927, was: any gap under 30 m); 7: PR #843 (restored highway shoulders, regional merge marking profiles: Spec.state); 6: busways (PR #836) and walkway spans (PR #842) in the cells; 5: PR #505's Spec.france (French road scenery flag); 4: pass roads with a mapped or default two-lane count stay mountain roads (the Stelvio); 3: PR #471 lane counts (validated highway counts, two-lane highway default) and #686 (Swedish dual carriageways, 2.75 m lanes); 2: OSM's own surface first, "unpaved" on car roads gravel, regional gravel for untagged minor roads
-
-
-# The measured widths' specs' own version (road_specs with widths: in their facts key's extra, beside FACTS_FORMAT, so
-# only they move, not every cell's facts and plans): "measured2", they are made without a bus station's widened lanes
-# (older ones, kept on disk and in shared decisions under the same key, held them, and vegetation read them: Codex
-# r384-vegkey r4 P1; since tq410 no spec widens them at all). Vegetation's cell key holds it too.
-MEASURED_SPECS = "measured2"
+FACTS_FORMAT = 35     # 35: French road and rail source ownership.
+                      # 34: consistent French motorway lane evidence across source cells.
+                      # 33: discard facts published from fallback layers; 32: a segment Overture merged from several OSM ways takes the surface most of it has (merged_surface; Sulzburg's Herrenweg, GitHub #1506), 2026-11-24; 31: small machine-learned outlines (sheds, garages) kept where OSM maps a house within 20 m (osmml.py, 2026-11-19); 30: the street walls without the machine-learned building outlines OSM's buildings make stale (osmml.py: an ML outline where OSM maps a cell's buildings, or overlapping an OSM one, left out of the buildings layer; Fells Point's demolished rowhouses on vacant lots, the user 2026-11-18): the widths of town streets between buildings (_wall_capped, _laned_walled), 2026-11-18; 29: a mapped width (Overture's width rule, OpenStreetMap's width) wider than WIDTH_PLATFORM_X x the road's lanes and a shoulder each side is a right-of-way, not the carriageway: left out by every reader of a mapped width (width_rejected, its lanes the most any lane data gives the road, read from its home copy; MA Route 2's 100 ft on a two-lane trunk, GitHub #901), 2026-11-17; 28: a long feature's level ranges from its home copy laid on this copy's own extent (home_ranges: the copies of a segment are cut to other lengths per cell; the Main-Weser-Bahn's bridge in Treysa lay 100 m off in one; PR #1399), 2026-11-16; 27: a motorway link mapped with 3 or more lanes, with no width or turn:lanes, that its diverge gives 2 or more fewer lanes takes what it gives (_lane_overrides, tapers::ramp_lane_rule; rampoverrides' I-65 Exit 76 correction by way id deleted: the road revamp's R1, 2026-11-16); 26: a cycleway with sidewalk=both / left / right is a street closed to cars, a road with its sidewalks (STYLE "cycleway", the user's London report 2026-11-12), 2026-11-12; 25: a town street of a mapped lane count between buildings takes its sidewalks out to them and, a two-lane primary, its parking lanes (roads._laned_walled; Eastern Avenue at Fells Point, the user's reports 18 and 19), 2026-11-12; 23: deterministic maths (GitHub #1169: the same facts on Windows, Linux and every glibc / CPU), 2026-11-12; 22: the roads layer's max_height_m rule (vehicle height limits) and the rail parts of a long segment where the map puts them (pmtiles anchors, railways MIN_PART_M: short rail bridges kept), Robitnik's PR #1193; 21: a motorway's or trunk road's built-up land read 90 m out (URBAN_HIGHWAY_BESIDE_M, PR #1117: its urban flag, widths); 20: a road's measured width and wall clearance from its own copy of the road in each cell, not whichever cell's copy the process measured first (roadwidth._memo_key), 2026-11-12; 19: a road joined at a bridge's end node is not a crossing under it on any system (earthfast levelrules END_EPS_M: the bridge's reach hung on the last bit of the C library's hypot, other level ranges on Ubuntu 22.04 / Windows than on a newer glibc at Vienna's S1 Rautenweg), 2026-11-12; 18: a town street's carriageway kept clear of the walls along it where the map gives no width (roads._wall_capped, roadwidth.clearance_row: Campulung, Setagaya, Trastevere; GitHub #1184, #543), 2026-11-12; 17: a junction standing over a tunnel the DEM shows open is an underpass: its arms' crossings by the node count (gradesep.JOINED_ENDS, Vienna's S1 under Rautenweg, GitHub #1083), 2026-11-12; 16: a merged highway's ways of other lane counts as lane sections of their own (lanesections.py, PR #880 by DerEifrige-f), the default widths of roads without a mapped width measured on aerials (WIDTH_TABLE: regions, town one-way streets, no parking on top of a mapped lane count), narrow winding rural roads (WINDING_*), 2026-11-12; 15: the road centrelines rounded and curvature continuous by default (roadsmooth.py), 2026-11-12; 14: the regional gravel rule needs REGIONAL_MIN_ROADS mapped roads, not one road's segments (GitHub #834), and a residential / unclassified street with built-up land beside it stays paved (REGIONAL_BESIDE_SHARE, GitHub #824); flagstone / tiles paving cobble (PR #971); 13: a grade separation's bridge spans a skew crossing (the bridged road's half width over the tangent added: a track at 45 deg under the A4 at Glaireuse cut a trench through its carriageway past a square deck, GitHub #1020), its fractions and every bridge/tunnel reach's in sub_polyline's metric (gradesep._metric, _ring_kx: on a 15 km road the deck stood 8.7 m off its crossing); 12: a long road's copy far from its home takes the grade separations its neighbour cells found too (_home_far: the A4 at Glaireuse, GitHub #1020); 11: an underpass in a cutting the DEM shows (gradesep._underpasses: a longer road tunnel with the ground over it under TUNNEL_OPEN_COVER, SEP_M under the line over it either side: Highway 3 at Hameenlinna, GitHub #1009) bridged by the roads over it; 10: a short ground gap between a tunnel's portal and a bridge of the same road made bridge (_portal_decks: CA-1's northbound Tom Lantos bore, a 22 % drop onto its bridge); 9: underpasses: a tunnel's portal kept where its own approach road joins it (_tunnel_reach, the I-280 underpass at Millbrae), a road's home cell takes the grade separations every cell it crosses found for it (_gradesep_elsewhere: CA-1's bridge over Wilder Tunnel); 8: bridge parts retain mapped local level transitions (PR #873), a segment's tunnel ranges joined only over a gap inside one source way (PR #927, was: any gap under 30 m); 7: PR #843 (restored highway shoulders, regional merge marking profiles: Spec.state); 6: busways (PR #836) and walkway spans (PR #842) in the cells; 5: PR #505's Spec.france (French road scenery flag); 4: pass roads with a mapped or default two-lane count stay mountain roads (the Stelvio); 3: PR #471 lane counts (validated highway counts, two-lane highway default) and #686 (Swedish dual carriageways, 2.75 m lanes); 2: OSM's own surface first, "unpaved" on car roads gravel, regional gravel for untagged minor roads
 
 
 def _facts_baked(feats, kind, extra):
@@ -1099,9 +829,9 @@ def _facts_baked(feats, kind, extra):
 def _facts_store(feats, kind, extra, data):
     k = _facts_key(feats, kind, extra)
     if k is None:
-        return False
+        return
     import revisit
-    return revisit.store(revisit.CACHE_DIR, "cellfacts", k, {"facts.json": json.dumps(data).encode("utf-8")})
+    revisit.store(revisit.CACHE_DIR, "cellfacts", k, {"facts.json": json.dumps(data).encode("utf-8")})
 
 
 FACTS_WAIT_S = 3.0          # s a process waits for another making a cell's facts this run before it makes them too
@@ -1131,34 +861,16 @@ def _run_facts_load(path, n):
     return got
 
 
-_RUN_TMP_SERIAL = itertools.count()
-
-
-def _run_facts_tmp(path):
-    """This writer's own temp file for the run file at path: staging's when it gives one of its own, else a sibling
-    named by process, thread and a serial (staging's fallback, `<path>.tmp`, was one file for every writer: a second
-    writer truncated it while the first renamed it in, and a reader saw half a document. tq456 slice A)."""
-    tmp = staging.tmp_for(path)
-    if tmp == path + ".tmp":
-        tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.{next(_RUN_TMP_SERIAL)}.tmp"
-    return tmp
-
-
 def _run_facts_store(path, data):
-    tmp = None
+    import staging
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        tmp = _run_facts_tmp(path)
+        tmp = staging.tmp_for(path)
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(data, f)
         staging.replace(tmp, path)
     except OSError as e:
         log.debug("cell facts %s not kept for the run: %s", path, e)
-        if tmp is not None:             # (this writer's own: no other writer's file removed)
-            try:
-                os.remove(tmp)
-            except OSError:
-                pass
 
 
 def _ranges_mem_key(st, kind="ranges"):
@@ -1171,207 +883,18 @@ def _ranges_mem_key(st, kind="ranges"):
     return (cid, kind, bool(LIDAR_GAPS_ON), id(getattr(roadz, "PROVIDER", None)))
 
 
-def _rows_load(st, raw, lvl, rule, short=False):
-    """A loader's rows (the shared facts' payload alone: {i: row} of every feature) made the layer's snapshot in one
-    assignment, the lidar rule's flag set first (a reader that sees rows made on the rule sees it), then done. The
-    snapshot's rule rows are carried over (tq480 deviation 2: a payload carries none; the old ones are clean).
-    short (a _FACTS_MEM entry made short, until set): the rows go to the layer's short side instead, faulted here."""
-    with _FACTS_LOCK:
-        if rule:
-            st["_lidar_rule"] = True    # (built on the rule: level_ranges says so, nothing on it kept)
-        old = st.get("_rows")
-        if not short:
-            st["_rows"] = Rows(raw, old.rul if old is not None else {}, lvl, bool(rule))
-    if short:                           # (the caller faulted)
-        ent = _short_rows_entry(st, "ordinary")
-        for i in raw:
-            ent.raw.setdefault(i, raw[i])
-            ent.lvl.setdefault(i, lvl[i])
-    st["_ranges_state"] = "done"
-
-
-RANGES_WAIT_MAX_S = 3600.0          # s: a ranges reader's whole wait at most, the lidar's added (Event.wait's
-#                                     timeout must stay in the platform's range: 1e10 s raised OverflowError, Codex r1)
-RANGES_WAIT_SLICE_S = 1.0           # s between a waiting reader's cancel checks (xproc.once's way)
-
-
-def _ranges_wait_env(v):
-    """BNE_RANGES_WAIT's seconds: unset, off, 0, no, false: 0 (no wait, dev's behaviour); on, 1, yes, true: 10; another
-    number: those seconds, RANGES_WAIT_MAX_S at most; a negative, non-finite (nan, inf) or unreadable one: 0."""
-    v = (v or "").strip().lower()
-    if v in ("", "off", "0", "no", "false"):
-        return 0.0
-    if v in ("on", "1", "yes", "true"):
-        return 10.0
-    try:
-        s = float(v)
-    except ValueError:
-        return 0.0
-    if not math.isfinite(s) or s <= 0.0:
-        return 0.0
-    return min(s, RANGES_WAIT_MAX_S)
-
-
-# tq518 S5-c (BNE_RANGES_WAIT, default off): a full reader (level_ranges, _level_memo) of a layer whose ranges another
-# thread is making ("busy" with a claim record) waits for that making instead of making its own rows (and, on the way,
-# the road specs a trivial making never asks for, and a fault of its own that marked the layer under the maker: the
-# order-dependent specs_* fact and short status, handoffs/tq510/specs-adjudication.md). It then reads what the serial
-# order reads: the maker's published rows, or its short rows with their fault replayed. At most RANGES_WAIT_S plus
-# roadz.LIDAR_GAPS_WAIT_S (a making may wait that long for its lidar; RANGES_WAIT_MAX_S in all at most), then dev's
-# behaviour (counted, logged once a layer). A thread inside any ranges making never waits (_RANGES_TL), nor does a
-# load_only read, grading._raw_lines
-# (wait=False) or a reader of a "busy" with no record (the wait off at the claim). Off (0): no record, no Event, no
-# lock or allocation beyond dev's on any path. Not a build switch (revisit.NOT_SWITCHES): the same rows, ranges and
-# facts in either order.
-RANGES_WAIT_S = _ranges_wait_env(os.environ.get("BNE_RANGES_WAIT"))
-_RANGES_TL = threading.local()      # (depth: the ranges makings this thread is inside)
-_RANGES_SETTLED = threading.Event()     # (a settled claim's record's Event slot: a reader seeing it never waits)
-_RANGES_SETTLED.set()
-RANGES_STATS = {"waits": 0, "wait_s": 0.0, "timeouts": 0, "maker_reads": 0}     # (under _FACTS_LOCK)
-_RANGES_TIMED_OUT = set()           # (the cells whose wait timed out, logged once each)
-
-
-def _ranges_stats_log():
-    if RANGES_STATS["waits"] or RANGES_STATS["timeouts"] or RANGES_STATS["maker_reads"]:
-        log.warning("ranges waits %d (%.2f s), timeouts %d, maker reads %d (pid %d)", RANGES_STATS["waits"],
-                    RANGES_STATS["wait_s"], RANGES_STATS["timeouts"], RANGES_STATS["maker_reads"], os.getpid())
-
-
-if FACTS_LOG and RANGES_WAIT_S > 0:     # (BNGE_FACTS_LOG: the counts at the process's end)
-    import atexit
-    atexit.register(_ranges_stats_log)
-
-
-def _ranges_wait_on(ev, timeout):
-    """A reader's wait for a ranges maker (no lock held), timeout s at most: its job slot given back meanwhile and its
-    cancel checked every RANGES_WAIT_SLICE_S (xproc.once's way: a job of a place left raises pools.Abandoned, as it
-    does in the maker's own xproc.once; xproc's check asks v2host's job flag too). Woken at the claim's settle, after
-    the maker's fact writes: a reader already parked stays so through them, while a new reader takes the rows as soon
-    as "done" is said (before those writes); the parked one gets the same rows a moment later."""
-    import v2host
-    import xproc
-    end = time.monotonic() + timeout
-    with v2host.blocked():
-        while True:
-            left = end - time.monotonic()
-            if left <= 0 or ev.wait(min(left, RANGES_WAIT_SLICE_S)):
-                return
-            xproc.check_cancel()
-
-
-def _ranges_wait_total():
-    """A reader's whole wait (s): RANGES_WAIT_S plus roadz.LIDAR_GAPS_WAIT_S (a negative or NaN one taken as 0), at most
-    RANGES_WAIT_MAX_S (a huge or infinite lidar wait, or RANGES_WAIT_S set past the parser, stays a valid timeout)."""
-    lid = _lidar_wait_s()
-    try:
-        lid = float(lid)
-    except (TypeError, ValueError):
-        lid = 0.0
-    if not lid >= 0.0:                  # (NaN, negative)
-        lid = 0.0
-    return min(RANGES_WAIT_S + lid, RANGES_WAIT_MAX_S)
-
-
-def _cell_ranges(feats, load_only=False, wait=True):
+def _cell_ranges(feats, load_only=False):
     """Every feature's raw and lengthened level ranges into feats' memos: from the shared facts, or (not load_only)
-    made here and kept there. The thread that claims the layer ("busy") settles its claim however its making ends.
-    With RANGES_WAIT_S (and wait, not load_only), a reader of another thread's "busy" waits for it first."""
+    made here and kept there."""
     st = feats.__dict__
-    if not load_only and st.get("_ranges_state") == "done":
-        return                          # (done stays done until invalidate pops it: no lock for a rule layer's reads)
-    deadline = w0 = None
-    counted = False
-    while True:
-        ev = timed_out = None
-        with _FACTS_LOCK:
-            if w0 is not None:          # (the wait just ended: its time counted)
-                RANGES_STATS["wait_s"] += time.monotonic() - w0
-                w0 = None
-            state = st.get("_ranges_state")
-            if state is None or (state == "loadable" and not load_only):
-                tried = state           # (the claim)
-                st["_ranges_state"] = "busy"
-                if RANGE_OWNERS:
-                    st["_ranges_owner"] = threading.get_ident()     # (only its rows go into the memo while busy)
-                claim = None            # (the wait off: no record)
-                if RANGES_WAIT_S > 0:
-                    claim = st["_ranges_claim"] = [threading.get_ident(), None]
-                break
-            if load_only or not wait or state != "busy" or RANGES_WAIT_S <= 0:
-                return
-            c = st.get("_ranges_claim")
-            if c is None or c[1] is _RANGES_SETTLED:
-                return                  # (no record: the wait off at the claim, or a hand-set "busy")
-            if getattr(_RANGES_TL, "depth", 0):
-                RANGES_STATS["maker_reads"] += 1    # (a maker never waits: no circle of waits)
-                return
-            if deadline is not None:
-                left = deadline - time.monotonic()
-                if left <= 0:
-                    RANGES_STATS["timeouts"] += 1
-                    cid = st.get("_bnge_cell")
-                    timed_out = cid not in _RANGES_TIMED_OUT
-                    _RANGES_TIMED_OUT.add(cid)
-                else:
-                    ev = c[1]
-                    if ev is None:
-                        ev = c[1] = threading.Event()
-                    if not counted:
-                        RANGES_STATS["waits"] += 1      # (once a reader)
-                        counted = True
-                    w0 = time.monotonic()
-        if timed_out is not None:
-            if timed_out:
-                log.warning("cell facts %s: the ranges maker not done in %.0f s: this reader makes its own rows",
-                            st.get("_bnge_cell"), _ranges_wait_total())
-            return
-        if deadline is None:            # (the first look at a claimed "busy": the deadline, read outside the lock)
-            deadline = time.monotonic() + _ranges_wait_total()
-            continue
-        _ranges_wait_on(ev, left)
-        if FACTS_LOG:
-            log.info("cell facts %s: waited for the ranges maker (pid %d)", st.get("_bnge_cell"), os.getpid())
-    if claim is None:                   # (the wait off: dev's path, an exception's "failed" alone added)
-        try:
-            _cell_ranges_claimed(feats, st, tried, load_only)
-        except BaseException:
-            if st.get("_ranges_state") == "busy" and st.get("_ranges_claim") is None:
-                st["_ranges_state"] = "failed"
-            raise
-        return
-    _RANGES_TL.depth = getattr(_RANGES_TL, "depth", 0) + 1
-    try:
-        _cell_ranges_claimed(feats, st, tried, load_only)
-    finally:
-        _RANGES_TL.depth -= 1
-        _ranges_settle(st, claim)
-
-
-def _lidar_wait_s():
-    import roadz
-    return roadz.LIDAR_GAPS_WAIT_S
-
-
-def _ranges_settle(st, claim):
-    """The end of this thread's claim of the layer st's ranges (claim: its record, [thread, Event or None]), made or
-    not, BaseException too: the record dropped, a layer its claimant left "busy" (an exception between the claim and a
-    state write) said "failed", and its waiters woken. Readers take "failed" as dev's stuck "busy" (_cell_ranges
-    returns, a reader makes its own rows, grading._raw_lines reads it short), but it is owned by nobody: no reader
-    waits for it. Terminal for the layer object (roadlanes' invalidate pops it). Under the lock: a waiter makes the
-    Event and looks at the state in one step, so it is either woken here or sees the state settled (tq518 S5-c)."""
     with _FACTS_LOCK:
-        if st.get("_ranges_claim") is claim:
-            del st["_ranges_claim"]
-            if st.get("_ranges_state") == "busy":
-                st["_ranges_state"] = "failed"
-        ev, claim[1] = claim[1], _RANGES_SETTLED
-    if ev is not None:
-        ev.set()
-
-
-def _cell_ranges_claimed(feats, st, tried, load_only):
-    """_cell_ranges' body once this thread holds the layer's claim ("busy"): tried, the state it claimed from (None or
-    "loadable"). It leaves the state "done" or "loadable", or raises (_ranges_settle)."""
+        if st.get("_ranges_state") is not None:
+            if load_only or st["_ranges_state"] != "loadable":
+                return
+        tried = st.get("_ranges_state")
+        st["_ranges_state"] = "busy"
+        if RANGE_OWNERS:
+            st["_ranges_owner"] = threading.get_ident()     # (only its rows go into the memo while busy)
     if tried is None:
         mk = _ranges_mem_key(st)
         with _FACTS_LOCK:
@@ -1386,16 +909,22 @@ def _cell_ranges_claimed(feats, st, tried, load_only):
                 revisit.fault()         # (made short of something: what is built on it now is not kept either)
                 if RANGE_OWNERS:        # (and said on the layer: grading._raw_lines keeps nothing built on them)
                     st["_ranges_short_until"] = mem["until"]
+            raw, lvl = st.setdefault("_raw_level_ranges", {}), st.setdefault("_level_ranges", {})
             mraw, mlvl = mem["raw"], mem["lvl"]     # (shared: level_ranges and the rest hand out copies)
-            n = len(feats)
-            _rows_load(st, {i: mraw[i] for i in range(n)}, {i: mlvl[i] for i in range(n)}, bool(mem["rule"]),
-                       short=mem.get("until") is not None)
+            for i in range(len(feats)):
+                raw.setdefault(i, mraw[i])
+                lvl.setdefault(i, mlvl[i])
+            if mem["rule"]:
+                st["_lidar_rule"] = True    # (built on the rule: level_ranges says so, nothing on it kept)
+            st["_ranges_state"] = "done"
             return
         got = _facts_load(feats, "ranges", None)
         if got is not None and len(got.get("raw", ())) == len(feats) and len(got.get("lvl", ())) == len(feats):
-            n = len(feats)
-            _rows_load(st, {i: [tuple(r) for r in got["raw"][i]] for i in range(n)},
-                       {i: [tuple(r) for r in got["lvl"][i]] for i in range(n)}, False)
+            raw, lvl = st.setdefault("_raw_level_ranges", {}), st.setdefault("_level_ranges", {})
+            for i in range(len(feats)):
+                raw.setdefault(i, [tuple(r) for r in got["raw"][i]])
+                lvl.setdefault(i, [tuple(r) for r in got["lvl"][i]])
+            st["_ranges_state"] = "done"
             return
     if load_only:
         st["_ranges_state"] = "loadable"        # (the eager build waits for level_ranges: road_specs reads the raw)
@@ -1407,10 +936,13 @@ def _cell_ranges_claimed(feats, st, tried, load_only):
         import xproc
         got, mine = xproc.once(run_path + ".lock", lambda: _run_facts_load(run_path, len(feats)), FACTS_WAIT_S)
         if got is not None:
-            n = len(feats)
-            raw_m = {i: [tuple(r) for r in got["raw"][i]] for i in range(n)}
-            lvl_m = {i: [tuple(r) for r in got["lvl"][i]] for i in range(n)}
-            _rows_load(st, raw_m, lvl_m, bool(got.get("rule")))
+            raw_m, lvl_m = st.setdefault("_raw_level_ranges", {}), st.setdefault("_level_ranges", {})
+            for i in range(len(feats)):
+                raw_m.setdefault(i, [tuple(r) for r in got["raw"][i]])
+                lvl_m.setdefault(i, [tuple(r) for r in got["lvl"][i]])
+            if got.get("rule"):
+                st["_lidar_rule"] = True
+            st["_ranges_state"] = "done"
             mk = _ranges_mem_key(st)
             if mk is not None:
                 with _FACTS_LOCK:
@@ -1420,46 +952,25 @@ def _cell_ranges_claimed(feats, st, tried, load_only):
                     while len(_FACTS_MEM) > FACTS_MEM_KEPT:
                         _FACTS_MEM.popitem(last=False)
             return
-    f0 = revisit.thread_faults()
+    f0, l0 = revisit.thread_faults(), revisit.thread_lidar_faults()
     t0 = time.perf_counter()
-    if jobtrace.ON:                     # (tq411's trace only, admit.py: what the published raw rows were made from)
-        import admit as adm
-    else:
-        adm = None
-    snap = _rows_snap(st)
     try:
         fast.require(664, "range_snapshot / range_todo")
-        with _making(st) as mkg:        # (one making: its rows shared only when it ends clean)
-            if adm is None:
-                rows = _raw_all(feats)
-            else:
-                rows, prov = adm.capture(feats, _raw_all)
-            raw = fast._ef.range_snapshot(rows, len(feats))
-            near = _near_bridge_ends(feats)
-            answers = _lidar_answers(feats) if LIDAR_GAPS_ON else {}
-            with _FACTS_LOCK:
-                lvl_s = dict(snap.lvl)      # (this making's own rows until it ends: range_todo writes the trivial ones)
-            todo, ruled = fast._ef.range_todo(raw, near, feats.ids if answers else None, answers, lvl_s)
-            _level_many(feats, todo, memo=lvl_s)
-            if ruled and st.get("_lidar_rule"):
-                revisit.fault(lidar=True)       # (as level_ranges: built on the rule for want of the lidar)
-            lvl = fast._ef.range_snapshot(lvl_s, len(feats))
+        raw = fast._ef.range_snapshot(_raw_all(feats), len(feats))
+        near = _near_bridge_ends(feats)
+        answers = _lidar_answers(feats) if LIDAR_GAPS_ON else {}
+        lvl_memo = st.setdefault("_level_ranges", {})
+        todo, ruled = fast._ef.range_todo(raw, near, feats.ids if answers else None, answers, lvl_memo)
+        _level_many(feats, todo)
+        if ruled and st.get("_lidar_rule"):
+            revisit.fault(lidar=True)       # (as level_ranges: built on the rule for want of the lidar)
+        lvl = fast._ef.range_snapshot(lvl_memo, len(feats))
     except BaseException:
         if mine:
             import xproc
             xproc.release(run_path + ".lock")
         raise
-    reason = mkg.reason
-    clean = reason is None
-    if reason in _ROWS_OK:
-        with _FACTS_LOCK:
-            if st.get("_rows") is snap:
-                for i, r in lvl_s.items():
-                    snap.lvl.setdefault(i, r)
-    else:
-        d = _short_rows_entry(st, reason).lvl     # (short: never published; the layer marked unless on its rule)
-        for i, r in lvl_s.items():
-            d.setdefault(i, r)
+    clean = revisit.thread_faults() == f0 and revisit.thread_lidar_faults() == l0
     if RANGE_OWNERS and not clean:     # (the layer's ranges made short: said on it before they
         st["_ranges_short_until"] = time.monotonic() + FACTS_SHORT_S    # are said done: a reader seeing done sees it)
     st["_ranges_state"] = "done"
@@ -1468,7 +979,7 @@ def _cell_ranges_claimed(feats, st, tried, load_only):
                  "" if revisit.thread_faults() == f0 else " short")
     mk = _ranges_mem_key(st)
     rule = bool(st.get("_lidar_rule"))
-    keep_session = mk is not None and (clean or (rule and reason == "lidar-rule"))
+    keep_session = mk is not None and (clean or (rule and revisit.thread_faults() == f0))
     if keep_session:
         with _FACTS_LOCK:
             _FACTS_MEM[mk] = {"raw": raw, "lvl": lvl, "rule": rule, "until": None}
@@ -1488,9 +999,7 @@ def _cell_ranges_claimed(feats, st, tried, load_only):
         import xproc
         xproc.release(run_path + ".lock")
     if keep_facts:
-        ok = _facts_store(feats, "ranges", None, data)
-        if adm is not None:
-            adm.stored(prov, ok)
+        _facts_store(feats, "ranges", None, data)
 
 
 # A bridge over a road spans more than its carriageway: the road's shoulders and the abutments' slopes stand under it.
@@ -1555,26 +1064,22 @@ def _ranges_lists(off, rng, kinds):
     return [[(rl[r][0], rl[r][1], _KIND_NAMES[kl[r]]) for r in range(ol[k], ol[k + 1])] for k in range(len(ol) - 1)]
 
 
-def _new_level_layer(feats, off, rng, kinds):
-    """A new earthfast.LevelLayer of feats' geometry and the raw ranges (off, rng, kinds)."""
-    import fast
-    fast.require(185, "LevelLayer")
-    ll = np.ascontiguousarray(feats.lonlat, np.float64)
-    return fast._ef.LevelLayer(
-        ll if ll.ndim == 2 else ll.reshape(-1, 2), np.ascontiguousarray(feats.coord_off, np.int64),
-        np.ascontiguousarray(feats.ring_off, np.int64), np.ascontiguousarray(feats.part_off, np.int64),
-        off, rng, kinds)
-
-
 def _level_layer(feats):
-    """(earthfast.LevelLayer, [bridge feature], off, rng, kinds) of feats: its geometry and every feature's
-    raw_level_ranges as the rules read them (_raw_flat's own triple: one snapshot), made once (kept on feats: one
-    feature's rules cost that feature's work; one value, _layer_memo, tq456 C2a); the bridges from the same triple."""
-    def make():
-        off, rng, kinds = _raw_flat(feats)
-        br = np.repeat(np.arange(len(off) - 1, dtype=np.int64), np.diff(off))[kinds == _KIND_CODES["bridge"]]
-        return (_new_level_layer(feats, off, rng, kinds), np.unique(br).tolist(), off, rng, kinds)
-    return _layer_memo(feats, "_level_layer", make)
+    """earthfast.LevelLayer of feats: its geometry and every feature's raw_level_ranges as the rules read them, made
+    once (kept on feats: one feature's rules cost that feature's work); and the bridge features among them."""
+    got = feats.__dict__.get("_level_layer")
+    if got is None:
+        import fast
+        fast.require(185, "LevelLayer")
+        raw = _raw_all(feats)
+        off, rng = _raw_flat(feats)
+        kinds = feats.__dict__["_raw_flat_kinds"]
+        ll = np.ascontiguousarray(feats.lonlat, np.float64)
+        got = feats.__dict__["_level_layer"] = (fast._ef.LevelLayer(
+            ll if ll.ndim == 2 else ll.reshape(-1, 2), np.ascontiguousarray(feats.coord_off, np.int64),
+            np.ascontiguousarray(feats.ring_off, np.int64), np.ascontiguousarray(feats.part_off, np.int64),
+            off, rng, kinds), [i for i, rr in enumerate(raw) if any(r[2] == "bridge" for r in rr)])
+    return got
 
 
 def _level_prm():
@@ -1596,59 +1101,20 @@ def _spec_widths(feats, specs):
 
 def _structure_widths(feats, idx):
     """(sk (n,) uint8, sw (n,)): _structure_width of features idx as the kernels take it (0 not made, 1 None, 2 its
-    width), each made once per layer (kept on feats): the missing ones at once (earthfast.RoadRules.structure_widths).
-    Made short: the layer's short pair (_structure_pair)."""
-    return _structure_pair(feats, idx)[:2]
-
-
-def _structure_pair(feats, idx, short=False):
-    """(sk, sw, from the short side?) of _structure_widths. The shared arrays take only widths made clean (in place, as
-    dev); widths made short go to the layer's short pair (a copy of the shared ones, topped up from them each time it is
-    handed out: the kernels need every bridge's), which the next reader gets with its fault (tq456 C2a). short: the
-    short pair if there is one (the bridges' widths were read from it)."""
-    st = feats.__dict__
-    got = st.get("_structure_w")
-    if got is None:                     # (one canonical pair: two first readers fill the same one)
-        got = st.setdefault("_structure_w", (np.zeros(len(feats), np.uint8), np.full(len(feats), np.nan)))
+    width), each made once per layer (kept on feats): the missing ones at once (earthfast.RoadRules.structure_widths)."""
+    got = feats.__dict__.get("_structure_w")
+    if got is None:
+        got = feats.__dict__["_structure_w"] = (np.zeros(len(feats), np.uint8), np.full(len(feats), np.nan))
     sk, sw = got
     ix = np.asarray(idx, np.int64).reshape(-1)
     miss = np.unique(ix[sk[ix] == 0]) if len(ix) else ix
-    if not len(miss) and not short:
-        return sk, sw, False
-    pair = _short_get(st, "_structure_w")       # (its fault replayed)
-    if pair is not _MISS:
-        _structure_top_up(pair, sk, sw)
-        miss = np.unique(ix[pair[0][ix] == 0]) if len(ix) else ix
-        if not len(miss):
-            return pair[0], pair[1], True
-    elif not len(miss):
-        return sk, sw, False
-    with _making(st) as mk:
+    if len(miss):
         inp = _spec_inputs(feats)
         w = _road_rules().structure_widths(inp["geo"], inp["cols"], inp["built"], miss, _flow_fn(feats, inp))
-    none = np.isnan(w)
-    if mk.reason is None:
+        none = np.isnan(w)
         sw[miss[~none]] = w[~none]
         sk[miss] = np.where(none, 1, 2)
-        if pair is _MISS:
-            return sk, sw, False
-    else:
-        if pair is _MISS:
-            _short_put(st, "_structure_w", (sk.copy(), sw.copy()), mk.reason)
-            pair = st["_faulty"]["_structure_w"][0]     # (the one kept: another reader's put first)
-            _structure_top_up(pair, sk, sw)
-        pair[1][miss[~none]] = w[~none]
-        pair[0][miss] = np.where(none, 1, 2)
-    _structure_top_up(pair, sk, sw)
-    return pair[0], pair[1], True
-
-
-def _structure_top_up(pair, sk, sw):
-    """The short pair given the shared widths it lacks (made clean since it was copied)."""
-    m = (pair[0] == 0) & (sk != 0)
-    if m.any():
-        pair[1][m] = sw[m]
-        pair[0][m] = sk[m]
+    return sk, sw
 
 
 def _level_steps(feats, idx, inputs, steps, lidar=None):
@@ -1658,17 +1124,12 @@ def _level_steps(feats, idx, inputs, steps, lidar=None):
     tile's planning, 2026-11-10). Pure given feats, road_specs and the lidar's answer."""
     if not idx:
         return []
-    st = feats.__dict__
-    with _making(st) as mk:             # (its inputs read short: rules run on a twin, never on the shared LevelLayer)
-        tup = _level_layer(feats)
-        specs = _road_specs_kept(feats)
-        short = False
-        if steps & _STEP_SKEW and not _bridges_ready(st.get("_structure_w_bridges"), tup[1]):
-            bsk, _bsw, short = _structure_pair(feats, tup[1])     # (_bridge_reach's of the bridges joined at an end)
-            if not short and (st.get("_structure_w") or (None,))[0] is bsk:
-                st["_structure_w_bridges"] = (tup[1], frozenset(tup[1]))    # (the installed pair, these bridges)
-        sk, sw, _s = _structure_pair(feats, idx, short)
-    layer = tup[0] if mk.reason is None else _level_twin(st, feats, tup, mk.reason)
+    layer, bridges = _level_layer(feats)
+    specs = _road_specs_kept(feats)
+    if steps & _STEP_SKEW and not feats.__dict__.get("_structure_w_bridges"):
+        _structure_widths(feats, bridges)           # (_bridge_reach's of the bridges joined at an end)
+        feats.__dict__["_structure_w_bridges"] = True
+    sk, sw = _structure_widths(feats, idx)
     if lidar is None:
         lid_off, lid_pts = np.zeros(0, np.int64), np.zeros((0, 4))
     else:
@@ -1677,26 +1138,6 @@ def _level_steps(feats, idx, inputs, steps, lidar=None):
     return _ranges_lists(*layer.rules(_spec_mask(feats, specs), _spec_widths(feats, specs), sk, sw,
                                       np.asarray(idx, np.int64), *_ranges_flat(inputs), lid_off, lid_pts, steps,
                                       _level_prm()))
-
-
-def _bridges_ready(done, bridges):
-    """Are the widths of bridges (a LevelLayer tuple's) in the installed pair? done: _structure_w_bridges, (the
-    bridges list, their set) of the last fill (another snapshot's may lack some of these: made again)."""
-    return done is not None and (done[0] is bridges or done[1].issuperset(bridges))
-
-
-def _level_twin(st, feats, tup, reason):
-    """The LevelLayer a _level_steps call with short inputs (reason) runs rules on: a twin of the shared one, made of its
-    own triple and kept on the short side (its state is the short readers' alone); a tuple from the short side is its
-    own twin. (No fault replayed and no mark here: the twin is made of the shared triple, nothing short in it; the call's
-    making has its own fault and what it makes marks the layer when kept short.)"""
-    if st.get("_level_layer") is not tup:
-        return tup[0]
-    ent = (st.get("_faulty") or {}).get("_level_layer@twin")
-    if ent is None:
-        ent = st.setdefault("_faulty", {}).setdefault("_level_layer@twin",
-                                                       (_new_level_layer(feats, *tup[2:5]), reason))
-    return ent[0]
 
 
 def _structure_width(feats, i):
@@ -1729,20 +1170,11 @@ _NO_NEAR = object()
 def _near_bridge_ends(feats):
     """Per feature: may an end of its first ring lie within _skew_decks' 0.75 m of a bridge feature's end? A box test
     in lon / lat, wider than that everywhere (earthfast.LevelLayer.near; most features are nowhere near a bridge, and
-    their exact test was most of _skew_decks' time, 2026-10-25). None: no pre-check (ends past 89 deg). Kept on feats
-    when made clean, else on its short side (_layer_memo's gate; its own key: invalidate leaves it, as dev)."""
-    st = feats.__dict__
-    got = st.get("_near_bridge_ends", _NO_NEAR)
-    if got is not _NO_NEAR:
-        return got
-    got = _short_get(st, "_near_bridge_ends")
-    if got is not _MISS:
-        return got
-    with _making(st) as mk:
-        got = _level_layer(feats)[0].near()
-    if mk.reason is None:
-        return st.setdefault("_near_bridge_ends", got)
-    return _short_put(st, "_near_bridge_ends", got, mk.reason)
+    their exact test was most of _skew_decks' time, 2026-10-25). None: no pre-check (ends past 89 deg). Kept on feats."""
+    got = feats.__dict__.get("_near_bridge_ends", _NO_NEAR)
+    if got is _NO_NEAR:
+        got = feats.__dict__["_near_bridge_ends"] = _level_layer(feats)[0].near()
+    return got
 
 
 def _skew_decks(feats, i, rngs):
@@ -1807,12 +1239,15 @@ LIDAR_GAP_REACH_M = 150.0   # m of a ground piece measured from that end at most
 def rule_level_ranges_near(feats):
     """{i: rule_level_ranges} of the features that can have a bridge range by the rule: one of their own (raw) or a
     bridge ending near them (_skew_decks / _deck_gaps add none elsewhere). Kept on feats."""
-    def make():
-        near = _near_bridge_ends(feats)
-        raw = _raw_all(feats)
-        idx = [i for i in range(len(feats)) if any(r[2] == "bridge" for r in raw[i]) or near is None or near[i]]
-        return {i: list(r) for i, r in zip(idx, _rule_many(feats, idx))}
-    return _layer_memo(feats, "_rule_near", make)
+    got = feats.__dict__.get("_rule_near")
+    if got is not None:
+        return got
+    near = _near_bridge_ends(feats)
+    raw = _raw_all(feats)
+    idx = [i for i in range(len(feats)) if any(r[2] == "bridge" for r in raw[i]) or near is None or near[i]]
+    got = {i: list(r) for i, r in zip(idx, _rule_many(feats, idx))}
+    feats.__dict__["_rule_near"] = got
+    return got
 
 
 def _level_rows(feats):
@@ -1833,19 +1268,21 @@ def lidar_gap_candidates(feats):
     """[(fid, line lon/lat (k, 2) from the deck's end outward, LIDAR_GAP_REACH_M at most, half width m)] of the drawn
     roads' ground pieces (rule_level_ranges) with an end within LIDAR_GAP_TOUCH_M of a bridge piece's end (any road's).
     Pure given feats (earthfast.LevelLayer.lidar_lines); kept on it."""
-    def make():
-        n = len(feats)
-        rules = rule_level_ranges_near(feats)       # (the others: no bridge of their own, none ending at them)
-        have = np.zeros(n, np.uint8)
-        have[list(rules)] = 1
-        off, rng, kinds = _ranges_flat([rules.get(i, ()) for i in range(n)])
-        sk, sw = _structure_widths(feats, list(rules))
-        cf, co, pts, half = _level_layer(feats)[0].lidar_lines(off, rng, kinds, have, sk, sw, *_level_rows(feats),
-                                                               np.array([MIN_PART, LIDAR_GAP_TOUCH_M,
-                                                                         LIDAR_GAP_REACH_M]))
-        co = co.tolist()
-        return [(str(feats.ids[f]), pts[co[c]:co[c + 1]], float(half[c])) for c, f in enumerate(cf.tolist())]
-    return _layer_memo(feats, "_lidar_gap_candidates", make)
+    got = feats.__dict__.get("_lidar_gap_candidates")
+    if got is not None:
+        return got
+    n = len(feats)
+    rules = rule_level_ranges_near(feats)       # (the others: no bridge of their own, none ending at them)
+    have = np.zeros(n, np.uint8)
+    have[list(rules)] = 1
+    off, rng, kinds = _ranges_flat([rules.get(i, ()) for i in range(n)])
+    sk, sw = _structure_widths(feats, list(rules))
+    cf, co, pts, half = _level_layer(feats)[0].lidar_lines(off, rng, kinds, have, sk, sw, *_level_rows(feats),
+                                                           np.array([MIN_PART, LIDAR_GAP_TOUCH_M, LIDAR_GAP_REACH_M]))
+    co = co.tolist()
+    got = [(str(feats.ids[f]), pts[co[c]:co[c + 1]], float(half[c])) for c, f in enumerate(cf.tolist())]
+    feats.__dict__["_lidar_gap_candidates"] = got
+    return got
 
 
 def _lidar_cell(cid):
@@ -1860,66 +1297,41 @@ def _lidar_cell(cid):
     return "lidar" in roadz.sources_at(la, lo, True)
 
 
-def _answers_hit(st, got):
-    """The layer's kept lidar answers got; on the session's rule a making that reads them is built on it (its lidar
-    fault replayed, D1)."""
-    if st.get("_lidar_rule"):
-        import revisit
-        revisit.fault(lidar=True)
-    return got
-
-
 def _lidar_answers(feats):
     """{fid: [(lon/lat from, lon/lat to)]} of the elevated stretches roadz found on feats' candidates (lidar_gap_
-    candidates), from the answers of the cells holding their deck ends; {} without lidar. Kept on feats when made clean
-    or on the session's rule (the _lidar_rule committed, as dev); else on its short side, replayed (tq456 C2a). A cell
-    a short fit answered (gap_answers' .short) is the rule for this making alone: no _lidar_rule, an ordinary fault."""
+    candidates), from the answers of the cells holding their deck ends; {} without lidar. Kept on feats."""
     st = feats.__dict__
     got = st.get("_lidar_answers")
     if got is not None:
-        return _answers_hit(st, got)
+        return got
     lock = st.setdefault("_lidar_answers_lock", threading.Lock())
     with lock:
         got = st.get("_lidar_answers")
         if got is not None:
-            return _answers_hit(st, got)
-        got = _short_get(st, "_lidar_answers")
-        if got is not _MISS:
             return got
-        import revisit
-        with _making(st) as mk:
+        got = {}
+        try:
+            import roadz
+            prov = roadz.PROVIDER
+            cid = st.get("_bnge_cell")
+            if (LIDAR_GAPS_ON and prov is not None and prov.enabled and prov.lidar and cid is not None
+                    and hasattr(prov, "gap_answers") and _lidar_cell(cid[0])):
+                cands = lidar_gap_candidates(feats)
+                if cands:
+                    import mapcells
+                    owners = sorted({mapcells.cell_of(float(c[1][0, 1]), float(c[1][0, 0])) for c in cands}, key=str)
+                    fids = {c[0] for c in cands}
+                    for _key, gaps in prov.gap_answers(owners).items():
+                        if gaps is None:
+                            st["_lidar_rule"] = True
+                        for fid, a, b in gaps or ():
+                            if fid in fids:
+                                got.setdefault(fid, []).append((tuple(a), tuple(b)))
+        except Exception as ex:             # (the rule rather than no ranges)
+            log.debug("lidar gaps: %s: %s", type(ex).__name__, ex)
             got = {}
-            try:
-                import roadz
-                prov = roadz.PROVIDER
-                cid = st.get("_bnge_cell")
-                if (LIDAR_GAPS_ON and prov is not None and prov.enabled and prov.lidar and cid is not None
-                        and hasattr(prov, "gap_answers") and _lidar_cell(cid[0])):
-                    cands = lidar_gap_candidates(feats)
-                    if cands:
-                        import mapcells
-                        owners = sorted({mapcells.cell_of(float(c[1][0, 1]), float(c[1][0, 0])) for c in cands},
-                                        key=str)
-                        fids = {c[0] for c in cands}
-                        ans = prov.gap_answers(owners)
-                        short = getattr(ans, "short", ())
-                        for key, gaps in ans.items():
-                            if gaps is None:
-                                if key in short:
-                                    revisit.fault(here=True)    # (a short fit: not the session's rule)
-                                else:
-                                    st["_lidar_rule"] = True
-                            for fid, a, b in gaps or ():
-                                if fid in fids:
-                                    got.setdefault(fid, []).append((tuple(a), tuple(b)))
-            except Exception as ex:             # (the rule rather than no ranges; this making's alone)
-                log.debug("lidar gaps: %s: %s", type(ex).__name__, ex)
-                revisit.fault(here=True)
-                got = {}
-        if mk.reason in (None, "lidar-rule"):
-            st["_lidar_answers"] = got
-            return got
-        return _short_put(st, "_lidar_answers", got, mk.reason)
+        st["_lidar_answers"] = got
+    return got
 
 
 def _level_ranges(feats, i):
@@ -1933,14 +1345,8 @@ def _level_ranges_many(feats, idx):
     merged into the map's ranges at once (earthfast.level_extras)."""
     tags = _tag_ranges_list(feats)
     hook = feats.__dict__.get("_bnge_gradesep")
-    import revisit
-    f0 = revisit.thread_faults()
-    with revisit.scope(local=True) as rd:
-        own = hook(feats) if hook is not None and idx else None
-        far = _gradesep_many(feats, idx)
-    p = rd.n - (revisit.thread_faults() - f0)
-    if p > 0:                           # (the neighbours' reads in gradesep's pool: their faults reach the scopes,
-        revisit.carry(p)                # never this thread's count, which the facts' keep tests read. tq440 A)
+    own = hook(feats) if hook is not None and idx else None
+    far = _gradesep_many(feats, idx)
     out, rows = [], []
     for k, i in enumerate(idx):
         extra = list(own.get(i) or ()) if own is not None else []
@@ -2039,9 +1445,6 @@ def _gradesep_elsewhere(feats, i):
 def _gradesep_many(feats, idx):
     """{i: _gradesep_elsewhere(feats, i)} of features idx with any: the box tests of all at once (numpy; one feature
     at a time they were 0.5 of 2.2 CPU-s of 9 Baltimore cells' level ranges, 2026-11-10), the neighbours asked once."""
-    import gradesep
-    if not gradesep.TUNNELS:            # (every span hook is {} then: no neighbour read for nothing. tq440 A0)
-        return {}
     me = feats.__dict__.get("_bnge_cell")
     near_hook = feats.__dict__.get("_bnge_neighbours")
     if me is None or near_hook is None or not len(idx):
@@ -2067,7 +1470,6 @@ def _gradesep_many(feats, idx):
         revisit.fault()
         return {}
     out = {}
-    standin = False
     for i in cand:
         lon0, lat0, lon1, lat1 = (float(v) for v in boxes[i])
         fid = feats.ids[i]
@@ -2078,9 +1480,7 @@ def _gradesep_many(feats, idx):
             ob = _cell_bounds(other)
             if ob is not None and (lon1 < ob[0] or lon0 > ob[2] or lat1 < ob[1] or lat0 > ob[3]):
                 continue                # (it does not reach that cell)
-            if "_bnge_fallback" in other.__dict__:
-                standin = True          # (a stand-in in reach: the real layer's span may be missing, its row too;
-            hook = other.__dict__.get("_bnge_gradesep")    # one held gave no fault at all. tq440 A, L9)
+            hook = other.__dict__.get("_bnge_gradesep")
             if hook is None:
                 continue
             pos = other.__dict__.get("_id_pos")
@@ -2091,8 +1491,6 @@ def _gradesep_many(feats, idx):
                 got.extend(hook(other).get(j) or ())
         if got:
             out[i] = got
-    if standin:
-        revisit.fault(here=True)
     return out
 
 
@@ -2282,10 +1680,10 @@ def height_limit_lines(feats, on_bridges=True):
 
 
 def _parts_by_level(feats, i, want):
-    memo = feats.__dict__.get("_parts_by_level")                # remembered: cells stay decoded (mapdata)
-    got = memo.get((i, want)) if memo is not None else None
+    memo = feats.__dict__.setdefault("_parts_by_level", {})      # remembered: cells stay decoded (mapdata)
+    got = memo.get((i, want))
     if got is None:
-        got = _layer_memo_keyed(feats, "_parts_by_level", (i, want), lambda: _parts_by_level_new(feats, i, want))
+        got = memo[(i, want)] = _parts_by_level_new(feats, i, want)
     return list(got)
 
 
@@ -2370,19 +1768,13 @@ def _keyed(keys_of, parts_of, feats, i):
     return keyed(keys_of(feats, i) if keys_of is not None else None, parts_of(feats, i))
 
 
-def unplaced_ground(feats, i):
-    """lanesections.unplaced of feature i's ground_parts (a placed lane section's on the map's line, as its decks are),
-    remembered on feats per feature (_layer_memo_keyed: the parts read inside the making; BridgeProfiles._cell_entries
-    and roadshape's cell ground share it)."""
-    import lanesections
-    return _layer_memo_keyed(feats, "_unplaced_ground", i,
-                             lambda: lanesections.unplaced(feats, i, ground_parts(feats, i)))
-
-
 def part_keys(feats, i, want):
-    """_part_keys_new remembered on feats (bridge_parts' and tunnel_parts' keys: want "bridge" or "tunnel"); keys made
-    on short ranges kept on the short side (_layer_memo_keyed: a later hit replays the fault)."""
-    return list(_layer_memo_keyed(feats, "_part_keys", (i, want), lambda: _part_keys_new(feats, i, want)))
+    """_part_keys_new remembered on feats (bridge_parts' and tunnel_parts' keys: want "bridge" or "tunnel")."""
+    memo = feats.__dict__.setdefault("_part_keys", {})
+    got = memo.get((i, want))
+    if got is None:
+        got = memo[(i, want)] = _part_keys_new(feats, i, want)
+    return list(got)
 
 
 def _bridge_level_spans(feats, i, rngs=None):
@@ -2436,27 +1828,22 @@ def bridge_parts(feats, i):
     return _parts_by_level(feats, i, "bridge")
 
 
-def _french_parking_aisle(feats, i):
-    """Only omit interior garage tunnels where the French road rules own the feature."""
-    aisle = (any(column is not None and column[i] == "parking_aisle"
-                 for column in (feats.attrs.get("subclass"), feats.attrs.get("osm_service")))
-             or _rule_value(feats.rules.get("subclass"), i) == "parking_aisle")
-    return aisle and franceroads.french_feature(feats, i)
+def _parking_aisle(feats, i):
+    return (any(column is not None and column[i] == "parking_aisle"
+                for column in (feats.attrs.get("subclass"), feats.attrs.get("osm_service")))
+            or _rule_value(feats.rules.get("subclass"), i) == "parking_aisle")
 
 
 def tunnel_parts(feats, i):
     """The tunnel pieces of feature i (lon/lat polylines), each end made longer where its portal would stand on a road
     it passes under (_clear_portals); under MAPPED_RANGES the map's own ranges, as every other level's (an underpass's
     portals were carried 11 m on past their mapped ends over the road beside them, Mysen's E18, t1k)."""
-    memo = feats.__dict__.get("_parts_by_level")
-    got = memo.get((i, "tunnel+")) if memo is not None else None
+    memo = feats.__dict__.setdefault("_parts_by_level", {})
+    got = memo.get((i, "tunnel+"))
     if got is None:
-        def make():
-            parts = _parts_by_level(feats, i, "tunnel")
-            if parts and franceroads.ON and _french_parking_aisle(feats, i):
-                return []
-            return list(parts) if MAPPED_RANGES() else _clear_portals(feats, i, parts)
-        got = _layer_memo_keyed(feats, "_parts_by_level", (i, "tunnel+"), make)
+        parts = _parts_by_level(feats, i, "tunnel")
+        got = memo[(i, "tunnel+")] = ([] if parts and _parking_aisle(feats, i) else
+                                       list(parts) if MAPPED_RANGES() else _clear_portals(feats, i, parts))
     return list(got)
 
 
@@ -2516,29 +1903,28 @@ def _crosses(a, b):
 def _portal_roads(feats):
     """The ground parts of feats' PORTAL_CLASSES roads (road_specs(feats)) as float arrays with their bounds, in feature
     order, and their half widths: made once per layer for _clear_end (each tunnel end looked over every feature: 0.85 s
-    of 8 Midtown tiles). Kept through _layer_memo (tq480: made short, e.g. on the layer's lidar rule, it replays)."""
+    of 8 Midtown tiles)."""
     got = feats.__dict__.get("_portal_roads")
     if got is not None:
         return got
-
-    def make():
-        rs = road_specs(feats)
-        js, parts, hws, race = [], [], [], []
-        for j in range(len(feats)):
-            if rs[j] is None:
-                continue
-            is_race = racedig.ON and rs[j].cls == "raceway"       # (a portal off a racetrack's band: racedig)
-            if rs[j].cls not in PORTAL_CLASSES and not is_race:
-                continue
-            for g in ground_parts(feats, j):
-                js.append(j)
-                parts.append(np.asarray(g, np.float64))
-                hws.append(rs[j].width / 2 + (racedig.BAND_MARGIN_M if is_race else 0.0))
-                race.append(is_race)
-        bb = np.array([(g[:, 0].min(), g[:, 0].max(), g[:, 1].min(), g[:, 1].max()) for g in parts]).reshape(-1, 4)
-        return {"j": np.asarray(js, np.int64), "parts": parts, "minx": bb[:, 0], "maxx": bb[:, 1], "miny": bb[:, 2],
-                "maxy": bb[:, 3], "hw": hws, "race": race}
-    return _layer_memo(feats, "_portal_roads", make)
+    rs = road_specs(feats)
+    js, parts, hws, race = [], [], [], []
+    for j in range(len(feats)):
+        if rs[j] is None:
+            continue
+        is_race = racedig.ON and rs[j].cls == "raceway"       # (a portal off a racetrack's band: racedig)
+        if rs[j].cls not in PORTAL_CLASSES and not is_race:
+            continue
+        for g in ground_parts(feats, j):
+            js.append(j)
+            parts.append(np.asarray(g, np.float64))
+            hws.append(rs[j].width / 2 + (racedig.BAND_MARGIN_M if is_race else 0.0))
+            race.append(is_race)
+    bb = np.array([(g[:, 0].min(), g[:, 0].max(), g[:, 1].min(), g[:, 1].max()) for g in parts]).reshape(-1, 4)
+    idx = {"j": np.asarray(js, np.int64), "parts": parts, "minx": bb[:, 0], "maxx": bb[:, 1], "miny": bb[:, 2],
+           "maxy": bb[:, 3], "hw": hws, "race": race}
+    feats.__dict__["_portal_roads"] = idx
+    return idx
 
 
 def _clear_end(feats, i, ring, at_start, half, race_only=False):
@@ -2645,7 +2031,9 @@ def _map_surface_value(feats, i):
     """Feature i's surface value: OpenStreetMap's own (osm_surface, joined by way id: osmtags.py), else Overture's
     rule. Overture keeps a short list and folds OSM's compacted / fine_gravel into "unpaved" (drawn as dirt): Finland's
     compacted-gravel forest roads came out as dirt tracks (the user 2026-11-03: players asking for gravel roads)."""
-    # (a bus station's drive lanes keep the map's surface too: the road facts read no station state, tq410)
+    import busstations
+    if busstations.PASSAGE_IDS and str(feats.ids[i]) in busstations.PASSAGE_IDS:
+        return "asphalt"            # a bus station's drive lane (Hradec: the map says paving_stones for the whole yard)
     osm = osm_surface_column(feats)
     if osm is not None and i < len(osm):
         v = str(osm[i]).strip()
@@ -2720,24 +2108,22 @@ def regional_unpaved(feats):
     """The REGIONAL_CLASSES whose surfaced roads in feats' cell and the eight around it (mapdata's _bnge_neighbours)
     are mostly unpaved (REGIONAL_*): a class by its own roads when it has REGIONAL_MIN_M of them on REGIONAL_MIN_ROADS
     roads, else (or when its unpaved ones are fewer roads than that) by the minor classes' together; the unpaved ones
-    REGIONAL_MIN_ROADS roads or more either way. Each feature once. Kept on feats (_layer_memo: one made on a short
-    layer's rows kept on the short side)."""
-    return _layer_memo(feats, "_regional_unpaved", lambda: _regional_unpaved_made(feats))
-
-
-def _regional_unpaved_made(feats):
+    REGIONAL_MIN_ROADS roads or more either way. Each feature once. Kept on feats."""
+    got = feats.__dict__.get("_regional_unpaved")
+    if got is not None:
+        return got
     layers = [feats]
     hook = feats.__dict__.get("_bnge_neighbours")
     if hook is not None:
         try:
             layers += [f for f in hook() if f is not None and len(f)]
-        except Exception as e:          # (this cell alone: not kept, tq503)
+        except Exception as e:          # (this cell alone)
             log.debug("regional surface: neighbours: %s: %s", type(e).__name__, e)
-            import revisit
-            revisit.fault(here=True)
     fast.require(664, "regional_unpaved")
-    return frozenset(fast._ef.regional_unpaved([_regional_rows(f) for f in layers], list(REGIONAL_CLASSES),
-                                               REGIONAL_SHARE, REGIONAL_MIN_M, REGIONAL_POOL_MIN_M, REGIONAL_MIN_ROADS))
+    got = frozenset(fast._ef.regional_unpaved([_regional_rows(f) for f in layers], list(REGIONAL_CLASSES),
+                                              REGIONAL_SHARE, REGIONAL_MIN_M, REGIONAL_POOL_MIN_M, REGIONAL_MIN_ROADS))
+    feats.__dict__["_regional_unpaved"] = got
+    return got
 
 
 
@@ -2765,18 +2151,14 @@ RAMP_JOIN_DEG = 1e-5        # (~1 m) a ramp's end this close to a road's end: th
 def _ramp_junction(feats):
     """Per feature: a motorway / trunk (not a ramp) one of whose ends meets both a ramp's end and another through
     motorway / trunk's (a merge or a split), in this cell. Pure; once per Features (earthfast.RoadRules.ramp_junction:
-    road_specs' lane counts make it there). A kept one of another length made again; _layer_memo."""
-    st = feats.__dict__
-    got = st.get("_ramp_junction")
-    if got is not None:
-        if len(got) == len(feats):
-            return got
-        st.pop("_ramp_junction", None)
-
-    def make():
-        inp = _spec_inputs(feats)
-        return np.asarray(_road_rules().ramp_junction(inp["geo"], inp["cols"], inp["built"]), bool)
-    return _layer_memo(feats, "_ramp_junction", make)
+    road_specs' lane counts make it there)."""
+    got = feats.__dict__.get("_ramp_junction")
+    if got is not None and len(got) == len(feats):
+        return got
+    inp = _spec_inputs(feats)
+    got = feats.__dict__["_ramp_junction"] = np.asarray(_road_rules().ramp_junction(inp["geo"], inp["cols"],
+                                                                                    inp["built"]), bool)
+    return got
 
 
 # A motorway link mapped with more lanes than its diverge gives takes what it gives (earthfast lane_flow_cells,
@@ -2788,15 +2170,17 @@ RAMP_LANE_RULE = os.environ.get("BNE_RAMP_LANE_RULE", "on") != "off"
 
 def _lane_overrides(feats):
     """{feature: lanes} of the ramp lane rule (RAMP_LANE_RULE): its home cell's copy's (as lane_flow), once per
-    Features; {} where no road of the layer is one the rule checks (no neighbour read). _layer_memo."""
-    def make():
-        if not RAMP_LANE_RULE:
-            return {}
-        import fast                 # (earthfast roadnet::flowhome::lane_overrides)
-        fast.require(400, "lane_overrides")
-        return fast._ef.lane_overrides(_lane_flow_rows(feats)[2],
-                                       lambda: _cell_memo(feats, "_ramp_rule_home", lambda: _lane_flow_home(feats, 1)))
-    return _layer_memo(feats, "_lane_overrides", make)
+    Features; {} where no road of the layer is one the rule checks (no neighbour read)."""
+    d = feats.__dict__.get("_lane_overrides")
+    if d is None:
+        d = {}
+        if RAMP_LANE_RULE:          # (earthfast roadnet::flowhome::lane_overrides)
+            import fast
+            fast.require(400, "lane_overrides")
+            d = fast._ef.lane_overrides(_lane_flow_rows(feats)[2],
+                                        lambda: _cell_memo(feats, "_ramp_rule_home", lambda: _lane_flow_home(feats, 1)))
+        feats.__dict__["_lane_overrides"] = d
+    return d
 
 
 def rural_motorway(spec):
@@ -2956,9 +2340,7 @@ def road_specs(feats, urban_fn=None, widths=None, left_hand=False):
     """Per feature: None (left out) or (width m, surface kind). urban_fn(lat, lon) -> bool array (built-up
     land cover), None = rural everywhere; called once for every candidate's points (its cost is per
     call: 2026-10-11, one call per road made 4.4 of a physics block's 6 s). Pure given urban_fn.
-    Remembered on feats (mapdata keeps decoded cells in memory: every tile of a cell asked again). A bus station's drive
-    lanes are the map's roads here like any other (tq410: their widening by what this process's road jobs had found
-    made the bridge ranges, plans, paint and tapers depend on the order tiles were built)."""
+    Remembered on feats (mapdata keeps decoded cells in memory: every tile of a cell asked again)."""
     return list(_road_specs_kept(feats, urban_fn, widths, left_hand))
 
 
@@ -2972,9 +2354,8 @@ def _road_specs_kept(feats, urban_fn=None, widths=None, left_hand=False):
     if got is None:             # (the measured widths on the specs without them: those are asked for too, _bridge_reach)
         keep = True             # (specs made while a download failed are not remembered: asked again, PR #634)
         import germanroads
-        extra = (widths is not None, bool(left_hand)) + ((MEASURED_SPECS,) if widths is not None else ()) + (
-            (franceroads.VERSION,) if franceroads.ON else ()) + (
-            (europewalks.VERSION,) if europewalks.enabled() else ()) + (
+        extra = (widths is not None, bool(left_hand)) + ((franceroads.VERSION,) if franceroads.ON else ()) + (
+            ()) + ((europewalks.VERSION,) if europewalks.enabled() else ()) + (
             (germanroads.VERSION,) if germanroads.ON else ()) + roadsurf.layer_tags(feats)
         cid = _fact_cell(feats.__dict__)
         # (the land cover's too, by this process's urban_fn: its own Surface, the same all along; a city layer's
@@ -2994,10 +2375,9 @@ def _road_specs_kept(feats, urban_fn=None, widths=None, left_hand=False):
             import revisit
             f0, l0 = revisit.thread_faults(), revisit.thread_lidar_faults()
             towns = [] if widths is None and urban_fn is not None else None
-            with revisit.scope(local=True) as rd:   # (a TTL answer read in it: until, not a fault; tq427 S5)
-                got = (_road_specs(feats, urban_fn, left_hand, towns) if widths is None else
-                       _measured_widths(feats, road_specs(feats, urban_fn, None, left_hand), widths))
-            clean = (revisit.thread_faults() == f0 and revisit.thread_lidar_faults() == l0 and rd.until is None
+            got = (_road_specs(feats, urban_fn, left_hand, towns) if widths is None else
+                   _measured_widths(feats, road_specs(feats, urban_fn, None, left_hand), widths))
+            clean = (revisit.thread_faults() == f0 and revisit.thread_lidar_faults() == l0
                      and not feats.__dict__.get("_lidar_rule"))
             if urban_fn is None and clean and _facts_key(feats, "specs", extra) is not None:
                 # (their stored form only where it is kept)
@@ -3013,7 +2393,33 @@ def _road_specs_kept(feats, urban_fn=None, widths=None, left_hand=False):
             got = memo.setdefault(k, got)
             if towns is not None and len(towns) == len(feats):
                 memo.setdefault(tk, towns)
-    return got
+    return _passage_widths(feats, list(got))
+
+
+def _passage_widths(feats, specs):
+    """specs with a bus station's drive lanes (busstations.PASSAGE_IDS) wide enough for a 12 m bus to turn and pass. Done
+    on the way out, not inside the remembered specs: those are kept (in memory and on disk) from before the station was
+    found, and a lane made 4 m once stayed 4 m (the user 2026-11-09: Vinnytsia's and Nachod's lanes too narrow)."""
+    import busstations
+    if not busstations.PASSAGE_IDS:
+        return specs
+    # (the lanes found by id, the layer's ids indexed once: every spec of the layer tested at each call, a call per
+    # road_specs ask, was ~1 % of a city's road tiles, 2026-11-12)
+    at = feats.__dict__.get("_ids_at")
+    if at is None or at[0] != len(feats.ids):
+        index = {}
+        for j, f in enumerate(feats.ids):
+            index.setdefault(str(f), []).append(j)
+        at = feats.__dict__["_ids_at"] = (len(feats.ids), index)
+    for j in sorted(j for fid in list(busstations.PASSAGE_IDS) for j in at[1].get(fid, ()) if j < len(specs)):
+        sp = specs[j]
+        if sp is not None and sp.cls == "service":
+            kw = {}
+            if sp.kind == "cobble":             # (the map's paving_stones for the whole yard: asphalt, _map_surface_value)
+                kw = {"kind": "paved", "surf": "asphalt"}
+            specs[j] = sp._replace(width=max(sp.width, busstations.PASSAGE_W_ONEWAY_M if sp.oneway
+                                             else busstations.PASSAGE_W_TWOWAY_M), **kw)
+    return specs
 
 
 def road_towns(feats, urban_fn=None, left_hand=False):
@@ -3075,25 +2481,25 @@ _SPEED_RANK = {"motorway": 0, "trunk": 1, "primary": 2, "secondary": 3, "tertiar
 
 def road_tapers(feats, urban_fn=None, widths=None, left_hand=False):
     """Per feature: its tapers ((lon, lat, width at the joint m, length m), ...) (TAPER_*), with the widths of
-    road_specs(feats, urban_fn, widths, left_hand); () none. Pure; remembered on feats (_layer_memo_keyed)."""
-    return _layer_memo_keyed(feats, "_road_tapers", _street_spec_key(urban_fn, widths, left_hand),
-                             lambda: _road_tapers_made(feats, urban_fn, widths, left_hand))
-
-
-def _road_tapers_made(feats, urban_fn, widths, left_hand):
-    specs = road_specs(feats, urban_fn, widths, left_hand)
-    got = _tapers(feats, specs)
-    for i, sp in enumerate(specs):          # (a pass road's hairpins: hairpin_tapers)
-        if sp is not None and sp.mountain:
-            a = feats.coord_off[feats.ring_off[feats.part_off[i]]]
-            b = feats.coord_off[feats.ring_off[feats.part_off[i] + 1]]
-            hp = hairpin_tapers(feats.lonlat[a:b], sp.width)
-            if hp:
-                got[i] = tuple(got[i] or ()) + hp
-    if flares_enabled():                    # (a service way's entrance into a bigger road: entrance_flares)
-        for i, fl in enumerate(entrance_flares(feats, specs, got)):
-            if fl:
-                got[i] = tuple(got[i] or ()) + fl
+    road_specs(feats, urban_fn, widths, left_hand); () none. Pure; remembered on feats."""
+    memo = feats.__dict__.setdefault("_road_tapers", {})
+    k = _street_spec_key(urban_fn, widths, left_hand)
+    got = memo.get(k)
+    if got is None:
+        specs = road_specs(feats, urban_fn, widths, left_hand)
+        got = _tapers(feats, specs)
+        for i, sp in enumerate(specs):          # (a pass road's hairpins: hairpin_tapers)
+            if sp is not None and sp.mountain:
+                a = feats.coord_off[feats.ring_off[feats.part_off[i]]]
+                b = feats.coord_off[feats.ring_off[feats.part_off[i] + 1]]
+                hp = hairpin_tapers(feats.lonlat[a:b], sp.width)
+                if hp:
+                    got[i] = tuple(got[i] or ()) + hp
+        if flares_enabled():                    # (a service way's entrance into a bigger road: entrance_flares)
+            for i, fl in enumerate(entrance_flares(feats, specs, got)):
+                if fl:
+                    got[i] = tuple(got[i] or ()) + fl
+        memo[k] = got
     return got
 
 
@@ -3231,8 +2637,11 @@ def deck_tapers(feats):
     """Per feature: the tapers of its deck where it meets another deck end to end at another width (both run to half
     way: _tapers' deck mode), as road_tapers. A deck kept its width at such a joint: the I-95 viaduct by the Middle
     Branch stepped 1.8 m where a 24.0 m deck went on as a 20.4 m one (deckedges.py, the user 2026-10-31). Pure;
-    remembered on feats (_layer_memo)."""
-    return _layer_memo(feats, "_deck_tapers", lambda: _tapers(feats, road_specs(feats), decks=True))
+    remembered on feats."""
+    got = feats.__dict__.get("_deck_tapers")
+    if got is None:
+        got = feats.__dict__["_deck_tapers"] = _tapers(feats, road_specs(feats), decks=True)
+    return got
 
 
 def deck_width_fn(frame, cells):
@@ -3347,10 +2756,8 @@ def _lane_flow_home(feats, which=0):
         try:
             return {f.__dict__["_bnge_cell"][0]: f for f in _near_layers(hook, away)
                     if f is not None and f.__dict__.get("_bnge_cell")}
-        except Exception as e:          # (this cell's own: not kept, tq503)
+        except Exception as e:          # (this cell's own)
             log.debug("lane flow: neighbours: %s: %s", type(e).__name__, e)
-            import revisit
-            revisit.fault(here=True)
             return {}
     fast.require(400, "lane_flow_home")
     return fast._ef.lane_flow_home(local, counted, (lambda: _home_cells(feats)) if me is not None and hook is not None
@@ -3376,18 +2783,16 @@ def _lane_flow_rows(f):
     mapped lanes and nothing else saying it is that wide: no mapped width (OpenStreetMap's, Overture's width rule) and
     no turn:lanes (its own, or a way's along it); tapers::ramp_lane_rule). Each cell's solve covers the 3 x 3 around
     it, so every layer's rows were made again for each of its neighbours' solves: 6 of lane_flow's 7 CPU-s in
-    Manhattan's first visit, the solve itself 0.3 (2026-11-02). (earthfast roadnet::laneflow::lane_flow_rows) Rows
-    made on a short input (the ramp rule's widths) kept on the short side (_layer_memo)."""
-    return _layer_memo(f, "_lane_flow_rows", lambda: _lane_flow_rows_made(f))
-
-
-def _lane_flow_rows_made(f):
+    Manhattan's first visit, the solve itself 0.3 (2026-11-02). (earthfast roadnet::laneflow::lane_flow_rows)"""
+    got = f.__dict__.get("_lane_flow_rows")
+    if got is not None:
+        return got
     import fast
     import railtags
     import roadlanes
     fast.require(382, "lane_flow_rows")
     a = f.attrs
-    return fast._ef.lane_flow_rows(
+    got = f.__dict__["_lane_flow_rows"] = fast._ef.lane_flow_rows(
         np.ascontiguousarray(f.part_off, np.int64), np.ascontiguousarray(f.ring_off, np.int64),
         np.ascontiguousarray(f.coord_off, np.int64), np.ascontiguousarray(f.lonlat, np.float64).reshape(-1, 2),
         a.get("class"), a.get("subtype"), list(roadlanes.generated_counts(f)), f.rules.get("oneway"),
@@ -3395,6 +2800,7 @@ def _lane_flow_rows_made(f):
         bool(RAMP_LANE_RULE), lambda: (width_table(f), _osm_widths(f, None, None)),
         [a.get("osm_" + k) for k in _TURN_LANES],
         a.get(railtags.LANE_PARTS))
+    return got
 
 
 def _lane_flow_default(c):
@@ -3411,35 +2817,33 @@ _TURN_LANES = ("turn_lanes", "turn_lanes_forward", "turn_lanes_backward", "turn_
 
 def _lane_flow_local(feats):
     """lane_flow solved over this cell and the eight around it (mapdata's _bnge_neighbours), per feature of this
-    cell: earthfast.lane_flow_cells (each road id once, this cell's first). Remembered on feats (_layer_memo: one made
-    on a short layer's rows kept on the short side; a later call never hands it back clean)."""
-    return _layer_memo(feats, "_lane_flow", lambda: _lane_flow_local_made(feats))
-
-
-def _lane_flow_local_made(feats):
+    cell: earthfast.lane_flow_cells (each road id once, this cell's first). Remembered on feats."""
+    got = feats.__dict__.get("_lane_flow")
+    if got is not None:
+        return got
     import fast
     fast.require(340, "lane_flow_cells (the ramp lane rule)")
     if not _lane_flow_counted(feats).any():
         # (the solve gives a count only to this layer's counted roads: none here, none found, whatever the cells round
         # it hold; their roads layers were read for it anyway, most of a cold first block's halo: every cell asked
         # for its decks or road specs read the eight round it, and their home cells the eight round those, 2026-11-11)
-        return [None] * len(feats), [None] * len(feats)
+        got = feats.__dict__["_lane_flow"] = ([None] * len(feats), [None] * len(feats))
+        return got
     layers = [feats]
     hook = feats.__dict__.get("_bnge_neighbours")
     if hook is not None:
         try:
             layers += [f for f in hook() if f is not None and len(f)]
-        except Exception as e:          # (this cell alone: not kept, tq503)
+        except Exception as e:          # (this cell alone)
             log.debug("lane flow: neighbours: %s: %s", type(e).__name__, e)
-            import revisit
-            revisit.fault(here=True)
-    rows =[_lane_flow_rows(f) for f in layers]
+    rows = [_lane_flow_rows(f) for f in layers]
     ids = [_lane_flow_ids(f) for f in layers]
     got, ramp = fast._ef.lane_flow_cells(ids, [r[0] for r in rows], [r[1] for r in rows], [r[2] for r in rows],
                                          float(LANE_FLOW_MAX))
     fast.require(382, "lane_flow_lists")
-    return fast._ef.lane_flow_lists(np.ascontiguousarray(got, np.float64), np.ascontiguousarray(ramp, np.float64),
-                                    rows[0][2])
+    got = feats.__dict__["_lane_flow"] = fast._ef.lane_flow_lists(np.ascontiguousarray(got, np.float64),
+                                                                  np.ascontiguousarray(ramp, np.float64), rows[0][2])
+    return got
 
 
 # Lane lines through merges and splits (the user, 2026-10-31, I-95 by the Middle Branch): each piece painted its lines
@@ -3455,12 +2859,12 @@ SHIFT_MIN_M = 0.5
 def lane_shifts(feats, urban_fn=None, widths=None, left_hand=False):
     """Per feature: its lane-line shifts ((lon, lat, shift m + left of its geometry, length m), ...) at merges and
     splits (SHIFT_*), with the widths of road_specs(feats, urban_fn, widths, left_hand) (its deck's where it has no
-    ground spec); () none. Pure; remembered on feats (_layer_memo_keyed)."""
-    return _layer_memo_keyed(feats, "_lane_shifts", _street_spec_key(urban_fn, widths, left_hand),
-                             lambda: _lane_shifts_made(feats, urban_fn, widths, left_hand))
-
-
-def _lane_shifts_made(feats, urban_fn, widths, left_hand):
+    ground spec); () none. Pure; remembered on feats."""
+    memo = feats.__dict__.setdefault("_lane_shifts", {})
+    k = _street_spec_key(urban_fn, widths, left_hand)
+    got = memo.get(k)
+    if got is not None:
+        return got
     import fast
     fast.require(119, "lane_shifts")
     specs = road_specs(feats, urban_fn, widths, left_hand)
@@ -3503,6 +2907,7 @@ def _lane_shifts_made(feats, urban_fn, widths, left_hand):
         for i in range(n):
             if lanesections.profile(feats, i):
                 out[i] = ()                 # (a lane section's placement is in its line already: lanesections.split)
+    memo[k] = out
     return out
 
 
@@ -4092,7 +3497,7 @@ def _road_specs(feats, urban_fn, left_hand, towns=None):
 
     european = europewalks.enabled()
     inp = _spec_inputs(feats)
-    off, rng, _k = _raw_flat(feats)
+    off, rng = _raw_flat(feats)
     uf = None if urban_fn is None else (lambda la, lo: np.asarray(urban_fn(la, lo), bool))   # (one call: per-call cost)
     d = _road_rules().road_specs(inp["geo"], inp["cols"], inp["built"], off, rng, _flow_fn(feats, inp),
                                  lambda: sorted(regional_unpaved(feats)), uf, _spec_prm(), european, bool(left_hand),
@@ -4330,19 +3735,17 @@ def width_rejected(feats):
     Input contract (R2a): feats.attrs an exact dict; its class, subtype and osm_width columns and the width rule's
     feature / value columns None, exact lists / tuples or 1-D numpy arrays of a number / text dtype or of objects
     that are None, bool, int, float, str or numpy scalars; the width rule a mapgeom.RuleTable. Anything else raises
-    TypeError. Made on a short input (a stand-in home copy, short lane evidence) it is kept on the short side
-    (_layer_memo)."""
-    return _layer_memo(feats, "_width_rejected", lambda: _width_rejected_made(feats))
-
-
-def _width_rejected_made(feats):
-    """width_rejected made (not remembered)."""
+    TypeError."""
+    got = feats.__dict__.get("_width_rejected")
+    if got is not None:
+        return got
     n = len(feats)
     wt = feats.rules.get("width")
     nw = len(wt.feature) if wt is not None else 0
     out = (np.zeros(nw, bool), np.zeros(n, bool))
     ow = feats.attrs.get("osm_width")
     if not n or (not nw and ow is None) or not WIDTH_REPAIR_ON:
+        feats.__dict__["_width_rejected"] = out
         return out
     import fast
     import mapgeom
@@ -4353,19 +3756,20 @@ def _width_rejected_made(feats):
     # float / str / numpy scalars, the width rule a mapgeom.RuleTable; anything else TypeError)
     if nw and type(wt) is not mapgeom.RuleTable:
         raise TypeError(f"width_rejected: a {type(wt).__name__} width rule (the road layer contract: RuleTable)")
-    return fast._ef.width_rejected(
+    out = fast._ef.width_rejected(
         feats, n, list(STYLE), feats.attrs, lambda: _rule_cols(feats.rules.get("oneway"), n)[0],
         lambda: roadlanes.links(feats), _road_rules, wt if nw else None, nw, ow,
         lambda: _osm_values(feats, "width", None, None), float(WIDTH_PLATFORM_X), _lane_evidence, home_copy)
+    feats.__dict__["_width_rejected"] = out
+    return out
 
 
 def width_table(feats):
     """The layer's width rule table without the rows width_rejected takes out (the table itself where none).
-    Remembered on feats (_layer_memo: one made on a short width_rejected kept on the short side)."""
-    return _layer_memo(feats, "_width_table", lambda: _width_table_made(feats))
-
-
-def _width_table_made(feats):
+    Remembered on feats."""
+    got = feats.__dict__.get("_width_table")
+    if got is not None:
+        return got
     wt = feats.rules.get("width")
     if wt is not None and len(wt.feature):
         bad = width_rejected(feats)[0]
@@ -4374,6 +3778,7 @@ def _width_table_made(feats):
             keep = ~bad
             wt = mapgeom.RuleTable(np.asarray(wt.feature)[keep], np.asarray(wt.value)[keep],
                                    np.asarray(wt.start)[keep], np.asarray(wt.end)[keep])
+    feats.__dict__["_width_table"] = wt
     return wt
 
 
@@ -4456,20 +3861,24 @@ def _lengths_all(feats):
 
 
 def _raw_flat(feats):
-    """(off (n + 1,), ranges (m, 2), kinds (m,)) of every feature's raw_level_ranges: _ranges_flat of _raw_all, kept on
-    feats (one value: _layer_memo, tq456 C1)."""
-    return _layer_memo(feats, "_raw_flat", lambda: _ranges_flat(_raw_all(feats)))
+    """(off (n + 1,), ranges (m, 2)) of every feature's raw_level_ranges, and their kinds (m,): _ranges_flat of
+    _raw_all, kept on feats."""
+    got = feats.__dict__.get("_raw_flat")
+    if got is None:
+        off, rng, kinds = _ranges_flat(_raw_all(feats))
+        got = feats.__dict__["_raw_flat"] = (off, rng)
+        feats.__dict__["_raw_flat_kinds"] = kinds
+    return got
 
 
 def _spec_inputs(feats):
     """A layer's columns as the spec kernels read them (earthfast.RoadRules): geometry, class codes, the rules' and
     OpenStreetMap's values, lane evidence, surface kinds (surface_kind of each class and surface value), the sidewalk
-    tag, Sweden's and the European tests; kept on feats (_layer_memo: columns made on a short input kept on the short
-    side)."""
-    return _layer_memo(feats, "_spec_inputs", lambda: _spec_inputs_made(feats))
-
-
-def _spec_inputs_made(feats):
+    tag, Sweden's and the European tests; kept on feats."""
+    st = feats.__dict__
+    got = st.get("_spec_inputs")
+    if got is not None:
+        return got
     import europewalks
     import roadlanes
     import sweden
@@ -4535,6 +3944,7 @@ def _spec_inputs_made(feats):
             "region": _width_regions(feats)}
     got = {"geo": (ll, co, ro, po), "cols": cols, "built": [k in BUILT for k in _KINDS], "names": names, "pos": pos,
            "tokens": tokens}
+    st["_spec_inputs"] = got
     return got
 
 
@@ -5005,14 +4415,11 @@ def _wall_capped(feats, specs, widths):
 
 def _cell_memo(feats, name, make):
     """make() of a layer, remembered on it and in _FACTS_MEM by its cell (another copy of the layer, after the map
-    data's memory cache reloaded it, takes it: 2026-11-02) when made with no fault of this thread. Kept on the layer as
-    ONE tuple (value, rule) under name, put in one statement: a reader never sees the value without its lidar-rule
-    flag (tq456 C0: the value went in before a separate name@rule flag, and a reader between the two took it clean)."""
+    data's memory cache reloaded it, takes it: 2026-11-02) when made with no fault of this thread."""
     st = feats.__dict__
-    kept = st.get(name)
-    if kept is not None:
-        got, rule = kept
-        if rule:
+    got = st.get(name)
+    if got is not None:
+        if st.get(name + "@rule"):
             import revisit              # (made on the lidar rule: whatever reads it is not kept either)
             revisit.fault(lidar=True)
         return got
@@ -5021,17 +4428,17 @@ def _cell_memo(feats, name, make):
         with _FACTS_LOCK:
             got = _FACTS_MEM.get(mk)
         if got is not None and len(got) == len(feats):
-            st[name] = (got, False)
+            st[name] = got
             return got
     import revisit
     f0, l0 = revisit.thread_faults(), revisit.thread_lidar_faults()
-    with revisit.scope(local=True) as rd:   # (its own scope: a TTL answer read in the making sets only the scopes'
-        got = make()                        # until, never the thread's count: tq427 S5, as _making)
-    if revisit.thread_faults() != f0 or rd.until is not None:
+    got = make()
+    if revisit.thread_faults() != f0:
         return got
-    rule = revisit.thread_lidar_faults() != l0
-    st[name] = (got, rule)              # (rule: on the lidar rule, not shared with another copy, read as short: above)
-    if not rule and mk is not None and revisit.thread_faults() == f0:
+    st[name] = got
+    if revisit.thread_lidar_faults() != l0:
+        st[name + "@rule"] = True       # (on the lidar rule: not shared with another copy, read as short: above)
+    elif mk is not None and revisit.thread_faults() == f0:
         with _FACTS_LOCK:
             _FACTS_MEM[mk] = got
             while len(_FACTS_MEM) > FACTS_MEM_KEPT:
@@ -5074,12 +4481,12 @@ def _bridge_specs(feats, want="bridge", ground_fallback=None):
     # ground road nor a tunnel part, built by no solve (a service slip in the Burnley Tunnel's west portal))
     lv = _level_lists(feats, elig) if want == "bridge" or MAPPED_RANGES() else _raw_all(feats)
     has = _has_kind(lv, elig, want, n)
-    if want == "tunnel" and franceroads.ON:
+    if want == "tunnel":
         # Underground parking aisles are interior garage lanes. Treating one as a public tunnel can
         # turn it into an open cutting on shallow ground (Parc Saint-Antoine by Lyon's Pont Alphonse Juin).
         # The tunnel ranges still keep the underground sections out of the surface-road layer.
         for i in np.flatnonzero(has):
-            if _french_parking_aisle(feats, i):
+            if _parking_aisle(feats, i):
                 has[i] = False
     import fast
     fast.require(381, "ground_med_dir")
@@ -9169,7 +8576,11 @@ class BridgeProfiles:
                         # joint it goes on from, lanesections.unplaced)
                         rings = ground_parts(feats, i)
                         if placed is not None and placed[i]:    # (once per layer: every chain store reads the cell)
-                            rings = unplaced_ground(feats, i)
+                            memo = feats.__dict__.setdefault("_unplaced_ground", {})
+                            got = memo.get(i)
+                            if got is None:
+                                got = memo[i] = lanesections.unplaced(feats, i, rings)
+                            rings = got
                         lines += mapgeom.enu_rings(feats, self.frame, rings)
                         roads_.append(((fid, "g"), lines))
                         self.__dict__.setdefault("_gcls", {})[(fid, "g")] = rs[i].cls     # (LEVEL_SPACING)
@@ -10732,7 +10143,6 @@ class TunnelProfiles(BridgeProfiles):
         super().__init__(*a, **kw)
         self.open = set()           # sub-part fids that are open roads
         self.heights = {}           # sub-part fid -> a low arch's tube height
-        self.low_boxes = {}         # sub-part fid -> True for a flat roof needed to clear the carriageway
         self.ups = {}               # sub-part fid -> its portal faces' reach over the vault at its start and end
         self.sections = {}          # part fid -> [(i0, i1, kind)] (inclusive sample ranges, sharing their ends)
         self.caps = {}              # sub-part fid -> a low arch's stone top's depth at its start and end (None: the
@@ -10981,8 +10391,6 @@ class TunnelProfiles(BridgeProfiles):
             return
         pid = self._part_id(k)
         secs, subs, underwater = staged[:3]
-        if len(staged) > 5:
-            self.low_boxes.update(staged[3])
         if len(staged) > 6:
             self.signed_lengths.update(staged[6])
         if underwater:
@@ -11337,7 +10745,7 @@ class TunnelProfiles(BridgeProfiles):
                 # Its concrete roof is continuous, without the low arch's soil cap.
                 self._tls.staged[k] = ([(0, len(xy) - 1, 1)],
                                        {0: (1, frportalprofiles.SYLANS_HEIGHT, (1., 1.),
-                                            (True, True), (0., 0.))}, False, {}, None, False)
+                                            (True, True), (0., 0.))}, False)
                 out.append(sylans[k])
                 continue
             s = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(xy, axis=0).T))]
@@ -11419,7 +10827,7 @@ class TunnelProfiles(BridgeProfiles):
                 floor = join_floor(k, xy, floor)
             cover = (g if gc is None else gc) - floor
             log.debug("tunnel %s: sections %s over %.0f m", k, secs, s[-1])
-            subs, low_boxes = {}, {}
+            subs = {}
             for n, (a, b, kd) in enumerate(secs):
                 if kd == 0:
                     subs[n] = (0, None, None, None, None)
@@ -11472,21 +10880,16 @@ class TunnelProfiles(BridgeProfiles):
                 if MAPPED_RANGES() and not underwater and th < roadmesh.TUNNEL_H - 0.05:
                     # (t1k: a low tube clears its way as the way needs, tube_clearance: the floor goes down for it
                     # (dip_floor), never the vault up into what is over it; where the floor cannot go down within the
-                    # grade and curvature limits, try a flat box under the same cover before reverting to open road)
-                    maxh = self.__dict__.get("_maxh", {}).get(str(k[0]))
-                    need = tube_height_for(pool[k][0], th, maxh)
+                    # grade and curvature limits, the section is open road, as the default mode builds it)
+                    need = tube_height_for(pool[k][0], th, self.__dict__.get("_maxh", {}).get(str(k[0])))
                     if need > th + 1e-6:
                         dipped = self._dip_for(s, floor, cover, a, b, kd, need, room_cover, pinned, xy, ground)
-                        if dipped is not None:
-                            floor = dipped
-                            th = need
-                        elif kd == 1 and self._fits_low_box(pool[k][0], th, room, maxh, xy[a:b + 1],
-                                                            s[a:b + 1], floor[a:b + 1], ground):
-                            low_boxes[f"{self._part_id(k)}#{n}"] = True
-                        else:
+                        if dipped is None:
                             secs[n] = (a, b, 0)
                             subs[n] = (0, None, None, None, None)
                             continue
+                        floor = dipped
+                        th = need
                 ups = []
                 for near in (s[a:b + 1] <= s[a] + PORTAL_LOOK_M, s[a:b + 1] >= s[b] - PORTAL_LOOK_M):
                     cv = float(np.max(cover[a:b + 1][near])) if near.any() else th
@@ -11503,7 +10906,7 @@ class TunnelProfiles(BridgeProfiles):
                 if kd == 1:
                     caps, ups = self._road_caps(xy[a:b + 1], floor[a:b + 1], th, ups, mouths, pool[k][0].width, ground)
                 subs[n] = (kd, th, ups, mouths, caps)
-            self._tls.staged[k] = (secs, subs, underwater, low_boxes, approaches.get(k),
+            self._tls.staged[k] = (secs, subs, underwater, {}, approaches.get(k),
                                    bool(underwater and uw_box and not (olds.get(k) is not None
                                                                        and np.asarray(olds[k], bool).all())))
             out.append(floor)
@@ -11923,24 +11326,6 @@ class TunnelProfiles(BridgeProfiles):
             return None
         return np.asarray(arcs, np.float64), np.asarray(self._ground(np.asarray(pts, np.float64)), np.float64)
 
-    def _fits_low_box(self, spec, th, room, maxh, xy, s, floor, ground):
-        """A short mapped underpass with room for a flat concrete roof but not an arch.
-        Keep both the floor and crown fixed. Check every known crossing at its actual
-        station, including sections starting partway along a longer road."""
-        import countrybounds
-        import portals
-        if (not franceroads.ON or not portals.ON or not BORE_FIT or s[-1] - s[0] > BORE_FIT_MAX_M
-                or spec.kind != "paved" or spec.cls in CONCRETE_WALL_CLASSES | FOOT_CLASSES | {"cycleway"}
-                or not tube_clearance(spec, maxh) <= th <= room):
-            return False
-        # Tunnel specs need not carry the paint system's France flag. Unknown and
-        # cross-border sections keep the upstream result.
-        la, lo, _ = self.frame.enu_to_geodetic(xy[:, 0], xy[:, 1], 0.)
-        if not all(c == "FR" for c in countrybounds.bundled().codes_at(np.c_[la, lo])):
-            return False
-        fit = self._bore_fit(xy, s - s[0], floor, ground)
-        return fit is None or th <= fit + 1e-6
-
     def _dip_for(self, s, floor, cover, a, b, kd, need, room_cover, pinned, xy, ground):
         """(t1k, MAPPED_RANGES) The part's floor (along arc s) with covered section a..b's tube need tall: lowered
         (dip_floor) by the most any constraint lacks (the cover's room over a low arch, room_cover, its thin stretch
@@ -12058,10 +11443,6 @@ class TunnelProfiles(BridgeProfiles):
         with self.lock:
             return self.ups.get(fid, [roadmesh.PORTAL_FRAME, roadmesh.PORTAL_FRAME])
 
-    def low_box(self, fid):
-        with self.lock:
-            return fid in self.low_boxes
-
     def height(self, fid):
         """The tube's height (floor to vault) of a sub-part: a low arch's, else roadmesh.TUNNEL_H."""
         import roadmesh
@@ -12123,7 +11504,7 @@ class TunnelProfiles(BridgeProfiles):
         def mine(d):
             return {k: v for k, v in d.items() if str(k).split("#")[0] in pids}
         return {"sections": mine(self.sections), "heights": mine(self.heights), "ups": mine(self.ups),
-                "signed_lengths": mine(self.signed_lengths), "low_boxes": mine(self.low_boxes),
+                "signed_lengths": mine(self.signed_lengths),
                 "caps": mine(self.caps), "mouths": mine(self.mouths), "open": {o for o in self.open
                                                                                if o.split("#")[0] in pids},
                 "drowned": {k: v for k, v in self._drowned.items() if k in pids},
@@ -12135,7 +11516,7 @@ class TunnelProfiles(BridgeProfiles):
     def _adopt_take(self, extra):
         if not extra:
             return
-        for name in ("sections", "heights", "ups", "caps", "mouths", "signed_lengths", "low_boxes"):
+        for name in ("sections", "heights", "ups", "caps", "mouths", "signed_lengths"):
             for k, v in extra.get(name, {}).items():
                 getattr(self, name).setdefault(k, v)
         self.open.update(extra["open"])
@@ -12595,9 +11976,6 @@ class ChainView:
         if st is None:
             return default
         return getattr(st, method)(fid)
-
-    def low_box(self, fid):
-        return self._sub("low_box", fid, False)
 
     def height(self, fid):
         return self._sub("height", fid, roadmesh.TUNNEL_H)
@@ -13820,16 +13198,6 @@ def _rock_slots(fid, n, side, m):
     return keep
 
 
-def _slope_rock_owner(country):
-    """The French cut detector already places surface-fitted talus, including sign exclusions."""
-    if not SLOPE_ROCKS_ON:
-        return False
-    if country == "FR" and franceroads.ON:
-        import cliffsettings
-        return not cliffsettings.SETTINGS.road_cuts
-    return True
-
-
 def slope_rocks(frame, roads, elev, exact, decks=(), owner=None):
     """With the vanilla slopes (SLOPE_ROCKS_ON): trees.lua rows [group, x, y, z, yaw, scale, height, rank] of the
     boulders on the steep graded ground (elev(lat, lon) -> m: the graded) beside the rural roads, whose centres lie in
@@ -14474,8 +13842,8 @@ def _tunnel_chunks(tunnels, cells, exact, terrain_paint=True):
                             ch["tunnel"] = True
                             ch["deck"] = not look.get("tube_only")      # (a twin's tube: no floor, no road surface)
                             ch["tunnel_len"] = round(length, 1)             # (the whole sub-part's: sound_boxes)
-                            if spec.cls in CONCRETE_WALL_CLASSES or (hasattr(tunnels, "low_box") and tunnels.low_box(fid)):
-                                ch["concrete"] = True   # roadmesh.tunnel: a low concrete tube is a flat-roofed box
+                            if spec.cls in CONCRETE_WALL_CLASSES:
+                                ch["concrete"] = True   # (a major road's low arch: concrete, as its cutting's walls)
                             # (uw_cover: a solved underwater part's tube, its cover's top COVER_OVER_BOX over the
                             # crown, roadmesh.tunnel -> portals.cover)
                             for flag in ("no_tube", "tube_only", "twin_floor", "row", "uw_cover"):
@@ -16839,8 +16207,6 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                              bridge_context, reserved=reserved, context_m=context_m if traffic_context else None,
                              left_hand=left_hand, country=country, sheet_marks=sheet_marks,
                              surface=v3 if v3_on and not millau_tile else None, millau=millau):
-        if ch.get("deck_runs") and country == "FR" and franceroads.ON:
-            ch["fr_edge_clearance"] = True    # V3 fallback when the road-system deck cannot be assembled
         bridge_out.append(ch)
         if ch.get("deck"):
             limit = depth_limits.get(ch.get("fid"))
@@ -16860,18 +16226,9 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
         got = roadsys.deck_faces(frame, (x0, y0, x1, y1), bridges, cells, country)
         if got is not None:
             face_chunks, covered = got
-            if country == "FR" and franceroads.ON and face_chunks:
-                # The strip, not the superseded deck ribbon, owns the free edge. Its vertices
-                # can be several car lengths apart even at an approach or a ramp opening.
-                face_chunks[0]["fr_edge_clearance"] = True
             for ch in bridge_out:
                 f = ch.get("fid")
-                # (tq335: a fid-less chunk: rampmerges' paint ("ramp_merge", roads._chunk) hidden only where the road
-                # system draws that paint; any other (V3's deck faces and markings, roadsurf3_decks: no fid, no
-                # owner kept) as before, hidden once the road system draws this tile's decks)
-                if (f is not None and roadsys.feature(f) in covered) or (
-                        f is None and not ch.get("tunnel") and (
-                            "ramp_merge" not in ch or roadsys.paint_drawn(ch.get("n", ()), ch.get("m"), face_chunks))):
+                if (f is not None and roadsys.feature(f) in covered) or (f is None and not ch.get("tunnel")):
                     ch["rs_hide"] = True
             skews = face_chunks[0].get("rs_skews") if face_chunks else None
             if skews:
@@ -16932,7 +16289,7 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                 return frame.geodetic_to_enu(la, lo, np.asarray(elev(la, lo), np.float64))[2]
             wall_skirts(tile_walls, ground if ground is not None else _elev_xy, roads)
         walls.extend(approach_walls)
-    if props is not None and _slope_rock_owner(country):
+    if SLOPE_ROCKS_ON and props is not None:    # (the vanilla slopes: rocks on the steep graded ground, slope_rocks)
         rock_rows.extend(slope_rocks(frame, roads, elev, exact, decks_near, own_box))
     if rock_rows:
         props.extend(rock_rows)
@@ -18811,44 +18168,11 @@ def fail_retry_s(fails, e):
 # does not depend on it.
 SHORT_RETRY_S = 3
 SHORT_RETRY_MAX_S = 120
-# A short skin the same as the one sent for the anchor goes again this many times at its retries (tq375 round 2: the
-# mod reports no skin it failed to apply, roads.lua onSkin; the identical short retries were the only way back), then
-# no more: before, it went at every retry, every 2 min for good.
-SKIN_SAME_RESENDS = 2
-# (tq408 slice A, opt-in BNGE_SHORT_CLIMB=1, read at import; off: no state, every wait as above) a tile whose short
-# result is the SHORT_CLIMB_N-th or later in a row with the very same identity (_short_identity) waits
-# SHORT_RETRY_MAX_S from that result, not short_retry_s(n): the same bytes again at 12, 24, 48, 96 s were CPU for
-# nothing (tq384's traces). Never longer than the cap; only when a short tile is built again changes, never what a
-# build makes or sends (scheduling only: in no key, blockcache._ENV_IGNORED). GeoTracker._short_climb.
-SHORT_CLIMB = os.environ.get("BNGE_SHORT_CLIMB", "").strip().lower() in ("1", "on", "yes", "true")
-SHORT_CLIMB_N = 3
 
 
 def short_retry_s(n):
     """s (an int) before a road tile built short n times in a row is built again (GeoTracker._built)."""
     return min(SHORT_RETRY_MAX_S, SHORT_RETRY_S << min(max(int(n), 1) - 1, 16))
-
-
-def _short_identity(res, content, skin, make):
-    """(tq408) A road geotile result's identity for SHORT_CLIMB, or None (no identity: the count is dropped): what was
-    asked; per asked part its "h" and whether it is whole (a "complete" other than False: blockworker sets only
-    complete=False, and a cached whole skin has none, Codex r3); the exact parts' names, exact_short, the deck's hash
-    and its deck_follow. An asked content or skin that did not come back, or without an h: None."""
-    def part(asked, got, at):
-        if not asked:
-            return None, None
-        info = got[at] if isinstance(got, (tuple, list)) and len(got) > at else None
-        if not isinstance(info, dict) or info.get("h") is None:
-            raise LookupError
-        return info["h"], info.get("complete") is not False
-    try:
-        ch, cc = part(content, res.get("content"), 2)
-        sh, sc = part(skin, res.get("skin"), 1)
-    except LookupError:
-        return None
-    exact = tuple(sorted(res.get("exact") or ())) if make is not None else None
-    return (bool(content), bool(skin), make is not None, ch, cc, sh, sc, exact, bool(res.get("exact_short")),
-            res.get("exact_deck_hash"), res.get("deck_follow"))
 
 
 TILE_STUCK_S = 90.0             # s a road tile's build may take before the log says it may be stuck
@@ -19119,12 +18443,6 @@ class GeoTracker:
         self.swap_sealed = False
         self.deck_follow = {}
         self.skin_h = {}        # (gx, gy) -> the digest of the skin sent (blockworker._geo_skin's "h")
-        # (gx, gy) whose skin of self.aid with digest skin_h went to the mod and is still its own, short or not (tq375:
-        # a short skin's retry built the same bytes again and again and sent them each time, every 2 min for good;
-        # skins keeps meaning a whole skin sent). Out wherever the mod can have lost it: a new anchor, a drop, again(),
-        # reskin, a swap given up, content sent (roads.lua onGeoTile makes the tile anew, without its skin)
-        self.skin_kept = set()
-        self.skin_same = {}     # (gx, gy) -> its kept skin's identical re-sends so far (SKIN_SAME_RESENDS)
         self.skin_gen = 0       # (reskin) bumped when every skin is due again: a skin started before is not counted
         self.reskinning = set()     # (gx, gy) whose skin reskin asked for again: done for progress() meanwhile
 
@@ -19145,10 +18463,8 @@ class GeoTracker:
         if keys is None:
             self.reskinning |= self.skins
             self.skins = set()
-            self.skin_kept = set()
             self.skin_gen += 1
             return
-        self.skin_kept -= set(keys)
         due = (self.skins | self.building | self.reskinning) & set(keys)
         if not due:
             return
@@ -19233,8 +18549,6 @@ class GeoTracker:
                         table.pop(item, None)
                     else:
                         table[item] = old
-            # (the mod's swapAbort: the staged skins go, the old ones back; which it holds is not known here)
-            self.skin_kept.difference_update(prior.keys() | versions.keys() | acquired.keys())
             for key, (conn, aid) in acquired.items():
                 self.retry.pop(key, None)
                 self._drop_tile(conn, aid, key)
@@ -19252,8 +18566,6 @@ class GeoTracker:
             local = getattr(conn, "road_patch", False)
             if replay and (not local or (key in self.skins and version == self.skin_version(key))):
                 conn.send(replay())
-            else:
-                self.skin_kept.discard(key)     # (the new content's tile came without its skin)
         self.reskin(deferred)
         self.again(content_due)
         return sent_content
@@ -19319,7 +18631,6 @@ class GeoTracker:
             self.sent.discard(k)
             self.skins.discard(k)
             self.recovery_due.pop(k, None)
-            self.skin_kept.discard(k)
             self.need = {nk: v for nk, v in self.need.items() if nk[0] != k}
 
     def exact_need(self, key, aid=None, frame=None):
@@ -19357,12 +18668,8 @@ class GeoTracker:
                 old = min(a for a in self.frames if a != aid)
                 del self.frames[old]
             self.skins, self.retry, self.fails, self.started, self.stuck_said = set(), {}, {}, {}, set()
-            self.skin_kept = set()      # (another anchor's skins: the mod's are not this one's)
-            self.skin_same = {}
             self.shorts = {}            # (a new anchor: new inputs, its short tiles' waits from SHORT_RETRY_S again)
             self.short_due = {}
-            if "ident" in self.__dict__:
-                self.ident = {}
             self.need = {}
             self.deck_retried = set()
             self.__dict__.pop("tile_gen", None)
@@ -19379,8 +18686,6 @@ class GeoTracker:
         # fail_retry_s's 5 min; once per tile until it builds or the anchor changes, Codex stallfix #10)
         retried = self.__dict__.setdefault("deck_retried", set())
         for k in getattr(self, "deck_first", None) or ():
-            if SHORT_CLIMB:
-                self._short_unclimb(k)
             if k not in retried and self.retry.get(k, 0.) > now:
                 self.retry.pop(k, None)
                 retried.add(k)
@@ -19463,61 +18768,11 @@ class GeoTracker:
         wanted_at = self.__dict__.get("wanted_at") or {}
         held = (self.sent, self.building, self.futs, self.retry, self.swap_required, self.redo,
                 set(getattr(self, "deck_first", None) or ()))
-        ident = self.__dict__.get("ident", {})
-        for k, e in list(ident.items()):
-            # (SHORT_CLIMB: a climbed wait holds a left tile no longer than stock's would have, whose deadline the
-            # scheduler has expired by now (roads.rs expire): gone as stock's, so a return is built at once; Codex
-            # tq408a r1 P2)
-            if (e[2] is not None and e[2] <= now and self.retry.get(k) == e[3] and wanted_at.get(k) != now
-                    and not any(k in h for h in held if h is not self.retry)):
-                del self.retry[k]
         for k in [k for k in self.short_due if wanted_at.get(k) != now and not any(k in h for h in held)]:
             self.short_due.pop(k, None)
             self.shorts.pop(k, None)
-            ident.pop(k, None)
         for k in [k for k in self.__dict__.get("shorts", ()) if k not in self.short_due]:
             self.shorts.pop(k, None)     # (a count with no deadline: none is set without the other)
-            ident.pop(k, None)
-
-    def _short_unclimb(self, k):
-        """(SHORT_CLIMB, the deck guard's loop, on_pose) a tile the mod's deck guard waits on, in a climbed wait: its
-        stock deadline back before the guard's test, so the guard's one-time bypass is spent only when stock's own
-        deadline is still ahead. Only while retry still holds the deadline the climb wrote (redo_all, a failure or a
-        drop replaced it: that one stays, Codex r3); the saved deadline is used once."""
-        ident = self.__dict__.get("ident") or {}
-        e = ident.get(k)
-        if e is None or e[2] is None:
-            return
-        if self.retry.get(k) == e[3]:
-            self.retry[k] = e[2]
-            if self.short_due.get(k) == e[3]:
-                self.short_due[k] = e[2]
-        ident[k] = (e[0], e[1], None, None)
-
-    def _short_climb(self, key, prev, res, content, skin, make, short_wait, skin_short, plain):
-        """(SHORT_CLIMB, the end of _built, this anchor's result) the tile's identity count (ident: key -> (identity,
-        results in a row, the stock deadline and the climbed one when this result climbed)); a short result that is
-        the SHORT_CLIMB_N-th identical in a row waits SHORT_RETRY_MAX_S from its own time when plain (no swap, not
-        stale, no obsolete skin, make None or "auto", content or skin asked, not a deck guard tile) and its short skin
-        owes no identical re-send (skin_same, read after _built's update). n stays stock's."""
-        if not short_wait:
-            return
-        me = _short_identity(res, content, skin, make)
-        if me is None:
-            return                      # (no identity: the count dropped, the wait stock's)
-        count = prev[1] + 1 if prev is not None and prev[0] == me else 1
-        ident = self.__dict__.setdefault("ident", {})
-        ident[key] = (me, count, None, None)
-        if count < SHORT_CLIMB_N or not plain:
-            return
-        if skin_short and self.skin_same.get(key, 0) < SKIN_SAME_RESENDS:
-            return
-        stock = short_wait[0]
-        n = self.__dict__.get("shorts", {}).get(key, 1)
-        due = stock - short_retry_s(n) + SHORT_RETRY_MAX_S     # (the instant stock took + the cap: no second read)
-        if due > stock and self.retry.get(key) == stock:
-            self.retry[key] = self.short_due[key] = due
-            ident[key] = (me, count, stock, due)
 
     def _drop_tile(self, conn, aid, k):
         import geotiles
@@ -19531,8 +18786,6 @@ class GeoTracker:
             self.swap_held.pop(k, None)
         self.sent.discard(k)
         self.skins.discard(k)
-        self.skin_kept.discard(k)
-        self.skin_same.pop(k, None)
         if hasattr(self, "tile_gen"):
             self.tile_gen.pop(k, None)
         self.skin_h.pop(k, None)
@@ -19546,7 +18799,6 @@ class GeoTracker:
         # (its short builds in a row go with it: a later visit's first short build waits SHORT_RETRY_S, not the
         # departed tile's grown wait, and a long drive keeps no counter per tile it left)
         self.__dict__.setdefault("shorts", {}).pop(k, None)
-        self.__dict__.get("ident", {}).pop(k, None)
         # (and its short wait: a revisit before the deadline builds it at once, Codex tq205b r1 #2; a failure's
         # cooldown, set over the short deadline, stays)
         due = self.__dict__.setdefault("short_due", {}).pop(k, None)
@@ -19580,11 +18832,8 @@ class GeoTracker:
             fut.exception()  # Consume an obsolete worker error without applying its retry cooldown.
         if discarded or self.closed or fut.cancelled():
             return
-        # (SHORT_CLIMB: the tile's identity count taken out; only _short_climb, at the end, puts one back: every early
-        # return below (a failure, None, a stale result under a swap, a local swap's short result) drops it)
-        climb_prev = self.__dict__.get("ident", {}).pop(key, None) if SHORT_CLIMB else None
         s = getattr(conn, "s", None)
-        local_swap =self.swap is not None and getattr(conn, "road_patch", False)
+        local_swap = self.swap is not None and getattr(conn, "road_patch", False)
         managed = getattr(conn, "road_patch", False) or getattr(s, "roadstate", None) is not None
         stage_deck = self.swap is not None and managed
         global_gen, tile_gen = gen if isinstance(gen, tuple) else (gen, 0)
@@ -19631,15 +18880,16 @@ class GeoTracker:
             return
         c = res.get("content")
         if recover:
-            # A retry for missing scenery must keep the existing usable road until
-            # its replacement also has a complete skin and collision geometry.
-            replacement = res.get("skin")
-            if not replacement or c is None or res.get("stale") or res.get("exact_short"):
+            if c is None or (c[2] or {}).get("recovered") or res.get("stale") or res.get("skin") is None or res.get("exact_short"):
                 return
-            meta = (replacement[1] or {}) if len(replacement) > 1 else {}
-            if (c[2] or {}).get("recovered") or (c[2] or {}).get("complete") is False or meta.get("complete") is False:
+            if (c[2] or {}).get("complete") is False:
                 return
             self.recovery_due.pop(key, None)
+            old_info = self.info.get(key) or {}
+            if old_info.get("h") is not None and old_info["h"] == (c[2] or {}).get("h"):
+                # The existing content, skin and exact variants already match.
+                self.info[key] = c[2]
+                return
         elif c is not None:
             if (c[2] or {}).get("recovered") and not res.get("stale"):
                 self.recovery_due.setdefault(key, (getattr(self, "clock", time.monotonic)()
@@ -19676,7 +18926,6 @@ class GeoTracker:
                 self.swap_required.add(key)
                 self.reskinning.add(key)
                 self.skins.discard(key)
-                self.skin_kept.discard(key)
                 self.swap_versions.pop(key, None)
             if key in self.sent:
                 self.redo.add(key)
@@ -19686,9 +18935,7 @@ class GeoTracker:
             self.retry[key] = short_retry()
             return
         ex = (res.get("exact") or {}) if aid == self.aid else {}
-        # A successful omission retry shares the regular rebuild's per-part
-        # digest comparison. A matching base can still need a new skin or deck.
-        again = (recover or key in self.redo) and not res.get("stale")
+        again = key in self.redo and not res.get("stale")
         replacing = self.swap is not None and (key in self.sent or key in self.info)
         if replacing:
             self._remember_swap_tile(key, aid)
@@ -19774,8 +19021,6 @@ class GeoTracker:
                 self.swap_versions.pop(key, None)
             else:
                 conn.send(_geo_shape_message(conn, m, pool, files, snapshots))
-                # (the mod makes the tile anew for new content, its skin gone with the old one: roads.lua onGeoTile)
-                self.skin_kept.discard(key)
         if content_short:
             self.redo.add(key)
             self.retry[key] = short_retry()
@@ -19817,29 +19062,11 @@ class GeoTracker:
             sk = sk0 = None
         if local_swap and skin and sk is None:
             self.skins.discard(key)
-            self.skin_kept.discard(key)
             self.swap_versions.pop(key, None)
-        same = False
         if skin and sk is not None:
             h1 = (sk[1] or {}).get("h") if len(sk) > 1 else None
-            # (the same skin as the one the mod has: not sent again. skin_kept: one sent for this anchor and not lost
-            # since, short or whole: a short tile's retries, every 2 min for as long as it stays short, sent the same
-            # bytes each time before, tq375. Still sent: SKIN_SAME_RESENDS times at its first short retries (the mod
-            # tells no failure to apply one: these were its only way back) and once whole (the tile then done, its
-            # retries over); content sent by this build: the mod made the tile anew, without a skin)
-            content_now = c is not None and not held_content
-            kept_same = (not local_swap and h1 is not None and self.skin_h.get(key) == h1 and not content_now
-                         and key in self.skin_kept)
-            same = (not local_swap and h1 is not None and self.skin_h.get(key) == h1 and not content_now
-                    and ((again and key in self.skins)
-                         or (kept_same and skin_short and self.skin_same.get(key, 0) >= SKIN_SAME_RESENDS)))
-            if not same:
-                if kept_same:
-                    self.skin_same[key] = self.skin_same.get(key, 0) + 1
-                else:
-                    self.skin_same.pop(key, None)
-            if same:
-                sk = None
+            if again and not local_swap and h1 is not None and self.skin_h.get(key) == h1 and key in self.skins:
+                sk = None               # (the same skin as the one the mod has)
             else:
                 self.skin_h[key] = h1
 
@@ -19856,16 +19083,14 @@ class GeoTracker:
                 names = (sk0[1] or {}).get("names") or blockworker.geo_names(gkey, aid)
                 files = {w: name for w, name in names.items() if w != "json"}
             return _geo_shape_message(conn, m, pool, files, snapshots)
-        if skin and (sk is not None or (same and not skin_short)):
+        if skin and sk is not None:
             if gen is None or global_gen == self.skin_gen:
                 self.skins.add(key)         # (else started before a reskin: made with the old inputs, still due)
                 getattr(self, "reskinning", set()).discard(key)
-        if skin and sk is not None:
             self.stats["skins"] += 1
             if self.swap is not None:
                 self.swap_staged += 1
             conn.send(skin_msg(sk[0], self.swap))
-            self.skin_kept.add(key)
         if skin_short:
             self.skins.discard(key)
             self.reskinning.add(key)
@@ -19897,10 +19122,6 @@ class GeoTracker:
                     conn.send(_geo_shape_message(conn, m, pool, files, snapshots))
         if make and c is None:
             self.need[(key, aid)] = {w: v for w, v in (self.need.get((key, aid)) or {}).items() if w not in ex}
-        if SHORT_CLIMB:
-            plain = (not res.get("stale") and self.swap is None and not obsolete_skin and make in (None, "auto")
-                     and bool(content or skin) and key not in (getattr(self, "deck_first", None) or ()))
-            self._short_climb(key, climb_prev, res, content, skin, make, short_wait, skin_short, plain)
 
 
 def _geo_inline_paths(res):

@@ -63,8 +63,7 @@ class VegetationOverhaulSettingsTest(unittest.TestCase):
         import vegetation
 
         gx, gy = geotiles.tile_of(43.6, 5.2)
-        state = SimpleNamespace(md=SimpleNamespace(versions=lambda: ("md",)), cache_dir="cache",
-                                dem=None, surface=None, widths=None)
+        state = SimpleNamespace(md=object(), cache_dir="cache")
         seen = []
         with (mock.patch.object(blockworker, "_s", state),
               mock.patch.object(blockworker, "_md_versions", return_value=("md",)),

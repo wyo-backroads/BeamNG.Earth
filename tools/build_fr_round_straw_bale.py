@@ -11,8 +11,8 @@ from pathlib import Path
 import sys
 import uuid
 
-import npyfirst  # noqa: F401
 from PIL import Image
+import npyfirst  # noqa: F401
 import numpy as np
 
 from build_rail_crossing_props import Mesh, write_dae

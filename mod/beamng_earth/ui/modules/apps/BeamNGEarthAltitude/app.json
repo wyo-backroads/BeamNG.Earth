@@ -1,10 +1,10 @@
 {
   "domElement": "<beamng-earth-altitude></beamng-earth-altitude>",
-  "name": "beamngEarth.hud.altitude.name",
+  "name": "BeamNG.Earth: Altitude",
   "types": [
     "ui.apps.categories.utility"
   ],
-  "description": "beamngEarth.hud.altitude.description",
+  "description": "Your height above sea level and above the ground, and how fast you climb or fall.",
   "css": {
     "top": "120px",
     "right": "10px",

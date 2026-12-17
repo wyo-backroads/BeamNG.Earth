@@ -108,59 +108,6 @@ class ChanourdieTest(unittest.TestCase):
         remaining = frdecisions.placements(FRAME, ctx, BOX, flat, existing=signs[:1])
         self.assertEqual([s['id'] for s in remaining], [signs[1]['id']])
 
-    def test_welded_verge_cannot_move_a_d42_across_another_feeder(self):
-        line = np.array([[-200., 0., 0.], [200., 0., 0.]])
-        spec = self.sp._replace(deck=False, lanes=1, way_ids=frozenset({UPSTREAM}))
-        base = (self.fid, spec, line, 8.3)
-        match = (0., self.fid, exitsigns._nearest(np.zeros(2), [base]), np.array([1., 0.]), 8.3)
-        other = WAY + 1
-        second = spec._replace(way_ids=frozenset({other}))
-        self.row.update(straight=0, verified=False, kind='connector', feeders=[
-            dict(spans=[dict(way=way)]) for way in (UPSTREAM, other)])
-        sheet = np.array([[-80., -16.], [80., -16.], [80., 5.], [-80., 5.], [-80., -16.]])
-
-        def place(offset):
-            rows = signroads.Pavements([base, (f'osm:w{other}:other', second, line+[0., -offset, 0.], 8.3)])
-            rows.welded = lambda _: (sheet,)
-            return frdecisions._diagram(FRAME, self.row, 170, match, rows, flat, (), -1, None)
-
-        # Distinct approach ribbons can be separated or already partly joined.
-        for offset in (9., 7.):
-            self.assertEqual(place(offset), (None, 'roadside_clearance'))
-        # A wide auxiliary lane without an intervening ramp can still use its far verge.
-        sign, reason = place(40.)
-        self.assertEqual(reason, 'placed')
-        self.assertLess(sign['centre'][1], -16.)
-
-    def test_welded_taper_retries_one_step_upstream_before_tile_ownership(self):
-        line = np.array([[-500., 0., 0.], [0., 0., 0.]])
-        lat, lon, _ = FRAME.enu_to_geodetic(*line.T)
-        span = dict(way=WAY, start=0, end=1, lanes=2, link=False, tunnel=False, bridge=False, kmh=90)
-        self.row.update(verified=False, lane_confidence='unknown', straight=0,
-                        spans=[span], approach=np.c_[lon, lat].tolist())
-        spec = self.sp._replace(deck=False, link=False, width=11.)
-        pavement = signroads.Pavements([(f'osm:w{WAY}:end', spec, line, 11.)])
-        ctx = SimpleNamespace(pavements=lambda *a: pavement)
-
-        def advances():
-            return [s for a, b in ((-500., -155.), (-155., 10.))
-                    for s in frdecisions.placements(FRAME, ctx, (a, -100., b, 100.), flat)
-                    if s['fr_stage'] == 'advance']
-
-        original, = advances()
-        self.assertEqual(original['distance'], '150 m')
-        # The ordinary station and every shorter trial fall inside the widening.
-        taper = np.array([[-154., -25.], [-103., -25.], [-103., 5.], [-154., 5.], [-154., -25.]])
-        pavement.welded = lambda _: (taper,)
-        moved, = advances()
-        self.assertEqual(moved['id'], original['id'])
-        self.assertEqual(moved['branches'], original['branches'])
-        self.assertEqual(moved['distance'], '160 m')
-        self.assertEqual(moved['fr_station_m'], 160)
-        # The extra attempt is bounded even with usable pavement farther away.
-        taper[taper[:, 0] == -154., 0] = -165.
-        self.assertFalse(advances())
-
     @patch('franceroads.ON', True)
     @patch('euguardrails.enabled', return_value=True)
     def test_correct_only_paint_of_exact_verified_span(self, _):

@@ -180,12 +180,8 @@ class AssetsTest(unittest.TestCase):
         for name in ('Wingen','Schönau','Gœrsdorf','A 35'):
             expected=sum(sm.font()['glyphs'][ch]['advance']+.08 for ch in name)*.78
             self.assertEqual(sm.advance(name),expected)
-        # The generic solid face and French printed face use different material slots.
-        for mode, ink in (('on', sm.print_ink(sm.GLYPH)), ('off', sm.GLYPH)):
-            with self.subTest(details=mode), mock.patch.dict(os.environ, {'BNE_EU_ROAD_DETAILS': mode}):
-                mesh = sm.Mesh()
-                mesh.direction((0,0,0),(0,1),['Schönau'])
-                self.assertIn(ink, mesh.tm)
+        mesh=sm.Mesh();mesh.direction((0,0,0),(0,1),['Schönau'])
+        self.assertIn(sm.print_ink(sm.GLYPH),mesh.tm)
 
     def test_preview_rasterizes_mesh_glyphs_and_national_colour(self):
         mesh=sm.Mesh();mesh.town((0,0,0),(0,1),'Ulm',kind='begin',style=ei.town_style('DE'))

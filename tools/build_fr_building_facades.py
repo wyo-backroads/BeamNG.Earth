@@ -1,14 +1,4 @@
 """Build the French window sheets used by the procedural buildings and distant skyline."""
-try:
-    import npyfirst  # noqa: F401  (apply the server's numerical guard before NumPy)
-except ModuleNotFoundError as exc:
-    if exc.name != "npyfirst":
-        raise
-    if __package__:
-        from . import npyfirst  # noqa: F401
-    elif __name__ == "__main__":
-        raise
-
 import json
 from pathlib import Path
 import sys

@@ -66,39 +66,6 @@ class VegetationOverhaulTest(unittest.TestCase):
         self.assertEqual(groups[int(veg._SPECIES_GROUP_ID[53])], "redwood")
         self.assertIn(veg.OVERHAUL_CLUMP_OF[veg.G_BIRCH], veg.OVERHAUL_CLUMP_GROUPS)
 
-    def test_species_ids_and_french_groups_never_name_nz_assets(self):
-        with patch.object(vegoverhaul, "ON", True), patch.object(veg, "FR_COVER", True):
-            groups = veg.tile_groups([*veg._SPECIES_GROUP_ID, *veg.CROP_GROUPS, veg.G_FR_BANK, veg.G_FR_STRAW])
-            self.assertEqual(tuple(groups[i] for i in veg._SPECIES_GROUP_ID), veg._SPECIES_GROUPS)
-            self.assertEqual(groups[veg.G_FR_BANK], "fr_bank")
-            self.assertTrue(all(groups[i] == "" for i in veg.NZ_IDS))
-            self.assertEqual(veg.tile_groups([veg.G_NZ_PINE])[veg.G_NZ_PINE], "nz_pine")
-
-    def test_overhaul_uses_local_species_maps_on_both_rings(self):
-        # Synthetic dense forest at sample sites, using the real bundled maps and native selectors.
-        gx = np.arange(128)
-        gy = gx + 7
-        h = np.full(len(gx), 15.)
-        z = np.full(len(gx), 150.)
-        land = np.full(len(gx), veg.WC["tree"])
-        with patch.object(vegoverhaul, "ON", True):
-            for lat, lon in ((49.44, 2.82), (49.35, .34), (48.86, 2.35), (42.32, 9.1),
-                             (43., 6.1), (44.5, 3.1), (51.52, -.13)):
-                with self.subTest(lat=lat, lon=lon):
-                    la, lo = lat + .002 * np.cos(gx), lon + .002 * np.sin(gy)
-                    near = veg.canopy_groups(h, la, lo, land, gx, gy, np.ones(len(gx), bool), elev=z)
-                    far = vegfar.kinds(la, lo, h, gx, gy, z, lat)
-                    self.assertFalse(np.isin(near, veg.NZ_IDS).any())
-                    self.assertFalse(np.isin(far, veg.NZ_IDS).any())
-                    self.assertTrue(np.isin(far, veg.OVERHAUL_CLUMP_GROUPS).all())
-
-    def test_map_quantisation_independent_of_batch_size(self):
-        # Thin tiles must sample the same species priors as dense neighbours.
-        def points(n):
-            return veg._on_grid(lambda x, y: np.column_stack((x, y)),
-                                np.full(n, 44.32283), np.full(n, -1.00123))
-        np.testing.assert_array_equal(points(1)[0], points(128)[0])
-
     def test_map_revision_and_mode_keep_independent_cells(self):
         with tempfile.TemporaryDirectory() as cache:
             folder = Path(cache)
@@ -278,13 +245,6 @@ class FrenchCoverTest(unittest.TestCase):
 
 
 class FarVegetationTest(unittest.TestCase):
-    def test_far_nz_clumps_use_the_local_mix(self):
-        idx = np.arange(512)
-        with patch.object(veg, "canopy_groups", side_effect=AssertionError):
-            groups = vegfar.kinds(np.full(len(idx), -36.85), np.full(len(idx), 174.76),
-                                  np.full(len(idx), 15.), idx, idx, np.full(len(idx), 1200.), -36.85)
-        self.assertEqual(set(groups), {veg.G_NZ_BROADLEAF_CLUMP, veg.G_MEDITERRANEAN_CLUMP, veg.G_CONIFER_CLUMP})
-
     def test_disabled_ring_never_reads_overviews(self):
         with patch.object(vegoverhaul, "ON", False):
             self.assertEqual(vegfar.far_rows(0, 0, object(), None), ([], 0.))

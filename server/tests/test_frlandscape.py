@@ -160,9 +160,7 @@ class ClaimTest(unittest.TestCase):
         self.road = np.zeros((N, N), bool)
         self.ex = np.zeros((N, N), bool)
         self.ground = np.zeros((N, N), np.uint8)
-        self.builder = veg.Vegetation(None)
-        self.builder.dem = True
-        self.builder._slope = lambda x, y: np.zeros_like(x)
+        self.builder = SimpleNamespace(dem=True, _tl=SimpleNamespace(), _slope=lambda x, y: np.zeros_like(x))
         self.lc = maprasters.Raster(np.full((2, 2), 30, np.uint8), "EPSG:4326", -.5, 45.0, 1., 1.)
         self.args = dict(chm=self.chm, hs=self.height, mx=X+.5+np.arange(N), my=Y-.5-np.arange(N),
                          latitude=44.5, lc=self.lc, road=self.road, excluded=self.ex, ground=self.ground,
@@ -216,7 +214,7 @@ class ClaimTest(unittest.TestCase):
         self.args.update(infrastructure=None)
         _, _, state = land.prepare(self.builder, **self.args)
         self.assertTrue(np.all(state[0] & land.BLOCK))
-        self.assertTrue(self.builder._tl.short)
+        self.assertTrue(self.builder._tl.dem_failed)
 
     def test_authored_crop_and_lavender_reservations_survive_scrub_overlap(self):
         lu = source((3, "farmland", {}, [shape(0, 0, 35, 175)]),
@@ -258,7 +256,7 @@ class ClaimTest(unittest.TestCase):
                 grid.assert_not_called()
             with patch.object(veg, "french_cover", return_value=True):
                 it = b._load(0, 0)
-                self.assertTrue(b._tl.short)
+                self.assertTrue(b._tl.dem_failed)
                 self.assertGreater(len(it), 0)
                 self.assertTrue(np.all(it.kind == veg.KIND_BUSH))
                 self.assertTrue(np.all(it.height <= 1.1))

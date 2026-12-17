@@ -1,15 +1,5 @@
 """Build original French roadside and overhead signal models and their shared lens palette."""
 
-try:
-    import npyfirst  # noqa: F401  (apply the server's numerical guard before NumPy)
-except ModuleNotFoundError as exc:
-    if exc.name != "npyfirst":
-        raise
-    if __package__:
-        from . import npyfirst  # noqa: F401
-    elif __name__ == "__main__":
-        raise
-
 import io
 import json
 import math

@@ -324,8 +324,7 @@ def allow_table(mats, bare, beach=False):
     for m in ("rock", "loose", "sand"):
         t[mats[m], mats["mud"]] = 1
     t[mats["snow"], :] = 1
-    for f in mats.get("forest_all", (mats["forest"],)):     # (a block's forest cells, whichever tree-cover material)
-        t[mats["snow"], f] = 0
+    t[mats["snow"], mats["forest"]] = 0
     if beach:
         t[mats["sand"], mats["grass"]] = 1
     return t

@@ -226,9 +226,6 @@ LOOKS = {
     # macro (the photo there is the crowns' dark: the macro's linear-light offsets weigh most on dark ground)
     "bngEarthGroundForest": ("forest/t_forest_ground_02/t_forest_ground_02", 1, "forest/t_macro_forest/t_macro_forest", 8,
                              0.2, (0.08, 0.05)),
-    # New Zealand's bush floor (server/surface.py BUSH): the forest floor's look under its ferns
-    "bngEarthGroundBush": ("forest/t_forest_ground_02/t_forest_ground_02", 1, "forest/t_macro_forest/t_macro_forest", 8,
-                           0.2, (0.08, 0.05)),
     "bngEarthGroundDryGrass": ("grass/t_dirt_dry_grass/t_dirt_dry_grass", 1,
                                "grass/macro_dry_grass_02/t_macro_dry_grass_02", 8, 0.25, (0.12, 0.08)),
     "bngEarthGroundCrop": ("soil/dirt_crumbly/t_dirt_crumbly", 1, "soil/macro_holes/t_macro_holes", 8, 0.25, (0.12, 0.08)),
@@ -239,8 +236,7 @@ LOOKS = {
 NEW_GROUND = (("bngEarthGroundForest", "GRASS", 70), ("bngEarthGroundDryGrass", "GRASS", 71),
               ("bngEarthGroundCrop", "DIRT", 72), ("bngEarthGroundSand", "SAND", 73),
               # French plowed soil below already owns persistent ID 74.
-              ("bngEarthGroundWet", "MUD", 75), ("bngEarthGroundLavender", "DIRT", 76),
-              ("bngEarthGroundBush", "DIRT", 77))
+              ("bngEarthGroundWet", "MUD", 75), ("bngEarthGroundLavender", "DIRT", 76))
 SURFACES = {}
 for i, name in enumerate(("bngEarthGroundAsphalt", "bngEarthGroundGrass", "bngEarthGroundDusty", "bngEarthGroundLoose",
                           "bngEarthGroundRock", "bngEarthGroundSnow", "bngEarthGroundMud", "bngEarthGroundLawn")):
@@ -248,9 +244,7 @@ for i, name in enumerate(("bngEarthGroundAsphalt", "bngEarthGroundGrass", "bngEa
           "bngEarthGroundLoose": "DIRT_DUSTY_LOOSE", "bngEarthGroundRock": "ROCK", "bngEarthGroundSnow": "SNOW",
           "bngEarthGroundMud": "MUD", "bngEarthGroundLawn": "GRASS"}[name]
     detail, dsize, macro, msize, strength, ms = LOOKS[name]
-    # Cobblestones already own the legacy ID ending in 37.
-    pid = 38 if name == "bngEarthGroundLawn" else 30 + i
-    SURFACES.update(surface(name, gm, f"3b0f6f0e-8f5e-4a51-9a59-0b8e2f6a1c{pid}", detail, dsize, macro, msize,
+    SURFACES.update(surface(name, gm, f"3b0f6f0e-8f5e-4a51-9a59-0b8e2f6a1c{30 + i}", detail, dsize, macro, msize,
                             strength, ms))
 for name, gm, pid in NEW_GROUND:
     detail, dsize, macro, msize, strength, ms = LOOKS[name]

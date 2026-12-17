@@ -30,7 +30,6 @@ import travelboards
 log = logging.getLogger('earthd.highwaysigns')
 FRANCE_LAYOUT_VERSION = 34
 FRANCE_OVERLAY_DIR = Path(__file__).with_name('data') / 'fr_signs'
-MAX_SIGN_CONTEXTS = 4  # bounded owner sets if the urban or measured-width provider changes at teleport
 FRANCE_MATCH_M = 150.
 FRANCE_MAIN_TAGS = ('highway', 'ref', 'lanes', 'int_ref', 'oneway', 'motorroad', 'expressway')
 
@@ -282,7 +281,6 @@ class Source:
         self.repeaters = routerepeaters.Source(md.raw_dir, md.fetcher) if hasattr(md, 'raw_dir') else None
         self.boards = travelboards.Source(md) if hasattr(md,'raw_dir') and hasattr(md,'cell') else None
         self.contexts = {}
-        self._context_joins = None
         if hasattr(md, 'raw_dir') and getattr(md, 'fetcher', None) is not None:
             from frmotorway_layout import MainlineTags
             self.french_mainlines = MainlineTags(md.raw_dir, md.fetcher)
@@ -345,20 +343,9 @@ class Source:
         return ('fr-sign-overlay', self.french_overlay.version(), countrybounds.signature())
 
     def context(self, urban, widths):
-        # A late lane, rail or drive join replaces decoded road cells. Cached overlaps and
-        # pavement plans would otherwise bypass the refreshed layers on the next sign tile.
-        import mapdata
-
         key = (urban, widths)
-        versions = getattr(self.md, 'versions', None)
-        joins = mapdata._joins(versions()) if callable(versions) else None
         with self.lock:
-            if joins != getattr(self, '_context_joins', None):
-                self.contexts.clear()
-                self._context_joins = joins
             if key not in self.contexts:
-                if len(self.contexts) >= MAX_SIGN_CONTEXTS:
-                    self.contexts.pop(next(iter(self.contexts)))
                 self.contexts[key] = signroads.Context(
                     lambda cell: self.md.cell(cell, layers=('roads',), kind='demand').layers.get('roads'),
                     urban, widths)

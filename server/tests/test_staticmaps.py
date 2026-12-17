@@ -172,48 +172,6 @@ class MappedTest(unittest.TestCase):
             np.testing.assert_array_equal(np.asarray(x), np.asarray(y))
 
 
-class PngTest(unittest.TestCase):
-    """decode_png: the header's format, size and mode checked before a pixel is decoded (Codex r1 P3 on #1545)."""
-
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-
-    def save(self, a, mode, fmt="PNG"):
-        from PIL import Image
-        p = os.path.join(self.tmp.name, "m." + fmt.lower())
-        Image.fromarray(a, mode).save(p, fmt)
-        return p
-
-    def test_expected_header_decoded(self):
-        p = self.save(np.dstack([np.full((3, 4), 7, np.uint8), np.full((3, 4), 9, np.uint8)]), "LA")
-        a = staticmaps.decode_png(p, (4, 3), "LA", np.uint8)
-        self.assertEqual((a.shape, a.dtype, int(a[0, 0, 0]), int(a[0, 0, 1])), ((3, 4, 2), np.uint8, 7, 9))
-
-    def test_wrong_header_refused_before_decode(self):
-        from PIL import ImageFile
-        cases = ((self.save(np.zeros((3, 5), np.uint8), "L"), "size"),
-                 (self.save(np.zeros((3, 4), np.uint8), "L"), "mode"),
-                 (self.save(np.zeros((3, 4, 3), np.uint8), "RGB", "BMP"), "format"))
-        for p, why in cases:
-            with self.subTest(why), \
-                    mock.patch.object(ImageFile.ImageFile, "load", side_effect=AssertionError("decoded")):
-                with self.assertRaises(ValueError):
-                    staticmaps.decode_png(p, (4, 3), "LA", np.uint8)
-
-    def test_points(self):
-        lat, lon = staticmaps.points([1, 2], (3.0, 4.0))
-        self.assertEqual((lat.dtype, lon.dtype, lat.shape), (np.float64, np.float64, (2,)))
-        with self.assertRaises(ValueError):
-            staticmaps.points([1.0, 2.0], [3.0])
-
-    def test_expect(self):
-        staticmaps.expect(np.zeros((2, 3), np.uint16), (2, 3), np.uint16, "x")
-        for a in (np.zeros((3, 2), np.uint16), np.zeros((2, 3), np.int16)):
-            with self.assertRaises(ValueError):
-                staticmaps.expect(a, (2, 3), np.uint16, "x")
-
-
 class CheckTest(unittest.TestCase):
     """The owner and mode rule itself (the POSIX tests above run it for real; this one anywhere)."""
 

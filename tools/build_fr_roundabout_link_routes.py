@@ -1,15 +1,5 @@
 """Build the directed French roundabout feeder supplement from a pinned OSM extract."""
 
-try:
-    import npyfirst  # noqa: F401  (apply the server's numerical guard before NumPy)
-except ModuleNotFoundError as exc:
-    if exc.name != "npyfirst":
-        raise
-    if __package__:
-        from . import npyfirst  # noqa: F401
-    elif __name__ == "__main__":
-        raise
-
 import argparse
 from collections import defaultdict
 import gzip

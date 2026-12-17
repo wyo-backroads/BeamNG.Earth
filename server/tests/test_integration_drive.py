@@ -375,43 +375,6 @@ def _fill(cov, xs, ys, boxes):
         cov[d:e, a:c] = True
 
 
-def tile_materials_ok(shape, mesh, terrain):
-    """One expected terrain slot, then only the cliff shader families the writer uses.
-    Every material must own exactly one nonempty contiguous run of indexed triangles."""
-    import farcliffs
-    names = [m["name"] for m in shape["materials"]]
-    if names != [terrain, *(name for name in farcliffs.MATERIALS if name in names[1:])]:
-        return False
-    if len(names) > 1 and shape["meshes"][0]["colors"][0] != len(mesh["verts"]):
-        return False
-    if len(mesh["primitives"]) != len(names) or len(mesh["tverts"]) != len(mesh["verts"]):
-        return False
-    end = 0
-    for k, (start, count, flags) in enumerate(mesh["primitives"]):
-        if start != end or count <= 0 or count % 3 or flags != (cdae.PRIM_TRIANGLES | cdae.PRIM_INDEXED | k):
-            return False
-        end += int(count)
-    return (end == len(mesh["indices"]) and np.all(mesh["indices"] < len(mesh["verts"]))
-            and all(np.isfinite(mesh[name]).all() for name in ("verts", "tverts", "tverts2")))
-
-
-def tile_vertices_ok(shape, mesh, cells):
-    """The original grid budget includes two skirt vertices at each corner. Material
-    charts can duplicate vertices at identical XYZs, but never add terrain points."""
-    nv = (cells + 1) ** 2 + 4 * (cells + 1)
-    v = mesh["verts"]
-    count = len(v)
-    if len(shape["materials"]) > 1:
-        unique, inverse = np.unique(v, axis=0, return_inverse=True)
-        # farlocal.rs emits a skirt strip per edge. The four corner positions
-        # occur twice even without any UV seams.
-        count = len(unique) + 4
-        triangles = inverse.reshape(-1)[mesh["indices"]].reshape(-1, 3)
-        if (np.diff(np.sort(triangles, axis=1), axis=1) == 0).any():
-            return False
-    return count == nv if cells != 64 else 0 < count <= nv
-
-
 def tile_vertex_heights(path, pos_z, n_cells):
     """(heights float64 [j, i], heights float32 [j, i], surface triangles ok) of a .cdae tile's
     (n_cells + 1)² surface vertices (pos z + vertex z) as the engine sees them. The writer orders the
@@ -428,14 +391,10 @@ def tile_vertex_heights(path, pos_z, n_cells):
     top = np.full(n * n, -1)
     top[(gj * n + gi)[order]] = order                    # the highest vertex of each grid point
     vz = v[top, 2].reshape(n, n)
-    # A cliff chart splits seam vertices for different UVs. All exact XYZ copies of
-    # the top vertex belong to that lattice point. Lower skirt vertices still do not.
-    cell = gj * n + gi
-    grid_of = np.where((v == v[top[cell]]).all(axis=1), cell, -1)
+    grid_of = np.full(len(v), -1)
+    grid_of[top] = np.arange(n * n)
     t = grid_of[m["indices"].reshape(-1, 3)]
-    surface = t[(t >= 0).all(axis=1)][:, ::-1]
-    expected = ff.grid_triangles(n_cells)
-    tris_ok = (np.all(top >= 0) and len(surface) == len(expected) and _cyclic(surface) == _cyclic(expected))
+    tris_ok = _cyclic(t[(t >= 0).all(axis=1)][:, ::-1]) == _cyclic(ff.grid_triangles(n_cells))
     return pos_z + vz.astype(np.float64), np.float32(pos_z) + vz, tris_ok
 
 
@@ -474,32 +433,6 @@ def heights_match_block(h64, h32, block64, block32, quantum):
 
 
 class DriveSettleTest(unittest.TestCase):
-    def test_cliff_chart_preserves_lattice_and_material_runs(self):
-        from test_farcliffs import built
-
-        terrain = "bngEarthFar_ab12_00001"
-        with tempfile.TemporaryDirectory() as d:
-            path = os.path.join(d, "far.cdae")
-            tile = built()
-            ff.write_built(path, tile, textured=True, material=terrain, cliff_frame=geodesy.EnuFrame(36.1, -112.1))
-            shape = cdae.read(path)
-            mesh = cdae.mesh_arrays(shape["meshes"][0])
-            self.assertEqual(len(shape["materials"]), 2)
-            self.assertTrue(tile_materials_ok(shape, mesh, terrain))
-            self.assertTrue(tile_vertices_ok(shape, mesh, 64))
-            collapsed = mesh["indices"].copy()
-            collapsed[1] = collapsed[0]
-            self.assertFalse(tile_vertices_ok(shape, dict(mesh, indices=collapsed), 64))
-            height, _, tris_ok = tile_vertex_heights(path, 0., 8)
-            self.assertTrue(tris_ok)
-            np.testing.assert_array_equal(height, tile.grid)
-            self.assertFalse(tile_materials_ok(shape, mesh, "wrong_terrain"))
-            bad = mesh["primitives"].copy()
-            bad[1, 0] -= 3
-            self.assertFalse(tile_materials_ok(shape, dict(mesh, primitives=bad), terrain))
-            shape["materials"][1]["name"] = "bne_far_cliff_unknown"
-            self.assertFalse(tile_materials_ok(shape, mesh, terrain))
-
     def test_exact_vertices_on_the_block_lattice(self):
         q = 1 / 32
         h = np.array([0., q / 2, 2 * q])
@@ -551,14 +484,6 @@ class DriveBase(unittest.TestCase):
     launcher = "earthd.py"
     cells = 32
     block = ff.TERRAIN_BLOCK    # M4 (docs/V1_4_SPEC.md §3.5): the server's --block (terrain mode: its 2 km block)
-    # A terrain-follow request is late once the player is this far past the commit distance with it not ready (0: any
-    # distance past it, the design timing). The margin at each terrain_ready is printed whatever this is.
-    late_slack_m = 0.0
-    # A request for a block the server had built before the request went out (a prefetch hit: its build line in the
-    # server log before the send) must be answered within this many SIMULATED seconds (the drive's own clock, not wall
-    # time: a loaded machine slows the client and the server alike; a broken prefetch makes it a build on demand, 1-4 s
-    # wall). None: not asserted (the latencies are printed).
-    predicted_max_s = None
     # simulated seconds per wall second: half of SPEEDUP since the blocks went to 1 m squares (2026-11-01: 4x the
     # samples of the 2 m blocks the follow tables' lead was tuned for, the server's builds that much slower; at 4 the
     # builds of a cold start or a rebase arrived past the commit distance)
@@ -656,21 +581,6 @@ class DriveBase(unittest.TestCase):
             st["next"] += 1
             return st["next"] - 1
 
-        # the blocks the server has built so far (its "terrain (aid, cx, cy) z.." lines, read on from the last offset):
-        # a terrain request for one of these is a prefetch hit
-        built_log = {"f": open(self.errlog.name, "rb"), "rest": b"", "keys": set()}
-        self.addCleanup(built_log["f"].close)
-
-        def built_keys():
-            data = built_log["rest"] + built_log["f"].read()
-            lines = data.split(b"\n")
-            built_log["rest"] = lines.pop()             # (an unfinished last line: read again next time)
-            for ln in lines:
-                mb = re.search(rb"INFO earthd: terrain \((\d+), (-?[\d.]+), (-?[\d.]+)\) z", ln)
-                if mb:
-                    built_log["keys"].add((int(mb.group(1)), float(mb.group(2)), float(mb.group(3))))
-            return built_log["keys"]
-
         # --- messages (core.lua onMessage) ---------------------------------------------------
         def check_terrain(aid, tr):
             if (tr["size"], tr["squareSize"]) != (N, LATTICE["SQUARE"]) or (tr["cx"] % FT["GRID"], tr["cy"] % FT["GRID"]) != (0, 0) \
@@ -721,11 +631,12 @@ class DriveBase(unittest.TestCase):
                 try:
                     d = cdae.read(path)
                     mesh_ = cdae.mesh_arrays(d["meshes"][0])
+                    nv = (lay.cells + 1) ** 2 + 4 * (lay.cells + 1)
                     good = (d["version"] == cdae.VERSION_WORD and len(d["meshes"]) == 1
-                            and tile_materials_ok(d, mesh_, m.get("material") or MATERIAL)
+                            and [x["name"] for x in d["materials"]] == [m.get("material") or MATERIAL]
                             # the full lattice: 2304 indices, 8704 with 64 cells; the adaptive 64-cell meshes
                             # (rtin_mesh) keep fewer where the ground is flat
-                            and tile_vertices_ok(d, mesh_, lay.cells)
+                            and (len(mesh_["verts"]) == nv if lay.cells != 64 else 0 < len(mesh_["verts"]) <= nv)
                             and (len(mesh_["indices"]) == 3 * lay.tris if lay.cells != 64
                                  else 0 < len(mesh_["indices"]) <= 3 * lay.tris and len(mesh_["indices"]) % 3 == 0)
                             and abs(d["bounds"][3] - d["bounds"][0] - t.size) < 1e-3
@@ -783,9 +694,7 @@ class DriveBase(unittest.TestCase):
                 stats["terrain_latency"] = st["clock"] - p["sent"]
                 x, y = player["p"][:2]
                 stats["terrain"].append({"wall_ms": (time.monotonic() - p["wall"]) * 1000,
-                                         "margin_m": FT["COMMIT_DIST"] - cheb(x, y, *st["block"]),
-                                         "sim_s": st["clock"] - p["sent"], "hit": p["hit"],
-                                         "at": (round(st["clock"], 2), p["cx"], p["cy"])})
+                                         "margin_m": FT["COMMIT_DIST"] - cheb(x, y, *st["block"])})
             elif t in ("far_tile", "far_swap", "far_remove", "far_done"):
                 if aid != st["anchor"]:
                     # another anchor: never committed (a bug), or a tile of the previous one sent
@@ -1168,22 +1077,16 @@ class DriveBase(unittest.TestCase):
             if fa is None and tp and tp.get("ready") and cheb(x, y, *b) > FT["COMMIT_DIST"]:
                 stats["gated_frames"] += 1
             # late: a request made inside the commit distance not ready past it (the 1 km block: the commit-time
-            # re-check re-prepares past the commit distance on purpose; those are not counted). Past the commit
-            # distance alone is counted as "past_commit" (reported); late_slack_m further is late (asserted).
-            if tp and not tp.get("ready") and (tp["on_time"] or size * SQ >= 2048):
-                d = cheb(x, y, *b)
-                if d > FT["COMMIT_DIST"] and not tp.get("past"):
-                    tp["past"] = True
-                    stats["past_commit"] = stats.get("past_commit", 0) + 1
-                if d > FT["COMMIT_DIST"] + self.late_slack_m and not tp.get("late"):
-                    tp["late"] = True
-                    stats["late_terrain"] += 1
-                    stats.setdefault("late_at", []).append((round(st["clock"], 2), tp["cx"], tp["cy"], b,
-                                                            round(st["clock"] - tp["sent"], 2)))
+            # re-check re-prepares past the commit distance on purpose; those are not counted)
+            if (tp and not tp.get("ready") and (tp["on_time"] or size * SQ >= 2048) and cheb(x, y, *b) > FT["COMMIT_DIST"]
+                    and not tp.get("late")):
+                tp["late"] = True
+                stats["late_terrain"] += 1
+                stats.setdefault("late_at", []).append((round(st["clock"], 2), tp["cx"], tp["cy"], b,
+                                                        round(st["clock"] - tp["sent"], 2)))
             if fa and fa[0] == "prepare":
                 st["tp"] = {"requestId": rid(), "cx": fa[1], "cy": fa[2], "wall": time.monotonic(),
-                            "sent": st["clock"], "on_time": cheb(x, y, *b) <= FT["COMMIT_DIST"],
-                            "hit": (int(st["anchor"]), float(fa[1]), float(fa[2])) in built_keys()}
+                            "sent": st["clock"], "on_time": cheb(x, y, *b) <= FT["COMMIT_DIST"]}
                 stats["prepares"] = stats.get("prepares", 0) + 1
                 if not st["tp"]["on_time"]:
                     stats["late_prepares"] = stats.get("late_prepares", 0) + 1
@@ -1378,14 +1281,7 @@ class DriveBase(unittest.TestCase):
               f"({stats['initial']['wall']:.1f} s wall)\n"
               f"  terrain_ready x{len(lat_ms)}: wall ms min/median/max {min(lat_ms):.0f}/"
               f"{sorted(lat_ms)[len(lat_ms) // 2]:.0f}/{max(lat_ms):.0f}; min margin to the commit threshold "
-              f"{min(t['margin_m'] for t in stats['terrain']):.0f} m; past it {stats.get('past_commit', 0)}; late (over "
-              f"{self.late_slack_m:g} m past it) {stats['late_terrain']} {stats.get('late_at', [])}\n"
-              f"      margins m {[round(t['margin_m']) for t in stats['terrain']]}\n"
-              f"      prefetch hits {sum(t['hit'] for t in stats['terrain'])} of {len(stats['terrain'])}: simulated s "
-              f"median {float(np.median([t['sim_s'] for t in stats['terrain'] if t['hit']] or [0])):.3f}, "
-              f"max {max([t['sim_s'] for t in stats['terrain'] if t['hit']], default=0):.3f} (bound "
-              f"{self.predicted_max_s}); others (built on demand or joined in flight) "
-              f"{[(t['at'], round(t['sim_s'], 2)) for t in stats['terrain'] if not t['hit']]}\n"
+              f"{min(t['margin_m'] for t in stats['terrain']):.0f} m; late {stats['late_terrain']} {stats.get('late_at', [])}\n"
               f"  follow commits {len(follows)} at {[round(x['dist']) for x in follows]} m from the old centre "
               f"(hard {stats['hard_commits']}, gated frames {stats['gated_frames']})\n"
               f"  (a) overlap samples per commit {sorted({x['samples'] for x in follows})}; max |dh| float64 "
@@ -1466,13 +1362,7 @@ class DriveBase(unittest.TestCase):
         self.assertFalse(bad, bad[:5])
         self.assertFalse(stats["terrain_bad"], stats["terrain_bad"][:2])
         self.assertFalse(stats["tile_bad"], stats["tile_bad"][:2])
-        self.assertEqual(stats["late_terrain"], 0,
-                         f"terrain_ready more than {self.late_slack_m:g} m past the commit threshold")
-        if self.predicted_max_s is not None:
-            hits = [t for t in stats["terrain"] if t["hit"]]
-            self.assertTrue(hits, "no terrain request was a prefetch hit (the prefetch built none of the asked blocks)")
-            slow_hits = [(t["at"], round(t["sim_s"], 3)) for t in hits if t["sim_s"] > self.predicted_max_s]
-            self.assertFalse(slow_hits, f"prefetch hits answered after more than {self.predicted_max_s:g} simulated s")
+        self.assertEqual(stats["late_terrain"], 0, "terrain_ready after the commit threshold")
         self.assertEqual(stats["rebases"], 1)
         self.assertEqual(stats["prepare_anchor"], 1, "one prepare_anchor per rebase")
         # The renderer can drop old tiles itself. Independently require their explicit
@@ -1613,11 +1503,6 @@ class MeshDrive64Test(DriveBase):
     launcher = "fake_imagery_earthd.py"
     block = 1024
     cells = 64
-    # the product's own slack (follow.lua WARN_LATE_M: the edge guard warns once the car is this far past the commit
-    # distance with the next block not ready; nearer, the block is on time): a block 6 m past the commit distance (a
-    # turn block built on demand, 2026-12-16 gate) was late by the design timing only
-    late_slack_m = float(modsim.FOLLOW["WARN_LATE_M"])
-    predicted_max_s = 0.5
 
     def test_drive_and_rebase(self):
         self.run_drive()

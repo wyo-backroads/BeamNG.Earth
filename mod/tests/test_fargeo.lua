@@ -153,33 +153,6 @@ run(1, A)
 T.check(piece(K).hidden == true and piece(K2).hidden == false, 'bridge piece of K hidden, K2\'s shown')
 T.check(objsWith('bf_' .. K)[1].hidden == true, 'still one of the two shows K\'s buildings')
 
--- Revamped roads send a whole, colliding exact deck instead of separate deckCol
--- pieces. Its far replacement must not depend on the background scan, which can
--- be many frames away in a busy city. Keep it hidden while the old exact is held.
-do
-  local checks, poll = roads.FAR_CHECKS_PER_FRAME, roads.COLLIDE_CHECK_S
-  roads.FAR_CHECKS_PER_FRAME, roads.COLLIDE_CHECK_S = 0, 0
-  T.check(roads.onExact({ anchorId = 1, key = K, parts = { deck = '/s/exact_sheet.cdae' } }, 1),
-    'an exact motorway surface can replace the installed deck')
-  T.check(roads.nearShowsDeck(K), 'the installed deck still covers the bridge while its exact variant queues')
-  run(1, A)
-  local exact = objsWith('exact_sheet')
-  T.check(#exact == 1 and exact[1].fields.collisionType == 'Visible Mesh Final' and #objsWith('rg_deck') == 0
-    and piece(K).hidden, 'the road-system deck owns collision once, with no generic slab or far duplicate')
-  car.x = car.x + 5000
-  roads.update(gov, 1, car, nil, A)
-  T.check(exact[1].hidden and not piece(K).hidden,
-    'a parked whole deck is hidden even before the deferred delete queue drains')
-  run(1, A)
-  T.check(#objsWith('exact_sheet') == 0 and not piece(K).hidden,
-    'parking the entire colliding deck promptly uncovers its far bridge')
-  car.x = car.x - 5000
-  run(1, A)
-  T.check(#objsWith('exact_sheet') == 1 and piece(K).hidden,
-    'return restores exactly one exact deck and hides the far piece')
-  roads.FAR_CHECKS_PER_FRAME, roads.COLLIDE_CHECK_S = checks, poll
-end
-
 -- the rebase to B: nothing made or deleted; every far part re-placed at its pivot
 local made0 = S.calls['createObject_TSStatic'] or 0
 local del0 = S.calls['delete_TSStatic'] or 0

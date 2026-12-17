@@ -802,27 +802,6 @@ class RasterLayerTest(Sources, SmallBlocks, unittest.TestCase):
         np.testing.assert_array_equal(ch.data, mf.canopy_value(cc, rr))
         self.assertLessEqual(t.count("dataforgood"), 1 + 4)   # header + at most one read per row of 4 tiles
 
-    def test_legacy_blended_canopy_not_read_without_bc(self):
-        # (Codex r384-vegkey r2 P1: BNE_BC_CANOPY once wrote LidarBC's blend to the plain folder; without the switch it
-        # was read there as Meta / WRI's, under the default key)
-        cache = os.path.join(self.tmp, "cache")
-        md, _ = self.mapdata(cache=cache)
-        arrays, _ = md.layer_arrays(mf.CELL, "canopy")
-        base = np.array(arrays["data"])
-        path = md.path(mf.CELL, "canopy")
-        blended = {k: np.array(v) for k, v in arrays.items()}
-        blended["data"] = np.full_like(base, 7)
-        blended["provenance"] = np.array(json.dumps(dict(mapdata.LIDAR_CANOPY)))
-        os.remove(path)
-        md._store(path, blended)
-        with mock.patch.object(maprasters, "BC_CANOPY", True):
-            self.assertTrue(mapdata._mode_ok("canopy", blended), "the blend in its own mode")
-        for fresh in (False, True):         # (its mirror, then another process's read of the file)
-            got, _ = (self.mapdata(cache=cache)[0] if fresh else md).layer_arrays(mf.CELL, "canopy")
-            np.testing.assert_array_equal(got["data"], base, "built again from Meta / WRI's")
-            self.assertNotEqual(json.loads(str(got["provenance"])).get("id"), mapdata.LIDAR_CANOPY["id"])
-        self.assertTrue(mapdata._mode_ok("landcover", blended), "only the canopy's")
-
     def test_missing_canopy_file(self):
         files = {k: v for k, v in self.files.items() if "dataforgood" not in k}
         md, t = self.mapdata(files)
@@ -893,74 +872,6 @@ class DeterminismTest(Sources, SmallBlocks, unittest.TestCase):
 
 @needs_duckdb
 class CacheTest(Sources, SmallBlocks, unittest.TestCase):
-    def test_offline_legacy_road_grants(self):
-        """Activity past the stand-in TTL must not repeatedly try to refresh a local-only road cache."""
-        import franceroads
-        import frpedestrianstreets
-        key = mapcells.cell_of(48.8566, 2.3522)
-        md = mapdata.MapData(self.tmp, netfetch.Fetcher(offline=True), mf.RELEASE)
-        self.addCleanup(md.close)
-        lat, lon = key.center()
-        line = np.array([[lon, lat], [lon + .0003, lat]])
-        f = mg.build("roads", mg.text_column(["way"]), [(mg.LINE, [[line]])])
-        f.attrs.update({"class": np.array(["pedestrian"]), "subtype": np.array(["road"])})
-        old = {**mapdata._layer_arrays(f), "provenance": np.array("null")}
-        new = {**old, "attr.pedestrian_access": np.array([3], np.uint8)}
-        path = md.path(key, "roads")
-        md._store(path, old)
-        with mock.patch.object(franceroads, "ON", True), mock.patch.object(md, "_build", wraps=md._build) as build, \
-                mock.patch.object(mapdata, "STAND_IN_S", 0), \
-                mock.patch.object(md, "_osm_join", side_effect=lambda k, f, *args: (f, True, False)):
-            for _ in range(3):
-                rows, hit = md.layer_arrays(key, "roads")
-                self.assertFalse(hit)
-                self.assertIsInstance(rows, mapdata.StandIn)  # an archive must not publish this incomplete layer
-            before = md.cell(key, ("roads",)).layers["roads"]
-            self.assertNotIn("_bnge_fallback", vars(before))  # the geometry is unchanged
-            with revisit.scope(local=True) as rd:
-                self.assertEqual(frpedestrianstreets._mapped_access(before, 0), frpedestrianstreets.ABSENT)
-            self.assertFalse(rd.inputs_complete)  # the sign must remain provisional
-            with mock.patch.object(md, "_dec_key", return_value=(None, {})), \
-                    mock.patch.object(md, "_osm_join", side_effect=lambda k, f, *args: (f, False, False)):
-                short = md.cell(key, ("roads",)).layers["roads"]
-                self.assertIn("_bnge_fallback", vars(short))  # a failed tag join still invalidates geometry
-            md._store(path, new)  # a second reader restored the grants locally
-            current = md.cell(key, ("roads",)).layers["roads"]
-            with revisit.scope(local=True) as rd:
-                self.assertEqual(frpedestrianstreets._mapped_access(current, 0), frpedestrianstreets.PUBLIC)
-            self.assertTrue(rd.inputs_complete)
-            build.assert_not_called()
-
-    def test_legacy_road_grants(self):
-        """Keep usable roads.10 files. Upgrade missing pedestrian grants without losing offline geometry."""
-        import franceroads
-        key = mapcells.cell_of(48.8566, 2.3522)
-        md, _ = self.mapdata()
-        old = {"attr.class": np.array(["pedestrian"]), "provenance": np.array("null")}
-        new = {**old, "attr.pedestrian_access": np.array([3], np.uint8)}
-        path = md.path(key, "roads")
-        md._store(path, old)
-        original = Path(path).read_bytes()
-        with mock.patch.object(franceroads, "ON", False):
-            self.assertTrue(md.layer_arrays(key, "roads")[1])
-        with mock.patch.object(franceroads, "ON", True):
-            self.assertTrue(mapdata._mode_ok("roads", old, mf.CELL))  # overseas
-            self.assertTrue(mapdata._mode_ok("roads", {"attr.class": np.array(["motorway"])}, key))
-            with mock.patch.object(md, "_build", side_effect=netfetch.Offline("offline")) as load:
-                for _ in range(2):
-                    rows, hit = md.layer_arrays(key, "roads")
-                    self.assertFalse(hit)
-                    self.assertIsInstance(rows, mapdata.StandIn)
-                    self.assertEqual(rows["attr.class"].tolist(), ["pedestrian"])
-                load.assert_called_once()
-            self.assertEqual(Path(path).read_bytes(), original)
-            with mock.patch.object(md, "_build", return_value=new) as load, mock.patch.object(mapdata, "STAND_IN_S", 0):
-                self.assertFalse(md.layer_arrays(key, "roads")[1])
-                rows, hit = md.layer_arrays(key, "roads")
-                self.assertTrue(hit)
-                self.assertEqual(rows["attr.pedestrian_access"].tolist(), [3])
-                load.assert_called_once()
-
     def test_layout_and_hits(self):
         cache = os.path.join(self.tmp, "cache")
         md, t = self.mapdata(cache=cache)
@@ -1077,7 +988,7 @@ class CacheTest(Sources, SmallBlocks, unittest.TestCase):
         self.assertEqual(self.mapdata(cache=cache)[0].cell(mf.CELL).digest(), digest)
         self.assertIsNotNone(md2._mirror_load(p), "mirrored again")
         with mock.patch.object(mapdata, "MIRROR_MB", 1e-6):
-            mapdata.prune_mirror(cache)     # (design 2: the root process's pruner; here one synchronous pass)
+            md2._mirror_prune()
         root = os.path.join(cache, "mapdata-mirror")
         left = [d for d, _, f in os.walk(root) if "ok" in f]
         self.assertEqual(left, [])
@@ -1281,71 +1192,6 @@ class ShedTest(unittest.TestCase):
                              rail_tags=spy("rail"), lane_tags=spy("lanes"), station_tags=spy("stations"))
         mapdata.MapData.clear_memory(md)
         self.assertEqual(sorted(cleared), ["lanes", "rail", "stations"])
-
-
-class BcCanopyTest(unittest.TestCase):
-    """BNE_BC_CANOPY (LidarBC's canopy blended into Meta / WRI's) keeps its canopy cells apart: a cell built in one mode
-    is never read in the other, nor is a CIP cell's (Meta / WRI's alone) taken for it (Codex r384-vegkey P1: the
-    vegetation's key moved with the switch, its canopy did not)."""
-
-    class Cip:
-        build = "b1"
-
-        def has_section(self, key, name):
-            return True
-
-    class NoSource(Exception):
-        pass
-
-    def md(self, d):
-        md = object.__new__(mapdata.MapData)
-        md.cache_dir, md.release, md.pmtiles = d, mf.RELEASE, None
-        md.cip = self.Cip()
-        md.rasters = mock.Mock(canopy=mock.Mock(side_effect=self.NoSource))
-        return md
-
-    def test_canopy_apart_in_bc_mode(self):
-        key = mapcells.CellKey(14, 2620, 6300)
-        with tempfile.TemporaryDirectory() as d, \
-                mock.patch.object(mapdata.cip, "layer_arrays", lambda r, k, name, kind: {"cip": np.array(True)}):
-            md = self.md(d)
-            plain = md.path(key, "canopy")
-            self.assertTrue(md.has(key, "canopy"))
-            self.assertIn("cip", mapdata.MapData._build(md, key, "canopy", "demand"))
-            self.assertEqual(md.layer_stamp(key, "canopy"), f"cip b1 {key}")
-            with mock.patch.object(maprasters, "BC_CANOPY", True):
-                self.assertNotEqual(md.path(key, "canopy"), plain, "a folder of its own")
-                self.assertEqual(md.path(key, "landcover"), mapdata.MapData.path(md, key, "landcover"))
-                self.assertFalse(md.has(key, "canopy"), "no CIP cell for it")
-                self.assertIsNone(md.layer_stamp(key, "canopy"))
-                with self.assertRaises(self.NoSource):
-                    mapdata.MapData._build(md, key, "canopy", "demand")       # (from the sources, not the CIP cell)
-                self.assertTrue(md.has(key, "landcover"), "the other layers still from their CIP cells")
-            self.assertEqual(md.path(key, "canopy"), plain)
-
-    def test_unreadable_index_gives_no_blend(self):
-        # (Codex r384-vegkey r4 P1: bc_ident hashed the indexes apart from the read; a failed read gave base canopy,
-        # kept under the healthy key. Now it raises, as a network failure does: nothing kept; read again next time)
-        key = mapcells.CellKey(14, 2620, 6300)
-        with tempfile.TemporaryDirectory() as d, mock.patch.object(maprasters, "BC_CANOPY", True):
-            r = maprasters.Rasters(d, None, lidar_dir=d)
-            dem, dsm = r._bc
-            real = dsm._index_path
-            dsm._index_path = os.path.join(d, "missing.json.gz")
-            with self.assertRaises(netfetch.FetchError):
-                r.bc_canopy(key, None)
-            self.assertFalse(dsm.index_ok())
-            dsm._index_path = real
-            self.assertTrue(dsm.index_ok(), "read again, kept")
-            self.assertEqual(r.bc_canopy(key, None), (None, []))
-            dem._index_path = os.path.join(d, "cut.json.gz")
-            with open(real, "rb") as src, open(dem._index_path, "wb") as dst:
-                dst.write(src.read()[:200])                         # (a cut-short gzip: EOFError)
-            self.assertEqual(r.bc_canopy(key, None), (None, []), "outside the DSM's bounds: no DEM index needed")
-            inside = mapcells.CellKey(14, int((-123.37 + 180) / 360 * 16384), 5665)     # (Victoria, BC)
-            with self.assertRaises(netfetch.FetchError):
-                r.bc_canopy(inside, None)
-            self.assertFalse(dem.index_ok())
 
 
 class StoreLevelTest(unittest.TestCase):

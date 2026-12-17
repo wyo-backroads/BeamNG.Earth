@@ -6,7 +6,6 @@ stations are read here. Never create a support from a map coordinate alone.
 from functools import lru_cache
 
 import numpy as np
-import frsignsurface
 
 import dnp
 import euguardrails
@@ -415,30 +414,9 @@ def _diagram(frame, row, distance, match, paved, elev, chunks, ident, noise, *, 
     obj = dict(id=ident, exit={'label': _label(turn)})
     across = np.array([travel[1], -travel[0]])
     at = near[6][:2]
-    outline = frsignsurface.outlines(paved, at)
-    mounts = [(width/2.+gap+w/2., w) for gap in (2., 1.35, 3., 4., 5.5, 7.)]
-    sections = None
-    for poly in outline[len(paved):]:
-        for lo, hi in exitsigns._spans(poly, at, travel, across):
-            if lo <= width/2.+4. and width/2. < hi < width/2.+14.:
-                if sections is None:
-                    sections = [span for i in exitsigns._near_rows(paved, at, 32.)
-                                for span in exitsigns._spans(outline[i], at, travel, across)]
-                # A welded sheet can join two approach ramps. Do not extend
-                # a feeder's D42 across the next ramp to its outer shoulder,
-                # where it can mask the second feeder's own diagram. The
-                # source ribbons can already overlap at the start of a merge.
-                if row.get('feeders') and any(0. < a < hi and b > width/2. for a, b in sections):
-                    continue
-                mounts.extend((hi+gap+w/2., w) for gap in (1.35, 2., 3.))
-                # A widened lane can pinch the verge against a parallel ramp.
-                # Fit the same diagram to that strip only when the face can
-                # retain at least 90% of its width and both edges clear by .5 m.
-                limit = min((a for a, b in sections if a > hi), default=float('inf'))
-                if max(.90*w, 4.5) <= limit-hi-1.2 < w:
-                    mounts.append(((limit+hi)/2., limit-hi-1.2))
-    for offset, w in mounts:
-        centre = at + across*offset
+    outline = exitsigns._outlines(paved)
+    for verge in (2., 1.35, 3., 4., 5.5, 7.):
+        centre = at + across*(width/2.+verge+w/2.)
         if not exitsigns._clear(centre, w/2+.5, outline) or exitsigns._on_deck(centre, chunks, w/2+1.):
             continue
         sign = exitsigns._make_sign(obj, 'advance', centre, travel, at, frame, elev, side, w, h,
@@ -591,14 +569,6 @@ def placements(frame, context, box, elev, chunks=(), left_hand=False, existing=(
                                             final=stage == 'final')
                 if sign is None:
                     record(reason, stage, distance)
-                    # A welded taper can take the old verge and every shorter
-                    # station. After the normal trials, allow one step upstream
-                    # on this same open span. Keep the actual lead on the face.
-                    if (reason == 'roadside_clearance' and stage == 'advance' and distance == distances[0]
-                            and not overhead and not row.get('verified') and not span['bridge']
-                            and getattr(paved, 'welded', None) is not None
-                            and distance + 10 <= MAX_LEAD and length - distance - 10 >= arc[span['start']]):
-                        trials.append(distance + 10)
                     continue
                 if euguardrails.country_at(frame, sign['centre']) != 'FR':
                     record('outside_france', stage, distance)

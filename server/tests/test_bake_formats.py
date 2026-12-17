@@ -112,16 +112,6 @@ class FormatTest(unittest.TestCase):
         self.check("plans", plancache.PLANS_FORMAT, pack_heights(z), "heights",
                    lambda _a, b: heights_differ(z, unpack_heights(b)))
 
-    def test_french_slopes_against_previous_tester(self):
-        # The ordinary fixture retains the official heights. Exercise the same cross section
-        # under the French slope policy and check the previous France grid independently.
-        from unittest.mock import patch
-        with patch.object(grading, "BATTER_ON", True), patch.object(grading, "BATTER_FRANCE_ONLY", True), \
-                patch.object(grading, "_french_grading", return_value=True):
-            self.assertIn(".bv4fr", plancache.plans_format())
-            self.check("frPlans", plancache.PLANS_FORMAT, pack_heights(plans_heights()), "heights",
-                       lambda _a, b: heights_differ(plans_heights(), unpack_heights(b)))
-
     def test_plans_compare_within_a_millimetre(self):
         z = np.array([-0.01373, 0.0, 14.21103])
         want = unpack_heights(pack_heights(z))

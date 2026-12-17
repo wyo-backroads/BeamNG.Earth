@@ -4,16 +4,6 @@ Inputs are saved QLever OSM planet SPARQL JSON results (s, tag, kind, wkt)
 and current OSM API elements, with names and identifiers only as attribution.
 Current public records are supplied separately by the two operational indices.
 """
-try:
-    import npyfirst  # noqa: F401  (apply the server's numerical guard before NumPy)
-except ModuleNotFoundError as exc:
-    if exc.name != "npyfirst":
-        raise
-    if __package__:
-        from . import npyfirst  # noqa: F401
-    elif __name__ == "__main__":
-        raise
-
 import argparse
 import gzip
 import json

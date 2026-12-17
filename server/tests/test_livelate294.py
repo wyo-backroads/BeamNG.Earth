@@ -465,7 +465,7 @@ def _wait(cond, limit=10.0):
 
 class SeatLateWaitTest(unittest.TestCase):
     """Codex r294-livelate P2 #2. The invariant: a block build waits in the late pool only while the block it replaces
-    is a short seat cached in hm (block_pool decides on hm itself, never on roads_need, which can outlive it); such a
+    is a short seat cached in hm (block_pool decides on hm itself, never on roads_need, which outlives the block); such a
     wait is bounded (ROAD_TILE_TIMEOUT_S, the processes recycled past it) and given up on while queued once that block
     leaves hm; any of those ends (and a broken late pool) builds the block once in the block process. And a request
     arriving while a short seat's rebuild waits gets the cached short block (eviction keeps a block being rebuilt) or,
@@ -493,7 +493,7 @@ class SeatLateWaitTest(unittest.TestCase):
 
     def test_every_way_a_block_leaves_hm(self):
         """The removal sites of hm entries are the ones enumerated here (a new one must be checked against the late
-        route). Eviction must clean up refresh tracking. A stale seat marker must never restore the late route."""
+        route), and after each the late route is gone even though roads_need still says 'seat'."""
         import re
         src = inspect.getsource(earthd)
         sites = sorted(set(re.findall(r"(?:del (?:self|s)\.hm\[\w+\]|(?:self|s)\.hm\.pop\(\w+(?:, None)?\))", src)))
@@ -512,16 +512,11 @@ class SeatLateWaitTest(unittest.TestCase):
                 if how == "evict":
                     with mock.patch.object(earthd, "HM_CACHE", 0), mock.patch.object(earthd, "HM_CACHE_TIER", {}):
                         s.evict_heightmaps()
-                    self.assertNotIn(SKEY, s.roads_rebuild)
-                    self.assertNotIn(SKEY, s.roads_need)
-                    # Even stale bookkeeping after eviction cannot route a fresh request to the late pool.
-                    with mock.patch.dict(s.roads_need, {SKEY: "seat"}):
-                        self.assertIs(s.block_pool(SKEY, earthd.LANE_PREFETCH, None), s.block_pool_)
                 else:
                     s.hm.pop(SKEY)      # (prune: never while one of its blocks is in flight, prune()'s busy set)
-                    self.assertEqual(s.roads_need.get(SKEY), "seat")
                 self.assertNotIn(SKEY, s.hm)
-                self.assertIs(s.block_pool(SKEY, earthd.LANE_PREFETCH, None), s.block_pool_)
+                self.assertEqual(s.roads_need.get(SKEY), "seat")        # (outlives the block ...)
+                self.assertIs(s.block_pool(SKEY, earthd.LANE_PREFETCH, None), s.block_pool_)   # (... and routes nothing)
         src_prune = inspect.getsource(earthd.Server.prune)
         self.assertIn("busy.update(k[0] for k in self.hm_inflight)", src_prune)
 

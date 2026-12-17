@@ -1,7 +1,6 @@
 @echo off
 setlocal DisableDelayedExpansion
-cd /d "%~dp0"
-if errorlevel 1 exit /b 1
+cd /d "%~dp0" || exit /b 1
 set "BNE_VEG_OVERHAUL=on"
 set "BNE_FR_COVER=full"
 echo France cover test / full / vegetation overhaul ON

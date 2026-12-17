@@ -21,8 +21,6 @@ const owner = {}
 let serversTab = null
 let pasteSupport = null
 let menuTile = null
-let stopLocalization = null
-let stopLocaleLabels = null
 // A newer request makes the running operation's wait pointless (#1302): the game's UI mod loader runs again on every
 // UiModsChanged (BeamMP mounting/unmounting mods during a join) and awaits each mod's onUnload/onLoad in turn, so a load
 // stuck on a Lua reply or import that never comes held the next unload/load, and the whole UI, until the timeout.
@@ -117,7 +115,7 @@ async function step(run, action) {
   check(run)
   return result
 }
-function mapRoutes(EarthMap, EarthWelcome, EarthSettings, EarthMap3d, translate) {
+function mapRoutes(EarthMap, EarthWelcome, EarthSettings, EarthMap3d) {
   return [
   {
     // the full settings page (the user, 2026-10-28: "a whole separate page like how BeamMP's settings page is"):
@@ -127,7 +125,7 @@ function mapRoutes(EarthMap, EarthWelcome, EarthSettings, EarthMap3d, translate)
     component: EarthSettings,
     meta: {
       luaRoute: {
-        title: translate("menu.settingsRoute", "BeamNG.Earth settings"),
+        title: "BeamNG.Earth settings",
         backTarget: "menu",
       },
     },
@@ -139,7 +137,7 @@ function mapRoutes(EarthMap, EarthWelcome, EarthSettings, EarthMap3d, translate)
     component: EarthWelcome,
     meta: {
       luaRoute: {
-        title: translate("welcome.welcomeToBeamNGEarth", "Welcome to BeamNG.Earth"),
+        title: "Welcome to BeamNG.Earth",
         backTarget: "play",
       },
     },
@@ -150,7 +148,7 @@ function mapRoutes(EarthMap, EarthWelcome, EarthSettings, EarthMap3d, translate)
     component: EarthMap,
     meta: {
       luaRoute: {
-        title: translate("map.beamNGEarthMap", "BeamNG.Earth map"),
+        title: "BeamNG.Earth map",
         backTarget: "play",
       },
     },
@@ -162,7 +160,7 @@ function mapRoutes(EarthMap, EarthWelcome, EarthSettings, EarthMap3d, translate)
     component: EarthMap3d,
     meta: {
       luaRoute: {
-        title: translate("menu.map3dRoute", "BeamNG.Earth 3D map"),
+        title: "BeamNG.Earth 3D map",
         backTarget: "play",
       },
     },
@@ -178,54 +176,29 @@ function toLuaRoutes(records) {
 async function registerPauseTab(run) {
   try {
     const store = await step(run, () => import("./earthSettingsStore.js"))
-    stopLocalization?.()
-    stopLocalization = store.startLocalization()
-    await step(run, store.readyLocalization)
     await step(run, () => lua.extensions.ui_pause_actions.registerModTab({
       id: TAB_ID,
       label: "BeamNG.Earth",
       icon: "globe",
       card2ComponentName: `${MOD_ROOT}/EarthSettingsSide.vue`,
     }))
-    function pageButton(page, i) {
-      return {
+    for (const [i, page] of store.settingsSchema.entries()) {
+      await step(run, () => lua.extensions.ui_pause_actions.registerModButton({
         id: store.pageId(page.name, i),
         tabId: TAB_ID,
-        label: store.pageLabel(page),
+        label: page.name,
         icon: store.PAGE_ICONS[page.name] || "cogOutline",
         componentName: `${MOD_ROOT}/EarthSettingsPage.vue`,
         props: { page: page.name },
-      }
+      }))
     }
-    const labels = new Map()
-    for (const [i, page] of store.settingsSchema.entries()) {
-      const button = pageButton(page, i)
-      labels.set(button.id, button.label)
-      await step(run, () => lua.extensions.ui_pause_actions.registerModButton(button))
-    }
-    function refreshLabels() {
-      for (const [i, page] of store.settingsSchema.entries()) {
-        const button = pageButton(page, i)
-        if (labels.get(button.id) === button.label) continue
-        labels.set(button.id, button.label)
-        lua.extensions.ui_pause_actions.registerModButton(button).catch(error =>
-          console.warn("BeamNG.Earth: could not update pause button label", error))
-      }
-      menuTile?.refreshTileLanguage?.()
-      serversTab?.refreshLanguage?.()
-    }
-    // A catalog can load while the native buttons are being registered.
-    refreshLabels()
-    stopLocaleLabels?.()
-    stopLocaleLabels = store.watchLocale(refreshLabels)
-    return store.translateUI
   } catch (e) {
     if (!run.active) throw e
     console.error("BeamNG.Earth: pause menu tab failed", e)
   }
 }
 
-async function registerMapRoute(run, translate = (_key, fallback) => fallback) {
+async function registerMapRoute(run) {
   try {
     check(run)
     if (!window.bngRoutes || !lua.extensions.ui_router_routeManager) return
@@ -233,7 +206,7 @@ async function registerMapRoute(run, translate = (_key, fallback) => fallback) {
     const routes = mapRoutes((await step(run, () => import("./EarthMap.vue"))).default,
                              (await step(run, () => import("./EarthWelcome.vue"))).default,
                              (await step(run, () => import("./EarthSettings.vue"))).default,
-                             (await step(run, () => import("./EarthMap3d.vue"))).default, translate)
+                             (await step(run, () => import("./EarthMap3d.vue"))).default)
     window.bngRoutes.add([{ path: MAP_SOURCE, routes }])
     const result = await step(run, () => lua.extensions.ui_router_routeManager.registerModRoutes(MAP_SOURCE, toLuaRoutes(routes)))
     if (!result?.success) {
@@ -250,7 +223,7 @@ async function loadUi(run) {
   // the old shared-Mods-tab button, if this UI session still has one (before the tab: its id is the first page's)
   try { await step(run, () => lua.extensions.ui_pause_actions.unregisterModButton("beamngEarth-settings")) }
   catch (e) { if (!run.active) throw e /* otherwise no legacy button */ }
-  const translate = await registerPauseTab(run)
+  await registerPauseTab(run)
   check(run)
   // Ctrl+V in the mod's text boxes, through the engine's clipboard (paste.js: the game's browser has none of its own)
   try {
@@ -265,7 +238,7 @@ async function loadUi(run) {
   // an older version's map button, if this UI session still has one
   try { await step(run, () => lua.extensions.ui_pause_actions.unregisterModButton("beamngEarth-map")) }
   catch (e) { if (!run.active) throw e /* otherwise no legacy button */ }
-  await registerMapRoute(run, translate)
+  await registerMapRoute(run)
   // the BeamNG.Earth servers tab in BeamMP's server browser (earthServers.js); its failure costs nothing else
   try {
     serversTab = await step(run, () => import("./earthServers.js"))
@@ -277,22 +250,15 @@ async function loadUi(run) {
   // BeamNG.Earth's tile in Quick-Start's place on the main menu (mainMenuTile.js); its failure costs nothing else
   try {
     menuTile = await step(run, () => import("./mainMenuTile.js"))
-    menuTile.startTile(undefined, translate)
+    menuTile.startTile()
   } catch (e) {
     if (!run.active) throw e
     console.error("BeamNG.Earth: main menu tile failed", e)
   }
 }
 
-function stopLocalizationWatchers() {
-  stopLocaleLabels?.()
-  stopLocalization?.()
-  stopLocaleLabels = stopLocalization = null
-}
-
 async function unloadUi(run) {
   check(run)
-  stopLocalizationWatchers()
   try { serversTab?.stop() } catch (e) { /* never started */ }
   serversTab = null
   try { menuTile?.stopTile() } catch (e) { /* never started */ }
@@ -325,8 +291,6 @@ export function onLoad() {
     // Retire the old browser before any awaited setup: a replacement that times out must not leave it alive.
     const previousBrowser = window[Symbol.for("beamngEarth.servers")]
     if (typeof previousBrowser === "function") previousBrowser()
-    lifecycle.stopLocalizationWatchers?.()
-    lifecycle.stopLocalizationWatchers = stopLocalizationWatchers
     lifecycle.owner = owner
     await loadUi(run)
   })
@@ -336,7 +300,6 @@ export function onUnload() {
   return enqueue("unload", async (lifecycle, run) => {
     if (lifecycle.owner !== owner) return
     lifecycle.owner = null
-    lifecycle.stopLocalizationWatchers = null
     await unloadUi(run)
   })
 }

@@ -106,22 +106,6 @@ class FrenchWarnings(unittest.TestCase):
         plan=dict(mains={'id000','id001'},french=True,ramp='ramp',lane_continuation=True)
         self.assertEqual(warnings.plans(FRAME,[g],BOX,flat,merge_layouts=[plan]),[])
 
-    def test_speed_taper_preserves_evidence_but_moves_both_plates(self):
-        # A speed profile makes a previously confirmed three-lane run
-        # shorter than 150 m at full width. The mapped counts still hold.
-        from dataclasses import replace
-        a = replace(segment('before', [(0,0,0), (188,0,0)]), lanes=3, side=1, taper=65.,
-                    speed_extension=43.)
-        b = replace(segment('after', [(188,0,0), (470,0,0)]), lanes=2, side=1)
-        events = warnings._plan([a,b], BOX)
-        self.assertEqual([(e.station, e.plate) for e in events], [(123.,None),(23.,('M1',100.))])
-        self.assertTrue(all(e.value == (3,2,'left') for e in events))
-        self.assertEqual(warnings._plan([a,replace(b, lanes=3)], BOX), [])
-        self.assertEqual(warnings._plan([replace(a,speed_extension=0.),b], BOX), [])
-        # A longer blend leaves no safe 100 m advance and pole search.
-        only = warnings._plan([replace(a,taper=95.,speed_extension=73.),b], BOX)
-        self.assertEqual([(e.station,e.plate) for e in only], [(93.,None)])
-
     def test_short_recovery_and_limited_approach(self):
         f=divided([[(0,0),(400,0)],[(400,0),(500,0)],[(500,0),(1100,0)]],[3,2,3])
         self.assertEqual(warnings.plans(FRAME,[f],BOX,flat),[])

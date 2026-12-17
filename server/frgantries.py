@@ -2,7 +2,6 @@
 import re
 
 import numpy as np
-import frsignsurface
 import dnp
 
 import exitsigns
@@ -60,40 +59,13 @@ def _footings(frame, elev, points, right, travel, road_z):
     return base, ok
 
 
-def _outer_frame(frame, elev, at, axis, travel, across, road_z, outlines, chunks,
-                 edges, opposing, reaches, welded):
-    """A narrow median and an added lane can leave no safe single arm. In this
-    case try a two-column gantry from the outside of the opposing carriageway,
-    keeping both signs and lane arrows over their own direction."""
-    left, right = edges
-    twins = [(lo, hi) for lo, hi in opposing if lo < left and left - 6. <= hi < 0.]
-    if not twins:
-        return None
-    left = min(twins, key=lambda span: abs(span[1] - left))[0]
-    for lo, hi in sorted(welded):
-        if lo < left <= hi + 2 * POLE_GAP:
-            left = lo
-        if lo - 2 * POLE_GAP <= right < hi:
-            right = hi
-    starts = (-max(-left+POLE_GAP, reaches[0]+.5), max(right+POLE_GAP, reaches[1]+.5))
-    if starts[1] - starts[0] > MAX_SPAN:
-        return None
-    feet = _exterior_poles(axis, across, starts, outlines, chunks, face=at)
-    if not feet:
-        return None
-    offsets, points = zip(*feet)
-    bases, stable = _footings(frame, elev, np.asarray(points), across, travel, road_z)
-    return list(zip(offsets, bases)) if stable.all() else None
-
-
-def fit_ground(frame, pavements, match, elev, chunks, faces, *, arm=False, fallback=True, depth=BEAM_DEPTH,
-               _source_only=False):
+def fit_ground(frame, pavements, match, elev, chunks, faces, *, arm=False, fallback=True, depth=BEAM_DEPTH):
     """Mount a French guide on stable verges of its directed carriageway."""
     _, fid, near, travel, width = match
     at = near[6]
     across = np.array([travel[1], -travel[0]])
     axis = at + depth*travel
-    outlines = exitsigns._outlines(pavements) if _source_only else frsignsurface.outlines(pavements, at)
+    outlines = exitsigns._outlines(pavements)
     reaches = (-faces[0], faces[1])
     cap = max(32., max(width / 2., *reaches) + POLE_SEARCH_M + 2.)
     adjacent, opposing = [], []
@@ -113,15 +85,6 @@ def fit_ground(frame, pavements, match, elev, chunks, faces, *, arm=False, fallb
             # An access lane can pass beneath the beam when its clearance and
             # both foundations fit. A separate main carriageway sets the limit.
             adjacent.extend(spans)
-    # A painted auxiliary lane can be wider than its source centreline. Start
-    # outside the solved edge while retaining the original lane and median tests.
-    original_edges = edges
-    welded = []
-    for poly in outlines[len(pavements):]:
-        for lo, hi in exitsigns._spans(poly, at, travel, across):
-            welded.append((lo, hi))
-            if lo <= 0. <= hi:
-                edges = min(edges[0], lo), max(edges[1], hi)
     footings, limits = [], []
     road_z = exitsigns._ground_z(frame, elev, at)
     if not np.isfinite(road_z):
@@ -150,18 +113,6 @@ def fit_ground(frame, pavements, match, elev, chunks, faces, *, arm=False, fallb
                 footings.append((offsets[i], float(bases[i])))
                 continue
         footings.append(None)
-    if edges != original_edges and not arm and (footings[1] is None or
-            (footings[0] is None and (not fallback or footings[1][0]-faces[0]+.35 > ARM_MAX_M))):
-        # Recovery only. A crossing rejected even on the source carriageway
-        # must not displace an independently qualified direction at the fork.
-        # With the source outlines there are no welded spans, so this is one
-        # additional fit at most and its old footings are never emitted.
-        if fit_ground(frame, pavements, match, elev, chunks, faces, fallback=fallback,
-                      depth=depth, _source_only=True) is not None:
-            outer = _outer_frame(frame, elev, at, axis, travel, across, road_z, outlines, chunks,
-                                 edges, opposing, reaches, welded)
-            if outer:
-                footings = outer
     cantilever = arm or footings[0] is None
     if footings[1] is None or (cantilever and not (fallback or arm)):
         return None
@@ -172,10 +123,7 @@ def fit_ground(frame, pavements, match, elev, chunks, faces, *, arm=False, fallb
             return None
         footings[0] = left, base
     offsets, bases = map(list, zip(*footings))
-    if offsets[1] - offsets[0] > MAX_SPAN:
-        return None
-    pavement_z = throughsigns._span_road_z(frame, pavements, axis, travel, offsets, elev, chunks,
-                                           extra=outlines[len(pavements):])
+    pavement_z = throughsigns._span_road_z(frame, pavements, axis, travel, offsets, elev, chunks)
     if pavement_z is None or not np.isfinite(pavement_z):
         return None
     return offsets, bases, road_z, max(pavement_z, road_z)+ROAD_CLEARANCE, cantilever
@@ -202,15 +150,13 @@ def _side_extent(sign, side):
     return max(side * panel['offset'] + panel['width'] / 2 for panel in sign['panels'])
 
 
-def _exterior_poles(at, right, starts, polygons, chunks, *, face=None):
+def _exterior_poles(at, right, starts, polygons, chunks):
     poles = []
     for side, start in zip((-1, 1), starts):
-        for step in (range(6) if face is None else np.arange(0., POLE_SEARCH_M+.01, .25)):
+        for step in range(6):
             offset = start + step * side
             point = at + offset * right
-            if (exitsigns._clear(point, .65 if face is None else POLE_GAP, polygons)
-                    and (face is None or exitsigns._clear(face+offset*right, POLE_GAP, polygons))
-                    and not exitsigns._on_deck(point, chunks, 1.)):
+            if exitsigns._clear(point, .65, polygons) and not exitsigns._on_deck(point, chunks, 1.):
                 poles.append((offset, point))
                 break
         else:
@@ -245,15 +191,11 @@ def _join(frame, front, back, primary, secondary, first_rows, second_rows, elev,
                   _side_extent(front, 1) + 1., lateral + _side_extent(back, -1) + 1.))
     rows = first_rows if first_rows is second_rows else signroads.Pavements(
         [rows[i] for rows in (first_rows, second_rows) for i in exitsigns._near_rows(rows, xy, MAX_SPAN)])
-    if rows is not first_rows:
-        rows.welded = getattr(first_rows, 'welded', None)
-    outlines = frsignsurface.outlines(rows, xy)
-    poles = _exterior_poles(xy, right, starts, outlines, chunks)
+    poles = _exterior_poles(xy, right, starts, exitsigns._outlines(rows), chunks)
     if not poles:
         return None
     offsets, points = zip(*poles)
-    road_z = throughsigns._span_road_z(frame, rows, xy, travel, offsets, elev, chunks,
-                                       extra=outlines[len(rows):])
+    road_z = throughsigns._span_road_z(frame, rows, xy, travel, offsets, elev, chunks)
     if road_z is None:
         return None
     bases, stable = _footings(frame, elev, np.asarray(points), right, travel, road_z)

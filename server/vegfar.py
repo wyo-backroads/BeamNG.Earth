@@ -54,19 +54,8 @@ def squares(h, block, nodata=255):
 def kinds(lat, lon, height, gx, gy, elev, centre_lat):
     """The far canopy's groups use the same native selector and group mapping as the near tiles."""
     land = np.full(len(height), veg.WC["tree"], np.uint8)
-    nz = veg._in_box(lat, lon, veg.NZ_BOX)
-    if nz.all():
-        group = np.full(len(height), veg.G_DECIDUOUS, np.uint8)
-    else:
-        trees = np.ones(len(height), bool)
-        group = veg.canopy_groups(height, lat, lon, land, gx, gy, trees, elev=elev, reference_lat=centre_lat)
-    if nz.any():
-        # Match the near forest's latitude mix. The overview only knows canopy height,
-        # so a whole tile inside NZ needn't read the global species maps.
-        group[nz] = veg.G_DECIDUOUS
-        u = veg._hash01(gx, gy, 41)
-        group = veg.nz_groups(group, lat, lon, land, u, u)
-        group[(group == veg.G_NZ_PALM) & (elev > veg.NZ_PALM_MAX_M)] = veg.G_NZ_EVERGREEN
+    trees = np.ones(len(height), bool)
+    group = veg.canopy_groups(height, lat, lon, land, gx, gy, trees, elev=elev, reference_lat=centre_lat)
     table = np.full(len(veg.OVERHAUL_GROUPS), veg.G_DECIDUOUS_CLUMP, np.uint8)
     for tree, clump in veg.OVERHAUL_CLUMP_OF.items():
         table[tree] = clump

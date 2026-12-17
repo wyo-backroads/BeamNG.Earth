@@ -62,33 +62,6 @@ class MedianSupport(unittest.TestCase):
         self.assertTrue((np.abs(rows[:, 2]) > 90.).any())
         self.assertFalse(((np.abs(rows[:, 2]) > 25.) & (np.abs(rows[:, 2]) < 75.)).any())
 
-    def test_long_one_sided_taper_preserves_both_rails_and_clearance_across_tiles(self):
-        near = self.motorway(17.1)
-        line = near[0][2]
-        widths = 14. + np.clip((line[:, 1] + 55.) / 28., 0., 4.)
-        widened = list(medians.widened_segments(line, widths, 14.))
-        rows = self.place(near, widened=widened)
-        self.assertEqual(len(rows), len(self.place(near)))
-        # A 3.1 m reserve narrows to 1.1 m on the right. Two 40 cm steel
-        # sections fit only after shifting the entire pair a metre left.
-        tips = rows[rows[:, 2] > 70., 1]
-        self.assertGreater(len(tips), 30)
-        np.testing.assert_allclose([tips.min(), tips.max()], [-1.25, -.75], atol=.01)
-        self.assertEqual(sorted(rows.tolist()), sorted(self.place(near[::-1], widened=widened).tolist()))
-        tiles = [self.place(near, box=(-128., y, 128., y+128.), widened=widened) for y in (-128., 0.)]
-        self.assertEqual(sorted(rows.tolist()), sorted(np.concatenate(tiles).tolist()))
-        self.assertFalse(len(self.place(near, widened=widened, mapped_rows=rows.tolist())))
-        # A separate opening is still authoritative, even at the shifted centre.
-        crossing = [(3., np.array([[-25., 86.], [25., 86.]]))]
-        cut = self.place(near, widened=widened+crossing)
-        self.assertGreater(np.abs(cut[:, 2]-86.).min(), 4.)
-
-    def test_taper_with_no_remaining_reserve_stays_clear(self):
-        near = self.motorway(17.1)
-        line = near[0][2]
-        wide = list(medians.widened_segments(line, np.full(len(line), 20.), 14.))
-        self.assertFalse(len(self.place(near, widened=wide)))
-
     def test_paired_trunk_stripes_clear_an_actual_deck_median(self):
         roads = [(fid, sp._replace(france=True, median=8.6, kmh=90.), line, lon)
                  for fid, sp, line, lon in pair(.4, width=8., cls="trunk", lanes=2)]

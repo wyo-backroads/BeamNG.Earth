@@ -18,9 +18,8 @@ byte range of a part, or of two). A cell with no tile reads as its source's empt
 The source's own path stays the fallback for everything this cannot answer: no archive (404, network), another format,
 content, release or source in its index, a cell outside its coverage, a layer it lacks, a damaged tile.
 
-Cached under <raw>/bnwt/<release>/<name>[.c<CONTENT>]/. The c1 cache keeps its original directory. Each revision
-has its own index.json, parts/<part>/head.bin, leaf/ and tiles/14/<x>/<y>.bnwt (b"" means no tile there).
-download_region() fetches a bbox's tiles as the few contiguous byte ranges they are (resumable:
+Cached under <raw>/bnwt/<release>/<name>/ (index.json; parts/<part>/head.bin, leaf/; tiles/14/<x>/<y>.bnwt: as stored,
+b"" = no tile there). download_region() fetches a bbox's tiles as the few contiguous byte ranges they are (resumable:
 tiles already on disk are not fetched again) and pins it (pins.json: never evicted by the cache cap);
 `python3 bnwt.py region --bbox ...` from the command line.
 """
@@ -57,12 +56,9 @@ ARCHIVES = {
     "places": dict(layers=("places",), source=PMT, section="overture-places", blank={"places": ("src_record",)}),
 }
 # What the tiles hold: the source's output for their layers. Bump an archive's with any change of that output (the
-# columns, query, clipping or tile decode). ContentGuard checks those inputs in tests/test_bnwt.py.
-# Old outputs require an explicit compatibility check before reuse.
-# Transportation c2 includes pedestrian_access. A c1 road layer with pedestrian ways but no access
-# grants must be read from its source. All other c1 layers are still usable, including French c1
-# archives that already carry the grants.
-CONTENT = {"base": 1, "transportation": 2, "buildings": 1, "places": 1}
+# columns, the query, the clipping, the tiles' decode: tests/test_bnwt.py ContentGuard): its archives are rebuilt, the
+# old ones not read
+CONTENT = {"base": 1, "transportation": 1, "buildings": 1, "places": 1}
 LAYERS = tuple(ly for v in ARCHIVES.values() for ly in v["layers"])
 ARCHIVE_OF = {ly: name for name, v in ARCHIVES.items() for ly in v["layers"]}
 BASE_URL = (os.environ.get("BNGE_BNWT_URL") or "").strip().rstrip("/")
@@ -112,9 +108,8 @@ def source_of(layer, pmt):
     return PMT if pmt else "parquet"
 
 
-def index_url(base, release, name, content=None):
-    content = CONTENT[name] if content is None else content
-    return f"{base}/bnwt{FORMAT}/{release}/{name}.c{content}.index.json"
+def index_url(base, release, name):
+    return f"{base}/bnwt{FORMAT}/{release}/{name}.c{CONTENT[name]}.index.json"
 
 
 # --- codec glue ---------------------------------------------------------------------------------
@@ -308,13 +303,11 @@ class Archive:
 
     LANE = LANE             # (netfetch's lane of its host: cip.Archive's own)
 
-    def __init__(self, reader, name, content=None):
+    def __init__(self, reader, name):
         self.r, self.name = reader, name
-        self.content = CONTENT[name] if content is None else content
         self.dir_url = f"{reader.base}/bnwt{FORMAT}/{reader.release}"
-        self.url = index_url(reader.base, reader.release, name, self.content)
-        folder = name if self.content == 1 else f"{name}.c{self.content}"
-        self.dir = os.path.join(reader.root, reader.release, folder)
+        self.url = index_url(reader.base, reader.release, name)
+        self.dir = os.path.join(reader.root, reader.release, name)
         self.meta = None
         self._cover = []
         self._parts = []                # [(first tile id, last tile id, Part)]
@@ -371,7 +364,7 @@ class Archive:
         self.meta = m
 
     def _check(self, m):
-        want = {"format": "bnwt", "version": FORMAT, "content": self.content, "release": self.r.release,
+        want = {"format": "bnwt", "version": FORMAT, "content": CONTENT[self.name], "release": self.r.release,
                 "archive": self.name, "source": ARCHIVES[self.name]["source"]}
         bad = {k: m.get(k) for k, v in want.items() if m.get(k) != v}
         if bad:
@@ -413,21 +406,12 @@ class Reader(pmtiles.Reader):
         self.stats = dict(cells=0, fallbacks=0, decode_s=0.0)
         self._inflight = {}             # (archive, square) -> Event: being read (fetch_squares)
 
-    def archive(self, name, content=None):
-        key = (name, content)
+    def archive(self, name):
         with self._lock:
-            a = self._arch.get(key)
+            a = self._arch.get(name)
             if a is None:
-                a = self._arch[key] = Archive(self, name, content)
+                a = self._arch[name] = Archive(self, name)
             return a
-
-    def _open_archive(self, name, kind):
-        try:
-            return self.archive(name).open(kind)
-        except Unavailable:
-            if name != "transportation" or CONTENT[name] != 2:
-                raise
-            return self.archive(name, 1).open(kind)
 
     def query(self, layer, cell, kind="demand", source="parquet"):
         """(Features, sources) of layer in cell as its source (source_of) gives it; Unavailable when the archive
@@ -439,7 +423,7 @@ class Reader(pmtiles.Reader):
             raise Unavailable(f"{layer}: the archive holds {ARCHIVES[name]['source']}'s cells, {source} asked")
         if cell.z != ZOOM:
             raise Unavailable(f"cell {cell}: the tiles are z{ZOOM}")
-        arch = self._open_archive(name, kind)
+        arch = self.archive(name).open(kind)
         k = (ZOOM, cell.x, cell.y)
         if not arch.covers_xy(k):
             raise Unavailable(f"{cell}: outside {arch.url}'s coverage")
@@ -453,7 +437,7 @@ class Reader(pmtiles.Reader):
                 got = decode_layer(tile, layer, cell)
             except ValueError as e:     # (a damaged tile file: dropped, the source this time)
                 with self._lock:
-                    old = self._mem.pop((arch.dir, k), None)
+                    old = self._mem.pop((name, k), None)
                     if old is not None:
                         self._mem_bytes -= len(old)
                 try:
@@ -463,21 +447,13 @@ class Reader(pmtiles.Reader):
                 raise Unavailable(f"{cell} {layer}: {e}") from e
         if got is None:
             got = empty(name, layer)        # (a fresh one each time: callers may change what they get)
-        if layer == "roads" and "pedestrian_access" not in got[0].attrs:
-            # pmtiles.Reader._features uses zero for every non-pedestrian. Missing *grants*
-            # on pedestrian ways cannot be inferred from a c1 tile. Keep it for the other layers.
-            roads = got[0]
-            if len(roads) and ("class" not in roads.attrs or (roads.attrs["class"] == "pedestrian").any()):
-                raise Unavailable(f"{cell}: missing pedestrian access, checking the source")
-            roads.attrs["pedestrian_access"] = np.zeros(len(roads), np.uint8)
         self.stats["decode_s"] += time.perf_counter() - t0
         self.stats["cells"] += 1
         return got
 
     def _tile(self, arch, k, kind):
         """Tile k's bytes (b"": none there): memory, disk, else its block (BLOCK_ZOOM) from the archive."""
-        # A newer index may appear after a c1 fallback. Separate both cached bytes and active reads.
-        b = self.mem_get((arch.dir, k))
+        b = self.mem_get((arch.name, k))
         if b is None:
             path = arch._tile_path(*k)
             b = pmtiles._read(path)
@@ -488,7 +464,7 @@ class Reader(pmtiles.Reader):
                 b = pmtiles._read(path)
             if b is None:
                 raise Unavailable(f"{k}: not read")
-            self.mem_put((arch.dir, k), b)
+            self.mem_put((arch.name, k), b)
         return b
 
     def prefetch(self, needs, kind="prefetch"):
@@ -504,7 +480,7 @@ class Reader(pmtiles.Reader):
         done = set()
         for name, items in want.items():
             try:
-                arch = self._open_archive(name, kind)
+                arch = self.archive(name).open(kind)
             except Unavailable:
                 continue
             items = [(c, ly) for c, ly in items if arch.covers_xy((ZOOM, c.x, c.y)) and arch.has_layer(ly)]
@@ -524,7 +500,7 @@ class Reader(pmtiles.Reader):
         mine, theirs = [], []
         with self._lock:
             for sq in sorted(set(squares)):
-                key = (arch.dir, sq)
+                key = (arch.name, sq)
                 ev = self._inflight.get(key)
                 if ev is None:
                     self._inflight[key] = threading.Event()
@@ -537,7 +513,7 @@ class Reader(pmtiles.Reader):
         finally:
             with self._lock:
                 for sq in mine:
-                    self._inflight.pop((arch.dir, sq)).set()
+                    self._inflight.pop((arch.name, sq)).set()
         for ev in theirs:
             ev.wait(120.0)
         return stats
@@ -613,7 +589,7 @@ class Reader(pmtiles.Reader):
         pin(self.root, (nw.x, nw.y, se.x, se.y))
         for name in names or ARCHIVES:
             try:
-                arch = self._open_archive(name, kind)
+                arch = self.archive(name).open(kind)
             except Unavailable as e:
                 log.info("bnwt: region: %s", e)
                 continue
@@ -739,7 +715,7 @@ def main(argv=None):
     if a.cmd == "info":
         for name in ARCHIVES:
             try:
-                print(json.dumps({"archive": name, "index": rd._open_archive(name, "demand").meta}, indent=1))
+                print(json.dumps({"archive": name, "index": rd.archive(name).open("demand").meta}, indent=1))
             except Unavailable as e:
                 print(json.dumps({"archive": name, "unavailable": str(e)}))
         return 0

@@ -143,7 +143,9 @@ class NativeParity(unittest.TestCase):
         self.assertEqual(feature_cases(), "4b87f97bc34f435aa8acdbe8efd6d61e4f6783df3a7bbb3bf2d691cd3e26075a")
 
     def test_randomized_stations(self):
-        # (no process-wide lane set to restore since tq410: find/assemble hand the native a throwaway set)
+        saved_ids = bs.PASSAGE_IDS.copy()
+        self.addCleanup(bs.PASSAGE_IDS.update, saved_ids)
+        self.addCleanup(bs.PASSAGE_IDS.clear)
         for (seed, name), expected in GOLDEN.items():
             with self.subTest(seed=seed, station=name):
                 actual = case(seed, name)

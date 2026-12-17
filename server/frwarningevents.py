@@ -19,7 +19,7 @@ import roadlanes
 import roads
 from signpanels import Event
 
-VERSION = 'fr-directed-warnings-2'
+VERSION = 'fr-directed-warnings-1'
 MAIN = ('motorway', 'trunk', 'primary', 'secondary', 'tertiary')
 # Collect complete polylines crossing the view halo. Only existing map
 # sources are needed. No extra grade samples outside the local neighbourhood.
@@ -40,7 +40,6 @@ class Segment:
     side: int = 0
     taper: float = 0.
     deck: bool = False
-    speed_extension: float = 0.
 
 
 def _family(sp):
@@ -117,34 +116,26 @@ def _counts(f, i, sp):
 
 
 def _taper(frame, fid, sp, line, source, joins, urban, widths):
-    """Return the physical reach and the additional easing caused by the speed profile."""
+    """Start of the actual pavement or painted taper in travel order."""
     f, i = source[:2]
     end = -1 if sp.dir > 0 else 0
     profile = lanesections.profile(f, i)
     if profile and profile.get('extra'):
-        return float(profile['reach'][end]), 0.
+        return float(profile['reach'][end])
     target = joins.get((fid, end == 0, tuple(line[end,:2])))
     candidates = roads.road_tapers(f, urban, widths)[i] or ()
-    for lo, la, width, reach, *along in candidates:
+    for lo, la, width, reach, *_ in candidates:
         x,y,_ = frame.geodetic_to_enu(la, lo, 0.)
         if (width < sp.width - .1 and reach > 0
                 and dnp.norm(line[end,:2] - [x,y]) < 3.):
-            # A long quintic blend moves the paint upstream without
-            # changing where the mapped lane count changes. Keep the
-            # previous sustained-count test on the width-based joint.
-            extension = 0.
-            if along and roads.SPEED_TAPERS:
-                nominal = min(roads.TAPER_M[1], max(roads.TAPER_M[0],
-                              2 * (sp.width - width) * roads.TAPER_M_PER_M))
-                extension = max(0., reach - nominal)
-            return float(reach), float(extension)
+            return float(reach)
     if target is None:
-        return 0., 0.
+        return 0.
     delta = sp.width - 2*fr.edge_inset(sp) - target
     if delta <= .1:
-        return 0., 0.
+        return 0.
     return min(roads.TAPER_SHARE * fr.stations(line)[-1],
-               max(roads.TAPER_M[0], 2*delta*roads.TAPER_M_PER_M)), 0.
+               max(roads.TAPER_M[0], 2*delta*roads.TAPER_M_PER_M))
 
 
 def _sources(frame, box, cells, urban, widths, context, chunks, route_roads, tile):
@@ -244,11 +235,11 @@ def _segments(frame, box, rows, sources, elev, urban, widths, merge_layouts=()):
         if not family and not sp.link:
             continue
         n = side = 0
-        reach = extension = 0.
+        reach = 0.
         if family >= 2 and fid in sources:
             n,side = _counts(*sources[fid][:2], sp)
             if n>=2:
-                reach, extension = _taper(frame,fid,sp,p,sources[fid],joins,urban,widths)
+                reach = _taper(frame,fid,sp,p,sources[fid],joins,urban,widths)
                 # A continued ramp lane may have its own physical width
                 # transition, but does not disappear at this mainline joint.
                 if reach > 0. and fid in members:
@@ -256,7 +247,7 @@ def _segments(frame, box, rows, sources, elev, urban, widths, merge_layouts=()):
                     if any(fid in plan['mains'] and (plan.get('lane_continuation')
                            or dnp.norm(plan['source'][0,:2]-end) < reach+30.)
                            for plan in merge_layouts if plan.get('french')):
-                        reach = extension = 0.
+                        reach = 0.
         if p.shape[1]==2:
             p=np.column_stack((p,np.full(len(p),np.nan)))
         if not deck and family and elev is not None:
@@ -280,7 +271,7 @@ def _segments(frame, box, rows, sources, elev, urban, widths, merge_layouts=()):
             if use.any():
                 p = p.copy()
                 queries.append((p, use))
-        work.append((fid,sp,p,deck,family,n,side,reach,extension))
+        work.append((fid,sp,p,deck,family,n,side,reach))
     if queries:
         xy = np.concatenate([p[use,:2] for p,use in queries])
         la,lo,_ = frame.enu_to_geodetic(xy[:,0],xy[:,1],0.)
@@ -291,10 +282,10 @@ def _segments(frame, box, rows, sources, elev, urban, widths, merge_layouts=()):
             p[use,2] = heights[start:end]
             start=end
     out = []
-    for fid,sp,p,deck,family,n,side,reach,extension in work:
+    for fid,sp,p,deck,family,n,side,reach in work:
         speed = float(sp.kmh or DEFAULT_KMH[sp.cls])
         for sense in ((int(sp.dir),) if sp.oneway and sp.dir else (1,-1)):
-            out.append(Segment(fid,sp,p[::sense],sense,family,speed,n,side,reach,deck,extension))
+            out.append(Segment(fid,sp,p[::sense],sense,family,speed,n,side,reach,deck))
     return out
 
 
@@ -329,7 +320,7 @@ def _plan(segments, box):
     meta = []
     for row in segments:
         stop += len(row.line)
-        meta.append((stop,row.road,row.lanes,row.side,float(row.taper - row.speed_extension),row.speed))
+        meta.append((stop,row.road,row.lanes,row.side,float(row.taper),row.speed))
     profiles = fast._ef.road_warning_events(
         np.ascontiguousarray(np.concatenate([r.line for r in segments]),float), meta)
     events = {}
@@ -348,13 +339,6 @@ def _plan(segments, box):
                      else arg if kind==2 else None)
             code = 'C28' if kind==1 else 'A16' if kind==2 else 'A1D' if arg>0 else 'A1C'
             reason = {1:'painted-taper',2:'graded-centreline',3:'successive-bends'}[kind]
-            # Only lane contractions have a taper. Rebase their fixed sign
-            # and every advance plaque to the actual start of the paint.
-            extension = target.speed_extension if kind == 1 else 0.
-            if extension:
-                if target.taper > fr.stations(target.line)[-1] + .5:
-                    continue
-                start -= extension
             local = round(start-(stops[k-1] if k else 0.))
             available = start
             if kind == 1:
@@ -366,13 +350,7 @@ def _plan(segments, box):
                     first -= 1
                 if first:
                     available -= stops[first-1]
-            for approach,plate in _schedule(kind,available + extension,length,target.speed>=100.):
-                # Keep the entire pole search downstream of a lane gain.
-                # If a former 200 m warning no longer fits, allow 100 m.
-                if approach and available < approach + 16.:
-                    if kind != 1 or approach != 200. or available < 116.:
-                        continue
-                    approach, plate = 100., ('M1',100.)
+            for approach,plate in _schedule(kind,available,length,target.speed>=100.):
                 at = start-approach
                 row = chain[min(len(chain)-1,int(np.searchsorted(stops,at)))]
                 if row.deck and not np.isfinite(row.line).all():

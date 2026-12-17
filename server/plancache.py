@@ -38,8 +38,6 @@ LIVE_WAIT_S = 240.0         # s: past WAIT_S a holder still at work is waited fo
 LONG_WAIT_S = 20.0          # s: a wait for another process's plans this long is logged (claim)
 KEEP_S = 6 * 3600.0         # run folders untouched this long are removed (prune)
 VERSIONS_RECHECK_S = 2.0    # s between reads of the map data's versions for the revisit keys (PlanCache.persist)
-READS_KEPT = 4096           # cells whose load a thread remembers for is_short / known_complete (PlanCache._note_read)
-_UNREAD = object()          # (PlanCache._read: this thread's load did not read the cell)
 RUN_ENV = "BNGE_PLAN_RUN"
 
 
@@ -129,8 +127,7 @@ def start_run(cache_dir):
 # The plans' output format: their key in the revisit cache (kept across updates) and in baked packs (bakepack.py), in
 # place of the code hash. Bump it whenever a change makes other plans (grading, its inputs' rules), or players keep the
 # old ones; tests/test_bake_formats.py fails until it is bumped (its fixture's digest is stored with the number).
-PLANS_FORMAT = 117    # French path and lane plans with order-independent portals and bus lane widths.
-                      # 116: Narrow pedestrian paths and ground to deck transitions.
+PLANS_FORMAT = 116    # Narrow pedestrian paths and ground to deck transitions.
                       # 114: French lane counts across source cells and motorway separator geometry.
                       # 113: merge the French terrain and approach rules into the 1.11.2 plans.
                       # 112: a deck's free-end step measured over END_STEP_RUN_M (PR #1450; 77 to 111 were used by
@@ -168,9 +165,8 @@ def plans_format():
     rs = f".rsh{revisit.SWITCH_VERSIONS['BNE_ROADSYS']}" if roadsys.HEIGHTS else ""
     if roadsys.SURFACE:         # (the mapped ranges, roads.MAPPED_RANGES: other plans than heights' and structures')
         rs += ".rsm"
-    slopes = (".bv4fr" if grading.BATTER_FRANCE_ONLY else ".bv4") if grading.BATTER_ON else ""
     return f"{PLANS_FORMAT}.{roads.FACTS_FORMAT}" + profile + (".gg1" if grading.GUARD_ON else "") + ds \
-        + slopes + rs
+        + (".bv4" if grading.BATTER_ON else "") + rs
 
 
 FRAMES = "r10"          # the plans' frames: their planning regions' (geotiles.PLAN_Z), not an anchor's
@@ -233,7 +229,7 @@ class PlanCache:
         from roads import spec_from_json
         try:
             src = self._path(key)
-            short = None            # (_note_read: the marker as it was BEFORE the file is opened)
+            final = False
             if not os.path.exists(src):
                 src = self._kept(key)
                 if src is None:
@@ -245,14 +241,10 @@ class PlanCache:
                 # its lidar was in, in a process of the late pool): that copy, read as complete, is_short)
                 got = self._kept(key)
                 if got is not None:
-                    src = got
+                    src, final = got, True
                 elif self.fresh:
                     return None
-                else:
-                    short = True
-            else:
-                short = False
-            self._note_read(key, short)
+            self._note_final(key, final)
             with np.load(src, allow_pickle=False) as f:
                 meta = json.loads(bytes(f["meta"]).decode("utf-8"))
                 lists = {g: _split(f, g) for g in ("k", "v", "o")}
@@ -262,10 +254,6 @@ class PlanCache:
                 # (grading.DECK_GROUND_*: the decks over a bridge the elevation holds, their lines and stations)
                 lists["g"] = _split(f, "g") if "g_n" in f.files else None
                 lists["r"] = _split(f, "r") if "r_n" in f.files else None
-            if short is False and os.path.exists(src + ".short"):
-                # (the marker after the read too, one more stat per load: a short store between the check above and
-                # the open put its marker before its plans; tq431)
-                self._note_read(key, True)
         except (OSError, ValueError, KeyError, TypeError, EOFError, StopIteration, zipfile.BadZipFile):
             return None         # (damaged: planned again)
         keeps = list(zip(lists["k"], meta["keeps"]))
@@ -288,36 +276,33 @@ class PlanCache:
         (store: written after the file, and only for complete plans); the revisit cache's and the baked packs' copies
         always (only complete plans are kept there). Unsure: False (grading._PLANS_COMPLETE, the disk block cache)."""
         p = self._path(key)
-        got = self._read(key)
-        if got is None or got is True:      # (a complete copy read; this run's file read with its marker)
-            return got is None
-        if got is False or os.path.exists(p):
+        if self._final(key):
+            return True
+        if os.path.exists(p):
             return os.path.exists(p + ".complete")
         return True
 
-    def _note_read(self, key, short):
-        """load read cell key's run file with (short True) or without (False) its ".short" marker, as it was before the
-        file was opened, or a complete copy (None: the revisit cache's, also in place of the run's short file, or a baked
-        pack's): what is_short / known_complete answer for it in this thread (the one that read it: a store after the
-        marker's check, a later stat, another thread's read change nothing; tq431)."""
+    def _note_final(self, key, final):
+        """load read cell key's run file (final False) or the revisit cache's complete copy in place of the run's short
+        one (True): what is_short / known_complete answer for it in this thread (the one that read it: another
+        thread's read of the short file before the copy came stays short)."""
         tl = self.__dict__.get("_tl")
         if tl is None:
             with self._lock:
                 tl = self.__dict__.setdefault("_tl", threading.local())
-        got = getattr(tl, "reads", None)
+        got = getattr(tl, "finals", None)
         if got is None:
-            got = tl.reads = {}
+            got = tl.finals = set()
         k = (int(key[0]), int(key[1]), int(key[2]))
-        got.pop(k, None)
-        got[k] = short
-        if len(got) > READS_KEPT:
-            del got[next(iter(got))]
+        if final:
+            got.add(k)
+        else:
+            got.discard(k)
 
-    def _read(self, key):
-        """This thread's _note_read of cell key (True, False, None), or _UNREAD."""
+    def _final(self, key):
         tl = self.__dict__.get("_tl")
-        got = getattr(tl, "reads", None) if tl is not None else None
-        return _UNREAD if got is None else got.get((int(key[0]), int(key[1]), int(key[2])), _UNREAD)
+        got = getattr(tl, "finals", None) if tl is not None else None
+        return bool(got) and (int(key[0]), int(key[1]), int(key[2])) in got
 
     def _revisit_key(self, key):
         import frmillau
@@ -523,18 +508,16 @@ class PlanCache:
                                          "key": [int(key[0]), int(key[1]), int(key[2])], "frames": FRAMES,
                                          "signature": self.signature}, sort_keys=True,
                                         separators=(",", ":")).encode("ascii")
-            # (made short of something, this run's other processes read it so: is_short. Short plans' marker comes
-            # before them, complete plans remove it only after their replace: a reader between the two, or a replace
-            # that failed, reads the old short plans short, never complete; tq431)
-            if not persist:
-                with open(p + ".short", "wb"):
-                    pass
-            os.replace(tmp, p)
+            # (made short of something, this run's other processes read it so: is_short; before the plans)
             if persist:
                 try:
                     os.remove(p + ".short")
                 except FileNotFoundError:
                     pass
+            else:
+                with open(p + ".short", "wb"):
+                    pass
+            os.replace(tmp, p)
             # (known_complete: only plans whose complete inputs the grader saw; the digest binds the marker to this
             # file, and an interrupted replacement leaves none)
             marker = p + ".complete"
@@ -573,11 +556,9 @@ class PlanCache:
     def is_short(self, key):
         """Were cell key's plans in this run's folder made short of something (store's persist false)? Read so, the
         reader's builds are not kept either (grading.Grader._plan_cell). The revisit cache's and baked packs' never are:
-        nor the run's short plans once load read their complete copy instead (latework.py). Read by this thread's
-        load: its marker as load saw it (_note_read); else the marker now."""
-        got = self._read(key)
-        if got is not _UNREAD:
-            return bool(got)
+        nor the run's short plans once load read their complete copy instead (latework.py)."""
+        if self._final(key):
+            return False
         return os.path.exists(self._path(key) + ".short")
 
     def claim(self, key):
@@ -607,7 +588,7 @@ class PlanCache:
             h = xproc._holder(self._path(key) + ".lock")
             holder.append(h[2] if h else None)
         got, mine = xproc.once(self._path(key) + ".lock", lambda: self.load(key), WAIT_S, on_wait=waiting,
-                               live_s=LIVE_WAIT_S, live_note=f"cell {key}'s plans", trace="plan")
+                               live_s=LIVE_WAIT_S, live_note=f"cell {key}'s plans")
         if got is None:                     # (planned here: with the versions now, store's check)
             self._note_planning(key)
         waited = time.monotonic() - t0
@@ -625,7 +606,7 @@ class PlanCache:
     def busy(self, key):
         """Is a process planning cell key now (its claim's lock is there)? A stat, nothing opened (a lock open for
         reading cannot be released on Windows: xproc.once)."""
-        return os.path.exists(xproc.where(self._path(key) + ".lock"))
+        return os.path.exists(self._path(key) + ".lock")
 
 
     # ---- road stages (grading._Planner._road_stage): made by one process of the run, read by the others ----

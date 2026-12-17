@@ -5,16 +5,6 @@ The two pickle inputs are trusted local intermediates from the sign index build.
 The JSON point extract supplies OSM node tags and coordinates. Existing camera
 sites and reviewed locations are retained.
 """
-try:
-    import npyfirst  # noqa: F401  (apply the server's numerical guard before NumPy)
-except ModuleNotFoundError as exc:
-    if exc.name != "npyfirst":
-        raise
-    if __package__:
-        from . import npyfirst  # noqa: F401
-    elif __name__ == "__main__":
-        raise
-
 import argparse
 from collections import defaultdict
 import json

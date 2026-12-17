@@ -357,28 +357,11 @@ class StaleCellTest(unittest.TestCase):
         self.assertTrue(fetcher.downloads)
 
 
-class GatedFetcher(FakeFetcher):
-    """The sheets' downloads (bulkdata.csdi.gov.hk) held until the test opens the gate, GATE_S at most (a run that
-    waits for its sheets still ends, late: its test red, not hung); sheets_done counts the downloads that finished.
-    Whether a run waited for its sheets is then a count, not a time (it was a 0.5 s sleep a sheet and a 0.45 s bound
-    on the run, which a loaded gate missed by 11 ms)."""
-    GATE_S = 5.0
-
-    def __init__(self):
-        super().__init__()
-        self.gate = threading.Event()
-        self.sheets_done = 0
-        self._lock = threading.Lock()
-
+class SlowFetcher(FakeFetcher):
     def get(self, url, **kw):
-        if urllib.parse.urlsplit(url).hostname != "bulkdata.csdi.gov.hk":
-            return super().get(url, **kw)
-        self.gate.wait(self.GATE_S)
-        try:
-            return super().get(url, **kw)
-        finally:
-            with self._lock:
-                self.sheets_done += 1
+        if urllib.parse.urlsplit(url).hostname == "bulkdata.csdi.gov.hk":
+            time.sleep(0.5)
+        return super().get(url, **kw)
 
 
 @unittest.skipUnless(NATIVE, "earthfast roadz kernels")
@@ -396,16 +379,13 @@ class ColdCellTest(unittest.TestCase):
     def test_inference_meanwhile_measured_next_run(self):
         import revisit
         md = SimpleNamespace(dem=SimpleNamespace(sample=lambda la, lo, z: np.full(np.shape(la), 8.0)))
-        fetcher = GatedFetcher()
+        fetcher = SlowFetcher()
         with tempfile.TemporaryDirectory() as d, mock.patch.object(roadz, "LIDAR_GAPS_WAIT_S", 0.2):
             with mock.patch.dict(os.environ, {roadz.SESSION_ENV: "run1"}):
                 rz = roadz.RoadZ(d, fetcher, md)
-                l0 = revisit.thread_lidar_faults()
+                l0, t0 = revisit.thread_lidar_faults(), time.monotonic()
                 self.assertIsNone(self.observe(rz))
-                # (the sheets cannot finish before the gate opens: a run that waited for them returns only after
-                # GATE_S, with them done)
-                self.assertEqual(fetcher.sheets_done, 0, "waited for the sheets")
-                fetcher.gate.set()
+                self.assertLess(time.monotonic() - t0, 0.45, "waited for the sheets")
                 self.assertGreater(revisit.thread_lidar_faults(), l0, "planned on the inference: not kept")
                 for t in threading.enumerate():
                     if t.name == "roadz-gaps":

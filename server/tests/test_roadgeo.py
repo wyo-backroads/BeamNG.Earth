@@ -366,33 +366,6 @@ class SceneRecoveryTest(unittest.TestCase):
         self.assertIn(key, tracker.sent)
         self.assertIn(key, tracker.skins)
 
-    def test_omission_retry_keeps_complete_skin_until_both_layers_are_ready(self):
-        tracker, key, _frame, jobs, messages, pose = self.set_up_live_retry()
-        pose(25.)
-        short = self.geotile_result('new')
-        short['skin'][1].update(h='short', complete=False)
-        jobs[0][1].set_result(short)
-        self.assertEqual(len(messages), 2)
-        self.assertEqual(tracker.info[key]['h'], 'partial')
-        self.assertIn(key, tracker.skins)
-        self.assertIn(key, tracker.skin_kept)
-        self.assertIn(key, tracker.recovery_due)
-        pose(70.)
-        jobs[1][1].set_result(self.geotile_result('new'))
-        self.assertEqual([m['type'] for m in messages], ['roads_tile', 'roads_skin'] * 2)
-        self.assertNotIn(key, tracker.recovery_due)
-
-    def test_recovered_road_can_update_its_skin_without_replacing_identical_content(self):
-        tracker, key, _frame, jobs, messages, pose = self.set_up_live_retry()
-        pose(25.)
-        complete = self.geotile_result('partial')
-        complete['skin'][1].update(h='complete-skin', complete=True)
-        jobs[0][1].set_result(complete)
-        self.assertEqual([m['type'] for m in messages], ['roads_tile', 'roads_skin', 'roads_skin'])
-        self.assertEqual(tracker.skin_h[key], 'complete-skin')
-        self.assertFalse(tracker.info[key]['recovered'])
-        self.assertNotIn(key, tracker.recovery_due)
-
     def test_complete_retry_with_same_digest_sends_nothing(self):
         tracker, key, _frame, jobs, messages, pose = self.set_up_live_retry()
         pose(25.)
@@ -544,7 +517,7 @@ class RealDataTest(unittest.TestCase):
         copy = work_cache()
         cache = copy.__enter__()
         self.addCleanup(copy.__exit__, None, None, None)
-        bw._s = bw._State(cache, True, True, True, True, True, bw.AIRPORTS_POINTER, True)
+        bw._s = bw._State(cache, True, True, True, True, True, True, True)
         out = tempfile.mkdtemp(prefix="roadgeo_")
         try:
             f = geodesy.EnuFrame(LAT, LON)

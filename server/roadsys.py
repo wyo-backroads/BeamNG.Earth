@@ -174,11 +174,6 @@ def _road_layer(cell_fn, key, snapshot):
     return feats
 
 
-def _provisional(feats):
-    """A layer read short: None, or _road_layer's provisional (_bnge_fallback) copy (tq335)."""
-    return feats is None or "_bnge_fallback" in getattr(feats, "__dict__", {})
-
-
 class _Cells:
     """Each map cell's lane rows as the v3 lane graph reads them (lanegraph._cell_lane_segments: lane counts, widths,
     turn lanes, placement, regions exactly as the server's), with their bridge / tunnel / level ranges and spec
@@ -199,40 +194,34 @@ class _Cells:
         return self.md.cell(key, layers=("roads",), kind="demand").layers.get("roads")
 
     def table(self, key, snapshot=None):
-        return self.entry(key, snapshot)[1]
-
-    def entry(self, key, snapshot=None):
-        """(stamp, table) of one hit or build: the table's own stamp (None: a table not kept, read short or a
-        stand-in's), so a memo keyed by the stamp never pairs it with another read's table (square)."""
         import lanegraph
         import revisit
         with revisit.scope() as layer:
             feats = _road_layer(self.cell_fn, key, {} if snapshot is None else snapshot)
             if feats is None:
-                return None, None
-        # (the layer's identity too: two clean decodes of one cell under two join generations share a revision)
-        stamp = (str(key), getattr(feats, "_road_revision", 0), getattr(feats, "__dict__", {}).get("_bnge_cell"))
+                return None
+        stamp = (str(key), getattr(feats, "_road_revision", 0))
         with self.lock:
             got = self.rows.get(str(key))
             if layer.complete and got is not None and got[0] == stamp:
                 t0 = self.short.get(str(key))
                 if t0 is None:
-                    return got
+                    return got[1]
                 if time.monotonic() - t0 < SHORT_TTL_S:
                     # (a table built while a read failed: the same table for SHORT_TTL_S, each use faulted so what is
                     # built on it is never kept; then read again)
                     revisit.fault(here=True)
-                    return got
+                    return got[1]
         tab = None
         with revisit.scope() as b:
             if len(feats):
                 rows, _idx = lanegraph._cell_lane_segments(key, lambda _: feats, self.memo)
                 tab = _table(str(key), feats, rows)
         if not layer.complete or (b.inputs_complete and not b.complete):
-            return None, tab    # A stand-in layer can have the same revision as the real one.
+            return tab  # A stand-in layer can have the same revision as the real one.
         with self.lock:
             if not b.complete and str(key) not in self.short and self.rows.get(str(key), (None,))[0] == stamp:
-                return None, tab
+                return tab
             self.rows[str(key)] = (stamp, tab)
             if b.complete:
                 self.short.pop(str(key), None)
@@ -241,7 +230,7 @@ class _Cells:
             while len(self.rows) > 512:
                 self.short.pop(next(iter(self.rows)), None)
                 self.rows.pop(next(iter(self.rows)))
-        return stamp, tab
+        return tab
 
 
 _XSEP = "\x1f"
@@ -830,12 +819,10 @@ def square(fid, frame, sq, cell_fn, ground_ll=None):
     win = fast._ef.roadsys_square_window(sq)
     cells = sorted(_cells_of_boxes(frame, [win]), key=str)
     with revisit.scope() as b:
-        # (each table with its own stamp, of the same hit or build: never another job's later entry for the cell)
-        pairs = [cc.entry(k) for k in cells]
+        tables = [cc.table(k) for k in cells]
     if not b.complete:
         revisit.fault(here=True)        # (the caller's scope too: what is made from this square is not kept)
-    stamps = tuple(p[0] for p in pairs)
-    tables = [p[1] for p in pairs]
+    stamps = tuple(cc.rows.get(str(k), (None,))[0] for k in cells)
     gfn = ground_ll or GROUND
     mk = (fid, sq, stamps, getattr(gfn, "tag", getattr(gfn, "__name__", "")), GROUND_STATE)
     with _memo_lock:
@@ -1801,8 +1788,8 @@ def tile_skews(frame, cell_fn, box, match_boxes=None, inputs=None, layers=None):
                 continue
             region = (*regions[:, :2].min(axis=0), *regions[:, 2:].max(axis=0))
             ends = _ends_from(frame, cell_fn, keys, region, snapshot=layers)
-            if ends is None or any(_provisional(layers.get(k)) for k in keys):
-                return None         # (tq335: no skews from a provisional layer; _road_layer faulted the build)
+            if ends is None:
+                return None
             if inputs is not None:
                 inputs.append((tuple(map(str, keys)), ends.input_digest()))
             snapshots[keys] = ends.skews()
@@ -2080,53 +2067,20 @@ def _ceil_rails(feats):
 
 def _rails_in(feats, frame):
     """[(n, 2)] a cell's railways at ground level (_ceil_rails) in frame, memoised on the cell's features per frame
-    (each ceiling's box reads its 3 x 3 cells again; roads._layer_memo_keyed: rails read short kept on the short side)."""
-    import roads
+    (each ceiling's box reads its 3 x 3 cells again)."""
+    memo = feats.__dict__.setdefault("_roadsys_rails_xy", {})
     fk = _frame_key(frame)
-    st = feats.__dict__
-    memo = st.get("_roadsys_rails_xy")
-    fa = st.get("_faulty")
-    miss = (memo is None or fk not in memo) and not (fa and ("_roadsys_rails_xy", fk) in fa)
-    if miss:
-        # (a true miss only: the clean entries and the short ones of this name each capped at 8; a dropped entry is
-        # made again, with its fault again)
-        if memo is not None and len(memo) > 8:
-            memo.clear()
-        if fa:
-            old = [k for k in list(fa) if type(k) is tuple and k[0] == "_roadsys_rails_xy"]
-            if len(old) > 8:
-                for k in old:
-                    fa.pop(k, None)
-
-    ran = []
-
-    def make():
-        ran.append(1)
+    got = memo.get(fk)
+    if got is None:
         got = []
         for ll in _ceil_rails(feats):
             e, nn, _u = frame.geodetic_to_enu(ll[:, 1], ll[:, 0], np.zeros(len(ll)))
             xy = np.ascontiguousarray(np.column_stack((np.asarray(e, np.float64), np.asarray(nn, np.float64))))
             if len(xy) >= 2:
                 got.append(xy)
-        return got
-    got = roads._layer_memo_keyed(feats, "_roadsys_rails_xy", fk, make)
-    # (the cap holds after the insert too: concurrent misses each passed the trim above before any inserted; all but
-    # the frame just made go, a dropped one is made again, with its fault again; also a call that saw a hit and made
-    # the entry anyway, another thread's trim having dropped it in between: tq491)
-    if not (miss or ran):
-        return got
-    memo = st.get("_roadsys_rails_xy")
-    if memo is not None and len(memo) > 8:
-        for k in list(memo):
-            if k != fk:
-                memo.pop(k, None)
-    fa = st.get("_faulty")
-    if fa:
-        old = [k for k in list(fa) if type(k) is tuple and k[0] == "_roadsys_rails_xy"]
-        if len(old) > 8:
-            for k in old:
-                if k[1] != fk:
-                    fa.pop(k, None)
+        if len(memo) > 8:
+            memo.clear()
+        memo[fk] = got
     return got
 
 
@@ -2385,9 +2339,7 @@ def _deck_read(frame, cell_fn, box, style, tile_box=None, features=None, layers=
     seen = set()
     for _r in range(MAX_ROUNDS):
         for k in sorted(cells - seen, key=str):
-            # (tq335: a provisional layer, _road_layer's _bnge_fallback copy, is a short read too: the hide step must
-            # never take it, the tile keeps today's decks until a complete read)
-            if _provisional(_road_layer(cell_fn, k, layers)):
+            if _road_layer(cell_fn, k, layers) is None:
                 revisit.fault()
                 with _memo_lock:
                     DECK_STATS["short_cell"] += 1
@@ -2411,91 +2363,6 @@ def _deck_read(frame, cell_fn, box, style, tile_box=None, features=None, layers=
             raise mapcells.CellBudgetExceeded("deck topology exceeds its cell limit")
         cells |= need
     raise mapcells.CellBudgetExceeded("deck topology exceeds its read-round limit")
-
-
-def _surviving_feats(xyz, clipped, f):
-    """The feature indices (f per clipped triangle, F's rows; -1 none) of the clipped triangles with an area: a sliver
-    left on the tile's edge (a triangle only touching it) owns nothing. Sorted ints (tq335)."""
-    p = np.asarray(xyz, np.float64)[np.asarray(clipped, np.int64)]
-    if not len(p):
-        return []
-    a = (p[:, 1, 0] - p[:, 0, 0]) * (p[:, 2, 1] - p[:, 0, 1]) - (p[:, 2, 0] - p[:, 0, 0]) * (p[:, 1, 1] - p[:, 0, 1])
-    f = np.asarray(f, np.int64)
-    return sorted(set(f[(a != 0.0) & (f >= 0)].tolist()))
-
-
-PAINT_STEP_M = 2.0          # m between a fid-less bridge chunk's stations (paint_drawn)
-PAINT_NEAR_M = 0.6          # m (plan) from a road-system marking triangle of its colour a station counts as drawn
-PAINT_DZ_M = 3.0            # m of height round that triangle (not paint on a deck above or below it)
-
-
-def _stations(n, step):
-    """(k, 3) points every step m (plan length) along the polyline n, its last point included. dnp maths only."""
-    import dnp
-    n = np.asarray(n, np.float64)
-    if n.ndim != 2 or not len(n) or n.shape[1] < 3:
-        return np.zeros((0, 3), np.float64)
-    if len(n) < 2:
-        return n[:, :3].copy()
-    s = np.concatenate(([0.0], np.cumsum(dnp.hypot(np.diff(n[:, 0]), np.diff(n[:, 1])))))
-    t = np.arange(int(s[-1] // step) + 1, dtype=np.float64) * step
-    if t[-1] < s[-1]:
-        t = np.append(t, s[-1])
-    return np.column_stack([dnp.interp(t, s, n[:, j]) for j in range(3)])
-
-
-def paint_drawn(n, mat, faces):
-    """tq335: does the road system draw this fid-less bridge paint (rampmerges' ramp-merge lines, polyline n (k, 3),
-    material mat)? True when at least half its stations (every PAINT_STEP_M) lie within PAINT_NEAR_M (plan) of a
-    clipped road-system marking triangle (faces' rs_mark chunks) of the same material, and within PAINT_DZ_M of that
-    triangle's height at the same nearest point (the station itself inside it: its plane; else the nearest point of
-    its nearest edge, the first edge on a tie: that edge's height there). Zero-area triangles (a clip's sliver or
-    coincident corners) match nothing. Fixed order throughout: the chunks in their list order, elementwise maths, an
-    integer count."""
-    import dnp
-    P = _stations(n, PAINT_STEP_M)
-    tri_xy, tri_z = [], []
-    for ch in faces:
-        if not ch.get("rs_mark") or (ch.get("m") != mat and ch.get("rs_paint_source") != mat):
-            continue
-        T = np.asarray(ch["T"], np.int64)
-        tri_xy.append(np.asarray(ch["xy"], np.float64)[:, :2][T])
-        tri_z.append(np.asarray(ch["deck_z"], np.float64)[T])
-    if not len(P) or not tri_xy:
-        return False
-    A, Z = np.concatenate(tri_xy), np.concatenate(tri_z)              # (m, 3, 2), (m, 3)
-    area2 = ((A[:, 1, 0] - A[:, 0, 0]) * (A[:, 2, 1] - A[:, 0, 1]) -
-             (A[:, 2, 0] - A[:, 0, 0]) * (A[:, 1, 1] - A[:, 0, 1]))
-    A, Z, area2 = A[area2 != 0.0], Z[area2 != 0.0], area2[area2 != 0.0]
-    r, dz = PAINT_NEAR_M, PAINT_DZ_M
-    lo, hi = P.min(axis=0), P.max(axis=0)
-    zlo, zhi = Z.min(axis=1), Z.max(axis=1)
-    keep = ((A[:, :, 0].max(axis=1) >= lo[0] - r) & (A[:, :, 0].min(axis=1) <= hi[0] + r) &
-            (A[:, :, 1].max(axis=1) >= lo[1] - r) & (A[:, :, 1].min(axis=1) <= hi[1] + r) &
-            (zhi >= lo[2] - dz) & (zlo <= hi[2] + dz))
-    if not keep.any():
-        return False
-    A, Z, area2 = A[keep], Z[keep], area2[keep][None, :]
-    px, py, pz = P[:, 0][:, None], P[:, 1][:, None], P[:, 2][:, None]   # (stations, 1) against (1, triangles)
-    sides, dist, zat = [], None, None
-    for a, b in ((0, 1), (1, 2), (2, 0)):
-        ax, ay, az = A[:, a, 0][None, :], A[:, a, 1][None, :], Z[:, a][None, :]
-        ex, ey, ez = A[:, b, 0][None, :] - ax, A[:, b, 1][None, :] - ay, Z[:, b][None, :] - az
-        sides.append(ex * (py - ay) - ey * (px - ax))
-        u = np.clip(((px - ax) * ex + (py - ay) * ey) / np.maximum(ex * ex + ey * ey, 1e-24), 0.0, 1.0)
-        d = dnp.hypot(px - (ax + u * ex), py - (ay + u * ey))
-        if dist is None:
-            dist, zat = d, az + u * ez
-        else:
-            closer = d < dist
-            dist, zat = np.where(closer, d, dist), np.where(closer, az + u * ez, zat)
-    # sides[k]: twice the signed area of (edge k, station): the barycentric weight of the corner opposite edge k
-    inside = (((sides[0] >= 0) & (sides[1] >= 0) & (sides[2] >= 0)) |
-              ((sides[0] <= 0) & (sides[1] <= 0) & (sides[2] <= 0)))
-    zin = (sides[1] * Z[:, 0][None, :] + sides[2] * Z[:, 1][None, :] + sides[0] * Z[:, 2][None, :]) / area2
-    zat = np.where(inside, zin, zat)
-    near = ((inside | (dist <= r)) & (np.abs(pz - zat) <= dz)).any(axis=1)
-    return 2 * int(np.count_nonzero(near)) >= len(P)
 
 
 def deck_faces(frame, exact, bridges, cells, country=None):
@@ -2614,17 +2481,10 @@ def _deck_faces(frame, exact, bridges, cells, country, raw_out, end_box=None, fe
     if SKEW:
         fast.require(670, "roadsys_decks(skew_query=)")
     try:
-        skew_short = [False]
         kw = {"dump": os.path.join(DECK_INPUTS, f"decks_{float(frame.lat0):.6f}_{float(frame.lon0):.6f}.rsdk")} if DECK_INPUTS else {}
         if SKEW:
             def skew_query(boxes):
-                import revisit
-                # (tq335 r3: any fault in the skew solve, in the thread that runs it: a provisional water layer
-                # (mapdata's parquet stand-in), the bridge inventory's file not had (nbiskew), a road layer short)
-                with revisit.scope() as solve:
-                    got = tile_skews(frame, cell_fn, region, boxes, skew_inputs, layers)
-                if solve.n:
-                    skew_short[0] = True
+                got = tile_skews(frame, cell_fn, region, boxes, skew_inputs, layers)
                 skews[:] = got or []
                 return got
             kw["skew_query"] = skew_query
@@ -2643,15 +2503,6 @@ def _deck_faces(frame, exact, bridges, cells, country, raw_out, end_box=None, fe
         with _memo_lock:
             DECK_STATS["errors"] += 1
         log.warning("roadsys decks: %s: %s", type(ex).__name__, ex)
-        return None
-    if skew_short[0] or any(_provisional(f) for f in layers.values()):
-        # (tq335: every layer the decks read, the topology's, the skews' (skew_query) and the cross-sections', complete,
-        # and the skew solve's other inputs (water, bridge inventory) unfaulted, or no decks: the tile keeps today's
-        # until a complete read. The faults themselves already reached the build's scope.)
-        import revisit
-        revisit.fault()
-        with _memo_lock:
-            DECK_STATS["short"] += 1
         return None
     t2 = time.perf_counter()
     if raw_out is not None:
@@ -2690,7 +2541,6 @@ def _deck_faces(frame, exact, bridges, cells, country, raw_out, end_box=None, fe
     default_depth = max(depth_of.values()) if depth_of else roads.DECK_FULL_DEPTH
     out = []
     groups = {}
-    drawn = set()       # (tq335: the feature indices owning a surviving clipped top triangle: covered from these)
     for i in range(len(T)):
         f = feats[F[i]] if F[i] >= 0 else None
         sp = spec_of.get(f) if f is not None else None
@@ -2707,13 +2557,11 @@ def _deck_faces(frame, exact, bridges, cells, country, raw_out, end_box=None, fe
     for key in sorted(groups):
         kind, mat, tl, prio, depth = key
         sel = np.asarray(groups[key], np.int64)
-        xyz, uv, clipped, src = fast._ef.clip_tris_convex(np.ascontiguousarray(V), np.ascontiguousarray(uv_all),
-                                                          np.ascontiguousarray(T[sel]), box_poly, True)
+        xyz, uv, clipped, _src = fast._ef.clip_tris_convex(np.ascontiguousarray(V), np.ascontiguousarray(uv_all),
+                                                           np.ascontiguousarray(T[sel]), box_poly, True)
         xyz, clipped = np.asarray(xyz, np.float64), np.asarray(clipped, np.int64)
         if not len(clipped):
             continue
-        if kind == "top":
-            drawn.update(_surviving_feats(xyz, clipped, F[sel[np.asarray(src, np.int64)]]))
         if kind == "strip":
             ch = roadsurf3._tri_chunk(xyz[:, :2], np.asarray(uv, np.float64), clipped, roadmesh.DECK_SIDE, 10.0, prio,
                                       "base")
@@ -2722,10 +2570,7 @@ def _deck_faces(frame, exact, bridges, cells, country, raw_out, end_box=None, fe
             ch = roadsurf3._tri_chunk(xyz[:, :2], np.asarray(uv, np.float64), clipped, mat, tl, prio, "base")
         ch.update(fixed=True, deck_z=xyz[np.unique(clipped), 2], deck_depth=float(depth), rs_face=True)
         out.append(ch)
-    # tq335 (Codex r331b P1-2): covered from the drawn tops, not the kernel's whole output (it reaches DECK_KEEP_M past
-    # the tile): a feature whose top faces all clip away keeps its legacy deck. No feature drawn: today's decks.
-    covered = sorted({feats[i] for i in sorted(drawn)} - set(fallback))
-    if not out or not covered:
+    if not out:
         return None
     # the parapets: on the free edges' base strips (their outer lines), clipped to the box after the whole run
     runs_out = []
@@ -2748,7 +2593,6 @@ def _deck_faces(frame, exact, bridges, cells, country, raw_out, end_box=None, fe
     out[0]["deck_runs"] = runs_out
     out[0]["rs_skews"] = list(skews)       # (627: the ground roads' ends there cut along them too, roads.py)
     # the markings on the decks' faces
-    import franceroads
     MV, MT, MC = np.asarray(MV, np.float64), np.asarray(MT, np.int64), np.asarray(MC, np.int64)
     for colour in sorted(set(MC.tolist())):
         sel = MT[MC == colour]
@@ -2761,10 +2605,6 @@ def _deck_faces(frame, exact, bridges, cells, country, raw_out, end_box=None, fe
             continue
         ch = roadsurf3._tri_chunk(xyz[:, :2], np.zeros((len(xyz), 2)), clipped, mat, 10.0, 30, "mark")
         ch.update(fixed=True, deck_z=xyz[np.unique(clipped), 2], rs_mark=True)
-        if mat == "line_white" and country == "FR" and franceroads.ON:
-            # Preserve both names for paint_drawn: a generic ramp and a French
-            # ramp must both yield to this one clipped surface at the same level.
-            ch.update(m=franceroads.PAINT_MATERIAL, rs_paint_source=mat)
         out.append(ch)
     st_ = json.loads(js)
     with _memo_lock:

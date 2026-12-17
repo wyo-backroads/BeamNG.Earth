@@ -1,6 +1,6 @@
 # French Scenery test checklist
 
-This development build runs on BeamNG.Earth **1.11.4-beta**. See the [V4.2 integration report](FRANCE_V42_INTEGRATION.md) for the launcher, profile and priority route checks.
+This development build runs on BeamNG.Earth **1.11.2-beta**. It includes the changes made since the public French Scenery 1.0.2 release.
 
 Use the [test-drive coordinate guide](FRANCE_TEST_COORDINATES.md) for map pins and approach directions.
 
@@ -8,8 +8,8 @@ Use the [test-drive coordinate guide](FRANCE_TEST_COORDINATES.md) for map pins a
 
 1. Close BeamNG.drive and any BeamNG.Earth launcher or server.
 2. Extract the tester ZIP into a folder and open it. On a fresh setup, install Python 3.10 or later and add it to PATH if the launcher prompts for it.
-3. Run `tester_france.bat`. Select the BeamNG.drive tester user folder if prompted. The launcher starts the matching local server, then starts BeamNG.drive.
-4. Choose **Freeroam → BeamNG.Earth** and leave the launcher window open. Use `tester_france.bat --server-only` if you prefer to start the game manually.
+3. Run `BeamNG.Earth-French-Tester.exe` and follow the prompts. Select your active BeamNG.drive user folder if asked. The launcher starts the French world server and opens BeamNG.drive once the server is ready.
+4. Choose **Freeroam → BeamNG.Earth** and leave the launcher window open while you play. To start the server and game manually, use `tester_france.bat` and then open BeamNG.drive.
 
 ## Launch on Linux
 

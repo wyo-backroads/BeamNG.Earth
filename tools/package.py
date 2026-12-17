@@ -19,9 +19,9 @@ import zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-FILES = ["install.py", "modtextures.py", "cliffstock.py", "clifftextures.py", "start.py", "launcher.py", "localization.py", "bmplaunch.py", "apppaths.py", "gameinstall.py", "skypatch.py",
+FILES = ["install.py", "modtextures.py", "cliffstock.py", "clifftextures.py", "start.py", "launcher.py", "bmplaunch.py", "apppaths.py", "gameinstall.py", "skypatch.py",
          "enginepatch.py", "enginepatch_cloudctl.py", "enginepatch_code.py", "enginepatch_terfast.py", "enginepatch_terfast_code.py", "run_server.bat", "run_server.sh", "README.md", "LICENSE", "CREDITS.md", "TELEMETRY.md",
-         "VERSION", "docs/QUICKSTART.md", "docs/LOCALIZATION.md", "docs/MODERNIZATION.md", "docs/MODERNIZATION_VALIDATION.md",
+         "VERSION", "docs/QUICKSTART.md", "docs/MODERNIZATION.md", "docs/MODERNIZATION_VALIDATION.md",
          "docs/SKETCHFAB_ASSETS.md", "docs/RELAUNCH_TROUBLESHOOTING.md", "docs/STABILITY_VALIDATION.md",
          "docs/INITIAL_LOADING_VALIDATION.md",
          "docs/CLASS_GRID_CACHE.md",
@@ -30,13 +30,13 @@ FILES = ["install.py", "modtextures.py", "cliffstock.py", "clifftextures.py", "s
          "docs/research/2026-11-02-range-cache.md", "docs/research/2026-11-02-world-bundle.md",
          "docs/research/2026-11-02-world-bundle.json", "docs/research/2026-11-02-release-1.8.1-world-bundle.json",
          "BeamNG.Earth-French-Tester.exe", "tester_france.bat", "tester_france.sh", "docs/FRANCE_TEST_CHECKLIST.md",
-         "docs/FRANCE_V42.md", "docs/FRANCE_V42_INTEGRATION.md", "tester_france_cover_baseline.bat", "tester_france_cover_scatter.bat",
+         "docs/FRANCE_V42.md", "tester_france_cover_baseline.bat", "tester_france_cover_scatter.bat",
          "tester_france_cover_dense.bat", "tester_france_cover_full.bat", "tester_france_cover_legacy.bat",
          "tester_france_mapped_trees_on.bat", "tester_france_mapped_trees_off.bat",
          "docs/FRANCE_MOTORWAY_AUDIT.md", "docs/FRANCE_TEST_COORDINATES.md", "docs/FRANCE_EUROPE_ROAD_DETAILS.md", "addons/french-road-signs/README.md",
          "beammp/MODERNIZATION.md"]
 TREES = ["mod/beamng_earth", "mod/texture_sources", "server"]     # (the DDS made from texture_sources at install)
-TOOLS = ["tools/compat_check.py", "tools/mcp.py", "tools/audit_fr_decisions.py", "tools/audit_fr_infrastructure.py", "tools/fr_corridor_checks.py",
+TOOLS = ["tools/audit_fr_decisions.py", "tools/audit_fr_infrastructure.py", "tools/fr_corridor_checks.py",
          "tools/reports.py", "tools/sketchfab_assets.py"]  # no stored credentials
 SKIP_DIRS = {"__pycache__", "tests", ".git", "backups", "probes", "research", ".venv", "dist"}
 SKIP_EXT = {".pyc", ".pyo", ".log", ".swp"}

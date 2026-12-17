@@ -147,17 +147,8 @@ def git_commit(root):
 
 def env_overrides():
     """The BNE_* / BNGE_* settings in effect (a secret-looking name: only that it is set)."""
-    import jobtrace     # (the job trace's directory is the player's own path: only that it is set; r366 P2)
-    out = {}
-    for k in sorted(os.environ):
-        if k.startswith(("BNE_", "BNGE_")):
-            v = os.environ[k]
-            if k == "BNGE_SERVER_ENV":
-                v = jobtrace.strip_server_env(v)
-                if v is None:
-                    continue
-            out[k] = "<set>" if SECRET_RE.search(k) or k in jobtrace.NAMES else v[:200]
-    return out
+    return {k: ("<set>" if SECRET_RE.search(k) else os.environ[k][:200])
+            for k in sorted(os.environ) if k.startswith(("BNE_", "BNGE_"))}
 
 
 def _num(v):

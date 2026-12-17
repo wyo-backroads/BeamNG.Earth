@@ -184,7 +184,7 @@ def prepare(builder, *, chm, hs, mx, my, lc, latitude, road, excluded, ground, l
     # Never infer into an unknown road / property reserve. Build again with complete input.
     if land_use is None or infrastructure is None:
         no_growth.fill(True)
-        builder._short()
+        builder._tl.dem_failed = True
     if chm.nodata is not None:
         claims[chm.data == chm.nodata] |= UNKNOWN
 

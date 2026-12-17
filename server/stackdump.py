@@ -7,8 +7,6 @@ import os
 import tempfile
 import threading
 
-import jobtrace
-
 log = logging.getLogger("earthd.stackdump")
 
 
@@ -23,17 +21,7 @@ def dump(what):
             text = fh.read()
         log.warning("%s (process %d); its threads' stacks:\n%s", what, os.getpid(), text)
     except Exception:           # (diagnostics only)
-        return
-    # (BNGE_JOBTRACE, tq449: the plan threads and the threads past faulthandler's 100, after the dump itself is in
-    # the log: its own warning, never in the way of the first; jobtrace imported at this module's import, so a stuck
-    # process's dump takes no import lock)
-    if jobtrace.ON:
-        try:
-            more = jobtrace.stacks_more(text)
-            if more:
-                log.warning("%s (process %d); the job trace's stacks:\n%s", what, os.getpid(), more)
-        except Exception:
-            pass
+        pass
 
 
 def watch(seconds, what):

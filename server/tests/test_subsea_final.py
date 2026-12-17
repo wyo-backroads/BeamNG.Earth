@@ -16,7 +16,6 @@ import numpy as np
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import geodesy  # noqa: E402
 import mapcells  # noqa: E402
-import mapgeom  # noqa: E402
 import revisit  # noqa: E402
 import roads  # noqa: E402
 import subsea  # noqa: E402
@@ -274,8 +273,7 @@ class CellEntriesShortTest(unittest.TestCase):
             self.calls += 1
             if self.fail:
                 revisit.fault()         # (as MapData's cell read does for a layer that could not be had)
-                return None
-            return mapgeom.empty("roads")     # a successful read with no roads, distinct from a missing layer
+            return None
         self.tp = roads.TunnelProfiles(self.frame, cell_fn, None)
         self.tp._tls.read = frozenset({str(self.key)})
 

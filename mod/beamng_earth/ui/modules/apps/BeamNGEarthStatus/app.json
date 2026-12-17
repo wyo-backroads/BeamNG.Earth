@@ -1,10 +1,10 @@
 {
   "domElement": "<beamng-earth-status></beamng-earth-status>",
-  "name": "beamngEarth.hud.status.name",
+  "name": "BeamNG.Earth: Status bar",
   "types": [
     "ui.apps.categories.utility"
   ],
-  "description": "beamngEarth.hud.status.description",
+  "description": "Street, town and country, and the world loading (BeamNG.Earth).",
   "css": {
     "top": "0px",
     "height": "64px",

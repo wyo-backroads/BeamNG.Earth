@@ -4,15 +4,15 @@
 
 Close BeamNG.drive and the old server. Extract the complete French tester ZIP into a fresh folder so you can keep V4 for comparison. The tester includes matching native modules. You can skip the source build steps below.
 
-Read [the integration report](FRANCE_V42_INTEGRATION.md) for V4.2 on 1.11.4-beta. Run `tester_france.bat` for the main drive (checks 01–21). It defaults to Dense even if the saved vegetation overhaul setting is off. Look for `Dense vegetation ON for this session` in the tester window. The French tester EXE uses the same script with `--launch-game`. Neither changes the saved vegetation preference.
+Run `tester_france.bat` for the main drive (checks 01–21). It defaults to Dense even if the saved vegetation overhaul setting is off. Look for `Dense vegetation ON for this session` in the tester window. The French tester EXE uses the same script with `--launch-game`. Neither changes the saved vegetation preference.
 
 The comparison launchers and explicit `BNE_VEG_OVERHAUL` and `BNE_FR_COVER` environment values still take precedence. If you need to force Dense regardless of those variables, use `tester_france_cover_dense.bat`. For the rails check with the overhaul disabled (26), run `tester_france_cover_legacy.bat` and switch grass off separately. Restore grass and restart with `tester_france.bat` afterwards.
 
-Let the installer update the unpacked mod, keep the server window open and wait for the launcher to start BeamNG.drive with Vulkan. Choose Freeroam → BeamNG.Earth. Check the France landscape line in `%LOCALAPPDATA%\beamng-earth\logs\server.log` for `profile=dense`. Wait for terrain, vegetation and collision to settle before comparing views.
+Let the installer update the unpacked mod, keep the server window open and launch BeamNG.drive with Vulkan. Choose Freeroam → BeamNG.Earth. Check the France landscape line in `%LOCALAPPDATA%\beamng-earth\logs\server.log` for `profile=dense`. Wait for terrain, vegetation and collision to settle before comparing views.
 
 ## Try a development copy on Windows
 
-For a source build, use the V4.2 commit on `integration/france-v42-1.11.4-beta` and rebuild the native module. The integrated build requires the French functions in native version 702. Earlier standalone V4 and V4.2 used native version 699. The French server checks the new entry points and the mapped-tree audit signature at startup.
+For a source build, use the V4.2 commit on `french-road-sign-addon` and rebuild the native module. V4 at `c95603f7967dcde417b550419c40b1e3b393cb9e` and V4.2 both report native version 699. The French server checks the new entry points and the mapped-tree audit signature at startup.
 
 Leave any current tester and its binaries in their own directory. Close BeamNG and the running server. A native build needs 64-bit CPython 3.10 or newer, Git, the stable Rust MSVC toolchain, CMake and the Visual Studio C++ build tools with a Windows SDK. Open a 64-bit Developer PowerShell in the new checkout.
 
@@ -40,7 +40,7 @@ For a Linux source check, use the virtual environment and native build steps in 
 | tester_france_cover_full.bat | Same placements with up to 15,000 singles. Use for diagnosis. |
 | tester_france_mapped_trees_off.bat / tester_france_mapped_trees_on.bat | Compare mapped trees in Dense while keeping the legacy global switch unchanged. |
 
-Stop the server between runs. Each wrapper scopes changes to that run. Retain the same camera, time, weather, season, field of view and traffic. Use High cliffs, High tree density, Normal tree distance and High ground cover for the integration profile. Use `--saved` for the older Medium cliff comparison. Recheck Medium tree density separately. Tree density, draw distance, grass, and cliff settings are independent.
+Stop the server between runs. Each wrapper scopes changes to that run. Retain the same camera, time, weather, season, field of view and traffic. Start with Medium cliffs, High tree density, Normal tree distance, ground cover enabled, Normal grass density and distance. Recheck Medium tree density separately. Tree density, draw distance, grass, and cliff settings are independent.
 
 Use the GE Lua console after the terrain loads. Record each result before changing anything.
 
@@ -62,5 +62,5 @@ For a full rollback close the game and the development server and run the unchan
 * Grading precedes single-row selection on enhanced tiles. Clumps have a separate 2,000-row allowance. Leafy silhouettes beyond ordinary near limits reuse a subset of the same stock plants. The full tile is still transmitted. Per-distance resending is outside this change.
 * Garden geometry uses mapped runs, entrances, visibility, yard depth and occupied space. A gap can remain when the evidence is weak. The default base infrastructure reader is important for short property lines. The optional compact source can omit them. No cadastral ownership is inferred.
 * French terrain probes can fit steel on a supported shoulder beside a sustained fall or keep a mapped parapet. The original global drop-rail option can be off while French road protection is active. The setting for foliage has no role in the decision.
-* Narrow foot and cycle paths and deck approaches follow separate terrain rules. Integrated road plans use format 117. The map land-layer version changes for scrub. The legacy global natural-features switch, unrelated terrain controls and V4 cliff code remain available.
+* Narrow foot and cycle paths and deck approaches follow separate terrain rules. Road plans use format 116. The map land-layer version changes for scrub. The legacy global natural-features switch, unrelated terrain controls and V4 cliff code remain available.
 * Review tools, photographs, working data, benchmark fixtures and comparison reports stay outside the install. The normal source installer generates textures. Do not copy an unprocessed mod tree by hand.
