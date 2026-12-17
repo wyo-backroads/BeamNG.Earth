@@ -913,6 +913,7 @@ local foci = {}         -- other vehicles' collision foci { x, y, r, trees } (M.
 local dirty = true      -- a tree pass has work (M.update: a pass with none is skipped)
 local retirePending, retireAnchor = false, nil
 local lastPass = nil    -- { anchor, x, y, vx, vy, clock } of the last full pass (M.update)
+local passMark = {}     -- (lastPass's table, kept while lastPass is nil after a reset)
 local ghostSince = nil               -- since the last rebase that left ghost tiles (M.transform)
 local types = {}        -- "shape" / "shape#n" (not solid) -> TSForestItemData
 local pop = {}          -- shape -> its items in the level
@@ -1726,6 +1727,9 @@ M.tileThreshold = tileThreshold
 -- its graph changes, a few times a minute while driving: all 5,300 tiles of a drive through LA rescanned each time
 -- kept the tree passes at their time limit, the new tiles' trees waiting behind (2026-11-02).
 M.suppress = nil
+-- (M.suppressGroups: the groups M.suppress can hide, set with it; nil: any. A row of another group skips it, and its
+-- geotile placement, before the call: tq549)
+M.suppressGroups = nil
 -- M.hiders[name](group, x, y, anchor) -> true hides one too, for the other modules that need it (townsigns.lua: the
 -- trees in front of a town sign), each under its own name; M.refreshNear re-runs the rows of the tiles near a spot
 -- that changed.
@@ -1734,7 +1738,8 @@ local function hidden(g, x, y, anchor, t, z)
   -- (M.suppress takes the anchor's world: navgraph's switchable heads. A geotile's items are in its own frame: placed
   -- first, else its static boom never matched the head that stands for it and both stood side by side, the user's
   -- report 21 at Fells Point, 2026-11-12, "Double traffic light")
-  if M.suppress then
+  local sg = M.suppressGroups
+  if M.suppress and (sg == nil or sg[g]) then
     local sx, sy = x, y
     if t and t.geo and t.pl then sx, sy = geotile.apply(t.pl, x, y, z or 0) end
     if M.suppress(g, sx, sy) then return true end
@@ -2180,26 +2185,58 @@ function M.cliffGroundReady(t, i, support)
   return true
 end
 
+-- the distance from p to tile t's box (M.update's order)
+local function passBoxDist(p, t)
+  local h = t.half or 128
+  local dx = math.max(math.abs(p.x - t.cx) - h, 0)
+  local dy = math.max(math.abs(p.y - t.cy) - h, 0)
+  return math.sqrt(dx * dx + dy * dy)
+end
+
+-- (a pass with nothing to do: nothing dirty, the car and the view within RECHECK_M of the last full pass, under
+-- RECHECK_S since it)
+local function passSkips(anchorId, player, view)
+  return not dirty and not ghostSince and #foci == 0 and lastPass and lastPass.anchor == anchorId and player
+      and math.abs(player.x - lastPass.x) + math.abs(player.y - lastPass.y) < M.RECHECK_M
+      and (view and lastPass.vx and math.abs(view.x - lastPass.vx) + math.abs(view.y - lastPass.vy) < M.RECHECK_M
+        or not view and not lastPass.vx)
+      and lastPass.clock() < M.RECHECK_S * 1000
+end
+
 function M.update(anchorId, player, view, frameMs, fill, cover)
   local cliffSupport = nil
   if not next(tiles) then return end
   if frameMs and frameMs <= 0 then return end
   frameN = frameN + 1
   if frameN % M.EVERY_N ~= 0 then return end
-  local limit, elapsed = frameMs or M.FRAME_MS, M.clock()
+  local limit = frameMs or M.FRAME_MS
+  -- A skipped pass whose spare-Forest decision cannot read its time (the pool full, or the budget under
+  -- FOREST_CREATE_MS: topUpPool's test is false for any elapsed >= 0) returns before the pass's stopwatch (an hptimer
+  -- and a closure, ~100 B a skip: tq549). Any other pass starts it where it always did, before setup and the skip test,
+  -- so a skipped pass that may top up the pool charges setup and the skip test as before, and a full pass's budget
+  -- counts them too (Codex tq549 r1 P2: charging such a skip 0 ms made a Forest the old code deferred). (setup() does
+  -- nothing once ready, so the early test sees what the test below it would.)
+  if ready and (#pool >= M.spareWanted(frameMs, cover) or limit < FOREST_CREATE_MS)
+      and passSkips(anchorId, player, view) then
+    M.skipped = (M.skipped or 0) + 1      -- (diagnostics)
+    return
+  end
+  local elapsed = M.clock()
   if not setup() then return end
-  if not dirty and not ghostSince and #foci == 0 and lastPass and lastPass.anchor == anchorId and player
-      and math.abs(player.x - lastPass.x) + math.abs(player.y - lastPass.y) < M.RECHECK_M
-      and (view and lastPass.vx and math.abs(view.x - lastPass.vx) + math.abs(view.y - lastPass.vy) < M.RECHECK_M
-        or not view and not lastPass.vx)
-      and lastPass.clock() < M.RECHECK_S * 1000 then
+  if passSkips(anchorId, player, view) then
     M.skipped = (M.skipped or 0) + 1      -- (diagnostics)
     topUpPool(frameMs, cover, elapsed)
     return
   end
   dirty = false                           -- (set again below by anything this pass leaves undone)
-  lastPass = player and { anchor = anchorId, x = player.x, y = player.y, vx = view and view.x, vy = view and view.y,
-    clock = stopwatch.new() } or nil
+  if player then
+    passMark.anchor, passMark.x, passMark.y = anchorId, player.x, player.y
+    passMark.vx, passMark.vy = view and view.x, view and view.y
+    passMark.clock = stopwatch.new()
+    lastPass = passMark
+  else
+    lastPass = nil
+  end
   local budget = M.PER_FRAME * M.EVERY_N
   -- the previous pass's work, for a hitch's context (core.perfContext: the engine's tick pays for a pass's Forest
   -- changes, 0.5 us an item of every shape touched; a repeatable 136-612 ms tick beside a Manhattan park, 2026-11-08)
@@ -2261,12 +2298,7 @@ function M.update(anchorId, player, view, frameMs, fill, cover)
   -- pass, sorted as plain numbers (orderKey) by the default `<`. A table per tile, every tile sorted with a Lua
   -- comparator, cost ~4 ms a pass and 580 KB of garbage over the 5,500 tiles of a drive through LA (2026-11-02),
   -- outside the tree frame's time limit: every third frame ~10 ms, which the frame pacer spread over every frame.
-  local function boxDist(p, t)
-    local h = t.half or 128
-    local dx = math.max(math.abs(p.x - t.cx) - h, 0)
-    local dy = math.max(math.abs(p.y - t.cy) - h, 0)
-    return math.sqrt(dx * dx + dy * dy)
-  end
+  local boxDist = passBoxDist             -- (one function, not a closure a pass: tq549)
   -- behind the moving car (BEHIND_M above; the heading roads.lua keeps): no solid items
   local okR, roadsM = pcall(require, 'beamngEarth/roads')
   local bdir = okR and type(roadsM) == 'table' and roadsM.behindDir and roadsM.behindDir() or nil
