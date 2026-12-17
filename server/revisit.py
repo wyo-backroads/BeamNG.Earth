@@ -105,6 +105,12 @@ def _stack():
     return st
 
 
+def active_build():
+    """Opaque identity of this thread's innermost generation, if any."""
+    stack = _stack()
+    return stack[-1] if stack else None
+
+
 def begin():
     """A new build's scope in this thread (end it with end(b), in the same thread): its Build."""
     b = Build()
