@@ -11265,6 +11265,10 @@ class Connection:
             if cliffs_available() or cliffs_debug:     # (PR #1412's cliffs: hello without them when off, as before)
                 m["cliffs"] = {"available": cliffs_available(), "natural": cliff_settings.natural,
                                "roadCuts": cliff_settings.road_cuts, "debug": cliffs_debug}
+                for key, var in (("contactSet", "BNGEARTH_CONTACT_SET"), ("groundSet", "BNGEARTH_GROUND_SET"),
+                                 ("contactMode", "BNE_FR_CLIFF_MODE")):
+                    if os.environ.get(var):
+                        m["cliffs"][key] = os.environ[var]
             if budget.TIER in ("lean", "emergency"):    # (a low-memory machine: the mod warns on the emergency tier)
                 m["memoryTier"] = budget.TIER
                 note = budget.memory_notice(tier_=budget.TIER)

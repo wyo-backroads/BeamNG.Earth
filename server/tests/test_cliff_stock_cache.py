@@ -6,6 +6,7 @@ _sys.path[:0] = [p for p in (_os.path.dirname(_os.path.dirname(_os.path.abspath(
 import json
 import os
 from pathlib import Path
+import struct
 import tempfile
 import sys
 import unittest
@@ -16,6 +17,14 @@ import cliffstock
 import install
 
 
+def texture(payload=b"data"):
+    header = bytearray(128)
+    struct.pack_into("<4s7I", header, 0, b"DDS ", 124, 0x81007, 4, 4, 8, 0, 1)
+    struct.pack_into("<II4s", header, 76, 32, 4, b"ATI1")
+    struct.pack_into("<I", header, 108, 0x1000)
+    return bytes(header) + payload[:8].ljust(8)
+
+
 class StockCacheTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -24,9 +33,9 @@ class StockCacheTest(unittest.TestCase):
         self.game = self.root / "game"
         self.user = self.root / "user"
         self.native = Mock(TEXDDS_ID="test-encoder")
-        self.native.cliff_contact_maps.return_value = (b"DDS coverage", b"DDS threshold")
+        self.native.cliff_contact_maps.return_value = (texture(b"coverage"), texture(b"threshold"))
         self.native.cliff_contact_color_factor.return_value = [2., 3., 4., 1.]
-        self.native.cliff_ground_maps.return_value = (b"DDS detail", b"DDS ao", b"DDS roughness")
+        self.native.cliff_ground_maps.return_value = (texture(b"detail"), texture(b"ao"), texture(b"roughness"))
         self.messages = []
 
     def archive(self, height=b"height"):
@@ -34,7 +43,7 @@ class StockCacheTest(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         with zipfile.ZipFile(path, "w") as archive:
             for suffix in cliffstock.COPIES:
-                archive.writestr(cliffstock.PREFIX + suffix, b"DDS " + suffix.encode())
+                archive.writestr(cliffstock.PREFIX + suffix, texture(suffix.encode()))
             archive.writestr(cliffstock.PREFIX + "_h.png", height)
             archive.writestr(cliffstock.PREFIX + "_b.png", b"color")
             archive.writestr(cliffstock.PREFIX + "_ao.png", b"ao")
@@ -72,8 +81,8 @@ class StockCacheTest(unittest.TestCase):
     def test_ground_cache_is_independent_and_repairs_missing_maps(self):
         self.archive()
         target = cliffstock.prepare_ground(self.game, self.user, enabled=True, native=self.native)
-        self.assertEqual(target.name, "cliff_ground_v1")
-        self.assertEqual((target / "detail.data.dds").read_bytes(), b"DDS detail")
+        self.assertEqual(target.parent.name, "cliff_ground_v2")
+        self.assertEqual((target / "detail.data.dds").read_bytes(), texture(b"detail"))
         cliffstock.prepare_ground(self.game, self.user, enabled=True, native=self.native)
         self.native.cliff_ground_maps.assert_called_once()
         self.native.cliff_contact_maps.assert_not_called()
@@ -117,12 +126,47 @@ class StockCacheTest(unittest.TestCase):
         target = self.prepare()
         stamp_file = target / "sources.json"
         stamp = json.loads(stamp_file.read_text())
-        del stamp["outputs"]["normal.dds"]
+        del stamp["outputs"]["normal.normal.dds"]
         stamp_file.write_text(json.dumps(stamp))
-        (target / "normal.dds").unlink()
+        (target / "normal.normal.dds").unlink()
         self.prepare()
         self.assertEqual(self.native.cliff_contact_maps.call_count, 2)
-        self.assertTrue((target / "normal.dds").exists())
+        replacement = self.prepare()
+        self.assertNotEqual(replacement, target)
+        self.assertFalse((target / "normal.normal.dds").exists())
+        self.assertTrue((replacement / "normal.normal.dds").exists())
+
+    def test_reject_incomplete_or_inconsistent_surface(self):
+        self.archive()
+        for data in (texture()[:-1], texture()+b"x", b"DDS ", texture()[:12]+bytes(4)+texture()[16:]):
+            self.native.cliff_contact_maps.return_value = (data, texture())
+            self.assertIsNone(self.prepare())
+        self.assertFalse(list(self.user.rglob("sources.json")))
+
+    def test_dx10_partial_and_full_mips(self):
+        buf = bytearray(texture()[:128])
+        buf[84:88] = b"DX10"
+        buf.extend(struct.pack("<5I", 80,3,0,1,0))
+        self.assertTrue(cliffstock.valid_dds(buf+bytes(8)))
+        struct.pack_into("<I", buf, 8, 0xa1007)
+        struct.pack_into("<I", buf, 28, 3)
+        self.assertFalse(cliffstock.valid_dds(buf+bytes(16)))
+        self.assertTrue(cliffstock.valid_dds(buf+bytes(24)))
+        struct.pack_into("<I", buf, 140, 2)
+        self.assertFalse(cliffstock.valid_dds(buf+bytes(24)))
+
+    def test_simultaneous_start_and_reload(self):
+        from concurrent.futures import ThreadPoolExecutor
+        self.archive()
+        with ThreadPoolExecutor(6) as pool:
+            paths = list(pool.map(lambda _: self.prepare(), range(20)))
+        for folder in paths:
+            self.assertEqual(set(p.name for p in folder.iterdir()), cliffstock.OUTPUTS | {"sources.json"})
+        current = self.prepare()
+        old = {f.name: f.read_bytes() for f in current.iterdir()}
+        self.archive(b"replacement")
+        self.assertNotEqual(current, self.prepare())
+        self.assertEqual({f.name: f.read_bytes() for f in current.iterdir()}, old)
 
 
 class InstallerContactTest(unittest.TestCase):
