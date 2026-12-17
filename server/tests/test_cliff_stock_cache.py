@@ -160,6 +160,7 @@ class StockCacheTest(unittest.TestCase):
         self.archive()
         with ThreadPoolExecutor(6) as pool:
             paths = list(pool.map(lambda _: self.prepare(), range(20)))
+        self.assertEqual(len(set(paths)), 1)
         for folder in paths:
             self.assertEqual(set(p.name for p in folder.iterdir()), cliffstock.OUTPUTS | {"sources.json"})
         current = self.prepare()

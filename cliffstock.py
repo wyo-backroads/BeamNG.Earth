@@ -195,13 +195,16 @@ def _prepare(game_dir, user_dir, *, enabled, native, diagnostic, ground):
             members = {suffix: archive.getinfo(PREFIX + suffix) for suffix in (*copies, *sources)}
             identity = dict(recipe=recipe, encoder=ef.TEXDDS_ID,
                             members={s: [i.CRC, i.file_size] for s, i in members.items()})
-            key = _hash(json.dumps(identity, sort_keys=True).encode())[:16]
+            canonical = _hash(json.dumps(identity, sort_keys=True).encode())[:32]
+            key = canonical[:16]
             # A session pins one entire generation. Never rewrite or prune a live
             # DDS path, even if the player restarts the server during a reload.
-            for target in parent.glob(key + "?" * 16):
+            for target in sorted(parent.glob(key + "?" * 16)):
                 if _verified(target, identity, expected, root):
                     return target
-            target = parent / (key + uuid.uuid4().hex[:16])
+            target = parent / canonical
+            if target.exists():  # Damaged published generations may still be held by the engine.
+                target = parent / (key + uuid.uuid4().hex[:16])
             outputs = {name: archive.read(PREFIX + suffix) for suffix, name in copies.items()}
             if any(not data.startswith(b"DDS ") for data in outputs.values()):
                 raise ValueError("stock contact maps are not DDS textures")
@@ -224,7 +227,12 @@ def _prepare(game_dir, user_dir, *, enabled, native, diagnostic, ground):
             (stage / "sources.json").write_text(json.dumps(stamp), encoding="utf-8")
             if not _verified(stage, identity, expected, root, target.name):
                 raise ValueError("invalid DDS, material references or manifest in " + recipe)
-            stage.rename(target)
+            try:
+                stage.rename(target)
+            except OSError:
+                # A second launcher can win the same atomic publication.
+                if not _verified(target, identity, expected, root):
+                    raise
         finally:
             if stage.exists():
                 shutil.rmtree(stage)
