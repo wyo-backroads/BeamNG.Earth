@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Atlas · Community launcher</title><link rel="icon" href="/mark.svg"><link rel="stylesheet" href="/style.css"><script src="/app.js" defer></script></head>
+<body><main>
+<header><strong><img width="32" height="28" alt="" src="/mark.svg"> ATLAS</strong><div><small id="number">COMMUNITY LAUNCHER</small><button id="prefs">Settings</button></div></header>
+<article><img src="/hero.svg" alt=""><small id="version">COMMUNITY EDITION</small>
+<h1>BeamNG.Earth<i>/</i>Scenery</h1><p>A fan-made extension for TecnaGamer’s BeamNG.Earth mod.</p>
+<button id="play" disabled>▶︎ &nbsp; Play Scenery</button></article>
+<div id="progress" hidden><span role="status" id="status"></span> <button id="cancel" hidden>Cancel</button><button id="restore" hidden>Retry recovery</button></div>
+<section class="spothead"><h2>Scenery Spotlight</h2><div class="controls"><small id="count"></small>
+<button aria-label="Previous location" id="prev">←</button><button aria-label="Next location" id="next">→</button></div></section>
+<div class="spot" aria-label="Featured drives in France" tabindex="0" role="region">
+<div class="slide"><div class="scene"><img class="art" id="art" alt=""><small>ILLUSTRATION</small></div>
+<div class="info" aria-live="polite"><small id="region"></small><h3 id="place"></h3><p id="description"></p><div class="actions">
+<button class="spawn" id="spawn" disabled>Spawn here</button><button class="copy" id="copy" aria-label="Copy coordinates"></button></div></div></div>
+</div>
+<div class="news"><section><h2>Release notes</h2><nav aria-label="Release notes"><button id="scenery" class="active">Scenery</button><button id="original">BeamNG.Earth</button></nav></section><aside id="notes"></aside></div>
+<footer><div><button id="folder">Open diagnostics folder ↗</button><small id="installed"></small></div><button id="official" disabled>Play original BeamNG.Earth</button></footer>
+<dialog id="consent"><small>ORIGINAL EDITION</small><h2 id="approveTitle"></h2><p id="source"></p><p id="dest"></p>
+<p>The original application manages its own updates. Close the game and the original app before switching back.</p>
+<div class="actions"><button class="close">Cancel</button><button class="primary" id="approve">Download and play</button></div></dialog>
+<dialog id="options"><small>ATLAS / SCENERY</small><h2>Settings</h2>
+<p id="build"></p>
+<label>Vegetation <select id="cover"><option value="dense">Dense</option><option value="scatter">Scatter</option><option value="legacy">Legacy</option></select></label>
+<label>Distant workers <select id="workers"><option value="0">Automatic</option><option>1</option><option>2</option><option>3</option></select></label>
+<p>Saved in-game experimental choices still apply. Spawn here uses a road candidate checked offline. In Freeroam choose BeamNG.Earth. If blocked, use normal play or Copy coordinates.</p>
+<div class="actions"><button id="reset">Restore recommended settings</button><button id="save" class="primary">Save</button></div>
+<hr><p>Diagnostics stay on this PC. Review the redacted ZIP before sharing.</p>
+<div class="actions"><button id="logs">Scenery folder ↗</button><button id="share">Export summary</button><button class="close">Close</button></div></dialog>
+</main></body></html>
