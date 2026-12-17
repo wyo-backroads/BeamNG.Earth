@@ -92,6 +92,10 @@ def verify():
 if __name__ == '__main__':
     try:
         install()
+        # On a clean machine CPython already looked for imports on the then-empty
+        # server and site-packages paths during startup. Forget negative finders.
+        import importlib
+        importlib.invalidate_caches()
         os.environ['ATLAS_SOURCE'] = str(SOURCE)
         os.environ['ATLAS_SCENERY_HOME'] = str(HOME/'BeamNG.Earth-Scenery')
         if sys.argv[2:] == ['--self-test']:
